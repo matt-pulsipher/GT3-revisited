@@ -1700,6 +1700,17 @@ cut-out colouring, decided by their bytes alone) is made once for all of them
 (`gtm1::SharedBuilds`, keyed by the bytes' hash); a builder asking for a piece another is
 making waits for it. Both are let go when the build ends.
 
+The course is built ahead of all this: when the menus start a race (`GameFlow::request_race`), their
+transition runs for 40 frames before the race screen loads, and in that time one thread reads the course
+file and builds its `CourseScene` (`race/course_ahead.*`, started from `Gt3MenuScreen::step`). Its
+`GpuModel` uploads wait in a `DeferredUploads`, and `RaceScreen::start` takes the result
+(`take_course_ahead`) and runs them: the scene's textures and vertices are in memory until then. It is taken when the disc, course file and options (`sheen`) are the ones the load builds; otherwise it is
+let go and the load builds its own, as it does when no thread could be made. The thread keeps the shared
+`Vfs` open while it reads, and `App::close_disc` waits for it and lets go of it (`forget_course_ahead`), as
+it does for the program data. The log shows "course ... built ahead by the menus" when it was used. One that
+nobody took (the player chose another course meanwhile) is waited for and let go when the next one is taken; a
+start that fails after taking it drops the result, and online battles are left out.
+
 ## Ghost
 
 The original's ghost rules (presentation §G11), drawn as a translucent car (`DrawItem::alpha`

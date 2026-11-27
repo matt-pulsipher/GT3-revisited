@@ -117,6 +117,8 @@ public:
     std::function<float(const std::string& font, const std::string& text)> measure_text;
     std::vector<std::string> take_sounds();
     std::optional<GameRequest> take_request();
+    // The request the running transition ends in (request_race), before take_request hands it on.
+    const std::optional<GameRequest>& pending_request() const { return pending_request_; }
     // Menu background music change: a music.inf sequence name, or "" to stop.
     std::optional<std::string> take_music();
     // The Options music list's preview (menus §10.1, after take_music): a race song's track
