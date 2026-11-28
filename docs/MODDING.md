@@ -35,6 +35,10 @@ What a .zip may hold:
   archives, other compression methods and paths leading out of the folder
   (`..`, absolute paths) are refused, and nothing changes until the whole
   archive has unpacked.
+- Names with accents or other letters outside English come out as the .zip
+  means them: UTF-8 where it marks them so (or keeps a Unicode copy of the
+  name), else the DOS code page Windows' own compressed folders write (437).
+  A name marked UTF-8 that is not is refused.
 
 To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 
