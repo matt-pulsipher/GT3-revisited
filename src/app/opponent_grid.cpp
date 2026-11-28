@@ -142,9 +142,19 @@ int OpponentGrid::action(int row, int h, bool cross) {
     return kNobody;
 }
 
-void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool focused, const Hits& h) {
+void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool focused, const Hits& h,
+                              const RowTheme* theme) {
     const int n = shown();
-    if (focused) ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kHighlight);
+    if (theme) {
+        ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, focused ? theme->selection : theme->background);
+        if (focused) ui.frame_round(r.x, r.y, r.w, r.h - 2, 4, 1, theme->edge);
+    } else if (focused) {
+        ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kHighlight);
+    }
+    auto arrows = [&](const UiRect& rect, std::string_view value) {
+        value_arrows(ui, rect, value, colors::kText, h.hits, h.left, h.right, h.arg, h.pointer,
+                     0, theme ? &theme->left : nullptr, theme ? &theme->right : nullptr);
+    };
     h.hits.add({r.x, r.y, r.w, r.h - 2}, h.row, h.arg);
     if (row < kLineup) {
         std::string label = count_text_, value = n == 0 ? "None" : std::to_string(n);
@@ -162,13 +172,13 @@ void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool f
         }
         ui.text(r.x + 6, r.y + (r.h - 2 - Ui::kChar) / 2, label, focused ? colors::kAccent : colors::kText);
         if (read_only_) ui.text_right(r.right() - 10, r.y + (r.h - 2 - Ui::kChar) / 2, value, colors::kText);
-        else value_arrows(ui, {r.right() - 156, r.y + 1, 152, r.h - 4}, value, colors::kText, h.hits, h.left, h.right, h.arg, h.pointer);
+        else arrows({r.right() - 156, r.y + 1, 152, r.h - 4}, value);
         return;
     }
     const int k = who(row);
     const bool you = k == kPlayer;
     if (you && !players_text_.empty()) { // (the players' place: no car of its own)
-        if (!focused) ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kPanel);
+        if (!focused && !theme) ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kPanel);
         ui.text(r.x + 6, r.y + 12, std::to_string(row - kLineup + 1), focused ? colors::kAccent : colors::kDim);
         ui.text(r.x + 84, r.y + 12, Ui::clip(players_text_, r.right() - r.x - 90), colors::kAccent);
         return;
@@ -178,7 +188,7 @@ void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool f
         if (you) return;
         const char* v = skill_name(cars_[size_t(k)].skill, concept_);
         if (read_only_) ui.text_right(r.right() - 10, r.y + 12, v, colors::kText);
-        else value_arrows(ui, {r.right() - 156, r.y + 4, 152, r.h - 10}, v, colors::kText, h.hits, h.left, h.right, h.arg, h.pointer);
+        else arrows({r.right() - 156, r.y + 4, 152, r.h - 10}, v);
     };
     if (car < 0 || size_t(car) >= list_->size()) { // (a car this machine's list lacks: its label)
         ui.text(r.x + 6, r.y + 12, std::to_string(row - kLineup + 1), focused ? colors::kAccent : colors::kDim);
@@ -187,7 +197,7 @@ void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool f
         return;
     }
     const PickerCar& c = (*list_)[size_t(car)];
-    if (you && !focused) ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kPanel);
+    if (you && !focused && !theme) ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kPanel);
     ui.text(r.x + 6, r.y + 12, std::to_string(row - kLineup + 1), focused ? colors::kAccent : colors::kDim);
     art_->car_icon(app, car_icon_name(c), SDL_FRect{r.x + 20, r.y + 2, 58, 31});
     const float tx = r.x + 84, room = (you ? r.right() - 6 : r.right() - 160) - tx;

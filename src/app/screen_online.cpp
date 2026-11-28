@@ -2616,7 +2616,12 @@ private:
         if (host) g.set_limit(cpu_limit(ns));
         g.set_texts(host ? "Add / remove CPU cars" : "CPU cars", "Players start", "The players (" + std::to_string(ns.players().size()) + ")");
         ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
-        themed_header(ui, "CPU CARS", host ? "Cars the computer drives on the grid's empty places" : "The host chooses them", kRed);
+        themed_header(ui, "CPU CARS", host ? "Manage the grid and individual opponents" : "Set by host", kBlue);
+        lobby_panel(ui, {24, 27, 592, 272}, kBlue);
+        ui.text(kCpuX + 6, 31, "GRID SETTINGS & CPU LINEUP", colors::kAccent);
+        ui.text_right(kCpuR, 31, std::to_string(g.shown()) + " CPU cars", colors::kText);
+        constexpr ValueArrowStyle previous{kMuted.fill, kLobbyBorder, kBlue.fill, kBlue.edge, "<"};
+        constexpr ValueArrowStyle next{kMuted.fill, kLobbyBorder, kBlue.fill, kBlue.edge, ">"};
         clamp_cpu_scroll(g, false);
         float y = kCpuY - cpu_scroll_;
         if (g.rows() == 0) {
@@ -2626,8 +2631,15 @@ private:
         for (int r = 0; r < g.rows(); ++r) {
             const UiRect rect{kCpuX, y, kCpuR - kCpuX, g.row_h(r)};
             if (rect.y >= kCpuY - 0.5f && rect.y + rect.h <= kCpuBottom + 0.5f) {
-                g.render_row(app, ui, r, rect, r == cpu_sel_, {hits_, pointer_, kHitRow, kHitLeft, kHitRight, r});
-                if (r == cpu_sel_) ui.frame_round(rect.x, rect.y, rect.w, rect.h - 2, 4, 1, kRed.edge);
+                OpponentGrid::RowTheme theme{
+                    r < OpponentGrid::kLineup ? kMuted.fill : r % 2 ? kLobbyPanel : kLobbyStripe,
+                    kBlue.fill, kBlue.edge, previous, next
+                };
+                if (r == OpponentGrid::kCountRow) {
+                    theme.left = {kRed.fill, kRed.edge, kRed.fill, colors::kText, "-"};
+                    theme.right = {kGreen.fill, kGreen.edge, kGreen.fill, colors::kText, "+"};
+                }
+                g.render_row(app, ui, r, rect, r == cpu_sel_, {hits_, pointer_, kHitRow, kHitLeft, kHitRight, r}, &theme);
             }
             y += g.row_h(r);
             content += g.row_h(r);
@@ -2648,6 +2660,7 @@ private:
         if (!help.empty()) ui.text(kCpuX + 6, std::max(y + 6, 300.0f), Ui::clip(help, kCpuR - kCpuX), colors::kDim);
         footer_actions(ui, host ? "{Up/Down}: choose   {Left/Right}: change" : "{Up/Down}: choose",
                        {{"{Triangle}: back to the lobby", kFootCpuBack}}, hits_, kHitFooter, pointer_);
+        ui.fill(0, ui.height() - 16, ui.width(), 1, kLobbyBorder);
     }
 
     // --- pickers ---

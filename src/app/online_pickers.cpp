@@ -685,18 +685,22 @@ void assign_car_classes(std::vector<PickerCar>& cars, bool dirt, const std::func
 }
 
 void value_arrows(Ui& ui, const UiRect& r, std::string_view value, Color c, HitList& hits, int left, int right, int arg,
-                  const PointerInput& pointer, float indent) {
+                  const PointerInput& pointer, float indent, const ValueArrowStyle* left_style,
+                  const ValueArrowStyle* right_style) {
     constexpr float kArrowW = 24;
-    auto arrow = [&](float x, const char* glyph, int id) {
+    auto arrow = [&](float x, const char* glyph, int id, const ValueArrowStyle* style) {
         const UiRect a{x, r.y, kArrowW, r.h};
         const bool hot = hovering(pointer, a);
-        ui.fill_round(a.x, a.y, a.w, a.h, 3, hot ? colors::kHighlight : Color{40, 44, 58});
-        ui.frame_round(a.x, a.y, a.w, a.h, 3, 1, hot ? colors::kAccent : colors::kOutline);
-        ui.text_center_in(a.x, a.w, r.y + (r.h - Ui::kChar) / 2, glyph, hot ? colors::kAccent : colors::kText);
+        const Color fill = style ? (hot ? style->hover_fill : style->fill) : hot ? colors::kHighlight : Color{40, 44, 58};
+        const Color edge = style ? (hot ? style->hover_edge : style->edge) : hot ? colors::kAccent : colors::kOutline;
+        ui.fill_round(a.x, a.y, a.w, a.h, 3, fill);
+        ui.frame_round(a.x, a.y, a.w, a.h, 3, 1, edge);
+        ui.text_center_in(a.x, a.w, r.y + (r.h - Ui::kChar) / 2, style ? style->glyph : glyph,
+                          hot ? colors::kAccent : colors::kText);
         hits.add(a, id, arg);
     };
-    arrow(r.x, "<", left);
-    arrow(r.right() - kArrowW, ">", right);
+    arrow(r.x, "<", left, left_style);
+    arrow(r.right() - kArrowW, ">", right, right_style);
     const float x = r.x + kArrowW + 6 + indent;
     ui.text(x, r.y + (r.h - Ui::kChar) / 2, Ui::clip(value, r.right() - kArrowW - 4 - x), c);
 }

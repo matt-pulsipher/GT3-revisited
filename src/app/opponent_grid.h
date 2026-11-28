@@ -108,7 +108,12 @@ public:
         const PointerInput& pointer;
         int row, left, right, arg;
     };
-    void render_row(App& app, Ui& ui, int row, const UiRect& r, bool focused, const Hits& h);
+    struct RowTheme {
+        Color background, selection, edge;
+        ValueArrowStyle left, right;
+    };
+    void render_row(App& app, Ui& ui, int row, const UiRect& r, bool focused, const Hits& h,
+                    const RowTheme* theme = nullptr);
 
 private:
     std::array<Car, kMaxCars> cars_;
