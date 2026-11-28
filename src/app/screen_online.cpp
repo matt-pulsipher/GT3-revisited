@@ -1262,7 +1262,7 @@ private:
         kRoster, kCpu, kCourse, kLaps, kGhost, kWear, kRules, kAllowedTires,
         kCar, kColour, kTires, kTuning, kGearbox, kAsm, kTcs, kGo, kKick, kRows
     };
-    static constexpr int kRosterVisible = 11;
+    static constexpr int kRosterVisible = 8;
     static constexpr float kRosterRowH = 14;
     static constexpr UiRect kRosterView{30, 60, 289, kRosterVisible * kRosterRowH};
     float roster_scroll_ = 0;
@@ -1750,7 +1750,7 @@ private:
         if (count > kRosterVisible) {
             const std::string range = std::to_string(first + 1) + "-" +
                 std::to_string(first + kRosterVisible) + " of " + std::to_string(count);
-            draw_row(ui, kRoster, 219, sel_ == kRoster, "Scroll grid", range, true, true, 196, 312, 0, "", colors::kDim, 23);
+            draw_row(ui, kRoster, kRosterView.y + kRosterView.h + 5, sel_ == kRoster, "Scroll grid", range, true, true, 196, 312, 0, "", colors::kDim, 23);
         }
     }
 
@@ -1786,25 +1786,39 @@ private:
         lobby_panel(ui, {20, 30, 306, 278}, kBlue);
         lobby_panel(ui, {336, 43, 284, 99}, kBlue);
         lobby_panel(ui, {336, 146, 284, 114}, kRed);
-        lobby_panel(ui, {336, 264, 284, host ? 44.0f : 33.0f}, kBlue);
+        constexpr float session_top = 262;
+        constexpr float session_row_y = session_top + 21;
+        constexpr float session_row_step = 18;
+        lobby_panel(ui, {336, session_top, 284, 36 + (host ? session_row_step : 0)}, kBlue);
         render_roster(app, ui, ns);
         ui.text(347, 48, "RACE RULES", colors::kAccent);
         ui.text_right(609, 48, host ? "Host controls" : "Set by host", colors::kText);
         ui.text(347, 151, "YOUR CAR", colors::kAccent);
-        ui.text(347, 268, "SESSION", colors::kAccent);
+        ui.text(347, session_top + 4, "SESSION", colors::kAccent);
 
-        const UiRect track{28, 235, 284, 39};
+        auto preview_card = [&](const UiRect& rect, const char* title, const std::string& name,
+                                int row, bool interactive, const MenuTint& tint) {
+            const bool hot = interactive && (sel_ == row || hovering(pointer_, rect));
+            ui.fill_round(rect.x, rect.y, rect.w, rect.h, 4, hot ? tint.fill : kLobbyStripe);
+            ui.frame_round(rect.x, rect.y, rect.w, rect.h, 4, 1, hot ? tint.edge : kLobbyBorder);
+            ui.text(rect.x + 7, rect.y + 5, title, hot ? colors::kText : colors::kDim);
+            ui.text(rect.x + 7, rect.bottom() - 13, Ui::clip(name, rect.w - 14), colors::kText);
+            if (interactive) hits_.add(rect, kHitRow, row);
+            return SDL_FRect{rect.x + 4, rect.y + 17, rect.w - 8, rect.h - 32};
+        };
         if (!course.empty()) {
-            const bool hot = host && (sel_ == kCourse || hovering(pointer_, track));
-            ui.fill_round(track.x, track.y, track.w, track.h, 4, hot ? kBlue.fill : kLobbyStripe);
-            ui.frame_round(track.x, track.y, track.w, track.h, 4, 1, hot ? kBlue.edge : kLobbyBorder);
-            const SDL_FRect still{track.x + 3, track.y + 3, 87, track.h - 6};
+            const SDL_FRect still = preview_card({28, 193, 130, 81}, "COURSE", course, kCourse, host, kBlue);
             const std::string label = host ? course_label() : ns.course();
             if (!art_.course_still(app, label, still, true))
                 art_.course_icon(app, label, still);
-            ui.text(127, 242, "COURSE", colors::kDim);
-            ui.text(127, 256, Ui::clip(course, 172), colors::kText);
-            if (host) hits_.add(track, kHitRow, kCourse);
+        }
+        if (!cars_.empty()) {
+            const Entry& car = cars_[size_t(car_sel_)];
+            const SDL_FRect view = preview_card({164, 193, 148, 81}, "YOUR CAR", car.name, kCar, !ready, kRed);
+            const int paint = car.garage >= 0 ? car.paint : paint_;
+            if (!lobby_preview_.draw(app, view, db_, car, paint, art_))
+                if (!art_.car_icon(app, car_icon_name(car), view))
+                    art_.car_icon(app, car.label, view);
         }
 
         constexpr float personal_y = 163;
@@ -1815,10 +1829,10 @@ private:
         auto row = [&](int r, const std::string& label, const std::string& value, bool enabled, bool arrows,
                        float indent = 0, const std::string& hint = {}, Color hint_color = colors::kDim) {
             const float y = r == kCpu ? 283 : r < kCar ? 61 + row_height * (r - kCourse) :
-                            r < kGo ? personal_y + row_height * (r - kCar) : 280 + row_height * (r - kGo);
-            const float left = r == kCpu ? 23 : 336;
+                            r < kGo ? personal_y + row_height * (r - kCar) : session_row_y + session_row_step * (r - kGo);
+            const float left = r == kCpu ? 23 : r >= kGo ? 342 : 336;
             const bool opens = enabled && (r == kRules || r == kAllowedTires || r == kTuning);
-            const float right = r == kCpu ? 312 : 620;
+            const float right = r == kCpu ? 312 : r >= kGo ? 614 : 620;
             draw_row(ui, r, y, r == sel_, label, value, enabled, arrows, r == kCpu ? 153 : value_x, right,
                      indent, opens ? ">" : "", r == sel_ ? colors::kAccent : colors::kDim, left);
             if (r == sel_ && !hint.empty()) detail = hint, detail_color = hint_color;
@@ -1912,7 +1926,7 @@ private:
         if (sel_ == kRoster && roster_count(ns) > kRosterVisible && detail.empty())
             detail = "{Left/Right}: scroll grid   {L1}/{R1}: jump ten rows";
         if (downloading_.empty() && !detail.empty())
-            ui.text_center(312, Ui::clip(detail, 600), detail_color);
+            ui.text_center(316, Ui::clip(detail, 600), detail_color);
         footer_actions(ui, "{Up/Down}: choose   {Left/Right}: change   {Cross}: confirm", {{"{Triangle}: leave", kFootLeave}}, hits_,
                        kHitFooter, pointer_);
         ui.fill(0, ui.height() - 16, ui.width(), 1, kLobbyBorder);
@@ -2810,6 +2824,7 @@ private:
     mutable std::map<Bytes, Here> here_;                       // other players' cars, by descriptor
     std::vector<PickerCourse> courses_;
     PickerArt art_;
+    CarTurntable lobby_preview_;
     CarPicker car_picker_;
     CoursePicker course_picker_;
     PointerInput pointer_;

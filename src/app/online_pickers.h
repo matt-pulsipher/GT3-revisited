@@ -144,7 +144,8 @@ public:
     CarTurntable& operator=(const CarTurntable&) = delete;
     // Shows `car` (database label) with paint index `paint`; the model loads once the
     // choice has rested a few frames (as the original's showroom waits for its load).
-    void draw(App& app, const SDL_FRect& dst, const data::CarDatabase& db, const PickerCar& car, int paint,
+    // Returns false while the model is loading or when a 3D preview is unavailable.
+    bool draw(App& app, const SDL_FRect& dst, const data::CarDatabase& db, const PickerCar& car, int paint,
               PickerArt& art);
 
 private:
