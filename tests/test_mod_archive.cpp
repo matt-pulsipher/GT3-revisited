@@ -21,6 +21,8 @@ struct ZipItem {
     u16 method = 8;    // 0 stored, 8 Deflate (others are written stored, as a label only)
     bool symlink = false;
     bool bad_crc = false;
+    u16 flags = 0;     // general purpose bits (bit 11: the name is UTF-8)
+    std::string unicode_path = {}; // an Info-ZIP Unicode Path field with this UTF-8 name, when not empty
 };
 
 void put16(Bytes& b, u32 v) { b.push_back(u8(v)), b.push_back(u8(v >> 8)); }
@@ -49,7 +51,7 @@ Bytes make_zip(const std::vector<ZipItem>& items, bool zip64 = false) {
         u32 crc = u32(crc32(0, reinterpret_cast<const Bytef*>(it.data.data()), uInt(it.data.size())));
         if (it.bad_crc) crc ^= 1;
         const u64 offset = out.size();
-        put32(out, 0x04034b50), put16(out, 20), put16(out, 0), put16(out, it.method), put32(out, 0);
+        put32(out, 0x04034b50), put16(out, 20), put16(out, it.flags), put16(out, it.method), put32(out, 0);
         put32(out, crc), put32(out, u32(body.size())), put32(out, u32(it.data.size()));
         put16(out, u16(it.name.size())), put16(out, 0);
         out.insert(out.end(), it.name.begin(), it.name.end());
@@ -57,7 +59,12 @@ Bytes make_zip(const std::vector<ZipItem>& items, bool zip64 = false) {
 
         Bytes extra;
         if (zip64) put16(extra, 1), put16(extra, 24), put64(extra, it.data.size()), put64(extra, body.size()), put64(extra, offset);
-        put32(cd, 0x02014b50), put16(cd, 3 << 8 | 20), put16(cd, 20), put16(cd, 0), put16(cd, it.method), put32(cd, 0);
+        if (!it.unicode_path.empty()) {
+            put16(extra, 0x7075), put16(extra, u32(5 + it.unicode_path.size())), extra.push_back(1);
+            put32(extra, u32(crc32(0, reinterpret_cast<const Bytef*>(it.name.data()), uInt(it.name.size()))));
+            extra.insert(extra.end(), it.unicode_path.begin(), it.unicode_path.end());
+        }
+        put32(cd, 0x02014b50), put16(cd, 3 << 8 | 20), put16(cd, 20), put16(cd, it.flags), put16(cd, it.method), put32(cd, 0);
         put32(cd, crc);
         put32(cd, zip64 ? 0xFFFFFFFF : u32(body.size())), put32(cd, zip64 ? 0xFFFFFFFF : u32(it.data.size()));
         put16(cd, u16(it.name.size())), put16(cd, u16(extra.size())), put16(cd, 0), put16(cd, 0), put16(cd, 0);
@@ -273,6 +280,35 @@ TEST(mod_archive_zip64_and_symlinks) {
     CHECK(plan && plan->mods[0].name == "Z");
     CHECK(s.read("m/files/big.bin") == kBig);
     CHECK(!s.exists("m/files/link"));
+}
+
+TEST(mod_archive_names_not_in_utf8) {
+    Scratch s;
+    // Unmarked names are code page 437 (0x82 is e-acute, 0xE1 sharp s); marked ones and Unicode Paths are UTF-8.
+    auto zip = s.zip(make_zip({{"m/mod.ini", "[mod]\n"},
+                               {"m/files/caf\x82.txt", "a"},
+                               {"m/files/stra\xE1" "e.txt", "b"},
+                               {"m/files/r\xC3\xA9sum\xC3\xA9.txt", "c", 8, false, false, 1u << 11},
+                               {"m/files/n\x82.txt", "d", 8, false, false, 0, "m/files/\xE6\x97\xA5.txt"},
+                               {"m/files/plain.txt", "e"}}));
+    CHECK(zip != nullptr);
+    if (!zip) return;
+    std::string err;
+    CHECK(install(s, *zip, "test.zip", &err));
+    CHECK(err.empty());
+    CHECK(s.read("m/files/caf\xC3\xA9.txt") == "a");
+    CHECK(s.read("m/files/stra\xC3\x9F" "e.txt") == "b");
+    CHECK(s.read("m/files/r\xC3\xA9sum\xC3\xA9.txt") == "c");
+    CHECK(s.read("m/files/\xE6\x97\xA5.txt") == "d");
+    CHECK(s.read("m/files/plain.txt") == "e");
+    // Marked UTF-8 but not: refused before anything is written.
+    auto bad = s.zip(make_zip({{"b/mod.ini", "[mod]\n"}, {"b/files/caf\x82.txt", "x", 8, false, false, 1u << 11}}), "bad.zip");
+    CHECK(bad && !plan_mod_install(*bad, "bad.zip", s.mods(), &err));
+    CHECK(err.find("unsafe") != std::string::npos);
+    CHECK(!s.exists("b"));
+    CHECK(!safe_archive_path("a/\xC0\xAF"));      // an overlong '/'
+    CHECK(!safe_archive_path("a/\xED\xA0\x80")); // a surrogate
+    CHECK(safe_archive_path("a/\xF0\x9F\x8F\x8E.png"));
 }
 
 TEST(mod_archive_remove) {
