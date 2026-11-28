@@ -92,6 +92,8 @@ std::string str(const fs::path& p) {
     const std::u8string s = p.u8string();
     return std::string(s.begin(), s.end());
 }
+// A UTF-8 path (a plain std::string is read in the system's code page on Windows).
+fs::path u8path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 // A fresh folder for one test: <test temp root>/mod-archive-<n>/ with mods/ and the archive.
 struct Scratch {
@@ -113,10 +115,10 @@ struct Scratch {
         return ZipArchive::open(path);
     }
     std::string read(const std::string& rel) const {
-        auto b = read_host_file(str(root / "mods" / rel));
+        auto b = read_host_file(str(root / "mods" / u8path(rel)));
         return b ? std::string(b->begin(), b->end()) : std::string("<missing>");
     }
-    bool exists(const std::string& rel) const { return fs::exists(root / "mods" / rel); }
+    bool exists(const std::string& rel) const { return fs::exists(root / "mods" / u8path(rel)); }
 };
 
 // Plans and installs `zip` into s.mods(); the plan, or nullopt with *error.
