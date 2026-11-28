@@ -334,6 +334,7 @@ private:
     bool render_scale_arg_ = false;
     render::DynamicScale dyn_;
     bool dyn_on_ = false;
+    double dyn_present_ms_ = 0; // the last frame's presenting, judged with its time
     void reset_dynamic_scale();
     float race_scale_ = 0; // note_race_scale: the dynamic scale in the last race frame (0: none)
     static double dyn_cycle_s();

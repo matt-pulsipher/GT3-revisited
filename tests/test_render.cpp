@@ -140,6 +140,33 @@ TEST(render_dynamic_scale_keeps_cpu_bound_and_fast_frames) {
     CHECK(d.scale() < 0.85f);
 }
 
+TEST(render_dynamic_scale_ignores_cpu_hitches) {
+    // Menus with room to spare on the GPU (4 ms at full size) whose CPU stalls now and then: a
+    // car model read, a page's scripts, a picture decoded (30 to 90 ms, three a second), each a
+    // frame that waits for the display's next refresh after it. A smaller picture would not
+    // help: the scale stays where it is.
+    render::DynamicScale d;
+    d.reset(1.0f, 60);
+    const double refresh = 1000.0 / 60.0;
+    for (int s = 0; s < 30; ++s)
+        for (int i = 0; i < 57; ++i) {
+            const double cpu = i % 19 == 5 ? 30.0 + 20.0 * (i % 3) : 3.0;
+            const double frame = std::ceil(std::max(cpu, 4.0) / refresh - 1e-9) * refresh;
+            d.frame(frame, frame - cpu);
+        }
+    CHECK(near(d.scale(), 1.0f));
+    // The same hitches over a GPU too slow for the full size: the GPU's frames still step it down.
+    d.reset(1.0f, 60);
+    for (int s = 0; s < 30; ++s)
+        for (int i = 0; i < 40; ++i) {
+            const float k = d.scale();
+            const double cpu = i % 13 == 5 ? 60.0 : 3.0;
+            const double frame = std::ceil(std::max(cpu, 30.0 * k * k) / refresh - 1e-9) * refresh;
+            d.frame(frame, frame - cpu);
+        }
+    CHECK(d.scale() <= 0.75f && d.scale() >= 0.6f);
+}
+
 TEST(render_dynamic_scale_is_calm) {
     // A GPU right at the edge: 17.5 ms at 70% would miss a 60 Hz refresh every frame, 14.8 ms at
     // 65% never does. The scale steps down to 65% and stays there: the odd probe of 70% is undone

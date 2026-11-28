@@ -21,22 +21,30 @@ void DynamicScale::reset(float max_scale, float refresh_hz, float start_scale) {
 float DynamicScale::frame(double frame_ms, double present_ms) {
     if (frame_ms <= 0) return scale_;
     if (frame_ms > 250) { // a load or a pause: the next ~5 s settle (first draws, pipelines warming)
-        window_ms_ = present_ms_ = late_ms_ = 0, frames_ = missed_ = 0;
+        window_ms_ = judged_ms_ = present_ms_ = late_ms_ = 0, frames_ = all_frames_ = missed_ = 0;
         settle_ = 5;
         quick_ = true, probed_ = false;
         return scale_;
     }
-    window_ms_ += frame_ms, present_ms_ += present_ms, ++frames_;
-    // A late frame and the next together over two targets by most of a refresh: shown a refresh
-    // late, a judder (on the Pixel's capped 120 Hz screen the wobble came to 33-39 ms, a real miss
-    // to 42 ms or more).
-    if (late_ms_ > 0 && late_ms_ + frame_ms > 2 * target_ms_ + 0.75 * refresh_ms_) ++missed_;
-    late_ms_ = frame_ms > target_ms_ * 1.25 ? frame_ms : 0;
+    window_ms_ += frame_ms, ++all_frames_;
+    if (frame_ms - std::min(present_ms, frame_ms) > target_ms_) {
+        // The CPU's work alone over the target (a file read, a script, a picture decoded): a
+        // hitch the picture's size has no part in. Not judged, nor paired with the next frame.
+        late_ms_ = 0;
+    } else {
+        judged_ms_ += frame_ms, present_ms_ += present_ms, ++frames_;
+        // A late frame and the next together over two targets by most of a refresh: shown a refresh
+        // late, a judder (on the Pixel's capped 120 Hz screen the wobble came to 33-39 ms, a real miss
+        // to 42 ms or more).
+        if (late_ms_ > 0 && late_ms_ + frame_ms > 2 * target_ms_ + 0.75 * refresh_ms_) ++missed_;
+        late_ms_ = frame_ms > target_ms_ * 1.25 ? frame_ms : 0;
+    }
     if (window_ms_ < 1000) return scale_;
-    const double avg = window_ms_ / frames_;
-    const bool gpu_bound = present_ms_ >= 0.25 * window_ms_;
-    const int missed = missed_;
-    window_ms_ = present_ms_ = 0, frames_ = missed_ = 0;
+    const int judged = frames_, all = all_frames_, missed = missed_;
+    const double avg = judged ? judged_ms_ / judged : 0;
+    const bool gpu_bound = present_ms_ >= 0.25 * judged_ms_;
+    window_ms_ = judged_ms_ = present_ms_ = 0, frames_ = all_frames_ = missed_ = 0;
+    if (judged * 2 < all) return scale_; // a second mostly of hitches: nothing to go by
     const bool settling = settle_ > 0;
     if (settling) --settle_;
     if (settling && !quick_) return scale_;

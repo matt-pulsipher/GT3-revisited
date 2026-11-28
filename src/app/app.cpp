@@ -1002,7 +1002,8 @@ SDL_AppResult App::iterate() {
         return SDL_APP_FAILURE;
     }
     if (dyn_on_) {
-        float s = dyn_.frame(frame_s * 1000.0, present_ms);
+        // (frame_s: the last frame, from its start to this one's, so with the last frame's presenting)
+        float s = dyn_.frame(frame_s * 1000.0, dyn_present_ms_);
         if (const double c = dyn_cycle_s(); c > 0) { // testing: down to 50% and back up every c seconds
             const double t = std::fmod(double(SDL_GetTicksNS()) / 1e9 / c, 1.0);
             const float top = dyn_.max_scale(), k = render::DynamicScale::kStep;
@@ -1013,6 +1014,7 @@ SDL_AppResult App::iterate() {
             gpu_->set_render_scale(s);
         }
     }
+    dyn_present_ms_ = present_ms;
 #if GT3R_XR
     if (xr_) xr_->end_frame();
 #endif
