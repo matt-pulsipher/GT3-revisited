@@ -27,6 +27,7 @@ TEST(button_prompts_expand) {
     CHECK(Ui::expand_prompts("no prompts") == "no prompts");
     CHECK(Ui::expand_prompts("{video} gamma {Triangle}") == "{video} gamma Triangle"); // other braces stay
     CHECK(Ui::expand_prompts("{L1}/{R1} {Cross") == "L1/R1 {Cross");
+    CHECK(Ui::expand_prompts("{LStick} move   {RStick} turn") == "LStick move   RStick turn"); // (photo mode's sticks)
 
     PromptTable t = names();
     t.text[size_t(Prompt::Cross)] = g(0x21E3);

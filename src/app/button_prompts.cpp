@@ -224,6 +224,28 @@ PromptTable button_prompts(const InputManager& in, bool touch_controls, bool tou
     t.text[size_t(Prompt::UpDown)] = dpad_ud ? g(dpad[kUD]) : up + down;
     t.text[size_t(Prompt::LeftRight)] = dpad_lr ? g(dpad[kLR]) : left + right;
     t.text[size_t(Prompt::Arrows)] = dpad_ud && dpad_lr ? g(dpad[kAll]) : keys ? g(pf::kArrowKeys) : up + down + left + right;
+    // The sticks: the stick's glyph, or the keys bound to its directions (up, left, down, right)
+    // while the prompts show the keyboard. Read from the race bindings: the menus use no stick.
+    const Profile& race = in.bindings(0, true, mode == Mode::Keys ? BindingSet::Keyboard : BindingSet::Controller);
+    auto stick = [&](PadAxis x, PadAxis y, u32 glyph) -> std::string {
+        if (mode != Mode::Keys) return g(glyph);
+        std::string s;
+        const std::pair<PadAxis, InputSource::Half> dirs[] = {{y, InputSource::Half::Negative}, {x, InputSource::Half::Negative},
+                                                              {y, InputSource::Half::Positive}, {x, InputSource::Half::Positive}};
+        for (const auto& [axis, half] : dirs)
+            for (const Binding& bd : race.bindings)
+                if (bd.target.kind == PadTarget::Kind::Axis && bd.target.axis == axis && bd.target.half == half &&
+                    bd.source.device.empty() && bd.source.kind == InputSource::Kind::Key) {
+                    std::string k = key_glyph(SDL_Scancode(bd.source.code));
+                    // (Keys shown by name, PageUp and the like, apart: "PageUp/Home".)
+                    if (k.empty()) k = std::string(s.empty() ? "" : "/") + SDL_GetKeyName(SDL_GetKeyFromScancode(SDL_Scancode(bd.source.code), SDL_KMOD_NONE, false));
+                    s += k;
+                    break;
+                }
+        return s.empty() ? g(glyph) : s;
+    };
+    t.text[size_t(Prompt::LStick)] = stick(PadAxis::LX, PadAxis::LY, pf::kLeftStick);
+    t.text[size_t(Prompt::RStick)] = stick(PadAxis::RX, PadAxis::RY, pf::kRightStick);
     return t;
 }
 

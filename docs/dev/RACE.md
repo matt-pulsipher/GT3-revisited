@@ -33,7 +33,7 @@ Code: `src/race/` (engine side) and `src/app/screen_race*.cpp` (the screen; see
 | `race/analyzer.h/.cpp` | The Analyzer (data logger): the logger's sectors, keys and graph from the race's data logger tables, GRAPH / REPLAY screens |
 | `race/ghost.h` | `GhostLap`: the Analyzer's logger ghost (a recorded lap as poses); race ghosts are cars of the exact race (see "Ghost") |
 | `race/photo_camera.h/.cpp` | Photo mode's free camera (ours): the pad's moves, turns and zoom, its range and the road under it, the still time; the motion blur's modes, shutter and samples (`photo_view`, `photo_shutter`, `photo_sample`) |
-| `race/photo_history.h/.cpp` | Photo mode's past: every car's state after each of a replay's last ticks, for shutters longer than one |
+| `race/photo_history.h/.cpp` | Photo mode's past: every car's state after each of a replay's or solo race's last ticks, for shutters longer than one |
 | `race/replay_cameras.h/.cpp` | GT3's replay camera script (GTRC) and the replay director |
 | `race/replay_focus.h/.cpp` | The car the replay cameras follow: battles, TOP / AUTO interest scores |
 | `race/procedural_cameras.h/.cpp`, `race/music_markers.h/.cpp` | View mode 1's procedural cameras; the race music's markers its cuts follow |
@@ -85,7 +85,7 @@ them, then the state.
 | `screen_race_online.cpp` | Online battle glue (field from the grid, events, synchronised start, prediction, ghosting); its state is `RaceScreen::net_` |
 | `screen_race_license.cpp` | Licence tests (the race's judging, medals) and the disc's demonstration runs (DEMO, preview box) |
 | `screen_race_events.cpp` | The pop-ups in the middle of the screen: lap times, split times, gaps, "+N Laps", "Pitting in..." (`lap_events`, `reset_lap_events`) |
-| `screen_race_photo.cpp` | Photo mode (ours, `race/photo_camera.h`): from a paused replay's Select list, a free camera round the frozen moment; once it is still, the picture built from 64 renders across the paused tick (motion blur) |
+| `screen_race_photo.cpp` | Photo mode (ours, `race/photo_camera.h`): from a paused replay's or solo race's Select list, a free camera round the frozen moment; once it is still, the picture built from 64 renders across the paused tick (motion blur) |
 | `screen_race_camera_editor.cpp` | The camera editor (Settings → Cameras, `app/camera_editor.h`): a race frozen 5 s past its start, drawn through the camera being edited; saving it (`make_camera_editor_screen`); the car and course of the last race for it (`remember_editor_scene`) |
 | `screen_race_vr.cpp` | VR builds only: the stereo race (`vr_stereo`, `vr_base`, `render_vr_eyes`); see [VR](VR.md) |
 
@@ -488,8 +488,12 @@ SDL's trigger rumble does nothing there.
   always; licences only with a medal; never the top-speed test; the stored records take no
   part) greys TRY AGAIN out (`retry_locked_`, applied in `open_pause`) until `restart()`.
   Licence and machine-test times join the session best (`best_splits_`) after the check.
-  Select opens our longer list (restart, replays, camera, gearbox); Start also continues (ours).
-  A replay's list (not 2P, online or the Analyzer) has Photo mode (ours, `race/photo_camera.h`,
+  Select opens our longer list (restart, replays, camera, gearbox; "{Select} more options" at the
+  top right of GT3's window says so, `pause_more_allowed`; the song panel moves below the list
+  when the list reaches it); Start also continues (ours). R3 on GT3's window opens photo mode
+  directly (ours; "{R3} photo mode" beside the Select hint), Circle there returning to the window.
+  A replay's list, and an offline solo race's (not 2P, online, the Analyzer, the demonstrations or
+  the Preview: `photo_allowed`; the paused race stands still), has Photo mode (ours, `race/photo_camera.h`,
   screen_race_photo.cpp): the camera leaves the replay's shots (`CameraRig::set_free_view`) and
   flies round the paused moment, within 200 m of the followed car and 0.3 m over the road. The pad
   (its own buttons for the D-pad, L3 and Select: the menus' directions count the left stick too):
@@ -501,7 +505,7 @@ SDL's trigger rumble does nothing there.
   BACK / MENU / SAVE, the crosshair a focus button, a drag on the open screen aiming the view and a
   pinch zooming it, `PhotoCamera::aim`). No HUD, mark or Select list: the crosshair in the
   picture's centre (gone once the photo is finished; on touch it fades with the controls), the
-  camera menu when shown and the legend while the camera moves. The crosshair is a viewfinder in
+  camera menu when shown and the controls' legend (button icons, `{LStick}` / `{RStick}` among them), which hides itself once the photo is finished and nothing has been pressed or moved for 10 s (`kLegendIdleHide`; any input brings it back) and which Start hides / shows (`photo_legend_`; hidden, "{Start} controls" says so at the bottom right). The crosshair is a viewfinder in
   single-point focus: thin rounded brackets round the frame's middle quarter (half its width and
   half its height) and a circle with a cross at its centre; it and
   the grid (thinner, no outline either) fade together. With a controller the camera menu hides by itself once the photo is

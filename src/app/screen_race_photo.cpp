@@ -1,4 +1,4 @@
-// Photo mode (ours, race/photo_camera.h): from a paused replay's Select list, a free camera round
+// Photo mode (ours, race/photo_camera.h): from a paused replay's or offline solo race's Select list, a free camera round
 // the frozen moment. Nothing is simulated meanwhile; Circle goes back to the list, the replay's own
 // camera coming back as it was. The HUD, the mark and the menus are not drawn: the viewfinder
 // (corner brackets and the focus point in the frame's centre), the grid when chosen, the camera menu when shown (Select; touch: MENU) and the controls' legend
@@ -111,7 +111,11 @@ void bracket(SDL_Renderer* r, float x, float y, float sx, float sy, float arm, f
 
 } // namespace
 
-bool RaceScreen::photo_allowed() const { return replaying_ && !two_player_ && !online_ && !logger_mode_; }
+// A replay, or a live solo race paused offline (the race stands still behind the menu); not a
+// split screen, an online race (it goes on), the Analyzer, the demonstrations nor the Preview.
+bool RaceScreen::photo_allowed() const {
+    return (replaying_ || live_view()) && !two_player_ && !online_ && !logger_mode_ && !race_preview_ && !editor_;
+}
 
 render::Vec3 RaceScreen::photo_anchor() const {
     const sim::VehicleState s = field_ && replay_focus_ >= 0 && replay_focus_ < field_->opponents()
@@ -142,7 +146,21 @@ void RaceScreen::open_photo(App& app) {
     photo_buttons_ = app.input().pad(0).buttons; // (a button held on the way in is no press)
     photo_triangle_rolled_ = true;               // (nor its release a back)
     photo_haze_ = camera_.replay_haze(); // (the replay's shot as paused: does it have the heat haze)
-    photo_->begin(camera_.eye(), camera_.view(), camera_.fovy(), photo_anchor());
+    // From an on-board view (a live race's in-car or bumper view, a replay's car mount) the free
+    // camera would start inside the car, whose body it now draws: it starts behind and above the
+    // car instead, looking at it along the view's heading.
+    render::Vec3 eye = camera_.eye();
+    render::Mat4 view = camera_.view();
+    if (camera_.onboard() || camera_.replay_on_board()) {
+        const render::Mat4 inv = render::inverse(view);
+        render::Vec3 fwd{-inv.at(0, 2), 0, -inv.at(2, 2)}; // (the view's heading, level)
+        const float len = render::length(fwd);
+        fwd = len > 1e-3f ? fwd * (1.0f / len) : render::Vec3{0, 0, 1};
+        const render::Vec3 car = photo_anchor();
+        eye = car - fwd * 7.0f + render::Vec3{0, 2.2f, 0};
+        view = render::look_at(eye, car + render::Vec3{0, 0.6f, 0}, {0, 1, 0});
+    }
+    photo_->begin(eye, view, camera_.fovy(), photo_anchor());
     photo_->set_ground([this](float x, float z, float y) -> std::optional<float> {
         if (!track_) return std::nullopt;
         const sim::SurfaceHit h = track_->query().probe(x, z, y);
@@ -263,6 +281,12 @@ void RaceScreen::update_photo(App& app, double dt) {
         close_photo();
         return;
     }
+    // Start: the controls' legend shown or hidden (it also hides itself once the photo is finished
+    // and left alone; any input brings it back).
+    if (pressed(PadButton::Start)) {
+        photo_legend_ = !photo_legend_;
+        photo_input_idle_ = 0;
+    }
     if (pressed(PadButton::L3)) {
         photo_fast_ = !photo_fast_;
         toast(photo_fast_ ? "Fast move on" : "Fast move off");
@@ -343,7 +367,7 @@ RaceScreen::PhotoRender RaceScreen::photo_render() {
 }
 
 void RaceScreen::record_photo_history() {
-    if (!replaying_ || two_player_ || online_ || logger_mode_ || !vehicle_) return;
+    if (!photo_allowed() || !vehicle_) return; // (replays and live solo races: a shutter longer than a tick)
     std::vector<sim::VehicleState> cars{vehicle_->state()};
     if (const RaceField* f = exact_field())
         for (int i = 0; i < f->opponents(); ++i) cars.push_back(f->opponent_state(i));
@@ -413,6 +437,12 @@ void RaceScreen::end_photo_render() {
     photo_shear_ = {};
     render_state_ = photo_state_;
     apply_photo_view();
+}
+
+bool RaceScreen::photo_legend_shown() const {
+    if (!photo_legend_) return false;
+    const bool finished = photo_->still() && view_ && view_->accumulated() >= race::kPhotoSamples;
+    return !finished || photo_input_idle_ < kLegendIdleHide;
 }
 
 bool RaceScreen::spin_blur_on() const { return !(photo_ && photo_->still()); }
@@ -514,7 +544,7 @@ void RaceScreen::render_photo(Ui& ui) {
         const std::vector<std::string> values = photo_menu_values();
         const float mw = 240, x = W / 2 - mw / 2, y = 14;
         ui.fill(x, y, mw, 26 + 18.0f * kPhotoMenuRows, Color{0, 0, 0, 170});
-        ui.text(x + 8, y + 6, "CAMERA MENU   (Select hides)", colors::kAccent);
+        ui.text(x + 8, y + 6, "CAMERA MENU   ({Select} hides)", colors::kAccent);
         for (int i = 0; i < kPhotoMenuRows; ++i) {
             const float ry = y + 24 + float(i) * 18;
             if (i == photo_menu_row_) ui.fill(x + 4, ry - 3, mw - 8, 15, colors::kHighlight);
@@ -522,42 +552,45 @@ void RaceScreen::render_photo(Ui& ui) {
             ui.text(x + 72, ry, "< " + values[size_t(i)] + " >", colors::kText);
         }
     }
-    if (photo_->still()) { // the picture alone, and while it builds a line along its bottom
-        const int n = view_ ? std::min(view_->accumulated(), race::kPhotoSamples) : race::kPhotoSamples;
-        if (n < race::kPhotoSamples) {
-            ui.fill(0, H - 3, W * float(n) / float(race::kPhotoSamples), 3, colors::kAccent);
-            // What this photo took from the crosshair (above the line, left of the touch buttons).
-            std::string what = photo_mode_ == race::PhotoMode::Pan     ? "Panning with the car"
-                               : photo_mode_ == race::PhotoMode::Fixed ? "Fixed to the car"
-                                                                       : "Still camera";
-            if (photo_focus_) {
-                char f[32];
-                std::snprintf(f, sizeof f, ", focus %.1f m", double(*photo_focus_));
-                what += f;
-            }
-            const float w = std::ceil(Ui::text_width(what)) + 12;
-            const float x = touch ? W / 2 - w / 2 : 8;
-            ui.fill(x, H - 22, w, 16, Color{0, 0, 0, 120});
-            ui.text(x + 6, H - 18, what, colors::kText);
-        } else if (!photo_save_ && !touch) { // (not in the saved picture)
-            const char* hint = "Cross save photo";
-            const float w = std::ceil(Ui::text_width(hint)) + 16;
-            ui.fill(W - w - 8, H - 26, w, 18, Color{0, 0, 0, 120});
-            ui.text(W - w, H - 21, hint, colors::kText);
-        }
+    // While the photo builds, a line along the bottom shows how far it has come.
+    const int n = view_ ? std::min(view_->accumulated(), race::kPhotoSamples) : race::kPhotoSamples;
+    const bool building = photo_->still() && n < race::kPhotoSamples;
+    if (building) ui.fill(0, H - 3, W * float(n) / float(race::kPhotoSamples), 3, colors::kAccent);
+    if (photo_legend_shown()) {
+        // The controls' legend (never in the saved picture: that is the 3D picture alone).
+        const std::string status = "PHOTO MODE   " + photo_status();
+        const char* l1 = touch ? "Stick move   Drag aim   Pinch zoom   Hold crosshair focus"
+                               : "{LStick} move ({L3} fast)   {RStick} turn   {L2}/{R2} height   {L1}/{R1} zoom   {Triangle}+{L1}/{R1} roll";
+        const char* l2 = touch ? "UP/DOWN height   ROLL   MENU camera, shutter   SAVE   BACK"
+                               : "Hold {Square} focus   {Select} camera menu   {Cross} save   {Circle} back   {Start} hide this";
+        const float w = std::ceil(std::max({Ui::text_width(l1), Ui::text_width(l2), Ui::text_width(status)})) + 16;
+        const float top = H - (touch ? 128.0f : 66.0f); // (touch: above the stick and the buttons)
+        ui.fill(W / 2 - w / 2, top, w, 54, Color{0, 0, 0, 170});
+        ui.text(W / 2 - w / 2 + 8, top + 5, status, colors::kAccent);
+        ui.text(W / 2 - w / 2 + 8, top + 23, l1, colors::kText);
+        ui.text(W / 2 - w / 2 + 8, top + 41, l2, colors::kText);
         return;
     }
-    const std::string status = "PHOTO MODE   " + photo_status();
-    const char* l1 = touch ? "Stick move   Drag aim   Pinch zoom   Hold crosshair focus"
-                           : "L stick move (L3 fast)   R stick turn   L2/R2 height   L1/R1 zoom   Triangle+L1/R1 roll";
-    const char* l2 = touch ? "UP/DOWN height   ROLL   MENU camera, shutter   SAVE   BACK"
-                           : "Hold Square focus   Select camera menu   Cross save   Circle / Triangle back";
-    const float w = std::ceil(std::max({Ui::text_width(l1), Ui::text_width(l2), Ui::text_width(status)})) + 16;
-    const float top = H - (touch ? 128.0f : 66.0f); // (touch: above the stick and the buttons)
-    ui.fill(W / 2 - w / 2, top, w, 54, Color{0, 0, 0, 170});
-    ui.text(W / 2 - w / 2 + 8, top + 5, status, colors::kAccent);
-    ui.text(W / 2 - w / 2 + 8, top + 23, l1, colors::kText);
-    ui.text(W / 2 - w / 2 + 8, top + 41, l2, colors::kText);
+    if (building) { // what this photo took from the crosshair (above the line)
+        std::string what = photo_mode_ == race::PhotoMode::Pan     ? "Panning with the car"
+                           : photo_mode_ == race::PhotoMode::Fixed ? "Fixed to the car"
+                                                                   : "Still camera";
+        if (photo_focus_) {
+            char f[32];
+            std::snprintf(f, sizeof f, ", focus %.1f m", double(*photo_focus_));
+            what += f;
+        }
+        const float w = std::ceil(Ui::text_width(what)) + 12;
+        const float x = touch ? W / 2 - w / 2 : 8;
+        ui.fill(x, H - 22, w, 16, Color{0, 0, 0, 120});
+        ui.text(x + 6, H - 18, what, colors::kText);
+    }
+    if (touch) return;
+    // Controller: how to bring the legend back, and once finished how to save.
+    const std::string hint = !building && photo_->still() && !photo_save_ ? "{Cross} save photo   {Start} controls" : "{Start} controls";
+    const float w = std::ceil(Ui::text_width(hint)) + 16;
+    ui.fill(W - w - 8, H - 26, w, 18, Color{0, 0, 0, 120});
+    ui.text(W - w, H - 21, hint, colors::kText);
 }
 
 } // namespace gt3r::race_screen

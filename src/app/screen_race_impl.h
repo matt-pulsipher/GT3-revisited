@@ -472,7 +472,7 @@ private:
     static constexpr double kSongShown = 4.0; // seconds a skip while driving shows the new song
     // The race song (RaceMusic::now_playing) at the bottom of the screen: on the pause screen with
     // L1 / R1 to skip (`controls`), or after a skip; nothing with Settings' Song on the pause screen off.
-    void draw_song(Ui& ui, bool controls);
+    void draw_song(Ui& ui, bool controls, float min_top = 0); // `min_top`: its panel no higher (below the Select list)
     void update_course_ambience(App& app);
     // Every car's tyre loops and the followed cars' collision one-shots, each physics step (sound §7.6).
     // One race step of every car's look that runs with the race (CarVisual::step_look: the pod's face animations).
@@ -559,6 +559,9 @@ private:
     void update_pause(App& app, double dt);
     void pause_result(App& app, PauseMenu::Result r);
     void pause_more_choose(App& app); // Select's list: the cursor's item, as Cross
+    // Select opens that list over GT3's pause window: not in a demonstration, the Analyzer, nor a
+    // theater's non-replay run.
+    bool pause_more_allowed() const { return !demo_ && !logger_mode_ && (!theater_ || replaying_); }
     int pause_more_row(const Ui& ui, float x, float y) const;
     // Photo mode (screen_race_photo.cpp): a free camera round a paused replay's moment.
     bool photo_allowed() const;
@@ -1111,6 +1114,9 @@ private:
     double photo_focus_hold_ = 0;  // how long the focus is held now (s)
     double photo_focus_flash_ = 0; // the flashes' time left (s)
     static constexpr double kMenuIdleHide = 5.0; // s: the camera menu hides after the photo, with no input (controller)
+    static constexpr double kLegendIdleHide = 10.0; // s: the controls' legend hides after the photo, with no input
+    bool photo_legend_ = true;     // Start: the controls' legend on (kept between photos)
+    bool photo_legend_shown() const;
     double photo_input_idle_ = 0;  // s since the pad last pressed or moved anything
     race::PhotoMode photo_mode_ = race::PhotoMode::Free; // resolve_photo_follow's
     int photo_target_ = 0;

@@ -1012,6 +1012,7 @@ ReplayBattle RaceScreen::live_battle(App& app) const {
 void RaceScreen::reset_run_state() {
     script_time_ = 0;
     demo_drive_tick_ = 0;
+    photo_history_.clear(); // (photo mode's past: this run's ticks only)
     prev_ = vehicle_->state();
     render_state_ = prev_;
     race_time_ = 0;
