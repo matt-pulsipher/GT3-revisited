@@ -13,11 +13,22 @@ constexpr float kMoreLeft = 100, kMoreTop = 110, kMoreStep = 16;
 
 std::vector<std::string> RaceScreen::pause_items() const {
     const char* exit = from_menu_ ? "Exit to menu" : "Exit to selection";
-    if (replaying_) return {"Resume replay", "Restart replay", "Camera", "Save replay", "Stop replay (drive)", exit};
+    // A Replay Theater replay only plays: no saving (it is a saved file already), no driving,
+    // and its exit goes back to the theater.
+    if (replaying_) {
+        std::vector<std::string> v{"Resume replay", "Restart replay", "Camera"};
+        if (photo_allowed()) v.push_back("Photo mode");
+        if (theater_) v.push_back("Exit to theater");
+        else v.insert(v.end(), {"Save replay", "Stop replay (drive)", exit});
+        return v;
+    }
     // Online the race goes on behind the menu: nothing that restarts, replays or leaves the
     // race's time (retiring returns to the lobby).
     if (online_) return {"Resume", "Camera", "Gearbox", "Retire (back to lobby)"};
-    return {"Resume", "Restart", "Watch replay", "Save replay", "Camera", "Gearbox", exit};
+    std::vector<std::string> v{"Resume", "Restart", "Watch replay", "Save replay", "Camera"};
+    if (photo_allowed()) v.push_back("Photo mode");
+    v.insert(v.end(), {"Gearbox", exit});
+    return v;
 }
 
 // GT3's pause window for this run (presentation §E): time trials,
@@ -71,10 +82,15 @@ void RaceScreen::update_pause(App& app, double dt) {
         return;
     }
     if (!pause_more_) {
-        // Select: our longer list (restart, replays, camera, gearbox, save); not in the
-        // theater (its replays only play) nor in a demonstration.
-        if (m.pressed(PadButton::Select) && !theater_ && !demo_) {
+        // Select: our longer list (restart, replays, camera, gearbox, save); a theater replay
+        // has its own shorter one (pause_items). Not in a demonstration nor the Analyzer.
+        if (m.pressed(PadButton::Select) && pause_more_allowed()) {
             pause_more_ = true, pause_sel_ = 0;
+            return;
+        }
+        // R3 (ours): photo mode straight from GT3's window; Circle there comes back to it.
+        if (m.pressed(PadButton::R3) && photo_allowed()) {
+            open_photo(app);
             return;
         }
         if (!quick_sounds_tried_) {
@@ -145,11 +161,14 @@ void RaceScreen::pause_more_choose(App& app) {
         save_current_replay();
     } else if (it == "Camera") {
         next_view(camera_, 0);
+    } else if (it == "Photo mode") {
+        open_photo(app);
     } else if (it == "Gearbox") {
         controls_.config().automatic = !controls_.config().automatic;
     } else if (it == "Stop replay (drive)") {
         stop_playback();
-    } else if (it == "Exit to selection" || it == "Exit to menu" || it == "Retire (back to lobby)") {
+    } else if (it == "Exit to selection" || it == "Exit to menu" || it == "Exit to theater" ||
+               it == "Retire (back to lobby)") {
         leave(app);
     }
 }
@@ -174,6 +193,7 @@ bool RaceScreen::menu_pointer(App& app) {
         if ((a.kind != K::Hover && a.kind != K::Click) || f.w <= 0 || f.h <= 0) continue;
         const bool tap = a.kind == K::Click;
         const float mx = (a.x - f.x) * 640.0f / f.w, my = 448.0f - (a.y - f.y) * 448.0f / f.h; // menu units, y up
+        if (paused_ && photo_) return false; // (the pad only)
         if (paused_ && replay_opts_open_) {
             const bool vertical = !split_horizontal(app);
             if (tap) replay_opts_.tap(mx, my, vertical);
@@ -249,6 +269,13 @@ void RaceScreen::render_pause(Ui& ui) {
             hud_.draw_pause(ui.renderer(), pause_menu_.cursor(), original_res_ ? &frame_rect_ : nullptr, original_res_);
             online_pause_note(ui);
         }
+        if (pause_more_allowed() || photo_allowed()) { // (ours) our list and photo mode: top right, clear of the window and the song
+            std::string hint = pause_more_allowed() ? "{Select} more options" : "";
+            if (photo_allowed()) hint += hint.empty() ? "{R3} photo mode" : "   {R3} photo mode";
+            const float w = std::ceil(Ui::text_width(hint)) + 16;
+            ui.fill(W - w - 8, 8, w, 18, Color{0, 0, 0, 150});
+            ui.text(W - w, 13, hint, colors::kText);
+        }
         draw_song(ui, true);
         return;
     }
@@ -267,7 +294,7 @@ void RaceScreen::render_pause(Ui& ui) {
         if (s == "Gearbox") s += controls_.config().automatic ? ": AT" : ": MT";
         ui.text(x, y + float(i) * kMoreStep, s, colors::kText);
     }
-    draw_song(ui, true);
+    draw_song(ui, true, y + float(n) * kMoreStep + 18); // (below the list, which grows past the song's own place)
 }
 
 namespace {
@@ -288,7 +315,7 @@ void skip_icon(Ui& ui, float cx, float cy, float h, bool next, Color c) {
 
 } // namespace
 
-void RaceScreen::draw_song(Ui& ui, bool controls) {
+void RaceScreen::draw_song(Ui& ui, bool controls, float min_top) {
     if (!app_ || !app_->show_song()) return;
     const std::optional<RaceMusic::SongInfo> song = music_.now_playing(app_->audio());
     if (!song) return;
@@ -301,7 +328,7 @@ void RaceScreen::draw_song(Ui& ui, bool controls) {
     // Under the pause window (GT3's sit around the middle), clear of the HUD's gauges; after a
     // skip while driving, at the top, under the rear-view mirror's place.
     const float ph = song->artist.empty() ? 22.0f : 32.0f, px = std::floor((W - pw) / 2);
-    const float py = std::floor(controls ? H * 0.58f : H * 0.2f);
+    const float py = std::floor(std::min(std::max(controls ? H * 0.58f : H * 0.2f, min_top), H - ph - 4));
     ui.fill_round(px, py, pw, ph, 6, Color{12, 14, 20, 215});
     ui.frame_round(px, py, pw, ph, 6, 1, Color{255, 255, 255, 40});
     const float mid = py + ph / 2, ty = std::floor(mid - Ui::kChar / 2.0f);

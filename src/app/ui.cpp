@@ -26,7 +26,7 @@ float title_em(int scale) { return Ui::kTitleCap * float(scale) / std::max(ui_fo
 
 constexpr std::string_view kPromptTokens[kPromptCount] = {
     "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select",
-    "Up", "Down", "Left", "Right", "Up/Down", "Left/Right", "Arrows",
+    "Up", "Down", "Left", "Right", "Up/Down", "Left/Right", "Arrows", "LStick", "RStick",
 };
 
 PromptTable& prompt_table() {

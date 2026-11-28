@@ -39,12 +39,13 @@ constexpr Color kOutline{78, 86, 118};
 // the player presses for that pad button on the controller in use (a PlayStation, Xbox or
 // Nintendo pad's button, a keyboard key), from the table App sets every frame
 // (app/button_prompts.h). Tokens are the pad's buttons by the DualShock 2's names, plus
-// {Up/Down}, {Left/Right} and {Arrows} (the four directions). "{Select|Delete}" is a key the
+// {Up/Down}, {Left/Right}, {Arrows} (the four directions), {LStick} and {RStick} (the sticks: the
+// keys bound to their directions while the prompts show the keyboard). "{Select|Delete}" is a key the
 // screen reads itself: Select's prompt, but that key (an SDL scancode name) while the prompts show
 // the keyboard. Other text in braces stays as it is.
 enum class Prompt : u8 {
     Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select,
-    Up, Down, Left, Right, UpDown, LeftRight, Arrows,
+    Up, Down, Left, Right, UpDown, LeftRight, Arrows, LStick, RStick,
     Count
 };
 constexpr size_t kPromptCount = static_cast<size_t>(Prompt::Count);
