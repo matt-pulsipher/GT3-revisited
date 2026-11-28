@@ -902,31 +902,64 @@ private:
 
     // --- pointers on the start, lobby and rules pages ---
 
+    struct MenuTint { Color fill, edge; };
+    static constexpr MenuTint kBlue{{24, 65, 119}, {94, 163, 242}};
+    static constexpr MenuTint kRed{{105, 34, 46}, {241, 112, 125}};
+    static constexpr MenuTint kGreen{{23, 76, 57}, {101, 211, 151}};
+    static constexpr MenuTint kMuted{{32, 43, 61}, {94, 117, 150}};
+    static constexpr Color kLobbyPanel{17, 27, 43}, kLobbyStripe{22, 34, 53}, kLobbyBorder{55, 81, 117};
+
+    static void themed_header(Ui& ui, std::string_view title, std::string_view hint, const MenuTint& tint) {
+        ui.header(title, hint);
+        ui.fill(0, 19, ui.width(), 1, tint.edge);
+    }
+
+    static void lobby_panel(Ui& ui, const UiRect& rect, const MenuTint& tint) {
+        ui.fill_round(rect.x, rect.y, rect.w, rect.h, 5, kLobbyPanel);
+        ui.fill_round(rect.x + 1, rect.y + 1, rect.w - 2, 15, 4, tint.fill);
+        ui.frame_round(rect.x, rect.y, rect.w, rect.h, 5, 1, kLobbyBorder);
+    }
+
     // A row: `label`, then `value` (with "<" ">" buttons around it when `arrows`) and a dim
     // `hint` after it. The row and its arrows go to hits_. `indent`: room after "<" the
     // caller fills (an icon, a paint chip).
     void draw_row(Ui& ui, int r, float y, bool focused, const std::string& label, const std::string& value, bool enabled,
                   bool arrows, float vx, float right, float indent = 0, const std::string& hint = {},
                   Color hint_color = colors::kDim, float left = 20) {
-        if (focused) ui.fill_round(left, y - 3, right - left, 14, 4, colors::kHighlight);
+        const bool lobby = page_ == Page::Lobby;
+        const bool personal = lobby && r >= kCar && r <= kTcs;
+        const MenuTint& tint = (lobby && !personal) || page_ == Page::Start ? kBlue : kRed;
+        if (focused) {
+            ui.fill_round(left, y - 3, right - left, 14, 3, tint.fill);
+            ui.fill(left + 2, y - 1, 2, 10, tint.edge);
+        }
         hits_.add({left, y - 3, right - left, 14}, kHitRow, r);
+        if (lobby && (r == kCpu || r == kGo || r == kKick)) {
+            const MenuTint& action = !enabled ? kMuted : r == kKick || (r == kGo && label == "Cancel start") ? kRed : r == kGo ? kGreen : kBlue;
+            const UiRect button{left + 8, y - 3, vx - left - 13, 14};
+            ui.fill_round(button.x, button.y, button.w, button.h, 3, action.fill);
+            ui.frame_round(button.x, button.y, button.w, button.h, 3, 1, focused ? colors::kText : action.edge);
+        }
         ui.text(left + 16, y, Ui::clip(label, vx - left - 20), !enabled ? colors::kDim : focused ? colors::kAccent : colors::kText);
         const Color vc = enabled ? colors::kText : colors::kDim;
         float x = vx;
         auto arrow = [&](float ax, const char* glyph, int id) {
             const UiRect a{ax - 4, y - 3, 14, 14};
             const bool hot = hovering(pointer_, a);
-            if (hot) ui.fill_round(a.x, a.y, a.w, a.h, 3, colors::kOutline);
+            const bool cpu_step = lobby && r == kCpu;
+            const MenuTint& button = cpu_step ? (id == kHitLeft ? kRed : kGreen) : hot ? tint : kMuted;
+            ui.fill_round(a.x, a.y + 1, a.w - 3, a.h - 2, 3, button.fill);
+            ui.frame_round(a.x, a.y + 1, a.w - 3, a.h - 2, 3, 1, hot || cpu_step ? button.edge : kLobbyBorder);
             ui.text(ax, y, glyph, hot ? colors::kAccent : vc);
             hits_.add(a, id, r);
         };
-        if (arrows) arrow(x, "<", kHitLeft), x += 12;
+        if (arrows) arrow(x, lobby && r == kCpu ? "-" : "<", kHitLeft), x += 12;
         x += indent;
         const float room = right - x - (arrows ? 20 : 6);
         const std::string v = Ui::clip(value, room);
         ui.text(x, y, v, vc);
         x += Ui::text_width(v) + 6;
-        if (arrows) arrow(x, ">", kHitRight), x += 16;
+        if (arrows) arrow(x, lobby && r == kCpu ? "+" : ">", kHitRight), x += 16;
         if (!hint.empty() && x < right - 20) ui.text(x, y, Ui::clip(hint, right - x - 6), hint_color);
     }
 
@@ -1133,7 +1166,7 @@ private:
     enum StartFooter { kFootChoose, kFootBack };
 
     void render_start(Ui& ui) {
-        ui.header("ONLINE BATTLE", "i.LINK Battle over the internet or a LAN");
+        themed_header(ui, "ONLINE BATTLE", "i.LINK Battle over the internet or a LAN", kBlue);
         const char* labels[kStartRows] = {"Create a session",        "Join with a code",       "Host by address (LAN / port forward)",
                                           "Join by address",         "Name",                   "Relay server",
                                           "Stability control (ASM)", "Traction control (TCS)", "Back"};
@@ -1229,7 +1262,7 @@ private:
         kRoster, kCpu, kCourse, kLaps, kGhost, kWear, kRules, kAllowedTires,
         kCar, kColour, kTires, kTuning, kGearbox, kAsm, kTcs, kGo, kKick, kRows
     };
-    static constexpr int kRosterVisible = 14;
+    static constexpr int kRosterVisible = 11;
     static constexpr float kRosterRowH = 14;
     static constexpr UiRect kRosterView{30, 60, 289, kRosterVisible * kRosterRowH};
     float roster_scroll_ = 0;
@@ -1654,7 +1687,7 @@ private:
         float y = kRosterView.y + 3;
         const int end = first + kRosterVisible;
         auto stripe = [&] {
-            if (index % 2) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, colors::kBackground);
+            if (index % 2) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, kLobbyStripe);
         };
         const game::GtData* gd = gt_data();
         for (const net::Player& p : ns.players()) {
@@ -1662,6 +1695,7 @@ private:
             if (index++ < first) continue;
             stripe();
             const bool me = int(p.id) == ns.my_id();
+            if (me) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, kBlue.fill);
             ui.text(33, y, Ui::clip(p.name, 62), me ? colors::kAccent : colors::kText);
             std::string car = p.car;
             for (const Entry& e : cars_)
@@ -1686,7 +1720,9 @@ private:
                         break;
                     }
             const char* st = p.id == 0 ? "HOST" : p.ready ? "Ready" : "Waiting";
-            ui.text(224, y, st, p.id == 0 || p.ready ? colors::kGood : colors::kDim);
+            const bool confirmed = p.id == 0 || p.ready;
+            if (confirmed) ui.fill_round(221, y - 2, Ui::text_width(st) + 6, 13, 3, kGreen.fill);
+            ui.text(224, y, st, confirmed ? Color{187, 250, 211} : colors::kDim);
             if (!me) {
                 net::Link l = ns.link(p.id);
                 if (l.known) {
@@ -1714,7 +1750,7 @@ private:
         if (count > kRosterVisible) {
             const std::string range = std::to_string(first + 1) + "-" +
                 std::to_string(first + kRosterVisible) + " of " + std::to_string(count);
-            draw_row(ui, kRoster, 261, sel_ == kRoster, "Scroll grid", range, true, true, 196, 312, 0, "", colors::kDim, 23);
+            draw_row(ui, kRoster, 219, sel_ == kRoster, "Scroll grid", range, true, true, 196, 312, 0, "", colors::kDim, 23);
         }
     }
 
@@ -1723,7 +1759,7 @@ private:
                            : ns.is_host() ? "Hosting - port " + std::to_string(ns.port())
                                           : "Joined";
         if (!ns.is_host() && ns.rtt_ms() > 0) head += " - ping " + std::to_string(int(ns.rtt_ms())) + " ms";
-        ui.header("ONLINE BATTLE", head);
+        themed_header(ui, "ONLINE BATTLE", head, kBlue);
         // Click the session code to copy it.
         if (ns.via_server()) {
             std::string code = net::format_code(ns.is_host() ? ns.code() : net::normalize_code(code_));
@@ -1733,7 +1769,8 @@ private:
                 const float w = Ui::text_width(code, scale);
                 const UiRect r{Ui::kWidth - 124 - w, 22, w + 108, 20};
                 const bool hot = hovering(pointer_, r);
-                if (hot) ui.fill_round(r.x, r.y, r.w, r.h, 4, colors::kHighlight);
+                ui.fill_round(r.x, r.y, r.w, r.h, 4, hot ? kBlue.fill : kLobbyPanel);
+                ui.frame_round(r.x, r.y, r.w, r.h, 4, 1, hot ? kBlue.edge : kLobbyBorder);
                 ui.text_right(Ui::kWidth - 36 - w, 29, hot ? "Click to copy" : "SESSION CODE", colors::kDim);
                 ui.text_big(Ui::kWidth - 24 - w, 24, code, scale, colors::kAccent);
                 hits_.add(r, kHitCode);
@@ -1746,15 +1783,29 @@ private:
         for (const PickerCourse& e : courses_)
             if (e.label == course) course = e.name;
 
-        ui.fill_round(20, 30, 306, 274, 6, colors::kPanel);
-        ui.fill_round(336, 43, 284, 99, 6, colors::kPanel);
-        ui.fill_round(336, 146, 284, 114, 6, colors::kPanel);
-        ui.fill_round(336, 264, 284, host ? 44 : 30, 6, colors::kPanel);
+        lobby_panel(ui, {20, 30, 306, 278}, kBlue);
+        lobby_panel(ui, {336, 43, 284, 99}, kBlue);
+        lobby_panel(ui, {336, 146, 284, 114}, kRed);
+        lobby_panel(ui, {336, 264, 284, host ? 44.0f : 33.0f}, kBlue);
         render_roster(app, ui, ns);
         ui.text(347, 48, "RACE RULES", colors::kAccent);
-        ui.text_right(609, 48, host ? "Host controls" : "Set by host", colors::kDim);
+        ui.text_right(609, 48, host ? "Host controls" : "Set by host", colors::kText);
         ui.text(347, 151, "YOUR CAR", colors::kAccent);
         ui.text(347, 268, "SESSION", colors::kAccent);
+
+        const UiRect track{28, 235, 284, 39};
+        if (!course.empty()) {
+            const bool hot = host && (sel_ == kCourse || hovering(pointer_, track));
+            ui.fill_round(track.x, track.y, track.w, track.h, 4, hot ? kBlue.fill : kLobbyStripe);
+            ui.frame_round(track.x, track.y, track.w, track.h, 4, 1, hot ? kBlue.edge : kLobbyBorder);
+            const SDL_FRect still{track.x + 3, track.y + 3, 87, track.h - 6};
+            const std::string label = host ? course_label() : ns.course();
+            if (!art_.course_still(app, label, still, true))
+                art_.course_icon(app, label, still);
+            ui.text(127, 242, "COURSE", colors::kDim);
+            ui.text(127, 256, Ui::clip(course, 172), colors::kText);
+            if (host) hits_.add(track, kHitRow, kCourse);
+        }
 
         constexpr float personal_y = 163;
         constexpr float row_height = 14;
@@ -1847,7 +1898,7 @@ private:
         else
             row(kGo, host ? "Start race" : ready ? "Unready" : "Ready",
                 host ? (ns.all_ready() ? "Everyone is ready" : "Waiting for players") :
-                       ready ? "Waiting for host" : "", true, false);
+                       ready ? "Waiting for host" : "", ns.joined() && (!host || ns.all_ready()), false);
         if (host) {
             std::vector<const net::Player*> k = kickable(ns);
             if (k.empty()) row(kKick, "Remove a player", "(nobody else here)", false, false);
@@ -1864,6 +1915,7 @@ private:
             ui.text_center(312, Ui::clip(detail, 600), detail_color);
         footer_actions(ui, "{Up/Down}: choose   {Left/Right}: change   {Cross}: confirm", {{"{Triangle}: leave", kFootLeave}}, hits_,
                        kHitFooter, pointer_);
+        ui.fill(0, ui.height() - 16, ui.width(), 1, kLobbyBorder);
     }
 
     // --- rules page ---
@@ -1937,7 +1989,7 @@ private:
     void render_rules(Ui& ui, const net::Session& ns) {
         const bool host = ns.is_host();
         ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
-        ui.header("CAR RULES", host ? "Which cars may race in your lobby" : "The host sets them");
+        themed_header(ui, "CAR RULES", host ? "Which cars may race in your lobby" : "The host sets them", kRed);
         const game::CarRules r = rules_of(ns);
         ui.text(24, 30, host ? "Every player's car must meet these rules before Ready and the start."
                              : "Your car must meet these rules before you can be ready.",
@@ -2048,7 +2100,7 @@ private:
     void render_tires_page(Ui& ui, const net::Session& ns) {
         const bool host = ns.is_host();
         ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
-        ui.header("ALLOWED TIRES", host ? "Which tires players may choose" : "The host sets them");
+        themed_header(ui, "ALLOWED TIRES", host ? "Which tires players may choose" : "The host sets them", kRed);
         const game::CarRules r = rules_of(ns);
         ui.text(24, 30, r.dirt_course ? "A dirt course: every car races on dirt tires, whatever is chosen here."
                                       : "Every player's car must race on allowed tires before Ready and the start.",
@@ -2238,7 +2290,7 @@ private:
         game::GarageCar real, work;
         if (!gs || !tuning_cars(real, work)) return;
         const Entry& e = cars_[size_t(car_sel_)];
-        ui.header("CAR SETTINGS", entry_name(e));
+        themed_header(ui, "CAR SETTINGS", entry_name(e), kRed);
         const net::Player* me = ns.my_id() >= 0 ? ns.player(u8(ns.my_id())) : nullptr;
         const bool ready = me && me->ready && !ns.is_host();
         ui.text(24, 30, ready ? "You are ready: the car is fixed until you press Ready again."
@@ -2550,7 +2602,7 @@ private:
         if (host) g.set_limit(cpu_limit(ns));
         g.set_texts(host ? "Add / remove CPU cars" : "CPU cars", "Players start", "The players (" + std::to_string(ns.players().size()) + ")");
         ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
-        ui.header("CPU CARS", host ? "Cars the computer drives on the grid's empty places" : "The host chooses them");
+        themed_header(ui, "CPU CARS", host ? "Cars the computer drives on the grid's empty places" : "The host chooses them", kRed);
         clamp_cpu_scroll(g, false);
         float y = kCpuY - cpu_scroll_;
         if (g.rows() == 0) {
@@ -2559,8 +2611,10 @@ private:
         float content = 0;
         for (int r = 0; r < g.rows(); ++r) {
             const UiRect rect{kCpuX, y, kCpuR - kCpuX, g.row_h(r)};
-            if (rect.y >= kCpuY - 0.5f && rect.y + rect.h <= kCpuBottom + 0.5f) // (rows scrolled out of the column: not drawn)
+            if (rect.y >= kCpuY - 0.5f && rect.y + rect.h <= kCpuBottom + 0.5f) {
                 g.render_row(app, ui, r, rect, r == cpu_sel_, {hits_, pointer_, kHitRow, kHitLeft, kHitRight, r});
+                if (r == cpu_sel_) ui.frame_round(rect.x, rect.y, rect.w, rect.h - 2, 4, 1, kRed.edge);
+            }
             y += g.row_h(r);
             content += g.row_h(r);
         }
