@@ -165,6 +165,12 @@ TEST(render_dynamic_scale_ignores_cpu_hitches) {
             d.frame(frame, frame - cpu);
         }
     CHECK(d.scale() <= 0.75f && d.scale() >= 0.6f);
+    // A driver that waits for the GPU partly outside presenting: every frame spends 20 ms there,
+    // over the target, and presents for the rest. Not hitches but the usual frame: judged, the
+    // second waiting on the GPU (40% presenting), the scale stepped down as ever.
+    d.reset(1.0f, 60);
+    for (int i = 0; i < 300; ++i) d.frame(33.3, 13.3);
+    CHECK(d.scale() < 1.0f);
 }
 
 TEST(render_dynamic_scale_is_calm) {

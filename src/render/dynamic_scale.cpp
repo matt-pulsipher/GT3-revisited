@@ -16,6 +16,7 @@ void DynamicScale::reset(float max_scale, float refresh_hz, float start_scale) {
         refresh_ms_ = 1000.0 / refresh_hz;
         target_ms_ = std::ceil(1000.0 / 60.0 / refresh_ms_ - 0.05) * refresh_ms_;
     }
+    usual_outside_ms_ = target_ms_;
 }
 
 float DynamicScale::frame(double frame_ms, double present_ms) {
@@ -27,9 +28,14 @@ float DynamicScale::frame(double frame_ms, double present_ms) {
         return scale_;
     }
     window_ms_ += frame_ms, ++all_frames_;
-    if (frame_ms - std::min(present_ms, frame_ms) > target_ms_) {
-        // The CPU's work alone over the target (a file read, a script, a picture decoded): a
-        // hitch the picture's size has no part in. Not judged, nor paired with the next frame.
+    const double outside = frame_ms - std::min(present_ms, frame_ms); // the frame's time outside presenting
+    const double usual = usual_outside_ms_;
+    usual_outside_ms_ += (outside - usual_outside_ms_) / 16;
+    if (outside > target_ms_ && outside > 2 * usual) {
+        // A hitch: the CPU's work alone over the target, and far over the frames' usual (a file
+        // read, a script, a picture decoded). The picture's size has no part in it: not judged,
+        // nor paired with the next frame. (Frames over the target outside presenting every time
+        // are judged as ever: a driver may wait for the GPU there too.)
         late_ms_ = 0;
     } else {
         judged_ms_ += frame_ms, present_ms_ += present_ms, ++frames_;

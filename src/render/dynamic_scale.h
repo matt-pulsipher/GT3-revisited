@@ -17,10 +17,13 @@
 // Pixel 10 took 25 s). A late frame counts as a miss only if the next one does not make up for
 // it: with the frame rate capped below the display's (Pixels hold games to 60 fps on their
 // 120 Hz screens), frame times wobble around the target, 22 ms then 11 ms, while the average
-// stays on it; a frame really shown a refresh late is not followed by a short one. Only the
-// GPU's time is judged: a frame whose CPU work alone (its time less the presenting) is over the
-// target is a hitch a smaller picture would not help, so it counts neither towards the average
-// nor as a miss, and a second made mostly of them changes nothing.
+// stays on it; a frame really shown a refresh late is not followed by a short one. Hitches are
+// not judged: a frame whose CPU work alone (its time less the presenting) is over the target and
+// over twice the frames' usual is one a smaller picture would not help (a file read, a script),
+// so it counts neither towards the average nor as a miss, and a second made mostly of them
+// changes nothing. Frames that are over the target outside presenting every time are judged
+// as before: some drivers wait for the GPU outside presenting, so a second with at least a
+// quarter of its time presenting still counts as waiting on the GPU.
 
 namespace gt3r::render {
 
@@ -44,6 +47,7 @@ private:
     float max_ = 1, scale_ = 1, before_probe_ = 1;
     double window_ms_ = 0;                   // this window's time, every frame's
     double judged_ms_ = 0, present_ms_ = 0;  // the judged frames' time, and their presenting
+    double usual_outside_ms_ = 0;            // a frame's usual time outside presenting (a running mean)
     int all_frames_ = 0;                     // this window's frames
     int frames_ = 0, missed_ = 0;            // its judged frames; those over a refresh late
     int good_windows_ = 0, probe_after_ = 5; // windows without a miss before a step up
