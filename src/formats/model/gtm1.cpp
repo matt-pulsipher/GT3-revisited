@@ -801,6 +801,29 @@ void overlay_livery(scene::Texture& t, const texture_pack::Image& pic, TemplateT
     t.livery_cover = std::make_shared<const std::vector<u8>>(std::move(cov));
 }
 
+namespace {
+
+// CLAMP's REGION_CLAMP (WMS / WMT 2): the GS reads no texel outside MINU..MAXU (MINV..MAXV), it clamps the
+// coordinate to them. A picture narrower than its power-of-two size (384 texels of 512) has other data past its
+// region in GS memory, which a UV a texel or two past the edge, or the filtering there, would show as a streak of
+// another picture's colours. The texels outside take the region's edge texel.
+void clamp_to_region(scene::Texture& st, const Clamp& c) {
+    const u32 w = st.width, h = st.height;
+    if (st.rgba.size() != size_t(w) * h) return;
+    if (c.wms == 2 && c.minu <= c.maxu && c.maxu < w && (c.minu > 0 || c.maxu + 1 < w))
+        for (u32 y = 0; y < h; ++y) {
+            u32* row = st.rgba.data() + size_t(y) * w;
+            std::fill(row, row + c.minu, row[c.minu]);
+            std::fill(row + c.maxu + 1, row + w, row[c.maxu]);
+        }
+    if (c.wmt == 2 && c.minv <= c.maxv && c.maxv < h && (c.minv > 0 || c.maxv + 1 < h)) {
+        for (u32 y = 0; y < c.minv; ++y) std::copy_n(st.rgba.data() + size_t(c.minv) * w, w, st.rgba.data() + size_t(y) * w);
+        for (u32 y = c.maxv + 1; y < h; ++y) std::copy_n(st.rgba.data() + size_t(c.maxv) * w, w, st.rgba.data() + size_t(y) * w);
+    }
+}
+
+} // namespace
+
 int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const std::string& prefix, int paint,
                        ClutTextures* clut, bool use_pack, const ComputedPaint* computed, const texture_pack::Pack* livery,
                        bool gs_mip_levels) {
@@ -878,6 +901,7 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
             if (const std::vector<u32>* px = c.rgba(r); px && px->size() == out[size_t(first) + r].rgba.size())
                 out[size_t(first) + r].rgba = *px;
     }
+    std::vector<bool> replaced(t.textures.size(), false); // by the pack or the livery
     // Texture pack pictures, keyed by the textures as decoded so far. A replaced texture no
     // longer follows its CLUT animations.
     if (use_pack && texture_pack::current_pack())
@@ -887,6 +911,7 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
             if (!r) continue;
             st.width = r->width, st.height = r->height, st.rgba = r->rgba, st.nearest = false, st.no_mips = false;
             c.erase(u32(i - size_t(first)));
+            replaced[i - size_t(first)] = true;
         }
     // The livery's pictures over the paint (and the pack's picture). A covered texture no longer animates.
     if (livery)
@@ -896,7 +921,11 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
                 overlay_livery(out[size_t(first) + i], *pic, {livery_templates[i].data(), t0.width(), t0.height()});
                 out[size_t(first) + i].no_mips = false; // (a picture, often finer than the disc's texture)
                 c.erase(u32(i));
+                replaced[i] = true;
             }
+    // The region clamps, after the pack's and the livery's keys were taken from the texels as decoded.
+    for (size_t i = 0; i < t.textures.size(); ++i)
+        if (!replaced[i]) clamp_to_region(out[size_t(first) + i], t.textures[i].clamp);
     if (clut && !c.empty()) *clut = std::move(c);
     return first;
 }

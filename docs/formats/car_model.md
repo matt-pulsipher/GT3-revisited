@@ -524,7 +524,10 @@ paint (glass, lamps) have the same entry in every variant. `carcolor.db`
 takes a colour *index* (`CarModelOptions::paint`, `gt3tool model --paint=N`).
 
 The decoder always decodes the full power-of-two size because the UVs address
-the whole texture, not the REGION_CLAMP rectangle.
+the whole texture, not the REGION_CLAMP rectangle. Outside that rectangle the
+texels take its edge texel, as the GS clamps the coordinate there: past it in
+GS memory lies another picture, which a UV a texel past the edge would show
+(the white Alto Works Sports Limited's roof: black stripes).
 
 ## Coordinate system
 
