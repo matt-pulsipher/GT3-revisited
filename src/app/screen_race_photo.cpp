@@ -181,7 +181,7 @@ void RaceScreen::close_photo() {
     camera_.clear_free_view();
     photo_.reset();
     if (app_) app_->hold_render_scale(false);
-    if (view_) view_->reset_accumulation();
+    if (view_) view_->release_accumulation(); // (its picture-sized target too: phones' memory)
     LOG_INFO("Photo mode: off");
 }
 
@@ -368,10 +368,11 @@ RaceScreen::PhotoRender RaceScreen::photo_render() {
 
 void RaceScreen::record_photo_history() {
     if (!photo_allowed() || !vehicle_) return; // (replays and live solo races: a shutter longer than a tick)
-    std::vector<sim::VehicleState> cars{vehicle_->state()};
+    photo_cars_.clear(); // (kept between ticks: no allocation once warm)
+    photo_cars_.push_back(vehicle_->state());
     if (const RaceField* f = exact_field())
-        for (int i = 0; i < f->opponents(); ++i) cars.push_back(f->opponent_state(i));
-    photo_history_.push(photo_ticks_++, std::move(cars));
+        for (int i = 0; i < f->opponents(); ++i) photo_cars_.push_back(f->opponent_state(i));
+    photo_history_.push(photo_ticks_++, photo_cars_);
 }
 
 sim::VehicleState RaceScreen::photo_car_at(int car, float t) const {

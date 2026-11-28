@@ -473,6 +473,8 @@ public:
     // Photo mode (DrawOptions::accumulate): the pictures in the running mean, and a new mean.
     int accumulated() const { return accum_count_; }
     void reset_accumulation() { accum_count_ = 0; }
+    // A new mean and its target freed (photo mode closed: a picture-sized texture off the GPU).
+    void release_accumulation();
     // The last picture drawn, at its own size (pixel_width x pixel_height, before any halving for
     // the screen), read back from the GPU: RGBA texels (alpha 255), top row first. Waits for the
     // GPU. False when there is none or the read fails.

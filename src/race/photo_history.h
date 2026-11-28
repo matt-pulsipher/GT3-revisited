@@ -14,7 +14,7 @@
 #include "base/bytes.h"
 #include "race/interp.h"
 
-#include <deque>
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -24,11 +24,11 @@ class PhotoHistory {
 public:
     static constexpr int kStates = 12; // the newest and the 11 before it
 
-    void clear() { states_.clear(); }
-    // The cars after tick `tick`.
-    void push(u32 tick, std::vector<sim::VehicleState> cars);
+    void clear() { count_ = 0; }
+    // The cars after tick `tick` (copied into a kept slot: once warm, no allocation per tick).
+    void push(u32 tick, const std::vector<sim::VehicleState>& cars);
     // How far back it reaches (ticks before the newest state; 0 with one state, -1 with none).
-    int span() const { return int(states_.size()) - 1; }
+    int span() const { return int(count_) - 1; }
     // Car `car` at time `t` (clamped to the past kept); none without a state of it.
     std::optional<sim::VehicleState> at(size_t car, float t) const;
 
@@ -37,7 +37,10 @@ private:
         u32 tick = 0;
         std::vector<sim::VehicleState> cars;
     };
-    std::deque<Tick> states_; // oldest first
+    // A ring of kStates slots: count_ of them in use, the oldest at first_.
+    std::array<Tick, kStates> ring_;
+    size_t first_ = 0, count_ = 0;
+    const Tick& state(size_t i) const { return ring_[(first_ + i) % kStates]; } // i from the oldest
 };
 
 } // namespace gt3r::race

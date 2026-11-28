@@ -1094,7 +1094,8 @@ private:
     sim::VehicleState photo_state_;
     std::optional<float> alpha_at_;   // frame_alpha's override while a photo render draws
     bool photo_save_ = false;         // Cross pressed: the photo is saved once it is finished
-    race::PhotoHistory photo_history_; // the replay's last ticks (a shutter longer than one)
+    race::PhotoHistory photo_history_; // the replay's or race's last ticks (a shutter longer than one)
+    std::vector<sim::VehicleState> photo_cars_; // record_photo_history's, kept between ticks
     u32 photo_ticks_ = 0;             // ticks pushed into it
     std::optional<float> photo_time_; // the photo render drawing now: its time
     u16 photo_buttons_ = 0;           // the pad's buttons last frame (the D-pad's presses)

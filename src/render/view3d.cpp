@@ -889,6 +889,11 @@ bool View3D::ensure_post(SDL_GPUTexture** t) {
     return *t != nullptr;
 }
 
+void View3D::release_accumulation() {
+    accum_count_ = 0;
+    if (accum_) SDL_ReleaseGPUTexture(ctx_.device(), accum_), accum_ = nullptr;
+}
+
 // Photo mode's running mean (DrawOptions::accumulate), target-sized as the post-process pictures.
 bool View3D::ensure_accum() {
     if (accum_) return true;
