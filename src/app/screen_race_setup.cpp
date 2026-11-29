@@ -941,6 +941,7 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
         std::string model;
         int paint = 0;
         CarBodyMod bm;
+        std::string mod_car; // a mod car's label: its own tyre sizes and track place the wheels
         race::KeptModels<CarVisual>::Key key;
     };
     std::vector<Opponent> opponents;
@@ -957,7 +958,7 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
         std::string l = f.opponent_label(i), base = db_.car(l) ? l : "";
         if (base.empty())
             if (const data::CarVariant* cv = db_.variant(l)) base = cv->car;
-        if (db_.mod_car(base)) o.bm = body_mod_for_car(db_, base, o.paint, car_scene());
+        if (db_.mod_car(base)) o.bm = body_mod_for_car(db_, base, o.paint, car_scene()), o.mod_car = base;
         // Online: another player's garage car on its fitted wheels (a mod wheel's when installed here; else its own).
         if (online_ && size_t(i) < net_.wheel.size() && !net_.wheel[size_t(i)].empty()) {
             const bool here = app.vfs()->exists("wheel/" + net_.wheel[size_t(i)]);
@@ -965,7 +966,7 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
             LOG_INFO("Online: %s's car on wheels %s%s", net_.names[size_t(i)].c_str(), net_.wheel[size_t(i)].c_str(),
                      here ? "" : " (not here: its own)");
         }
-        o.key = {(o.bm.paint_key.empty() ? o.model : base) + (o.bm.wheel.empty() ? "" : "/" + o.bm.wheel), o.paint};
+        o.key = {(o.mod_car.empty() ? o.model : base) + (o.bm.wheel.empty() ? "" : "/" + o.bm.wheel), o.paint};
         keys.insert(o.key);
     }
     // The last build's models this field draws again (the others let go before any is built), each starting its looks
@@ -1010,7 +1011,9 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
         if (!f || f->empty()) return;
         try {
             WheelSpec ws;
-            if (auto w = wheel_spec_from_database(db_, o.model)) ws = *w;
+            // (A mod car shares its donor's model: the model's disc car has the donor's tyres and track.)
+            if (auto w = o.mod_car.empty() ? wheel_spec_from_database(db_, o.model) : wheel_spec_for_car(db_, o.mod_car))
+                ws = *w;
             std::unique_lock lock(disc);
             const ShowroomFiles sh = read_showroom(app, o.model, wf ? o.bm.wheel : "");
             lock.unlock();
