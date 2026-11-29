@@ -11,14 +11,23 @@
 #include "formats/menu/pmb.h"
 #include "formats/text/mltx.h"
 #include "menu/flow/game_flow.h"
+#include "menu/flow/gt_mode_hooks.h"
 #include "menu/flow/menu_controller.h"
 #include "menu/flow/menu_set.h"
 #include "vfs/vfs.h"
 
+#include <SDL3/SDL_log.h>
+
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <set>
+#include <stdexcept>
+#include <thread>
 
 using namespace gt3r;
 using namespace gt3r::menu;
@@ -1088,4 +1097,218 @@ TEST(menu_flow_key_config_button) {
     flow_press(f, MenuKey::Cancel);
     CHECK(f.controller()->page_name() == "option");
     CHECK(!f.take_controller_settings());
+}
+
+namespace {
+
+// Two controls that switch to each other, as the title and the options menu do: the title's button ("gt_mode",
+// page "root") opens "option" (whose page imports "status", pmb 2), and the options page's button goes back.
+std::map<std::string, Bytes> switching_files() {
+    auto button = [](const char* name) {
+        SynElement e = el(name, 216, 200, 200, 24, 40);
+        e.flags = 0x1E;
+        e.text = name;
+        e.has_alt = true;
+        return e;
+    };
+    SynItem to_option{"to_option", "", "", "go_option", "", -1, 2, {}}; // finishes the menu
+    SynItem to_title{"to_title", "", "", "", "", -1, 3, {}};            // goes back: leaves it
+    SynPage root{"root", {button("to_option")}, {{"defaultLayer", {}}}};
+    SynPage option{"option", {button("to_title")}, {{"defaultLayer", {}}}};
+    SynPage status{"status", {}, {{"defaultLayer", {el("bar", 0, 400, 640, 48, 50)}}}};
+    std::map<std::string, Bytes> files;
+    files["menu/gt_mode.mbl"] = write_mbl({{"root", 1, 0x1E0, "", "", "", {to_option}}});
+    files["menu/US/gt_mode1.pmb"] = write_pmb({root});
+    files["menu/option.mbl"] =
+        write_mbl({{"option", 1, 0x1E0, "status", "", "", {to_title}}, {"status", 2, 0x168, "", "", "", {}}});
+    files["menu/US/option1.pmb"] = write_pmb({option});
+    files["menu/US/option2.pmb"] = write_pmb({status});
+    return files;
+}
+
+// The menus without the game's hooks and patches (other tests install them for the whole run).
+struct PlainMenus {
+    GtModeHooks hooks = gt_mode_hooks();
+    MenuPatches patches = menu_patches();
+    PlainMenus() {
+        set_gt_mode_hooks({});
+        menu_patches() = {};
+    }
+    ~PlainMenus() {
+        set_gt_mode_hooks(std::move(hooks));
+        menu_patches() = std::move(patches);
+    }
+};
+
+// Counts the reads of each path (from any thread) and can be waited on.
+struct ReadLog {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::map<std::string, int> reads;
+    std::map<std::string, std::thread::id> readers; // the last one's
+    std::thread::id reader(const std::string& path) {
+        std::lock_guard lock(mutex);
+        return readers[path];
+    }
+    int count(const std::string& path) {
+        std::lock_guard lock(mutex);
+        return reads[path];
+    }
+    bool wait_for(const std::string& path) {
+        std::unique_lock lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(10), [&] { return reads[path] > 0; });
+    }
+};
+
+FileReader logged_reader(std::map<std::string, Bytes> files, std::shared_ptr<ReadLog> log) {
+    return [read = map_reader(std::move(files)), log](const std::string& p) {
+        std::optional<Bytes> data = read(p);
+        {
+            std::lock_guard lock(log->mutex);
+            ++log->reads[p];
+            log->readers[p] = std::this_thread::get_id();
+        }
+        log->changed.notify_all();
+        return data;
+    };
+}
+
+// The warnings logged while it lives (from any thread).
+struct Warnings {
+    std::mutex mutex;
+    std::vector<std::string> lines;
+    SDL_LogOutputFunction was = nullptr;
+    void* was_data = nullptr;
+    Warnings() {
+        SDL_GetLogOutputFunction(&was, &was_data);
+        SDL_SetLogOutputFunction(
+            [](void* self, int, SDL_LogPriority p, const char* text) {
+                auto* w = static_cast<Warnings*>(self);
+                std::lock_guard lock(w->mutex);
+                if (p == SDL_LOG_PRIORITY_WARN) w->lines.emplace_back(text);
+            },
+            this);
+    }
+    ~Warnings() { SDL_SetLogOutputFunction(was, was_data); }
+    int count(const std::string& part) {
+        std::lock_guard lock(mutex);
+        return int(std::count_if(lines.begin(), lines.end(),
+                                 [&](const std::string& l) { return l.find(part) != std::string::npos; }));
+    }
+};
+
+// The flow on the title, ready for input.
+void open_title(GameFlow& f, IniDocument& cfg) {
+    f.set_options(&cfg, [] {});
+    f.debug_open("gt_mode", "root");
+    flow_settle(f);
+}
+
+// Presses the page's button and runs frames until the control switch it asks for has started, no further.
+bool start_switch(GameFlow& f) {
+    f.tick(key_bit(MenuKey::Confirm));
+    for (int i = 0; i < 200 && !f.switching(); ++i) f.tick(0);
+    return f.switching();
+}
+
+} // namespace
+
+TEST(menu_flow_switch_reads_ahead_during_the_fade) {
+    PlainMenus plain;
+    auto log = std::make_shared<ReadLog>();
+    const FileReader files = logged_reader(switching_files(), log);
+    IniDocument cfg;
+    GameFlow f(
+        [&](const std::string& p) { // (the second pmb is slow: still being read on the switch's last frame)
+            if (p == "menu/US/option2.pmb") std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            return files(p);
+        },
+        "US");
+    open_title(f, cfg);
+    CHECK(start_switch(f));
+    // No further frame: the first pmb the next page draws from is read already, on another thread.
+    CHECK(log->wait_for("menu/US/option1.pmb"));
+    CHECK(log->reader("menu/US/option1.pmb") != std::this_thread::get_id());
+    CHECK(f.switching() && f.control() == "gt_mode");
+    flow_settle(f); // the last frame waits for the other one (the import page's)
+    CHECK(f.control() == "option" && f.controller()->page_name() == "option" && f.controller()->has_page());
+    CHECK(log->count("menu/option.mbl") == 1);
+    CHECK(log->count("menu/US/option1.pmb") == 1 && log->count("menu/US/option2.pmb") == 1);
+    CHECK(log->reader("menu/US/option2.pmb") != std::this_thread::get_id()); // (read ahead too)
+    // Back to a control whose layouts are kept: nothing is read again.
+    CHECK(start_switch(f));
+    flow_settle(f);
+    CHECK(f.control() == "gt_mode" && f.controller()->has_page());
+    CHECK(log->count("menu/gt_mode.mbl") == 1 && log->count("menu/US/gt_mode1.pmb") == 1);
+}
+
+TEST(menu_flow_switch_leaves_failures_as_before) {
+    PlainMenus plain;
+    // A layout that is missing or broken is reported once, and the control opens without its page.
+    for (const bool missing : {true, false}) {
+        std::map<std::string, Bytes> files = switching_files();
+        if (missing) files.erase("menu/US/option1.pmb");
+        else files["menu/US/option1.pmb"] = Bytes{1, 2, 3};
+        IniDocument cfg;
+        GameFlow f(map_reader(std::move(files)), "US");
+        open_title(f, cfg);
+        Warnings warnings;
+        CHECK(start_switch(f));
+        flow_settle(f);
+        CHECK(f.control() == "option" && !f.controller()->has_page());
+        CHECK(warnings.count(missing ? "cannot load [menu/US/option1.pmb]" : "menu: menu/US/option1.pmb:") == 1);
+    }
+    // A set that cannot be loaded does not fail the switch's start: its last frame fails, opening it.
+    std::map<std::string, Bytes> files = switching_files();
+    files.erase("menu/option.mbl");
+    IniDocument cfg;
+    GameFlow f(map_reader(std::move(files)), "US");
+    open_title(f, cfg);
+    CHECK(start_switch(f));
+    bool threw = false;
+    try {
+        flow_settle(f);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+TEST(menu_flow_switch_patches_layouts_on_the_menu_thread) {
+    PlainMenus plain;
+    const std::thread::id here = std::this_thread::get_id();
+    std::atomic<int> elsewhere{0};
+    std::multiset<std::string> patched;
+    menu_patches().layout = [&](const std::string& set, int pmb, const FileReader&, MenuScene&) {
+        if (std::this_thread::get_id() != here) ++elsewhere;
+        else patched.insert(set + std::to_string(pmb));
+    };
+    IniDocument cfg;
+    GameFlow f(map_reader(switching_files()), "US");
+    open_title(f, cfg);
+    for (int i = 0; i < 3; ++i) { // to the options, back, and to them again
+        CHECK(start_switch(f));
+        flow_settle(f);
+    }
+    CHECK(elsewhere == 0);
+    CHECK(patched.count("gt_mode1") == 1 && patched.count("option1") == 1 && patched.count("option2") == 1);
+}
+
+TEST(menu_flow_switch_waits_for_its_read_when_the_menu_goes) {
+    PlainMenus plain;
+    std::atomic<int> read_through{0};
+    const FileReader files = map_reader(switching_files());
+    auto slow = [&](const std::string& p) {
+        if (p == "menu/US/option1.pmb") std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        std::optional<Bytes> data = files(p);
+        if (p == "menu/US/option2.pmb") ++read_through;
+        return data;
+    };
+    IniDocument cfg;
+    {
+        GameFlow f(slow, "US");
+        open_title(f, cfg);
+        CHECK(start_switch(f));
+    }
+    CHECK(read_through == 1);
 }

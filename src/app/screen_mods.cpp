@@ -135,7 +135,9 @@ public:
     void start(Kind kind, const Vfs& vfs, std::string dir, std::string pack, std::string mod_name) {
         kind_ = kind;
         dir_ = dir;
-        thread_ = std::thread([this, &vfs, dir = std::move(dir), pack = std::move(pack), mod_name = std::move(mod_name)] {
+        // (keep: the Vfs, and its disc, outlive a disc opened while the thread reads them)
+        thread_ = std::thread([this, &vfs, keep = vfs.weak_from_this().lock(), dir = std::move(dir),
+                               pack = std::move(pack), mod_name = std::move(mod_name)] {
             run(vfs, dir, pack, mod_name);
             done_.store(true, std::memory_order_release);
         });

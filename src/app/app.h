@@ -290,8 +290,10 @@ private:
     std::unique_ptr<Ui> ui_;
     std::unique_ptr<InputManager> input_;
     std::unique_ptr<AudioEngine> audio_;
-    std::unique_ptr<Disc> disc_;
-    std::unique_ptr<Vfs> vfs_;
+    // Shared with what reads them on other threads (menu readers, disc streams, the texture export:
+    // vfs/vfs.h): a disc closed while one is still read lasts until its reader goes.
+    std::shared_ptr<Disc> disc_;
+    std::shared_ptr<Vfs> vfs_;
     IniDocument config_;
     std::string data_dir_;
     std::string config_path_;
