@@ -53,17 +53,23 @@ void Pcsx2Index::add_file(const std::string& path, ByteSpan data) {
     Tex1 set;
     for_each_texture(path, data, [&](const FileTexture& ft) {
         if (ft.set.data() != parsed_at) set = Tex1::parse(ft.set), parsed_at = ft.set.data();
-        const scene::Texture& t = *ft.texture;
-        Match m;
-        m.key = ft.key, m.path = path, m.name = ft.name, m.width = t.width, m.height = t.height;
-        m.part = {0, 0, t.width, t.height};
-        by_part_.emplace(ft.key, m); // PCSX2 dumps a texture without a region whole
-        const Tex1::Region r = set.region(ft.index);
-        if (r.x + r.width > t.width || r.y + r.height > t.height || (r.width == t.width && r.height == t.height)) return;
-        m.part = r;
-        const std::vector<u32> px = cut(t, r);
-        by_part_.emplace(key_of(r.width, r.height, px.data()), m);
+        add(path, ft, set);
     });
+}
+
+void Pcsx2Index::add_texture(const std::string& path, const FileTexture& ft) { add(path, ft, Tex1::parse(ft.set)); }
+
+void Pcsx2Index::add(const std::string& path, const FileTexture& ft, const Tex1& set) {
+    const scene::Texture& t = *ft.texture;
+    Match m;
+    m.key = ft.key, m.path = path, m.name = ft.name, m.width = t.width, m.height = t.height;
+    m.part = {0, 0, t.width, t.height};
+    by_part_.emplace(ft.key, m); // PCSX2 dumps a texture without a region whole
+    const Tex1::Region r = set.region(ft.index);
+    if (r.x + r.width > t.width || r.y + r.height > t.height || (r.width == t.width && r.height == t.height)) return;
+    m.part = r;
+    const std::vector<u32> px = cut(t, r);
+    by_part_.emplace(key_of(r.width, r.height, px.data()), m);
 }
 
 std::string pcsx2_serial(const std::string& serial) {
@@ -99,6 +105,16 @@ std::optional<Pcsx2Index::Match> Pcsx2Index::find(u32 width, u32 height, const s
 Pcsx2Import import_pcsx2_pack(const std::string& pack, const Pcsx2Index& index, const std::string& textures_dir,
                               const std::function<std::optional<Bytes>(const std::string&)>& read,
                               const std::function<void(size_t, size_t)>& progress) {
+    return import_pcsx2_pack(
+        pack, index, textures_dir,
+        [&read](const std::string& path, const std::function<void(const FileTexture&)>& each) {
+            if (std::optional<Bytes> d = read(path)) for_each_texture(path, *d, each);
+        },
+        progress);
+}
+
+Pcsx2Import import_pcsx2_pack(const std::string& pack, const Pcsx2Index& index, const std::string& textures_dir,
+                              const TexturesOf& textures_of, const std::function<void(size_t, size_t)>& progress) {
     Pcsx2Import out;
     std::vector<std::pair<std::string, std::string>> dumps, pictures;
     files_in(pack + "/dumps", 0, dumps);
@@ -146,8 +162,7 @@ Pcsx2Import import_pcsx2_pack(const std::string& pack, const Pcsx2Index& index, 
             if (whole_path != m->path) {
                 whole.clear();
                 whole_path = m->path;
-                if (std::optional<Bytes> d = read(m->path))
-                    for_each_texture(m->path, *d, [&](const FileTexture& ft) { whole[ft.name] = *ft.texture; });
+                textures_of(m->path, [&](const FileTexture& ft) { whole[ft.name] = *ft.texture; });
             }
             auto w = whole.find(m->name);
             if (w == whole.end()) {
