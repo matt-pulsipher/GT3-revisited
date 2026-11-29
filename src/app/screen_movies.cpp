@@ -268,7 +268,10 @@ public:
                 player_.set_audio_device(app.audio().output_device_id());
                 if (opt_.loop) {
                     std::string path = path_;
-                    player_.start_loop([vfs, path] { return video::open_movie(*vfs, path); }, volume);
+                    // (keep: the Vfs, and its disc, outlive a disc opened meanwhile)
+                    player_.start_loop([vfs, keep = vfs->weak_from_this().lock(), path] {
+                        return video::open_movie(*vfs, path);
+                    }, volume);
                 } else {
                     player_.start(video::open_movie(*vfs, path_), volume);
                 }

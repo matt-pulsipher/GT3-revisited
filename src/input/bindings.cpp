@@ -632,6 +632,22 @@ Profile make_race_preset(std::string_view layout, std::string_view device_preset
     return p;
 }
 
+namespace {
+MenuRaceCopy& menu_race_copy_set() {
+    static MenuRaceCopy copy;
+    return copy;
+}
+} // namespace
+
+void set_menu_race_copy(MenuRaceCopy copy) { menu_race_copy_set() = std::move(copy); }
+
+std::vector<Binding> menu_race_copy(const Binding& menu) {
+    if (const MenuRaceCopy& copy = menu_race_copy_set()) return copy(menu);
+    Binding b = menu;
+    if (b.target.kind == PadTarget::Kind::Button && b.target.button == PadButton::R3) b.target.button = PadButton::L1;
+    return {b};
+}
+
 std::string_view race_action_name(const PadTarget& t) {
     if (t.kind == PadTarget::Kind::Axis) {
         using H = InputSource::Half;
@@ -956,14 +972,16 @@ void PlayerBindings::begin_custom(DeviceKind kind, bool race) {
     Profile keys = set(kind, race, BindingSet::Keyboard);
     std::optional<Profile> controller;
     if (kind != DeviceKind::Keyboard) controller = set(kind, race, BindingSet::Controller);
-    // Under "gt3" the menu's R3 looks back in races (race::look_back_held): the copies keep it there.
+    // Under "gt3" the menu's bindings, each as the race reads it (menu_race_copy).
     if (race && race_layout == "gt3") {
-        auto keep_look_back = [](Profile& p) {
-            for (Binding& b : p.bindings)
-                if (b.target.kind == PadTarget::Kind::Button && b.target.button == PadButton::R3) b.target.button = PadButton::L1;
+        auto as_race = [](Profile& p) {
+            std::vector<Binding> out;
+            for (const Binding& b : p.bindings)
+                for (Binding& r : menu_race_copy(b)) out.push_back(std::move(r));
+            p.bindings = std::move(out);
         };
-        keep_look_back(keys);
-        if (controller) keep_look_back(*controller);
+        as_race(keys);
+        if (controller) as_race(*controller);
     }
     keys.name = "custom";
     slot(kind, race, BindingSet::Keyboard) = std::move(keys);

@@ -3,6 +3,7 @@
 #include "input/virtual_pad.h"
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -133,6 +134,14 @@ Profile make_race_preset(std::string_view layout, std::string_view device_preset
 const std::vector<std::string_view>& race_layout_names();
 // The race action a race-pad button / axis stands for ("Accelerate" for Cross); empty = unused.
 std::string_view race_action_name(const PadTarget& target);
+// Under "gt3" the race reads the menu pad, and an edit of a race control makes the custom race sets
+// from the menu's (PlayerBindings::begin_custom). Each menu binding becomes the race bindings this
+// gives, so every input keeps what it did in races. GT3's, the default: R3's go to L1 (R3 looks back
+// as L1 does, race::look_back_held), the others as they are. An app whose original race reads the
+// menu buttons otherwise sets its own; an empty function puts GT3's back.
+using MenuRaceCopy = std::function<std::vector<Binding>(const Binding& menu)>;
+void set_menu_race_copy(MenuRaceCopy copy);
+std::vector<Binding> menu_race_copy(const Binding& menu);
 
 // A connected device as tags know it: its name, and its serial number and USB port path when the
 // system reports them (empty otherwise).

@@ -24,6 +24,7 @@
 #include "menu/flow/theater_page.h"
 #include "race/custom_music.h"
 
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -457,6 +458,17 @@ private:
     void start_attract_demo();
     bool show_presentation();  // opens the next one; false when none
     void after_game();         // presentations, then the next round or the menu
+
+    // The next control's layouts (the pmbs its page and import page draw from), read and decoded on a
+    // thread while the Fadeout runs. Its last frame waits for them and hands them to the set, where the
+    // layout patches run. Last member: destroying the flow waits for the thread before anything else.
+    struct Prepared {
+        std::string set;
+        std::vector<std::pair<int, std::unique_ptr<MenuScene>>> scenes;
+    };
+    std::future<Prepared> prepare_;
+    void prepare(const std::string& set, const std::string& page);
+    void take_prepared();
 };
 
 } // namespace gt3r::menu::flow
