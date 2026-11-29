@@ -601,6 +601,13 @@ public:
             if (c.ev.on) LOG_INFO("Race (exact): %s is an electric mod car: the electric drive", v.label.c_str());
             v.setup = exact_setup(c);
             v.facts = exact_facts(c);
+            if (size_t(i) < rs.entries.size()) { // the sound its fitted parts give (issue 541)
+                const ex::Equipment& eq = rs.entries[size_t(i)].eq;
+                using T = data::TableId;
+                const data::CarDatabase::EngineSound es =
+                    db.engine_sound(eq.part[size_t(T::Engine)], eq.part[size_t(T::Muffler)], eq.part[size_t(T::TurbineKit)]);
+                v.facts.sound_id = es.id, v.facts.sound_variant = es.variant, v.facts.sound_dir = es.dir;
+            }
             exact_state(c, v.setup, v.state, &race_->inputs().later.moods);
             exact_telemetry(c, wear_on_, 0, v.tel);
             v.prev = v.state;
