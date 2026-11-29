@@ -620,13 +620,13 @@ machine test, replays or the attract demo.
 
 A race launched from the menus (or online) first shows the loading picture
 (`RaceScreen::render_loading`; the menu side is `menus.md` §6): the menu's last
-frame with the transition the menu left with still running on it, in the centered
-4:3 rectangle over black. It is drawn on every frame, the set-up and then the
+frame with the transition the menu left with still running on it, covered with
+black (`menus.md` §6), in the centered 4:3 rectangle over black. It is drawn on every frame, the set-up and then the
 course and cars being loaded on later frames, so the picture is on screen before
 each blocking part. A load that blocks drawing is caught up afterwards: the
 transition advances by the frames the load took, at most 600 at once (test
 `race_loading_picture_frames`). When no menu frame was handed over, the picture
-is a fade-out over black. The race then appears as a cut.
+is black, with the "still loading" square. The race then appears as a cut.
 
 **A race that cannot be built** (ours). When a race launched from the menus or
 online cannot be set up (no program the race can run on, a run that cannot be
@@ -645,7 +645,8 @@ presentation over, or EXIT in the pause window), and again at the end of every
 replay that goes back to a quick menu (its end, or its pause's EXIT): the
 automatic replay (§C4) and the menu's REPLAY. The last frame stays up for 10
 frames with nothing simulated. Then a very dark gray wash (12.8 / 255, the
-game's 0.1) covers it, its alpha after n frames being 1 - 0.5^n, for 8 frames.
+game's 0.1) covers it, its alpha after n frames being 1 - 0.5^n, for 7 frames,
+and the 8th, the last one shown, is black.
 Then what follows cuts in: after a live run the steps of §C4, after a replay the
 quick menu (`update_drive`, `begin_exit_transition`, `exit_transition_`,
 `kExitHold` / `kExitWash`; the wash is the menus' delayed fade-out,

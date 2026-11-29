@@ -136,6 +136,9 @@ public:
     // True while switching controls: the screen keeps the frozen frame and
     // draws the transition instead of the menu.
     bool switching() const { return switch_frames_ > 0; }
+    // The next tick() ends the switch (and loads what follows): the picture drawn now stays
+    // on screen while it does.
+    bool switch_due() const { return switch_frames_ == 1; }
     // Gameplay started by a request has returned: reopen the menu.
     void game_finished();
     bool waiting_for_game() const { return waiting_game_; }

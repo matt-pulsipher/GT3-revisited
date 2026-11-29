@@ -916,15 +916,17 @@ rwarp=169.5,ritems=4` with `GT3R_SHOT_FRAME=30` (the first lap's time).
 
 ## Loading a race
 
-As the original (menus §6): there is no course picture or "Now Loading" text. The menu leaves with its Fadeout; the game keeps drawing it over the last menu frame
-every frame for as long as the race loads, and 180 frames (3 s) after the menu was left the
+As the original (menus §6): there is no course picture or "Now Loading" text. The menu leaves
+with its Fadeout (ours: it ends in a black frame, `ScreenTransition::cover`); the game keeps
+drawing it over the last menu frame every frame for as long
+as the race loads, and 180 frames (3 s) after the menu was left the
 "still loading" square (16 x 16 at (20, 20), grey 0.9, then black, every 32 frames) blinks
 in the top-left corner; the race then appears as a cut. The menu screen hands its frame and
 running transition over (`menu::flow::race_loading_picture()`, filled in
 `start_game`); the race screen draws it (`render_loading`, the frames our blocking load took
 caught up, `LoadingPicture::frames_for`) until its run is loaded. The load is split over two
 frames (`init`, then `begin`) so the picture is presented before each blocking part. Races
-started without a menu frame (Quick race, online) show the Fadeout on black. Before, the race
+started without a menu frame (Quick race, online) show black and the square. Before, the race
 screen's own course / car picker was drawn for the frame before the load and stayed on screen
 while it loaded. A scripted menu run (`GT3R_GT3MENU_SCRIPT`) reaches the race two frames later
 than before. Our loads take a fraction of a second, so the square (3 s) is normally not reached.
@@ -1019,7 +1021,8 @@ menus §11.1; `race/post_run.h`, `screen_race_post_run.cpp`; tests `race_post_ru
 `race_menu_backdrop`, `race_pause_exit_finish`, `gtmode_synth_prizes_before_the_replay`):
 
 - The live run ends (its result screens' time or confirm, pause EXIT): the race-exit transition
-  over its last frame (`begin_exit_transition`, 10 frames, then the grey wash), then
+  over its last frame (`begin_exit_transition`, 10 frames, then the grey wash, black on its
+  last frame), then
   `after_run`: the result latched (every run: the replays re-run it) and the run's replay
   (`latch_run_replay`; a pause EXIT that finishes the run latches it at the press, where its
   recording closes): REPLAY, SAVE REPLAY, the ghost, the menu's backdrop and the licence
@@ -1952,7 +1955,7 @@ screen, `screen_race_license.cpp` the flow. The rules (presentation §A):
   time-trial FAIL (RACEDISPLAY_TimeTrialFail) uses the same wash and text, 300 frames then
   240 Circle / Cross-skippable ones. Leaving the race (results, presenter end): the last frame
   stays 10 frames, then a grey wash (0.1, the menus' DelayFadeout) at alpha 0.5 per frame,
-  then a cut to the quick menu (presentation §C1). The licence quick menu
+  black on its 8th and last, then a cut to the quick menu (presentation §C1). The licence quick menu
   (`qm_gt_license1.pmb`, the test name, targets and description panel) shows the run just
   driven replaying in a loop in its preview box (the disc's demonstration before a run).
 - Machine tests (`go_machine_test`, `race::MachineTest`, presentation §B7): a 7 s

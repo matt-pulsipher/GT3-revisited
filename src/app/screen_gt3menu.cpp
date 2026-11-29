@@ -251,6 +251,7 @@ public:
         while (acc_ >= kFrame) {
             acc_ -= kFrame;
             step(app, keys, acc_ < kFrame);
+            if (flow_->switch_due()) break; // show the black frame before the next tick loads
         }
     }
 
@@ -652,6 +653,7 @@ private:
             float w = kMenuWidth, h = kMenuHeight;
             SDL_GetTextureSize(picture, &w, &h);
             SDL_SetRenderTarget(r, picture);
+            if (flow_->switch_due()) transition_.cover(); // it ends in black before the cut
             for (; pending_draws_ > 0; --pending_draws_) transition_.draw_frame(r, SDL_FRect{0, 0, w, h});
         } else {
             transition_.stop();

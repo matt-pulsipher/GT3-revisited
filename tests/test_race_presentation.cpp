@@ -1204,12 +1204,60 @@ TEST(race_replay_record_dissolve) {
 }
 
 TEST(race_exit_wash) {
-    // The race exit's delayed fade-out: nothing for 10 frames, then grey 0.1 at alpha 0.5 a frame.
+    // The race exit's delayed fade-out: nothing for 10 frames, then grey 0.1 at alpha 0.5 a frame,
+    // and black on frame 18, the last one shown before what follows cuts in.
     using menu::flow::ScreenTransition;
     CHECK(ScreenTransition::delay_fadeout_cover(0).a == 0 && ScreenTransition::delay_fadeout_cover(10).a == 0);
     SDL_FColor w = ScreenTransition::delay_fadeout_cover(11);
     CHECK(near(w.a, 0.5f) && near(w.r, 12.8f / 255.0f) && w.r == w.g && w.g == w.b);
-    CHECK(near(ScreenTransition::delay_fadeout_cover(18).a, 1.0f - 1.0f / 256.0f));
+    w = ScreenTransition::delay_fadeout_cover(17);
+    CHECK(near(w.a, 1.0f - 1.0f / 128.0f) && w.r > 0);
+    w = ScreenTransition::delay_fadeout_cover(18);
+    CHECK(w.a == 1 && w.r == 0 && w.g == 0 && w.b == 0);
+}
+
+TEST(menu_fadeout_ends_black) {
+    // The Fadeout's wash alone leaves the picture short of black; cover() (the frame before what
+    // follows loads) makes it black from then on, the "still loading" square still blinking.
+    using menu::flow::ScreenTransition;
+    SDL_Surface* surface = SDL_CreateSurface(640, 448, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    auto lit = [&](int x, int y) {
+        SDL_FlushRenderer(r);
+        const auto* p = static_cast<const unsigned char*>(surface->pixels) + y * surface->pitch + x * 4;
+        return (p[0] | p[1] | p[2]) != 0;
+    };
+    auto white = [&] {
+        SDL_SetRenderDrawColor(r, 255, 255, 255, 255);
+        SDL_RenderClear(r);
+    };
+    const SDL_FRect all{0, 0, 640, 448};
+    ScreenTransition t;
+    white();
+    t.start(menu::flow::TransitionType::Fadeout);
+    for (int i = 0; i < 100; ++i) t.draw_frame(r, all);
+    CHECK(lit(320, 224));
+    t.cover();
+    t.draw_frame(r, all);
+    CHECK(!lit(0, 0) && !lit(320, 224) && !lit(639, 447));
+    bool square = false, stays = true;
+    for (int i = 0; i < 200; ++i) { // past the 180 frames before the square
+        t.draw_frame(r, all);
+        square = square || lit(28, 28);
+        stays = stays && !lit(320, 224);
+    }
+    CHECK(square && stays);
+    white(); // a new transition is not covered
+    t.start(menu::flow::TransitionType::Fadeout);
+    t.draw_frame(r, all);
+    CHECK(lit(320, 224));
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
 }
 
 TEST(race_time_trial_finish) {

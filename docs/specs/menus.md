@@ -395,11 +395,12 @@ Implementation map: `menu/flow/menu_set.*` (loading), `menu/flow/menu_controller
 
 Four global objects, started with a type and drawn every frame by the
 loading thread **on top of the last picture without clearing**, so their
-effects accumulate. Screen space 640×448, y down.
+effects accumulate. Screen space 640×448, y down. Types 0 and 1 blend with ALPHA 0x42, which
+subtracts the wash from the frame (frame − colour × alpha), darkening it towards black.
 
 | type | name | per frame |
 |---|---|---|
-| 0 | Fadeout | a full-screen wash of colour 0x0C at alpha 0x0C/0x80 every frame (exponential fade to black) |
+| 0 | Fadeout | a full-screen wash of colour 0x0C at alpha 0x0C/0x80 every frame (a fade to black) |
 | 1 | DelayFadeout | nothing for 10 frames, then a full-screen wash of colour 0.1 at alpha 0.5 every frame |
 | 2 | Lineout | opaque black 1-px columns: even columns from the left edge and odd columns from the right edge, 16 px further each frame (frame k covers k × 16 px), i.e. a striped wipe |
 | 3 | Combout | 256 row pairs (2 px high), each with a start position random in [−320, 0); every frame each row is filled from x = 0 to its position with colour (0x20, 0x20, 0x20) at alpha 0x60/0x80, then the position advances by 640/24 px. Covers the screen in about 36 frames. |
@@ -422,8 +423,10 @@ vtable slot and is never called); type 1 only at the race exit (`RacePS2Base::vf
 0x17D470), whose wash colour `[0x34FA08]` is grey 0.1 on all three channels; types 2 (Lineout)
 and 3 (Combout) are never started. The data logger, the race prize pages, the memory-card
 warning and the Records pages start no transition (a cut). Ours: `GameFlow` asks for Fadeout
-when a control is left; the race screen draws the DelayFadeout's accumulated wash over its held
-last frame (`ScreenTransition::delay_fadeout_cover`; it was black before).
+when a control is left; it is drawn blended, not subtracted, so the menu screen covers the last
+frame before the cut with black (`ScreenTransition::cover`); the race screen draws the DelayFadeout's
+accumulated wash over its held last frame, black on the last one
+(`ScreenTransition::delay_fadeout_cover`).
 
 ## 7. Sound effects (H)
 

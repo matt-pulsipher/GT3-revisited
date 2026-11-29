@@ -609,30 +609,39 @@ right after the feedback.
 When the flow leaves one control for another (`GameFlow::switch_control`) or
 starts gameplay (`request_race`), the menu control ends with the **default
 transition type 0, Fadeout**. The engine keeps the last menu frame and draws
-the transition over it for **40 frames**. By then the Fadeout has darkened
-the picture to about 2 %. Then the next control (or the movie) appears as a
-**cut**, with no fade-in. Tests confirm that leaving the title for arcade
-mode starts a Fadeout (`menu_flow_disc_title_to_time_trial`), and the probe
-measured 40 frames to the arcade top page.
+the transition over it for **40 frames**. The last frame drawn before what
+follows loads is black (`ScreenTransition::cover`, `GameFlow::switch_due`,
+test `menu_fadeout_ends_black`), and it stays on screen for as long as the
+load takes: our wash blends towards a dark gray, which alone would leave the
+picture short of black (the original's wash subtracts and reaches black given
+enough frames; black on the last frame of our switch is ours). The menu
+screen shows that frame even when it is catching up several ticks. Most of
+that load is the wait for the next control's layouts, read and decoded while
+the Fadeout runs (`docs/dev/GT_MODE.md`, Control switches). Then the
+next control (or the movie) appears as a **cut**, with no fade-in. Tests
+confirm that leaving the title for arcade mode starts a Fadeout
+(`menu_flow_disc_title_to_time_trial`), and the probe measured 40 frames to
+the arcade top page.
 
 **While a race loads** (`flow::LoadingPicture`, `race_loading_picture`). When
 the menus start a race, the menu screen hands its last frame and the
 transition running on it to the race screen. The race screen keeps drawing
 that transition over that frame, every frame, for as long as the race takes
-to load, so the picture keeps darkening and the loading indicator (below)
-appears after 3 s. The race then appears as a cut. The engine's load blocks,
+to load, so the screen stays black and the loading indicator (below) appears
+after 3 s. The race then appears as a cut. The engine's load blocks,
 so the race screen catches up the frames the load took: one frame of the
 transition per drawn frame at least, else one per 1/60 s of real time, at
 most 600 (10 s) at once (`LoadingPicture::frames_for`, test
 `race_loading_picture_frames`). A race started with no menu frame handed over
-shows a Fadeout over black instead.
+shows black and the indicator.
 
 **Leaving a run** (race → what follows the run, §11, or the menus). When the
 race loop ends after a run, or on EXIT from the pause menu of a live run
 (`RaceScreen::pause_exit`, unless that EXIT counts as the run's finish,
 §11.2), the last race frame stays up with nothing simulated for 10 frames.
 Then the DelayFadeout's gray wash (type 1 below) builds up over it for 8
-frames: gray 0.1 (12.8 / 255) at alpha 1 − 0.5^(n − 10) after n frames
+frames: gray 0.1 (12.8 / 255) at alpha 1 − 0.5^(n − 10) after n frames, and
+black on the 8th, the last one shown
 (`ScreenTransition::delay_fadeout_cover`, test `race_exit_wash`). Then what
 follows (§11.1: the prize page, the name entry, the replay, the quick menu, or
 the menus) appears as a cut. The same transition runs over the last frame of
@@ -654,8 +663,8 @@ The flow only ever asks for type 0. Type 1's wash is what a run's exit draws
 
 | Type | Name | Per frame | Covered after |
 |---|---|---|---|
-| 0 | Fadeout | color (12, 12, 12) at alpha 0x0C / 0x80 over the whole frame (the picture keeps 0.906 of itself each frame) | 48 frames (≈ 1 % left) |
-| 1 | DelayFadeout | nothing for 10 frames, then color (0.1, 0.1, 0.1) at alpha 0.5 | 18 frames |
+| 0 | Fadeout | color (12, 12, 12) at alpha 0x0C / 0x80 over the whole frame (the picture keeps 0.906 of itself each frame, towards that dark gray) | black on the last frame of a switch (40) |
+| 1 | DelayFadeout | nothing for 10 frames, then color (0.1, 0.1, 0.1) at alpha 0.5 | 18 frames (a run's exit: black on the 18th) |
 | 2 | Lineout | opaque black 1-unit columns, every other one, sweeping in from both edges at 16 units per frame (even columns from the left, odd from the right) | 21 frames |
 | 3 | Combout | 256 bars, each 2 units high, growing from the left edge at 640/24 units per frame, color 32/255 at alpha 0x60 / 0x80; each bar starts at a random position in [−320, 0) | 36 frames |
 

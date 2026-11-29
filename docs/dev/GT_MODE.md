@@ -131,7 +131,9 @@ the original's behaviour, 0 mismatches).
 ## Control switches (`menu/flow/`)
 
 A switch between controls (any menu, `GameFlow::switch_control`) ends in a
-40-frame Fadeout, and the next control opens on its last frame. When the switch
+40-frame Fadeout, and the next control opens on its last frame; the frame before
+it is black and stays up while that frame waits (`ScreenTransition::cover`,
+behaviour/menus.md §6). When the switch
 starts, `GameFlow` loads the next set (its `.mbl`, with the flow patches) on the
 menu's thread, then reads and decodes the pmbs its page and import page draw from
 on another thread (`MenuSet::load_scene`); the last frame waits for that thread

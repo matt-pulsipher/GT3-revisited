@@ -25,6 +25,9 @@ class ScreenTransition {
 public:
     void start(TransitionType type);
     void stop() { active_ = false; }
+    // The frame before what follows cuts in: from the next draw_frame() on the picture is
+    // black (with the "still loading" square), however far the effect got.
+    void cover() { covered_ = true; }
     bool active() const { return active_; }
     TransitionType type() const { return type_; }
     int frames() const { return frame_; }
@@ -32,7 +35,8 @@ public:
     static int settle_frames(TransitionType type);
     // The DelayFadeout's wash (menus §6) after `frames` frames, as one fill over the
     // picture it started on: grey 0.1 (12.8 / 255 drawn) at alpha 0 for the first 10
-    // frames, then 1 - 0.5^(frames - 10). The race exit draws it this way (presentation §C1).
+    // frames, then 1 - 0.5^(frames - 10), and from frame 18 (the last one shown) opaque black.
+    // The race exit draws it this way (presentation §C1).
     static SDL_FColor delay_fadeout_cover(int frames);
 
     // Draws one frame of the effect into `dst` (the 640x448 menu frame, y down).
@@ -40,6 +44,7 @@ public:
 
 private:
     bool active_ = false;
+    bool covered_ = false;
     TransitionType type_ = TransitionType::Fadeout;
     int frame_ = 0;      // frames drawn
     int wait_ = 0;       // frames before the loading indicator appears

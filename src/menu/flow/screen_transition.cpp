@@ -10,6 +10,7 @@ namespace {
 constexpr int kIndicatorWait = 180;     // 3 s
 constexpr int kIndicatorPeriod = 32;    // frames per blink phase
 constexpr int kDelayFrames = 10;        // DelayFadeout
+constexpr int kDelayWashFrames = 8;      // DelayFadeout: washes up to its last, black frame
 constexpr float kDelayGrey = 12.8f / 255.0f; // DelayFadeout wash colour 0.1 (GS 12.8)
 constexpr int kLineStep = 16;           // Lineout sweep per frame (px from each edge)
 constexpr float kRowSpeed = 640.0f / 24.0f; // Combout sweep per frame
@@ -33,6 +34,7 @@ int LoadingPicture::frames_for(u64 elapsed_ns) {
 void ScreenTransition::start(TransitionType type) {
     type_ = type;
     active_ = true;
+    covered_ = false;
     frame_ = 0;
     wait_ = kIndicatorWait;
     blink_ = 0;
@@ -49,6 +51,7 @@ void ScreenTransition::start(TransitionType type) {
 
 SDL_FColor ScreenTransition::delay_fadeout_cover(int frames) {
     const int n = frames - kDelayFrames;
+    if (n >= kDelayWashFrames) return {0, 0, 0, 1};
     return {kDelayGrey, kDelayGrey, kDelayGrey, n > 0 ? 1.0f - std::pow(0.5f, float(n)) : 0.0f};
 }
 
@@ -56,7 +59,7 @@ int ScreenTransition::settle_frames(TransitionType type) {
     switch (type) {
     case TransitionType::Combout: return 36;      // the latest row (-320) reaches 640 after 36 frames
     case TransitionType::Lineout: return 21;      // 320 px from each edge at 16 px per frame
-    case TransitionType::DelayFadeout: return 10 + 8;
+    case TransitionType::DelayFadeout: return kDelayFrames + kDelayWashFrames;
     case TransitionType::Fadeout: return 48;      // 0.906^48 ~ 1% of the picture left
     }
     return 30;
@@ -75,7 +78,11 @@ void ScreenTransition::draw_frame(SDL_Renderer* r, const SDL_FRect& dst) {
         --delay_;
         return;
     }
-    switch (type_) {
+    if (covered_) {
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+        rect(0, 0, 640, 448);
+    } else switch (type_) {
     case TransitionType::Fadeout:
         // A near-black wash at alpha 0x0C (GS scale) every frame.
         SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
