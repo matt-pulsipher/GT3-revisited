@@ -318,6 +318,7 @@ void skip_icon(Ui& ui, float cx, float cy, float h, bool next, Color c) {
 } // namespace
 
 void RaceScreen::draw_song(Ui& ui, bool controls, float min_top, bool always) {
+    song_panel_ = {};
     if (!app_ || (!app_->show_song() && !always)) return;
     const std::optional<RaceMusic::SongInfo> song = music_.now_playing(app_->audio());
     if (!song) return;
@@ -331,6 +332,7 @@ void RaceScreen::draw_song(Ui& ui, bool controls, float min_top, bool always) {
     // skip while driving, at the top, under the rear-view mirror's place.
     const float ph = song->artist.empty() ? 22.0f : 32.0f, px = std::floor((W - pw) / 2);
     const float py = std::floor(std::min(std::max(controls ? H * 0.58f : H * 0.2f, min_top), H - ph - 4));
+    if (controls) song_panel_ = {px, py, pw, ph, side};
     ui.fill_round(px, py, pw, ph, 6, Color{12, 14, 20, 215});
     ui.frame_round(px, py, pw, ph, 6, 1, Color{255, 255, 255, 40});
     const float mid = py + ph / 2, ty = std::floor(mid - Ui::kChar / 2.0f);

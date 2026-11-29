@@ -1437,6 +1437,11 @@ private:
     double toast_time_ = 0;
     double song_shown_ = 0; // draw_song after a skip while driving: seconds left
     race::SongSkipHold song_hold_, pause_song_hold_; // the song controls / the pause screen's L1 / R1 held
+    // The song panel as draw_song last drew it with its controls (UI units; w 0: none), and its
+    // Previous / Next ends' width: the video export's setup taps them.
+    struct SongPanel {
+        float x = 0, y = 0, w = 0, h = 0, side = 0;
+    } song_panel_;
     bool show_replays_ = false;
     XrList xr_list_; // the selection page's lists for the VR pointer
     std::vector<ReplayFile> replay_files_;

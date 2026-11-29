@@ -141,7 +141,8 @@ void RaceScreen::step_export_setting(App& app, int row, int dir) {
 }
 
 // Taps (touch) and clicks: a row's left half steps its value down, its right half up; Record
-// records, Back goes back to Select's list. A hover moves the cursor.
+// records, Back goes back to Select's list; the song panel's left half the previous song, its
+// right half the next. A hover moves the cursor.
 bool RaceScreen::export_setup_pointer(App& app) {
     using K = PointerInput::Action::Kind;
     const float W = app.ui().width(), H = app.ui().height();
@@ -152,6 +153,13 @@ bool RaceScreen::export_setup_pointer(App& app) {
             return true;
         }
         if (a.kind != K::Hover && a.kind != K::Click) continue;
+        // The song panel under the menu: a tap on its Previous half or its Next half skips, as
+        // L1 / R1 do.
+        const SongPanel& sp = song_panel_;
+        if (a.kind == K::Click && sp.w > 0 && a.y >= sp.y && a.y < sp.y + sp.h && a.x >= sp.x && a.x < sp.x + sp.w) {
+            skip_song(app, a.x < sp.x + sp.w / 2 ? -1 : 1);
+            continue;
+        }
         if (a.x < x || a.x >= x + kSetupW) continue;
         const int row = int(std::floor((a.y - (y + kRowTop - 3)) / kRowStep));
         if (row < 0 || row >= kExportSetupRows) continue;
