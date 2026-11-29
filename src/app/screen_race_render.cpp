@@ -909,6 +909,12 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     } else
 #endif
     {
+    // The video export draws several of a frame's renders in one app frame (export_batch: as many
+    // as keep the app frame near kExportFrameMs), so a present held to the display's rate (a GPU
+    // without a present mode free of vsync) does not hold each render to it; the screen shows the
+    // last. Photo mode and everything else: one.
+    const int passes = export_ ? export_batch() : 1;
+    for (int pass = 0; pass < passes; ++pass) {
     // Photo mode's accumulation: this frame's render at its own time while the shutter is open (the
     // cars from photo_car_at, the sparks and ghost by frame_alpha), its view by the photo's mode, its
     // projection nudged by its fraction of a pixel.
@@ -983,6 +989,9 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     remove_wet_road(wet_items); // (the wet road's frame items belong to this view only)
     hitch::draw_ms = double(SDL_GetTicksNS() - h_c1) / 1e6;
     hitch::meshes = view_->stats().meshes_drawn;
+    // (The export's frame built, or none being built: the next waits for the replay's step.)
+    if (!export_ || !photo_add || export_->advance || export_->failed) break;
+    } // (the passes)
     if (!replaying_ && !demo_replay() && !race_preview_ && camera_.shows_mirror() && (!split || horizontal)) // (no mirror in a replay's or demonstration's driver's view)
         draw_mirror(app, ui, rect, o, false, split);
     if (split) {

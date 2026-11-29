@@ -652,6 +652,8 @@ private:
         u64 start_ns = 0;
         int width = 0, height = 0;  // the frames' size (ExportSettings)
         bool advance = false; // the frame is built: the replay steps ticks_per_frame ticks before the next
+        int batch = 1;        // renders an app frame (export_batch)
+        u64 last_frame_ns = 0;
         bool failed = false;
         CameraRig::Pose prev, pose; // the camera at the last frame and at this one
         sim::VehicleState state;    // the player's car as drawn (put back after each render)
@@ -664,6 +666,10 @@ private:
     double export_tick_dt() const { return step_.step() * (1.0 + 1e-6); }
     void export_tick_sound(App& app);
     PhotoRender export_render();
+    // How many of the frame's renders this app frame draws: doubled while app frames take under
+    // kExportFrameMs, halved past twice that, from 1 to the samples.
+    static constexpr double kExportFrameMs = 40;
+    int export_batch();
     void begin_export_render(const race::PhotoSample& sample);
     void end_export_render();
     void render_export(Ui& ui);

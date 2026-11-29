@@ -392,6 +392,18 @@ bool RaceScreen::update_export(App& app) {
     return true;
 }
 
+int RaceScreen::export_batch() {
+    VideoExport& e = *export_;
+    const u64 now = SDL_GetTicksNS();
+    if (e.last_frame_ns) {
+        const double ms = double(now - e.last_frame_ns) / 1e6; // (the last app frame, its present included)
+        if (ms < kExportFrameMs) e.batch = std::min(e.batch * 2, e.samples);
+        else if (ms > 2 * kExportFrameMs) e.batch = std::max(e.batch / 2, 1);
+    }
+    e.last_frame_ns = now;
+    return e.batch;
+}
+
 RaceScreen::PhotoRender RaceScreen::export_render() {
     using A = render::DrawOptions::Accumulate;
     if (!export_ || !view_) return {};
