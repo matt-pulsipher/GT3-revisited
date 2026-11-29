@@ -1,6 +1,7 @@
 // Video export (ours): from a replay's Select list, first a setup menu with the replay paused
 // (frame rate 30 / 60, size 360p to 4K, aspect 4:3 / 16:9, shutter angle 0, 45, 90, 135 or 180
-// degrees, Record; the choices kept in [video_export]), then the replay played again from its
+// degrees, Record; the choices kept in [video_export]; under it the pause screen's song panel,
+// L1 / R1 picking the song the recording starts with), then the replay played again from its
 // start, a frame every tick (60 fps) or two (30), each frame built the way photo mode builds a
 // photo (screen_race_photo.cpp): 16, 32 or 64 renders (Samples), one an app frame, each at its own time
 // while the shutter is open (the angle's share of the frame) and nudged by its own fraction of a
@@ -96,6 +97,7 @@ void RaceScreen::open_export_setup(App& app) {
         s.music = c.get("video_export", "music").value_or("on") != "off";
     }
     close_photo();
+    pause_song_hold_ = {}; // (L1 / R1 repeat only after a press here)
     export_setup_ = int(kRowRecord);
     if (view_) view_->reset_accumulation();
 }
@@ -168,9 +170,16 @@ bool RaceScreen::export_setup_pointer(App& app) {
     return false;
 }
 
-void RaceScreen::update_export_setup(App& app) {
+void RaceScreen::update_export_setup(App& app, double dt) {
     if (export_setup_pointer(app) || !export_setup_) return;
     const MenuInput& m = app.menu();
+    // The pause screen's song panel under the menu, with its L1 / R1 (held: they keep skipping):
+    // the song it shows is the one the recording starts with (start_video_export).
+    {
+        const int pressed = m.pressed(PadButton::R1) ? 1 : m.pressed(PadButton::L1) ? -1 : 0;
+        const int held = pressed ? pressed : m.held(PadButton::R1) ? 1 : m.held(PadButton::L1) ? -1 : 0;
+        if (int dir = pause_song_hold_.update(pressed, held, dt)) skip_song(app, dir);
+    }
     int& row = *export_setup_;
     if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Select)) {
         export_setup_.reset(); // (back to Select's list)
@@ -221,6 +230,8 @@ void RaceScreen::render_export_setup(Ui& ui) {
     ui.text(x + 10, y + ph - 30, info, colors::kText);
     const char* help = "Cross choose   Circle back";
     ui.text(x + 10, y + ph - 16, help, colors::kText);
+    // The song the recording starts with (the pause screen's panel and its L1 / R1), under the menu.
+    draw_song(ui, true, y + ph + 8, true);
 }
 
 void RaceScreen::start_video_export(App& app) {
@@ -228,7 +239,12 @@ void RaceScreen::start_video_export(App& app) {
     export_setup_.reset();
     close_photo();
     pause_more_ = replay_opts_open_ = false;
+    // The song shown under the setup menu (chosen there with L1 / R1, as on the pause screen) is
+    // the one the recording starts with, from its start; its markers then time the replay's music
+    // cuts. (None: the playlist's next, as a replay plays.)
+    const std::optional<std::string> song = music_.now_playing(app.audio()) ? music_.current_song() : std::nullopt;
     music_.stop(app.audio());
+    if (song) music_.play_first(*song);
     start_playback(Replay(replay_)); // (from the replay's start)
     if (!replaying_) return;
     paused_ = false;

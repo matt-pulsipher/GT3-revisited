@@ -480,7 +480,9 @@ private:
     static constexpr double kSongShown = 4.0; // seconds a skip while driving shows the new song
     // The race song (RaceMusic::now_playing) at the bottom of the screen: on the pause screen with
     // L1 / R1 to skip (`controls`), or after a skip; nothing with Settings' Song on the pause screen off.
-    void draw_song(Ui& ui, bool controls, float min_top = 0); // `min_top`: its panel no higher (below the Select list)
+    // `min_top`: its panel no higher (below the Select list); `always`: whatever the Song setting
+    // (the video export's setup, where it picks the recording's song).
+    void draw_song(Ui& ui, bool controls, float min_top = 0, bool always = false);
     void update_course_ambience(App& app);
     // Every car's tyre loops and the followed cars' collision one-shots, each physics step (sound §7.6).
     // One race step of every car's look that runs with the race (CarVisual::step_look: the pod's face animations).
@@ -629,7 +631,7 @@ private:
     };
     static constexpr int kExportSetupRows = 10;
     void open_export_setup(App& app);
-    void update_export_setup(App& app);
+    void update_export_setup(App& app, double dt);
     bool export_setup_pointer(App& app);
     void step_export_setting(App& app, int row, int dir);
     void render_export_setup(Ui& ui);

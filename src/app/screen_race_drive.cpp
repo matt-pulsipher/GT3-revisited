@@ -664,7 +664,7 @@ void RaceScreen::update_drive(App& app, double dt) {
             camera_.update(render_state_, vehicle_->setup(), PadState{}, dt);
         }
         if (photo_) update_photo(app, dt);
-        else if (export_setup_) update_export_setup(app);
+        else if (export_setup_) update_export_setup(app, dt);
         else update_pause(app, dt);
         return;
     }

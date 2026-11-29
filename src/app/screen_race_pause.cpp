@@ -317,8 +317,8 @@ void skip_icon(Ui& ui, float cx, float cy, float h, bool next, Color c) {
 
 } // namespace
 
-void RaceScreen::draw_song(Ui& ui, bool controls, float min_top) {
-    if (!app_ || !app_->show_song()) return;
+void RaceScreen::draw_song(Ui& ui, bool controls, float min_top, bool always) {
+    if (!app_ || (!app_->show_song() && !always)) return;
     const std::optional<RaceMusic::SongInfo> song = music_.now_playing(app_->audio());
     if (!song) return;
     const float W = ui.width(), H = ui.height();
