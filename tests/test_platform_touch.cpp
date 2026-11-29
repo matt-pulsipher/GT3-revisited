@@ -893,6 +893,26 @@ TEST(input_look_around_controls) {
     CHECK((sources(g.set(Pad, true, Ctl), l1) == V{src("pad.leftshoulder"), src("pad.rightstick")}));
     CHECK((sources(g.set(Pad, true, Keys), l1) == V{src("key.Q"), src("key.G")}));
     CHECK(sources(g.set(Pad, true, Ctl), r3).empty() && sources(g.set(Pad, true, Keys), r3).empty());
+    // An app's own copy (set_menu_race_copy): here R1's inputs move to Down and Select's are dropped;
+    // an empty one puts GT3's back.
+    set_menu_race_copy([](const Binding& m) -> std::vector<Binding> {
+        if (m.target.kind == PadTarget::Kind::Button && m.target.button == PadButton::Select) return {};
+        Binding b = m;
+        if (b.target.kind == PadTarget::Kind::Button && b.target.button == PadButton::R1) b.target.button = PadButton::Down;
+        return {b};
+    });
+    PlayerBindings a;
+    a.set_race_layout(Pad, "gt3");
+    CHECK(a.bind(Pad, true, target("Cross"), src("pad.east"), true));
+    const PadTarget r1 = target("R1"), sel = target("Select"), dn = target("Down");
+    CHECK(sources(a.set(Pad, true, Ctl), r1).empty() && sources(a.set(Pad, true, Ctl), sel).empty());
+    CHECK((sources(a.set(Pad, true, Ctl), dn) == V{src("pad.dpdown"), src("pad.rightshoulder")}));
+    CHECK((sources(a.set(Pad, true, Ctl), r3) == sources(a.set(Pad, false, Ctl), r3))); // (R3 as it is, not on L1)
+    set_menu_race_copy({});
+    PlayerBindings h;
+    h.set_race_layout(Pad, "gt3");
+    CHECK(h.bind(Pad, true, target("Cross"), src("pad.east"), true));
+    CHECK(sources(h.set(Pad, true, Ctl), r3).empty());
 }
 
 // The back paddles shift by default (right up, left down) in both race layouts: the modern one
