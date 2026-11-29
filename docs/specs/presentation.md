@@ -559,10 +559,9 @@ over the ~31 frames of state 3; text colour (160,192,64) = word 0x40C0A0, alpha 
 (if enabled) at y = 140 (0x8C). Arithmetic quirk [C]: `fixunssfsi(256.0) & 0xFF = 0`, and the ramp
 code stores exactly t1 = 1.0 / t2 = 1.0 when it completes, so by the arithmetic both the wash alpha
 (`>> 1`, 0..127 before) and the text alpha (0..255 before; the fail text alpha exceeds the GS 0x80
-"1.0" from t2 = 0.5 on) drop to 0 at the end of the ramp. The meaning of blend mode ids 0x42 / 0x44 / 0x64
-(0x42 is the one the transitions use for their alpha-lerp wash) is not decoded, so the visual result of the
-alpha values above 0x80 is [I]. Reimplementation hint: wash alpha rises to ~0.5 and text alpha to 1.0,
-and keep them there (a wrap to 0 looks like an original bug).
+"1.0" from t2 = 0.5 on) drop to 0 at the end of the ramp. Blend mode id 0x42 (the transitions' too,
+§C1) is the GS's subtractive ALPHA setting; the visual result of the alpha values above 0x80 is [I].
+Reimplementation hint: wash alpha rises to ~0.5 and text alpha to 1.0, and keep them there (a wrap to 0 looks like an original bug).
 Note this differs from `docs/dev/RACE.md` "NO PRIZE": the original shows "Time Over" (slower than
 bronze) or "Disqualified" (fail), with no medal model and no medal word.
 
@@ -1176,9 +1175,13 @@ menu RenderBase field `+0x40`, default 0, setter `fn_001CB908`) starts one of fo
 | type | object (address) | effect |
 |---|---|---|
 | 0 | `FadeoutTransitionObject` 0x49BB40 | wash colour 0x0C0C0C0C (rgb 12, alpha 12/128), blend 0x42, every frame |
-| 1 | `DelayFadeoutTransitionObject` 0x49BB28 | counter 10 frames (vf5), then a wash of float colour `[0x34FA08]` = 0.1 grey, alpha 0.5 every frame |
+| 1 | `DelayFadeoutTransitionObject` 0x49BB28 | counter 10 frames (vf5), then a wash of float colour `[0x34FA08]` = 0.1 grey, alpha 0.5, blend 0x42, every frame |
 | 2 | `LineoutTransitionObject` 0x49BB10 | columns: even columns from the left, odd from the right, progress +16 px per frame |
 | 3 | `ComboutTransitionObject` 0x49B700 | combed row fill |
+
+Blend 0x42 is the GS's subtractive setting ((0 − Cs) × As + Cd; checked in the NTSC-J program):
+the washes of types 0 and 1 darken the picture towards black, a little each frame, for as long as
+they are up.
 
 All four: after a 180-frame counter (set by `TransitionObject::vf5` = 0xB4) a 16x16 "still loading"
 square at (20,20) blinks every 32 frames.
@@ -1194,7 +1197,9 @@ menu side if exact transition look matters.
 ### C2. What happens at the ends [C]
 - Race exit: `RacePS2Base::vf42`: race loop ends -> `fn_00102228(1, 1)` -> the transition keeps
   drawing over the last race frame while the menu thread builds the quick menu / next screen
-  (a grey 0.1 wash, not black; ours: `ScreenTransition::delay_fadeout_cover` over the held frame);
+  (a 0.1 grey, subtracted, so towards black; ours:
+  `ScreenTransition::delay_fadeout_cover` over the held frame, a blended grey wash whose last
+  frame is black);
   a replay's loop is the same vf42, so its end (or its pause's EXIT) runs the same transition
   over the replay's last frame before the quick menu cuts in, and the live run's transition is
   up while the prize page, name entry or replay set-up run (§A8c; ours: `begin_exit_transition`);
@@ -2323,7 +2328,7 @@ becomes the loading object (`RacePS2Base::vf42` 0x17D3D8: `vf9` start, `vf44` ca
   RenderBase +0x40 = 0 for every control: the Fadeout, §C1, menus.md §6); the race drivers
   then build the race and load the course (`fn_001798A0`, RaceCourse etc.) with the Fadeout
   still the loading object: the last menu frame keeps darkening (colour 12 at alpha 12/128
-  per frame, towards (12, 12, 12)). The "still loading" cursor (`fn_00102170`, every transition
+  subtracted every frame, ALPHA 0x42, §C1). The "still loading" cursor (`fn_00102170`, every transition
   type): a counter set to 180 at the start (`TransitionObject::vf5`), -1 per drawn frame; at
   0 a blink counter + 1 per frame, phase = (blink >> 5) & 1: phase 0 = grey 0.9 (229, 229,
   229; f32 0x34FA00 x 255), phase 1 = black; a 16 x 16 square (20, 20)-(36, 36) of the
@@ -2347,7 +2352,8 @@ becomes the loading object (`RacePS2Base::vf42` 0x17D3D8: `vf9` start, `vf44` ca
   `fn_00101978(0)` (no loading object): the last quick-menu frame stays as it is until the
   race appears. **Back to the menus**: the DelayFadeout (§C1).
 - Ours: the race screen launched from the menus draws the menu's frozen frame and its
-  running Fadeout (handed over through `menu::flow::race_loading_picture()`) until its run is
+  running Fadeout, covered with black (`ScreenTransition::cover`; handed over through
+  `menu::flow::race_loading_picture()`) until its run is
   loaded, catching up the frames the load blocked, with the cursor (`ScreenTransition`); the
   load runs over two frames (set-up, then the course and cars), so a picture is shown before
   each blocking part. Our loads take a fraction of a second, so the cursor (3 s) is normally

@@ -1138,7 +1138,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     } else if (finished2_ && two_player_ && !replaying_) {
         results_.draw(ui.renderer(), hud_.fonts(), result_rows(), finish_wait_, menu_dst);
     }
-    if (exit_transition_ > kExitHold) { // the accumulated grey wash of the delayed fade-out (presentation §C1)
+    if (exit_transition_ > kExitHold) { // the delayed fade-out's wash, black on its last frame (presentation §C1)
         const SDL_FColor w = menu::flow::ScreenTransition::delay_fadeout_cover(exit_transition_);
         const u8 g = u8(std::lround(255.0f * w.r));
         ui.fill(0, 0, W, H, Color{g, g, g, u8(255 * w.a)});

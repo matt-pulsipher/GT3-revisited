@@ -225,11 +225,12 @@ void RaceScreen::render(App& app, Ui& ui) {
 
 // The loading screen (menus §6): the game keeps drawing the transition it left the menu with
 // over the menu's last frame, every frame however long the load takes (with the "still
-// loading" square from 3 s after the menu was left); the race then appears as a cut. Ours
-// catches up the frames our blocking load took.
+// loading" square from 3 s after the menu was left); the race then appears as a cut. Ours: the
+// menu hands it over covered, so the screen is black while it loads, and the frames our
+// blocking load took are caught up.
 void RaceScreen::render_loading(App& app, Ui& ui) {
     SDL_Renderer* r = app.renderer();
-    if (!loading_.valid() && !loading_own_) { // nothing handed over: the Fadeout on black
+    if (!loading_.valid() && !loading_own_) { // nothing handed over: black, with the Fadeout's square
         loading_own_ = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 640, 448);
         if (loading_own_) {
             SDL_Texture* prev = SDL_GetRenderTarget(r);
@@ -239,6 +240,7 @@ void RaceScreen::render_loading(App& app, Ui& ui) {
             SDL_SetRenderTarget(r, prev);
             loading_.frame = loading_own_;
             loading_.transition.start(menu::flow::TransitionType::Fadeout);
+            loading_.transition.cover();
         }
     }
     const u64 now = frame_clock::now_ns();

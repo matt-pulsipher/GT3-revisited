@@ -525,7 +525,7 @@ void RaceScreen::update_drive(App& app, double dt) {
     }
     // Race -> menu (presentation §C1, §C4): the last frame of the live run or of a replay
     // stays up (nothing is simulated) for 10 frames, then a grey wash (0.1) at alpha 0.5 per
-    // frame, then what comes next cuts in.
+    // frame (black on the last one), then what comes next cuts in.
     if (exit_transition_ >= 0) {
         if (++exit_transition_ > kExitHold + kExitWash) {
             exit_transition_ = -1;

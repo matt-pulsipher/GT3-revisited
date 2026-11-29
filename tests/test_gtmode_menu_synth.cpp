@@ -2309,6 +2309,27 @@ void enter_arcade(GameFlow& f) {
 
 } // namespace
 
+// The menu screen covers its picture with black on the tick before a switch loads what follows
+// (menus §6): GameFlow::switch_due is true on that tick, and on no other.
+TEST(gtmode_synth_switch_due) {
+    World world;
+    GameFlow f(world.read, "US");
+    CHECK(start_title(f) != nullptr);
+    if (!f.controller()) return;
+    CHECK(!f.switch_due() && f.controller()->set_focus("arcade"));
+    f.tick(key_bit(MenuKey::Confirm));
+    for (int i = 0; i < 120 && !f.switching(); ++i) f.tick(0);
+    CHECK(f.switching() && !f.switch_due());
+    int due = 0;
+    for (int i = 0; i < 120 && f.switching(); ++i) {
+        const bool now = f.switch_due();
+        f.tick(0);
+        CHECK(f.switching() != now);
+        due += now;
+    }
+    CHECK(due == 1 && f.control() == "arcade" && !f.switch_due());
+}
+
 // Arcade (GameFlow's arcade control with the GT-mode hooks): Single Race through the
 // level page and the code-drawn pickers (open courses, class refusals, the car's paints
 // and the AT / MT, RACING / DRIFT steps), the request, the result's cup and progress, and
