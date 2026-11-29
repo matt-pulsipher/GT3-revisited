@@ -39,7 +39,8 @@ std::string format_float(float v) {
 
 // Placement keys (TouchConfig::placements) of each layout's controls, in config.ini order.
 constexpr const char* kDriveKeys[] = {"drive.gas",     "drive.brake", "drive.up",     "drive.down",  "drive.handbrake",
-                                      "drive.reverse", "drive.pause", "drive.camera", "drive.steer", "drive.music"};
+                                      "drive.reverse", "drive.pause", "drive.camera", "drive.steer", "drive.music",
+                                      "drive.extra"};
 constexpr const char* kMenuKeys[] = {"menu.dpad", "menu.buttons", "menu.l1", "menu.r1", "menu.select", "menu.start"};
 
 std::string_view layout_prefix(TouchLayout layout) {
@@ -252,6 +253,17 @@ void TouchControls::set_photo_menu(bool shown, const std::vector<std::string>& v
     std::erase_if(fingers_, [&](const Finger& f) { return f.widget >= int(widgets_.size()); });
 }
 
+void TouchControls::set_extra_button(int control, std::string label) {
+    if (control < 0 || control > 7) control = -1, label.clear();
+    if (control == extra_control_ && label == extra_label_) return;
+    extra_control_ = control, extra_label_ = std::move(label);
+    if (layout_ != TouchLayout::Driving) return;
+    // The widgets again; the extra button is the layout's last, so a finger on another keeps its
+    // widget (one on the button that went keeps none).
+    build_layout();
+    std::erase_if(fingers_, [&](const Finger& f) { return f.widget >= int(widgets_.size()); });
+}
+
 void TouchControls::set_layout(TouchLayout layout) {
     if (layout == layout_) return;
     layout_ = layout;
@@ -358,6 +370,42 @@ void TouchControls::build_layout() {
             w.kind = Widget::Kind::Action;
             w.action = act;
             add(w, "drive.music");
+        }
+        // Ours: the app's extra button (set_extra_button): above shift down as reverse is above shift up, else left
+        // of shift down, else beside the brake pedal: the first of those whose touch area is clear of every
+        // other control's (the screen too short or the controls too large for the ones before).
+        if (extra_control_ >= 0) {
+            const float down_y = brake.y - kGap - r, gap = 2 * r * kHitScale + kGap / 2, hr = r * kHitScale;
+            const auto clear = [&](float x, float y) {
+                if (y - hr < mT || y + hr > mB || x - hr < mL) return false;
+                for (const Widget& o : widgets_) {
+                    if (o.kind == Widget::Kind::Steering) continue;
+                    if (o.shape == Widget::Shape::Circle) {
+                        if (std::hypot(o.x - x, o.y - y) <= hr + o.w * kHitScale + kGap / 4) return false;
+                    } else if (x + hr > o.x && x - hr < o.x + o.w && y + hr > o.y && y - hr < o.y + o.h) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            const float side_x = brake.x - kGap / 2 - hr;
+            const std::pair<float, float> spots[] = {{brake.x + pw / 2, down_y - gap},
+                                                     {brake.x + pw / 2 - gap, down_y},
+                                                     {side_x, brake.y + hr},
+                                                     {side_x, brake.y + ph / 2},
+                                                     {side_x - gap, brake.y + hr}};
+            auto [ex, ey] = spots[0];
+            bool found = false;
+            for (const auto& [x, y] : spots)
+                if (!found && clear(x, y)) ex = x, ey = y, found = true;
+            // Else the nearest clear place leftward of the brake pedal, bottom up; none: above shift down, on the screen.
+            for (float x = side_x; !found && x > cx_mid; x -= kGap)
+                for (float y = mB - hr; !found && y > mT + hr; y -= kGap)
+                    if (clear(x, y)) ex = x, ey = y, found = true;
+            if (!found) ey = std::max(ey, mT + r);
+            Widget w = button(ex, ey, r, PadButton::Start, extra_label_);
+            w.extra = extra_control_;
+            add(w, "drive.extra");
         }
     } else if (layout_ == TouchLayout::Photo) {
         // The left stick where the menus' D-pad sits, UP / DOWN where the driving layout's shift
@@ -786,7 +834,8 @@ void TouchControls::update(double dt, float roll) {
         Widget& w = widgets_[size_t(f.widget)];
         switch (w.kind) {
         case Widget::Kind::Button:
-            press(pad_, w.button, 1.0f);
+            if (w.extra >= 0) pad_.extra |= u8(1u << unsigned(w.extra));
+            else press(pad_, w.button, 1.0f);
             w.active = true;
             break;
         case Widget::Kind::Action:

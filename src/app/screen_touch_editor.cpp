@@ -27,7 +27,7 @@ constexpr ControlName kNames[] = {
     {"drive.pause", "Pause"},         {"drive.camera", "Camera"},       {"drive.steer", "Steering"},
     {"menu.dpad", "D-pad"},           {"menu.buttons", "Face buttons"}, {"menu.l1", "L1"},
     {"menu.r1", "R1"},                {"menu.select", "Select"},        {"menu.start", "Start"},
-    {"drive.music", "Song buttons"},
+    {"drive.music", "Song buttons"},  {"drive.extra", "Extra button"},
 };
 
 std::string_view control_name(std::string_view key) {

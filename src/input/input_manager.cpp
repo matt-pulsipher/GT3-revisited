@@ -897,7 +897,7 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
     }
 
     s.connected = dev != nullptr || p.keyboard || p.overlay.connected;
-    s.extra = extra;
+    s.extra = u8(extra | (p.overlay.connected ? p.overlay.extra : 0)); // (the on-screen controls' extra button)
     s.buttons = 0;
     for (size_t i = 0; i < kPadButtonCount; ++i) {
         bool pressed = button_digital[i];

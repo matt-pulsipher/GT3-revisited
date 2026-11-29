@@ -186,6 +186,57 @@ TEST(touch_slide_between_pedals) {
     CHECK(t.pad().buttons == 0);
 }
 
+// The app's extra button (set_extra_button): none by default; once set, above shift down, clear of
+// the other controls at every size, and held it holds that extra control on player 1's pads.
+TEST(touch_extra_button) {
+    TouchControls t = driving();
+    const auto extra_widget = [](const TouchControls& c) -> const Widget* {
+        for (const Widget& w : c.widgets())
+            if (std::string_view(w.key) == "drive.extra") return &w;
+        return nullptr;
+    };
+    CHECK(!extra_widget(t) && t.extra_button() == -1);
+    const size_t before = t.widgets().size();
+    t.set_extra_button(2, "X");
+    CHECK(t.widgets().size() == before + 1 && t.extra_button() == 2);
+    const Widget ex = *extra_widget(t);
+    const Widget down = *find_widget(t, Widget::Kind::Button, PadButton::L2);
+    CHECK(ex.extra == 2 && ex.label == "X" && !ex.hidden);
+    CHECK(ex.x == down.x && ex.y + ex.w * 1.2f < down.y - down.w * 1.2f); // above shift down, the touch areas apart
+    for (float size : {0.6f, 1.0f, 1.4f, 1.6f}) {
+        TouchConfig cfg;
+        cfg.size = size;
+        TouchControls z = driving(cfg);
+        z.set_extra_button(2, "X");
+        const Widget e = *extra_widget(z);
+        CHECK(e.y - e.w >= 14);
+        for (const Widget& w : z.widgets()) {
+            if (w.kind == Widget::Kind::Steering || &w == extra_widget(z)) continue;
+            const float hr = e.w * 1.2f;
+            if (w.shape == Widget::Shape::Circle) CHECK(std::hypot(w.x - e.x, w.y - e.y) > hr + w.w * 1.2f);
+            else CHECK(e.y + hr < w.y || e.x + hr < w.x || e.x - hr > w.x + w.w || e.y - hr > w.y + w.h);
+        }
+    }
+
+    CHECK(t.finger_down(1, ex.x, ex.y, 1.0f));
+    t.update(0.016, 0);
+    CHECK(t.pad().extra_down(2) && !t.pad().extra_down(0) && t.pad().buttons == 0);
+    InputManager input;
+    input.set_overlay(0, t.pad());
+    input.update(0.016);
+    CHECK(input.race_pad(0).extra_down(2) && input.pad(0).extra_down(2));
+    // Taken away while held: the finger keeps nothing, and the pad holds nothing.
+    t.set_extra_button(-1, "");
+    t.update(0.016, 0);
+    CHECK(!extra_widget(t) && t.pad().extra == 0 && t.widgets().size() == before);
+    // Its placement is kept in config.ini like the rest.
+    TouchConfig cfg = TouchConfig::load(IniDocument::parse("[touch]\ndrive.extra = hidden\n"));
+    CHECK(cfg.hidden("drive.extra"));
+    IniDocument ini;
+    cfg.save(ini);
+    CHECK(ini.get("touch", "drive.extra") == std::optional<std::string>("hidden"));
+}
+
 // Reverse: GT3's back input (Triangle, held) on its own button above shift up, away from the thumb
 // on the pedals. A finger put down on it reverses; one sliding onto it never does, and one on it can
 // slide onto the pedals.
