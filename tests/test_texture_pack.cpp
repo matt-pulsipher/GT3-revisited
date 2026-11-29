@@ -475,3 +475,41 @@ TEST(texture_pack_pcsx2_pack_import) {
         CHECK(texture_pack::key_in_file_name(written.substr(written.find_last_of('/') + 1)) == key);
     }
 }
+
+TEST(texture_pack_pcsx2_pack_import_parts) {
+    // A game whose files have parts names them itself: the index and the whole textures by that name.
+    const u64 clamp = 2 | (1ull << 4) | (2ull << 14);
+    const Bytes set = synthetic_set(false, clamp);
+    Bytes file(16, 0);
+    file.insert(file.end(), set.begin(), set.end());
+    const std::string part_name = "car/x/paint01";
+    texture_pack::Pcsx2Index index;
+    texture_pack::for_each_texture(part_name, file, [&](const texture_pack::FileTexture& ft) { index.add_texture(part_name, ft); });
+    std::vector<scene::Texture> full;
+    gtm1::decode_texture_set(set, full, "", 0, nullptr, false);
+    const u64 key = texture_pack::key_of(4, 4, full[0].rgba.data());
+    std::vector<u32> part;
+    for (u32 y = 0; y < 4; ++y)
+        for (u32 x = 1; x < 3; ++x) part.push_back((full[0].rgba[y * 4 + x] & 0x00FFFFFFu) | 0x80000000u);
+    std::optional<texture_pack::Pcsx2Index::Match> m = index.find(2, 4, part);
+    CHECK(m && m->key == key && m->path == part_name && m->part.x == 1);
+
+    const auto pack = test::temp_dir("tp-pcsx2-parts");
+    const std::string name = "0123456789abcdef-fedcba9876543210-r2x4-00001234.png";
+    write_png(pack / "dumps" / name, 2, 4, part);
+    write_png(pack / "replacements" / name, 4, 8, std::vector<u32>(4 * 8, 0x80112233u));
+    const auto out = pack / "out";
+    std::vector<std::string> asked;
+    texture_pack::Pcsx2Import r = texture_pack::import_pcsx2_pack(
+        pack.string(), index, out.string(), [&](const std::string& p, const std::function<void(const texture_pack::FileTexture&)>& each) {
+            asked.push_back(p);
+            if (p == part_name) texture_pack::for_each_texture(p, file, each);
+        });
+    CHECK(r.converted == 1 && r.failed.empty() && asked.size() == 1 && asked[0] == part_name);
+    const std::optional<Bytes> data = read_host_file((out / (name.substr(0, name.size() - 4) + "-" + texture_pack::key_name(key) + ".png")).string());
+    CHECK(data.has_value());
+    if (data) {
+        PngImage img = decode_png(*data);
+        CHECK(img.width == 8 && img.height == 8 && img.rgba[2] == 0xFF112233u && img.rgba[0] == full[0].rgba[0]);
+    }
+}

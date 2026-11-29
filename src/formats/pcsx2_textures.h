@@ -25,6 +25,9 @@ class Pcsx2Index {
 public:
     // The textures of game file `path` (contents `data`), as for_each_texture reads them.
     void add_file(const std::string& path, ByteSpan data);
+    // One texture, of `path`: a game file or a part of one that the game names (a game whose files
+    // have parts of their own reads them itself; Match::path is then that name).
+    void add_texture(const std::string& path, const FileTexture& ft);
     size_t size() const { return by_part_.size(); }
 
     struct Match {
@@ -38,6 +41,7 @@ public:
     std::optional<Match> find(u32 width, u32 height, const std::vector<u32>& rgba) const;
 
 private:
+    void add(const std::string& path, const FileTexture& ft, const Tex1& set);
     std::unordered_map<u64, Match> by_part_; // key_of(the part's pixels) -> texture
 };
 
@@ -63,5 +67,10 @@ struct Pcsx2Import {
 Pcsx2Import import_pcsx2_pack(const std::string& pack, const Pcsx2Index& index, const std::string& textures_dir,
                               const std::function<std::optional<Bytes>(const std::string&)>& read,
                               const std::function<void(size_t, size_t)>& progress = {});
+// The same, where `textures_of` calls `each` for every texture of a Match::path (the indexed names
+// of a game whose files have parts, Pcsx2Index::add_texture).
+using TexturesOf = std::function<void(const std::string& path, const std::function<void(const FileTexture&)>& each)>;
+Pcsx2Import import_pcsx2_pack(const std::string& pack, const Pcsx2Index& index, const std::string& textures_dir,
+                              const TexturesOf& textures_of, const std::function<void(size_t, size_t)>& progress = {});
 
 } // namespace gt3r::texture_pack
