@@ -210,7 +210,7 @@ which tires and whether tuned cars may race ("Lobby car rules").
 - **Which a car has** (`game::online_tire_choices`): a disc, mod or garage car's sets that
   GT Mode fits on it (`fittable_parts`: the shop's record for the goods 56 + type and its
   rear goods); an arcade car's sets the database has for its base car, its own two and the
-  shop's. The lobby's **Tires** row steps through those the host allows.
+  shop's. The lobby's **My tires** row steps through those the host allows.
 - **How they travel.** A garage car's tires are its tyre parts (the choice replaces both;
   GT Mode can fit a rear set apart, and both axles then count for the rule). A disc, mod or
   arcade car's choice, and a disc or mod car's settings, trail the digest: u8 tire type
@@ -218,7 +218,7 @@ which tires and whether tuned cars may race ("Lobby car rules").
   car's donor comes first then, empty or not, since 0.5.0 and later read a donor there.
   Older games ignore them and build the car as listed: their digest differs, so they refuse
   it ("is different on this disc") rather than race another car (`net_car_lobby_tires_wire`).
-- **Settings** (Cross on the **Settings** row): the sliders GT Mode's Settings pages open for
+- **Settings** (Cross on the lobby's **Car setup** row): the sliders GT Mode's Settings pages open for
   the car's parts, with their ranges and texts (`game::slider_range`, `slider_set`,
   `setting_text`), then "Stock settings", "The garage car's settings" (a garage car) and back.
   A stock disc car's parts open few of them; a race car's most. Arcade cars race with the
@@ -381,8 +381,8 @@ against its own disc's GT Mode rules (`game::garage_setup_problem` in
 
 ## CPU cars
 
-The host can fill the grid's empty places with CPU cars (issue 128). The lobby's **CPU cars** row
-shows how many and their skill (Left / Right changes how many); Cross opens their page, an `OpponentGrid` as
+The host can fill the grid's empty places with CPU cars (issue 128). The lobby's **Manage CPU cars** row
+(**View CPU cars** for the other players) shows how many and their skill (Left / Right changes how many); Cross opens their page, an `OpponentGrid` as
 Quick race's custom race has it: how many, where the players start among them, a skill for all, then each car
 (Cross: its car page, any disc car or arcade car that meets the lobby's car rules; Left / Right: its skill).
 Everyone else sees the page read-only, and the CPU cars in the player list. The host's lineup is kept in
@@ -438,7 +438,7 @@ Not done:
 
 ## Pickers (`src/app/online_pickers.cpp`)
 
-Cross on the lobby's Car row opens the car page, on the Course row (host) the course
+Cross on the lobby's Change car row (or its car picture) opens the car page, on the Course row (host) the course
 page; Left / Right on the rows still step through the lists. Both follow GT3's arcade
 pickers with the disc's own art, loaded from the menu sets:
 

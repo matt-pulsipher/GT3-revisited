@@ -483,9 +483,9 @@ CarTurntable::~CarTurntable() {
     if (s_ && s_->env && s_->gpu) SDL_ReleaseGPUTexture(s_->gpu->device(), s_->env);
 }
 
-void CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase& db, const PickerCar& car, int paint,
+bool CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase& db, const PickerCar& car, int paint,
                         PickerArt& art) {
-    if (!app.gpu() || !app.vfs() || dst.w < 8 || dst.h < 8) return;
+    if (!app.gpu() || !app.vfs() || dst.w < 8 || dst.h < 8) return false;
     if (!s_) s_ = std::make_unique<State>();
     State& s = *s_;
     s.gpu = app.gpu();
@@ -567,7 +567,7 @@ void CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase&
             s.ticks = frame_clock::now_ns();
         }
     }
-    if (!s.model) return;
+    if (!s.model) return false;
     // 60 Hz steps of the showroom's integrator: v += a / 60, v -= v c / 60, x += v / 60.
     u64 now = frame_clock::now_ns();
     int steps = std::clamp(int(double(now - s.ticks) / 1e9 * 60.0 + 0.5), 0, 30);
@@ -599,7 +599,7 @@ void CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase&
     const render::Mat4 view = render::look_at(eye, target, {0, 1, 0});
     const render::Mat4 proj = render::perspective(vfov, aspect, 0.1f, 1000.0f);
     const float fade = std::clamp(float(s.frames - 5) / 40.0f, 0.0f, 1.0f);
-    if (fade <= 0) return;
+    if (fade <= 0) return false;
     if (!s.view) s.view = std::make_unique<render::View3D>(*app.gpu());
     if (!s.mirror) s.mirror = std::make_unique<render::View3D>(*app.gpu());
     SDL_Renderer* r = app.renderer();
@@ -618,6 +618,7 @@ void CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase&
     o.composite_alpha = fade;
     s.view->draw(r, dst, view, proj, eye, {{s.model.get(), {}, 0}}, o);
     SDL_FlushRenderer(r);
+    return true;
 }
 
 std::string car_icon_name(const PickerCar& c) {
@@ -684,18 +685,22 @@ void assign_car_classes(std::vector<PickerCar>& cars, bool dirt, const std::func
 }
 
 void value_arrows(Ui& ui, const UiRect& r, std::string_view value, Color c, HitList& hits, int left, int right, int arg,
-                  const PointerInput& pointer, float indent) {
+                  const PointerInput& pointer, float indent, const ValueArrowStyle* left_style,
+                  const ValueArrowStyle* right_style) {
     constexpr float kArrowW = 24;
-    auto arrow = [&](float x, const char* glyph, int id) {
+    auto arrow = [&](float x, const char* glyph, int id, const ValueArrowStyle* style) {
         const UiRect a{x, r.y, kArrowW, r.h};
         const bool hot = hovering(pointer, a);
-        ui.fill_round(a.x, a.y, a.w, a.h, 3, hot ? colors::kHighlight : Color{40, 44, 58});
-        ui.frame_round(a.x, a.y, a.w, a.h, 3, 1, hot ? colors::kAccent : colors::kOutline);
-        ui.text_center_in(a.x, a.w, r.y + (r.h - Ui::kChar) / 2, glyph, hot ? colors::kAccent : colors::kText);
+        const Color fill = style ? (hot ? style->hover_fill : style->fill) : hot ? colors::kHighlight : Color{40, 44, 58};
+        const Color edge = style ? (hot ? style->hover_edge : style->edge) : hot ? colors::kAccent : colors::kOutline;
+        ui.fill_round(a.x, a.y, a.w, a.h, 3, fill);
+        ui.frame_round(a.x, a.y, a.w, a.h, 3, 1, edge);
+        ui.text_center_in(a.x, a.w, r.y + (r.h - Ui::kChar) / 2, style ? style->glyph : glyph,
+                          hot ? colors::kAccent : colors::kText);
         hits.add(a, id, arg);
     };
-    arrow(r.x, "<", left);
-    arrow(r.right() - kArrowW, ">", right);
+    arrow(r.x, "<", left, left_style);
+    arrow(r.right() - kArrowW, ">", right, right_style);
     const float x = r.x + kArrowW + 6 + indent;
     ui.text(x, r.y + (r.h - Ui::kChar) / 2, Ui::clip(value, r.right() - kArrowW - 4 - x), c);
 }
