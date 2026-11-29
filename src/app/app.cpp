@@ -1002,8 +1002,10 @@ SDL_AppResult App::iterate() {
     }
     if (screenshot_requested_) {
         screenshot_requested_ = false;
-        std::string dir = data_dir_ + "screenshots";
-        SDL_CreateDirectory(dir.c_str());
+        // F12: into screenshots/ in the save folder chosen in the settings (by default the user
+        // data folder; on Android it may be a picked document folder), as photo mode's are.
+        const std::string dir = save_folder() + "screenshots";
+        host_make_dir(dir); // (there already: fine)
         save_screenshot(dir + "/gt3r-" + std::to_string(SDL_GetTicks()) + ".png");
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)
