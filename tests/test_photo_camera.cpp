@@ -365,3 +365,23 @@ TEST(photo_export_replay_dof_aperture) {
     // A longer lens (a tighter view): the aperture grows with it at the same f-number.
     CHECK(race::replay_dof_aperture_radius(env_mm, n, 8.0f) > 3.9f * race::replay_dof_aperture_radius(env_mm, n, 2.0f));
 }
+
+// The video export's render order: photo_sample_in_time(j) is the sample of stratum j, so the
+// samples come earliest first, each once.
+TEST(photo_samples_in_time_order) {
+    for (int n : {16, 32, 64}) {
+        const race::PhotoShutter sh{-1.0f, 0.0f};
+        std::vector<bool> seen(size_t(n), false);
+        float last = -2;
+        for (int j = 0; j < n; ++j) {
+            const int i = race::photo_sample_in_time(j, n);
+            CHECK(i >= 0 && i < n && !seen[size_t(i)]);
+            seen[size_t(i)] = true;
+            const float t = race::photo_sample(i, n, sh).t;
+            CHECK(t >= -1.0f + float(j) / float(n) - 1e-5f && t <= -1.0f + float(j + 1) / float(n) + 1e-5f);
+            CHECK(t > last);
+            last = t;
+        }
+    }
+    CHECK(race::photo_sample_in_time(5, 12) == 5); // (not a power of two: as it is)
+}

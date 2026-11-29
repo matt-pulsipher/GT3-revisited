@@ -475,6 +475,12 @@ public:
     void reset_accumulation() { accum_count_ = 0; }
     // A new mean and its target freed (photo mode closed: a picture-sized texture off the GPU).
     void release_accumulation();
+    // Every picture-sized target freed (the video export ended: its frames' size, maybe 4K, off
+    // the GPU); the next draw makes them again at its own size.
+    void release_picture_targets() {
+        release_target();
+        release_dof_levels();
+    }
     // The last picture drawn, at its own size (pixel_width x pixel_height, before any halving for
     // the screen), read back from the GPU: RGBA texels (alpha 255), top row first. Waits for the
     // GPU. False when there is none or the read fails.

@@ -147,6 +147,11 @@ struct PhotoSample {
     float lens_x = 0, lens_y = 0; // its place on the lens: within the unit disc (right, up)
 };
 PhotoSample photo_sample(int i, int n, const PhotoShutter& s);
+// The sample whose time stratum is `j` (photo_sample takes the strata bit-reversed, for photo
+// mode's picture to fill in evenly): `j` bit-reversed among `n` (a power of two; else `j`). The
+// video export renders its samples in this order, earliest first, so a group of renders in a row
+// shares a stretch of the shutter.
+int photo_sample_in_time(int j, int n);
 
 // One frame's pad, read and dead-zoned by the race screen.
 struct PhotoInput {

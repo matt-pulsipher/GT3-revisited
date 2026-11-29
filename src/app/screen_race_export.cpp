@@ -51,10 +51,11 @@ const char* size_name(int height) {
 
 // The setup menu's panel (render_export_setup, export_setup_pointer): its rows kRowStep apart.
 constexpr float kSetupW = 300, kRowStep = 17, kRowTop = 30, kValueX = 110;
-constexpr int kSetupRows = 10; // (RaceScreen::kExportSetupRows)
+constexpr int kSetupRows = 11; // (RaceScreen::kExportSetupRows)
 float setup_top(float H) { return std::max(10.0f, H / 2 - (kRowTop + kRowStep * kSetupRows + 34) / 2); }
 
 constexpr int kSampleChoices[] = {16, 32, 64};
+constexpr int kReflectionChoices[] = {4, 8, 16};
 
 template <class T, size_t N>
 int index_of(const T (&list)[N], T v) {
@@ -93,6 +94,8 @@ void RaceScreen::open_export_setup(App& app) {
         s.shutter = std::clamp(num("shutter", 180) / kShutterStep * kShutterStep, 0, 180);
         s.samples = num("samples", 16);
         if (index_of(kSampleChoices, s.samples) < 0) s.samples = 16;
+        s.reflections = num("reflections", 8);
+        if (index_of(kReflectionChoices, s.reflections) < 0) s.reflections = 8;
         s.sound = c.get("video_export", "sound").value_or("on") != "off";
         s.music = c.get("video_export", "music").value_or("on") != "off";
     }
@@ -121,6 +124,7 @@ void RaceScreen::step_export_setting(App& app, int row, int dir) {
     case kRowAspect: s.wide = !s.wide; break;
     case kRowShutter: s.shutter = std::clamp(s.shutter + dir * kShutterStep, 0, 180); break;
     case kRowSamples: s.samples = step_in(kSampleChoices, s.samples); break;
+    case kRowReflections: s.reflections = step_in(kReflectionChoices, s.reflections); break;
     case kRowSound: s.sound = !s.sound; break;
     case kRowMusic:
         if (!s.sound) return;
@@ -135,6 +139,7 @@ void RaceScreen::step_export_setting(App& app, int row, int dir) {
     c.set("video_export", "aspect", s.wide ? "16:9" : "4:3");
     c.set("video_export", "shutter", std::to_string(s.shutter));
     c.set("video_export", "samples", std::to_string(s.samples));
+    c.set("video_export", "reflections", std::to_string(s.reflections));
     c.set("video_export", "sound", s.sound ? "on" : "off");
     c.set("video_export", "music", s.music ? "on" : "off");
     app.save_config();
@@ -209,14 +214,16 @@ void RaceScreen::render_export_setup(Ui& ui) {
     const float ph = kRowTop + kRowStep * kExportSetupRows + 34;
     ui.fill(x, y, kSetupW, ph, Color{0, 0, 0, 190});
     ui.text(x + 10, y + 8, "VIDEO EXPORT", colors::kAccent);
-    char fps[16], size[32], shutter[16], samples[16];
+    char fps[16], size[32], shutter[16], samples[16], reflections[24];
     std::snprintf(fps, sizeof fps, "%d fps", s.fps);
     std::snprintf(size, sizeof size, "%s  (%d x %d)", size_name(s.height), s.width(), s.height);
     std::snprintf(shutter, sizeof shutter, "%d deg", s.shutter);
     std::snprintf(samples, sizeof samples, "%d", s.samples);
+    std::snprintf(reflections, sizeof reflections, "%d a frame", s.reflections);
     const std::string values[] = {s.use_mp4() ? "MP4" : "PNG frames", fps, size, s.wide ? "16:9" : "4:3", shutter, samples,
-                                  s.sound ? "On" : "Off", !s.sound ? "-" : s.music ? "On" : "Off"};
-    static constexpr const char* kNames[] = {"Output", "Frame rate", "Size", "Aspect", "Shutter angle", "Samples", "Sound", "Music"};
+                                  reflections, s.sound ? "On" : "Off", !s.sound ? "-" : s.music ? "On" : "Off"};
+    static constexpr const char* kNames[] = {"Output",  "Frame rate",  "Size",  "Aspect", "Shutter angle",
+                                             "Samples", "Reflections", "Sound", "Music"};
     const int sel = export_setup_.value_or(0);
     for (int i = 0; i < kExportSetupRows; ++i) {
         const float ry = y + kRowTop + float(i) * kRowStep;
@@ -295,6 +302,7 @@ void RaceScreen::start_video_export(App& app) {
     e->shutter_ticks = float(s.shutter) / 360.0f * float(e->ticks_per_frame);
     e->width = s.width(), e->height = s.height;
     e->samples = s.samples;
+    e->reflections = std::min(s.reflections, s.samples);
     e->start_ns = SDL_GetTicksNS();
     e->prev = camera_.pose();
     silence(app);
@@ -349,6 +357,7 @@ void RaceScreen::finish_video_export(App& app, bool cancelled) {
                   e.use_mp4 ? " (MP4)" : "");
     toast(msg);
     export_.reset();
+    if (view_) view_->release_picture_targets(); // (the frames' size, maybe 4K: off the GPU; the next draw makes the screen's)
     app.audio().end_capture();
     app.hold_render_scale(false);
     app.set_unpaced(false);
@@ -409,7 +418,25 @@ RaceScreen::PhotoRender RaceScreen::export_render() {
     if (!export_ || !view_) return {};
     const int n = view_->accumulated();
     if (n >= export_->samples) return {A::Show, {}};
-    return {A::Add, race::photo_sample(n, export_->samples, {-export_->shutter_ticks, 0})};
+    // (In time order, earliest first: export_env_cube's groups each a stretch of the shutter.)
+    const int i = race::photo_sample_in_time(n, export_->samples);
+    return {A::Add, race::photo_sample(i, export_->samples, {-export_->shutter_ticks, 0})};
+}
+
+bool RaceScreen::export_env_cube() {
+    VideoExport& e = *export_;
+    const int j = view_ ? view_->accumulated() : 0; // (this render's place, before its draw)
+    const int per = std::max(1, e.samples / std::max(e.reflections, 1));
+    if (j % per != 0 && e.cube_ok) return true;
+    // A new group: the map at the middle of the group's stretch of the shutter (its cars there).
+    const int groups = (e.samples + per - 1) / per;
+    const float t = -e.shutter_ticks + e.shutter_ticks * (float(j / per) + 0.5f) / float(groups);
+    const sim::VehicleState keep = render_state_;
+    const std::optional<float> keep_t = photo_time_;
+    render_state_ = photo_car_at(0, t), photo_time_ = t;
+    e.cube_ok = update_env_cube();
+    render_state_ = keep, photo_time_ = keep_t;
+    return e.cube_ok;
 }
 
 void RaceScreen::begin_export_render(const race::PhotoSample& sample) {

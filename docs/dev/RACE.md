@@ -571,12 +571,12 @@ SDL's trigger rumble does nothing there.
   the settings ([saves] folder; by default the user data folder, where F12's screenshots go). "Photo saved" shows as a toast; the crosshair, menu and hints are not in the file.
   A replay's list also has Video export (ours, screen_race_export.cpp). It opens a setup menu
   first, the replay still paused (`open_export_setup`): output MP4 or PNG frames, frame rate 30 / 60 fps, size 360p / 720p /
-  1080p / 4K, aspect 4:3 / 16:9, shutter angle 0, 45, 90, 135 or 180 degrees, samples 16 / 32 / 64, sound on / off, music on / off, Record, and under it the pause screen's song panel (`draw_song`) with its L1 / R1 (touch: a tap on its left or right half): the recording starts with the song it shows, from its start (`RaceMusic::current_song`, `play_first`), its markers timing the replay's music cuts and
+  1080p / 4K, aspect 4:3 / 16:9, shutter angle 0, 45, 90, 135 or 180 degrees, samples 16 / 32 / 64, reflections 4 / 8 / 16 a frame (`export_env_cube`: the samples rendered in time order, `race::photo_sample_in_time`, so each group of samples / reflections renders shares a stretch of the shutter and one car reflection map built at its middle), sound on / off, music on / off, Record, and under it the pause screen's song panel (`draw_song`) with its L1 / R1 (touch: a tap on its left or right half): the recording starts with the song it shows, from its start (`RaceMusic::current_song`, `play_first`), its markers timing the replay's music cuts and
   Back (D-pad rows and values, Cross chooses, Circle back; touch: a row's left or right half steps
   it), the choices kept in `[video_export]`; the frame's aspect shows behind it. Record plays the
   replay again from its start (`start_video_export`), a frame every `ticks_per_frame` ticks (1 at
   60 fps, 2 at 30), drawn at the chosen size (DrawOptions' fixed size) with vsync and the frame
-  limit off (`App::set_unpaced`, put back after), several of a frame's renders drawn in one app frame (`export_batch`: doubled while app frames take under 40 ms, halved past 80, from 1 to the samples; a GPU whose present cannot leave vsync no longer holds each render to the display's rate) and the sound on the export's clock
+  limit off (`App::set_unpaced`, put back after; at the end the frames' picture-sized targets are freed, `View3D::release_picture_targets`), several of a frame's renders drawn in one app frame (`export_batch`: doubled while app frames take under 40 ms, halved past 80, from 1 to the samples; a GPU whose present cannot leave vsync no longer holds each render to the display's rate) and the sound on the export's clock
   (`AudioEngine::begin_capture`: the device silent, both streams' callbacks hold back; update()
   steps the frame's ticks one update each and `export_tick_sound` then mixes that tick's share,
   800 frames at 48 kHz, voices and streamed music, with `AudioEngine::capture`). The music moves

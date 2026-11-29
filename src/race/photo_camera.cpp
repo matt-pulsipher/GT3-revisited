@@ -132,6 +132,16 @@ void PhotoCamera::step_shutter(int dir) {
     idle_ = 0;
 }
 
+int photo_sample_in_time(int j, int n) {
+    if (n < 2 || (n & (n - 1)) != 0 || j < 0 || j >= n) return j;
+    int bits = 0;
+    while ((1 << bits) < n) ++bits;
+    int r = 0;
+    for (int b = 0; b < bits; ++b)
+        if (j & (1 << b)) r |= 1 << (bits - 1 - b);
+    return r;
+}
+
 PhotoSample photo_sample(int i, int n, const PhotoShutter& s) {
     n = std::max(n, 1);
     i = std::clamp(i, 0, n - 1);

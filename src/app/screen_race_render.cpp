@@ -926,8 +926,10 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     // The car's reflection map after that: built around the car where this render draws it (and
     // its lamp discs by this render's camera), so in an accumulation the reflections move with the
     // car across the shutter as the course around it does, blurring with it.
+    // (The video export: the frame's Reflections setting times a frame, export_env_cube.)
     Uint64 h_e0 = SDL_GetTicksNS();
-    if (update_env_cube()) o.env_cube = view_->env_cube(), o.env_gt3_lookup = env_gt3_scene_;
+    const bool env_cube = photo_add && export_ ? export_env_cube() : update_env_cube();
+    if (env_cube) o.env_cube = view_->env_cube(), o.env_gt3_lookup = env_gt3_scene_;
     Uint64 h_e1 = SDL_GetTicksNS();
     hitch::env_ms = double(h_e1 - h_e0) / 1e6;
     render::Vec3 eye = camera_.eye();

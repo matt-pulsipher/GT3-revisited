@@ -617,6 +617,7 @@ private:
         bool wide = true;    // 16:9 (else 4:3)
         int shutter = 180;   // degrees: 0, 45, 90, 135 or 180
         int samples = 16;    // renders a frame: 16, 32 or 64
+        int reflections = 8; // the car's reflection map built this many times a frame: 4, 8 or 16
         bool sound = true;   // a sound track (the MP4's AAC, or audio.wav beside PNG frames)
         bool music = true;   // the race music in it (else the effects alone)
         bool use_mp4() const { return mp4 && Mp4Writer::available(); }
@@ -625,11 +626,13 @@ private:
     ExportSettings export_settings_;
     bool export_settings_loaded_ = false;
     std::optional<int> export_setup_; // the setup menu open: its row
-    // Output, Frame rate, Size, Aspect, Shutter angle, Samples, Sound, Music, Record, Back.
+    // Output, Frame rate, Size, Aspect, Shutter angle, Samples, Reflections, Sound, Music, Record,
+    // Back.
     enum ExportRow : int {
-        kRowOutput, kRowFps, kRowSize, kRowAspect, kRowShutter, kRowSamples, kRowSound, kRowMusic, kRowRecord, kRowBack
+        kRowOutput, kRowFps, kRowSize, kRowAspect, kRowShutter, kRowSamples, kRowReflections, kRowSound, kRowMusic,
+        kRowRecord, kRowBack
     };
-    static constexpr int kExportSetupRows = 10;
+    static constexpr int kExportSetupRows = 11;
     void open_export_setup(App& app);
     void update_export_setup(App& app, double dt);
     bool export_setup_pointer(App& app);
@@ -646,6 +649,8 @@ private:
         float shutter_ticks = 0.5f; // how long the shutter is open, in ticks
         int shutter_deg = 180;
         int samples = 16;           // renders a frame (ExportSettings::samples)
+        int reflections = 8;        // reflection maps a frame (ExportSettings::reflections)
+        bool cube_ok = false;       // the reflection map built for this group of renders
         bool sound = false, music = false;
         WavWriter wav;              // the sound beside PNG frames
         u64 ticks = 0;              // replay ticks stepped (each one's sound captured)
@@ -671,6 +676,10 @@ private:
     static constexpr double kExportFrameMs = 40;
     int export_batch();
     void begin_export_render(const race::PhotoSample& sample);
+    // The car's reflection map for this render (render()): built at the first render of each of
+    // the frame's `reflections` groups, at the middle of the group's share of the shutter, and
+    // kept for the group's other renders. True with a map.
+    bool export_env_cube();
     void end_export_render();
     void render_export(Ui& ui);
     // A photo render's time (PhotoHistory's ticks): the cars there and the camera by the mode;
