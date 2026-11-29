@@ -4,7 +4,7 @@ The original's arcade **i.LINK Battle** linked up to six PS2s with FireWire
 cables, one car per console. This reimplementation does not run the original
 program, so there is no i.LINK traffic to tunnel. The mode is rebuilt on our own
 netcode over UDP instead. Choosing i.LINK Battle in the arcade menu opens the
-online lobby (`src/app/screen_online.cpp`; also `gt3r --screen online`).
+online lobby (`src/app/online_lobby.*` with GT3's side, `src/app/screen_online.cpp`; also `gt3r --screen online`).
 
 ## Model: every player owns their car
 
@@ -435,6 +435,34 @@ Not done:
 - CPU cars touch a player's car somewhat more often than a car run on the same machine (measured over 40
   races with a slow car in their way): on the host the player's car does not give way at once, its own machine
   answers the hit.
+
+## The lobby and a game's side (`src/app/online_lobby.*`)
+
+The lobby's pages are in two parts. `OnlineLobby` (`src/app/online_lobby.*`) knows no game: the start page (create a
+session, join with a code, host or join by address, the name, the relay server), text entry on a keyboard or the game's
+own, the session's events, the status line, and the lobby page: the grid of players with their status and link, the
+RACE RULES panel with Course, Laps and Ghost cars, the YOUR CAR panel, the SESSION panel with Ready / Start and Remove a
+player, the course and car cards, and the detail line under them. It includes nothing of a game, of the app's `App` or of
+the race, so every game built on this engine builds it (with `menu_widgets.cpp`, `text_keyboard.cpp` and the UI files),
+and `gt3r_tests` builds it on its own (`tests/test_online_lobby.cpp`).
+
+A game's screen derives from it and fills in its side (virtuals in `online_lobby.h`):
+
+- the app's config, its window and keyboard, leaving the screen, and the update window;
+- the start page's rows of its own (GT3: ASM and TCS);
+- its courses (`set_courses`), its course page, and what a guest sees of the host's settings (default: the session's);
+- the ids of its rows by panel (`lobby_layout`: under the grid, after Ghost cars in RACE RULES, YOUR CAR), each row's
+  text (`lobby_row`), its action (`row_action`) and anything drawn on it (the paint chip);
+- each player's car on the grid, and rows after the players (GT3: the CPU cars);
+- readiness and the start: by default the session's own (`Session::set_ready`, `all_ready`, `load`); a game whose lobby
+  keeps readiness elsewhere answers `my_ready`, `player_ready`, `everyone_ready`, `start` itself;
+- why the host may not start, why our car may not race here, why this machine cannot race the lobby;
+- its own pages (page numbers from `kFirstSidePage`) and a window over the pages (GT3: a download asked for);
+- the race on `Load` (or `begin_race` for a race that comes another way), and the way back.
+
+`src/app/screen_online.cpp` is GT3's side: its car list, rules, tires, settings, CPU cars, mod and livery downloads,
+pickers and the `GT3R_ONLINE` script. `menu_widgets.*` holds the small pieces both draw with (footer buttons, value
+arrows, hover, paint chips).
 
 ## Pickers (`src/app/online_pickers.cpp`)
 

@@ -217,8 +217,10 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
   file(GLOB GT3R_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/*.cpp)
   add_executable(gt3r_tests ${GT3R_TEST_SOURCES})
   target_link_libraries(gt3r_tests PRIVATE gt3r_engine)
-  # Our screens' text and button prompts (tests/test_button_prompts.cpp), with the embedded fonts.
-  target_sources(gt3r_tests PRIVATE src/app/ui.cpp src/app/ui_font.cpp src/app/button_prompts.cpp)
+  # Our screens' text and button prompts (tests/test_button_prompts.cpp), with the embedded fonts; the online lobby without
+  # a game (tests/test_online_lobby.cpp: it builds without the app's App).
+  target_sources(gt3r_tests PRIVATE src/app/ui.cpp src/app/ui_font.cpp src/app/button_prompts.cpp src/app/menu_widgets.cpp
+                 src/app/online_lobby.cpp src/app/text_keyboard.cpp)
   target_link_libraries(gt3r_tests PRIVATE gt3r_ui_fonts)
   target_include_directories(gt3r_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
   # Disc tests that load files from the source tree (examples/mods/...).

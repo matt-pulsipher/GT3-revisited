@@ -25,6 +25,8 @@
 // the wheel and drags move along the strip; the paint chips, the strip's arrows, the tabs
 // and the footer's actions are buttons; the right button goes back.
 
+#include "app/menu_widgets.h"
+#include "app/online_lobby.h"
 #include "app/ui.h"
 #include "base/bytes.h"
 
@@ -82,9 +84,7 @@ void add_arcade_cars(App& app, const data::CarDatabase& db, const game::GtData& 
 // under its maker). `facts(i)`: car i's.
 void assign_car_classes(std::vector<PickerCar>& cars, bool dirt, const std::function<const game::CarFacts&(int)>& facts);
 
-struct PickerCourse {
-    std::string label, name;
-};
+using PickerCourse = LobbyCourse;
 
 struct PaintInfo {
     u32 rgb = 0; // bytes R, G, B
@@ -260,30 +260,6 @@ private:
     HitList hits_;
 };
 
-// A footer whose actions are buttons: `hint` (the movement keys) at the left, then each action
-// ("Cross: choose") as a button from the right edge, highlighted under the pointer. Their
-// rectangles go to `hits` as `id` with the action's `arg`.
-struct FooterAction {
-    std::string label;
-    int arg = 0;
-};
-void footer_actions(Ui& ui, std::string_view hint, const std::vector<FooterAction>& actions, HitList& hits, int id,
-                    const PointerInput& pointer);
-
-struct ValueArrowStyle {
-    Color fill, edge, hover_fill, hover_edge;
-    const char* glyph;
-};
-
-// A row's value in `r`, between "<" and ">" buttons that keep their place as the value changes; they go to `hits` as `left`
-// and `right` with `arg`. `indent`: room before the value for what the caller draws there (an icon, a paint chip).
-void value_arrows(Ui& ui, const UiRect& r, std::string_view value, Color c, HitList& hits, int left, int right, int arg,
-                  const PointerInput& pointer, float indent = 0, const ValueArrowStyle* left_style = nullptr,
-                  const ValueArrowStyle* right_style = nullptr);
-
-// The pointer's last position is over `r` (a mouse / VR pointer; hover highlights).
-bool hovering(const PointerInput& pointer, const UiRect& r);
-
 // The name of a car's strip icon ("<name>_mini" on ar/select_car): an arcade car's picture
 // (GtData::ArcadeCar::image), else its label.
 std::string car_icon_name(const PickerCar& c);
@@ -292,7 +268,5 @@ std::string car_icon_name(const PickerCar& c);
 // when the menu SE option is on.
 void picker_sound(App& app, const char* name);
 
-// A paint chip: the colour filled, outlined.
-void draw_paint_chip(Ui& ui, float x, float y, float w, float h, u32 rgb, bool focused);
 
 } // namespace gt3r
