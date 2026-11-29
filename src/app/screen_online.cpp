@@ -1178,12 +1178,12 @@ private:
             hits_.add({40, y - 6, 560, 21}, kHitRow, i);
             ui.text(56, y, labels[i], f ? colors::kAccent : colors::kText);
             std::string v;
-            if (i == kCreate) v = server_.empty() ? "(set the relay server first)" : "you get a code to share";
-            if (i == kJoinCode) v = code_.empty() ? "(enter the code)" : net::format_code(net::normalize_code(code_));
+            if (i == kCreate) v = server_.empty() ? "Needs a relay server" : "Get a code to share";
+            if (i == kJoinCode) v = code_.empty() ? "Enter a code" : net::format_code(net::normalize_code(code_));
             if (i == kHostIp) v = "UDP port " + std::to_string(port_);
-            if (i == kJoinIp) v = address_.empty() ? "(enter address)" : address_;
+            if (i == kJoinIp) v = address_.empty() ? "Enter an address" : address_;
             if (i == kName) v = name_;
-            if (i == kServer) v = server_.empty() ? "(none)" : server_;
+            if (i == kServer) v = server_.empty() ? "None" : server_;
             if (i == kStartAsm) v = asm_on_ ? "On" : "Off";
             if (i == kStartTcs) v = tcs_on_ ? "On" : "Off";
             bool edit = editing_ && i == edit_row();
@@ -1197,9 +1197,9 @@ private:
         else if (!editing_)
             footer_actions(ui, "{Up/Down}: choose", {{"{Cross}: choose", kFootChoose}, {"{Triangle}: back", kFootBack}}, hits_,
                            kHitFooter, pointer_);
-        ui.text_center(Ui::kHeight - 62, "With a code nobody forwards ports: players connect directly when they can,",
+        ui.text_center(Ui::kHeight - 62, "Codes need no port forwarding. Players connect directly when they can,",
                        colors::kDim);
-        ui.text_center(Ui::kHeight - 50, "otherwise through the relay server.", colors::kDim);
+        ui.text_center(Ui::kHeight - 50, "or through the relay server.", colors::kDim);
     }
 
     // --- text entry ---
@@ -1281,6 +1281,10 @@ private:
         tires_sel_ = 0;
         pointer_.clear();
         picker_sound(app, "ok");
+    }
+    static std::string capitalized(std::string s) {
+        if (!s.empty()) s[0] = char(std::toupper(u8(s[0])));
+        return s;
     }
     static std::string tire_rule_summary(const game::CarRules& rules) {
         if (rules.dirt_course) return "Dirt tires";
@@ -1417,7 +1421,7 @@ private:
     // Ghost above this round trip (0 = always collide).
     static constexpr u16 kGhostMs[] = {0, 80, 100, 150, 200, 300};
     static constexpr int kGhostSteps = int(sizeof(kGhostMs) / sizeof(kGhostMs[0]));
-    static std::string ghost_text(u16 ms) { return ms ? "above " + std::to_string(ms) + " ms round trip" : "never (always contact)"; }
+    static std::string ghost_text(u16 ms) { return ms ? "Above " + std::to_string(ms) + " ms ping" : "Never"; }
 
     void push_settings() {
         net::Settings st;
@@ -1767,8 +1771,8 @@ private:
         if (ns.via_server()) {
             float head_right = Ui::kWidth - 12;
             if (code.empty()) {
-                ui.text_right(head_right, 6, "getting a code...", colors::kDim);
-                head_right -= Ui::text_width("getting a code...") + 12;
+                ui.text_right(head_right, 6, "Getting a code...", colors::kDim);
+                head_right -= Ui::text_width("Getting a code...") + 12;
             } else {
                 const float w = Ui::text_width(code, 2);
                 const UiRect r{Ui::kWidth - 20 - w - 76, 1, w + 84, 17};
@@ -1846,19 +1850,18 @@ private:
         };
         row(kCpu, host ? "Manage CPU cars" : "View CPU cars", cpu_summary(ns), true, host && cpu_limit(ns) > 0, 0,
             host ? "{Cross}: edit lineup   {Left/Right}: remove / add CPU cars" : "{Cross}: view lineup");
-        row(kCourse, "Course", course, host, host, 0, host ? "({Cross}: course page)" : "");
+        row(kCourse, "Course", course, host, host, 0, host ? "{Cross}: choose a course" : "");
         row(kLaps, "Laps", std::to_string(host ? laps_ : ns.laps()), host, host);
         u16 gms = host ? ghost_ms_ : ns.settings().ghost_ping_ms;
         row(kGhost, "Ghost cars", ghost_text(gms), host, host);
         const game::CarRules lobby_rules = rules_of(ns);
         const bool wear = host ? tire_wear_ : ns.settings().tire_wear;
         row(kWear, "Tire wear", wear ? "On" : "Off", host, host, 0,
-            wear && lobby_rules.dirt_course ? "(none on dirt courses)" : wear ? "(pit for fresh tires)" : "");
+            wear && lobby_rules.dirt_course ? "No wear on dirt courses" : wear ? "Pit for fresh tires" : "");
         game::CarRules car_restrictions = lobby_rules;
         car_restrictions.tires = game::kAllTires; // the next row shows the tire restrictions
-        const std::string car_rules = game::car_rules_summary(car_restrictions);
-        row(kRules, "Car rules", car_rules, true, false, 0, car_rules +
-            (host ? "   {Cross}: edit car rules" : "   {Cross}: view car rules"));
+        const std::string car_rules = capitalized(game::car_rules_summary(car_restrictions));
+        row(kRules, "Car rules", car_rules, true, false, 0, host ? "{Cross}: edit car rules" : "{Cross}: view car rules");
         row(kAllowedTires, "Allowed tires", tire_rule_summary(lobby_rules), true, false, 0,
             host ? "{Cross}: set lobby tire restrictions" : "{Cross}: view lobby tire restrictions");
         std::string problem = ns.joined() ? rule_problem(ns) : "";
@@ -1876,9 +1879,9 @@ private:
             float ry = personal_y + row_height * (kColour - kCar);
             bool arrows = !ready && !garage_selected();
             std::string pname = pal.empty() ? "" : pal[size_t(cur)].name;
-            if (garage_selected()) row(kColour, "Colour", (pname.empty() ? "" : pname + "  ") + "(the garage car's own)", false, false, 26);
+            if (garage_selected()) row(kColour, "Color", pname.empty() ? "Garage car's paint" : pname, false, false, 26);
             else
-                row(kColour, "Colour",
+                row(kColour, "Color",
                     (pname.empty() ? "" : pname + "  ") + std::to_string(paint_ + 1) + " of " + std::to_string(paint_count()),
                     !ready, arrows, 26);
             if (!pal.empty()) draw_paint_chip(ui, value_x + (arrows ? 12 : 0), ry - 1, 18, 9, pal[size_t(cur)].rgb, false);
@@ -1905,10 +1908,10 @@ private:
             if (car_warning.empty() && !tire_ok) car_warning = "These tires are not allowed here";
             if (car_warning.empty() && tunable && lobby_rules.stock_settings && f.settings_changed)
                 car_warning = "The host allows stock settings only";
-            row(kTuning, "Car setup", tunable ? tuning_text(c) : "the arcade's", tunable, false, 0,
+            row(kTuning, "Car setup", tunable ? tuning_text(c) : "Arcade settings", tunable, false, 0,
                 !tunable                         ? ""
-                : lobby_rules.stock_settings && f.settings_changed ? "the host allows stock settings only"
-                                                                   : "({Cross}: set up the car)",
+                : lobby_rules.stock_settings && f.settings_changed ? "The host allows stock settings only"
+                                                                   : "{Cross}: adjust settings",
                 lobby_rules.stock_settings && f.settings_changed ? colors::kBad : colors::kDim);
         }
         row(kGearbox, "Transmission", manual_ ? "Manual" : "Automatic", true, true);
@@ -1926,7 +1929,7 @@ private:
                        ready ? "Waiting for host" : "", ns.joined() && (!host || ns.all_ready()), false);
         if (host) {
             std::vector<const net::Player*> k = kickable(ns);
-            if (k.empty()) row(kKick, "Remove a player", "(nobody else here)", false, false);
+            if (k.empty()) row(kKick, "Remove a player", "No other players", false, false);
             else {
                 const net::Player* p = k[size_t(std::clamp(kick_sel_, 0, int(k.size()) - 1))];
                 row(kKick, kick_armed_ ? "Confirm removal" : "Remove a player", p->name, true, true, 0, warnings_of(ns, p->id));
@@ -2022,52 +2025,50 @@ private:
         ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
         themed_header(ui, "CAR RULES", host ? "Which cars may race in your lobby" : "The host sets them", kRed);
         const game::CarRules r = rules_of(ns);
-        ui.text(24, 30, host ? "Every player's car must meet these rules before Ready and the start."
-                             : "Your car must meet these rules before you can be ready.",
+        ui.text(24, 30, host ? "Every car must meet these rules before its player can ready up."
+                             : "Your car must meet these rules before you can ready up.",
                 colors::kDim);
         const char* labels[kRRows] = {"Mod cars", "Tuned cars", "Car settings", "Tires", "Class", "Type", "Drivetrain",
-                                      "Aspiration", "Power limit", "Any car", "Back to the lobby"};
+                                      "Aspiration", "Power limit", "Clear all rules", "Back to the lobby"};
         auto value = [&](int row) -> std::string {
             switch (row) {
-            case kRMods: return r.allow_mods ? "allowed (others are offered the download)" : "not allowed";
-            case kRTuning: return r.stock_only ? "stock cars only (no tuned garage cars)" : "allowed";
-            case kRSettings: return r.stock_settings ? "stock settings only" : "allowed";
+            case kRMods: return r.allow_mods ? "Allowed" : "Not allowed";
+            case kRTuning: return r.stock_only ? "Stock cars only" : "Allowed";
+            case kRSettings: return r.stock_settings ? "Stock only" : "Allowed";
             case kRTires: {
-                int n = 0;
-                for (int t = 0; t < game::kTireTypes; ++t) n += (r.tires >> t) & 1;
-                return (n == game::kTireTypes ? std::string("all") : std::to_string(n) + " of " + std::to_string(game::kTireTypes)) +
-                       (host ? "  ({Cross}: choose)" : "  ({Cross}: see them)");
+                return tire_rule_summary(r);
             }
-            case kRClass: return r.car_class ? game::arcade_class_name(r.car_class) + std::string(" only") : "any";
-            case kRCategory: return game::category_rule_name(r.category) + std::string(r.category ? " only" : "");
-            case kRDrive: return game::drive_rule_name(r.drive) + std::string(r.drive ? " only" : "");
-            case kRAspiration: return game::aspiration_rule_name(r.aspiration) + std::string(r.aspiration ? " only" : "");
-            case kRPower: return r.max_ps ? "at most " + std::to_string(r.max_ps) + " PS" : "no limit";
-            case kRReset: return host ? "({Cross}: clear every rule)" : "";
+            case kRClass: return r.car_class ? game::arcade_class_name(r.car_class) + std::string(" only") : "Any";
+            case kRCategory: return capitalized(game::category_rule_name(r.category) + std::string(r.category ? " only" : ""));
+            case kRDrive: return capitalized(game::drive_rule_name(r.drive) + std::string(r.drive ? " only" : ""));
+            case kRAspiration: return capitalized(game::aspiration_rule_name(r.aspiration) + std::string(r.aspiration ? " only" : ""));
+            case kRPower: return r.max_ps ? "At most " + std::to_string(r.max_ps) + " PS" : "No limit";
+            case kRReset: return "";
             default: return "";
             }
         };
         static const char* const kHelp[kRRows] = {
-            "Cars added by mods. Players who lack one are offered it.",
-            "GT Mode garage cars with parts off the stock car's (GT3's own test). Tires count apart.",
-            "Settings off the stock ones the car's parts give (GT Mode's settings, or changed in the lobby).",
-            "The tire types players may choose. On dirt courses every car races on dirt tires.",
+            "Cars added by mods. Players who don't have one can download it.",
+            "GT Mode garage cars with parts the stock car doesn't have. Tires are a separate rule.",
+            "Car settings changed from stock, in GT Mode or in the lobby.",
+            "The tire types players may choose. Dirt courses always use dirt tires.",
             "",
-            "Production cars, or the race and rally cars (as GT3's own events tell them apart).",
+            "Production cars, or race and rally cars.",
             "The car's drivetrain.",
-            "NA engines, or turbocharged ones.",
-            "Peak power at the crank, from the car as it is built (garage parts and engine wear count).",
+            "Naturally aspirated or turbocharged engines.",
+            "Peak engine power as the car is built, with its parts and engine wear.",
             "",
             ""};
         for (int i = 0; i < kRRows; ++i) {
             const bool setting = i < kRReset && i != kRTires;
             const float y = kRulesY + float(i) * kRulesH + (i >= kRReset ? 6 : 0);
-            draw_row(ui, i, y, i == rules_sel_, labels[i], value(i), host || i == kRBack || i == kRTires, host && setting, 160, 620);
+            draw_row(ui, i, y, i == rules_sel_, labels[i], value(i), host || i == kRBack || i == kRTires, host && setting, 160, 620, 0,
+                     i == kRTires ? ">" : "");
         }
         const float y = kRulesY + float(kRRows) * kRulesH + 14;
         if (kHelp[rules_sel_][0]) ui.text(36, y, Ui::clip(kHelp[rules_sel_], 580), colors::kDim);
         if (r.dirt_course)
-            ui.text(36, y + 14, "A dirt course: of the classes, only the rally cars (as the arcade's class page).", colors::kDim);
+            ui.text(36, y + 14, "Dirt course: of the classes, only rally cars can race.", colors::kDim);
         // Your cars under these rules.
         if (!cars_.empty() && ns.joined()) {
             int allowed = 0;
@@ -2075,8 +2076,8 @@ private:
             std::string why = rule_problem(ns);
             ui.text(36, y + 32, std::to_string(allowed) + " of your " + std::to_string(cars_.size()) + " cars are allowed.",
                     colors::kText);
-            ui.text(36, y + 46, "Your car: " + Ui::clip(entry_name(cars_[size_t(car_sel_)]), 300) +
-                                    (why.empty() ? std::string(" - allowed") : " - " + why),
+            ui.text(36, y + 46, Ui::clip(entry_name(cars_[size_t(car_sel_)]), 300) +
+                                    (why.empty() ? std::string(" is allowed") : ": " + why),
                     why.empty() ? colors::kGood : colors::kBad);
         }
         footer_actions(ui, host ? "{Up/Down}: choose   {Left/Right}: change" : "{Up/Down}: choose",
@@ -2133,8 +2134,8 @@ private:
         ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
         themed_header(ui, "ALLOWED TIRES", host ? "Which tires players may choose" : "The host sets them", kRed);
         const game::CarRules r = rules_of(ns);
-        ui.text(24, 30, r.dirt_course ? "A dirt course: every car races on dirt tires, whatever is chosen here."
-                                      : "Every player's car must race on allowed tires before Ready and the start.",
+        ui.text(24, 30, r.dirt_course ? "Dirt course: every car races on dirt tires, whatever is allowed here."
+                                      : "Every car must be on allowed tires before its player can ready up.",
                 colors::kDim);
         std::vector<int> mine;
         if (!cars_.empty()) mine = allowed_tires(car_sel_, game::kAllTires);
@@ -2143,13 +2144,13 @@ private:
             const float y = kRulesY + float(i) * kRulesH + (i >= kTAll ? 6 : 0);
             std::string value, hint;
             if (i < game::kTireTypes) {
-                value = (r.tires >> i) & 1 ? "allowed" : "not allowed";
-                if (i == cur) hint = "your car's";
-                else if (std::find(mine.begin(), mine.end(), i) != mine.end()) hint = "your car has them";
+                value = (r.tires >> i) & 1 ? "Allowed" : "Not allowed";
+                if (i == cur) hint = "On your car";
+                else if (!cars_.empty() && std::find(mine.begin(), mine.end(), i) == mine.end()) hint = "Unavailable on current car";
             } else if (i == kTAll) {
-                value = host ? "({Cross}: allow every tire type)" : "";
+                value = "";
             }
-            const char* label = i < game::kTireTypes ? game::tire_type_name(i) : i == kTAll ? "All tires" : tires_return_ == Page::Lobby ? "Back to the lobby" : "Back to the rules";
+            const char* label = i < game::kTireTypes ? game::tire_type_name(i) : i == kTAll ? "Allow all tires" : tires_return_ == Page::Lobby ? "Back to the lobby" : "Back to the rules";
             draw_row(ui, i, y, i == tires_sel_, label, value, host || i == kTBack, host && i < game::kTireTypes, 250, 620, 0, hint);
         }
         footer_actions(ui, host ? "{Up/Down}: choose   {Left/Right} or {Cross}: allow or not" : "{Up/Down}: choose",
@@ -2331,9 +2332,9 @@ private:
         themed_header(ui, "CAR SETTINGS", entry_name(e), kRed);
         const net::Player* me = ns.my_id() >= 0 ? ns.player(u8(ns.my_id())) : nullptr;
         const bool ready = me && me->ready && !ns.is_host();
-        ui.text(24, 30, ready ? "You are ready: the car is fixed until you press Ready again."
-                        : e.garage >= 0 ? "For online races only: the garage car keeps its own settings."
-                                        : "For online races only.",
+        ui.text(24, 30, ready ? "Unready to change your settings."
+                        : e.garage >= 0 ? "Changes apply to online races only. Your garage car is not changed."
+                                        : "Changes apply to online races only.",
                 colors::kDim);
         const std::vector<int> rows = tune_rows(real, work);
         const int n = int(rows.size());
@@ -2347,11 +2348,10 @@ private:
             const int row = rows[size_t(i)];
             if (row == kTuneStock) {
                 const bool is = game::settings_text(work.settings) == game::settings_text(stock);
-                draw_row(ui, i, y, i == tune_sel_, "Stock settings", is ? "(these are)" : "({Cross}: back to them)", !ready, false, 250, 620);
+                draw_row(ui, i, y, i == tune_sel_, "Reset to stock settings", is ? "In use" : "", !ready && !is, false, 250, 620);
             } else if (row == kTuneGarage) {
                 const bool is = !lobby_tune_;
-                draw_row(ui, i, y, i == tune_sel_, "The garage car's settings", is ? "(these are)" : "({Cross}: back to them)", !ready,
-                         false, 250, 620);
+                draw_row(ui, i, y, i == tune_sel_, "Reset to garage settings", is ? "In use" : "", !ready && !is, false, 250, 620);
             } else if (row == kTuneBack) {
                 draw_row(ui, i, y, i == tune_sel_, "Back to the lobby", "", true, false, 250, 620);
             } else {
@@ -2544,9 +2544,9 @@ private:
     // "None", "3 - Hard", "2 - mixed skills".
     std::string cpu_summary(const net::Session& ns) const {
         const std::vector<net::Settings::CpuCar>& cpu = ns.settings().cpu;
-        if (cpu.empty()) return ns.is_host() && cpu_limit(ns) == 0 ? "None (the grid is full)" : "None";
+        if (cpu.empty()) return ns.is_host() && cpu_limit(ns) == 0 ? "None: the grid is full" : "None";
         const bool same = std::all_of(cpu.begin(), cpu.end(), [&](const net::Settings::CpuCar& c) { return c.skill == cpu[0].skill; });
-        return std::to_string(cpu.size()) + " - " + (same ? OpponentGrid::skill_name(cpu[0].skill, concept_disc()) : "mixed skills");
+        return std::to_string(cpu.size()) + " - " + (same ? OpponentGrid::skill_name(cpu[0].skill, concept_disc()) : "Mixed skills");
     }
     // Host: a CPU car against the lobby's car rules ("" = all allowed).
     std::string cpu_rules_problem(const net::Session& ns) const {
@@ -2649,7 +2649,7 @@ private:
         clamp_cpu_scroll(g, false);
         float y = kCpuY - cpu_scroll_;
         if (g.rows() == 0) {
-            ui.text(kCpuX, kCpuY, "No room for CPU cars: the course's grid is full.", colors::kDim);
+            ui.text(kCpuX, kCpuY, "This course's grid is full: no room for CPU cars.", colors::kDim);
         }
         float content = 0;
         for (int r = 0; r < g.rows(); ++r) {
@@ -2675,12 +2675,12 @@ private:
         const int rows = g.rows();
         const int row = rows ? std::clamp(cpu_sel_, 0, rows - 1) : -1;
         if (row == OpponentGrid::kCountRow)
-            help = host ? "This course's grid has room for " + std::to_string(cpu_limit(ns)) + " CPU cars beside the players"
+            help = host ? "Room for " + std::to_string(cpu_limit(ns)) + " CPU cars on this course's grid"
                         : "The host's CPU cars";
-        else if (row == OpponentGrid::kPlaceRow) help = "Where the players start among the CPU cars";
-        else if (row == OpponentGrid::kSkillRow) help = "Sets every CPU car's skill at once";
+        else if (row == OpponentGrid::kPlaceRow) help = "Where the players start in the grid";
+        else if (row == OpponentGrid::kSkillRow) help = "Set every CPU car's skill at once";
         else if (row >= OpponentGrid::kLineup && g.who(row) != OpponentGrid::kPlayer)
-            help = host ? "{Cross}: the car and its color   {Left/Right}: its skill" : "";
+            help = host ? "{Cross}: change car and color   {Left/Right}: change skill" : "";
         if (!help.empty()) ui.text(kCpuX + 6, std::max(y + 6, 300.0f), Ui::clip(help, kCpuR - kCpuX), colors::kDim);
         footer_actions(ui, host ? "{Up/Down}: choose   {Left/Right}: change" : "{Up/Down}: choose",
                        {{"{Triangle}: back to the lobby", kFootCpuBack}}, hits_, kHitFooter, pointer_);
