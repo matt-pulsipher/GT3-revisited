@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -48,7 +49,9 @@ struct ModInfo {
 
 // Layered read-only filesystem: enabled mods (by priority) over GT3.VOL.
 // All engine asset loads go through here, so every asset is moddable.
-class Vfs {
+// A Vfs held by a shared_ptr (the app's, which keeps its disc) lives as long as what may still read it on another
+// thread: the readers made from it (menu::flow::vfs_reader), its disc streams and the Mods screen's texture export.
+class Vfs : public std::enable_shared_from_this<Vfs> {
 public:
     explicit Vfs(Volume* base);
 

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <system_error>
 
 namespace gt3r::menu::flow {
 
@@ -28,7 +29,7 @@ enum TitleItem {
     kTitleOption = 6
 };
 
-constexpr int kSwitchFrames = 40; // Fadeout has darkened the screen to ~2 % by then; the next control loads
+constexpr int kSwitchFrames = 40; // Fadeout has darkened the screen to ~2 % by then; the next control opens
 
 const Layer* find_layer(const Page& p, std::string_view name) {
     for (const Layer& l : p.layers)
@@ -337,6 +338,50 @@ void GameFlow::switch_control(const std::string& set, const std::string& page, i
     next_set_ = set;
     next_page_ = page;
     next_focus_ = focus;
+    prepare(set, page);
+}
+
+// The pmbs a control opened on `page` draws from: the page's and its import page's (MenuController::build).
+static std::vector<int> opening_pmbs(const MblFile& flow, const std::string& page) {
+    std::vector<int> n{MenuSet::page_pmb(flow, page)};
+    if (int fp = flow.find_page(page); fp >= 0 && !import_page(flow.pages[size_t(fp)]).empty())
+        if (int i = MenuSet::page_pmb(flow, import_page(flow.pages[size_t(fp)])); i != n[0]) n.push_back(i);
+    return n;
+}
+
+void GameFlow::prepare(const std::string& set, const std::string& page) {
+    take_prepared();
+    // The set (its .mbl, with the flow patches) is loaded here: it names the pmbs the page draws from.
+    std::vector<int> want;
+    try {
+        const MenuSet& s = load_set(set);
+        for (int n : opening_pmbs(s.flow(), page))
+            if (!s.has_scene(n)) want.push_back(n);
+    } catch (const std::exception&) {
+        return; // open_control loads the set again and reports it
+    }
+    if (want.empty()) return;
+    try {
+        prepare_ = std::async(std::launch::async, [reader = reader_, lang = lang_, set, want] {
+            Prepared out{set, {}};
+            for (int n : want)
+                out.scenes.emplace_back(n, MenuSet::load_scene(reader, MenuSet::pmb_path(lang, set, n)));
+            return out;
+        });
+    } catch (const std::system_error&) {
+        // no thread: the switch's last frame reads them
+    }
+}
+
+void GameFlow::take_prepared() {
+    if (!prepare_.valid()) return;
+    try {
+        Prepared p = prepare_.get();
+        const MenuSet& s = load_set(p.set);
+        for (auto& [n, scene] : p.scenes) s.adopt(n, std::move(scene));
+    } catch (const std::exception&) {
+        // open_control reads what is missing and reports it
+    }
 }
 
 void GameFlow::request_race(GameRequest r) {
@@ -623,6 +668,7 @@ void GameFlow::tick(MenuKeys held) {
                 ctl_.reset();
                 control_.clear();
             } else {
+                take_prepared();
                 open_control(next_set_, next_page_, next_focus_);
             }
         }

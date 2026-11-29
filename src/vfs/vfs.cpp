@@ -260,7 +260,9 @@ std::optional<Vfs::Stream> Vfs::open_stream(const std::string& path) const {
     if (!e->compressed) {
         Volume* vol = base_;
         Volume::Entry entry = *e;
-        s.read = [vol, entry](u64 off, void* out, size_t len) { vol->read_range(entry, off, out, len); };
+        s.read = [vol, entry, keep = weak_from_this().lock()](u64 off, void* out, size_t len) {
+            vol->read_range(entry, off, out, len);
+        };
     } else {
         auto data = std::make_shared<Bytes>(base_->read(*e));
         s.read = [data](u64 off, void* out, size_t len) {

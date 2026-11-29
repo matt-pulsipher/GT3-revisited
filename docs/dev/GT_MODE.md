@@ -128,6 +128,25 @@ race; arcade Single Race draws its field the same way (`screen_race_launch.cpp`)
 Given the same states, every draw equals the original's (verified against
 the original's behaviour, 0 mismatches).
 
+## Control switches (`menu/flow/`)
+
+A switch between controls (any menu, `GameFlow::switch_control`) ends in a
+40-frame Fadeout, and the next control opens on its last frame. When the switch
+starts, `GameFlow` loads the next set (its `.mbl`, with the flow patches) on the
+menu's thread, then reads and decodes the pmbs its page and import page draw from
+on another thread (`MenuSet::load_scene`); the last frame waits for that thread
+and hands the layouts to the set (`MenuSet::adopt`), where the layout patches run
+as they do for `MenuSet::scene`. Layouts the set keeps are not read again. A set
+that cannot be loaded, or a thread that cannot start, is left to the last frame; a
+layout that cannot be read is reported once, by the thread. Destroying the flow
+waits for the thread first (it reads through a copy of the flow's reader).
+
+`App::close_disc` does not wait for it: a reader made from the app's `Vfs`
+(`vfs_reader`) keeps that `Vfs` and its disc until the reader goes. The streams of
+`Vfs::open_stream` and the Mods screen's texture export keep it the same way
+(`AudioEngine::play_music` reads the volume directly and is stopped by
+`close_disc`).
+
 ## Menu integration (`src/game/gt_mode_menu/`)
 
 The bindings are the adapter between the generic menu runtime (`menu/flow/`, which
