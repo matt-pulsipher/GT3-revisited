@@ -37,6 +37,7 @@ class IniDocument;
 //   drive.gas  = right 40 bottom 66 size 1.2 ; a control moved / resized / hidden in the
 //   menu.dpad  = hidden                      ; layout editor (TouchPlacement)
 //   drive.music = shown                      ; the song buttons, shown though hidden by default
+//   drive.extra = right 20 bottom 150        ; an app's extra button (set_extra_button), placed like the rest
 //
 // The Photo layout (ours, a paused replay's photo mode, app/screen_race_photo.cpp): a left stick
 // (the pad's left stick: the camera's moves), UP / DOWN (R2 / L2: its height) with the roll
@@ -158,6 +159,7 @@ public:
         bool no_slide = false; // takes only a finger put down on it, never one sliding onto it (reverse)
         bool keep_shown = false; // never fades (photo mode's SAVE): drawn and pressed while the rest is faded out
         PadButton button = PadButton::Cross; // Button / Pedal
+        int extra = -1; // Button: one of the app's own controls (PadState::extra's bit) it holds instead of `button`
         TouchAction action = TouchAction::None; // Action
         std::string label;                   // short text; empty for face-button symbols
         bool active = false;                 // currently held
@@ -259,6 +261,11 @@ public:
     // follow, shutter, aperture, aspect, orientation, grid).
     void set_photo_menu(bool shown, const std::vector<std::string>& values);
     bool photo_menu() const { return photo_menu_; }
+    // Ours: a button of the driving layout for one of the app's own controls (input/extra_controls.h,
+    // 0 .. 7): held, it holds that control on player 1's pad (PadState::extra) as a binding of it does.
+    // It sits above shift down (placement key drive.extra), `label` on it. -1, the default: no such button.
+    void set_extra_button(int control, std::string label);
+    int extra_button() const { return extra_control_; }
 
 private:
     struct Finger {
@@ -302,6 +309,8 @@ private:
     TouchGesture gesture_;
     bool photo_menu_ = false;
     std::vector<std::string> photo_values_;
+    int extra_control_ = -1; // set_extra_button
+    std::string extra_label_;
 };
 
 } // namespace gt3r

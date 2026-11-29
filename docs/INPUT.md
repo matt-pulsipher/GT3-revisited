@@ -612,8 +612,12 @@ Each changed control is one `[touch]` key, `drive.<control>` or
 
 | Layout | Controls |
 |---|---|
-| `drive.` | `gas`, `brake`, `up`, `down`, `handbrake`, `reverse`, `pause`, `camera`, `steer` (the steering buttons), `music` (Previous / Next song) |
+| `drive.` | `gas`, `brake`, `up`, `down`, `handbrake`, `reverse`, `pause`, `camera`, `steer` (the steering buttons), `music` (Previous / Next song), `extra` (an app's extra button, below) |
 | `menu.` | `dpad`, `buttons` (Cross, Circle, Square, Triangle), `l1`, `r1`, `select`, `start` |
+
+An app built on the engine may add one button of its own to the driving layout, above shift down
+(`TouchControls::set_extra_button`): held, it holds one of the app's extra controls
+(`input/extra_controls.h`) on player 1's pads, as a binding of that control does. GT3 has none.
 
 The value is `[left|center|right <x> top|bottom <y>] [size <s>] [hidden|shown]`
 (`shown`: the song buttons, which are hidden by default, shown):
