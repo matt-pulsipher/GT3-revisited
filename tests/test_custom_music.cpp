@@ -25,12 +25,14 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -381,6 +383,64 @@ TEST(sound_mod_recording_replaces_sequence) {
         vfs.set_mod_enabled("menus", false);
         CHECK(audio.sequence_file(vfs, dealer).empty());
         CHECK(audio.play_sequence(vfs, "dealer01") && audio.replaced_sequence() < 0 && audio.sequencer().active());
+        audio.stop_music();
+    }
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
+
+// The race asks for the audible position every frame: after the first call it doesn't wait for the device's mix (SDL
+// holds the device's lock while it mixes); after a device event it asks the device again.
+TEST(sound_audible_position_does_not_wait_for_the_mix) {
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    const bool init = SDL_InitSubSystem(SDL_INIT_AUDIO);
+    SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+    if (!init) SKIP("no SDL dummy audio driver");
+    {
+        AudioEngine audio;
+        if (!audio.ok()) SKIP("no audio device");
+        const std::filesystem::path song = test::temp_path("audible_position.wav");
+        write(song, wav(441000, 2, 44100));
+        CHECK(audio.play_music_file(utf8(song), true));
+        audio.music_audible_position(); // asks the device
+
+        // A mix that stays under the device's lock: a stream of the test's own whose first callback waits.
+        struct Mix {
+            SDL_Semaphore* entered = SDL_CreateSemaphore(0);
+            SDL_Semaphore* leave = SDL_CreateSemaphore(0);
+            std::atomic<bool> held{false};
+        } mix;
+        const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100};
+        SDL_AudioStream* slow = SDL_OpenAudioDeviceStream(
+            SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+            [](void* user, SDL_AudioStream*, int, int) {
+                Mix& m = *static_cast<Mix*>(user);
+                if (m.held.exchange(true)) return;
+                SDL_SignalSemaphore(m.entered);
+                SDL_WaitSemaphoreTimeout(m.leave, 2000);
+            },
+            &mix);
+        CHECK(slow && SDL_ResumeAudioStreamDevice(slow));
+        CHECK(SDL_WaitSemaphoreTimeout(mix.entered, 2000));
+
+        Uint64 start = SDL_GetTicks();
+        audio.music_audible_position();
+        CHECK(SDL_GetTicks() - start < 1000);
+
+        SDL_Event changed{};
+        changed.type = SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED;
+        audio.device_event(changed);
+        start = SDL_GetTicks(); // before the release's delay starts
+        std::thread release([&] {
+            SDL_Delay(200);
+            SDL_SignalSemaphore(mix.leave);
+        });
+        audio.music_audible_position(); // asks again: waits out the mix
+        CHECK(SDL_GetTicks() - start >= 100);
+        release.join();
+
+        SDL_DestroyAudioStream(slow);
+        SDL_DestroySemaphore(mix.entered);
+        SDL_DestroySemaphore(mix.leave);
         audio.stop_music();
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
