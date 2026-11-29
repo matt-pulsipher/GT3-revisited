@@ -1,25 +1,32 @@
 // Video export (ours): from a replay's Select list, first a setup menu with the replay paused
-// (frame rate 30 / 60, size 360p to 4K, aspect 4:3 / 16:9, shutter angle 0, 45, 90, 135 or 180
-// degrees, Record; the choices kept in [video_export]; under it the pause screen's song panel,
-// L1 / R1 picking the song the recording starts with), then the replay played again from its
-// start, a frame every tick (60 fps) or two (30), each frame built the way photo mode builds a
-// photo (screen_race_photo.cpp): 16, 32 or 64 renders (Samples), one an app frame, each at its own time
-// while the shutter is open (the angle's share of the frame) and nudged by its own fraction of a
-// pixel, into View3D's running mean (DrawOptions::accumulate), at the video's own size (its fixed
-// size). Vsync and the frame limit are off meanwhile (App::set_unpaced), so the renders go as fast
-// as the GPU draws them. The cars come from race::PhotoHistory as photo mode's do; the replay's
-// camera is placed between the last two frames' placements (race::photo_view_between), except
-// across a cut (photo_camera_cut). The replay waits while a frame is built, then steps its ticks,
-// its camera director, smoke and timers with it (update() runs at that dt), so an export never
-// depends on how fast it renders.
+// (Output MP4 / PNG frames, frame rate 30 / 60, size 360p to 4K, aspect 4:3 / 16:9, shutter angle
+// 0, 45, 90, 135 or 180 degrees, Samples 16 / 32 / 64, Reflections 4 / 8 / 16 a frame, Sound,
+// Music, Record; the choices kept in [video_export]; under it the pause screen's song panel, L1 /
+// R1 or a tap on its halves picking the song the recording starts with), then the replay played
+// again from its start, a frame every tick (60 fps) or two (30), each frame built the way photo
+// mode builds a photo (screen_race_photo.cpp): `samples` renders, each at its own time while the
+// shutter is open (the angle's share of the frame) and nudged by its own fraction of a pixel, into
+// View3D's running mean (DrawOptions::accumulate), at the video's own size (its fixed size). An
+// app frame draws several of them (export_batch: as many as keep it near kExportFrameMs). The
+// car's reflection map is built `reflections` times a frame, each for a group of renders at the
+// middle of its stretch of the shutter (export_env_cube). Vsync and the frame limit are off
+// meanwhile (App::set_unpaced). The cars come from race::PhotoHistory as photo mode's do; the
+// replay's camera is placed between the last two frames' placements (race::photo_view_between),
+// except across a cut (photo_camera_cut); where GT3 draws the replay's depth of field, each render
+// goes through a point of the course's aperture (begin_export_render). The replay waits while a
+// frame is built, then steps its ticks one update a tick, its camera director, smoke and timers
+// with it, so an export never depends on how fast it renders.
 //
-// Each finished frame is read back (View3D::read_picture) and handed to a PngStreamWriter: PNG
-// pictures one after another in segment files under videos/gt3r-video-<date>-<time>/ in the save
-// folder chosen in the settings ([saves] folder, App::save_folder), which ffmpeg reads as they are
-// (README.txt there has the command). The screen shows the frame building (the preview), with a
+// Each finished frame is read back (View3D::read_picture) and handed to the writer: an Mp4Writer
+// on Windows and Android (videos/gt3r-video-<date>-<time>.mp4, H.264 or HEVC with AAC sound,
+// formats/mp4_writer.h), else, or when no encoder starts, a PngStreamWriter (PNG pictures one
+// after another in segment files under videos/gt3r-video-<date>-<time>/, with audio.wav and a
+// README.txt holding the ffmpeg command), in the save folder chosen in the settings ([saves]
+// folder, App::save_folder). The sound is captured on the export's clock, a tick at a time
+// (AudioEngine::begin_capture, export_tick_sound). The screen shows the frame building, with a
 // panel: progress, frames, time remaining, and Circle (or Start) to cancel, which keeps the frames
-// written. The HUD is not drawn and the car sounds are silent meanwhile; the wheels' spin blur is
-// off and the dynamic resolution holds its scale.
+// written (an MP4 is still finished: a playable video). The HUD is not drawn; the wheels' spin
+// blur is off and the dynamic resolution holds its scale.
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
@@ -243,7 +250,7 @@ void RaceScreen::render_export_setup(Ui& ui) {
     char info[96];
     std::snprintf(info, sizeof info, "%u frames, %s of video", frames, clock_text(double(frames) * k / tick_hz).c_str());
     ui.text(x + 10, y + ph - 30, info, colors::kText);
-    const char* help = "Cross choose   Circle back";
+    const char* help = "{Cross} choose   {Circle} back";
     ui.text(x + 10, y + ph - 16, help, colors::kText);
     // The song the recording starts with (the pause screen's panel and its L1 / R1), under the menu.
     draw_song(ui, true, y + ph + 8, true);
@@ -254,15 +261,7 @@ void RaceScreen::start_video_export(App& app) {
     export_setup_.reset();
     close_photo();
     pause_more_ = replay_opts_open_ = false;
-    // The song shown under the setup menu (chosen there with L1 / R1, as on the pause screen) is
-    // the one the recording starts with, from its start; its markers then time the replay's music
-    // cuts. (None: the playlist's next, as a replay plays.)
-    const std::optional<std::string> song = music_.now_playing(app.audio()) ? music_.current_song() : std::nullopt;
-    music_.stop(app.audio());
-    if (song) music_.play_first(*song);
-    start_playback(Replay(replay_)); // (from the replay's start)
-    if (!replaying_) return;
-    paused_ = false;
+    // The output first: when it cannot start, the replay stays where it was, paused.
     auto e = std::make_unique<VideoExport>();
     SDL_Time now = 0;
     SDL_DateTime t{};
@@ -293,6 +292,15 @@ void RaceScreen::start_video_export(App& app) {
     }
     if (!e->use_mp4 && s.sound && !e->wav.open(e->dir + "/audio.wav", Mp4Writer::kAudioRate, 2))
         LOG_WARN("Video export: no audio.wav");
+    // The song shown under the setup menu (chosen there with L1 / R1, as on the pause screen) is
+    // the one the recording starts with, from its start; its markers then time the replay's music
+    // cuts. (None: the playlist's next, as a replay plays.)
+    const std::optional<std::string> song = music_.now_playing(app.audio()) ? music_.current_song() : std::nullopt;
+    music_.stop(app.audio());
+    if (song) music_.play_first(*song);
+    start_playback(Replay(replay_)); // (from the replay's start)
+    if (!replaying_) return;
+    paused_ = false;
     e->sound = s.sound, e->music = s.music;
     const double tick_hz = 1.0 / step_.step();
     e->ticks_per_frame = std::max(1, int(std::lround(tick_hz / s.fps)));
@@ -514,7 +522,7 @@ void RaceScreen::render_export(Ui& ui) {
     ui.fill(x + 10, y + ph - 14, pw - 20, 6, Color{60, 60, 60, 220});
     ui.fill(x + 10, y + ph - 14, (pw - 20) * frac, 6, colors::kAccent);
     ui.fill(x + 10, y + ph - 6, (pw - 20) * float(n) / float(e.samples), 2, colors::kText);
-    const char* cancel = "Circle cancel";
+    const char* cancel = "{Circle} cancel";
     ui.text(x + pw - 10 - Ui::text_width(cancel), y + 8, cancel, colors::kText);
 }
 
