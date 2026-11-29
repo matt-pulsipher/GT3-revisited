@@ -410,8 +410,8 @@ players, each on their own machine, with CPU cars up to 32 cars in all:
   drivetrain, NA or turbo, stock cars only, stock settings only, which tires, a
   power limit, mod cars. The car page can list only the cars allowed. The host can also turn on
   **Tire wear**.
-- Each player chooses their car's **Tires** (the sets the tune shop sells for it;
-  an arcade car's racing or drift tires too) and can change its **Settings** in
+- Each player chooses their car's **My tires** (the sets the tune shop sells for it;
+  an arcade car's racing or drift tires too) and can change its **Car setup** in
   the lobby, within the ranges its parts allow, as in GT Mode's settings menu.
   The lobby remembers them per car; a GT Mode garage car keeps its own.
 - A GT Mode car races only with parts and settings the game's tune shop and

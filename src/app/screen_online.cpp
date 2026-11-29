@@ -1108,7 +1108,7 @@ private:
         }
         push_settings();
         announce_car();
-        to_lobby(kCreate, 0);
+        to_lobby(kCreate, kCourse);
         status_.clear();
         remember(app);
     }
@@ -1135,7 +1135,7 @@ private:
         }
         push_settings();
         announce_car();
-        to_lobby(kHostIp, 0);
+        to_lobby(kHostIp, kCourse);
         std::string where;
         for (const std::string& a : net::local_addresses()) where += (where.empty() ? "" : ", ") + a;
         status("Hosting on port " + std::to_string(ns.port()) + (where.empty() ? "" : " - LAN address " + where), false);
@@ -1580,6 +1580,7 @@ private:
             }
             page_ = Page::Tuning;
             tune_sel_ = tune_top_ = 0;
+            drag_scroll_ = -1;
             pointer_.clear();
             picker_sound(app, "ok");
             break;
@@ -1676,7 +1677,7 @@ private:
         const int count = roster_count(ns);
         const int humans = int(ns.players().size());
         ui.text(33, 36, "GRID  /  " + std::to_string(humans) + (humans == 1 ? " player" : " players") +
-                           "  +  " + std::to_string(ns.settings().cpu.size()) + " CPU", colors::kAccent);
+                           "  +  " + std::to_string(ns.settings().cpu.size()) + " CPU", colors::kText);
         ui.text(33, 49, "Driver", colors::kDim);
         ui.text(115, 49, "Car", colors::kDim);
         ui.text(224, 49, "Status", colors::kDim);
@@ -1695,8 +1696,9 @@ private:
             if (index++ < first) continue;
             stripe();
             const bool me = int(p.id) == ns.my_id();
-            if (me) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, kBlue.fill);
-            ui.text(33, y, Ui::clip(p.name, 62), me ? colors::kAccent : colors::kText);
+            // Our row: a lighter stripe, not the selection's blue and yellow (the grid's rows are not chosen).
+            if (me) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, Color{33, 50, 78});
+            ui.text(33, y, Ui::clip(p.name, 62), colors::kText);
             std::string car = p.car;
             for (const Entry& e : cars_)
                 if (e.label == p.car && e.garage < 0 && e.arcade.empty()) car = e.name;
@@ -1759,22 +1761,27 @@ private:
                            : ns.is_host() ? "Hosting - port " + std::to_string(ns.port())
                                           : "Joined";
         if (!ns.is_host() && ns.rtt_ms() > 0) head += " - ping " + std::to_string(int(ns.rtt_ms())) + " ms";
-        themed_header(ui, "ONLINE BATTLE", head, kBlue);
-        // Click the session code to copy it.
+        // The session code in the header bar, for the host to read out (a click copies it).
+        const std::string code = ns.via_server() ? net::format_code(ns.is_host() ? ns.code() : net::normalize_code(code_)) : "";
+        themed_header(ui, "ONLINE BATTLE", ns.via_server() ? "" : head, kBlue);
         if (ns.via_server()) {
-            std::string code = net::format_code(ns.is_host() ? ns.code() : net::normalize_code(code_));
-            if (code.empty()) ui.text_right(Ui::kWidth - 24, 30, "getting a code...", colors::kDim);
-            else {
-                const int scale = 2;
-                const float w = Ui::text_width(code, scale);
-                const UiRect r{Ui::kWidth - 124 - w, 22, w + 108, 20};
+            float head_right = Ui::kWidth - 12;
+            if (code.empty()) {
+                ui.text_right(head_right, 6, "getting a code...", colors::kDim);
+                head_right -= Ui::text_width("getting a code...") + 12;
+            } else {
+                const float w = Ui::text_width(code, 2);
+                const UiRect r{Ui::kWidth - 20 - w - 76, 1, w + 84, 17};
                 const bool hot = hovering(pointer_, r);
                 ui.fill_round(r.x, r.y, r.w, r.h, 4, hot ? kBlue.fill : kLobbyPanel);
                 ui.frame_round(r.x, r.y, r.w, r.h, 4, 1, hot ? kBlue.edge : kLobbyBorder);
-                ui.text_right(Ui::kWidth - 36 - w, 29, hot ? "Click to copy" : "SESSION CODE", colors::kDim);
-                ui.text_big(Ui::kWidth - 24 - w, 24, code, scale, colors::kAccent);
+                ui.text(r.x + 7, 6, hot ? "Click to copy" : "SESSION CODE", colors::kDim);
+                ui.text_big(r.right() - 7 - w, 2, code, 2, colors::kAccent);
                 hits_.add(r, kHitCode);
+                head_right = r.x - 10;
             }
+            const float head_left = 16 + Ui::text_width("ONLINE BATTLE") + 16;
+            if (head_right - head_left > 16) ui.text_right(head_right, 6, Ui::clip(head, head_right - head_left), colors::kDim);
         }
         const net::Player* meP = ns.my_id() >= 0 ? ns.player(u8(ns.my_id())) : nullptr;
         bool ready = meP && meP->ready && !ns.is_host();
@@ -1783,18 +1790,18 @@ private:
         for (const PickerCourse& e : courses_)
             if (e.label == course) course = e.name;
 
-        lobby_panel(ui, {20, 30, 306, 278}, kBlue);
-        lobby_panel(ui, {336, 43, 284, 99}, kBlue);
-        lobby_panel(ui, {336, 146, 284, 114}, kRed);
-        constexpr float session_top = 262;
-        constexpr float session_row_y = session_top + 21;
+        constexpr float rules_top = 30, car_top = 137, session_top = 258;
+        constexpr float session_row_y = session_top + 20;
         constexpr float session_row_step = 18;
-        lobby_panel(ui, {336, session_top, 284, 36 + (host ? session_row_step : 0)}, kBlue);
+        lobby_panel(ui, {20, 30, 306, 280}, kBlue);
+        lobby_panel(ui, {336, rules_top, 284, 101}, kBlue);
+        lobby_panel(ui, {336, car_top, 284, 115}, kRed);
+        lobby_panel(ui, {336, session_top, 284, 34 + (host ? session_row_step : 0)}, kBlue);
         render_roster(app, ui, ns);
-        ui.text(347, 48, "RACE RULES", colors::kAccent);
-        ui.text_right(609, 48, host ? "Host controls" : "Set by host", colors::kText);
-        ui.text(347, 151, "YOUR CAR", colors::kAccent);
-        ui.text(347, session_top + 4, "SESSION", colors::kAccent);
+        ui.text(347, rules_top + 5, "RACE RULES", colors::kText);
+        ui.text_right(609, rules_top + 5, host ? "Host controls" : "Set by host", colors::kText);
+        ui.text(347, car_top + 5, "YOUR CAR", colors::kText);
+        ui.text(347, session_top + 4, "SESSION", colors::kText);
 
         auto preview_card = [&](const UiRect& rect, const char* title, const std::string& name,
                                 int row, bool interactive, const MenuTint& tint) {
@@ -1821,18 +1828,18 @@ private:
                     art_.car_icon(app, car.label, view);
         }
 
-        constexpr float personal_y = 163;
+        constexpr float personal_y = car_top + 18;
         constexpr float row_height = 14;
         constexpr float value_x = 461;
         std::string detail;
         Color detail_color = colors::kDim;
         auto row = [&](int r, const std::string& label, const std::string& value, bool enabled, bool arrows,
                        float indent = 0, const std::string& hint = {}, Color hint_color = colors::kDim) {
-            const float y = r == kCpu ? 283 : r < kCar ? 61 + row_height * (r - kCourse) :
+            const float y = r == kCpu ? 287 : r < kCar ? rules_top + 18 + row_height * (r - kCourse) :
                             r < kGo ? personal_y + row_height * (r - kCar) : session_row_y + session_row_step * (r - kGo);
-            const float left = r == kCpu ? 23 : r >= kGo ? 342 : 336;
+            const float left = r == kCpu ? 26 : r >= kGo ? 342 : 340;
             const bool opens = enabled && (r == kRules || r == kAllowedTires || r == kTuning);
-            const float right = r == kCpu ? 312 : r >= kGo ? 614 : 620;
+            const float right = r == kCpu ? 312 : r >= kGo ? 614 : 616;
             draw_row(ui, r, y, r == sel_, label, value, enabled, arrows, r == kCpu ? 153 : value_x, right,
                      indent, opens ? ">" : "", r == sel_ ? colors::kAccent : colors::kDim, left);
             if (r == sel_ && !hint.empty()) detail = hint, detail_color = hint_color;
@@ -1855,6 +1862,7 @@ private:
         row(kAllowedTires, "Allowed tires", tire_rule_summary(lobby_rules), true, false, 0,
             host ? "{Cross}: set lobby tire restrictions" : "{Cross}: view lobby tire restrictions");
         std::string problem = ns.joined() ? rule_problem(ns) : "";
+        std::string car_warning = problem; // shown on the YOUR CAR bar whatever row is chosen
         if (cars_.empty()) row(kCar, "Change car", "-", false, false);
         else {
             const Entry& e = cars_[size_t(car_sel_)];
@@ -1894,6 +1902,9 @@ private:
                 ready ? "Unready to change your tires" : "{Left/Right}: choose among the allowed tires for your car",
                 tire_ok ? colors::kDim : colors::kBad);
             const bool tunable = game::online_car_tunable(db_, c);
+            if (car_warning.empty() && !tire_ok) car_warning = "These tires are not allowed here";
+            if (car_warning.empty() && tunable && lobby_rules.stock_settings && f.settings_changed)
+                car_warning = "The host allows stock settings only";
             row(kTuning, "Car setup", tunable ? tuning_text(c) : "the arcade's", tunable, false, 0,
                 !tunable                         ? ""
                 : lobby_rules.stock_settings && f.settings_changed ? "the host allows stock settings only"
@@ -1921,8 +1932,14 @@ private:
                 row(kKick, kick_armed_ ? "Confirm removal" : "Remove a player", p->name, true, true, 0, warnings_of(ns, p->id));
             }
         }
+        // The car's problem: a short mark on the YOUR CAR bar whatever row is chosen, the reason below while one of
+        // its rows is (or no row has a hint of its own).
+        if (!car_warning.empty()) {
+            ui.text_right(609, car_top + 5, "! Not allowed in this lobby", Color{255, 196, 196}); // (kBad is lost on the red bar)
+            if (sel_ >= kCar && sel_ <= kTcs) detail = car_warning, detail_color = colors::kBad;
+        }
         if (!not_here.empty()) detail = not_here, detail_color = colors::kBad;
-        else if (!problem.empty() && detail.empty()) detail = problem, detail_color = colors::kBad;
+        else if (!car_warning.empty() && detail.empty()) detail = car_warning, detail_color = colors::kBad;
         if (sel_ == kRoster && roster_count(ns) > kRosterVisible && detail.empty())
             detail = "{Left/Right}: scroll grid   {L1}/{R1}: jump ten rows";
         if (downloading_.empty() && !detail.empty())
@@ -2244,12 +2261,19 @@ private:
         const int n = int(rows.size());
         tune_sel_ = std::clamp(tune_sel_, 0, n - 1);
         bool back = false;
+        // A drag or the wheel moves the list by rows (the chosen row stays on screen).
+        float scroll = float(tune_top_) * kTuneH;
+        const float scroll_before = scroll;
         row_pointer(tune_sel_, [&](int row, int h, bool cross) {
             if (row < 0) row = n - 1, cross = true; // the footer: back
             tune_action(app, rows[size_t(row)], h, cross);
             return page_ == Page::Tuning;
-        }, n, &back);
+        }, n, &back, &scroll, nullptr, 3 * kTuneH);
         if (page_ != Page::Tuning) return;
+        if (scroll != scroll_before) {
+            tune_top_ = std::clamp(int(scroll / kTuneH + 0.5f), 0, std::max(0, n - kTuneVisible));
+            tune_sel_ = std::clamp(tune_sel_, tune_top_, std::min(n, tune_top_ + kTuneVisible) - 1);
+        }
         tune_sel_ = (tune_sel_ + m.vertical() + n) % n;
         if (back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return close_tuning(app);
         int h = m.horizontal();
@@ -2618,7 +2642,7 @@ private:
         ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
         themed_header(ui, "CPU CARS", host ? "Manage the grid and individual opponents" : "Set by host", kBlue);
         lobby_panel(ui, {24, 27, 592, 272}, kBlue);
-        ui.text(kCpuX + 6, 31, "GRID SETTINGS & CPU LINEUP", colors::kAccent);
+        ui.text(kCpuX + 6, 31, "GRID SETTINGS & CPU LINEUP", colors::kText);
         ui.text_right(kCpuR, 31, std::to_string(g.shown()) + " CPU cars", colors::kText);
         constexpr ValueArrowStyle previous{kMuted.fill, kLobbyBorder, kBlue.fill, kBlue.edge, "<"};
         constexpr ValueArrowStyle next{kMuted.fill, kLobbyBorder, kBlue.fill, kBlue.edge, ">"};
