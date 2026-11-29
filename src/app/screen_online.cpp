@@ -2032,7 +2032,7 @@ private:
                                       "Aspiration", "Power limit", "Clear all rules", "Back to the lobby"};
         auto value = [&](int row) -> std::string {
             switch (row) {
-            case kRMods: return r.allow_mods ? "Allowed" : "Not allowed";
+            case kRMods: return r.allow_mods ? "Allowed: other players can download them" : "Not allowed";
             case kRTuning: return r.stock_only ? "Stock cars only" : "Allowed";
             case kRSettings: return r.stock_settings ? "Stock only" : "Allowed";
             case kRTires: {
