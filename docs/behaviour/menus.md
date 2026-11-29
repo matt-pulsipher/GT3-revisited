@@ -615,7 +615,9 @@ test `menu_fadeout_ends_black`), and it stays on screen for as long as the
 load takes: our wash blends towards a dark gray, which alone would leave the
 picture short of black (the original's wash subtracts and reaches black given
 enough frames; black on the last frame of our switch is ours). The menu
-screen shows that frame even when it is catching up several ticks. Then the
+screen shows that frame even when it is catching up several ticks. Most of
+that load is the wait for the next control's layouts, read and decoded while
+the Fadeout runs (`docs/dev/GT_MODE.md`, Control switches). Then the
 next control (or the movie) appears as a **cut**, with no fade-in. Tests
 confirm that leaving the title for arcade mode starts a Fadeout
 (`menu_flow_disc_title_to_time_trial`), and the probe measured 40 frames to
