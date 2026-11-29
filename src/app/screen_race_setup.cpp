@@ -262,17 +262,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
             if (!modes || !rows || !race::set_hud_tables(*modes, *rows)) LOG_WARN("Race: the disc's display tables could not be read");
         }
     }
-    engine_.stop(app.audio().voices());
-    std::string err;
-    if (car_.sound_id && !engine_.load(*app.vfs(), car_.sound_id, car_.sound_variant, &err, car_.sound_dir, &engine_banks_))
-        LOG_WARN("Race: engine sound %u/%u: %s", car_.sound_id, car_.sound_variant, err.c_str());
-    if (const data::ModCar* mc = db_.mod_car(car_.label); mc && mc->electric) {
-        motor_ = make_motor_banks({mc->whine_order, mc->whine_level, mc->inverter_level});
-        engine_.set_banks(motor_.whine, motor_.inverter);
-        LOG_INFO("Race: %s is electric: synthesised motor sound", car_.label.c_str());
-    } else {
-        motor_ = {};
-    }
+    load_player_engines(app, true);
     if (!sfx_.loaded()) {
         sfx_.load(*app.vfs());
         crss_player_.load(sfx_.banks(), sfx_.index());
@@ -296,11 +286,6 @@ void RaceScreen::start(App& app, const Replay* replay) {
     LOG_INFO("Race: car sounds: C_d %.2f, gearbox whine %s, course ambience %s", sound_car_.cd,
              sound_car_.whine ? "on" : "off", crss_ok_ ? "on" : "none");
     if (!results_loaded_) results_loaded_ = results_.load(*app.vfs(), app.renderer(), lang_) || true;
-    engine2_.stop(app.audio().voices());
-    if (two_player_ && car_.sound_id) engine2_.load(*app.vfs(), car_.sound_id, car_.sound_variant, nullptr, car_.sound_dir, &engine_banks_);
-    if (two_player_ && motor_.whine) engine2_.set_banks(motor_.whine, motor_.inverter);
-    if (engine_.loaded()) LOG_INFO("Race: engine sound %05u variant %u (%s)", car_.sound_id, car_.sound_variant,
-                                   EngineSound::variant_dir(car_.sound_variant).c_str());
     stage_ = Stage::Drive;
     // (No ghost to start with: a visit's first comes from its runs or LOAD GHOST, as the original.)
     if (replay) start_playback(*replay);
@@ -780,11 +765,62 @@ bool RaceScreen::build_vehicle(App& app) {
             field_->set_laps(race_laps_);
             race_opponents_ = field_->labels();
             load_opponent_cars(app, *field_);
+            load_player_engines(app);
             return true;
         }
     }
     // The solo modes (screen_race_solo.cpp).
-    return build_exact_solo(app);
+    if (!build_exact_solo(app)) return false;
+    load_player_engines(app);
+    return true;
+}
+
+// The players' engine sounds as their race cars are fitted (issue 541: a bought muffler or turbo kit picks its own exhaust
+// bank, as GT3's race entries do): each car's facts from the built field, else the database car's own parts (car_). Banks
+// already loaded for the same sound are kept unless `force`.
+void RaceScreen::load_player_engines(App& app, bool force) {
+    using Pick = EnginePick;
+    const RaceField* f = exact_field();
+    auto pick = [&](const std::optional<CarFacts>& facts, const std::string& label) {
+        Pick p{car_.sound_id, car_.sound_variant, car_.sound_dir, label};
+        if (facts && facts->sound_id) p.id = facts->sound_id, p.variant = facts->sound_variant, p.dir = facts->sound_dir;
+        else if (label != car_.label)
+            if (const data::Car* c = db_.car(label)) {
+                const data::CarDatabase::EngineSound es = db_.engine_sound(*c);
+                p.id = es.id, p.variant = es.variant, p.dir = es.dir;
+            }
+        return p;
+    };
+    auto load = [&](EngineSound& e, MotorBanks& motor, const Pick& p, std::string* err) {
+        e.stop(app.audio().voices());
+        if (p.id && !e.load(*app.vfs(), p.id, p.variant, err, p.dir, &engine_banks_) && err)
+            LOG_WARN("Race: engine sound %u/%u: %s", p.id, p.variant, err->c_str());
+        if (const data::ModCar* mc = db_.mod_car(p.label); mc && mc->electric) {
+            motor = make_motor_banks({mc->whine_order, mc->whine_level, mc->inverter_level});
+            e.set_banks(motor.whine, motor.inverter);
+            if (err) LOG_INFO("Race: %s is electric: synthesised motor sound", p.label.c_str());
+        } else {
+            motor = {};
+        }
+    };
+    const Pick p1 = pick(vehicle_ ? vehicle_->facts() : std::nullopt, car_.label);
+    if (force || p1 != engine_pick_[0]) {
+        std::string err;
+        load(engine_, motor_, p1, &err);
+        engine_pick_[0] = p1;
+        if (engine_.loaded())
+            LOG_INFO("Race: engine sound %05u variant %u (%s)", p1.id, p1.variant, EngineSound::variant_dir(p1.variant).c_str());
+    }
+    if (!two_player_) {
+        engine2_.stop(app.audio().voices());
+        engine_pick_[1] = {};
+        return;
+    }
+    const Pick p2 = pick(f && f->has_second() ? f->second_facts() : std::nullopt, preset_.car2.empty() ? car_.label : preset_.car2);
+    if (force || p2 != engine_pick_[1]) {
+        load(engine2_, motor2_, p2, nullptr);
+        engine_pick_[1] = p2;
+    }
 }
 
 // The player's car as drawn: `model` in its paint (preset_.paint), with GT mode's bought wheel or a mod car's own body and
@@ -1005,7 +1041,7 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
     }
     for (const Opponent& o : opponents) opp_visuals_.push_back(by_model[o.key]);
     kept_opponents_.keep(std::move(by_model), custom, pack);
-    // Engine notes of the opponents (their base car's sound bank) and their extra sounds.
+    // Engine notes of the opponents (the sound bank their fitted parts pick) and their extra sounds.
     std::vector<OpponentEngines::Car> sounds;
     for (OpponentSound& o : opp_sound_) o.extra.stop(app.audio().voices());
     opp_sound_.clear();
@@ -1022,7 +1058,9 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
         o.car = car_sound_facts(l);
         OpponentEngines::Car c;
         c.cd = o.car.cd;
-        if (const data::Car* dc = db_.car(car)) {
+        if (o.facts.sound_id) { // as its race entry is fitted (an event car's racing muffler: issue 541)
+            c.sound_id = o.facts.sound_id, c.variant = o.facts.sound_variant, c.sound_dir = o.facts.sound_dir;
+        } else if (const data::Car* dc = db_.car(car)) {
             data::CarDatabase::EngineSound es = db_.engine_sound(*dc);
             c.sound_id = es.id, c.variant = es.variant, c.sound_dir = es.dir;
         }

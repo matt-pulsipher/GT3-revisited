@@ -818,6 +818,7 @@ private:
     bool build_exact_solo(App& app);
     void load_opponent_cars(App& app, const RaceField& f);
     void build_player_visual(App& app, const std::string& model, ByteSpan car_file);
+    void load_player_engines(App& app, bool force = false);
     // Photo mode's cars (screen_race_photo.cpp): every car at full detail while it is open, then
     // the detail as set again.
     void photo_car_models(bool on);
@@ -1330,7 +1331,15 @@ private:
     CameraRig camera_;
     Hud hud_;
     EngineSound engine_;
-    MotorBanks motor_; // synthesised banks when the player's car is an electric mod car
+    MotorBanks motor_, motor2_; // synthesised banks when player 1's / player 2's car is an electric mod car
+    // The engine sound each player's banks were loaded for (load_player_engines).
+    struct EnginePick {
+        u16 id = 0;
+        u8 variant = 0;
+        std::string dir, label;
+        bool operator==(const EnginePick&) const = default;
+    };
+    EnginePick engine_pick_[2];
     ReplayRecorder recorder_;
     Replay replay_;
     ReplayPlayer player_;
