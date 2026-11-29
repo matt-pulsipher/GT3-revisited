@@ -87,15 +87,15 @@ void RaceScreen::open_export_setup(App& app) {
         };
         ExportSettings& s = export_settings_;
         s.mp4 = c.get("video_export", "output").value_or("mp4") != "png";
-        s.fps = num("fps", 60) == 30 ? 30 : 60;
+        s.fps = num("fps", 30) == 60 ? 60 : 30;
         s.height = num("height", 1080);
         if (index_of(kExportHeights, s.height) < 0) s.height = 1080;
         s.wide = c.get("video_export", "aspect").value_or("16:9") != "4:3";
         s.shutter = std::clamp(num("shutter", 180) / kShutterStep * kShutterStep, 0, 180);
         s.samples = num("samples", 16);
         if (index_of(kSampleChoices, s.samples) < 0) s.samples = 16;
-        s.reflections = num("reflections", 8);
-        if (index_of(kReflectionChoices, s.reflections) < 0) s.reflections = 8;
+        s.reflections = num("reflections", 4);
+        if (index_of(kReflectionChoices, s.reflections) < 0) s.reflections = 4;
         s.sound = c.get("video_export", "sound").value_or("on") != "off";
         s.music = c.get("video_export", "music").value_or("on") != "off";
     }

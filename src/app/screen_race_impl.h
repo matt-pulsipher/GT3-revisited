@@ -612,12 +612,12 @@ private:
     // renders across the shutter angle, encoded to an MP4 (Windows, Android) or written as PNG streams.
     struct ExportSettings {
         bool mp4 = true;     // an MP4 (Mp4Writer::available), else PNG frames
-        int fps = 60;        // 30 or 60
+        int fps = 30;        // 30 or 60
         int height = 1080;   // 360, 720, 1080 or 2160
         bool wide = true;    // 16:9 (else 4:3)
         int shutter = 180;   // degrees: 0, 45, 90, 135 or 180
         int samples = 16;    // renders a frame: 16, 32 or 64
-        int reflections = 8; // the car's reflection map built this many times a frame: 4, 8 or 16
+        int reflections = 4; // the car's reflection map built this many times a frame: 4, 8 or 16
         bool sound = true;   // a sound track (the MP4's AAC, or audio.wav beside PNG frames)
         bool music = true;   // the race music in it (else the effects alone)
         bool use_mp4() const { return mp4 && Mp4Writer::available(); }
@@ -649,7 +649,7 @@ private:
         float shutter_ticks = 0.5f; // how long the shutter is open, in ticks
         int shutter_deg = 180;
         int samples = 16;           // renders a frame (ExportSettings::samples)
-        int reflections = 8;        // reflection maps a frame (ExportSettings::reflections)
+        int reflections = 4;        // reflection maps a frame (ExportSettings::reflections)
         bool cube_ok = false;       // the reflection map built for this group of renders
         bool sound = false, music = false;
         WavWriter wav;              // the sound beside PNG frames
