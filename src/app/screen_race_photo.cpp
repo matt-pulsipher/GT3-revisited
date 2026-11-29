@@ -565,7 +565,9 @@ void RaceScreen::render_photo(Ui& ui) {
         const char* l2 = touch ? "UP/DOWN height   ROLL   MENU camera, shutter   SAVE   BACK"
                                : "Hold {Square} focus   {Select} camera menu   {Cross} save   {Circle} back   {Start} hide this";
         const float w = std::ceil(std::max({Ui::text_width(l1), Ui::text_width(l2), Ui::text_width(status)})) + 16;
-        const float top = H - (touch ? 128.0f : 66.0f); // (touch: above the stick and the buttons)
+        // Along the bottom edge, below the viewfinder's lower brackets (touch: centred between the
+        // stick and the height / roll buttons, which sit in the bottom corners).
+        const float top = H - 54 - 6;
         ui.fill(W / 2 - w / 2, top, w, 54, Color{0, 0, 0, 170});
         ui.text(W / 2 - w / 2 + 8, top + 5, status, colors::kAccent);
         ui.text(W / 2 - w / 2 + 8, top + 23, l1, colors::kText);
