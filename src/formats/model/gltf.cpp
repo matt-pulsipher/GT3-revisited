@@ -247,7 +247,11 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
     scene::Model model;
     model.name = name;
     // Textures: index 0 = plain white (untextured materials), then the glTF images.
-    model.textures.push_back({"white", 1, 1, {0xFFFFFFFFu}});
+    scene::Texture white;
+    white.name = "white";
+    white.width = white.height = 1;
+    white.rgba = {0xFFFFFFFFu};
+    model.textures.push_back(std::move(white));
     std::map<int, int> image_tex; // glTF image -> model texture
     auto texture_for = [&](int gltf_texture) -> int {
         const Value& t = g.doc["textures"][size_t(gltf_texture)];
