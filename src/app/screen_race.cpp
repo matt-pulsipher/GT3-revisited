@@ -128,7 +128,22 @@ void RaceScreen::update(App& app, double dt) {
             }
         return;
     }
-    if (stage_ == Stage::Select) update_select(app);
+    // A video exporting: the replay waits while each frame is built, then steps exactly its
+    // frame's ticks, one update a tick, each tick's sound captured after it
+    // (screen_race_export.cpp).
+    bool exported = false;
+    if (export_ && stage_ == Stage::Drive) {
+        if (!update_export(app)) return;
+        exported = true;
+        for (int i = 0, k = export_->ticks_per_frame; i < k && export_ && stage_ == Stage::Drive; ++i) {
+            step_.reset();
+            dt = frame_dt_ = export_tick_dt();
+            update_drive(app, dt);
+            if (export_) export_tick_sound(app);
+        }
+    }
+    if (exported) {
+    } else if (stage_ == Stage::Select) update_select(app);
     else if (stage_ == Stage::Drive) update_drive(app, dt);
     // Screenshots: the pause menu's Exit in a live run once it has driven exit_laps laps.
     if (preset_.exit_laps > 0 && stage_ == Stage::Drive && !replaying_ && !paused_ && !quick_ && exit_transition_ < 0 &&

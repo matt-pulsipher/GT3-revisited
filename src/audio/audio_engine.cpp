@@ -340,7 +340,7 @@ void AudioEngine::set_sfx_volume(float v) {
 
 void SDLCALL AudioEngine::feed_voices(void* user, SDL_AudioStream* stream, int additional, int) {
     auto* self = static_cast<AudioEngine*>(user);
-    if (additional <= 0) return;
+    if (additional <= 0 || self->capture_) return; // (capture: capture() mixes)
     // Render in small blocks so parameter changes land with low latency.
     size_t frames = size_t(additional) / 4;
     if (frames == 0) frames = 1;
@@ -415,6 +415,7 @@ void AudioEngine::start_stream(std::unique_ptr<MusicStream> stream, std::shared_
         music_ = std::move(stream);
         music_data_ = std::move(data);
         music_finished_ = false;
+        capture_reset_ = true;
         stream_level_ = volume;
         stream_trim_ = trim;
     }
@@ -443,6 +444,7 @@ void AudioEngine::stop_stream() {
         std::lock_guard lock(mutex_);
         music_.reset();
         music_data_.reset();
+        capture_reset_ = true;
         if (music_stream_) SDL_ClearAudioStream(music_stream_);
     }
     if (music_stream_) {
@@ -481,6 +483,20 @@ double AudioEngine::music_position() const {
 
 double AudioEngine::music_audible_position() const {
     if (sequencer_.active() || !music_stream_) return music_position();
+    if (capture_) { // what capture() has taken: the decoded position less what waits to be converted
+        std::lock_guard lock(mutex_);
+        if (!music_) return 0.0;
+        double pos = music_->position_seconds();
+        const double rate = music_->sample_rate();
+        const u32 ch = music_->channels();
+        if (capture_conv_ && !capture_reset_ && rate > 0 && ch > 0) {
+            const int queued = SDL_GetAudioStreamQueued(capture_conv_);
+            if (queued > 0) pos -= double(queued) / (2.0 * ch * rate);
+            const int ready = SDL_GetAudioStreamAvailable(capture_conv_);
+            if (ready > 0) pos -= double(ready) / (4.0 * VoiceMixer::kRate);
+        }
+        return std::max(pos, 0.0);
+    }
     double pos = 0, rate = 0;
     u32 ch = 0;
     {
@@ -551,8 +567,74 @@ void AudioEngine::set_music_volume(float v) {
     voices_.set_bus_gain(VoiceBus::Music, music_volume_);
 }
 
+void AudioEngine::begin_capture() {
+    if (capture_) return;
+    if (music_stream_) SDL_LockAudioStream(music_stream_);
+    {
+        std::lock_guard lock(mutex_);
+        capture_ = true;
+        capture_reset_ = true;
+        if (music_stream_) SDL_ClearAudioStream(music_stream_); // (from here on the music moves as captured)
+    }
+    if (music_stream_) SDL_UnlockAudioStream(music_stream_);
+    if (sfx_stream_) SDL_ClearAudioStream(sfx_stream_);
+    LOG_INFO("Audio: capturing (the device silent)");
+}
+
+void AudioEngine::end_capture() {
+    if (!capture_) return;
+    {
+        std::lock_guard lock(mutex_);
+        capture_ = false;
+        if (capture_conv_) SDL_DestroyAudioStream(capture_conv_), capture_conv_ = nullptr;
+    }
+    LOG_INFO("Audio: capture ended");
+}
+
+void AudioEngine::capture(s16* out, size_t frames, bool music) {
+    if (frames == 0) return;
+    voices_.mix(out, frames);
+    std::vector<s16> m(frames * 2, 0);
+    float gain = 0;
+    {
+        std::lock_guard lock(mutex_);
+        if (music_ && !music_finished_) {
+            const u32 rate = music_->sample_rate(), ch = music_->channels();
+            const SDL_AudioSpec in{SDL_AUDIO_S16, int(ch), int(rate)};
+            if (!capture_conv_) capture_conv_ = SDL_CreateAudioStream(&in, &kVoiceSpec);
+            else if (capture_reset_) SDL_ClearAudioStream(capture_conv_), SDL_SetAudioStreamFormat(capture_conv_, &in, nullptr);
+            capture_reset_ = false;
+            const int want = int(frames * 4);
+            std::vector<s16> buf(1024 * size_t(std::max(ch, 1u)));
+            try {
+                while (capture_conv_ && SDL_GetAudioStreamAvailable(capture_conv_) < want) {
+                    const size_t got = music_->read(buf.data(), 1024);
+                    if (got == 0) {
+                        music_finished_ = true;
+                        SDL_FlushAudioStream(capture_conv_);
+                        break;
+                    }
+                    SDL_PutAudioStreamData(capture_conv_, buf.data(), int(got * ch * sizeof(s16)));
+                }
+            } catch (const std::exception& ex) {
+                LOG_ERROR("Music stream error: %s", ex.what());
+                music_finished_ = true;
+            }
+            if (capture_conv_) SDL_GetAudioStreamData(capture_conv_, m.data(), want);
+            gain = stream_output_gain(stream_level_, music_volume_) * stream_trim_;
+        } else if (capture_conv_ && !capture_reset_) { // (the piece's last converted samples)
+            SDL_GetAudioStreamData(capture_conv_, m.data(), int(frames * 4));
+            gain = stream_output_gain(stream_level_, music_volume_) * stream_trim_;
+        }
+    }
+    if (!music || gain <= 0) return;
+    for (size_t i = 0; i < frames * 2; ++i)
+        out[i] = s16(std::clamp(int(std::lround(float(out[i]) + float(m[i]) * gain)), -32768, 32767));
+}
+
 void SDLCALL AudioEngine::feed(void* user, SDL_AudioStream* stream, int additional, int) {
     auto* self = static_cast<AudioEngine*>(user);
+    if (self->capture_) return; // (capture() takes it)
     std::lock_guard lock(self->mutex_);
     if (!self->music_ || self->music_finished_ || additional <= 0) return;
     const u32 ch = self->music_->channels();

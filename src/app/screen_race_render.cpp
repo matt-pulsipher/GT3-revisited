@@ -887,6 +887,18 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         }
         rect = f;
     }
+    if ((export_ || export_setup_) && !split) {
+        // The video's frame: its aspect, the largest that fits, centred, black round it; while
+        // recording, drawn at the video's own size (scaled to the screen).
+        const float want = export_ ? float(export_->width) / float(export_->height)
+                                   : float(export_settings_.width()) / float(export_settings_.height);
+        SDL_FRect f = rect;
+        if (rect.w > rect.h * want) f.w = rect.h * want, f.x = rect.x + (rect.w - f.w) / 2;
+        else f.h = rect.w / want, f.y = rect.y + (rect.h - f.h) / 2;
+        ui.fill(0, 0, W, H, Color{0, 0, 0, 255});
+        if (export_) o.fixed_width = export_->width, o.fixed_height = export_->height, o.nearest = false;
+        rect = f;
+    }
     frame_rect_ = rect;
     Uint64 t0 = SDL_GetPerformanceCounter();
 #if GT3R_XR
@@ -897,16 +909,21 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     } else
 #endif
     {
+    // Photo mode's accumulation: this frame's render at its own time while the shutter is open (the
+    // cars from photo_car_at, the sparks and ghost by frame_alpha), its view by the photo's mode, its
+    // projection nudged by its fraction of a pixel.
+    // (The video export builds its frames the same way: screen_race_export.cpp.)
+    const PhotoRender photo = export_ ? export_render() : photo_render();
+    const bool photo_add = photo.mode == render::DrawOptions::Accumulate::Add;
+    if (photo_add && export_) begin_export_render(photo.sample);
+    else if (photo_add) begin_photo_render(photo.sample);
+    // The car's reflection map after that: built around the car where this render draws it (and
+    // its lamp discs by this render's camera), so in an accumulation the reflections move with the
+    // car across the shutter as the course around it does, blurring with it.
     Uint64 h_e0 = SDL_GetTicksNS();
     if (update_env_cube()) o.env_cube = view_->env_cube(), o.env_gt3_lookup = env_gt3_scene_;
     Uint64 h_e1 = SDL_GetTicksNS();
     hitch::env_ms = double(h_e1 - h_e0) / 1e6;
-    // Photo mode's accumulation: this frame's render at its own time while the shutter is open (the
-    // cars from photo_car_at, the sparks and ghost by frame_alpha), its view by the photo's mode, its
-    // projection nudged by its fraction of a pixel.
-    const PhotoRender photo = photo_render();
-    const bool photo_add = photo.mode == render::DrawOptions::Accumulate::Add;
-    if (photo_add) begin_photo_render(photo.sample);
     render::Vec3 eye = camera_.eye();
     // In-car view: own car not drawn; a replay's on-board car mount: the car it rides not drawn
     // (the followed car, or the partner's for mode 2's on-board cut). Ours: a custom camera whose
@@ -960,7 +977,8 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         proj = render::translate({2.0f * photo.sample.dx / float(view_->pixel_width()),
                                   2.0f * photo.sample.dy / float(view_->pixel_height()), 0}) * proj;
     view_->draw(ui.renderer(), rect, camera_.view(), proj, eye, items_, ov);
-    if (photo_add) end_photo_render(); // (the paused moment again)
+    if (photo_add && export_) end_export_render(); // (the frame's own placement and car again)
+    else if (photo_add) end_photo_render();   // (the paused moment again)
     if (photo_save_ && photo_ && view_->accumulated() >= race::kPhotoSamples) save_photo(app); // (the mean just drawn)
     remove_wet_road(wet_items); // (the wet road's frame items belong to this view only)
     hitch::draw_ms = double(SDL_GetTicksNS() - h_c1) / 1e6;
@@ -1010,7 +1028,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         analyzer_.draw(ui.renderer(), dst);
         return;
     }
-    if (photo_) {
+    if (photo_ || export_) {
         // Photo mode: the picture alone (render_photo's legend below).
     } else if (replaying_ && split) {
         // 2P replays: both halves, no HUD and no mark (the captures).
@@ -1148,7 +1166,9 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         ui.fill(W / 2 - w / 2, 80, w, 18, Color{0, 0, 0, 170});
         ui.text(W / 2 - w / 2 + 8, 85, toast_, colors::kText);
     }
-    if (photo_) render_photo(ui);
+    if (export_) render_export(ui);
+    else if (export_setup_) render_export_setup(ui);
+    else if (photo_) render_photo(ui);
     else if (paused_) render_pause(ui);
     else if (song_shown_ > 0) draw_song(ui, false);
     if (editor_) editor_->draw(ui, editor_scene());

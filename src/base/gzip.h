@@ -10,7 +10,7 @@ Bytes inflate_raw(ByteSpan src, size_t expected_size);
 // gzip member (RFC 1952). Used by compressed GT3.VOL entries.
 Bytes inflate_gzip(ByteSpan src, size_t expected_size);
 
-// zlib-wrapped deflate, for writing PNGs.
-Bytes deflate_zlib(ByteSpan src);
+// zlib-wrapped deflate, for writing PNGs (`level` zlib's 1 fastest .. 9 smallest).
+Bytes deflate_zlib(ByteSpan src, int level = 6);
 
 } // namespace gt3r

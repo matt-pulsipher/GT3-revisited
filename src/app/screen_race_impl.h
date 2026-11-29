@@ -57,6 +57,9 @@
 #include "race/pause_menu.h"
 #include "race/photo_camera.h"
 #include "race/photo_history.h"
+#include "formats/mp4_writer.h"
+#include "formats/png_stream.h"
+#include "formats/wav_writer.h"
 #include "race/paint.h"
 #include "race/pool_draw.h"
 #include "race/hud.h"
@@ -602,6 +605,66 @@ private:
         race::PhotoSample sample;
     };
     PhotoRender photo_render();
+    // Video export (screen_race_export.cpp): first its setup menu (the replay paused), then the
+    // replay again from its start, a frame every ticks_per_frame ticks, each built from `samples`
+    // renders across the shutter angle, encoded to an MP4 (Windows, Android) or written as PNG streams.
+    struct ExportSettings {
+        bool mp4 = true;     // an MP4 (Mp4Writer::available), else PNG frames
+        int fps = 60;        // 30 or 60
+        int height = 1080;   // 360, 720, 1080 or 2160
+        bool wide = true;    // 16:9 (else 4:3)
+        int shutter = 180;   // degrees: 0, 45, 90, 135 or 180
+        int samples = 16;    // renders a frame: 16, 32 or 64
+        bool sound = true;   // a sound track (the MP4's AAC, or audio.wav beside PNG frames)
+        bool music = true;   // the race music in it (else the effects alone)
+        bool use_mp4() const { return mp4 && Mp4Writer::available(); }
+        int width() const;   // the height at the aspect, even
+    };
+    ExportSettings export_settings_;
+    bool export_settings_loaded_ = false;
+    std::optional<int> export_setup_; // the setup menu open: its row
+    // Output, Frame rate, Size, Aspect, Shutter angle, Samples, Sound, Music, Record, Back.
+    enum ExportRow : int {
+        kRowOutput, kRowFps, kRowSize, kRowAspect, kRowShutter, kRowSamples, kRowSound, kRowMusic, kRowRecord, kRowBack
+    };
+    static constexpr int kExportSetupRows = 10;
+    void open_export_setup(App& app);
+    void update_export_setup(App& app);
+    bool export_setup_pointer(App& app);
+    void step_export_setting(App& app, int row, int dir);
+    void render_export_setup(Ui& ui);
+    struct VideoExport {
+        PngStreamWriter writer; // PNG frames into dir
+        Mp4Writer mp4;          // or an MP4 at file (mp4.path())
+        bool use_mp4 = false;
+        std::string dir;        // PNG frames' folder
+        u32 total = 0, done = 0; // frames: the replay's ticks over ticks_per_frame, and those written
+        double fps = 60;
+        int ticks_per_frame = 1;
+        float shutter_ticks = 0.5f; // how long the shutter is open, in ticks
+        int shutter_deg = 180;
+        int samples = 16;           // renders a frame (ExportSettings::samples)
+        bool sound = false, music = false;
+        WavWriter wav;              // the sound beside PNG frames
+        u64 ticks = 0;              // replay ticks stepped (each one's sound captured)
+        u64 start_ns = 0;
+        int width = 0, height = 0;  // the frames' size (ExportSettings)
+        bool advance = false; // the frame is built: the replay steps ticks_per_frame ticks before the next
+        bool failed = false;
+        CameraRig::Pose prev, pose; // the camera at the last frame and at this one
+        sim::VehicleState state;    // the player's car as drawn (put back after each render)
+    };
+    std::unique_ptr<VideoExport> export_;
+    void start_video_export(App& app);
+    void finish_video_export(App& app, bool cancelled);
+    bool update_export(App& app); // true: the replay steps ticks_per_frame ticks this frame
+    // One replay tick of the export (update() steps a frame's ticks one at a time) and its sound.
+    double export_tick_dt() const { return step_.step() * (1.0 + 1e-6); }
+    void export_tick_sound(App& app);
+    PhotoRender export_render();
+    void begin_export_render(const race::PhotoSample& sample);
+    void end_export_render();
+    void render_export(Ui& ui);
     // A photo render's time (PhotoHistory's ticks): the cars there and the camera by the mode;
     // end_photo_render puts the paused moment back.
     void begin_photo_render(const race::PhotoSample& sample);
@@ -699,6 +762,7 @@ private:
     void apply_post_pass(render::DrawOptions& o) const;
     // The replay depth of field (presentation §G17) for the full-frame view.
     void apply_depth_of_field(render::DrawOptions& o) const;
+    bool replay_dof_on() const; // GT3's replay depth of field applies (presentation §G17)
     // The disc's replays (race::replay_dir, by its disc key).
     std::string replay_dir(App& app) const {
         return race::replay_dir(app.save_folder(), app.vfs() ? app.vfs()->disc_key() : region_key(Region::America));

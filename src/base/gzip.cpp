@@ -36,10 +36,10 @@ Bytes inflate_raw(ByteSpan src, size_t expected_size) { return inflate_with(src,
 
 Bytes inflate_gzip(ByteSpan src, size_t expected_size) { return inflate_with(src, expected_size, MAX_WBITS + 16); }
 
-Bytes deflate_zlib(ByteSpan src) {
+Bytes deflate_zlib(ByteSpan src, int level) {
     uLongf len = compressBound(static_cast<uLong>(src.size()));
     Bytes out(len);
-    if (compress2(out.data(), &len, src.data(), static_cast<uLong>(src.size()), 6) != Z_OK)
+    if (compress2(out.data(), &len, src.data(), static_cast<uLong>(src.size()), level) != Z_OK)
         throw FormatError("deflate failed");
     out.resize(len);
     return out;

@@ -32,6 +32,27 @@ void chunk(Bytes& out, const char* type, const Bytes& data) {
 
 } // namespace
 
+Bytes encode_png_rgb(u32 width, u32 height, const std::vector<u32>& rgba, int level) {
+    Bytes raw(size_t(height) * (size_t(width) * 3 + 1));
+    u8* o = raw.data();
+    for (u32 y = 0; y < height; ++y) {
+        *o++ = 1; // filter: Sub
+        const u8* row = reinterpret_cast<const u8*>(rgba.data() + size_t(y) * width);
+        u8 left[3] = {0, 0, 0};
+        for (u32 x = 0; x < width; ++x, row += 4)
+            for (int c = 0; c < 3; ++c) *o++ = u8(row[c] - left[c]), left[c] = row[c];
+    }
+    Bytes out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    Bytes ihdr;
+    put32be(ihdr, width);
+    put32be(ihdr, height);
+    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0}); // 8-bit RGB
+    chunk(out, "IHDR", ihdr);
+    chunk(out, "IDAT", deflate_zlib(raw, level));
+    chunk(out, "IEND", {});
+    return out;
+}
+
 Bytes encode_png(u32 width, u32 height, const std::vector<u32>& rgba) {
     Bytes raw;
     raw.reserve(size_t(height) * (width * 4 + 1));

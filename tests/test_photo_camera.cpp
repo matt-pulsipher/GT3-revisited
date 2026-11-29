@@ -331,3 +331,37 @@ TEST(photo_lens_depth_of_field) {
     CHECK(std::fabs(mx / kPhotoSamples) < 0.08f && std::fabs(my / kPhotoSamples) < 0.08f);
     CHECK(near(rr / kPhotoSamples, 0.5f, 0.08f)); // (an even disc's mean r^2)
 }
+
+TEST(photo_export_camera_between_frames) {
+    const render::Vec3 e0{0, 2, 10}, e1{1, 2, 9};
+    const render::Mat4 v0 = render::look_at(e0, {0, 2, 0}, {0, 1, 0}), v1 = render::look_at(e1, {2, 2, 0}, {0, 1, 0});
+    PhotoView a = photo_view_between(e0, v0, e1, v1, 0), b = photo_view_between(e0, v0, e1, v1, 1);
+    CHECK(near(a.eye.x, 0) && near(b.eye.x, 1));
+    for (int i = 0; i < 16; ++i) CHECK(near(a.view.m[size_t(i)], v0.m[size_t(i)], 1e-4f) && near(b.view.m[size_t(i)], v1.m[size_t(i)], 1e-4f));
+    const PhotoView h = photo_view_between(e0, v0, e1, v1, 0.5f);
+    CHECK(near(h.eye.x, 0.5f) && near(h.eye.z, 9.5f));
+    // A small move is no cut; a jump or a sharp turn is.
+    CHECK(!photo_camera_cut(e0, v0, e1, v1));
+    CHECK(photo_camera_cut(e0, v0, {40, 2, 10}, render::look_at({40, 2, 10}, {40, 2, 0}, {0, 1, 0})));
+    CHECK(photo_camera_cut(e0, v0, e0, render::look_at(e0, {10, 2, 10}, {0, 1, 0}))); // (a quarter turn)
+}
+
+// The video export's depth of field: the aperture for GT3's replay lens blurs the distance GT3
+// blurs by r lines (render::dof_layers' formulas) by a disc kReplayDofMatch x r lines across.
+TEST(photo_export_replay_dof_aperture) {
+    const float env_mm = 35, n = 10, proj_y = 2.0f, s = 20; // (the default lens; a 53 degree view)
+    const float film = 0.001f * env_mm / std::sqrt(1.0f + 1.333f * 1.333f);
+    const float f = film * 0.5f * proj_y, c = film / 448.0f, f2 = f * f;
+    const float aperture = 2.0f * race::replay_dof_aperture_radius(env_mm, n, proj_y); // (diameter)
+    for (float r : {1.0f, 2.0f, 4.0f}) {
+        const float near = f2 * s / (f2 + (s - f) * r * c * n);
+        const float far = f2 * s / (f2 - (s - f) * r * c * n);
+        // A thin lens's circle (on the film) for a point at d: aperture x f |d - s| / (d (s - f)).
+        const float coc_near = aperture * f * (s - near) / (near * (s - f));
+        const float coc_far = aperture * f * (far - s) / (far * (s - f));
+        CHECK(std::fabs(coc_near / c - race::kReplayDofMatch * r) < 0.01f * r);
+        CHECK(std::fabs(coc_far / c - race::kReplayDofMatch * r) < 0.01f * r);
+    }
+    // A longer lens (a tighter view): the aperture grows with it at the same f-number.
+    CHECK(race::replay_dof_aperture_radius(env_mm, n, 8.0f) > 3.9f * race::replay_dof_aperture_radius(env_mm, n, 2.0f));
+}
