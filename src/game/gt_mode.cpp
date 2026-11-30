@@ -1410,17 +1410,8 @@ std::vector<std::string> GtMode::pick_opponents(const std::string& code, GameRan
     const data::ModEvent* me = db().mod_event(code);
     const data::ModEventRace* mr = me ? me->race_of(code) : nullptr;
     if (mr && mr->grid == 1) {
-        // A mod event race with its grid as listed (not GT3's): the pool's cars in its order, from its start again past its end
-        // (the entries this region has).
-        const std::vector<std::string> pool = race::event_pool(db(), *ev);
-        std::vector<int> avail;
-        for (size_t k = 0; k < pool.size(); ++k)
-            if (race::pool_entry_available(db(), pool[k])) avail.push_back(int(k));
-        for (int i = 0; !avail.empty() && i < std::max(r->cars, 1) - 1; ++i) {
-            const int k = avail[size_t(i) % avail.size()];
-            out.push_back(pool[size_t(k)]);
-            ids.push_back(race::pool_color_id(*ev, k));
-        }
+        // A mod event race with its grid as listed (not GT3's): the pool's cars in its order.
+        out = race::listed_opponents(db(), *ev, std::max(r->cars, 1) - 1, &ids);
     } else {
         out = race::draw_opponents(db(), *ev, std::max(r->cars, 1) - 1, rng, &ids);
     }

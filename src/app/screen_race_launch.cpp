@@ -4,6 +4,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "game/data/mod_event_def.h"
 #include "game/language_rules.h"
 #include "race/pool_draw.h"
 
@@ -160,10 +161,20 @@ void RaceScreen::resolve_launch() {
         race_big_field_ = rq.big_field;
     }
     // Arcade Single Race: the field is drawn from the event's pool with the race module's
-    // generator (gt_mode §20.4), slots 1 .. cars-1.
-    else if (rq.mode == "single_race" && ev && !online_)
-        race_opponents_ = race::draw_opponents(db_, *ev, std::max(int(ev->cars_in_race), 1) - 1, race_info_random(),
-                                               &race_opponent_color_ids_);
+    // generator (gt_mode §20.4), slots 1 .. cars-1. A mod event race (Quick race lists them with GT mode's) on its own
+    // grid as GT mode runs it: as listed, or by weight per power, the player on its place.
+    else if (rq.mode == "single_race" && ev && !online_) {
+        const data::ModEvent* me = db_.mod_event(code);
+        const data::ModEventRace* mr = me ? me->race_of(code) : nullptr;
+        const int draws = std::max(int(ev->cars_in_race), 1) - 1;
+        race_opponents_ = mr && mr->grid == 1
+                              ? race::listed_opponents(db_, *ev, draws, &race_opponent_color_ids_)
+                              : race::draw_opponents(db_, *ev, draws, race_info_random(), &race_opponent_color_ids_);
+        if (mr) {
+            race_grid_by_power_ = mr->grid != 1;
+            race_player_slot_ = mr->place > 0 ? std::min(mr->place - 1, int(race_opponents_.size())) : -1;
+        }
+    }
     // The arcade time trial: one timed lap, whatever the event's lap count (presentation §B7).
     if (rq.mode == "time_trial" && ev) race_laps_ = race::kTimeTrialLaps;
     // Time attack / licence tests: a flying start when the event gives one.

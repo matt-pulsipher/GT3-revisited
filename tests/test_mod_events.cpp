@@ -615,6 +615,11 @@ TEST(mod_event_disc_listed_grid) {
         drawn_differs = drawn_differs || gt.pick_opponents("Xmy_events_listed_0002", rng) != order;
     }
     CHECK(drawn_differs); // (GT3's draw: in its own order)
+    // Quick race's launch of the race (public issue 569) lines up the same field.
+    std::vector<u32> ids;
+    const data::Event* ev = w.data->db.event("Xmy_events_listed_0001");
+    CHECK(ev && race::listed_opponents(w.data->db, *ev, 5, &ids) == order);
+    CHECK(ids.size() == 5 && ids[0] == g_r34_1 && ids[3] == g_r34_1 && ids[1] == 0xFFFFFFFFu);
 }
 
 // The prize cars (public issues 473 / 474), the points (472), the start (483) and the tire wear (503): the file's
