@@ -43,4 +43,9 @@ u32 pool_color_id(const data::Event& ev, int k);
 std::vector<std::string> draw_opponents(const data::CarDatabase& db, const data::Event& ev, int draws,
                                         GameRandom& rng, std::vector<u32>* color_ids = nullptr);
 
+// A grid as listed (a mod event race's, data::ModEventRace::grid 1): `count` opponents, the pool's available entries in
+// their order, from its start again past its end; `color_ids` (optional) gets each one's pool_color_id.
+std::vector<std::string> listed_opponents(const data::CarDatabase& db, const data::Event& ev, int count,
+                                          std::vector<u32>* color_ids = nullptr);
+
 } // namespace gt3r::race

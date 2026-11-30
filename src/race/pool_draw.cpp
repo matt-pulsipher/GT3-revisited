@@ -80,4 +80,20 @@ std::vector<std::string> draw_opponents(const data::CarDatabase& db, const data:
     return out;
 }
 
+std::vector<std::string> listed_opponents(const data::CarDatabase& db, const data::Event& ev, int count,
+                                          std::vector<u32>* color_ids) {
+    const std::vector<std::string> pool = event_pool(db, ev);
+    std::vector<std::string> out;
+    if (color_ids) color_ids->clear();
+    std::vector<int> avail;
+    for (size_t k = 0; k < pool.size(); ++k)
+        if (pool_entry_available(db, pool[k])) avail.push_back(int(k));
+    for (int i = 0; !avail.empty() && i < count; ++i) {
+        const int k = avail[size_t(i) % avail.size()];
+        out.push_back(pool[size_t(k)]);
+        if (color_ids) color_ids->push_back(pool_color_id(ev, k));
+    }
+    return out;
+}
+
 } // namespace gt3r::race
