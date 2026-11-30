@@ -100,6 +100,7 @@ RaceScreen::RaceScreen(const OnlineLaunch& l) : preset_(read_preset()) {
 RaceScreen::~RaceScreen() {
     if (loading_own_) SDL_DestroyTexture(loading_own_);
     if (!app_) return;
+    finish_video_export(*app_, true); // (a screen gone mid-export: what was written is kept; sound, pacing back)
     app_->remember_race_scale();
     silence(*app_);
     music_.stop(app_->audio());
@@ -132,6 +133,7 @@ void RaceScreen::update(App& app, double dt) {
     // frame's ticks, one update a tick, each tick's sound captured after it
     // (screen_race_export.cpp).
     bool exported = false;
+    if (export_ && stage_ != Stage::Drive) finish_video_export(app, true); // (the replay left: as a cancel)
     if (export_ && stage_ == Stage::Drive) {
         if (!update_export(app)) return;
         exported = true;
