@@ -50,8 +50,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     if (!ss_) {
         const std::string v = to_lower(app.config().get("video", "super_sampled_ps2").value_or("off"));
         for (int i = 0; i < kSsSizeCount; ++i)
-            if (v == kSsSizes[i].name || (v == "on" && i == 0) || (v == "1080p" && i == kSsSizeCount - 1)) {
-                // ("on", from before the sizes: 448p; "1080p", no longer offered: the largest)
+            if (v == kSsSizes[i].name) {
                 ss_ = std::make_unique<SuperSampled>();
                 ss_->size = i;
             }
