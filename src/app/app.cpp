@@ -540,6 +540,26 @@ void App::set_fullscreen(bool on) {
 // [video] limit_60fps: on high-refresh displays, draw every Nth refresh (120 Hz -> 60 fps,
 // 144 -> 72, 240 -> 60; 60 and 90 Hz -> every refresh) as SDL's main loop rate (SDL's renderers
 // only offer vsync on or off), which with vsync still presents on a refresh.
+void App::set_unpaced(bool on) {
+#if GT3R_XR
+    if (xr_) return;
+#endif
+    if (windowless_ || !renderer_ || on == unpaced_) return;
+    unpaced_ = on;
+    if (on) {
+        SDL_SetRenderVSync(renderer_, 0);
+        SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
+        frame_limit_rate_ = 0;
+        LOG_INFO("Recording: vsync and frame limit off");
+    } else {
+        SDL_SetRenderVSync(renderer_, config_.get("video", "vsync").value_or("1") != "0" ? 1 : 0);
+        frame_limit_rate_ = -1; // (apply_frame_limit sets the rate again)
+        if (limit_60fps()) apply_frame_limit();
+        else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
+        LOG_INFO("Recording done: vsync and frame limit restored");
+    }
+}
+
 void App::apply_frame_limit() {
 #if GT3R_XR
     // A headset paces the frames (Session::begin_frame): a main loop rate under its refresh (60
@@ -547,6 +567,7 @@ void App::apply_frame_limit() {
     if (xr_) return;
 #endif
     if (windowless_) return; // --pace sets the rate
+    if (unpaced_) return;    // (set_unpaced: no limit while a video records)
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
     const double hz = mode ? mode->refresh_rate : 0;
     if (hz <= 0) return;
@@ -981,8 +1002,10 @@ SDL_AppResult App::iterate() {
     }
     if (screenshot_requested_) {
         screenshot_requested_ = false;
-        std::string dir = data_dir_ + "screenshots";
-        SDL_CreateDirectory(dir.c_str());
+        // F12: into screenshots/ in the save folder chosen in the settings (by default the user
+        // data folder; on Android it may be a picked document folder), as photo mode's are.
+        const std::string dir = save_folder() + "screenshots";
+        host_make_dir(dir); // (there already: fine)
         save_screenshot(dir + "/gt3r-" + std::to_string(SDL_GetTicks()) + ".png");
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)

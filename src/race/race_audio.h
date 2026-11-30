@@ -174,6 +174,11 @@ public:
     // The race song that started, once, as text ("disc:<id>" / "yours:<id>", hex); the caller
     // saves it for the next run.
     std::optional<std::string> take_song_change();
+    // Ours (the video export): the race song now_playing() shows, as set_first_song's text; and
+    // the next run starting with it from its start, once, without [music] next_race = same's
+    // lasting rule (call after stop(); a song that can't play is passed over).
+    std::optional<std::string> current_song() const;
+    void play_first(std::string_view text);
 
     // A race song as the pause screen shows it.
     struct SongInfo {

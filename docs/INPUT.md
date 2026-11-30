@@ -74,7 +74,7 @@ keyboard: I/K/J/L = D-pad, O = Cross, U = Triangle, ; = Circle, H = Square,
 comma/period = L1/R1, N/M = L2/R2, ' = Start, / = Select. No default key is in
 both players' sets. (While driving with the modern layout the keyboard has its
 own race keys, below.) On any screen, F11 toggles fullscreen and F12 saves a
-screenshot.
+screenshot (into `screenshots/` in the save folder chosen in the settings).
 
 **Keyboard** (`keyboard = off`, hidden under Keyboard only) stops the keyboard
 also driving a player, except player 1 with buttons only the keyboard can

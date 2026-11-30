@@ -17,7 +17,7 @@ std::vector<std::string> RaceScreen::pause_items() const {
     // and its exit goes back to the theater.
     if (replaying_) {
         std::vector<std::string> v{"Resume replay", "Restart replay", "Camera"};
-        if (photo_allowed()) v.push_back("Photo mode");
+        if (photo_allowed()) v.insert(v.end(), {"Photo mode", "Video export"});
         if (theater_) v.push_back("Exit to theater");
         else v.insert(v.end(), {"Save replay", "Stop replay (drive)", exit});
         return v;
@@ -163,6 +163,8 @@ void RaceScreen::pause_more_choose(App& app) {
         next_view(camera_, 0);
     } else if (it == "Photo mode") {
         open_photo(app);
+    } else if (it == "Video export") {
+        open_export_setup(app);
     } else if (it == "Gearbox") {
         controls_.config().automatic = !controls_.config().automatic;
     } else if (it == "Stop replay (drive)") {
@@ -315,8 +317,9 @@ void skip_icon(Ui& ui, float cx, float cy, float h, bool next, Color c) {
 
 } // namespace
 
-void RaceScreen::draw_song(Ui& ui, bool controls, float min_top) {
-    if (!app_ || !app_->show_song()) return;
+void RaceScreen::draw_song(Ui& ui, bool controls, float min_top, bool always) {
+    song_panel_ = {};
+    if (!app_ || (!app_->show_song() && !always)) return;
     const std::optional<RaceMusic::SongInfo> song = music_.now_playing(app_->audio());
     if (!song) return;
     const float W = ui.width(), H = ui.height();
@@ -329,6 +332,7 @@ void RaceScreen::draw_song(Ui& ui, bool controls, float min_top) {
     // skip while driving, at the top, under the rear-view mirror's place.
     const float ph = song->artist.empty() ? 22.0f : 32.0f, px = std::floor((W - pw) / 2);
     const float py = std::floor(std::min(std::max(controls ? H * 0.58f : H * 0.2f, min_top), H - ph - 4));
+    if (controls) song_panel_ = {px, py, pw, ph, side};
     ui.fill_round(px, py, pw, ph, 6, Color{12, 14, 20, 215});
     ui.frame_round(px, py, pw, ph, 6, 1, Color{255, 255, 255, 40});
     const float mid = py + ph / 2, ty = std::floor(mid - Ui::kChar / 2.0f);

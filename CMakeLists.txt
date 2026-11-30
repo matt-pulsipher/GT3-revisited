@@ -47,8 +47,16 @@ target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB chdr-static)
 if(GT3R_LIBTOOL_QUIET)
   set_target_properties(gt3r_engine PROPERTIES STATIC_LIBRARY_OPTIONS ${GT3R_LIBTOOL_QUIET})
 endif()
+if(ANDROID)
+  target_link_libraries(gt3r_engine PUBLIC mediandk) # formats/mp4_writer.cpp (MediaCodec, MediaMuxer)
+endif()
 if(APPLE)
   target_link_libraries(gt3r_engine PUBLIC objc) # platform/mac_layer.cpp, mac_dialog.cpp, ios_files.cpp
+endif()
+if(APPLE AND NOT IOS)
+  # formats/mp4_writer.cpp: the video export's MP4 (AVAssetWriter).
+  target_link_libraries(gt3r_engine PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+    "-framework CoreFoundation")
 endif()
 if(IOS)
   target_link_libraries(gt3r_engine PUBLIC "-framework UniformTypeIdentifiers") # ios_files.cpp (UTType)
@@ -58,9 +66,10 @@ if(GT3R_XR)
   target_compile_definitions(gt3r_engine PUBLIC GT3R_XR=1)
   target_include_directories(gt3r_engine SYSTEM PUBLIC ${GT3R_OPENXR_INCLUDE_DIR})
 endif()
-# Online play (src/net): Winsock on Windows.
+# Online play (src/net): Winsock on Windows. The video export's MP4 (formats/mp4_writer.cpp):
+# Media Foundation.
 if(WIN32)
-  target_link_libraries(gt3r_engine PUBLIC ws2_32)
+  target_link_libraries(gt3r_engine PUBLIC ws2_32 mfplat mfreadwrite mfuuid ole32)
 endif()
 # The OpenGL ES 3.0 renderer (src/render/gpu_gles.*, docs/dev/RENDERING.md "OpenGL ES"): the
 # fallback for PCs whose GPU SDL_GPU has no backend for (no Vulkan). It compiles to nothing

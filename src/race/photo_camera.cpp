@@ -132,6 +132,16 @@ void PhotoCamera::step_shutter(int dir) {
     idle_ = 0;
 }
 
+int photo_sample_in_time(int j, int n) {
+    if (n < 2 || (n & (n - 1)) != 0 || j < 0 || j >= n) return j;
+    int bits = 0;
+    while ((1 << bits) < n) ++bits;
+    int r = 0;
+    for (int b = 0; b < bits; ++b)
+        if (j & (1 << b)) r |= 1 << (bits - 1 - b);
+    return r;
+}
+
 PhotoSample photo_sample(int i, int n, const PhotoShutter& s) {
     n = std::max(n, 1);
     i = std::clamp(i, 0, n - 1);
@@ -153,6 +163,28 @@ PhotoSample photo_sample(int i, int n, const PhotoShutter& s) {
     return p;
 }
 
+namespace {
+render::Vec3 view_forward(const render::Mat4& v) { return {-v.at(2, 0), -v.at(2, 1), -v.at(2, 2)}; }
+render::Vec3 view_up(const render::Mat4& v) { return {v.at(1, 0), v.at(1, 1), v.at(1, 2)}; }
+} // namespace
+
+PhotoView photo_view_between(const render::Vec3& eye0, const render::Mat4& view0, const render::Vec3& eye1,
+                             const render::Mat4& view1, float f) {
+    const float g = 1 - f;
+    const render::Vec3 eye = eye0 * g + eye1 * f;
+    render::Vec3 fwd = view_forward(view0) * g + view_forward(view1) * f;
+    render::Vec3 up = view_up(view0) * g + view_up(view1) * f;
+    if (render::length(fwd) < 1e-4f || render::length(up) < 1e-4f) return {eye1, view1};
+    fwd = render::normalize(fwd), up = render::normalize(up);
+    return {eye, render::look_at(eye, eye + fwd, up)};
+}
+
+bool photo_camera_cut(const render::Vec3& eye0, const render::Mat4& view0, const render::Vec3& eye1, const render::Mat4& view1) {
+    if (render::length(eye1 - eye0) > kCutDistance) return true;
+    const float c = std::clamp(render::dot(view_forward(view0), view_forward(view1)), -1.0f, 1.0f);
+    return std::acos(c) > kCutAngle;
+}
+
 float photo_focal_mm(float fovy, float aspect) {
     constexpr float kHalfDiagonal = 21.633f; // mm: half of a 36 x 24 mm sensor's diagonal
     const float t = std::tan(std::clamp(fovy, 1e-3f, 3.0f) * 0.5f);
@@ -160,6 +192,12 @@ float photo_focal_mm(float fovy, float aspect) {
 }
 
 float photo_aperture_radius(float focal_mm, float f_number) { return focal_mm / std::max(f_number, 0.5f) * 0.5f / 1000.0f; }
+
+float replay_dof_aperture_radius(float env_focal_mm, float f_number, float proj_y) {
+    const float film = 0.001f * env_focal_mm / std::sqrt(1.0f + 1.333f * 1.333f); // (its height)
+    const float f = film * 0.5f * proj_y;
+    return kReplayDofMatch * f / std::max(f_number, 0.5f) * 0.5f;
+}
 
 PhotoLens photo_lens(const render::Vec3& eye, const render::Mat4& view, float dx, float dy, float focus) {
     // The view's first two rows are its right and up axes in the world.

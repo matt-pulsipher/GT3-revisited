@@ -100,6 +100,7 @@ RaceScreen::RaceScreen(const OnlineLaunch& l) : preset_(read_preset()) {
 RaceScreen::~RaceScreen() {
     if (loading_own_) SDL_DestroyTexture(loading_own_);
     if (!app_) return;
+    finish_video_export(*app_, true); // (a screen gone mid-export: what was written is kept; sound, pacing back)
     app_->remember_race_scale();
     silence(*app_);
     music_.stop(app_->audio());
@@ -107,7 +108,9 @@ RaceScreen::~RaceScreen() {
 }
 
 void RaceScreen::update(App& app, double dt) {
-    frame_dt_ = dt, ++frame_serial_; // (the scenery's fades, collect_items)
+    // (the scenery's fades, collect_items; a video exporting: its frame's replay time once, below, not the
+    // time the renders take)
+    frame_dt_ = export_ ? 0.0 : dt, ++frame_serial_;
     // Launched from the menus or online: the loading picture is drawn before each blocking
     // part of the load, the set-up and then the course and cars (menus §6).
     if (!init_) {
@@ -128,7 +131,25 @@ void RaceScreen::update(App& app, double dt) {
             }
         return;
     }
-    if (stage_ == Stage::Select) update_select(app);
+    // A video exporting: the replay waits while each frame is built, then steps exactly its
+    // frame's ticks, one update a tick, each tick's sound captured after it
+    // (screen_race_export.cpp).
+    bool exported = false;
+    if (export_ && stage_ != Stage::Drive) finish_video_export(app, true); // (the replay left: as a cancel)
+    if (export_ && stage_ == Stage::Drive) {
+        if (!update_export(app)) return;
+        exported = true;
+        const int k = export_->ticks_per_frame;
+        for (int i = 0; i < k && export_ && stage_ == Stage::Drive; ++i) {
+            step_.reset();
+            dt = frame_dt_ = export_tick_dt();
+            update_drive(app, dt);
+            if (export_) export_tick_sound(app);
+        }
+        frame_dt_ = export_tick_dt() * k; // (the scenery's fades: the frame's ticks, once)
+    }
+    if (exported) {
+    } else if (stage_ == Stage::Select) update_select(app);
     else if (stage_ == Stage::Drive) update_drive(app, dt);
     // Screenshots: the pause menu's Exit in a live run once it has driven exit_laps laps.
     if (preset_.exit_laps > 0 && stage_ == Stage::Drive && !replaying_ && !paused_ && !quick_ && exit_transition_ < 0 &&

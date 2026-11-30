@@ -90,6 +90,17 @@ struct PhotoLens {
 };
 PhotoLens photo_lens(const render::Vec3& eye, const render::Mat4& view, float dx, float dy, float focus);
 
+// The video export's depth of field (ours): GT3's replay lens (presentation §G17, the rules of
+// render::dof_layers) as a real one, its renders through points of its aperture. The course's
+// Env0 lens: a 4:3 film whose diagonal is `env_focal_mm` (0.001 m a mm), the focal length from
+// the projection's vertical scale `proj_y` (film height / 2 x proj_y), the f-number `f_number`.
+// GT3 blurs a layer whose circle of confusion is r lines of its 448-line film by its pyramid's
+// level for r, whose spread is about two lines' worth a line (1 line: a sigma of 0.96 lines, 8:
+// 3.0); kReplayDofMatch scales the aperture to that, a disc's diameter of two lines a line.
+constexpr float kReplayDofMatch = 2.0f;
+// The aperture's radius (metres) for those.
+float replay_dof_aperture_radius(float env_focal_mm, float f_number, float proj_y);
+
 // The shutter speeds offered: 1 / these seconds.
 constexpr int kShutterDenominators[] = {1000, 500, 250, 125, 60, 30, 15, 8};
 constexpr int kShutterCount = int(sizeof kShutterDenominators / sizeof kShutterDenominators[0]);
@@ -115,6 +126,16 @@ struct PhotoView {
 PhotoView photo_view(PhotoMode m, const render::Vec3& eye, const render::Mat4& view, const render::Mat4& car_ref,
                      const render::Mat4& car_at);
 
+// The video export's camera between two frames' placements (`f` 0 the first, 1 the second): the
+// eye along the line between them, the view turned between them (its forward and up axes
+// blended, then square again).
+PhotoView photo_view_between(const render::Vec3& eye0, const render::Mat4& view0, const render::Vec3& eye1,
+                             const render::Mat4& view1, float f);
+// A cut between them (a new shot, not a move): the eye more than `kCutDistance` metres or the view
+// more than `kCutAngle` radians away in one frame. A render across a cut draws the second alone.
+constexpr float kCutDistance = 15.0f, kCutAngle = 0.5f;
+bool photo_camera_cut(const render::Vec3& eye0, const render::Mat4& view0, const render::Vec3& eye1, const render::Mat4& view1);
+
 // The i-th of n renders: its time (between the shutter's open and close) and its offset within a
 // pixel (-0.5..0.5 each way). The times take the shutter's n strata in an order (bit reversal) that
 // spreads every first k of them over the whole shutter, so the mean shown while it builds already
@@ -126,6 +147,11 @@ struct PhotoSample {
     float lens_x = 0, lens_y = 0; // its place on the lens: within the unit disc (right, up)
 };
 PhotoSample photo_sample(int i, int n, const PhotoShutter& s);
+// The sample whose time stratum is `j` (photo_sample takes the strata bit-reversed, for photo
+// mode's picture to fill in evenly): `j` bit-reversed among `n` (a power of two; else `j`). The
+// video export renders its samples in this order, earliest first, so a group of renders in a row
+// shares a stretch of the shutter.
+int photo_sample_in_time(int j, int n);
 
 // One frame's pad, read and dead-zoned by the race screen.
 struct PhotoInput {

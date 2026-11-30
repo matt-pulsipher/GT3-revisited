@@ -151,6 +151,10 @@ public:
     // The dynamic resolution keeps its scale while on (photo mode's accumulation: every picture of
     // its mean the same size).
     void hold_render_scale(bool on) { hold_scale_ = on; }
+    // Video export: vsync and [video] limit_60fps off while on, so frames are drawn as fast as
+    // they build; off puts back the settings' vsync and frame limit. (Not with a headset or
+    // windowless, whose pacing is their own.)
+    void set_unpaced(bool on);
     // Races: the dynamic scale a race reaches is where the next launch starts ([video]
     // dynamic_start), so a phone that holds full resolution starts there and a slow one does
     // not start too high. Only with 3D resolution on Auto (a manual setting starts at its own
@@ -345,6 +349,7 @@ private:
     static double dyn_cycle_s();
     // The main loop rate set by App::apply_frame_limit (0: as fast as vsync allows).
     double frame_limit_rate_ = 0;
+    bool unpaced_ = false; // set_unpaced
     void apply_frame_limit();
     // [video] gamma, and its pass while it is not 1 (destroyed before gpu_).
     float gamma_ = 1.0f;

@@ -676,12 +676,18 @@ void RaceScreen::apply_post_pass(render::DrawOptions& o) const {
 // a demonstration, the attract demo and the quick menu's race (play modes 1-3), on courses with
 // Env0 flag 0x100; never live, in the 2P halves or the licence menu's preview box (callers).
 // The lens from Env0, focused at the camera's distance but no nearer than Env0's.
-void RaceScreen::apply_depth_of_field(render::DrawOptions& o) const {
+bool RaceScreen::replay_dof_on() const {
     const SunParams& e = sun_.params();
     const bool replay = replaying_ || attract_ || demo_ || backdrop_;
-    // Photo mode: none (its renders' lens makes the photo's depth of field, race::photo_lens).
-    if (photo_) return;
-    if (!replay || !e.has_env || !e.dof || dof_off_) return;
+    return replay && e.has_env && e.dof && !dof_off_;
+}
+
+void RaceScreen::apply_depth_of_field(render::DrawOptions& o) const {
+    const SunParams& e = sun_.params();
+    // Photo mode: none (its renders' lens makes the photo's depth of field, race::photo_lens); the
+    // video export: none (its renders through the replay's lens make it, begin_export_render).
+    if (photo_ || export_) return;
+    if (!replay_dof_on()) return;
     render::DrawOptions::DepthOfField& d = o.dof;
     d.on = true;
     d.pyramid = dof_pyramid_;

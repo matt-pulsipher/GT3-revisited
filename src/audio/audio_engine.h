@@ -143,6 +143,19 @@ public:
     void set_sfx_volume(float v);
     float sfx_volume() const { return sfx_volume_; }
 
+    // Capture (ours, the video export): the device plays nothing (both streams' callbacks hold
+    // back) and capture() takes the sound instead, as many frames as the caller asks for, so the
+    // sound follows the export's own clock however slowly it renders. The streamed music moves
+    // on only as it is captured, and music_audible_position() is its captured position (the
+    // replay cameras' cuts on the music's markers then fall where they do in playback).
+    void begin_capture();
+    void end_capture();
+    bool capturing() const { return capture_; }
+    // Mixes `frames` stereo frames at VoiceMixer::kRate into `out`: the voices (effects, and a
+    // sequence's music), plus the streamed music when `music`, at their playing volumes. Without
+    // `music` the stream still moves on (its position, its end), unheard.
+    void capture(s16* out, size_t frames, bool music);
+
 private:
     bool load_sequences(Vfs& vfs);
     bool play_sequence_file(Vfs& vfs, const std::string& path, int index, float volume);
@@ -188,6 +201,9 @@ private:
     // Held while a switch moves the streams, and by the game thread's pause / resume, so a pause
     // is never made on a device that is about to close.
     std::mutex device_mutex_;
+    std::atomic<bool> capture_{false};
+    SDL_AudioStream* capture_conv_ = nullptr; // the music at its own rate to kRate (capture)
+    bool capture_reset_ = false;              // a new piece: the converter starts again
     std::thread switcher_;
     std::mutex switch_mutex_;
     std::condition_variable switch_cv_;

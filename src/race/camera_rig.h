@@ -147,6 +147,15 @@ public:
     void set_free_view(const render::Vec3& eye, const render::Mat4& view, float fovy, float focus);
     void clear_free_view();
     bool free_view() const { return free_.has_value(); }
+    // The view as placed (ours: the video export draws its renders between the last two frames'
+    // and puts this back): eye, view and zoom; nothing else changes.
+    struct Pose {
+        render::Vec3 eye;
+        render::Mat4 view;
+        float fovy = 0.8f;
+    };
+    Pose pose() const { return {eye_, view_, fovy_}; }
+    void set_pose(const Pose& p) { eye_ = p.eye, view_ = p.view, fovy_ = p.fovy; }
     bool handle_event(const SDL_Event& e);
 
     render::Vec3 eye() const { return eye_; }

@@ -25,8 +25,8 @@
 //
 // Cross saves the photo (save_photo), at once when it is finished, else when it is (a move first
 // cancels that): the 3D picture alone, at the size it was rendered, as
-// screenshots/gt3r-photo-<date>-<time>.png in the save folder (F12's folder); no crosshair, menu,
-// legend or line.
+// screenshots/gt3r-photo-<date>-<time>.png in the save folder chosen in the settings ([saves]
+// folder, App::save_folder; by default the user data folder); no crosshair, menu, legend or line.
 //
 // Photo mode draws every car at full detail whatever the settings say (photo_car_models); leaving
 // it puts back the cars' detail, and the replays' own depth of field, as the settings have them.
@@ -446,7 +446,7 @@ bool RaceScreen::photo_legend_shown() const {
     return !finished || photo_input_idle_ < kLegendIdleHide;
 }
 
-bool RaceScreen::spin_blur_on() const { return !(photo_ && photo_->still()); }
+bool RaceScreen::spin_blur_on() const { return !(photo_ && photo_->still()) && !export_; }
 
 std::vector<std::string> RaceScreen::photo_menu_values() const {
     return {race::photo_follow_name(photo_->follow()), shutter_name(photo_->shutter()), fstop_name(photo_fstop_),
@@ -479,8 +479,8 @@ void RaceScreen::save_photo(App& app) {
         toast("Could not save the photo");
         return;
     }
-    const std::string dir = app.data_dir() + "screenshots";
-    SDL_CreateDirectory(dir.c_str());
+    const std::string dir = app.save_folder() + "screenshots"; // (on Android maybe a picked document folder)
+    host_make_dir(dir); // (there already: fine)
     SDL_Time now = 0;
     SDL_DateTime t{};
     char name[64] = "gt3r-photo.png";
@@ -565,7 +565,9 @@ void RaceScreen::render_photo(Ui& ui) {
         const char* l2 = touch ? "UP/DOWN height   ROLL   MENU camera, shutter   SAVE   BACK"
                                : "Hold {Square} focus   {Select} camera menu   {Cross} save   {Circle} back   {Start} hide this";
         const float w = std::ceil(std::max({Ui::text_width(l1), Ui::text_width(l2), Ui::text_width(status)})) + 16;
-        const float top = H - (touch ? 128.0f : 66.0f); // (touch: above the stick and the buttons)
+        // Along the bottom edge, below the viewfinder's lower brackets (touch: centred between the
+        // stick and the height / roll buttons, which sit in the bottom corners).
+        const float top = H - 54 - 6;
         ui.fill(W / 2 - w / 2, top, w, 54, Color{0, 0, 0, 170});
         ui.text(W / 2 - w / 2 + 8, top + 5, status, colors::kAccent);
         ui.text(W / 2 - w / 2 + 8, top + 23, l1, colors::kText);

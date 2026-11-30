@@ -228,23 +228,45 @@ void RaceMusic::ease_trim(AudioEngine& audio) {
     audio.set_stream_trim(trim_);
 }
 
-void RaceMusic::set_first_song(std::string_view text) {
-    same_song_ = true;
-    first_.reset();
+namespace {
+
+// "disc:<id>" / "yours:<id>" (hex): a race song as set_first_song takes it.
+std::optional<std::pair<bool, u64>> parse_song_text(std::string_view text) {
     const bool custom = text.substr(0, 6) == "yours:";
-    if (!custom && text.substr(0, 5) != "disc:") return;
+    if (!custom && text.substr(0, 5) != "disc:") return std::nullopt;
     const std::string hex(text.substr(custom ? 6 : 5));
     char* end = nullptr;
     const u64 id = std::strtoull(hex.c_str(), &end, 16);
-    if (!hex.empty() && end == hex.c_str() + hex.size()) first_ = Played{custom, id};
+    if (hex.empty() || end != hex.c_str() + hex.size()) return std::nullopt;
+    return std::pair{custom, id};
+}
+
+std::string song_text(bool custom, u64 id) {
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "%s:%llx", custom ? "yours" : "disc", static_cast<unsigned long long>(id));
+    return buf;
+}
+
+} // namespace
+
+void RaceMusic::set_first_song(std::string_view text) {
+    same_song_ = true;
+    first_.reset();
+    if (const auto s = parse_song_text(text)) first_ = Played{s->first, s->second};
+}
+
+void RaceMusic::play_first(std::string_view text) {
+    if (const auto s = parse_song_text(text)) first_ = Played{s->first, s->second};
+}
+
+std::optional<std::string> RaceMusic::current_song() const {
+    if (at_ >= history_.size()) return std::nullopt;
+    return song_text(history_[at_].custom, history_[at_].id);
 }
 
 std::optional<std::string> RaceMusic::take_song_change() {
     if (!std::exchange(song_changed_, false) || at_ >= history_.size()) return std::nullopt;
-    const Played& p = history_[at_];
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), "%s:%llx", p.custom ? "yours" : "disc", static_cast<unsigned long long>(p.id));
-    return std::string(buf);
+    return song_text(history_[at_].custom, history_[at_].id);
 }
 
 bool RaceMusic::can_play(const Played& song) const {

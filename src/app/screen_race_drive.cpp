@@ -646,7 +646,7 @@ void RaceScreen::update_drive(App& app, double dt) {
         }
         open_pause(app);
         return;
-    } else if (paused_ && !replay_opts_open_ && !photo_ && (m.pressed(PadButton::Start) || rpressed(PadButton::Start))) {
+    } else if (paused_ && !replay_opts_open_ && !photo_ && !export_setup_ && (m.pressed(PadButton::Start) || rpressed(PadButton::Start))) {
         paused_ = false; // (ours: Start also continues)
         return;
     }
@@ -664,6 +664,7 @@ void RaceScreen::update_drive(App& app, double dt) {
             camera_.update(render_state_, vehicle_->setup(), PadState{}, dt);
         }
         if (photo_) update_photo(app, dt);
+        else if (export_setup_) update_export_setup(app, dt);
         else update_pause(app, dt);
         return;
     }
@@ -749,7 +750,9 @@ void RaceScreen::update_drive(App& app, double dt) {
             begin_exit_transition(ExitThen::RunEnd);
         }
     }
-    if (replaying_ && replay_to_menu_ && !paused_ && race::replay_over(race::PlayMode::Replay, player_.done())) {
+    // (A video exporting ends first, with its last frame: then these.)
+    if (export_) {
+    } else if (replaying_ && replay_to_menu_ && !paused_ && race::replay_over(race::PlayMode::Replay, player_.done())) {
         begin_exit_transition(ExitThen::Menu); // over the replay's last frame, then the quick menu
     } else if (replaying_ && player_.done() && !paused_ && theater_) {
         leave(app); // the theater's replay ended: back to the theater
@@ -796,7 +799,7 @@ void RaceScreen::update_drive(App& app, double dt) {
     // (A car the computer drives sends nothing, physics §1.2; nor an online race while its window is away, focus_quiet_.)
     bool feel = rumble_on_ && !replaying_ && !demo_ && !race_preview_ && !focus_quiet_;
     app.input().set_rumble(0, feel ? rumble_.rumble(app.input().gt3_rumble(0), app.input().dualsense(0)) : PadRumble{});
-    update_car_sounds(app, dt);
+    update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
     update_course_ambience(app);
     // Controller force feedback (triggers, wheels) while someone is driving.
     if (!replaying_ && !demo_ && !race_preview_ && !focus_quiet_) {
