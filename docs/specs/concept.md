@@ -446,11 +446,18 @@ State tests (0x119958, H):
 |---|---|
 | node `C<nn>L` | the course's license has a medal |
 | node `C<nn>N` / `C<nn>H` | (0x119958's test: a result recorded at Normal / Professional, place < 6; what the node draws is below) |
-| item `C<nn>L0` / `L1` | the license has a medal / a gold medal |
-| item `C<nn>N0` / `H0` | the course is won at Normal / at Professional |
-| `MOVIE0`, `TRANSFER` | every course is won at some level (0x2180B0) |
-| `MOVIE1` | every course is won at Professional or Ace (0x2180F8) |
-| `PODRACE` | all ten licenses have a medal (0x216A40) |
+| item `C<nn>L0` / `L1` | (0x119958's test: the license has a medal / a gold medal) |
+| item `C<nn>N0` / `H0` | (0x119958's test: the course is won at Normal / at Professional) |
+| `MOVIE0`, `TRANSFER` | (0x119958's test: every course is won at some level, 0x2180B0) |
+| `MOVIE1` | (0x119958's test: every course is won at Professional or Ace, 0x2180F8) |
+| `PODRACE` | (0x119958's test: all ten licenses have a medal, 0x216A40) |
+
+What the prize cars and presents show is **not** this test but their present flags (seen in the original, European
+Tokyo-Geneva, issue 571): with a Professional win alone on Mid-Field and the course's `N0` and `H0` flags set, both
+cars are drawn; a Normal win on Tokyo R246 without its `N0` flag leaves that car black under a gold cup; a set `H0` flag
+on Tahiti Maze without any win there draws its car; with every license medaled and no special's flag set, all four
+gift boxes are black. A car or present is reached once it has been given (§7.4), and a Professional or Ace win gives
+the course's `N0` car too, so it lights with it. Where 0x119958's result is used on this page was not traced.
 
 What a node draws (the `show_status` widget factory 0x115E68, a switch on the name's kind letter, H):
 

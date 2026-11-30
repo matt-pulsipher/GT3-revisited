@@ -435,6 +435,8 @@ TEST(concept_disc_presents) {
         if (!session || !game::concept_active()) continue;
         game::ConceptState& st = session->gt().state().concept_game;
         for (int c = 0; c < 10; ++c) st.record_license(c, 0, 80.0), st.record_place(0, c, 0);
+        // (Game Status opens what was given: the presents those results grant.)
+        st.presents.insert({game::kConceptMovie0, game::kConceptTransfer, game::kConceptPodRace});
         const game::ConceptState before = st;
         CHECK(focus_item(f, "status"));
         press(f, MenuKey::Confirm);

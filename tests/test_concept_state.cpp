@@ -160,16 +160,29 @@ TEST(concept_state_completion_and_status) {
     s.record_place(1, 1, 0);    // 2
     s.record_place(0, 2, 4);    // a result, no point
     CHECK(concept_completion(r, s) == 6.0f / float(kConceptCompletionPoints));
-    CHECK(concept_status_reached(r, s, "C00L0") && !concept_status_reached(r, s, "C00L1") && concept_status_reached(r, s, "C01L1"));
-    CHECK(concept_status_reached(r, s, "C00N0") && !concept_status_reached(r, s, "C00H0") && concept_status_reached(r, s, "C01H0") &&
-          !concept_status_reached(r, s, "C01N0") && !concept_status_reached(r, s, "C02N0"));
-    CHECK(!concept_status_reached(r, s, "MOVIE0") && !concept_status_reached(r, s, "TRANSFER") && !concept_status_reached(r, s, "MOVIE1"));
+    // Game Status shows what was given (the present flags), not the results behind it (issue 571): a Professional win
+    // alone lights the course's Normal car once its prize is given; results without the flags light nothing.
+    CHECK(!concept_status_reached(r, s, "C00L0") && !concept_status_reached(r, s, "C00N0") && !concept_status_reached(r, s, "C01N0"));
+    s.presents = {"C00L0", "C01N0", "C02H0", kConceptPodRace};
+    CHECK(concept_status_reached(r, s, "C00L0") && !concept_status_reached(r, s, "C00L1") && !concept_status_reached(r, s, "C00N0"));
+    CHECK(concept_status_reached(r, s, "C01N0") && concept_status_reached(r, s, "C02H0") && !concept_status_reached(r, s, "C00H0"));
+    CHECK(concept_status_reached(r, s, "PODRACE") && !concept_status_reached(r, s, "MOVIE0") && !concept_status_reached(r, s, "TRANSFER"));
+    // Issue 571: a first win on a course at Professional gives its Normal car too, and Game Status shows both.
+    ConceptState pro;
+    pro.record_place(1, 0, 0);
+    ConceptRun run;
+    run.mode = 2;
+    run.course = 0;
+    concept_set_presents(pro, concept_prize_pass(r, pro, run));
+    CHECK(concept_status_reached(r, pro, "C00N0") && concept_status_reached(r, pro, "C00H0") && !pro.won(0, 0));
     // Capped at 1 whatever the config's size.
     ConceptRules big = r;
     for (int i = 3; i < 30; ++i) big.courses.push_back("c" + std::to_string(i));
     ConceptState full;
     for (int c = 0; c < 30; ++c) full.record_license(c, 0, 60), full.record_place(1, c, 0);
-    CHECK(concept_completion(big, full) == 1.0f && concept_status_reached(big, full, "MOVIE1") && concept_status_reached(big, full, "PODRACE"));
+    CHECK(concept_completion(big, full) == 1.0f && !concept_status_reached(big, full, "MOVIE1"));
+    full.presents = {kConceptMovie1};
+    CHECK(concept_status_reached(big, full, "MOVIE1") && !concept_status_reached(big, full, "PODRACE"));
 }
 
 // The three tables survive the save file; a Gran Turismo 3 save has none and stays as it was.

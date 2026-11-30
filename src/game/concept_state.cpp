@@ -158,17 +158,13 @@ float concept_completion(const ConceptRules& rules, const ConceptState& state) {
 }
 
 bool concept_status_reached(const ConceptRules& rules, const ConceptState& state, std::string_view item) {
-    if (item == kConceptMovie0 || item == kConceptTransfer) return concept_all_won(rules, state);
-    if (item == kConceptMovie1) return concept_all_won_pro(rules, state);
-    if (item == kConceptPodRace) return concept_all_licenses(rules, state);
+    // The prize cars and the presents are reached once given: their present flag, not the results behind them (seen
+    // in the original: a Professional win alone lights the course's Normal car, a Normal win without the Normal
+    // car's flag leaves it black, and the pod race's box stays black with every license medaled until it is given).
+    if (item == kConceptMovie0 || item == kConceptTransfer || item == kConceptMovie1 || item == kConceptPodRace)
+        return state.present(std::string(item));
     const std::optional<ConceptRules::Key> k = ConceptRules::parse_key(item);
-    if (!k) return false;
-    switch (k->kind) {
-    case 'L': return k->variant == 0 ? state.license_passed(k->course) : state.license_gold(k->course);
-    case 'N': return state.won(0, k->course);
-    case 'H': return state.won(1, k->course);
-    default: return false;
-    }
+    return k && rules.key(k->name) && state.present(k->name);
 }
 
 } // namespace gt3r::game
