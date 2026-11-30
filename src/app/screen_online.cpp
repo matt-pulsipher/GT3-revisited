@@ -627,7 +627,7 @@ private:
         oc.livery_size = it->second.size;
     }
 
-    // Other players' liveries we lack: Settings -> Online -> Other players' liveries ([online] liveries = show | ask |
+    // Other players' liveries we lack: Settings -> General -> Other players' liveries ([online] liveries = show | ask |
     // off; ask by default) downloads them, asks once per livery, or leaves their cars in the livery's paint.
     static std::string livery_setting(App& app) {
         const std::string v = to_lower(app.config().get("online", "liveries").value_or("ask"));

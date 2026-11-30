@@ -153,7 +153,7 @@ struct Units {
 // US: mph, HP, ft.lb. BR, IT, SP: km/h, BHP. FR, PT: km/h, CV. GR, JP, KR, CN, TW: km/h, PS. Torque is
 // kgf.m in every language but US.
 Units language_units(Language lang);
-// The player's speed unit (Settings > Display > Speed units, [race] units = kmh | mph): true =
+// The player's speed unit (Settings > General > Speed units, [race] units = kmh | mph): true =
 // mph and miles, false = km/h and km, in every menu and race whatever the language; unset (the
 // default), the language's (Units::mph). Not in the original, which follows its language only.
 void set_speed_unit(std::optional<bool> mph);

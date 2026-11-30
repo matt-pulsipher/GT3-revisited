@@ -1,5 +1,5 @@
-// Settings: every user-facing config.ini option on tabbed pages (Display,
-// Audio, Controls, Cameras, Rumble & feedback, Touch, Disc & saves, Online). Changes apply at once
+// Settings: every user-facing config.ini option on tabbed pages (General, Display,
+// Audio, Controls, Cameras, Rumble & FFB, Touch, Disc & saves). Changes apply at once
 // where the engine can (volume, gamma, vsync, speed units, MSAA, anisotropic filtering, 3D
 // resolution, bindings, force feedback, touch layout) and are saved to config.ini
 // immediately. Only keys the engine reads are offered; see README "Settings" for
@@ -17,6 +17,7 @@
 
 #include "base/file.h"
 #include "disc/region.h"
+#include "game/gt_mode.h"
 #include "game/save_folder.h"
 #include "menu/flow/menu_sound.h"
 #include "menu/flow/save_page.h"
@@ -44,13 +45,13 @@ namespace gt3r {
 namespace {
 
 #if GT3R_XR
-enum Tab { kDisplay, kAudio, kControls, kCameras, kFfb, kTouch, kDisc, kOnline, kVr, kTabCount };
-const char* const kTabNames[kTabCount] = {"Display", "Audio",        "Controls", "Cameras", "Rumble & feedback",
-                                          "Touch",   "Disc & saves", "Online",   "VR"};
+enum Tab { kGeneral, kDisplay, kAudio, kControls, kCameras, kFfb, kTouch, kDisc, kVr, kTabCount };
+const char* const kTabNames[kTabCount] = {"General", "Display", "Audio",        "Controls", "Cameras",
+                                          "Rumble & FFB", "Touch", "Disc & saves", "VR"};
 #else
-enum Tab { kDisplay, kAudio, kControls, kCameras, kFfb, kTouch, kDisc, kOnline, kTabCount };
-const char* const kTabNames[kTabCount] = {"Display", "Audio",        "Controls", "Cameras", "Rumble & feedback",
-                                          "Touch",   "Disc & saves", "Online"};
+enum Tab { kGeneral, kDisplay, kAudio, kControls, kCameras, kFfb, kTouch, kDisc, kTabCount };
+const char* const kTabNames[kTabCount] = {"General", "Display", "Audio",        "Controls",
+                                          "Cameras", "Rumble & FFB", "Touch", "Disc & saves"};
 #endif
 static_assert(kControls == kSettingsTabControls && kDisc == kSettingsTabDisc);
 
@@ -422,7 +423,7 @@ private:
         float scroll = 0;
     };
 
-    const char* tab_name(int t) const { return lay_.short_names && t == kFfb ? "Feedback" : kTabNames[t]; }
+    const char* tab_name(int t) const { return lay_.short_names && t == kFfb ? "Rumble" : kTabNames[t]; }
 
     void compute_layout(const Ui& ui) {
         const UiRect& S = ui.safe();
@@ -559,6 +560,7 @@ private:
     void build(App& app) {
         rows_.clear();
         switch (tab_) {
+        case kGeneral: build_general(app); break;
         case kDisplay: build_display(app); break;
         case kAudio: build_audio(app); break;
         case kControls: build_controls(app); break;
@@ -566,7 +568,6 @@ private:
         case kFfb: build_ffb(app); break;
         case kTouch: build_touch(app); break;
         case kDisc: build_disc(app); break;
-        case kOnline: build_online(app); break;
 #if GT3R_XR
         case kVr: build_vr(app); break;
 #endif
@@ -635,21 +636,6 @@ private:
                    app.limit_60fps(), [a](bool v) { a->set_limit_60fps(v); });
         toggle("FPS counter", "Show the frames drawn per second in a corner of the screen.", app.show_fps(),
                [a](bool v) { a->set_show_fps(v); });
-
-        // [race] units: the disc's own (its language's: mph on the North American disc, km/h on
-        // the European and Japanese ones) unless one is picked; menus and races follow it.
-        const std::optional<bool> unit = speed_unit();
-        std::string disc_unit = "Disc default";
-        if (app.vfs()) disc_unit += language_units(app.vfs()->language()).mph ? " (mph)" : " (km/h)";
-        choice("Speed units",
-               "Speeds in races and menus; distances follow (miles or km). Disc default: mph on the North "
-               "American disc, km/h on the European and Japanese ones.",
-               {disc_unit, "km/h", "mph"}, unit ? (*unit ? 2 : 1) : 0, [a](int i) {
-                   if (i == 0) a->config().remove("race", "units");
-                   else a->config().set("race", "units", i == 2 ? "mph" : "kmh");
-                   set_speed_unit(i == 0 ? std::nullopt : std::optional<bool>(i == 2));
-                   a->save_config();
-               });
 
         // The levels this GPU offers (Mali: off, 4x, 8x), the one in use selected.
         const std::vector<int> levels = app.gpu() ? app.gpu()->msaa_levels() : std::vector<int>{1, 2, 4, 8};
@@ -2330,19 +2316,6 @@ private:
                          ", replays/" + d.key + "). It started with copies of the " + region_name(d.region) + " ones.");
             info("Race physics", disc_view_.physics, disc_view_.physics_desc);
             info("File", platform::disc_file_name(current), "");
-            // PAL: the language chosen at the first start.
-            const std::vector<Language> langs = app.vfs()->region().languages();
-            if (langs.size() > 1) {
-                std::vector<std::string> names;
-                int cur = 0;
-                for (size_t i = 0; i < langs.size(); ++i) {
-                    names.push_back(text::language_name(langs[i]));
-                    if (langs[i] == app.vfs()->language()) cur = int(i);
-                }
-                choice("Language", "Menus, race screens and units follow it.", names, cur, [a, langs](int i) {
-                    a->set_language(text::language_code(langs[size_t(i)]));
-                });
-            }
         } else {
             info("Current disc", "None");
         }
@@ -2377,20 +2350,80 @@ private:
             r.dim = is_current;
             r.remove = [a, p] { a->forget_recent_disc(p); };
         }
-
-        heading("Startup");
-        bool hub = to_lower(cfg.get("app", "start").value_or("")) == "hub";
-        choice("Start in", "Game: opening movie and title menu. Developer options: the tools list.",
-               {"Game", "Developer options"}, hub ? 1 : 0, [a](int i) {
-                   a->config().set("app", "start", i ? "hub" : "game");
-                   a->save_config();
-               });
-        info("Settings file", app.data_dir() + "config.ini");
     }
 
-    // The update check (app/updates.h) and the relay server it asks.
-    void build_online(App& app) {
+    // The game as a whole: language and units, GT Mode's new cars, two players, updates and online, startup.
+    void build_general(App& app) {
         App* a = &app;
+        // PAL: the language chosen at the first start; the other discs have one.
+        if (!app.vfs()) {
+            info("Language", "No disc", "The disc's language: menus, race screens and units follow it.");
+        } else if (const std::vector<Language> langs = app.vfs()->region().languages(); langs.size() > 1) {
+            std::vector<std::string> names;
+            int cur = 0;
+            for (size_t i = 0; i < langs.size(); ++i) {
+                names.push_back(text::language_name(langs[i]));
+                if (langs[i] == app.vfs()->language()) cur = int(i);
+            }
+            choice("Language", "Menus, race screens and units follow it.", names, cur, [a, langs](int i) {
+                a->set_language(text::language_code(langs[size_t(i)]));
+            });
+        } else {
+            info("Language", text::language_name(app.vfs()->language()),
+                 "This disc has one language. Menus, race screens and units follow it.");
+        }
+        // [race] units: the disc's own (its language's: mph on the North American disc, km/h on
+        // the European and Japanese ones) unless one is picked; menus and races follow it.
+        const std::optional<bool> unit = speed_unit();
+        std::string disc_unit = "Disc default";
+        if (app.vfs()) disc_unit += language_units(app.vfs()->language()).mph ? " (mph)" : " (km/h)";
+        choice("Speed units",
+               "Speeds in races and menus; distances follow (miles or km). Disc default: mph on the North "
+               "American disc, km/h on the European and Japanese ones.",
+               {disc_unit, "km/h", "mph"}, unit ? (*unit ? 2 : 1) : 0, [a](int i) {
+                   if (i == 0) a->config().remove("race", "units");
+                   else a->config().set("race", "units", i == 2 ? "mph" : "kmh");
+                   set_speed_unit(i == 0 ? std::nullopt : std::optional<bool>(i == 2));
+                   a->save_config();
+               });
+
+        // [game] new_car_asm / new_car_tcs = off (absent: stock): the levels of cars joining the GT Mode
+        // garage (game::NewCarAids).
+        heading("New cars");
+        const game::NewCarAids aids = game::new_car_aids();
+        auto set_aid = [a](bool asm_row, bool off) {
+            game::NewCarAids n = game::new_car_aids();
+            (asm_row ? n.asm_off : n.tcs_off) = off;
+            game::set_new_car_aids(n);
+            const char* key = asm_row ? "new_car_asm" : "new_car_tcs";
+            if (off) a->config().set("game", key, "off");
+            else a->config().remove("game", key);
+            a->save_config();
+        };
+        choice("ASM",
+               "The ASM of cars you buy or win in GT Mode. Stock: the level the car comes with. Off: Level 0 on "
+               "the car's Setting page. The car still counts as a normal car in events.",
+               {"Stock", "Off"}, aids.asm_off ? 1 : 0, [set_aid](int i) { set_aid(true, i == 1); });
+        choice("TCS",
+               "The TCS of cars you buy or win in GT Mode. Stock: the level the car comes with. Off: Level 0 on "
+               "the car's Setting page, which turns it off. The car still counts as a normal car in events.",
+               {"Stock", "Off"}, aids.tcs_off ? 1 : 0, [set_aid](int i) { set_aid(false, i == 1); });
+
+        // [race] split = auto | horizontal | vertical (RaceScreen::split_horizontal).
+        heading("Two players");
+        static const char* const kSplits[] = {"auto", "horizontal", "vertical"};
+        const std::string split = to_lower(app.config().get("race", "split").value_or("auto"));
+        choice("Split screen",
+               "How a two-player race shares the screen. As GT3: top and bottom, or side by side when GT3's "
+               "Options menu sets the screen to 16:9.",
+               {"As GT3", "Top and bottom", "Side by side"}, split == "horizontal" ? 1 : split == "vertical" ? 2 : 0,
+               [a](int i) {
+                   if (i == 0) a->config().remove("race", "split");
+                   else a->config().set("race", "split", kSplits[i]);
+                   a->save_config();
+               });
+
+        // The update check (app/updates.h) and the relay server it asks.
         Updates& up = updates();
         heading("Updates");
         toggle("Check for updates at startup",
@@ -2437,6 +2470,15 @@ private:
         std::string server = app.config().get("online", "server").value_or(kDefaultServer);
         info("Relay server", server.empty() ? kDefaultServer : server,
              "Change it in the online lobby (Relay server). The update check asks the same server.");
+
+        heading("Startup");
+        bool hub = to_lower(app.config().get("app", "start").value_or("")) == "hub";
+        choice("Start in", "Game: opening movie and title menu. Developer options: the tools list.",
+               {"Game", "Developer options"}, hub ? 1 : 0, [a](int i) {
+                   a->config().set("app", "start", i ? "hub" : "game");
+                   a->save_config();
+               });
+        info("Settings file", app.data_dir() + "config.ini");
     }
 
     // --- behaviour ---------------------------------------------------------

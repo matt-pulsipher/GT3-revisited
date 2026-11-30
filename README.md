@@ -279,6 +279,7 @@ are only there:
 | `[game] disc` | path | disc opened at startup |
 | `[game] recent1`..`recent32` | paths | the disc library, most recently opened first |
 | `[disc_library]` | | what each library disc is, as of when it was last opened |
+| `[game] new_car_asm`, `new_car_tcs` | `stock` / `off` | the ASM and TCS of cars you buy or win in GT Mode (and the save editor's, and GT Concept's garage cars): stock (default), as the game delivers them, or off, Level 0 on the car's Setting page. The car still counts as a normal car in events (Settings → General → New cars) |
 | `[app] start` | `game` / `hub` | start with the game, or in Developer options |
 | `[video] fullscreen` | `on` / `off` | desktop window mode (F11) |
 | `[video] aspect` | `16:9` / `4:3` / `fill` | the game's picture: 16:9 (default), 4:3 like on a 4:3 TV, or the whole screen (races use its full width; menus and movies stay 4:3) |
@@ -314,7 +315,7 @@ are only there:
 | `[custom_camera<n>]` | `id`, `name`, `enabled`, `mount`, `x` `y` `z`, `yaw` `pitch` `roll`, `body_roll`, `fov`, `car`, `hud`, `mirror`, `mirror_x` `mirror_y` `mirror_size` | your own race cameras, one section each in the camera button's order (Settings → Cameras; made in its camera editor). `mount` (the editor's Anchor): `follow` / `body` / `hood` (seated by the car's own shape) / `incar` (the driver's seat); `body_roll` 0..100: how much the view rolls with the car's body roll (0 level); `car`: `shown` / `hidden` (shown fades the car out while a camera on or in it looks back across it). Keys: [race/custom_cameras.h](src/race/custom_cameras.h). Export all cameras / Export this camera write the same sections to a camera file (`.ini`) that Import cameras adds from, on any device. In a VR headset a camera sets where you sit and which way you face; you look up, down and around with your head |
 | `[cameras] preview_course`, `preview_car`, `preview_paint` | labels, paint index | the camera editor's race: the course and car of your last race |
 | `[race] units` | `kmh` / `mph` | speed unit in races and menus (absent: the disc's, mph on the North American disc, km/h on the European and Japanese ones) |
-| `[race] split` | `auto` / `horizontal` / `vertical` | *(file)* 2P split (default: as GT3) |
+| `[race] split` | `auto` / `horizontal` / `vertical` | 2P split: as GT3 (default; top and bottom, side by side when GT3's Options set 16:9), top and bottom, or side by side (Settings → General → Split screen) |
 | `[race] analog_response` | `linear` / `original` | sticks, triggers, wheels, touch and tilt: a linear response (default) or GT3's DualShock 2 curves (Settings → Controls) |
 | `[input] background` | `on` / `off` | desktop: controllers and wheels keep driving the game while another window is in front, e.g. on a second monitor (default off; Settings → Controls). The keyboard works only in the game's window |
 | `[player1]`, `[player2]` | `controller` (auto, a device name, or keyboard), `keyboard`, `race`, `rumble` (auto, modern, gt3); `phone_vibration` (player 1, Android) | see [INPUT](docs/INPUT.md#controller) |
@@ -322,7 +323,7 @@ are only there:
 | `[ffb]` | see [INPUT](docs/INPUT.md) | DualSense/Xbox triggers and wheel force feedback |
 | `[touch]` | see [INPUT](docs/INPUT.md#touch-controls-phones-and-tablets) | on-screen controls on phones and tablets; Customize layout moves, resizes and hides each one |
 | `[online] server` | host name | relay server (default `gt3r.gameversions.com`; set in the lobby) |
-| `[online] update_check` | `on` / `off` | ask the relay server for a newer version at startup (Settings → Online) |
+| `[online] update_check` | `on` / `off` | ask the relay server for a newer version at startup (Settings → General) |
 | `[options]` | | the game's own Options menu (set in game); ours: `music_source` (`original` / `custom` / `both`; unset: `custom`) and `music_mix` (Both's `order` / `shuffle`), the music list's tabs |
 | `[mods.<disc key>]`, `[mods]` | | each disc's mod choices, and earlier versions' ([MODDING](docs/MODDING.md)) |
 
@@ -446,7 +447,7 @@ players, each on their own machine, with CPU cars up to 32 cars in all:
     shows "Update required to play online" when you open Online battle.
   - Offline play is never blocked. Host / Join by address needs the same
     version on both machines.
-  - Turn the startup check off under Settings → Online ("Check for updates at
+  - Turn the startup check off under Settings → General ("Check for updates at
     startup", or `[online] update_check = off`). **Check now** there asks on
     demand; **Download update** and **Release notes** are there too.
 
@@ -456,7 +457,7 @@ How it works, and how to run your own relay: [ONLINE](docs/dev/ONLINE.md).
 
 Your Discord profile can show that you're playing GT3 Revisited, with what
 you're doing: "Arcade race · Tsukuba Circuit", then your car, lap and place.
-It's off until you turn on **Show what you're playing** under Settings → Online
+It's off until you turn on **Show what you're playing** under Settings → General
 (`[discord] status = on`).
 
 - The game talks only to the Discord app on the same computer. It sends

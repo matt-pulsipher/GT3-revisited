@@ -267,6 +267,19 @@ struct Award {
     std::vector<std::string> messages;
 };
 
+// The ASM and TCS levels of a car joining the garage (Settings > General > New cars, [game] new_car_asm /
+// new_car_tcs = stock | off): stock as the game delivers it (the default), or off: Level 0, the Setting page's
+// lowest step (TCS Level 0 switches it off, ASM Level 0 zeroes channel A's gain). Bought and prize cars, the save
+// editor's, and Gran Turismo Concept's garage cars when first made; a trade keeps the friend's settings. Not in the
+// original. Settings never make a car tuned (GtMode::tuned reads parts only, gt_mode §8).
+struct NewCarAids {
+    bool asm_off = false, tcs_off = false;
+};
+void set_new_car_aids(NewCarAids a);
+NewCarAids new_car_aids();
+// A [game] new_car_asm / new_car_tcs value: "off" (any case) is off, anything else stock.
+bool parse_new_car_aid_off(std::string_view value);
+
 class GtMode {
 public:
     explicit GtMode(std::shared_ptr<const GtData> data);
@@ -313,6 +326,8 @@ public:
     void remove_car(int index);
     // A fresh garage car with stock parts and settings (not added).
     std::optional<GarageCar> make_car(const std::string& car) const;
+    // Puts the new-car aids (NewCarAids) on a car joining the garage: Level 0 on the ASM / TCS sliders its parts open.
+    void apply_new_car_aids(GarageCar& c) const;
     // Gives every car of a loaded save the goods it comes with: a save from an older version
     // lacks those of its empty stock slots, so the car could not go back to stock.
     // The goods of the parts a car wears (`car.parts`: its own, or another set on a copy of its record), as a new

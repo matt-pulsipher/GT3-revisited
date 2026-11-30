@@ -254,7 +254,7 @@ in the lobby block after the colour (flag 4; older games stop before it). The pa
 was painted: each picture's coverage against the template (`gtm1::livery_coverage`) as its alpha,
 unpainted pictures left out, livery.ini written afresh. It travels like a mod car's
 (`offer_package` / `request_package` / `take_package`, through the host, in the lobby). Receiving
-(Settings → Online → Other players' liveries, `[online] liveries = show | ask | off`, ask by default): the package is parsed and validated against this disc (its model and paint here, every
+(Settings → General → Other players' liveries, `[online] liveries = show | ask | off`, ask by default): the package is parsed and validated against this disc (its model and paint here, every
 picture keyed by one of that car's textures in that paint, PNGs within `Pack::kMaxSide`, at most
 16 MB and 64 files) and installed as `mods/downloaded_liveries/liveries/dl-<12 hash digits>/`, each
 picture written as our own re-encoding of it (never the sender's bytes: the system's thumbnailers
@@ -1090,8 +1090,8 @@ x·10000 + y·100 + z. A local build may add `-DGT3R_VERSION_SUFFIX=-dev`.
   a nightly shows the notice once the release of its x.y.z or a later one is out.
 
 **The update check** (`net::VersionCheck`, `src/app/updates.*`):
-- When: at startup unless `[online] update_check = off` (Settings → Online),
-  and on Settings → Online → Check now.
+- When: at startup unless `[online] update_check = off` (Settings → General),
+  and on Settings → General → Check now.
 - How: one VersionQuery to `[online] server` on a background thread (the name
   lookup can block). Up to 3 tries a second apart, then it gives up. It never
   holds up the menus. What is sent: the game's version and platform (windows,
@@ -1121,7 +1121,7 @@ modal; pad, keyboard, mouse and touch):
   lobby stays open for Host / Join by address.
 - **Afterwards:** a small badge beside the version in the main menu's title bar
   ("Update available" / "Update required for online") opens the dialog (tap,
-  click, or Up from the top row and Cross). Settings → Online has **Download
+  click, or Up from the top row and Cross). Settings → General has **Download
   update** (the dialog) and **Release notes**.
 
 **Downloads.** Every GitHub Release carries its packages under

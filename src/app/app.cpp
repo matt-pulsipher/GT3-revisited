@@ -14,6 +14,7 @@
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
+#include "game/gt_mode.h"
 #include "game/gt_mode_menu.h"
 #include "game/gt_save.h"
 #include "game/save_folder.h"
@@ -187,6 +188,8 @@ bool App::init(int argc, char** argv) {
         if (!save_folder_reachable()) LOG_WARN("The save folder cannot be reached: %s", save_folder().c_str());
     }
     set_speed_unit(parse_speed_unit(config_.get("race", "units").value_or(""))); // menus and races
+    game::set_new_car_aids({game::parse_new_car_aid_off(config_.get("game", "new_car_asm").value_or("")),
+                            game::parse_new_car_aid_off(config_.get("game", "new_car_tcs").value_or(""))});
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"); // mobile: racing is landscape
     // macOS: the menu bar (and the title bar's green button) appears at the top of the screen in

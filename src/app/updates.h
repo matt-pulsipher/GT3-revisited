@@ -16,7 +16,7 @@
 // - Download update (the platform's package: net::update_links), Later, and Release notes.
 // - At startup it shows once per release, over the main menu or the title menu: Later remembers
 //   the release ([online] update_dismissed). The online lobby opens it whenever this game is
-//   too old for the relay; the main menu's title bar badge and Settings -> Online open it too.
+//   too old for the relay; the main menu's title bar badge and Settings -> General open it too.
 
 #include "app/ui.h"
 #include "net/rendezvous.h"
