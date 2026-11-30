@@ -122,8 +122,9 @@ bool concept_course_open(const ConceptState& state, int course);
 constexpr int kConceptCompletionPoints = 40;
 float concept_completion(const ConceptRules& rules, const ConceptState& state);
 
-// Game Status (0x119958): whether the thing an item or node of the page stands for is reached. `item` is the item's
-// name: "C<nn>L0", "C<nn>L1", "C<nn>N0", "C<nn>H0", "MOVIE0", "MOVIE1", "TRANSFER", "PODRACE".
+// Game Status: whether the prize car or present an item of the page stands for is reached, i.e. given (its present
+// flag). `item` is the item's name: "C<nn>L0", "C<nn>L1", "C<nn>N0", "C<nn>H0", "MOVIE0", "MOVIE1", "TRANSFER",
+// "PODRACE".
 bool concept_status_reached(const ConceptRules& rules, const ConceptState& state, std::string_view item);
 
 } // namespace gt3r::game
