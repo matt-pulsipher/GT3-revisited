@@ -219,6 +219,10 @@ struct DrawOptions {
     // drawn as Off).
     enum class Accumulate : u8 { Off, Add, Show };
     Accumulate accumulate = Accumulate::Off;
+    // Add only (ours, Super Sampled PS2): the picture joins the mean and nothing else: the mean is
+    // not written back to be shown, no last picture is kept and nothing goes to the 2D renderer
+    // (a later Add of the frame, not quiet, shows the mean).
+    bool accumulate_quiet = false;
 };
 
 // The grade pass's arithmetic on one 8-bit pixel: model.frag's gt3_grade on the CPU (tests).
@@ -634,7 +638,7 @@ private:
     SDL_GPUTexture* accum_ = nullptr;
     int accum_count_ = 0, accum_w_ = 0, accum_h_ = 0;
     bool ensure_accum();
-    bool add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
+    bool add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool show = true); // (show: the mean into color_)
     bool show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
     // The end of a draw: the capture, the halving blit, the submit and the composite into the 2D frame.
     void present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOptions& opt, SDL_GPUCommandBuffer* cmd, int pw,

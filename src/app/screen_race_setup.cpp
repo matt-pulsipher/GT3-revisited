@@ -46,6 +46,16 @@ void RaceScreen::start(App& app, const Replay* replay) {
     trail_ = to_lower(app.config().get("video", "replay_trail").value_or("on")) != "off";
     dof_off_ = dof_off_ || app.depth_of_field() == "off";
     dof_pyramid_ = app.depth_of_field() == "standard";
+    // Super Sampled PS2, as Select's list last left it (screen_race_ssps2.cpp).
+    if (!ss_) {
+        const std::string v = to_lower(app.config().get("video", "super_sampled_ps2").value_or("off"));
+        for (int i = 0; i < kSsSizeCount; ++i)
+            if (v == kSsSizes[i].name || (v == "on" && i == 0) || (v == "1080p" && i == kSsSizeCount - 1)) {
+                // ("on", from before the sizes: 448p; "1080p", no longer offered: the largest)
+                ss_ = std::make_unique<SuperSampled>();
+                ss_->size = i;
+            }
+    }
     // [video] original_res = on: the 3D scene at the PS2's 640x448 in a 4:3 frame,
     // upscaled with [video] original_filter = nearest (default) | bilinear.
     original_res_ = app.config().get("video", "original_res").value_or("off") == "on";

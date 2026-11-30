@@ -555,10 +555,18 @@ void App::set_unpaced(bool on) {
     } else {
         SDL_SetRenderVSync(renderer_, config_.get("video", "vsync").value_or("1") != "0" ? 1 : 0);
         frame_limit_rate_ = -1; // (apply_frame_limit sets the rate again)
-        if (limit_60fps()) apply_frame_limit();
+        if (limit_60fps() || frame_cap_ > 0) apply_frame_limit();
         else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
         LOG_INFO("Recording done: vsync and frame limit restored");
     }
+}
+
+void App::set_frame_cap(double hz) {
+    if (hz == frame_cap_) return;
+    frame_cap_ = hz;
+    frame_limit_rate_ = -1; // (set again)
+    if (hz <= 0 && !limit_60fps()) SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
+    apply_frame_limit();
 }
 
 void App::apply_frame_limit() {
@@ -573,13 +581,16 @@ void App::apply_frame_limit() {
     const double hz = mode ? mode->refresh_rate : 0;
     if (hz <= 0) return;
     const int interval = limit_60fps() ? std::max(1, int(std::floor(hz / 60.0 + 0.25))) : 1;
-    const double rate = interval > 1 ? hz / interval : 0; // 0: as fast as vsync allows
+    double rate = interval > 1 ? hz / interval : 0; // 0: as fast as vsync allows
+    if (frame_cap_ > 0 && (rate <= 0 || rate > frame_cap_)) rate = frame_cap_; // (set_frame_cap)
     if (rate == frame_limit_rate_) return;
     frame_limit_rate_ = rate;
     if (rate > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
     else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
     LOG_INFO("Display %.0f Hz: drawing every %s", hz,
-             interval == 1 ? "refresh" : (std::to_string(interval) + " refreshes").c_str());
+             frame_cap_ > 0 ? ("1 / " + std::to_string(int(frame_cap_)) + " s").c_str()
+             : interval == 1 ? "refresh"
+                             : (std::to_string(interval) + " refreshes").c_str());
 }
 
 bool App::limit_60fps() const { return to_lower(config_.get("video", "limit_60fps").value_or("off")) == "on"; }
@@ -666,6 +677,7 @@ platform::Aspect App::aspect() const {
 #if GT3R_XR
     if (xr_) return platform::Aspect::Wide;
 #endif
+    if (aspect_override_) return *aspect_override_;
     return platform::parse_aspect(to_lower(config_.get("video", "aspect").value_or("16:9")));
 }
 

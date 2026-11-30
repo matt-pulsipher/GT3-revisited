@@ -101,6 +101,9 @@ RaceScreen::~RaceScreen() {
     if (loading_own_) SDL_DestroyTexture(loading_own_);
     if (!app_) return;
     finish_video_export(*app_, true); // (a screen gone mid-export: what was written is kept; sound, pacing back)
+    if (ss_drawing_) // (Super Sampled PS2's holds: 30 frames a second, the render scale, 4:3)
+        app_->set_frame_cap(0), app_->hold_render_scale(false), app_->set_aspect_override(std::nullopt);
+    if (view_) view_->release_picture_targets(); // (the race's or replay's pictures, Super Sampled PS2's size too: off the GPU now)
     app_->remember_race_scale();
     silence(*app_);
     music_.stop(app_->audio());
@@ -111,6 +114,7 @@ void RaceScreen::update(App& app, double dt) {
     // (the scenery's fades, collect_items; a video exporting: its frame's replay time once, below, not the
     // time the renders take)
     frame_dt_ = export_ ? 0.0 : dt, ++frame_serial_;
+    if (ss_ || ss_drawing_) ss_sync(app);
     // Launched from the menus or online: the loading picture is drawn before each blocking
     // part of the load, the set-up and then the course and cars (menus §6).
     if (!init_) {

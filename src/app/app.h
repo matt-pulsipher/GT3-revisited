@@ -121,6 +121,9 @@ public:
     // Always 16:9 in VR (the headset's virtual screen).
     platform::Aspect aspect() const;
     void set_aspect(platform::Aspect a);
+    // Ours: an aspect the game area takes for now instead of the setting (Super Sampled PS2's
+    // 4:3 in replays), never saved; nothing: the setting's again.
+    void set_aspect_override(std::optional<platform::Aspect> a) { aspect_override_ = a; }
     // [video] full_car_detail = on | off (default on, off on phones and tablets): every car with its
     // full-detail model and textures at any distance; off: GT3's simpler models in the distance
     // (race::car_lod). Read when a race starts.
@@ -155,6 +158,8 @@ public:
     // they build; off puts back the settings' vsync and frame limit. (Not with a headset or
     // windowless, whose pacing is their own.)
     void set_unpaced(bool on);
+    // Super Sampled PS2: the app's frames held to `hz` (0: as the settings say).
+    void set_frame_cap(double hz);
     // Races: the dynamic scale a race reaches is where the next launch starts ([video]
     // dynamic_start), so a phone that holds full resolution starts there and a slow one does
     // not start too high. Only with 3D resolution on Auto (a manual setting starts at its own
@@ -350,6 +355,8 @@ private:
     // The main loop rate set by App::apply_frame_limit (0: as fast as vsync allows).
     double frame_limit_rate_ = 0;
     bool unpaced_ = false; // set_unpaced
+    double frame_cap_ = 0; // set_frame_cap
+    std::optional<platform::Aspect> aspect_override_; // set_aspect_override
     void apply_frame_limit();
     // [video] gamma, and its pass while it is not 1 (destroyed before gpu_).
     float gamma_ = 1.0f;

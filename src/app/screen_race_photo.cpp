@@ -367,7 +367,8 @@ RaceScreen::PhotoRender RaceScreen::photo_render() {
 }
 
 void RaceScreen::record_photo_history() {
-    if (!photo_allowed() || !vehicle_) return; // (replays and live solo races: a shutter longer than a tick)
+    // (Replays and live solo races, and where Super Sampled PS2 draws: a shutter longer than a tick.)
+    if ((!photo_allowed() && !(ss_ && ss_place())) || !vehicle_) return;
     photo_cars_.clear(); // (kept between ticks: no allocation once warm)
     photo_cars_.push_back(vehicle_->state());
     if (const RaceField* f = exact_field())
@@ -446,7 +447,7 @@ bool RaceScreen::photo_legend_shown() const {
     return !finished || photo_input_idle_ < kLegendIdleHide;
 }
 
-bool RaceScreen::spin_blur_on() const { return !(photo_ && photo_->still()) && !export_; }
+bool RaceScreen::spin_blur_on() const { return !(photo_ && photo_->still()) && !export_ && !ss_active(); }
 
 std::vector<std::string> RaceScreen::photo_menu_values() const {
     return {race::photo_follow_name(photo_->follow()), shutter_name(photo_->shutter()), fstop_name(photo_fstop_),
