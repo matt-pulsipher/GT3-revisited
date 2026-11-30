@@ -18,7 +18,7 @@
 // with it, so an export never depends on how fast it renders.
 //
 // Each finished frame is read back (View3D::read_picture) and handed to the writer: an Mp4Writer
-// on Windows and Android (videos/gt3r-video-<date>-<time>.mp4, H.264 or HEVC with AAC sound,
+// on Windows, Android and macOS (videos/gt3r-video-<date>-<time>.mp4, H.264 or HEVC with AAC sound,
 // formats/mp4_writer.h), else, or when no encoder starts, a PngStreamWriter (PNG pictures one
 // after another in segment files under videos/gt3r-video-<date>-<time>/, with audio.wav and a
 // README.txt holding the ffmpeg command), in the save folder chosen in the settings ([saves]
@@ -121,7 +121,7 @@ void RaceScreen::step_export_setting(App& app, int row, int dir) {
     switch (row) {
     case kRowOutput:
         if (!Mp4Writer::available()) {
-            toast("MP4 is only on Windows and Android for now: PNG frames");
+            toast("MP4 is only on Windows, Android and Mac for now: PNG frames");
             return;
         }
         s.mp4 = !s.mp4;

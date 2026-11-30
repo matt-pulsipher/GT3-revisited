@@ -609,7 +609,7 @@ private:
     PhotoRender photo_render();
     // Video export (screen_race_export.cpp): first its setup menu (the replay paused), then the
     // replay again from its start, a frame every ticks_per_frame ticks, each built from `samples`
-    // renders across the shutter angle, encoded to an MP4 (Windows, Android) or written as PNG streams.
+    // renders across the shutter angle, encoded to an MP4 (Windows, Android, macOS) or written as PNG streams.
     struct ExportSettings {
         bool mp4 = true;     // an MP4 (Mp4Writer::available), else PNG frames
         int fps = 30;        // 30 or 60

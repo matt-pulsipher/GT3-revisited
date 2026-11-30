@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstdio>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -27,6 +31,22 @@
 #include <cstring>
 
 #include "base/file.h"
+#elif defined(__APPLE__) && TARGET_OS_OSX
+#include <CoreMedia/CoreMedia.h>
+#include <CoreVideo/CoreVideo.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
+
+#include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_log.h>
 #endif
 
 namespace gt3r {
@@ -493,11 +513,324 @@ struct Mp4Writer::Encoder {
 
 bool Mp4Writer::available() { return true; }
 
+#elif defined(__APPLE__) && TARGET_OS_OSX
+
+// macOS: AVFoundation's AVAssetWriter (H.264 High through VideoToolbox, the GPU's own encoder where
+// there is one; AAC for the sound) writing the .mp4, fed NV12 pixel buffers (rgba_to_nv12, BT.709
+// limited range, tagged so) and 16-bit PCM sample buffers. Called through the Objective-C runtime
+// from C++, as platform/mac_dialog.cpp is. Not real time: a buffer waits in its track's line until
+// its input takes more. The video is written as it comes, not interleaved with the sound (which
+// the writer keeps until the end: it is small), since interleaving holds about a second of frames
+// back waiting for sound the export has not made yet.
+
+extern "C" {
+// AVFoundation's keys and values (NSString constants).
+extern id const AVFileTypeMPEG4;
+extern id const AVMediaTypeVideo;
+extern id const AVMediaTypeAudio;
+extern id const AVVideoCodecKey;
+extern id const AVVideoCodecTypeH264;
+extern id const AVVideoWidthKey;
+extern id const AVVideoHeightKey;
+extern id const AVVideoCompressionPropertiesKey;
+extern id const AVVideoAverageBitRateKey;
+extern id const AVVideoProfileLevelKey;
+extern id const AVVideoProfileLevelH264HighAutoLevel;
+extern id const AVVideoExpectedSourceFrameRateKey;
+extern id const AVVideoMaxKeyFrameIntervalKey;
+extern id const AVVideoColorPropertiesKey;
+extern id const AVVideoColorPrimariesKey;
+extern id const AVVideoColorPrimaries_ITU_R_709_2;
+extern id const AVVideoTransferFunctionKey;
+extern id const AVVideoTransferFunction_ITU_R_709_2;
+extern id const AVVideoYCbCrMatrixKey;
+extern id const AVVideoYCbCrMatrix_ITU_R_709_2;
+extern id const AVAssetWriterInputMediaDataLocationBeforeMainMediaDataNotInterleaved;
+extern id const AVFormatIDKey;
+extern id const AVSampleRateKey;
+extern id const AVNumberOfChannelsKey;
+extern id const AVEncoderBitRateKey;
+// The runtime's autorelease pools (the writer thread has none of its own).
+void* objc_autoreleasePoolPush(void);
+void objc_autoreleasePoolPop(void*);
+}
+
+namespace {
+
+SEL sel(const char* name) { return sel_registerName(name); }
+id cls(const char* name) { return reinterpret_cast<id>(objc_getClass(name)); }
+template <class R = id, class... A>
+R msg(id obj, const char* name, A... args) {
+    return reinterpret_cast<R (*)(id, SEL, A...)>(objc_msgSend)(obj, sel(name), args...);
+}
+id ns_int(long long v) { return msg(cls("NSNumber"), "numberWithLongLong:", v); }
+id ns_double(double v) { return msg(cls("NSNumber"), "numberWithDouble:", v); }
+id ns_dict() { return msg(cls("NSMutableDictionary"), "dictionary"); }
+void put(id dict, id key, id value) { msg<void>(dict, "setObject:forKey:", value, key); }
+
+std::string ns_error_text(const char* what, id error) {
+    std::string t = what;
+    if (error) {
+        const id d = msg(error, "localizedDescription");
+        const char* c = d ? msg<const char*>(d, "UTF8String") : nullptr;
+        if (c) t += std::string(": ") + c;
+    }
+    return t;
+}
+
+struct Pool {
+    void* p = objc_autoreleasePoolPush();
+    ~Pool() { objc_autoreleasePoolPop(p); }
+};
+
+constexpr long kWriterWriting = 1, kWriterFailed = 3; // AVAssetWriterStatusWriting / Failed
+
+} // namespace
+
+struct Mp4Writer::Encoder {
+    id writer = nullptr, video = nullptr, adaptor = nullptr, sound = nullptr; // (retained)
+    CMAudioFormatDescriptionRef pcm_format = nullptr;
+    bool audio = false, session = false;
+    u32 w = 0, h = 0;
+    double fps = 60;
+    static constexpr int32_t kTimescale = 90000; // the video's times (90 kHz)
+
+    std::string writer_error(const char* what) const { return ns_error_text(what, writer ? msg(writer, "error") : nullptr); }
+
+    bool open(const std::string& path, u32 width, u32 height, double rate, u32 bitrate, bool with_audio, std::string& err) {
+        Pool pool;
+        w = width, h = height, fps = rate, audio = with_audio;
+        SDL_RemovePath(path.c_str()); // (AVAssetWriter will not replace a file)
+        const id url = msg(cls("NSURL"), "fileURLWithPath:", msg(cls("NSString"), "stringWithUTF8String:", path.c_str()));
+        id error = nullptr;
+        writer = msg(msg(cls("AVAssetWriter"), "alloc"), "initWithURL:fileType:error:", url, AVFileTypeMPEG4, &error);
+        if (!writer) return err = ns_error_text("AVAssetWriter", error), false;
+
+        const id comp = ns_dict();
+        put(comp, AVVideoAverageBitRateKey, ns_int(bitrate));
+        put(comp, AVVideoProfileLevelKey, AVVideoProfileLevelH264HighAutoLevel);
+        put(comp, AVVideoExpectedSourceFrameRateKey, ns_double(fps));
+        put(comp, AVVideoMaxKeyFrameIntervalKey, ns_int(std::max(1L, std::lround(fps))));
+        const id color = ns_dict();
+        put(color, AVVideoColorPrimariesKey, AVVideoColorPrimaries_ITU_R_709_2);
+        put(color, AVVideoTransferFunctionKey, AVVideoTransferFunction_ITU_R_709_2);
+        put(color, AVVideoYCbCrMatrixKey, AVVideoYCbCrMatrix_ITU_R_709_2);
+        const id vs = ns_dict();
+        put(vs, AVVideoCodecKey, AVVideoCodecTypeH264);
+        put(vs, AVVideoWidthKey, ns_int(w));
+        put(vs, AVVideoHeightKey, ns_int(h));
+        put(vs, AVVideoCompressionPropertiesKey, comp);
+        put(vs, AVVideoColorPropertiesKey, color);
+        if (!msg<BOOL>(writer, "canApplyOutputSettings:forMediaType:", vs, AVMediaTypeVideo))
+            return err = "the H.264 settings were refused at this size", false;
+        video = msg(msg(cls("AVAssetWriterInput"), "alloc"), "initWithMediaType:outputSettings:", AVMediaTypeVideo, vs);
+        if (!video) return err = "the video input", false;
+        msg<void>(video, "setExpectsMediaDataInRealTime:", BOOL(NO));
+        // The video written as it comes, not interleaved with the sound (which the writer holds
+        // until then: it is small, AAC), so the frames never wait on sound not made yet.
+        msg<void>(video, "setMediaDataLocation:", AVAssetWriterInputMediaDataLocationBeforeMainMediaDataNotInterleaved);
+        if (!msg<BOOL>(writer, "canAddInput:", video)) return err = "the video input was refused", false;
+        msg<void>(writer, "addInput:", video);
+        adaptor = msg(cls("AVAssetWriterInputPixelBufferAdaptor"), "assetWriterInputPixelBufferAdaptorWithAssetWriterInput:"
+                                                                     "sourcePixelBufferAttributes:",
+                      video, id(nullptr));
+        if (!adaptor) return err = "the pixel buffer adaptor", false;
+        msg<void>(adaptor, "retain");
+
+        if (audio) {
+            const id as = ns_dict();
+            put(as, AVFormatIDKey, ns_int(kAudioFormatMPEG4AAC));
+            put(as, AVSampleRateKey, ns_double(kAudioRate));
+            put(as, AVNumberOfChannelsKey, ns_int(2));
+            put(as, AVEncoderBitRateKey, ns_int(kAudioBitrate));
+            sound = msg(msg(cls("AVAssetWriterInput"), "alloc"), "initWithMediaType:outputSettings:", AVMediaTypeAudio, as);
+            if (!sound || !msg<BOOL>(writer, "canAddInput:", sound)) return err = "the AAC input was refused", false;
+            msg<void>(sound, "setExpectsMediaDataInRealTime:", BOOL(NO));
+            msg<void>(writer, "addInput:", sound);
+            AudioStreamBasicDescription d{};
+            d.mSampleRate = kAudioRate;
+            d.mFormatID = kAudioFormatLinearPCM;
+            d.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+            d.mBytesPerPacket = 4, d.mFramesPerPacket = 1, d.mBytesPerFrame = 4;
+            d.mChannelsPerFrame = 2, d.mBitsPerChannel = 16;
+            if (CMAudioFormatDescriptionCreate(kCFAllocatorDefault, &d, 0, nullptr, 0, nullptr, nullptr, &pcm_format) != noErr)
+                return err = "the PCM format", false;
+        }
+        if (!msg<BOOL>(writer, "startWriting")) return err = writer_error("startWriting"), false;
+        msg<void>(writer, "startSessionAtSourceTime:", CMTimeMake(0, kTimescale));
+        session = true;
+        return true;
+    }
+
+    // AVAssetWriter interleaves its tracks: an input may refuse more until the other has caught
+    // up. So each buffer waits in its track's line and is appended once its input takes more,
+    // whichever track that is (drain); a frame waits for room only when kPending are in line.
+    static constexpr size_t kPending = 4;
+    static constexpr size_t kMaxWaiting = 240; // frames in line waiting on sound, at most
+    size_t most_waiting = 0;                   // frames in line at most (logged at close)
+    std::deque<CVPixelBufferRef> video_line; // (each with its time)
+    std::deque<CMTime> video_times;
+    std::deque<CMSampleBufferRef> sound_line;
+    bool video_done = false, sound_done = false; // (markAsFinished sent)
+
+    // Appends what the inputs take now; false when nothing was.
+    bool drain_once(std::string& err) {
+        bool moved = false;
+        while (!video_line.empty() && msg<BOOL>(video, "isReadyForMoreMediaData")) {
+            const BOOL ok = msg<BOOL>(adaptor, "appendPixelBuffer:withPresentationTime:", video_line.front(), video_times.front());
+            CVPixelBufferRelease(video_line.front());
+            video_line.pop_front(), video_times.pop_front();
+            if (!ok) return err = writer_error("appendPixelBuffer"), false;
+            moved = true;
+        }
+        while (!sound_line.empty() && msg<BOOL>(sound, "isReadyForMoreMediaData")) {
+            const BOOL ok = msg<BOOL>(sound, "appendSampleBuffer:", sound_line.front());
+            CFRelease(sound_line.front());
+            sound_line.pop_front();
+            if (!ok) return err = writer_error("appendSampleBuffer"), false;
+            moved = true;
+        }
+        return moved;
+    }
+
+    // Drains until at most `video_max` frames and `sound_max` sound buffers wait (the writer
+    // failing, or nothing taken for a long time: an error).
+    std::string drain(size_t video_max, size_t sound_max) {
+        auto last = std::chrono::steady_clock::now();
+        for (;;) {
+            std::string err;
+            const bool moved = drain_once(err);
+            if (!err.empty()) return err;
+            if (video_line.size() <= video_max && sound_line.size() <= sound_max) return {};
+            // The video input refusing for a while with the sound's ready and its line empty: the
+            // writer waits for sound not yet given (it interleaves the tracks), which comes with
+            // the next ticks, before the next frame; so take that first. (A shorter refusal is the
+            // encoder busy: wait for it. A cap on the frames in line all the same.)
+            if (sound && sound_line.empty() && std::chrono::steady_clock::now() - last > std::chrono::milliseconds(250) &&
+                msg<BOOL>(sound, "isReadyForMoreMediaData") && !msg<BOOL>(video, "isReadyForMoreMediaData")) {
+                if (video_line.size() > kMaxWaiting) return "the encoder stopped taking frames (waiting for sound)";
+                return {};
+            }
+            if (msg<long>(writer, "status") == kWriterFailed) return writer_error("AVAssetWriter");
+            const auto now = std::chrono::steady_clock::now();
+            if (moved) last = now;
+            else if (now - last > std::chrono::seconds(60)) return "the encoder stopped taking frames";
+            else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    std::string write(const std::vector<u8>& nv12, u32 index) {
+        Pool pool;
+        CVPixelBufferRef pb = nullptr;
+        const void* keys[] = {kCVPixelBufferIOSurfacePropertiesKey};
+        const void* vals[] = {CFDictionaryCreate(kCFAllocatorDefault, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                 &kCFTypeDictionaryValueCallBacks)};
+        CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, 1, &kCFTypeDictionaryKeyCallBacks,
+                                                   &kCFTypeDictionaryValueCallBacks);
+        CFRelease(vals[0]);
+        const CVReturn r = CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attrs, &pb);
+        CFRelease(attrs);
+        if (r != kCVReturnSuccess || !pb) return "CVPixelBufferCreate failed";
+        CVPixelBufferLockBaseAddress(pb, 0);
+        for (size_t plane = 0; plane < 2; ++plane) {
+            auto* dst = static_cast<u8*>(CVPixelBufferGetBaseAddressOfPlane(pb, plane));
+            const size_t stride = CVPixelBufferGetBytesPerRowOfPlane(pb, plane), rows = plane ? h / 2 : h;
+            const u8* src = nv12.data() + (plane ? size_t(w) * h : 0);
+            for (size_t y = 0; y < rows; ++y) std::memcpy(dst + y * stride, src + y * w, w);
+        }
+        CVPixelBufferUnlockBaseAddress(pb, 0);
+        CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2,
+                              kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        // (Each frame's time from its number: no drift at 1/60 s.)
+        video_line.push_back(pb);
+        most_waiting = std::max(most_waiting, video_line.size());
+        video_times.push_back(CMTimeMake(std::llround(double(index) * kTimescale / fps), kTimescale));
+        return drain(kPending, SIZE_MAX);
+    }
+
+    std::string write_audio(const std::vector<s16>& pcm, u64 first) {
+        if (!audio || !sound || pcm.empty()) return {};
+        Pool pool;
+        const size_t bytes = pcm.size() * sizeof(s16), frames = pcm.size() / 2;
+        CMBlockBufferRef block = nullptr;
+        if (CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, nullptr, bytes, kCFAllocatorDefault, nullptr, 0, bytes,
+                                               kCMBlockBufferAssureMemoryNowFlag, &block) != noErr)
+            return "CMBlockBufferCreateWithMemoryBlock failed";
+        CMBlockBufferReplaceDataBytes(pcm.data(), block, 0, bytes);
+        CMSampleBufferRef sb = nullptr;
+        const OSStatus st = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            kCFAllocatorDefault, block, pcm_format, CMItemCount(frames), CMTimeMake(int64_t(first), int32_t(kAudioRate)), nullptr, &sb);
+        CFRelease(block);
+        if (st != noErr || !sb) return "CMAudioSampleBufferCreate failed";
+        sound_line.push_back(sb);
+        return drain(kPending, SIZE_MAX); // (the sound never waits: it is small, and the frames follow it)
+    }
+
+    void drop_lines() {
+        for (CVPixelBufferRef pb : video_line) CVPixelBufferRelease(pb);
+        for (CMSampleBufferRef sb : sound_line) CFRelease(sb);
+        video_line.clear(), video_times.clear(), sound_line.clear();
+    }
+
+    std::string close() {
+        Pool pool;
+        std::string err;
+        if (writer && session) {
+            // Everything in line written first; each track finished once its line is empty (the
+            // other may still need it to move).
+            auto last = std::chrono::steady_clock::now();
+            while (err.empty() && (!video_done || (sound && !sound_done))) {
+                const bool moved = drain_once(err);
+                if (!err.empty()) break;
+                if (video_line.empty() && !video_done) msg<void>(video, "markAsFinished"), video_done = true;
+                if (sound && sound_line.empty() && !sound_done) msg<void>(sound, "markAsFinished"), sound_done = true;
+                if (msg<long>(writer, "status") == kWriterFailed) err = writer_error("AVAssetWriter");
+                const auto now = std::chrono::steady_clock::now();
+                if (moved) last = now;
+                else if (now - last > std::chrono::seconds(60)) err = "the encoder stopped taking frames";
+                else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            drop_lines();
+        }
+        // (finishWriting raises an exception unless the writer is still writing.)
+        if (writer && session && msg<long>(writer, "status") == kWriterWriting) {
+            struct Finished {
+                std::mutex m;
+                std::condition_variable cv;
+                bool done = false;
+            } finished;
+            Finished* f = &finished; // (the block holds a pointer: it ends before this returns)
+            void (^handler)(void) = ^{
+                std::lock_guard lock(f->m);
+                f->done = true;
+                f->cv.notify_all();
+            };
+            msg<void>(writer, "finishWritingWithCompletionHandler:", handler);
+            std::unique_lock lock(finished.m);
+            finished.cv.wait(lock, [&] { return finished.done; });
+            if (err.empty() && msg<long>(writer, "status") == kWriterFailed) err = writer_error("finishWriting");
+        } else if (writer && msg<long>(writer, "status") == kWriterWriting) {
+            msg<void>(writer, "cancelWriting");
+        }
+        drop_lines();
+        if (session) SDL_Log("MP4: at most %zu frames waited for the encoder", most_waiting);
+        session = false;
+        if (pcm_format) CFRelease(pcm_format), pcm_format = nullptr;
+        for (id* o : {&adaptor, &sound, &video, &writer})
+            if (*o) msg<void>(*o, "release"), *o = nullptr;
+        return err;
+    }
+};
+
+bool Mp4Writer::available() { return true; }
+
 #else
 
 struct Mp4Writer::Encoder {
     bool open(const std::string&, u32, u32, double, u32, bool, std::string& err) {
-        err = "MP4 recording is only on Windows and Android for now";
+        err = "MP4 recording is only on Windows, Android and macOS for now";
         return false;
     }
     std::string write(const std::vector<u8>&, u32) { return "no encoder"; }

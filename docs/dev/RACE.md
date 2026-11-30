@@ -85,7 +85,7 @@ them, then the state.
 | `screen_race_online.cpp` | Online battle glue (field from the grid, events, synchronised start, prediction, ghosting); its state is `RaceScreen::net_` |
 | `screen_race_license.cpp` | Licence tests (the race's judging, medals) and the disc's demonstration runs (DEMO, preview box) |
 | `screen_race_events.cpp` | The pop-ups in the middle of the screen: lap times, split times, gaps, "+N Laps", "Pitting in..." (`lap_events`, `reset_lap_events`) |
-| `screen_race_export.cpp` | Video export (ours): from a replay's Select list, a setup menu (output, fps, size, aspect, shutter angle, samples, Record), then the replay again from its start at that rate and size with vsync off, each frame built from 16 to 64 renders across the shutter as photo mode builds a photo, encoded to an MP4 while it records (`formats/mp4_writer.h`, Windows and Android) or written as PNG streams (`formats/png_stream.h`); the panel with progress, time remaining and cancel |
+| `screen_race_export.cpp` | Video export (ours): from a replay's Select list, a setup menu (output, fps, size, aspect, shutter angle, samples, Record), then the replay again from its start at that rate and size with vsync off, each frame built from 16 to 64 renders across the shutter as photo mode builds a photo, encoded to an MP4 while it records (`formats/mp4_writer.h`, Windows, Android and macOS) or written as PNG streams (`formats/png_stream.h`); the panel with progress, time remaining and cancel |
 | `screen_race_photo.cpp` | Photo mode (ours, `race/photo_camera.h`): from a paused replay's or solo race's Select list, a free camera round the frozen moment; once it is still, the picture built from 64 renders across the paused tick (motion blur) |
 | `screen_race_camera_editor.cpp` | The camera editor (Settings → Cameras, `app/camera_editor.h`): a race frozen 5 s past its start, drawn through the camera being edited; saving it (`make_camera_editor_screen`); the car and course of the last race for it (`remember_editor_scene`) |
 | `screen_race_vr.cpp` | VR builds only: the stereo race (`vr_stereo`, `vr_base`, `render_vr_eyes`); see [VR](VR.md) |
@@ -606,7 +606,10 @@ SDL's trigger rumble does nothing there.
   a cancelled export is finalized too, a playable video of the frames done. On Android the NDK's
   MediaCodec encodes (H.264, or HEVC where H.264 will not take the size; a lower bitrate tried when
   the first is refused) and MediaMuxer writes the file through its descriptor (a picked folder's
-  content:// URI opened read-write). Elsewhere for now (`Mp4Writer::available`), or when no
+  content:// URI opened read-write). On macOS AVFoundation's AVAssetWriter encodes (H.264
+  High through VideoToolbox, AAC) from NV12 pixel buffers, each waiting in its track's line until
+  its input takes more; the video track is written as it comes, not interleaved with the sound
+  (interleaving held about a second of frames back for sound not made yet). Elsewhere for now (`Mp4Writer::available`), or when no
   encoder starts, PNG frames. With PNG
   output it goes to a `PngStreamWriter` (formats/png_stream.h): a writer thread appends it as
   an RGB PNG (`encode_png_rgb`: Sub filter, zlib level 1) to segment files of 600 frames,

@@ -53,6 +53,11 @@ endif()
 if(APPLE)
   target_link_libraries(gt3r_engine PUBLIC objc) # platform/mac_layer.cpp, mac_dialog.cpp, ios_files.cpp
 endif()
+if(APPLE AND NOT IOS)
+  # formats/mp4_writer.cpp: the video export's MP4 (AVAssetWriter).
+  target_link_libraries(gt3r_engine PUBLIC "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+    "-framework CoreFoundation")
+endif()
 if(IOS)
   target_link_libraries(gt3r_engine PUBLIC "-framework UniformTypeIdentifiers") # ios_files.cpp (UTType)
 endif()
