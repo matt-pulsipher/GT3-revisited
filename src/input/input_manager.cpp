@@ -862,7 +862,7 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
 
         if (o.ramp > 0.0f) {
             float& cur = ramps[bi];
-            float rate = static_cast<float>(dt) / o.ramp;
+            float rate = static_cast<float>(std::max(dt, 0.0)) / o.ramp; // (a step back would press a released key)
             cur = v > cur ? std::min(v, cur + rate) : std::max(v, cur - rate * 2.0f); // release faster
             v = cur;
         }

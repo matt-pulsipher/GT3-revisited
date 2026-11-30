@@ -735,6 +735,22 @@ TEST(race_frame_pacer) {
         CHECK(r.worst < (b > a ? b / a - 1 : r.raw_worst)); // (b > a: within the old period)
         CHECK(std::fabs(r.lead) < 0.5 / b);
     }
+    // Never a step back: frames that now and then come back almost at once, then wait two
+    // refreshes (as through XWayland with vsync), once gave negative steps; a negative dt made
+    // the input's ramped keys (W / Up: Cross) read as pressed, a stray Cross in the menus.
+    for (double hz : {60.0, 144.0}) {
+        FramePacer pacer;
+        double clock = 0, paced = 0, least = 1;
+        for (int i = 0; i < 20000; ++i) {
+            double dt = (1.0 + wander()) / hz;
+            if (const double r = rnd(); r < 0.02) dt = rnd() * 0.0005;
+            else if (r < 0.04) dt = 2.0 / hz;
+            const double out = pacer.step(dt);
+            least = std::min(least, out), clock += dt, paced += out;
+        }
+        CHECK(least >= 0.0);
+        CHECK(std::fabs(paced - clock) < 1.0 / hz); // the time held back is still stepped
+    }
     // A long stall (a load, the window hidden) passes as it is; the next frames start over.
     {
         FramePacer pacer;
