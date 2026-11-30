@@ -1123,7 +1123,7 @@ private:
             top = l.tab_bottom;
         }
         const float desc_h = 26, footer_h = touch ? 0.0f : 16.0f;
-        l.desc_y = ui.height() - footer_h - desc_h - (touch ? ui.height() - S.bottom() : 0);
+        l.desc_y = S.bottom() - footer_h - desc_h;
         l.list = {S.x, top + 3, S.w, l.desc_y - top - 4};
         l.row_h = touch ? 32.0f : 18.0f;
         l.heading_h = touch ? 26.0f : 18.0f;

@@ -727,7 +727,7 @@ private:
         const float lw = std::ceil(Ui::text_width(kLiveryLabel)) + pad;
         l.livery = can_install() ? UiRect{l.textures.x - 6 - lw, l.back.y, lw, l.back.h} : UiRect{};
         const float strip_h = 26, footer_h = touch ? 0.0f : 16.0f;
-        l.strip_y = ui.height() - footer_h - strip_h - (touch ? ui.height() - S.bottom() : 0);
+        l.strip_y = S.bottom() - footer_h - strip_h;
         const float top = l.bar_bottom + 5, split = std::floor(S.x + S.w * 0.5f);
         l.list = {S.x + 6, top, split - S.x - 9, l.strip_y - top - 5};
         l.details = {split + 3, top, S.right() - 6 - split - 3, l.list.h};

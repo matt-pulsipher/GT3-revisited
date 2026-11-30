@@ -450,7 +450,7 @@ private:
         }
         l.tab_bottom = ty + th + 2;
         const float desc_h = 26, footer_h = touch ? 0.0f : 16.0f;
-        l.desc_y = ui.height() - footer_h - desc_h - (touch ? ui.height() - S.bottom() : 0);
+        l.desc_y = S.bottom() - footer_h - desc_h; // (clear of a phone's rounded corners)
         l.list = {S.x, l.tab_bottom + 3, S.w, l.desc_y - l.tab_bottom - 4};
         l.row_h = touch ? 32.0f : 18.0f;
         l.heading_h = touch ? 26.0f : 18.0f;

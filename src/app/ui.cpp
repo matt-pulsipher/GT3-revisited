@@ -339,8 +339,9 @@ void Ui::header(std::string_view title, std::string_view hint) {
 }
 
 void Ui::footer(std::string_view hint) {
-    fill(0, h_ - 16, w_, 16, colors::kPanel);
-    text(safe_.x + 8, h_ - 12, hint, colors::kDim);
+    const float y = safe_.bottom() - 16; // (on a touch screen with a controller: clear of the rounded corners)
+    fill(0, y, w_, h_ - y, colors::kPanel);
+    text(safe_.x + 8, y + 4, hint, colors::kDim);
 }
 
 float Ui::tab(float x, float y, float h, std::string_view label, bool active, bool focused) {

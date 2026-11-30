@@ -53,7 +53,7 @@ public:
     // Our own frontend screens (setup, hub, settings) lay out to the whole
     // window instead of the letterboxed 640x360 space: Ui::width()/height()
     // vary, Ui::safe() is the area clear of display cutouts and rounded
-    // corners, and Ui::touch() asks for finger-sized targets (see App::layout_ui).
+    // corners, and Ui::touch() asks for finger-sized targets (see App::layout_ui; App::finger_ui).
     virtual bool adaptive_ui() const { return false; }
     // The game's own screens (its menus, races, movies) lay out to the game area of Settings ->
     // Display -> Aspect ratio (App::aspect): Ui::width() is 640 (16:9), 480 (4:3) or the
@@ -196,6 +196,9 @@ public:
 #endif
     // Phone and tablet sizing: mobile builds, or GT3R_PHONE on the desktop (not in a headset).
     bool touch_ui() const { return touch_ui_; }
+    // Finger-sized targets in our screens (Ui::touch): a touch screen while player 1 has no controller. With one
+    // connected, the rows and buttons keep the desktop's density (the text keeps the touch screen's size).
+    bool finger_ui() const { return touch_ui_ && input_ && input_->kind(0) == DeviceKind::Keyboard; }
     const std::string& data_dir() const { return data_dir_; }
     std::string mods_dir() const { return data_dir_ + "mods"; }
     // The save folder (game/save_folder.h): [saves] folder, by default the user data folder;
