@@ -409,7 +409,8 @@ struct Mp4Writer::Encoder {
                 if (std::string e = start_muxer(); !e.empty()) return e;
                 continue;
             }
-            if (i < 0) continue; // (output buffers changed: nothing to do with the NDK's)
+            if (i == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) continue; // (nothing to do with the NDK's)
+            if (i < 0) return "the encoder failed (" + std::to_string(i) + ")"; // (e.g. its codec taken back in the background)
             size_t size = 0;
             u8* data = AMediaCodec_getOutputBuffer(c, size_t(i), &size);
             const bool config = info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG;
@@ -435,6 +436,10 @@ struct Mp4Writer::Encoder {
         for (int tries = 0; tries < 1000; ++tries) {
             const ssize_t i = AMediaCodec_dequeueInputBuffer(c, kWaitUs);
             if (i >= 0) return i;
+            if (i != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+                err = "the encoder failed (" + std::to_string(i) + ")";
+                return -1;
+            }
             if (!(err = drain_all(false)).empty()) return -1;
         }
         err = "the encoder stopped taking input";
