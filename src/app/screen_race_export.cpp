@@ -70,6 +70,10 @@ int index_of(const T (&list)[N], T v) {
     return it == std::end(list) ? -1 : int(it - std::begin(list));
 }
 
+// The frames an export writes: the replay's start, then one after every ticks_per_frame ticks,
+// the last with the replay at its end (a step that runs past the end stops there).
+u32 export_frames(u32 ticks, int ticks_per_frame) { return (ticks + u32(ticks_per_frame) - 1) / u32(ticks_per_frame) + 1; }
+
 } // namespace
 
 int RaceScreen::ExportSettings::width() const {
@@ -246,7 +250,7 @@ void RaceScreen::render_export_setup(Ui& ui) {
     // What it will make: the frames, and the video's length.
     const double tick_hz = 1.0 / step_.step();
     const int k = std::max(1, int(std::lround(tick_hz / s.fps)));
-    const u32 frames = (replay_.ticks() + u32(k) - 1) / u32(k);
+    const u32 frames = export_frames(replay_.ticks(), k);
     char info[96];
     std::snprintf(info, sizeof info, "%u frames, %s of video", frames, clock_text(double(frames) * k / tick_hz).c_str());
     ui.text(x + 10, y + ph - 30, info, colors::kText);
@@ -305,7 +309,7 @@ void RaceScreen::start_video_export(App& app) {
     const double tick_hz = 1.0 / step_.step();
     e->ticks_per_frame = std::max(1, int(std::lround(tick_hz / s.fps)));
     e->fps = tick_hz / e->ticks_per_frame;
-    e->total = (replay_.ticks() + u32(e->ticks_per_frame) - 1) / u32(e->ticks_per_frame);
+    e->total = export_frames(replay_.ticks(), e->ticks_per_frame);
     e->shutter_deg = s.shutter;
     e->shutter_ticks = float(s.shutter) / 360.0f * float(e->ticks_per_frame);
     e->width = s.width(), e->height = s.height;
