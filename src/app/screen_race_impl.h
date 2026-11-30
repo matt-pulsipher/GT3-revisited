@@ -615,7 +615,7 @@ private:
         int fps = 30;        // 30 or 60
         int height = 1080;   // 360, 720, 1080 or 2160
         bool wide = true;    // 16:9 (else 4:3)
-        int shutter = 180;   // degrees: 0, 45, 90, 135 or 180
+        int shutter = 180;   // degrees: 45, 90, 180, 270 or 360
         int samples = 16;    // renders a frame: 16, 32 or 64
         int reflections = 4; // the car's reflection map built this many times a frame: 4, 8 or 16
         bool sound = true;   // a sound track (the MP4's AAC, or audio.wav beside PNG frames)
