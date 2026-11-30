@@ -83,6 +83,10 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     vec4 uv_region;
     // DrawOptions::picture_scale: the colour c leaves as c + c x picture.x - picture.y (0, 0: as it is).
     vec4 picture;
+    // Diagnostic switches (GT3R_DIAG, View3D): x 1 = lighting, fog and colour interpolated
+    // perspective-correct (no gl_FragCoord.w); y 1 = the drop and fade discards after shading;
+    // z 1 = the texture read at its top mip level.
+    vec4 diag;
 } u;
 
 // The texture coordinates kept inside the primitive's region of its texture (u.uv_region), half a
@@ -144,7 +148,7 @@ vec2 rim_turn(vec2 r, int k, int bit, float a) {
 
 vec4 wheel_texture(vec2 uv) {
     if (u.output_mode.z > 0.5) return gs_bilinear(uv);
-    if (u.wheel_blur.x < 0.5) return texture(u_tex, uv);
+    if (u.wheel_blur.x < 0.5) return u.diag.z > 0.5 ? textureLod(u_tex, uv, 0.0) : texture(u_tex, uv);
     vec4 sum = vec4(0.0);
     if (u.wheel_blur.x < 1.5) {
         for (int k = 0; k < 8; ++k) {
@@ -169,7 +173,7 @@ vec4 wheel_texture(vec2 uv) {
 #elif defined(GS_FILTER)
 vec4 wheel_texture(vec2 uv) { return gs_bilinear(uv); }
 #else
-vec4 wheel_texture(vec2 uv) { return texture(u_tex, uv); }
+vec4 wheel_texture(vec2 uv) { return u.diag.z > 0.5 ? textureLod(u_tex, uv, 0.0) : texture(u_tex, uv); }
 #endif
 
 // Environment for the car reflection passes: a sky / horizon / ground gradient (the
@@ -460,11 +464,14 @@ void main() {
 #ifdef SPIN_COPIES
     spin_copy_samples();
 #endif
-    if (v_fog_w.y > 0.0 || faded_out()) discard;
-    v_color = u.output_mode.y > 0.5 ? v_color_in * gl_FragCoord.w : v_color_in;
-    v_lit = v_lit_w * gl_FragCoord.w;
-    v_fog = v_fog_w.x * gl_FragCoord.w;
+    bool dropped = v_fog_w.y > 0.0 || faded_out();
+    if (dropped && u.diag.y < 0.5) discard;
+    float fw = u.diag.x > 0.5 ? 1.0 : gl_FragCoord.w;
+    v_color = u.output_mode.y > 0.5 ? v_color_in * fw : v_color_in;
+    v_lit = v_lit_w * fw;
+    v_fog = v_fog_w.x * fw;
     shade();
+    if (dropped) discard;
     o_color.rgb = o_color.rgb + o_color.rgb * u.picture.x - u.picture.y;
     // GT3's reflection map is a PSMCT16 frame buffer: each write keeps c8 >> 3 (read back as
     // c5 << 3).

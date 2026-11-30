@@ -32,7 +32,7 @@ layout(set = 1, binding = 0) uniform VertexUniforms {
     vec4 view_z;     // the view matrix's z row: eye-space z = dot(xyz, world) + w
     vec4 fog;        // GT3 fog (z = 1): x distance A, y 1 - minimum visibility b; w > 0: GT3's
                      // guard band (DrawItem::guard_band), w its near plane in eye depth
-    vec4 far_clip;   // x > 0: GT3's far plane in eye depth (DrawOptions::far_clip)
+    vec4 far_clip;   // x > 0: GT3's far plane in eye depth (DrawOptions::far_clip); y 1: GT3R_DIAG w
     // The SPIN_COPIES variant (a DrawItem::spin_turn rim's copies, one an instance): instance k
     // turned by -k x spin_axis.w about the axis spin_axis.xyz through spin_pivot (model space).
     vec4 spin_axis;
@@ -219,7 +219,9 @@ void main() {
     // items are cut at the far plane.
     float drop = u.fog.w > 0.0 ? (outside(o.clip) ? 1.0 : 0.0) : u.far_clip.x > 0.0 ? o.clip.w - u.far_clip.x : 0.0;
 #endif
-    v_color_in = u.fog.w > 0.0 ? color * gl_Position.w : color;
-    v_lit_w = lit * gl_Position.w;
-    v_fog_w = vec2(fog_at(v_world) * gl_Position.w, drop);
+    // far_clip.y = 1 (GT3R_DIAG w): sent as they are, interpolated perspective-correct.
+    float sw = u.far_clip.y > 0.5 ? 1.0 : gl_Position.w;
+    v_color_in = u.fog.w > 0.0 ? color * sw : color;
+    v_lit_w = lit * sw;
+    v_fog_w = vec2(fog_at(v_world) * sw, drop);
 }

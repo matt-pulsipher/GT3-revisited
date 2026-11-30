@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace gt3r::render {
 
@@ -92,7 +93,20 @@ struct FragmentUniforms {
     float wheel_steps[4]; // DrawItem::wheel_steps
     float uv_region[4];   // scene::Primitive::uv_region (the model's textures; zero: none)
     float picture[4];     // DrawOptions::picture_scale: the colour c leaves as c + c x - y (0, 0: as it is)
+    float diag[4];        // GT3R_DIAG (diag_switch): x 'w', y 'd', z 'l'
 };
+
+// GT3R_DIAG, a diagnostic build's switches (letters): g no guard band (every triangle drawn whole,
+// no clipped draw); w lighting, fog and colour interpolated perspective-correct; d the drop and
+// fade discards after shading; l textures read at their top mip level.
+bool diag_switch(char c) {
+    static const std::string s = [] {
+        const char* e = SDL_getenv("GT3R_DIAG");
+        if (e && *e) LOG_INFO("Diagnostic switches: GT3R_DIAG=%s", e);
+        return std::string(e ? e : "");
+    }();
+    return s.find(c) != std::string::npos;
+}
 
 // Frustum planes of `vp` (clip depth 0..w, far..near): w+x, w-x, w+y, w-y, z, w-z, normalised.
 void frustum_planes(const Mat4& vp, float planes[6][4]) {
@@ -602,7 +616,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // The screen draws of the passes after the scene (presentation §L6), uploaded first.
     const ScreenUpload screen = upload_screen(cmd, opt, pw, ph);
     // So are the pieces of the triangles GT3 clips at the guard band.
-    guard_on_ = opt.guard_near > 0 && upload_clipped(cmd, view, proj, eye, items, opt);
+    guard_on_ = opt.guard_near > 0 && !diag_switch('g') && upload_clipped(cmd, view, proj, eye, items, opt);
     if (has_depth_reset(items)) ensure_quad();
     const bool vignette = screen.ok && opt.vignette && !opt.vignette->empty();
     const bool post = (post_wanted(opt) || vignette) && ensure_post(&scene_);
@@ -1860,6 +1874,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         if (guard_on_ && v.item->guard_band && !lines)
             vu.fog[3] = opt.guard_near / clip_scale(*v.item);
         if (!lines) vu.far_clip[0] = item_far(*v.item, opt); // (GT3's far plane)
+        vu.far_clip[1] = diag_switch('w') ? 1.0f : 0.0f;
         flush();
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
         pushed = &v;
@@ -2049,6 +2064,9 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         fu.tint[0] = fu.tint[1] = fu.tint[2] = v.item->tint;
         const bool guard = guard_on_ && v.item->guard_band;
         fu.output[1] = guard ? 1.0f : 0.0f; // model.vert sends the colour times w
+        fu.diag[0] = diag_switch('w') ? 1.0f : 0.0f;
+        fu.diag[1] = diag_switch('d') ? 1.0f : 0.0f;
+        fu.diag[2] = diag_switch('l') ? 1.0f : 0.0f;
         fu.output[2] = v.item->texture && v.item->gs_bilinear ? 1.0f : 0.0f;
         fu.output[3] = (p.flags & scene::kDestAlphaTest) ? 1.0f : 0.0f;
         // The picture's scale, on the items before the late ones (picture_multiply_level).
