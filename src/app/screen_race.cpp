@@ -108,7 +108,9 @@ RaceScreen::~RaceScreen() {
 }
 
 void RaceScreen::update(App& app, double dt) {
-    frame_dt_ = dt, ++frame_serial_; // (the scenery's fades, collect_items)
+    // (the scenery's fades, collect_items; a video exporting: its frame's replay time once, below, not the
+    // time the renders take)
+    frame_dt_ = export_ ? 0.0 : dt, ++frame_serial_;
     // Launched from the menus or online: the loading picture is drawn before each blocking
     // part of the load, the set-up and then the course and cars (menus §6).
     if (!init_) {
@@ -137,12 +139,14 @@ void RaceScreen::update(App& app, double dt) {
     if (export_ && stage_ == Stage::Drive) {
         if (!update_export(app)) return;
         exported = true;
-        for (int i = 0, k = export_->ticks_per_frame; i < k && export_ && stage_ == Stage::Drive; ++i) {
+        const int k = export_->ticks_per_frame;
+        for (int i = 0; i < k && export_ && stage_ == Stage::Drive; ++i) {
             step_.reset();
             dt = frame_dt_ = export_tick_dt();
             update_drive(app, dt);
             if (export_) export_tick_sound(app);
         }
+        frame_dt_ = export_tick_dt() * k; // (the scenery's fades: the frame's ticks, once)
     }
     if (exported) {
     } else if (stage_ == Stage::Select) update_select(app);
