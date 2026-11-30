@@ -669,6 +669,7 @@ private:
     // keys its framebuffer cache by the resolve texture's layer 0 whatever resolve_layer is, so
     // faces sharing one target got another face's framebuffer and resolved into the wrong layer.
     SDL_GPUTexture* cube_msaa_[6] = {};
+    SDL_GPUTexture* cube_resolve_ = nullptr; // MSAA: each face resolved here, then copied into its layer
     SDL_GPUTexture* cube_depth_ = nullptr;
     int cube_size_ = 0, cube_samples_ = 0;
     SDL_GPUTexture* placeholder_cube_ = nullptr; // 1x1 grey, bound when no cube is given
