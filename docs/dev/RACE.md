@@ -570,7 +570,7 @@ SDL's trigger rumble does nothing there.
   640 x 448), as `screenshots/gt3r-photo-<date>-<time>.png` in the save folder chosen in
   the settings ([saves] folder; by default the user data folder, where F12's screenshots go). "Photo saved" shows as a toast; the crosshair, menu and hints are not in the file.
   A replay's list also has Video export (ours, screen_race_export.cpp). It opens a setup menu
-  first, the replay still paused (`open_export_setup`): output MP4 or PNG frames, frame rate 30 / 60 fps, size 448p / 720p /
+  first, the replay still paused (`open_export_setup`): output MP4 or PNG frames, frame rate 30 / 60 fps, size 480p / 720p /
   1080p / 4K, aspect 4:3 / 16:9, shutter angle 45, 90, 180, 270 or 360 degrees (360: the whole time from the last frame to this one), samples 16 / 32 / 64, reflections 4 / 8 / 16 a frame (`export_env_cube`: the samples rendered in time order, `race::photo_sample_in_time`, so each group of samples / reflections renders shares a stretch of the shutter and one car reflection map built at its middle), sound on / off, music on / off, Record, and under it the pause screen's song panel (`draw_song`) with its L1 / R1 (touch: a tap on its left or right half): the recording starts with the song it shows, from its start (`RaceMusic::current_song`, `play_first`), its markers timing the replay's music cuts and
   Back (D-pad rows and values, Cross chooses, Circle back; touch: a row's left or right half steps
   it), the choices kept in `[video_export]`; the frame's aspect shows behind it. Record plays the
