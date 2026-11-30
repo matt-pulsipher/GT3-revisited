@@ -1,5 +1,5 @@
 // Video export (ours): from a replay's Select list, first a setup menu with the replay paused
-// (Output MP4 / PNG frames, frame rate 30 / 60, size 360p to 4K, aspect 4:3 / 16:9, shutter angle
+// (Output MP4 / PNG frames, frame rate 30 / 60, size 448p to 4K, aspect 4:3 / 16:9, shutter angle
 // 45, 90, 180, 270 or 360 degrees, Samples 16 / 32 / 64, Reflections 4 / 8 / 16 a frame, Sound,
 // Music, Record; the choices kept in [video_export]; under it the pause screen's song panel, L1 /
 // R1 or a tap on its halves picking the song the recording starts with), then the replay played
@@ -44,12 +44,12 @@ std::string clock_text(double seconds) {
     return b;
 }
 
-constexpr int kExportHeights[] = {360, 720, 1080, 2160};
+constexpr int kExportHeights[] = {448, 720, 1080, 2160}; // (448: GT3's own lines)
 constexpr int kShutterChoices[] = {45, 90, 180, 270, 360}; // degrees
 
 const char* size_name(int height) {
     switch (height) {
-    case 360: return "360p";
+    case 448: return "448p";
     case 720: return "720p";
     case 1080: return "1080p";
     default: return "4K";
@@ -100,6 +100,7 @@ void RaceScreen::open_export_setup(App& app) {
         s.mp4 = c.get("video_export", "output").value_or("mp4") != "png";
         s.fps = num("fps", 30) == 60 ? 60 : 30;
         s.height = num("height", 1080);
+        if (s.height == 360) s.height = 448; // (360p, no longer offered: 448p)
         if (index_of(kExportHeights, s.height) < 0) s.height = 1080;
         s.wide = c.get("video_export", "aspect").value_or("16:9") != "4:3";
         // (A saved angle no longer offered, 0 or 135: the nearest that is, the smaller on a tie.)
