@@ -32,6 +32,7 @@
 #include "app/screen_movies.h"
 #include "app/screen_registry.h"
 #include "base/log.h"
+#include "race/course_ahead.h"
 #include "menu/flow/game_flow.h"
 #include "menu/flow/gt_mode_hooks.h"
 #include "menu/flow/menu_sound.h"
@@ -515,6 +516,17 @@ private:
     // slow frame: only the last picture shows, and a page's 3D passes would slow the next frame.
     void step(App& app, MenuKeys keys, bool draw = true) {
         flow_->tick(keys);
+        // A race chosen: its course is read and built on a thread while the transition runs (race/course_ahead.h).
+        if (const std::optional<GameRequest>& r = flow_->pending_request(); !r) {
+            course_ahead_ = false;
+        } else if (!course_ahead_ && r->kind == GameRequest::Kind::StartRace && r->mode != "online_battle" &&
+                   !r->course.empty()) {
+            course_ahead_ = true;
+            if (app.vfs() && app.gpu())
+                race::build_course_ahead(app.vfs()->weak_from_this().lock(), *app.gpu(),
+                                         course_file_path(*app.vfs(), r->course), r->course,
+                                         true /* RaceScreen's preset_.sheen default */);
+        }
         for (const std::string& s : flow_->take_sounds()) sounds_.play(app.audio().voices(), s);
         for (std::string& m : flow_->take_log()) messages_.push_back({std::move(m), 240});
         if (messages_.size() > 4) messages_.erase(messages_.begin());
@@ -746,6 +758,7 @@ private:
     std::vector<std::pair<SDL_FPoint, SDL_FPoint>> drags_;
     std::vector<std::pair<SDL_FPoint, float>> wheels_;
     bool in_game_ = false;
+    bool course_ahead_ = false; // the pending race's course asked for (build_course_ahead)
     bool movie_skipped_ = false, attract_movie_ = false; // the flow's movie on screen: ended by a button; an attract step
     bool frozen_ = false;
     std::deque<std::pair<MenuKeys, MenuKeys>> script_; // GT3R_GT3MENU_SCRIPT: player 1's and player 2's keys a frame

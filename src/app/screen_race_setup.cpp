@@ -4,6 +4,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "race/course_ahead.h"
 
 #include "base/parallel_for.h"
 #include "formats/texture_pack.h"
@@ -69,8 +70,11 @@ void RaceScreen::start(App& app, const Replay* replay) {
     Uint64 t0 = SDL_GetPerformanceCounter();
     try {
         std::string path = course_path(*app.vfs(), ce.label);
-        std::optional<Bytes> read = app.vfs()->read(path);
-        std::shared_ptr<const Bytes> course = read ? std::make_shared<const Bytes>(std::move(*read)) : nullptr;
+        // The menus may have read the course and built its scene while their transition ran (race/course_ahead.h).
+        std::unique_ptr<race::CourseAhead> ahead = race::take_course_ahead(app.vfs(), path, ce.label, preset_.sheen);
+        std::shared_ptr<const Bytes> course = ahead ? ahead->file : nullptr;
+        if (!course)
+            if (std::optional<Bytes> read = app.vfs()->read(path)) course = std::make_shared<const Bytes>(std::move(*read));
         // The car models' time of day from the course's Env0 flags: bit 19 eve,
         // else bit 15 night, else day.
         car_folder_ = "cars/day/";
@@ -108,7 +112,13 @@ void RaceScreen::start(App& app, const Replay* replay) {
             if (!h.hit || h.normal.y < 0.05f) return std::nullopt;
             return h.height;
         });
-        course_scene_ = std::make_unique<CourseScene>(*app.gpu(), *course, ce.label, preset_.sheen);
+        if (ahead && ahead->scene) {
+            course_scene_ = std::move(ahead->scene);
+            ahead->uploads.run();
+            LOG_INFO("Race: course %s built ahead by the menus", ce.label.c_str());
+        } else {
+            course_scene_ = std::make_unique<CourseScene>(*app.gpu(), *course, ce.label, preset_.sheen);
+        }
         for (race::SceneryFade& f : scenery_fades_) f.reset();
         // The brake parts inside the race cars' wheels (loaded before every race).
         brake_parts_.reset();
