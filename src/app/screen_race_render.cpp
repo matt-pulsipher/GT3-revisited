@@ -389,7 +389,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         size_t first = items_.size();
         CarLook ghost_look;
         ghost_look.instance = 1; // its own morph geometry (the car's is drawn this frame too)
-        ghost_look.wheels = wheel_view_, ghost_look.wheel_track = &ghost_wheel_track_;
+        ghost_look.wheels = nullptr; // no spin blur (copies, mask, post filter); also no brake parts or glow
         car_visual_->add_items(items_, gs, su, eye, ghost_look);
         for (size_t i = first; i < items_.size(); ++i) items_[i].fade = 0.4f;
     };
