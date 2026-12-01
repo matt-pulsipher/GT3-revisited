@@ -563,7 +563,7 @@ SDL's trigger rumble does nothing there.
   state after each of the replay's last 11 ticks (`record_photo_history`; a new replay starts it
   again), interpolated between them as between frames; a shutter reaching past them is cut short.
   The sparks and the ghost are drawn within the paused tick only (`frame_alpha`). A line along the
-  bottom shows the photo's progress; the dynamic resolution holds its scale meanwhile
+  bottom shows the photo's progress; the dynamic resolution holds its scale meanwhile, MSAA is off (`GpuContext::set_msaa(1)`, the level put back after, the setting not saved; every 3D target, the reflection map's too: the jittered renders are the anti-aliasing)
   (`App::hold_render_scale`). Any input, a new focus or a menu change starts again.
   Cross saves the photo (`save_photo`; at once when finished, else when it is, a move first
   cancelling that): the 3D picture alone, read back at the size it was rendered

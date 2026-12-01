@@ -42,6 +42,13 @@ void RaceScreen::ss_sync(App& app) {
     app.hold_render_scale(active);
     app.set_frame_cap(active ? kSsFps : 0);
     app.set_aspect_override(active ? std::optional(platform::Aspect::Classic) : std::nullopt);
+    // MSAA off meanwhile (every 3D target: the picture, its mean, the reflection map; the jittered
+    // renders are the anti-aliasing), the level put back after. Not saved: the setting stays.
+    // (A change waits for the GPU and drops the pipelines: one hitch each way.)
+    if (render::GpuContext* gpu = app.gpu()) {
+        if (active) ss_msaa_ = gpu->msaa(), gpu->set_msaa(1);
+        else if (ss_msaa_ > 1) gpu->set_msaa(ss_msaa_), ss_msaa_ = 0;
+    }
     photo_shear_ = {};
     if (!active && view_) view_->release_picture_targets(); // (640 x 448 and its mean: the screen's again)
     if (active && ss_) ss_->have_prev = false, ss_->last_frame_ns = 0; // (a fresh start: no shutter from before)

@@ -742,7 +742,8 @@ private:
     int ss_size() const { return ss_ ? ss_->size : -1; }
     std::string ss_item() const; // Select's row: "Super Sampled PS2: Off" / ": 448p" ...
     void ss_sync(App& app);
-    bool ss_drawing_ = false; // ss_sync: the mode's holds on (frame cap, 4:3, render scale)
+    bool ss_drawing_ = false; // ss_sync: the mode's holds on (frame cap, 4:3, render scale, MSAA off)
+    int ss_msaa_ = 0;         // the MSAA level to put back when it stops drawing
     int ss_begin_frame();        // the most renders this frame may draw
     bool ss_more(double render_ms); // after a render of `render_ms`: another this frame
     PhotoRender ss_render();
