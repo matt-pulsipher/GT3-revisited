@@ -1163,6 +1163,7 @@ private:
     u16 race_prev_ = 0; // race pad buttons of the last frame (edges)
     bool init_ = false, db_ok_ = false, hud_loaded_ = false, paused_ = false;
     bool launch_failed_ = false; // a menu's (or the lobby's) race could not be set up: its message (error_) is up
+    bool launch_failed_press_ = false, launch_failed_tap_ = false; // a tap or click begun and ended on that message
     menu::flow::LoadingPicture loading_; // the menu's frame and transition (or our own black one)
     SDL_Texture* loading_own_ = nullptr;  // the black frame when no menu frame was handed over
     u64 loading_ns_ = 0;                  // when the loading picture was last drawn
