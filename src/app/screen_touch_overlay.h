@@ -7,6 +7,7 @@
 #include <SDL3/SDL_render.h>
 
 #include <functional>
+#include <vector>
 
 namespace gt3r {
 
@@ -27,7 +28,8 @@ public:
     // Returns true when the event belongs to the overlay and must not reach
     // the screen (touches on a control and the mouse events SDL synthesizes
     // from them).
-    bool event(const SDL_Event& e);
+    // A touch that starts on one of `screen_first` (Ui::touch_first) is left to the screen.
+    bool event(const SDL_Event& e, const std::vector<UiRect>& screen_first);
     // Call once per frame before InputManager::update(). `fade`: the screen only shows a race
     // being watched (Screen::touch_fades, TouchControls::set_fade).
     void update(double dt, TouchLayout layout, bool fade, InputManager& input);

@@ -11,6 +11,7 @@
 namespace gt3r {
 
 void Ui::clear() {
+    touch_first_.clear();
     SDL_SetRenderDrawColor(r_, colors::kBackground.r, colors::kBackground.g, colors::kBackground.b, 255);
     SDL_RenderClear(r_);
 }

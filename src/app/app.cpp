@@ -1170,7 +1170,8 @@ SDL_AppResult App::event(const SDL_Event& e) {
         updates().dialog_event(*this, local);
         return SDL_APP_CONTINUE;
     }
-    if (touch_.event(local)) return SDL_APP_CONTINUE; // a touch on the on-screen controls
+    static const std::vector<UiRect> kNone;
+    if (touch_.event(local, ui_ ? ui_->touch_first() : kNone)) return SDL_APP_CONTINUE; // a touch on the on-screen controls
     if (!screens_.empty()) screens_.back()->on_event(*this, local);
     return SDL_APP_CONTINUE;
 }
