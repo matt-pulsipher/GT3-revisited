@@ -360,6 +360,9 @@ struct Options {
     // Opaque packets with the test off are drawn whole (the GS writes every texel; their texel
     // alpha only reaches the frame alpha); blended ones keep `alpha_test`'s behaviour.
     bool gs_state = false;
+    // Culling off (op 0x2E) -> kDoubleSided, without the rest of `gs_state` (a model drawn with the generic alpha
+    // handling whose program draws thin parts, such as a wing's stays, with culling off).
+    bool program_cull = false;
     // Receives the model's texture sets that have CLUT animations (when set).
     std::vector<ClutSet>* clut_sets = nullptr;
     // When set, the nodes the +0x3C animators move are left out of the model and built into
