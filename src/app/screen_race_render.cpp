@@ -391,7 +391,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         ghost_look.instance = 1; // its own morph geometry (the car's is drawn this frame too)
         ghost_look.wheels = wheel_view_, ghost_look.wheel_track = &ghost_wheel_track_;
         car_visual_->add_items(items_, gs, su, eye, ghost_look);
-        for (size_t i = first; i < items_.size(); ++i) items_[i].alpha = 0.4f;
+        for (size_t i = first; i < items_.size(); ++i) items_[i].fade = 0.4f;
     };
     if (live_ghost && exact_field() && (whole_run_ghost() || (lap_ghost() && track_->lap_started())) &&
         exact_ghost(*exact_field(), frame_alpha(), gs, &ghost_setup)) {
