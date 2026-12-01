@@ -1084,6 +1084,10 @@ x·10000 + y·100 + z. A local build may add `-DGT3R_VERSION_SUFFIX=-dev`.
 - The **update notice** shows when the relay's **latest** is newer: latest >
   x.y.z for a release, latest ≥ x.y.z for a suffixed build (0.2.0-dev is older
   than the 0.2.0 release).
+- **Nightly builds** ([RELEASE.md](RELEASE.md#nightly-builds)) are suffixed
+  builds of the next patch version (0.9.3-nightly.20261201 after 0.9.2): the
+  relay's latest stays the newest release, so releases never hear of them, and
+  a nightly shows the notice once the release of its x.y.z or a later one is out.
 
 **The update check** (`net::VersionCheck`, `src/app/updates.*`):
 - When: at startup unless `[online] update_check = off` (Settings → Online),

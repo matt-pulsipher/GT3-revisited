@@ -167,6 +167,13 @@ Direct links to the newest release, always the same:
 [gt3r-windows-x64-vr.zip](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-windows-x64-vr.zip).
 The game's **Download update** uses them.
 
+**Nightly builds**: the [nightly](../../releases/tag/nightly) prerelease holds
+the newest `master` that passed its tests, rebuilt each day it changes, for
+trying fixes before they are released. It may have bugs the releases don't. It
+plays online with the releases of its x.y, uses the same settings and saves, and
+tells you when a newer release is out, but not about newer nightlies. On Android,
+going back from a nightly to an older release means uninstalling first.
+
 Or build it yourself ([Building](#building)); a build from source needs none
 of the steps above.
 

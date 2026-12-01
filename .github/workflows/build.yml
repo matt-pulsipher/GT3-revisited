@@ -6,7 +6,15 @@ on:
     branches: [master]
     tags: ['v*']
   pull_request:
+  # The nightly build (job `nightly`; docs/dev/RELEASE.md "Nightly builds"), every day at 08:17 UTC.
+  schedule:
+    - cron: '17 8 * * *'
   workflow_dispatch: # also builds the release packages
+    inputs:
+      nightly:
+        description: "Make the nightly build now (from the newest master commit whose CI passed), as the schedule does"
+        default: false
+        type: boolean
 
 
 # Desktop: build the game, gt3tool and the unit tests on all three desktop
@@ -24,6 +32,12 @@ on:
 # SHA256SUMS and build provenance attestations, one file per platform under a stable name
 # (gt3r-<platform>.<ext>) for .../releases/latest/download/; review it, then publish.
 #
+# Nightly builds (docs/dev/RELEASE.md "Nightly builds"): the schedule (or a manual run with
+# nightly) packages the newest master commit whose push run passed, unless the nightly already
+# holds it, as version x.y.z-nightly.YYYYMMDD, and job `nightly-release` replaces the files of
+# the prerelease `nightly` (its tag moved to that commit) once every package is built. A
+# prerelease is never .../releases/latest, so released games are never told about a nightly.
+#
 # Self-hosted runners: with the repository variable GT3R_SELF_HOSTED=true, the macOS and iOS builds
 # and the Android/Quest APKs of trusted runs (push to master, v* tags, manual runs) go to the project's own
 # runners, a fresh macOS VM per job (the Android SDK and NDK run natively there). Pull requests and
@@ -38,11 +52,12 @@ on:
 
 jobs:
   desktop:
+    if: github.event_name != 'schedule' && !inputs.nightly # (the nightly's commit passed them in its push run)
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
-    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux SDL build dependencies
@@ -61,7 +76,8 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
 
   android:
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    if: github.event_name != 'schedule' && !inputs.nightly # (the nightly's commit passed them in its push run)
+    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
     steps:
@@ -109,8 +125,9 @@ jobs:
   # iOS (docs/dev/PLATFORMS.md "iOS"): no signing without GT3R_IOS_TEAM, so no artifact either
   # (an unsigned app installs nowhere).
   ios:
+    if: github.event_name != 'schedule' && !inputs.nightly # (the nightly's commit passed them in its push run)
     # The self-hosted macOS image has Xcode 27.1.
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
+    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -138,8 +155,53 @@ jobs:
         shell: pwsh
         run: ./packaging/angle.ps1
 
+  # The nightly's commit and version. The commit: the newest master commit whose push run of this
+  # workflow passed (its tests ran there); nothing to build when the nightly already holds it. The
+  # version: CMakeLists.txt's x.y.z, with the patch + 1 once vx.y.z is tagged (a nightly comes
+  # before the next release: after 0.9.2, 0.9.3-nightly.20261201), and the suffix
+  # -nightly.YYYYMMDD (UTC). The relay compares x.y.z only, so the release that passes it tells the
+  # nightly's players, and the nightly plays online with its x.y's releases (docs/dev/ONLINE.md
+  # "Versions and updates").
+  nightly:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read       # the master runs' results
+    outputs:
+      build: ${{ steps.pick.outputs.build }}
+      sha: ${{ steps.pick.outputs.sha }}
+      version: ${{ steps.pick.outputs.version }}
+      suffix: ${{ steps.pick.outputs.suffix }}
+    steps:
+      - name: Commit and version
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha=$(gh run list --workflow build.yml --branch master --event push --status success --limit 1 --json headSha --jq '.[0].headSha')
+          [ -n "$sha" ] || { echo "::error::no master commit has a passing push run"; exit 1; }
+          have=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null || true)
+          if [ "$sha" = "$have" ]; then
+            echo "::notice::the nightly already holds $sha: nothing to build"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base=$(gh api "repos/$GH_REPO/contents/CMakeLists.txt?ref=$sha" -H 'Accept: application/vnd.github.raw' |
+                 sed -n -E 's/^project\(GT3Revisited VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
+          [ -n "$base" ] || { echo "::error::no project(GT3Revisited VERSION x.y.z) in CMakeLists.txt at $sha"; exit 1; }
+          version=$base
+          if gh api "repos/$GH_REPO/git/ref/tags/v$base" > /dev/null 2>&1; then version="${base%.*}.$(( ${base##*.} + 1 ))"; fi
+          suffix="-nightly.$(date -u +%Y%m%d)"
+          echo "nightly $version$suffix from $sha"
+          { echo "build=true"; echo "sha=$sha"; echo "version=$version"; echo "suffix=$suffix"; } >> "$GITHUB_OUTPUT"
+
   package:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [nightly]
+    if: >-
+      !cancelled() && needs.nightly.result != 'failure' &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -155,15 +217,24 @@ jobs:
             cmake: -DGT3R_XR=ON
           - os: ubuntu-22.04 # older glibc: runs on more distributions
             name: linux-x86_64
-    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
     permissions:
       contents: read
       id-token: write     # sign this package's provenance attestation
       attestations: write
     env:
-      PKG: gt3r-${{ github.ref_name }}-${{ matrix.name }}
+      PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.nightly.outputs.sha }} # (empty: the run's own commit)
+      - name: Nightly version
+        if: needs.nightly.outputs.build == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.nightly.outputs.version }}
+          SUFFIX: ${{ needs.nightly.outputs.suffix }}
+        run: tools/release/nightly-version.sh "$VERSION" "$SUFFIX"
       - name: Linux SDL build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -192,7 +263,8 @@ jobs:
           extra=""
           if [ "$RUNNER_OS" = "Windows" ]; then extra="-DGT3R_SDL_SHARED=ON -DGT3R_ANGLE_DIR=$GITHUB_WORKSPACE/angle"; fi
           if [ "$RUNNER_OS" = "macOS" ]; then extra="-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"; fi
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGT3R_FETCH_SDL=ON -DGT3R_BUILD_TESTS=OFF $extra ${{ matrix.cmake }}
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGT3R_FETCH_SDL=ON -DGT3R_BUILD_TESTS=OFF \
+            "-DGT3R_VERSION_SUFFIX=${GT3R_VERSION_SUFFIX:-}" $extra ${{ matrix.cmake }}
       - name: Build
         run: cmake --build build --config Release --parallel 4 --target gt3r gt3tool
       - name: Install
@@ -224,12 +296,25 @@ jobs:
           if-no-files-found: error
 
   package-android:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    needs: [nightly]
+    if: >-
+      !cancelled() && needs.nightly.result != 'failure' &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
+    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
+      PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-android
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.nightly.outputs.sha }} # (empty: the run's own commit)
+      - name: Nightly version
+        if: needs.nightly.outputs.build == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.nightly.outputs.version }}
+          SUFFIX: ${{ needs.nightly.outputs.suffix }}
+        run: tools/release/nightly-version.sh "$VERSION" "$SUFFIX"
       - uses: actions/setup-java@v4
         with:
           distribution: zulu
@@ -274,23 +359,36 @@ jobs:
           echo "built=true" >> "$GITHUB_OUTPUT"
       - name: Rename
         if: steps.apk.outputs.built == 'true'
-        run: cp android/app/build/outputs/apk/release/app-release.apk "gt3r-${{ github.ref_name }}-android.apk"
+        run: cp android/app/build/outputs/apk/release/app-release.apk "$PKG.apk"
       - uses: actions/upload-artifact@v4
         if: steps.apk.outputs.built == 'true'
         with:
-          name: gt3r-${{ github.ref_name }}-android
-          path: gt3r-${{ github.ref_name }}-android.apk
+          name: ${{ env.PKG }}
+          path: ${{ env.PKG }}.apk
           if-no-files-found: error
 
   # The Meta Quest APK (docs/dev/VR.md): SDL's development branch (OpenXR), arm64, the same
   # release key as the phone APK. Without the key the release goes out without it.
   package-quest:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    needs: [nightly]
+    if: >-
+      !cancelled() && needs.nightly.result != 'failure' &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
+    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
+      PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-quest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.nightly.outputs.sha }} # (empty: the run's own commit)
+      - name: Nightly version
+        if: needs.nightly.outputs.build == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.nightly.outputs.version }}
+          SUFFIX: ${{ needs.nightly.outputs.suffix }}
+        run: tools/release/nightly-version.sh "$VERSION" "$SUFFIX"
       - uses: actions/setup-java@v4
         with:
           distribution: zulu
@@ -332,12 +430,12 @@ jobs:
           echo "built=true" >> "$GITHUB_OUTPUT"
       - name: Rename
         if: steps.apk.outputs.built == 'true'
-        run: cp android/app/build/outputs/apk/release/app-quest-release.apk "gt3r-${{ github.ref_name }}-quest.apk"
+        run: cp android/app/build/outputs/apk/release/app-quest-release.apk "$PKG.apk"
       - uses: actions/upload-artifact@v4
         if: steps.apk.outputs.built == 'true'
         with:
-          name: gt3r-${{ github.ref_name }}-quest
-          path: gt3r-${{ github.ref_name }}-quest.apk
+          name: ${{ env.PKG }}
+          path: ${{ env.PKG }}.apk
           if-no-files-found: error
 
   release:
@@ -381,3 +479,73 @@ jobs:
         run: |
           gh release create "${{ github.ref_name }}" assets/* --repo "${{ github.repository }}" \
             --draft --generate-notes --title "GT3 Revisited ${{ github.ref_name }}"
+
+  # The nightly: the packages under the releases' stable names (gt3r-<platform>.<ext>), SHA256SUMS
+  # and attestations, put into the prerelease `nightly` once every package job passed (a failed one
+  # leaves the previous nightly whole). Its tag moves to the nightly's commit; files of an older
+  # nightly that this one lacks (an APK without the key) are removed. Direct links:
+  # .../releases/download/nightly/<name>.
+  nightly-release:
+    needs: [nightly, package, package-android, package-quest]
+    if: >-
+      !cancelled() && needs.nightly.outputs.build == 'true' &&
+      needs.package.result == 'success' && needs.package-android.result == 'success' && needs.package-quest.result == 'success'
+    runs-on: ubuntu-24.04
+    concurrency: nightly-release # (one at a time: two would move the tag and swap the files together)
+    permissions:
+      contents: write     # the tag and the prerelease
+      id-token: write     # sign the provenance attestations
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ needs.nightly.outputs.sha }}
+      NAME: ${{ needs.nightly.outputs.version }}${{ needs.nightly.outputs.suffix }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          pattern: gt3r-${{ needs.nightly.outputs.version }}${{ needs.nightly.outputs.suffix }}-*
+          merge-multiple: true
+      - name: Stable names
+        working-directory: assets
+        run: |
+          for f in "gt3r-$NAME-"*; do mv "$f" "gt3r-${f#gt3r-$NAME-}"; done # one file per platform
+          sha256sum * > SHA256SUMS && cat SHA256SUMS
+      # gh attestation verify <file> --repo <owner>/<repo>
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: assets/gt3r-*
+      - name: Notes
+        run: |
+          latest=$(gh release view --json tagName --jq .tagName) # the newest published release
+          line=$(echo "$NAME" | cut -d. -f1,2)
+          {
+            echo "Nightly build **$NAME**, made automatically from master ($SHA) for testing what comes next."
+            echo "It may have bugs the releases don't."
+            echo
+            echo "- It plays online with everyone on $line.x, releases and nightlies alike."
+            echo "- It tells you when a release newer than it comes out. It does not tell you about newer nightly builds: download again for those."
+            echo "- It uses the same settings and saves as the release. On Android, going back to an older release means uninstalling first."
+            echo
+            echo "## Changes since $latest"
+            gh api "repos/$GH_REPO/compare/$latest...$SHA" --paginate --jq '.commits[] | "- " + (.commit.message | split("\n")[0]) + " (" + .sha[0:7] + ")"'
+          } > notes.md
+          cat notes.md
+      - name: Publish
+        run: |
+          if gh api "repos/$GH_REPO/git/ref/tags/nightly" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$SHA" -F force=true > /dev/null
+          else
+            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/nightly -f sha="$SHA" > /dev/null
+          fi
+          title="GT3 Revisited nightly $NAME"
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release edit nightly --title "$title" --notes-file notes.md --prerelease --latest=false
+            gh release upload nightly assets/* --clobber
+            for old in $(gh release view nightly --json assets --jq '.assets[].name'); do
+              [ -f "assets/$old" ] || gh release delete-asset nightly "$old" --yes
+            done
+          else
+            gh release create nightly assets/* --verify-tag --prerelease --latest=false --title "$title" --notes-file notes.md
+          fi
