@@ -1,6 +1,6 @@
 // Video export (ours): from a replay's Select list, first a setup menu with the replay paused
 // (Output MP4 / PNG frames, frame rate 30 / 60, size 480p to 4K, aspect 4:3 / 16:9, shutter angle
-// 45, 90, 180, 270 or 360 degrees, Samples 16 / 32 / 64, Reflections 4 / 8 / 16 a frame, Sound,
+// 0, 45, 90, 180, 270 or 360 degrees, Samples 16 / 32 / 64, Reflections 4 / 8 / 16 a frame, Sound,
 // Music, Record; the choices kept in [video_export]; under it the pause screen's song panel, L1 /
 // R1 or a tap on its halves picking the song the recording starts with), then the replay played
 // again from its start, a frame every tick (60 fps) or two (30), each frame built the way photo
@@ -30,6 +30,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "app/video_export_choices.h"
 #include "base/file.h"
 
 namespace gt3r::race_screen {
@@ -43,9 +44,6 @@ std::string clock_text(double seconds) {
     else std::snprintf(b, sizeof b, "%ld:%02ld", s / 60, s % 60);
     return b;
 }
-
-constexpr int kExportHeights[] = {480, 720, 1080, 2160};
-constexpr int kShutterChoices[] = {45, 90, 180, 270, 360}; // degrees
 
 const char* size_name(int height) {
     switch (height) {
@@ -99,15 +97,9 @@ void RaceScreen::open_export_setup(App& app) {
         ExportSettings& s = export_settings_;
         s.mp4 = c.get("video_export", "output").value_or("mp4") != "png";
         s.fps = num("fps", 30) == 60 ? 60 : 30;
-        s.height = num("height", 1080);
-        if (s.height == 360 || s.height == 448) s.height = 480; // (360p, 448p, no longer offered: 480p)
-        if (index_of(kExportHeights, s.height) < 0) s.height = 1080;
+        s.height = video_export::saved_height(num("height", 1080));
         s.wide = c.get("video_export", "aspect").value_or("16:9") != "4:3";
-        // (A saved angle no longer offered, 0 or 135: the nearest that is, the smaller on a tie.)
-        const int want = num("shutter", 180);
-        s.shutter = kShutterChoices[0];
-        for (int c : kShutterChoices)
-            if (std::abs(c - want) < std::abs(s.shutter - want)) s.shutter = c;
+        s.shutter = video_export::saved_shutter(num("shutter", 180));
         s.samples = num("samples", 16);
         if (index_of(kSampleChoices, s.samples) < 0) s.samples = 16;
         s.reflections = num("reflections", 4);
@@ -136,9 +128,9 @@ void RaceScreen::step_export_setting(App& app, int row, int dir) {
         s.mp4 = !s.mp4;
         break;
     case kRowFps: s.fps = s.fps == 30 ? 60 : 30; break;
-    case kRowSize: s.height = step_in(kExportHeights, s.height); break;
+    case kRowSize: s.height = step_in(video_export::kHeights, s.height); break;
     case kRowAspect: s.wide = !s.wide; break;
-    case kRowShutter: s.shutter = step_in(kShutterChoices, s.shutter); break;
+    case kRowShutter: s.shutter = step_in(video_export::kShutterChoices, s.shutter); break;
     case kRowSamples: s.samples = step_in(kSampleChoices, s.samples); break;
     case kRowReflections: s.reflections = step_in(kReflectionChoices, s.reflections); break;
     case kRowSound: s.sound = !s.sound; break;
