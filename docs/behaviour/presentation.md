@@ -2298,11 +2298,11 @@ render target.
 
 With Film chosen the replay plays at about 30 frames a second, each frame the mean of 4 to 64
 pictures at 640 x 448 (Film 448p, the original's frame) or 960 x 720 (Film 720p), shown 4:3
-with black bars, the HUD and menus laid out round it. The pictures are spread evenly over the
+with black bars, the HUD and menus laid out round it. The pictures are spread over the
 whole time since the last frame (motion blur over a full-frame shutter), each moved by its own
 fraction of a pixel (anti-aliasing) and seen through its own point of the replay's lens where
 the replay has depth of field (§G17; the blurred layers are not drawn). As many pictures are
-drawn as the device keeps up with at 30 frames a second, fewer at once when frames come late.
+drawn as fit in each frame's time at 30 frames a second, fewer when frames come late.
 The trail (§G16), the wheels' spin blur and MSAA are off meanwhile; the sound and music play as
 they are. Photo mode and the video export draw as they always do, and the picture goes back to
 Film when they close.

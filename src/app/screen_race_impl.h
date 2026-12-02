@@ -702,12 +702,15 @@ private:
     static constexpr int kSsMinSamples = 4, kSsMaxSamples = 64, kSsReflectEvery = 4;
     struct SuperSampled {
         int size = 0;             // kSsSizes
-        // The frame's renders (ss_begin_frame): from the frames' real times, the work of the last
-        // (App::frame_work_ms, GPU waits included) and how long it took to come.
-        int count = 8;            // this frame's renders
+        // The frame's time (ss_begin_frame, ss_render): renders until the slot's deadline less a
+        // margin, which grows while frames come late on average and shrinks while they don't.
+        u64 slot_ns = 0;          // this frame's update began (ss_sync): its slot
+        u64 loop_ns = 0;          // its renders began
+        u64 deadline_ns = 0;      // no render past this
         int index = 0;            // the render being drawn
-        int settle = 0;           // frames not judged (the mode just started: MSAA's switch)
-        double render_ms = 0;     // a render's CPU time, averaged
+        double render_ms = 0;     // a render's time, averaged
+        double margin_ms = 3;     // the slot's end kept free (the HUD, the present, late frames)
+        double late = 0;          // frames' lateness, averaged (ms past the slot)
         u64 last_frame_ns = 0;
         bool last = false;        // the render being drawn is the frame's last (it shows the mean)
         bool have_prev = false; // the frame before's placement and time

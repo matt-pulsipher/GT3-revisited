@@ -86,7 +86,7 @@ them, then the state.
 | `screen_race_license.cpp` | Licence tests (the race's judging, medals) and the disc's demonstration runs (DEMO, preview box) |
 | `screen_race_events.cpp` | The pop-ups in the middle of the screen: lap times, split times, gaps, "+N Laps", "Pitting in..." (`lap_events`, `reset_lap_events`) |
 | `screen_race_export.cpp` | Video export (ours): from a replay's Select list, a setup menu (output, fps, size, aspect, shutter angle, samples, Record), then the replay again from its start at that rate and size with vsync off, each frame built from 16 to 64 renders across the shutter as photo mode builds a photo, encoded to an MP4 while it records (`formats/mp4_writer.h`, Windows, Android and macOS) or written as PNG streams (`formats/png_stream.h`); the panel with progress, time remaining and cancel |
-| `screen_race_ssps2.cpp` | Super Sampled PS2 (ours, "Replay picture"): replays only, a replay's Select list chooses it (Standard / Film 448p / Film 720p, kept as `[video] super_sampled_ps2`, off by default); the replay in real time at about 30 frames a second, each frame the mean of renders across a 360 degree shutter at its size (shown 4:3) with the video export's jitter and lens, the count (4 to 64) chosen before each frame from the frames' real times, the reflection map every 4 renders |
+| `screen_race_ssps2.cpp` | Super Sampled PS2 (ours, "Replay picture"): replays only, a replay's Select list chooses it (Standard / Film 448p / Film 720p, kept as `[video] super_sampled_ps2`, off by default); the replay in real time at about 30 frames a second, each frame the mean of renders across a 360 degree shutter at its size (shown 4:3) with the video export's jitter and lens, as many renders (4 to 64) as fit before each frame's slot ends less a margin, the reflection map every 4 renders |
 | `screen_race_photo.cpp` | Photo mode (ours, `race/photo_camera.h`): from a paused replay's or solo race's Select list, a free camera round the frozen moment; once it is still, the picture built from 64 renders across the paused tick (motion blur) |
 | `screen_race_camera_editor.cpp` | The camera editor (Settings → Cameras, `app/camera_editor.h`): a race frozen 5 s past its start, drawn through the camera being edited; saving it (`make_camera_editor_screen`); the car and course of the last race for it (`remember_editor_scene`) |
 | `screen_race_vr.cpp` | VR builds only: the stereo race (`vr_stereo`, `vr_base`, `render_vr_eyes`); see [VR](VR.md) |
@@ -644,14 +644,15 @@ SDL's trigger rumble does nothing there.
   resolution holds its scale.
   The app's frames are held to about 30 a second (`App::set_frame_cap`: every Nth refresh nearest
   30, so 28.8 at 144 Hz; 30 where the display reports no refresh rate) while it draws (not over
-  photo mode or the video export). Each frame's render count (4 to 64) is chosen before its
-  first (`ss_begin_frame`) from the last frame's real work (`App::frame_work_ms`: its start to
-  its present's end, the waits there for the GPU included) against 85% of the frame's slot
-  (`App::frame_rate_cap`), and how long the frame took to come: one that came late (past 1.25
-  slots, a hitch included) cuts the count at once by how late, at most by half; work over the
-  target cuts it by as much; work well under it adds at most a tenth (at least one) a frame; never
-  more than the renders' CPU time allows. The first two frames after it starts are not judged
-  (the MSAA switch). Turned off, another size chosen, or the screen gone, the picture-sized
+  photo mode or the video export). Each frame draws renders (4 to 64) until its slot
+  (`App::frame_rate_cap`, from the update's start, `ss_sync`) is over less a margin
+  (`ss_begin_frame`, `ss_render`: another only when it fits by twice a render's averaged time),
+  each placed across the shutter by when it is drawn. The margin grows (0.5 ms a frame, at most
+  20) while frames come late on average and comes back (to 2 ms, in about 2 s) while they don't; a
+  frame past two slots (a hitch: a screenshot, a load) counts for nothing. (A count chosen ahead
+  from the frames' times drew far fewer: a frame's work is partly fixed, its update, HUD, present,
+  the first render's wait and the reflection maps, so scaling the count by the target over the
+  work, or capping it by a render's average time, held it at 4-6 where 12 fit at 30 fps.) Turned off, another size chosen, or the screen gone, the picture-sized
   targets are freed (`View3D::release_picture_targets`). The game area is 4:3 meanwhile whatever
   the aspect setting (`App::set_aspect_override`, never saved): the replay's HUD, menus and touch
   controls laid out in 480 x 360 units round the picture.
