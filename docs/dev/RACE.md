@@ -424,8 +424,9 @@ SDL's trigger rumble does nothing there.
   (`params.w` 5): the grade (GT3's 8-bit table arithmetic, `gt3_grade`; CPU twin
   `render::post_grade_pixel` for tests), then the dissolve's frozen picture at
   trunc(128 x^3) / 128 (`race::DissolveClock`), then the last picture at the trail's weight;
-  the HUD, sun glare and lamp glows are 2D, after it. Every race picture is kept (a GPU copy)
-  for the next frame's snapshot or trail. Grade parameters (`RaceScreen::apply_post_pass`):
+  the HUD, sun glare and lamp glows are 2D, after it. Every race picture is kept for the next
+  frame's snapshot or trail: it stays in the view's target and is copied (a GPU copy) only when the
+  next draw reads it. Grade parameters (`RaceScreen::apply_post_pass`):
   replays and demonstrations only for a shot with levels or the filter, the course's Env0
   values (+0x980..+0x994, including black / white +0x98C / +0x990) for the half the shot does
   not set; live runs on the Env0 flag 0x80 with its Env0 values. Dissolves: mode-1 cuts (0.5
