@@ -376,8 +376,14 @@ void RaceScreen::update_quick_menu(App& app, double dt) {
     case QmAction::Start:
         quick_ = false;
         prerace_ = false;
+        if (scripted_choice && preset_.retry >= 0 && preset_.scripted_starts++ > 0) preset_.autodrive = false, preset_.script.clear();
         restart();
-        if (scripted_choice && preset_.warp > 0) warp(app, preset_.warp); // (tests: the run the script started)
+        if (scripted_choice) { // (tests: the run the script started; GT3R_RACE retry= the runs after the first)
+            const double w = preset_.retry >= 0 && preset_.scripted_starts > 1 ? preset_.retry : preset_.warp;
+            if (w > 0) warp(app, w);
+            if (preset_.retry >= 0 && preset_.scripted_starts > 1 && preset_.cam >= 0) // (the replay left its own view)
+                camera_.set_mode(CameraMode(std::clamp(preset_.cam, 0, int(CameraMode::Count) - 1)));
+        }
         break;
     case QmAction::FreeRun: start_free_run(app); break;
     case QmAction::Replay:

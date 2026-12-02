@@ -97,6 +97,8 @@ struct PipelineKey {
     bool depth_bias = false;
     // The colour target is GpuContext::accum_format() (View3D's accumulation pass).
     bool accum = false;
+    // Half of each pixel's samples (DrawItem::half_samples): model.frag's HALF_SAMPLES variant.
+    bool half_samples = false;
     auto operator<=>(const PipelineKey&) const = default;
 };
 
@@ -162,6 +164,8 @@ public:
     SDL_GPUSampleCount sample_count() const { return samples_; }
     // The SPIN_COPIES shader variants were created (PipelineKey::spin_copy).
     bool spin_copies() const { return vs_copy_ && fs_copy_; }
+    // The HALF_SAMPLES variant was created and the 3D pass has samples to halve (not OpenGL ES 3.0: no sample masks).
+    bool half_samples() const { return fs_half_ && !gles_ && msaa() > 1; }
     int msaa() const { return 1 << int(samples_); }
     // The MSAA levels the GPU draws the 3D pass with (1 = off), lowest first.
     std::vector<int> msaa_levels() const;
@@ -232,7 +236,8 @@ private:
         FxFragment,
         CopyVertex,
         CopyFragment,
-        NoColorFragment
+        NoColorFragment,
+        HalfFragment
     };
     SDL_GPUShader* make_shader(Stage stage);
     bool create_samplers();
@@ -267,6 +272,7 @@ private:
     SDL_GPUShader* fs_no_color_ = nullptr; // PipelineKey::depth_reset
     // model.vert's and model.frag's SPIN_COPIES variants (null: spin_turn items drawn plain)
     SDL_GPUShader *vs_copy_ = nullptr, *fs_copy_ = nullptr;
+    SDL_GPUShader* fs_half_ = nullptr; // model.frag's HALF_SAMPLES variant (PipelineKey::half_samples)
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUTexture* white_ = nullptr;
     SDL_GPUTextureFormat depth_format_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;

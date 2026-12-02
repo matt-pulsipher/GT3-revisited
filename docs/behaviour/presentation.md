@@ -2012,11 +2012,29 @@ ghost; races, 2P battles and the free practice before a GT race have none. The
 ghost is a car of the race: the player's car once more, driven by a recorded
 run's pad inputs (`src/sim/exact/control_record.h`; the race's
 `sim::exact::SoloRecorders`). It touches nothing: the player's car drives
-through it. It is drawn as a translucent car (alpha 0.4) in live runs only (not
-in replays, demonstrations or the quick menus' backdrops), and not while the
-computer drives it (such as a flying start's run-up to the line). A visit
-starts without one: it comes from the visit's runs or from LOAD GHOST (nothing
-is loaded by itself).
+through it. It is drawn in live runs only (not in replays, demonstrations or
+the quick menus' backdrops), and not while the computer drives it (such as a
+flying start's run-up to the line). A visit starts without one: it comes from
+the visit's runs or from LOAD GHOST (nothing is loaded by itself).
+
+**How it is drawn** (measured from a GS dump of a 0-400 m machine test retry,
+2026-12-01): the ghost car is drawn just before the player's car, whole and
+with every pass the player's car has, in the same GS state: its shadow, the
+body opaque with depth test and depth writes, the glass and lamps blended,
+the reflection passes, then the wheels with the same passes. The one
+difference is SCANMSK: the ghost's draws touch only every other row of the
+640 x 448 frame, the rows' parity swapped each frame. The field the game shows
+takes each of its 224 lines from two rows ((1, 2, 1) / 4 over three rows), so
+the ghost there is half the picture's colour and half what lies behind it: a
+50 % ghost, with no blending inside it (its own hidden faces stay hidden;
+nothing of one panel shows through another). Ours: with MSAA, the ghost's
+items drawn, depth and all, into half of each pixel's samples, the halves
+swapped each frame as GT3 swaps its rows (`DrawItem::half_samples`, the
+`model_frag_half` shader's sample mask), which resolves to the same even 50 %
+with no pattern; without MSAA (and on OpenGL ES, which has no sample masks),
+half its pixels through the 4 x 4 ordered dither (`DrawItem::fade` 0.5). The
+wheels are drawn as any car's not followed by the camera, without the showroom
+rims' turned copies (`CarLook::spin_copies`).
 
 **License tests, time trials, machine tests: the best run.** The ghost is a whole
 run, in step with the current run from its first tick: its car drives the run

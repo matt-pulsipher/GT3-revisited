@@ -318,7 +318,7 @@ struct DrawItem {
     bool background = false;
     float draw_distance = -1; // per-item override of DrawOptions::draw_distance (< 0 = use the option)
     // < 1: the whole item is drawn translucent (alpha-blended after the opaque
-    // pass, depth writes kept), e.g. a ghost car.
+    // pass, depth writes kept), e.g. an online race's ghosted remote car.
     float alpha = 1.0f;
     // Multiplies the item's final colour (its lit colour; the car reflection passes take
     // reflection_scale): GT3's car colour scale (fn_0024F580(0, s)), e.g. 0 for a black
@@ -431,8 +431,12 @@ struct DrawItem {
     const std::vector<u16>* nodes = nullptr;
     // < 1: only this share of the item's pixels is drawn, by a 4 x 4 ordered dither (opaque
     // passes keep their depth, blended ones their blend): course nodes fading in or out as a
-    // view's visibility list changes (race::SceneryFade).
+    // view's visibility list changes (race::SceneryFade); the ghost car (presentation §G11).
     float fade = 1.0f;
+    // With MSAA (and sample masks: not OpenGL ES): instead of fade's dither, the item writes half of each pixel's
+    // samples, 1 the even ones, 2 the odd ones (model.frag's HALF_SAMPLES variant), depth test and writes kept: the
+    // ghost car, as GT3's every other row (presentation §G11). 0: off.
+    u8 half_samples = 0;
 };
 
 // GT3's far plane (DrawOptions::far_clip) as an item's depth from the eye: 1 / (modelview_scale x

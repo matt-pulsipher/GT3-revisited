@@ -9,6 +9,7 @@
 #include "render/shaders/generated/model_frag_copy.h"
 #include "render/shaders/generated/model_frag_filter.h"
 #include "render/shaders/generated/model_frag_fx.h"
+#include "render/shaders/generated/model_frag_half.h"
 #include "render/shaders/generated/model_frag_plain.h"
 #include "render/shaders/generated/model_frag_resample.h"
 #include "render/shaders/generated/model_vert.h"
@@ -183,6 +184,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
         return false;
     vs_copy_ = make_shader(Stage::CopyVertex);
     fs_copy_ = make_shader(Stage::CopyFragment);
+    if (!gles_) fs_half_ = make_shader(Stage::HalfFragment);
 
     for (SDL_GPUTextureFormat f :
          {SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D24_UNORM, SDL_GPU_TEXTUREFORMAT_D16_UNORM})
@@ -225,6 +227,7 @@ GpuContext::~GpuContext() {
         if (vs_clipped_) SDL_ReleaseGPUShader(device_, vs_clipped_);
         if (vs_copy_) SDL_ReleaseGPUShader(device_, vs_copy_);
         if (fs_copy_) SDL_ReleaseGPUShader(device_, fs_copy_);
+        if (fs_half_) SDL_ReleaseGPUShader(device_, fs_half_);
         if (fs_) SDL_ReleaseGPUShader(device_, fs_);
         if (fs_plain_) SDL_ReleaseGPUShader(device_, fs_plain_);
         if (fs_filter_) SDL_ReleaseGPUShader(device_, fs_filter_);
@@ -242,7 +245,8 @@ SDL_GPUShader* GpuContext::make_shader(Stage stage) {
                                        GT3R_SHADER_CODE(model_frag),       GT3R_SHADER_CODE(model_frag_plain),
                                        GT3R_SHADER_CODE(model_frag_filter), GT3R_SHADER_CODE(model_frag_resample),
                                        GT3R_SHADER_CODE(model_frag_fx),    GT3R_SHADER_CODE(model_vert_copy),
-                                       GT3R_SHADER_CODE(model_frag_copy),  GT3R_SHADER_CODE(no_color_frag)};
+                                       GT3R_SHADER_CODE(model_frag_copy),  GT3R_SHADER_CODE(no_color_frag),
+                                       GT3R_SHADER_CODE(model_frag_half)};
     if (stage == Stage::NoColorFragment) return create_shader(kCode[size_t(stage)], false, 0, 0);
     const bool vertex = stage == Stage::Vertex || stage == Stage::ClippedVertex || stage == Stage::CopyVertex;
     // Vertex: transforms, GT3 per-vertex lighting. Fragment: the texture, the environment cube,
@@ -530,7 +534,27 @@ void GpuContext::warm_pipelines() {
     stop_warming();
     warm_ = true;
     warm_stop_ = false;
-    warm_thread_ = std::thread([this, keys = warm_keys()] {
+    std::vector<PipelineKey> keys = warm_keys();
+    // The ghost car's passes in half of each pixel's samples (DrawItem::half_samples; without MSAA it draws by the
+    // dither, in the keys above): the opaque body, its blended passes with and without depth writes (glass, lamps,
+    // reflections), the additive glows; culled, double-sided and mirrored (the rear-view mirror). Built on the
+    // ghost's first frame otherwise (40-85 ms each on Metal).
+    const size_t before = keys.size();
+    if (half_samples()) {
+        struct Pass {
+            BlendMode blend;
+            bool depth_write;
+        };
+        for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front})
+            for (Pass p : {Pass{BlendMode::Opaque, true}, Pass{BlendMode::Alpha, true}, Pass{BlendMode::Alpha, false},
+                           Pass{BlendMode::Additive, false}}) {
+                PipelineKey k;
+                k.blend = p.blend, k.depth_write = p.depth_write, k.cull = c, k.half_samples = true;
+                keys.push_back(k);
+            }
+    }
+    LOG_INFO("3D pipelines to warm: %zu (%zu for the ghost's half samples)", keys.size(), keys.size() - before);
+    warm_thread_ = std::thread([this, keys = std::move(keys)] {
         const u64 t0 = SDL_GetTicksNS();
         int made = 0;
         for (const PipelineKey& k : keys) {
@@ -565,11 +589,11 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
              "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, gs filter %d, resample %d, "
-             "single %d, clipped %d, depth bias %d",
+             "single %d, clipped %d, depth bias %d, half samples %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
              int(key.fx), int(key.plain), int(key.gs_filter), int(key.resample), int(key.single), int(key.clipped),
-             int(key.depth_bias));
+             int(key.depth_bias), int(key.half_samples));
     std::lock_guard lock(pipelines_mutex_);
     auto [it, added] = pipelines_.emplace(key, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
@@ -709,6 +733,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     info.fragment_shader = key.depth_reset ? fs_no_color_
                            : key.spin_copy ? fs_copy_
                            : key.resample  ? fs_resample_
+                           : key.half_samples ? fs_half_
                            : key.fx        ? fs_fx_
                            : key.gs_filter ? fs_filter_
                            : key.plain     ? fs_plain_

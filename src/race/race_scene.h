@@ -175,6 +175,9 @@ struct CarLook {
     const WheelView* wheels = nullptr;
     WheelTrack* wheel_track = nullptr;
     bool focus = false;
+    // Showroom rims ([video] showroom_wheels): blurred by turned copies and their filter mask (ours). Off: the modelled rim
+    // drawn once, unturned (the ghost car: its screen-door share (DrawItem::fade) and the copies' MSAA samples don't mix).
+    bool spin_copies = true;
 };
 
 // A car's build among the ones made with it.

@@ -1917,6 +1917,10 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             frame_alpha_written_ = frame_alpha_written_ || key.alpha != AlphaWrite::Keep;
         }
         key.transmission = opt.transmission && !key.depth_only;
+        // DrawItem::half_samples: every pass of the item (its depth-only ones too) in model.frag's HALF_SAMPLES
+        // variant, which covers the plain and rare sampling paths; without sample masks the fade's dither instead.
+        const bool half_samples = v.item->half_samples && !spin_mask && !key.spin_copy && !key.single && ctx_.half_samples();
+        if (half_samples) key.half_samples = true, key.plain = key.gs_filter = key.fx = false;
         // The mask's shapes are no copies (one instance, spin_axis.w 0: model.vert turns them by
         // nothing), but take the copies' mask pipeline: no cells, so spin_copy_samples writes every
         // sample (gl_SampleMask -1) and the blend leaves black wherever a shape is.
@@ -2051,7 +2055,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         fu.wheel_blur[1] = v.item->wheel_blur_lod;
         for (int i = 0; i < 4; ++i) fu.wheel_steps[i] = v.item->wheel_steps[size_t(i)];
         fu.wheel_blur[3] = key.spin_copy && !spin_mask ? float(v.cells) : 0.0f; // (the mask: every copy everywhere)
-        fu.wheel_blur[2] = v.item->fade < 1.0f ? std::max(v.item->fade, 1e-3f) : 0.0f; // (DrawItem::fade)
+        fu.wheel_blur[2] = v.item->fade < 1.0f && !half_samples ? std::max(v.item->fade, 1e-3f) : 0.0f; // (DrawItem::fade)
+        if (half_samples) { // the even samples (0x5 at 4x) or the odd ones (0xA)
+            const u32 all = (1u << ctx_.msaa()) - 1u, even = all & 0x55555555u;
+            fu.wheel_blur[3] = float(v.item->half_samples == 1 ? even : all & ~even);
+        }
         fu.tint[3] = std::max(v.item->alpha, 0.0f); // > 1 (blended items): the blend clamps
         fu.tint[0] = fu.tint[1] = fu.tint[2] = v.item->tint;
         const bool guard = guard_on_ && v.item->guard_band;

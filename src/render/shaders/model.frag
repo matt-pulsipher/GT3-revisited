@@ -470,6 +470,10 @@ void main() {
 #ifdef SPIN_COPIES
     spin_copy_samples();
 #endif
+#if defined(HALF_SAMPLES) && !defined(NO_SAMPLE_MASK)
+    // DrawItem::half_samples: the samples View3D chose (wheel_blur.w), depth test and writes on those alone.
+    gl_SampleMask[0] = int(u.wheel_blur.w + 0.5);
+#endif
     if (v_fog_w.y > 0.0 || faded_out()) discard;
     v_color = u.output_mode.y > 0.5 ? v_color_in * gl_FragCoord.w : v_color_in;
     v_lit = v_lit_w * gl_FragCoord.w;

@@ -389,9 +389,20 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         size_t first = items_.size();
         CarLook ghost_look;
         ghost_look.instance = 1; // its own morph geometry (the car's is drawn this frame too)
+        // Its wheels as any car's not followed by the camera (brake parts, glow, the rims' spinning image); not the
+        // showroom rims' turned copies, whose MSAA samples the screen door below would cut into.
         ghost_look.wheels = wheel_view_, ghost_look.wheel_track = &ghost_wheel_track_;
+        ghost_look.spin_copies = false;
         car_visual_->add_items(items_, gs, su, eye, ghost_look);
-        for (size_t i = first; i < items_.size(); ++i) items_[i].alpha = 0.4f;
+        const u8 half = u8(1 + (frame_serial_ & 1)); // which half of each pixel's samples: swapped each frame
+        // GT3 draws the ghost car whole, with every pass the player's car has (shadow, body with its depth, glass, the
+        // reflection passes, wheels), on every other row of its 640 x 448 frame (GS SCANMSK, the rows' parity swapped
+        // each frame); the field it shows takes each line from two rows, so the ghost is half the picture's colour
+        // there, and its own hidden faces stay hidden. Ours: half its pixels, by the ordered dither.
+        constexpr float kGhostShare = 0.5f;
+        // With MSAA: half of each pixel's samples instead (DrawItem::half_samples), the halves swapped each frame as GT3
+        // swaps its rows; the dither is what draws without (View3D falls back to it).
+        for (size_t i = first; i < items_.size(); ++i) items_[i].fade = kGhostShare, items_[i].half_samples = half;
     };
     if (live_ghost && exact_field() && (whole_run_ghost() || (lap_ghost() && track_->lap_started())) &&
         exact_ghost(*exact_field(), frame_alpha(), gs, &ghost_setup)) {
@@ -969,7 +980,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     spark_pass_ = !split, spark_view_ = camera_.view(); // (the split-screen halves draw none)
     collect_items(eye, cam_right(camera_), own_car, true,
                   smoke_view(camera_, rect.w / rect.h * CameraRig::kPixelAspect, camera_.fovy()), split ? ItemsView::Split : ItemsView::Main);
-    if (own_car && followed_player && car_fade < 1) // (drawn translucent, as the ghost car is)
+    if (own_car && followed_player && car_fade < 1) // (drawn translucent)
         for (size_t i = player_items_[0]; i < player_items_[1]; ++i) items_[i].alpha = std::min(items_[i].alpha, car_fade);
     spark_pass_ = false;
     wheel_view_ = nullptr;
