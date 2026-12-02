@@ -1925,6 +1925,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         const GpuModel* model = v.item->model;
         SDL_GPUTextureSamplerBinding sb{ctx_.white_texture(), ctx_.sampler(false, false)};
         bool textured = false;
+        bool base_only = false; // (sampled without mips: GpuModel::TextureInfo::no_mips)
         if (v.item->texture) {
             sb = {v.item->texture, ctx_.sampler(true, true)};
             textured = true;
@@ -1934,6 +1935,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 sb = {t.texture, ctx_.sampler(t.clamp_u || (p.flags & scene::kClampU), t.clamp_v || (p.flags & scene::kClampV),
                                               t.no_mips)};
             textured = t.texture != nullptr;
+            base_only = t.no_mips;
         }
         SDL_GPUTextureSamplerBinding sbs[3] = {sb, {env_tex, ctx_.sampler(true, true)}, sphere_sb};
         bind_samplers(sbs);
@@ -2059,6 +2061,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         picture_coefficients(pre, fix, adds, fu.picture[0], fu.picture[1]);
         const bool region = textured && !v.item->texture && !v.item->wheel_blur; // (the spin blurs sample around the wheel)
         for (int i = 0; i < 4; ++i) fu.uv_region[i] = region ? p.uv_region[i] : 0.0f;
+        // region_uv's sampler: its anisotropic taps at most (1: none), 0 when it reads the base level only.
+        fu.picture[2] = base_only ? 0.0f : float(ctx_.sampler_anisotropy());
         // GT3's lighting runs per vertex (the VU), with the infinite viewer: the lights and
         // material go to the vertex shader. The sheen's program has a local viewer instead:
         // GT3's light model viewer (0, 2, 0) in eye space, 2 m along the camera's up axis.

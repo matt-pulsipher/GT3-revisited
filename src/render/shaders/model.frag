@@ -82,21 +82,31 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     // max u, max v); an axis with max <= min: none (region_uv).
     vec4 uv_region;
     // DrawOptions::picture_scale: the colour c leaves as c + c x picture.x - picture.y (0, 0: as it is).
+    // z: the sampler's anisotropic taps at most (1: none; 0: the base level only), for region_uv.
     vec4 picture;
 } u;
 
-// The texture coordinates kept inside the primitive's region of its texture (u.uv_region), half a
-// texel of the mip level in use (the larger footprint, so anisotropic taps too) in from its
-// edges: filtering never takes in a picture packed beside it. A region narrower than that: its
-// middle.
+// The texture coordinates kept inside the primitive's region of its texture (u.uv_region), in from
+// its edges by as far as the filter reaches along each axis: filtering never takes in a picture
+// packed beside it. A region narrower than that: its middle. The filter: half a texel of the mip
+// level it reads, which anisotropic filtering (u.picture.z taps at most) picks by the footprint's
+// minor axis, its taps spread along the major one (that axis's extent only: the rails' long
+// footprint along u at a grazing view took their whole height in v to its middle row, a dark band).
+// The level: from major / taps with taps the unrounded ratio (capped at u.picture.z), i.e. from
+// max(minor, major / u.picture.z) as the Vulkan spec picks it. The rounded-up count that
+// EXT_texture_filter_anisotropic describes gives a finer level, so this is the coarser of the two.
 vec2 region_uv(vec2 uv) {
     vec4 r = u.uv_region;
     bvec2 on = greaterThan(r.zw, r.xy);
     if (!any(on)) return uv;
     vec2 size = vec2(textureSize(u_tex, 0));
-    vec2 texels = max(abs(dFdx(uv)), abs(dFdy(uv))) * size;
-    float level = exp2(ceil(log2(max(max(texels.x, texels.y), 1.0))));
-    vec2 inset = 0.5 * level / size, mid = 0.5 * (r.xy + r.zw);
+    vec2 dx = dFdx(uv) * size, dy = dFdy(uv) * size;
+    float lx = length(dx), ly = length(dy);
+    float major = max(lx, ly), minor = min(lx, ly);
+    float taps = clamp(major / max(minor, 1e-6), 1.0, max(u.picture.z, 1.0));
+    float level = u.picture.z < 0.5 ? 1.0 : exp2(ceil(log2(max(major / taps, 1.0))));
+    vec2 along = taps > 1.0 ? abs(lx >= ly ? dx : dy) : vec2(0.0);
+    vec2 inset = (0.5 * level + 0.5 * along) / size, mid = 0.5 * (r.xy + r.zw);
     vec2 c = clamp(uv, min(r.xy + inset, mid), max(r.zw - inset, mid));
     return vec2(on.x ? c.x : uv.x, on.y ? c.y : uv.y);
 }

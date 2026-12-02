@@ -144,6 +144,10 @@ bool GpuContext::open_gles(SDL_Window* window, const GpuOptions& options) {
         return false;
     }
     gles_ = true;
+    // The samplers get anisotropy only with GL_EXT_texture_filter_anisotropic, at most its limit.
+    aniso_max_ = int(gles::max_anisotropy());
+    anisotropy_ = aniso_max_ > 1;
+    if (!anisotropy_) LOG_INFO("3D renderer: anisotropic filtering unavailable on this GPU");
     return true;
 #else
     (void)window;

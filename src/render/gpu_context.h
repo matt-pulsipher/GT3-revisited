@@ -19,6 +19,7 @@
 #include "render/gpu_gles.h" // the OpenGL ES fallback (GT3R_GLES): routes the SDL_GPU calls
 #include "xr/xr_session.h"   // VR builds (GT3R_XR)
 
+#include <algorithm>
 #include <array>
 #include <SDL3/SDL.h>
 
@@ -172,6 +173,9 @@ public:
     bool anisotropy_supported() const { return anisotropy_; }
     int anisotropy() const { return anisotropy_ ? aniso_level_ : 1; }
     void set_anisotropy(int level);
+    // The anisotropy the mipmapped samplers filter with: anisotropy() within the device's limit
+    // (OpenGL ES: GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT). model.frag's region_uv reads it.
+    int sampler_anisotropy() const { return std::min(anisotropy(), aniso_max_); }
     // 3D views render at this fraction of their on-screen pixel size and are upscaled when
     // composited (cheaper on high-resolution phones/tablets); above 1 (supersampling) they
     // render larger and are scaled down (View3D::draw).
@@ -245,6 +249,7 @@ private:
     bool gles_ = false;
     bool anisotropy_ = true; // the device was created with anisotropic filtering
     int aniso_level_ = 4;    // the samplers' anisotropy (when anisotropy_)
+    int aniso_max_ = 16;     // the device's limit (SDL_GPU: 16 wherever it has anisotropy)
 #if GT3R_XR
     bool xr_ = false;
     xr::Session::DeviceRequest xr_request_;
