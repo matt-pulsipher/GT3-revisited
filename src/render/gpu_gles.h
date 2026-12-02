@@ -37,6 +37,9 @@ SDL_GPUDevice* create_device(bool debug, bool angle);
 bool active();
 // True when the device in use asked for ANGLE (create_device).
 bool angle();
+// The context's largest sampler anisotropy (GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT); 1 without
+// GL_EXT_texture_filter_anisotropic or before SDL_CreateGPURenderer.
+float max_anisotropy();
 // GL_VERSION and GL_RENDERER of the context, e.g. "OpenGL ES 3.0.0 (ANGLE ...); ANGLE (NVIDIA
 // GeForce GT 520M Direct3D11 ...)"; empty before SDL_CreateGPURenderer.
 const char* description();

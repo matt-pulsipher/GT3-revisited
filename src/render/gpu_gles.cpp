@@ -751,6 +751,8 @@ bool active() { return g_device != nullptr; }
 
 bool angle() { return g_device && g_device->angle; }
 
+float max_anisotropy() { return g_device && g_device->aniso ? std::max(g_device->max_aniso, 1.0f) : 1.0f; }
+
 const char* description() { return g_device ? g_device->description.c_str() : ""; }
 
 } // namespace gt3r::render::gles

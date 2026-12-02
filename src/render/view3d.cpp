@@ -2062,7 +2062,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         const bool region = textured && !v.item->texture && !v.item->wheel_blur; // (the spin blurs sample around the wheel)
         for (int i = 0; i < 4; ++i) fu.uv_region[i] = region ? p.uv_region[i] : 0.0f;
         // region_uv's sampler: its anisotropic taps at most (1: none), 0 when it reads the base level only.
-        fu.picture[2] = base_only ? 0.0f : float(ctx_.anisotropy());
+        fu.picture[2] = base_only ? 0.0f : float(ctx_.sampler_anisotropy());
         // GT3's lighting runs per vertex (the VU), with the infinite viewer: the lights and
         // material go to the vertex shader. The sheen's program has a local viewer instead:
         // GT3's light model viewer (0, 2, 0) in eye space, 2 m along the camera's up axis.
