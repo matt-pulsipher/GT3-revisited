@@ -3,6 +3,7 @@
 // car as a mod for the player's other discs (game/data/car_export.h).
 
 #include "app/app.h"
+#include "app/menu_widgets.h"
 #include "app/screen_registry.h"
 #include "formats/text/charset.h"
 #include "game/data/car_database.h"
@@ -46,6 +47,9 @@ std::string clip(std::string s, size_t n) {
 
 class DatabaseScreen : public Screen {
 public:
+    // (L1 / R1 only scroll faster: the on-screen controls leave them out)
+    bool touch_top_row() const override { return false; }
+
     void update(App& app, double) override {
         if (!loaded_) load(app);
         const MenuInput& m = app.menu();
@@ -70,9 +74,17 @@ public:
             sort_by_power_ = !sort_by_power_;
             sort();
         }
-        if (mode_ == Mode::Cars && !order_.empty() && m.pressed(PadButton::R2))
+        int tapped = -1; // the footer's buttons (on a touch screen)
+        for (const PointerInput::Action& a : pointer_.take())
+            if (a.kind == PointerInput::Action::Kind::Click)
+                if (const HitArea* h = hits_.at(a.x, a.y)) tapped = h->arg;
+        if (tapped == kBack) {
+            app.pop();
+            return;
+        }
+        if (mode_ == Mode::Cars && !order_.empty() && (m.pressed(PadButton::R2) || tapped == kExportCar))
             export_cars(app, {db().cars()[order_[size_t(car_sel_)]].label});
-        if (mode_ == Mode::Cars && m.pressed(PadButton::L2)) {
+        if (mode_ == Mode::Cars && (m.pressed(PadButton::L2) || tapped == kExportAll)) {
             std::vector<std::string> all;
             for (size_t i : order_)
                 if (!db().mod_car(db().cars()[i].label)) all.push_back(db().cars()[i].label);
@@ -80,10 +92,19 @@ public:
         }
     }
 
-    void on_event(App&, const SDL_Event& e) override { xr_list_.event(e); }
+    void on_event(App&, const SDL_Event& e) override {
+        xr_list_.event(e);
+        pointer_.event(e);
+    }
+    bool clickable(float x, float y) const override { return hits_.at(x, y) != nullptr; }
 
-    void render(App&, Ui& ui) override {
+    void render(App& app, Ui& ui) override {
         xr_list_.clear();
+        hits_.clear();
+        // The on-screen controls: the lists end above the d-pad, and the shortcuts they have no
+        // button for are the footer's buttons.
+        touch_ = app.touch().controls().visible();
+        rows_ = app.touch().fit_rows(4, 240, 24, 12, kRows);
         if (!error_.empty() || !gt_) {
             ui.header("CAR DATABASE", "");
             ui.text_center(150, error_, colors::kBad);
@@ -96,6 +117,7 @@ public:
 
 private:
     enum class Mode { Cars, Events };
+    enum FooterButton { kExportCar, kExportAll, kBack };
     static constexpr int kRows = 26;
 
     void load(App& app) {
@@ -161,9 +183,9 @@ private:
     void render_cars(Ui& ui) {
         ui.header("CAR DATABASE", fmt("%zu cars  %s", order_.size(), sort_by_power_ ? "by power" : "by maker"));
         int n = int(order_.size());
-        int first = xr_list_.first(0, car_sel_, kRows, ui.list_window(n, car_sel_, kRows));
-        xr_list_.rows(0, first, std::min(kRows, n - first), 4, 240, 24, 12);
-        for (int i = 0; i < kRows && first + i < n; ++i) {
+        int first = xr_list_.first(0, car_sel_, rows_, ui.list_window(n, car_sel_, rows_));
+        xr_list_.rows(0, first, std::min(rows_, n - first), 4, 240, 24, 12);
+        for (int i = 0; i < rows_ && first + i < n; ++i) {
             int idx = first + i;
             const data::Car& c = db().cars()[order_[idx]];
             float y = 26 + i * 12.0f;
@@ -186,8 +208,13 @@ private:
         else if (page_ == 1) render_curve(ui, x, c);
         else render_parts(ui, x, c);
         if (!status_.empty()) ui.text(x, Ui::kHeight - 36, clip(status_, 60), status_bad_ ? colors::kBad : colors::kGood);
-        ui.footer("{Up/Down}: car  {Left/Right}: page  {Circle}: sort  {R2}: export car as mod  {L2}: export all  "
-                  "{Square}: events  {Triangle}: back");
+        if (touch_)
+            footer_actions(ui, "{Up/Down}: car  {Left/Right}: page  {Circle}: sort  {Square}: events",
+                           {{"Export car as mod", kExportCar}, {"Export all", kExportAll}, {"{Triangle}: back", kBack}},
+                           hits_, 0, pointer_);
+        else
+            ui.footer("{Up/Down}: car  {Left/Right}: page  {Circle}: sort  {R2}: export car as mod  {L2}: export all  "
+                      "{Square}: events  {Triangle}: back");
     }
 
     void render_specs(Ui& ui, float x, const data::Car& c, const CarDatabase::Summary& s) {
@@ -291,9 +318,9 @@ private:
         const auto& ev = db().events();
         ui.header("RACE EVENTS", fmt("%zu events", ev.size()));
         int n = int(ev.size());
-        int first = xr_list_.first(0, event_sel_, kRows, ui.list_window(n, event_sel_, kRows));
-        xr_list_.rows(0, first, std::min(kRows, n - first), 4, 240, 24, 12);
-        for (int i = 0; i < kRows && first + i < n; ++i) {
+        int first = xr_list_.first(0, event_sel_, rows_, ui.list_window(n, event_sel_, rows_));
+        xr_list_.rows(0, first, std::min(rows_, n - first), 4, 240, 24, 12);
+        for (int i = 0; i < rows_ && first + i < n; ++i) {
             int idx = first + i;
             float y = 26 + i * 12.0f;
             if (idx == event_sel_) ui.fill(4, y - 2, 236, 12, colors::kHighlight);
@@ -373,6 +400,10 @@ private:
     bool status_bad_ = false;
     Mode mode_ = Mode::Cars;
     int car_sel_ = 0, event_sel_ = 0, page_ = 0;
+    int rows_ = kRows; // the lists' rows shown (fewer above the on-screen controls)
+    bool touch_ = false;
+    HitList hits_;
+    PointerInput pointer_;
     XrList xr_list_;
 };
 

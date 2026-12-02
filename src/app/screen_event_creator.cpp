@@ -242,7 +242,17 @@ public:
             }
             return;
         }
-        if (waiting_) return; // (a file dialog is open)
+        if (waiting_) { // a file dialog is open: Cancel (a tap, Triangle or Circle) stops waiting for it
+            bool stop = app.menu().pressed(PadButton::Triangle) || app.menu().pressed(PadButton::Circle);
+            for (const PointerInput::Action& a : pointer_.take()) // (taps made meanwhile go nowhere else)
+                if (a.kind == PointerInput::Action::Kind::Click)
+                    if (const HitArea* h = hits_.at(a.x, a.y); h && h->id == kHitWait) stop = true;
+            if (stop) {
+                waiting_ = false; // (its late answer is dropped when the next dialog opens: show_dialog)
+                app.menu().suppress();
+            }
+            return;
+        }
         if (page_ == Page::Cars) {
             update_cars(app);
             return;
@@ -325,13 +335,31 @@ public:
         std::string hint = rows.empty() ? std::string() : rows[size_t(sel_)].hint;
         if (!note_.empty()) hint = note_;
         if (naming_ && !name_keyboard_.is_open()) hint = "Type, Enter to keep, Esc to cancel";
+        if (waiting_) {
+            render_wait(ui);
+            return;
+        }
         footer_actions(ui, hint, {{"{Cross}: choose", kFootChoose}, {"{Triangle}: back", kFootBack}}, hits_, kHitFooter, pointer_);
         if (naming_) render_naming(ui);
     }
 
+    // While a file dialog is open: a box with Cancel, so a dialog the player can't reach (or one that never answers)
+    // doesn't hold the page (as the save pages' "working" window, menu/flow/save_page.h).
+    void render_wait(Ui& ui) {
+        hits_.clear(); // (only Cancel answers)
+        const float w = 300, h = 74, x = std::floor((ui.width() - w) / 2), y = std::floor((ui.height() - h) / 2);
+        ui.fill_round(x - 2, y - 2, w + 4, h + 4, 6, colors::kOutline);
+        ui.fill_round(x, y, w, h, 5, colors::kPanel);
+        ui.text_center_in(x, w, y + 12, "Waiting for the file dialog...", colors::kText);
+        const float bw = ui.touch() ? 110.0f : 90.0f, bh = ui.touch() ? 26.0f : 18.0f;
+        const UiRect cancel{std::floor(x + (w - bw) / 2), y + h - bh - 10, bw, bh};
+        ui.button(cancel, "Cancel", true, false, false);
+        hits_.add(cancel, kHitWait);
+    }
+
 private:
     enum class Page { List, Event, Race, Pool, Entry, Prizes, Points, Rules, Allowed, Cars, Courses };
-    enum Hit { kHitRow, kHitLeft, kHitRight, kHitButton, kHitFooter };
+    enum Hit { kHitRow, kHitLeft, kHitRight, kHitButton, kHitFooter, kHitWait };
     enum Foot { kFootChoose, kFootBack };
     enum class Pick { None, PrizeCar, PoolAdd, EntryCar, AllowedCar };
     enum class Text { None, Title, Description, Number };

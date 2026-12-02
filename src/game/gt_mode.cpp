@@ -1,6 +1,7 @@
 #include "game/gt_mode.h"
 
 #include "game/concept_game.h"
+#include "game/gt_setting.h"
 #include "game/language_rules.h"
 #include "sim/engine_condition.h"
 
@@ -793,6 +794,32 @@ std::optional<GarageCar> GtMode::make_car(const std::string& car) const {
     return g;
 }
 
+namespace {
+NewCarAids g_new_car_aids;
+} // namespace
+
+void set_new_car_aids(NewCarAids a) { g_new_car_aids = a; }
+
+NewCarAids new_car_aids() { return g_new_car_aids; }
+
+bool parse_new_car_aid_off(std::string_view value) {
+    std::string v(value);
+    for (char& ch : v) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+    return v == "off";
+}
+
+void GtMode::apply_new_car_aids(GarageCar& c) const {
+    // Level 0 is the slider's first position on both rows (the TCS slider runs reversed); a part with one step has no
+    // slider and keeps its word.
+    const NewCarAids a = new_car_aids();
+    const GarageCar real = c;
+    auto level_zero = [&](const char* item) {
+        if (slider_enabled(*this, real, item)) slider_set(*this, real, c, item, 1, "");
+    };
+    if (a.asm_off) level_zero("slider_elec_ascc");
+    if (a.tcs_off) level_zero("slider_elec_tcsc");
+}
+
 Check GtMode::can_buy_car(const std::string& car) const {
     if (!db().car(car)) return Check::Unknown;
     if (car_flags(car) & 1) return Check::NotForBuy;
@@ -814,6 +841,7 @@ int GtMode::buy_car(const std::string& car, int color) {
     if (can_buy_car(car) != Check::Ok) return -1;
     std::optional<GarageCar> g = make_car(car);
     if (!g) return -1;
+    apply_new_car_aids(*g);
     int n = data_->color_count(car);
     g->color = n > 0 ? std::clamp(color, 0, n - 1) : std::max(color, 0);
     int idx = place_in_garage(std::move(*g));
@@ -849,6 +877,7 @@ int GtMode::add_prize_car(const std::string& car, int color_id, const std::strin
 int GtMode::add_prize_car_paint(const std::string& car, int paint, const std::string& origin) {
     std::optional<GarageCar> g = make_car(car);
     if (!g) return -1;
+    apply_new_car_aids(*g);
     g->color = paint;
     g->origin = origin;
     int idx = place_in_garage(std::move(*g));
@@ -875,6 +904,7 @@ s64 GtMode::sell_car(int index) {
 int GtMode::add_car(const std::string& car, int paint) {
     std::optional<GarageCar> g = make_car(car);
     if (!g) return -1;
+    apply_new_car_aids(*g);
     int n = data_->color_count(car);
     g->color = n > 0 ? std::clamp(paint, 0, n - 1) : std::max(paint, 0);
     int idx = place_in_garage(std::move(*g));

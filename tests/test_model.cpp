@@ -408,6 +408,26 @@ TEST(gtm1_state_carried_between_nodes) {
     CHECK(parsed.run(1).size() == 1 && parsed.run(1)[0].cull);
 }
 
+// gtm1::Options::program_cull: culling off (op 0x2E) gives kDoubleSided without the rest of gs_state.
+TEST(gtm1_program_cull) {
+    Bytes g = make_gtm1_state_node({0x2E, 0x25});
+    gtm1::Options o;
+    o.carry_state = true;
+    auto flags_of = [](const scene::Model& m) {
+        u32 f = 0;
+        for (const scene::Mesh& mesh : m.meshes)
+            for (const scene::Primitive& p : mesh.primitives) f |= p.flags;
+        return f;
+    };
+    CHECK((flags_of(gtm1::decode_gtm1(g, o)) & scene::kDoubleSided) == 0); // the default: culled
+    o.program_cull = true;
+    const u32 f = flags_of(gtm1::decode_gtm1(g, o));
+    CHECK((f & scene::kDoubleSided) != 0);
+    CHECK((f & scene::kNoDepthWrite) == 0); // ZMSK (op 0x25) is gs_state's
+    // Culling back on (op 0x2D) before the draw: culled.
+    CHECK((flags_of(gtm1::decode_gtm1(make_gtm1_state_node({0x2E, 0x2D}), o)) & scene::kDoubleSided) == 0);
+}
+
 // gtm1::Options::node_fog: op 0x21 sets the GS fog colour for the draws after it, op 0x22 keeps the
 // one in force and op 0x23 puts the kept one back (the one the node was entered with until op 0x22).
 TEST(gtm1_node_fog_colour) {

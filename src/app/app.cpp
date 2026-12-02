@@ -14,6 +14,7 @@
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
+#include "game/gt_mode.h"
 #include "game/gt_mode_menu.h"
 #include "game/gt_save.h"
 #include "game/save_folder.h"
@@ -187,6 +188,8 @@ bool App::init(int argc, char** argv) {
         if (!save_folder_reachable()) LOG_WARN("The save folder cannot be reached: %s", save_folder().c_str());
     }
     set_speed_unit(parse_speed_unit(config_.get("race", "units").value_or(""))); // menus and races
+    game::set_new_car_aids({game::parse_new_car_aid_off(config_.get("game", "new_car_asm").value_or("")),
+                            game::parse_new_car_aid_off(config_.get("game", "new_car_tcs").value_or(""))});
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"); // mobile: racing is landscape
     // macOS: the menu bar (and the title bar's green button) appears at the top of the screen in
@@ -555,10 +558,18 @@ void App::set_unpaced(bool on) {
     } else {
         SDL_SetRenderVSync(renderer_, config_.get("video", "vsync").value_or("1") != "0" ? 1 : 0);
         frame_limit_rate_ = -1; // (apply_frame_limit sets the rate again)
-        if (limit_60fps()) apply_frame_limit();
+        if (limit_60fps() || frame_cap_ > 0) apply_frame_limit();
         else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
         LOG_INFO("Recording done: vsync and frame limit restored");
     }
+}
+
+void App::set_frame_cap(double hz) {
+    if (hz == frame_cap_) return;
+    frame_cap_ = hz;
+    frame_limit_rate_ = -1; // (set again)
+    if (hz <= 0 && !limit_60fps()) SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
+    apply_frame_limit();
 }
 
 void App::apply_frame_limit() {
@@ -571,15 +582,26 @@ void App::apply_frame_limit() {
     if (unpaced_) return;    // (set_unpaced: no limit while a video records)
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
     const double hz = mode ? mode->refresh_rate : 0;
-    if (hz <= 0) return;
-    const int interval = limit_60fps() ? std::max(1, int(std::floor(hz / 60.0 + 0.25))) : 1;
-    const double rate = interval > 1 ? hz / interval : 0; // 0: as fast as vsync allows
+    if (hz <= 0 && frame_cap_ <= 0) return; // (no refresh rate known: as fast as vsync allows)
+    const int interval = hz > 0 && limit_60fps() ? std::max(1, int(std::floor(hz / 60.0 + 0.25))) : 1;
+    double rate = interval > 1 ? hz / interval : 0; // 0: as fast as vsync allows
+    // set_frame_cap: every Nth refresh nearest the cap (144 Hz: every 5th, 28.8 a second), so
+    // each frame is shown as long as the next; no refresh rate known (the web, some phones): the
+    // cap itself.
+    const double cap = frame_cap_ <= 0 ? 0 : hz > 0 ? hz / std::max(1.0, std::round(hz / frame_cap_)) : frame_cap_;
+    if (cap > 0 && (rate <= 0 || rate > cap)) rate = cap;
     if (rate == frame_limit_rate_) return;
     frame_limit_rate_ = rate;
     if (rate > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
     else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
-    LOG_INFO("Display %.0f Hz: drawing every %s", hz,
-             interval == 1 ? "refresh" : (std::to_string(interval) + " refreshes").c_str());
+    if (cap > 0) LOG_INFO("Display %.0f Hz: %.1f frames a second", hz, rate);
+    else LOG_INFO("Display %.0f Hz: drawing every %s", hz,
+                  interval == 1 ? "refresh" : (std::to_string(interval) + " refreshes").c_str());
+}
+
+double App::frame_rate_cap() const {
+    if (frame_cap_ <= 0) return 0;
+    return frame_limit_rate_ > 0 ? frame_limit_rate_ : frame_cap_;
 }
 
 bool App::limit_60fps() const { return to_lower(config_.get("video", "limit_60fps").value_or("off")) == "on"; }
@@ -666,6 +688,7 @@ platform::Aspect App::aspect() const {
 #if GT3R_XR
     if (xr_) return platform::Aspect::Wide;
 #endif
+    if (aspect_override_) return *aspect_override_;
     return platform::parse_aspect(to_lower(config_.get("video", "aspect").value_or("16:9")));
 }
 
@@ -850,6 +873,7 @@ SDL_AppResult App::iterate() {
     }
 #endif
     Uint64 now = SDL_GetTicksNS();
+    const Uint64 work_start = now; // (frame_work_ms)
     double frame_s = double(now - last_ticks_) / 1e9;
 #if GT3R_XR
     // Step by the headset's display times: even steps however the frame's work varies.
@@ -914,6 +938,7 @@ SDL_AppResult App::iterate() {
     }
 #endif
     pointer_script();
+    touch_.controls().set_menu_top_row(!top || top->touch_top_row());
     touch_.update(dt, touch_layout, !modal && top && top->touch_fades(), *input_);
     input_->update(dt);
 #if GT3R_XR
@@ -1016,6 +1041,7 @@ SDL_AppResult App::iterate() {
     else SDL_RenderPresent(renderer_);
     if (gpu_) gpu_->frame_presented();
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
+    frame_work_ms_ = double(SDL_GetTicksNS() - work_start) / 1e6;
     // A lost GPU (Vulkan's VK_ERROR_DEVICE_LOST, which SDL only reports in its error text) never
     // comes back, and the frames that never finish grow the memory by hundreds of MB a second
     // until the system kills us: close with a message instead.
@@ -1167,7 +1193,8 @@ SDL_AppResult App::event(const SDL_Event& e) {
         updates().dialog_event(*this, local);
         return SDL_APP_CONTINUE;
     }
-    if (touch_.event(local)) return SDL_APP_CONTINUE; // a touch on the on-screen controls
+    static const std::vector<UiRect> kNone;
+    if (touch_.event(local, ui_ ? ui_->touch_first() : kNone)) return SDL_APP_CONTINUE; // a touch on the on-screen controls
     if (!screens_.empty()) screens_.back()->on_event(*this, local);
     return SDL_APP_CONTINUE;
 }
@@ -1227,7 +1254,7 @@ void App::layout_ui(bool adaptive, bool game) {
         const int w = game ? platform::game_width(aspect(), pw, ph) : Ui::kWidth, h = Ui::kHeight;
         if (cur_w != w || cur_h != h || cur_mode != SDL_LOGICAL_PRESENTATION_LETTERBOX)
             SDL_SetRenderLogicalPresentation(renderer_, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-        if (ui_) ui_->set_layout(float(w), float(h), {0, 0, float(w), float(h)}, touch_ui_);
+        if (ui_) ui_->set_layout(float(w), float(h), {0, 0, float(w), float(h)}, finger_ui());
         touch_.controls().set_game_area(float(w), float(h)); // before the screen asks for its safe area
         return;
     }
@@ -1255,7 +1282,7 @@ void App::layout_ui(bool adaptive, bool game) {
     float x1 = std::floor((sa.x + sa.w) * k), y1 = std::floor((sa.y + sa.h) * k);
     x0 = std::clamp(x0, 0.0f, float(lw) / 4), y0 = std::clamp(y0, 0.0f, float(lh) / 4);
     x1 = std::clamp(x1, float(lw) * 3 / 4, float(lw)), y1 = std::clamp(y1, float(lh) * 3 / 4, float(lh));
-    ui_->set_layout(float(lw), float(lh), {x0, y0, x1 - x0, y1 - y0}, touch_ui_);
+    ui_->set_layout(float(lw), float(lh), {x0, y0, x1 - x0, y1 - y0}, finger_ui());
 }
 
 void App::draw_phone_mask() {

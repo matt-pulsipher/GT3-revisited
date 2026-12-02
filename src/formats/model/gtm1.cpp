@@ -1811,6 +1811,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 // the paint around it (weighted by the body's alpha, which the decal keeps).
                 if (opt.weighted_reflection && !d.depth_write) prim.flags |= scene::kNoDepthWrite;
                 bool gs_tested = false;
+                if (opt.program_cull && !d.cull) prim.flags |= scene::kDoubleSided;
                 if (opt.gs_state) {
                     if (!d.depth_write) prim.flags |= scene::kNoDepthWrite;
                     if (!d.cull) prim.flags |= scene::kDoubleSided;

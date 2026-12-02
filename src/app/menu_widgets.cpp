@@ -21,6 +21,7 @@ void footer_actions(Ui& ui, std::string_view hint, const std::vector<FooterActio
         ui.frame_round(r.x, r.y, r.w, r.h, 3, 1, hot ? colors::kAccent : colors::kOutline);
         ui.text(r.x + 6, y + 4, it->label, hot ? colors::kAccent : colors::kText);
         hits.add(r, id, it->arg);
+        ui.touch_first(r);
         x -= 4;
     }
     const float room = x - (ui.safe().x + 8) - 6;

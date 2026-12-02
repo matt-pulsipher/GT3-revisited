@@ -1485,7 +1485,7 @@ Player Battle start driving at once.
     format, presentation §D10);
   - the top-speed test (MMAX) shows speeds as `%4.1f %s`, rounded to tenths,
     for example "218.8 mph", in the game data's speed unit (mph on the
-    NTSC-U data) unless the `race` / `units` setting (Settings → Display →
+    NTSC-U data) unless the `race` / `units` setting (Settings → General →
     Speed units) picks one;
   - the time-trial list's car column (`qm_list_car_name<n>`) is the entry's
     car name, or `---` for an entry without a car or an empty place (a free

@@ -2286,6 +2286,27 @@ So in a telephoto shot focused on the car, the road in front and the scenery beh
 steps; in a wide shot focused far away nothing is blurred but what is very close to the
 camera. The sky and backdrop count as infinitely far: they take every far layer drawn.
 
+### §G18 Film replay picture (ours)
+
+Not in the original. A replay's Select list has "Replay picture:
+Standard", which steps through Film 448p and Film 720p and back each time it is chosen; the
+choice is kept for the next replay (`[video] super_sampled_ps2` = off | 448p | 720p). Standard is
+the default. It applies to replays only: after a race and in the Replay Theater, where photo
+mode may open. Demonstrations, the attract demo, GT Mode's Preview, the race behind the quick
+menus and live racing never use it. It is not offered in VR, or on GPUs without a half-float
+render target.
+
+With Film chosen the replay plays at about 30 frames a second, each frame the mean of 4 to 64
+pictures at 640 x 448 (Film 448p, the original's frame) or 960 x 720 (Film 720p), shown 4:3
+with black bars, the HUD and menus laid out round it. The pictures are spread evenly over the
+whole time since the last frame (motion blur over a full-frame shutter), each moved by its own
+fraction of a pixel (anti-aliasing) and seen through its own point of the replay's lens where
+the replay has depth of field (§G17; the blurred layers are not drawn). As many pictures are
+drawn as the device keeps up with at 30 frames a second, fewer at once when frames come late.
+The trail (§G16), the wheels' spin blur and MSAA are off meanwhile; the sound and music play as
+they are. Photo mode and the video export draw as they always do, and the picture goes back to
+Film when they close.
+
 ---
 
 ## §H Cameras

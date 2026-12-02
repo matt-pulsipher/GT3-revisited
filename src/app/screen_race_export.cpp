@@ -1,6 +1,6 @@
 // Video export (ours): from a replay's Select list, first a setup menu with the replay paused
-// (Output MP4 / PNG frames, frame rate 30 / 60, size 360p to 4K, aspect 4:3 / 16:9, shutter angle
-// 0, 45, 90, 135 or 180 degrees, Samples 16 / 32 / 64, Reflections 4 / 8 / 16 a frame, Sound,
+// (Output MP4 / PNG frames, frame rate 30 / 60, size 480p to 4K, aspect 4:3 / 16:9, shutter angle
+// 0, 45, 90, 180, 270 or 360 degrees, Samples 16 / 32 / 64, Reflections 4 / 8 / 16 a frame, Sound,
 // Music, Record; the choices kept in [video_export]; under it the pause screen's song panel, L1 /
 // R1 or a tap on its halves picking the song the recording starts with), then the replay played
 // again from its start, a frame every tick (60 fps) or two (30), each frame built the way photo
@@ -30,6 +30,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "app/video_export_choices.h"
 #include "base/file.h"
 
 namespace gt3r::race_screen {
@@ -44,12 +45,9 @@ std::string clock_text(double seconds) {
     return b;
 }
 
-constexpr int kExportHeights[] = {360, 720, 1080, 2160};
-constexpr int kShutterStep = 45; // degrees: 0, 45, 90, 135, 180
-
 const char* size_name(int height) {
     switch (height) {
-    case 360: return "360p";
+    case 480: return "480p";
     case 720: return "720p";
     case 1080: return "1080p";
     default: return "4K";
@@ -99,10 +97,9 @@ void RaceScreen::open_export_setup(App& app) {
         ExportSettings& s = export_settings_;
         s.mp4 = c.get("video_export", "output").value_or("mp4") != "png";
         s.fps = num("fps", 30) == 60 ? 60 : 30;
-        s.height = num("height", 1080);
-        if (index_of(kExportHeights, s.height) < 0) s.height = 1080;
+        s.height = video_export::saved_height(num("height", 1080));
         s.wide = c.get("video_export", "aspect").value_or("16:9") != "4:3";
-        s.shutter = std::clamp(num("shutter", 180) / kShutterStep * kShutterStep, 0, 180);
+        s.shutter = video_export::saved_shutter(num("shutter", 180));
         s.samples = num("samples", 16);
         if (index_of(kSampleChoices, s.samples) < 0) s.samples = 16;
         s.reflections = num("reflections", 4);
@@ -131,9 +128,9 @@ void RaceScreen::step_export_setting(App& app, int row, int dir) {
         s.mp4 = !s.mp4;
         break;
     case kRowFps: s.fps = s.fps == 30 ? 60 : 30; break;
-    case kRowSize: s.height = step_in(kExportHeights, s.height); break;
+    case kRowSize: s.height = step_in(video_export::kHeights, s.height); break;
     case kRowAspect: s.wide = !s.wide; break;
-    case kRowShutter: s.shutter = std::clamp(s.shutter + dir * kShutterStep, 0, 180); break;
+    case kRowShutter: s.shutter = step_in(video_export::kShutterChoices, s.shutter); break;
     case kRowSamples: s.samples = step_in(kSampleChoices, s.samples); break;
     case kRowReflections: s.reflections = step_in(kReflectionChoices, s.reflections); break;
     case kRowSound: s.sound = !s.sound; break;
@@ -465,21 +462,25 @@ void RaceScreen::begin_export_render(const race::PhotoSample& sample) {
         const race::PhotoView v = race::photo_view_between(e.prev.eye, e.prev.view, e.pose.eye, e.pose.view, f);
         camera_.set_pose({v.eye, v.view, e.prev.fovy + (e.pose.fovy - e.prev.fovy) * f});
     }
-    // The replay's depth of field, by its own rules but through the lens (the post pass's is off
-    // meanwhile: apply_depth_of_field): where GT3 draws it, this render through its point of the
-    // course's aperture (Env0's f-number and film; the focal length from this shot's zoom), the
-    // plane at the camera's focus (no nearer than Env0's) kept in place by the projection's shear.
-    if (replay_dof_on() && (sample.lens_x != 0 || sample.lens_y != 0)) {
-        const SunParams& env = sun_.params();
-        const float aspect = frame_rect_.w > 0 && frame_rect_.h > 0 ? frame_rect_.w / frame_rect_.h : 16.0f / 9.0f;
-        const float proj_y = camera_.projection(aspect).at(1, 1);
-        const float r = race::replay_dof_aperture_radius(env.dof_focal_mm, env.dof_f_number, proj_y);
-        const float focus = std::max(camera_.focus(), env.dof_min_focus);
-        const CameraRig::Pose p = camera_.pose();
-        const race::PhotoLens lens = race::photo_lens(p.eye, p.view, sample.lens_x * r, sample.lens_y * r, focus);
-        camera_.set_pose({lens.eye, lens.view, p.fovy});
-        photo_shear_ = lens.shear;
-    }
+    apply_replay_lens(sample);
+}
+
+// The replay's depth of field, by its own rules but through the lens (the post pass's is off
+// meanwhile: apply_depth_of_field): where GT3 draws it, this render through its point of the
+// course's aperture (Env0's f-number and film; the focal length from this shot's zoom), the plane
+// at the camera's focus (no nearer than Env0's) kept in place by the projection's shear. (The
+// video export's renders and Super Sampled PS2's.)
+void RaceScreen::apply_replay_lens(const race::PhotoSample& sample) {
+    if (!replay_dof_on() || (sample.lens_x == 0 && sample.lens_y == 0)) return;
+    const SunParams& env = sun_.params();
+    const float aspect = frame_rect_.w > 0 && frame_rect_.h > 0 ? frame_rect_.w / frame_rect_.h : 16.0f / 9.0f;
+    const float proj_y = camera_.projection(aspect).at(1, 1);
+    const float r = race::replay_dof_aperture_radius(env.dof_focal_mm, env.dof_f_number, proj_y);
+    const float focus = std::max(camera_.focus(), env.dof_min_focus);
+    const CameraRig::Pose p = camera_.pose();
+    const race::PhotoLens lens = race::photo_lens(p.eye, p.view, sample.lens_x * r, sample.lens_y * r, focus);
+    camera_.set_pose({lens.eye, lens.view, p.fovy});
+    photo_shear_ = lens.shear;
 }
 
 void RaceScreen::end_export_render() {

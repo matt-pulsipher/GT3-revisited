@@ -3,7 +3,7 @@
 // Discord status (issue 233; README "Discord"): "Playing GT3 Revisited" on the player's Discord
 // profile with what they are doing, e.g. "Arcade · Tsukuba Circuit" / "Mazda RX-7 Type RS · Lap 2/5".
 //
-// Off unless the player turns it on (Settings -> Online, [discord] status = on). The text comes
+// Off unless the player turns it on (Settings -> General, [discord] status = on). The text comes
 // from the top screen (Screen::presence; the screen below answers when the top one does not),
 // asked about once a second. The elapsed time is the session's: from when the status starts
 // (launch, or turning it on) until another disc is opened from the library. The client

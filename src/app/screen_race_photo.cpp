@@ -446,7 +446,7 @@ bool RaceScreen::photo_legend_shown() const {
     return !finished || photo_input_idle_ < kLegendIdleHide;
 }
 
-bool RaceScreen::spin_blur_on() const { return !(photo_ && photo_->still()) && !export_; }
+bool RaceScreen::spin_blur_on() const { return !(photo_ && photo_->still()) && !export_ && !ss_active(); }
 
 std::vector<std::string> RaceScreen::photo_menu_values() const {
     return {race::photo_follow_name(photo_->follow()), shutter_name(photo_->shutter()), fstop_name(photo_fstop_),

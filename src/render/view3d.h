@@ -219,6 +219,10 @@ struct DrawOptions {
     // drawn as Off).
     enum class Accumulate : u8 { Off, Add, Show };
     Accumulate accumulate = Accumulate::Off;
+    // Add only (ours, Super Sampled PS2): the picture joins the mean and nothing else: the mean is
+    // not written back to be shown, no last picture is kept and nothing goes to the 2D renderer
+    // (a later Add of the frame, not quiet, shows the mean).
+    bool accumulate_quiet = false;
 };
 
 // The grade pass's arithmetic on one 8-bit pixel: model.frag's gt3_grade on the CPU (tests).
@@ -638,7 +642,7 @@ private:
     SDL_GPUTexture* accum_ = nullptr;
     int accum_count_ = 0, accum_w_ = 0, accum_h_ = 0;
     bool ensure_accum();
-    bool add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
+    bool add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool show = true); // (show: the mean into color_)
     bool show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
     // The end of a draw: the capture, the halving blit, the submit and the composite into the 2D frame.
     void present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOptions& opt, SDL_GPUCommandBuffer* cmd, int pw,
@@ -669,10 +673,12 @@ private:
     void release_dof_levels();
     DrawStats stats_;
     SDL_GPUTexture* cube_ = nullptr;      // environment cube (6 layers)
-    // Multisampled colour, one per face (resolved into cube_'s layer): SDL 3.4's Vulkan backend
-    // keys its framebuffer cache by the resolve texture's layer 0 whatever resolve_layer is, so
-    // faces sharing one target got another face's framebuffer and resolved into the wrong layer.
-    SDL_GPUTexture* cube_msaa_[6] = {};
+    // Multisampled colour, shared by the six faces (each cleared): every face resolves into the
+    // 2D cube_resolve_ and is copied into its cube_ layer from there. (Resolving straight into a
+    // cube layer needed a target per face - SDL 3.4's Vulkan framebuffer cache ignores
+    // resolve_layer - and flickered on an Adreno 650.)
+    SDL_GPUTexture* cube_msaa_ = nullptr;
+    SDL_GPUTexture* cube_resolve_ = nullptr;
     SDL_GPUTexture* cube_depth_ = nullptr;
     int cube_size_ = 0, cube_samples_ = 0;
     SDL_GPUTexture* placeholder_cube_ = nullptr; // 1x1 grey, bound when no cube is given

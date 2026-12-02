@@ -101,6 +101,11 @@ RaceScreen::~RaceScreen() {
     if (loading_own_) SDL_DestroyTexture(loading_own_);
     if (!app_) return;
     finish_video_export(*app_, true); // (a screen gone mid-export: what was written is kept; sound, pacing back)
+    if (ss_drawing_) { // (Super Sampled PS2's holds: 30 frames a second, the render scale, 4:3, MSAA off)
+        app_->set_frame_cap(0), app_->hold_render_scale(false), app_->set_aspect_override(std::nullopt);
+        if (ss_msaa_ > 1 && app_->gpu()) app_->gpu()->set_msaa(ss_msaa_);
+    }
+    if (view_) view_->release_picture_targets(); // (the race's or replay's pictures, Super Sampled PS2's size too: off the GPU now)
     app_->remember_race_scale();
     silence(*app_);
     music_.stop(app_->audio());
@@ -111,6 +116,7 @@ void RaceScreen::update(App& app, double dt) {
     // (the scenery's fades, collect_items; a video exporting: its frame's replay time once, below, not the
     // time the renders take)
     frame_dt_ = export_ ? 0.0 : dt, ++frame_serial_;
+    if (ss_ || ss_drawing_) ss_sync(app);
     // Launched from the menus or online: the loading picture is drawn before each blocking
     // part of the load, the set-up and then the course and cars (menus §6).
     if (!init_) {
@@ -122,7 +128,11 @@ void RaceScreen::update(App& app, double dt) {
         begin(app);
         return;
     }
-    if (launch_failed_) { // the message, then back to the menus with any button
+    if (launch_failed_) { // the message, then back to the menus with any button or a tap
+        if (launch_failed_tap_) {
+            app.pop();
+            return;
+        }
         const MenuInput& m = app.menu();
         for (PadButton b : {PadButton::Cross, PadButton::Circle, PadButton::Triangle, PadButton::Start})
             if (m.pressed(b)) {
@@ -177,6 +187,14 @@ void RaceScreen::update(App& app, double dt) {
 }
 
 void RaceScreen::on_event(App& app, const SDL_Event& e) {
+    if (launch_failed_) { // (a phone has no button to press: a tap or click anywhere returns too, once it has begun here)
+        const bool mouse = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP;
+        if (mouse && e.button.which == SDL_TOUCH_MOUSEID) return; // (the finger's own events count)
+        if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) launch_failed_press_ = true;
+        if ((e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_MOUSE_BUTTON_UP) && launch_failed_press_)
+            launch_failed_tap_ = true;
+        return;
+    }
     if (editor_) { // the camera editor takes the pointer (and the race never pauses)
         if (stage_ == Stage::Drive) editor_->event(e, editor_scene());
         return;
@@ -212,6 +230,7 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
 // Phones: driving touch controls while racing, menu controls otherwise (the quick menus
 // run over the race stage: a GT race's field behind them is not a replay).
 TouchLayout RaceScreen::touch_layout() const {
+    if (launch_failed_) return TouchLayout::Menu; // (the camera editor's race too: its buttons answer the message)
     if (editor_) return TouchLayout::None; // (the editor is tapped and dragged directly)
     if (photo_) return TouchLayout::Photo; // (photo mode: its stick, height buttons and gestures)
     // (A demonstration plays like a replay, the Preview is the computer's: the menu buttons end them.)
@@ -236,7 +255,7 @@ void RaceScreen::render(App& app, Ui& ui) {
         ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 255});
         ui.text_center(ui.height() / 2 - 16, "The race cannot start.", colors::kText);
         ui.text_center(ui.height() / 2, Ui::clip(error_, ui.width() - 40.0f), colors::kDim);
-        ui.footer("Press any button to return");
+        ui.footer(ui.touch() ? "Tap to return" : "Press any button to return");
         return;
     }
     if (stage_ == Stage::Drive) render_drive(app, ui);

@@ -690,6 +690,66 @@ TEST(gtmode_disc_trade) {
     CHECK(guest.state().garage.size() == 1 && guest.state().garage[0].wheel == "some_wheel");
 }
 
+// Settings > General > New cars (issue 252): bought, prize and save-editor cars start with ASM / TCS at Level 0 when
+// the player picks Off; stock (GT3's) by default; a trade keeps the friend's levels. Settings never make a car tuned.
+TEST(gtmode_disc_new_car_aids) {
+    NEED_DATA();
+    struct Reset {
+        ~Reset() { set_new_car_aids({}); }
+    } reset;
+    CHECK(!parse_new_car_aid_off("") && !parse_new_car_aid_off("stock") && parse_new_car_aid_off("OFF"));
+    GtMode guest(data);
+    guest.state().credits = 10000000;
+    CHECK(guest.buy_car("r34_gtr_v_99") == 0); // stock: as GT3 delivers it
+    const GarageCar stock = guest.state().garage[0];
+    CHECK(setting_text(guest, stock, stock, "elec_ascc") == "Level 10");
+    CHECK(setting_text(guest, stock, stock, "elec_tcsc") == "Level 5");
+
+    set_new_car_aids({true, true});
+    GtMode gt(data);
+    gt.state().credits = 10000000;
+    CHECK(gt.buy_car("r34_gtr_v_99") == 0);
+    const GarageCar bought = gt.state().garage[0];
+    CHECK(setting_text(gt, bought, bought, "elec_ascc") == "Level 0");
+    CHECK(setting_text(gt, bought, bought, "elec_tcsc") == "Level 0");
+    // The Setting page's lowest steps: ASM word 1, TCS word 11 of 11 (TCS off). Still a normal car (GT3 reads parts).
+    CHECK(bought.settings.ascc[0] == 1 && bought.settings.tcs == 11);
+    CHECK(!gt.tuned(bought));
+    CHECK(gt.add_prize_car("r34_gtr_v_99", -1, "test") == 0);
+    CHECK(setting_text(gt, gt.state().garage[0], gt.state().garage[0], "elec_tcsc") == "Level 0");
+    CHECK(gt.buy_guest_car(stock) == 0);
+    CHECK(setting_text(gt, gt.state().garage[0], gt.state().garage[0], "elec_ascc") == "Level 10");
+    // Only ASM off: TCS keeps its stock level.
+    set_new_car_aids({true, false});
+    CHECK(gt.add_car("r34_gtr_v_99", 0) == 0);
+    CHECK(setting_text(gt, gt.state().garage[0], gt.state().garage[0], "elec_ascc") == "Level 0");
+    CHECK(setting_text(gt, gt.state().garage[0], gt.state().garage[0], "elec_tcsc") == "Level 5");
+    set_new_car_aids({true, true});
+
+    // Every car: only the two words change, and only where the Setting page has a slider for them.
+    int lowered = 0;
+    for (const data::Car& c : data->db.cars()) {
+        if (gt.add_car(c.label, 0) < 0) continue;
+        const GarageCar& g = gt.state().garage[0];
+        const std::optional<GarageCar> made = gt.make_car(c.label);
+        CHECK(made.has_value());
+        if (!made) break;
+        sim::CarSettings rest = g.settings;
+        rest.ascc[0] = made->settings.ascc[0], rest.tcs = made->settings.tcs;
+        CHECK(std::memcmp(&rest, &made->settings, sizeof rest) == 0);
+        if (slider_enabled(gt, g, "slider_elec_ascc")) CHECK(setting_text(gt, g, g, "elec_ascc") == "Level 0");
+        else CHECK(g.settings.ascc[0] == made->settings.ascc[0]);
+        if (slider_enabled(gt, g, "slider_elec_tcsc")) {
+            CHECK(setting_text(gt, g, g, "elec_tcsc") == "Level 0");
+            ++lowered;
+        } else {
+            CHECK(g.settings.tcs == made->settings.tcs);
+        }
+        gt.remove_car(0);
+    }
+    CHECK(lowered > 0);
+}
+
 TEST(gtmode_disc_tune_shop) {
     NEED_DATA();
     GtMode gt(data);

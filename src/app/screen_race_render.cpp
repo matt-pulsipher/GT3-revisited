@@ -898,6 +898,18 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         }
         rect = f;
     }
+    if (ss_active() && !split) {
+        // Super Sampled PS2: its size (GT3's 640 x 448 or 960 x 720) shown 4:3, the
+        // largest that fits, centred, black round it.
+        const float want = 4.0f / 3.0f;
+        SDL_FRect f = rect;
+        if (rect.w > rect.h * want) f.w = rect.h * want, f.x = rect.x + (rect.w - f.w) / 2;
+        else f.h = rect.w / want, f.y = rect.y + (rect.h - f.h) / 2;
+        ui.fill(0, 0, W, H, Color{0, 0, 0, 255});
+        const SsSize& sz = kSsSizes[ss_->size];
+        o.fixed_width = sz.width, o.fixed_height = sz.height, o.nearest = false;
+        rect = f;
+    }
     if ((export_ || export_setup_) && !split) {
         // The video's frame: its aspect, the largest that fits, centred, black round it; while
         // recording, drawn at the video's own size (scaled to the screen).
@@ -924,22 +936,25 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     // as keep the app frame near kExportFrameMs), so a present held to the display's rate (a GPU
     // without a present mode free of vsync) does not hold each render to it; the screen shows the
     // last. Photo mode and everything else: one.
-    const int passes = export_ ? export_batch() : 1;
+    // Super Sampled PS2: the frame's renders, as many as keep it at about 30 frames a second.
+    const bool ss = ss_active() && !split;
+    const int passes = export_ ? export_batch() : ss ? ss_begin_frame(app) : 1;
     for (int pass = 0; pass < passes; ++pass) {
     // Photo mode's accumulation: this frame's render at its own time while the shutter is open (the
     // cars from photo_car_at, the sparks and ghost by frame_alpha), its view by the photo's mode, its
     // projection nudged by its fraction of a pixel.
     // (The video export builds its frames the same way: screen_race_export.cpp.)
-    const PhotoRender photo = export_ ? export_render() : photo_render();
+    const PhotoRender photo = export_ ? export_render() : ss ? ss_render() : photo_render();
     const bool photo_add = photo.mode == render::DrawOptions::Accumulate::Add;
     if (photo_add && export_) begin_export_render(photo.sample);
+    else if (photo_add && ss) begin_ss_render(photo.sample);
     else if (photo_add) begin_photo_render(photo.sample);
     // The car's reflection map after that: built around the car where this render draws it (and
     // its lamp discs by this render's camera), so in an accumulation the reflections move with the
     // car across the shutter as the course around it does, blurring with it.
     // (The video export: the frame's Reflections setting times a frame, export_env_cube.)
     Uint64 h_e0 = SDL_GetTicksNS();
-    const bool env_cube = photo_add && export_ ? export_env_cube() : update_env_cube();
+    const bool env_cube = photo_add && export_ ? export_env_cube() : photo_add && ss ? ss_env_cube() : update_env_cube();
     if (env_cube) o.env_cube = view_->env_cube(), o.env_gt3_lookup = env_gt3_scene_;
     Uint64 h_e1 = SDL_GetTicksNS();
     hitch::env_ms = double(h_e1 - h_e0) / 1e6;
@@ -980,7 +995,9 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     ov.snapshot = dissolve_.snapshot;
     dissolve_.snapshot = false;
     ov.dissolve = dissolve_.weight();
-    ov.trail = trail_ ? std::floor(128.0f * director_.look().trail_weight()) / 128.0f : 0.0f;
+    // (None under Super Sampled PS2: its shutter is the motion blur, and each render would take
+    // the last frame's picture in again.)
+    ov.trail = trail_ && !ss ? std::floor(128.0f * director_.look().trail_weight()) / 128.0f : 0.0f;
     if (!split) apply_depth_of_field(ov);
     // The passes between the scene and the grade (the glare and lamp glows inside the picture, the
     // heat haze) and the vignette (presentation §L6).
@@ -990,6 +1007,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     add_screen_passes(ov, rect, camera_, sun_v, false, split, &glow);
     ov.guard_near = camera_.gt3_near();
     ov.accumulate = photo.mode;
+    ov.accumulate_quiet = ss && photo_add && !ss_->last; // (Super Sampled PS2: only its last render shows the mean)
     render::Mat4 proj = camera_.projection(rect.w / rect.h);
     if (photo_add) proj = proj * photo_shear_; // (the lens: its plane of focus kept in place)
     if (photo_add && view_->pixel_width() > 0 && view_->pixel_height() > 0) // (clip space: 2 across the picture)
@@ -997,13 +1015,15 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
                                   2.0f * photo.sample.dy / float(view_->pixel_height()), 0}) * proj;
     view_->draw(ui.renderer(), rect, camera_.view(), proj, eye, items_, ov);
     if (photo_add && export_) end_export_render(); // (the frame's own placement and car again)
+    else if (photo_add && ss) end_ss_render();
     else if (photo_add) end_photo_render();   // (the paused moment again)
     if (photo_save_ && photo_ && view_->accumulated() >= race::kPhotoSamples) save_photo(app); // (the mean just drawn)
     remove_wet_road(wet_items); // (the wet road's frame items belong to this view only)
     hitch::draw_ms = double(SDL_GetTicksNS() - h_c1) / 1e6;
     hitch::meshes = view_->stats().meshes_drawn;
+    if (ss && photo_add && !ss_more(hitch::env_ms + hitch::collect_ms + hitch::draw_ms)) break; // (its count drawn)
     // (The export's frame built, or none being built: the next waits for the replay's step.)
-    if (!export_ || !photo_add || export_->advance || export_->failed) break;
+    if (!(export_ || ss) || !photo_add || (export_ && (export_->advance || export_->failed))) break;
     } // (the passes)
     if (!replaying_ && !demo_replay() && !race_preview_ && camera_.shows_mirror() && (!split || horizontal)) // (no mirror in a replay's or demonstration's driver's view)
         draw_mirror(app, ui, rect, o, false, split);
