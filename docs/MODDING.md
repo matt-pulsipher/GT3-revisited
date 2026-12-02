@@ -987,7 +987,7 @@ paint = 0              ; the paint the template was made in: keep it
 - **Online**: other players get your livery when you race them. Only what you
   painted is sent (the parts that still show the template are left out), each
   player's game checks it against its own disc, and it is kept in their mod
-  `downloaded_liveries`. Settings → Online → **Other players' liveries**:
+  `downloaded_liveries`. Settings → General → **Other players' liveries**:
   Download, Ask (the default: a prompt for each one), or Off (their cars show the livery's paint).
 - **Replays** keep the livery while it's installed.
 

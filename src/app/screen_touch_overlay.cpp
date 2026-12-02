@@ -356,10 +356,16 @@ void TouchOverlay::load(const IniDocument& config) {
     if (const char* v = SDL_getenv("GT3R_TOUCH_SHOW"); v && *v == '1') controls_.note_touch();
 }
 
-bool TouchOverlay::event(const SDL_Event& e) {
+bool TouchOverlay::event(const SDL_Event& e, const std::vector<UiRect>& screen_first) {
+    auto screens = [&](float x, float y) {
+        for (const UiRect& r : screen_first)
+            if (r.contains(x, y)) return true;
+        return false;
+    };
     switch (e.type) {
     case SDL_EVENT_FINGER_DOWN:
         if (e.tfinger.touchID == SDL_MOUSE_TOUCHID) return false; // synthesized from a mouse
+        if (screens(e.tfinger.x, e.tfinger.y)) return false;
         return controls_.finger_down(e.tfinger.fingerID, e.tfinger.x, e.tfinger.y, e.tfinger.pressure);
     case SDL_EVENT_FINGER_MOTION:
         if (e.tfinger.touchID != SDL_MOUSE_TOUCHID)
@@ -373,7 +379,7 @@ bool TouchOverlay::event(const SDL_Event& e) {
     // start on a control so the screen underneath doesn't see a click.
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (e.button.which != SDL_TOUCH_MOUSEID) return false;
-        swallow_mouse_ = controls_.hit(e.button.x, e.button.y);
+        swallow_mouse_ = !screens(e.button.x, e.button.y) && controls_.hit(e.button.x, e.button.y);
         return swallow_mouse_;
     case SDL_EVENT_MOUSE_MOTION: return e.motion.which == SDL_TOUCH_MOUSEID && swallow_mouse_;
     case SDL_EVENT_MOUSE_BUTTON_UP:

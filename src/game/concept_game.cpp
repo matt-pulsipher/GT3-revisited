@@ -190,7 +190,9 @@ GarageCar* concept_garage_car(GtMode& gt, const std::string& entry, bool ride) {
     GarageCar* c = find();
     if (!c) {
         std::optional<GarageCar> g = concept_new_car(gt, entry);
-        if (!g || gt.add_garage_car(std::move(*g)) < 0) return nullptr;
+        if (!g) return nullptr;
+        gt.apply_new_car_aids(*g); // (ours: Settings > General > New cars)
+        if (gt.add_garage_car(std::move(*g)) < 0) return nullptr;
         c = find();
     }
     if (c && ride) s.ride = int(c - s.garage.data());

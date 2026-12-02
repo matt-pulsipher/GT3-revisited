@@ -117,7 +117,7 @@ TEST(language_units_money) {
           is_european(Language::SP));
 }
 
-// The player's speed unit (Settings > Display > Speed units) over the language's, in menus
+// The player's speed unit (Settings > General > Speed units) over the language's, in menus
 // (GtData::imperial) and races.
 TEST(speed_unit_preference) {
     CHECK(parse_speed_unit("kmh") == std::optional<bool>(false) && parse_speed_unit(" KM/H ") == std::optional<bool>(false));

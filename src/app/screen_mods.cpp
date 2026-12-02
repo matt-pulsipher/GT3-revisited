@@ -384,12 +384,12 @@ private:
     static constexpr const char* kConvertLabel = "PCSX2 pack";
 
     struct Target {
-        enum Kind { None, Back, Install, Open, Textures, Convert, Livery, Remove, Row, Toggle, Yes, No } kind = None;
+        enum Kind { None, Back, Install, Open, Textures, Convert, Livery, Remove, Row, Toggle, Yes, No, Stop } kind = None;
         int index = 0;
         bool operator==(const Target& o) const { return kind == o.kind && index == o.index; }
     };
     struct Layout {
-        UiRect back, install, open, textures, convert, livery, list, details, remove, yes, no;
+        UiRect back, install, open, textures, convert, livery, list, details, remove, yes, no, stop;
         float bar_bottom = 20, strip_y = 318, row_h = 30;
     };
     struct Confirm {
@@ -419,6 +419,9 @@ private:
             break;
         case Target::Yes: answer(app, true); break;
         case Target::No: answer(app, false); break;
+        case Target::Stop:
+            if (texture_job_) texture_job_->cancel();
+            break;
         case Target::None: break;
         }
     }
@@ -691,7 +694,7 @@ private:
     void render_texture_progress(Ui& ui) {
         ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 150});
         const UiRect& S = ui.safe();
-        const float w = std::min(380.0f, S.w - 40), h = 62;
+        const float w = std::min(380.0f, S.w - 40), h = ui.touch() ? 86.0f : 72.0f; // (Stop's row under the bar)
         const UiRect p{std::floor(S.x + (S.w - w) / 2), std::floor(S.y + (S.h - h) / 2), w, h};
         ui.fill_round(p.x, p.y, p.w, p.h, 6, colors::kPanel);
         ui.frame_round(p.x, p.y, p.w, p.h, 6, 1, colors::kOutline);
@@ -701,7 +704,17 @@ private:
         const float v = texture_job_->progress();
         ui.bar(p.x + 14, p.y + 32, w - 70, 8, v, colors::kAccent);
         ui.text_right(p.right() - 14, p.y + 31, std::to_string(int(v * 100)) + "%", colors::kDim);
-        ui.text(p.x + 14, p.y + 45, texture_job_->cancelled() ? "Stopping..." : ui.touch() ? "" : "{Triangle}: stop", colors::kDim);
+        // (Stop: tapped or clicked; {Triangle} on a pad or keyboard.)
+        const float bw = ui.touch() ? 80.0f : 64.0f, bh = ui.touch() ? 24.0f : 16.0f;
+        lay_.stop = {p.right() - 14 - bw, p.bottom() - bh - 8, bw, bh};
+        const float ty = lay_.stop.y + std::floor((bh - Ui::kChar) / 2);
+        if (texture_job_->cancelled()) {
+            ui.text(p.x + 14, ty, "Stopping...", colors::kDim);
+            lay_.stop = {};
+        } else {
+            if (!ui.touch()) ui.text(p.x + 14, ty, "{Triangle}: stop", colors::kDim);
+            ui.button(lay_.stop, "Stop", false, pressed(Target::Stop), false);
+        }
     }
 
     // --- drawing ---
@@ -727,7 +740,7 @@ private:
         const float lw = std::ceil(Ui::text_width(kLiveryLabel)) + pad;
         l.livery = can_install() ? UiRect{l.textures.x - 6 - lw, l.back.y, lw, l.back.h} : UiRect{};
         const float strip_h = 26, footer_h = touch ? 0.0f : 16.0f;
-        l.strip_y = ui.height() - footer_h - strip_h - (touch ? ui.height() - S.bottom() : 0);
+        l.strip_y = S.bottom() - footer_h - strip_h;
         const float top = l.bar_bottom + 5, split = std::floor(S.x + S.w * 0.5f);
         l.list = {S.x + 6, top, split - S.x - 9, l.strip_y - top - 5};
         l.details = {split + 3, top, S.right() - 6 - split - 3, l.list.h};
@@ -969,7 +982,8 @@ private:
             if (lay_.no.contains(x, y)) return {Target::No};
             return {};
         }
-        if (job_ || texture_job_) return {};
+        if (texture_job_) return lay_.stop.w > 0 && lay_.stop.contains(x, y) ? Target{Target::Stop} : Target{};
+        if (job_) return {};
         if (lay_.back.contains(x, y)) return {Target::Back};
         if (lay_.install.w > 0 && lay_.install.contains(x, y)) return {Target::Install};
         if (lay_.open.w > 0 && lay_.open.contains(x, y)) return {Target::Open};

@@ -32,16 +32,21 @@ class NewLiveryScreen : public Screen {
 public:
     TouchLayout touch_layout() const override { return done_ ? TouchLayout::None : TouchLayout::Menu; }
     bool adaptive_ui() const override { return done_; }
-    bool clickable(float x, float y) const override { return done_ ? hits_.at(x, y) != nullptr : picker_.clickable(x, y); }
+    // (The error page, like the done page, is our own: its footer's back is tapped.)
+    bool own_page() const { return done_ || !error_.empty(); }
+    bool clickable(float x, float y) const override { return own_page() ? hits_.at(x, y) != nullptr : picker_.clickable(x, y); }
     void on_event(App&, const SDL_Event& e) override {
-        if (done_) pointer_.event(e);
+        if (own_page()) pointer_.event(e);
         else picker_.event(e);
     }
 
     void update(App& app, double) override {
         if (!init_) init(app);
         if (!error_.empty() && !done_) {
-            if (app.menu().pressed(PadButton::Triangle) || app.menu().pressed(PadButton::Circle)) app.pop();
+            bool back = app.menu().pressed(PadButton::Triangle) || app.menu().pressed(PadButton::Circle);
+            for (const PointerInput::Action& a : pointer_.take())
+                if (a.kind == PointerInput::Action::Kind::Click && hits_.at(a.x, a.y)) back = true;
+            if (back) app.pop();
             return;
         }
         if (!done_) {

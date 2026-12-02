@@ -255,6 +255,12 @@ of 0.5, 0.75 and 1.0 (§23).
 
 - **Capacity** 200 cars (`kMaxGarageCars`). A new car (bought, prize or traded) goes to
   the head of the list and gets the next serial number. The ride car stays the same car.
+- **ASM and TCS of a new car.** A bought or prize car comes with its stock settings, as in
+  GT3. Not in the original: Settings → General → New cars (`[game] new_car_asm` /
+  `new_car_tcs`) can start them with ASM or TCS at Level 0, the lowest step of the
+  settings menu (§14), on cars whose part has that slider. Settings never make a car tuned
+  (§8), so it still enters events for normal cars. A traded car keeps its settings. On
+  Gran Turismo Concept the same applies to a class entry's garage car when it is first made.
 - **The first car** in an empty garage becomes the ride car (so does any car added while
   there is no ride car). After buying a car when
   the player already has a ride car, the dealer asks whether to ride the new one; with no
@@ -1175,7 +1181,7 @@ trial with no ranking yet shows its seeded records (§16).
 There are always three rows; a place with no entry shows no name, no time ("--'--.---" in
 the font's long dashes, presentation §D10) and a speed of " 0.0 km/h" (or " 0.0 mph"). A top speed is printed "%4.1f %s", rounded to tenths, in
 the race screens' unit (the game data's, mph on NTSC-U, km/h × 0.62139; the `[race]
-units` setting, Settings → Display → Speed units, overrides it): 200 km/h reads
+units` setting, Settings → General → Speed units, overrides it): 200 km/h reads
 "124.3 mph". The free time trial's list shows each entry's car name in its car column,
 "---" for an entry without a car. The
 quick menu's Records item opens the run's ranking on the records page (a free run: its
