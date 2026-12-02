@@ -429,6 +429,10 @@ struct DrawItem {
     // passes keep their depth, blended ones their blend): course nodes fading in or out as a
     // view's visibility list changes (race::SceneryFade); the ghost car (presentation §G11).
     float fade = 1.0f;
+    // With MSAA (and sample masks: not OpenGL ES): instead of fade's dither, the item writes half of each pixel's
+    // samples, 1 the even ones, 2 the odd ones (model.frag's HALF_SAMPLES variant), depth test and writes kept: the
+    // ghost car, as GT3's every other row (presentation §G11). 0: off.
+    u8 half_samples = 0;
 };
 
 // GT3's far plane (DrawOptions::far_clip) as an item's depth from the eye: 1 / (modelview_scale x

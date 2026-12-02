@@ -31,6 +31,7 @@ DebugPreset read_preset() {
         else if (k == "auto") p.autodrive = v != "0";
         else if (k == "mt") p.manual = v != "0";
         else if (k == "warp") p.warp = std::atof(v.c_str());
+        else if (k == "retry") p.retry = std::atof(v.c_str());
         else if (k == "quit") p.quit = std::atof(v.c_str());
         else if (k == "leave") p.leave = std::atof(v.c_str());
         else if (k == "place") p.place = std::atoi(v.c_str());

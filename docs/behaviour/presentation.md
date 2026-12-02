@@ -2027,9 +2027,13 @@ difference is SCANMSK: the ghost's draws touch only every other row of the
 takes each of its 224 lines from two rows ((1, 2, 1) / 4 over three rows), so
 the ghost there is half the picture's colour and half what lies behind it: a
 50 % ghost, with no blending inside it (its own hidden faces stay hidden;
-nothing of one panel shows through another). Ours: the ghost's items drawn
-through the 4 x 4 ordered dither at half their pixels (`DrawItem::fade` 0.5),
-the wheels as any car's not followed by the camera, without the showroom
+nothing of one panel shows through another). Ours: with MSAA, the ghost's
+items drawn, depth and all, into half of each pixel's samples, the halves
+swapped each frame as GT3 swaps its rows (`DrawItem::half_samples`, the
+`model_frag_half` shader's sample mask), which resolves to the same even 50 %
+with no pattern; without MSAA (and on OpenGL ES, which has no sample masks),
+half its pixels through the 4 x 4 ordered dither (`DrawItem::fade` 0.5). The
+wheels are drawn as any car's not followed by the camera, without the showroom
 rims' turned copies (`CarLook::spin_copies`).
 
 **License tests, time trials, machine tests: the best run.** The ghost is a whole

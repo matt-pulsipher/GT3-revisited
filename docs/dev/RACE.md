@@ -289,8 +289,8 @@ SDL's trigger rumble does nothing there.
   fixed take an eye offset from the driver's eye (point 0); every anchor a yaw / pitch / roll
   (the editor's Tilt). `body_roll` is the share of the body's roll the view rolls with, the rest
   levelled out (the car anchors; follow is already level). A vertical field of view, whether
-  the car is drawn (hidden: `onboard()`, `hides_car()`; shown fades it out over 0.25 s, as the
-  ghost car is drawn translucent, while the eye is over the body's footprint, near it and with
+  the car is drawn (hidden: `onboard()`, `hides_car()`; shown fades it out over 0.25 s, drawn
+  translucent, while the eye is over the body's footprint, near it and with
   body behind it, looking back across it: `body_blocks_view()`, the box from the hood profile or
   the setup, `RaceScreen::own_car_fade`; fully faded it is not drawn), the HUD layout (`incar_hud()`) and a rear-view
   mirror with its own place and size (`mirror_rect`). The mirror always looks back from the
@@ -1863,6 +1863,7 @@ GT3R_RACE="course=trialmt,car=r34_gtr_v_99,cam=0,auto=1,warp=20" \
 | `sheen=0` | disable the road sheen passes |
 | `quit=N` | exit after N seconds (frame-time logging) |
 | `watch=1`, `rwarp=N` | after `warp`, play the run back (and skip N s into it); `rwarp` also skips into the replay that follows a run |
+| `retry=N` | the quick menu's scripted STARTs after the first run start with the player's car standing (no autopilot, no `script=`), warp N s instead of `warp` and restore `cam`: a solo run's retry against the first run's ghost (e.g. `GT3R_QUICKRACE="event=M400,car=escudo_pikespeak_00,start" GT3R_RACE="script=thr:1@0,qm=start+start,warp=25,retry=0,rwarp=40,cam=0" GT3R_SHOT_FRAME=943`) |
 | `save=1` | save the run's replay after `warp` |
 | `replay=<file>|last` | watch a saved replay |
 | `ghost=0`, `music=0` | no ghost / no race music |

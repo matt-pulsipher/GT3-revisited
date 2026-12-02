@@ -394,12 +394,15 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         ghost_look.wheels = wheel_view_, ghost_look.wheel_track = &ghost_wheel_track_;
         ghost_look.spin_copies = false;
         car_visual_->add_items(items_, gs, su, eye, ghost_look);
+        const u8 half = u8(1 + (frame_serial_ & 1)); // which half of each pixel's samples: swapped each frame
         // GT3 draws the ghost car whole, with every pass the player's car has (shadow, body with its depth, glass, the
         // reflection passes, wheels), on every other row of its 640 x 448 frame (GS SCANMSK, the rows' parity swapped
         // each frame); the field it shows takes each line from two rows, so the ghost is half the picture's colour
         // there, and its own hidden faces stay hidden. Ours: half its pixels, by the ordered dither.
         constexpr float kGhostShare = 0.5f;
-        for (size_t i = first; i < items_.size(); ++i) items_[i].fade = kGhostShare;
+        // With MSAA: half of each pixel's samples instead (DrawItem::half_samples), the halves swapped each frame as GT3
+        // swaps its rows; the dither is what draws without (View3D falls back to it).
+        for (size_t i = first; i < items_.size(); ++i) items_[i].fade = kGhostShare, items_[i].half_samples = half;
     };
     if (live_ghost && exact_field() && (whole_run_ghost() || (lap_ghost() && track_->lap_started())) &&
         exact_ghost(*exact_field(), frame_alpha(), gs, &ghost_setup)) {

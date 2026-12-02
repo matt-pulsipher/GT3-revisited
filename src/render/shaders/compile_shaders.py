@@ -31,7 +31,7 @@ OUT = HERE / "generated"
 # the same with the GS's filter (PipelineKey::gs_filter), model_frag_resample the depth of field's
 # pictures (PipelineKey::resample), model_frag_fx with its rare sampling (PipelineKey::fx); the
 # _copy shaders draw the modelled rims' turned copies (DrawItem::spin_turn; OpenGL ES 3.0 has no
-# sample masks).
+# sample masks); model_frag_half draws into half of each pixel's samples (DrawItem::half_samples, the ghost car).
 SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert", ["CLIPPED"], []),
            ("model_frag", "model.frag", [], []), ("model_frag_plain", "model.frag", ["PLAIN"], []),
            ("model_frag_filter", "model.frag", ["PLAIN", "GS_FILTER"], []),
@@ -39,6 +39,7 @@ SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert
            ("model_frag_fx", "model.frag", ["FX"], []),
            ("model_vert_copy", "model.vert", ["SPIN_COPIES"], []),
            ("model_frag_copy", "model.frag", ["SPIN_COPIES", "FX"], ["NO_SAMPLE_MASK"]),
+           ("model_frag_half", "model.frag", ["HALF_SAMPLES", "FX"], ["NO_SAMPLE_MASK"]),
            ("no_color_frag", "no_color.frag", [], []),
            ("present_vert", "present.vert", [], []), ("present_frag", "present.frag", [], []),
            ("gamma_vert", "gamma.vert", [], []), ("gamma_frag", "gamma.frag", [], [])]

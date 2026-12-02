@@ -135,6 +135,10 @@ struct DebugPreset {
     bool gt_result = false;  // gtq=1: the GT-mode result quick menu (screenshots)
     bool watch = false, save = false, ghost = true, music = true;
     double warp = 0, quit = 0, rwarp = 0;
+    // retry=<s>: the quick menu's scripted STARTs after the first run start with the player's car standing (no
+    // autopilot, no script=) and warp these seconds instead of `warp` (a solo run's retry against the first run's ghost).
+    double retry = -1;
+    int scripted_starts = 0;
     bool demo_drive = false; // tests: the player's run driven by the disc's demo inputs (judged as a real run)
     double leave = 0; // tests: back to the menus this many seconds after the finish (posts the result)
     int place = 0;    // tests: a finished race is reported with this finishing position (the prize pages after a real race)
