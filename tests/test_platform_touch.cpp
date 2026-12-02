@@ -590,6 +590,32 @@ TEST(touch_footer_action_before_controls) {
     SDL_DestroySurface(surface);
 }
 
+// A page that never reads L1 / R1 / SELECT / START leaves the menu layout's top row out; its lists end above the
+// d-pad and face buttons while they show, and run to the bottom while they are hidden.
+TEST(touch_menu_top_row_and_list_rows) {
+    TouchOverlay overlay;
+    TouchControls& t = overlay.controls();
+    t.set_layout(TouchLayout::Menu);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::L1) != nullptr);
+    CHECK(overlay.fit_rows(4, 636, 26, 12, 24) == 24); // hidden until touched: every row
+    t.finger_down(9, 320, 180, 1.0f);
+    t.finger_up(9);
+    const Widget l1 = *find_widget(t, Widget::Kind::Button, PadButton::L1);
+    CHECK(t.hit(l1.x + l1.w / 2, l1.y + l1.h / 2));
+    t.set_menu_top_row(false);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::L1) == nullptr);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::Start) == nullptr);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::Cross) != nullptr);
+    CHECK(!t.hit(l1.x + l1.w / 2, l1.y + l1.h / 2));
+    const Widget pad = *find_widget(t, Widget::Kind::DPad);
+    const int rows = overlay.fit_rows(4, 636, 26, 12, 24);
+    CHECK(rows < 24 && rows > 10);
+    CHECK(26 + rows * 12.0f <= pad.y); // the last row ends above the d-pad
+    CHECK(overlay.fit_rows(250, 400, 26, 12, 24) == 24); // a column between the controls keeps them all
+    t.set_menu_top_row(true);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::L1) != nullptr);
+}
+
 TEST(touch_left_handed_mirrors) {
     TouchConfig cfg;
     cfg.steering = TouchConfig::Steering::Drag;

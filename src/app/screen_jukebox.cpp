@@ -15,6 +15,8 @@ namespace {
 
 class JukeboxScreen : public Screen {
 public:
+    bool touch_top_row() const override { return false; } // (no L1 / R1 / SELECT / START here)
+
     void update(App& app, double) override {
         if (!loaded_) load(app);
         const MenuInput& m = app.menu();
@@ -54,9 +56,10 @@ public:
             ui.text_center(150, error_.empty() ? "No tracks found" : error_, colors::kBad);
         }
         int n = int(tracks_.size());
-        int first = xr_list_.first(0, sel_, kRows, ui.list_window(n, sel_, kRows));
-        xr_list_.rows(0, first, std::min(kRows, n - first), 4, Ui::kWidth - 4, 26, 12);
-        for (int i = 0; i < kRows && first + i < n; ++i) {
+        const int rows = app.touch().fit_rows(4, Ui::kWidth - 4, 26, 12, kRows); // (above the on-screen controls)
+        int first = xr_list_.first(0, sel_, rows, ui.list_window(n, sel_, rows));
+        xr_list_.rows(0, first, std::min(rows, n - first), 4, Ui::kWidth - 4, 26, 12);
+        for (int i = 0; i < rows && first + i < n; ++i) {
             int idx = first + i;
             const Track& t = tracks_[idx];
             float y = 28 + i * 12.0f;
@@ -71,6 +74,9 @@ public:
             ui.text(408, y, artist, colors::kDim);
         }
         if (playing_ >= 0) {
+            // Between the on-screen controls when they show.
+            const TouchRect sa = app.touch().safe_area();
+            const float x0 = std::max(10.0f, sa.x + 6), x1 = std::min(Ui::kWidth - 10.0f, sa.x + sa.w - 6);
             double pos = app.audio().music_position(), len = app.audio().music_length();
             char t[64];
             if (tracks_[playing_].sequence >= 0 && app.audio().replaced_sequence() < 0) {
@@ -78,12 +84,12 @@ public:
                 int loops = app.audio().sequencer().loops_completed();
                 std::snprintf(t, sizeof(t), "%d:%02d  loop %d:%02d  x%d  %d voices", int(pos) / 60, int(pos) % 60,
                               int(len) / 60, int(len) % 60, loops, app.audio().voices().active_voices());
-                ui.text_right(Ui::kWidth - 10, Ui::kHeight - 31, t, colors::kDim);
+                ui.text_right(x1, Ui::kHeight - 31, t, colors::kDim);
             } else {
                 std::snprintf(t, sizeof(t), "%d:%02d / %d:%02d", int(pos) / 60, int(pos) % 60, int(len) / 60,
                               int(len) % 60);
-                ui.bar(10, Ui::kHeight - 30, Ui::kWidth - 120, 6, len > 0 ? float(pos / len) : 0.0f, colors::kAccent);
-                ui.text_right(Ui::kWidth - 10, Ui::kHeight - 31, t, colors::kDim);
+                ui.bar(x0, Ui::kHeight - 30, x1 - x0 - 100, 6, len > 0 ? float(pos / len) : 0.0f, colors::kAccent);
+                ui.text_right(x1, Ui::kHeight - 31, t, colors::kDim);
             }
         }
         ui.footer("{Cross}: play  {Circle}: stop  {Left/Right}: volume  {Square}: reverb  {Triangle}: back");

@@ -172,6 +172,9 @@ public:
     void configure(const TouchConfig& cfg);
     const TouchConfig& config() const { return cfg_; }
     void set_layout(TouchLayout layout);
+    // Ours: the menu layout's top row (L1, R1, SELECT, START), shown by default. A page that never
+    // reads those buttons leaves it out, so it keeps off the page's title and first rows.
+    void set_menu_top_row(bool shown);
     // The whole window in UI units; extends past 0..kWidth / 0..kHeight where
     // the game area is letterboxed. Controls anchor to its edges, so they sit
     // in the side bars of wide phones. Default: the game area itself.
@@ -309,6 +312,7 @@ private:
     TouchGesture gesture_;
     bool photo_menu_ = false;
     std::vector<std::string> photo_values_;
+    bool menu_top_row_ = true; // set_menu_top_row
     int extra_control_ = -1; // set_extra_button
     std::string extra_label_;
 };

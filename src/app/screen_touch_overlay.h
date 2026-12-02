@@ -49,6 +49,18 @@ public:
     std::vector<TouchRect> control_bounds() const { return controls_.control_bounds(); }
     // A screen's own button moved up clear of the visible controls (TouchControls::clear_above).
     TouchRect clear_above(TouchRect r) const { return controls_.clear_above(r); }
+    // How far down a list in the columns x0..x1 may run, at most to `bottom`, and stay clear of the
+    // visible controls (UI units): `bottom` while they are hidden.
+    float clear_bottom(float x0, float x1, float bottom) const {
+        return controls_.clear_above({x0, bottom - 1, x1 - x0, 1}).y + 1;
+    }
+    // How many of a list's `rows` rows (`pitch` apart from `top`, in the columns x0..x1) to show,
+    // clear of the visible controls; at least one.
+    int fit_rows(float x0, float x1, float top, float pitch, int rows) const {
+        const float bottom = clear_bottom(x0, x1, top + float(rows) * pitch);
+        while (rows > 1 && top + float(rows) * pitch > bottom) --rows;
+        return rows;
+    }
     // The layout editor: lays `c` out on the window's edges and cutouts as render() does the
     // overlay, then calls draw(dx, dy) with the renderer drawing in UI units across the
     // whole window, letterbox bars included: UI point (x, y) is drawn at (x + dx, y + dy).

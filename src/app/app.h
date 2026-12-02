@@ -47,6 +47,9 @@ public:
     // On-screen touch controls for this screen (phones/tablets): menu
     // navigation by default; screens that drive a car return Driving.
     virtual TouchLayout touch_layout() const { return TouchLayout::Menu; }
+    // Ours: the menu layout's L1 / R1 / SELECT / START (TouchControls::set_menu_top_row). Pages that
+    // never read them return false.
+    virtual bool touch_top_row() const { return true; }
     // Ours: the controls fade out while nobody touches them (TouchControls::set_fade): a race
     // that is only watched (replays, demonstrations).
     virtual bool touch_fades() const { return false; }
