@@ -665,10 +665,12 @@ private:
     void release_dof_levels();
     DrawStats stats_;
     SDL_GPUTexture* cube_ = nullptr;      // environment cube (6 layers)
-    // Multisampled colour, one per face (resolved into cube_'s layer): SDL 3.4's Vulkan backend
-    // keys its framebuffer cache by the resolve texture's layer 0 whatever resolve_layer is, so
-    // faces sharing one target got another face's framebuffer and resolved into the wrong layer.
-    SDL_GPUTexture* cube_msaa_[6] = {};
+    // Multisampled colour, shared by the six faces (each cleared): every face resolves into the
+    // 2D cube_resolve_ and is copied into its cube_ layer from there. (Resolving straight into a
+    // cube layer needed a target per face - SDL 3.4's Vulkan framebuffer cache ignores
+    // resolve_layer - and flickered on an Adreno 650.)
+    SDL_GPUTexture* cube_msaa_ = nullptr;
+    SDL_GPUTexture* cube_resolve_ = nullptr;
     SDL_GPUTexture* cube_depth_ = nullptr;
     int cube_size_ = 0, cube_samples_ = 0;
     SDL_GPUTexture* placeholder_cube_ = nullptr; // 1x1 grey, bound when no cube is given

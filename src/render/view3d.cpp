@@ -2530,8 +2530,7 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
 
 void View3D::release_cube() {
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&cube_, &cube_depth_, &cube_msaa_[0], &cube_msaa_[1], &cube_msaa_[2], &cube_msaa_[3],
-                               &cube_msaa_[4], &cube_msaa_[5]}) {
+    for (SDL_GPUTexture** t : {&cube_, &cube_depth_, &cube_resolve_, &cube_msaa_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
@@ -2555,9 +2554,14 @@ bool View3D::ensure_cube(int size) {
     ti.layer_count_or_depth = 1;
     bool msaa_ok = true;
     if (ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1) {
+        // A plain 2D target the faces resolve into, copied into the cube's layers after: an MSAA
+        // resolve straight into a cube layer flickered on an Adreno 650 (Galaxy Tab S7). Only a
+        // resolve target and copy source, so no sampler usage.
         ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        cube_resolve_ = SDL_CreateGPUTexture(dev, &ti);
         ti.sample_count = ctx_.sample_count();
-        for (SDL_GPUTexture*& t : cube_msaa_) msaa_ok = (t = SDL_CreateGPUTexture(dev, &ti)) && msaa_ok;
+        cube_msaa_ = SDL_CreateGPUTexture(dev, &ti);
+        msaa_ok = cube_resolve_ && cube_msaa_;
     }
     ti.format = ctx_.depth_format();
     ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
@@ -2595,25 +2599,30 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
     // it (SDL_GPU: overwriting a texture a pending command references is undefined), at its first
     // face only - cycling undefines the whole cube. A partial refresh keeps the other faces.
     bool cycle = (faces & 0x3Fu) == 0x3Fu;
+    // The MSAA target and the 2D resolve target cycle at the first face drawn only: the previous
+    // frame may still use them, but within this command buffer SDL orders each face's resolve
+    // and copy before the next face's pass, so cycling every face only added backing textures.
+    bool first = true;
     for (int f = 0; f < 6; ++f) {
         if (!(faces & (1u << f))) continue;
         SDL_GPUColorTargetInfo ct{};
         ct.clear_color = {opt.clear[0], opt.clear[1], opt.clear[2], 1.0f};
         ct.load_op = SDL_GPU_LOADOP_CLEAR;
-        if (cube_msaa_[f]) {
-            ct.texture = cube_msaa_[f];
+        const bool resolve = cube_msaa_ != nullptr;
+        if (resolve) { // resolved into the plain 2D target, then copied into the cube's layer below
+            ct.texture = cube_msaa_;
             ct.store_op = SDL_GPU_STOREOP_RESOLVE;
-            ct.resolve_texture = cube_;
-            ct.resolve_layer = u32(f);
-            ct.cycle = true;
-            ct.cycle_resolve_texture = cycle;
+            ct.resolve_texture = cube_resolve_;
+            ct.cycle = first;
+            ct.cycle_resolve_texture = first;
         } else {
             ct.texture = cube_;
             ct.layer_or_depth_plane = u32(f);
             ct.store_op = SDL_GPU_STOREOP_STORE;
             ct.cycle = cycle;
         }
-        cycle = false;
+        const bool cycle_cube = cycle;
+        cycle = first = false;
         SDL_GPUDepthStencilTargetInfo dt{};
         dt.texture = cube_depth_;
         dt.clear_depth = kFarDepth;
@@ -2625,6 +2634,15 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
         encode(cmd, pass, look_at(pos, pos + kDir[f], kUp[f]), proj, pos, items, o);
         SDL_EndGPURenderPass(pass);
+        if (resolve) { // the face into its layer (the cube cycled at the first, as above)
+            SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTextureLocation src{}, dst{};
+            src.texture = cube_resolve_;
+            dst.texture = cube_;
+            dst.layer = u32(f);
+            SDL_CopyGPUTextureToTexture(cp, &src, &dst, u32(cube_size_), u32(cube_size_), 1, cycle_cube);
+            SDL_EndGPUCopyPass(cp);
+        }
     }
     SDL_SubmitGPUCommandBuffer(cmd);
     stats_ = keep;
