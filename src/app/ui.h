@@ -134,6 +134,11 @@ public:
     void button(const UiRect& r, std::string_view label, bool focused, bool pressed, bool primary = false);
     // The VR controller's pointer (App::xr_pointer), for the buttons' and tabs' hover look.
     void set_pointer(bool on, float x, float y) { pointer_on_ = on, pointer_x_ = x, pointer_y_ = y; }
+    // A button of the screen's own that a finger reaches before the on-screen touch controls
+    // drawn over it (the footer's actions: "back" at the bottom right sits under the menu
+    // layout's Cross on 16:9 screens). Kept for the frame; clear() starts over.
+    void touch_first(const UiRect& r) { touch_first_.push_back(r); }
+    const std::vector<UiRect>& touch_first() const { return touch_first_; }
     // Thin vertical scroll indicator for a list `view` showing `offset`..+view.h of `content` height.
     void scrollbar(const UiRect& view, float content, float offset);
     void fill(float x, float y, float w, float h, Color c);
@@ -166,6 +171,7 @@ private:
     bool touch_ = false;
     bool pointer_on_ = false;
     float pointer_x_ = 0, pointer_y_ = 0;
+    std::vector<UiRect> touch_first_;
 };
 
 // `s` split into lines of at most `max_chars` characters at spaces (words

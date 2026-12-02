@@ -4,7 +4,7 @@
 Shaders are authored once in Vulkan GLSL (model.vert, model.frag) and
 compiled offline (model.vert twice: model_clip_vert with CLIPPED defined):
 
-    GLSL --glslangValidator--> SPIR-V --spirv-opt -O--> SPIR-V (Vulkan: Linux, Android, Windows)
+    GLSL --glslangValidator--> SPIR-V --spirv-opt (-O less redundancy elimination)--> SPIR-V (Vulkan: Linux, Android, Windows)
     SPIR-V --spirv-cross-----> MSL      (Metal: macOS, iOS)
     SPIR-V --spirv-cross-----> GLSL ES 3.00 (OpenGL ES 3.0: render/gpu_gles.*)
 
@@ -84,6 +84,29 @@ def gles(spv: str, vertex: bool):
     return src, block_names, sampler_names
 
 
+# spirv-opt -O's passes (SPIRV-Tools 2025.1, `spirv-opt -O --print-all`), less
+# --redundancy-elimination (its steps 22 and 41): the code it leaves, an Adreno 650 driver
+# (Galaxy Tab S7, Vulkan) compiled wrong, the normals in model.frag off across whole triangles of
+# a car (its reflection in patches; an Adreno 750 is fine). Found by running the first n passes.
+# Keep the list: going back to -O brings the pass back. (SPIRV-Tools 2026.4's -O has
+# --scalar-replacement=0, no size limit, in place of =100; the same code for these shaders.)
+OPT_PASSES = [
+    "--wrap-opkill", "--eliminate-dead-branches", "--merge-return", "--inline-entry-points-exhaustive",
+    "--eliminate-dead-functions", "--eliminate-dead-code-aggressive", "--private-to-local",
+    "--eliminate-local-single-block", "--eliminate-local-single-store", "--eliminate-dead-code-aggressive",
+    "--scalar-replacement=100", "--convert-local-access-chains", "--eliminate-local-single-block",
+    "--eliminate-local-single-store", "--eliminate-dead-code-aggressive", "--ssa-rewrite",
+    "--eliminate-dead-code-aggressive", "--ccp", "--eliminate-dead-code-aggressive", "--loop-unroll",
+    "--eliminate-dead-branches", "--combine-access-chains", "--simplify-instructions",
+    "--scalar-replacement=100", "--convert-local-access-chains", "--eliminate-local-single-block",
+    "--eliminate-local-single-store", "--eliminate-dead-code-aggressive", "--ssa-rewrite",
+    "--eliminate-dead-code-aggressive", "--vector-dce", "--eliminate-dead-inserts", "--eliminate-dead-branches",
+    "--simplify-instructions", "--if-conversion", "--copy-propagate-arrays", "--reduce-load-size",
+    "--eliminate-dead-code-aggressive", "--merge-blocks", "--eliminate-dead-branches", "--merge-blocks",
+    "--simplify-instructions",
+]
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -96,7 +119,7 @@ def main():
             # (Phone drivers do not make up for an unoptimised module: 28 -> 22 ms a frame on an
             # Adreno 619. The MSL and GLSL ES come from the plain module, as readable as before.)
             opt = spv + ".opt"
-            run("spirv-opt", "-O", spv, "-o", opt)
+            run("spirv-opt", *OPT_PASSES, spv, "-o", opt)
             spirv = pathlib.Path(opt).read_bytes()
             es_spv = spv
             if es_defines:

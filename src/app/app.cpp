@@ -14,6 +14,7 @@
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
+#include "game/gt_mode.h"
 #include "game/gt_mode_menu.h"
 #include "game/gt_save.h"
 #include "game/save_folder.h"
@@ -187,6 +188,8 @@ bool App::init(int argc, char** argv) {
         if (!save_folder_reachable()) LOG_WARN("The save folder cannot be reached: %s", save_folder().c_str());
     }
     set_speed_unit(parse_speed_unit(config_.get("race", "units").value_or(""))); // menus and races
+    game::set_new_car_aids({game::parse_new_car_aid_off(config_.get("game", "new_car_asm").value_or("")),
+                            game::parse_new_car_aid_off(config_.get("game", "new_car_tcs").value_or(""))});
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"); // mobile: racing is landscape
     // macOS: the menu bar (and the title bar's green button) appears at the top of the screen in
@@ -914,6 +917,7 @@ SDL_AppResult App::iterate() {
     }
 #endif
     pointer_script();
+    touch_.controls().set_menu_top_row(!top || top->touch_top_row());
     touch_.update(dt, touch_layout, !modal && top && top->touch_fades(), *input_);
     input_->update(dt);
 #if GT3R_XR
@@ -1167,7 +1171,8 @@ SDL_AppResult App::event(const SDL_Event& e) {
         updates().dialog_event(*this, local);
         return SDL_APP_CONTINUE;
     }
-    if (touch_.event(local)) return SDL_APP_CONTINUE; // a touch on the on-screen controls
+    static const std::vector<UiRect> kNone;
+    if (touch_.event(local, ui_ ? ui_->touch_first() : kNone)) return SDL_APP_CONTINUE; // a touch on the on-screen controls
     if (!screens_.empty()) screens_.back()->on_event(*this, local);
     return SDL_APP_CONTINUE;
 }
@@ -1227,7 +1232,7 @@ void App::layout_ui(bool adaptive, bool game) {
         const int w = game ? platform::game_width(aspect(), pw, ph) : Ui::kWidth, h = Ui::kHeight;
         if (cur_w != w || cur_h != h || cur_mode != SDL_LOGICAL_PRESENTATION_LETTERBOX)
             SDL_SetRenderLogicalPresentation(renderer_, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-        if (ui_) ui_->set_layout(float(w), float(h), {0, 0, float(w), float(h)}, touch_ui_);
+        if (ui_) ui_->set_layout(float(w), float(h), {0, 0, float(w), float(h)}, finger_ui());
         touch_.controls().set_game_area(float(w), float(h)); // before the screen asks for its safe area
         return;
     }
@@ -1255,7 +1260,7 @@ void App::layout_ui(bool adaptive, bool game) {
     float x1 = std::floor((sa.x + sa.w) * k), y1 = std::floor((sa.y + sa.h) * k);
     x0 = std::clamp(x0, 0.0f, float(lw) / 4), y0 = std::clamp(y0, 0.0f, float(lh) / 4);
     x1 = std::clamp(x1, float(lw) * 3 / 4, float(lw)), y1 = std::clamp(y1, float(lh) * 3 / 4, float(lh));
-    ui_->set_layout(float(lw), float(lh), {x0, y0, x1 - x0, y1 - y0}, touch_ui_);
+    ui_->set_layout(float(lw), float(lh), {x0, y0, x1 - x0, y1 - y0}, finger_ui());
 }
 
 void App::draw_phone_mask() {

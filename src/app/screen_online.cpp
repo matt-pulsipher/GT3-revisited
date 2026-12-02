@@ -193,8 +193,12 @@ public:
         return true;
     }
 
-    // (the game's keyboard is tapped directly: no pad over its keys)
-    TouchLayout touch_layout() const override { return keyboard_open() ? TouchLayout::None : TouchLayout::Menu; }
+    // The pages are tapped directly, as Quick race's; the car and course pickers keep the pad. (The game's
+    // keyboard is tapped directly too: no pad over its keys.)
+    TouchLayout touch_layout() const override {
+        if (keyboard_open()) return TouchLayout::None;
+        return page_ == Page::Cars || page_ == Page::Courses ? TouchLayout::Menu : TouchLayout::None;
+    }
 
     bool clickable(float x, float y) const override { return lobby_clickable(x, y); }
 
@@ -627,7 +631,7 @@ private:
         oc.livery_size = it->second.size;
     }
 
-    // Other players' liveries we lack: Settings -> Online -> Other players' liveries ([online] liveries = show | ask |
+    // Other players' liveries we lack: Settings -> General -> Other players' liveries ([online] liveries = show | ask |
     // off; ask by default) downloads them, asks once per livery, or leaves their cars in the livery's paint.
     static std::string livery_setting(App& app) {
         const std::string v = to_lower(app.config().get("online", "liveries").value_or("ask"));

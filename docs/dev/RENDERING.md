@@ -131,7 +131,7 @@ compiled **offline**. The outputs are committed, so CI and
 the Android Gradle build need no shader tools:
 
 ```
-GLSL --glslangValidator--> SPIR-V --spirv-opt -O--> SPIR-V   (Vulkan)
+GLSL --glslangValidator--> SPIR-V --spirv-opt--> SPIR-V   (Vulkan; -O's passes less redundancy elimination)
 SPIR-V --spirv-cross--msl-> MSL     (Metal, compiled from source at runtime)
 SPIR-V --spirv-cross--es--> GLSL ES 3.00 (OpenGL ES 3.0: gpu_gles.*)
 ```
@@ -166,7 +166,9 @@ most: on Tahiti Maze a Nokia G50 (Adreno 619) took 38.0 ms a frame with one shad
 GS's sums cost little on their own (17.7 ms with them, 16.3 ms without). The SPIR-V goes through
 `spirv-opt -O`, which those drivers do not make up for (28.0 to 22.3 ms for `model_frag` alone,
 19.2 to 17.7 ms with the plain draws apart); the MSL and GLSL ES come from the unoptimised
-module.
+module. `compile_shaders.py` runs `-O`'s passes as a list without `--redundancy-elimination`: an
+Adreno 650 (Galaxy Tab S7) compiled the code it leaves wrong, `model.frag`'s normals off across
+whole triangles.
 
 Binding conventions follow SDL_GPU's rules:
 

@@ -9,6 +9,7 @@
 #include "disc/disc.h"
 #include "game/concept_game.h"
 #include "game/concept_menu.h"
+#include "game/gt_mode.h"
 #include "game/gt_mode_menu.h"
 #include "game/gt_parts.h"
 #include "game/gt_setting.h"
@@ -19,6 +20,7 @@
 #include "vfs/vfs.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 
 using namespace gt3r;
@@ -236,6 +238,64 @@ TEST(concept_disc_settings) {
             game::concept_fit_custom(gt, *gt.state().ride_car());
             CHECK(game::concept_refresh_cars(r) && r.car_parts && *r.car_parts == gt.state().ride_car()->parts);
         }
+    }
+    game::reset_gt_mode_menu_for_tests();
+}
+
+// Settings > General > New cars (issue 252) on Gran Turismo Concept: a class entry's garage car, when the game first
+// makes it, starts with ASM / TCS at Level 0 where its parts have the slider; the entry's new car itself stays as the
+// game builds it (saves compare against it).
+TEST(concept_disc_new_car_aids) {
+    const std::vector<std::string> discs = test::concept_discs();
+    if (discs.empty()) SKIP("needs GT3R_DISC_CONCEPT");
+    struct Reset {
+        ~Reset() { game::set_new_car_aids({}); }
+    } reset;
+    for (const std::string& path : discs) {
+        std::unique_ptr<Disc> disc = Disc::open(path);
+        std::printf("  %s\n", disc->info().serial.c_str());
+        set_env("GT3R_GTMODE_SAVE", (test::temp_dir("concept-aids") / "game.sav").string().c_str());
+        set_env("GT3R_GTMODE_NOSAVE", "1");
+        game::reset_gt_mode_menu_for_tests();
+        game::install_gt_mode_menu();
+        Vfs vfs(&disc->volume());
+        {
+            GameFlow title(vfs_reader(vfs), text::language_code(vfs.language()));
+            title.start();
+            settle(title);
+        }
+        game::GtModeSession* session = game::gt_mode_session();
+        CHECK(session != nullptr && game::concept_active());
+        if (!session || !game::concept_active()) continue;
+        game::GtMode& gt = session->gt();
+        game::set_new_car_aids({true, true});
+        int asm_lowered = 0, tcs_lowered = 0, made = 0;
+        for (const std::string& entry : game::concept_garage_entries(gt)) {
+            const std::optional<game::GarageCar> fresh = game::concept_new_car(gt, entry);
+            game::GarageCar* car = game::concept_garage_car(gt, entry, false);
+            CHECK(fresh.has_value() && car != nullptr);
+            if (!fresh || !car) continue;
+            ++made;
+            if (game::slider_enabled(gt, *car, "slider_elec_ascc")) {
+                CHECK(game::setting_text(gt, *car, *car, "elec_ascc") == "Level 0");
+                asm_lowered += fresh->settings.ascc[0] != car->settings.ascc[0];
+            } else {
+                CHECK(car->settings.ascc[0] == fresh->settings.ascc[0]);
+            }
+            if (game::slider_enabled(gt, *car, "slider_elec_tcsc")) {
+                CHECK(game::setting_text(gt, *car, *car, "elec_tcsc") == "Level 0");
+                tcs_lowered += fresh->settings.tcs != car->settings.tcs;
+            } else {
+                CHECK(car->settings.tcs == fresh->settings.tcs);
+            }
+            sim::CarSettings rest = car->settings;
+            rest.ascc[0] = fresh->settings.ascc[0], rest.tcs = fresh->settings.tcs;
+            CHECK(std::memcmp(&rest, &fresh->settings, sizeof rest) == 0);
+            if (made >= 40) break;
+        }
+        std::printf("    %d cars, ASM lowered on %d, TCS on %d\n", made, asm_lowered, tcs_lowered);
+        CHECK(made > 0);
+        game::set_new_car_aids({});
     }
     game::reset_gt_mode_menu_for_tests();
 }

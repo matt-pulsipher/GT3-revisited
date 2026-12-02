@@ -170,13 +170,13 @@ The game's language decides the rest, as in the original releases:
 | Spanish | `SP` | km/h, km | BHP | kgf·m |
 
 - HP, BHP and CV figures are PS × 0.98619. Weights are kg and sizes mm everywhere.
-- Settings > Display > Speed units (`[race] units`) can pick km/h or mph
+- Settings > General > Speed units (`[race] units`) can pick km/h or mph
   instead, in races and menus (distances follow); the default is the
   language's.
 - In Japanese every price, prize and game-config sum is × 100 (a new GT Mode
   game starts with 1,500,000 Cr.) and record dates read YY/MM/DD.
 - A PAL disc asks for the language at the first start (the disc's own language
-  page); Settings > Disc & saves changes it later. The choice is kept per region in
+  page); Settings > General > Language changes it later. The choice is kept per region in
   `config.ini` (`[gt3menu] lang_eu`). NTSC-U and NTSC-J discs run in their own
   language only, as the originals do.
 - Each region keeps its own GT Mode saves (`saves/` for NTSC-U, `saves/jp/`,

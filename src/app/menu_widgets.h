@@ -13,7 +13,8 @@ namespace gt3r {
 
 // A footer whose actions are buttons: `hint` (the movement keys) at the left, then each action
 // ("Cross: choose") as a button from the right edge, highlighted under the pointer. Their
-// rectangles go to `hits` as `id` with the action's `arg`.
+// rectangles go to `hits` as `id` with the action's `arg`, and a finger on one reaches it before
+// the on-screen touch controls (Ui::touch_first).
 struct FooterAction {
     std::string label;
     int arg = 0;

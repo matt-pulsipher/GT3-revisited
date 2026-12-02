@@ -37,3 +37,34 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
 8. **Check.** A build of the new version with `GT3R_UPDATE_CHECK=1` and an
    isolated data folder (`portable.ini`) logs "Update check: this is x.y.z;
    latest x.y.z"; an older build shows the update dialog.
+
+## Nightly builds
+
+Every day at 08:17 UTC the CI (`.github/workflows/build.yml`, jobs `nightly` and
+`nightly-release`) packages `master` for testers, as the prerelease **nightly**
+(`https://github.com/<owner>/<repo>/releases/tag/nightly`). Nothing to do by hand;
+**Actions → build → Run workflow** with *nightly* makes one at once.
+
+- **Which commit.** The newest `master` commit whose push run of the workflow passed (its
+  tests ran there; the nightly run builds packages only). A night when the nightly already
+  holds it builds nothing.
+- **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged,
+  plus `-nightly.YYYYMMDD`: after 0.9.2 is released, 0.9.3-nightly.20261201
+  (`tools/release/nightly-version.sh` sets it in the CI checkout; never committed). The
+  game, the window, the log and Android's versionName show it. Android's versionCode is
+  that x.y.z's, so a nightly APK installs over the release before it, and the release
+  that matches its x.y.z installs over it.
+- **Files.** The packages under the releases' stable names, `SHA256SUMS` and attestations,
+  replaced only when every package job passed (one failure keeps the previous nightly
+  whole). The tag `nightly` moves to the nightly's commit. Direct links:
+  `.../releases/download/nightly/<name>`. The notes list the commits since the newest
+  release.
+- **Updates.** A prerelease is never `.../releases/latest`, and the relay's versions file
+  names releases only, so released games are never told about a nightly. A nightly is
+  told about the release that passes its x.y.z, by the usual check: x.y.z-nightly counts
+  as older than x.y.z (docs/dev/ONLINE.md "Versions and updates"). It is not told about
+  newer nightlies.
+- **Online.** The relay sees x.y.z: a nightly plays with every game of its x.y, releases
+  and nightlies alike, and min_online applies to it as to a release. A change that breaks
+  online play between versions is the next x.y: bump the minor version in `CMakeLists.txt`
+  when it is merged, so nightlies carrying it race only one another.

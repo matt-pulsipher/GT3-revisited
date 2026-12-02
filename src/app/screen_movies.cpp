@@ -42,6 +42,9 @@ namespace {
 
 class MoviesScreen : public Screen {
 public:
+    // (L1 / R1 and START only while a movie plays)
+    bool touch_top_row() const override { return playing_ >= 0; }
+
     void update(App& app, double) override {
         if (!loaded_) load(app);
         const MenuInput& m = app.menu();
@@ -85,17 +88,18 @@ public:
 
     void on_event(App&, const SDL_Event& e) override { xr_list_.event(e); }
 
-    void render(App&, Ui& ui) override {
+    void render(App& app, Ui& ui) override {
         xr_list_.clear();
         if (playing_ >= 0) return render_playback(ui);
+        rows_ = app.touch().fit_rows(4, Ui::kWidth - 4, 26, 12, kRows); // (above the on-screen controls)
         if (gallery_) return render_gallery(ui);
         ui.header("MOVIE THEATER", std::to_string(files_.size()) + " movies");
         if (files_.empty()) ui.text_center(150, error_.empty() ? "No movies found" : error_, colors::kBad);
         if (!error_.empty() && !files_.empty()) ui.text(10, Ui::kHeight - 44, error_, colors::kBad);
         int n = int(files_.size());
-        int first = xr_list_.first(0, sel_, kRows, ui.list_window(n, sel_, kRows));
-        xr_list_.rows(0, first, std::min(kRows, n - first), 4, Ui::kWidth - 4, 26, 12);
-        for (int i = 0; i < kRows && first + i < n; ++i) {
+        int first = xr_list_.first(0, sel_, rows_, ui.list_window(n, sel_, rows_));
+        xr_list_.rows(0, first, std::min(rows_, n - first), 4, Ui::kWidth - 4, 26, 12);
+        for (int i = 0; i < rows_ && first + i < n; ++i) {
             int idx = first + i;
             float y = 28 + i * 12.0f;
             if (idx == sel_) ui.fill(4, y - 2, Ui::kWidth - 8, 12, colors::kHighlight);
@@ -107,6 +111,7 @@ public:
 
 private:
     static constexpr int kRows = 24;
+    int rows_ = kRows; // the lists' rows shown (fewer above the on-screen controls)
 
     struct MovieFile {
         std::string path, name;
@@ -169,9 +174,9 @@ private:
             ui.text_center(150, "stream/course.ipic not found", colors::kBad);
         } else {
             int n = int(entries.size());
-            int first = xr_list_.first(0, still_sel_, kRows, ui.list_window(n, still_sel_, kRows));
-            xr_list_.rows(0, first, std::min(kRows, n - first), 4, 154, 26, 12);
-            for (int i = 0; i < kRows && first + i < n; ++i) {
+            int first = xr_list_.first(0, still_sel_, rows_, ui.list_window(n, still_sel_, rows_));
+            xr_list_.rows(0, first, std::min(rows_, n - first), 4, 154, 26, 12);
+            for (int i = 0; i < rows_ && first + i < n; ++i) {
                 int idx = first + i;
                 float y = 28 + i * 12.0f;
                 if (idx == still_sel_) ui.fill(4, y - 2, 150, 12, colors::kHighlight);

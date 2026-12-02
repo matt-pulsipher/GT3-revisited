@@ -47,13 +47,16 @@ public:
     // On-screen touch controls for this screen (phones/tablets): menu
     // navigation by default; screens that drive a car return Driving.
     virtual TouchLayout touch_layout() const { return TouchLayout::Menu; }
+    // Ours: the menu layout's L1 / R1 / SELECT / START (TouchControls::set_menu_top_row). Pages that
+    // never read them return false.
+    virtual bool touch_top_row() const { return true; }
     // Ours: the controls fade out while nobody touches them (TouchControls::set_fade): a race
     // that is only watched (replays, demonstrations).
     virtual bool touch_fades() const { return false; }
     // Our own frontend screens (setup, hub, settings) lay out to the whole
     // window instead of the letterboxed 640x360 space: Ui::width()/height()
     // vary, Ui::safe() is the area clear of display cutouts and rounded
-    // corners, and Ui::touch() asks for finger-sized targets (see App::layout_ui).
+    // corners, and Ui::touch() asks for finger-sized targets (see App::layout_ui; App::finger_ui).
     virtual bool adaptive_ui() const { return false; }
     // The game's own screens (its menus, races, movies) lay out to the game area of Settings ->
     // Display -> Aspect ratio (App::aspect): Ui::width() is 640 (16:9), 480 (4:3) or the
@@ -196,6 +199,9 @@ public:
 #endif
     // Phone and tablet sizing: mobile builds, or GT3R_PHONE on the desktop (not in a headset).
     bool touch_ui() const { return touch_ui_; }
+    // Finger-sized targets in our screens (Ui::touch): a touch screen while player 1 has no controller. With one
+    // connected, the rows and buttons keep the desktop's density (the text keeps the touch screen's size).
+    bool finger_ui() const { return touch_ui_ && input_ && input_->kind(0) == DeviceKind::Keyboard; }
     const std::string& data_dir() const { return data_dir_; }
     std::string mods_dir() const { return data_dir_ + "mods"; }
     // The save folder (game/save_folder.h): [saves] folder, by default the user data folder;
@@ -375,11 +381,11 @@ std::unique_ptr<Screen> make_browser_screen(const std::string& open_path = "");
 std::unique_ptr<Screen> make_jukebox_screen();
 std::unique_ptr<Screen> make_mods_screen();
 std::unique_ptr<Screen> make_new_livery_screen(); // a livery template for a car, into a mod (app/screen_new_livery.cpp)
-// Settings; `tab` picks the first page shown (SettingsTab order: 0 Display .. 6 Disc & saves).
+// Settings; `tab` picks the first page shown (SettingsTab order: 0 General .. 7 Disc & saves).
 // `to_game`: opened from the game's menus, which it returns to ("Back to game").
 std::unique_ptr<Screen> make_settings_screen(int tab = 0, bool to_game = false);
-constexpr int kSettingsTabControls = 2;
-constexpr int kSettingsTabDisc = 6;
+constexpr int kSettingsTabControls = 3;
+constexpr int kSettingsTabDisc = 7;
 // Settings -> Touch -> Customize layout: move, resize and hide the on-screen controls. `to_game`:
 // Settings was opened from the game's menus (make_settings_screen's to_game); Triangle then closes
 // this and Settings at once, back to the game (the screen pops itself, then calls it).

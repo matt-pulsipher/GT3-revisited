@@ -6,6 +6,7 @@
 #include "app/app.h"
 #include "app/screen_touch_overlay.h"
 #include "app/ui.h"
+#include "platform/render_scale.h"
 
 #include <algorithm>
 #include <cmath>
@@ -447,7 +448,7 @@ private:
         const float row2 = p.y + 6 + 32 + 6, ty = std::floor(row2 + (32 - Ui::kChar) / 2.0f);
         if (sel_.empty()) {
             ui.text_center_in(p.x, p.w, ty,
-                              ui.touch() ? "Tap a control to edit it. Drag to move, pinch to resize."
+                              ui.touch() || platform::is_mobile() ? "Tap a control to edit it. Drag to move, pinch to resize."
                                          : "Click a control to edit it. Drag to move, scroll to resize.",
                               colors::kDim);
             return;

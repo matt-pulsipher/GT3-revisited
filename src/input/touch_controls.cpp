@@ -264,6 +264,14 @@ void TouchControls::set_extra_button(int control, std::string label) {
     std::erase_if(fingers_, [&](const Finger& f) { return f.widget >= int(widgets_.size()); });
 }
 
+void TouchControls::set_menu_top_row(bool shown) {
+    if (shown == menu_top_row_) return;
+    menu_top_row_ = shown;
+    if (layout_ != TouchLayout::Menu) return;
+    release_all();
+    build_layout();
+}
+
 void TouchControls::set_layout(TouchLayout layout) {
     if (layout == layout_) return;
     layout_ = layout;
@@ -466,10 +474,12 @@ void TouchControls::build_layout() {
         add(button(cx, cy - off, r, PadButton::Triangle, ""), "menu.buttons");
 
         const float bw = 40 * s, bh = 20 * s;
-        add(rect_button(mL, mT, bw, bh, PadButton::L1, "L1"), "menu.l1");
-        add(rect_button(mR - bw, mT, bw, bh, PadButton::R1, "R1"), "menu.r1");
-        add(rect_button(cx_mid - bw - 4, mT, bw, bh, PadButton::Select, "SEL"), "menu.select");
-        add(rect_button(cx_mid + 4, mT, bw, bh, PadButton::Start, "START"), "menu.start");
+        if (menu_top_row_) {
+            add(rect_button(mL, mT, bw, bh, PadButton::L1, "L1"), "menu.l1");
+            add(rect_button(mR - bw, mT, bw, bh, PadButton::R1, "R1"), "menu.r1");
+            add(rect_button(cx_mid - bw - 4, mT, bw, bh, PadButton::Select, "SEL"), "menu.select");
+            add(rect_button(cx_mid + 4, mT, bw, bh, PadButton::Start, "START"), "menu.start");
+        }
     }
     apply_placements(A);
     for (Widget& w : widgets_)

@@ -3,6 +3,9 @@
 
 #include "test_framework.h"
 
+#include "app/menu_widgets.h"
+#include "app/screen_touch_overlay.h"
+#include "app/ui.h"
 #include "base/config.h"
 #include "input/input_manager.h"
 #include "input/touch_controls.h"
@@ -11,6 +14,7 @@
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_render.h>
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_video.h>
@@ -521,6 +525,95 @@ TEST(touch_menu_dpad_and_face_buttons) {
     // Taps away from the controls go to the screen underneath.
     CHECK(!t.hit(320, 180));
     CHECK(!t.finger_down(3, 320, 180, 1.0f));
+}
+
+// A footer action ("back" at the bottom right) under the menu layout's Cross, as on 16:9 screens: a finger on the
+// button is the screen's, a finger on the rest of the Cross still the Cross.
+TEST(touch_footer_action_before_controls) {
+    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (!renderer) return;
+    TouchOverlay overlay;
+    overlay.controls().set_layout(TouchLayout::Menu);
+    overlay.controls().finger_down(9, 320, 180, 1.0f); // shown from the first touch on
+    overlay.controls().finger_up(9);
+    const Widget cross = *find_widget(overlay.controls(), Widget::Kind::Button, PadButton::Cross);
+    std::vector<UiRect> first;
+    UiRect back{};
+    {
+        Ui ui(renderer);
+        ui.clear();
+        HitList hits;
+        footer_actions(ui, "", {{"Triangle: back", 1}}, hits, 7, PointerInput{});
+        first = ui.touch_first();
+        CHECK(first.size() == 1);
+        if (first.empty()) return;
+        back = first[0];
+        ui.clear();
+        CHECK(ui.touch_first().empty()); // kept for one frame
+    }
+    // A point of the button inside the Cross's touch zone (larger than the circle drawn).
+    const float r = cross.w; // (a circle: w is its radius)
+    float px = -1, py = -1;
+    for (float y = back.y; y < back.y + back.h && px < 0; y += 0.5f)
+        for (float x = back.x; x < back.x + back.w; x += 0.5f)
+            if (overlay.controls().hit(x, y)) {
+                px = x, py = y;
+                break;
+            }
+    CHECK(px >= 0); // they overlap on the 640x360 game area
+    auto finger = [&](u64 id, float x, float y) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_FINGER_DOWN;
+        e.tfinger.touchID = 1;
+        e.tfinger.fingerID = id;
+        e.tfinger.x = x, e.tfinger.y = y, e.tfinger.pressure = 1;
+        return overlay.event(e, first);
+    };
+    auto mouse = [&](float x, float y) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        e.button.which = SDL_TOUCH_MOUSEID;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.x = x, e.button.y = y;
+        return overlay.event(e, first);
+    };
+    if (px >= 0) {
+        CHECK(!finger(1, px, py)); // the screen's
+        CHECK(!mouse(px, py));     // its click reaches the screen
+        CHECK(!overlay.controls().pad().down(PadButton::Cross));
+    }
+    CHECK(finger(2, cross.x, cross.y - r * 0.8f)); // the Cross above the footer
+    CHECK(mouse(cross.x, cross.y - r * 0.8f));
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
+
+// A page that never reads L1 / R1 / SELECT / START leaves the menu layout's top row out; its lists end above the
+// d-pad and face buttons while they show, and run to the bottom while they are hidden.
+TEST(touch_menu_top_row_and_list_rows) {
+    TouchOverlay overlay;
+    TouchControls& t = overlay.controls();
+    t.set_layout(TouchLayout::Menu);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::L1) != nullptr);
+    CHECK(overlay.fit_rows(4, 636, 26, 12, 24) == 24); // hidden until touched: every row
+    t.finger_down(9, 320, 180, 1.0f);
+    t.finger_up(9);
+    const Widget l1 = *find_widget(t, Widget::Kind::Button, PadButton::L1);
+    CHECK(t.hit(l1.x + l1.w / 2, l1.y + l1.h / 2));
+    t.set_menu_top_row(false);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::L1) == nullptr);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::Start) == nullptr);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::Cross) != nullptr);
+    CHECK(!t.hit(l1.x + l1.w / 2, l1.y + l1.h / 2));
+    const Widget pad = *find_widget(t, Widget::Kind::DPad);
+    const int rows = overlay.fit_rows(4, 636, 26, 12, 24);
+    CHECK(rows < 24 && rows > 10);
+    CHECK(26 + rows * 12.0f <= pad.y); // the last row ends above the d-pad
+    CHECK(overlay.fit_rows(250, 400, 26, 12, 24) == 24); // a column between the controls keeps them all
+    t.set_menu_top_row(true);
+    CHECK(find_widget(t, Widget::Kind::Button, PadButton::L1) != nullptr);
 }
 
 TEST(touch_left_handed_mirrors) {
