@@ -92,6 +92,9 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
 // level it reads, which anisotropic filtering (u.picture.z taps at most) picks by the footprint's
 // minor axis, its taps spread along the major one (that axis's extent only: the rails' long
 // footprint along u at a grazing view took their whole height in v to its middle row, a dark band).
+// The level: from major / taps with taps the unrounded ratio (capped at u.picture.z), i.e. from
+// max(minor, major / u.picture.z) as the Vulkan spec picks it. The rounded-up count that
+// EXT_texture_filter_anisotropic describes gives a finer level, so this is the coarser of the two.
 vec2 region_uv(vec2 uv) {
     vec4 r = u.uv_region;
     bvec2 on = greaterThan(r.zw, r.xy);
@@ -100,7 +103,7 @@ vec2 region_uv(vec2 uv) {
     vec2 dx = dFdx(uv) * size, dy = dFdy(uv) * size;
     float lx = length(dx), ly = length(dy);
     float major = max(lx, ly), minor = min(lx, ly);
-    float taps = clamp(ceil(major / max(minor, 1e-6)), 1.0, max(u.picture.z, 1.0));
+    float taps = clamp(major / max(minor, 1e-6), 1.0, max(u.picture.z, 1.0));
     float level = u.picture.z < 0.5 ? 1.0 : exp2(ceil(log2(max(major / taps, 1.0))));
     vec2 along = taps > 1.0 ? abs(lx >= ly ? dx : dy) : vec2(0.0);
     vec2 inset = (0.5 * level + 0.5 * along) / size, mid = 0.5 * (r.xy + r.zw);
