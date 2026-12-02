@@ -85,7 +85,7 @@ void RaceScreen::render_vr_eyes(App& app, Ui& ui, const render::DrawOptions& o) 
     spark_pass_ = false;
     for (size_t i = player_items_[0]; i < player_items_[1]; ++i) {
         if (inside) items_[i].single_sided = true, items_[i].hide_glass = st.clear_windows;
-        if (!cabin && car_fade < 1) items_[i].alpha = std::min(items_[i].alpha, car_fade); // (translucent, as the ghost car is)
+        if (!cabin && car_fade < 1) items_[i].alpha = std::min(items_[i].alpha, car_fade); // (translucent)
     }
     const float fovy = std::atan(e0.tan_up) - std::atan(e0.tan_down);
     const float sun_v = sun_visibility(head_pos, fovy, float(e0.height));

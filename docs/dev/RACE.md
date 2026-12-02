@@ -1797,9 +1797,10 @@ under "Replays"); which runs have one (`RaceScreen::whole_run_ghost`, `lap_ghost
 - Best in these runs is the visit's best (`best_splits_`): `RaceScreen::hud_data`.
 
 Test `exact_replay_ghost` (the ghost car equals the first run's car 0 on every step of that
-run). Not compared with the original on screen: how translucent the ghost is, and the in-car
-view during a standing start, where the ghost stands around the camera (the original draws it
-there too).
+run). How it is drawn was read from a GS dump of the original (presentation §G11): the car's
+own passes on every other row, which its field output halves; ours draws its items at
+`DrawItem::fade` 0.5. Not compared with the original on screen: the in-car view during a
+standing start, where the ghost stands around the camera (the original draws it there too).
 
 ## Audio ambience and music
 

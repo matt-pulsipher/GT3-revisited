@@ -881,7 +881,7 @@ void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::
         if (const render::GpuModel* rim = rims_[k].get()) {
             const int rim_fx = modelled ? 0 : wl.rim;
             render::DrawItem it = styled({rim, spun, lod});
-            if (modelled) it.spin_turn = wl.turn;
+            if (modelled && look.spin_copies) it.spin_turn = wl.turn;
             if (rim_fx == 1) {
                 it.wheel_blur = 2;
                 it.wheel_blur_lod = rim_blur_lod(rim_width_);
@@ -897,7 +897,7 @@ void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::
             // eye (spin_masks_), not the copies drawn again; in the hub frame (steered and
             // cambered, not spun).
             const auto& mask = spin_masks_[k][wl.eye_minus_x ? 0 : 1];
-            if (modelled && wl.turn != 0 && mask) {
+            if (modelled && look.spin_copies && wl.turn != 0 && mask) {
                 render::DrawItem m = styled({mask.get(), hub, 0});
                 m.spin_mask_shape = true;
                 items.push_back(m);
