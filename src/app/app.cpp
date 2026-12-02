@@ -558,10 +558,18 @@ void App::set_unpaced(bool on) {
     } else {
         SDL_SetRenderVSync(renderer_, config_.get("video", "vsync").value_or("1") != "0" ? 1 : 0);
         frame_limit_rate_ = -1; // (apply_frame_limit sets the rate again)
-        if (limit_60fps()) apply_frame_limit();
+        if (limit_60fps() || frame_cap_ > 0) apply_frame_limit();
         else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
         LOG_INFO("Recording done: vsync and frame limit restored");
     }
+}
+
+void App::set_frame_cap(double hz) {
+    if (hz == frame_cap_) return;
+    frame_cap_ = hz;
+    frame_limit_rate_ = -1; // (set again)
+    if (hz <= 0 && !limit_60fps()) SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
+    apply_frame_limit();
 }
 
 void App::apply_frame_limit() {
@@ -574,15 +582,26 @@ void App::apply_frame_limit() {
     if (unpaced_) return;    // (set_unpaced: no limit while a video records)
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
     const double hz = mode ? mode->refresh_rate : 0;
-    if (hz <= 0) return;
-    const int interval = limit_60fps() ? std::max(1, int(std::floor(hz / 60.0 + 0.25))) : 1;
-    const double rate = interval > 1 ? hz / interval : 0; // 0: as fast as vsync allows
+    if (hz <= 0 && frame_cap_ <= 0) return; // (no refresh rate known: as fast as vsync allows)
+    const int interval = hz > 0 && limit_60fps() ? std::max(1, int(std::floor(hz / 60.0 + 0.25))) : 1;
+    double rate = interval > 1 ? hz / interval : 0; // 0: as fast as vsync allows
+    // set_frame_cap: every Nth refresh nearest the cap (144 Hz: every 5th, 28.8 a second), so
+    // each frame is shown as long as the next; no refresh rate known (the web, some phones): the
+    // cap itself.
+    const double cap = frame_cap_ <= 0 ? 0 : hz > 0 ? hz / std::max(1.0, std::round(hz / frame_cap_)) : frame_cap_;
+    if (cap > 0 && (rate <= 0 || rate > cap)) rate = cap;
     if (rate == frame_limit_rate_) return;
     frame_limit_rate_ = rate;
     if (rate > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
     else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
-    LOG_INFO("Display %.0f Hz: drawing every %s", hz,
-             interval == 1 ? "refresh" : (std::to_string(interval) + " refreshes").c_str());
+    if (cap > 0) LOG_INFO("Display %.0f Hz: %.1f frames a second", hz, rate);
+    else LOG_INFO("Display %.0f Hz: drawing every %s", hz,
+                  interval == 1 ? "refresh" : (std::to_string(interval) + " refreshes").c_str());
+}
+
+double App::frame_rate_cap() const {
+    if (frame_cap_ <= 0) return 0;
+    return frame_limit_rate_ > 0 ? frame_limit_rate_ : frame_cap_;
 }
 
 bool App::limit_60fps() const { return to_lower(config_.get("video", "limit_60fps").value_or("off")) == "on"; }
@@ -669,6 +688,7 @@ platform::Aspect App::aspect() const {
 #if GT3R_XR
     if (xr_) return platform::Aspect::Wide;
 #endif
+    if (aspect_override_) return *aspect_override_;
     return platform::parse_aspect(to_lower(config_.get("video", "aspect").value_or("16:9")));
 }
 
@@ -853,6 +873,7 @@ SDL_AppResult App::iterate() {
     }
 #endif
     Uint64 now = SDL_GetTicksNS();
+    const Uint64 work_start = now; // (frame_work_ms)
     double frame_s = double(now - last_ticks_) / 1e9;
 #if GT3R_XR
     // Step by the headset's display times: even steps however the frame's work varies.
@@ -1020,6 +1041,7 @@ SDL_AppResult App::iterate() {
     else SDL_RenderPresent(renderer_);
     if (gpu_) gpu_->frame_presented();
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
+    frame_work_ms_ = double(SDL_GetTicksNS() - work_start) / 1e6;
     // A lost GPU (Vulkan's VK_ERROR_DEVICE_LOST, which SDL only reports in its error text) never
     // comes back, and the frames that never finish grow the memory by hundreds of MB a second
     // until the system kills us: close with a message instead.

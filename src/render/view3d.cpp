@@ -804,6 +804,11 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
             encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr);
         SDL_EndGPURenderPass(pass);
     }
+    if (opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet) {
+        add_accumulated(cmd, pw, ph, false); // (into the mean only: the frame's last render shows it)
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return;
+    }
     if (opt.accumulate == DrawOptions::Accumulate::Add) add_accumulated(cmd, pw, ph); // (color_ then holds the mean)
     if (opt.keep_last && ensure_post(&last_)) {
         copy_picture(cmd, color_, last_, pw, ph, cycle);
@@ -914,7 +919,7 @@ bool View3D::ensure_accum() {
 // The finished picture (color_) into the running mean: the k-th at weight 1 / k over the mean of
 // the k - 1 before it (the first replaces what was there), then the mean back into color_ to be
 // shown. The mean is never cycled: each picture reads the last one's.
-bool View3D::add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph) {
+bool View3D::add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool show) {
     if (!ensure_accum() || !ensure_quad()) return false;
     if (accum_w_ != pw || accum_h_ != ph) accum_count_ = 0; // (another size: a new mean)
     accum_w_ = pw, accum_h_ = ph;
@@ -935,7 +940,7 @@ bool View3D::add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph) {
     encode_resample(cmd, pass, color_, r, 1.0f / float(accum_count_ + 1), 0.0f, true, nullptr, true);
     SDL_EndGPURenderPass(pass);
     ++accum_count_;
-    return show_accumulated(cmd, pw, ph);
+    return !show || show_accumulated(cmd, pw, ph);
 }
 
 // The running mean into color_ (to the colour format), for the composite.
