@@ -367,8 +367,7 @@ RaceScreen::PhotoRender RaceScreen::photo_render() {
 }
 
 void RaceScreen::record_photo_history() {
-    // (Replays and live solo races, and where Super Sampled PS2 draws: a shutter longer than a tick.)
-    if ((!photo_allowed() && !(ss_ && ss_place())) || !vehicle_) return;
+    if (!photo_allowed() || !vehicle_) return; // (replays and live solo races: a shutter longer than a tick)
     photo_cars_.clear(); // (kept between ticks: no allocation once warm)
     photo_cars_.push_back(vehicle_->state());
     if (const RaceField* f = exact_field())

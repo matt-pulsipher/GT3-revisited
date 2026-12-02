@@ -925,10 +925,9 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     // as keep the app frame near kExportFrameMs), so a present held to the display's rate (a GPU
     // without a present mode free of vsync) does not hold each render to it; the screen shows the
     // last. Photo mode and everything else: one.
-    // Super Sampled PS2: the frame's renders, as many as keep it at 30 frames a second.
+    // Super Sampled PS2: the frame's renders, as many as keep it at about 30 frames a second.
     const bool ss = ss_active() && !split;
-    const int passes = export_ ? export_batch() : ss ? ss_begin_frame() : 1;
-    const Uint64 passes_t0 = SDL_GetTicksNS();
+    const int passes = export_ ? export_batch() : ss ? ss_begin_frame(app) : 1;
     for (int pass = 0; pass < passes; ++pass) {
     // Photo mode's accumulation: this frame's render at its own time while the shutter is open (the
     // cars from photo_car_at, the sparks and ghost by frame_alpha), its view by the photo's mode, its
@@ -985,7 +984,9 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     ov.snapshot = dissolve_.snapshot;
     dissolve_.snapshot = false;
     ov.dissolve = dissolve_.weight();
-    ov.trail = trail_ ? std::floor(128.0f * director_.look().trail_weight()) / 128.0f : 0.0f;
+    // (None under Super Sampled PS2: its shutter is the motion blur, and each render would take
+    // the last frame's picture in again.)
+    ov.trail = trail_ && !ss ? std::floor(128.0f * director_.look().trail_weight()) / 128.0f : 0.0f;
     if (!split) apply_depth_of_field(ov);
     // The passes between the scene and the grade (the glare and lamp glows inside the picture, the
     // heat haze) and the vignette (presentation §L6).
@@ -1009,12 +1010,10 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     remove_wet_road(wet_items); // (the wet road's frame items belong to this view only)
     hitch::draw_ms = double(SDL_GetTicksNS() - h_c1) / 1e6;
     hitch::meshes = view_->stats().meshes_drawn;
-    if (ss && photo_add) ss_->stats.add_sample(hitch::env_ms, hitch::collect_ms, hitch::draw_ms); // (its readout)
-    if (ss && photo_add && !ss_more(hitch::env_ms + hitch::collect_ms + hitch::draw_ms)) break; // (its deadline)
+    if (ss && photo_add && !ss_more(hitch::env_ms + hitch::collect_ms + hitch::draw_ms)) break; // (its count drawn)
     // (The export's frame built, or none being built: the next waits for the replay's step.)
     if (!(export_ || ss) || !photo_add || (export_ && (export_->advance || export_->failed))) break;
     } // (the passes)
-    if (ss) ss_->stats.add_frame(double(SDL_GetTicksNS() - passes_t0) / 1e6);
     if (!replaying_ && !demo_replay() && !race_preview_ && camera_.shows_mirror() && (!split || horizontal)) // (no mirror in a replay's or demonstration's driver's view)
         draw_mirror(app, ui, rect, o, false, split);
     if (split) {
@@ -1203,7 +1202,6 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     else if (photo_) render_photo(ui);
     else if (paused_) render_pause(ui);
     else if (song_shown_ > 0) draw_song(ui, false);
-    if (kSsReadout && ss_active() && !photo_ && !paused_) render_ss_stats(ui);
     if (editor_) editor_->draw(ui, editor_scene());
 }
 

@@ -683,13 +683,11 @@ private:
     // The replay's lens for an accumulation render (the video export's, Super Sampled PS2's).
     void apply_replay_lens(const race::PhotoSample& sample);
 
-    // Super Sampled PS2 (screen_race_ssps2.cpp): a replay in real time, each frame the mean of
-    // renders across a 360 degree shutter at 640 x 448 (GT3's own frame, shown 4:3), as many as
-    // fit in each 1 / kSsFps s slot, at least kSsMinSamples; the reflection map every
-    // kSsReflectEvery renders.
-    // Select's list toggles it.
-    // Its sizes, Select's choices after Off: GT3's 640 x 448 (shown 4:3, as the original
-    // resolution's) and 720p at 4:3.
+    // Super Sampled PS2 (screen_race_ssps2.cpp), "Replay picture: Film 448p / 720p" in a
+    // replay's Select list: the replay in real time, each frame the mean of renders across a 360
+    // degree shutter at its size (shown 4:3), as many as the frame's time allows (kSsMinSamples
+    // to kSsMaxSamples, chosen before the frame's first), the reflection map every
+    // kSsReflectEvery renders. Replays only (after a race, the Replay Theater's), off by default.
     struct SsSize {
         const char* name; // also its [video] super_sampled_ps2 value
         int width, height;
@@ -698,17 +696,14 @@ private:
     static constexpr int kSsSizeCount = int(std::size(kSsSizes));
     static constexpr double kSsFps = 30;
     static constexpr int kSsMinSamples = 4, kSsMaxSamples = 64, kSsReflectEvery = 4;
-    static constexpr bool kSsReadout = false; // render_ss_stats' timing readout (hidden for now)
     struct SuperSampled {
         int size = 0;             // kSsSizes
-        // The frame's time (ss_begin_frame, ss_more): renders until the slot's deadline less a
-        // margin, which grows while frames come late on average and shrinks while they don't.
-        u64 slot_ns = 0;          // this frame's update began (ss_sync): its 1 / 30 s slot
-        u64 loop_ns = 0;          // its renders began
-        u64 deadline_ns = 0;      // no render past this
-        double render_ms = 4;     // a render's time, averaged
-        double margin_ms = 3;     // the slot's end kept free (the HUD, the present, late frames)
-        double late = 0;          // frames' lateness, averaged (ms past the slot)
+        // The frame's renders (ss_begin_frame): from the frames' real times, the work of the last
+        // (App::frame_work_ms, GPU waits included) and how long it took to come.
+        int count = 8;            // this frame's renders
+        int index = 0;            // the render being drawn
+        int settle = 0;           // frames not judged (the mode just started: MSAA's switch)
+        double render_ms = 0;     // a render's CPU time, averaged
         u64 last_frame_ns = 0;
         bool last = false;        // the render being drawn is the frame's last (it shows the mean)
         bool have_prev = false; // the frame before's placement and time
@@ -718,34 +713,22 @@ private:
         float end = 0;          // photo_car_at's time of the moment shown (0: the newest tick)
         bool cube_ok = false;   // the reflection map built (every kSsReflectEvery renders)
         sim::VehicleState state; // the player's car as drawn (put back after each render)
-        // The readout (render_ss_stats): sums over about half a second, then the averages shown.
-        struct Stats {
-            u64 window_ns = 0;
-            int frames = 0, samples = 0;
-            double env = 0, collect = 0, draw = 0, passes = 0, frame = 0; // ms
-            u64 last_frame_ns = 0;
-            // Shown: samples a frame, per sample (reflection map, scene, draw and submit), the
-            // frame's renders all told, the frame from frame to frame; all ms.
-            double show_samples = 0, show_env = 0, show_collect = 0, show_draw = 0, show_passes = 0, show_frame = 0;
-            void add_sample(double env_ms, double collect_ms, double draw_ms) {
-                ++samples, env += env_ms, collect += collect_ms, draw += draw_ms;
-            }
-            void add_frame(double passes_ms);
-        } stats;
     };
     std::unique_ptr<SuperSampled> ss_;
-    void render_ss_stats(Ui& ui);
-    bool ss_place() const;  // a replay, a demonstration or the title's attract demo
+    // Offered (start): not in a headset (its own pacing and aspect) and with a half-float target
+    // for the mean (8 bits band at this many renders).
+    bool ss_offered_ = false;
+    bool ss_place() const;  // a replay (after a race, the Replay Theater's) where photo mode may open
     bool ss_active() const;
     // Select's choice: -1 off, else kSsSizes; kept as [video] super_sampled_ps2.
     void set_super_sampled(App& app, int size);
     int ss_size() const { return ss_ ? ss_->size : -1; }
-    std::string ss_item() const; // Select's row: "Super Sampled PS2: Off" / ": 448p" ...
+    std::string ss_item() const; // Select's row: "Replay picture: Standard" / ": Film 448p" ...
     void ss_sync(App& app);
     bool ss_drawing_ = false; // ss_sync: the mode's holds on (frame cap, 4:3, render scale, MSAA off)
     int ss_msaa_ = 0;         // the MSAA level to put back when it stops drawing
-    int ss_begin_frame();        // the most renders this frame may draw
-    bool ss_more(double render_ms); // after a render of `render_ms`: another this frame
+    int ss_begin_frame(App& app); // this frame's renders
+    bool ss_more(double render_ms); // after a render of `render_ms` (CPU): another this frame
     PhotoRender ss_render();
     void begin_ss_render(const race::PhotoSample& sample);
     void end_ss_render();
