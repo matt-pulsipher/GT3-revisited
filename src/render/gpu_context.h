@@ -63,7 +63,7 @@ struct PipelineKey {
     bool transmission = false;
     AlphaWrite alpha = AlphaWrite::Keep;
     // One sample and no depth target, whatever the MSAA level: View3D's small single-sample
-    // passes (the depth of field's downsampled pictures).
+    // passes (the depth of field's downsampled pictures, the post passes' quads when MSAA has no vignette).
     bool single = false;
     // The corners of triangles GT3 clips at the guard band (render/guard_band.h): View3D's
     // ClipVertex layout and model.vert built with CLIPPED.

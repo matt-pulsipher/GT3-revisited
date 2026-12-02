@@ -420,7 +420,8 @@ SDL's trigger rumble does nothing there.
   post-process pass below.
 - **Post-process pass** (`View3D`, `DrawOptions::post_grade / snapshot / dissolve / trail /
   keep_last`; presentation §G6, §G16): when anything is on, the scene renders into its own
-  target and a second pass draws it over the frame through the model shader's post mode
+  target and a second pass draws it over the frame (with MSAA and no vignette straight into the one-sample
+  picture: no resolve, no depth) through the model shader's post mode
   (`params.w` 5): the grade (GT3's 8-bit table arithmetic, `gt3_grade`; CPU twin
   `render::post_grade_pixel` for tests), then the dissolve's frozen picture at
   trunc(128 x^3) / 128 (`race::DissolveClock`), then the last picture at the trail's weight;
