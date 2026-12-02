@@ -656,6 +656,9 @@ original program's code in any form.
   Reid, public domain (or MIT-0), and [stb_vorbis](https://github.com/nothings/stb)
   v1.24 by Sean Barrett, public domain (or MIT), decode your own music and mods'
   ([third_party/dr_libs](third_party/dr_libs), [third_party/stb](third_party/stb)).
+- [xxHash](https://github.com/Cyan4973/xxHash) v0.8.3 by Yann Collet, BSD
+  2-Clause License, names the disc's textures as PCSX2 does, for PCSX2 texture
+  packs ([third_party/xxhash](third_party/xxhash)).
 - [SDL 3](https://libsdl.org) and [zlib](https://zlib.net), zlib License,
   fetched at build time (Windows builds ship `SDL3.dll`).
 - [libchdr](https://github.com/rtissera/libchdr) v0.3.0, BSD 3-Clause, reads

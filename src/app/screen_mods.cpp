@@ -199,7 +199,7 @@ private:
             for (const std::string& n : names) report += n + "\n";
         };
         list("# Not recognised (pictures the game makes while it runs, like text, or another release's):", r.unmatched);
-        list("# No dump of the same name in dumps/:", r.no_dump);
+        list("# Not the disc's textures by name, and no dump of the same name in dumps/:", r.no_dump);
         list("# Failed:", r.failed);
         write_host_file(dir + "/pcsx2-import.txt", ByteSpan(reinterpret_cast<const u8*>(report.data()), report.size()));
         ok_ = r.converted > 0;
@@ -209,7 +209,7 @@ private:
             message_ += " " + std::to_string(r.unmatched.size()) +
                         " were not recognised (pictures the game makes while it runs, such as text).";
         if (!r.no_dump.empty())
-            message_ += " " + std::to_string(r.no_dump.size()) + " have no dump of the same name in dumps/.";
+            message_ += " " + std::to_string(r.no_dump.size()) + " are not the disc's textures by name and have no dump in dumps/.";
         if (!r.failed.empty()) message_ += " " + std::to_string(r.failed.size()) + " failed (see pcsx2-import.txt).";
     }
 
@@ -632,7 +632,7 @@ private:
         confirm_.title = "Convert a PCSX2 texture pack?";
         confirm_.lines = {"Pick the pack's folder in PCSX2's textures folder (" +
                               (app.disc() ? texture_pack::pcsx2_serial(app.disc()->info().serial) : std::string("the game's serial")) +
-                              "), with its replacements and PCSX2's dumps of the same pictures.",
+                              "), with its replacements folder. PCSX2's dumps beside it, if any, add pictures the game makes while it runs.",
                           "The pictures become a mod. Reading the disc takes a minute or so."};
         confirm_.yes = "Pick folder";
         confirm_.focus_yes = true;

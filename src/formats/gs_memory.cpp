@@ -219,6 +219,26 @@ void GsMemory::upload(u32 dbp, u32 dbw, u32 dpsm, u32 w, u32 h, ByteSpan src) {
     }
 }
 
+u32 GsMemory::block_of(u32 bp, u32 bw, u32 psm, u32 x, u32 y) {
+    switch (psm) {
+    case 0x00:
+    case 0x01:
+    case 0x1B:
+    case 0x24:
+    case 0x2C: return addr32(bp, bw, x, y) >> 6;
+    case 0x02:
+    case 0x0A: return addr16(bp, bw, x, y) >> 7;
+    case 0x13: return addr8(bp, bw, x, y) >> 8;
+    case 0x14: return addr4(bp, bw, x, y) >> 9;
+    default: return kBlocks;
+    }
+}
+
+const u8* GsMemory::block(u32 b) const {
+    static const u8 kZeros[256] = {};
+    return b < kBlocks && written_[b] ? mem_.get() + size_t(b) * 256 : kZeros;
+}
+
 u32 GsMemory::read_texel(u32 bp, u32 bw, u32 psm, u32 x, u32 y) const {
     u32 v;
     read_texels(bp, bw, psm, x, y, 1, 1, &v);
