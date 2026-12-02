@@ -88,6 +88,8 @@ def gles(spv: str, vertex: bool):
 # --redundancy-elimination (its steps 22 and 41): the code it leaves, an Adreno 650 driver
 # (Galaxy Tab S7, Vulkan) compiled wrong, the normals in model.frag off across whole triangles of
 # a car (its reflection in patches; an Adreno 750 is fine). Found by running the first n passes.
+# Keep the list: going back to -O brings the pass back. (SPIRV-Tools 2026.4's -O has
+# --scalar-replacement=0, no size limit, in place of =100; the same code for these shaders.)
 OPT_PASSES = [
     "--wrap-opkill", "--eliminate-dead-branches", "--merge-return", "--inline-entry-points-exhaustive",
     "--eliminate-dead-functions", "--eliminate-dead-code-aggressive", "--private-to-local",

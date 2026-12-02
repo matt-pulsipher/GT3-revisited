@@ -109,7 +109,7 @@ inline constexpr char gamma_frag_msl[] =
     "{\n"
     "    main0_out out = {};\n"
     "    float3 c = u_frame.sample(u_frameSmplr, in.v_uv).xyz * in.v_color.xyz;\n"
-    "    out.o_color = float4(pow(c, float3(_32.gamma.x)), 1.0);\n"
+    "    out.o_color = float4(powr(c, float3(_32.gamma.x)), 1.0);\n"
     "    return out;\n"
     "}\n"
     "\n";

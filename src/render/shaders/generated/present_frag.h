@@ -187,7 +187,7 @@ inline constexpr char present_frag_msl[] =
     "static inline __attribute__((always_inline))\n"
     "float3 decode(thread const float3& c)\n"
     "{\n"
-    "    return mix(c / float3(12.9200000762939453125), pow((c + float3(0.054999999701976776123046875)) / float3(1.05499994754791259765625), float3(2.400000095367431640625)), step(float3(0.040449999272823333740234375), c));\n"
+    "    return mix(c / float3(12.9200000762939453125), powr((c + float3(0.054999999701976776123046875)) / float3(1.05499994754791259765625), float3(2.400000095367431640625)), step(float3(0.040449999272823333740234375), c));\n"
     "}\n"
     "\n"
     "fragment main0_out main0(main0_in in [[stage_in]], constant PresentUniforms& _49 [[buffer(0)]], texture2d<float> u_canvas [[texture(0)]], sampler u_canvasSmplr [[sampler(0)]])\n"
