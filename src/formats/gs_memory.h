@@ -61,6 +61,12 @@ public:
     // picked once for the rect, not per texel).
     void read_texels(u32 bp, u32 bw, u32 psm, u32 x0, u32 y0, u32 w, u32 h, u32* out) const;
 
+    // The block (0..16383, 256 bytes each) holding texel (x, y) of a buffer at bp / bw in format psm,
+    // as the GS arranges blocks in pages; 16384 for a format with no layout here.
+    static u32 block_of(u32 bp, u32 bw, u32 psm, u32 x, u32 y);
+    // The 256 bytes of block `b` (0..16383) as the memory holds them (zeros for a block never written).
+    const u8* block(u32 b) const;
+
     // Decodes a texture to RGBA8 (alpha rescaled from GS 0..128 to 0..255).
     std::vector<u32> decode_rgba(const Tex0& tex0, u32 width, u32 height, u32 x0 = 0, u32 y0 = 0) const;
 

@@ -73,7 +73,7 @@ int cmd_tex_pcsx2(Disc& disc, const Args& a) {
         } catch (const std::exception&) {
         }
     }
-    std::printf("indexed %zu textures in %.1f s\n", index.size(),
+    std::printf("indexed %zu textures (%zu PCSX2 names) in %.1f s\n", index.size(), index.names(),
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     const std::string mod = a[1];
     texture_pack::Pcsx2Import r = texture_pack::import_pcsx2_pack(a[0], index, mod + "/textures", [&](const std::string& p) {
@@ -84,10 +84,10 @@ int cmd_tex_pcsx2(Disc& disc, const Args& a) {
         const std::string ini = "[mod]\nname = PCSX2 texture pack\ndescription = Converted from a PCSX2 texture pack.\n";
         save(mod + "/mod.ini", ByteSpan(reinterpret_cast<const u8*>(ini.data()), ini.size()));
     }
-    std::printf("%zu pictures: %zu converted, %zu without a dump, %zu not recognised, %zu failed\n", r.pictures,
-                r.converted, r.no_dump.size(), r.unmatched.size(), r.failed.size());
+    std::printf("%zu pictures: %zu converted (%zu by name), %zu neither named nor dumped, %zu not recognized, %zu failed\n",
+                r.pictures, r.converted, r.named, r.no_dump.size(), r.unmatched.size(), r.failed.size());
     for (const std::string& n : r.unmatched) std::printf("  not recognised: %s\n", n.c_str());
-    for (const std::string& n : r.no_dump) std::printf("  no dump: %s\n", n.c_str());
+    for (const std::string& n : r.no_dump) std::printf("  not named, no dump: %s\n", n.c_str());
     for (const std::string& n : r.failed) std::printf("  failed: %s\n", n.c_str());
     return r.failed.empty() ? 0 : 1;
 }

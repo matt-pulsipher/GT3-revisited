@@ -1,6 +1,6 @@
 // Texture packs (formats/texture_pack.h) and binary glTF export (formats/model/gltf_export.h):
 // keys and file names, pack folders and mod priority, replacements in full and cut, the dump,
-// and export round trips through load_glb. Synthetic data, plus NTSC-U disc checks.
+// PCSX2's texture names and pack imports, and export round trips through load_glb. Synthetic data, plus NTSC-U disc checks.
 
 #include "test_framework.h"
 
@@ -16,7 +16,12 @@
 #include "formats/texture_pack.h"
 #include "vfs/vfs.h"
 
+#define XXH_INLINE_ALL
+#include "../third_party/xxhash/xxhash.h"
+
+#include <cinttypes>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 using namespace gt3r;
@@ -509,6 +514,121 @@ TEST(texture_pack_pcsx2_pack_import_parts) {
     const std::optional<Bytes> data = read_host_file((out / (name.substr(0, name.size() - 4) + "-" + texture_pack::key_name(key) + ".png")).string());
     CHECK(data.has_value());
     if (data) {
+        PngImage img = decode_png(*data);
+        CHECK(img.width == 8 && img.height == 8 && img.rgba[2] == 0xFF112233u && img.rgba[0] == full[0].rgba[0]);
+    }
+}
+
+namespace {
+
+std::string xxh_hex(const void* data, size_t size) {
+    char b[24];
+    std::snprintf(b, sizeof b, "%" PRIx64, u64(XXH3_64bits(data, size)));
+    return b;
+}
+
+// synthetic_set's palette as the CLUT holds it: entry e = 0x80000000 | e * 0x10101.
+std::string synthetic_palette_hash() {
+    u32 pal[16];
+    for (u32 e = 0; e < 16; ++e) pal[e] = 0x80000000u | (e * 0x10101u);
+    return xxh_hex(pal, sizeof pal);
+}
+
+} // namespace
+
+TEST(texture_pack_pcsx2_names) {
+    // The 4x4 T4 texture is smaller than a T4 block (32x16): its texels, one byte each, row by row.
+    {
+        const Bytes data = synthetic_set(false);
+        const Tex1 set = Tex1::parse(data);
+        GsMemory gs;
+        set.upload(data, gs);
+        u8 texels[16];
+        for (u32 y = 0; y < 4; ++y)
+            for (u32 x = 0; x < 4; ++x) texels[y * 4 + x] = u8((x + y) & 3);
+        const texture_pack::Pcsx2Name n = texture_pack::pcsx2_name(set, gs, 0);
+        // T4 (0x14), TW 2, TH 2.
+        CHECK(n.name == xxh_hex(texels, 16) + "-" + synthetic_palette_hash() + "-00000894");
+        CHECK(n.part.x == 0 && n.part.width == 4 && n.part.height == 4);
+    }
+    // A REGION_CLAMP that cuts the width (u 1..2): the region's texels, and its size in the name.
+    {
+        const Bytes data = synthetic_set(false, 2 | (1ull << 4) | (2ull << 14));
+        const Tex1 set = Tex1::parse(data);
+        GsMemory gs;
+        set.upload(data, gs);
+        u8 texels[8];
+        for (u32 y = 0; y < 4; ++y)
+            for (u32 x = 1; x < 3; ++x) texels[y * 2 + x - 1] = u8((x + y) & 3);
+        const texture_pack::Pcsx2Name n = texture_pack::pcsx2_name(set, gs, 0);
+        CHECK(n.name == xxh_hex(texels, 8) + "-" + synthetic_palette_hash() + "-r2x0-00000894");
+        CHECK(n.part.x == 1 && n.part.width == 2 && n.part.height == 4);
+    }
+    // A region over the whole texture is no region.
+    {
+        const Bytes data = synthetic_set(false, 2 | (2ull << 2) | (3ull << 14) | (3ull << 34));
+        const Tex1 set = Tex1::parse(data);
+        GsMemory gs;
+        set.upload(data, gs);
+        const std::string name = texture_pack::pcsx2_name(set, gs, 0).name;
+        CHECK(name.find("-r") == std::string::npos && name.size() > 9 && name.compare(name.size() - 9, 9, "-00000894") == 0);
+    }
+    // A 16x16 CT32 texture fills four 8x8 blocks: the blocks a row at a time, as memory holds them.
+    {
+        Bytes d(0x500, 0);
+        std::memcpy(&d[0], "Tex1", 4);
+        put32(d, 0x0C, u32(d.size()));
+        put16(d, 0x14, 1), put16(d, 0x16, 1);
+        put32(d, 0x18, 0x30), put32(d, 0x1C, 0x60);
+        put64(d, 0x30, 0 | (1ull << 14) | (0ull << 20) | (4ull << 26) | (4ull << 30) | (1ull << 34));
+        put32(d, 0x60, 0x100), put16(d, 0x64, 0), d[0x66] = 1, d[0x67] = 0x00, put16(d, 0x68, 16), put16(d, 0x6A, 16);
+        for (u32 i = 0; i < 256; ++i) put32(d, 0x100 + 4 * i, 0x80000000u | i * 0x010203u);
+        const Tex1 set = Tex1::parse(d);
+        GsMemory gs;
+        set.upload(d, gs);
+        // The page's blocks: (0,0) 0, (8,0) 1, (0,8) 2, (8,8) 3.
+        CHECK(GsMemory::block_of(0, 1, 0x00, 8, 0) == 1 && GsMemory::block_of(0, 1, 0x00, 0, 8) == 2 && GsMemory::block_of(0, 1, 0x00, 8, 8) == 3);
+        CHECK(GsMemory::block_of(0, 2, 0x14, 32, 0) == 2 && GsMemory::block_of(0, 2, 0x14, 0, 16) == 1);
+        Bytes blocks;
+        for (u32 b : {0u, 1u, 2u, 3u}) blocks.insert(blocks.end(), gs.block(b), gs.block(b) + 256);
+        CHECK(std::memcmp(gs.block(0), &d[0x100], 4) == 0); // texel (0, 0) leads block 0
+        CHECK(gs.block(100)[0] == 0 && gs.block(100)[255] == 0); // a block never written reads as zeros
+        // CT32 (0), TW 4, TH 4; no palette.
+        CHECK(texture_pack::pcsx2_name(set, gs, 0).name == xxh_hex(blocks.data(), blocks.size()) + "-00001100");
+    }
+}
+
+TEST(texture_pack_pcsx2_pack_import_by_name) {
+    // A pack with replacements/ only: the picture is recognised by the name PCSX2 gives the texture.
+    const u64 clamp = 2 | (1ull << 4) | (2ull << 14); // u 1..2: PCSX2's picture is a 2x4 part
+    const Bytes set = synthetic_set(false, clamp);
+    Bytes file(16, 0);
+    file.insert(file.end(), set.begin(), set.end());
+    texture_pack::Pcsx2Index index;
+    index.add_file("menu/x", file);
+    const Tex1 parsed = Tex1::parse(set);
+    GsMemory gs;
+    parsed.upload(set, gs);
+    const std::string name = texture_pack::pcsx2_name(parsed, gs, 0).name;
+    CHECK(index.names() == 1);
+    std::vector<scene::Texture> full;
+    gtm1::decode_texture_set(set, full, "", 0, nullptr, false);
+    const u64 key = texture_pack::key_of(4, 4, full[0].rgba.data());
+    std::optional<texture_pack::Pcsx2Index::Match> m = index.find_name(name);
+    CHECK(m && m->key == key && m->part.x == 1 && m->part.width == 2 && m->path == "menu/x");
+    CHECK(!index.find_name("0123456789abcdef-00000894"));
+
+    const auto pack = test::temp_dir("tp-pcsx2-names");
+    write_png(pack / "replacements" / "sub" / (name + ".png"), 4, 8, std::vector<u32>(4 * 8, 0x80112233u));
+    write_png(pack / "replacements" / "0123456789abcdef-00000894.png", 2, 2, ramp(2, 2)); // no such texture, no dump
+    const auto out = pack / "out";
+    auto read = [&](const std::string& p) { return p == "menu/x" ? std::optional<Bytes>(file) : std::nullopt; };
+    texture_pack::Pcsx2Import r = texture_pack::import_pcsx2_pack(pack.string(), index, out.string(), read);
+    CHECK(r.pictures == 2 && r.converted == 1 && r.named == 1 && r.no_dump.size() == 1 && r.unmatched.empty() && r.failed.empty());
+    const std::optional<Bytes> data = read_host_file((out / (name + "-" + texture_pack::key_name(key) + ".png")).string());
+    CHECK(data.has_value());
+    if (data) {
+        // The whole texture at the picture's scale, the picture at u 2..5 (PCSX2's alpha 0x80 = opaque).
         PngImage img = decode_png(*data);
         CHECK(img.width == 8 && img.height == 8 && img.rgba[2] == 0xFF112233u && img.rgba[0] == full[0].rgba[0]);
     }
