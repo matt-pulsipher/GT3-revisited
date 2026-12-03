@@ -1126,6 +1126,44 @@ TEST(car_reflection_rear_window_reads_the_cabin_disc) {
     CHECK(glass > 0);
 }
 
+// PR 607. The Pagani Zonda's windshield: its tint (alpha 0 over the glass) and the glass (219) are
+// both drawn with the alpha write-masked and share four triangles. Neither writes the frame alpha;
+// the first drawn (the tint) used to stand, so those four triangles had no reflection. The more
+// reflective estimate stands now: every reflection triangle over the windshield has some weight.
+TEST(car_reflection_windshield_tint_over_glass_disc) {
+    Disc* disc = test::test_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    const auto* e = disc->volume().find("cars/day/pg0001"); // ZONDA C12
+    if (!e) SKIP("no cars/day/pg0001 on this disc");
+    Bytes data = disc->volume().read(*e);
+    CarModelOptions o;
+    o.wheels = false;
+    scene::Model m = load_car_model(data, o, "pg0001");
+    const scene::Mesh& body = m.meshes.empty() ? scene::Mesh{} : m.meshes[0];
+    size_t glass = 0;
+    for (const scene::Primitive* p : reflection_prims(m))
+        for (u32 i = p->first_index; i + 2 < p->first_index + p->index_count; i += 3) {
+            float c[3] = {0, 0, 0}, uv[2] = {0, 0}, va = 0;
+            for (u32 j = 0; j < 3; ++j) {
+                const scene::Vertex& v = body.vertices[body.indices[i + j]];
+                for (int k = 0; k < 3; ++k) c[k] += v.pos[k] / 3;
+                uv[0] += v.uv[0] / 3, uv[1] += v.uv[1] / 3, va += float(v.color >> 24) / 3;
+            }
+            if (std::fabs(c[0]) > 0.5f || c[1] < 0.74f || c[1] > 0.9f || c[2] < -1.2f || c[2] > -0.85f) continue; // the windshield
+            ++glass;
+            float weight = va; // at the centre, as the renderer weights it (texel alpha x vertex alpha)
+            if (p->texture >= 0) {
+                const scene::Texture& t = m.textures[size_t(p->texture)];
+                auto wrap = [](float x) { return x - std::floor(x); };
+                u32 x = std::min(t.width - 1, u32(wrap(uv[0]) * float(t.width)));
+                u32 y = std::min(t.height - 1, u32(wrap(uv[1]) * float(t.height)));
+                weight = weight * float(t.rgba[size_t(y) * t.width + x] >> 24) / 255.0f;
+            }
+            CHECK(weight > 0);
+        }
+    CHECK(glass > 0);
+}
+
 namespace {
 
 float radial(const scene::Vertex& v) { return std::sqrt(v.pos[1] * v.pos[1] + v.pos[2] * v.pos[2]); }

@@ -293,7 +293,10 @@ with GS alpha ≈ 0x73, drawn with normal blending and the alpha channel
 write-masked, so it is ~90 % dark plus the reflection on top. The glass's own
 texture is used as its reflectivity because the real Ad (whatever lies
 behind it) is unknown, unless an alpha-only pass sets it or an earlier reflection
-pass drew within 1 cm of it. Each reflection pass leaves Ad = 0x80 where it draws
+pass drew within 1 cm of it. Where two write-masked passes cover the same triangle (a
+windshield's tint and its glass), neither writes Ad, so the more reflective of the two
+estimates stands: the cabin behind is at about full alpha, and the first-drawn tint (alpha 0
+over the Pagani Zonda's glass) left patches of the windshield without a reflection. Each reflection pass leaves Ad = 0x80 where it draws
 (its vertex alpha), so a later one over it adds at full weight. Checked in a GS dump
 of the original's race (Celica GT-FOUR, Super Speedway): after the window frame the
 alpha in its cut-out is the cabin's 0x80, the first reflection pass (DATE) draws
