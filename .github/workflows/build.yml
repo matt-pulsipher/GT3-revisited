@@ -1,11 +1,13 @@
 name: build
 
 on:
-  # Branches build once, through their pull request; a push runs only for master and tags.
+  # Branches build once, through their pull request; a push runs only for master and tags (a tag's run builds the
+  # packages and reads the checks from its commit's push run: job `checked`).
   push:
     branches: [master]
     tags: ['v*']
   pull_request:
+    types: [opened, synchronize, reopened, closed] # closed: cancels the pull request's run (no jobs run)
   # The nightly build (job `nightly`; docs/dev/RELEASE.md "Nightly builds"), every day at 08:17 UTC.
   schedule:
     - cron: '17 8 * * *'
@@ -16,11 +18,21 @@ on:
         default: false
         type: boolean
 
+# A pull request's newer run, or its merge or close, cancels its run still in progress. Other runs
+# (master's push runs, tags, the nightly, manual runs) are never cancelled: a release's tag reads its
+# commit's push run (job `checked`), and the nightly takes the newest master commit whose push run
+# passed.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 # Desktop: build the game, gt3tool and the unit tests on all three desktop
 # platforms and run the tests that need no disc image.
 # Android: build the debug APK (arm64-v8a + x86_64) with the pinned NDK.
 # iOS: build the app for devices, unsigned (each builder signs their own copy).
+# These checks (desktop, android, ios) run once per commit: in its pull request and in its push to
+# master. A version tag's run doesn't run them again; its job `checked` waits for the commit's run
+# that passed them (tools/release/checks-passed.sh), and job `release` needs it.
 #
 # SDL 3.4.12 and zlib are fetched by CMake (cmake/Dependencies.cmake) when the
 # runner has no system package. Shaders are compiled offline and committed
@@ -30,7 +42,8 @@ on:
 # source so they run without a system SDL. They contain no game data. On a
 # v* tag, job `release` collects them into a draft GitHub Release with
 # SHA256SUMS and build provenance attestations, one file per platform under a stable name
-# (gt3r-<platform>.<ext>) for .../releases/latest/download/; review it, then publish.
+# (gt3r-<platform>.<ext>) for .../releases/latest/download/, and the version's section of
+# docs/RELEASE_NOTES.md as its notes (tools/release/release-notes.sh); review it, then publish.
 #
 # Nightly builds (docs/dev/RELEASE.md "Nightly builds"): the schedule (or a manual run with
 # nightly) packages the newest master commit whose push run passed, unless the nightly already
@@ -52,7 +65,7 @@ on:
 
 jobs:
   desktop:
-    if: github.event_name != 'schedule' && !inputs.nightly # (the nightly's commit passed them in its push run)
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) # (the nightly's and a tag's commit passed them in its push run)
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +89,7 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
 
   android:
-    if: github.event_name != 'schedule' && !inputs.nightly # (the nightly's commit passed them in its push run)
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) # (the nightly's and a tag's commit passed them in its push run)
     runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
@@ -125,7 +138,7 @@ jobs:
   # iOS (docs/dev/PLATFORMS.md "iOS"): no signing without GT3R_IOS_TEAM, so no artifact either
   # (an unsigned app installs nowhere).
   ios:
-    if: github.event_name != 'schedule' && !inputs.nightly # (the nightly's commit passed them in its push run)
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) # (the nightly's and a tag's commit passed them in its push run)
     # The self-hosted macOS image has Xcode 27.1.
     runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
     steps:
@@ -438,11 +451,33 @@ jobs:
           path: ${{ env.PKG }}.apk
           if-no-files-found: error
 
+  # A version tag's run: the checks passed on the tag's commit, in another run (normally its push to
+  # master, which may still be going: this waits for it). A run that ended without passing them
+  # fails this job, which names the runs to re-run; re-running this job after them lets `release`
+  # finish. The packages don't wait for it.
+  checked:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      actions: read       # the commit's runs and their jobs
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/release/checks-passed.sh
+          sparse-checkout-cone-mode: false
+      - name: The commit's checks passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/checks-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+
   release:
     # !cancelled(): the packages' `nightly` is skipped on a tag, and a skipped job upstream skips this one without it.
-    needs: [package, package-android, package-quest]
+    needs: [checked, package, package-android, package-quest]
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.checked.result == 'success' &&
       needs.package.result == 'success' && needs.package-android.result == 'success' && needs.package-quest.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
@@ -450,6 +485,13 @@ jobs:
       id-token: write     # sign the provenance attestations
       attestations: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            docs/RELEASE_NOTES.md
+            tools/release/release-notes.sh
+          sparse-checkout-cone-mode: false
+          path: src
       # Only this tag's packages (gt3r-<tag>-*), not the CI builds (gt3r-android-debug).
       - uses: actions/download-artifact@v4
         with:
@@ -476,12 +518,19 @@ jobs:
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: assets/gt3r-*
+      # The version's notes from docs/RELEASE_NOTES.md; GitHub's generated ones when it has none.
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release create "${{ github.ref_name }}" assets/* --repo "${{ github.repository }}" \
-            --draft --generate-notes --title "GT3 Revisited ${{ github.ref_name }}"
+          src/tools/release/release-notes.sh "$TAG" "$GITHUB_REPOSITORY" > notes.md
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); else
+            echo "::warning::docs/RELEASE_NOTES.md has no section for ${TAG#v}: the draft has GitHub's generated notes"
+            notes=(--generate-notes)
+          fi
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" \
+            --draft "${notes[@]}" --title "GT3 Revisited $TAG"
 
   # The nightly: the packages under the releases' stable names (gt3r-<platform>.<ext>), SHA256SUMS
   # and attestations, put into the prerelease `nightly` once every package job passed (a failed one
