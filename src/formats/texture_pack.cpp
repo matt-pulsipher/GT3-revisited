@@ -1,4 +1,6 @@
 #include "formats/texture_pack.h"
+#include "formats/pcsx2_textures.h"
+#include "formats/gs_memory.h"
 
 #include "base/file.h"
 #include "base/log.h"
@@ -55,8 +57,8 @@ std::optional<u64> key_in_file_name(std::string_view name) {
 
 // --- Pack ----------------------------------------------------------------------
 
-bool Pack::add_file(u64 key, std::string path, std::string source) {
-    return files_.emplace(key, File{std::move(path), std::move(source)}).second;
+bool Pack::add_file(u64 key, std::string path, std::string source, size_t priority) {
+    return files_.emplace(key, File{std::move(path), std::move(source), priority}).second;
 }
 
 std::string Pack::source_of(u64 key) const {
@@ -101,8 +103,39 @@ size_t Pack::add_folder(const std::string& dir, const std::string& source) {
 }
 
 std::shared_ptr<const Image> Pack::find(u64 key) const {
-    auto file = files_.find(key);
-    if (file == files_.end()) return nullptr;
+    const auto file = files_.find(key);
+    return file == files_.end() ? nullptr : load(file->second);
+}
+
+bool Pack::add_pcsx2_file(std::string name, std::string path, std::string source, size_t priority) {
+    return pcsx2_files_.emplace(std::move(name), File{std::move(path), std::move(source), priority}).second;
+}
+
+std::shared_ptr<const Image> Pack::find_pcsx2(const std::string& name) const {
+    const auto file = pcsx2_files_.find(name);
+    return file == pcsx2_files_.end() ? nullptr : load(file->second, true);
+}
+
+std::shared_ptr<const Image> Pack::find_best(u64 native, const std::string& name, bool& pcsx2) const {
+    const auto a = files_.find(native);
+    const auto b = pcsx2_files_.find(name);
+    const bool has_native = a != files_.end();
+    if (b != pcsx2_files_.end() && (!has_native || b->second.priority > a->second.priority)) {
+        if (auto image = load(b->second, true)) {
+            pcsx2 = true;
+            return image;
+        }
+        return has_native ? load(a->second) : nullptr;
+    }
+    if (has_native)
+        if (auto image = load(a->second)) return image;
+    if (b == pcsx2_files_.end()) return nullptr;
+    pcsx2 = true;
+    return load(b->second, true);
+}
+
+std::shared_ptr<const Image> Pack::load(const File& file, bool pcsx2) const {
+    const File* key = &file;
     {
         std::lock_guard lock(mutex_);
         if (auto it = cache_.find(key); it != cache_.end()) {
@@ -113,10 +146,12 @@ std::shared_ptr<const Image> Pack::find(u64 key) const {
     }
     std::shared_ptr<Image> img;
     std::string error;
-    const std::string& path = file->second.path;
+    const std::string& path = file.path;
     if (std::optional<Bytes> data = read_host_file(path)) {
         try {
-            PngImage png = decode_png(*data, kMaxSide);
+            const auto dims = pcsx2 ? png_size(*data) : std::nullopt;
+            const bool bounded = dims && u64(dims->first) * dims->second <= u64(kMaxSide) * kMaxSide;
+            PngImage png = decode_png(*data, bounded ? 2 * kMaxSide : kMaxSide);
             img = std::make_shared<Image>();
             img->width = png.width, img->height = png.height, img->rgba = std::move(png.rgba);
         } catch (const std::exception& e) {
@@ -180,11 +215,15 @@ std::vector<u64> keys_of_set(ByteSpan tex1, int paint) {
 
 namespace {
 
-// The keys of the last set looked up on this thread: callers ask for each texture of a set in turn.
-struct SetKeys {
+// The last set looked up on this thread, as the lookups need it: callers ask for each texture of
+// a set in turn. Its keys and GS memory are made on first use.
+struct LastSet {
     size_t size = 0;
     u64 digest = 0;
+    Tex1 set;
+    bool keyed = false;
     std::vector<u64> keys;
+    std::unique_ptr<GsMemory> gs;
 };
 
 u64 digest_of(ByteSpan b) {
@@ -198,25 +237,48 @@ u64 digest_of(ByteSpan b) {
 std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region& region) {
     std::shared_ptr<const Pack> pack = current_pack();
     if (!pack) return std::nullopt;
-    thread_local SetKeys last;
     if (!Tex1::is_tex1(tex1)) return std::nullopt;
-    tex1 = tex1.subspan(0, std::min<size_t>(tex1.size(), rd32(tex1, 0x0C))); // the set, not what follows it
+    tex1 = tex1.subspan(0, std::min<size_t>(tex1.size(), rd32(tex1, 0x0C)));
+    thread_local LastSet last;
     const u64 digest = digest_of(tex1);
-    if (last.size != tex1.size() || last.digest != digest || last.keys.empty()) {
-        try {
-            last.keys = keys_of_set(tex1);
-        } catch (const std::exception&) {
-            last.keys.clear();
-        }
+    if (last.size != tex1.size() || last.digest != digest) {
+        last.size = 0;
+        last.set = Tex1::parse(tex1);
+        last.keyed = false, last.keys.clear(), last.gs.reset();
         last.size = tex1.size(), last.digest = digest;
     }
-    if (index >= last.keys.size()) return std::nullopt;
-    std::shared_ptr<const Image> r = pack->find(last.keys[index]);
-    if (!r) return std::nullopt;
-    // The texture's full size, to cut the same part of the picture.
-    const Tex1 set = Tex1::parse(tex1);
-    const u32 fw = set.textures.at(index).tex0.width(), fh = set.textures.at(index).tex0.height();
-    if (region.x == 0 && region.y == 0 && region.width == fw && region.height == fh) return *r;
+    const Tex1& set = last.set;
+    if (index >= set.textures.size()) return std::nullopt;
+    u64 native_key = 0;
+    if (pack->has_native()) {
+        if (!last.keyed) {
+            try {
+                last.keys = keys_of_set(tex1);
+            } catch (const std::exception&) {
+                last.keys.clear();
+            }
+            last.keyed = true;
+        }
+        if (index >= last.keys.size()) return std::nullopt;
+        native_key = last.keys[index];
+    }
+    const auto& t = set.textures[index].tex0;
+    if (!pack->has_pcsx2()) {
+        const auto r = pack->find(native_key);
+        return r ? crop_picture(*r, t.width(), t.height(), region) : std::nullopt;
+    }
+    if (!last.gs) {
+        last.gs = std::make_unique<GsMemory>();
+        set.upload(tex1, *last.gs);
+    }
+    const auto base = last.gs->decode_rgba(t, t.width(), t.height());
+    const auto r = replacement_for_set(*pack, set, index, last.gs.get(), base.data(), native_key);
+    return r ? crop_picture(*r, t.width(), t.height(), region) : std::nullopt;
+}
+
+std::optional<Image> crop_picture(const Image& picture, u32 fw, u32 fh, const Tex1::Region& region) {
+    const Image* r = &picture;
+    if (region.x == 0 && region.y == 0 && region.width == fw && region.height == fh) return picture;
     const double sx = double(r->width) / fw, sy = double(r->height) / fh;
     auto edge = [](double v, u32 limit) { return u32(std::clamp<long long>(std::llround(v), 0, limit)); };
     const u32 x0 = edge(region.x * sx, r->width), x1 = edge((region.x + region.width) * sx, r->width);

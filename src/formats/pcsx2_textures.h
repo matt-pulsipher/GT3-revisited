@@ -47,6 +47,24 @@ struct Pcsx2Name {
 };
 Pcsx2Name pcsx2_name(const Tex1& set, const GsMemory& gs, size_t i);
 
+// A replacement for the cropped picture used by a menu or HUD. Its layout keeps
+// the disc picture's dimensions. Try before any display-specific palette edits.
+std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs, size_t i);
+
+// Canonical PCSX2 name (without .png), including compatibility with packed legacy regions.
+std::optional<std::string> pcsx2_lookup_name(std::string_view filename);
+// The PNGs under `dir` (any depth) named the way PCSX2 names replacements: each one's canonical
+// name (pcsx2_lookup_name) and path, sorted by path within each folder.
+std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir);
+// Register a selected folder in place. Returns the mod id, or an empty id and an error.
+std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
+                               std::string& error);
+
+// Resolve one replacement from the already uploaded GS texture set. The base image is
+// the whole decoded texture, used to calibrate alpha and retain pixels outside a region.
+std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs,
+                                                const u32* base, u64 native_key, const Tex0* effective_tex0 = nullptr);
+
 class Pcsx2Index {
 public:
     // The textures of game file `path` (contents `data`), as for_each_texture reads them.

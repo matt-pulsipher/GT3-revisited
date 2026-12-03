@@ -192,17 +192,20 @@ their start (`src/formats/texture_pack.h`).
 
 ### PCSX2 texture packs
 
-**PCSX2 pack** on the Mods screen (on computers) turns a texture pack made for PCSX2's texture
-replacement into a mod. Pick the pack's folder in PCSX2's `textures` folder (named after the
-disc's serial, such as `SCUS-97102`), or that `textures` folder itself. Only the pack's
-`replacements/` is needed. PCSX2 names a picture after hashes of the console's video memory as
-the game leaves it to draw the texture; for a texture of the disc that memory is what the
-disc's texture data makes, so each of the disc's textures is named the same way here and a
-picture is recognised by its name. Pictures of what the game changes or makes while it runs
-(text set into video memory, screen copies, textures it rewrites) have names no disc data
-gives: for those, PCSX2's `dumps/` beside `replacements/`, if the pack has them, holds each
-picture's original under the same name, and the picture is recognised by its original (turn
-on texture dumping in PCSX2 and play the parts of the game the pack covers to make them).
+Choose **PCSX2 pack** on the Mods screen to register a pack at its existing
+location. Pick the serial folder (the one containing `replacements/`), the
+replacements folder itself, or its PCSX2 textures parent. A pack placed at
+`mods/<name>/replacements/` also works. Keep the source folder available
+while the mod is enabled. Removing the registration leaves the source files in place.
+
+Both PCSX2's current picture names and its older ones (a packed region field) are
+recognized. The game lists the pack's pictures when it reads the mods folder (at
+start, and on coming back to the Mods screen) and reads each picture the first
+time its texture loads. Where two mods replace the same texture, the higher
+priority wins, whichever kind of picture each has; within one mod, a native
+picture wins. A PCSX2 picture that does not fit its texture gives way to the next
+one down. Pictures of what the game draws or changes while it runs may have no
+texture here to replace.
 
 The names (`src/formats/pcsx2_textures.h`, `pcsx2_name`) are
 `<texels>[-<palette>][-r<w>x<h>]-<format>`, each hash XXH3 64-bit in lower-case hex: the
@@ -211,11 +214,10 @@ for a texture smaller than a block or one whose width its REGION_CLAMP cuts), th
 or 256 colors, the size of each axis its REGION_CLAMP cuts (0 for an axis left whole), and
 TEX0's PSM, TW and TH. They were checked against PCSX2's dumps of 4-bit and 8-bit textures.
 
-The pictures become the mod `pcsx2_<folder>`, with a `pcsx2-import.txt` listing the ones left
-out:
+The direct loader skips:
 
-- pictures of what the game changes or makes while it runs, where the pack has no dump of them;
-- textures of another release of the game, where they differ from the disc in use;
+- pictures without a matching texture on the disc;
+- textures of another release where they differ from the disc in use;
 - DDS pictures (PNG only), and mipmap levels (`-mip1`...: the game makes its own).
 
 PCSX2's alpha (128 = opaque) is converted. A picture of part of a texture (PCSX2's

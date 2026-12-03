@@ -2,8 +2,8 @@
 // installing mods from a .zip (vfs/mod_archive.h), removing them, and the mods folder in the
 // system's file manager (platform/user_files.h; on Android the Files app, since the folder is
 // in private app storage there). docs/MODDING.md "Installing mods". Texture pack tools: saving
-// every texture of the disc (formats/texture_pack.h) and converting a PCSX2 texture pack into
-// a mod (formats/pcsx2_textures.h), docs/MODDING.md "Texture packs".
+// every texture of the disc (formats/texture_pack.h) and registering a PCSX2 texture pack
+// (formats/pcsx2_textures.h), docs/MODDING.md "Texture packs".
 
 #include "app/app.h"
 #include "app/screen_registry.h"
@@ -42,15 +42,6 @@ bool is_zip_name(std::string_view s) { return s.size() > 4 && to_lower(s.substr(
 // Every build has a mods folder to unpack into and to open.
 constexpr bool can_install() { return true; }
 constexpr bool can_open_folder() { return true; }
-// PCSX2 packs live on computers: the folder dialog of a computer picks one.
-bool can_convert_pcsx2() {
-#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-    return false;
-#else
-    return can_install();
-#endif
-}
-
 // A file picked in the system dialog. The dialog may answer from another thread, and after the
 // screen is gone, so the callback holds its own reference.
 struct PickSlot {
@@ -120,30 +111,20 @@ private:
     std::string error_;
 };
 
-// Saving every texture of the disc, or converting a PCSX2 texture pack, off the main thread:
-// both read every game file (a minute or so on a computer). The mods must not change meanwhile.
+// Save the disc's textures in the background while the Mods screen waits.
 class TextureJob {
 public:
-    enum class Kind { Save, Convert };
-
     ~TextureJob() {
         cancel_ = true;
         if (thread_.joinable()) thread_.join();
     }
 
-    // Save: the textures into `dir`. Convert: PCSX2's pack folder `pack` into the mod folder `dir`.
-    void start(Kind kind, const Vfs& vfs, std::string dir, std::string pack, std::string mod_name) {
-        kind_ = kind;
-        dir_ = dir;
-        // (keep: the Vfs, and its disc, outlive a disc opened while the thread reads them)
-        thread_ = std::thread([this, &vfs, keep = vfs.weak_from_this().lock(), dir = std::move(dir),
-                               pack = std::move(pack), mod_name = std::move(mod_name)] {
-            run(vfs, dir, pack, mod_name);
+    void start(const Vfs& vfs, std::string dir) {
+        thread_ = std::thread([this, &vfs, keep = vfs.weak_from_this().lock(), dir = std::move(dir)] {
+            run(vfs, dir);
             done_.store(true, std::memory_order_release);
         });
     }
-    Kind kind() const { return kind_; }
-    const std::string& dir() const { return dir_; }
     bool done() const { return done_.load(std::memory_order_acquire); }
     float progress() const { return progress_.load(std::memory_order_relaxed); }
     void cancel() { cancel_ = true; }
@@ -153,68 +134,33 @@ public:
     bool ok() const { return ok_; }
 
 private:
-    void run(const Vfs& vfs, const std::string& dir, const std::string& pack, const std::string& mod_name) {
+    void run(const Vfs& vfs, const std::string& dir) {
         std::vector<std::string> paths;
         if (const Volume* v = vfs.base())
             for (const Volume::Entry& e : v->entries())
                 if (e.size && texture_pack::dump_reads(e.path)) paths.push_back(e.path);
-        const bool save = kind_ == Kind::Save;
         texture_pack::Dump dump(dir);
-        texture_pack::Pcsx2Index index;
         bool written = true;
         for (size_t i = 0; i < paths.size() && !cancel_; ++i) {
-            progress_ = float(i) / float(paths.size()) * (save ? 1.0f : 0.8f);
+            progress_ = float(i) / float(paths.size());
             std::optional<Bytes> data = vfs.read(paths[i]);
             if (!data) continue;
             try {
-                if (save) dump.add_file(paths[i], *data, &written);
-                else index.add_file(paths[i], *data);
+                dump.add_file(paths[i], *data, &written);
             } catch (const std::exception& e) {
                 LOG_WARN("Textures: %s: %s", paths[i].c_str(), e.what());
             }
         }
         if (cancel_) {
-            message_ = save ? "Stopped saving textures." : "Stopped converting the pack.";
+            message_ = "Stopped saving textures.";
             return;
         }
-        if (save) {
-            written = dump.finish() && written;
-            ok_ = written;
-            message_ = "Saved " + std::to_string(dump.saved()) + " textures to " + dir +
-                       (written ? "." : " (some could not be written).");
-            return;
-        }
-        texture_pack::Pcsx2Import r = texture_pack::import_pcsx2_pack(
-            pack, index, dir + "/textures", [&](const std::string& p) { return vfs.read(p); },
-            [&](size_t done, size_t total) { progress_ = 0.8f + 0.2f * float(done) / float(std::max<size_t>(total, 1)); });
-        if (!host_path_exists(dir + "/mod.ini")) {
-            const std::string ini = "[mod]\nname = " + mod_name + "\ndescription = Converted from a PCSX2 texture pack.\n";
-            write_host_file(dir + "/mod.ini", ByteSpan(reinterpret_cast<const u8*>(ini.data()), ini.size()));
-        }
-        // What was left out and why, for the pack's maker.
-        std::string report = "# PCSX2 texture pack conversion (docs/MODDING.md \"PCSX2 texture packs\")\n# from " + pack + "\n";
-        auto list = [&](const char* title, const std::vector<std::string>& names) {
-            if (names.empty()) return;
-            report += std::string("\n") + title + "\n";
-            for (const std::string& n : names) report += n + "\n";
-        };
-        list("# Not recognised (pictures the game makes while it runs, like text, or another release's):", r.unmatched);
-        list("# Not the disc's textures by name, and no dump of the same name in dumps/:", r.no_dump);
-        list("# Failed:", r.failed);
-        write_host_file(dir + "/pcsx2-import.txt", ByteSpan(reinterpret_cast<const u8*>(report.data()), report.size()));
-        ok_ = r.converted > 0;
-        message_ = "Converted " + std::to_string(r.converted) + " of " + std::to_string(r.pictures) + " pictures into " +
-                   mod_name + ".";
-        if (!r.unmatched.empty())
-            message_ += " " + std::to_string(r.unmatched.size()) +
-                        " were not recognised (pictures the game makes while it runs, such as text).";
-        if (!r.no_dump.empty())
-            message_ += " " + std::to_string(r.no_dump.size()) + " are not the disc's textures by name and have no dump in dumps/.";
-        if (!r.failed.empty()) message_ += " " + std::to_string(r.failed.size()) + " failed (see pcsx2-import.txt).";
+        written = dump.finish() && written;
+        ok_ = written;
+        message_ = "Saved " + std::to_string(dump.saved()) + " textures to " + dir +
+                   (written ? "." : " (some could not be written).");
     }
 
-    Kind kind_ = Kind::Save;
-    std::string dir_;
     std::thread thread_;
     std::atomic<bool> done_{false}, cancel_{false};
     std::atomic<float> progress_{0};
@@ -271,14 +217,14 @@ public:
 
     void update(App& app, double) override {
         // Testing and screenshots: GT3R_MOD_ZIP=<archive> installs it as if picked;
-        // GT3R_PCSX2_PACK=<folder> converts that PCSX2 pack as if picked; GT3R_SAVE_TEXTURES=1 saves
+        // GT3R_PCSX2_PACK=<folder> registers that PCSX2 pack as if picked; GT3R_SAVE_TEXTURES=1 saves
         // every texture as if confirmed.
         if (!env_done_) {
             env_done_ = true;
             if (const char* zip = SDL_getenv("GT3R_MOD_ZIP"); zip && *zip) begin_install(app, zip);
-            else if (const char* pack = SDL_getenv("GT3R_PCSX2_PACK"); pack && *pack && app.vfs()) convert_pack(app, pack);
+            else if (const char* pack = SDL_getenv("GT3R_PCSX2_PACK"); pack && *pack && app.vfs()) register_pack(app, pack);
             else if (const char* save = SDL_getenv("GT3R_SAVE_TEXTURES"); save && *save == '1' && app.vfs()) {
-                start_texture_job(app, TextureJob::Kind::Save, dump_dir(app), "", "");
+                start_texture_job(app, dump_dir(app));
                 scripted_ = true; // no file manager window at the end
             }
         }
@@ -312,7 +258,7 @@ public:
         if (m.pressed(PadButton::Start)) pick(app);
         if (m.pressed(PadButton::Select) && can_open_folder()) open_folder(app);
         if (m.pressed(PadButton::Circle) && can_install()) ask_save_textures(app);
-        if (m.pressed(PadButton::R1) && can_convert_pcsx2()) ask_convert(app);
+        if (m.pressed(PadButton::R1)) ask_add_pack(app);
         if (m.pressed(PadButton::L1) && can_install()) app.push(make_new_livery_screen());
         if (m.pressed(PadButton::Triangle)) app.pop();
     }
@@ -361,7 +307,7 @@ public:
         const Color sc = message_.empty() ? colors::kDim : message_bad_ ? colors::kBad : colors::kGood;
         for (size_t i = 0; i < lines.size(); ++i) ui.text(S.x + 8, sy + 5 + float(i) * 11, lines[i], sc);
         if (!touch)
-            ui.footer(can_convert_pcsx2() ? "{Cross}: on/off  {Square}: remove  {Start}: install .zip  {Select}: open folder  "
+            ui.footer(can_install() ? "{Cross}: on/off  {Square}: remove  {Start}: install .zip  {Select}: open folder  "
                                             "{Circle}: save textures  {R1}: PCSX2 pack  {L1}: new livery  {Triangle}: back"
                       : can_install()     ? "{Cross}: on/off   {Square}: remove   {Start}: install .zip   {Select}: open folder   "
                                             "{Circle}: save textures   {L1}: new livery   {Triangle}: back"
@@ -410,7 +356,7 @@ private:
         case Target::Open: open_folder(app); break;
         case Target::Textures: ask_save_textures(app); break;
         case Target::Livery: app.push(make_new_livery_screen()); break;
-        case Target::Convert: ask_convert(app); break;
+        case Target::Convert: ask_add_pack(app); break;
         case Target::Remove: ask_remove(app, sel_); break;
         case Target::Row: sel_ = t.index; break;
         case Target::Toggle:
@@ -579,12 +525,13 @@ private:
         Confirm c = std::move(confirm_);
         confirm_ = Confirm{};
         if (c.kind == Confirm::SaveTextures) {
-            if (yes) start_texture_job(app, TextureJob::Kind::Save, dump_dir(app), "", "");
+            if (yes) start_texture_job(app, dump_dir(app));
             return;
         }
         if (c.kind == Confirm::Convert) {
-            if (yes && !platform::start_folder_pick(app.window(), "")) say("Could not show the folder picker.", true);
-            pack_pick_ = yes;
+            if (!yes) return;
+            pack_pick_ = platform::start_folder_pick(app.window(), "", platform::FolderUse::Saves);
+            if (!pack_pick_) say("Could not show the folder picker.", true);
             return;
         }
         if (c.kind == Confirm::Replace) {
@@ -625,26 +572,15 @@ private:
         confirm_.focus_yes = true;
     }
 
-    void ask_convert(App& app) {
-        if (!can_convert_pcsx2() || !app.vfs() || texture_job_ || job_ || pack_pick_) return;
+    void ask_add_pack(App& app) {
+        if (!can_install() || !app.vfs() || texture_job_ || job_ || pack_pick_) return;
         confirm_ = Confirm{};
         confirm_.kind = Confirm::Convert;
-        confirm_.title = "Convert a PCSX2 texture pack?";
-        confirm_.lines = {"Pick the pack's folder in PCSX2's textures folder (" +
-                              (app.disc() ? texture_pack::pcsx2_serial(app.disc()->info().serial) : std::string("the game's serial")) +
-                              "), with its replacements folder. PCSX2's dumps beside it, if any, add pictures the game makes while it runs.",
-                          "The pictures become a mod. Reading the disc takes a minute or so."};
+        confirm_.title = "Add a PCSX2 texture pack?";
+        confirm_.lines = {"Choose the pack folder. The game loads replacements from that folder.",
+                          "Keep the folder available while the mod is enabled."};
         confirm_.yes = "Pick folder";
         confirm_.focus_yes = true;
-    }
-
-    // The PCSX2 pack folder that `picked` names: itself, or the disc's folder in it.
-    static std::string pack_folder(App& app, const std::string& picked) {
-        if (host_is_directory(picked + "/replacements")) return picked;
-        const std::string serial = app.disc() ? texture_pack::pcsx2_serial(app.disc()->info().serial) : std::string();
-        if (!serial.empty() && host_is_directory(picked + "/" + serial + "/replacements")) return picked + "/" + serial;
-        if (host_is_directory(picked + "/textures/" + serial + "/replacements")) return picked + "/textures/" + serial;
-        return {};
     }
 
     void poll_pack_pick(App& app) {
@@ -652,41 +588,34 @@ private:
         std::optional<platform::FolderAnswer> a = platform::take_folder_pick();
         if (!a) return;
         pack_pick_ = false;
-        if (a->kind == platform::FolderAnswer::Failed) say("Could not show the folder picker.", true);
-        if (a->kind == platform::FolderAnswer::Picked && app.vfs()) convert_pack(app, a->path);
+        if (a->kind != platform::FolderAnswer::Picked && a->kind != platform::FolderAnswer::Cancelled)
+            say("Could not keep access to the selected folder.", true);
+        if (a->kind == platform::FolderAnswer::Picked && app.vfs()) register_pack(app, a->path);
     }
 
-    void convert_pack(App& app, const std::string& picked) {
-        const std::string pack = pack_folder(app, picked);
-        if (pack.empty()) {
-            say("That folder has no replacements folder. Pick the game's folder in PCSX2's textures folder.", true);
-            return;
-        }
-        std::string base = pack.substr(pack.find_last_of('/') + 1), id = "pcsx2";
-        for (char c : base) id += (std::isalnum(u8(c)) ? char(std::tolower(u8(c))) : '_');
-        if (id == "pcsx2") id = "pcsx2_pack";
-        else id.insert(5, "_");
-        start_texture_job(app, TextureJob::Kind::Convert, app.mods_dir() + "/" + id, pack, "PCSX2 texture pack (" + base + ")");
+    void register_pack(App& app, const std::string& picked) {
+        std::string error;
+        const std::string serial = app.disc() ? texture_pack::pcsx2_serial(app.disc()->info().serial) : std::string();
+        const std::string id = texture_pack::register_pcsx2_pack(app.mods_dir(), picked, serial, error);
+        if (id.empty()) return say(error, true);
+        app.config().set(app.vfs()->mods_section(), id, "on");
+        app.save_config();
+        rescan(app);
+        select(app, id);
+        say("Texture pack added.", false);
     }
 
-    void start_texture_job(App& app, TextureJob::Kind kind, const std::string& dir, const std::string& pack,
-                           const std::string& mod_name) {
+    void start_texture_job(App& app, const std::string& dir) {
         say("", false);
         texture_job_ = std::make_unique<TextureJob>();
-        texture_job_->start(kind, *app.vfs(), dir, pack, mod_name);
+        texture_job_->start(*app.vfs(), dir);
     }
 
     void poll_texture_job(App& app) {
         if (!texture_job_ || !texture_job_->done()) return;
         std::unique_ptr<TextureJob> job = std::move(texture_job_);
         say(job->message(), !job->ok() && !job->cancelled());
-        if (job->kind() == TextureJob::Kind::Convert && job->ok()) {
-            const std::string id = job->dir().substr(job->dir().find_last_of('/') + 1);
-            app.config().set("mods", id, "on"); // converting = wanting it
-            app.save_config();
-            rescan(app); // the new mod, and its pictures in the texture pack
-            select(app, id);
-        } else if (job->kind() == TextureJob::Kind::Save && job->ok() && can_open_folder() && !scripted_) {
+        if (job->ok() && can_open_folder() && !scripted_) {
             platform::open_user_folder(dump_dir(app), app.data_dir());
         }
     }
@@ -698,9 +627,7 @@ private:
         const UiRect p{std::floor(S.x + (S.w - w) / 2), std::floor(S.y + (S.h - h) / 2), w, h};
         ui.fill_round(p.x, p.y, p.w, p.h, 6, colors::kPanel);
         ui.frame_round(p.x, p.y, p.w, p.h, 6, 1, colors::kOutline);
-        const bool save = texture_job_->kind() == TextureJob::Kind::Save;
-        ui.text(p.x + 14, p.y + 12, save ? "Saving the disc's textures..." : "Converting the PCSX2 texture pack...",
-                colors::kText);
+        ui.text(p.x + 14, p.y + 12, "Saving the disc's textures...", colors::kText);
         const float v = texture_job_->progress();
         ui.bar(p.x + 14, p.y + 32, w - 70, 8, v, colors::kAccent);
         ui.text_right(p.right() - 14, p.y + 31, std::to_string(int(v * 100)) + "%", colors::kDim);
@@ -735,7 +662,7 @@ private:
         l.install = can_install() ? UiRect{l.open.x - 6 - iw, l.back.y, iw, l.back.h} : UiRect{};
         const float tw = std::ceil(Ui::text_width(kTexturesLabel)) + pad, cw = std::ceil(Ui::text_width(kConvertLabel)) + pad;
         const float left = can_install() ? l.install.x : l.open.x;
-        l.convert = can_convert_pcsx2() ? UiRect{left - 6 - cw, l.back.y, cw, l.back.h} : UiRect{left, l.back.y, 0, 0};
+        l.convert = can_install() ? UiRect{left - 6 - cw, l.back.y, cw, l.back.h} : UiRect{left, l.back.y, 0, 0};
         l.textures = can_install() ? UiRect{l.convert.x - (l.convert.w > 0 ? 6 : 0) - tw, l.back.y, tw, l.back.h} : UiRect{};
         const float lw = std::ceil(Ui::text_width(kLiveryLabel)) + pad;
         l.livery = can_install() ? UiRect{l.textures.x - 6 - lw, l.back.y, lw, l.back.h} : UiRect{};
@@ -793,8 +720,8 @@ private:
             if (!mod.cars.empty()) right = std::to_string(mod.cars.size()) + (mod.cars.size() == 1 ? " car" : " cars");
             else if (!mod.wheels.empty())
                 right = std::to_string(mod.wheels.size()) + (mod.wheels.size() == 1 ? " wheel" : " wheels");
-            else if (!mod.textures.empty())
-                right = std::to_string(mod.textures.size()) + (mod.textures.size() == 1 ? " texture" : " textures");
+            else if (mod.texture_count() != 0)
+                right = std::to_string(mod.texture_count()) + (mod.texture_count() == 1 ? " texture" : " textures");
             const float rw = right.empty() ? 0 : Ui::text_width(right) + 10;
             ui.text(x, std::floor(cy - 10), Ui::clip(with_version(mod.name, mod.version), r.right() - x - 8 - rw),
                     s ? colors::kAccent : mod.active() ? colors::kText : colors::kDim);
@@ -838,7 +765,7 @@ private:
         count(mod.cars.size(), " car", " cars");
         count(mod.makers.size(), " maker", " makers");
         count(mod.wheels.size(), " wheel", " wheels");
-        count(mod.textures.size(), " texture", " textures");
+        count(mod.texture_count(), " texture", " textures");
         count(mod.liveries.size(), " paint or livery", " paints and liveries");
         line((what.empty() ? std::string("Nothing to load") : what) + "   priority " + std::to_string(mod.priority) +
                  (!mod.for_disc ? "" : mod.enabled ? "" : "   (off on this disc)"),

@@ -633,3 +633,113 @@ TEST(texture_pack_pcsx2_pack_import_by_name) {
         CHECK(img.width == 8 && img.height == 8 && img.rgba[2] == 0xFF112233u && img.rgba[0] == full[0].rgba[0]);
     }
 }
+
+TEST(texture_pack_pcsx2_direct_legacy_region) {
+    const auto canonical = texture_pack::pcsx2_lookup_name(
+        "24cb212751442f2f-40bd1faa9755982b-r600000-000059d4.png");
+    CHECK(canonical && *canonical == "24cb212751442f2f-40bd1faa9755982b-r96x0-000019d4");
+    CHECK(!texture_pack::pcsx2_lookup_name("24cb212751442f2f-000019d4-mip1.png"));
+
+    const u64 clamp = 2 | (1ull << 4) | (2ull << 14); // u 1..2 within a 4x4 texture
+    const Bytes set = synthetic_set(false, clamp);
+    const Tex1 parsed = Tex1::parse(set);
+    GsMemory gs;
+    parsed.upload(set, gs);
+    const std::string name = texture_pack::pcsx2_name(parsed, gs, 0).name;
+    const size_t region = name.find("-r2x0-");
+    CHECK(region != std::string::npos);
+    if (region == std::string::npos) return;
+    std::string legacy = name.substr(0, region) + "-r30001-";
+    const u32 format = u32(std::stoul(name.substr(name.rfind('-') + 1), nullptr, 16));
+    char suffix[16];
+    std::snprintf(suffix, sizeof suffix, "%08x.png", unsigned(format | 0x4000));
+    legacy += suffix;
+
+    const auto mods = test::temp_dir("tp-pcsx2-direct");
+    write_png(mods / "legacy" / "replacements" / "sub" / legacy, 4, 8, std::vector<u32>(32, 0x80112233u));
+    Vfs vfs(nullptr);
+    vfs.scan_mods(mods.string(), nullptr);
+    const auto pack = vfs.textures();
+    CHECK(pack && pack->has_pcsx2());
+    std::vector<scene::Texture> original, replaced, disabled;
+    gtm1::decode_texture_set(set, original, "", 0, nullptr, false);
+    texture_pack::set_pack(pack);
+    gtm1::decode_texture_set(set, replaced, "", 0, nullptr, true);
+    texture_pack::set_pack(nullptr);
+    CHECK(replaced.size() == 1);
+    if (replaced.size() == 1) {
+        CHECK(replaced[0].width == 8 && replaced[0].height == 8);
+        CHECK(replaced[0].rgba[2] == 0xff112233u && replaced[0].rgba[0] == original[0].rgba[0]);
+    }
+    vfs.set_mod_enabled("legacy", false);
+    CHECK(!vfs.textures());
+    gtm1::decode_texture_set(set, disabled, "", 0, nullptr, true);
+    CHECK(disabled.size() == 1 && disabled[0].width == original[0].width);
+
+    const auto oversized = mods / "oversized.png";
+    write_png(oversized, 4100, 8, std::vector<u32>(4100 * 8, 0x80112233u));
+    auto ui = std::make_shared<texture_pack::Pack>();
+    ui->add_pcsx2_file(name, oversized.string(), "legacy");
+    CHECK(!texture_pack::pcsx2_ui_picture(parsed, gs, 0));
+    texture_pack::set_pack(ui);
+    const auto picture = texture_pack::pcsx2_ui_picture(parsed, gs, 0);
+    texture_pack::set_pack(nullptr);
+    CHECK(picture && picture->width == 4096 && picture->height == 7);
+    CHECK(picture && picture->layout_width() == 2 && picture->layout_height() == 4);
+    CHECK(picture && picture->rgba.front() == 0xff112233u);
+}
+
+TEST(texture_pack_pcsx2_registration_and_priority) {
+    const auto root = test::temp_dir("tp-pcsx2-priority");
+    const auto mods = root / "mods";
+    const auto external = root / "external" / "textures" / "SCUS-97328";
+    const Bytes bytes = synthetic_set(false);
+    const Tex1 set = Tex1::parse(bytes);
+    GsMemory gs;
+    set.upload(bytes, gs);
+    const std::string name = texture_pack::pcsx2_name(set, gs, 0).name;
+    write_png(external / "replacements" / (name + ".png"), 8, 8, std::vector<u32>(64, 0x80112233u));
+
+    std::string error;
+    const std::string id = texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error);
+    CHECK(!id.empty() && error.empty());
+    if (id.empty()) return;
+    CHECK(texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error) == id);
+    CHECK(!host_is_directory((mods / id / "replacements").string()));
+
+    const auto base = set.decode(gs, 0);
+    const u64 key = texture_pack::key_of(base.width, base.height, base.rgba.data());
+    write_png(mods / "native" / "textures" / (texture_pack::key_name(key) + ".png"), 8, 8,
+              std::vector<u32>(64, 0xff556677u));
+    Vfs vfs(nullptr);
+    auto check = [&](u32 expected) {
+        vfs.scan_mods(mods.string(), nullptr);
+        texture_pack::set_pack(vfs.textures());
+        auto image = base;
+        CHECK(texture_pack::replace_decoded(bytes, 0, image));
+        CHECK(image.width == 8 && image.rgba.front() == expected);
+        std::vector<scene::Texture> model;
+        gtm1::decode_texture_set(bytes, model, "", 0, nullptr, true);
+        CHECK(model.size() == 1 && model[0].rgba[0] == expected);
+        texture_pack::set_pack(nullptr);
+    };
+    check(0xff112233u); // IDs break equal mod priorities, so pcsx2_external wins.
+    const std::string order = "[mod]\npriority = 1\n";
+    CHECK(write_host_file((mods / "native" / "mod.ini").string(),
+                          ByteSpan(reinterpret_cast<const u8*>(order.data()), order.size())));
+    check(0xff556677u);
+
+    // A PCSX2 picture that cannot replace the texture (too wide once fitted to it) gives way to
+    // the native one below it.
+    const std::string lower = "[mod]\npriority = -1\n";
+    CHECK(write_host_file((mods / "native" / "mod.ini").string(),
+                          ByteSpan(reinterpret_cast<const u8*>(lower.data()), lower.size())));
+    write_png(external / "replacements" / (name + ".png"), 8192, 8, std::vector<u32>(8192 * 8, 0x80112233u));
+    check(0xff556677u);
+
+    // A pack keeps its picture count while it is off.
+    vfs.scan_mods(mods.string(), nullptr);
+    vfs.set_mod_enabled(id, false);
+    for (const ModInfo& m : vfs.mods())
+        if (m.id == id) CHECK(m.texture_count() == 1);
+}

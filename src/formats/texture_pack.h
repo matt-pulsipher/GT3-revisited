@@ -51,10 +51,15 @@ public:
 
     // `path` replaces `key` unless an earlier file already does; true when added. `source`
     // names where it came from (a mod's id).
-    bool add_file(u64 key, std::string path, std::string source = {});
+    bool add_file(u64 key, std::string path, std::string source = {}, size_t priority = 0);
     // Every PNG under `dir` (any depth) named by a key; returns how many it added.
     size_t add_folder(const std::string& dir, const std::string& source = {});
-    size_t size() const { return files_.size(); }
+    size_t size() const { return files_.size() + pcsx2_files_.size(); }
+    bool has_pcsx2() const { return !pcsx2_files_.empty(); }
+    bool has_native() const { return !files_.empty(); }
+    bool add_pcsx2_file(std::string name, std::string path, std::string source, size_t priority = 0);
+    std::shared_ptr<const Image> find_best(u64 native, const std::string& name, bool& pcsx2) const;
+    std::shared_ptr<const Image> find_pcsx2(const std::string& name) const;
     bool contains(u64 key) const { return files_.count(key) != 0; }
     // The `source` of the file replacing `key`; empty when none does.
     std::string source_of(u64 key) const;
@@ -65,19 +70,22 @@ public:
 private:
     struct File {
         std::string path, source;
+        size_t priority = 0;
     };
     std::unordered_map<u64, File> files_;
+    std::unordered_map<std::string, File> pcsx2_files_;
+    std::shared_ptr<const Image> load(const File& file, bool pcsx2 = false) const;
     // Decoded pictures, most recently used first, up to kCacheBytes (one always stays).
     static constexpr u64 kCacheBytes = 128ull << 20;
     struct Cached {
         std::shared_ptr<const Image> image;
-        std::list<u64>::iterator use;
+        std::list<const File*>::iterator use;
     };
     mutable std::mutex mutex_;
-    mutable std::unordered_map<u64, Cached> cache_;
-    mutable std::list<u64> uses_;
+    mutable std::unordered_map<const File*, Cached> cache_;
+    mutable std::list<const File*> uses_;
     mutable u64 cache_bytes_ = 0;
-    mutable std::unordered_set<u64> broken_; // files that did not load (warned once)
+    mutable std::unordered_set<const File*> broken_; // files that did not load (warned once)
 };
 
 // The PNGs under `dir` (any depth) whose names end in a key, sorted by path.
@@ -98,6 +106,7 @@ std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region
 std::optional<Image> replacement(ByteSpan tex1, size_t index);
 // Puts that picture in `img` (texture `index` of `tex1` from Tex1::decode); true when it did.
 bool replace_decoded(ByteSpan tex1, size_t index, Tex1::Image& img);
+std::optional<Image> crop_picture(const Image& picture, u32 full_width, u32 full_height, const Tex1::Region& region);
 
 // The keys of a Tex1 set's textures (gtm1::decode_texture_set with `paint`).
 std::vector<u64> keys_of_set(ByteSpan tex1, int paint = 0);

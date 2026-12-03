@@ -7,6 +7,8 @@
 #include "formats/model/tyre_model.h"
 #include "formats/model/wheel_model.h"
 #include "formats/texture_pack.h"
+#include "formats/pcsx2_textures.h"
+#include "formats/gs_memory.h"
 
 #include <algorithm>
 #include <array>
@@ -145,22 +147,38 @@ ByteSpan tyre_set(ByteSpan gttr) {
 // Texture pack pictures for the tyre's textures (those from `first` on, as decoded): the picture
 // of the texture's own key, else the one of the same texture in the car's other file (`other`,
 // its GTTR: CarModelOptions::other_tyre), asked for only when a texture has none of its own.
-void replace_tyre(std::vector<scene::Texture>& textures, size_t first, const std::function<std::optional<Bytes>()>& other) {
+void replace_tyre(std::vector<scene::Texture>& textures, size_t first, ByteSpan own, const std::function<std::optional<Bytes>()>& other) {
     const std::shared_ptr<const texture_pack::Pack> pack = texture_pack::current_pack();
     if (!pack) return;
-    std::optional<std::vector<u64>> other_keys;
+    const Tex1 set = Tex1::parse(own);
+    std::unique_ptr<GsMemory> gs;
+    if (pack->has_pcsx2()) {
+        gs = std::make_unique<GsMemory>();
+        set.upload(own, *gs);
+    }
+    std::optional<Bytes> other_data;
+    bool tried_other = false;
     for (size_t i = first; i < textures.size(); ++i) {
         scene::Texture& t = textures[i];
-        std::shared_ptr<const texture_pack::Image> r = texture_pack::replacement(t.width, t.height, t.rgba.vec().data());
+        const auto* pixels = t.rgba.vec().data();
+        auto r = texture_pack::replacement_for_set(*pack, set, i - first, gs.get(), pixels,
+                                                   texture_pack::key_of(t.width, t.height, pixels));
         if (!r) {
-            if (!other_keys) {
-                other_keys.emplace();
-                try {
-                    if (std::optional<Bytes> gttr = other()) other_keys = texture_pack::keys_of_set(tyre_set(*gttr));
-                } catch (const std::exception&) { // no tyre there to go by
-                }
+            if (!tried_other) {
+                tried_other = true;
+                try { other_data = other(); }
+                catch (const std::exception&) {} // no tyre there to go by
             }
-            if (i - first < other_keys->size()) r = pack->find((*other_keys)[i - first]);
+            if (other_data)
+                try {
+                    const ByteSpan data = tyre_set(*other_data);
+                    const Tex1 alt = Tex1::parse(data);
+                    if (i - first < alt.textures.size()) {
+                        const auto& t0 = alt.textures[i - first].tex0;
+                        if (auto replacement = texture_pack::replacement(data, i - first, {0, 0, t0.width(), t0.height()}))
+                            r = std::make_shared<texture_pack::Image>(std::move(*replacement));
+                    }
+                } catch (const std::exception&) {} // no tyre there to go by
         }
         if (r) t.width = r->width, t.height = r->height, t.rgba = r->rgba, t.nearest = false;
     }
@@ -292,7 +310,7 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
             size_t first = m.textures.size();
             tyre_tex = cache.texture_set(tyre_set(src.tire), m.textures, "tyre_", 0, nullptr, false, nullptr, nullptr, false);
             // The car's other file's tyre, when it is at hand (showroom wheels) or can be read.
-            replace_tyre(m.textures, first, [&]() -> std::optional<Bytes> {
+            replace_tyre(m.textures, first, tyre_set(src.tire), [&]() -> std::optional<Bytes> {
                 if (menu_car) {
                     const ByteSpan t = showroom ? f.tire : CarFile::parse(opt.showroom_car).tire;
                     return Bytes(t.begin(), t.end());
