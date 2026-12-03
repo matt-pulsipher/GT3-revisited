@@ -463,6 +463,7 @@ void View3D::release_target() {
         *t = nullptr;
     }
     last_valid_ = snap_valid_ = false;
+    last_pending_ = false;
     accum_count_ = 0;
     width_ = height_ = 0;
 }
@@ -585,12 +586,18 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // Photo mode: the mean of the pictures added so far, shown again without drawing the scene.
     // With none, or another size since (the window changed), drawn as usual and a new mean begun.
     if (opt.accumulate == DrawOptions::Accumulate::Show) {
-        if (accum_count_ > 0 && accum_w_ == pw && accum_h_ == ph && show_accumulated(cmd, pw, ph)) {
-            present(renderer, rect, opt, cmd, pw, ph, out_w, out_h, cycle);
-            return;
+        if (accum_count_ > 0 && accum_w_ == pw && accum_h_ == ph) {
+            flush_last(cmd); // (show_accumulated overwrites color_)
+            if (show_accumulated(cmd, pw, ph)) {
+                present(renderer, rect, opt, cmd, pw, ph, out_w, out_h, cycle);
+                return;
+            }
         }
         accum_count_ = 0;
     }
+    // The last picture is copied only when this frame reads it (the snapshot below, the trail pass) or, a quiet
+    // draw not being kept as the last one, before this one writes color_.
+    if (opt.snapshot || opt.trail > 0 || opt.accumulate_quiet) flush_last(cmd);
     // The dissolve's frozen picture: the last one shown.
     if (opt.snapshot) {
         snap_valid_ = last_valid_ && ensure_post(&snap_);
@@ -815,10 +822,15 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (opt.accumulate == DrawOptions::Accumulate::Add) add_accumulated(cmd, pw, ph); // (color_ then holds the mean)
     if (opt.keep_last && ensure_post(&last_)) {
-        copy_picture(cmd, color_, last_, pw, ph, cycle);
+        // Not copied yet: color_ keeps this picture until the next draw writes it (flush_last).
         last_valid_ = true;
+        last_pending_ = true;
         last_w_ = pw, last_h_ = ph;
-    } else if (!opt.keep_last) {
+        last_cycle_ = cycle;
+    } else {
+        // (Nothing kept, or no texture to keep it in: a pending picture is not copied after color_ is rewritten,
+        // and last_ no longer holds the last picture.)
+        last_pending_ = false;
         last_valid_ = false;
     }
     present(renderer, rect, opt, cmd, pw, ph, out_w, out_h, cycle);
@@ -967,6 +979,14 @@ bool View3D::show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph) {
     encode_resample(cmd, pass, accum_, r, 1.0f, 0.0f, true);
     SDL_EndGPURenderPass(pass);
     return true;
+}
+
+// The last picture shown still sits in color_ (draw did not copy it): copy it to last_ before color_ is
+// written again. Every writer of color_ that does not replace or invalidate last_ calls this first.
+void View3D::flush_last(SDL_GPUCommandBuffer* cmd) {
+    if (!last_pending_) return;
+    last_pending_ = false;
+    if (last_valid_ && last_ && color_) copy_picture(cmd, color_, last_, last_w_, last_h_, last_cycle_);
 }
 
 void View3D::copy_picture(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, SDL_GPUTexture* to, int w, int h,

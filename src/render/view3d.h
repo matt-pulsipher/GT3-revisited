@@ -624,6 +624,7 @@ private:
     int width_ = 0, height_ = 0, samples_ = 0;
     int used_w_ = 0, used_h_ = 0;
     SDL_GPUTexture* color_ = nullptr;   // single-sample, sampled by the 2D renderer
+    // (Anything that writes color_ calls flush_last first, unless it replaces or invalidates last_.)
     SDL_GPUTexture* msaa_ = nullptr;    // multisampled colour (when MSAA is on)
     SDL_GPUTexture* depth_ = nullptr;
     SDL_Texture* wrapper_ = nullptr;    // color_ as an SDL_Renderer texture
@@ -638,6 +639,10 @@ private:
     // a quad over the target.
     SDL_GPUTexture *scene_ = nullptr, *last_ = nullptr, *snap_ = nullptr;
     bool last_valid_ = false, snap_valid_ = false;
+    // last_ is valid but not written yet: the picture is still in color_ (kept by `keep_last`, copied by
+    // flush_last when a draw reads last_ or is about to overwrite color_); last_cycle_ is that draw's.
+    bool last_pending_ = false, last_cycle_ = true;
+    void flush_last(SDL_GPUCommandBuffer* cmd);
     // Photo mode's running mean (DrawOptions::accumulate): accum_count_ pictures of
     // accum_w_ x accum_h_ in the corner of a target-sized texture.
     SDL_GPUTexture* accum_ = nullptr;
