@@ -374,6 +374,7 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
     std::sort(found.begin(), found.end(),
               [](const std::string& a, const std::string& b) { return a.size() != b.size() ? a.size() < b.size() : a < b; });
     std::vector<std::string> roots;
+    std::set<std::string> packs; // (PCSX2 texture packs: only their replacements/ is installed)
     for (const std::string& d : found)
         if (std::none_of(roots.begin(), roots.end(), [&](const std::string& r) { return starts_with(d, r); }))
             roots.push_back(d);
@@ -390,6 +391,22 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
             if (size_t slash = e->name.find('/'); slash != std::string::npos) tops.insert(e->name.substr(0, slash + 1));
         if (has_mod_folders("")) roots.push_back("");
         else if (tops.size() == 1 && has_mod_folders(*tops.begin())) roots.push_back(*tops.begin());
+        // PCSX2 texture packs deeper down (PCSX2's own textures/<serial>/replacements/ layout, its dumps/ beside it left
+        // out): each folder holding replacements/ is a mod, unless the mod found above has files/, cars/, makers/,
+        // events/, liveries/, wheels/ or replacements/ of its own (a textures/ alone may be PCSX2's).
+        for (const Entry* e : files)
+            if (size_t at = e->name.find("/replacements/"); at != std::string::npos) {
+                std::string dir = e->name.substr(0, at + 1);
+                if (std::count(dir.begin(), dir.end(), '/') <= kMaxModDepth) packs.insert(std::move(dir));
+            }
+        if (!roots.empty()) packs.erase(roots.front());
+        bool own_folders = false;
+        if (!roots.empty())
+            for (const Entry* e : files)
+                for (const char* sub : {"files/", "cars/", "makers/", "events/", "liveries/", "wheels/", "replacements/"})
+                    own_folders = own_folders || starts_with(e->name, roots.front() + sub);
+        if (!packs.empty() && !own_folders) roots.assign(packs.begin(), packs.end());
+        else packs.clear();
     }
     if (roots.empty()) {
         fail(error, "no mod in this archive (a mod is a folder with a mod.ini; see the modding guide)");
@@ -402,7 +419,8 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
         ArchiveMod m;
         m.prefix = prefix;
         for (const Entry* e : files)
-            if (e->name.size() > prefix.size() && starts_with(e->name, prefix)) {
+            if (e->name.size() > prefix.size() && starts_with(e->name, prefix) &&
+                (!packs.count(prefix) || starts_with(e->name, prefix + "replacements/"))) {
                 m.files.push_back(e);
                 m.bytes += e->size;
                 if (to_lower(e->name.substr(prefix.size())) == "mod.ini") {
