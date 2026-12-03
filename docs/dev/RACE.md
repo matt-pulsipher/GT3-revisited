@@ -932,6 +932,10 @@ research (captures of the original, `database/racedetail.db` rows,
   units; GT mode: it starts from the garage car's) and "%04d" trip in tenths
   since the start. Onboard (205,
   428) / (205, 370) in the speedometer face, remote (605, 424) / (525, 424).
+- **Cluster draw order** (`Hud::draw_meters`): every dial's face (the tachometer's with its
+  AT / MT mark), the digital speed, the back panel, lamps, odometers and gear, then every
+  dial's band and needle (tachometer, speedometer, boost), so the in-car speedometer's needle
+  passes over its odometer rows as in the original (presentation §K3).
 - **Gear panel**: the digit at half brightness while the clutch is not
   engaged; a ghost "> 8" after it, lit red with the AI line's recommended
   gear when the player is faster than the line's target speed (see
