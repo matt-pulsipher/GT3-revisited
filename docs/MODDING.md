@@ -198,10 +198,14 @@ replacements folder itself, or its PCSX2 textures parent. A pack placed at
 `mods/<name>/replacements/` also works. Keep the source folder available
 while the mod is enabled. Removing the registration leaves the source files in place.
 
-The game indexes legacy and current filenames and opens matching PNGs as
-textures load. Mod priority applies to both PCSX2 and native pictures. Within
-one mod, a matching native picture takes precedence. Pictures made by the
-original game at runtime may have no corresponding texture in Revisited.
+Both PCSX2's current picture names and its older ones (a packed region field) are
+recognized. The game lists the pack's pictures when it reads the mods folder (at
+start, and on coming back to the Mods screen) and reads each picture the first
+time its texture loads. Where two mods replace the same texture, the higher
+priority wins, whichever kind of picture each has; within one mod, a native
+picture wins. A PCSX2 picture that does not fit its texture gives way to the next
+one down. Pictures of what the game draws or changes while it runs may have no
+texture here to replace.
 
 The names (`src/formats/pcsx2_textures.h`, `pcsx2_name`) are
 `<texels>[-<palette>][-r<w>x<h>]-<format>`, each hash XXH3 64-bit in lower-case hex: the

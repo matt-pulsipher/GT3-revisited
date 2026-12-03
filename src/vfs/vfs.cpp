@@ -89,7 +89,8 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
             if (auto folder = ini->get("mod", "pcsx2_folder"); folder && !folder->empty()) {
                 const auto slash = mods_dir.find_last_of("/\\");
                 const auto parent = slash == std::string::npos ? std::string() : mods_dir.substr(0, slash + 1);
-                platform::restore_folder_access(*ini, "mod", "pcsx2_folder", parent);
+                if (platform::restore_folder_access(*ini, "mod", "pcsx2_folder", parent) && !ini->save(root + "/mod.ini"))
+                    LOG_WARN("Could not save %s/mod.ini", root.c_str());
                 folder = ini->get("mod", "pcsx2_folder");
                 const std::string rel = ini->get("mod", "pcsx2_replacements").value_or("replacements");
                 mod.pcsx2_folder = rel == "." ? *folder : *folder + "/" + rel;
@@ -123,6 +124,11 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         for (const std::string& name : list_host_dir(root + "/wheels"))
             if (name.size() > 4 && to_lower(name.substr(name.size() - 4)) == ".ini") mod.wheels.push_back(root + "/wheels/" + name);
         mod.textures = texture_pack::pictures_in(root + "/textures");
+        mod.pcsx2_pictures = texture_pack::pcsx2_pictures_in(mod.pcsx2_folder);
+        LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %zu textures, priority %d, %s",
+                 mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(),
+                 mod.wheels.size(), mod.texture_count(), mod.priority,
+                 !mod.for_disc ? "for other discs" : mod.enabled ? "enabled" : "disabled");
         mods_.push_back(std::move(mod));
     }
     // Stable order: priority, then id, so load order is deterministic.
@@ -189,17 +195,13 @@ void Vfs::rebuild_index() {
         }
     }
     auto pack = std::make_shared<texture_pack::Pack>();
+    // Descending priority: the first file of a name stays. Each picture carries its mod's place
+    // in the load order, which decides between a native and a PCSX2 picture of one texture.
     for (auto m = mods_.rbegin(); m != mods_.rend(); ++m) {
         if (!m->active()) continue;
         const size_t priority = size_t(m.base() - mods_.begin());
         for (const auto& [key, path] : m->textures) pack->add_file(key, path, m->id, priority);
-        m->pcsx2_count = texture_pack::index_pcsx2_pictures(*pack, m->pcsx2_folder, m->id, priority);
-    }
-    for (const ModInfo& mod : mods_) {
-        LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %zu textures, priority %d, %s",
-                 mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(),
-                 mod.wheels.size(), mod.texture_count(), mod.priority,
-                 !mod.for_disc ? "for other discs" : mod.enabled ? "enabled" : "disabled");
+        for (const auto& [name, path] : m->pcsx2_pictures) pack->add_pcsx2_file(name, path, m->id, priority);
     }
     textures_ = pack->size() ? std::move(pack) : nullptr;
 }

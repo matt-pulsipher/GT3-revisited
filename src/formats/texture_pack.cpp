@@ -215,11 +215,15 @@ std::vector<u64> keys_of_set(ByteSpan tex1, int paint) {
 
 namespace {
 
-// The keys of the last set looked up on this thread: callers ask for each texture of a set in turn.
-struct SetKeys {
+// The last set looked up on this thread, as the lookups need it: callers ask for each texture of
+// a set in turn. Its keys and GS memory are made on first use.
+struct LastSet {
     size_t size = 0;
     u64 digest = 0;
+    Tex1 set;
+    bool keyed = false;
     std::vector<u64> keys;
+    std::unique_ptr<GsMemory> gs;
 };
 
 u64 digest_of(ByteSpan b) {
@@ -235,32 +239,40 @@ std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region
     if (!pack) return std::nullopt;
     if (!Tex1::is_tex1(tex1)) return std::nullopt;
     tex1 = tex1.subspan(0, std::min<size_t>(tex1.size(), rd32(tex1, 0x0C)));
+    thread_local LastSet last;
+    const u64 digest = digest_of(tex1);
+    if (last.size != tex1.size() || last.digest != digest) {
+        last.size = 0;
+        last.set = Tex1::parse(tex1);
+        last.keyed = false, last.keys.clear(), last.gs.reset();
+        last.size = tex1.size(), last.digest = digest;
+    }
+    const Tex1& set = last.set;
+    if (index >= set.textures.size()) return std::nullopt;
     u64 native_key = 0;
     if (pack->has_native()) {
-        thread_local SetKeys last;
-        const u64 digest = digest_of(tex1);
-        if (last.size != tex1.size() || last.digest != digest || last.keys.empty()) {
+        if (!last.keyed) {
             try {
                 last.keys = keys_of_set(tex1);
             } catch (const std::exception&) {
                 last.keys.clear();
             }
-            last.size = tex1.size(), last.digest = digest;
+            last.keyed = true;
         }
         if (index >= last.keys.size()) return std::nullopt;
         native_key = last.keys[index];
     }
-    const Tex1 set = Tex1::parse(tex1);
-    if (index >= set.textures.size()) return std::nullopt;
     const auto& t = set.textures[index].tex0;
     if (!pack->has_pcsx2()) {
         const auto r = pack->find(native_key);
         return r ? crop_picture(*r, t.width(), t.height(), region) : std::nullopt;
     }
-    GsMemory gs;
-    set.upload(tex1, gs);
-    const auto base = gs.decode_rgba(t, t.width(), t.height());
-    const auto r = replacement_for_set(*pack, set, index, &gs, base.data(), native_key);
+    if (!last.gs) {
+        last.gs = std::make_unique<GsMemory>();
+        set.upload(tex1, *last.gs);
+    }
+    const auto base = last.gs->decode_rgba(t, t.width(), t.height());
+    const auto r = replacement_for_set(*pack, set, index, last.gs.get(), base.data(), native_key);
     return r ? crop_picture(*r, t.width(), t.height(), region) : std::nullopt;
 }
 

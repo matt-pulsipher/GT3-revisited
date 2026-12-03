@@ -53,7 +53,9 @@ std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs,
 
 // Canonical PCSX2 name (without .png), including compatibility with packed legacy regions.
 std::optional<std::string> pcsx2_lookup_name(std::string_view filename);
-size_t index_pcsx2_pictures(Pack& pack, const std::string& dir, const std::string& source, size_t priority);
+// The PNGs under `dir` (any depth) named the way PCSX2 names replacements: each one's canonical
+// name (pcsx2_lookup_name) and path, sorted by path within each folder.
+std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir);
 // Register a selected folder in place. Returns the mod id, or an empty id and an error.
 std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
                                std::string& error);

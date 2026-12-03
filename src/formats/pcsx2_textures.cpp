@@ -219,20 +219,16 @@ std::optional<std::string> pcsx2_lookup_name(std::string_view filename) {
 }
 
 namespace {
-size_t index_pictures(Pack& pack, const std::string& dir, const std::string& source, size_t priority, int depth) {
-    if (depth > 16) return 0;
+void collect_pictures(const std::string& dir, int depth, std::vector<std::pair<std::string, std::string>>& out) {
+    if (depth > 16) return;
 #if defined(SDL_PLATFORM_ANDROID)
     if (platform::is_document_tree_path(dir)) {
-        size_t count = 0;
         for (const auto& entry : host_dir_entries(dir)) {
             const std::string path = dir + "/" + entry.name;
-            if (entry.dir) count += index_pictures(pack, path, source, priority, depth + 1);
-            else if (auto key = pcsx2_lookup_name(entry.name)) {
-                pack.add_pcsx2_file(std::move(*key), path, source, priority);
-                ++count;
-            }
+            if (entry.dir) collect_pictures(path, depth + 1, out);
+            else if (auto name = pcsx2_lookup_name(entry.name)) out.emplace_back(std::move(*name), path);
         }
-        return count;
+        return;
     }
 #endif
     std::vector<std::string> names;
@@ -241,24 +237,21 @@ size_t index_pictures(Pack& pack, const std::string& dir, const std::string& sou
         return SDL_ENUM_CONTINUE;
     }, &names);
     std::sort(names.begin(), names.end());
-    size_t count = 0;
     for (const auto& filename : names) {
         if (ends_with_png(filename)) {
-            if (auto key = pcsx2_lookup_name(filename)) {
-                pack.add_pcsx2_file(std::move(*key), dir + "/" + filename, source, priority);
-                ++count;
-            }
+            if (auto name = pcsx2_lookup_name(filename)) out.emplace_back(std::move(*name), dir + "/" + filename);
         } else {
             const std::string path = dir + "/" + filename;
-            if (host_is_directory(path)) count += index_pictures(pack, path, source, priority, depth + 1);
+            if (host_is_directory(path)) collect_pictures(path, depth + 1, out);
         }
     }
-    return count;
 }
 } // namespace
 
-size_t index_pcsx2_pictures(Pack& pack, const std::string& dir, const std::string& source, size_t priority) {
-    return index_pictures(pack, dir, source, priority, 0);
+std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir) {
+    std::vector<std::pair<std::string, std::string>> found;
+    collect_pictures(dir, 0, found);
+    return found;
 }
 
 std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
@@ -332,8 +325,11 @@ std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& s
     Pcsx2Name n;
     const auto raw = lookup_set_picture(pack, tex0, clamp, gs, native_key, n);
     if (!raw || n.name.empty()) return raw;
+    // A PCSX2 picture that does not fit the texture gives way to a native one of a lower priority.
+    const auto native = [&] { return pack.find(native_key); };
     const Tex1::Region& region = n.part;
-    if (!region.width || !region.height || region.x + region.width > width || region.y + region.height > height) return nullptr;
+    if (!region.width || !region.height || region.x + region.width > width || region.y + region.height > height)
+        return native();
     const auto reference = pcsx2_pixels(tex0, *gs, region);
     int alpha = 0;
     for (; alpha < 3; ++alpha) {
@@ -344,10 +340,10 @@ std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& s
                     base[size_t(y + region.y) * width + x + region.x];
         if (matches) break;
     }
-    if (alpha == 3) return nullptr;
+    if (alpha == 3) return native();
     const double sx = double(raw->width) / region.width, sy = double(raw->height) / region.height;
     const auto w = std::max(1l, std::lround(width * sx)), h = std::max(1l, std::lround(height * sy));
-    if (w > Pack::kMaxSide || h > Pack::kMaxSide) return nullptr;
+    if (w > Pack::kMaxSide || h > Pack::kMaxSide) return native();
     auto out = std::make_shared<Image>();
     out->width = u32(w), out->height = u32(h);
     const u32 ox = u32(std::lround(region.x * sx)), oy = u32(std::lround(region.y * sy));
@@ -376,16 +372,20 @@ std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs,
     const auto& texture = set.textures[i];
     const u32 width = texture.tex0.width(), height = texture.tex0.height();
     const auto full = gs.decode_rgba(texture.tex0, width, height);
+    const u64 native_key = key_of(width, height, full.data());
+    const auto cropped = [&](const std::shared_ptr<const Image>& picture) -> std::optional<Tex1::Image> {
+        if (!picture) return std::nullopt;
+        auto part = crop_picture(*picture, width, height, region);
+        if (!part) return std::nullopt;
+        return Tex1::Image{part->width, part->height, std::move(part->rgba), region.width, region.height};
+    };
     Pcsx2Name n;
-    const auto raw = lookup_set_picture(*pack, texture.tex0, texture.clamp, &gs, key_of(width, height, full.data()), n);
+    const auto raw = lookup_set_picture(*pack, texture.tex0, texture.clamp, &gs, native_key, n);
     if (!raw) return std::nullopt;
-    if (n.name.empty()) {
-        if (auto picture = crop_picture(*raw, width, height, region))
-            return Tex1::Image{picture->width, picture->height, std::move(picture->rgba), region.width, region.height};
-        return std::nullopt;
-    }
+    if (n.name.empty()) return cropped(raw);
+    // A PCSX2 picture that does not fit the texture gives way to a native one of a lower priority.
     if (n.part.x != region.x || n.part.y != region.y || n.part.width != region.width || n.part.height != region.height)
-        return std::nullopt;
+        return cropped(pack->find(native_key));
     const auto base = set.decode(gs, i);
     const auto reference = pcsx2_pixels(texture.tex0, gs, region);
     int alpha = 0;
@@ -394,7 +394,7 @@ std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs,
                        [&](u32 px, u32 orig) { return widen_pcsx2_alpha(px, alpha) == orig; }))
             break;
     }
-    if (alpha == 3) return std::nullopt;
+    if (alpha == 3) return cropped(pack->find(native_key));
     Tex1::Image out;
     out.original_width = region.width;
     out.original_height = region.height;

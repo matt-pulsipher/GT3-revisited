@@ -728,4 +728,18 @@ TEST(texture_pack_pcsx2_registration_and_priority) {
     CHECK(write_host_file((mods / "native" / "mod.ini").string(),
                           ByteSpan(reinterpret_cast<const u8*>(order.data()), order.size())));
     check(0xff556677u);
+
+    // A PCSX2 picture that cannot replace the texture (too wide once fitted to it) gives way to
+    // the native one below it.
+    const std::string lower = "[mod]\npriority = -1\n";
+    CHECK(write_host_file((mods / "native" / "mod.ini").string(),
+                          ByteSpan(reinterpret_cast<const u8*>(lower.data()), lower.size())));
+    write_png(external / "replacements" / (name + ".png"), 8192, 8, std::vector<u32>(8192 * 8, 0x80112233u));
+    check(0xff556677u);
+
+    // A pack keeps its picture count while it is off.
+    vfs.scan_mods(mods.string(), nullptr);
+    vfs.set_mod_enabled(id, false);
+    for (const ModInfo& m : vfs.mods())
+        if (m.id == id) CHECK(m.texture_count() == 1);
 }
