@@ -646,16 +646,17 @@ SDL's trigger rumble does nothing there.
   30, so 28.8 at 144 Hz; 30 where the display reports no refresh rate) while it draws (not over
   photo mode or the video export). Each frame draws renders (4 to 64) until its slot
   (`App::frame_rate_cap`, from the update's start, `ss_sync`) is over less a margin
-  (`ss_begin_frame`, `ss_render`: another only when it fits by twice a render's averaged time),
-  each placed across the shutter by when it is drawn. The margin grows (0.5 ms a frame, at most
-  20) while frames come late on average and comes back (to 2 ms, in about 2 s) while they don't; a
-  frame past two slots (a hitch: a screenshot, a load) counts for nothing. (A count chosen ahead
-  from the frames' times drew far fewer: a frame's work is partly fixed, its update, HUD, present,
-  the first render's wait and the reflection maps, so scaling the count by the target over the
-  work, or capping it by a render's average time, held it at 4-6 where 12 fit at 30 fps.) Turned off, another size chosen, or the screen gone, the picture-sized
-  targets are freed (`View3D::release_picture_targets`). The game area is 4:3 meanwhile whatever
-  the aspect setting (`App::set_aspect_override`, never saved): the replay's HUD, menus and touch
-  controls laid out in 480 x 360 units round the picture.
+  (`ss_begin_frame`, `ss_render`: another only when it fits by twice a render's averaged time).
+  Each render takes the middle of its stretch of the shutter: what is left of the shutter shared
+  among it and the renders still expected from the time left, in time order, the last taking all
+  that is left, so the renders cover the whole shutter however many fit. The margin grows (0.5 ms
+  a frame, at most 20) while frames come late on average and comes back (to 2 ms, in about 2 s)
+  while they don't, and starts again at 3 ms, nothing late carried over, each time the mode
+  starts; a frame past two slots (a hitch: a screenshot, a load) counts for nothing. Turned off,
+  another size chosen, or the screen gone, the picture-sized targets are freed
+  (`View3D::release_picture_targets`). The game area is 4:3 meanwhile whatever the aspect setting
+  (`App::set_aspect_override`, never saved): the replay's HUD, menus and touch controls laid out
+  in 480 x 360 units round the picture.
 - Quick menus (`QuickMenu`, results.*) run on menu::flow::MenuController (menus §11): the
   icon row with the scroll, focus pulse, help layer, confirm blink and the menu SE, the race
   behind them where the original has one (see "After a run"); `prerace=1` opens the pre-race

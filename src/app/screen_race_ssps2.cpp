@@ -6,12 +6,11 @@
 // its own point of the replay's lens where GT3 draws its depth of field (the post pass's off
 // meanwhile), the car's reflection map built every kSsReflectEvery renders. The app's frames are
 // held to about 30 a second and each frame draws renders until its slot is nearly over
-// (ss_begin_frame, ss_render: as many as fit, for the smoothest motion blur); only the last shows
-// the mean. The sound and the
-// music go on as they are; the game area is 4:3 meanwhile (App::set_aspect_override: the HUD,
-// menus and touch controls round the picture). Replays only (after a race, the Replay Theater's;
-// never a demonstration, the attract demo, a preview or a live race); kept as [video]
-// super_sampled_ps2, off by default.
+// (ss_begin_frame, ss_render: as many as fit, for the smoothest motion blur), spread over the
+// whole shutter; only the last shows the mean. The sound and the music go on as they are; the game
+// area is 4:3 meanwhile (App::set_aspect_override: the HUD, menus and touch controls round the
+// picture). Replays only (after a race, the Replay Theater's; never a demonstration, the attract
+// demo, a preview or a live race); kept as [video] super_sampled_ps2, off by default.
 //
 // (Race screen code map: docs/dev/RACE.md.)
 
@@ -53,7 +52,7 @@ void RaceScreen::ss_sync(App& app) {
     }
     photo_shear_ = {};
     if (!active && view_) view_->release_picture_targets(); // (640 x 448 and its mean: the screen's again)
-    if (active && ss_) ss_->have_prev = false, ss_->last_frame_ns = 0; // (a fresh start: no shutter from before)
+    if (active && ss_) ss_->restart();
 }
 
 std::string RaceScreen::ss_item() const {
@@ -72,7 +71,7 @@ void RaceScreen::set_super_sampled(App& app, int size) {
     } else {
         if (!ss_) ss_ = std::make_unique<SuperSampled>();
         ss_->size = size;
-        ss_->have_prev = false, ss_->last_frame_ns = 0;
+        ss_->restart();
         if (view_) view_->release_picture_targets(); // (the last size's)
     }
     LOG_INFO("Super Sampled PS2: %s", size < 0 ? "off" : kSsSizes[size].name);
@@ -81,13 +80,10 @@ void RaceScreen::set_super_sampled(App& app, int size) {
 
 // The frame's renders: from the last frame's time on screen to this one's (a 360 degree shutter:
 // all of it), as many as fit before the frame's slot (1 / 30 s, or the refresh fraction
-// App::set_frame_cap chose) ends, less a margin (ss_render), at least kSsMinSamples. A count chosen
-// ahead from the frames' times draws fewer: a frame's work is partly fixed (its update, HUD,
-// present, the first render's wait, the reflection maps), so scaling the count by the target over
-// the work, or capping it by a render's average time, holds it low. Frames that come late (past
-// their slot, on average) keep more of the slot's end free from then on; frames on time give it
-// back over a second or two. A hitch (a frame past two slots: a screenshot, a load) counts for
-// nothing.
+// App::set_frame_cap chose) ends, less a margin (ss_render), at least kSsMinSamples. Frames that
+// come late (past their slot, on average) keep more of the slot's end free from then on; frames
+// on time give it back over a second or two. A hitch (a frame past two slots: a screenshot, a
+// load) counts for nothing.
 int RaceScreen::ss_begin_frame(App& app) {
     SuperSampled& s = *ss_;
     const u64 now = SDL_GetTicksNS();
@@ -104,10 +100,10 @@ int RaceScreen::ss_begin_frame(App& app) {
         }
     }
     s.last_frame_ns = now;
-    s.loop_ns = now;
     const u64 slot_start = s.slot_ns && s.slot_ns <= now ? s.slot_ns : now;
     s.deadline_ns = slot_start + u64((slot - s.margin_ms) * 1e6);
     s.index = 0;
+    s.placed = 0;
     // The time on screen, in ticks: the ticks stepped plus where the frame lies between the last two.
     const double shown = double(photo_ticks_) + double(step_.alpha());
     const CameraRig::Pose pose = camera_.pose();
@@ -128,24 +124,34 @@ bool RaceScreen::ss_more(double render_ms) {
     return !s.last;
 }
 
-// The next render: its time across the shutter by how far into the frame's renders it falls (the
-// frame's count is not known before), its pixel and lens points photo_sample's sequence (even
-// however many there are). It is the frame's last (and shows the mean) when another would not fit
-// before the deadline, or at kSsMaxSamples.
+// The next render: its stretch of the shutter what is left of it shared among this render and
+// those still expected (the time left to the deadline over a render's averaged time), in time
+// order, the render at its stretch's middle; the frame's last takes all that is left, so the
+// renders cover the whole shutter however many there are and wherever their time went (the first
+// render's wait for the GPU, the reflection maps). Its pixel and lens points are photo_sample's
+// sequence (even however many there are). It is the frame's last (and shows the mean) when another
+// would not fit before the deadline, or at kSsMaxSamples.
 RaceScreen::PhotoRender RaceScreen::ss_render() {
     using A = render::DrawOptions::Accumulate;
     SuperSampled& s = *ss_;
     const int j = s.index++;
     if (j >= kSsMaxSamples) return {A::Show, {}};
     const double now = double(SDL_GetTicksNS());
-    const double span_ns = std::max(1.0, double(s.deadline_ns) - double(s.loop_ns));
-    const double mid = (now - double(s.loop_ns) + 0.5e6 * s.render_ms) / span_ns; // (this render's middle)
-    const bool another = now + 2e6 * s.render_ms < double(s.deadline_ns);
+    const double left_ms = (double(s.deadline_ns) - now) / 1e6;
+    const bool another = left_ms > 2 * s.render_ms;
     s.last = j + 1 >= kSsMaxSamples || (j + 1 >= kSsMinSamples && !another);
+    // The frame's renders as now expected: this one, then one for each render's time left less the
+    // last's room (ss_render's own test, `another`), at least kSsMinSamples.
+    int count = j + 1;
+    if (!s.last) {
+        const double more = s.render_ms > 0 ? std::floor(left_ms / s.render_ms - 1) : kSsMaxSamples;
+        count = std::clamp(j + 1 + int(std::clamp(more, 1.0, double(kSsMaxSamples))), std::max(j + 2, kSsMinSamples), kSsMaxSamples);
+    }
+    const double width = (1.0 - s.placed) / double(count - j);
+    const double f = s.placed + 0.5 * width;
+    s.placed += width;
     const float open = s.end - s.span;
     race::PhotoSample p = race::photo_sample(j, kSsMaxSamples, {open, s.end});
-    // (At least kSsMinSamples: spread evenly over the shutter when the time runs out first.)
-    const double f = j + 1 < kSsMinSamples && !another ? (double(j) + 0.5) / kSsMinSamples : std::clamp(mid, 0.0, 1.0);
     p.t = open + s.span * float(f);
     return {A::Add, p};
 }
