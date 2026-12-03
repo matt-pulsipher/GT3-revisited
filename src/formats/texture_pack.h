@@ -51,12 +51,14 @@ public:
 
     // `path` replaces `key` unless an earlier file already does; true when added. `source`
     // names where it came from (a mod's id).
-    bool add_file(u64 key, std::string path, std::string source = {});
+    bool add_file(u64 key, std::string path, std::string source = {}, size_t priority = 0);
     // Every PNG under `dir` (any depth) named by a key; returns how many it added.
     size_t add_folder(const std::string& dir, const std::string& source = {});
     size_t size() const { return files_.size() + pcsx2_files_.size(); }
     bool has_pcsx2() const { return !pcsx2_files_.empty(); }
-    bool add_pcsx2_file(std::string name, std::string path, std::string source);
+    bool has_native() const { return !files_.empty(); }
+    bool add_pcsx2_file(std::string name, std::string path, std::string source, size_t priority = 0);
+    std::shared_ptr<const Image> find_best(u64 native, const std::string& name, bool& pcsx2) const;
     std::shared_ptr<const Image> find_pcsx2(const std::string& name) const;
     bool contains(u64 key) const { return files_.count(key) != 0; }
     // The `source` of the file replacing `key`; empty when none does.
@@ -68,6 +70,7 @@ public:
 private:
     struct File {
         std::string path, source;
+        size_t priority = 0;
     };
     std::unordered_map<u64, File> files_;
     std::unordered_map<std::string, File> pcsx2_files_;
@@ -103,6 +106,7 @@ std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region
 std::optional<Image> replacement(ByteSpan tex1, size_t index);
 // Puts that picture in `img` (texture `index` of `tex1` from Tex1::decode); true when it did.
 bool replace_decoded(ByteSpan tex1, size_t index, Tex1::Image& img);
+std::optional<Image> crop_picture(const Image& picture, u32 full_width, u32 full_height, const Tex1::Region& region);
 
 // The keys of a Tex1 set's textures (gtm1::decode_texture_set with `paint`).
 std::vector<u64> keys_of_set(ByteSpan tex1, int paint = 0);

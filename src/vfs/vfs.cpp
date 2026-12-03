@@ -4,6 +4,7 @@
 #include "base/config.h"
 #include "base/log.h"
 #include "disc/disc.h"
+#include "platform/ios_files.h"
 
 #include <SDL3/SDL_filesystem.h>
 
@@ -79,11 +80,20 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         mod.id = id;
         mod.root = root;
         mod.name = mod.id;
+        mod.pcsx2_folder = root + "/replacements";
         if (auto ini = IniDocument::load(root + "/mod.ini")) {
             mod.name = ini->get("mod", "name").value_or(mod.id);
             mod.version = ini->get("mod", "version").value_or("");
             mod.author = ini->get("mod", "author").value_or("");
             mod.description = ini->get("mod", "description").value_or("");
+            if (auto folder = ini->get("mod", "pcsx2_folder"); folder && !folder->empty()) {
+                const auto slash = mods_dir.find_last_of("/\\");
+                const auto parent = slash == std::string::npos ? std::string() : mods_dir.substr(0, slash + 1);
+                platform::restore_folder_access(*ini, "mod", "pcsx2_folder", parent);
+                folder = ini->get("mod", "pcsx2_folder");
+                const std::string rel = ini->get("mod", "pcsx2_replacements").value_or("replacements");
+                mod.pcsx2_folder = rel == "." ? *folder : *folder + "/" + rel;
+            }
             mod.priority = std::atoi(ini->get("mod", "priority").value_or("0").c_str());
             const std::string discs = ini->get("mod", "discs").value_or("");
             for (std::string_view d : split(discs, ','))
@@ -113,11 +123,6 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         for (const std::string& name : list_host_dir(root + "/wheels"))
             if (name.size() > 4 && to_lower(name.substr(name.size() - 4)) == ".ini") mod.wheels.push_back(root + "/wheels/" + name);
         mod.textures = texture_pack::pictures_in(root + "/textures");
-        mod.pcsx2_textures = texture_pack::pcsx2_pictures_in(root + "/replacements");
-        LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %zu textures, priority %d, %s",
-                 mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(),
-                 mod.wheels.size(), mod.texture_count(), mod.priority,
-                 !mod.for_disc ? "for other discs" : mod.enabled ? "enabled" : "disabled");
         mods_.push_back(std::move(mod));
     }
     // Stable order: priority, then id, so load order is deterministic.
@@ -184,11 +189,18 @@ void Vfs::rebuild_index() {
         }
     }
     auto pack = std::make_shared<texture_pack::Pack>();
-    for (auto m = mods_.rbegin(); m != mods_.rend(); ++m) // descending priority: the first file of a key stays
-        if (m->active()) {
-            for (const auto& [key, path] : m->textures) pack->add_file(key, path, m->id);
-            for (const auto& [name, path] : m->pcsx2_textures) pack->add_pcsx2_file(name, path, m->id);
-        }
+    for (auto m = mods_.rbegin(); m != mods_.rend(); ++m) {
+        if (!m->active()) continue;
+        const size_t priority = size_t(m.base() - mods_.begin());
+        for (const auto& [key, path] : m->textures) pack->add_file(key, path, m->id, priority);
+        m->pcsx2_count = texture_pack::index_pcsx2_pictures(*pack, m->pcsx2_folder, m->id, priority);
+    }
+    for (const ModInfo& mod : mods_) {
+        LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %zu textures, priority %d, %s",
+                 mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(),
+                 mod.wheels.size(), mod.texture_count(), mod.priority,
+                 !mod.for_disc ? "for other discs" : mod.enabled ? "enabled" : "disabled");
+    }
     textures_ = pack->size() ? std::move(pack) : nullptr;
 }
 

@@ -53,12 +53,15 @@ std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs,
 
 // Canonical PCSX2 name (without .png), including compatibility with packed legacy regions.
 std::optional<std::string> pcsx2_lookup_name(std::string_view filename);
-std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir);
+size_t index_pcsx2_pictures(Pack& pack, const std::string& dir, const std::string& source, size_t priority);
+// Register a selected folder in place. Returns the mod id, or an empty id and an error.
+std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
+                               std::string& error);
 
 // Resolve one replacement from the already uploaded GS texture set. The base image is
 // the whole decoded texture, used to calibrate alpha and retain pixels outside a region.
-std::shared_ptr<const Image> pcsx2_replacement(const Pack& pack, const Tex0& tex0, const Clamp& clamp,
-                                               const GsMemory& gs, u32 width, u32 height, const u32* base);
+std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs,
+                                                const u32* base, u64 native_key, const Tex0* effective_tex0 = nullptr);
 
 class Pcsx2Index {
 public:

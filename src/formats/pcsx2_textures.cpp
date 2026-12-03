@@ -1,6 +1,8 @@
 #include "formats/pcsx2_textures.h"
 
 #include "base/file.h"
+#include "base/config.h"
+#include "platform/document_tree.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 
@@ -216,23 +218,123 @@ std::optional<std::string> pcsx2_lookup_name(std::string_view filename) {
     return key + region + tail;
 }
 
-std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir) {
-    std::vector<std::pair<std::string, std::string>> files, pictures;
-    files_in(dir, 0, files);
-    for (auto& [filename, path] : files)
-        if (auto name = pcsx2_lookup_name(filename)) pictures.emplace_back(std::move(*name), std::move(path));
-    return pictures;
+namespace {
+size_t index_pictures(Pack& pack, const std::string& dir, const std::string& source, size_t priority, int depth) {
+    if (depth > 16) return 0;
+#if defined(SDL_PLATFORM_ANDROID)
+    if (platform::is_document_tree_path(dir)) {
+        size_t count = 0;
+        for (const auto& entry : host_dir_entries(dir)) {
+            const std::string path = dir + "/" + entry.name;
+            if (entry.dir) count += index_pictures(pack, path, source, priority, depth + 1);
+            else if (auto key = pcsx2_lookup_name(entry.name)) {
+                pack.add_pcsx2_file(std::move(*key), path, source, priority);
+                ++count;
+            }
+        }
+        return count;
+    }
+#endif
+    std::vector<std::string> names;
+    SDL_EnumerateDirectory(dir.c_str(), [](void* out, const char*, const char* name) {
+        static_cast<std::vector<std::string>*>(out)->emplace_back(name);
+        return SDL_ENUM_CONTINUE;
+    }, &names);
+    std::sort(names.begin(), names.end());
+    size_t count = 0;
+    for (const auto& filename : names) {
+        if (ends_with_png(filename)) {
+            if (auto key = pcsx2_lookup_name(filename)) {
+                pack.add_pcsx2_file(std::move(*key), dir + "/" + filename, source, priority);
+                ++count;
+            }
+        } else {
+            const std::string path = dir + "/" + filename;
+            if (host_is_directory(path)) count += index_pictures(pack, path, source, priority, depth + 1);
+        }
+    }
+    return count;
+}
+} // namespace
+
+size_t index_pcsx2_pictures(Pack& pack, const std::string& dir, const std::string& source, size_t priority) {
+    return index_pictures(pack, dir, source, priority, 0);
 }
 
-std::shared_ptr<const Image> pcsx2_replacement(const Pack& pack, const Tex0& tex0, const Clamp& clamp,
-                                               const GsMemory& gs, u32 width, u32 height, const u32* base) {
-    const Pcsx2Name n = name_of(tex0, clamp, gs);
-    if (n.name.empty()) return nullptr;
-    const auto raw = pack.find_pcsx2(n.name);
-    if (!raw) return nullptr;
+std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
+                               std::string& error) {
+    std::string root = picked;
+    while (root.size() > 1 && (root.back() == '/' || root.back() == '\\')) root.pop_back();
+    if (root.empty() || root.find_first_of("\r\n") != std::string::npos) {
+        error = "The selected folder could not be registered.";
+        return {};
+    }
+    std::string suffix;
+    for (const auto& rel : {std::string(), serial + "/", "textures/" + serial + "/"})
+        if (host_is_directory(root + "/" + rel + "replacements")) {
+            suffix = rel + "replacements";
+            break;
+        }
+    if (suffix.empty()) {
+        const size_t slash = root.find_last_of("/\\");
+        if (to_lower(root.substr(slash == std::string::npos ? 0 : slash + 1)) == "replacements" && host_is_directory(root))
+            suffix = ".";
+        else {
+            error = "Choose a PCSX2 pack folder with a replacements folder.";
+            return {};
+        }
+    }
+    const auto end = root.find_last_of("/\\");
+    const std::string name = root.substr(end == std::string::npos ? 0 : end + 1);
+    std::string stem = "pcsx2_";
+    for (unsigned char c : name)
+        if (stem.size() < 60) stem += std::isalnum(c) ? char(std::tolower(c)) : '_';
+    if (stem == "pcsx2_") stem += "pack";
+    for (unsigned i = 1; ; ++i) {
+        const std::string id = i == 1 ? stem : stem + "_" + std::to_string(i);
+        const std::string dir = mods + "/" + id, ini_path = dir + "/mod.ini";
+        if (host_path_exists(dir)) {
+            const auto ini = IniDocument::load(ini_path);
+            if (ini && ini->get("mod", "pcsx2_folder") == root && ini->get("mod", "pcsx2_replacements") == suffix)
+                return id;
+            continue;
+        }
+        IniDocument ini;
+        ini.set("mod", "name", "PCSX2 texture pack (" + name + ")");
+        ini.set("mod", "pcsx2_folder", root);
+        ini.set("mod", "pcsx2_replacements", suffix);
+        if (host_make_dir(dir) && ini.save(ini_path)) return id;
+        error = "Could not write the texture pack registration.";
+        return {};
+    }
+}
+
+namespace {
+
+std::shared_ptr<const Image> lookup_set_picture(const Pack& pack, const Tex0& tex0, const Clamp& clamp,
+                                               const GsMemory* gs, u64 native_key, Pcsx2Name& name) {
+    if (gs && pack.has_pcsx2()) name = name_of(tex0, clamp, *gs);
+    bool pcsx2 = false;
+    auto image = pack.find_best(native_key, name.name, pcsx2);
+    if (!pcsx2) name = {};
+    return image;
+}
+
+} // namespace
+
+std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs,
+                                                const u32* base, u64 native_key, const Tex0* effective_tex0) {
+    if (index >= set.textures.size()) return nullptr;
+    const auto& texture = set.textures[index];
+    const Tex0& tex0 = effective_tex0 ? *effective_tex0 : texture.tex0;
+    const auto& clamp = texture.clamp;
+    const u32 width = tex0.width(), height = tex0.height();
+    Pcsx2Name n;
+    const auto raw = lookup_set_picture(pack, tex0, clamp, gs, native_key, n);
+    if (!raw || n.name.empty()) return raw;
     const Tex1::Region& region = n.part;
     if (!region.width || !region.height || region.x + region.width > width || region.y + region.height > height) return nullptr;
-    const auto reference = pcsx2_pixels(tex0, gs, region);
+    const auto reference = pcsx2_pixels(tex0, *gs, region);
     int alpha = 0;
     for (; alpha < 3; ++alpha) {
         bool matches = true;
@@ -269,16 +371,23 @@ std::shared_ptr<const Image> pcsx2_replacement(const Pack& pack, const Tex0& tex
 
 std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs, size_t i) {
     const auto pack = current_pack();
-    if (!pack || !pack->has_pcsx2() || i >= set.textures.size()) return std::nullopt;
-    const auto n = pcsx2_name(set, gs, i);
-    if (n.name.empty()) return std::nullopt;
+    if (!pack || i >= set.textures.size()) return std::nullopt;
     const Tex1::Region region = set.region(i);
+    const auto& texture = set.textures[i];
+    const u32 width = texture.tex0.width(), height = texture.tex0.height();
+    const auto full = gs.decode_rgba(texture.tex0, width, height);
+    Pcsx2Name n;
+    const auto raw = lookup_set_picture(*pack, texture.tex0, texture.clamp, &gs, key_of(width, height, full.data()), n);
+    if (!raw) return std::nullopt;
+    if (n.name.empty()) {
+        if (auto picture = crop_picture(*raw, width, height, region))
+            return Tex1::Image{picture->width, picture->height, std::move(picture->rgba), region.width, region.height};
+        return std::nullopt;
+    }
     if (n.part.x != region.x || n.part.y != region.y || n.part.width != region.width || n.part.height != region.height)
         return std::nullopt;
-    const auto raw = pack->find_pcsx2(n.name);
-    if (!raw) return std::nullopt;
     const auto base = set.decode(gs, i);
-    const auto reference = pcsx2_pixels(set.textures[i].tex0, gs, region);
+    const auto reference = pcsx2_pixels(texture.tex0, gs, region);
     int alpha = 0;
     for (; alpha < 3; ++alpha) {
         if (std::equal(reference.begin(), reference.end(), base.rgba.begin(),

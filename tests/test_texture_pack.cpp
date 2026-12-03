@@ -688,3 +688,44 @@ TEST(texture_pack_pcsx2_direct_legacy_region) {
     CHECK(picture && picture->layout_width() == 2 && picture->layout_height() == 4);
     CHECK(picture && picture->rgba.front() == 0xff112233u);
 }
+
+TEST(texture_pack_pcsx2_registration_and_priority) {
+    const auto root = test::temp_dir("tp-pcsx2-priority");
+    const auto mods = root / "mods";
+    const auto external = root / "external" / "textures" / "SCUS-97328";
+    const Bytes bytes = synthetic_set(false);
+    const Tex1 set = Tex1::parse(bytes);
+    GsMemory gs;
+    set.upload(bytes, gs);
+    const std::string name = texture_pack::pcsx2_name(set, gs, 0).name;
+    write_png(external / "replacements" / (name + ".png"), 8, 8, std::vector<u32>(64, 0x80112233u));
+
+    std::string error;
+    const std::string id = texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error);
+    CHECK(!id.empty() && error.empty());
+    if (id.empty()) return;
+    CHECK(texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error) == id);
+    CHECK(!host_is_directory((mods / id / "replacements").string()));
+
+    const auto base = set.decode(gs, 0);
+    const u64 key = texture_pack::key_of(base.width, base.height, base.rgba.data());
+    write_png(mods / "native" / "textures" / (texture_pack::key_name(key) + ".png"), 8, 8,
+              std::vector<u32>(64, 0xff556677u));
+    Vfs vfs(nullptr);
+    auto check = [&](u32 expected) {
+        vfs.scan_mods(mods.string(), nullptr);
+        texture_pack::set_pack(vfs.textures());
+        auto image = base;
+        CHECK(texture_pack::replace_decoded(bytes, 0, image));
+        CHECK(image.width == 8 && image.rgba.front() == expected);
+        std::vector<scene::Texture> model;
+        gtm1::decode_texture_set(bytes, model, "", 0, nullptr, true);
+        CHECK(model.size() == 1 && model[0].rgba[0] == expected);
+        texture_pack::set_pack(nullptr);
+    };
+    check(0xff112233u); // IDs break equal mod priorities, so pcsx2_external wins.
+    const std::string order = "[mod]\npriority = 1\n";
+    CHECK(write_host_file((mods / "native" / "mod.ini").string(),
+                          ByteSpan(reinterpret_cast<const u8*>(order.data()), order.size())));
+    check(0xff556677u);
+}

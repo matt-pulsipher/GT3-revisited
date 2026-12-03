@@ -192,26 +192,16 @@ their start (`src/formats/texture_pack.h`).
 
 ### PCSX2 texture packs
 
-To load a pack directly, copy or link its serial folder (the one containing
-`replacements/`) into the app's `mods/` folder and enable it in Mods.
-For example, `mods/pcsx2_pack/replacements/<PCSX2 filename>.png` is a valid layout.
-The app indexes filenames and opens matching PNGs while decoding models. It
-accepts both packed legacy region names and newer names. Native `textures/`
-take precedence over direct replacements. The direct loader covers PNGs
-matched from the disc's model textures. For replacements that require original
-PCSX2 dumps, use the converter below.
+Choose **PCSX2 pack** on the Mods screen to register a pack at its existing
+location. Pick the serial folder (the one containing `replacements/`), the
+replacements folder itself, or its PCSX2 textures parent. A pack placed at
+`mods/<name>/replacements/` also works. Keep the source folder available
+while the mod is enabled. Removing the registration leaves the source files in place.
 
-**PCSX2 pack** on the Mods screen (on computers) turns a texture pack made for PCSX2's texture
-replacement into a mod. Pick the pack's folder in PCSX2's `textures` folder (named after the
-disc's serial, such as `SCUS-97102`), or that `textures` folder itself. Only the pack's
-`replacements/` is needed. PCSX2 names a picture after hashes of the console's video memory as
-the game leaves it to draw the texture; for a texture of the disc that memory is what the
-disc's texture data makes, so each of the disc's textures is named the same way here and a
-picture is recognised by its name. Pictures of what the game changes or makes while it runs
-(text set into video memory, screen copies, textures it rewrites) have names no disc data
-gives: for those, PCSX2's `dumps/` beside `replacements/`, if the pack has them, holds each
-picture's original under the same name, and the picture is recognised by its original (turn
-on texture dumping in PCSX2 and play the parts of the game the pack covers to make them).
+The game indexes legacy and current filenames and opens matching PNGs as
+textures load. Mod priority applies to both PCSX2 and native pictures. Within
+one mod, a matching native picture takes precedence. Pictures made by the
+original game at runtime may have no corresponding texture in Revisited.
 
 The names (`src/formats/pcsx2_textures.h`, `pcsx2_name`) are
 `<texels>[-<palette>][-r<w>x<h>]-<format>`, each hash XXH3 64-bit in lower-case hex: the
@@ -220,11 +210,10 @@ for a texture smaller than a block or one whose width its REGION_CLAMP cuts), th
 or 256 colors, the size of each axis its REGION_CLAMP cuts (0 for an axis left whole), and
 TEX0's PSM, TW and TH. They were checked against PCSX2's dumps of 4-bit and 8-bit textures.
 
-The pictures become the mod `pcsx2_<folder>`, with a `pcsx2-import.txt` listing the ones left
-out:
+The direct loader skips:
 
-- pictures of what the game changes or makes while it runs, where the pack has no dump of them;
-- textures of another release of the game, where they differ from the disc in use;
+- pictures without a matching texture on the disc;
+- textures of another release where they differ from the disc in use;
 - DDS pictures (PNG only), and mipmap levels (`-mip1`...: the game makes its own).
 
 PCSX2's alpha (128 = opaque) is converted. A picture of part of a texture (PCSX2's

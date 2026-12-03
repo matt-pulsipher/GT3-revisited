@@ -37,14 +37,15 @@ struct ModInfo {
     std::vector<std::string> discs;
     bool for_disc = true; // the open disc is one of `discs`
     bool active() const { return enabled && for_disc; }
-    size_t texture_count() const { return textures.size() + pcsx2_textures.size(); }
+    size_t texture_count() const { return textures.size() + pcsx2_count; }
     std::string root; // absolute path to the mod directory
     std::vector<std::string> files; // VOL-relative paths provided
     std::vector<std::string> cars;  // host paths of cars/*.ini (game/data/mod_cars.h)
     std::vector<std::string> makers; // host paths of makers/*.ini
     std::vector<std::string> events; // host paths of events/*.ini (game/data/mod_events.h)
     std::vector<std::string> liveries; // host paths of liveries/*.ini and liveries/*/livery.ini (race/custom_paints.h)
-    std::vector<std::pair<std::string, std::string>> pcsx2_textures; // replacements/: PCSX2 key and host path
+    std::string pcsx2_folder; // the external replacements folder, or mods/<id>/replacements
+    size_t pcsx2_count = 0;
     std::vector<std::pair<u64, std::string>> textures; // textures/: key and host path of each picture
     std::vector<std::string> wheels; // host paths of wheels/*.ini (vfs/mod_wheels.h)
 };

@@ -908,16 +908,14 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
     if (const auto pack = use_pack ? texture_pack::current_pack() : nullptr)
         for (size_t i = size_t(first); i < out.size(); ++i) {
             scene::Texture& st = out[i];
-            auto r = pack->find(texture_pack::key_of(st.width, st.height, st.rgba.vec().data()));
             const size_t index = i - size_t(first);
-            if (!r && pack->has_pcsx2() && !computed) {
-                const Tex1::Texture& tx = t.textures[index];
-                Tex0 tex0 = tx.tex0;
-                if (pv)
-                    for (const PaintVariant::Entry& e : pv->clut)
-                        if (e.texture == index) tex0.cbp = e.cbp, tex0.csa = e.csa, tex0.cpsm = e.cpsm;
-                r = texture_pack::pcsx2_replacement(*pack, tex0, tx.clamp, gs, st.width, st.height, st.rgba.vec().data());
-            }
+            Tex0 tex0 = t.textures[index].tex0;
+            if (pv && pack->has_pcsx2())
+                for (const PaintVariant::Entry& entry : pv->clut)
+                    if (entry.texture == index) tex0.cbp = entry.cbp, tex0.csa = entry.csa, tex0.cpsm = entry.cpsm;
+            const u32* pixels = st.rgba.vec().data();
+            const auto r = texture_pack::replacement_for_set(*pack, t, index, computed ? nullptr : &gs, pixels,
+                                                              texture_pack::key_of(st.width, st.height, pixels), &tex0);
             if (!r) continue;
             st.width = r->width, st.height = r->height, st.rgba = r->rgba, st.nearest = false, st.no_mips = false;
             c.erase(u32(i - size_t(first)));
