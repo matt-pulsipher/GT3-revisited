@@ -473,8 +473,12 @@ jobs:
         run: tools/release/checks-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID"
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # !cancelled(): the packages' `nightly` is skipped on a tag, and a skipped job upstream skips this one without it.
     needs: [checked, package, package-android, package-quest]
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.checked.result == 'success' &&
+      needs.package.result == 'success' && needs.package-android.result == 'success' && needs.package-quest.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write     # create the release
