@@ -47,6 +47,10 @@ struct Pcsx2Name {
 };
 Pcsx2Name pcsx2_name(const Tex1& set, const GsMemory& gs, size_t i);
 
+// A replacement for the cropped picture used by a menu or HUD. Its layout keeps
+// the disc picture's dimensions. Try before any display-specific palette edits.
+std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs, size_t i);
+
 // Canonical PCSX2 name (without .png), including compatibility with packed legacy regions.
 std::optional<std::string> pcsx2_lookup_name(std::string_view filename);
 std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir);

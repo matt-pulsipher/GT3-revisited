@@ -56,6 +56,9 @@ struct Tex1 {
     struct Image {
         u32 width = 0, height = 0;
         std::vector<u32> rgba; // RGBA8, row-major
+        u32 original_width = 0, original_height = 0;
+        u32 layout_width() const { return original_width ? original_width : width; }
+        u32 layout_height() const { return original_height ? original_height : height; }
     };
 
     std::vector<Texture> textures;

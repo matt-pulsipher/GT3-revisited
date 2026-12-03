@@ -267,6 +267,41 @@ std::shared_ptr<const Image> pcsx2_replacement(const Pack& pack, const Tex0& tex
     return out;
 }
 
+std::optional<Tex1::Image> pcsx2_ui_picture(const Tex1& set, const GsMemory& gs, size_t i) {
+    const auto pack = current_pack();
+    if (!pack || !pack->has_pcsx2() || i >= set.textures.size()) return std::nullopt;
+    const auto n = pcsx2_name(set, gs, i);
+    if (n.name.empty()) return std::nullopt;
+    const Tex1::Region region = set.region(i);
+    if (n.part.x != region.x || n.part.y != region.y || n.part.width != region.width || n.part.height != region.height)
+        return std::nullopt;
+    const auto raw = pack->find_pcsx2(n.name);
+    if (!raw) return std::nullopt;
+    const auto base = set.decode(gs, i);
+    const auto reference = pcsx2_pixels(set.textures[i].tex0, gs, region);
+    int alpha = 0;
+    for (; alpha < 3; ++alpha) {
+        if (std::equal(reference.begin(), reference.end(), base.rgba.begin(),
+                       [&](u32 px, u32 orig) { return widen_pcsx2_alpha(px, alpha) == orig; }))
+            break;
+    }
+    if (alpha == 3) return std::nullopt;
+    Tex1::Image out;
+    out.original_width = region.width;
+    out.original_height = region.height;
+    const u32 longest = std::max(raw->width, raw->height);
+    const u32 limit = std::min(longest, Pack::kMaxSide);
+    out.width = std::max(1u, raw->width * limit / longest);
+    out.height = std::max(1u, raw->height * limit / longest);
+    out.rgba.resize(size_t(out.width) * out.height);
+    for (u32 y = 0; y < out.height; ++y)
+        for (u32 x = 0; x < out.width; ++x) {
+            const u32 sx = x * raw->width / out.width, sy = y * raw->height / out.height;
+            out.rgba[size_t(y) * out.width + x] = widen_pcsx2_alpha(raw->rgba[size_t(sy) * raw->width + sx], alpha);
+        }
+    return out;
+}
+
 void Pcsx2Index::add_file(const std::string& path, ByteSpan data) {
     const u8* parsed_at = nullptr;
     Tex1 set;

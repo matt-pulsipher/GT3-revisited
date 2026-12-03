@@ -675,4 +675,16 @@ TEST(texture_pack_pcsx2_direct_legacy_region) {
     CHECK(!vfs.textures());
     gtm1::decode_texture_set(set, disabled, "", 0, nullptr, true);
     CHECK(disabled.size() == 1 && disabled[0].width == original[0].width);
+
+    const auto oversized = mods / "oversized.png";
+    write_png(oversized, 4100, 8, std::vector<u32>(4100 * 8, 0x80112233u));
+    auto ui = std::make_shared<texture_pack::Pack>();
+    ui->add_pcsx2_file(name, oversized.string(), "legacy");
+    CHECK(!texture_pack::pcsx2_ui_picture(parsed, gs, 0));
+    texture_pack::set_pack(ui);
+    const auto picture = texture_pack::pcsx2_ui_picture(parsed, gs, 0);
+    texture_pack::set_pack(nullptr);
+    CHECK(picture && picture->width == 4096 && picture->height == 7);
+    CHECK(picture && picture->layout_width() == 2 && picture->layout_height() == 4);
+    CHECK(picture && picture->rgba.front() == 0xff112233u);
 }

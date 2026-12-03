@@ -71,7 +71,7 @@ private:
     };
     std::unordered_map<u64, File> files_;
     std::unordered_map<std::string, File> pcsx2_files_;
-    std::shared_ptr<const Image> load(const File& file) const;
+    std::shared_ptr<const Image> load(const File& file, bool pcsx2 = false) const;
     // Decoded pictures, most recently used first, up to kCacheBytes (one always stays).
     static constexpr u64 kCacheBytes = 128ull << 20;
     struct Cached {

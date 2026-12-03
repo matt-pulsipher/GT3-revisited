@@ -111,10 +111,10 @@ bool Pack::add_pcsx2_file(std::string name, std::string path, std::string source
 
 std::shared_ptr<const Image> Pack::find_pcsx2(const std::string& name) const {
     const auto file = pcsx2_files_.find(name);
-    return file == pcsx2_files_.end() ? nullptr : load(file->second);
+    return file == pcsx2_files_.end() ? nullptr : load(file->second, true);
 }
 
-std::shared_ptr<const Image> Pack::load(const File& file) const {
+std::shared_ptr<const Image> Pack::load(const File& file, bool pcsx2) const {
     const File* key = &file;
     {
         std::lock_guard lock(mutex_);
@@ -129,7 +129,9 @@ std::shared_ptr<const Image> Pack::load(const File& file) const {
     const std::string& path = file.path;
     if (std::optional<Bytes> data = read_host_file(path)) {
         try {
-            PngImage png = decode_png(*data, kMaxSide);
+            const auto dims = pcsx2 ? png_size(*data) : std::nullopt;
+            const bool bounded = dims && u64(dims->first) * dims->second <= u64(kMaxSide) * kMaxSide;
+            PngImage png = decode_png(*data, bounded ? 2 * kMaxSide : kMaxSide);
             img = std::make_shared<Image>();
             img->width = png.width, img->height = png.height, img->rgba = std::move(png.rgba);
         } catch (const std::exception& e) {
