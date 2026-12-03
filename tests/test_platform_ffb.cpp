@@ -44,16 +44,45 @@ TEST(ffb_dualsense_throttle_trigger) {
     ForceFeedbackConfig c;
     ForceFeedbackState s;
     CHECK(ffb::throttle_trigger_effect(s, c) == ffb::trigger_off()); // grip to spare: free
-    s.traction = 0.2f;
+    s.traction = ffb::kThrottleStep;
     ffb::TriggerEffect light = ffb::throttle_trigger_effect(s, c);
-    CHECK(light[0] == 0x06 && light[1] > 0 && light[2] == 13); // a buzz nearing the edge of grip, from zero
+    CHECK(light[0] == 0x06 && light[1] == ffb::kThrottleHz && light[2] == 4); // a buzz nearing the edge of grip
+    s.traction = 0.15f;
+    CHECK(ffb::throttle_trigger_effect(s, c) == light); // in steps: no new packet for a small change
     s.traction = 1;
-    CHECK(ffb::throttle_trigger_effect(s, c)[2] > light[2]); // stronger past it
+    CHECK(ffb::throttle_trigger_effect(s, c)[2] == 32); // stronger past it, to throttle_buzz
+    c.throttle_buzz = 1;
+    CHECK(ffb::throttle_trigger_effect(s, c)[2] == 63);
+    c.throttle_buzz = 0;
+    CHECK(ffb::throttle_trigger_effect(s, c) == ffb::trigger_off());
+    c.throttle_buzz = 0.5f;
     c.triggers = false;
     CHECK(ffb::throttle_trigger_effect(s, c) == ffb::trigger_off());
     c.triggers = true;
     c.enabled = false;
     CHECK(ffb::throttle_trigger_effect(s, c) == ffb::trigger_off());
+}
+
+// A traction level flickering between 0 and a little each tick (a driven tire at its best) starts the buzz once and
+// holds it, rather than starting it again at every tick.
+TEST(ffb_throttle_buzz_holds_through_flicker) {
+    const float dt = 1.0f / 60;
+    ffb::ThrottleFeel f;
+    int starts = 0;
+    bool on = false;
+    for (int i = 0; i < 120; ++i) {
+        f = ffb::felt_traction(f, i % 2 ? 0.05f : 0.0f, dt);
+        starts += f.level > 0 && !on;
+        on = f.level > 0;
+    }
+    CHECK(starts == 1 && on && f.level >= ffb::kThrottleStep);
+    // Off once the level has stayed 0 past the hold.
+    int ticks = 0;
+    while (f.level > 0 && ticks < 120) f = ffb::felt_traction(f, 0, dt), ++ticks;
+    CHECK(f.level == 0 && ticks >= int(ffb::kThrottleHoldSeconds / dt) && ticks < 40);
+    // A real slide rises to its level within a tenth of a second or so.
+    for (int i = 0; i < 12; ++i) f = ffb::felt_traction(f, 1, dt);
+    CHECK(f.level > 0.85f);
 }
 
 // The trigger packet keeps the motors SDL plays, as SDL's own packets do (bytes as SDL_hidapi_ps5.c's
@@ -210,7 +239,7 @@ TEST(ffb_wheel_rerun_before_driver_length_ends) {
 
 TEST(ffb_config_roundtrip) {
     IniDocument ini = IniDocument::parse("[ffb]\nenabled = off\nwheel = off\nstrength = 5\nspring = 0.3\ninvert = on\n"
-                                         "wheel_mode = GT3\nsteering = 0.25\nundersteer = 7\n");
+                                         "wheel_mode = GT3\nsteering = 0.25\nundersteer = 7\nthrottle_buzz = 0.2\n");
     ForceFeedbackConfig c = ForceFeedbackConfig::load(ini);
     CHECK(!c.enabled && !c.wheel && c.triggers && c.invert);
     CHECK(c.strength == 2.0f && c.understeer == 1.0f); // clamped
@@ -219,6 +248,7 @@ TEST(ffb_config_roundtrip) {
     ForceFeedbackConfig d = ForceFeedbackConfig::load(out);
     CHECK(!d.enabled && !d.wheel && d.invert && std::fabs(d.spring - 0.3f) < 1e-3f);
     CHECK(d.gt3_wheel() && std::fabs(d.steering - 0.25f) < 1e-3f && d.understeer == 1.0f);
+    CHECK(std::fabs(d.throttle_buzz - 0.2f) < 1e-3f);
     CHECK(ForceFeedbackConfig::load(IniDocument::parse("[ffb]\nwheel_mode = sideways\n")).wheel_mode == "auto");
     CHECK(ForceFeedbackConfig::load(IniDocument::parse("[ffb]\nwheel_mode = modern\n")).wheel_mode == "modern");
 }

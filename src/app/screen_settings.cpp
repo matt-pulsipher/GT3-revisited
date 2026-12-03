@@ -2111,6 +2111,12 @@ private:
                               n.trigger_force = v;
                               apply(n);
                           });
+        slider("Throttle buzz", "How strongly the DualSense throttle trigger buzzes at the edge of grip (0: not at all).",
+                          c.throttle_buzz, 0, 1, 0.05f, percent(c.throttle_buzz), [apply, c](float v) {
+                              ForceFeedbackConfig n = c;
+                              n.throttle_buzz = v;
+                              apply(n);
+                          });
         toggle("Wheel force feedback", "Steering force and centring spring on force-feedback wheels.", c.wheel,
                           [apply, c](bool v) {
                               ForceFeedbackConfig n = c;
@@ -2159,12 +2165,13 @@ private:
                               n.invert = v;
                               apply(n);
                           });
-        // base+0 triggers, +1 resistance, +2 wheel, +3 mode, +4 strength, +5 steering, +6 spring, +7 understeer, +8 invert.
-        for (size_t i = base; i < base + 9; ++i) rows_[i].enabled = c.enabled;
-        if (!c.triggers) rows_[base + 1].enabled = false;
+        // base+0 triggers, +1 resistance, +2 throttle buzz, +3 wheel, +4 mode, +5 strength, +6 steering, +7 spring,
+        // +8 understeer, +9 invert.
+        for (size_t i = base; i < base + 10; ++i) rows_[i].enabled = c.enabled;
+        if (!c.triggers) rows_[base + 1].enabled = rows_[base + 2].enabled = false;
         if (!c.wheel)
-            for (size_t i = base + 3; i < base + 9; ++i) rows_[i].enabled = false;
-        if (c.gt3_wheel()) rows_[base + 7].enabled = false;
+            for (size_t i = base + 4; i < base + 10; ++i) rows_[i].enabled = false;
+        if (c.gt3_wheel()) rows_[base + 8].enabled = false;
         info("Device (player 1)", app.input().device_name(0),
              "Effects are felt while driving.");
     }
