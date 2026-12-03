@@ -144,9 +144,16 @@ void place_prize_model(const MenuController& ctl, const std::string& page, DrawL
 // (grey, black shadow), right-aligned. The widget is 24 px wide; the original does not
 // squeeze the text into it, and the reference screens end it 10 px before the box's right
 // edge (M: maybe the width of the "day %d" template is what is aligned). A unit widget without
-// "%d" is a plain label (the Japanese layout) and stays in its own box.
+// "%d" is a plain label (the Japanese layout) and stays in its own box. The bar is a lower
+// page's under a popup too (a pre-check's "The rules have been broken" fading in over the race
+// page, issue 604): any level that imports it.
 void place_status_day(const MenuController& ctl, DrawList& out) {
-    if (ctl.page().flow && ctl.page().flow->str44 == "00cmn/status")
+    bool status = false;
+    for (int level = 0; level <= ctl.depth() && !status; ++level) {
+        const menu::flow::MenuSet::PageRef ref = ctl.page_at(level);
+        status = ref.flow && ref.flow->str44 == "00cmn/status";
+    }
+    if (status)
         for (menu::ElementDraw& d : out)
             if (d.element && d.element->widget_class && *d.element->widget_class == "user_day_unit" &&
                 d.element->text && d.element->text->text.find("%d") != std::string::npos) {
