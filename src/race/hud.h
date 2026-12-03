@@ -262,7 +262,8 @@ private:
         float step;         // band segment size (0 = no band)
         int needle = 0;     // needle_prev_ slot (the original's meter object)
     };
-    void draw_meter(SDL_Renderer* r, const Meter& m, float value);
+    void draw_meter_face(SDL_Renderer* r, const Meter& m);
+    void draw_meter_needle(SDL_Renderer* r, const Meter& m, float value);
     void draw_meters(SDL_Renderer* r, const HudData& d);
     void draw_panel(SDL_Renderer* r, float x, float y, float w, float h);
     void draw_gear(SDL_Renderer* r, const HudData& d, float gx, float gy, float gw, float gh, float dx, float dy);

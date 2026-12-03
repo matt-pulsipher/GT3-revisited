@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 
 namespace gt3r::race {
 
@@ -345,13 +346,16 @@ void Hud::polygon_strip(SDL_Renderer* r, const std::vector<SDL_FPoint>& pts, SDL
     SDL_RenderGeometry(r, nullptr, v.data(), int(v.size()), nullptr, 0);
 }
 
-// Round meter: face stretched to the box, segment band, tapered needle (section "HUD" in RACE.md).
-void Hud::draw_meter(SDL_Renderer* r, const Meter& m, float value) {
+// Round meter, face pass: the face stretched to the box (section "HUD" in RACE.md).
+void Hud::draw_meter_face(SDL_Renderer* r, const Meter& m) {
+    if (!m.face) return;
+    SDL_FRect dst{ux(m.x), uy(m.y), m.w * vsx(), m.h * vsy()};
+    SDL_RenderTexture(r, m.face->tex, nullptr, &dst);
+}
+
+// Round meter, needle pass: segment band and tapered needle, over everything else in the cluster.
+void Hud::draw_meter_needle(SDL_Renderer* r, const Meter& m, float value) {
     float kx = m.face ? m.w / m.face->w : 1, ky = m.face ? m.h / m.face->h : 1;
-    if (m.face) {
-        SDL_FRect dst{ux(m.x), uy(m.y), m.w * vsx(), m.h * vsy()};
-        SDL_RenderTexture(r, m.face->tex, nullptr, &dst);
-    }
     float px = m.x + m.w / 2 + m.ox * kx, py = m.y + m.h / 2 + m.oy * ky;
     float rx = m.r * kx, ry = m.r * ky;
     auto at = [&](float deg, float s) {
@@ -534,43 +538,44 @@ void Hud::draw_meters(SDL_Renderer* r, const HudData& d) {
     float step = face_k == 18 ? 1000.0f : 500.0f;
     float speed = d.imperial ? d.speed_kmh / 1.609344f : d.speed_kmh;
     const char* unit = d.imperial ? "mph" : "km/h";
+    // Every dial's face first and its band and needle last, after the lamps, odometers and gear
+    // (RaceDisplay::vf4, presentation §K3), so the in-car speedometer's needle crosses its
+    // odometer rows.
+    std::optional<Meter> tach, spd, boost;
     if (d.onboard) {
         // View 0: tachometer and speedometer side by side at the bottom centre.
         std::snprintf(name, sizeof(name), "rev_%02d", face_k);
-        Meter tach{image(name), anchor(350, 170, 0), anchor(436, 110, 1), 170, 110, 0, 23, 75, 72.5f, 287.5f,
-                   -0.2f, 0.95f, float(scale), d.shift_rpm, step, 0};
-        draw_meter(r, tach, d.rpm);
+        tach = Meter{image(name), anchor(350, 170, 0), anchor(436, 110, 1), 170, 110, 0, 23, 75, 72.5f, 287.5f,
+                     -0.2f, 0.95f, float(scale), d.shift_rpm, step, 0};
         // Speed scale (presentation §D1): N x 80 km/h or N x 50 mph on the first face that reaches it.
         const SpeedScale ss = speed_scale(d.top_speed_kmh, d.imperial);
-        Meter spd{image(ss.face), anchor(290, 170, 1), anchor(436, 110, 1), 170, 110, 0, 23, 75, 72.5f, 287.5f,
-                  -0.1f, 0.95f, ss.full, 0, ss.step, 1};
-        draw_meter(r, spd, speed);
-        const SDL_FPoint tp = transmission_pen(tach.x + tach.w / 2, tach.y + tach.h / 2, true);
-        text(r, ux(tp.x), uy(tp.y), d.automatic ? ">" : "=", "meter#1", 1, kTransmission, text::HAlign::Left, true);
-        std::snprintf(buf, sizeof(buf), "%3d", int(speed));
-        text(r, ux(350), uy(410), buf, "speed", 1, kAmber, text::HAlign::Right, true);
-        text(r, ux(350 - 44), uy(430), unit, "sw_12", 1, kAmber, text::HAlign::Left, true);
+        spd = Meter{image(ss.face), anchor(290, 170, 1), anchor(436, 110, 1), 170, 110, 0, 23, 75, 72.5f, 287.5f,
+                    -0.1f, 0.95f, ss.full, 0, ss.step, 1};
     } else {
         // View 1: remote tachometer at the bottom right, digital speed and gear inside it.
         std::snprintf(name, sizeof(name), "revb_%02d", face_k);
-        Meter tach{image(name), anchor(620, 160, 5), anchor(320, 140, 2), 160, 140, 3, 4, 73, 29.85f, 238.34f,
-                   0.38f, 0.9f, float(scale), d.shift_rpm, step, 2};
-        draw_meter(r, tach, d.rpm);
-        const SDL_FPoint tp = transmission_pen(tach.x + tach.w / 2, tach.y + tach.h / 2, false);
-        text(r, ux(tp.x), uy(tp.y), d.automatic ? ">" : "=", "meter#1", 1, kTransmission, text::HAlign::Left, true);
-        std::snprintf(buf, sizeof(buf), "%3d", int(speed));
-        float sx = anchor(580, 0, 5);
-        text(r, ux(sx), uy(385), buf, "speed", 1, kAmber, text::HAlign::Right, true);
-        text(r, ux(sx + 5), uy(385), unit, "sw_12", 1, kAmber, text::HAlign::Left, true);
+        tach = Meter{image(name), anchor(620, 160, 5), anchor(320, 140, 2), 160, 140, 3, 4, 73, 29.85f, 238.34f,
+                     0.38f, 0.9f, float(scale), d.shift_rpm, step, 2};
     }
     // Boost meter (turbo cars): face "boost" 64x64, needle 0..2.0 over -45..200.32 degrees.
     if (d.has_turbo) {
         bool on = d.onboard;
-        Meter b{image("boost"), anchor(on ? 530.0f : 475.0f, 72, on ? 0 : 5), anchor(436, 64, 1), 72, 64, 0, 0, 32,
-                -45.0f, 200.32f, -0.1f, 0.95f, 2.0f, 0, 0, 3};
-        // The needle value is a pressure ratio: 1.0 sits at the face's "0 kg/cm2" mark (atmospheric),
-        // lower values on the vacuum (mmHg) side; physics' boost is that ratio minus 1.
-        draw_meter(r, b, std::clamp(1.0f + d.boost, 0.0f, 2.0f));
+        boost = Meter{image("boost"), anchor(on ? 530.0f : 475.0f, 72, on ? 0 : 5), anchor(436, 64, 1), 72, 64, 0, 0,
+                      32, -45.0f, 200.32f, -0.1f, 0.95f, 2.0f, 0, 0, 3};
+    }
+    draw_meter_face(r, *tach);
+    const SDL_FPoint tp = transmission_pen(tach->x + tach->w / 2, tach->y + tach->h / 2, d.onboard);
+    text(r, ux(tp.x), uy(tp.y), d.automatic ? ">" : "=", "meter#1", 1, kTransmission, text::HAlign::Left, true);
+    if (spd) draw_meter_face(r, *spd);
+    if (boost) draw_meter_face(r, *boost);
+    std::snprintf(buf, sizeof(buf), "%3d", int(speed));
+    if (d.onboard) {
+        text(r, ux(350), uy(410), buf, "speed", 1, kAmber, text::HAlign::Right, true);
+        text(r, ux(350 - 44), uy(430), unit, "sw_12", 1, kAmber, text::HAlign::Left, true);
+    } else {
+        float sx = anchor(580, 0, 5);
+        text(r, ux(sx), uy(385), buf, "speed", 1, kAmber, text::HAlign::Right, true);
+        text(r, ux(sx + 5), uy(385), unit, "sw_12", 1, kAmber, text::HAlign::Left, true);
     }
     // Back panel (flat polygon, black 50 %), indicator lamps and odometers.
     {
@@ -618,6 +623,12 @@ void Hud::draw_meters(SDL_Renderer* r, const HudData& d) {
     // Gear with the unlit "8" behind it, and the shift light.
     if (d.onboard) draw_gear(r, d, anchor(320, 73, 2), anchor(360, 31, 2), 73, 31, -35, 0);
     else draw_gear(r, d, anchor(620, 150, 5), anchor(325, 140, 2), 150, 140, -4, -12);
+    // Bands and needles last: tachometer, speedometer, boost.
+    draw_meter_needle(r, *tach, d.rpm);
+    if (spd) draw_meter_needle(r, *spd, speed);
+    // The needle value is a pressure ratio: 1.0 sits at the face's "0 kg/cm2" mark (atmospheric),
+    // lower values on the vacuum (mmHg) side; physics' boost is that ratio minus 1.
+    if (boost) draw_meter_needle(r, *boost, std::clamp(1.0f + d.boost, 0.0f, 2.0f));
 }
 
 // Black 50 % octagon with 3-unit cut corners (the outside cluster's back panel).

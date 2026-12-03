@@ -9,6 +9,9 @@ logic and the display once per frame with dt = 1/60 [C, `RaceBase::vf2`
 
 ## Changelog
 
+- 2026-12-03: §K3 the easy meter's draw order [C]: every dial's face (vf6) before the lamps, odometers
+  and gear, every band and needle (vf11) after them. Ours had drawn each dial whole before the
+  odometers, so the odometer digits covered the in-car speedometer's needle.
 - 2026-11-25 (public issue 442): §G4c / §G4e / §G5 the aim's move and the shots [C]: a new shot ends the move
   (`fn_001FF3D8`) and forgets nothing else; a target set while a move runs forces the shot's re-set (the answer of
   `fn_001FF490` / `fn_001FF4F8`); +0x34 and the cleared +0x92 belong to another car only, so a battle's begin or end
@@ -2427,6 +2430,12 @@ becomes the loading object (`RacePS2Base::vf42` 0x17D3D8: `vf9` start, `vf44` ca
   display with the gap's car picture: §I), 8 map, 0x10 steering, 0x20 tyres, 0x40 accel /
   brake. The second event display (under layer bit 8, never posted to) and the title displays
   are not masked. (Corrected: the event display had been listed as unmasked.)
+- **Easy meter draw order** (vf4 0x1939E4..0x193BA0) [C]: digital speed D+0xA17C, back panel
+  D+0xA1D0, the faces (vf6: the current tachometer D+0xE78, speedometer D+0x7040, boost
+  D+0xA0BC), lamps D+0xA15C, odometers D+0xA10C / D+0xA134, gear D+0xA1A0, then the bands and
+  needles (vf11: tachometer, speedometer, boost). So every needle is over the odometers: the
+  in-car speedometer's needle crosses its odometer rows. Ours: the same split (face / needle
+  passes, `Hud::draw_meters`); the digital speed and back panel stay after the faces.
 - **View** (D+0x10, `fn_00194888`'s argument): 0 when the current camera is an on-board camera
   on mount 0 (the in-car view), else 1 (§I "Which camera view").
 - **Values** (vf3, `fn_00193040`, the event handlers): Best = car +0x11F0 (the best allowed
