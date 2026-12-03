@@ -101,8 +101,21 @@ size_t Pack::add_folder(const std::string& dir, const std::string& source) {
 }
 
 std::shared_ptr<const Image> Pack::find(u64 key) const {
-    auto file = files_.find(key);
-    if (file == files_.end()) return nullptr;
+    const auto file = files_.find(key);
+    return file == files_.end() ? nullptr : load(file->second);
+}
+
+bool Pack::add_pcsx2_file(std::string name, std::string path, std::string source) {
+    return pcsx2_files_.emplace(std::move(name), File{std::move(path), std::move(source)}).second;
+}
+
+std::shared_ptr<const Image> Pack::find_pcsx2(const std::string& name) const {
+    const auto file = pcsx2_files_.find(name);
+    return file == pcsx2_files_.end() ? nullptr : load(file->second);
+}
+
+std::shared_ptr<const Image> Pack::load(const File& file) const {
+    const File* key = &file;
     {
         std::lock_guard lock(mutex_);
         if (auto it = cache_.find(key); it != cache_.end()) {
@@ -113,7 +126,7 @@ std::shared_ptr<const Image> Pack::find(u64 key) const {
     }
     std::shared_ptr<Image> img;
     std::string error;
-    const std::string& path = file->second.path;
+    const std::string& path = file.path;
     if (std::optional<Bytes> data = read_host_file(path)) {
         try {
             PngImage png = decode_png(*data, kMaxSide);

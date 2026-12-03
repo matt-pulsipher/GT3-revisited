@@ -793,8 +793,8 @@ private:
             if (!mod.cars.empty()) right = std::to_string(mod.cars.size()) + (mod.cars.size() == 1 ? " car" : " cars");
             else if (!mod.wheels.empty())
                 right = std::to_string(mod.wheels.size()) + (mod.wheels.size() == 1 ? " wheel" : " wheels");
-            else if (!mod.textures.empty())
-                right = std::to_string(mod.textures.size()) + (mod.textures.size() == 1 ? " texture" : " textures");
+            else if (mod.texture_count() != 0)
+                right = std::to_string(mod.texture_count()) + (mod.texture_count() == 1 ? " texture" : " textures");
             const float rw = right.empty() ? 0 : Ui::text_width(right) + 10;
             ui.text(x, std::floor(cy - 10), Ui::clip(with_version(mod.name, mod.version), r.right() - x - 8 - rw),
                     s ? colors::kAccent : mod.active() ? colors::kText : colors::kDim);
@@ -838,7 +838,7 @@ private:
         count(mod.cars.size(), " car", " cars");
         count(mod.makers.size(), " maker", " makers");
         count(mod.wheels.size(), " wheel", " wheels");
-        count(mod.textures.size(), " texture", " textures");
+        count(mod.texture_count(), " texture", " textures");
         count(mod.liveries.size(), " paint or livery", " paints and liveries");
         line((what.empty() ? std::string("Nothing to load") : what) + "   priority " + std::to_string(mod.priority) +
                  (!mod.for_disc ? "" : mod.enabled ? "" : "   (off on this disc)"),

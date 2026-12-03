@@ -633,3 +633,46 @@ TEST(texture_pack_pcsx2_pack_import_by_name) {
         CHECK(img.width == 8 && img.height == 8 && img.rgba[2] == 0xFF112233u && img.rgba[0] == full[0].rgba[0]);
     }
 }
+
+TEST(texture_pack_pcsx2_direct_legacy_region) {
+    const auto canonical = texture_pack::pcsx2_lookup_name(
+        "24cb212751442f2f-40bd1faa9755982b-r600000-000059d4.png");
+    CHECK(canonical && *canonical == "24cb212751442f2f-40bd1faa9755982b-r96x0-000019d4");
+    CHECK(!texture_pack::pcsx2_lookup_name("24cb212751442f2f-000019d4-mip1.png"));
+
+    const u64 clamp = 2 | (1ull << 4) | (2ull << 14); // u 1..2 within a 4x4 texture
+    const Bytes set = synthetic_set(false, clamp);
+    const Tex1 parsed = Tex1::parse(set);
+    GsMemory gs;
+    parsed.upload(set, gs);
+    const std::string name = texture_pack::pcsx2_name(parsed, gs, 0).name;
+    const size_t region = name.find("-r2x0-");
+    CHECK(region != std::string::npos);
+    if (region == std::string::npos) return;
+    std::string legacy = name.substr(0, region) + "-r30001-";
+    const u32 format = u32(std::stoul(name.substr(name.rfind('-') + 1), nullptr, 16));
+    char suffix[16];
+    std::snprintf(suffix, sizeof suffix, "%08x.png", unsigned(format | 0x4000));
+    legacy += suffix;
+
+    const auto mods = test::temp_dir("tp-pcsx2-direct");
+    write_png(mods / "legacy" / "replacements" / "sub" / legacy, 4, 8, std::vector<u32>(32, 0x80112233u));
+    Vfs vfs(nullptr);
+    vfs.scan_mods(mods.string(), nullptr);
+    const auto pack = vfs.textures();
+    CHECK(pack && pack->has_pcsx2());
+    std::vector<scene::Texture> original, replaced, disabled;
+    gtm1::decode_texture_set(set, original, "", 0, nullptr, false);
+    texture_pack::set_pack(pack);
+    gtm1::decode_texture_set(set, replaced, "", 0, nullptr, true);
+    texture_pack::set_pack(nullptr);
+    CHECK(replaced.size() == 1);
+    if (replaced.size() == 1) {
+        CHECK(replaced[0].width == 8 && replaced[0].height == 8);
+        CHECK(replaced[0].rgba[2] == 0xff112233u && replaced[0].rgba[0] == original[0].rgba[0]);
+    }
+    vfs.set_mod_enabled("legacy", false);
+    CHECK(!vfs.textures());
+    gtm1::decode_texture_set(set, disabled, "", 0, nullptr, true);
+    CHECK(disabled.size() == 1 && disabled[0].width == original[0].width);
+}

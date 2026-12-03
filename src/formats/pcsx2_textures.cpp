@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cinttypes>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -102,18 +103,17 @@ std::vector<u32> pcsx2_pixels(const Tex0& t, const GsMemory& gs, const Tex1::Reg
     return px;
 }
 
-bool ends_with_png(const std::string& name) {
+bool ends_with_png(std::string_view name) {
     return name.size() > 4 && name[name.size() - 4] == '.' && (name[name.size() - 3] | 0x20) == 'p' &&
            (name[name.size() - 2] | 0x20) == 'n' && (name[name.size() - 1] | 0x20) == 'g';
 }
 
 } // namespace
 
-Pcsx2Name pcsx2_name(const Tex1& set, const GsMemory& gs, size_t i) {
+namespace {
+
+Pcsx2Name name_of(const Tex0& t, const Clamp& c, const GsMemory& gs) {
     Pcsx2Name out;
-    if (i >= set.textures.size()) return out;
-    const Tex0& t = set.textures[i].tex0;
-    const Clamp& c = set.textures[i].clamp;
     u32 bw, bh;
     block_size(t.psm, bw, bh);
     if (!bw || t.tw > 10 || t.th > 10 || (indexed(t.psm) && t.csm != 0)) return out;
@@ -157,6 +157,113 @@ Pcsx2Name pcsx2_name(const Tex1& set, const GsMemory& gs, size_t i) {
     }
     std::snprintf(tail, sizeof tail, "-%08x", t.psm | t.tw << 6 | t.th << 10);
     out.name += tail;
+    return out;
+}
+
+} // namespace
+
+Pcsx2Name pcsx2_name(const Tex1& set, const GsMemory& gs, size_t i) {
+    if (i >= set.textures.size()) return {};
+    return name_of(set.textures[i].tex0, set.textures[i].clamp, gs);
+}
+
+std::optional<std::string> pcsx2_lookup_name(std::string_view filename) {
+    if (!ends_with_png(filename)) return std::nullopt;
+    filename.remove_suffix(4);
+    const auto number = [](std::string_view field, int radix) -> std::optional<u64> {
+        u64 value = 0;
+        const auto [last, error] = std::from_chars(field.data(), field.data() + field.size(), value, radix);
+        if (error != std::errc{} || last != field.data() + field.size()) return std::nullopt;
+        return value;
+    };
+    const size_t last_dash = filename.rfind('-');
+    if (last_dash == std::string_view::npos || filename.size() - last_dash != 9) return std::nullopt;
+    const auto format = number(filename.substr(last_dash + 1), 16);
+    if (!format) return std::nullopt;
+    std::string_view hashes = filename.substr(0, last_dash);
+    std::string region;
+    if (const size_t at = hashes.find("-r"); at != std::string_view::npos) {
+        const std::string_view field = hashes.substr(at + 2);
+        hashes = hashes.substr(0, at);
+        u64 w, h;
+        if (const size_t x = field.find('x'); x != std::string_view::npos) {
+            const auto width = number(field.substr(0, x), 10), height = number(field.substr(x + 1), 10);
+            if (!width || !height) return std::nullopt;
+            w = *width, h = *height;
+        } else {
+            const auto packed = number(field, 16);
+            if (!packed) return std::nullopt;
+            const int x0 = int(*packed & 0xffff), x1 = int((*packed >> 16) & 0xffff);
+            const int y0 = int((*packed >> 32) & 0xffff), y1 = int(*packed >> 48);
+            if (x1 < x0 || y1 < y0) return std::nullopt;
+            w = u64(x1 - x0), h = u64(y1 - y0);
+        }
+        if (w > 1024 || h > 1024) return std::nullopt;
+        if (w || h) region = "-r" + std::to_string(w) + "x" + std::to_string(h);
+    }
+    const size_t dash = hashes.find('-');
+    const auto texels = number(hashes.substr(0, dash), 16);
+    if (!texels) return std::nullopt;
+    std::string key = hex64(*texels);
+    if (dash != std::string_view::npos) {
+        const auto palette = number(hashes.substr(dash + 1), 16);
+        if (!palette) return std::nullopt;
+        key += "-" + hex64(*palette);
+    }
+    char tail[12];
+    // Old files carried TCC in bit 14. Keep the other bits distinct.
+    std::snprintf(tail, sizeof tail, "-%08x", unsigned(*format & ~0x4000u));
+    return key + region + tail;
+}
+
+std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir) {
+    std::vector<std::pair<std::string, std::string>> files, pictures;
+    files_in(dir, 0, files);
+    for (auto& [filename, path] : files)
+        if (auto name = pcsx2_lookup_name(filename)) pictures.emplace_back(std::move(*name), std::move(path));
+    return pictures;
+}
+
+std::shared_ptr<const Image> pcsx2_replacement(const Pack& pack, const Tex0& tex0, const Clamp& clamp,
+                                               const GsMemory& gs, u32 width, u32 height, const u32* base) {
+    const Pcsx2Name n = name_of(tex0, clamp, gs);
+    if (n.name.empty()) return nullptr;
+    const auto raw = pack.find_pcsx2(n.name);
+    if (!raw) return nullptr;
+    const Tex1::Region& region = n.part;
+    if (!region.width || !region.height || region.x + region.width > width || region.y + region.height > height) return nullptr;
+    const auto reference = pcsx2_pixels(tex0, gs, region);
+    int alpha = 0;
+    for (; alpha < 3; ++alpha) {
+        bool matches = true;
+        for (u32 y = 0; y < region.height && matches; ++y)
+            for (u32 x = 0; x < region.width && matches; ++x)
+                matches = widen_pcsx2_alpha(reference[size_t(y) * region.width + x], alpha) ==
+                    base[size_t(y + region.y) * width + x + region.x];
+        if (matches) break;
+    }
+    if (alpha == 3) return nullptr;
+    const double sx = double(raw->width) / region.width, sy = double(raw->height) / region.height;
+    const auto w = std::max(1l, std::lround(width * sx)), h = std::max(1l, std::lround(height * sy));
+    if (w > Pack::kMaxSide || h > Pack::kMaxSide) return nullptr;
+    auto out = std::make_shared<Image>();
+    out->width = u32(w), out->height = u32(h);
+    const u32 ox = u32(std::lround(region.x * sx)), oy = u32(std::lround(region.y * sy));
+    out->rgba.resize(size_t(w) * h);
+    const bool clamp_u = clamp.wms == 2 && clamp.minu <= clamp.maxu && clamp.maxu < width;
+    const bool clamp_v = clamp.wmt == 2 && clamp.minv <= clamp.maxv && clamp.maxv < height;
+    for (u32 y = 0; y < out->height; ++y) {
+        u32 v = std::min(height - 1, u32(y / sy));
+        if (clamp_v) v = std::clamp(v, u32(clamp.minv), u32(clamp.maxv));
+        for (u32 x = 0; x < out->width; ++x) {
+            const bool inside = x >= ox && x - ox < raw->width && y >= oy && y - oy < raw->height;
+            u32 u = std::min(width - 1, u32(x / sx));
+            if (clamp_u) u = std::clamp(u, u32(clamp.minu), u32(clamp.maxu));
+            out->rgba[size_t(y) * out->width + x] = inside
+                ? widen_pcsx2_alpha(raw->rgba[size_t(y - oy) * raw->width + x - ox], alpha)
+                : base[size_t(v) * width + u];
+        }
+    }
     return out;
 }
 
@@ -211,9 +318,9 @@ void Pcsx2Index::add_name(const FileTexture& ft, const Tex1& set, Match m) {
 }
 
 std::optional<Pcsx2Index::Match> Pcsx2Index::find_name(const std::string& name) const {
-    std::string lower = name;
-    for (char& ch : lower) ch = char(std::tolower(u8(ch)));
-    if (auto it = by_name_.find(lower); it != by_name_.end()) return it->second;
+    const auto key = pcsx2_lookup_name(name + ".png");
+    if (key)
+        if (auto it = by_name_.find(*key); it != by_name_.end()) return it->second;
     return std::nullopt;
 }
 

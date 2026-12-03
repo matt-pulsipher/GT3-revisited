@@ -192,6 +192,15 @@ their start (`src/formats/texture_pack.h`).
 
 ### PCSX2 texture packs
 
+To load a pack directly, copy or link its serial folder (the one containing
+`replacements/`) into the app's `mods/` folder and enable it in Mods.
+For example, `mods/pcsx2_pack/replacements/<PCSX2 filename>.png` is a valid layout.
+The app indexes filenames and opens matching PNGs while decoding models. It
+accepts both packed legacy region names and newer names. Native `textures/`
+take precedence over direct replacements. The direct loader covers PNGs
+matched from the disc's model textures. For replacements that require original
+PCSX2 dumps, use the converter below.
+
 **PCSX2 pack** on the Mods screen (on computers) turns a texture pack made for PCSX2's texture
 replacement into a mod. Pick the pack's folder in PCSX2's `textures` folder (named after the
 disc's serial, such as `SCUS-97102`), or that `textures` folder itself. Only the pack's

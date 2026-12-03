@@ -5,6 +5,7 @@
 #include "formats/gs_memory.h"
 #include "formats/tex1.h"
 #include "formats/texture_pack.h"
+#include "formats/pcsx2_textures.h"
 
 #include <algorithm>
 #include <cmath>
@@ -904,10 +905,19 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
     std::vector<bool> replaced(t.textures.size(), false); // by the pack or the livery
     // Texture pack pictures, keyed by the textures as decoded so far. A replaced texture no
     // longer follows its CLUT animations.
-    if (use_pack && texture_pack::current_pack())
+    if (const auto pack = use_pack ? texture_pack::current_pack() : nullptr)
         for (size_t i = size_t(first); i < out.size(); ++i) {
             scene::Texture& st = out[i];
-            std::shared_ptr<const texture_pack::Image> r = texture_pack::replacement(st.width, st.height, st.rgba.vec().data());
+            auto r = pack->find(texture_pack::key_of(st.width, st.height, st.rgba.vec().data()));
+            const size_t index = i - size_t(first);
+            if (!r && pack->has_pcsx2() && !computed) {
+                const Tex1::Texture& tx = t.textures[index];
+                Tex0 tex0 = tx.tex0;
+                if (pv)
+                    for (const PaintVariant::Entry& e : pv->clut)
+                        if (e.texture == index) tex0.cbp = e.cbp, tex0.csa = e.csa, tex0.cpsm = e.cpsm;
+                r = texture_pack::pcsx2_replacement(*pack, tex0, tx.clamp, gs, st.width, st.height, st.rgba.vec().data());
+            }
             if (!r) continue;
             st.width = r->width, st.height = r->height, st.rgba = r->rgba, st.nearest = false, st.no_mips = false;
             c.erase(u32(i - size_t(first)));

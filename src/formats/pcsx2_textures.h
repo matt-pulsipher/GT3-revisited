@@ -47,6 +47,15 @@ struct Pcsx2Name {
 };
 Pcsx2Name pcsx2_name(const Tex1& set, const GsMemory& gs, size_t i);
 
+// Canonical PCSX2 name (without .png), including compatibility with packed legacy regions.
+std::optional<std::string> pcsx2_lookup_name(std::string_view filename);
+std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir);
+
+// Resolve one replacement from the already uploaded GS texture set. The base image is
+// the whole decoded texture, used to calibrate alpha and retain pixels outside a region.
+std::shared_ptr<const Image> pcsx2_replacement(const Pack& pack, const Tex0& tex0, const Clamp& clamp,
+                                               const GsMemory& gs, u32 width, u32 height, const u32* base);
+
 class Pcsx2Index {
 public:
     // The textures of game file `path` (contents `data`), as for_each_texture reads them.

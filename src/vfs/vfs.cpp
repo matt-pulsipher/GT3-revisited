@@ -1,4 +1,5 @@
 #include "vfs/vfs.h"
+#include "formats/pcsx2_textures.h"
 
 #include "base/config.h"
 #include "base/log.h"
@@ -112,9 +113,10 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         for (const std::string& name : list_host_dir(root + "/wheels"))
             if (name.size() > 4 && to_lower(name.substr(name.size() - 4)) == ".ini") mod.wheels.push_back(root + "/wheels/" + name);
         mod.textures = texture_pack::pictures_in(root + "/textures");
+        mod.pcsx2_textures = texture_pack::pcsx2_pictures_in(root + "/replacements");
         LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %zu textures, priority %d, %s",
                  mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(),
-                 mod.wheels.size(), mod.textures.size(), mod.priority,
+                 mod.wheels.size(), mod.texture_count(), mod.priority,
                  !mod.for_disc ? "for other discs" : mod.enabled ? "enabled" : "disabled");
         mods_.push_back(std::move(mod));
     }
@@ -183,8 +185,10 @@ void Vfs::rebuild_index() {
     }
     auto pack = std::make_shared<texture_pack::Pack>();
     for (auto m = mods_.rbegin(); m != mods_.rend(); ++m) // descending priority: the first file of a key stays
-        if (m->active())
+        if (m->active()) {
             for (const auto& [key, path] : m->textures) pack->add_file(key, path, m->id);
+            for (const auto& [name, path] : m->pcsx2_textures) pack->add_pcsx2_file(name, path, m->id);
+        }
     textures_ = pack->size() ? std::move(pack) : nullptr;
 }
 
