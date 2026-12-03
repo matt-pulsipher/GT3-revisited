@@ -689,9 +689,8 @@ private:
 
     // Super Sampled PS2 (screen_race_ssps2.cpp), "Replay picture: Film 448p / 720p" in a
     // replay's Select list: the replay in real time, each frame the mean of renders across a 360
-    // degree shutter at its size (shown 4:3), as many as the frame's time allows (kSsMinSamples
-    // to kSsMaxSamples, chosen before the frame's first), the reflection map every
-    // kSsReflectEvery renders. Replays only (after a race, the Replay Theater's), off by default.
+    // degree shutter at its size (shown 4:3), as many as fit before the frame's slot ends
+    // (kSsMinSamples to kSsMaxSamples), the reflection map every kSsReflectEvery renders. Replays only (after a race, the Replay Theater's), off by default.
     struct SsSize {
         const char* name; // also its [video] super_sampled_ps2 value
         int width, height;
@@ -702,13 +701,20 @@ private:
     static constexpr int kSsMinSamples = 4, kSsMaxSamples = 64, kSsReflectEvery = 4;
     struct SuperSampled {
         int size = 0;             // kSsSizes
-        // The frame's renders (ss_begin_frame): from the frames' real times, the work of the last
-        // (App::frame_work_ms, GPU waits included) and how long it took to come.
-        int count = 8;            // this frame's renders
+        // The frame's time (ss_begin_frame, ss_render): renders until the slot's deadline less a
+        // margin, which grows while frames come late on average and shrinks while they don't.
+        static constexpr double kStartMarginMs = 3;
+        u64 slot_ns = 0;          // this frame's update began (ss_sync): its slot
+        u64 deadline_ns = 0;      // no render past this
         int index = 0;            // the render being drawn
-        int settle = 0;           // frames not judged (the mode just started: MSAA's switch)
-        double render_ms = 0;     // a render's CPU time, averaged
+        double placed = 0;        // the shutter's fraction the frame's renders so far stand for
+        double render_ms = 0;     // a render's time, averaged
+        double margin_ms = kStartMarginMs; // the slot's end kept free (the HUD, the present, late frames)
+        double late = 0;          // frames' lateness, averaged (ms past the slot)
         u64 last_frame_ns = 0;
+        // A fresh start (the mode turned on, another size): no shutter from before, the margin
+        // and lateness from scratch.
+        void restart() { have_prev = false, last_frame_ns = 0, margin_ms = kStartMarginMs, late = 0; }
         bool last = false;        // the render being drawn is the frame's last (it shows the mean)
         bool have_prev = false; // the frame before's placement and time
         double prev_shown = 0;  // ticks
@@ -731,7 +737,7 @@ private:
     void ss_sync(App& app);
     bool ss_drawing_ = false; // ss_sync: the mode's holds on (frame cap, 4:3, render scale, MSAA off)
     int ss_msaa_ = 0;         // the MSAA level to put back when it stops drawing
-    int ss_begin_frame(App& app); // this frame's renders
+    int ss_begin_frame(App& app); // the most renders a frame (ss_render says which is its last)
     bool ss_more(double render_ms); // after a render of `render_ms` (CPU): another this frame
     PhotoRender ss_render();
     void begin_ss_render(const race::PhotoSample& sample);

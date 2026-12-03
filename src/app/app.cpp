@@ -873,7 +873,6 @@ SDL_AppResult App::iterate() {
     }
 #endif
     Uint64 now = SDL_GetTicksNS();
-    const Uint64 work_start = now; // (frame_work_ms)
     double frame_s = double(now - last_ticks_) / 1e9;
 #if GT3R_XR
     // Step by the headset's display times: even steps however the frame's work varies.
@@ -1041,7 +1040,6 @@ SDL_AppResult App::iterate() {
     else SDL_RenderPresent(renderer_);
     if (gpu_) gpu_->frame_presented();
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
-    frame_work_ms_ = double(SDL_GetTicksNS() - work_start) / 1e6;
     // A lost GPU (Vulkan's VK_ERROR_DEVICE_LOST, which SDL only reports in its error text) never
     // comes back, and the frames that never finish grow the memory by hundreds of MB a second
     // until the system kills us: close with a message instead.

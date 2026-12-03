@@ -165,9 +165,6 @@ public:
     // the settings say). frame_rate_cap: the rate they are held to (0: none).
     void set_frame_cap(double hz);
     double frame_rate_cap() const;
-    // The last frame's work: from its start to its present's end (its update, drawing and any
-    // wait in the present for the GPU or a free swapchain image; not the frame limit's sleep).
-    double frame_work_ms() const { return frame_work_ms_; }
     // Races: the dynamic scale a race reaches is where the next launch starts ([video]
     // dynamic_start), so a phone that holds full resolution starts there and a slow one does
     // not start too high. Only with 3D resolution on Auto (a manual setting starts at its own
@@ -367,7 +364,6 @@ private:
     double frame_limit_rate_ = 0;
     bool unpaced_ = false; // set_unpaced
     double frame_cap_ = 0; // set_frame_cap
-    double frame_work_ms_ = 0; // frame_work_ms
     std::optional<platform::Aspect> aspect_override_; // set_aspect_override
     void apply_frame_limit();
     // [video] gamma, and its pass while it is not 1 (destroyed before gpu_).
