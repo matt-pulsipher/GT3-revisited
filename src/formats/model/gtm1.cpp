@@ -1374,6 +1374,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             // What earlier passes left in the frame buffer's alpha, by vertex position: the
             // reflectivity that later Cs*Ad+Cd reflection passes are weighted with.
             std::map<std::array<float, 3>, Written> written_alpha;
+            std::set<std::array<float, 3>> masked_alpha; // its entries a write-masked pass left (estimates)
             std::map<Corners, TriWritten> written_tris;
             float box_lo[3] = {1e30f, 1e30f, 1e30f}, box_hi[3] = {-1e30f, -1e30f, -1e30f}; // of written_tris
             std::set<Corners> reflected; // the triangles reflection passes drew (frame alpha 0x80)
@@ -1385,6 +1386,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             AlphaMask mask;
         } frame;
         auto& written_alpha = frame.written_alpha;
+        auto& masked_alpha = frame.masked_alpha;
         auto& written_tris = frame.written_tris;
         auto& box_lo = frame.box_lo;
         auto& box_hi = frame.box_hi;
@@ -1512,8 +1514,23 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             for (const auto& corner : c)
                 for (int j = 0; j < 3; ++j)
                     box_lo[j] = std::min(box_lo[j], corner[size_t(j)]), box_hi[j] = std::max(box_hi[j], corner[size_t(j)]);
-            if (keep) written_tris.emplace(c, tw);
-            else written_tris[c] = tw;
+            if (!keep) written_tris[c] = tw;
+            else if (auto [it, fresh] = written_tris.emplace(c, tw); !fresh && it->second[0].masked) {
+                // Two passes with the alpha write-masked over the same triangle (a windshield's tint
+                // and its glass): neither writes the frame alpha, each is only an estimate of it. The
+                // one more reflective inside the triangle (its centre and halfway to each corner)
+                // stands: the Pagani Zonda's tint (alpha 0 over the glass, drawn first) left four of
+                // the windshield's triangles without their reflection, the glass (219) the rest.
+                static constexpr float kSamples[4][3] = { // barycentrics: the centre, halfway to each corner
+                    {1.0f / 3, 1.0f / 3, 1.0f / 3}, {2.0f / 3, 1.0f / 6, 1.0f / 6},
+                    {1.0f / 6, 2.0f / 3, 1.0f / 6}, {1.0f / 6, 1.0f / 6, 2.0f / 3}};
+                auto inside = [&](const TriWritten& k) {
+                    float sum = 0;
+                    for (const auto& bary : kSamples) sum += alpha_at(k, bary);
+                    return sum;
+                };
+                if (inside(tw) > inside(it->second)) it->second = tw;
+            }
         };
         auto& reflected = frame.reflected;
         int& pass = frame.pass;
@@ -1583,6 +1600,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         w.uv[0] = v.uv[0], w.uv[1] = v.uv[1];
                         if (t >= 0) w.weight = w.weight * texel_alpha(model.textures[size_t(t)], v.uv[0], v.uv[1]) / 255;
                         written_alpha[{v.pos[0], v.pos[1], v.pos[2]}] = w;
+                        masked_alpha.erase({v.pos[0], v.pos[1], v.pos[2]});
                         placed.push_back(v);
                         ws.push_back(w);
                     }
@@ -1799,8 +1817,10 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         std::array<float, 3> key{v.pos[0], v.pos[1], v.pos[2]};
                         auto prev = written_alpha.find(key);
                         before.push_back(prev != written_alpha.end() ? std::min<u32>(255, prev->second.weight) : 0u);
-                        if (masked) written_alpha.emplace(key, w);
-                        else written_alpha[key] = w;
+                        // (of two write-masked passes, the more reflective estimate stands, as in write_tri)
+                        if (!masked) written_alpha[key] = w, masked_alpha.erase(key);
+                        else if (auto [it, fresh] = written_alpha.emplace(key, w); fresh) masked_alpha.insert(key);
+                        else if (masked_alpha.count(key) && w.weight > it->second.weight) it->second = w;
                         ws.push_back(w);
                     }
                     for (u32 k = prim.first_index; k + 2 < prim.first_index + prim.index_count; k += 3) {
