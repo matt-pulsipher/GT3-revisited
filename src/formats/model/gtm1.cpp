@@ -1504,8 +1504,24 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             for (const auto& corner : c)
                 for (int j = 0; j < 3; ++j)
                     box_lo[j] = std::min(box_lo[j], corner[size_t(j)]), box_hi[j] = std::max(box_hi[j], corner[size_t(j)]);
-            if (keep) written_tris.emplace(c, tw);
-            else written_tris[c] = tw;
+            if (!keep) written_tris[c] = tw;
+            else if (auto [it, fresh] = written_tris.emplace(c, tw); !fresh && it->second[0].masked) {
+                // Two passes with the alpha write-masked over the same triangle (a windshield's tint
+                // and its glass): neither writes the frame alpha, each is only an estimate of it. The
+                // one more reflective inside the triangle (its centre and halfway to each corner)
+                // stands: the Pagani Zonda's tint (alpha 0 over the glass, drawn first) left four of
+                // the windshield's triangles without their reflection, the glass (219) the rest.
+                auto inside = [&](const TriWritten& k) {
+                    float sum = 0;
+                    for (int s = 0; s < 4; ++s) {
+                        float bary[3];
+                        for (int j = 0; j < 3; ++j) bary[j] = s == 0 ? 1.0f / 3.0f : (1.0f / 3.0f + (j == s - 1 ? 1.0f : 0.0f)) * 0.5f;
+                        sum += alpha_at(k, bary);
+                    }
+                    return sum;
+                };
+                if (inside(tw) > inside(it->second)) it->second = tw;
+            }
         };
         auto& reflected = frame.reflected;
         int& pass = frame.pass;
