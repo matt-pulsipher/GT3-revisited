@@ -324,6 +324,21 @@ TEST(mod_archive_remove) {
     CHECK(fs::exists(s.root / "mods"));
 }
 
+TEST(mod_archive_pcsx2_replacements_without_manifest) {
+    Scratch s;
+    auto loose = s.zip(make_zip({{"replacements/track/1234-00000000.png", "texture"}}), "loose-textures.zip");
+    auto wrapped = s.zip(make_zip({{"Pack/Readme.txt", "read me"},
+                                   {"Pack/replacements/HUD/5678-00000000.png", "hud"}}), "wrapped-textures.zip");
+    CHECK(loose && wrapped);
+    if (!loose || !wrapped) return;
+    const auto loose_plan = install(s, *loose, "Loose Textures.zip");
+    const auto wrapped_plan = install(s, *wrapped, "Wrapped Textures.zip");
+    CHECK(loose_plan && wrapped_plan);
+    CHECK(s.read("Loose_Textures/replacements/track/1234-00000000.png") == "texture");
+    CHECK(s.read("Pack/replacements/HUD/5678-00000000.png") == "hud");
+    CHECK(!s.exists("Pack/mod.ini"));
+}
+
 TEST(mod_archive_pcsx2_textures_folder) {
     Scratch s;
     // PCSX2's textures folder: each serial folder with replacements/ is a mod named after the serial.

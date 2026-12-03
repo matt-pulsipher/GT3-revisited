@@ -25,7 +25,7 @@ What a .zip may hold:
 
 - One mod or several. A mod is a folder with a `mod.ini`. A .zip without any
   `mod.ini` is one mod when its top level, or its only top folder, has
-  `files/`, `cars/`, `makers/`, `events/` or `textures/`.
+  `files/`, `cars/`, `makers/`, `events/`, `textures/` or `replacements/`.
 - A copy of PCSX2's `textures` folder, without any `mod.ini`: each
   `textures/<serial>/` holding a `replacements/` folder installs as the mod
   `mods/<serial>/` (see "PCSX2 texture packs").
