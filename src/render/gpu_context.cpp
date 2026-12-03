@@ -515,6 +515,12 @@ std::vector<PipelineKey> warm_keys() {
     PipelineKey reset;
     reset.cull = CullMode::None, reset.depth_write = false, reset.depth_reset = true;
     keys.push_back(reset);
+    // The post passes' full-screen quads drawn straight into the one-sample picture (View3D::draw, no vignette).
+    for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
+        PipelineKey k;
+        k.blend = b, k.cull = CullMode::None, k.depth_write = false, k.single = true;
+        keys.push_back(k);
+    }
     // The replay depth of field's downsampled pictures and layers (View3D::encode_dof), and the
     // spin copies' filter (View3D::spin_resolve).
     for (bool one_sample : {true, false})

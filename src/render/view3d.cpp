@@ -780,9 +780,13 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (post) {
         // The finished picture (graded), then the frozen one and the last one over it.
+        // The passes' quads cover the whole picture, so every sample of a multisampled target gets the same
+        // colour: without a vignette (a shape with edges) they draw straight into the one-sample picture,
+        // with no resolve and no depth.
+        const bool single = msaa_ && !vignette;
         SDL_GPUColorTargetInfo pt{};
         pt.load_op = SDL_GPU_LOADOP_DONT_CARE;
-        if (msaa_) {
+        if (msaa_ && !single) {
             pt.texture = msaa_;
             pt.store_op = SDL_GPU_STOREOP_RESOLVE;
             pt.resolve_texture = color_;
@@ -795,13 +799,13 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         SDL_GPUDepthStencilTargetInfo pd = dt;
         pd.store_op = SDL_GPU_STOREOP_DONT_CARE;
         SDL_GPUTexture* table = opt.post_grade.on && opt.post_grade.own_table ? grade_table_texture(cmd, opt.post_grade) : nullptr;
-        pass = SDL_BeginGPURenderPass(cmd, &pt, 1, &pd);
-        encode_post(cmd, pass, staged, pw, ph, 1.0f, opt.post_grade.on ? &opt.post_grade : nullptr, table);
+        pass = SDL_BeginGPURenderPass(cmd, &pt, 1, single ? nullptr : &pd);
+        encode_post(cmd, pass, staged, pw, ph, 1.0f, opt.post_grade.on ? &opt.post_grade : nullptr, table, single);
         if (vignette) encode_screen(cmd, pass, *opt.vignette, screen.vignette, false);
         if (opt.dissolve > 0 && snap_valid_)
-            encode_post(cmd, pass, snap_, snap_w_, snap_h_, std::min(opt.dissolve, 1.0f), nullptr);
+            encode_post(cmd, pass, snap_, snap_w_, snap_h_, std::min(opt.dissolve, 1.0f), nullptr, nullptr, single);
         if (opt.trail > 0 && last_valid_)
-            encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr);
+            encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr, nullptr, single);
         SDL_EndGPURenderPass(pass);
     }
     if (opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet) {
@@ -977,9 +981,10 @@ void View3D::copy_picture(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, SDL_G
 // One picture (its picture_w x picture_h corner of a target-sized texture) over this frame's
 // picture through the model shader's post mode (params.w 5): sampled 1:1 when the sizes match
 // (scaled when the dynamic scale changed since it was taken), graded when `grade` is given,
-// blended at `alpha` (1: replaces).
+// blended at `alpha` (1: replaces); `single`: drawn into a one-sample target with no depth.
 void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL_GPUTexture* picture, int picture_w,
-                         int picture_h, float alpha, const DrawOptions::PostGrade* grade, SDL_GPUTexture* table) {
+                         int picture_h, float alpha, const DrawOptions::PostGrade* grade, SDL_GPUTexture* table,
+                         bool single) {
     if (picture_w <= 0 || picture_h <= 0) return;
     // The quad's texture coordinates span the whole texture: a viewport that many target-sizes
     // across puts the picture's corner over this frame's (the whole target when the sizes match);
@@ -999,6 +1004,7 @@ void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL
     key.blend = alpha >= 1.0f ? BlendMode::Opaque : BlendMode::Alpha;
     key.cull = CullMode::None;
     key.depth_write = false;
+    key.single = single;
     SDL_GPUGraphicsPipeline* p = ctx_.pipeline(key);
     if (!p) return;
     SDL_BindGPUGraphicsPipeline(pass, p);
