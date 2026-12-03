@@ -25,7 +25,7 @@ What a .zip may hold:
 
 - One mod or several. A mod is a folder with a `mod.ini`. A .zip without any
   `mod.ini` is one mod when its top level, or its only top folder, has
-  `files/`, `cars/`, `makers/`, `events/` or `textures/`.
+  `files/`, `cars/`, `makers/`, `events/`, `textures/` or `replacements/`.
 - Each mod installs as `mods/<its folder's name>/`. A mod whose `mod.ini` is
   at the top of the .zip is named after the .zip file.
 - Anything beside the mods (a README at the top, `__MACOSX/`) is left out.
