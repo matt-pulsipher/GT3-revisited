@@ -623,6 +623,7 @@ private:
     int width_ = 0, height_ = 0, samples_ = 0;
     int used_w_ = 0, used_h_ = 0;
     SDL_GPUTexture* color_ = nullptr;   // single-sample, sampled by the 2D renderer
+    // (Anything that writes color_ calls flush_last first, unless it replaces or invalidates last_.)
     SDL_GPUTexture* msaa_ = nullptr;    // multisampled colour (when MSAA is on)
     SDL_GPUTexture* depth_ = nullptr;
     SDL_Texture* wrapper_ = nullptr;    // color_ as an SDL_Renderer texture

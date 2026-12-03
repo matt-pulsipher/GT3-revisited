@@ -824,9 +824,10 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         last_w_ = pw, last_h_ = ph;
         last_cycle_ = cycle;
     } else {
-        // (Nothing kept, or no texture to keep it in: a pending picture is not copied after color_ is rewritten.)
+        // (Nothing kept, or no texture to keep it in: a pending picture is not copied after color_ is rewritten,
+        // and last_ no longer holds the last picture.)
         last_pending_ = false;
-        if (!opt.keep_last) last_valid_ = false;
+        last_valid_ = false;
     }
     present(renderer, rect, opt, cmd, pw, ph, out_w, out_h, cycle);
 }
