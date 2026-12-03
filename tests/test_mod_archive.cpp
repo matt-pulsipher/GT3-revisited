@@ -323,3 +323,29 @@ TEST(mod_archive_remove) {
     CHECK(!remove_mod_folder(s.mods(), "a/b"));
     CHECK(fs::exists(s.root / "mods"));
 }
+
+TEST(mod_archive_pcsx2_textures_folder) {
+    Scratch s;
+    // PCSX2's textures folder: each serial folder with replacements/ is a mod named after the serial.
+    auto top = s.zip(make_zip({{"README.txt", "read me"},
+                               {"textures/SCUS-97328/replacements/hud/1234-00000000.png", "us"},
+                               {"textures/SCPS-17001/replacements/5678-00000000.png", "jp"}}),
+                     "packs.zip");
+    CHECK(top != nullptr);
+    if (!top) return;
+    auto plan = install(s, *top, "packs.zip");
+    CHECK(plan && plan->mods.size() == 2);
+    CHECK(s.read("SCUS-97328/replacements/hud/1234-00000000.png") == "us");
+    CHECK(s.read("SCPS-17001/replacements/5678-00000000.png") == "jp");
+    CHECK(!s.exists("packs"));
+
+    // The same inside the only top folder.
+    auto wrapped = s.zip(make_zip({{"PCSX2/textures/SCES-50294/replacements/9abc-00000000.png", "eu"}}), "wrapped.zip");
+    CHECK(wrapped && install(s, *wrapped, "wrapped.zip"));
+    CHECK(s.read("SCES-50294/replacements/9abc-00000000.png") == "eu");
+
+    // A texture pack of the game's own pictures stays one mod.
+    auto native = s.zip(make_zip({{"textures/cars/body-0123456789abcdef.png", "own"}}), "own.zip");
+    CHECK(native && install(s, *native, "own.zip"));
+    CHECK(s.read("own/textures/cars/body-0123456789abcdef.png") == "own");
+}
