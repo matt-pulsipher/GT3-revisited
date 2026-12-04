@@ -3,12 +3,12 @@
 // details in tabs (specifications, power and torque, the tune shop's parts, the GT Mode events it
 // may enter), with the car turning in the arcade showroom. Pad, keyboard, mouse and touch: up and
 // down choose a car, left and right (L1 / R1 with the details in front) turn the tab, Cross moves
-// into the details to scroll them, Square changes the order, Start (or a click on the chosen car)
-// opens the car's actions (app/action_menu.h): export the car or every car as a mod for the
-// player's other discs (game/data/car_export.h), and sell its stock wheels at this disc's wheel
-// shop or take them out (game/data/wheel_export.h). Triangle goes back.
+// into the details to scroll them, Square changes the order, Triangle goes back. The car's buttons
+// above the tabs, each with its pad button: Start exports the car as a mod for the player's other
+// discs (game/data/car_export.h), Select puts its stock wheels into this disc's wheel shop or takes
+// them out (game/data/wheel_export.h); above the list, R2 exports every car. Every button is a
+// button to click or tap too (finger-sized on touch screens); nothing needs a right click.
 
-#include "app/action_menu.h"
 #include "app/app.h"
 #include "app/gt_mode_titles.h"
 #include "app/menu_widgets.h"
@@ -54,23 +54,18 @@ std::string fmt(const char* f, ...) {
     return buf;
 }
 
-enum Hit { kCarRow = 1, kTab, kSort, kPanel, kList, kExport, kBack };
-enum Action { kActExportCar = 1, kActExportAll, kActSellWheels, kActRemoveWheels };
+enum Hit { kCarRow = 1, kTab, kSort, kPanel, kList, kExportCar, kExportAll, kWheels, kBack };
 
 class DatabaseScreen : public Screen {
 public:
     void on_event(App&, const SDL_Event& e) override { pointer_.event(e); }
-    bool clickable(float x, float y) const override { return actions_.clickable() || hits_.at(x, y) != nullptr; }
+    bool clickable(float x, float y) const override { return hits_.at(x, y) != nullptr; }
 
     void update(App& app, double) override {
         if (!loaded_) load(app);
+        touch_ = app.touch_ui();
         const MenuInput& m = app.menu();
-        std::vector<PointerInput::Action> pointer = pointer_.take();
-        if (actions_.is_open()) { // (the actions list takes the input while it is open)
-            if (const int id = actions_.update(m, pointer); id > 0) act(app, id);
-            return;
-        }
-        if (handle_pointer(app, pointer)) return;
+        if (handle_pointer(app, pointer_.take())) return;
         if (!gt_ || order_.empty()) {
             if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) app.pop();
             return;
@@ -85,7 +80,9 @@ public:
         if (m.pressed(PadButton::Triangle)) return app.pop();
         if (m.pressed(PadButton::Cross)) in_panel_ = true;
         if (m.pressed(PadButton::Square)) next_sort();
-        if (m.pressed(PadButton::Start)) open_actions(app);
+        if (m.pressed(PadButton::Start)) act(app, kExportCar);
+        if (m.pressed(PadButton::Select)) act(app, kWheels);
+        if (m.pressed(PadButton::R2)) act(app, kExportAll);
         const int n = int(order_.size());
         int step = m.vertical();
         if (m.pressed(PadButton::R1)) step = 10;
@@ -105,11 +102,10 @@ public:
         }
         render_list(ui);
         render_panel(app, ui);
-        actions_.render(ui);
-        ui.footer(actions_.is_open() ? "{Up/Down}: action  {Cross}: do it  {Triangle}: close"
-                  : in_panel_        ? "{Up/Down}: scroll  {Left/Right}: tab  {Triangle}: back to the list"
-                                     : "{Up/Down}: car  {L1}/{R1}: 10 cars  {Left/Right}: tab  {Cross}: scroll the details  "
-                                       "{Square}: order  {Start}: actions  {Triangle}: back");
+        // (the buttons show their own pad buttons)
+        ui.footer(in_panel_ ? "{Up/Down}: scroll  {Left/Right}: tab  {Triangle}: back to the list"
+                            : "{Up/Down}: car  {L1}/{R1}: 10 cars  {Left/Right}: tab  {Cross}: scroll the details  "
+                              "{Square}: order  {Triangle}: back");
     }
 
 private:
@@ -129,20 +125,22 @@ private:
     int drag_area_ = 0;
     HitList hits_;
     PointerInput pointer_;
-    ActionMenu actions_;
-    UiRect sel_row_{}; // where the chosen car's row was drawn (the actions list opens beside it)
+    bool touch_ = false; // finger-sized rows and buttons (App::touch_ui)
     PickerArt art_;
     CarTurntable turntable_;
     std::map<std::string, std::string> titles_; // GT Mode's series titles (game_menu_titles)
     std::vector<const game::RaceSeries*> series_;
 
-    static constexpr float kListX = 6, kListY = 40, kListW = 232, kRowH = 15;
+    static constexpr float kListX = 6, kListW = 232;
     static constexpr float kPanelX = 246, kPanelY = 24;
-    static constexpr float kBodyY = 108;  // the details' top
+    static constexpr float kBodyY = 124;  // the details' top
     static constexpr float kBottom = 340; // above the footer
 
     const CarDatabase& db() const { return gt_->db(); }
-    int shown_rows() const { return int((kBottom - kListY) / kRowH); }
+    float button_h() const { return touch_ ? 20 : 15; }
+    float list_y() const { return 23 + button_h() + 2; }
+    float row_h() const { return touch_ ? 22 : 15; }
+    int shown_rows() const { return int((kBottom - list_y()) / row_h()); }
     const data::Car& car_at(int i) const { return db().cars()[order_[size_t(i)]]; }
     const std::string& name_at(int i) const { return names_[order_[size_t(i)]]; }
     const std::string& maker_at(int i) const { return makers_[order_[size_t(i)]]; }
@@ -184,6 +182,7 @@ private:
             if (c.label.rfind("sample", 0) != 0) order_.push_back(i); // (no placeholder rows)
         }
         sort();
+        choose(0, true); // (the list's first car)
     }
 
     // Game text (ASCII + EUC-JP) -> printable ASCII for the UI font.
@@ -280,19 +279,18 @@ private:
                 if (drag_area_ == kPanel)
                     panel_top_ = std::clamp(panel_drag_top_ - dy, 0.0f, std::max(0.0f, panel_height_ - (kBottom - kBodyY)));
                 else if (drag_area_ == kCarRow || drag_area_ == kList)
-                    first_ = std::clamp(int(std::lround(drag_list_first_ - dy / kRowH)), 0, std::max(0, int(order_.size()) - shown_rows()));
+                    first_ = std::clamp(int(std::lround(drag_list_first_ - dy / row_h())), 0, std::max(0, int(order_.size()) - shown_rows()));
                 if (a.kind == K::DragEnd) drag_from_ = -1;
                 continue;
             }
             if (a.kind != K::Click || !h) continue;
             switch (h->id) {
-            case kCarRow: // a click on the chosen car opens its actions
-                if (h->arg == sel_ && !in_panel_) open_actions(app);
-                else choose(h->arg, false), in_panel_ = false;
-                break;
+            case kCarRow: choose(h->arg, false), in_panel_ = false; break;
             case kTab: tab_ = h->arg, panel_top_ = 0; break;
             case kSort: next_sort(); break;
-            case kExport: export_cars(app, {car_at(sel_).label}); break;
+            case kExportCar:
+            case kExportAll:
+            case kWheels: act(app, h->id); break;
             default: break;
             }
         }
@@ -314,26 +312,26 @@ private:
     }
 
     void render_list(Ui& ui) {
-        // The order and the export, as buttons.
+        // The order and the export of every car, as buttons.
+        const float bh = button_h();
         const std::string label = std::string("Order: ") + sort_name(sort_);
-        const UiRect b{kListX, 23, std::max(96.0f, ui.tab_width(label)), 15};
+        const UiRect b{kListX, 23, std::max(96.0f, ui.tab_width(label)), bh};
         ui.button(b, label, false, false);
         hits_.add(b, kSort);
-        if (can_export_car()) {
-            const UiRect e{b.x + b.w + 6, 23, std::max(60.0f, ui.tab_width("Export")), 15};
-            ui.button(e, "Export", false, false);
-            hits_.add(e, kExport);
-        }
+        const char* all = "{R2} Export all";
+        const UiRect e{b.x + b.w + 6, 23, std::max(60.0f, ui.tab_width(all)), bh};
+        ui.button(e, all, false, false);
+        hits_.add(e, kExportAll);
         const int n = int(order_.size()), shown = shown_rows();
-        hits_.add({kListX, kListY, kListW, float(shown) * kRowH}, kList);
+        const float rh = row_h(), ly = list_y();
+        hits_.add({kListX, ly, kListW, float(shown) * rh}, kList);
         for (int i = 0; i < shown && first_ + i < n; ++i) {
             const int idx = first_ + i;
             const data::Car& c = car_at(idx);
-            const float y = kListY + float(i) * kRowH;
+            const float y = ly + float(i) * rh;
             const bool on = idx == sel_;
             if (on) {
-                ui.fill_round(kListX, y, kListW, kRowH - 1, 3, in_panel_ ? colors::kPanel : colors::kHighlight);
-                sel_row_ = {kListX, y, kListW, kRowH};
+                ui.fill_round(kListX, y, kListW, rh - 1, 3, in_panel_ ? colors::kPanel : colors::kHighlight);
             }
             std::string right;
             switch (sort_) {
@@ -343,11 +341,11 @@ private:
             default: right = maker_at(idx); break;
             }
             const float rw = std::min(80.0f, Ui::text_width(right));
-            ui.text_right(kListX + kListW - 4, y + 3, Ui::clip(right, 80), colors::kDim);
-            ui.text(kListX + 4, y + 3, Ui::clip(name_at(idx), kListW - rw - 14), on ? colors::kAccent : colors::kText);
-            hits_.add({kListX, y, kListW, kRowH}, kCarRow, idx);
+            ui.text_right(kListX + kListW - 4, y + (rh - 1 - Ui::kChar) / 2, Ui::clip(right, 80), colors::kDim);
+            ui.text(kListX + 4, y + (rh - 1 - Ui::kChar) / 2, Ui::clip(name_at(idx), kListW - rw - 14), on ? colors::kAccent : colors::kText);
+            hits_.add({kListX, y, kListW, rh}, kCarRow, idx);
         }
-        if (n > shown) ui.scrollbar({kListX, kListY, kListW + 4, float(shown) * kRowH}, float(n) * kRowH, float(first_) * kRowH);
+        if (n > shown) ui.scrollbar({kListX, ly, kListW + 4, float(shown) * rh}, float(n) * rh, float(first_) * rh);
     }
 
     // --- The car's actions ------------------------------------------------------------------------
@@ -362,7 +360,13 @@ private:
         std::string rim;
         bool exported = false, on = true;
     };
-    StockWheels stock_wheels(App& app, const data::Car& c) const {
+    std::map<std::string, StockWheels> wheels_; // by car (forgotten when the mods change)
+    const StockWheels& stock_wheels(App& app, const data::Car& c) {
+        auto it = wheels_.find(c.label);
+        if (it == wheels_.end()) it = wheels_.emplace(c.label, read_stock_wheels(app, c)).first;
+        return it->second;
+    }
+    StockWheels read_stock_wheels(App& app, const data::Car& c) const {
         StockWheels w;
         if (!app.vfs() || db().mod_car(c.label)) return w;
         const std::string rim = db().model_of(c);
@@ -375,31 +379,21 @@ private:
         return w;
     }
 
-    // The actions that apply to the chosen car, beside its row.
-    void open_actions(App& app) {
-        if (!gt_ || order_.empty()) return;
-        std::vector<ActionMenu::Item> items;
-        if (can_export_car()) items.push_back({"Export car", kActExportCar});
-        items.push_back({"Export all cars", kActExportAll});
-        const StockWheels w = stock_wheels(app, car_at(sel_));
-        if (!w.rim.empty())
-            items.push_back(w.exported ? ActionMenu::Item{"Remove stock wheels from the shop", kActRemoveWheels}
-                                       : ActionMenu::Item{"Sell stock wheels at the shop", kActSellWheels});
-        actions_.open(std::move(items), sel_row_);
-    }
-
+    // A button's (or its pad button's) action on the chosen car, or on every car.
     void act(App& app, int id) {
+        if (!gt_ || order_.empty()) return;
         switch (id) {
-        case kActExportCar: export_cars(app, {car_at(sel_).label}); break;
-        case kActExportAll: {
+        case kExportCar:
+            if (can_export_car()) export_cars(app, {car_at(sel_).label});
+            break;
+        case kExportAll: {
             std::vector<std::string> all;
             for (size_t i : order_)
                 if (!db().mod_car(db().cars()[i].label)) all.push_back(db().cars()[i].label);
             export_cars(app, all);
             break;
         }
-        case kActSellWheels:
-        case kActRemoveWheels: toggle_stock_wheels(app, car_at(sel_)); break;
+        case kWheels: toggle_stock_wheels(app, car_at(sel_)); break;
         default: break;
         }
     }
@@ -424,6 +418,7 @@ private:
                   : done == 1 ? "Exported to mods/" + mod + " (for your other discs)"
                               : fmt("%zu cars exported to mods/%s", done, mod.c_str());
         app.rescan_mods();
+        wheels_.clear();
     }
 
     std::string source_name(App& app) const {
@@ -452,6 +447,7 @@ private:
             status_ = status_bad_ ? "Could not add them: " + err : "Stock wheels sold at the wheel shop (" + wheel_maker(c) + ")";
         }
         app.rescan_mods();
+        wheels_.clear();
         if (!status_bad_ && !w.exported && !stock_wheels(app, c).on) status_ += "; turn on " + mod + " in Mods";
     }
 
@@ -464,7 +460,7 @@ private:
         ui.fill_round(x - 4, kPanelY, right - x + 8, kBottom - kPanelY, 4, colors::kPanel);
         if (in_panel_) ui.frame_round(x - 4, kPanelY, right - x + 8, kBottom - kPanelY, 4, 1, colors::kOutline);
         // The car turning in the arcade showroom at the right, the name and the figures beside it.
-        const SDL_FRect pic{right - 108, kPanelY + 3, 108, 60};
+        const SDL_FRect pic{right - 100, kPanelY + 2, 100, 50};
         PickerCar pc;
         pc.label = c.label, pc.name = name_at(sel_), pc.model = s.model;
         const bool has_picture = turntable_.draw(app, pic, db(), pc, 0, art_);
@@ -478,13 +474,24 @@ private:
         const std::string figures = fmt("%u PS   %u kg   %s   ", s.power_ps, s.weight_kg, s.drive.c_str()) +
                                     (sold ? game::format_credits(gt_->car_price(c.label)) + " Cr" : std::string("Not for sale"));
         ui.text(x, y + 28, Ui::clip(figures, text_w), colors::kText);
+        // The car's buttons, each with its pad button.
+        float bx = x;
+        auto button = [&](const std::string& label, int id) {
+            const UiRect b{bx, kPanelY + 52, std::max(80.0f, ui.tab_width(label)), button_h()};
+            ui.button(b, label, false, false);
+            hits_.add(b, id);
+            bx = b.right() + 6;
+        };
+        if (can_export_car()) button("{Start} Export car", kExportCar);
+        const StockWheels w = stock_wheels(app, c);
+        if (!w.rim.empty()) button(w.exported ? "{Select} Remove wheels from shop" : "{Select} Export wheels to shop", kWheels);
         // The tabs.
         static const char* const kTabNames[] = {"Specifications", "Power & torque", "Tune shop parts", "Events"};
         float tx = x;
-        const float th = ui.touch() ? 18 : 15;
+        const float th = touch_ ? 20 : 15;
         for (int t = 0; t < kTabs; ++t) {
-            const float w = ui.tab(tx, kBodyY - th - 6, th, kTabNames[t], t == tab_, false);
-            hits_.add({tx, kBodyY - th - 6, w, th}, kTab, t);
+            const float w = ui.tab(tx, kBodyY - th - 4, th, kTabNames[t], t == tab_, false);
+            hits_.add({tx, kBodyY - th - 4, w, th}, kTab, t);
             tx += w + 4;
         }
         // The details, clipped to the panel and scrolled.
