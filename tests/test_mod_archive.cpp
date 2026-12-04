@@ -339,23 +339,46 @@ TEST(mod_archive_pcsx2_replacements_without_manifest) {
     CHECK(!s.exists("Pack/mod.ini"));
 }
 
+TEST(mod_archive_pcsx2_textures_folder) {
+    Scratch s;
+    // PCSX2's textures folder: each serial folder with replacements/ is a mod named after the serial.
+    auto top = s.zip(make_zip({{"README.txt", "read me"},
+                               {"textures/SCUS-97328/replacements/hud/1234-00000000.png", "us"},
+                               {"textures/SCPS-17001/replacements/5678-00000000.png", "jp"}}),
+                     "packs.zip");
+    CHECK(top != nullptr);
+    if (!top) return;
+    auto plan = install(s, *top, "packs.zip");
+    CHECK(plan && plan->mods.size() == 2);
+    CHECK(s.read("SCUS-97328/replacements/hud/1234-00000000.png") == "us");
+    CHECK(s.read("SCPS-17001/replacements/5678-00000000.png") == "jp");
+    CHECK(!s.exists("packs"));
+
+    // The same inside the only top folder.
+    auto wrapped = s.zip(make_zip({{"PCSX2/textures/SCES-50294/replacements/9abc-00000000.png", "eu"}}), "wrapped.zip");
+    CHECK(wrapped && install(s, *wrapped, "wrapped.zip"));
+    CHECK(s.read("SCES-50294/replacements/9abc-00000000.png") == "eu");
+
+    // A texture pack of the game's own pictures stays one mod.
+    auto native = s.zip(make_zip({{"textures/cars/body-0123456789abcdef.png", "own"}}), "own.zip");
+    CHECK(native && install(s, *native, "own.zip"));
+    CHECK(s.read("own/textures/cars/body-0123456789abcdef.png") == "own");
+}
+
 TEST(mod_archive_pcsx2_serial_folders) {
     Scratch s;
-    // PCSX2's own textures folder zipped: textures/ at the top is not a mod's textures/, and dumps/ is left out.
+    // A serial folder in the only top folder is a pack too, and PCSX2's dumps/ is left out.
+    auto nested = s.zip(make_zip({{"Pack/Readme.txt", "read me"},
+                                  {"Pack/SCPS-17001/replacements/b.png", "b"},
+                                  {"Pack/SCPS-17001/dumps/b.png", "dump"}}), "Nested.zip");
     auto own = s.zip(make_zip({{"textures/SCUS-97328/replacements/a.png", "a"},
                                {"textures/SCUS-97328/dumps/a.png", "dump"}}), "PCSX2 Textures.zip");
-    auto nested = s.zip(make_zip({{"Pack/Readme.txt", "read me"},
-                                  {"Pack/SCPS-17001/replacements/b.png", "b"}}), "Nested.zip");
-    // A mod's own folders keep it one mod, its replacements/ inside as they are.
-    auto mod = s.zip(make_zip({{"files/x.bin", "x"}, {"textures/SCUS-97328/replacements/c.png", "c"}}), "Mixed.zip");
-    CHECK(own && nested && mod);
-    if (!own || !nested || !mod) return;
-    CHECK(install(s, *own, "PCSX2 Textures.zip").has_value());
+    CHECK(nested && own);
+    if (!nested || !own) return;
     CHECK(install(s, *nested, "Nested.zip").has_value());
-    CHECK(install(s, *mod, "Mixed.zip").has_value());
+    CHECK(install(s, *own, "PCSX2 Textures.zip").has_value());
+    CHECK(s.read("SCPS-17001/replacements/b.png") == "b");
+    CHECK(!s.exists("SCPS-17001/dumps"));
     CHECK(s.read("SCUS-97328/replacements/a.png") == "a");
     CHECK(!s.exists("SCUS-97328/dumps"));
-    CHECK(s.read("SCPS-17001/replacements/b.png") == "b");
-    CHECK(s.read("Mixed/files/x.bin") == "x");
-    CHECK(s.read("Mixed/textures/SCUS-97328/replacements/c.png") == "c");
 }

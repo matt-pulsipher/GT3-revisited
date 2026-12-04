@@ -26,11 +26,11 @@ What a .zip may hold:
 - One mod or several. A mod is a folder with a `mod.ini`. A .zip without any
   `mod.ini` is one mod when its top level, or its only top folder, has
   `files/`, `cars/`, `makers/`, `events/`, `textures/` or `replacements/`.
-  PCSX2 texture packs deeper down (PCSX2's own `textures/<serial>/`, up to
-  four folders down) are a mod each, named after the folder that holds
-  `replacements/`, with PCSX2's `dumps/` left out; not when the top level, or
-  the only top folder, has `files/`, `cars/`, `makers/`, `events/`,
-  `liveries/`, `wheels/` or `replacements/` of its own.
+- A copy of PCSX2's `textures` folder, without any `mod.ini`: each
+  `textures/<serial>/` holding a `replacements/` folder installs as the mod
+  `mods/<serial>/` (see "PCSX2 texture packs"), and so does a `<serial>/`
+  holding `replacements/` inside the .zip's only top folder. Only
+  `replacements/` is unpacked: PCSX2's `dumps/` beside it is left out.
 - Each mod installs as `mods/<its folder's name>/`. A mod whose `mod.ini` is
   at the top of the .zip is named after the .zip file.
 - Anything beside the mods (a README at the top, `__MACOSX/`) is left out.
@@ -200,7 +200,8 @@ their start (`src/formats/texture_pack.h`).
 Choose **PCSX2 pack** on the Mods screen to register a pack at its existing
 location. Pick the serial folder (the one containing `replacements/`), the
 replacements folder itself, or its PCSX2 textures parent. A pack placed at
-`mods/<name>/replacements/` also works. Keep the source folder available
+`mods/<name>/replacements/` also works, and **Install from .zip** puts a .zip of
+PCSX2's `textures/<serial>/` folders there. Keep the source folder available
 while the mod is enabled. Removing the registration leaves the source files in place.
 
 Both PCSX2's current picture names and its older ones (a packed region field) are

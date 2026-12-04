@@ -374,10 +374,36 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
     std::sort(found.begin(), found.end(),
               [](const std::string& a, const std::string& b) { return a.size() != b.size() ? a.size() < b.size() : a < b; });
     std::vector<std::string> roots;
-    std::set<std::string> packs; // (PCSX2 texture packs: only their replacements/ is installed)
+    std::set<std::string> packs; // (PCSX2 texture packs: only their replacements/ is installed, not dumps/ beside it)
     for (const std::string& d : found)
         if (std::none_of(roots.begin(), roots.end(), [&](const std::string& r) { return starts_with(d, r); }))
             roots.push_back(d);
+    // No mod.ini, a copy of PCSX2's textures folder (at the top or in the only top folder): each
+    // textures/<serial>/ that holds a replacements/ folder is a mod, named after the serial. In the only top folder,
+    // a <serial>/ holding replacements/ is one too.
+    if (roots.empty()) {
+        std::set<std::string> tops;
+        for (const Entry* e : files)
+            if (size_t slash = e->name.find('/'); slash != std::string::npos) tops.insert(e->name.substr(0, slash + 1));
+        auto pcsx2_packs = [&](const std::string& prefix) {
+            std::set<std::string> found_packs;
+            auto add = [&](const std::string& in) { // (in/<serial>/replacements/)
+                for (const Entry* e : files) {
+                    if (!starts_with(e->name, in)) continue;
+                    const size_t slash = e->name.find('/', in.size());
+                    if (slash == std::string::npos || slash == in.size()) continue;
+                    if (starts_with(std::string_view(e->name).substr(slash + 1), "replacements/"))
+                        found_packs.insert(e->name.substr(0, slash + 1));
+                }
+            };
+            add(prefix + "textures/");
+            if (!prefix.empty()) add(prefix);
+            return found_packs;
+        };
+        packs = pcsx2_packs("");
+        if (packs.empty() && tops.size() == 1) packs = pcsx2_packs(*tops.begin());
+        roots.assign(packs.begin(), packs.end());
+    }
     // No mod.ini: the top level, or the only top folder, when it has a mod's folders.
     if (roots.empty()) {
         auto has_mod_folders = [&](const std::string& prefix) {
@@ -391,22 +417,6 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
             if (size_t slash = e->name.find('/'); slash != std::string::npos) tops.insert(e->name.substr(0, slash + 1));
         if (has_mod_folders("")) roots.push_back("");
         else if (tops.size() == 1 && has_mod_folders(*tops.begin())) roots.push_back(*tops.begin());
-        // PCSX2 texture packs deeper down (PCSX2's own textures/<serial>/replacements/ layout, its dumps/ beside it left
-        // out): each folder holding replacements/ is a mod, unless the mod found above has files/, cars/, makers/,
-        // events/, liveries/, wheels/ or replacements/ of its own (a textures/ alone may be PCSX2's).
-        for (const Entry* e : files)
-            if (size_t at = e->name.find("/replacements/"); at != std::string::npos) {
-                std::string dir = e->name.substr(0, at + 1);
-                if (std::count(dir.begin(), dir.end(), '/') <= kMaxModDepth) packs.insert(std::move(dir));
-            }
-        if (!roots.empty()) packs.erase(roots.front());
-        bool own_folders = false;
-        if (!roots.empty())
-            for (const Entry* e : files)
-                for (const char* sub : {"files/", "cars/", "makers/", "events/", "liveries/", "wheels/", "replacements/"})
-                    own_folders = own_folders || starts_with(e->name, roots.front() + sub);
-        if (!packs.empty() && !own_folders) roots.assign(packs.begin(), packs.end());
-        else packs.clear();
     }
     if (roots.empty()) {
         fail(error, "no mod in this archive (a mod is a folder with a mod.ini; see the modding guide)");
