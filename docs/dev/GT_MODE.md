@@ -885,8 +885,9 @@ the file (their records are not on the disc); the ride car is then none if it wa
 
 File level (`import_ps2_save_path`, `export_ps2_save_path`, `gt3tool
 save-import` / `save-export`, user steps in the README): the data file (under
-any name), its save folder, a PCSX2 folder memory card, a `.psu` and an 8 MB
-card image (`.ps2` / `.mcd`, with or without ECC) are read; `.psu`, a new card
+any name), its save folder, a PCSX2 folder memory card, a `.psu` and a card
+image of any size (`.ps2` / `.mcd`: 8 MB, or 16, 32, 64 MB as the superblock's
+cluster count gives, with or without ECC) are read; `.psu`, a new 8 MB card
 image, the data file alone (`.raw`) and a folder are written. A save editor's
 changes (GT3SaveEditor: values in place, cars added or removed with the payload
 size and CRC-32 updated, the 64-byte padding kept) import like the game's own
