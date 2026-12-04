@@ -1,6 +1,7 @@
 // Car database browser: GT3's car catalogue (the disc region's database/paramdb*.db), with
 // specs, the engine torque curve, upgrade parts and the race events. R2 / L2 export the car / every
-// car as a mod for the player's other discs (game/data/car_export.h).
+// car as a mod for the player's other discs (game/data/car_export.h); Cross puts the car's stock
+// wheels into this disc's wheel shop, or takes them out (game/data/wheel_export.h).
 
 #include "app/app.h"
 #include "app/menu_widgets.h"
@@ -8,6 +9,7 @@
 #include "formats/text/charset.h"
 #include "game/data/car_database.h"
 #include "game/data/car_export.h"
+#include "game/data/wheel_export.h"
 #include "game/gt_mode.h"
 #include "menu/flow/menu_set.h"
 #include "vfs/vfs.h"
@@ -90,6 +92,8 @@ public:
                 if (!db().mod_car(db().cars()[i].label)) all.push_back(db().cars()[i].label);
             export_cars(app, all);
         }
+        if (mode_ == Mode::Cars && !order_.empty() && (m.pressed(PadButton::Cross) || tapped == kStockWheels))
+            toggle_stock_wheels(app, db().cars()[order_[size_t(car_sel_)]]);
     }
 
     void on_event(App&, const SDL_Event& e) override {
@@ -111,13 +115,13 @@ public:
             ui.footer("{Triangle}: back");
             return;
         }
-        if (mode_ == Mode::Cars) render_cars(ui);
+        if (mode_ == Mode::Cars) render_cars(app, ui);
         else render_events(ui);
     }
 
 private:
     enum class Mode { Cars, Events };
-    enum FooterButton { kExportCar, kExportAll, kBack };
+    enum FooterButton { kExportCar, kExportAll, kStockWheels, kBack };
     static constexpr int kRows = 26;
 
     void load(App& app) {
@@ -180,7 +184,7 @@ private:
         car_sel_ = it == order_.end() ? 0 : int(it - order_.begin());
     }
 
-    void render_cars(Ui& ui) {
+    void render_cars(App& app, Ui& ui) {
         ui.header("CAR DATABASE", fmt("%zu cars  %s", order_.size(), sort_by_power_ ? "by power" : "by maker"));
         int n = int(order_.size());
         int first = xr_list_.first(0, car_sel_, rows_, ui.list_window(n, car_sel_, rows_));
@@ -204,20 +208,80 @@ private:
                 colors::kDim);
         const char* pages[] = {"SPECS", "TORQUE CURVE", "UPGRADES"};
         ui.text_right(Ui::kWidth - 8, 26, fmt("< %s >", pages[page_]), colors::kDim);
-        if (page_ == 0) render_specs(ui, x, c, s);
+        const StockWheels wheels = stock_wheels(app, c);
+        if (page_ == 0) render_specs(ui, x, c, s, wheels);
         else if (page_ == 1) render_curve(ui, x, c);
         else render_parts(ui, x, c);
         if (!status_.empty()) ui.text(x, Ui::kHeight - 36, clip(status_, 60), status_bad_ ? colors::kBad : colors::kGood);
-        if (touch_)
-            footer_actions(ui, "{Up/Down}: car  {Left/Right}: page  {Circle}: sort  {Square}: events",
-                           {{"Export car as mod", kExportCar}, {"Export all", kExportAll}, {"{Triangle}: back", kBack}},
-                           hits_, 0, pointer_);
-        else
-            ui.footer("{Up/Down}: car  {Left/Right}: page  {Circle}: sort  {R2}: export car as mod  {L2}: export all  "
+        // The stock wheels' action, for a car whose rim can be sold.
+        const char* wheel_action = wheels.rim.empty() ? nullptr : wheels.exported ? "remove stock wheels from shop" : "sell stock wheels";
+        if (touch_) {
+            std::vector<FooterAction> actions = {{"Export car as mod", kExportCar}, {"Export all", kExportAll}};
+            if (wheel_action) actions.push_back({wheels.exported ? "Remove stock wheels" : "Sell stock wheels", kStockWheels});
+            actions.push_back({"{Triangle}: back", kBack});
+            footer_actions(ui, "{Up/Down}: car  {Left/Right}: page  {Circle}: sort  {Square}: events", actions, hits_, 0,
+                           pointer_);
+        } else
+            ui.footer("{Up/Down}: car  {Left/Right}: page  {Circle}: sort  {R2}: export car as mod  {L2}: export all  " +
+                      (wheel_action ? "{Cross}: " + std::string(wheel_action) + "  " : std::string()) +
                       "{Square}: events  {Triangle}: back");
     }
 
-    void render_specs(Ui& ui, float x, const data::Car& c, const CarDatabase::Summary& s) {
+    // A car's stock wheels at this disc's wheel shop (game/data/wheel_export.h): its rim (empty: none
+    // to sell: a mod car, or a car the disc has no rim of), whether the wheels mod sells it, and
+    // whether that mod is on.
+    struct StockWheels {
+        std::string rim;
+        bool exported = false, on = true;
+    };
+    StockWheels stock_wheels(App& app, const data::Car& c) const {
+        StockWheels w;
+        if (!app.vfs() || db().mod_car(c.label)) return w;
+        const std::string rim = db().model_of(c);
+        if (rim.empty() || !data::can_export_stock_wheel(*app.vfs(), rim)) return w;
+        w.rim = rim;
+        const std::string mod = data::stock_wheels_mod_id(app.vfs()->disc_key());
+        w.exported = data::stock_wheel_exported(app.mods_dir() + "/" + mod, rim);
+        for (const ModInfo& m : app.vfs()->mods())
+            if (m.id == mod) w.on = m.active();
+        return w;
+    }
+
+    std::string car_name(const data::Car& c) const {
+        return text::game_text_to_utf8(c.latin_name, jis_.empty() ? nullptr : &jis_);
+    }
+    // The wheel shop maker a car's stock wheels are sold under: its maker, else (a car with none, "-") its name.
+    std::string wheel_maker(const data::Car& c) const {
+        const std::string maker = text::game_text_to_utf8(c.maker, jis_.empty() ? nullptr : &jis_);
+        return wheel_brand_key(maker).empty() ? car_name(c) : maker;
+    }
+
+    // Puts the car's stock wheels into the wheel shop (mods/wheels_<disc>/, on for this disc), or takes them out.
+    void toggle_stock_wheels(App& app, const data::Car& c) {
+        const StockWheels w = stock_wheels(app, c);
+        if (w.rim.empty()) {
+            status_bad_ = true;
+            status_ = "This car has no stock wheels to sell";
+            return;
+        }
+        const std::string key = app.vfs()->disc_key();
+        const std::string mod = data::stock_wheels_mod_id(key);
+        const std::string dir = app.mods_dir() + "/" + mod;
+        std::string err;
+        if (w.exported) {
+            status_bad_ = !data::remove_stock_wheel(dir, w.rim, &err);
+            status_ = status_bad_ ? "Could not remove them: " + err : "Stock wheels removed from the wheel shop";
+        } else {
+            const Disc* d = app.disc();
+            const std::string source = d && !d->info().description.empty() ? d->info().description : d ? d->info().serial : key;
+            status_bad_ = !data::export_stock_wheel(dir, key, source, w.rim, wheel_maker(c), car_name(c), &err);
+            status_ = status_bad_ ? "Could not add them: " + err : "Stock wheels sold at the wheel shop (" + wheel_maker(c) + ")";
+        }
+        app.rescan_mods();
+        if (!status_bad_ && !w.exported && !stock_wheels(app, c).on) status_ += "; turn on " + mod + " in Mods";
+    }
+
+    void render_specs(Ui& ui, float x, const data::Car& c, const CarDatabase::Summary& s, const StockWheels& wheels) {
         float y = 56;
         auto row = [&](const char* k, const std::string& v) {
             ui.text(x, y, k, colors::kDim);
@@ -241,6 +305,10 @@ private:
         row("Ratios", ratios);
         row("Tires F", s.front_tire);
         row("Tires R", s.rear_tire);
+        row("Stock wheels", wheels.rim.empty() ? "none to sell"
+                            : !wheels.exported ? "not at the wheel shop"
+                            : wheels.on        ? "at the wheel shop (" + clip(wheel_maker(c), 20) + ")"
+                                               : "in the wheel shop's mod, which is off");
         y += 6;
         ui.text(x, y, "Default parts", colors::kDim);
         y += 12;

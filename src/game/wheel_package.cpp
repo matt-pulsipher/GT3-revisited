@@ -176,13 +176,13 @@ bool validate_wheel_package(const ModPackage& p, const Vfs& vfs, const std::stri
                                           ini->path, "package", "", false);
     if (!d.error.empty()) return fail(error, "definition: " + d.error);
     if (d.label != p.label) return fail(error, "definition names " + d.label + ", not " + p.label);
-    if (vfs.source_of("wheel/" + d.label) == "disc") return fail(error, d.label + " is a wheel of this disc");
+    if (vfs.source_of(vfs.wheel_dirs().race + d.label) == "disc") return fail(error, d.label + " is a wheel of this disc");
     // The files it references are exactly the package's other files.
     std::set<std::string> refs, others;
     for (const std::string* s : {&d.model, &d.menu, &d.race, &d.picture, &d.brand_logo}) {
         if (s->empty()) continue;
         if (const std::string w = disc_rim(*s); !w.empty()) { // (the disc's own rim: none in the package)
-            if (!vfs.exists("wheel/" + w)) return fail(error, "its rim " + w + " is not on this disc");
+            if (!vfs.exists(vfs.wheel_dirs().race + w)) return fail(error, "its rim " + w + " is not on this disc");
             continue;
         }
         refs.insert(s->substr(1));

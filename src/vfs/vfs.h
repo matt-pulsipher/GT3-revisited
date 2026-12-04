@@ -22,7 +22,8 @@ class IniDocument;
 //   events/   GT Mode events (*.ini, see game/data/mod_events.h)
 //   textures/ replacement textures (PNGs named by key, formats/texture_pack.h)
 //   liveries/ custom paint colours (*.ini or <name>/livery.ini, race/custom_paints.h)
-//   wheels/   rims of their own (*.ini, vfs/mod_wheels.h): served as wheel/<label>, menu/wheel/<label>
+//   wheels/   rims of their own (*.ini, vfs/mod_wheels.h): served where the disc keeps its rims
+//             (Vfs::WheelDirs; GT3: wheel/<label>, menu/wheel/<label>)
 // See docs/MODDING.md.
 struct ModInfo {
     std::string id; // directory name
@@ -57,6 +58,17 @@ struct ModInfo {
 class Vfs : public std::enable_shared_from_this<Vfs> {
 public:
     explicit Vfs(Volume* base);
+
+    // Where the game's disc keeps its wheels' rims, as folder prefixes: the races' and the menus'.
+    // Mod wheels' rims are served there (wheel/<label> on GT3), "disc:<wheel>" rims are read from
+    // there, and a label found in `race` is a wheel of the disc. GT3 (the default): wheel/<w> and
+    // menu/wheel/<w>; another game sets its own (Gran Turismo 4: wheel/lod/<w>, wheel/menu/<w>).
+    struct WheelDirs {
+        std::string race = "wheel/";
+        std::string menu = "menu/wheel/";
+    };
+    const WheelDirs& wheel_dirs() const { return wheel_dirs_; }
+    void set_wheel_dirs(WheelDirs dirs);
 
     // Scans `mods_dir` for mods; the player's choices come from `config`: [mods.<disc key>] for
     // this disc, else [mods] (the choices before discs had their own).
@@ -120,6 +132,7 @@ public:
 private:
     void rebuild_index();
     Volume* base_;
+    WheelDirs wheel_dirs_;
     std::optional<Language> language_;
     std::vector<ModInfo> mods_;
     std::map<std::string, std::string> overrides_; // vol path -> host path

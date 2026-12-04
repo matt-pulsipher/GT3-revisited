@@ -18,11 +18,12 @@
 //   dish = 0.1
 //   lip = 1.5
 //
-// A rim can be the disc's own: "disc:<wheel>" (model = disc:enw001_s: the races' wheel/enw001_s and
-// the menus' menu/wheel/enw001_s), so a wheel can be a disc rim reshaped, with no model of its own.
+// A rim can be the disc's own: "disc:<wheel>" (model = disc:enw001_s: on GT3 the races'
+// wheel/enw001_s and the menus' menu/wheel/enw001_s; Vfs::WheelDirs), so a wheel can be a disc rim
+// reshaped, or a car's stock rim (game/data/wheel_export.h), with no model of its own.
 //
-// The Vfs serves each loaded wheel's rims as the disc's wheels are kept: wheel/<label> (the
-// races') and menu/wheel/<label> (the menus'), so everything that fits a wheel by label (GT
+// The Vfs serves each loaded wheel's rims as the disc's wheels are kept (Vfs::WheelDirs; GT3:
+// wheel/<label>, the races', and menu/wheel/<label>, the menus'), so everything that fits a wheel by label (GT
 // Mode's garage and wheel shop, races, replays, a mod car's [model] wheel) draws it.
 // formats/model/wheel_model.h loads a .glb rim as it loads the disc's GTTW ones.
 

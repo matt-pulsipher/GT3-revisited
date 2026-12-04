@@ -217,7 +217,7 @@ game:
 | Event creator | make your own GT Mode events (docs/MODDING.md "Adding events") |
 | Time trial | any car on any course; saved replays |
 | Movie theater | the game's movies |
-| Car database | specs, torque curves, upgrades and events |
+| Car database | specs, torque curves, upgrades and events; export cars as mods, sell a car's stock wheels at the wheel shop |
 | Save editor | change a GT Mode save (below) |
 | Discs... | your disc library: switch discs, or add one |
 | Developer options | asset browser, viewers and test screens for working on the project |

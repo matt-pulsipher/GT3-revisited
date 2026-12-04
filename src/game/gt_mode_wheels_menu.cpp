@@ -12,6 +12,9 @@
 //     the name in the menu font, the mod's logo);
 //   - the garage's wheel page (hm/hm_wheel) gets every mod wheel's tile, so a bought one shows.
 //
+// A wheel without a picture (a car's stock wheels, game/data/wheel_export.h) shows the garage's
+// stock-wheel tile (hm/hm_wheel's default_wheel picture), in the shop too.
+//
 // Every picture is the mod's own; nothing from the disc is copied into mods.
 
 #include "base/log.h"
@@ -20,6 +23,9 @@
 #include "vfs/mod_wheels.h"
 
 #include <algorithm>
+#include <cctype>
+#include <memory>
+#include <optional>
 #include <map>
 
 namespace gt3r::game {
@@ -78,6 +84,30 @@ Element* find_element(Layer& l, const std::string& name) {
     for (Element& e : l.elements)
         if (e.name == name) return &e;
     return nullptr;
+}
+
+// The garage's stock-wheel tile's picture in `scene` (its own, or copied from the layout file holding
+// the garage's wheel page); -1 when there is none.
+int stock_wheel_tile(const menu::flow::FileReader& read, MenuScene& scene, const MblFile& mbl) {
+    auto tile = [](MenuScene& sc) -> int {
+        if (Page* garage = layout_page(sc, kGarageWheels))
+            if (Layer* hidden = find_layer(*garage, "hidden"))
+                if (const Element* def = find_element(*hidden, "default_wheel"); def && def->image)
+                    return def->image->image < sc.images().size() ? int(def->image->image) : -1;
+        return -1;
+    };
+    if (layout_page(scene, kGarageWheels)) return tile(scene);
+    // "menu/<lang>/<set><n>.pmb": the garage's page's number in place of this one's.
+    const std::string& path = scene.path();
+    if (path.size() < 5 || path.compare(path.size() - 4, 4, ".pmb") != 0) return -1;
+    size_t digits = path.size() - 4;
+    while (digits > 0 && std::isdigit(static_cast<unsigned char>(path[digits - 1]))) --digits;
+    const std::string garage_path =
+        path.substr(0, digits) + std::to_string(menu::flow::MenuSet::page_pmb(mbl, kGarageWheels)) + ".pmb";
+    if (garage_path == path) return -1;
+    std::unique_ptr<MenuScene> garage = menu::flow::MenuSet::load_scene(read, garage_path);
+    const int i = garage ? tile(*garage) : -1;
+    return i >= 0 ? int(scene.add_image(garage->images()[size_t(i)])) : -1;
 }
 
 } // namespace
@@ -152,9 +182,17 @@ void patch_wheel_flow(const menu::flow::FileReader& read, MblFile& mbl) {
     }
 }
 
-void patch_wheel_layout(const menu::flow::FileReader&, MenuScene& scene, const MblFile& mbl) {
+void patch_wheel_layout(const menu::flow::FileReader& read, MenuScene& scene, const MblFile& mbl) {
     const WheelPlan& p = plan();
     if (p.wheels.empty()) return;
+    // The garage's stock-wheel tile, for the wheels without a picture (looked up once, when one has none).
+    std::optional<int> stock_tile;
+    auto tile_picture = [&](const ModWheelDef& w) {
+        const int img = add_picture(scene, w.picture);
+        if (img >= 0) return img;
+        if (!stock_tile) stock_tile = stock_wheel_tile(read, scene, mbl);
+        return *stock_tile;
+    };
     // A page's first wheel: its item and its tile in the hidden layer.
     struct Template {
         std::optional<Element> item, tile;
@@ -211,7 +249,7 @@ void patch_wheel_layout(const menu::flow::FileReader&, MenuScene& scene, const M
             pg->items.push_back(std::move(it));
             Element tile = *t.tile;
             tile.name = w->label;
-            set_picture(tile, add_picture(scene, w->picture));
+            set_picture(tile, tile_picture(*w));
             hidden->elements.push_back(std::move(tile));
         }
     }
@@ -265,7 +303,7 @@ void patch_wheel_layout(const menu::flow::FileReader&, MenuScene& scene, const M
                     if (find_element(*hidden, w.label)) continue;
                     Element tile = tmpl;
                     tile.name = w.label;
-                    set_picture(tile, add_picture(scene, w.picture));
+                    set_picture(tile, tile_picture(w));
                     hidden->elements.push_back(std::move(tile));
                 }
             }
