@@ -364,3 +364,21 @@ TEST(mod_archive_pcsx2_textures_folder) {
     CHECK(native && install(s, *native, "own.zip"));
     CHECK(s.read("own/textures/cars/body-0123456789abcdef.png") == "own");
 }
+
+TEST(mod_archive_pcsx2_serial_folders) {
+    Scratch s;
+    // A serial folder in the only top folder is a pack too, and PCSX2's dumps/ is left out.
+    auto nested = s.zip(make_zip({{"Pack/Readme.txt", "read me"},
+                                  {"Pack/SCPS-17001/replacements/b.png", "b"},
+                                  {"Pack/SCPS-17001/dumps/b.png", "dump"}}), "Nested.zip");
+    auto own = s.zip(make_zip({{"textures/SCUS-97328/replacements/a.png", "a"},
+                               {"textures/SCUS-97328/dumps/a.png", "dump"}}), "PCSX2 Textures.zip");
+    CHECK(nested && own);
+    if (!nested || !own) return;
+    CHECK(install(s, *nested, "Nested.zip").has_value());
+    CHECK(install(s, *own, "PCSX2 Textures.zip").has_value());
+    CHECK(s.read("SCPS-17001/replacements/b.png") == "b");
+    CHECK(!s.exists("SCPS-17001/dumps"));
+    CHECK(s.read("SCUS-97328/replacements/a.png") == "a");
+    CHECK(!s.exists("SCUS-97328/dumps"));
+}

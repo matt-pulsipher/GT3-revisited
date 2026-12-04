@@ -374,28 +374,33 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
     std::sort(found.begin(), found.end(),
               [](const std::string& a, const std::string& b) { return a.size() != b.size() ? a.size() < b.size() : a < b; });
     std::vector<std::string> roots;
+    std::set<std::string> packs; // (PCSX2 texture packs: only their replacements/ is installed, not dumps/ beside it)
     for (const std::string& d : found)
         if (std::none_of(roots.begin(), roots.end(), [&](const std::string& r) { return starts_with(d, r); }))
             roots.push_back(d);
     // No mod.ini, a copy of PCSX2's textures folder (at the top or in the only top folder): each
-    // textures/<serial>/ that holds a replacements/ folder is a mod, named after the serial.
+    // textures/<serial>/ that holds a replacements/ folder is a mod, named after the serial. In the only top folder,
+    // a <serial>/ holding replacements/ is one too.
     if (roots.empty()) {
         std::set<std::string> tops;
         for (const Entry* e : files)
             if (size_t slash = e->name.find('/'); slash != std::string::npos) tops.insert(e->name.substr(0, slash + 1));
         auto pcsx2_packs = [&](const std::string& prefix) {
-            std::set<std::string> packs;
-            const std::string textures = prefix + "textures/";
-            for (const Entry* e : files) {
-                if (!starts_with(e->name, textures)) continue;
-                const size_t slash = e->name.find('/', textures.size());
-                if (slash == std::string::npos || slash == textures.size()) continue;
-                if (starts_with(std::string_view(e->name).substr(slash + 1), "replacements/"))
-                    packs.insert(e->name.substr(0, slash + 1));
-            }
-            return packs;
+            std::set<std::string> found_packs;
+            auto add = [&](const std::string& in) { // (in/<serial>/replacements/)
+                for (const Entry* e : files) {
+                    if (!starts_with(e->name, in)) continue;
+                    const size_t slash = e->name.find('/', in.size());
+                    if (slash == std::string::npos || slash == in.size()) continue;
+                    if (starts_with(std::string_view(e->name).substr(slash + 1), "replacements/"))
+                        found_packs.insert(e->name.substr(0, slash + 1));
+                }
+            };
+            add(prefix + "textures/");
+            if (!prefix.empty()) add(prefix);
+            return found_packs;
         };
-        std::set<std::string> packs = pcsx2_packs("");
+        packs = pcsx2_packs("");
         if (packs.empty() && tops.size() == 1) packs = pcsx2_packs(*tops.begin());
         roots.assign(packs.begin(), packs.end());
     }
@@ -424,7 +429,8 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
         ArchiveMod m;
         m.prefix = prefix;
         for (const Entry* e : files)
-            if (e->name.size() > prefix.size() && starts_with(e->name, prefix)) {
+            if (e->name.size() > prefix.size() && starts_with(e->name, prefix) &&
+                (!packs.count(prefix) || starts_with(e->name, prefix + "replacements/"))) {
                 m.files.push_back(e);
                 m.bytes += e->size;
                 if (to_lower(e->name.substr(prefix.size())) == "mod.ini") {

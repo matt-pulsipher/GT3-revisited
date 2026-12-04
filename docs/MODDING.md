@@ -28,7 +28,9 @@ What a .zip may hold:
   `files/`, `cars/`, `makers/`, `events/`, `textures/` or `replacements/`.
 - A copy of PCSX2's `textures` folder, without any `mod.ini`: each
   `textures/<serial>/` holding a `replacements/` folder installs as the mod
-  `mods/<serial>/` (see "PCSX2 texture packs").
+  `mods/<serial>/` (see "PCSX2 texture packs"), and so does a `<serial>/`
+  holding `replacements/` inside the .zip's only top folder. Only
+  `replacements/` is unpacked: PCSX2's `dumps/` beside it is left out.
 - Each mod installs as `mods/<its folder's name>/`. A mod whose `mod.ini` is
   at the top of the .zip is named after the .zip file.
 - Anything beside the mods (a README at the top, `__MACOSX/`) is left out.
