@@ -252,8 +252,9 @@ models) and `gt3tool course-obj <iso> <vol-path> <outdir> glb`.
 
 A car from one of your discs can be exported whole, as a mod your other discs load: a Gran
 Turismo Concept car in Gran Turismo 3, or a car one GT3 release has and another lacks. On the
-**Car database** screen, **R2** exports the selected car and **L2** every car on the disc. From
-the command line:
+**Car database** screen, the car's actions (**Start**, or a click on the chosen car) have
+**Export car** and **Export all cars**; the **Export** button above the list exports the chosen
+car too. From the command line:
 
 ```bash
 gt3tool car-export concept.iso r35_gtr_tmv_01 mods/
@@ -714,11 +715,11 @@ range...).
 ### Selling a car's stock wheels
 
 Every car comes on rims of its own, which the wheel shop does not sell. On
-the **Car database** screen, **Cross** (or the **Sell stock wheels** button on
-a touch screen) puts the selected car's stock wheels into the wheel shop of
-that disc; pressing it again takes them out. The car's details show whether
-its stock wheels are at the shop. Cars without rims of their own (mod cars)
-have nothing to sell.
+the **Car database** screen, the car's actions (**Start**, or a click on the
+chosen car) have **Sell stock wheels at the shop**, which puts its stock
+wheels into the wheel shop of that disc, and then **Remove stock wheels from
+the shop**. The car's specifications show whether its stock wheels are at the
+shop. Cars without rims of their own (mod cars) have nothing to sell.
 
 The wheels are sold under the car's maker (a car with no maker: under its
 name), as a maker of the wheel shop's own (a new page at the end of its list
