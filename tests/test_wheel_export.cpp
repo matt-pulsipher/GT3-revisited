@@ -14,6 +14,7 @@
 #include "vfs/mod_wheels.h"
 #include "vfs/vfs.h"
 
+#include <algorithm>
 #include <filesystem>
 
 using namespace gt3r;
@@ -110,8 +111,8 @@ TEST(vfs_wheel_dirs) {
 }
 
 // On the disc: every car's stock rim is a disc wheel named after its body model that the shop does
-// not sell; exported, it is served as the disc's own rim and sold on its maker's page with the
-// garage's stock-wheel tile.
+// not sell; exported, it is served as the disc's own rim and sold on its maker's page, its tile a
+// picture of the rim (its texture) in the shop and the garage.
 TEST(stock_wheel_export_disc) {
     Disc* disc = any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -167,23 +168,19 @@ TEST(stock_wheel_export_disc) {
                     if (e.name == name) return e.image ? int(e.image->image) : -1;
         return -2;
     };
-    const menu::flow::MenuSet::PageRef g = set.page("hm/hm_wheel");
-    CHECK(g);
-    if (g) {
-        const int stock = hidden_image(g.layout(), "default_wheel");
-        CHECK(stock >= 0 && hidden_image(g.layout(), label) == stock);
-    }
-    const menu::flow::MenuSet::PageRef s = set.page("at/ws/ws_mod_claudemotors");
-    CHECK(s);
-    if (s && g) {
-        // (the shop's layout file is another: the garage's picture copied into it)
-        const int tile = hidden_image(s.layout(), label), stock = hidden_image(g.layout(), "default_wheel");
-        CHECK(tile >= 0 && stock >= 0);
-        if (tile >= 0 && stock >= 0) {
-            const menu::MenuImage& a = s.scene->images()[size_t(tile)];
-            const menu::MenuImage& b = g.scene->images()[size_t(stock)];
-            CHECK(a.width == b.width && a.height == b.height && a.rgba == b.rgba && !a.rgba.empty());
-        }
+    auto tile = [&](const char* page) -> const menu::MenuImage* {
+        const menu::flow::MenuSet::PageRef r = set.page(page);
+        const int i = r ? hidden_image(r.layout(), label) : -1;
+        return i >= 0 && size_t(i) < r.scene->images().size() ? &r.scene->images()[size_t(i)] : nullptr;
+    };
+    const menu::MenuImage* shop_tile = tile("at/ws/ws_mod_claudemotors");
+    const menu::MenuImage* garage_tile = tile("hm/hm_wheel");
+    CHECK(shop_tile && garage_tile);
+    if (shop_tile && garage_tile) {
+        CHECK(shop_tile->width == 52 && shop_tile->height == 52 && shop_tile->rgba == garage_tile->rgba);
+        // (the rim's texture: not one flat colour)
+        CHECK(std::any_of(shop_tile->rgba.begin(), shop_tile->rgba.end(), [&](u32 v) { return v != shop_tile->rgba[0]; }));
     }
     (void)maker;
 }
+

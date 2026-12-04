@@ -723,7 +723,7 @@ have nothing to sell.
 The wheels are sold under the car's maker (a car with no maker: under its
 name), as a maker of the wheel shop's own (a new page at the end of its list
 of makers, the name in the menu font), for
-500 Cr like every wheel; their tile is the garage's stock-wheel tile. Bought,
+500 Cr like every wheel; their tile is a picture of the rim. Bought,
 they go on any car as other wheels do. Cars that share a body share their rim,
 so they share one wheel.
 
@@ -746,7 +746,8 @@ The label is not the disc rim's own name: a mod wheel's label cannot be one of
 the disc's wheels, and this one tells a bought copy of the rim from a car on its
 stock wheels in saves and replays. Taking the last wheel out removes the mod.
 The file can be edited like any wheel (a `picture`, a `[shape]`), and the mod
-turned off on the Mods screen.
+turned off on the Mods screen. Any wheel without a `picture` whose rim is the
+disc's (`disc:`) shows a picture of that rim as its tile.
 
 ## Adding events
 

@@ -12,19 +12,18 @@
 //     the name in the menu font, the mod's logo);
 //   - the garage's wheel page (hm/hm_wheel) gets every mod wheel's tile, so a bought one shows.
 //
-// A wheel without a picture (a car's stock wheels, game/data/wheel_export.h) shows the garage's
-// stock-wheel tile (hm/hm_wheel's default_wheel picture), in the shop too.
+// A wheel without a picture whose menus' rim is the disc's own (a car's stock wheels,
+// game/data/wheel_export.h) shows that rim's own picture, its texture (a front view of the rim).
 //
 // Every picture is the mod's own; nothing from the disc is copied into mods.
 
 #include "base/log.h"
 #include "game/gt_mode_mods.h"
 #include "menu/flow/menu_set.h"
+#include "formats/model/wheel_model.h"
 #include "vfs/mod_wheels.h"
 
 #include <algorithm>
-#include <cctype>
-#include <memory>
 #include <optional>
 #include <map>
 
@@ -86,28 +85,43 @@ Element* find_element(Layer& l, const std::string& name) {
     return nullptr;
 }
 
-// The garage's stock-wheel tile's picture in `scene` (its own, or copied from the layout file holding
-// the garage's wheel page); -1 when there is none.
-int stock_wheel_tile(const menu::flow::FileReader& read, MenuScene& scene, const MblFile& mbl) {
-    auto tile = [](MenuScene& sc) -> int {
-        if (Page* garage = layout_page(sc, kGarageWheels))
-            if (Layer* hidden = find_layer(*garage, "hidden"))
-                if (const Element* def = find_element(*hidden, "default_wheel"); def && def->image)
-                    return def->image->image < sc.images().size() ? int(def->image->image) : -1;
+// The tile of a wheel whose menus' rim is the disc's: the rim's biggest texture, a front view of
+// it, at the tiles' 52 x 52, added to `scene`; -1 when there is none.
+int disc_rim_tile(const menu::flow::FileReader& read, MenuScene& scene, const ModWheelDef& w) {
+    if (disc_rim(w.menu_file()).empty()) return -1;
+    std::optional<Bytes> rim = read("menu/wheel/" + w.label); // (the Vfs serves it, reshaped or not)
+    if (!rim) return -1;
+    scene::Model m;
+    try {
+        m = load_wheel_model(*rim, {}, w.label);
+    } catch (const std::exception& e) {
+        LOG_WARN("mod wheels: %s: %s", w.label.c_str(), e.what());
         return -1;
-    };
-    if (layout_page(scene, kGarageWheels)) return tile(scene);
-    // "menu/<lang>/<set><n>.pmb": the garage's page's number in place of this one's.
-    const std::string& path = scene.path();
-    if (path.size() < 5 || path.compare(path.size() - 4, 4, ".pmb") != 0) return -1;
-    size_t digits = path.size() - 4;
-    while (digits > 0 && std::isdigit(static_cast<unsigned char>(path[digits - 1]))) --digits;
-    const std::string garage_path =
-        path.substr(0, digits) + std::to_string(menu::flow::MenuSet::page_pmb(mbl, kGarageWheels)) + ".pmb";
-    if (garage_path == path) return -1;
-    std::unique_ptr<MenuScene> garage = menu::flow::MenuSet::load_scene(read, garage_path);
-    const int i = garage ? tile(*garage) : -1;
-    return i >= 0 ? int(scene.add_image(garage->images()[size_t(i)])) : -1;
+    }
+    const scene::Texture* best = nullptr;
+    for (const scene::Texture& t : m.textures)
+        if (t.width && t.height && t.rgba.size() >= size_t(t.width) * t.height &&
+            (!best || t.width * t.height > best->width * best->height))
+            best = &t;
+    if (!best) return -1;
+    constexpr u32 kTile = 52;
+    menu::MenuImage img;
+    img.width = img.height = kTile;
+    img.rgba.resize(size_t(kTile) * kTile);
+    const std::vector<u32>& src = best->rgba;
+    for (u32 y = 0; y < kTile; ++y) // (each tile texel: the mean of the texels it covers)
+        for (u32 x = 0; x < kTile; ++x) {
+            const u32 x0 = x * best->width / kTile, x1 = std::max(x0 + 1, (x + 1) * best->width / kTile);
+            const u32 y0 = y * best->height / kTile, y1 = std::max(y0 + 1, (y + 1) * best->height / kTile);
+            u32 sum[4] = {}, n = 0;
+            for (u32 sy = y0; sy < y1; ++sy)
+                for (u32 sx = x0; sx < x1; ++sx, ++n)
+                    for (int c = 0; c < 4; ++c) sum[c] += src[size_t(sy) * best->width + sx] >> (8 * c) & 0xFF;
+            u32 v = 0;
+            for (int c = 0; c < 4; ++c) v |= (sum[c] / n) << (8 * c);
+            img.rgba[size_t(y) * kTile + x] = v;
+        }
+    return int(scene.add_image(std::move(img)));
 }
 
 } // namespace
@@ -185,13 +199,13 @@ void patch_wheel_flow(const menu::flow::FileReader& read, MblFile& mbl) {
 void patch_wheel_layout(const menu::flow::FileReader& read, MenuScene& scene, const MblFile& mbl) {
     const WheelPlan& p = plan();
     if (p.wheels.empty()) return;
-    // The garage's stock-wheel tile, for the wheels without a picture (looked up once, when one has none).
-    std::optional<int> stock_tile;
+    // A wheel's tile: its picture, else its disc rim's own (made once per scene).
+    std::map<std::string, int> rim_tiles;
     auto tile_picture = [&](const ModWheelDef& w) {
-        const int img = add_picture(scene, w.picture);
-        if (img >= 0) return img;
-        if (!stock_tile) stock_tile = stock_wheel_tile(read, scene, mbl);
-        return *stock_tile;
+        if (!w.picture.empty()) return add_picture(scene, w.picture);
+        auto it = rim_tiles.find(w.label);
+        if (it == rim_tiles.end()) it = rim_tiles.emplace(w.label, disc_rim_tile(read, scene, w)).first;
+        return it->second;
     };
     // A page's first wheel: its item and its tile in the hidden layer.
     struct Template {
