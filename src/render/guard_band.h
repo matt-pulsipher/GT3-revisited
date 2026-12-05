@@ -40,6 +40,12 @@ constexpr int kMaxClipCorners = 9; // 3 + one per plane
 // count; 0 when nothing is drawn (culled by screen_flags, or nothing left). `far` 0: no far plane.
 int guard_clip(const ClipPos v[3], float near, float far, ClipCorner out[kMaxClipCorners]);
 
+// The order a triangle's vertices are clipped in: by position (x, then y, then z; ties in the
+// given order). Two passes that list the same triangle in different orders (a lit layer over its
+// base) are then cut into the same pieces with the same corners, so the upper pass still covers
+// the lower one where the triangle crosses a plane. `order` gets the indices 0..2 of `pos`.
+void clip_order(const float* const pos[3], int order[3]);
+
 // A corner as the renderer draws it (PipelineKey::clipped, model.vert built with CLIPPED): the
 // triangle's three vertices and the corner's weights of them.
 struct ClipVertex {

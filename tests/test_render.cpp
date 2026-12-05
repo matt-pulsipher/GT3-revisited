@@ -657,6 +657,44 @@ TEST(render_guard_band_clip_matches_the_original) {
     CHECK(guard_clip(right, near_w, 0, out) == 0);
 }
 
+TEST(render_guard_band_clip_order_by_position) {
+    // A base pass and the lit layer over it list one triangle in different orders (A B C and
+    // B C A, or C B A): clipped in the order of the positions, both are cut into the same
+    // pieces, so the layer's corners lie exactly on the base's.
+    const float A[3] = {-1.0f, -1.2f, 0.05f}, B[3] = {2.0f, -1.2f, 6.0f}, C[3] = {-3.0f, -1.2f, 5.0f};
+    const float* const lists[3][3] = {{A, B, C}, {B, C, A}, {C, B, A}};
+    const auto clip_of = [](const float* p) { return ClipPos{p[0], p[1], p[2]}; }; // (z as the depth)
+    float first[kMaxClipCorners][3]{};
+    int first_n = 0;
+    for (int l = 0; l < 3; ++l) {
+        int order[3];
+        clip_order(lists[l], order);
+        const float* const pos[3] = {lists[l][order[0]], lists[l][order[1]], lists[l][order[2]]};
+        CHECK(pos[0] == C && pos[1] == A && pos[2] == B); // x ascending
+        const ClipPos v[3] = {clip_of(pos[0]), clip_of(pos[1]), clip_of(pos[2])};
+        ClipCorner out[kMaxClipCorners];
+        const int n = guard_clip(v, 0.1f, 0, out);
+        CHECK(n >= 3); // (A lies nearer than the near plane)
+        for (int i = 0; i < n; ++i) {
+            float c[3] = {0, 0, 0};
+            for (int k = 0; k < 3; ++k)
+                for (int j = 0; j < 3; ++j) c[j] += out[i].b[k] * pos[k][j];
+            if (l == 0)
+                for (int j = 0; j < 3; ++j) first[i][j] = c[j];
+            else
+                for (int j = 0; j < 3; ++j) CHECK(c[j] == first[i][j]); // the very same corners
+        }
+        if (l == 0) first_n = n;
+        else CHECK(n == first_n);
+    }
+    // Ties keep the given order.
+    const float D[3] = {0, 0, 1}, E[3] = {0, 0, 1};
+    const float* const tie[3] = {E, D, A};
+    int order[3];
+    clip_order(tie, order);
+    CHECK(order[0] == 2 && order[1] == 0 && order[2] == 1);
+}
+
 TEST(render_guard_band_far_plane) {
     // GT3's far plane (Env0 +0x20, e.g. Super Speedway's 1000 m): the VU's +z flag past it, and
     // the plane cut after the near one, before the sides.
