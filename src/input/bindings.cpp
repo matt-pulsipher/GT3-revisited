@@ -91,7 +91,8 @@ std::string InputSource::to_string() const {
     }
     case Kind::Tilt: return std::string("tilt") + half_suffix(half);
     case Kind::Mouse:
-        return code == SDL_BUTTON_RIGHT ? "mouse.right" : code == SDL_BUTTON_MIDDLE ? "mouse.middle" : "mouse.left";    case Kind::MouseAxis: return std::string(code == 1 ? "mouse.y" : "mouse.x") + half_suffix(half);
+        return code == SDL_BUTTON_RIGHT ? "mouse.right" : code == SDL_BUTTON_MIDDLE ? "mouse.middle" : "mouse.left";
+    case Kind::MouseAxis: return std::string(code == 1 ? "mouse.y" : "mouse.x") + half_suffix(half);
     }
     return "none";
 }

@@ -680,6 +680,7 @@ void RaceScreen::update_drive(App& app, double dt) {
         camera_.set_look_back(false);
         camera_.set_look(0, 0);
     } else {
+        app.note_driving(); // (mouse steering: the cursor kept in view and in the window)
         if (rpressed(PadButton::R1)) next_view(camera_, 0);
         camera_.set_look_back(race::look_back_held(pad, !own_race_pad));
         look_around(app, camera_, pad);

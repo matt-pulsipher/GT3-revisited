@@ -152,7 +152,7 @@ void InputManager::load(const IniDocument& cfg) {
         p.mouse_steering = mouse == "pedals" ? MouseSteering::Pedals
                            : mouse == "steer" || mouse == "on" ? MouseSteering::Steer
                                                                : MouseSteering::Off;
-        p.mouse_width = kMouseWidthMax * 0.5f;
+        p.mouse_width = 0.5f;
         if (auto w = cfg.get(sec, "mouse_steering_width")) {
             const float v = std::strtof(w->c_str(), nullptr);
             if (v > 0.0f) p.mouse_width = std::clamp(v, kMouseWidthMin, kMouseWidthMax);

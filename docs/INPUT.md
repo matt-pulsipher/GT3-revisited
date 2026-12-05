@@ -327,9 +327,9 @@ stronger of the mouse and the other inputs wins. The menus never read it.
 **Mouse steering width** (`mouse_steering_width`, 0.1..1, default 0.5) is how
 much of the window's width the mouse crosses from full lock left to full lock
 right. The Steering curve applies to it, the Steering dead zone does not. While
-it is on the cursor stays in view. It reads the mouse only while the game's
-window has the focus; in a window, playing full screen (F11) keeps the cursor
-from leaving it.
+driving with it on, the cursor stays in view and can't leave the game's window
+(pausing lets it go). It reads the mouse only while the game's window has the
+focus.
 
 ## Race controls
 

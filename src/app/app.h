@@ -183,6 +183,9 @@ public:
     Disc* disc() { return disc_.get(); }
     Vfs* vfs() { return vfs_.get(); }
     InputManager& input() { return *input_; }
+    // A race calls this on each frame the players drive (not paused, not a replay): with mouse
+    // steering on, the cursor is kept in view and in the window (App::idle_cursor).
+    void note_driving() { driving_ = true; }
     AudioEngine& audio() { return *audio_; }
     IniDocument& config() { return config_; }
     TouchOverlay& touch() { return touch_; }
@@ -328,8 +331,11 @@ private:
     race::FramePacer pacer_; // with vsync: steps by the display's frame period (App::iterate)
     // Desktop: the mouse cursor hides over the window after a moment without mouse use and
     // comes back with the next move, click or wheel turn (App::idle_cursor).
+    // While a player drives with mouse steering (note_driving, each frame) the cursor stays
+    // in view and can't leave the window (a click outside it would take the game's focus).
     Uint64 mouse_used_ns_ = 0;
     bool cursor_hidden_ = false;
+    bool driving_ = false, mouse_grabbed_ = false;
     void idle_cursor(Uint64 now);
 
     SDL_Mutex* dialog_mutex_ = nullptr;
