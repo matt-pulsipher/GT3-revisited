@@ -301,10 +301,11 @@ TEST(gtmode_synth_game_config_sums) {
     CHECK(jp.prize_prefix == "\xBE\xDE\xB6\xE2"); // the Japanese pool of the realtime text
 }
 
-// The dealer region pages leave out the Opel button in British English, the Vauxhall one in
-// the other languages (docs/dev/GT_MODE.md "Language"); other pages list every item.
+// The dealer region pages list both the Opel and the Vauxhall button in the European languages
+// (issue 633) and leave out Vauxhall in US English (docs/dev/GT_MODE.md "Language"); other
+// pages list every item.
 TEST(gtmode_synth_dealer_buttons_by_language) {
-    for (const char* lang : {"US", "BR"}) {
+    for (const char* lang : {"US", "BR", "GR"}) {
         World world;
         FileReader read = [&world, lang](const std::string& p) -> std::optional<Bytes> {
             if (p == Vfs::kLanguageFile) return Bytes(lang, lang + 2);
@@ -315,8 +316,8 @@ TEST(gtmode_synth_dealer_buttons_by_language) {
         const GtModeHooks& h = gt_mode_hooks();
         menu::MblItem opel, vauxhall;
         opel.name = "opel", vauxhall.name = "vauxhall";
-        const bool br = std::string(lang) == "BR";
-        CHECK(h.listed("cd/cd_ger", opel) == !br && h.listed("cd/cd_eng", vauxhall) == br);
+        const bool europe = std::string(lang) != "US";
+        CHECK(h.listed("cd/cd_ger", opel) && h.listed("cd/cd_eng", vauxhall) == europe);
         CHECK(h.listed("hm/hm", opel) && h.listed("hm/hm", vauxhall));
     }
 }

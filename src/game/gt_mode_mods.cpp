@@ -24,6 +24,7 @@
 #include "game/data/car_database.h"
 #include "menu/flow/menu_set.h"
 #include "game/gt_mode_mods.h"
+#include "game/language_rules.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -475,6 +476,38 @@ void patch_gt_layout(const menu::flow::FileReader& read, MenuScene& scene, const
     for (Page& pg : scene.mutable_file().pages) add_logos(scene, pg, *db);
 }
 
+// Not a mod patch: both the Opel and the Vauxhall dealer open in every European language
+// (dealer_item_listed, issue 633). The world map's maker lines name both
+// (dealer_map_maker_line). The region page's Vauxhall button has its real icon only in British
+// English: the other languages' layouts hold the TVR icon in its place (the button was never
+// shown there), so it borrows the British English one from the same disc.
+void patch_dealer_layout(const menu::flow::FileReader& read, int pmb, MenuScene& scene) {
+    const Language lang = language_of(read);
+    if (Page* map = layout_page(scene, "cd/cd"))
+        for (Layer& l : map->layers)
+            for (Element& e : l.elements)
+                if (e.text) e.text->text = dealer_map_maker_line(e.name, e.text->text, lang);
+    if (!is_european(lang) || lang == Language::BR || !read) return;
+    Page* uk = layout_page(scene, "cd/cd_eng");
+    if (!uk) return;
+    Element* button = nullptr;
+    for (Element& e : uk->items)
+        if (e.name == "vauxhall" && e.image) button = &e;
+    if (!button) return;
+    const std::string path = menu::flow::MenuSet::pmb_path("BR", "gt_mode", pmb);
+    std::optional<Bytes> bytes = read(path);
+    if (!bytes) return;
+    MenuScene british = MenuScene::load(*bytes, path);
+    const int bp = british.file().find_page("cd/cd_eng");
+    if (bp < 0) return;
+    const Element* icon = find_item(british.file().pages[size_t(bp)], "vauxhall");
+    if (!icon || !icon->image || icon->image->image >= british.images().size()) return;
+    const u32 image = scene.add_image(british.images()[icon->image->image]);
+    button->image->image = image;
+    for (Element& a : button->alt)
+        if (a.image) a.image->image = image;
+}
+
 void patch_arcade_layout(const menu::flow::FileReader& read, MenuScene& scene) {
     const data::CarDatabase* db = database(read);
     if (!db || db->mod_cars().empty()) return;
@@ -499,8 +532,9 @@ void install_mod_menu_patches() {
         patch_wheel_flow(read, mbl);
         gt_flow() = mbl;
     };
-    mp.layout = [](const std::string& set, int, const menu::flow::FileReader& read, MenuScene& scene) {
+    mp.layout = [](const std::string& set, int pmb, const menu::flow::FileReader& read, MenuScene& scene) {
         if (set == "gt_mode") {
+            patch_dealer_layout(read, pmb, scene);
             patch_gt_layout(read, scene, &gt_flow());
             patch_event_layout(read, scene, gt_flow());
             patch_wheel_layout(read, scene, gt_flow());

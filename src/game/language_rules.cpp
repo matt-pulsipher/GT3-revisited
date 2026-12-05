@@ -2,6 +2,10 @@
 
 #include "game/data/car_database.h"
 
+#include <algorithm>
+#include <cctype>
+#include <vector>
+
 namespace gt3r::game {
 
 namespace {
@@ -39,9 +43,37 @@ std::string prize_car_label(std::string_view label, Language lang, bool* swapped
 }
 
 bool dealer_item_listed(std::string_view item, Language lang) {
-    // DealerButtonList::vf7 0x11B138 (PAL 0x11B220): language 2 leaves out "opel", every other
-    // "vauxhall" (the NTSC-J program has no such list).
-    return item != (lang == Language::BR ? "opel" : "vauxhall");
+    // The original's DealerButtonList::vf7 0x11B138 (PAL 0x11B220) leaves out "opel" in
+    // language 2 and "vauxhall" in every other. Ours keeps both in the European languages
+    // (issue 633); US English has no Vauxhall cars to show.
+    if (is_european(lang)) return true;
+    return item != "vauxhall";
+}
+
+std::string dealer_map_maker_line(std::string_view element, std::string_view text, Language lang) {
+    std::string line(text);
+    if (!is_european(lang)) return line;
+    const char* maker = element == "title_ger2" ? "OPEL" : element == "title_uk2" ? "VAUXHALL" : nullptr;
+    if (!maker) return line;
+    auto upper = [](std::string s) {
+        for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
+        return s;
+    };
+    // The words in order; the maker goes before the first word that sorts after it.
+    std::vector<std::string> words;
+    for (size_t i = 0; i < line.size();) {
+        size_t j = line.find(' ', i);
+        if (j == std::string::npos) j = line.size();
+        if (j > i) words.push_back(line.substr(i, j - i));
+        i = j + 1;
+    }
+    for (const std::string& w : words)
+        if (upper(w) == maker) return line;
+    auto at = std::find_if(words.begin(), words.end(), [&](const std::string& w) { return upper(w) > maker; });
+    words.insert(at, maker);
+    std::string out;
+    for (const std::string& w : words) out += (out.empty() ? "" : " ") + w;
+    return out;
 }
 
 LicenseCar license_car(const data::CarDatabase& db, const data::Event& ev, Language lang) {

@@ -33,9 +33,18 @@ namespace gt3r::game {
 std::string prize_car_label(std::string_view label, Language lang, bool* swapped = nullptr);
 
 // Whether a GT Mode dealer region page (cd/) lists an item (gt_mode §7; docs/dev/GT_MODE.md
-// "Language"): in British English its list leaves out the item "opel", in every other language
-// the item "vauxhall"; the buttons after it close up.
+// "Language"). The original leaves out "opel" in British English and "vauxhall" in every other
+// language (the buttons after it close up). Ours (issue 633) lists both dealers in every
+// European language: the PAL disc has both makers' cars, layouts and descriptions in every
+// language. US English still leaves out "vauxhall" (the NTSC-U disc has no Vauxhall cars);
+// the NTSC-J menus have neither item.
 bool dealer_item_listed(std::string_view item, Language lang);
+
+// The world map's maker line (cd/cd, the "title_<region>2" texts) with both dealers open: in a
+// European language, "title_ger2" gains "OPEL" and "title_uk2" "VAUXHALL" in alphabetical
+// order when the disc's line lacks it (each language names only the dealer it lists).
+// Other elements, other languages and lines that already name the maker come back unchanged.
+std::string dealer_map_maker_line(std::string_view element, std::string_view text, Language lang);
 
 // The car a licence test is driven in (gt_mode §21, docs/dev/GT_MODE.md "Language"): the event's
 // entry 0 in its slot-0 colour (event +0x110; 0xFFFFFFFF = none). In British English, when entry 0's base car is not offered

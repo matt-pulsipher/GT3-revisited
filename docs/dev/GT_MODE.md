@@ -92,8 +92,11 @@ its sections); this page describes the code.
   championship title and a licence turning all gold, as in the game.
 - **Language**: `GtData::prize_candidate` puts each candidate's label through
   `prize_car_label` before the paints and the pick (a swapped one gets a random paint), also for
-  the car_get candidate list; the cd/ region pages leave out the `opel` / `vauxhall` button
-  (`gt_menu::listed` → `MenuController::listed`); licence tests drive `license_car` (race launch,
+  the car_get candidate list; the cd/ region pages list both the `opel` and `vauxhall`
+  buttons in the European languages, unlike the original (issue 633; US English leaves out
+  `vauxhall`; `gt_menu::listed` → `MenuController::listed`), and the cd/cd map's maker lines
+  gain the other maker (`dealer_map_maker_line`; `patch_dealer_layout` in `gt_mode_mods.cpp`, which
+  also gives the FR/GR/IT/SP `cd/cd_eng` Vauxhall button the British English icon); licence tests drive `license_car` (race launch,
   the quick race, the GT-mode request, the theater) and load `demo_replay_path`'s run.
   `Car::name` / `name_alt` and `GtData::color_name` are in the language (game text: kana in
   Japanese, drawn by the game fonts). `Car::latin_name` / `color_name_latin` are game text
