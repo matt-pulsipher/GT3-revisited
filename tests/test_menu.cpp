@@ -279,6 +279,64 @@ TEST(menu_canvas_art_matches_a_flat_page) {
     SDL_DestroySurface(surface);
 }
 
+// GT3's Blur2D (menus §5, §9.2): what the page holds so far, a model included, becomes the mean of 8
+// shifted copies of itself; the art drawn after it stays sharp.
+TEST(menu_canvas_blur) {
+    SDL_Surface* surface = SDL_CreateSurface(8, 8, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    SDL_Texture* page = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 640, 448);
+    CHECK(page != nullptr);
+    const auto gray = [](u32 v) { return int(v & 255); };
+    const auto alpha = [](u32 v) { return int(v >> 24); };
+    for (const bool model : {false, true}) {
+        MenuCanvas canvas;
+        SDL_SetRenderTarget(r, page);
+        canvas.begin(r, page, model ? 1280 : 640, model ? 896 : 448);
+        CHECK(canvas.on() == model);
+        const float k = model ? 2.0f : 1.0f; // picture pixels per menu pixel
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+        SDL_RenderClear(r);
+        // The top left quarter white: page art, or the model's stand-in in the larger picture.
+        if (model) {
+            canvas.model_begin(r);
+            fill(r, SDL_BLENDMODE_NONE, canvas.to_picture({0, 0, 320, 224}), 255, 255, 255, 255);
+            canvas.model_end(r);
+        } else {
+            fill(r, SDL_BLENDMODE_NONE, {0, 0, 320, 224}, 255, 255, 255, 255);
+        }
+        canvas.blur(r, 2.0f);
+        fill(r, SDL_BLENDMODE_BLEND, {500, 100, 20, 20}, 255, 0, 0, 255); // after the blur: sharp
+        canvas.end(r);
+        SDL_Texture* shown = canvas.shown(page);
+        CHECK((shown != page) == model);
+        SDL_SetRenderTarget(r, shown);
+        const auto at = [&](float x, float y) { return target_pixel(r, int(x * k), int(y * k)); };
+        // Away from the edges: as it was, opaque.
+        CHECK(gray(at(100, 100)) == 255 && alpha(at(100, 100)) == 255);
+        CHECK(gray(at(400, 300)) == 0 && alpha(at(400, 300)) == 255);
+        // At the right edge: part of the copies brought white over, part black (offsets up to 1.75
+        // menu pixels across at radius 2).
+        const int edge = gray(at(320, 100)), before = gray(at(319, 100));
+        CHECK(edge > 20 && edge < 235 && before > edge && before < 255);
+        CHECK(alpha(at(320, 100)) == 255);
+        CHECK(gray(at(323, 100)) == 0);
+        // Down, twice as far (the original's 224-line field: up to 3.5 menu pixels).
+        CHECK(gray(at(100, 226)) > 20 && gray(at(100, 226)) < 235);
+        CHECK(gray(at(100, 231)) == 0);
+        // The art after it: red, and its edge as sharp as the page's scaling leaves it.
+        CHECK(close_rgb(at(510, 110), 0xFF0000FFu, 2));
+        CHECK(gray(at(495, 110)) == 0);
+    }
+    SDL_DestroyTexture(page);
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+}
+
 // menus §5.7: a menu item's left / right aligned text sits half its font's size (the font's
 // byte 0x0C) in from its box: 9.5 units for sw_12 (size 19), 14 for sw_20 (size 28); centred
 // text does not move. Drawn at 2 pixels a unit.

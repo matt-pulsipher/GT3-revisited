@@ -31,6 +31,12 @@ public:
     void model_begin(SDL_Renderer* r);
     void model_end(SDL_Renderer* r);
 
+    // GT3's Blur2D (menus §5): everything drawn so far, models included, becomes the mean of 8
+    // copies of itself shifted by the original's offset pattern x `radius` menu pixels across and
+    // 2 x `radius` down; the art after it is drawn sharp over it. The render target stays where
+    // the page's art goes next.
+    void blur(SDL_Renderer* r, float radius);
+
     // Picture pixels per menu pixel. (Not square: the page is 640 x 448 on a 4:3 screen area.)
     float scale_x() const { return float(w_) / 640.0f; }
     float scale_y() const { return float(h_) / 448.0f; }
@@ -46,6 +52,7 @@ private:
     SDL_Texture* picture_ = nullptr; // on-screen size
     SDL_Texture* layer_ = nullptr;   // 640 x 448: the art since the last model
     SDL_Texture* shown_ = nullptr;
+    SDL_Texture* blur_ = nullptr;    // 640 x 448: the blur's work picture
     int w_ = 0, h_ = 0;
     bool drawn_ = false; // a model of this page is in the picture
 };

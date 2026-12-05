@@ -416,20 +416,10 @@ private:
             if (!movie_.texture()) return;
             SDL_FRect src, dst;
             movie_.picture_rects(box, src, dst); // handles field-split movies
-            // Car page steps: Blur2D over the background (a 3 x 3 box of offset copies).
-            float blur = flow_ && flow_->carousel() ? flow_->carousel()->blur : 0;
-            if (blur > 0.01f) {
-                float px = blur * dst.w / 640.0f;
-                for (int k = 0; k < 9; ++k) {
-                    SDL_FRect d = dst;
-                    d.x += float(k % 3 - 1) * px;
-                    d.y += float(k / 3 - 1) * px;
-                    draw_modulated(r, movie_.texture(), src, d, e, k == 0 ? alpha : alpha / float(k + 1));
-                }
-                return;
-            }
             draw_modulated(r, movie_.texture(), src, dst, e, alpha);
         });
+        // Car page steps: Blur2D over the page drawn so far, the 3D car included.
+        renderer_->set_blur_drawer([this](SDL_Renderer* r, float radius) { canvas_.blur(r, radius); });
         if (fonts_.load(*app.vfs(), app.renderer())) renderer_->set_text_drawer(make_game_font_drawer(fonts_));
         sounds_.load(*app.vfs());
         apply_options(app);
