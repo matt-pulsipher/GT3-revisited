@@ -152,6 +152,14 @@ void MenuRenderer::draw_elements(const std::vector<ElementDraw>& list, const Ren
             if (!SDL_GetRectIntersection(&c, &clip, &both)) continue;
             SDL_SetRenderClipRect(r_, &both);
         }
+        if (d.kind == ElementDraw::Kind::Blur) {
+            if (blur_ && d.level > 0) {
+                blur_(r_, d.level);
+                SDL_SetRenderClipRect(r_, &clip); // (the target may have changed)
+                SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+            }
+            continue;
+        }
         if (d.kind != ElementDraw::Kind::Element) draw_effect(d, dst);
         else if (d.element) {
             drawing_ = d.scene ? d.scene : scene_;

@@ -59,6 +59,7 @@ struct ElementDraw {
                  // radii = outer x (1 - `arc_thickness`) (the CircleGauge primitive)
         Quad,    // flat colour `fill` (alpha x `alpha`) over the quadrilateral `points` (menu units, y up, in
                  // order round the edge; the gear chart's lines)
+        Blur,    // GT3's Blur2D: everything drawn so far blurred, radius `level` menu pixels (the blur drawer)
     };
     const MenuScene* scene = nullptr; // owner of the element's images; nullptr = set_scene()'s
     const Element* element = nullptr; // may be nullptr for AddQuad/Glow/Fill with has_box
@@ -126,6 +127,10 @@ public:
     // Same, called after the widget's own image/colour parts (before its text):
     // for content that goes on top of the widget's art (GT mode car renders).
     void set_widget_overlay_drawer(WidgetDrawer d) { widget_overlay_ = std::move(d); }
+    // Called for a Blur draw: blurs what the target holds so far (radius in menu pixels). It may
+    // change the render target; drawing goes on into the target it leaves set. None: no blur.
+    using BlurDrawer = std::function<void(SDL_Renderer*, float radius)>;
+    void set_blur_drawer(BlurDrawer d) { blur_ = std::move(d); }
 
     // Draws `page` so that the 640x448 menu space maps onto `dst`.
     void draw(int page, const SceneOptions& so, const RenderOptions& ro, const SDL_FRect& dst);
@@ -153,6 +158,7 @@ private:
     TextDrawer text_ = draw_text_debug_font;
     WidgetDrawer widget_;
     WidgetDrawer widget_overlay_;
+    BlurDrawer blur_;
 };
 
 // Renders a page into an RGBA8 image of the given size using a software

@@ -2405,8 +2405,38 @@ TEST(gtmode_synth_arcade_single_race) {
     CHECK(f.car_paint() == 1 && text_named(f, "color_name") == "Ember Red");
     press(f, MenuKey::Down);
     CHECK(f.car_paint() == 1);
+    // GT3's Blur2D only while a step is open.
+    auto blur_draw = [&](size_t* at = nullptr) -> const menu::ElementDraw* {
+        const std::vector<menu::ElementDraw> list = f.draw_list();
+        static menu::ElementDraw found;
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].kind == menu::ElementDraw::Kind::Blur) {
+                if (at) *at = i;
+                found = list[i];
+                return &found;
+            }
+        return nullptr;
+    };
+    CHECK(blur_draw() == nullptr);
     press(f, MenuKey::Confirm); // AUTOMATIC / MANUAL
     CHECK(f.carousel()->step == 2);
+    for (int i = 0; i < 40; ++i) f.tick(0); // the radius grows 0 -> 2 over 30 frames
+    {
+        // At the car's depth + 0.5: after the 3D car, before the step buttons (menus §9.2).
+        size_t at = 0;
+        const menu::ElementDraw* b = blur_draw(&at);
+        CHECK(b && b->level == 2.0f);
+        const std::vector<menu::ElementDraw> list = f.draw_list();
+        const std::vector<menu::ElementDraw> car = draws_named(f, "car");
+        CHECK(b && car.size() == 1 && b->z == car[0].z + 0.5f);
+        bool car_before = false, buttons_after = false;
+        for (size_t i = 0; i < list.size(); ++i) {
+            const std::string name = list[i].element ? list[i].element->name : "";
+            if (i < at && name == "car") car_before = true;
+            if (i > at && (name == "auto_yes" || name == "manu_no")) buttons_after = true;
+        }
+        CHECK(car_before && buttons_after);
+    }
     press(f, MenuKey::Right);
     press(f, MenuKey::Confirm); // RACING / DRIFT
     CHECK(f.carousel()->step == 3);

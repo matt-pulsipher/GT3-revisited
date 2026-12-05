@@ -2298,6 +2298,16 @@ std::vector<ElementDraw> GameFlow::draw_list_impl() const {
                 // strip and the rest of the page.
                 d.z = slot->z;
                 out.push_back(d);
+                // While a step is open, GT3's Blur2D at the car's depth + 0.5 (fn_0010C028: the car object's
+                // +0x18, + 0.5): the background, the spec ticker and the car blur; the paint name, the
+                // cross, the strip and the step buttons over it stay sharp.
+                if (c.blur > 0.01f) { // (the float ramp can stop a hair above 0)
+                    ElementDraw b;
+                    b.kind = ElementDraw::Kind::Blur;
+                    b.level = c.blur;
+                    b.z = slot->z + 0.5f;
+                    out.push_back(b);
+                }
             }
         if (is_car_page(c.page)) car_gauge_draws(out, hidden, id);
         // Car page: the colour column (the current paint filled, outlines for one above and

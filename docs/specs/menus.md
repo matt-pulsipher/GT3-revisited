@@ -388,8 +388,24 @@ Implementation map: `menu/flow/menu_set.*` (loading), `menu/flow/menu_controller
   typewriter, one more character per frame (max 255).
 - Widgets of class `blink` (e.g. the title's arrows): 30-frame blink (up in
   6 frames, down in 24). Class `mpeg`: the background movie.
-- Blur2D (arcade): full-screen blur, radius 0 → 2 over 30 frames. DecayItem:
-  90-frame fade-out on dismiss. (Not reproduced.)
+- Blur2D (arcade; `gt2k_menu::Blur2D`, vtable 0x337178, update and draw `vf3` 0x1CD6A0): blurs
+  the frame drawn so far, radius 0 → 2 over 30 frames. The draw (radius 0 on both axes: none)
+  copies the menu's frame buffer ([gp − 0x5298]) 8 times into a work buffer, each with blend
+  alpha 1/8 (0x2527E8), shifted by the radius (+0x38 x, +0x3C y) times the offset table at
+  0x3372B0: (−0.875, 0.875), (−0.625, −0.375), (−0.375, 0.375), (−0.125, −0.875),
+  (0.125, −0.125), (0.375, 0.625), (0.625, −0.625), (0.875, 0.125); then draws the buffer back
+  over the frame. The frame is a 640 x 224 buffer drawn at 448 lines (its descriptor 0x2F4CB8:
+  640 x 224, the line-doubling flag +0x34 set), and the blur is stronger down than across: in
+  PCSX2, the last frame before the blur and the first after it (the radius +0x38 / +0x3C
+  written, the live object's 2.0) fit the 8 copies with a radius of 4 menu pixels down and 2
+  to 3 across (2 to 2.5 on the still background; the car turns between the frames), not 2 by 2.
+  The car page's scripts hold 4 and 0.5 (in 0x30AE50, out 0x30AEE0): read as 4 a second for
+  0.5 s, which the live 2.0 bears out. Its depth is that of an object the page makes with its
+  `car` item (+0x3ADC; the `car` element's depth is 5) + 0.5 (fn_0010C028; the live object's
+  5.5), so items above it stay sharp. Only two pages make one: `ar/select_car` (fn_0010B510)
+  and `ar/select_compulsory` (fn_001045D0); no menu file can (no factory name). Reproduced: `MenuCanvas::blur`, the car page draw list's
+  `ElementDraw::Kind::Blur` (§9). DecayItem: 90-frame fade-out on dismiss. (Not
+  reproduced.)
 
 ## 6. Loading transitions (TransitionObject) (H)
 

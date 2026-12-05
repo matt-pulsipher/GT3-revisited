@@ -1049,8 +1049,14 @@ Around it:
   - On each step the whole page springs up by 488 (step − 1) + 134.4 units, so
     the step's buttons sit in the cross band.
   - The strip fades out over 0.5 s while a step is open.
-  - The background movie blurs: a 3 × 3 box of offset copies with a radius
-    that grows from 0 to 2 units at 4 units per second.
+  - The page behind the buttons blurs: the background, the spec ticker and the
+    3D car with its reflection become the mean of 8 copies shifted by up to
+    0.875 × the radius across and twice that down (1.75 and 3.5 units at the
+    full radius); the radius grows from 0 to 2 units at 4 units per second.
+    Everything over the car (the paint name, the cross, the arrows, the strip,
+    the gauges and the step buttons) stays sharp. The time trial page blurs the
+    same way on the original when its AUTOMATIC / MANUAL step opens; GT3
+    Revisited's time trial has no such step.
 
 ### §9.3 The car page gauges
 
