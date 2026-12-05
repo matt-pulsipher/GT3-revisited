@@ -1128,7 +1128,20 @@ bool SDLCALL App::on_event_filter(void* app, SDL_Event* e) {
 }
 
 void App::idle_cursor(Uint64 now) {
-    if (platform::is_mobile() || cursor_hidden_ || windowless_) return; // phones and tablets: no cursor
+    // Mouse steering, last frame driving: the cursor shows where the mouse steers and stays in the window.
+    const bool mouse_steering = driving_ && input_ && input_->any_mouse_steering();
+    driving_ = false;
+    if (platform::is_mobile() || windowless_) return; // phones and tablets: no cursor
+    if (mouse_steering != mouse_grabbed_) {
+        SDL_SetWindowMouseGrab(window_, mouse_steering);
+        mouse_grabbed_ = mouse_steering;
+    }
+    if (mouse_steering) {
+        if (cursor_hidden_) SDL_ShowCursor(), cursor_hidden_ = false;
+        mouse_used_ns_ = now;
+        return;
+    }
+    if (cursor_hidden_) return;
     if (mouse_used_ns_ == 0) mouse_used_ns_ = now;
     if (now - mouse_used_ns_ < 2'000'000'000) return; // 2 s
     SDL_HideCursor();

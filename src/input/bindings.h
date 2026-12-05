@@ -25,6 +25,7 @@ struct InputSource {
         JoyHat,        // code = hat index, dir = hat direction mask
         Tilt,          // gamepad accelerometer roll (or device tilt on mobile)
         Mouse,         // code = SDL mouse button
+        MouseAxis,     // code = 0 (x) or 1 (y): the cursor's place in the window, -1..1 from its centre
     };
     enum class Half : u8 { Full, Positive, Negative };
 
@@ -37,7 +38,9 @@ struct InputSource {
     // connected reads nothing.
     std::string device = {};
 
-    bool is_analog() const { return kind == Kind::PadAxis || kind == Kind::JoyAxis || kind == Kind::Tilt; }
+    bool is_analog() const {
+        return kind == Kind::PadAxis || kind == Kind::JoyAxis || kind == Kind::Tilt || kind == Kind::MouseAxis;
+    }
     // A back paddle ("Right paddle", "Left paddle", "Right paddle 2", "Left paddle 2"); empty
     // for any other source. A paddle does one thing: binding it takes it off its old target.
     std::string_view paddle_name() const;
@@ -177,7 +180,7 @@ std::string_view device_kind_preset(DeviceKind k);
 // also holds tilt (the phone's or the pad's own roll), so it is read whatever the controller.
 // Editing one never touches the other.
 enum class BindingSet : u8 { Controller, Keyboard };
-BindingSet binding_set(const InputSource& s); // Keyboard for keys, mouse buttons and tilt
+BindingSet binding_set(const InputSource& s); // Keyboard for keys, the mouse and tilt
 
 // Ours: things a player does that are none of the DualShock 2's buttons, each bound to chords
 // (Settings -> Controls, [playerN.actions]; none by default). The race's song controls; in a

@@ -4,6 +4,7 @@
 #include "base/config.h"
 #include "base/log.h"
 #include "platform/device_tilt.h"
+#include "platform/render_scale.h"
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
@@ -12,6 +13,7 @@
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_sensor.h>
 #include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_video.h>
 
 #include <algorithm>
 #include <cmath>
@@ -146,6 +148,15 @@ void InputManager::load(const IniDocument& cfg) {
         p.wheel_steering_curve = parse_curve(cfg.get(sec, "wheel_steering_curve"));
         p.steering_deadzone = parse_deadzone(cfg.get(sec, "steering_deadzone"), kStickDeadzone);
         p.wheel_steering_deadzone = parse_deadzone(cfg.get(sec, "wheel_steering_deadzone"), 0.0f);
+        const std::string mouse = to_lower(cfg.get(sec, "mouse_steering").value_or("off"));
+        p.mouse_steering = mouse == "pedals" ? MouseSteering::Pedals
+                           : mouse == "steer" || mouse == "on" ? MouseSteering::Steer
+                                                               : MouseSteering::Off;
+        p.mouse_width = 0.5f;
+        if (auto w = cfg.get(sec, "mouse_steering_width")) {
+            const float v = std::strtof(w->c_str(), nullptr);
+            if (v > 0.0f) p.mouse_width = std::clamp(v, kMouseWidthMin, kMouseWidthMax);
+        }
     }
     set_background(to_lower(cfg.get("input", "background").value_or("off")) == "on");
     xbox_rawinput_ = xbox_rawinput(cfg);
@@ -171,6 +182,10 @@ void InputManager::save(IniDocument& cfg) const {
         cfg.set(sec, "wheel_steering_curve", format_hundredths(p.wheel_steering_curve));
         cfg.set(sec, "steering_deadzone", format_hundredths(p.steering_deadzone));
         cfg.set(sec, "wheel_steering_deadzone", format_hundredths(p.wheel_steering_deadzone));
+        cfg.set(sec, "mouse_steering", p.mouse_steering == MouseSteering::Pedals  ? "pedals"
+                                       : p.mouse_steering == MouseSteering::Steer ? "steer"
+                                                                                   : "off");
+        cfg.set(sec, "mouse_steering_width", format_hundredths(p.mouse_width));
         cfg.set(sec, "race", p.bindings.race_layout);
         p.bindings.save(cfg, sec);
         p.actions.save(cfg, sec);
@@ -201,6 +216,54 @@ void InputManager::refresh(Player& p) {
     p.race = p.race_reads_menu ? Profile{} : p.bindings.combined(p.kind, true);
     p.ramp_values.clear(); // other bindings: their ramps start at rest
     p.race_ramps.clear();
+    // Mouse steering: its own small race set, merged into the race pad (evaluate). The width is
+    // the saturation: the cursor that far from the middle (of half the window) is full lock.
+    p.mouse = Profile{"mouse", {}};
+    p.mouse_ramps.clear();
+    if (p.mouse_steering != MouseSteering::Off) {
+        char width[16];
+        std::snprintf(width, sizeof(width), "%.2f", double(p.mouse_width));
+        p.mouse.add("LX", std::string("mouse.x saturation=") + width);
+        if (p.mouse_steering == MouseSteering::Pedals) {
+            p.mouse.add("Cross", "mouse.left ramp=0.12");
+            p.mouse.add("Square", "mouse.right ramp=0.08");
+        }
+    }
+}
+
+void InputManager::set_mouse_steering(int player, MouseSteering m) {
+    players_[player].mouse_steering = m;
+    refresh(players_[player]);
+}
+
+void InputManager::set_mouse_steering_width(int player, float width) {
+    players_[player].mouse_width = std::clamp(std::round(width * 100.0f) / 100.0f, kMouseWidthMin, kMouseWidthMax);
+    refresh(players_[player]);
+}
+
+bool InputManager::any_mouse_steering() const {
+    return std::any_of(players_.begin(), players_.end(),
+                       [](const Player& p) { return p.mouse_steering != MouseSteering::Off; });
+}
+
+void InputManager::update_mouse() {
+    mouse_axis_[0] = mouse_axis_[1] = std::nullopt;
+    if (platform::is_mobile()) return; // a finger's SDL mouse is not a mouse
+    SDL_Window* w = SDL_GetKeyboardFocus();
+    if (!w) return; // another app in front: the mouse is the other app's
+    int ww = 0, wh = 0;
+    if (!SDL_GetWindowSize(w, &ww, &wh) || ww <= 0 || wh <= 0) return;
+    float x = 0, y = 0;
+    if (SDL_GetMouseFocus() == w) {
+        SDL_GetMouseState(&x, &y);
+    } else { // a window, and the cursor outside it: where it is from the window's corner
+        int wx = 0, wy = 0;
+        SDL_GetWindowPosition(w, &wx, &wy);
+        SDL_GetGlobalMouseState(&x, &y);
+        x -= float(wx), y -= float(wy);
+    }
+    mouse_axis_[0] = std::clamp((x - ww * 0.5f) / (ww * 0.5f), -1.0f, 1.0f);
+    mouse_axis_[1] = std::clamp((y - wh * 0.5f) / (wh * 0.5f), -1.0f, 1.0f);
 }
 
 bool InputManager::has_custom(int player, bool race) const {
@@ -486,6 +549,7 @@ std::string InputManager::describe(int player, const InputSource& src) const {
         break;
     }
     case InputSource::Kind::JoyAxis: return prefix + "Axis " + std::to_string(own.code) + half;
+    case InputSource::Kind::MouseAxis: return std::string(own.code == 1 ? "Mouse Y" : "Mouse X") + half;
     case InputSource::Kind::JoyButton: return prefix + "Button " + std::to_string(own.code);
     case InputSource::Kind::PadButton:
         if (!d || !d->gamepad) break;
@@ -732,7 +796,7 @@ void InputManager::update_tilt(Player& p, const Device* dev, double dt) {
 std::optional<float> InputManager::read_source(const Player& p, const Device* dev, bool keyboard,
                                                const InputSource& src) const {
     if (!src.device.empty() && src.kind != InputSource::Kind::Key && src.kind != InputSource::Kind::Mouse &&
-        src.kind != InputSource::Kind::Tilt) {
+        src.kind != InputSource::Kind::Tilt && src.kind != InputSource::Kind::MouseAxis) {
         dev = find_tagged(src.device, p.device); // another device than the Controller; not connected: nothing
         if (!dev) return std::nullopt;
     }
@@ -764,6 +828,7 @@ std::optional<float> InputManager::read_source(const Player& p, const Device* de
         if (!dev || src.code >= SDL_GetNumJoystickHats(dev->joystick)) return std::nullopt;
         return (SDL_GetJoystickHat(dev->joystick, src.code) & src.hat_dir) ? 1.0f : 0.0f;
     case InputSource::Kind::Tilt: return p.tilt;
+    case InputSource::Kind::MouseAxis: return mouse_axis_[src.code == 1 ? 1 : 0];
     }
     return std::nullopt;
 }
@@ -799,6 +864,13 @@ void InputManager::evaluate(Player& p, double dt) {
     update_tilt(p, dev, dt);
     evaluate_profile(p, dev, keyboard, p.menu, p.ramp_values, p.state, dt);
     evaluate_profile(p, dev, keyboard, p.race_reads_menu ? p.menu : p.race, p.race_ramps, p.race_state, dt, true);
+    if (!p.mouse.bindings.empty()) { // mouse steering: the stronger steer, gas and brake win
+        static const Player none{}; // (its mouse only: no overlay)
+        PadState mouse;
+        evaluate_profile(none, nullptr, true, p.mouse, p.mouse_ramps, mouse, dt, true);
+        mouse.connected = false;
+        p.race_state = merge_pads({p.race_state, mouse});
+    }
     // The steering curve: the race's steering only (the menus read the stick as it is).
     if (p.steering_curve != 1.0f || p.wheel_steering_curve != 1.0f)
         if (const float c = steering_curve(p); c != 1.0f)
@@ -848,7 +920,8 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
             else if (b.source.half == InputSource::Half::Negative) v = std::max(-v, 0.0f);
             // Radial shaping on magnitude, sign preserved.
             const bool steer = race && b.target.kind == PadTarget::Kind::Axis && b.target.axis == PadAxis::LX &&
-                               b.source.kind != InputSource::Kind::Tilt && !o.pedal;
+                               b.source.kind != InputSource::Kind::Tilt &&
+                               b.source.kind != InputSource::Kind::MouseAxis && !o.pedal;
             const float deadzone = steer ? steer_deadzone : o.deadzone;
             float m = std::fabs(v);
             float range = std::max(o.saturation - deadzone, 1e-4f);
@@ -939,6 +1012,7 @@ void InputManager::update(double dt) {
         if (captured_) capturing_ = false;
     }
     note_moved_axes();
+    update_mouse();
     for (Player& p : players_) {
         if (capturing_) { // the capture takes every input
             p.actions_held = p.actions_pressed = 0;

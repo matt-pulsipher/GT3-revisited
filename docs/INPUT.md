@@ -251,6 +251,8 @@ wheel_steering_curve = 1.00 ; the same for a wheel
 steering_deadzone = 0.08 ; race steering's dead zone, 0..0.3 (see Race controls)
 wheel_steering_deadzone = 0.00 ; the same for a wheel
 phone_vibration = off  ; Android, player 1 only: rumble on the device's own motor (see Native features)
+mouse_steering = off   ; computers: off | steer | pedals (see Mouse steering)
+mouse_steering_width = 0.50 ; the part of the window's width from full lock left to full lock right, 0.1..1
 
 [player1.bindings]     ; the menu pad, a gamepad's inputs ([player1.wheel.bindings], [player1.joystick.bindings])
 Cross  = pad.south
@@ -292,6 +294,7 @@ Circle Cross Square`, and the axes `LX LY RX RY`, optionally as halves
 | `joy.hat<N>.<up/down/left/right>` | Joystick hat direction |
 | `tilt[+/-]` | Controller roll from the accelerometer (±45° = full lock; turning clockwise = positive). On phones and tablets the reading is remapped to the current screen orientation; sensor jitter is smoothed (a 1€ filter) |
 | `mouse.<left/right/middle>` | Mouse button |
+| `mouse.x[+/-]`, `mouse.y[+/-]` | The cursor's place across the game's window (computers): −1 at the left / top edge, 0 in the middle, 1 at the right / bottom edge. `saturation=` sets how far from the middle counts as full |
 
 **Options** (after a source):
 
@@ -311,6 +314,22 @@ When several bindings target the same button, the strongest value wins.
 Axis contributions are summed and clamped. A binding whose source isn't there
 (device not connected, no such axis or button, a key while the keyboard
 doesn't drive the player) does nothing, whatever its options.
+
+## Mouse steering
+
+On a computer the mouse can steer races like a wheel (**Settings → Controls →
+Mouse steering**, `[playerN] mouse_steering`): the cursor's place across the
+game's window is the steering, its middle straight ahead. **Steer** (`steer`)
+steers only; **Steer + pedals** (`pedals`) also accelerates with the left
+button and brakes with the right one (ramped, like the keyboard's keys). It
+adds to the race controls in use, whatever the layout or controller: the
+stronger of the mouse and the other inputs wins. The menus never read it.
+**Mouse steering width** (`mouse_steering_width`, 0.1..1, default 0.5) is how
+much of the window's width the mouse crosses from full lock left to full lock
+right. The Steering curve applies to it, the Steering dead zone does not. While
+driving with it on, the cursor stays in view and can't leave the game's window
+(pausing lets it go). It reads the mouse only while the game's window has the
+focus.
 
 ## Race controls
 

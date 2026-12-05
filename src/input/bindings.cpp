@@ -92,6 +92,7 @@ std::string InputSource::to_string() const {
     case Kind::Tilt: return std::string("tilt") + half_suffix(half);
     case Kind::Mouse:
         return code == SDL_BUTTON_RIGHT ? "mouse.right" : code == SDL_BUTTON_MIDDLE ? "mouse.middle" : "mouse.left";
+    case Kind::MouseAxis: return std::string(code == 1 ? "mouse.y" : "mouse.x") + half_suffix(half);
     }
     return "none";
 }
@@ -162,6 +163,13 @@ bool InputSource::parse(std::string_view tok, InputSource& out) {
     }
     if (s.rfind("mouse.", 0) == 0) {
         s.remove_prefix(6);
+        if (!s.empty() && (s.front() == 'x' || s.front() == 'y')) {
+            out.kind = Kind::MouseAxis;
+            out.code = s.front() == 'y' ? 1 : 0;
+            s.remove_prefix(1);
+            out.half = take_half(s);
+            return s.empty();
+        }
         out.kind = Kind::Mouse;
         out.code = s == "right" ? SDL_BUTTON_RIGHT : s == "middle" ? SDL_BUTTON_MIDDLE : SDL_BUTTON_LEFT;
         return s == "left" || s == "right" || s == "middle";
@@ -427,7 +435,7 @@ void Profile::bind(const PadTarget& target, const InputSource& source, bool repl
 bool Profile::keyboard_only() const {
     return std::none_of(bindings.begin(), bindings.end(), [](const Binding& b) {
         return b.source.kind != InputSource::Kind::Key && b.source.kind != InputSource::Kind::Mouse &&
-               b.source.kind != InputSource::Kind::None;
+               b.source.kind != InputSource::Kind::MouseAxis && b.source.kind != InputSource::Kind::None;
     });
 }
 
@@ -932,7 +940,8 @@ void ActionBindings::save(IniDocument& cfg, const std::string& sec) const {
 }
 
 BindingSet binding_set(const InputSource& s) {
-    return s.kind == InputSource::Kind::Key || s.kind == InputSource::Kind::Mouse || s.kind == InputSource::Kind::Tilt
+    return s.kind == InputSource::Kind::Key || s.kind == InputSource::Kind::Mouse || s.kind == InputSource::Kind::Tilt ||
+                   s.kind == InputSource::Kind::MouseAxis
                ? BindingSet::Keyboard
                : BindingSet::Controller;
 }
