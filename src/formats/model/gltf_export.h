@@ -21,6 +21,10 @@ namespace gt3r {
 struct GlbExportOptions {
     int lod = 0;              // the meshes of this LOD; -1: every LOD, each under a node "LOD <n>"
     bool reflections = false; // keep the reflection passes (they repeat the surfaces they shine on)
+    // A wheel's rim, named for the rim loader (wheel_model.h): no "glass_" (a rim's blended surfaces are see-through
+    // spokes, not windows), and when the rim draws reflection passes, its opaque surfaces "chrome_", which loads them
+    // back with a shine and reflections of their own (the passes themselves are left out, as above).
+    bool rim = false;
 };
 
 Bytes export_glb(const scene::Model& model, const GlbExportOptions& opt = {});

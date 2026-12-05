@@ -354,6 +354,56 @@ const menu::Element* hidden(const menu::Page& p, const std::string& name) {
 
 } // namespace
 
+// `gt3tool model <iso> wheel/<id> <dir> --gltf` writes the rim as export_glb with `rim` does: the disc's races' and
+// menus' rims come back from their .glb through the rim loader with the same surfaces (less the reflection passes the
+// export leaves out), each with the same texture pixel for pixel and the same alpha, the same size, and with
+// reflections again on the opaque surfaces (named chrome); see-through spokes stay plain, not glass.
+TEST(mod_wheel_disc_rim_glb_round_trip) {
+    Disc* disc = any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    Volume& vol = disc->volume();
+    auto reflection = [](const scene::Primitive& p) { return (p.flags & scene::kEnvironmentMap) || p.env_kind != 0; };
+    for (const char* path : {"wheel/enw001_s", "menu/wheel/enw001_s", "wheel/bbw001_s"}) {
+        const auto* e = vol.find(path);
+        CHECK(e != nullptr);
+        if (!e) continue;
+        const scene::Model src = load_wheel_model(vol.read(*e), {}, "rim");
+        GlbExportOptions o;
+        o.rim = true;
+        const Bytes glb = export_glb(src, o);
+        CHECK(is_glb_rim(glb) && is_rim(glb) && !WheelFile::is_wheel(glb));
+        const scene::Model back = load_wheel_model(glb, {}, "rim");
+        std::vector<std::pair<const scene::Model*, const scene::Primitive*>> a, b;
+        size_t shine = 0;
+        for (const scene::Mesh& mesh : src.meshes)
+            for (const scene::Primitive& p : mesh.primitives)
+                if (!reflection(p)) a.push_back({&src, &p});
+        for (const scene::Mesh& mesh : back.meshes)
+            for (const scene::Primitive& p : mesh.primitives)
+                if (!reflection(p)) b.push_back({&back, &p});
+                else {
+                    ++shine;
+                    CHECK(!(p.flags & scene::kGlass));
+                }
+        CHECK(!a.empty() && a.size() == b.size() && shine > 0);
+        for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+            const scene::Primitive &p = *a[i].second, &q = *b[i].second;
+            CHECK(p.index_count == q.index_count && !(q.flags & scene::kGlass));
+            CHECK(bool(p.flags & scene::kAlphaBlend) == bool(q.flags & scene::kAlphaBlend));
+            CHECK(bool(p.flags & scene::kAlphaTest) == bool(q.flags & scene::kAlphaTest));
+            // (the loader's texture 0 is plain white, for untextured surfaces)
+            CHECK(p.texture >= 0 && q.texture > 0);
+            if (p.texture < 0 || q.texture <= 0) continue;
+            const scene::Texture &s = src.textures[size_t(p.texture)], &t = back.textures[size_t(q.texture)];
+            CHECK(s.width == t.width && s.height == t.height && s.rgba == t.rgba);
+        }
+        for (int i = 0; i < 3; ++i) {
+            CHECK(std::fabs(back.bounds_min[i] - src.bounds_min[i]) < 1e-4f);
+            CHECK(std::fabs(back.bounds_max[i] - src.bounds_max[i]) < 1e-4f);
+        }
+    }
+}
+
 TEST(mod_wheel_disc_shop) {
     Disc* disc = any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
