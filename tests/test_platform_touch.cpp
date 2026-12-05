@@ -2296,3 +2296,33 @@ TEST(touch_photo_menu_focus_roll) {
     CHECK(!t.action_held(TouchAction::ShutterNext));
     CHECK(!action(TouchAction::ShutterNext));
 }
+
+TEST(touch_driving_top_row_apart) {
+    TouchControls t;
+    t.set_layout(TouchLayout::Driving);
+    const auto by_key = [&](std::string_view key) -> const Widget* {
+        for (const Widget& w : t.widgets())
+            if (key == w.key) return &w;
+        return nullptr;
+    };
+    const Widget* pause = by_key("drive.pause");
+    const Widget* cam = by_key("drive.camera");
+    CHECK(pause && cam);
+    if (!pause || !cam) return;
+    // Their touch areas (1.2 x the radius) are apart: a tap at the camera's near edge changes the view
+    // and never pauses.
+    CHECK(cam->x - cam->w * 1.2f > pause->x + pause->w * 1.2f);
+    const float edge = cam->x - cam->w * 1.2f + 0.5f;
+    CHECK(t.finger_down(1, edge, cam->y, 1.0f));
+    t.update(0.016, 0);
+    CHECK(t.pad().down(PadButton::R1) && !t.pad().down(PadButton::Start));
+    t.finger_up(1);
+    t.update(0.016, 0);
+    // A tap that misses the camera by a third of its radius (a finger's width off) still doesn't pause.
+    const float miss = cam->x - cam->w * 1.2f - cam->w / 3;
+    t.finger_down(2, miss, cam->y, 1.0f);
+    t.update(0.016, 0);
+    CHECK(!t.pad().down(PadButton::Start) && !t.pad().down(PadButton::R1));
+    t.finger_up(2);
+    t.update(0.016, 0);
+}

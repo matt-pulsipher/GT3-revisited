@@ -368,12 +368,15 @@ void TouchControls::build_layout() {
         rev.no_slide = true;
         add(rev, "drive.reverse");
 
-        const float sr = 15 * s;
+        // The top row: pause in the middle, the camera right of it, the song buttons left of it. Each
+        // button's touch area is a full gap clear of its neighbor's, so a tap at the camera's or a song
+        // button's near edge never pauses the race.
+        const float sr = 15 * s, step = 2 * sr * kHitScale + kGap;
         add(button(cx_mid, mT + sr, sr, PadButton::Start, "||"), "drive.pause");
-        add(button(cx_mid + 2.6f * sr, mT + sr, sr, PadButton::R1, "CAM"), "drive.camera");
+        add(button(cx_mid + step, mT + sr, sr, PadButton::R1, "CAM"), "drive.camera");
         // Ours: the song buttons, left of the pause button as the camera is right of it.
         for (TouchAction act : {TouchAction::PreviousSong, TouchAction::NextSong}) {
-            Widget w = button(cx_mid - (act == TouchAction::PreviousSong ? 5.4f : 2.8f) * sr, mT + sr, sr,
+            Widget w = button(cx_mid - (act == TouchAction::PreviousSong ? 2 : 1) * step, mT + sr, sr,
                               PadButton::Start, "");
             w.kind = Widget::Kind::Action;
             w.action = act;
