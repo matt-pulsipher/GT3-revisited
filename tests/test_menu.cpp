@@ -325,7 +325,7 @@ TEST(menu_canvas_blur) {
         CHECK(edge > 20 && edge < 235 && before > edge && before < 255);
         CHECK(alpha(at(320, 100)) == 255);
         CHECK(gray(at(323, 100)) == 0);
-        // Down, twice as far (the original's 224-line field: up to 3.5 menu pixels).
+        // Down, twice as far (the original's 640 x 224 frame drawn at 448 lines: up to 3.5 menu pixels).
         CHECK(gray(at(100, 226)) > 20 && gray(at(100, 226)) < 235);
         CHECK(gray(at(100, 231)) == 0);
         // The art after it: red, and its edge as sharp as the page's scaling leaves it.

@@ -112,8 +112,8 @@ void MenuCanvas::blur(SDL_Renderer* r, float radius) {
     whole(blur_);
     SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
     SDL_RenderClear(r);
-    // The original's frame is a 224-line field shown on 448: its y offsets, in the field's lines, are
-    // twice as many menu pixels (measured in PCSX2: radius 2 blurs as 2 across and 4 down).
+    // The original's frame is a 640 x 224 buffer drawn at 448 lines, and its blur is stronger down:
+    // in PCSX2 radius 2 fits as 4 menu pixels down and 2 to 3 across (menus §5). Here: 2 x down.
     for (const auto& o : kOffsets) {
         const SDL_FRect d{o[0] * radius, o[1] * radius * 2.0f, kMenuWidth, kMenuHeight}; // (y down, as the GS's)
         SDL_RenderTexture(r, src, nullptr, &d);

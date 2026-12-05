@@ -394,14 +394,16 @@ Implementation map: `menu/flow/menu_set.*` (loading), `menu/flow/menu_controller
   alpha 1/8 (0x2527E8), shifted by the radius (+0x38 x, +0x3C y) times the offset table at
   0x3372B0: (−0.875, 0.875), (−0.625, −0.375), (−0.375, 0.375), (−0.125, −0.875),
   (0.125, −0.125), (0.375, 0.625), (0.625, −0.625), (0.875, 0.125); then draws the buffer back
-  over the frame. The frame is a 224-line field shown on 448 lines (its descriptor 0x2F4CB8:
-  640 x 224, the line-doubling flag +0x34 set), and the blur measures 2 menu pixels across but
-  4 down: in PCSX2, the frame before and the frame after writing the radius (+0x38 / +0x3C, the
-  live object's 2.0) fit 8 copies shifted by (2, 4) x the table, not (2, 2). The car page's
-  scripts ramp the radius at 4 a second for 0.5 s (in 0x30AE50, out 0x30AEE0). Its depth is that of the page's car object (+0x3ADC, made with the `car`
-  item, depth 5) + 0.5 (fn_0010C028), so items above it stay sharp. Only two pages make
-  one: `ar/select_car` (fn_0010B510) and `ar/select_compulsory` (fn_001045D0); no menu file
-  can (no factory name). Reproduced: `MenuCanvas::blur`, the car page draw list's
+  over the frame. The frame is a 640 x 224 buffer drawn at 448 lines (its descriptor 0x2F4CB8:
+  640 x 224, the line-doubling flag +0x34 set), and the blur is stronger down than across: in
+  PCSX2, the last frame before the blur and the first after it (the radius +0x38 / +0x3C
+  written, the live object's 2.0) fit the 8 copies with a radius of 4 menu pixels down and 2
+  to 3 across (2 to 2.5 on the still background; the car turns between the frames), not 2 by 2.
+  The car page's scripts hold 4 and 0.5 (in 0x30AE50, out 0x30AEE0): read as 4 a second for
+  0.5 s, which the live 2.0 bears out. Its depth is that of an object the page makes with its
+  `car` item (+0x3ADC; the `car` element's depth is 5) + 0.5 (fn_0010C028; the live object's
+  5.5), so items above it stay sharp. Only two pages make one: `ar/select_car` (fn_0010B510)
+  and `ar/select_compulsory` (fn_001045D0); no menu file can (no factory name). Reproduced: `MenuCanvas::blur`, the car page draw list's
   `ElementDraw::Kind::Blur` (§9). DecayItem: 90-frame fade-out on dismiss. (Not
   reproduced.)
 
