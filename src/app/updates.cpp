@@ -56,14 +56,12 @@ void Updates::startup(App& app, bool network) {
     if (!web_url(url_)) url_.clear();
     checked_ = cfg.get("online", "update_checked").value_or("");
     launcher_ = platform::launcher_installed();
-    if (launcher_) LOG_INFO("Started by a launcher (RECOMPLAUNCHER=1): no update check, the launcher installs updates");
+    if (launcher_) LOG_INFO("Started by a launcher (RECOMPLAUNCHER=1): it installs updates; only an update online play needs is shown");
     update_due(); // the cached answer may already call for the prompt
-    if (network && enabled(app) && !launcher_) start(app);
+    if (network && enabled(app)) start(app);
 }
 
-void Updates::check_now(App& app) {
-    if (!launcher_) start(app);
-}
+void Updates::check_now(App& app) { start(app); }
 
 void Updates::start(App& app) {
     std::string server = app.config().get("online", "server").value_or(kDefaultServer);
@@ -99,7 +97,7 @@ void Updates::poll(App& app) {
 void Updates::update_due() {
     const net::GameVersion& ours = net::this_game_version();
     net::GameVersion v = net::prompt_version(latest_, min_online_);
-    startup_due_ = !launcher_ && net::show_startup_prompt(ours, latest_, min_online_, dismissed_) &&
+    startup_due_ = net::show_startup_prompt(ours, latest_, min_online_, dismissed_, launcher_) &&
                    (!shown_.known() || net::compare_core(v, shown_) > 0);
 }
 
@@ -117,15 +115,13 @@ bool Updates::available() const { return net::update_available(net::this_game_ve
 bool Updates::required() const { return !net::meets_minimum(net::this_game_version(), min_online_); }
 
 net::UpdatePrompt Updates::prompt() const {
-    const net::UpdatePrompt p = net::update_prompt(net::this_game_version(), latest_, min_online_);
     // Under a launcher only the relay's minimum for online play is shown, never a newer release.
-    return launcher_ && p == net::UpdatePrompt::Available ? net::UpdatePrompt::None : p;
+    return net::update_prompt(net::this_game_version(), latest_, min_online_, launcher_);
 }
 
 net::UpdateLinks Updates::links() const { return net::update_links(url_, net::this_release_asset()); }
 
 std::string Updates::status_text() const {
-    if (launcher_) return "Installed by the launcher";
     switch (state_) {
     case State::Checking: return "Checking...";
     case State::Failed:
@@ -133,6 +129,8 @@ std::string Updates::status_text() const {
     default: break;
     }
     if (!known()) return checked_.empty() ? "Not checked yet" : "The server announces no release";
+    if (launcher_) // the launcher installs releases: only what online play needs
+        return required() ? "Update required to play online: version " + min_online_.number() : "Up to date for online play";
     if (required()) return "Update required to play online: version " + latest_.number();
     if (available()) return "Version " + latest_.number() + " is available";
     return "Up to date";
@@ -227,7 +225,7 @@ void Updates::dialog_update(App& app) {
         if (!held) dialog_.wait_release = false;
         return;
     }
-    const bool notes = !links().notes.empty() && links().notes != links().download;
+    const bool notes = !launcher_ && !links().notes.empty() && links().notes != links().download;
     const int first = launcher_ ? 1 : 0; // under a launcher: no Download update, only OK
     if (int h = m.horizontal(); h && dialog_.focus < 2) dialog_.focus = h > 0 ? 1 : first;
     if (int v = m.vertical()) dialog_.focus = v > 0 && notes ? 2 : v < 0 && dialog_.focus == 2 ? first : dialog_.focus;
@@ -281,7 +279,7 @@ void Updates::dialog_render(Ui& ui) {
                                  ". Offline play is not affected."
                            : "GT3 Revisited " + latest_.number() + " is available. You have " + ours + ".";
     net::UpdateLinks l = links();
-    const bool notes = !l.notes.empty() && l.notes != l.download;
+    const bool notes = !launcher_ && !l.notes.empty() && l.notes != l.download; // none under a launcher
 
     ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 160}); // modal: the screen behind dims
     const float w = std::floor(std::min(ui.width() - 32, touch ? 440.0f : 340.0f));

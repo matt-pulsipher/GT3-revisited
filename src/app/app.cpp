@@ -355,7 +355,8 @@ bool App::init(int argc, char** argv) {
     discord_status().startup(*this, !scripted || (dc && *dc == '1'));
     // The update check (README "Online"; [online] update_check): in the background, never waited for.
     // --shot and windowless runs use only the cached answer (no traffic to a live server) unless
-    // GT3R_UPDATE_CHECK=1. Under a launcher that installs updates (RECOMPLAUNCHER=1) it never runs.
+    // GT3R_UPDATE_CHECK=1. Under a launcher that installs updates (RECOMPLAUNCHER=1) it runs the same, and
+    // only an update online play needs is shown.
     const char* uc = SDL_getenv("GT3R_UPDATE_CHECK");
     updates().startup(*this, !scripted || (uc && *uc == '1'));
     reset_dynamic_scale();

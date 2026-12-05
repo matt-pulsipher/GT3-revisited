@@ -18,15 +18,18 @@
 namespace gt3r::net {
 
 // Which update dialog applies (docs/dev/ONLINE.md "Versions and updates"): Required when this
-// game is below min_online (no relay sessions), Available when a newer release exists.
+// game is below min_online (no relay sessions), Available when a newer release exists. `launcher`:
+// started by a launcher that installs updates itself (RECOMPLAUNCHER=1, platform/launcher.h), which
+// hears only of Required, never of a newer release online play doesn't need.
 enum class UpdatePrompt : u8 { None, Available, Required };
-UpdatePrompt update_prompt(const GameVersion& ours, const GameVersion& latest, const GameVersion& min_online);
+UpdatePrompt update_prompt(const GameVersion& ours, const GameVersion& latest, const GameVersion& min_online,
+                           bool launcher = false);
 // The release a prompt is about: latest (min_online when the server names no latest).
 GameVersion prompt_version(const GameVersion& latest, const GameVersion& min_online);
 // The prompt at startup (or when a check answers), shown once per release: unless the player
 // chose Later for this release or a newer one (`dismissed`, 0.0.0: never).
 bool show_startup_prompt(const GameVersion& ours, const GameVersion& latest, const GameVersion& min_online,
-                         const GameVersion& dismissed);
+                         const GameVersion& dismissed, bool launcher = false);
 
 // Release downloads (docs/dev/ONLINE.md "Versions and updates"). Each GitHub Release carries
 // copies of its packages under stable names, so ".../releases/latest/download/<name>" is always

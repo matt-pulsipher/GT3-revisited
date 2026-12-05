@@ -326,8 +326,8 @@ Every desktop package also has `recomplauncher.json` at its top, beside `gt3r.ex
 that installs and updates the game from these releases reads it: which program starts the game, how
 the disc image is passed (`gt3r <disc image>`), the discs' serials, and the save folders under its
 data folder. Its format is `docs/recomplauncher.schema.json` in `elripalda/RecompLauncher`; under that
-launcher the game keeps all its data in `RECOMPLAUNCHER_DATA` and checks for no updates (README,
-"Started from a launcher"). Change the file when the program's name, its command line, the supported
+launcher the game keeps all its data in `RECOMPLAUNCHER_DATA` and shows only updates online play
+needs (README, "Started from a launcher"). Change the file when the program's name, its command line, the supported
 discs or the save folders change.
 
 CI jobs `package`, `package-android` and `package-quest` build these on `v*` tags and manual

@@ -247,8 +247,8 @@ in another folder of your choice ([Saves](#saves)).
 data folder of its own (the `RECOMPLAUNCHER_DATA` variable) gets all of it:
 settings, saves, replays, screenshots, logs and mods go there, with caches in
 its `cache/` folder, instead of the folders above or a `portable.ini` folder.
-Such a launcher installs updates itself, so the game doesn't check for them
-([Updates](#online)). A release package says how to start the game from one in
+Such a launcher installs updates itself, so the game only tells you when online
+play needs a newer version ([Updates](#online)). A release package says how to start the game from one in
 `recomplauncher.json`, beside the program.
 
 | In the folder | |
@@ -460,10 +460,11 @@ players, each on their own machine, with CPU cars up to 32 cars in all:
     startup", or `[online] update_check = off`). **Check now** there asks on
     demand; **Download update** and **Release notes** are there too.
   - Started from a launcher that installs updates itself (it sets
-    `RECOMPLAUNCHER=1`), the game never checks and never offers a download:
-    Settings → General says "Installed by the launcher". When the relay server
-    needs a newer version for online play, Online battle still says so, with
-    an **OK** button; update from the launcher.
+    `RECOMPLAUNCHER=1`), the startup check still runs, but only "Update
+    required to play online" is ever shown, with an **OK** button: update from
+    the launcher. A newer release that online play doesn't need shows nothing.
+    Settings → General calls the check **Online version check** and has no
+    **Download update** or **Release notes**.
 
 How it works, and how to run your own relay: [ONLINE](docs/dev/ONLINE.md).
 
