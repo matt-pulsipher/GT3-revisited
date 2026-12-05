@@ -218,8 +218,9 @@ public:
 //   frames, 2 s fly-in then the loop), the word (GOLD / SILVER / BRONZE, sw_20 x 1.25 at
 //   (320, 336), alpha over ~31 frames, shadowed) and the time ((320, 112), over 60 frames);
 //   a 300-frame hold, then 300 frames that confirm (Circle / Cross) can skip.
-//   No medal (slower than bronze / FAIL): after 60 frames a bluish wash (alpha 0 -> 0.5
-//   over 30 frames) and the text in two copies 30 px above / below y 224 that merge over
+//   No medal (slower than bronze / FAIL): after 60 frames a wash of (160, 160, 255) subtracted
+//   from the frame (blend 0x42; alpha 0 -> 0x40 of 0x80 over 30 frames: darker, the blue gone
+//   first) and the text in two copies 30 px above / below y 224 that merge over
 //   ~31 frames (the time at y 140 for TIME EXPIRED); a 300-frame hold, then 48 frames
 //   (licence) or 240 confirm-skippable frames (time trial).
 class LicenseResultOverlay {
@@ -255,8 +256,8 @@ public:
 //   drops the step's low bits in the alignment), and the message is done (+1, no longer drawn).
 //   SimpleExamDisplay::vf23 sub 3: then 240 steps or a confirm (pad bit 0x40) and the display's stage 3, the next
 //   step event 1: the race ends. So the message is up for 302 steps (5 s) and the race ends 4 s after it has gone.
-//   SimpleExamMessages::vf5 draws, while the message is up, the bluish wash (160, 160, 255) with alpha
-//   (int(fade x 128) & 0xFF) >> 1 in the GS's 0x80 units (half at most) over the screen, and the text in `sw_20` at
+//   SimpleExamMessages::vf5 draws, while the message is up, the wash (160, 160, 255) with alpha
+//   (int(fade x 128) & 0xFF) >> 1 in the GS's 0x80 units (half at most), subtracted from the screen (blend 0x42), and the text in `sw_20` at
 //   1.5 x 1.5, (160, 192, 64) with alpha int(fade x 128) & 0xFF, in two copies at y 224 + s and 224 - s,
 //   s = int((1 - fade) x 30) (in doubles, toward zero), centred on x 320: the copies meet as it fades in and part again
 //   as it fades out. In the game's wide mode (16:9) the text's x scale is 0.75 (it keeps its 4:3 shape on the

@@ -555,16 +555,15 @@ then `M.vf9(type = -1, ...)` with
   sub 3: wait 48 frames, S = 5.
 The `M` state machine runs as above with type -1: no jingle in state 1 (the BGM 0x20 "fail" jingle was
 posted at S = 3), counter stays -1 so state 2 passes at once, state 3 about 31 frames, state 4 300 frames.
-Fail drawing (vf5): bluish wash colour (160,160,255) with alpha `u8(t1*256) >> 1` in blend mode 0x42
-over the full screen, then the string with the same font at a vertical split: two copies at
+Fail drawing (vf5, 0x18BA48): the wash colour (160,160,255) with alpha `(int(t1 x 128) & 0xFF) >> 1` (0 -> 0x40)
+in blend mode 0x42 over the full screen, then the string with the same font at a vertical split: two copies at
 y = 224 - s and y = 224 + s, s = int((1 - t2) * 30), converging to y = 224 (centre of the 448 screen)
-over the ~31 frames of state 3; text colour (160,192,64) = word 0x40C0A0, alpha `u8(t2 * 256)`; time line
-(if enabled) at y = 140 (0x8C). Arithmetic quirk [C]: `fixunssfsi(256.0) & 0xFF = 0`, and the ramp
-code stores exactly t1 = 1.0 / t2 = 1.0 when it completes, so by the arithmetic both the wash alpha
-(`>> 1`, 0..127 before) and the text alpha (0..255 before; the fail text alpha exceeds the GS 0x80
-"1.0" from t2 = 0.5 on) drop to 0 at the end of the ramp. Blend mode id 0x42 (the transitions' too,
-§C1) is the GS's subtractive ALPHA setting; the visual result of the alpha values above 0x80 is [I].
-Reimplementation hint: wash alpha rises to ~0.5 and text alpha to 1.0, and keep them there (a wrap to 0 looks like an original bug).
+over the ~31 frames of state 3; text colour (160,192,64) = word 0x40C0A0, alpha `int(t2 x 128) & 0xFF` (0 -> 0x80);
+time line (if enabled) at y = 140 (0x8C). Both scales are 128.0 (f32 0x43000000), so neither alpha wraps when the
+ramp stores exactly 1.0: the wash holds at 0x40 and the text at 0x80. Blend mode 0x42 is the GS ALPHA register
+(A = 0, B = Cs, C = As, D = Cd): frame - colour x alpha / 0x80, clamped at 0. The wash is subtracted, not mixed:
+(80, 80, 127) comes off the picture, so the blacks go black and what is left has a green-yellow cast (the blue
+goes first). Ours: `LicenseResultOverlay::draw_fail` (issue 599).
 Note this differs from `docs/dev/RACE.md` "NO PRIZE": the original shows "Time Over" (slower than
 bronze) or "Disqualified" (fail), with no medal model and no medal word.
 

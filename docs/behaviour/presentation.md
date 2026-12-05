@@ -147,8 +147,8 @@ Measured with a scratch program over the engine's constants: gold ends at frame
 | Frame | What happens |
 |---|---|
 | 0 | the fail jingle (§M2) |
-| 60 .. 90 | a (160, 160, 255) wash rising to about 50 % alpha |
-| 90 .. 121 | the text in (160, 192, 64), two copies 30 units above and below y 224 that merge (offset floor((1 - t) x 30)), alpha reaching full half-way |
+| 60 .. 90 | a (160, 160, 255) wash taken off the picture, rising to half strength |
+| 90 .. 121 | the text in (160, 192, 64), two copies 30 units above and below y 224 that merge (offset floor((1 - t) x 30)), fading in |
 | 90 .. 150 | TIME EXPIRED only: the time fades in at (320, 140) |
 | 121 .. 421 | hold |
 | 421 .. 469 | 48 more frames; the license presentation cannot be skipped |
@@ -157,7 +157,9 @@ The text comes from `text/realtime.dat`: `RACEDISPLAY_ExamTimeOver` ("TIME
 EXPIRED", with the judged time) for a run slower than bronze, and
 `RACEDISPLAY_ExamFail` ("FAIL", no time line) for a run that left the course or
 hit hard (`race::license_outcome`; tests `race_license_outcome`,
-`exact_game_licence_over_the_times`). The wash rises to half alpha and stays there.
+`exact_game_licence_over_the_times`). The wash is subtracted from the picture rather than mixed into it: half the
+colour, (80, 80, 127), comes off every pixel, so the blacks go black and what is left takes a dark
+green-yellow cast, the blue going first. It covers the HUD too, rises over 30 frames and stays.
 
 A time-trial FAIL (§B7) uses the same wash and text (`RACEDISPLAY_TimeTrialFail`)
 with no time line, then 240 frames that Circle or Cross can skip: from frame 421 to 661.
