@@ -332,6 +332,22 @@ TEST(menu_canvas_blur) {
         CHECK(close_rgb(at(510, 110), 0xFF0000FFu, 2));
         CHECK(gray(at(495, 110)) == 0);
     }
+    // Over the larger picture the blur fades in with the radius: at a small radius a model's line one
+    // picture pixel wide keeps most of its brightness (the 640 x 448 result alone halves it).
+    {
+        MenuCanvas canvas;
+        SDL_SetRenderTarget(r, page);
+        canvas.begin(r, page, 1280, 896);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+        SDL_RenderClear(r);
+        canvas.model_begin(r);
+        fill(r, SDL_BLENDMODE_NONE, {201, 0, 1, 896}, 255, 255, 255, 255);
+        canvas.model_end(r);
+        canvas.blur(r, 0.2f);
+        canvas.end(r);
+        SDL_SetRenderTarget(r, canvas.shown(page));
+        CHECK(gray(target_pixel(r, 201, 400)) > 200);
+    }
     SDL_DestroyTexture(page);
     SDL_DestroyRenderer(r);
     SDL_DestroySurface(surface);

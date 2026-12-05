@@ -2,6 +2,8 @@
 
 #include "menu/menu_scene.h"
 
+#include <algorithm>
+
 namespace gt3r::menu {
 
 void MenuCanvas::release() {
@@ -119,10 +121,19 @@ void MenuCanvas::blur(SDL_Renderer* r, float radius) {
     SDL_SetTextureScaleMode(src, old_scale);
     SDL_SetTextureBlendMode(src, old_blend);
     SDL_SetTextureAlphaModFloat(src, old_alpha);
-    // Back over what it blurred.
+    // Back over what it blurred. Over the larger picture the 640 x 448 result also costs the model
+    // its screen-resolution detail, so it fades in with the radius (fully there at Blur2D's 2):
+    // the sharp car softens as the blur grows instead of dropping to the page's size in one frame.
     SDL_SetRenderTarget(r, src);
     whole(src);
+    const float weight = src == page_ ? 1.0f : std::min(1.0f, radius / 2.0f);
+    if (weight < 1.0f) {
+        SDL_SetTextureBlendMode(blur_, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureAlphaModFloat(blur_, weight);
+    }
     SDL_RenderTexture(r, blur_, nullptr, nullptr);
+    SDL_SetTextureBlendMode(blur_, SDL_BLENDMODE_NONE);
+    SDL_SetTextureAlphaModFloat(blur_, 1.0f);
     // The art after it: on the page, or on a fresh layer over the picture.
     if (drawn_) model_end(r);
 }
