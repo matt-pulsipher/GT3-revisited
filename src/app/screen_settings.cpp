@@ -1430,6 +1430,31 @@ private:
                            a->save_config();
                        });
             }
+#if !GT3R_XR
+            if (!platform::is_mobile()) {
+                using MS = InputManager::MouseSteering;
+                const MS ms = in.mouse_steering(p);
+                choice("Mouse steering",
+                       "Races. The mouse steers like a wheel: the cursor's place across the window, its middle "
+                       "straight ahead. Steer + pedals: the left button accelerates, the right one brakes. Adds "
+                       "to the race controls in use.",
+                       {"Off", "Steer", "Steer + pedals"}, int(ms), [a, p](int i) {
+                           a->input().set_mouse_steering(p, MS(i));
+                           a->save_config();
+                       });
+                if (ms != MS::Off) {
+                    const float w = in.mouse_steering_width(p);
+                    slider("Mouse steering width",
+                           "How much of the window's width the mouse moves across from full lock left to full "
+                           "lock right. Smaller: quicker steering.",
+                           w, InputManager::kMouseWidthMin, InputManager::kMouseWidthMax, 0.05f, percent(w),
+                           [a, p](float v) {
+                               a->input().set_mouse_steering_width(p, v);
+                               a->save_config();
+                           });
+                }
+            }
+#endif
             binding_rows(app, p);
         }
     }

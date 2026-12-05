@@ -236,6 +236,19 @@ public:
     static constexpr float kSteeringDeadzoneMax = 0.3f;
     float steering_deadzone(int player) const { return steering_deadzone(players_[player]); }
     void set_steering_deadzone(int player, float deadzone);
+    // Ours, computers only: [playerN] mouse_steering steers races with the mouse, as a wheel, by where
+    // the cursor is across the game's window (its middle is straight ahead): `off` (the default),
+    // `steer`, or `pedals` (steer, and the left button accelerates, the right one brakes). It adds to
+    // the race controls in use, whatever the layout; the menus never read it. [playerN]
+    // mouse_steering_width: the part of the window's width from full lock left to full lock right
+    // (0.1..1, default 0.5). The `mouse.x` / `mouse.y` sources read the same place.
+    enum class MouseSteering : u8 { Off, Steer, Pedals };
+    static constexpr float kMouseWidthMin = 0.1f, kMouseWidthMax = 1.0f;
+    MouseSteering mouse_steering(int player) const { return players_[player].mouse_steering; }
+    void set_mouse_steering(int player, MouseSteering m);
+    float mouse_steering_width(int player) const { return players_[player].mouse_width; }
+    void set_mouse_steering_width(int player, float width);
+    bool any_mouse_steering() const; // a player steers with the mouse (App keeps its cursor in view)
     // [playerN] controller: "auto" (pick_auto_device), part of a device name (any device,
     // whatever its type), or kKeyboardOnly. Reassigns devices.
     static constexpr const char* kKeyboardOnly = "keyboard";
@@ -333,6 +346,10 @@ private:
         std::string rumble_mode = "auto"; // [playerN] rumble
         float steering_curve = 1.0f, wheel_steering_curve = 1.0f; // [playerN]
         float steering_deadzone = kStickDeadzone, wheel_steering_deadzone = 0.0f; // [playerN]
+        MouseSteering mouse_steering = MouseSteering::Off; // [playerN] mouse_steering
+        float mouse_width = 0.5f;                          // [playerN] mouse_steering_width
+        Profile mouse;                                     // its race bindings (refresh)
+        std::vector<float> mouse_ramps;                    // parallel to them
         SDL_JoystickID device = 0; // 0 = none
         DeviceKind kind = DeviceKind::Keyboard; // of `device` (assign_devices)
         PlayerBindings bindings;
@@ -392,6 +409,7 @@ private:
     void add_chord_input(const InputSource& s);
     void update_chord_capture();
     void update_tilt(Player& p, const Device* dev, double dt);
+    void update_mouse(); // mouse_axis_: where the cursor is in the focused window
     // SDL trigger axis bound to a pedal (Square the brake, Cross the throttle), or -1.
     int pedal_trigger(const Player& p, PadButton pedal) const;
     void vibrate_phone(float strength);       // 0 stops it
@@ -408,6 +426,7 @@ private:
     double time_ = 0;
     bool phone_vibration_ = false;
     bool background_ = false;      // [input] background
+    std::optional<float> mouse_axis_[2]; // the `mouse.x` / `mouse.y` sources; none without the window's focus
     bool xbox_rawinput_ = true;    // [input] xbox_driver
     bool background_held_ = false; // hold_background()
     Uint64 rumble_resend_at_ = 0;  // SDL_GetTicks() of window_focus_gained's second round (0: none)

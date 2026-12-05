@@ -1129,6 +1129,7 @@ bool SDLCALL App::on_event_filter(void* app, SDL_Event* e) {
 
 void App::idle_cursor(Uint64 now) {
     if (platform::is_mobile() || cursor_hidden_ || windowless_) return; // phones and tablets: no cursor
+    if (input_ && input_->any_mouse_steering()) return; // the cursor shows where the mouse steers
     if (mouse_used_ns_ == 0) mouse_used_ns_ = now;
     if (now - mouse_used_ns_ < 2'000'000'000) return; // 2 s
     SDL_HideCursor();
