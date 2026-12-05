@@ -12,14 +12,19 @@
 //     the name in the menu font, the mod's logo);
 //   - the garage's wheel page (hm/hm_wheel) gets every mod wheel's tile, so a bought one shows.
 //
+// A wheel without a picture whose menus' rim is the disc's own (a car's stock wheels,
+// game/data/wheel_export.h) shows that rim's own picture, its texture (a front view of the rim).
+//
 // Every picture is the mod's own; nothing from the disc is copied into mods.
 
 #include "base/log.h"
 #include "game/gt_mode_mods.h"
 #include "menu/flow/menu_set.h"
+#include "formats/model/wheel_model.h"
 #include "vfs/mod_wheels.h"
 
 #include <algorithm>
+#include <optional>
 #include <map>
 
 namespace gt3r::game {
@@ -78,6 +83,45 @@ Element* find_element(Layer& l, const std::string& name) {
     for (Element& e : l.elements)
         if (e.name == name) return &e;
     return nullptr;
+}
+
+// The tile of a wheel whose menus' rim is the disc's: the rim's biggest texture, a front view of
+// it, at the tiles' 52 x 52, added to `scene`; -1 when there is none.
+int disc_rim_tile(const menu::flow::FileReader& read, MenuScene& scene, const ModWheelDef& w) {
+    if (disc_rim(w.menu_file()).empty()) return -1;
+    std::optional<Bytes> rim = read("menu/wheel/" + w.label); // (the Vfs serves it, reshaped or not)
+    if (!rim) return -1;
+    scene::Model m;
+    try {
+        m = load_wheel_model(*rim, {}, w.label);
+    } catch (const std::exception& e) {
+        LOG_WARN("mod wheels: %s: %s", w.label.c_str(), e.what());
+        return -1;
+    }
+    const scene::Texture* best = nullptr;
+    for (const scene::Texture& t : m.textures)
+        if (t.width && t.height && t.rgba.size() >= size_t(t.width) * t.height &&
+            (!best || t.width * t.height > best->width * best->height))
+            best = &t;
+    if (!best) return -1;
+    constexpr u32 kTile = 52;
+    menu::MenuImage img;
+    img.width = img.height = kTile;
+    img.rgba.resize(size_t(kTile) * kTile);
+    const std::vector<u32>& src = best->rgba;
+    for (u32 y = 0; y < kTile; ++y) // (each tile texel: the mean of the texels it covers)
+        for (u32 x = 0; x < kTile; ++x) {
+            const u32 x0 = x * best->width / kTile, x1 = std::max(x0 + 1, (x + 1) * best->width / kTile);
+            const u32 y0 = y * best->height / kTile, y1 = std::max(y0 + 1, (y + 1) * best->height / kTile);
+            u32 sum[4] = {}, n = 0;
+            for (u32 sy = y0; sy < y1; ++sy)
+                for (u32 sx = x0; sx < x1; ++sx, ++n)
+                    for (int c = 0; c < 4; ++c) sum[c] += src[size_t(sy) * best->width + sx] >> (8 * c) & 0xFF;
+            u32 v = 0;
+            for (int c = 0; c < 4; ++c) v |= (sum[c] / n) << (8 * c);
+            img.rgba[size_t(y) * kTile + x] = v;
+        }
+    return int(scene.add_image(std::move(img)));
 }
 
 } // namespace
@@ -152,9 +196,17 @@ void patch_wheel_flow(const menu::flow::FileReader& read, MblFile& mbl) {
     }
 }
 
-void patch_wheel_layout(const menu::flow::FileReader&, MenuScene& scene, const MblFile& mbl) {
+void patch_wheel_layout(const menu::flow::FileReader& read, MenuScene& scene, const MblFile& mbl) {
     const WheelPlan& p = plan();
     if (p.wheels.empty()) return;
+    // A wheel's tile: its picture, else its disc rim's own (made once per scene).
+    std::map<std::string, int> rim_tiles;
+    auto tile_picture = [&](const ModWheelDef& w) {
+        if (!w.picture.empty()) return add_picture(scene, w.picture);
+        auto it = rim_tiles.find(w.label);
+        if (it == rim_tiles.end()) it = rim_tiles.emplace(w.label, disc_rim_tile(read, scene, w)).first;
+        return it->second;
+    };
     // A page's first wheel: its item and its tile in the hidden layer.
     struct Template {
         std::optional<Element> item, tile;
@@ -211,7 +263,7 @@ void patch_wheel_layout(const menu::flow::FileReader&, MenuScene& scene, const M
             pg->items.push_back(std::move(it));
             Element tile = *t.tile;
             tile.name = w->label;
-            set_picture(tile, add_picture(scene, w->picture));
+            set_picture(tile, tile_picture(*w));
             hidden->elements.push_back(std::move(tile));
         }
     }
@@ -265,7 +317,7 @@ void patch_wheel_layout(const menu::flow::FileReader&, MenuScene& scene, const M
                     if (find_element(*hidden, w.label)) continue;
                     Element tile = tmpl;
                     tile.name = w.label;
-                    set_picture(tile, add_picture(scene, w.picture));
+                    set_picture(tile, tile_picture(w));
                     hidden->elements.push_back(std::move(tile));
                 }
             }

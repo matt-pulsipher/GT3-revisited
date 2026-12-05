@@ -28,6 +28,11 @@ std::string normalize_vfs_path(std::string_view path) {
 
 Vfs::Vfs(Volume* base) : base_(base) {}
 
+void Vfs::set_wheel_dirs(WheelDirs dirs) {
+    wheel_dirs_ = std::move(dirs);
+    rebuild_index();
+}
+
 std::vector<std::string> list_host_dir(const std::string& dir) {
     std::vector<std::string> out;
     SDL_EnumerateDirectory(
@@ -158,14 +163,15 @@ void Vfs::rebuild_index() {
     // shop would list it twice); one two mods give is the higher priority's.
     wheels_.clear();
     rims_.clear();
+    const std::string& race_dir = wheel_dirs_.race;
     for (const ModInfo& m : mods_) {
         if (!m.active()) continue;
         for (const std::string& f : m.wheels) {
             ModWheelDef d = load_mod_wheel(f, m.id, m.root);
-            if (d.error.empty() && base_ && base_->find("wheel/" + d.label))
+            if (d.error.empty() && base_ && base_->find(race_dir + d.label))
                 d.error = "label " + d.label + " is a wheel of the disc";
             for (const std::string* r : {&d.model, &d.menu, &d.race})
-                if (const std::string w = disc_rim(*r); d.error.empty() && !w.empty() && !exists("wheel/" + w))
+                if (const std::string w = disc_rim(*r); d.error.empty() && !w.empty() && !exists(race_dir + w))
                     d.error = "the disc has no wheel " + w;
             wheels_.push_back(std::move(d));
         }
@@ -179,8 +185,9 @@ void Vfs::rebuild_index() {
                 break;
             }
         if (!d.error.empty()) continue;
-        for (const char* dir : {"wheel/", "menu/wheel/"}) {
-            const std::string p = dir + d.label, from = *dir == 'w' ? d.race_file() : d.menu_file();
+        for (const std::string* dir : {&wheel_dirs_.race, &wheel_dirs_.menu}) {
+            const bool race = dir == &wheel_dirs_.race;
+            const std::string p = *dir + d.label, from = race ? d.race_file() : d.menu_file();
             override_source_[p] = d.mod_id;
             const std::string w = disc_rim(from);
             if (w.empty() && !d.shape.any()) {
@@ -190,7 +197,7 @@ void Vfs::rebuild_index() {
             ModRim r;
             r.shape = d.shape;
             if (w.empty()) r.host = from;
-            else r.vol = exists(dir + w) ? dir + w : "wheel/" + w; // (a car's own rim has no menus' file)
+            else r.vol = exists(*dir + w) ? *dir + w : race_dir + w; // (a rim with no menus' file: the races')
             rims_[p] = r;
         }
     }

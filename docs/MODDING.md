@@ -252,8 +252,8 @@ models) and `gt3tool course-obj <iso> <vol-path> <outdir> glb`.
 
 A car from one of your discs can be exported whole, as a mod your other discs load: a Gran
 Turismo Concept car in Gran Turismo 3, or a car one GT3 release has and another lacks. On the
-**Car database** screen, **R2** exports the selected car and **L2** every car on the disc. From
-the command line:
+**Car database** screen, **Export car** above the car's tabs (**Start**) exports the chosen car,
+and **Export all** above the list (**R2**) every car on the disc. From the command line:
 
 ```bash
 gt3tool car-export concept.iso r35_gtr_tmv_01 mods/
@@ -710,6 +710,44 @@ races" on. Each setting may be left out (depth 1, dish 0, lip 1: as modelled).
 The Mods screen lists each wheel under its mod, with its maker or why it did
 not load (a missing model, a label the disc already has, a shape out of
 range...).
+
+### Selling a car's stock wheels
+
+Every car comes on rims of its own, which the wheel shop does not sell. On
+the **Car database** screen, **Export wheels to shop** above the car's tabs
+(**Select**) puts the chosen car's stock wheels into the wheel shop of that
+disc; the button then reads **Remove wheels from shop**. The car's
+specifications show whether its stock wheels are at the shop. Cars without
+rims of their own (mod cars) have no such button.
+
+The wheels are sold under the car's maker (a car with no maker: under its
+name), as a maker of the wheel shop's own (a new page at the end of its list
+of makers, the name in the menu font), for
+500 Cr like every wheel; their tile is a picture of the rim. Bought,
+they go on any car as other wheels do. Cars that share a body share their rim,
+so they share one wheel.
+
+It is an ordinary mod wheel, kept in one mod per disc, `mods/wheels_<disc>/`
+(`wheels_us`), whose `mod.ini` says `discs = <disc>`: it is on for that disc
+only. Each car's rim is a file in its `wheels/` folder, named after the rim
+the disc keeps for the car's body model with `_stock` added, the rim being the
+disc's own:
+
+```ini
+; mods/wheels_us/wheels/au0005_stock.ini
+[wheel]
+label = au0005_stock
+brand = Audi
+model = disc:au0005
+for_sale = yes
+```
+
+The label is not the disc rim's own name: a mod wheel's label cannot be one of
+the disc's wheels, and this one tells a bought copy of the rim from a car on its
+stock wheels in saves and replays. Taking the last wheel out removes the mod.
+The file can be edited like any wheel (a `picture`, a `[shape]`), and the mod
+turned off on the Mods screen. Any wheel without a `picture` whose rim is the
+disc's (`disc:`) shows a picture of that rim as its tile.
 
 ## Adding events
 
