@@ -462,6 +462,16 @@ disc there are 151 dealer cars. 124 of them can be bought (no not-for-sale flag)
 not-for-sale flag (car +0xF0 bit 0) is set shows "----" as its price, both on the
 dealer's list and on the dealer's car page.
 
+**Opel and Vauxhall.** The PAL disc has an Opel dealer (Germany) and a Vauxhall dealer (UK)
+with the same three cars: the Speedster / VX220, the Astra Touring Car and the Calibra Touring
+Car, each with its own model, badges and decals. The original shows only the Vauxhall dealer in
+British English and only the Opel dealer in the other languages. Ours shows both in every
+European language, and the world map's maker lines name both (issue 633). The disc's
+French, German, Italian and Spanish layouts hold the TVR icon in the unused Vauxhall button's
+place, so that button borrows its icon from the British English layout. Race opponents,
+arcade car lists, prize cars and licence S-1 still follow the language, as in the original.
+The North American disc has no Vauxhall cars and shows only Opel.
+
 **Paint.** On a dealer car page, Up / Down picks a paint from the car's model list in
 `carcolor.db`. The index resets to 0 whenever the focused car changes, and the car is
 bought in the chosen paint, clamped to the list. Paint names come from

@@ -9,6 +9,7 @@
 
 #include "disc/disc.h"
 #include "game/gt_mode.h"
+#include "game/gt_mode_mods.h"
 #include "game/language_rules.h"
 #include "menu/flow/menu_controller.h"
 #include "menu/flow/menu_set.h"
@@ -79,13 +80,30 @@ TEST(language_prize_car_labels) {
     CHECK(prize_car_label("", Language::US).empty());
 }
 
-// The dealer region pages: British English leaves out "opel", the others "vauxhall".
+// The dealer region pages (issue 633): both the Opel and the Vauxhall dealer in every European
+// language; US English leaves out "vauxhall" (no such cars on the NTSC-U disc).
 TEST(language_dealer_items) {
     for (Language l : kAll) {
-        CHECK(dealer_item_listed("opel", l) == (l != Language::BR));
-        CHECK(dealer_item_listed("vauxhall", l) == (l == Language::BR));
+        CHECK(dealer_item_listed("opel", l));
+        CHECK(dealer_item_listed("vauxhall", l) == (l != Language::US && l != Language::JP));
         CHECK(dealer_item_listed("dealer4", l) && dealer_item_listed("opel_speedster_00", l));
     }
+}
+
+// The world map's maker lines name both dealers in the European languages, in order.
+TEST(language_dealer_map_lines) {
+    CHECK(dealer_map_maker_line("title_ger2", "AUDI BMW Mercedes-Benz RUF Volkswagen", Language::BR) ==
+          "AUDI BMW Mercedes-Benz OPEL RUF Volkswagen");
+    CHECK(dealer_map_maker_line("title_uk2", "ASTON MARTIN JAGUAR LISTER LOTUS TVR", Language::GR) ==
+          "ASTON MARTIN JAGUAR LISTER LOTUS TVR VAUXHALL");
+    // Already named (any case), another line, or not a European language: unchanged.
+    CHECK(dealer_map_maker_line("title_uk2", "ASTON MARTIN JAGUAR LISTER LOTUS TVR VAUXHALL", Language::BR) ==
+          "ASTON MARTIN JAGUAR LISTER LOTUS TVR VAUXHALL");
+    CHECK(dealer_map_maker_line("title_ger2", "AUDI BMW Opel RUF", Language::FR) == "AUDI BMW Opel RUF");
+    CHECK(dealer_map_maker_line("title_fra2", "CITROEN PEUGEOT RENAULT", Language::FR) == "CITROEN PEUGEOT RENAULT");
+    CHECK(dealer_map_maker_line("title_uk2", "ASTON MARTIN JAGUAR LISTER LOTUS TVR", Language::US) ==
+          "ASTON MARTIN JAGUAR LISTER LOTUS TVR");
+    CHECK(dealer_map_maker_line("title_uk2", "", Language::IT) == "VAUXHALL");
 }
 
 // The demonstration file: S-1's "_uk" run in British English only, the plain one when the disc
@@ -298,8 +316,37 @@ TEST(language_rules_disc) {
             std::string names;
             for (const auto& it : ctl.items()) names += it.flow->name + " ";
             std::printf("  %s: %s\n", page, names.c_str());
-            for (const auto& it : ctl.items())
-                CHECK(it.flow->name != (l == Language::BR ? "opel" : "vauxhall"));
+            // PAL: both dealers in every language; NTSC-U: no Vauxhall.
+            bool opel = false, vauxhall = false;
+            for (const auto& it : ctl.items()) opel |= it.flow->name == "opel", vauxhall |= it.flow->name == "vauxhall";
+            if (rd.region == Region::Europe) CHECK(std::string(page) == "cd/cd_ger" ? opel : vauxhall);
+            CHECK(!(vauxhall && l == Language::US));
+        }
+        // PAL, with the layout patches: the world map names both makers, and the UK page's
+        // Vauxhall button shows the Vauxhall icon (British English's) in every language.
+        if (rd.region == Region::Europe) {
+            install_mod_menu_patches();
+            menu::flow::MenuSet patched(menu::flow::vfs_reader(vfs), "gt_mode", text::language_code(l));
+            menu::flow::MenuSet british(menu::flow::vfs_reader(vfs), "gt_mode", "BR");
+            const auto map = patched.page("cd/cd");
+            CHECK(bool(map));
+            std::string lines;
+            if (map)
+                for (const menu::Layer& layer : map.layout().layers)
+                    for (const menu::Element& e : layer.elements)
+                        if (e.text && (e.name == "title_ger2" || e.name == "title_uk2")) lines += e.text->text + "|";
+            std::printf("  cd/cd makers: %s\n", lines.c_str());
+            CHECK(lines.find("OPEL") != std::string::npos && lines.find("VAUXHALL") != std::string::npos);
+            auto icon = [](const menu::flow::MenuSet::PageRef& r) -> const menu::MenuImage* {
+                if (!r) return nullptr;
+                for (const menu::Element& e : r.layout().items)
+                    if (e.name == "vauxhall" && e.image && e.image->image < r.scene->images().size())
+                        return &r.scene->images()[e.image->image];
+                return nullptr;
+            };
+            const menu::MenuImage* mine = icon(patched.page("cd/cd_eng"));
+            const menu::MenuImage* theirs = icon(british.page("cd/cd_eng"));
+            CHECK(mine && theirs && mine->width == theirs->width && mine->rgba == theirs->rgba);
         }
     }
 }
