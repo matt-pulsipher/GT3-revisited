@@ -619,7 +619,11 @@ Limitations").
 Seven flags: dirt tires required and not owned; required license not held;
 (unused); drivetrain; car not in the regulation list; aspiration; car
 class. "Tuned" (0x2362B8, the same in PAL and NTSC-J) = the car record is
-missing, or any fitted part differs from the stock list (0x236088), or any
+missing, or any fitted part differs from the stock list (0x236088, which
+compares 24 of the record's 27 part slots: every one but the front tire, the
+rear tire and the wheel slot; read in NTSC-U v1.10 only, PAL and NTSC-J
+not checked; in PCSX2 a stock Roadster on sports or racing tires still enters the
+Roadster Endurance, issue 620), or any
 of 21 parts is above its first stage (each helper maps the record's +0x10
 stage through a goods table and compares with the stage-0 goods; a missing
 record gives the stage-0 goods): brakes, brake controller, drivetrain,

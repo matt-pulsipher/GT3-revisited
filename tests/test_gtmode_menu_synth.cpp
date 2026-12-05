@@ -7,6 +7,7 @@
 #include "gtmode_synth.h"
 
 #include "game/gt_mode_menu.h"
+#include "game/gt_parts.h"
 #include "game/gt_save.h"
 #include "game/gt_setting.h"
 #include "game/prize_count_up.h"
@@ -252,6 +253,24 @@ TEST(gtmode_synth_world_loads) {
     CHECK(gt.car_flags(w::kRacer) == 3 && gt.car_category(w::kRacer) == 1);
     // The prize pages' word before "Cr." from the realtime text, in the language.
     CHECK(d.prize_prefix == "Prize");
+}
+
+// Public issue 620: GT3's tuned test never counts the tires. A stock car on other tires is still
+// a normal car; any other part off the stock one still makes it tuned.
+TEST(gtmode_synth_tires_never_tuned) {
+    World world;
+    auto data = std::make_shared<game::GtData>();
+    CHECK(data->load(world.read));
+    const data::Car* coupe = data->db.car(w::kCoupe);
+    CHECK(coupe != nullptr);
+    if (!coupe) return;
+    std::array<u64, 27> parts = coupe->parts;
+    CHECK(!game::GtMode::tuned(data->db, w::kCoupe, parts));
+    parts[size_t(game::part_slot(int(data::TableId::FrontTire)))] = 0x1234;
+    parts[size_t(game::part_slot(int(data::TableId::RearTire)))] = 0x5678;
+    CHECK(!game::GtMode::tuned(data->db, w::kCoupe, parts));
+    parts[size_t(game::part_slot(int(data::TableId::Muffler)))] = 0x9ABC;
+    CHECK(game::GtMode::tuned(data->db, w::kCoupe, parts));
 }
 
 // The game config's sums come from the disc: a game config without one of them is refused (the

@@ -757,13 +757,9 @@ CarFacts online_car_facts(const data::CarDatabase& db, const GtData* gd, const O
             if (v.label == c.arcade)
                 for (size_t i = 0; i < parts.size(); ++i)
                     if (v.parts[i]) parts[i] = v.parts[i];
-    // Tuned by GT3's test (GtMode::tuned, parts only): a garage car's parts, its tires not counted (the tire rule decides
-    // them).
-    if (c.kind == OnlineCar::Kind::Garage) {
-        std::array<u64, 27> untired = c.parts;
-        untired[tire_slot(false)] = car->parts[tire_slot(false)], untired[tire_slot(true)] = car->parts[tire_slot(true)];
-        f.tuned = GtMode::tuned(db, c.car, untired);
-    }
+    // Tuned by GT3's test (GtMode::tuned, parts only): a garage car's parts. The test never counts the tires (the tire
+    // rule decides them).
+    if (c.kind == OnlineCar::Kind::Garage) f.tuned = GtMode::tuned(db, c.car, c.parts);
     // Settings off the stock ones its parts give (the car settings rule): a garage car's, a disc or mod car's lobby settings.
     if (c.kind != OnlineCar::Kind::Arcade)
         if (std::optional<sim::CarSettings> st = online_car_settings(db, c))

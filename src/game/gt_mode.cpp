@@ -1360,13 +1360,16 @@ bool GtMode::tuned(const GarageCar& c) const { return tuned(db(), c.car, c.parts
 // GT3's test 0x2362B8 (NTSC-U; the entry check and the race information page's Tuning row
 // call it): the car's own record must be found and every fitted part be the car's stock part
 // (0x236088), and then each of these parts must be its kind's first stage, a missing record
-// counting as that stage. Only the parts count; the settings are never read.
+// counting as that stage. Only the parts count; the settings are never read. 0x236088 skips
+// the front and rear tires and the wheel slot, so tires never count: a stock Roadster on
+// sports or racing tires still enters the Roadster Endurance (issue 620, also seen in PCSX2).
 bool GtMode::tuned(const data::CarDatabase& db, const std::string& label, const std::array<u64, 27>& parts) {
     using T = data::TableId;
     const data::Car* car = db.car(label);
     if (!car) return true;
+    const size_t front_tire = size_t(part_slot(int(T::FrontTire))), rear_tire = size_t(part_slot(int(T::RearTire)));
     for (size_t i = 0; i + 1 < parts.size(); ++i)
-        if (parts[i] != car->parts[i]) return true;
+        if (i != front_tire && i != rear_tire && parts[i] != car->parts[i]) return true;
     auto record = [&](T t) { return db.record(t, parts[size_t(part_slot(int(t)))]); };
     auto stage = [&](T t) {
         const ByteSpan* r = record(t);
