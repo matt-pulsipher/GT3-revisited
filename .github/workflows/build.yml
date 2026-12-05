@@ -310,6 +310,11 @@ jobs:
         run: cmake --build build --config Release --parallel 4 --target gt3r gt3tool
       - name: Install
         run: cmake --install build --config Release --prefix "dist/${{ env.PKG }}"
+      # recomplauncher.json (a launcher that installs releases from GitHub reads it to start the game):
+      # at the top of every desktop package, beside gt3r.exe / gt3r.app (Linux: bin/gt3r below it).
+      - name: Launcher manifest
+        shell: bash
+        run: cp recomplauncher.json "dist/$PKG/"
       - name: Archive (macOS)
         if: runner.os == 'macOS'
         run: ditto -c -k --keepParent "dist/$PKG" "$PKG.zip"

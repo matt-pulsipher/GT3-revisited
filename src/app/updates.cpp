@@ -3,6 +3,7 @@
 #include "app/app.h"
 #include "app/screen_online.h"
 #include "base/log.h"
+#include "platform/launcher.h"
 #include "platform/windowless.h"
 #include "net/session.h"
 
@@ -54,11 +55,15 @@ void Updates::startup(App& app, bool network) {
     url_ = cfg.get("online", "update_url").value_or("");
     if (!web_url(url_)) url_.clear();
     checked_ = cfg.get("online", "update_checked").value_or("");
+    launcher_ = platform::launcher_installed();
+    if (launcher_) LOG_INFO("Started by a launcher (RECOMPLAUNCHER=1): no update check, the launcher installs updates");
     update_due(); // the cached answer may already call for the prompt
-    if (network && enabled(app)) start(app);
+    if (network && enabled(app) && !launcher_) start(app);
 }
 
-void Updates::check_now(App& app) { start(app); }
+void Updates::check_now(App& app) {
+    if (!launcher_) start(app);
+}
 
 void Updates::start(App& app) {
     std::string server = app.config().get("online", "server").value_or(kDefaultServer);
@@ -94,7 +99,7 @@ void Updates::poll(App& app) {
 void Updates::update_due() {
     const net::GameVersion& ours = net::this_game_version();
     net::GameVersion v = net::prompt_version(latest_, min_online_);
-    startup_due_ = net::show_startup_prompt(ours, latest_, min_online_, dismissed_) &&
+    startup_due_ = !launcher_ && net::show_startup_prompt(ours, latest_, min_online_, dismissed_) &&
                    (!shown_.known() || net::compare_core(v, shown_) > 0);
 }
 
@@ -111,11 +116,16 @@ bool Updates::available() const { return net::update_available(net::this_game_ve
 
 bool Updates::required() const { return !net::meets_minimum(net::this_game_version(), min_online_); }
 
-net::UpdatePrompt Updates::prompt() const { return net::update_prompt(net::this_game_version(), latest_, min_online_); }
+net::UpdatePrompt Updates::prompt() const {
+    const net::UpdatePrompt p = net::update_prompt(net::this_game_version(), latest_, min_online_);
+    // Under a launcher only the relay's minimum for online play is shown, never a newer release.
+    return launcher_ && p == net::UpdatePrompt::Available ? net::UpdatePrompt::None : p;
+}
 
 net::UpdateLinks Updates::links() const { return net::update_links(url_, net::this_release_asset()); }
 
 std::string Updates::status_text() const {
+    if (launcher_) return "Installed by the launcher";
     switch (state_) {
     case State::Checking: return "Checking...";
     case State::Failed:
@@ -166,8 +176,8 @@ void Updates::note_required(App& app, const net::UpdateRequired& u) {
 void Updates::open_dialog() { open_dialog(prompt()); }
 
 void Updates::open_dialog(net::UpdatePrompt kind) {
-    if (kind == net::UpdatePrompt::None) return;
-    if (!dialog_.open) dialog_.focus = 0; // Download update
+    if (kind == net::UpdatePrompt::None || (launcher_ && kind == net::UpdatePrompt::Available)) return;
+    if (!dialog_.open) dialog_.focus = launcher_ ? 1 : 0; // Download update (OK under a launcher)
     dialog_.open = true;
     dialog_.kind = kind;
     dialog_.pressed = -1;
@@ -218,8 +228,9 @@ void Updates::dialog_update(App& app) {
         return;
     }
     const bool notes = !links().notes.empty() && links().notes != links().download;
-    if (int h = m.horizontal(); h && dialog_.focus < 2) dialog_.focus = h > 0 ? 1 : 0;
-    if (int v = m.vertical()) dialog_.focus = v > 0 && notes ? 2 : v < 0 && dialog_.focus == 2 ? 0 : dialog_.focus;
+    const int first = launcher_ ? 1 : 0; // under a launcher: no Download update, only OK
+    if (int h = m.horizontal(); h && dialog_.focus < 2) dialog_.focus = h > 0 ? 1 : first;
+    if (int v = m.vertical()) dialog_.focus = v > 0 && notes ? 2 : v < 0 && dialog_.focus == 2 ? first : dialog_.focus;
     if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Start)) activate(app, dialog_.focus);
     else if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle)) activate(app, 1);
 }
@@ -266,6 +277,7 @@ void Updates::dialog_render(Ui& ui) {
     std::string title = req ? "Update required to play online" : "Update available";
     net::GameVersion need = min_online_.known() ? min_online_ : latest_;
     std::string body = req ? "Online play needs GT3 Revisited " + need.number() + " or newer. You have " + ours +
+                                 (launcher_ ? ". The launcher you started the game from installs updates" : "") +
                                  ". Offline play is not affected."
                            : "GT3 Revisited " + latest_.number() + " is available. You have " + ours + ".";
     net::UpdateLinks l = links();
@@ -291,8 +303,14 @@ void Updates::dialog_render(Ui& ui) {
     dialog_.items[0] = {x + pad, ty, bw, bh};
     dialog_.items[1] = {x + pad + bw + 8, ty, bw, bh};
     const bool down = dialog_.gesture.active();
-    ui.button(dialog_.items[0], "Download update", dialog_.focus == 0, down && dialog_.pressed == 0, true);
-    ui.button(dialog_.items[1], "Later", dialog_.focus == 1, down && dialog_.pressed == 1);
+    if (launcher_) { // the launcher downloads updates: one OK button
+        dialog_.items[0] = {};
+        dialog_.items[1] = {x + pad, ty, w - 2 * pad, bh};
+        ui.button(dialog_.items[1], "OK", dialog_.focus == 1, down && dialog_.pressed == 1, true);
+    } else {
+        ui.button(dialog_.items[0], "Download update", dialog_.focus == 0, down && dialog_.pressed == 0, true);
+        ui.button(dialog_.items[1], "Later", dialog_.focus == 1, down && dialog_.pressed == 1);
+    }
     if (notes) {
         const char* label = "Release notes";
         const float tw = Ui::text_width(label) + 16;

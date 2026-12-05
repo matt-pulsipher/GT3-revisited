@@ -5,6 +5,7 @@
 #include "formats/ps2/memcard.h"
 #include "game/concept_game.h"
 #include "game/ps2_save_parts.h"
+#include "platform/launcher.h"
 #include "race/custom_paints.h"
 #include "race/race_playlist.h"
 
@@ -667,6 +668,10 @@ std::string user_data_dir() {
         if (dir.back() != '/' && dir.back() != '\\') dir += '/';
         return dir;
     }
+    // RECOMPLAUNCHER_DATA (platform/launcher.h): the launcher that installed the game keeps all of
+    // its data in one folder of its own, which it moves, backs up and keeps through updates. It wins
+    // over portable.ini and the per-user folder.
+    if (std::string launcher = platform::launcher_data_dir(); !launcher.empty()) return launcher;
 #if defined(SDL_PLATFORM_IOS)
     // iOS: the app's Documents, which the Files app and Finder show as GT3 Revisited
     // (UIFileSharingEnabled): mods and the disc image go in, screenshots and saves come out, as

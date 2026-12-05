@@ -2458,27 +2458,33 @@ private:
         // The update check (app/updates.h) and the relay server it asks.
         Updates& up = updates();
         heading("Updates");
-        toggle("Check for updates at startup",
-               "Sends one small message with this game's version and platform to the relay server when the game "
-               "starts. Off: only when you choose Check now.",
-               up.enabled(app), [a](bool v) { updates().set_enabled(*a, v); });
-        action("Check now", "Asks the relay server for the latest release (a few seconds at most).", up.status_text(),
-               [a] { updates().check_now(*a); });
-        info("This version", net::this_game_version().to_string());
-        info("Latest release", (up.latest().known() ? up.latest().number() : std::string("Unknown")) +
-                                   (up.checked().empty() ? "" : "  (as of " + up.checked() + ")"));
-        // Sessions through the relay server need it; offline play and Host / Join by address never do.
-        info("Online play needs", up.min_online().known() ? "Version " + up.min_online().number() + " or later" : "Any version");
-        net::UpdateLinks links = up.links();
-        Row& dl = action("Download update",
-                         up.prompt() == net::UpdatePrompt::None ? "This version is up to date (as far as the last check knows)."
-                                                                : "Opens the update dialog: " + links.download,
-                         up.prompt() == net::UpdatePrompt::None ? "Up to date" : "Version " + up.latest().number(),
-                         [] { updates().open_dialog(); });
-        dl.enabled = up.prompt() != net::UpdatePrompt::None;
-        Row& notes = action("Release notes", links.notes.empty() ? "The relay server has not named a release page yet." : links.notes,
-                            links.notes.empty() ? "Unknown" : "", [] { updates().open_notes(); });
-        notes.enabled = !links.notes.empty();
+        if (up.launcher()) { // RECOMPLAUNCHER=1: the launcher installs updates, the game checks for none
+            info("Updates", up.status_text());
+            info("This version", net::this_game_version().to_string());
+            info("Online play needs", up.min_online().known() ? "Version " + up.min_online().number() + " or later" : "Any version");
+        } else {
+            toggle("Check for updates at startup",
+                   "Sends one small message with this game's version and platform to the relay server when the game "
+                   "starts. Off: only when you choose Check now.",
+                   up.enabled(app), [a](bool v) { updates().set_enabled(*a, v); });
+            action("Check now", "Asks the relay server for the latest release (a few seconds at most).", up.status_text(),
+                   [a] { updates().check_now(*a); });
+            info("This version", net::this_game_version().to_string());
+            info("Latest release", (up.latest().known() ? up.latest().number() : std::string("Unknown")) +
+                                       (up.checked().empty() ? "" : "  (as of " + up.checked() + ")"));
+            // Sessions through the relay server need it; offline play and Host / Join by address never do.
+            info("Online play needs", up.min_online().known() ? "Version " + up.min_online().number() + " or later" : "Any version");
+            net::UpdateLinks links = up.links();
+            Row& dl = action("Download update",
+                             up.prompt() == net::UpdatePrompt::None ? "This version is up to date (as far as the last check knows)."
+                                                                    : "Opens the update dialog: " + links.download,
+                             up.prompt() == net::UpdatePrompt::None ? "Up to date" : "Version " + up.latest().number(),
+                             [] { updates().open_dialog(); });
+            dl.enabled = up.prompt() != net::UpdatePrompt::None;
+            Row& notes = action("Release notes", links.notes.empty() ? "The relay server has not named a release page yet." : links.notes,
+                                links.notes.empty() ? "Unknown" : "", [] { updates().open_notes(); });
+            notes.enabled = !links.notes.empty();
+        }
         if (Presence::supported()) { // app/presence.h
             heading("Discord");
             toggle("Show what you're playing",

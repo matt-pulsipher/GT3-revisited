@@ -1,0 +1,31 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "matt-pulsipher/GT3-revisited",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Gran Turismo 3 A-Spec or Gran Turismo Concept disc image (.iso or .chd).",
+      "help": "The NTSC-U (1.00 or 1.10), PAL or NTSC-J release of Gran Turismo 3, or a Gran Turismo Concept disc.",
+      "formats": [{ "type": "file", "extensions": ["iso", "chd"] }],
+      "check": {
+        "ids": [
+          "PBPX-95503",
+          "SCUS-97102",
+          "SCES-50294",
+          "SCPS-15009",
+          "SCPS-15010",
+          "SCPS-56005",
+          "SCES-50858",
+          "SCPS-55902",
+          "SCPS-55903"
+        ]
+      }
+    }
+  ],
+  "start": {
+    "program": ["gt3r.exe", "gt3r.app", "bin/gt3r"],
+    "args": ["{input:game}"]
+  },
+  "saves": ["{data}/saves", "{data}/replays", "{data}/config.ini"]
+}

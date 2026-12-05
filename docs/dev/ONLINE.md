@@ -1100,6 +1100,13 @@ x·10000 + y·100 + z. A local build may add `-DGT3R_VERSION_SUFFIX=-dev`.
   `update_min_online`, `update_url`, `update_checked`), so a start without a
   network still knows. `--shot` and other scripted runs ([TESTING.md](TESTING.md#scripted-runs))
   use only the cache unless `GT3R_UPDATE_CHECK=1`, so they never reach a live server.
+- Under a launcher that installs releases itself (`RECOMPLAUNCHER=1`,
+  `platform/launcher.h`): never, not even Check now. The cache is still read,
+  so the online gate (min_online) holds; "Update available" is never shown
+  (`Updates::prompt` turns it into None, so no startup dialog and no badge), and
+  the "required" dialog says the launcher installs updates and has one **OK**
+  button instead of Download update / Later. Settings → General shows only the
+  version, "Installed by the launcher" and what online play needs.
 
 **The update dialog** (`src/app/updates.*`; drawn by App over any screen,
 modal; pad, keyboard, mouse and touch):

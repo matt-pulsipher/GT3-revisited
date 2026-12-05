@@ -27,9 +27,10 @@ std::string save_to_text(const GameState& s);
 // Throws FormatError on malformed input or an unsupported version.
 GameState load_from_text(const std::string& text);
 
-// The user data folder (with a trailing separator): SDL_GetPrefPath, or the executable's
-// folder in portable mode (portable.ini beside it; on macOS the folder holding gt3r.app first),
-// or GT3R_DATA_DIR when set; the app keeps mods, config, saves and replays there.
+// The user data folder (with a trailing separator), the first of: GT3R_DATA_DIR (tests, videos);
+// RECOMPLAUNCHER_DATA (a launcher's folder for the game: platform/launcher.h); the executable's
+// folder in portable mode (portable.ini beside it; on macOS the folder holding gt3r.app first);
+// SDL_GetPrefPath. The app keeps config, logs, mods, saves and replays there.
 std::string user_data_dir();
 // The folder holding a macOS app bundle whose base path (SDL_GetBasePath) is `base`
 // (".../gt3r.app/Contents/Resources/"), with a trailing '/'; "" when `base` is not a bundle's.
