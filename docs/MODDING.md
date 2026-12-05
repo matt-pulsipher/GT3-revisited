@@ -246,7 +246,13 @@ model loader's (see "Car models"), so an exported body, edited and saved as `.gl
 wheel and tyre nodes, can come back as a mod car's own body.
 
 From the command line: `gt3tool model <iso> <vol-path> <outdir> --gltf` (cars, wheels, prize
-models) and `gt3tool course-obj <iso> <vol-path> <outdir> glb`.
+models) writes `<outdir>/<name>.glb`, a single binary glTF file with its textures inside, the
+file mod cars and mod wheels read (it also writes an OBJ of the model with its textures as
+PNGs, for other programs). Courses: `gt3tool course-obj <iso> <vol-path> <outdir> glb`.
+
+When you save your edit from Blender, keep its default glTF format, **glTF Binary (.glb)**:
+the game reads `.glb` only, not the **glTF Separate** (`.gltf` + `.bin` + pictures) or
+**glTF Embedded** formats.
 
 ## Exporting cars
 
@@ -657,9 +663,16 @@ The easy way to get all of this right is to start from one of the disc's
 rims: export it, change it, and save it as your own:
 
 ```
-gt3tool model <iso> wheel/enw001_s out/ --gltf          # the races' rim
+gt3tool model <iso> wheel/enw001_s out/ --gltf          # the races' rim: out/enw001_s.glb
 gt3tool model <iso> menu/wheel/enw001_s out/ --gltf     # the menus' rim, more detailed
 ```
+
+Each writes `out/enw001_s.glb` (the two overwrite each other: use a folder
+for each), which loads as a mod wheel's rim as it is. Its materials are named
+for the rim loader: `chrome_...` for the surfaces the disc's rim reflects on,
+`mat_...` for the rest (the see-through spokes of a race rim). Import it in
+Blender (File > Import > glTF 2.0), change it, and export it as glTF Binary
+(`.glb`), Blender's default.
 
 The disc keeps two rims for each wheel: a detailed one for the menus and a
 simpler one for races (flat faces with cut-out spokes). A mod wheel can do the

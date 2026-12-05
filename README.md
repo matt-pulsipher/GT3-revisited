@@ -593,7 +593,7 @@ gt3tool ls      <iso> [dir]                list GT3.VOL
 gt3tool extract <iso> <prefix> <outdir>    extract files (decompressed)
 gt3tool tex     <iso> <vol-path> <outdir>  textures to PNG
 gt3tool tex-dump <iso> <outdir>            every texture, named for texture packs
-gt3tool model   <iso> <vol-path> <outdir> --gltf  a car model for Blender (glb)
+gt3tool model   <iso> <vol-path> <outdir> --gltf  a car, wheel or prize model as .glb
 gt3tool wav     <iso> <vol-path> <out.wav> music to WAV
 gt3tool bgm     <iso>                      list soundtrack
 gt3tool car     <iso> <label>              a car's catalogue specs

@@ -163,6 +163,7 @@ int cmd_model(Disc& disc, const Args& a) {
     if (!m.gltf) return 0;
     GlbExportOptions o;
     o.lod = m.car.lod;
+    o.rim = WheelFile::is_wheel(data);
     return save(a[1] + "/" + name + ".glb", export_glb(model, o)) ? 0 : 1;
 }
 

@@ -48,8 +48,9 @@ bool exported(const scene::Primitive& p, bool reflections) {
     return true;
 }
 
-// The name load_glb gives a role by (gltf.h).
-const char* role_of(const scene::Primitive& p) {
+// The name load_glb gives a role by (gltf.h). `shiny_rim`: a rim that draws reflection passes (GlbExportOptions::rim).
+const char* role_of(const scene::Primitive& p, bool rim, bool shiny_rim) {
+    if (rim) return shiny_rim && !(p.flags & (scene::kAlphaBlend | scene::kAdditive | scene::kAlphaTest)) ? "chrome" : "mat";
     if (p.flags & scene::kTintable) return "paint";
     const scene::Material& m = p.material;
     if (m.valid) {
@@ -127,6 +128,11 @@ Bytes export_glb(const scene::Model& model, const GlbExportOptions& opt) {
     std::string sampler_list;
     int sampler_count = 0;
     bool unlit_used = false;
+    bool shiny_rim = false;
+    if (opt.rim)
+        for (const scene::Mesh& mesh : model.meshes)
+            for (const scene::Primitive& p : mesh.primitives)
+                shiny_rim |= (opt.lod < 0 || mesh.lod == opt.lod) && ((p.flags & scene::kEnvironmentMap) || p.env_kind != 0);
     auto texture_index = [&](int t) -> int {
         if (t < 0 || size_t(t) >= model.textures.size()) return -1;
         if (auto it = texture_of.find(t); it != texture_of.end()) return it->second;
@@ -155,7 +161,7 @@ Bytes export_glb(const scene::Model& model, const GlbExportOptions& opt) {
         k.cutoff = k.alpha == Alpha::Mask && p.alpha_ref >= 0 ? std::clamp(p.alpha_ref, 0.0f, 1.0f) : 0.5f;
         k.double_sided = p.flags & scene::kDoubleSided;
         k.unlit = p.flags & scene::kUnlit;
-        k.role = role_of(p);
+        k.role = role_of(p, opt.rim, shiny_rim);
         if (auto it = material_of.find(k); it != material_of.end()) return it->second;
         const int n = int(material_of.size());
         std::string name = k.role + (k.texture >= 0 ? "_tex" + std::to_string(k.texture) : "_plain") +
