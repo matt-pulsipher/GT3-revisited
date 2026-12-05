@@ -825,7 +825,7 @@ addresses; the other programs were not read for this part):
     alignment, so the last fade drawn is just above 0; Geneva Europe 51), then sets the done byte, the timer to 120
     (100, not read) and state 4 (nothing).
   - **Drawing** (0x1862F0, while the message is active): the wash (160, 160, 255) with alpha (int(fade x 128) & 0xFF)
-    >> 1 in the GS's 0x80 units over the screen, then the text (160, 192, 64) with alpha int(fade x 128) & 0xFF at
+    >> 1 in the GS's 0x80 units over the screen, in blend 0x42 (subtracted from the frame, as GT3's licence FAIL), then the text (160, 192, 64) with alpha int(fade x 128) & 0xFF at
     `sw_20` 1.5 x 1.5, centred on x 320, in two copies at y 224 + s and 224 - s (one when s is 0), s = int((1 - fade)
     x 30) in doubles: the copies meet as the message fades in and part again as it fades out. The fade-in's last
     step draws alpha 130 (above the GS's 1). In the game's wide mode (the flag 0x2BDD9C, which the options' wide mode

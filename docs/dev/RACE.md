@@ -2056,8 +2056,9 @@ screen, `screen_race_license.cpp` the flow. The rules (presentation §A):
   BRONZE, sw_20 x 1.25 at (320, 336), black shadow then the colour copy at (+2, -2), alpha
   over ~31 frames) and the time (same colour, (320, 112), over 60 frames); a 300-frame
   hold, then 300 frames that Circle / Cross can skip (about 14.2 s gold, 11.7 s silver / bronze).
-  No medal: the fail jingle at once, then after 60 frames a (160, 160, 255) wash rising to
-  50 % over 30 frames and the text (160, 192, 64) in two copies 30 px above / below y 224
+  No medal: the fail jingle at once, then after 60 frames a (160, 160, 255) wash subtracted
+  from the picture, rising to half strength over 30 frames (darker, the blue gone first:
+  `subtract_wash`, issue 599), and the text (160, 192, 64) in two copies 30 px above / below y 224
   merging over ~31 frames: TIME EXPIRED with the time at y 140 (slower than bronze) or
   FAIL (the US text table's RACEDISPLAY_ExamTimeOver / ExamFail); 300 + 48 frames. A
   time-trial FAIL (RACEDISPLAY_TimeTrialFail) uses the same wash and text, 300 frames then

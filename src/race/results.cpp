@@ -49,6 +49,28 @@ void text(SDL_Renderer*, text::GameFonts& fonts, const Frame& f, float mx, float
     else g->draw(f.x(mx), f.y(my), s, st);
 }
 
+// GS alpha in 0x80 units -> SDL's 0..255 (above 0x80 drawn as 0x80).
+u8 alpha_u8(int a128) { return u8(std::lround(255.0 * std::clamp(a128, 0, 0x80) / 128.0)); }
+
+// A wash in GT3's blend 0x42, the GS's (0 - Cs) x As + Cd: the colour times the alpha (0x80 units) is taken off the
+// frame, clamped at 0. It darkens the picture (to black where the colour is the larger) instead of mixing it toward
+// the colour. A renderer without the subtraction gets a black wash of the same alpha.
+void subtract_wash(SDL_Renderer* r, const SDL_FRect& dst, u8 cr, u8 cg, u8 cb, int alpha128) {
+    if (alpha128 <= 0) return;
+    static const SDL_BlendMode kSubtract =
+        SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT,
+                                   SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
+    const u8 a = alpha_u8(alpha128);
+    if (SDL_SetRenderDrawBlendMode(r, kSubtract)) {
+        SDL_SetRenderDrawColor(r, cr, cg, cb, a);
+    } else {
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, a);
+    }
+    SDL_RenderFillRect(r, &dst);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+}
+
 // The element's box in menu units (pmb: x/y = bottom-left, y up) at a new top edge.
 SDL_FRect box_at_top(const menu::Element& e, float y_top) { return {e.x, kMenuH - y_top - e.h, e.w, e.h}; }
 
@@ -356,17 +378,15 @@ void LicenseResultOverlay::draw_fail(SDL_Renderer* r, text::GameFonts& fonts, in
                                      const SDL_FRect& dst) {
     float t1 = std::clamp(float(frame - kFailDelay) / float(kWashFrames), 0.0f, 1.0f);
     if (t1 <= 0) return;
-    // The wash: (160, 160, 255); the original's 8-bit alpha wraps to 0 at the end of the ramp
-    // (a bug), so it is held at about half, as the spec recommends.
-    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(r, 160, 160, 255, u8(std::lround(128.0f * t1)));
-    SDL_RenderFillRect(r, &dst);
+    // The wash (LicenseExaminationMessages::vf5): (160, 160, 255) at alpha (int(t1 x 128) & 0xFF) >> 1, at most
+    // 0x40, subtracted from the frame (blend 0x42): darker, the blue gone first.
+    subtract_wash(r, dst, 160, 160, 255, (int(t1 * 128.0f) & 0xFF) >> 1);
     int s = fail_text_start();
     if (frame < s) return;
     Frame f{dst};
     float t2 = std::clamp(float(frame - s) / 30.0f, 0.0f, 1.0f);
     float ft = std::clamp(float(frame - s) / 60.0f, 0.0f, 1.0f);
-    SDL_Color c{160, 192, 64, u8(255 * std::min(1.0f, 2 * t2))}; // u8(t2 x 256) in 0x80 units: full from t2 = 0.5
+    SDL_Color c{160, 192, 64, alpha_u8(int(t2 * 128.0f) & 0xFF)}; // int(t2 x 128) in 0x80 units
     float split = float(int((1 - t2) * 30));
     text(r, fonts, f, 320, 224 - split, msg, "sw_20", 1.25f, 1.25f, c, text::HAlign::Center, text::VAlign::Middle, kGameText);
     if (split > 0)
@@ -469,14 +489,12 @@ void ConceptExamMessage::draw(SDL_Renderer* r, text::GameFonts& fonts, const Loo
                               const SDL_FRect& dst, bool wide) {
     if (!look.shown) return;
     const int a = alpha128(look.fade);
-    // GS alpha in 0x80 units -> SDL's 0..255 (an alpha above 0x80, the fade-in's last step, drawn full)
-    auto to_u8 = [](int a128) { return u8(std::lround(255.0 * std::min(a128, 0x80) / 128.0)); };
-    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(r, 160, 160, 255, to_u8(a >> 1));
-    SDL_RenderFillRect(r, &dst); // (wide: the original's -107 for 855, the whole 16:9 screen)
+    // The wash subtracted from the frame (blend 0x42, as GT3's licence FAIL); wide: the original's -107 for 855, the
+    // whole 16:9 screen. (An alpha above 0x80, the fade-in's last step, is drawn full.)
+    subtract_wash(r, dst, 160, 160, 255, a >> 1);
     // Wide: the original's 0.75 x scale on its stretched 16:9 picture is the frame's own 4:3 shape on ours.
     Frame f{text_frame(dst, wide)};
-    const SDL_Color c{160, 192, 64, to_u8(a)};
+    const SDL_Color c{160, 192, 64, alpha_u8(a)};
     const int s = split(look.fade);
     text(r, fonts, f, 320, float(224 + s), msg, "sw_20", 1.5f, 1.5f, c, text::HAlign::Center, text::VAlign::Middle,
          kGameText);

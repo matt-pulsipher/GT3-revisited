@@ -689,7 +689,8 @@ presentation (presentation §B7) with Concept's timings:
   message from step 61, gone at 363 (5 s on screen), the race over at 604 (10 s) without a
   confirm. The European Tokyo-Geneva's 50 Hz timers (50, 150, 200, a step of 0.02) give the
   same times within a step.
-- Drawing: a wash (160, 160, 255) at alpha int(fade × 128) / 2 over the screen, then the
+- Drawing: a wash (160, 160, 255) at alpha int(fade × 128) / 2 subtracted from the screen (as GT3's licence
+  FAIL: darker, not bluer), then the
   text (160, 192, 64) at alpha int(fade × 128), `sw_20` at 1.5 × 1.5, centred on x 320, in
   two copies at y 224 + s and 224 − s (one when s is 0), s = int((1 − fade) × 30): the
   copies meet as the message fades in and part again as it fades out.
