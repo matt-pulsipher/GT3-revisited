@@ -1,6 +1,7 @@
 #include "render/guard_band.h"
 
 #include <cmath>
+#include <utility>
 
 namespace gt3r::render {
 
@@ -45,6 +46,20 @@ float distance(const ClipPos& p, u32 bit, float near, float far) {
 u32 guard_flags(const ClipPos& p, float near, float far) { return flags_at(0.5f * p.x, 0.5f * p.y, p.w, near, far); }
 
 u32 screen_flags(const ClipPos& p, float near, float far) { return flags_at(p.x, p.y, p.w, near, far); }
+
+void clip_order(const float* const pos[3], int order[3]) {
+    const auto before = [&](int a, int b) {
+        const float* p = pos[a];
+        const float* q = pos[b];
+        for (int k = 0; k < 3; ++k)
+            if (p[k] != q[k]) return p[k] < q[k];
+        return false;
+    };
+    for (int i = 0; i < 3; ++i) order[i] = i;
+    // (three entries: an insertion sort, stable)
+    for (int i = 1; i < 3; ++i)
+        for (int j = i; j > 0 && before(order[j], order[j - 1]); --j) std::swap(order[j], order[j - 1]);
+}
 
 int guard_clip(const ClipPos v[3], float near, float far, ClipCorner out[kMaxClipCorners]) {
     if (screen_flags(v[0], near, far) & screen_flags(v[1], near, far) & screen_flags(v[2], near, far)) return 0;

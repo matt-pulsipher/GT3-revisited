@@ -374,8 +374,10 @@ the colour the GS interpolates in screen space spans the clipped pieces. Items w
 `DrawItem::guard_band` get the same in views with `DrawOptions::guard_near` (the race's
 main views, `CameraRig::gt3_near`): the course models and the wet road's mask, which keep
 their geometry on the CPU (`GpuModel`'s keep_geometry). Each frame `View3D::upload_clipped`
-finds their triangles with a vertex outside (the indices ascending are GT3's strip order),
-clips them with `render::guard_clip` and uploads the corners as `ClipVertex` (the triangle's
+finds their triangles with a vertex outside, clips them with `render::guard_clip` in the order
+of their vertices' positions (`render::clip_order`: a triangle that two passes list in different
+orders, a lit layer over its base, is cut into the same pieces for both, so the layer still covers
+the base near the camera) and uploads the corners as `ClipVertex` (the triangle's
 three vertices and the corner's weights). `model.vert` built with `CLIPPED`
 (`PipelineKey::clipped`) lights the three vertices, blends them and rounds a new corner's
 colour bytes as the VU does. The primitive's own draw leaves those triangles out (`v_fog_w.y`,

@@ -1159,10 +1159,13 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     if (abc[0] >= clip.size() || abc[1] >= clip.size() || abc[2] >= clip.size()) continue;
                     vertex(abc[0]), vertex(abc[1]), vertex(abc[2]);
                     if (!outside[abc[0]] && !outside[abc[1]] && !outside[abc[2]]) continue;
-                    // GT3's strip order: a strip's vertices follow each other (gtm1), so the
-                    // indices ascending; the stored order is a rotation of it (even) or not.
-                    u32 s[3] = {abc[0], abc[1], abc[2]};
-                    std::sort(s, s + 3);
+                    // Clipped in the order of their positions (clip_order), the same for every pass
+                    // that lists this triangle; the stored order is a rotation of it (even) or not.
+                    const float* const pos[3] = {g->vertices[first + abc[0]].pos, g->vertices[first + abc[1]].pos,
+                                                 g->vertices[first + abc[2]].pos};
+                    int order[3];
+                    clip_order(pos, order);
+                    const u32 s[3] = {abc[order[0]], abc[order[1]], abc[order[2]]};
                     const bool even = (abc[0] == s[0] && abc[1] == s[1]) || (abc[0] == s[1] && abc[1] == s[2]) ||
                                       (abc[0] == s[2] && abc[1] == s[0]);
                     const ClipPos v[3] = {clip[s[0]], clip[s[1]], clip[s[2]]};
