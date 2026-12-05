@@ -47,14 +47,22 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
 
 ## Nightly builds
 
-Every day at 08:17 UTC the CI (`.github/workflows/build.yml`, jobs `nightly` and
-`nightly-release`) packages `master` for testers, as the prerelease **nightly**
+Every day the CI (`.github/workflows/build.yml`, jobs `nightly` and `nightly-release`)
+packages `master` for testers, as the prerelease **nightly**
 (`https://github.com/<owner>/<repo>/releases/tag/nightly`). Nothing to do by hand;
 **Actions → build → Run workflow** with *nightly* makes one at once.
 
+- **When.** Scheduled starts at 08:17, 09:47 and 11:17 UTC, because GitHub starts scheduled
+  runs late, or skips them, when it is busy. The first that runs makes the day's nightly
+  (about 15 minutes); the later ones do nothing, unless it failed, when they try again. A run
+  still going after 75 minutes is stuck: the next start cancels it and builds instead. The
+  package jobs stop after 60 minutes.
 - **Which commit.** The newest `master` commit whose push run of the workflow passed (its
-  tests ran there; the nightly run builds packages only). A night when the nightly already
-  holds it builds nothing.
+  tests ran there; the nightly run builds packages only) by 08:00 UTC that day, whenever the
+  run starts, so nightly.YYYYMMDD is master as of 08:00 UTC that day (a manual run: master as
+  of its start). A day when the nightly already holds that commit builds nothing.
+- **Failures.** A failed nightly opens the issue "Nightly build failed" (or comments on it);
+  the next nightly made closes it.
 - **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged,
   plus `-nightly.YYYYMMDD`: after 0.9.2 is released, 0.9.3-nightly.20261201
   (`tools/release/nightly-version.sh` sets it in the CI checkout; never committed). The
