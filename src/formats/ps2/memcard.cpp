@@ -124,13 +124,19 @@ Bytes write_psu(const McDir& dir) {
 
 // --- Card image ------------------------------------------------------------------------
 
-bool is_card_image(ByteSpan d) {
-    return (d.size() == kCardSize || d.size() == kCardSizeEcc) && std::memcmp(d.data(), kMagic, 28) == 0;
+size_t card_page_stride(ByteSpan d) {
+    if (d.size() < kCardSize || std::memcmp(d.data(), kMagic, 28) != 0) return 0;
+    const u64 pages = u64(rd32(d, 0x30)) * 2; // clusters of 2 pages
+    if (pages * (kPage + kSpare) == d.size()) return kPage + kSpare;
+    if (pages * kPage == d.size()) return kPage;
+    return 0;
 }
 
+bool is_card_image(ByteSpan d) { return card_page_stride(d) != 0; }
+
 std::vector<McDir> read_card(ByteSpan d) {
-    if (!is_card_image(d)) throw FormatError("memory card: not a formatted 8 MB card image");
-    const size_t stride = d.size() == kCardSizeEcc ? kPage + kSpare : kPage;
+    const size_t stride = card_page_stride(d);
+    if (!stride) throw FormatError("memory card: not a formatted card image");
     if (rd16(d, 0x28) != kPage || rd16(d, 0x2A) != 2) throw FormatError("memory card: unsupported page layout");
     const u32 clusters = rd32(d, 0x30), alloc_offset = rd32(d, 0x34), root = rd32(d, 0x3C);
     const size_t card_clusters = d.size() / stride / 2;
