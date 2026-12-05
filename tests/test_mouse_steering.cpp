@@ -7,6 +7,8 @@
 #include "input/bindings.h"
 #include "input/input_manager.h"
 
+#include <cmath>
+
 using namespace gt3r;
 
 TEST(input_mouse_axis_source) {
