@@ -958,6 +958,23 @@ TEST(gtmode_disc_normal_car_rule) {
     // Back on the stock muffler: a normal car again.
     CHECK(gt.fit_part(36));
     CHECK(!gt.tuned(miata));
+    // Public issue 620: tires never count. On the PS2 the stock Roadster on sports or racing
+    // tires still enters (checked in PCSX2 on the NTSC-U v1.10 disc).
+    const data::Car* stock = data->db.car(miata.car);
+    const size_t front_tire = size_t(part_slot(int(data::TableId::FrontTire)));
+    const size_t rear_tire = size_t(part_slot(int(data::TableId::RearTire)));
+    CHECK(gt.buy_part(57) && gt.fit_part(57)); // sports
+    CHECK(miata.parts[front_tire] != stock->parts[front_tire] && miata.parts[rear_tire] != stock->parts[rear_tire]);
+    CHECK(!gt.tuned(miata));
+    CHECK(gt.can_enter("Eroadster_n_0001") == Check::Ok);
+    CHECK(gt.buy_part(63) && gt.fit_part(63)); // racing soft
+    CHECK(miata.parts[front_tire] != stock->parts[front_tire] && miata.parts[rear_tire] != stock->parts[rear_tire]);
+    CHECK(!gt.tuned(miata));
+    CHECK(gt.can_enter("Eroadster_n_0001") == Check::Ok);
+    // Racing tires and a muffler: the muffler still makes it tuned.
+    CHECK(gt.fit_part(37));
+    CHECK(gt.can_enter("Eroadster_n_0001") == Check::RegulationViolation);
+    CHECK(gt.fit_part(36));
     // A tuner car as it comes counts as tuned (its stock parts are above the first stage).
     const data::Car* spoon = data->db.car("spoon_s2000_00");
     CHECK(GtMode::tuned(data->db, spoon->label, spoon->parts));
