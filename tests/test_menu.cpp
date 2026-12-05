@@ -332,8 +332,9 @@ TEST(menu_canvas_blur) {
         CHECK(close_rgb(at(510, 110), 0xFF0000FFu, 2));
         CHECK(gray(at(495, 110)) == 0);
     }
-    // Over the larger picture the blur fades in with the radius: at a small radius a model's line one
-    // picture pixel wide keeps most of its brightness (the 640 x 448 result alone halves it).
+    // Over the larger picture the blur works at half its size and fades in over its first steps: at a
+    // small radius a model's line one picture pixel wide keeps most of its brightness (the half-size
+    // result alone would halve it).
     {
         MenuCanvas canvas;
         SDL_SetRenderTarget(r, page);
@@ -343,10 +344,35 @@ TEST(menu_canvas_blur) {
         canvas.model_begin(r);
         fill(r, SDL_BLENDMODE_NONE, {201, 0, 1, 896}, 255, 255, 255, 255);
         canvas.model_end(r);
-        canvas.blur(r, 0.2f);
+        canvas.blur(r, 0.1f);
         canvas.end(r);
         SDL_SetRenderTarget(r, canvas.shown(page));
         CHECK(gray(target_pixel(r, 201, 400)) > 200);
+    }
+    // A picture four times the page's size (a 4K screen's): the 8 copies would sit 4 pixels apart down,
+    // a blurred edge going from white to black in 8 steps of 32 with flat rows between. Filled, it
+    // falls a little on every row.
+    {
+        MenuCanvas canvas;
+        SDL_SetRenderTarget(r, page);
+        canvas.begin(r, page, 2560, 1792);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+        SDL_RenderClear(r);
+        canvas.model_begin(r);
+        fill(r, SDL_BLENDMODE_NONE, {0, 0, 2560, 896}, 255, 255, 255, 255);
+        canvas.model_end(r);
+        canvas.blur(r, 2.0f);
+        canvas.end(r);
+        SDL_SetRenderTarget(r, canvas.shown(page));
+        int largest_step = 0, flat_rows = 0;
+        for (int y = 880; y < 912; ++y) {
+            const int a = gray(target_pixel(r, 1000, y)), b = gray(target_pixel(r, 1000, y + 1));
+            largest_step = std::max(largest_step, a - b);
+            if (a == b && a > 8 && a < 247) ++flat_rows;
+            CHECK(b <= a);
+        }
+        CHECK(largest_step <= 20);
+        CHECK(flat_rows <= 2);
     }
     SDL_DestroyTexture(page);
     SDL_DestroyRenderer(r);

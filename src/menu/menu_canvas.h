@@ -33,8 +33,9 @@ public:
 
     // GT3's Blur2D (menus §5): everything drawn so far, models included, becomes the mean of 8
     // copies of itself shifted by the original's offset pattern x `radius` menu pixels across and
-    // 2 x `radius` down; the art after it is drawn sharp over it. The render target stays where
-    // the page's art goes next.
+    // 2 x `radius` down, at the page's resolution or half the picture's once a model is in it (with
+    // the gaps between the copies filled there); the art after it is drawn sharp over it. The render
+    // target stays where the page's art goes next.
     void blur(SDL_Renderer* r, float radius);
 
     // Picture pixels per menu pixel. (Not square: the page is 640 x 448 on a 4:3 screen area.)
@@ -52,7 +53,8 @@ private:
     SDL_Texture* picture_ = nullptr; // on-screen size
     SDL_Texture* layer_ = nullptr;   // 640 x 448: the art since the last model
     SDL_Texture* shown_ = nullptr;
-    SDL_Texture* blur_ = nullptr;    // 640 x 448: the blur's work picture
+    SDL_Texture* blur_ = nullptr;       // the blur's work pictures: the page's size, or half the picture's
+    SDL_Texture* blur_small_ = nullptr; // (the picture made smaller)
     int w_ = 0, h_ = 0;
     bool drawn_ = false; // a model of this page is in the picture
 };

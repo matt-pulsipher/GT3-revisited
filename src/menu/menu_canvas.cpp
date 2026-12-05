@@ -3,6 +3,7 @@
 #include "menu/menu_scene.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace gt3r::menu {
 
@@ -10,7 +11,8 @@ void MenuCanvas::release() {
     if (picture_) SDL_DestroyTexture(picture_);
     if (layer_) SDL_DestroyTexture(layer_);
     if (blur_) SDL_DestroyTexture(blur_);
-    picture_ = layer_ = shown_ = blur_ = nullptr;
+    if (blur_small_) SDL_DestroyTexture(blur_small_);
+    picture_ = layer_ = shown_ = blur_ = blur_small_ = nullptr;
     w_ = h_ = 0;
 }
 
@@ -71,69 +73,114 @@ void MenuCanvas::blur(SDL_Renderer* r, float radius) {
     static const float kOffsets[8][2] = {{-0.875f, 0.875f},  {-0.625f, -0.375f}, {-0.375f, 0.375f},
                                          {-0.125f, -0.875f}, {0.125f, -0.125f},  {0.375f, 0.625f},
                                          {0.625f, -0.625f},  {0.875f, 0.125f}};
-    // The work picture: the menu's own 640 x 448, as the original's (the copies are averaged at
-    // the page's size whatever the screen's, then laid back over it scaled up). Made before
-    // anything changes, so a failure leaves the page as it was.
-    if (!blur_) {
-        blur_ = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, int(kMenuWidth),
-                                  int(kMenuHeight));
-        if (!blur_) return;
-        SDL_SetTextureScaleMode(blur_, SDL_SCALEMODE_LINEAR);
-        SDL_SetTextureBlendMode(blur_, SDL_BLENDMODE_NONE);
-    }
-    // (Explicit clips: SDL's GPU renderer can keep the scissor of a smaller target.)
-    const auto whole = [r](SDL_Texture* t) {
-        float tw = 0, th = 0;
-        SDL_GetTextureSize(t, &tw, &th);
-        const SDL_Rect all{0, 0, int(tw), int(th)};
-        SDL_SetRenderClipRect(r, &all);
-    };
     // What is on the page so far: the picture once a model is in it (the art since then laid on
     // first), else the page.
-    SDL_Texture* src = page_;
+    SDL_Texture* src = drawn_ ? picture_ : page_;
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(src, &tw, &th);
+    // The blur works at half the picture's size (a blurred picture has nothing finer to lose, and
+    // a quarter of the pixels is what a weak phone's GPU can afford), never below the page's.
+    const float f = std::min(1.0f, std::max(0.5f, kMenuWidth / tw));
+    const int ww = int(std::lround(tw * f)), wh = int(std::lround(th * f));
+    // The work pictures. Made before anything changes, so a failure leaves the page as it was.
+    const auto work = [&](SDL_Texture*& t) {
+        float w = 0, h = 0;
+        if (t) SDL_GetTextureSize(t, &w, &h);
+        if (t && (int(w) != ww || int(h) != wh)) {
+            SDL_DestroyTexture(t);
+            t = nullptr;
+        }
+        if (!t) {
+            t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, ww, wh);
+            if (t) SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+        }
+        return t != nullptr;
+    };
+    if (!work(blur_) || (f < 1.0f && !work(blur_small_))) return;
+    // (Explicit clips: SDL's GPU renderer can keep the scissor of a smaller target.)
+    const auto target = [r](SDL_Texture* t) {
+        SDL_SetRenderTarget(r, t);
+        float w = 0, h = 0;
+        SDL_GetTextureSize(t, &w, &h);
+        const SDL_Rect all{0, 0, int(w), int(h)};
+        SDL_SetRenderClipRect(r, &all);
+    };
+    // A plain copy, scaled to the target.
+    const auto copy = [&](SDL_Texture* from, SDL_Texture* to) {
+        SDL_BlendMode old_blend = SDL_BLENDMODE_NONE;
+        SDL_GetTextureBlendMode(from, &old_blend);
+        SDL_ScaleMode old_scale = SDL_SCALEMODE_LINEAR;
+        SDL_GetTextureScaleMode(from, &old_scale);
+        SDL_SetTextureBlendMode(from, SDL_BLENDMODE_NONE);
+        SDL_SetTextureScaleMode(from, SDL_SCALEMODE_LINEAR);
+        target(to);
+        SDL_RenderTexture(r, from, nullptr, nullptr);
+        SDL_SetTextureBlendMode(from, old_blend);
+        SDL_SetTextureScaleMode(from, old_scale);
+    };
     if (drawn_) {
-        src = picture_;
-        SDL_SetRenderTarget(r, picture_);
-        whole(picture_);
+        target(picture_);
         SDL_RenderTexture(r, layer_, nullptr, nullptr);
     }
-    // Each copy adds an eighth of its colour to opaque black: the mean of the 8, opaque. Like the
-    // original's sprites, a copy is moved whole, so the edges it leaves get the others' share only.
-    SDL_ScaleMode old_scale = SDL_SCALEMODE_LINEAR;
-    SDL_GetTextureScaleMode(src, &old_scale);
-    SDL_BlendMode old_blend = SDL_BLENDMODE_NONE;
-    SDL_GetTextureBlendMode(src, &old_blend);
-    float old_alpha = 1;
-    SDL_GetTextureAlphaModFloat(src, &old_alpha);
-    SDL_SetTextureScaleMode(src, SDL_SCALEMODE_LINEAR); // fractional offsets while the radius grows
-    SDL_SetTextureBlendMode(src, SDL_BLENDMODE_ADD);
-    SDL_SetTextureAlphaModFloat(src, 1.0f / 8.0f);
-    SDL_SetRenderTarget(r, blur_);
-    whole(blur_);
-    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
-    SDL_RenderClear(r);
+    // At half size each work pixel is exactly the mean of 4 of the picture's (linear filtering at
+    // the centre of each 2 x 2).
+    SDL_Texture* in = src;
+    if (f < 1.0f) {
+        copy(src, blur_small_);
+        in = blur_small_;
+    }
     // The original's frame is a 640 x 224 buffer drawn at 448 lines, and its blur is stronger down:
     // in PCSX2 radius 2 fits as 4 menu pixels down and 2 to 3 across (menus §5). Here: 2 x down.
-    for (const auto& o : kOffsets) {
-        const SDL_FRect d{o[0] * radius, o[1] * radius * 2.0f, kMenuWidth, kMenuHeight}; // (y down, as the GS's)
-        SDL_RenderTexture(r, src, nullptr, &d);
+    // In work pixels:
+    const float rx = radius * float(ww) / kMenuWidth, ry = 2.0f * radius * float(wh) / kMenuHeight;
+    // One pass: `to` (cleared to opaque black) gets the 8 copies of `from`, each adding an eighth of
+    // its colour: the mean of the 8, opaque. Like the original's sprites, a copy is moved whole, so
+    // the edges it leaves get the others' share only.
+    const auto pass = [&](SDL_Texture* from, SDL_Texture* to, float sx, float sy) {
+        SDL_ScaleMode old_scale = SDL_SCALEMODE_LINEAR;
+        SDL_GetTextureScaleMode(from, &old_scale);
+        SDL_BlendMode old_blend = SDL_BLENDMODE_NONE;
+        SDL_GetTextureBlendMode(from, &old_blend);
+        float old_alpha = 1;
+        SDL_GetTextureAlphaModFloat(from, &old_alpha);
+        SDL_SetTextureScaleMode(from, SDL_SCALEMODE_LINEAR); // fractional offsets while the radius grows
+        SDL_SetTextureBlendMode(from, SDL_BLENDMODE_ADD);
+        SDL_SetTextureAlphaModFloat(from, 1.0f / 8.0f);
+        target(to);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+        SDL_RenderClear(r);
+        for (const auto& o : kOffsets) {
+            const SDL_FRect d{o[0] * sx, o[1] * sy, float(ww), float(wh)}; // (y down, as the GS's)
+            SDL_RenderTexture(r, from, nullptr, &d);
+        }
+        SDL_SetTextureScaleMode(from, old_scale);
+        SDL_SetTextureBlendMode(from, old_blend);
+        SDL_SetTextureAlphaModFloat(from, old_alpha);
+    };
+    pass(in, blur_, rx, ry);
+    // The copies sit a quarter of the radius apart (x evenly, y shuffled over the same steps): at
+    // the page's size a pixel or less, but on a larger screen they would show as separate pictures.
+    // There a second pass of the same pattern at a quarter of the size fills the gaps between them;
+    // the blur's reach and shape stay the original's.
+    SDL_Texture* out = blur_;
+    if (0.25f * ry > 1.0f) {
+        pass(blur_, in, 0.25f * rx, 0.25f * ry);
+        out = in;
     }
-    SDL_SetTextureScaleMode(src, old_scale);
-    SDL_SetTextureBlendMode(src, old_blend);
-    SDL_SetTextureAlphaModFloat(src, old_alpha);
-    // Back over what it blurred. Over the larger picture the 640 x 448 result also costs the model
-    // its screen-resolution detail, so it fades in with the radius (fully there at Blur2D's 2):
-    // the sharp car softens as the blur grows instead of dropping to the page's size in one frame.
-    SDL_SetRenderTarget(r, src);
-    whole(src);
-    const float weight = src == page_ ? 1.0f : std::min(1.0f, radius / 2.0f);
-    if (weight < 1.0f) {
-        SDL_SetTextureBlendMode(blur_, SDL_BLENDMODE_BLEND);
-        SDL_SetTextureAlphaModFloat(blur_, weight);
+    if (out != src) {
+        // Made smaller, the picture loses its finest detail at once, so over the first steps of the
+        // radius (Blur2D's first 7 frames) the result fades in over the sharp picture.
+        const float weight = f < 1.0f ? std::min(1.0f, radius / 0.5f) : 1.0f;
+        if (weight < 1.0f) {
+            SDL_SetTextureBlendMode(out, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureAlphaModFloat(out, weight);
+            target(src);
+            SDL_RenderTexture(r, out, nullptr, nullptr);
+            SDL_SetTextureAlphaModFloat(out, 1.0f);
+        } else {
+            copy(out, src);
+        }
     }
-    SDL_RenderTexture(r, blur_, nullptr, nullptr);
-    SDL_SetTextureBlendMode(blur_, SDL_BLENDMODE_NONE);
-    SDL_SetTextureAlphaModFloat(blur_, 1.0f);
     // The art after it: on the page, or on a fresh layer over the picture.
     if (drawn_) model_end(r);
 }
