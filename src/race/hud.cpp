@@ -839,6 +839,11 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     g_43 = d.four_three;
     ++blink_;
     pole_icon_rect_ = {0, 0, 0, 0};
+    // The flat shapes (back panels, bars) blend at their colour's alpha whatever the renderer was
+    // left at (issue 636: the menus' fade left NONE, so the panels drew solid black).
+    SDL_BlendMode prev_blend = SDL_BLENDMODE_BLEND;
+    SDL_GetRenderDrawBlendMode(r, &prev_blend);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     // Touch controls: the meters move inside the uncovered area, the top blocks only where a
     // control would cover them (full screen, no controls = no shift).
     const SDL_FRect& sa = d.safe_area;
@@ -1011,6 +1016,7 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     }
     if (const HudRow* sw = row(HudPart::Steering); sw && (d.items & kItemSteering)) draw_steering_row(r, d, *sw, 0);
     if (const HudRow* ab = row(HudPart::AccelBrake, 0); ab && (d.items & kItemAccelBrake)) draw_pedals_row(r, d, *ab, 0);
+    SDL_SetRenderDrawBlendMode(r, prev_blend);
     (void)kGrey;
 }
 

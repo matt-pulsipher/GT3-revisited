@@ -68,6 +68,15 @@ int ScreenTransition::settle_frames(TransitionType type) {
 void ScreenTransition::draw_frame(SDL_Renderer* r, const SDL_FRect& dst) {
     if (!active_) return;
     ++frame_;
+    // The renderer's draw blend mode goes back as it was (issue 636: the race HUD's panels drew
+    // at the NONE left behind).
+    SDL_BlendMode prev_blend = SDL_BLENDMODE_BLEND;
+    SDL_GetRenderDrawBlendMode(r, &prev_blend);
+    struct Restore {
+        SDL_Renderer* r;
+        SDL_BlendMode mode;
+        ~Restore() { SDL_SetRenderDrawBlendMode(r, mode); }
+    } restore{r, prev_blend};
     const float sx = dst.w / 640.0f, sy = dst.h / 448.0f;
     auto rect = [&](float x0, float y0, float x1, float y1) {
         SDL_FRect f{dst.x + x0 * sx, dst.y + y0 * sy, (x1 - x0) * sx, (y1 - y0) * sy};
