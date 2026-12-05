@@ -321,6 +321,15 @@ system or Homebrew SDL.
 | Android | `gt3r-<tag>-android.apk`, signed with the project's release key (CI secrets; [android/README.md](../../android/README.md#release-signing)) | `./gradlew assembleRelease` |
 | Meta Quest | `gt3r-<tag>-quest.apk`, the VR build, same key | `android/fetch-sdl.sh --xr`, `./gradlew assembleRelease -Pquest` ([VR](VR.md)) |
 
+Every desktop package also has `recomplauncher.json` at its top, beside `gt3r.exe` or `gt3r.app`
+(Linux: above `bin/gt3r`), copied from the repository root by job `package`. A third-party launcher
+that installs and updates the game from these releases reads it: which program starts the game, how
+the disc image is passed (`gt3r <disc image>`), the discs' serials, and the save folders under its
+data folder. Its format is `docs/recomplauncher.schema.json` in `elripalda/RecompLauncher`; under that
+launcher the game keeps all its data in `RECOMPLAUNCHER_DATA` and shows only updates online play
+needs (README, "Started from a launcher"). Change the file when the program's name, its command line, the supported
+discs or the save folders change.
+
 CI jobs `package`, `package-android` and `package-quest` build these on `v*` tags and manual
 runs (`workflow_dispatch`) and upload them as artifacts. The macOS app is
 only ad-hoc signed (no developer certificate, not notarized): the first launch

@@ -243,6 +243,14 @@ If a `portable.ini` file sits next to the executable (on macOS, next to
 `gt3r.app`), all user data is kept beside it instead. Saves and replays can go
 in another folder of your choice ([Saves](#saves)).
 
+**Started from a launcher.** A launcher that installs the game and gives it a
+data folder of its own (the `RECOMPLAUNCHER_DATA` variable) gets all of it:
+settings, saves, replays, screenshots, logs and mods go there, with caches in
+its `cache/` folder, instead of the folders above or a `portable.ini` folder.
+Such a launcher installs updates itself, so the game only tells you when online
+play needs a newer version ([Updates](#online)). A release package says how to start the game from one in
+`recomplauncher.json`, beside the program.
+
 | In the folder | |
 |---|---|
 | `config.ini` | settings (below) |
@@ -255,6 +263,7 @@ in another folder of your choice ([Saves](#saves)).
 | `screenshots/` | F12 screenshots |
 | `gt3r.log` | this session's log, for bug reports (Settings → Disc & saves → **Show the log**); after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
 | `gt3r.prev.log` | the session before this one's log (the one that crashed, once you start the game again) |
+| `vulkan_pipelines.cache` | the graphics driver's compiled shaders, so races start sooner (safe to delete; `cache/` under a launcher) |
 
 ### Your music
 
@@ -450,6 +459,12 @@ players, each on their own machine, with CPU cars up to 32 cars in all:
   - Turn the startup check off under Settings → General ("Check for updates at
     startup", or `[online] update_check = off`). **Check now** there asks on
     demand; **Download update** and **Release notes** are there too.
+  - Started from a launcher that installs updates itself (it sets
+    `RECOMPLAUNCHER=1`), the startup check still runs, but only "Update
+    required to play online" is ever shown, with an **OK** button: update from
+    the launcher. A newer release that online play doesn't need shows nothing.
+    Settings → General calls the check **Online version check** and has no
+    **Download update** or **Release notes**.
 
 How it works, and how to run your own relay: [ONLINE](docs/dev/ONLINE.md).
 

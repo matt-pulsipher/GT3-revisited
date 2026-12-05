@@ -155,9 +155,10 @@ UpdateLinks update_links(const std::string& url, const std::string& asset) {
     return l;
 }
 
-UpdatePrompt update_prompt(const GameVersion& ours, const GameVersion& latest, const GameVersion& min_online) {
+UpdatePrompt update_prompt(const GameVersion& ours, const GameVersion& latest, const GameVersion& min_online,
+                           bool launcher) {
     if (!meets_minimum(ours, min_online)) return UpdatePrompt::Required;
-    if (update_available(ours, latest)) return UpdatePrompt::Available;
+    if (!launcher && update_available(ours, latest)) return UpdatePrompt::Available;
     return UpdatePrompt::None;
 }
 
@@ -168,8 +169,8 @@ GameVersion prompt_version(const GameVersion& latest, const GameVersion& min_onl
 }
 
 bool show_startup_prompt(const GameVersion& ours, const GameVersion& latest, const GameVersion& min_online,
-                         const GameVersion& dismissed) {
-    if (update_prompt(ours, latest, min_online) == UpdatePrompt::None) return false;
+                         const GameVersion& dismissed, bool launcher) {
+    if (update_prompt(ours, latest, min_online, launcher) == UpdatePrompt::None) return false;
     return !dismissed.known() || compare_core(prompt_version(latest, min_online), dismissed) > 0;
 }
 

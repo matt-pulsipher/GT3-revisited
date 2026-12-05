@@ -57,6 +57,8 @@ Testing variables (in the environment, or --env NAME=value):
 
  General
   GT3R_DATA_DIR=<dir>          the user data folder (config.ini, saves, replays, mods)
+  RECOMPLAUNCHER_DATA=<dir>    a launcher's data folder: the user data folder after GT3R_DATA_DIR
+  RECOMPLAUNCHER=1             started by a launcher that installs updates: only required ones shown
   GT3R_LANG=<code>             the game's language, any the disc has menus for: US JP BR FR GR IT SP
   GT3R_SKIP_MOVIES=1           game-flow movies end at once
   GT3R_PHONE=1                 desktop: a 20:9 phone-shaped window with the touch UI

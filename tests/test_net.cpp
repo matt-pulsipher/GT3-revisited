@@ -3512,6 +3512,15 @@ TEST(net_update_prompt_rules) {
     CHECK(net::show_startup_prompt(ver("0.1.0"), ver("0.2.0"), ver("0.2.0"), ver("0.1.5")));   // required, not dismissed
     CHECK(!net::show_startup_prompt(ver("0.2.0"), ver("0.2.0"), none, none));                  // up to date
     CHECK(!net::show_startup_prompt(ver("0.1.0"), none, none, none));
+    // Under a launcher that installs updates (RECOMPLAUNCHER=1): only Required, at startup too.
+    CHECK(net::update_prompt(ver("0.1.0"), ver("0.2.0"), ver("0.2.0"), true) == P::Required);
+    CHECK(net::update_prompt(ver("0.1.0"), ver("0.2.0"), none, true) == P::None);
+    CHECK(net::update_prompt(ver("0.1.0"), ver("0.3.0"), ver("0.1.0"), true) == P::None); // newer, not required
+    CHECK(net::update_prompt(ver("0.2.0-dev"), ver("0.2.0"), ver("0.2.0"), true) == P::None);
+    CHECK(!net::show_startup_prompt(ver("0.1.0"), ver("0.2.0"), none, none, true));
+    CHECK(net::show_startup_prompt(ver("0.1.0"), ver("0.2.0"), ver("0.2.0"), none, true));
+    CHECK(!net::show_startup_prompt(ver("0.1.0"), ver("0.2.0"), ver("0.2.0"), ver("0.2.0"), true)); // OK: once
+    CHECK(net::show_startup_prompt(ver("0.1.0"), ver("0.2.1"), ver("0.2.1"), ver("0.2.0"), true));
 }
 
 TEST(net_release_asset_per_platform) {

@@ -9,6 +9,8 @@
 // last answer is kept in config.ini ([online] update_latest, update_min_online, update_url,
 // update_checked), so a start without a network still knows. --shot runs (screenshots, tests)
 // only use that cache unless GT3R_UPDATE_CHECK=1: scripted runs never reach a live server.
+// Started by a launcher that installs updates (RECOMPLAUNCHER=1): the check runs as above, but only
+// "Update required to play online" is ever shown, with one OK button (no download, no release notes).
 //
 // The dialog (drawn over any screen by App; pad, keyboard, mouse and touch):
 // - "Update available" when a newer release exists, "Update required to play online" when this
@@ -43,6 +45,9 @@ public:
     void poll(App& app);      // takes a finished answer (every frame)
 
     bool enabled(App& app) const; // [online] update_check (default on)
+    // Started by a launcher that installs updates itself (RECOMPLAUNCHER=1, platform/launcher.h): no
+    // "Update available"; the dialog says only when online play needs a newer version, with OK.
+    bool launcher() const { return launcher_; }
     void set_enabled(App& app, bool on);
 
     bool known() const { return latest_.known() || min_online_.known(); } // an answer, now or cached
@@ -91,6 +96,7 @@ private:
     std::string url_, checked_, error_;
     State state_ = State::Idle;
     bool startup_due_ = false;
+    bool launcher_ = false;
     struct Dialog {
         bool open = false, wait_release = false;
         net::UpdatePrompt kind = net::UpdatePrompt::None;

@@ -21,6 +21,7 @@
 #include "platform/document_tree.h"
 #include "platform/aspect.h"
 #include "platform/ios_files.h"
+#include "platform/launcher.h"
 #include "platform/music_folder.h"
 #include "platform/recent_discs.h"
 #include "platform/render_scale.h"
@@ -169,7 +170,8 @@ bool App::init(int argc, char** argv) {
 
     // Portable mode: a portable.ini next to the executable (on macOS, next to gt3r.app) keeps
     // all user data beside it (handy for USB sticks); otherwise use the OS location
-    // (GT3R_DATA_DIR overrides both; game::user_data_dir, shared with the saves).
+    // (GT3R_DATA_DIR, then a launcher's RECOMPLAUNCHER_DATA, override both; game::user_data_dir,
+    // shared with the saves).
     data_dir_ = game::user_data_dir();
     SDL_CreateDirectory(data_dir_.c_str());
     SDL_CreateDirectory(mods_dir().c_str());
@@ -240,7 +242,10 @@ bool App::init(int argc, char** argv) {
     if (auto v = config_.get("video", "vsync")) gpu_opts.vsync = *v != "0";
     if (windowless_) gpu_opts.vsync = false; // nothing presented: --pace paces the frames
     if (auto v = config_.get("video", "gpu_debug")) gpu_opts.debug = *v == "1";
-    gpu_opts.pipeline_cache = data_dir_ + "vulkan_pipelines.cache";
+    // Caches under a launcher go in <data>/cache, which its save copies leave out (platform/launcher.h).
+    const std::string cache = platform::cache_dir(data_dir_);
+    if (cache != data_dir_) SDL_CreateDirectory(cache.c_str());
+    gpu_opts.pipeline_cache = cache + "vulkan_pipelines.cache";
     show_fps_ = to_lower(config_.get("video", "show_fps").value_or("off")) == "on";
     gamma_ = render::parse_gamma(config_.get("video", "gamma").value_or(""));
     // [video] render_scale = auto | 0.5..4.0 (auto: native on desktop, capped on mobile)
@@ -350,7 +355,8 @@ bool App::init(int argc, char** argv) {
     discord_status().startup(*this, !scripted || (dc && *dc == '1'));
     // The update check (README "Online"; [online] update_check): in the background, never waited for.
     // --shot and windowless runs use only the cached answer (no traffic to a live server) unless
-    // GT3R_UPDATE_CHECK=1.
+    // GT3R_UPDATE_CHECK=1. Under a launcher that installs updates (RECOMPLAUNCHER=1) it runs the same, and
+    // only an update online play needs is shown.
     const char* uc = SDL_getenv("GT3R_UPDATE_CHECK");
     updates().startup(*this, !scripted || (uc && *uc == '1'));
     reset_dynamic_scale();
