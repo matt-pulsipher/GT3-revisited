@@ -63,7 +63,9 @@ Every day at 08:17 UTC the CI (`.github/workflows/build.yml`, jobs `nightly` and
   that matches its x.y.z installs over it.
 - **Files.** The packages under the releases' stable names, `SHA256SUMS` and attestations,
   replaced only when every package job passed (one failure keeps the previous nightly
-  whole). The tag `nightly` moves to the nightly's commit. Direct links:
+  whole). The release is made again each night (same tag, same links), so its date is
+  the build's. The nightly builds on GitHub's runners only, never the self-hosted ones.
+  The tag `nightly` moves to the nightly's commit. Direct links:
   `.../releases/download/nightly/<name>`. The notes list the commits since the newest
   release.
 - **Updates.** A prerelease is never `.../releases/latest`, and the relay's versions file

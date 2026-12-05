@@ -53,8 +53,9 @@ concurrency:
 #
 # Self-hosted runners: with the repository variable GT3R_SELF_HOSTED=true, the macOS and iOS builds
 # and the Android/Quest APKs of trusted runs (push to master, v* tags, manual runs) go to the project's own
-# runners, a fresh macOS VM per job (the Android SDK and NDK run natively there). Pull requests and
-# other branches always use GitHub's runners. Unset the variable to use GitHub's runners everywhere.
+# runners, a fresh macOS VM per job (the Android SDK and NDK run natively there). Pull requests,
+# other branches and the nightly always use GitHub's runners (the nightly must finish on its own,
+# not wait for a free VM). Unset the variable to use GitHub's runners everywhere.
 #
 # Gradle: the APK jobs keep Gradle's downloads (the Gradle distribution and the Maven
 # dependencies) in GRADLE_USER_HOME=.gradle-home inside the workspace, cached by actions/cache.
@@ -70,7 +71,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
-    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux SDL build dependencies
@@ -90,7 +91,7 @@ jobs:
 
   android:
     if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) # (the nightly's and a tag's commit passed them in its push run)
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
     steps:
@@ -140,7 +141,7 @@ jobs:
   ios:
     if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) # (the nightly's and a tag's commit passed them in its push run)
     # The self-hosted macOS image has Xcode 27.1.
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
+    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -230,7 +231,7 @@ jobs:
             cmake: -DGT3R_XR=ON
           - os: ubuntu-22.04 # older glibc: runs on more distributions
             name: linux-x86_64
-    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
     permissions:
       contents: read
       id-token: write     # sign this package's provenance attestation
@@ -313,7 +314,7 @@ jobs:
     if: >-
       !cancelled() && needs.nightly.result != 'failure' &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-android
@@ -387,7 +388,7 @@ jobs:
     if: >-
       !cancelled() && needs.nightly.result != 'failure' &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-quest
@@ -592,12 +593,7 @@ jobs:
             gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/nightly -f sha="$SHA" > /dev/null
           fi
           title="GT3 Revisited nightly $NAME"
-          if gh release view nightly > /dev/null 2>&1; then
-            gh release edit nightly --title "$title" --notes-file notes.md --prerelease --latest=false
-            gh release upload nightly assets/* --clobber
-            for old in $(gh release view nightly --json assets --jq '.assets[].name'); do
-              [ -f "assets/$old" ] || gh release delete-asset nightly "$old" --yes
-            done
-          else
-            gh release create nightly assets/* --verify-tag --prerelease --latest=false --title "$title" --notes-file notes.md
-          fi
+          # A new release each night, not an edit: an edited release keeps its first publish date,
+          # so the page would show an older date than the build's. The tag stays; the links don't change.
+          gh release delete nightly --yes > /dev/null 2>&1 || true
+          gh release create nightly assets/* --verify-tag --prerelease --latest=false --title "$title" --notes-file notes.md
