@@ -1,39 +1,19 @@
-// The tyre wear multiplier setting (ours: Settings > General > Simulation mode > Tyre wear): the
-// config values and which races it applies to.
+// The tire wear rule (ours: Expert mode > Tire wear): which races it applies to and how it compresses the
+// event's wear curve.
 
 #include "test_framework.h"
 #include "car_db_synth.h"
 
-#include "base/config.h"
 #include "game/data/car_database.h"
 #include "game/gt_mode.h"
-#include "menu/flow/options.h"
 #include "race/exact_field.h"
 #include "sim/exact/race_inputs.h"
 
-#include <cstdlib>
 #include <string>
 #include <utility>
 
 using namespace gt3r;
 using namespace gt3r::test;
-
-TEST(tyre_wear_config_values) {
-    IniDocument cfg;
-    CHECK(menu::flow::option_tyre_wear_x(&cfg) == 0); // missing key -> 0 (By event)
-    for (const char* v : {"0", "1", "2", "3", "4"}) { // stored verbatim
-        cfg.set("options", "tyre_wear_x", v);
-        CHECK(menu::flow::option_tyre_wear_x(&cfg) == std::atoi(v));
-    }
-    // Hand-edited: clamped to 0..4 (5..9: 4; non-numeric or negative: 0).
-    const std::pair<const char*, int> edited[] = {
-        {"5", 4}, {"7", 4}, {"9", 4}, {"-2", 0}, {"abc", 0},
-    };
-    for (const auto& [value, want] : edited) {
-        cfg.set("options", "tyre_wear_x", value);
-        CHECK(menu::flow::option_tyre_wear_x(&cfg) == want);
-    }
-}
 
 TEST(tyre_wear_scope) {
     CHECK(game::career_wear_x(5, "go_race", "Gff_e_0001", 3) == 3); // a series race

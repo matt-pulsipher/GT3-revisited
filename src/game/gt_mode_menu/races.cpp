@@ -113,6 +113,11 @@ void prepare_request(GameRequest& r) {
         r.race_code = s->race_code;
         r.event = s->race_code;
     }
+    if (r.mode == "go_race" || r.mode == "go_preview") { // (ours) the game's Expert mode rules, as the race is entered
+        const ExpertRules x = active_expert_rules(gt.state());
+        r.expert_laps_x = x.laps_x, r.expert_wear_x = x.wear_x, r.expert_opponents = x.opponents;
+        r.expert_catch_up = x.catch_up;
+    }
     ms.last_request = r;
 }
 

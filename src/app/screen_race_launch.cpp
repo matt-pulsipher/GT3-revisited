@@ -5,6 +5,7 @@
 
 #include "app/screen_race_impl.h"
 #include "game/data/mod_event_def.h"
+#include "game/gt_mode.h"
 #include "game/language_rules.h"
 #include "race/pool_draw.h"
 
@@ -218,10 +219,13 @@ void RaceScreen::resolve_launch() {
         // on the race module's state; slot 0 is the car the demo follows.
         // (A demo with its own car keeps it in slot 0 and draws slots 1 .. cars-1.) Each drawn car has its pool entry's
         // paint when the event gives one (the F1 and some course demos).
+        // (Ours: a Preview under Expert mode > Opponents draws the field the race will have, the opponents and one car in
+        // the player's place.)
         const bool own = !rq.car.empty();
+        const int event_cars = std::max(int(ev->cars_in_race), 1);
+        const int cars = game::career_opponents(event_cars - 1, rq.mode, code, rq.expert_opponents) + 1;
         std::vector<u32> ids;
-        std::vector<std::string> field =
-            race::draw_opponents(db_, *ev, std::max(int(ev->cars_in_race), 1) - (own ? 1 : 0), race_info_random(), &ids);
+        std::vector<std::string> field = race::draw_opponents(db_, *ev, cars - (own ? 1 : 0), race_info_random(), &ids);
         if (own) field.insert(field.begin(), rq.car), ids.insert(ids.begin(), 0xFFFFFFFFu);
         if (!field.empty()) {
             attract_slot0 = field[0];

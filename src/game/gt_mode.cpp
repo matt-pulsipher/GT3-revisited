@@ -796,16 +796,33 @@ std::optional<GarageCar> GtMode::make_car(const std::string& car) const {
 
 namespace {
 NewCarAids g_new_car_aids;
-int g_chosen_opponents = 0;
+bool g_expert_mode = false;
 } // namespace
 
 void set_new_car_aids(NewCarAids a) { g_new_car_aids = a; }
 
 NewCarAids new_car_aids() { return g_new_car_aids; }
 
-void set_chosen_opponents(int n) { g_chosen_opponents = n; }
+void set_expert_mode(bool on) { g_expert_mode = on; }
 
-int chosen_opponents() { return g_chosen_opponents; }
+bool expert_mode() { return g_expert_mode; }
+
+bool parse_expert_mode(std::string_view value) {
+    std::string v;
+    for (char ch : value)
+        if (!std::isspace(static_cast<unsigned char>(ch))) v += char(std::tolower(static_cast<unsigned char>(ch)));
+    return v == "on";
+}
+
+ExpertRules active_expert_rules(const GameState& s) { return g_expert_mode ? s.expert.valid() : ExpertRules{}; }
+
+ExpertRules ExpertRules::valid() const {
+    ExpertRules r = *this;
+    r.laps_x = laps_x >= 8 ? 8 : laps_x >= 4 ? 4 : laps_x >= 2 ? 2 : 1;
+    r.wear_x = std::clamp(wear_x, 0, 4);
+    r.opponents = std::clamp(opponents, 0, 31);
+    return r;
+}
 
 bool parse_new_car_aid_off(std::string_view value) {
     std::string v(value);
@@ -1443,9 +1460,10 @@ std::vector<std::string> GtMode::pick_opponents(const std::string& code, const s
     const data::Event* ev = db().event(code);
     if (paints) paints->clear();
     if (!r || !ev) return {};
-    // Slots 1 .. cars-1 (slot 0 is the player), gt_mode §20.4; ours (Settings > General > Simulation
-    // mode > Opponents) rules the count where career_opponents applies it.
-    const int opponents = career_opponents(std::max(int(r->cars), 1) - 1, mode, code, chosen_opponents());
+    // Slots 1 .. cars-1 (slot 0 is the player), gt_mode §20.4; ours (Expert mode > Opponents) rules the count
+    // where career_opponents applies it.
+    const int opponents =
+        career_opponents(std::max(int(r->cars), 1) - 1, mode, code, active_expert_rules(state_).opponents);
     std::vector<u32> ids;
     std::vector<std::string> out;
     const data::ModEvent* me = db().mod_event(code);
@@ -1817,7 +1835,9 @@ int career_wear_x(int event_laps, const std::string& mode, const std::string& co
 }
 
 int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen) {
-    return chosen > 0 && mode == "go_race" && GtMode::code_league(code) != "dirt" ? chosen : event_opponents;
+    return chosen > 0 && (mode == "go_race" || mode == "go_preview") && GtMode::code_league(code) != "dirt"
+               ? chosen
+               : event_opponents;
 }
 
 bool career_no_rubber_band(const std::string& mode, bool catch_up) { return !catch_up && mode == "go_race"; }

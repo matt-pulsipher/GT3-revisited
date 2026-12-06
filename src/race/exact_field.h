@@ -34,7 +34,7 @@ namespace gt3r::race {
 // refuses). cfg.exact must be set.
 std::unique_ptr<RaceField> make_exact_field(const RaceTrack& track, const data::CarDatabase& db, const FieldConfig& cfg,
                                             std::string* error = nullptr);
-// Tyre wear x (ours: Settings > General > Simulation mode > Tyre wear): `rules` with its wear curve compressed to
+// Tire wear x (ours: Expert mode > Tire wear): `rules` with its wear curve compressed to
 // 1/x of its wear units (tyres degrade x times faster; x == 1 keeps a present curve as it is); when the block has no
 // wear (max byte 0), the standard curve (physics §8.1: every disc race with wear has the same bytes) is taken from
 // `db` (an endurance race's, else any with wear) and compressed the same way. No donor: unchanged, with a warning.

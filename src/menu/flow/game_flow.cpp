@@ -754,6 +754,13 @@ void GameFlow::tick(MenuKeys held) {
             if (!ctl_->busy()) h.map_input(*ctl_, held);
             held &= MenuKeys(~dirs);
         }
+    // Ours: a GT Mode page's own keys (the Expert panel's Select on a race's entry page).
+    {
+        const MenuKeys pressed = held & MenuKeys(~held_page_);
+        held_page_ = held;
+        if (gt_active() && ctl_->has_page() && pressed)
+            if (const GtModeHooks& h = gt_mode_hooks(); h.page_keys) h.page_keys(*ctl_, pressed);
+    }
     // Concept's Game Status map: the directions move the pointer between the buttons (concept_flow.cpp).
     if (control_ == "concept" || control_ == "setting") held = concept_map_input(held);
     // Record name entry (presentation page): Triangle / Square = Back Space only, Start
@@ -1394,6 +1401,11 @@ void GameFlow::handle_option(const MenuEvent& e) {
         sounds_.push_back("ok");
         controller_settings_ = true;
     }
+}
+
+bool GameFlow::take_expert_settings() {
+    const GtModeHooks& h = gt_mode_hooks();
+    return gt_active() && h.take_expert_settings && h.take_expert_settings();
 }
 
 bool GameFlow::key_config_page() const {

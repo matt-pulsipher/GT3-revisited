@@ -1,30 +1,13 @@
-// The career race length setting (ours: Settings > General > Simulation mode > Race length): the multiplier's
-// config values and which races it applies to (docs/superpowers/specs/2026-12-06-career-race-length-design.md).
+// The race length rule (ours: Expert mode > Race length): which races the multiplier applies to (the values a save
+// holds: test_expert_mode.cpp).
 
 #include "test_framework.h"
 
-#include "base/config.h"
 #include "game/gt_mode.h"
-#include "menu/flow/options.h"
 
-#include <cstdlib>
 #include <string>
 
 using namespace gt3r;
-
-TEST(career_laps_config_values) {
-    IniDocument cfg;
-    CHECK(menu::flow::option_career_laps_x(&cfg) == 1);
-    for (const char* v : {"1", "2", "4", "8"}) {
-        cfg.set("options", "career_laps_x", v);
-        CHECK(menu::flow::option_career_laps_x(&cfg) == std::atoi(v));
-    }
-    for (const char* v : {"0", "3", "16", "junk"}) { // snapped down to the nearest of 1/2/4/8
-        cfg.set("options", "career_laps_x", v);
-        const int want = std::string(v) == "3" ? 2 : std::string(v) == "16" ? 8 : 1;
-        CHECK(menu::flow::option_career_laps_x(&cfg) == want);
-    }
-}
 
 TEST(career_laps_scope) {
     // GT Mode races: series, championship rounds, rally and mod events (X… codes) multiply.

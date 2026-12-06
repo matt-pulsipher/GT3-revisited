@@ -139,6 +139,22 @@ constexpr int kTimeTrials = 10;
 constexpr int kCourseTimeTrials = 44;   // course time-trial rankings in the PS2 save (TIME_ATTACK list order)
 constexpr int kArcadeNoPosition = 8;    // "no result" in the arcade blocks
 
+// Expert mode (ours, not in the original): this game's own rules for its GT Mode races, set on the Expert
+// settings (Settings > General > Expert mode, opened from GT Mode's race entry pages, home and new game). They
+// count only while Expert mode is on (game::expert_mode()); the defaults run every event as it was designed.
+// Kept in the native save only: a PS2 export drops them.
+struct ExpertRules {
+    int laps_x = 1;         // Race length: the event's laps times 1, 2, 4 or 8
+    int wear_x = 0;         // Tire wear: 0 the event's own, 1..4 wear forced on and that many times faster
+    int opponents = 0;      // Opponents: 0 the event's field, else exactly this many (1..31)
+    bool catch_up = true;   // Catch-up: false runs the races without their event's catch-up
+    bool custom() const { return laps_x != 1 || wear_x != 0 || opponents != 0 || !catch_up; }
+    bool operator==(const ExpertRules&) const = default;
+    // Values from a save or a hand edit made valid: laps_x snaps down to 1/2/4/8, wear_x clamps to 0..4,
+    // opponents to 0..31.
+    ExpertRules valid() const;
+};
+
 struct ArcadeProgress {
     int course_level = 0;                         // 0..6: course groups open (level <= this)
     std::array<bool, kArcadeCarLevels> car_flags{}; // flag k (index k-1) opens cars of level k
@@ -190,6 +206,7 @@ struct GameState {
     std::string player_name; // last name entered (the name entry's starting text; empty in a new game, as the original)
     std::string file_comment;           // the game file's name (memory-card File Operation, Edit file name)
     ArcadeProgress arcade;
+    ExpertRules expert; // (ours) this game's Expert mode rules
     // Gran Turismo Concept's progress (concept_state.h): course licenses, single-race results, presents. Empty in a
     // Gran Turismo 3 game.
     ConceptState concept_game;

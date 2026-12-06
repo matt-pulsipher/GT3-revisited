@@ -36,20 +36,6 @@ bool option_on(const IniDocument* cfg, const std::string& key); // value "on" (o
 // default 0; negative = the 1P line): [options] split_laps / split_handicap.
 int option_laps(const IniDocument* cfg);
 int option_handicap(const IniDocument* cfg);
-// The GT Mode race length multiplier (ours: Settings > General > Simulation mode > Race length): [options]
-// career_laps_x = 1 | 2 | 4 | 8 (default 1); other values snap down to the nearest (3: 2, 16: 8).
-int option_career_laps_x(const IniDocument* cfg);
-// The GT Mode tyre wear multiplier (ours: Settings > General > Simulation mode > Tyre wear): [options]
-// tyre_wear_x = 0 (By event) | 1 | 2 | 3 | 4 (default 0); other values clamp to 0..4 (5: 4; non-numeric
-// or negative: 0).
-int option_tyre_wear_x(const IniDocument* cfg);
-// The opponents of GT Mode races (ours: Settings > General > Simulation mode > Opponents): [options]
-// career_opponents = 0 (Default: the event's field) | 1..31 (exactly that many opponents; the settings
-// page offers 6..31); other values clamp to 0..31 (non-numeric or negative: 0).
-int option_career_opponents(const IniDocument* cfg);
-// Whether GT Mode races run their event's catch-up (ours: Settings > General > Simulation mode > Catch-up):
-// [options] career_catch_up = on (default) | off; "off" (any case) is off, anything else on.
-bool option_career_catch_up(const IniDocument* cfg);
 
 // Preview widgets: false when a widget of that class must not be drawn for the
 // current values; true for classes that are not option previews.

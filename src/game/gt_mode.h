@@ -277,26 +277,31 @@ struct NewCarAids {
 };
 void set_new_car_aids(NewCarAids a);
 NewCarAids new_car_aids();
-// The opponents setting (ours: Settings > General > Simulation mode > Opponents): [options]
-// career_opponents as menu::flow::option_career_opponents reads it (0 = Default: the event's field).
-// The game layer keeps it because it cannot read the config: app start and the settings page set it.
-void set_chosen_opponents(int n);
-int chosen_opponents();
+// Expert mode (ours: Settings > General > Expert mode, [game] expert_mode = on; default off): while on, GT Mode
+// shows each game's Expert settings (GameState::expert) and its races run by them; off, every game plays as the
+// original, its Expert settings kept in its save but not used. The game layer keeps the switch because it cannot
+// read the config: app start and the settings page set it.
+void set_expert_mode(bool on);
+bool expert_mode();
+// A [game] expert_mode value: "on" (any case, spaces around ignored) is on, anything else off.
+bool parse_expert_mode(std::string_view value);
+// A game's Expert settings as its races use them: GameState::expert while Expert mode is on, else the defaults.
+ExpertRules active_expert_rules(const GameState& s);
 // A [game] new_car_asm / new_car_tcs value: "off" (any case) is off, anything else stock.
 bool parse_new_car_aid_off(std::string_view value);
-// The laps a GT Mode race runs (ours: Settings > General > Simulation mode > Race length): the event's laps
+// The laps a GT Mode race runs (ours: Expert mode > Race length): the event's laps
 // multiplied on a career race ("go_race") of a series, championship, rally or mod event — never
 // endurance (GtMode::code_league "end"); licences and machine tests run as "go_license"/"go_machine_test".
 int career_race_laps(int event_laps, const std::string& mode, const std::string& code, int laps_x);
-// The tyre wear multiplier the race runs with (ours: Settings > General > Simulation mode > Tyre wear):
+// The tire wear multiplier the race runs with (ours: Expert mode > Tire wear):
 // wear_x on exactly the races career_race_laps multiplies, else 0 (By event).
 int career_wear_x(int event_laps, const std::string& mode, const std::string& code, int wear_x);
-// The opponents a GT Mode race runs (ours: Settings > General > Simulation mode > Opponents): exactly
-// `chosen` on a career race ("go_race") of a series, championship, endurance or mod event — rally
-// (GtMode::code_league "dirt") keeps its event field — else `event_opponents`. Counts are opponents:
-// a 6-car event has 5.
+// The opponents a GT Mode race runs (ours: Expert mode > Opponents): exactly
+// `chosen` on a career race ("go_race") of a series, championship, endurance or mod event, and on its Preview
+// ("go_preview": the field the race will have) — rally (GtMode::code_league "dirt") keeps its event field — else
+// `event_opponents`. Counts are opponents: a 6-car event has 5.
 int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen);
-// Whether a GT Mode race runs without its event's rubber band (ours: Settings > General > Simulation mode >
+// Whether a GT Mode race runs without its event's rubber band (ours: Expert mode >
 // Catch-up): catch-up off on a career race ("go_race") — series, championships, endurance, rally and mod
 // events — else false (the event's own catch-up).
 bool career_no_rubber_band(const std::string& mode, bool catch_up);
@@ -459,8 +464,7 @@ public:
     // Opponents of the current championship (car variant labels).
     const std::vector<std::string>& championship_field() const { return state_.championship.entrants; }
     // Random opponents for a race (the original's pool draw, gt_mode §20.4): the event's cars - 1, or
-    // exactly chosen_opponents() where career_opponents rules (ours: Settings > General > Simulation
-    // mode > Opponents). `paints` (optional) gets each one's paint as its pool entry gives it (+0x110:
+    // exactly the game's Expert mode Opponents where career_opponents rules (ours: active_expert_rules). `paints` (optional) gets each one's paint as its pool entry gives it (+0x110:
     // the car build gives the car drawn from an entry that entry's colour), an index into the car's
     // colours, -1 = drawn at the race start; left empty when no entry gives one of its car's colours.
     std::vector<std::string> pick_opponents(const std::string& code, const std::string& mode,

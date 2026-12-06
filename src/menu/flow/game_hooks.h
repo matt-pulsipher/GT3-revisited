@@ -102,6 +102,11 @@ struct GameRequest {
     // Not GT3's: a field of our own (Quick race's custom race, a mod event) of up to 32 cars, the grid places past the course's
     // own made along its main line (race::FieldConfig::made_grid). GT3's races: off.
     bool big_field = false;
+    // GT mode's Expert mode rules for this race (ours: game::ExpertRules, as game::active_expert_rules gives them when
+    // the race is entered; the defaults outside GT mode or with Expert mode off): race length, tire wear, opponents and
+    // catch-up. The race applies each where its scope rules (game::career_race_laps and the rest).
+    int expert_laps_x = 1, expert_wear_x = 0, expert_opponents = 0;
+    bool expert_catch_up = true;
     // Championship round (GT mode): 1-based round and round count, 0 = not a championship.
     int champ_round = 0;
     int champ_rounds = 0;

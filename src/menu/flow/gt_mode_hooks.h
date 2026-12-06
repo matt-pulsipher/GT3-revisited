@@ -117,6 +117,10 @@ struct GtModeHooks {
     // between the buildings instead of the list order; called every tick with the
     // keys held (the controller does not see the directions on that page).
     std::function<void(MenuController& ctl, MenuKeys held)> map_input;
+    // Ours: the keys newly pressed on a GT Mode page, before the page takes them (the Expert panel's Select).
+    std::function<void(MenuController& ctl, MenuKeys pressed)> page_keys;
+    // Ours: the Expert panel asked for the Expert settings since the last call.
+    std::function<bool()> take_expert_settings;
     // Arcade picker entry art filled by the game (moving with the entry): hidden
     // elements to draw and their text ("" = the element's own), e.g. the course's
     // area badge, dirt / tarmac badge and length.
