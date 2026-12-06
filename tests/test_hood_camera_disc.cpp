@@ -26,6 +26,8 @@ using namespace gt3r::race;
 
 namespace {
 
+bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps; }
+
 bool finite(const render::Vec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
@@ -192,7 +194,7 @@ TEST(hood_camera_all_models_disc) {
             RoofCameraProfile rp = make_roof_camera_profile(body);
             CHECK(rp.valid);
             CHECK(std::fabs(rp.eye.x) < 1e-4f);
-            CHECK(rp.eye.y >= rp.surface_y);
+            CHECK(near(rp.eye.y, rp.surface_y + kRoofClearance));
             CHECK(rp.eye.z >= profile.bounds_min.z && rp.eye.z <= profile.bounds_max.z);
             sim::VehicleSetup setup;
             setup.length = length;

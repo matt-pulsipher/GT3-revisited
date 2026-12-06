@@ -452,7 +452,8 @@ TEST(hood_camera_rig_pose) {
 
 TEST(roof_camera_rig_pose) {
     CameraRig c;
-    c.set_roof_profile(make_roof_camera_profile(sedan()));
+    const RoofCameraProfile p = make_roof_camera_profile(sedan());
+    c.set_roof_profile(p);
     c.set_mode(CameraMode::Roof);
     sim::VehicleState s;
     sim::VehicleSetup setup;
@@ -466,7 +467,14 @@ TEST(roof_camera_rig_pose) {
     // frame is still {0, 1.45 + 0.13, -0.45} (rotate the world eye back by the inverse attitude)
     s.orientation = axis_angle(0, 1, 0, 0.7f);
     s.position = {5, -1, 2};
-    settle(c, s, setup);
+    // no smoothing: right after the move, two single frames on one state land exactly on the
+    // analytic seat (any smoothing or lag would deviate from it)
+    const sim::Vec3 seat{p.eye.x, p.eye.y + 0.13f, p.eye.z}; // (the body origin is raised by the ride height)
+    for (int i = 0; i < 2; ++i) {
+        c.update(s, setup, PadState{}, 1.0 / 60.0);
+        const sim::Vec3 want = s.position + rotate(s.orientation, seat);
+        CHECK(c.eye().x == want.x && c.eye().y == want.y && c.eye().z == want.z);
+    }
     const render::Vec3 off = c.eye() - render::Vec3{5, -1, 2};
     const sim::Vec3 local = rotate(axis_angle(0, 1, 0, -0.7f), sim::Vec3{off.x, off.y, off.z});
     CHECK(near(local.x, 0.0f) && near(local.y, 1.45f + 0.13f) && near(local.z, -0.45f));

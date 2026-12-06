@@ -959,9 +959,10 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     Uint64 h_e1 = SDL_GetTicksNS();
     hitch::env_ms = double(h_e1 - h_e0) / 1e6;
     render::Vec3 eye = camera_.eye();
-    // In-car view: own car not drawn; a replay's on-board car mount: the car it rides not drawn
-    // (the followed car, or the partner's for mode 2's on-board cut). Ours: a custom camera whose
-    // car would block its view fades it out (and back in after); fully faded, it is not drawn.
+    // The bumper view (and a hidden-car custom): own car not drawn; a replay's on-board car mount:
+    // the car it rides not drawn (the followed car, or the partner's for mode 2's on-board cut).
+    // Ours: a custom camera whose car would block its view fades it out (and back in after);
+    // fully faded, it is not drawn.
     const bool mount_in = camera_.replay_on_board();
     const float car_fade = own_car_fade(camera_.body_blocks_view());
     const bool hide_target = camera_.hides_car() || mount_in || car_fade <= 0;
@@ -1032,7 +1033,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         render::Vec3 eye2 = camera2_.eye();
         const WheelView wv2{camera2_.view(), camera2_.projection(rect2.w / rect2.h), eye2, false, wheel_env_};
         wheel_view_ = &wv2;
-        collect_items(eye2, cam_right(camera2_), true, !camera2_.hides_car() && !camera2_.body_blocks_view(), // in-car: own car not drawn
+        collect_items(eye2, cam_right(camera2_), true, !camera2_.hides_car() && !camera2_.body_blocks_view(), // the bumper view: own car not drawn
                       smoke_view(camera2_, rect2.w / rect2.h * CameraRig::kPixelAspect, camera2_.fovy()), ItemsView::Split,
                       1);
         wheel_view_ = nullptr;

@@ -838,9 +838,10 @@ replays the REPLAY OPTIONS ITEM parts (`HudData::items`, §D9).
 
 ### §D1 Meter cluster
 
-The camera picks the cluster. In-car views (the eye in the car) use the onboard
-cluster; the chase and TV cameras and the pre-race shot use the remote one. Ours: the
-player's own cameras use the one their HUD layout setting names.
+The camera picks the cluster. The in-car views (the eye in the car) and the roof
+use the onboard cluster; the chase and TV cameras and the pre-race shot use the
+remote one. Ours: the player's own cameras use the one their HUD layout setting
+names.
 
 **Round meters.** A face image stretched to its box, pivot = box center +
 offset, needle angle a0 + 90 + clamp(v, 0, F + 8) / F x (a1 - a0) degrees
@@ -979,8 +980,8 @@ What else each layout shows (details in §D1-§D3 and §D5-§D7):
 
 The message display is WRONG WAY and AUTO DRIVE (§B4). Every layout but the
 top-speed test's has the event display (§D6). Every live layout has the meter
-cluster (§D1): the onboard one in the in-car views, the remote one outside;
-replays differ (§D9).
+cluster (§D1): the onboard one in the in-car views and on the roof, the remote one
+in the chase and TV views; replays differ (§D9).
 
 **The lines.** All are right-aligned at x 615 (pushed), in amber. The lap count
 is the value in sw_20 with "Lap" in sw_16, its right edge 10 units left of the
@@ -2379,8 +2380,8 @@ the view does not judder.
   - Look back takes over while held. No mirror while the view is turned more
     than 0.35 rad (20°) to the side.
   - On phones a drag on the open screen, away from the controls, does the same.
-- **Rear-view mirror** (in-car views, not in replays or demonstrations, not while looking back or
-  turned to the side):
+- **Rear-view mirror** (the in-car views and the roof, not in replays or demonstrations, not while
+  looking back or turned to the side):
   - **Placement.** A 240 x 64 rectangle at (200, 20) of the frame (pushed by
     106.667 in 16:9) with a 1-unit black outline. On a 4:3 2P half it is
     240 x 55 at (200, 16) of the 640 x 224 half. Side-by-side 2P halves have
@@ -2431,7 +2432,9 @@ All ours:
   10 m; fixed to the body's attitude. Without a usable mesh: the setup's height and
   length estimate the same seat. The car is drawn ahead (the seat looks over the
   hood); the view is physical — a look back shows the roof below and the track
-  behind, with no fade.
+  behind, with no fade. It is an onboard view (GT3's on-board treatment): the
+  rear-view mirror, the in-car HUD cluster and the cockpit sound, with the car
+  drawn.
 - **Free orbit.** Right stick or mouse; L2 / R2 or the wheel zoom from 2 to 400 m.
 
 Free orbit is not in the R1 cycle: only the debug presets and the
