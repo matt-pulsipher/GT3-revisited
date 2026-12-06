@@ -981,7 +981,7 @@ What else each layout shows (details in §D1-§D3 and §D5-§D7):
 The message display is WRONG WAY and AUTO DRIVE (§B4). Every layout but the
 top-speed test's has the event display (§D6). Every live layout has the meter
 cluster (§D1): the onboard one in the in-car views and on the roof, the remote one
-in the chase and TV views; replays differ (§D9).
+in the chase and TV views and the pre-race shot; replays differ (§D9).
 
 **The lines.** All are right-aligned at x 615 (pushed), in amber. The lap count
 is the value in sw_20 with "Lap" in sw_16, its right edge 10 units left of the
