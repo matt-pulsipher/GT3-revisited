@@ -2426,7 +2426,7 @@ All ours:
   2.5 m ahead. Vertical FOV 0.72 rad.
 - **Roof.** On the roof just behind the windshield's top edge, from the body's LOD-0
   mesh (`race/hood_camera.h`, `RoofCameraProfile`): the eye on the centre line 0.10 m
-  above the roof surface, 0.25 m behind the frontmost point at roof height in the
+  above the roof surface, 0.05 m behind the frontmost point at roof height in the
   cabin band (the windshield header); vertical FOV 0.85 rad, aimed 0.9 m down at
   10 m; fixed to the body's attitude. Without a usable mesh: the setup's height and
   length estimate the same seat. The car is drawn ahead (the seat looks over the

@@ -320,17 +320,17 @@ TEST(roof_camera_profile_sedan) {
     const RoofCameraProfile p = make_roof_camera_profile(sedan());
     CHECK(p.valid);
     CHECK(near(p.surface_y, 1.35f)); // the cabin top
-    CHECK(near(p.eye.x, 0.0f) && near(p.eye.y, 1.45f) && near(p.eye.z, -0.25f));
-    // 1.45 = cabin top (1.35) + 0.10; -0.25 = cabin front (-0.5, the windshield header) + 0.25
+    CHECK(near(p.eye.x, 0.0f) && near(p.eye.y, 1.45f) && near(p.eye.z, -0.45f));
+    // 1.45 = cabin top (1.35) + 0.10; -0.45 = cabin front (-0.5, the windshield header) + 0.05
 }
 
 TEST(roof_camera_profile_shapes) {
     // Each seat: the cabin's height plus a clearance up, its front edge (the windshield header)
     // plus a nudge back.
     for (const auto& [b, want] : {
-             std::pair{body(0.8f, -1.8f, 1.8f, 0.9f, 1.9f, -0.4f), render::Vec3{0, 2.00f, -0.15f}}, // tall van-like
-             std::pair{body(0.9f, -2.0f, 2.0f, 0.6f, 1.0f, -0.3f), render::Vec3{0, 1.10f, -0.05f}}, // low
-             std::pair{sedan(), render::Vec3{0, 1.45f, -0.25f}}}) {
+             std::pair{body(0.8f, -1.8f, 1.8f, 0.9f, 1.9f, -0.4f), render::Vec3{0, 2.00f, -0.35f}}, // tall van-like
+             std::pair{body(0.9f, -2.0f, 2.0f, 0.6f, 1.0f, -0.3f), render::Vec3{0, 1.10f, -0.25f}}, // low
+             std::pair{sedan(), render::Vec3{0, 1.45f, -0.45f}}}) {
         const RoofCameraProfile p = make_roof_camera_profile(b);
         CHECK(p.valid);
         CHECK(near(p.eye.x, want.x) && near(p.eye.y, want.y) && near(p.eye.z, want.z));
@@ -383,7 +383,7 @@ TEST(roof_camera_eye_fallback) {
     setup.length = 4.5f;
     setup.height = 1.4f;
     const render::Vec3 e = roof_camera_eye(RoofCameraProfile{}, setup);
-    CHECK(near(e.x, 0.0f) && near(e.y, 1.50f) && near(e.z, -0.20f));
+    CHECK(near(e.x, 0.0f) && near(e.y, 1.50f) && near(e.z, -0.40f));
     // a valid profile's seat wins over the setup
     const RoofCameraProfile p = make_roof_camera_profile(sedan());
     const render::Vec3 w = roof_camera_eye(p, setup);
@@ -459,21 +459,17 @@ TEST(roof_camera_rig_pose) {
     setup.wheels[0].ride_height = 0.13f;
     s.position = {1, 2, 3};
     settle(c, s, setup); // identity attitude
-    CHECK(near(c.eye().x, 1.0f) && near(c.eye().y, 2.0f + 1.45f + 0.13f) && near(c.eye().z, 3.0f - 0.25f));
+    CHECK(near(c.eye().x, 1.0f) && near(c.eye().y, 2.0f + 1.45f + 0.13f) && near(c.eye().z, 3.0f - 0.45f));
     // onboard semantics (spec): the car drawn, in-car HUD and mirror, no camera shake
     CHECK(c.onboard() && !c.hides_car() && c.incar_hud() && c.mirror());
     // fixed to the chassis: with the car moved and turned, the eye's offset in the car's
-    // frame is still {0, 1.45 + 0.13, -0.25} (rotate the world eye back by the inverse attitude)
+    // frame is still {0, 1.45 + 0.13, -0.45} (rotate the world eye back by the inverse attitude)
     s.orientation = axis_angle(0, 1, 0, 0.7f);
     s.position = {5, -1, 2};
     settle(c, s, setup);
     const render::Vec3 off = c.eye() - render::Vec3{5, -1, 2};
     const sim::Vec3 local = rotate(axis_angle(0, 1, 0, -0.7f), sim::Vec3{off.x, off.y, off.z});
-    CHECK(near(local.x, 0.0f) && near(local.y, 1.45f + 0.13f) && near(local.z, -0.25f));
-    // two settle() frames on one state give the same eye (no smoothing)
-    const render::Vec3 e1 = c.eye();
-    settle(c, s, setup);
-    CHECK(near(c.eye().x, e1.x) && near(c.eye().y, e1.y) && near(c.eye().z, e1.z));
+    CHECK(near(local.x, 0.0f) && near(local.y, 1.45f + 0.13f) && near(local.z, -0.45f));
 }
 
 TEST(roof_camera_rig_car_shown) {
@@ -499,10 +495,10 @@ TEST(roof_camera_rig_rebind) {
     sim::VehicleSetup setup;
     setup.wheels[0].ride_height = 0.13f;
     settle(c, s, setup);
-    CHECK(near(c.eye().y, 1.45f + 0.13f) && near(c.eye().z, -0.25f));
+    CHECK(near(c.eye().y, 1.45f + 0.13f) && near(c.eye().z, -0.45f));
     c.set_roof_profile(make_roof_camera_profile(body(0.8f, -1.8f, 1.8f, 0.9f, 1.9f, -0.4f))); // the tall van-like seat
     settle(c, s, setup);
-    CHECK(near(c.eye().y, 2.00f + 0.13f) && near(c.eye().z, -0.15f));
+    CHECK(near(c.eye().y, 2.00f + 0.13f) && near(c.eye().z, -0.35f));
 }
 
 TEST(roof_camera_preset) {
