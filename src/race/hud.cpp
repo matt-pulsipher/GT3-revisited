@@ -6,6 +6,7 @@
 #include "formats/tex1.h"
 #include "formats/texture_pack.h"
 #include "race/time_text.h"
+#include "race/touch_clear.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -90,32 +91,6 @@ float rdf(ByteSpan d, size_t o) {
     float f;
     std::memcpy(&f, &v, 4);
     return f;
-}
-
-// How far a block drawn as `parts` (UI units) must move sideways (dir -1 left, +1 right) for
-// every part to keep kControlGap from every touch control in `controls`; 0 when none covers
-// it. A control that only comes up under the block's bottom line (its top within kUnderlap of
-// the block's bottom, about a line of the times) does not count: the block underlaps it. Each
-// move takes a part past a control, so the loop ends.
-constexpr float kControlGap = 4, kUnderlap = 24;
-float clear_sideways(const std::vector<SDL_FRect>& parts, const std::vector<SDL_FRect>& controls, float dir) {
-    float bottom = 0;
-    for (const SDL_FRect& m : parts) bottom = std::max(bottom, m.y + m.h);
-    float s = 0;
-    for (bool moved = true; moved;) {
-        moved = false;
-        for (const SDL_FRect& c : controls) {
-            if (c.y >= bottom - kUnderlap) continue;
-            for (const SDL_FRect& m : parts) {
-                const float x0 = m.x + dir * s - kControlGap, x1 = m.x + m.w + dir * s + kControlGap;
-                if (!(x0 < c.x + c.w && c.x < x1 && m.y - kControlGap < c.y + c.h && c.y < m.y + m.h + kControlGap))
-                    continue;
-                s = dir < 0 ? m.x + m.w + kControlGap - c.x : c.x + c.w + kControlGap - m.x;
-                moved = true;
-            }
-        }
-    }
-    return s;
 }
 
 } // namespace
