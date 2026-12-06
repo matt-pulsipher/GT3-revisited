@@ -210,7 +210,7 @@ TEST(custom_cameras_moves) {
 TEST(race_camera_custom_views) {
     CameraRig c;
     c.set_custom_cameras({camera(5, "A"), camera(2, "B")});
-    c.next_mode(), c.next_mode(), c.next_mode(); // bumper without mirror, chase, far chase
+    c.next_mode(), c.next_mode(), c.next_mode(), c.next_mode(); // bumper without mirror, roof, chase, far chase
     CHECK(c.mode() == CameraMode::ChaseFar);
     c.next_mode();
     CHECK(c.mode() == CameraMode::Custom && c.custom() && c.custom()->name == "A" && c.view_name() == "A");
@@ -232,7 +232,7 @@ TEST(race_camera_custom_views) {
     CHECK(g.mode() == CameraMode::Bumper);
 
     CameraRig none; // no cameras: as before
-    for (int i = 0; i < 4; ++i) none.next_mode();
+    for (int i = 0; i < 5; ++i) none.next_mode();
     CHECK(none.mode() == CameraMode::Bumper && none.mirror());
 
     CameraRig r;

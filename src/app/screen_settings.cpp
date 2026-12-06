@@ -1813,9 +1813,9 @@ private:
         heading("Camera button");
         bool gt3_views = to_lower(app.config().get("race", "views").value_or("all")) == "gt3";
         choice("Race views",
-               "The camera button cycles bumper, bumper without mirror, chase, far chase, then your enabled cameras "
-               "below; GT3: bumper and chase, then yours.",
-               {"All four", "GT3 original"}, gt3_views ? 1 : 0, [a](int i) {
+               "The camera button cycles bumper, bumper without mirror, roof, chase, far chase, then your enabled "
+               "cameras below; GT3: bumper and chase, then yours.",
+               {"All five", "GT3 original"}, gt3_views ? 1 : 0, [a](int i) {
                    a->config().set("race", "views", i == 1 ? "gt3" : "all");
                    a->save_config();
                });

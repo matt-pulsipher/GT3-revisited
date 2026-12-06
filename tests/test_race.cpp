@@ -164,12 +164,14 @@ TEST(race_control_reverse) {
 }
 
 // Change view: GT3's two views (in-car with the mirror, chase; in-car first), plus ours: in-car
-// without the mirror and a far chase.
+// without the mirror, a roof view and a far chase.
 TEST(race_camera_views) {
     CameraRig c;
     CHECK(c.mode() == CameraMode::Bumper && c.mirror());
     c.next_mode();
     CHECK(c.mode() == CameraMode::Bumper && !c.mirror());
+    c.next_mode();
+    CHECK(c.mode() == CameraMode::Roof);
     c.next_mode();
     CHECK(c.mode() == CameraMode::Chase);
     c.next_mode();
@@ -200,6 +202,9 @@ TEST(race_camera_views) {
     g.set_view(CameraMode::ChaseFar, true); // a far chase remembered from "all" views
     g.next_mode();
     CHECK(g.mode() == CameraMode::Bumper);
+    g.set_view(CameraMode::Roof, true); // a roof view remembered from "all" views
+    g.next_mode();
+    CHECK(g.mode() == CameraMode::Chase);
 }
 
 // The driver's camera sits at the points of the car it is on (issue 249): GT3's OnBoardCamera

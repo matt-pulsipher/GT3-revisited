@@ -122,7 +122,7 @@ selection page the reason shows under the lists instead.
 | Circle | handbrake |
 | Left stick X / d-pad | steer (d-pad ramps at 2.8 lock/s, returns at 5/s) |
 | R2 / L2 | shift up / down (manual gearbox; toggle AT/MT with Square on the selection screen or in the pause menu) |
-| R1 | change view (in-car, in-car without the mirror, chase, far chase; see "Cameras") |
+| R1 | change view (in-car, in-car without the mirror, roof, chase, far chase; see "Cameras") |
 | L1 (held) | look back |
 | Triangle (pressure) | reverse |
 | Select | no race action (no respawn, as in GT3); in time trials, free runs, machine tests and licence tests the controller's own Select (the menu pad's) shows / hides the ghost |
@@ -261,8 +261,9 @@ SDL's trigger rumble does nothing there.
   only, never while looking back, and has no option. A new game starts in-car and each player's
   last view carries over to the next race (options +0x11C / +0x120). Look back (heading + pi,
   pitch negated, no mirror) is L1 on the race pad. Ours: change view also offers in-car without
-  the mirror and a far chase (bumper -> bumper, no mirror -> chase -> far chase); `[race] views =
-  gt3` keeps GT3's two. The last view is remembered for the session only (GT3 keeps it in its
+  the mirror, a roof view and a far chase
+  (bumper -> bumper, no mirror -> roof -> chase -> far chase); `[race] views = gt3` keeps GT3's
+  two. The last view is remembered for the session only (GT3 keeps it in its
   options). Ours: the look around (`CameraRig::set_look`, the race pad's RX / RY: the right stick,
   the touch controls' drag on the open screen): the stick's direction turns the view
   (atan2(x, -y), full from half way out), eased at 14/s and back ahead when let go, always the
@@ -278,7 +279,7 @@ SDL's trigger rumble does nothing there.
   x += v/60; the view turns about the eye by 8 S clamp(x) degrees of pitch and 2 S clamp(x) of
   yaw (no roll, no eye movement). GT3's RNG (s = 17 s + 17, out s ^ rotl16(s), seed 0x87654321,
   two steps per draw, including the replay shakers' draws) is reproduced. `[race] camera_shake =
-  off` (ours) disables it. Roof and orbit stay as extras (presets).
+  off` (ours) disables it. Free orbit stays as an extra (preset).
 - Ours: the player's own cameras (`race/custom_cameras.h`, `CameraMode::Custom`; Settings →
   Cameras). Each hangs off an anchor (`Mount`, the editor's first row): the body's frame
   ("fixed to the car"), the chase's lagged heading-and-pitch frame ("follows the car"), the hood

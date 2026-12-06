@@ -80,6 +80,8 @@ void CameraRig::next_mode() {
         while (i < customs_.size() && customs_[i].id != custom_id_) ++i;
         custom_from(i < customs_.size() ? i + 1 : customs_.size());
     } else if (mode_ == CameraMode::Bumper) {
+        set_mode(gt3_views_ ? CameraMode::Chase : CameraMode::Roof);
+    } else if (mode_ == CameraMode::Roof) {
         set_mode(CameraMode::Chase);
     } else if (mode_ == CameraMode::Chase && !gt3_views_) {
         set_mode(CameraMode::ChaseFar);

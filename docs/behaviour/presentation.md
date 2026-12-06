@@ -2343,7 +2343,7 @@ the view does not judder.
 ### §H2 Change view and look back
 
 - **R1 changes view.**
-  - Default cycle: in-car with mirror → in-car without mirror → chase →
+  - Default cycle: in-car with mirror → in-car without mirror → roof → chase →
     far chase → in-car.
   - `[race] views = gt3` keeps the game's two: in-car ↔ chase.
   - Ours: the player's own cameras (Settings → Cameras, `[custom_camera<n>]`) that
@@ -2355,8 +2355,8 @@ the view does not judder.
     the car: none). Shown, the player's car fades out (0.25 s) while the camera is on
     or in the body looking back across it, and back in after.
   - A new session starts in-car with the mirror. Each player's last choice (in-car,
-    chase, far chase or one of their own cameras, with the mirror state) carries
-    over to the next race; ours keeps it for the session only.
+    roof, chase, far chase or one of their own cameras, with the mirror state)
+    carries over to the next race; ours keeps it for the session only.
 - **L1 held looks back.**
   - Chase: heading + π, pitch negated.
   - In-car: the forward axis reversed and the eye's z mirrored.
@@ -2432,8 +2432,8 @@ All ours:
   length estimate the same seat.
 - **Free orbit.** Right stick or mouse; L2 / R2 or the wheel zoom from 2 to 400 m.
 
-Roof and free orbit are not in the R1 cycle: only the debug presets and the
-Camera row of the quick menu's option panel select them.
+Free orbit is not in the R1 cycle: only the debug presets and the
+Camera row of the quick menu's option panel select it.
 
 ### §H5 Pre-race shot
 

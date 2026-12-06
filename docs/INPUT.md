@@ -361,8 +361,8 @@ original.
 
 **Look around** (ours): the stick's direction is where the view
 turns (right: 90° right, pulled back: behind, pushed up: ahead), eased there
-and back ahead when the stick is let go. In-car the view turns where the eye
-is; the chase views go round the car. Look back takes over while held, the
+and back ahead when the stick is let go. In-car and on the roof the view turns
+where the eye is; the chase views go round the car. Look back takes over while held, the
 mirror is hidden while the view is turned to the side, and it is off in the
 disc's demonstrations, replays and VR (the headset looks around). In Settings
 the stick is on **Look left / right** and **Look ahead / behind** (`RX` and
@@ -370,8 +370,8 @@ the stick is on **Look left / right** and **Look ahead / behind** (`RX` and
 (`RX-` / `RX+`), and behind is Look back's. Replacing the stick on Look left /
 right keeps them.
 
-Change view cycles in-car (with mirror), in-car without mirror, chase and far
-chase; `[race] views = gt3` (Settings: Race views) keeps GT3's own two, in-car
+Change view cycles in-car (with mirror), in-car without mirror, roof, chase and
+far chase; `[race] views = gt3` (Settings: Race views) keeps GT3's own two, in-car
 and chase. Your own cameras (Settings > Cameras) that are enabled come next,
 in their list's order, before the cycle starts again. Races start in the view
 last used, in-car at first.

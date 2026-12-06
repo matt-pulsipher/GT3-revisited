@@ -57,10 +57,10 @@ public:
     CameraMode mode() const { return mode_; }
     // R1 (change view). GT3 has two player views, in-car (bumper, with the rear-view mirror) and
     // chase (its camera point 1; points 1 and 2 are the same in every car). We add the bumper
-    // view without the mirror and a far chase: bumper -> bumper (no mirror) -> chase -> far chase.
-    // With gt3_views only GT3's two alternate. The player's own cameras that are enabled
-    // follow the last built-in view, in their order, then back to the bumper. Other modes (debug
-    // orbit, roof) go to the chase.
+    // view without the mirror, a roof view and a far chase:
+    // bumper -> bumper (no mirror) -> roof -> chase -> far chase. With gt3_views only GT3's two
+    // alternate. The player's own cameras that are enabled follow the last built-in view, in
+    // their order, then back to the bumper. Other modes (debug orbit) go to the chase.
     void next_mode();
     void set_gt3_views(bool on) { gt3_views_ = on; }
     // GT3's in-car camera vibration (on by default; [race] camera_shake = off disables it).
