@@ -1,6 +1,6 @@
-// The bonnet mount over every car body on a real disc (GT3R_DISC): the mounts worked out from
-// each LOD-0 mesh are on the bodywork, clear of it, and frame its edge — the cross-car check a
-// driver's-eye offset cannot give. Needs a disc; skipped without one.
+// The bonnet mounts and the roof seat over every car body on a real disc (GT3R_DISC): the places
+// worked out from each LOD-0 mesh are on the bodywork, clear of it, and frame its edge — the
+// cross-car check a driver's-eye offset cannot give. Needs a disc; skipped without one.
 
 #include "test_framework.h"
 
@@ -189,6 +189,11 @@ TEST(hood_camera_all_models_disc) {
             if (!profile.valid) throw FormatError("no valid hood profile");
             float length = profile.bounds_max.z - profile.bounds_min.z;
             CHECK(length > 0);
+            RoofCameraProfile rp = make_roof_camera_profile(body);
+            CHECK(rp.valid);
+            CHECK(std::fabs(rp.eye.x) < 1e-4f);
+            CHECK(rp.eye.y >= rp.surface_y);
+            CHECK(rp.eye.z >= profile.bounds_min.z && rp.eye.z <= profile.bounds_max.z);
             sim::VehicleSetup setup;
             setup.length = length;
             setup.width = profile.bounds_max.x - profile.bounds_min.x;

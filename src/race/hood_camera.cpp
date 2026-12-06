@@ -23,6 +23,9 @@ constexpr float kBodyRear = 0.55f;
 constexpr float kStripHalf = 0.20f;
 constexpr float kClearance = 0.40f;
 
+constexpr float kRoofBandFront = 0.25f, kRoofBandRear = 0.75f; // the cabin's z band, fractions of the length
+constexpr float kRoofEdge = 0.02f;                             // how far below the top an edge still counts as roof
+
 constexpr float kDeg = 3.14159265f / 180.0f;
 constexpr float kTiltMargin = 20.0f * kDeg;
 constexpr float kTiltMax = 22.0f * kDeg;
@@ -70,11 +73,10 @@ bool skip_primitive(const scene::Primitive& p) {
 
 bool finite(const render::Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
-}
-
-HoodCameraProfile make_hood_camera_profile(const scene::Model& body, float wheelbase) {
-    HoodCameraProfile profile;
-    std::vector<Tri> tris;
+// The body's LOD-0 triangles in the model frame, the meshes and primitives both profiles leave out
+// (wheels, nodes, higher LODs, the additive/env-mapped/depth-only pass) skipped, as are the
+// out-of-range indices and the non-finite and degenerate triangles.
+void collect_body_triangles(const scene::Model& body, std::vector<Tri>& tris) {
     for (const scene::Mesh& m : body.meshes) {
         if (skip_mesh(m)) continue;
         const render::Mat4 at = render::Mat4::from(m.transform);
@@ -103,6 +105,23 @@ HoodCameraProfile make_hood_camera_profile(const scene::Model& body, float wheel
             }
         }
     }
+}
+
+// `t` clipped to the centre strip and the roof band; the piece ends up in `out` (scratch in `tmp`).
+void clip_to_roof_region(const Tri& t, Poly& out, Poly& tmp, float strip, float z_lo, float z_hi) {
+    out.v[0] = t.a, out.v[1] = t.b, out.v[2] = t.c, out.n = 3;
+    clip(out, tmp, {1, 0, 0}, strip);
+    clip(tmp, out, {-1, 0, 0}, strip);
+    clip(out, tmp, {0, 0, 1}, -z_lo);
+    clip(tmp, out, {0, 0, -1}, z_hi);
+}
+
+}
+
+HoodCameraProfile make_hood_camera_profile(const scene::Model& body, float wheelbase) {
+    HoodCameraProfile profile;
+    std::vector<Tri> tris;
+    collect_body_triangles(body, tris);
     if (tris.empty()) return profile;
     render::Vec3 lo{FLT_MAX, FLT_MAX, FLT_MAX}, hi{-FLT_MAX, -FLT_MAX, -FLT_MAX};
     for (const Tri& t : tris)
@@ -192,6 +211,50 @@ float hood_camera_pitch(const HoodCameraProfile& profile, const CustomCamera& ca
     if (!profile.valid) return 0.0f;
     const float forward = std::isfinite(cam.offset.z) ? cam.offset.z : 0.0f;
     return profile.pitch_down[size_t(mount_index(forward))];
+}
+
+RoofCameraProfile make_roof_camera_profile(const scene::Model& body) {
+    RoofCameraProfile profile;
+    std::vector<Tri> tris;
+    collect_body_triangles(body, tris);
+    if (tris.empty()) return profile;
+    render::Vec3 lo{FLT_MAX, FLT_MAX, FLT_MAX}, hi{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (const Tri& t : tris)
+        for (const render::Vec3& v : {t.a, t.b, t.c}) {
+            lo.x = std::min(lo.x, v.x), lo.y = std::min(lo.y, v.y), lo.z = std::min(lo.z, v.z);
+            hi.x = std::max(hi.x, v.x), hi.y = std::max(hi.y, v.y), hi.z = std::max(hi.z, v.z);
+        }
+    const float length = hi.z - lo.z, width = hi.x - lo.x;
+    if (!std::isfinite(length) || !std::isfinite(width) || !(length > 0) || !(width > 0)) return profile;
+    const float strip = kStripHalf * width;
+    const float z_lo = lo.z + kRoofBandFront * length, z_hi = lo.z + kRoofBandRear * length;
+    float surface_y = -std::numeric_limits<float>::infinity();
+    float roof_front_z = std::numeric_limits<float>::infinity();
+    Poly p, q;
+    for (const Tri& t : tris) {
+        clip_to_roof_region(t, p, q, strip, z_lo, z_hi);
+        for (int k = 0; k < p.n; ++k) surface_y = std::max(surface_y, p.v[k].y);
+    }
+    for (const Tri& t : tris) {
+        clip_to_roof_region(t, p, q, strip, z_lo, z_hi);
+        for (int k = 0; k < p.n; ++k)
+            if (p.v[k].y >= surface_y - kRoofEdge) roof_front_z = std::min(roof_front_z, p.v[k].z);
+    }
+    if (!std::isfinite(surface_y) || !std::isfinite(roof_front_z)) return profile; // no surface in the band
+    profile.surface_y = surface_y;
+    profile.eye = {0, surface_y + kRoofClearance, roof_front_z + kRoofBehind};
+    profile.valid = true;
+    return profile;
+}
+
+render::Vec3 roof_camera_eye(const RoofCameraProfile& profile, const sim::VehicleSetup& setup) {
+    if (profile.valid) return profile.eye;
+    const auto sane = [](float v, float fallback, float lo, float hi) {
+        return std::isfinite(v) && v > 0 ? std::clamp(v, lo, hi) : fallback;
+    };
+    const float length = sane(setup.length, 4.5f, 1.0f, 12.0f);
+    const float height0 = sane(setup.height, 1.35f, 0.3f, 4.0f);
+    return {0, height0 + kRoofClearance, kRoofBehind - 0.1f * length};
 }
 
 } // namespace gt3r::race

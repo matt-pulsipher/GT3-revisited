@@ -1,6 +1,7 @@
-// The bonnet camera's seat on a car (race/hood_camera.h): the mounts worked out from the
-// body's LOD-0 mesh, and a Mount::Hood custom camera's place, look-back body hiding and
-// horizon roll lock in the rig (race/camera_rig.h, race/custom_cameras.h).
+// The bonnet and roof cameras' seats on a car (race/hood_camera.h): the bonnet's mounts and
+// the roof's seat worked out from the body's LOD-0 mesh, and a Mount::Hood custom camera's
+// place, look-back body hiding and horizon roll lock in the rig (race/camera_rig.h,
+// race/custom_cameras.h).
 
 #include "test_framework.h"
 
@@ -312,6 +313,80 @@ TEST(hood_camera_pitch_down) {
     CHECK(r.valid);
     for (size_t i = 0; i < HoodCameraProfile::kMountCount; ++i)
         CHECK(finite(r.eyes[i]) && std::isfinite(r.surface_y[i]) && r.pitch_down[i] == 0);
+}
+
+TEST(roof_camera_profile_sedan) {
+    const RoofCameraProfile p = make_roof_camera_profile(sedan());
+    CHECK(p.valid);
+    CHECK(near(p.surface_y, 1.35f)); // the cabin top
+    CHECK(near(p.eye.x, 0.0f) && near(p.eye.y, 1.50f) && near(p.eye.z, -0.35f));
+    // 1.50 = cabin top + kRoofClearance; -0.35 = cabin front (-0.5, the windshield header) + kRoofBehind
+}
+
+TEST(roof_camera_profile_shapes) {
+    // Each seat: the cabin's height plus a clearance up, its front edge (the windshield header)
+    // plus a nudge back.
+    for (const auto& [b, want] : {
+             std::pair{body(0.8f, -1.8f, 1.8f, 0.9f, 1.9f, -0.4f), render::Vec3{0, 2.05f, -0.25f}}, // tall van-like
+             std::pair{body(0.9f, -2.0f, 2.0f, 0.6f, 1.0f, -0.3f), render::Vec3{0, 1.15f, -0.15f}}, // low
+             std::pair{sedan(), render::Vec3{0, 1.50f, -0.35f}}}) {
+        const RoofCameraProfile p = make_roof_camera_profile(b);
+        CHECK(p.valid);
+        CHECK(near(p.eye.x, want.x) && near(p.eye.y, want.y) && near(p.eye.z, want.z));
+        CHECK(near(p.eye.y, p.surface_y + kRoofClearance));
+    }
+}
+
+TEST(roof_camera_exclusions_and_degenerate) {
+    const RoofCameraProfile plain = make_roof_camera_profile(sedan());
+    scene::Model b = sedan();
+    scene::Mesh wheel;
+    wheel.name = "wheel_fl";
+    add_quad(wheel, {{{-1.4f, 9.0f, -1.6f}, {-1.0f, 9.0f, -1.6f}, {-1.0f, 9.0f, -1.2f}, {-1.4f, 9.0f, -1.2f}}});
+    b.meshes.push_back(wheel);
+    scene::Mesh glow;
+    glow.name = "shell_glow";
+    add_quad(glow, {{{-0.2f, 2.0f, -0.6f}, {0.2f, 2.0f, -0.6f}, {0.2f, 2.0f, -0.2f}, {-0.2f, 2.0f, -0.2f}}},
+             scene::kAdditive);
+    add_quad(glow, {{{-0.2f, 2.5f, -0.6f}, {0.2f, 2.5f, -0.6f}, {0.2f, 2.5f, -0.2f}, {-0.2f, 2.5f, -0.2f}}},
+             scene::kEnvironmentMap);
+    b.meshes.push_back(glow);
+    const RoofCameraProfile p = make_roof_camera_profile(b);
+    CHECK(p.valid && near(p.surface_y, plain.surface_y));
+    CHECK(near(p.eye.x, plain.eye.x) && near(p.eye.y, plain.eye.y) && near(p.eye.z, plain.eye.z));
+
+    CHECK(!make_roof_camera_profile(scene::Model{}).valid);
+    scene::Model broken = sedan();
+    broken.meshes[0].vertices[0].pos[0] = std::nanf("");
+    const RoofCameraProfile nb = make_roof_camera_profile(broken); // the non-finite vertices skipped
+    CHECK(nb.valid && near(nb.eye.y, plain.eye.y) && near(nb.eye.z, plain.eye.z));
+    scene::Model nan_body;
+    scene::Mesh nm;
+    nm.name = "body";
+    nm.vertices = {vertex(std::nanf(""), 0, 0), vertex(1, 0, 0), vertex(0, 1, 0)};
+    nm.indices = {0, 1, 2};
+    nm.primitives.push_back({0, 3});
+    nan_body.meshes.push_back(nm);
+    CHECK(!make_roof_camera_profile(nan_body).valid);
+    scene::Model sides;
+    scene::Mesh sm;
+    sm.name = "body";
+    add_quad(sm, {{{0.5f, 0.7f, -2.2f}, {0.9f, 0.7f, -2.2f}, {0.9f, 0.7f, 2.2f}, {0.5f, 0.7f, 2.2f}}});
+    add_quad(sm, {{{-0.9f, 0.7f, -2.2f}, {-0.5f, 0.7f, -2.2f}, {-0.5f, 0.7f, 2.2f}, {-0.9f, 0.7f, 2.2f}}});
+    sides.meshes.push_back(sm);
+    CHECK(!make_roof_camera_profile(sides).valid); // nothing on the centre strip: no seat
+}
+
+TEST(roof_camera_eye_fallback) {
+    sim::VehicleSetup setup{};
+    setup.length = 4.5f;
+    setup.height = 1.4f;
+    const render::Vec3 e = roof_camera_eye(RoofCameraProfile{}, setup);
+    CHECK(near(e.x, 0.0f) && near(e.y, 1.55f) && near(e.z, -0.30f));
+    // a valid profile's seat wins over the setup
+    const RoofCameraProfile p = make_roof_camera_profile(sedan());
+    const render::Vec3 w = roof_camera_eye(p, setup);
+    CHECK(near(w.x, p.eye.x) && near(w.y, p.eye.y) && near(w.z, p.eye.z));
 }
 
 TEST(hood_camera_rig_pose) {
