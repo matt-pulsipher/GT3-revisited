@@ -1,13 +1,14 @@
 // The bonnet and roof cameras' seats on a car (race/hood_camera.h): the bonnet's mounts and
-// the roof's seat worked out from the body's LOD-0 mesh, and a Mount::Hood custom camera's
-// place, look-back body hiding and horizon roll lock in the rig (race/camera_rig.h,
-// race/custom_cameras.h).
+// the roof's seat worked out from the body's LOD-0 mesh, a Mount::Hood custom camera's place,
+// look-back body hiding and horizon roll lock in the rig, and the roof view's place and preset
+// on its seat (race/camera_rig.h, race/custom_cameras.h).
 
 #include "test_framework.h"
 
 #include "race/camera_rig.h"
 #include "race/custom_cameras.h"
 #include "race/hood_camera.h"
+#include "race/interp.h"
 
 #include <algorithm>
 #include <cmath>
@@ -447,6 +448,60 @@ TEST(hood_camera_rig_pose) {
     c.set_intro(true, 0.5f);
     c.update(s, setup, PadState{}, dt);
     CHECK(!c.onboard() && !c.hides_car() && !c.shows_mirror() && c.sound_kind() == CameraSound::Other);
+}
+
+TEST(roof_camera_rig_pose) {
+    CameraRig c;
+    c.set_roof_profile(make_roof_camera_profile(sedan()));
+    c.set_mode(CameraMode::Roof);
+    sim::VehicleState s;
+    sim::VehicleSetup setup;
+    setup.wheels[0].ride_height = 0.13f;
+    s.position = {1, 2, 3};
+    settle(c, s, setup); // identity attitude
+    CHECK(near(c.eye().x, 1.0f) && near(c.eye().y, 2.0f + 1.50f + 0.13f) && near(c.eye().z, 3.0f - 0.35f));
+    // onboard semantics (spec): own car hidden, in-car HUD and mirror, no camera shake
+    CHECK(c.onboard() && c.hides_car() && c.incar_hud() && c.mirror());
+    // fixed to the chassis: with the car moved and turned, the eye's offset in the car's
+    // frame is still {0, 1.50 + 0.13, -0.35} (rotate the world eye back by the inverse attitude)
+    s.orientation = axis_angle(0, 1, 0, 0.7f);
+    s.position = {5, -1, 2};
+    settle(c, s, setup);
+    const render::Vec3 off = c.eye() - render::Vec3{5, -1, 2};
+    const sim::Vec3 local = rotate(axis_angle(0, 1, 0, -0.7f), sim::Vec3{off.x, off.y, off.z});
+    CHECK(near(local.x, 0.0f) && near(local.y, 1.50f + 0.13f) && near(local.z, -0.35f));
+    // two settle() frames on one state give the same eye (no smoothing)
+    const render::Vec3 e1 = c.eye();
+    settle(c, s, setup);
+    CHECK(near(c.eye().x, e1.x) && near(c.eye().y, e1.y) && near(c.eye().z, e1.z));
+}
+
+TEST(roof_camera_rig_rebind) {
+    // The screen rebinds the profile when the camera's car changes: the seat moves on the next update.
+    CameraRig c;
+    c.set_roof_profile(make_roof_camera_profile(sedan()));
+    c.set_mode(CameraMode::Roof);
+    sim::VehicleState s;
+    sim::VehicleSetup setup;
+    setup.wheels[0].ride_height = 0.13f;
+    settle(c, s, setup);
+    CHECK(near(c.eye().y, 1.50f + 0.13f) && near(c.eye().z, -0.35f));
+    c.set_roof_profile(make_roof_camera_profile(body(0.8f, -1.8f, 1.8f, 0.9f, 1.9f, -0.4f))); // the tall van-like seat
+    settle(c, s, setup);
+    CHECK(near(c.eye().y, 2.05f + 0.13f) && near(c.eye().z, -0.25f));
+}
+
+TEST(roof_camera_preset) {
+    CameraRig c;
+    const RoofCameraProfile p = make_roof_camera_profile(sedan());
+    c.set_roof_profile(p);
+    sim::VehicleSetup setup;
+    setup.wheels[0].ride_height = 0.13f;
+    const CustomCamera cam = c.preset(CameraMode::Roof, setup);
+    const render::Vec3 want = roof_camera_eye(p, setup) - c.driver_eye();
+    CHECK(cam.mount == CustomCamera::Mount::Body);
+    CHECK(near(cam.offset.x, want.x) && near(cam.offset.y, want.y) && near(cam.offset.z, want.z));
+    CHECK(near(cam.fov, 0.85f / kDeg)); // 0.85 rad in degrees
 }
 
 // The share of a view's roll (custom cameras' body roll, [vr] body_roll): all, none, half, and

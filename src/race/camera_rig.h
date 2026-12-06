@@ -248,6 +248,10 @@ public:
     // camera's seat. Rebound by the screen when the camera's car changes.
     void set_hood_profile(const HoodCameraProfile& p) { hood_profile_ = p, last_cut_.reset(); }
     const HoodCameraProfile& hood_profile() const { return hood_profile_; }
+    // The followed car's roof-camera seat (race/hood_camera.h): the Roof view's place. Rebound
+    // by the screen when the camera's car changes.
+    void set_roof_profile(const RoofCameraProfile& p) { roof_profile_ = p, last_cut_.reset(); }
+    const RoofCameraProfile& roof_profile() const { return roof_profile_; }
     // The replay camera is on board a car: one of view mode 1's on-board car mounts (in-car, a
     // bumper, the driver's head) or mode 2's on-board cut. The car it rides is not drawn: the
     // followed car, or for mode 2's cut its battle partner (replay_on_partner).
@@ -354,6 +358,7 @@ private:
     std::vector<CustomCamera> customs_;
     int custom_id_ = 0;
     HoodCameraProfile hood_profile_;
+    RoofCameraProfile roof_profile_;
     bool body_blocks_ = false; // the custom camera's view across its own car's body (hides_car)
     render::Mat4 mount_frame_; // the custom camera's mount frame (rotation, frame -> world; custom_seat)
     render::Vec3 mirror_eye_{};

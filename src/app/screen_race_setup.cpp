@@ -893,6 +893,7 @@ void RaceScreen::bind_camera_car(CameraRig& cam, std::optional<const CarVisual*>
     if (bound && *bound == v) return;
     bound = v;
     cam.set_hood_profile(v ? v->hood_profile() : HoodCameraProfile{});
+    cam.set_roof_profile(v ? v->roof_profile() : RoofCameraProfile{});
     if (v) cam.set_car_mounts(v->mounts()); // the driver's eye and the chase point of that car (issue 249)
 }
 

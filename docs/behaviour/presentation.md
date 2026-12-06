@@ -2424,7 +2424,12 @@ All ours:
   3.5 + 0.05 min(v, 40) per second, height smoothed at 6 per second. The eye is
   7.5 m + half the car's length back and 2.4 m up, looking at a point 1 m up and
   2.5 m ahead. Vertical FOV 0.72 rad.
-- **Roof.** 0.2 m above the roof, 0.2 m back; vertical FOV 0.85 rad.
+- **Roof.** On the roof just behind the windshield's top edge, from the body's LOD-0
+  mesh (`race/hood_camera.h`, `RoofCameraProfile`): the eye on the centre line 0.15 m
+  above the roof surface, 0.15 m behind the frontmost point at roof height in the
+  cabin band (the windshield header); vertical FOV 0.85 rad, aimed 0.9 m down at
+  10 m; fixed to the body's attitude. Without a usable mesh: the setup's height and
+  length estimate the same seat.
 - **Free orbit.** Right stick or mouse; L2 / R2 or the wheel zoom from 2 to 400 m.
 
 Roof and free orbit are not in the R1 cycle: only the debug presets and the

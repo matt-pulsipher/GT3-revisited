@@ -335,17 +335,16 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         fovy_ = far ? 0.72f : 0.78f;
         break;
     }
-    case CameraMode::Roof: {
-        bool roof = true;
-        sim::Vec3 local = roof ? sim::Vec3{0, setup.height + 0.2f, 0.2f} : sim::Vec3{0, 0.62f, -setup.length * 0.5f + 0.15f};
+    case CameraMode::Roof: { // on the roof behind the windshield (race/hood_camera.h), 0.9 m down at 10 m
+        const float q = setup.wheels[0].ride_height > 0 ? setup.wheels[0].ride_height : 0.13f;
+        const render::Vec3 e = roof_camera_eye(roof_profile_, setup);
+        const sim::Vec3 local{e.x, e.y + q, e.z}; // the body origin is the sim origin raised by the ride height
         eye_ = rv(s.position + rotate(s.orientation, local));
-        // Look back and the look around turn it about the car's up axis, as in-car.
         const float turn = look_back_ ? kPi : look_;
         render::Vec3 f = fwd;
         if (turn != 0) f = fwd * std::cos(turn) + render::normalize(render::cross(fwd, up)) * std::sin(turn);
-        render::Vec3 target = eye_ + f * 10.0f - up * (roof ? 0.9f : 0.25f);
-        view_ = render::look_at(eye_, target, up);
-        fovy_ = roof ? 0.85f : 0.9f;
+        view_ = render::look_at(eye_, eye_ + f * 10.0f - up * 0.9f, up);
+        fovy_ = 0.85f;
         break;
     }
     case CameraMode::Custom: {
@@ -549,9 +548,9 @@ CustomCamera CameraRig::preset(CameraMode m, const sim::VehicleSetup& setup) con
         c.car = CustomCamera::OwnCar::Hidden, c.incar_hud = true, c.mirror = true;
         c.fov = ReplayDirector::zoom_fovy(1.7320508f) * kDeg;
         break;
-    case CameraMode::Roof: { // over the roof (from the sim's origin, below the body origin), 0.9 m down at 10 m
+    case CameraMode::Roof: { // on the roof behind the windshield (race/hood_camera.h), 0.9 m down at 10 m
         c.mount = CustomCamera::Mount::Body;
-        c.offset = render::Vec3{0, setup.height + 0.2f - q, 0.2f} - eye0;
+        c.offset = roof_camera_eye(roof_profile_, setup) - eye0; // (the seat is already in the body frame)
         c.pitch = -std::atan(0.9f / 10.0f) * kDeg;
         c.fov = 0.85f * kDeg;
         break;
