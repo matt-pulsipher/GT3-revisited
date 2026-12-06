@@ -277,6 +277,11 @@ struct NewCarAids {
 };
 void set_new_car_aids(NewCarAids a);
 NewCarAids new_car_aids();
+// The opponents setting (ours: Settings > General > Simulation mode > Opponents): [options]
+// career_opponents as menu::flow::option_career_opponents reads it (0 = Default: the event's field).
+// The game layer keeps it because it cannot read the config: app start and the settings page set it.
+void set_chosen_opponents(int n);
+int chosen_opponents();
 // A [game] new_car_asm / new_car_tcs value: "off" (any case) is off, anything else stock.
 bool parse_new_car_aid_off(std::string_view value);
 // The laps a GT Mode race runs (ours: Settings > General > Simulation mode > Race length): the event's laps
@@ -449,12 +454,13 @@ public:
     std::vector<int> points_table(const std::string& code) const;
     // Opponents of the current championship (car variant labels).
     const std::vector<std::string>& championship_field() const { return state_.championship.entrants; }
-    // Random opponents for a race (the original's pool draw, gt_mode §20.4), cars - 1 of them. `paints`
-    // (optional) gets each one's paint as its pool entry gives it (+0x110: the car build gives the car
-    // drawn from an entry that entry's colour), an index into the car's colours, -1 = drawn at the race
-    // start; left empty when no entry gives one of its car's colours.
-    std::vector<std::string> pick_opponents(const std::string& code, GameRandom& rng = race_info_random(),
-                                            std::vector<int>* paints = nullptr);
+    // Random opponents for a race (the original's pool draw, gt_mode §20.4): the event's cars - 1, or
+    // exactly chosen_opponents() where career_opponents rules (ours: Settings > General > Simulation
+    // mode > Opponents). `paints` (optional) gets each one's paint as its pool entry gives it (+0x110:
+    // the car build gives the car drawn from an entry that entry's colour), an index into the car's
+    // colours, -1 = drawn at the race start; left empty when no entry gives one of its car's colours.
+    std::vector<std::string> pick_opponents(const std::string& code, const std::string& mode,
+                                            GameRandom& rng = race_info_random(), std::vector<int>* paints = nullptr);
     // The pool paints of opponents drawn earlier (a championship's field in its first round): each
     // label's first entry not yet matched (a repeat of a car: its first entry's). Empty when no entry
     // gives a paint.

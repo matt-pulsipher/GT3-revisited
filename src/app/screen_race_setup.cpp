@@ -3,6 +3,7 @@
 // again from its start; warp, the TV cameras, the saved ghosts.
 // (Race screen code map: docs/dev/RACE.md.)
 
+#include "app/online_pickers.h"
 #include "app/screen_race_impl.h"
 #include "race/course_ahead.h"
 
@@ -678,6 +679,14 @@ bool RaceScreen::build_vehicle(App& app) {
             const int most = ours ? int(sim::exact::kMaxCars) - 1 : 5;
             if (es.cars > 1) cfg.max_opponents = std::min(es.cars - 1, most);
             if (!race_opponent_paints_.empty()) cfg.max_opponents = race_big_field_ ? int(race_opponents_.size()) : most;
+            // Ours (Settings > General > Simulation mode > Opponents): the chosen count rules, cut by the course's grid.
+            const int event_opp = std::max(int(sev->cars_in_race), 1) - 1;
+            const int opponents = game::career_opponents(event_opp, launch_.request.mode, race_event_,
+                                                         menu::flow::option_career_opponents(&app.config()));
+            if (opponents != event_opp) {
+                const int grid = course_field_size(*app.vfs(), sev->course);
+                cfg.max_opponents = grid > 0 ? std::min(opponents, grid - 1) : opponents;
+            }
             cfg.made_grid = ours;
             if (es.laps == 0 && es.time_limit_s > 0) time_limit_ = es.time_limit_s;
             rolling_ = es.rolling();

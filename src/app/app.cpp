@@ -18,6 +18,7 @@
 #include "game/gt_mode_menu.h"
 #include "game/gt_save.h"
 #include "game/save_folder.h"
+#include "menu/flow/options.h"
 #include "platform/document_tree.h"
 #include "platform/aspect.h"
 #include "platform/ios_files.h"
@@ -193,6 +194,7 @@ bool App::init(int argc, char** argv) {
     set_speed_unit(parse_speed_unit(config_.get("race", "units").value_or(""))); // menus and races
     game::set_new_car_aids({game::parse_new_car_aid_off(config_.get("game", "new_car_asm").value_or("")),
                             game::parse_new_car_aid_off(config_.get("game", "new_car_tcs").value_or(""))});
+    game::set_chosen_opponents(menu::flow::option_career_opponents(&config_)); // ours: Simulation mode > Opponents
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"); // mobile: racing is landscape
     // macOS: the menu bar (and the title bar's green button) appears at the top of the screen in

@@ -5,9 +5,11 @@
 
 #include "base/config.h"
 #include "game/gt_mode.h"
+#include "gtmode_synth.h"
 #include "menu/flow/options.h"
 
 #include <cstdlib>
+#include <memory>
 #include <string>
 
 using namespace gt3r;
@@ -47,4 +49,19 @@ TEST(career_opponents_scope) {
     CHECK(game::career_opponents(5, "go_race", "Gff_e_0001", 0) == 5);
     // The chosen number rules even over a bigger event field (a mod with 19 opponents, chosen 8 -> 8).
     CHECK(game::career_opponents(19, "go_race", "Xmy_events_sunday_morning_cup_0001", 8) == 8);
+}
+
+TEST(career_opponents_field) {
+    // The synthetic world (tests/gtmode_synth.h): Gsyn_e_0001 is a 6-car event with a 2-car pool,
+    // so a field of 20 repeats its pool cars.
+    auto data = std::make_shared<game::GtData>();
+    CHECK(data->load(test::gtsynth::gtmode_reader()));
+    game::GtMode gt(data);
+    game::set_chosen_opponents(20);
+    CHECK(int(gt.pick_opponents("Gsyn_e_0001", "go_race").size()) == 20); // pool cars repeat
+    game::set_chosen_opponents(0);
+    CHECK(int(gt.pick_opponents("Gsyn_e_0001", "go_race").size()) == 5); // the event's own field
+    game::set_chosen_opponents(20);
+    CHECK(int(gt.pick_opponents("Gsyn_e_0001", "single_race").size()) == 5); // not a career run
+    game::set_chosen_opponents(0);
 }

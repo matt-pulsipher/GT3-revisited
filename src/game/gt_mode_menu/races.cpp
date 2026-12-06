@@ -84,7 +84,7 @@ void prepare_request(GameRequest& r) {
             r.champ_table = gt.points_table(r.race_code);
         } else {
             r.race_code = s->race_code;
-            r.opponents = gt.pick_opponents(r.race_code, race_info_random(), &r.opponent_paints);
+            r.opponents = gt.pick_opponents(r.race_code, r.mode, race_info_random(), &r.opponent_paints);
         }
         r.event = r.race_code;
         // A mod event race's own grid (data::ModEventRace::grid, place): its cars as listed, the player on its place.

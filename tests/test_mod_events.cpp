@@ -408,7 +408,7 @@ TEST(mod_event_disc_results) {
         CHECK(paints[i] == (ch.entrants[i] == "vitz_euro_00" ? 2 : -1));
     // A race with its own lineup draws it the same way, its paint with it.
     std::vector<int> drawn;
-    CHECK(gt.pick_opponents("Xmy_events_sprint_0002", race_info_random(), &drawn) == std::vector<std::string>({"r34_gtr_v_99"}));
+    CHECK(gt.pick_opponents("Xmy_events_sprint_0002", "go_race", race_info_random(), &drawn) == std::vector<std::string>({"r34_gtr_v_99"}));
     CHECK(drawn == std::vector<int>({1}));
     const s64 credits = gt.state().credits;
     game::Award a;
@@ -479,7 +479,7 @@ TEST(gtmode_pool_paints_disc) {
         ++races;
         GameRandom rng{GameRandom::kBootSeed};
         std::vector<int> paints;
-        const std::vector<std::string> field = gt.pick_opponents(e.label, rng, &paints);
+        const std::vector<std::string> field = gt.pick_opponents(e.label, "go_race", rng, &paints);
         CHECK(!fixed && paints.empty());
         CHECK(gt.pool_paints(e.label, field).empty());
     }
@@ -538,7 +538,7 @@ TEST(mod_event_disc_tunes_pools) {
     CHECK(gt.rules("Xmy_events_sprint_0001")->cars == 4);
     CHECK(gt.rules("Xmy_events_sprint_0002")->cars == 2);
     GameRandom rng{GameRandom::kBootSeed};
-    const std::vector<std::string> drawn = gt.pick_opponents("Xmy_events_sprint_0001", rng);
+    const std::vector<std::string> drawn = gt.pick_opponents("Xmy_events_sprint_0001", "go_race", rng);
     CHECK(drawn.size() == 3);
     for (const std::string& d : drawn)
         CHECK(std::any_of(sprint->def.field.begin(), sprint->def.field.end(), [&](const data::ModEventCar& c) { return c.label == d; }));
@@ -573,10 +573,10 @@ TEST(mod_event_disc_one_make) {
     for (u32 seed = 1; seed < 50; ++seed) {
         GameRandom rng{seed};
         std::vector<int> paints;
-        CHECK(gt.pick_opponents("Xmy_events_one_make_0001", rng, &paints) == std::vector<std::string>(5, "r34_gtr_v_99"));
+        CHECK(gt.pick_opponents("Xmy_events_one_make_0001", "go_race", rng, &paints) == std::vector<std::string>(5, "r34_gtr_v_99"));
         CHECK(paints == std::vector<int>(5, 1));
         CHECK(gt.pool_paints("Xmy_events_one_make_0001", std::vector<std::string>(5, "r34_gtr_v_99")) == std::vector<int>(5, 1));
-        const std::vector<std::string> drawn = gt.pick_opponents("Xmy_events_one_make_0002", rng);
+        const std::vector<std::string> drawn = gt.pick_opponents("Xmy_events_one_make_0002", "go_race", rng);
         CHECK(drawn.size() == 5);
         // Both cars in the first two draws, then either.
         CHECK(std::set<std::string>(drawn.begin(), drawn.begin() + 2) == std::set<std::string>({"vitz_euro_00", "r34_gtr_v_99"}));
@@ -610,9 +610,9 @@ TEST(mod_event_disc_listed_grid) {
     for (u32 seed = 1; seed < 20; ++seed) {
         GameRandom rng{seed};
         std::vector<int> paints;
-        CHECK(gt.pick_opponents("Xmy_events_listed_0001", rng, &paints) == order);
+        CHECK(gt.pick_opponents("Xmy_events_listed_0001", "go_race", rng, &paints) == order);
         CHECK(paints.size() == 5 && paints[0] == 1 && paints[3] == 1 && paints[1] == -1);
-        drawn_differs = drawn_differs || gt.pick_opponents("Xmy_events_listed_0002", rng) != order;
+        drawn_differs = drawn_differs || gt.pick_opponents("Xmy_events_listed_0002", "go_race", rng) != order;
     }
     CHECK(drawn_differs); // (GT3's draw: in its own order)
     // Quick race's launch of the race (public issue 569) lines up the same field.

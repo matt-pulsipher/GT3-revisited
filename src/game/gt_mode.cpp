@@ -796,11 +796,16 @@ std::optional<GarageCar> GtMode::make_car(const std::string& car) const {
 
 namespace {
 NewCarAids g_new_car_aids;
+int g_chosen_opponents = 0;
 } // namespace
 
 void set_new_car_aids(NewCarAids a) { g_new_car_aids = a; }
 
 NewCarAids new_car_aids() { return g_new_car_aids; }
+
+void set_chosen_opponents(int n) { g_chosen_opponents = n; }
+
+int chosen_opponents() { return g_chosen_opponents; }
 
 bool parse_new_car_aid_off(std::string_view value) {
     std::string v(value);
@@ -1432,21 +1437,24 @@ bool GtMode::series_unlocked(const std::string& code) const {
     return (license_held(4) ? 1 : 0) >= level;
 }
 
-std::vector<std::string> GtMode::pick_opponents(const std::string& code, GameRandom& rng, std::vector<int>* paints) {
+std::vector<std::string> GtMode::pick_opponents(const std::string& code, const std::string& mode, GameRandom& rng,
+                                               std::vector<int>* paints) {
     std::optional<EventRules> r = rules(code);
     const data::Event* ev = db().event(code);
     if (paints) paints->clear();
     if (!r || !ev) return {};
-    // Slots 1 .. cars-1 (slot 0 is the player), gt_mode §20.4.
+    // Slots 1 .. cars-1 (slot 0 is the player), gt_mode §20.4; ours (Settings > General > Simulation
+    // mode > Opponents) rules the count where career_opponents applies it.
+    const int opponents = career_opponents(std::max(int(r->cars), 1) - 1, mode, code, chosen_opponents());
     std::vector<u32> ids;
     std::vector<std::string> out;
     const data::ModEvent* me = db().mod_event(code);
     const data::ModEventRace* mr = me ? me->race_of(code) : nullptr;
     if (mr && mr->grid == 1) {
         // A mod event race with its grid as listed (not GT3's): the pool's cars in its order.
-        out = race::listed_opponents(db(), *ev, std::max(r->cars, 1) - 1, &ids);
+        out = race::listed_opponents(db(), *ev, opponents, &ids);
     } else {
-        out = race::draw_opponents(db(), *ev, std::max(r->cars, 1) - 1, rng, &ids);
+        out = race::draw_opponents(db(), *ev, opponents, rng, &ids);
     }
     if (paints) {
         for (size_t i = 0; i < out.size(); ++i) paints->push_back(pool_paint(out[i], i < ids.size() ? ids[i] : 0xFFFFFFFFu));
@@ -1527,7 +1535,7 @@ bool GtMode::start_championship(const std::string& first_round) {
         if (c.races[i] == first_round) c.next = int(i);
     state_.championship = c;
     // The field is drawn once and kept for every round.
-    state_.championship.entrants = pick_opponents(first_round, race_info_random());
+    state_.championship.entrants = pick_opponents(first_round, "go_race", race_info_random());
     state_.championship.points.assign(state_.championship.entrants.size() + 1, 0);
     return true;
 }
