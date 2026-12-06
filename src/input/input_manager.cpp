@@ -38,7 +38,19 @@ std::string section_name(int player, const char* suffix = "") {
 // An analog source bound to a button presses it past kPressThreshold (a light touch of a stick or a
 // trigger doesn't), a pedal on the race pad past kRacePedalPress: past its rest's noise, not the
 // first 12 % of its travel (the pressure only counts while pressed; issue 134).
+// A controller's trigger on the race's accelerator or brake (Cross, Square) is a pedal too: the
+// default layouts bind them without `pedal` (a trigger already reads 0..1), and the menus' 12 %
+// left light throttle and trail braking dead, then jumped to 12 %. Other race buttons on a
+// trigger (a shift) keep kPressThreshold: a brush doesn't press them.
 constexpr float kPressThreshold = 0.12f, kRacePedalPress = 0.02f;
+
+bool race_pedal(const Binding& b) {
+    if (b.options.pedal) return true;
+    const bool trigger = b.source.kind == InputSource::Kind::PadAxis &&
+                         (b.source.code == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || b.source.code == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+    return trigger && b.target.kind == PadTarget::Kind::Button &&
+           (b.target.button == PadButton::Cross || b.target.button == PadButton::Square);
+}
 
 float parse_range(const std::optional<std::string>& v, float fallback, float lo, float hi) {
     if (!v) return fallback;
@@ -941,7 +953,7 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
         }
 
         if (b.target.kind == PadTarget::Kind::Extra) {
-            const float thr = o.threshold > 0.0f ? o.threshold : !b.source.is_analog() ? 0.0f : race && o.pedal ? kRacePedalPress : kPressThreshold;
+            const float thr = o.threshold > 0.0f ? o.threshold : !b.source.is_analog() ? 0.0f : race && race_pedal(b) ? kRacePedalPress : kPressThreshold;
             if (std::clamp(v, 0.0f, 1.0f) > thr && b.target.extra < 8) extra = u8(extra | (1u << b.target.extra));
         } else if (b.target.kind == PadTarget::Kind::Button) {
             size_t i = static_cast<size_t>(b.target.button);
@@ -949,7 +961,7 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
             button_val[i] = std::max(button_val[i], bv);
             float thr = o.threshold > 0.0f   ? o.threshold
                         : !b.source.is_analog() ? 0.0f
-                        : race && o.pedal       ? kRacePedalPress
+                        : race && race_pedal(b) ? kRacePedalPress
                                                 : kPressThreshold;
             if (bv > thr && (b.source.is_analog() || o.ramp > 0.0f || bv >= 1.0f)) button_digital[i] = true;
         } else if (b.target.kind == PadTarget::Kind::Axis) {
