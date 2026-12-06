@@ -1516,6 +1516,64 @@ TEST(input_virtual_wheel_pedals_and_steering_curve) {
     SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
 }
 
+// A controller's triggers on the race's accelerator and brake (the modern layout's) press from the
+// race's pedal threshold, as a wheel's pedals do: the first 12 % of their travel did nothing, then
+// the throttle jumped to 12 %. The menus and a shift on a trigger keep the 12 %.
+TEST(input_triggers_race_pedal_threshold) {
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SKIP("no SDL gamepad subsystem");
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.name = "Trigger Pad";
+    desc.nbuttons = 1;
+    desc.button_mask = 1u << SDL_GAMEPAD_BUTTON_SOUTH;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
+    const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+    SDL_Joystick* pad = id ? SDL_OpenJoystick(id) : nullptr;
+    SDL_Gamepad* gp = id ? SDL_OpenGamepad(id) : nullptr;
+    CHECK(pad != nullptr && gp != nullptr);
+    if (pad && gp) {
+        InputManager in;
+        in.set_device_filter(0, desc.name);
+        in.set_background(true);
+        auto frame = [&] {
+            SDL_UpdateJoysticks();
+            for (SDL_Event e; SDL_PollEvent(&e);) in.handle_event(e);
+            in.update(1.0 / 60);
+        };
+        // A trigger at `t` (0..1) of its travel, as the gamepad reads it.
+        auto triggers = [&](float t) {
+            for (SDL_GamepadAxis a : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}) {
+                Sint16 raw = -32768;
+                while (raw < 32767 && SDL_GetGamepadAxis(gp, a) < Sint16(t * 32767.0f)) {
+                    SDL_SetJoystickVirtualAxis(pad, a, raw = Sint16(std::min(32767, raw + 64)));
+                    SDL_UpdateJoysticks();
+                }
+            }
+        };
+        triggers(0.0f);
+        frame();
+        CHECK(in.kind(0) == DeviceKind::Pad);
+        CHECK(!in.race_pad(0).down(PadButton::Cross) && !in.race_pad(0).down(PadButton::Square));
+        triggers(0.05f); // 5 %: gas and brake, at their pressure
+        frame();
+        const PadState& race = in.race_pad(0);
+        CHECK(race.down(PadButton::Cross) && race.down(PadButton::Square));
+        CHECK(race.press(PadButton::Cross) >= 12 && race.press(PadButton::Cross) <= 14);
+        CHECK(race.press(PadButton::Square) >= 12 && race.press(PadButton::Square) <= 14);
+        CHECK(!in.pad(0).down(PadButton::L2) && !in.pad(0).down(PadButton::R2)); // the menus: not yet
+        triggers(0.2f);
+        frame();
+        CHECK(in.pad(0).down(PadButton::L2) && in.pad(0).down(PadButton::R2));
+        in.set_background(false);
+    }
+    if (gp) SDL_CloseGamepad(gp);
+    if (pad) SDL_CloseJoystick(pad);
+    if (id) SDL_DetachVirtualJoystick(id);
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+}
+
 // A button or key on a whole stick axis (Steer, the menu sticks) could push it only one way: it is
 // refused, and the axis keeps its inputs (the keyboard's A / D halves included). Tilt sits in the
 // keyboard's set, so it is read whatever the controller, a phone with no pad included.
