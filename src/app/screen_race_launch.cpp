@@ -168,7 +168,9 @@ void RaceScreen::resolve_launch() {
     else if (rq.mode == "single_race" && ev && !online_) {
         const data::ModEvent* me = db_.mod_event(code);
         const data::ModEventRace* mr = me ? me->race_of(code) : nullptr;
-        const int draws = std::max(int(ev->cars_in_race), 1) - 1;
+        // (Ours: Expert mode > Opponents, from the arcade menu: that many, pool cars repeating.)
+        const int draws =
+            game::career_opponents(std::max(int(ev->cars_in_race), 1) - 1, rq.mode, code, rq.expert_opponents);
         race_opponents_ = mr && mr->grid == 1
                               ? race::listed_opponents(db_, *ev, draws, &race_opponent_color_ids_)
                               : race::draw_opponents(db_, *ev, draws, race_info_random(), &race_opponent_color_ids_);

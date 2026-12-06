@@ -287,6 +287,11 @@ void arcade_prepare(GameRequest& r) {
             r.race_code[7] = char('1' + w.next);
         }
     }
+    if (r.mode == "single_race") { // (ours) the game's Expert mode rules, as the race is entered
+        const ExpertRules x = active_expert_rules(gt.state());
+        r.expert_laps_x = x.laps_x, r.expert_wear_x = x.wear_x, r.expert_opponents = x.opponents;
+        r.expert_catch_up = x.catch_up;
+    }
     if (g1) fill_car(r, gt, g1);
     fill_condition(r, gt, g1); // single race / free run: the garage car's engine, or a fresh one
     // Mod cars: their class's race variant ([arcade] race_variant), as for garage cars.

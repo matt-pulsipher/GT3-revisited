@@ -18,6 +18,9 @@ using namespace gt3r::test;
 TEST(tyre_wear_scope) {
     CHECK(game::career_wear_x(5, "go_race", "Gff_e_0001", 3) == 3); // a series race
     CHECK(game::career_wear_x(5, "go_race", "E000001", 3) == 0);    // endurance keeps its own
+    CHECK(game::career_wear_x(3, "single_race", "AECT0001", 3) == 3);  // arcade Single Race
+    CHECK(game::career_wear_x(3, "single_race", "Gff_e_0001", 3) == 0); // Quick race's GT Mode event
+    CHECK(game::career_wear_x(2, "time_trial", "AECT0001", 3) == 0);   // arcade time trial
     CHECK(game::career_wear_x(0, "go_race", "Gff_e_0001", 3) == 0); // time-limited (laps <= 0)
     CHECK(game::career_wear_x(5, "theater_replay", "Gff_e_0001", 3) == 0);
     CHECK(game::career_wear_x(5, "theater_demo", "Gff_e_0001", 3) == 0);

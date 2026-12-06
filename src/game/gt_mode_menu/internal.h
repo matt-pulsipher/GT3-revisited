@@ -406,6 +406,8 @@ void extra_draws(const MenuController& ctl, std::vector<menu::ElementDraw>& out)
 bool expert_panel_shown(const MenuController& ctl);
 std::string expert_panel_text(const GtMode& gt, const std::string& picked);
 int expert_panel_tap(MenuController& ctl, float x, float y);
+// Arcade Single Race's panel line (its class page; `dirt`: the field stays the event's); empty: Expert mode off.
+std::string arcade_expert_text(bool dirt);
 void expert_panel_key(MenuController& ctl, menu::flow::MenuKeys pressed);
 
 // --- arcade.cpp: the arcade menus' game data and results.

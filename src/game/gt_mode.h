@@ -289,21 +289,21 @@ bool parse_expert_mode(std::string_view value);
 ExpertRules active_expert_rules(const GameState& s);
 // A [game] new_car_asm / new_car_tcs value: "off" (any case) is off, anything else stock.
 bool parse_new_car_aid_off(std::string_view value);
-// The laps a GT Mode race runs (ours: Expert mode > Race length): the event's laps
-// multiplied on a career race ("go_race") of a series, championship, rally or mod event — never
-// endurance (GtMode::code_league "end"); licences and machine tests run as "go_license"/"go_machine_test".
+// Expert mode's rules by race (ours: Settings > General > Expert mode). They rule GT Mode's career races ("go_race":
+// series, championships, rally, endurance and mod events) and arcade Single Race ("single_race" on an arcade event,
+// A????000?); licenses, machine tests, time trials and 2P battles run as "go_license"/"go_machine_test"/
+// "time_trial"/"two_player_battle" and keep their event's rules. The request carries the rules only from GT Mode's and
+// the arcade menu's races (GameRequest::expert_*), so Quick race's races keep theirs.
+// The laps a race runs (Race length): the event's laps multiplied, never endurance's (GtMode::code_league "end").
 int career_race_laps(int event_laps, const std::string& mode, const std::string& code, int laps_x);
-// The tire wear multiplier the race runs with (ours: Expert mode > Tire wear):
-// wear_x on exactly the races career_race_laps multiplies, else 0 (By event).
+// The tire wear multiplier the race runs with (Tire wear): wear_x on exactly the races career_race_laps multiplies,
+// else 0 (the event's own).
 int career_wear_x(int event_laps, const std::string& mode, const std::string& code, int wear_x);
-// The opponents a GT Mode race runs (ours: Expert mode > Opponents): exactly
-// `chosen` on a career race ("go_race") of a series, championship, endurance or mod event, and on its Preview
-// ("go_preview": the field the race will have) — rally (GtMode::code_league "dirt") keeps its event field — else
-// `event_opponents`. Counts are opponents: a 6-car event has 5.
+// The opponents a race runs (Opponents): exactly `chosen`, and on GT Mode's Preview ("go_preview": the field the race
+// will have); dirt races (GT Mode's rally, arcade dirt) keep their event field; else `event_opponents`. Counts are
+// opponents: a 6-car event has 5.
 int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen);
-// Whether a GT Mode race runs without its event's rubber band (ours: Expert mode >
-// Catch-up): catch-up off on a career race ("go_race") — series, championships, endurance, rally and mod
-// events — else false (the event's own catch-up).
+// Whether a race runs without its event's rubber band (Catch-up off).
 bool career_no_rubber_band(const std::string& mode, bool catch_up);
 
 class GtMode {

@@ -756,6 +756,22 @@ std::string expert_panel_text(const GtMode& gt, const std::string& picked) {
     return t + " (SELECT)";
 }
 
+std::string arcade_expert_text(bool dirt) {
+    GtModeSession* s = S();
+    if (!expert_mode() || !s) return {};
+    // The class page comes before the car (whose class can change the event's laps), so the rules show as they are set.
+    const ExpertRules x = active_expert_rules(s->gt().state());
+    std::vector<std::string> parts;
+    if (x.laps_x > 1) parts.push_back(std::to_string(x.laps_x) + "x laps");
+    if (x.opponents > 0 && !dirt) parts.push_back(count_text(x.opponents, "opponent", "opponents"));
+    if (x.wear_x > 0) parts.push_back("tire wear " + std::to_string(x.wear_x) + "x");
+    if (!x.catch_up) parts.push_back("no catch-up");
+    if (parts.empty()) parts.push_back("original rules");
+    std::string t = "Expert:";
+    for (size_t i = 0; i < parts.size(); ++i) t += (i ? ", " : " ") + parts[i];
+    return t + " (SELECT)";
+}
+
 int expert_panel_tap(MenuController& ctl, float x, float y) {
     if (!expert_panel_shown(ctl)) return 0;
     const SDL_FRect& b = kExpertPanelBox; // (taps come in layout units, as the boxes)

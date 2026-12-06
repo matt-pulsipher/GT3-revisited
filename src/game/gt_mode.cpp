@@ -1817,10 +1817,23 @@ std::string GtMode::code_league(const std::string& code) {
 }
 
 namespace {
-// The scope both GT Mode multipliers share: an event with laps, run as a career race
-// ("go_race"), never endurance (GtMode::code_league "end").
+// An arcade Single Race event: A<level E/N/H/P><class C/B/A/S, A on dirt><T road, D dirt>000<variant>.
+bool arcade_race_code(const std::string& code) {
+    return code.size() == 8 && code[0] == 'A' && (code[3] == 'T' || code[3] == 'D');
+}
+// The races Expert mode rules: GT Mode's career races ("go_race") and arcade Single Race ("single_race" on an arcade
+// event; only the arcade menu's request carries the rules, so Quick race's races, of the same mode, keep theirs).
+bool expert_race(const std::string& mode, const std::string& code) {
+    return mode == "go_race" || (mode == "single_race" && arcade_race_code(code));
+}
+// Dirt races keep their field: GT Mode's rally (GtMode::code_league "dirt") and arcade dirt.
+bool dirt_race(const std::string& code) {
+    return GtMode::code_league(code) == "dirt" || (arcade_race_code(code) && code[3] == 'D');
+}
+// The scope both multipliers share: an event with laps, run as an Expert mode race, never endurance
+// (GtMode::code_league "end").
 bool multiplied_career_race(int event_laps, const std::string& mode, const std::string& code) {
-    return event_laps > 0 && mode == "go_race" && GtMode::code_league(code) != "end";
+    return event_laps > 0 && expert_race(mode, code) && GtMode::code_league(code) != "end";
 }
 } // namespace
 
@@ -1835,12 +1848,14 @@ int career_wear_x(int event_laps, const std::string& mode, const std::string& co
 }
 
 int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen) {
-    return chosen > 0 && (mode == "go_race" || mode == "go_preview") && GtMode::code_league(code) != "dirt"
+    return chosen > 0 && (expert_race(mode, code) || mode == "go_preview") && !dirt_race(code)
                ? chosen
                : event_opponents;
 }
 
-bool career_no_rubber_band(const std::string& mode, bool catch_up) { return !catch_up && mode == "go_race"; }
+bool career_no_rubber_band(const std::string& mode, bool catch_up) {
+    return !catch_up && (mode == "go_race" || mode == "single_race");
+}
 
 bool GtMode::all_races_won() const {
     if (data_->race_codes.empty()) return false;

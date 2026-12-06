@@ -88,6 +88,7 @@ void install_gt_mode_menu() {
     };
     h.page_keys = expert_panel_key;
     h.take_expert_settings = [] { return std::exchange(menu_state().open_expert, false); };
+    h.arcade_expert_line = arcade_expert_text;
     h.hover = garage_hover;
     h.take_popup = []() { return std::exchange(menu_state().popup, std::string()); };
     h.name_backspace = name_backspace;

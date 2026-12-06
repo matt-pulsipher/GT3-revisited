@@ -2401,9 +2401,9 @@ private:
         heading("Expert mode");
         expert_row_ = int(rows_.size());
         toggle("Expert mode",
-               "Your own rules for GT Mode races: race length, tire wear, opponents and catch-up. Each game keeps its own, "
-               "set below for the game you are playing. GT Mode shows them on its race pages. Off: every game plays as "
-               "the original.",
+               "Your own rules for GT Mode and arcade Single Race: race length, tire wear, opponents and catch-up. Each "
+               "game keeps its own, set below for the game you are playing, and shows them before its races. Off: every "
+               "game plays as the original.",
                game::expert_mode(), [a](bool v) {
                    game::set_expert_mode(v);
                    if (v) a->config().set("game", "expert_mode", "on");
@@ -2423,23 +2423,24 @@ private:
         };
         static const int kLapsX[] = {1, 2, 4, 8};
         choice("Race length",
-               "Multiplies the laps of GT Mode races. Endurance races keep theirs, as do license and machine tests.",
+               "Multiplies the laps of GT Mode and arcade races. Endurance races keep theirs, as do license tests, machine "
+               "tests and time trials.",
                {"Default", "2x", "4x", "8x"}, x.laps_x == 8 ? 3 : x.laps_x == 4 ? 2 : x.laps_x == 2 ? 1 : 0,
                [set](int i) { set([i](game::ExpertRules& r) { r.laps_x = kLapsX[i]; }); });
         choice("Tire wear",
-               "Tires wear in every GT Mode race, this many times faster than the event's own. Endurance races and "
+               "Tires wear in every GT Mode and arcade race, this many times faster than the event's own. Endurance races and "
                "dirt keep theirs. Default: as each event was designed.",
                {"Default", "1x", "2x", "3x", "4x"}, x.wear_x,
                [set](int i) { set([i](game::ExpertRules& r) { r.wear_x = i; }); });
         std::vector<std::string> counts{"Default"};
         for (int n = 6; n <= 31; ++n) counts.push_back(std::to_string(n));
         choice("Opponents",
-               "Races run this many opponents; cars repeat when the event has fewer. Rally keeps its own, the course's "
+               "Races run this many opponents; cars repeat when the event has fewer. Dirt races keep their own, the course's "
                "grid can hold fewer, and a championship keeps the field it started with.",
                counts, x.opponents == 0 ? 0 : std::clamp(x.opponents - 5, 1, 26),
                [set](int i) { set([i](game::ExpertRules& r) { r.opponents = i == 0 ? 0 : i + 5; }); });
         choice("Catch-up",
-               "Cars far ahead slow down and cars far behind speed up. Off: no catch-up in GT Mode races.",
+               "Cars far ahead slow down and cars far behind speed up. Off: no catch-up in GT Mode and arcade races.",
                {"Default", "Off"}, x.catch_up ? 0 : 1,
                [set](int i) { set([i](game::ExpertRules& r) { r.catch_up = i == 0; }); });
     }

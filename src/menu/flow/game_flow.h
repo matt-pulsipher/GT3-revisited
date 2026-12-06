@@ -398,6 +398,10 @@ private:
     TextBox name_box_;       // its text and cursor
     MenuKeys held_name_ = 0;
     MenuKeys held_page_ = 0; // the keys held at the last tick (GtModeHooks::page_keys)
+    bool expert_settings_ = false; // (ours) the arcade Expert panel asked for the Expert settings
+    // Ours: arcade Single Race's class page shows the Expert panel (its line; empty: no panel).
+    std::string arcade_expert_line() const;
+    bool arcade_course_dirt() const;
     Target save_back_, save_ok_;
 public:
     const SavePage* save_page() const {

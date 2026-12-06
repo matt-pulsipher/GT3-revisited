@@ -17,11 +17,14 @@ TEST(career_opponents_scope) {
     CHECK(game::career_opponents(5, "go_race", "Gff_e_0501", 8) == 8);
     CHECK(game::career_opponents(5, "go_race", "Xmy_events_sunday_morning_cup_0001", 20) == 20);
     CHECK(game::career_opponents(5, "go_race", "Efoo_0001", 20) == 20);
-    // Rally (D...) keeps its event field.
+    // Arcade Single Race too.
+    CHECK(game::career_opponents(5, "single_race", "AHST0001", 20) == 20);
+    // Dirt keeps its event field: rally (D...) and arcade dirt (A?AD...).
     CHECK(game::career_opponents(5, "go_race", "Drally_0001", 20) == 5);
+    CHECK(game::career_opponents(1, "single_race", "AEAD0001", 20) == 1);
     // The Preview shows the field the race will have.
     CHECK(game::career_opponents(5, "go_preview", "Gff_e_0001", 20) == 20);
-    // Not a career run keeps its event field.
+    // Not an Expert race keeps its event field (Quick race's GT Mode events run as "single_race").
     CHECK(game::career_opponents(5, "single_race", "Gff_e_0001", 20) == 5);
     CHECK(game::career_opponents(5, "go_license", "L0A0001", 20) == 5);
     CHECK(game::career_opponents(5, "theater_replay", "Gff_e_0001", 20) == 5);
