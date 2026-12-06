@@ -687,7 +687,10 @@ bool RaceScreen::build_vehicle(App& app) {
                 const int grid = course_field_size(*app.vfs(), sev->course);
                 cfg.max_opponents = grid > 0 ? std::min(opponents, grid - 1) : opponents;
             }
-            cfg.made_grid = ours;
+            // Ours (Settings > General > Simulation mode > Opponents): a chosen count makes the grid ours too —
+            // only our own fields may exceed the course's grid table (the places past it made along the course's
+            // main line, race/exact_field.cpp); without it the table clamps the race back to GT3's six cars.
+            cfg.made_grid = ours || opponents != event_opp;
             if (es.laps == 0 && es.time_limit_s > 0) time_limit_ = es.time_limit_s;
             rolling_ = es.rolling();
             LOG_INFO("Race: event %s start type %d (%s), countdown %.0f s, %d cars, %d laps, time limit %.0f min",
