@@ -1050,6 +1050,7 @@ private:
     bool shadows_on_ = true;  // [video] car_shadows
     bool full_car_detail_ = false; // [video] full_car_detail (CarVisual::set_full_detail)
     bool showroom_wheels_ = false; // [video] showroom_wheels (read_showroom)
+    bool view_logged_ = false;     // the race's 3D view size and display settings are in the log (render_drive)
     std::vector<render::DrawItem> env_items_;
     bool env_gt3_scene_ = false; // the map holds GT3's reflection scene: use GT3's lookup
     std::vector<RecordEntry> records_;

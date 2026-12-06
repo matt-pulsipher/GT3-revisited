@@ -31,6 +31,7 @@
 #include "race/custom_paints.h"
 #include "race/exact_setup.h"
 #include "race/replay_library.h"
+#include "render/video_settings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -360,6 +361,7 @@ bool App::init(int argc, char** argv) {
     const char* uc = SDL_getenv("GT3R_UPDATE_CHECK");
     updates().startup(*this, !scripted || (uc && *uc == '1'));
     reset_dynamic_scale();
+    log_display();
     last_ticks_ = SDL_GetTicksNS();
     return true;
 }
@@ -545,6 +547,18 @@ void App::set_fullscreen(bool on) {
     if (!windowless_) SDL_SetWindowFullscreen(window_, on);
     config_.set("video", "fullscreen", on ? "on" : "off");
     save_config();
+}
+
+void App::log_display() {
+    int pw = 0, ph = 0;
+    if (window_) SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+    const SDL_DisplayMode* mode = window_ ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_)) : nullptr;
+    std::string line = render::describe_display(pw, ph, fullscreen(), mode ? mode->refresh_rate : 0,
+                                                gpu_ ? gpu_->render_scale() : 0, dyn_on_) +
+                       "; " + render::describe_video_settings(config_, platform::is_mobile());
+    if (line == display_logged_) return;
+    LOG_INFO("Display: %s", line.c_str());
+    display_logged_ = std::move(line);
 }
 
 // [video] limit_60fps: on high-refresh displays, draw every Nth refresh (120 Hz -> 60 fps,
@@ -1187,6 +1201,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
             config_.set("video", "fullscreen", v);
             save_config();
         }
+        log_display(); // (the window's new size)
     }
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && limit_60fps()) apply_frame_limit(); // another refresh rate
     // Songs copied in while the game was away (the Files app on phones), and music access

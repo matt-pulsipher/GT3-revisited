@@ -1051,6 +1051,13 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     double draw_ms = double(SDL_GetPerformanceCounter() - t0) * 1000.0 / double(SDL_GetPerformanceFrequency());
     if (!paused_ && frame_ms_ > 0) perf_.add(frame_ms_, draw_ms);
     log_perf(false);
+    // The race's first frame: the 3D view's size in pixels, and the display settings it is drawn
+    // with when they changed since the last "Display:" line (a resized window, Super Sampled PS2).
+    if (!view_logged_ && view_ && view_->pixel_width() > 0) {
+        view_logged_ = true;
+        LOG_INFO("Race: 3D view %dx%d pixels", view_->pixel_width(), view_->pixel_height());
+        app.log_display();
+    }
 
     if (logger_mode_) { // the Analyzer over the replay (or its graph over everything)
         SDL_FRect dst = original_res_ ? frame_rect_ : menu_dst;
