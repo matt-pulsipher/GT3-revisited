@@ -43,6 +43,10 @@ int option_career_laps_x(const IniDocument* cfg);
 // tyre_wear_x = 0 (By event) | 1 | 2 | 4 | 8 (default 0); other values clamp to 0..8 and snap down
 // to the nearest (3: 2, 5: 4, 9: 8; non-numeric or negative: 0).
 int option_tyre_wear_x(const IniDocument* cfg);
+// The opponents of GT Mode races (ours: Settings > General > Simulation mode > Opponents): [options]
+// career_opponents = 0 (Default: the event's field) | 1..31 (exactly that many opponents; the settings
+// page offers 6..31); other values clamp to 0..31 (non-numeric or negative: 0).
+int option_career_opponents(const IniDocument* cfg);
 
 // Preview widgets: false when a widget of that class must not be drawn for the
 // current values; true for classes that are not option previews.

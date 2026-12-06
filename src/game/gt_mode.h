@@ -286,6 +286,11 @@ int career_race_laps(int event_laps, const std::string& mode, const std::string&
 // The tyre wear multiplier the race runs with (ours: Settings > General > Simulation mode > Tyre wear):
 // wear_x on exactly the races career_race_laps multiplies, else 0 (By event).
 int career_wear_x(int event_laps, const std::string& mode, const std::string& code, int wear_x);
+// The opponents a GT Mode race runs (ours: Settings > General > Simulation mode > Opponents): exactly
+// `chosen` on a career race ("go_race") of a series, championship, endurance or mod event — rally
+// (GtMode::code_league "dirt") keeps its event field — else `event_opponents`. Counts are opponents:
+// a 6-car event has 5.
+int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen);
 
 class GtMode {
 public:

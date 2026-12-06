@@ -1808,6 +1808,10 @@ int career_wear_x(int event_laps, const std::string& mode, const std::string& co
     return wear_x;
 }
 
+int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen) {
+    return chosen > 0 && mode == "go_race" && GtMode::code_league(code) != "dirt" ? chosen : event_opponents;
+}
+
 bool GtMode::all_races_won() const {
     if (data_->race_codes.empty()) return false;
     for (const std::string& c : data_->race_codes)
