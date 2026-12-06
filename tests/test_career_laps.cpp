@@ -1,4 +1,4 @@
-// The career race length setting (ours: Settings > General > Career race length): the multiplier's
+// The career race length setting (ours: Settings > General > Simulation mode > Race length): the multiplier's
 // config values and which races it applies to (docs/superpowers/specs/2026-12-06-career-race-length-design.md).
 
 #include "test_framework.h"

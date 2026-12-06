@@ -2422,9 +2422,10 @@ private:
                });
 
         // [options] career_laps_x (ours): the laps of GT Mode races, multiplied at the race start.
+        heading("Simulation mode");
         static const char* const kCareerLapsX[] = {"1", "2", "4", "8"};
         const int laps_x = menu::flow::option_career_laps_x(&app.config());
-        choice("Career race length",
+        choice("Race length",
                "Multiplies the laps of GT Mode races: series, championships, rally and mod events. Endurance "
                "races, licence tests and machine tests keep theirs. Takes effect at the next race start.",
                {"1x", "2x", "4x", "8x"}, laps_x == 8 ? 3 : laps_x == 4 ? 2 : laps_x == 2 ? 1 : 0, [a](int i) {
