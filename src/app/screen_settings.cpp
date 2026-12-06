@@ -2462,6 +2462,17 @@ private:
                    a->save_config();
                });
 
+        // [options] career_catch_up (ours): GT Mode races run their event's catch-up or none.
+        const bool catch_up = menu::flow::option_career_catch_up(&app.config());
+        choice("Catch-up",
+               "Cars far ahead of the player slow down, cars far behind speed up (catch-up). Default: each GT Mode "
+               "race as its event designed it. Off: no catch-up in GT Mode races: series, championships, endurance, "
+               "rally and mod events. Takes effect at the next race start.",
+               {"Default", "Off"}, catch_up ? 0 : 1, [a](int i) {
+                   a->config().set("options", "career_catch_up", i == 0 ? "on" : "off");
+                   a->save_config();
+               });
+
         // [game] new_car_asm / new_car_tcs = off (absent: stock): the levels of cars joining the GT Mode
         // garage (game::NewCarAids).
         heading("New cars");

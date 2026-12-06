@@ -107,6 +107,7 @@ int option_tyre_wear_x(const IniDocument* cfg) {
     return v <= 0 ? 0 : v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
 }
 int option_career_opponents(const IniDocument* cfg) { return option_int(cfg, "career_opponents", 0, 0, 31); }
+bool option_career_catch_up(const IniDocument* cfg) { return !raw_off(cfg, "career_catch_up"); }
 
 bool option_preview_visible(const IniDocument* cfg, const std::string& widget_class) {
     std::string c = widget_class, suffix;

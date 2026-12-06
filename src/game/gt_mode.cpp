@@ -1820,6 +1820,8 @@ int career_opponents(int event_opponents, const std::string& mode, const std::st
     return chosen > 0 && mode == "go_race" && GtMode::code_league(code) != "dirt" ? chosen : event_opponents;
 }
 
+bool career_no_rubber_band(const std::string& mode, bool catch_up) { return !catch_up && mode == "go_race"; }
+
 bool GtMode::all_races_won() const {
     if (data_->race_codes.empty()) return false;
     for (const std::string& c : data_->race_codes)

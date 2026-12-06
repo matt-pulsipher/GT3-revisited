@@ -47,6 +47,9 @@ int option_tyre_wear_x(const IniDocument* cfg);
 // career_opponents = 0 (Default: the event's field) | 1..31 (exactly that many opponents; the settings
 // page offers 6..31); other values clamp to 0..31 (non-numeric or negative: 0).
 int option_career_opponents(const IniDocument* cfg);
+// Whether GT Mode races run their event's catch-up (ours: Settings > General > Simulation mode > Catch-up):
+// [options] career_catch_up = on (default) | off; "off" (any case) is off, anything else on.
+bool option_career_catch_up(const IniDocument* cfg);
 
 // Preview widgets: false when a widget of that class must not be drawn for the
 // current values; true for classes that are not option previews.

@@ -296,6 +296,10 @@ int career_wear_x(int event_laps, const std::string& mode, const std::string& co
 // (GtMode::code_league "dirt") keeps its event field — else `event_opponents`. Counts are opponents:
 // a 6-car event has 5.
 int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen);
+// Whether a GT Mode race runs without its event's rubber band (ours: Settings > General > Simulation mode >
+// Catch-up): catch-up off on a career race ("go_race") — series, championships, endurance, rally and mod
+// events — else false (the event's own catch-up).
+bool career_no_rubber_band(const std::string& mode, bool catch_up);
 
 class GtMode {
 public:
