@@ -2429,7 +2429,9 @@ All ours:
   above the roof surface, 0.15 m behind the frontmost point at roof height in the
   cabin band (the windshield header); vertical FOV 0.85 rad, aimed 0.9 m down at
   10 m; fixed to the body's attitude. Without a usable mesh: the setup's height and
-  length estimate the same seat.
+  length estimate the same seat. The car is drawn ahead (the seat looks over the
+  hood); the view is physical — a look back shows the roof below and the track
+  behind, with no fade.
 - **Free orbit.** Right stick or mouse; L2 / R2 or the wheel zoom from 2 to 400 m.
 
 Free orbit is not in the R1 cycle: only the debug presets and the

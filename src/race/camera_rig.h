@@ -191,23 +191,24 @@ public:
     // never the live views, the procedural cameras or a turn on board).
     bool replay_haze() const { return !free_ && mode_ == CameraMode::Tv && director_haze_; }
     int tv_index() const { return tv_active_; }
-    // The eye is in the car: own car hidden, mirror, in-car HUD and sounds. Not during the
-    // pre-race shot, which looks at the car from outside (GT3 draws it with the chase HUD). A
-    // custom camera is when it hides the car.
+    // The eye is in the car: mirror, in-car HUD and sounds (whether the car is drawn is
+    // hides_car). Not during the pre-race shot, which looks at the car from outside (GT3 draws
+    // it with the chase HUD). A custom camera is when it hides the car.
     bool onboard() const {
         if (intro_ || free_) return false;
         if (mode_ == CameraMode::Custom) return custom() && custom()->car == CustomCamera::OwnCar::Hidden;
         return mode_ == CameraMode::Bumper || mode_ == CameraMode::Roof;
     }
-    // The player's own car body is not drawn now: the in-car views and a custom camera whose car
-    // is hidden.
+    // The player's own car body is not drawn now: the bumper view and a custom camera whose car
+    // is hidden. This is the drawing switch (the roof's seat looks over the hood: its car is
+    // drawn); onboard() is the mirror/HUD/sound/car-mounted semantic and keeps the roof.
     bool hides_car() const {
         if (intro_ || free_) return false;
         if (mode_ == CameraMode::Custom) {
             const CustomCamera* c = custom();
             return c && c->car == CustomCamera::OwnCar::Hidden; // (none left: the chase fallback draws the car)
         }
-        return mode_ == CameraMode::Bumper || mode_ == CameraMode::Roof;
+        return mode_ == CameraMode::Bumper;
     }
     // A custom camera whose car is shown would see its own body block the view: the eye on or in
     // the body (over its footprint, at most kNearBody above it) with body behind it, looking back

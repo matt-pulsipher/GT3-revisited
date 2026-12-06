@@ -460,8 +460,8 @@ TEST(roof_camera_rig_pose) {
     s.position = {1, 2, 3};
     settle(c, s, setup); // identity attitude
     CHECK(near(c.eye().x, 1.0f) && near(c.eye().y, 2.0f + 1.50f + 0.13f) && near(c.eye().z, 3.0f - 0.35f));
-    // onboard semantics (spec): own car hidden, in-car HUD and mirror, no camera shake
-    CHECK(c.onboard() && c.hides_car() && c.incar_hud() && c.mirror());
+    // onboard semantics (spec): the car drawn, in-car HUD and mirror, no camera shake
+    CHECK(c.onboard() && !c.hides_car() && c.incar_hud() && c.mirror());
     // fixed to the chassis: with the car moved and turned, the eye's offset in the car's
     // frame is still {0, 1.50 + 0.13, -0.35} (rotate the world eye back by the inverse attitude)
     s.orientation = axis_angle(0, 1, 0, 0.7f);
@@ -474,6 +474,20 @@ TEST(roof_camera_rig_pose) {
     const render::Vec3 e1 = c.eye();
     settle(c, s, setup);
     CHECK(near(c.eye().x, e1.x) && near(c.eye().y, e1.y) && near(c.eye().z, e1.z));
+}
+
+TEST(roof_camera_rig_car_shown) {
+    CameraRig c;
+    c.set_roof_profile(make_roof_camera_profile(sedan()));
+    c.set_mode(CameraMode::Roof);
+    sim::VehicleState s; sim::VehicleSetup setup;
+    setup.wheels[0].ride_height = 0.13f;
+    settle(c, s, setup);
+    CHECK(!c.hides_car());        // the car is drawn (the seat looks over the hood)
+    CHECK(!c.body_blocks_view()); // physical view: no fade in any pose
+    c.set_look_back(true);
+    settle(c, s, setup);
+    CHECK(!c.hides_car() && !c.body_blocks_view()); // looking back: the roof below, the track behind
 }
 
 TEST(roof_camera_rig_rebind) {
