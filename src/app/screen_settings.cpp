@@ -2428,7 +2428,7 @@ private:
         choice("Race length",
                "Multiplies the laps of GT Mode races: series, championships, rally and mod events. Endurance "
                "races, licence tests and machine tests keep theirs. Takes effect at the next race start.",
-               {"1x", "2x", "4x", "8x"}, laps_x == 8 ? 3 : laps_x == 4 ? 2 : laps_x == 2 ? 1 : 0, [a](int i) {
+               {"Default", "2x", "4x", "8x"}, laps_x == 8 ? 3 : laps_x == 4 ? 2 : laps_x == 2 ? 1 : 0, [a](int i) {
                    a->config().set("options", "career_laps_x", kCareerLapsX[i]);
                    a->save_config();
                });
@@ -2437,10 +2437,10 @@ private:
         static const char* const kTyreWearX[] = {"0", "1", "2", "4", "8"};
         const int wear_x = menu::flow::option_tyre_wear_x(&app.config());
         choice("Tyre wear",
-               "Multiplies tyre wear in GT Mode races: series, championships, rally and mod events. By event: each "
+               "Multiplies tyre wear in GT Mode races: series, championships, rally and mod events. Default: each "
                "race as its event designed it. 1x-8x wear tyres even in races designed without wear. Never on dirt. "
                "Takes effect at the next race start.",
-               {"By event", "1x", "2x", "4x", "8x"}, wear_x == 8 ? 4 : wear_x == 4 ? 3 : wear_x == 2 ? 2 : wear_x == 1 ? 1 : 0,
+               {"Default", "1x", "2x", "4x", "8x"}, wear_x == 8 ? 4 : wear_x == 4 ? 3 : wear_x == 2 ? 2 : wear_x == 1 ? 1 : 0,
                [a](int i) {
                    a->config().set("options", "tyre_wear_x", kTyreWearX[i]);
                    a->save_config();
