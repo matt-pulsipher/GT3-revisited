@@ -2446,6 +2446,22 @@ private:
                    a->save_config();
                });
 
+        // [options] career_opponents (ours): the opponents of GT Mode races, drawn at the race start.
+        const int chosen = menu::flow::option_career_opponents(&app.config());
+        std::vector<std::string> opponent_names{"Default"};
+        for (int n = 6; n <= 31; ++n) opponent_names.push_back(std::to_string(n));
+        choice("Opponents",
+               "Sets the opponents of GT Mode races: series, championships and mod events run exactly this many, "
+               "whatever their event was designed with; cars the event's pool lacks repeat. Default: the field the "
+               "event was designed with. Rally events keep theirs. The course's start grid can hold fewer. Takes "
+               "effect at the next race you enter; a championship keeps the field it started with.",
+               opponent_names, chosen == 0 ? 0 : std::clamp(chosen - 5, 1, 26), [a](int i) {
+                   const int n = i == 0 ? 0 : i + 5;
+                   a->config().set("options", "career_opponents", std::to_string(n));
+                   game::set_chosen_opponents(n);
+                   a->save_config();
+               });
+
         // [game] new_car_asm / new_car_tcs = off (absent: stock): the levels of cars joining the GT Mode
         // garage (game::NewCarAids).
         heading("New cars");
