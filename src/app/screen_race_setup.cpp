@@ -679,10 +679,14 @@ bool RaceScreen::build_vehicle(App& app) {
             const int most = ours ? int(sim::exact::kMaxCars) - 1 : 5;
             if (es.cars > 1) cfg.max_opponents = std::min(es.cars - 1, most);
             if (!race_opponent_paints_.empty()) cfg.max_opponents = race_big_field_ ? int(race_opponents_.size()) : most;
-            // Ours (Settings > General > Simulation mode > Opponents): the chosen count rules, cut by the course's grid.
+            // Ours (Settings > General > Simulation mode > Opponents): the chosen count rules, cut by the course's
+            // grid — except a championship, which keeps the field it started with: its entrants were drawn once at
+            // the championship's start and size the race however the setting reads today.
             const int event_opp = std::max(int(sev->cars_in_race), 1) - 1;
-            const int opponents = game::career_opponents(event_opp, launch_.request.mode, race_event_,
-                                                         menu::flow::option_career_opponents(&app.config()));
+            const int opponents = launch_.request.champ_round > 0
+                                      ? int(race_opponents_.size())
+                                      : game::career_opponents(event_opp, launch_.request.mode, race_event_,
+                                                               menu::flow::option_career_opponents(&app.config()));
             if (opponents != event_opp) {
                 const int grid = course_field_size(*app.vfs(), sev->course);
                 cfg.max_opponents = grid > 0 ? std::min(opponents, grid - 1) : opponents;
