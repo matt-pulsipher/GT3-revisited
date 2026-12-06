@@ -191,9 +191,9 @@ public:
     // never the live views, the procedural cameras or a turn on board).
     bool replay_haze() const { return !free_ && mode_ == CameraMode::Tv && director_haze_; }
     int tv_index() const { return tv_active_; }
-    // The eye is in the car: mirror, in-car HUD and sounds (whether the car is drawn is
-    // hides_car). Not during the pre-race shot, which looks at the car from outside (GT3 draws
-    // it with the chase HUD). A custom camera is when it hides the car.
+    // The eye is in the car: mirror and sounds (the HUD layout is incar_hud's; whether the car
+    // is drawn is hides_car). Not during the pre-race shot, which looks at the car from outside
+    // (GT3 draws it with the chase HUD). A custom camera is when it hides the car.
     bool onboard() const {
         if (intro_ || free_) return false;
         if (mode_ == CameraMode::Custom) return custom() && custom()->car == CustomCamera::OwnCar::Hidden;
@@ -201,7 +201,8 @@ public:
     }
     // The player's own car body is not drawn now: the bumper view and a custom camera whose car
     // is hidden. This is the drawing switch (the roof's seat looks over the hood: its car is
-    // drawn); onboard() is the mirror/HUD/sound/car-mounted semantic and keeps the roof.
+    // is drawn); onboard() is the mirror/sound/car-mounted semantic and keeps the roof (the HUD
+    // layout is incar_hud's).
     bool hides_car() const {
         if (intro_ || free_) return false;
         if (mode_ == CameraMode::Custom) {
@@ -228,10 +229,11 @@ public:
         if (mode_ == CameraMode::Custom) return custom() && custom()->mount != CustomCamera::Mount::Follow;
         return onboard();
     }
-    // The HUD's in-car layout (GT3's on-board cluster): the in-car views, and the custom cameras set to it.
+    // The HUD's in-car layout (GT3's on-board cluster): the in-car views, and the custom cameras
+    // set to it. Not the roof: its HUD is the chase cluster's (presentation §D1).
     bool incar_hud() const {
         if (mode_ == CameraMode::Custom && !intro_) return custom() && custom()->incar_hud;
-        return onboard();
+        return onboard() && mode_ != CameraMode::Roof;
     }
     // Where a headset's seated space sits for the custom camera in view (seat -> world, as of the
     // last update(); docs/dev/VR.md): at the camera's eye, facing its heading (its yaw, the look

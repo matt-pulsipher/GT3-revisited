@@ -7,9 +7,10 @@
 //   ("left/right + wide") are pushed outward by 106.67 units in 16:9 mode.
 //   We draw that 16:9 layout onto the 640x360 UI: x' = (x + 106.67) * 0.75,
 //   y' = y * 360 / 448.
-// - Meter cluster per view: remote (chase/TV cameras) = revb_NN tachometer at
-//   the bottom right with digital speed and gear inside; onboard (bumper/roof)
-//   = rev_NN tachometer + speed_XXX speedometer at the bottom centre.
+// - Meter cluster per view: remote (chase/TV cameras and the roof view) =
+//   revb_NN tachometer at the bottom right with digital speed and gear inside;
+//   onboard (the in-car views) = rev_NN tachometer + speed_XXX speedometer at
+//   the bottom centre.
 // - Round meters: face stretched to its box; pivot = box centre + offset;
 //   angle = a0 + 90 + t (a1 - a0) degrees (y down, clockwise); tapered red
 //   needle from n0 r to n1 r, drawn as 8 jittered passes across the frame's
@@ -66,7 +67,7 @@ struct HudData {
     int gear = 1;          // -1 R, 0 N
     bool automatic = true;
     bool rev_limiter = false;
-    bool onboard = false;  // onboard cluster (bumper/roof cameras) instead of the remote one
+    bool onboard = false;  // onboard cluster (the in-car views) instead of the remote one
     float throttle = 0, brake = 0;
     float steer = 0;       // -1..1, positive to the right (the steering monitor)
     int lap = 0;           // current lap number (1-based; 0 = not started)

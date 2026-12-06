@@ -461,8 +461,8 @@ TEST(roof_camera_rig_pose) {
     s.position = {1, 2, 3};
     settle(c, s, setup); // identity attitude
     CHECK(near(c.eye().x, 1.0f) && near(c.eye().y, 2.0f + 1.45f + 0.13f) && near(c.eye().z, 3.0f - 0.45f));
-    // onboard semantics (spec): the car drawn, in-car HUD and mirror, no camera shake
-    CHECK(c.onboard() && !c.hides_car() && c.incar_hud() && c.mirror());
+    // the roof's look (spec, amended): the car drawn, the chase HUD and the mirror, no camera shake
+    CHECK(c.onboard() && !c.hides_car() && !c.incar_hud() && c.mirror());
     // fixed to the chassis: with the car moved and turned, the eye's offset in the car's
     // frame is still {0, 1.45 + 0.13, -0.45} (rotate the world eye back by the inverse attitude)
     s.orientation = axis_angle(0, 1, 0, 0.7f);

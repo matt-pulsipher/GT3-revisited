@@ -838,8 +838,8 @@ replays the REPLAY OPTIONS ITEM parts (`HudData::items`, §D9).
 
 ### §D1 Meter cluster
 
-The camera picks the cluster. The in-car views (the eye in the car) and the roof
-use the onboard cluster; the chase and TV cameras and the pre-race shot use the
+The camera picks the cluster. The in-car views (the eye in the car) use the
+onboard cluster; the chase and TV cameras, the roof and the pre-race shot use the
 remote one. Ours: the player's own cameras use the one their HUD layout setting
 names.
 
@@ -980,8 +980,8 @@ What else each layout shows (details in §D1-§D3 and §D5-§D7):
 
 The message display is WRONG WAY and AUTO DRIVE (§B4). Every layout but the
 top-speed test's has the event display (§D6). Every live layout has the meter
-cluster (§D1): the onboard one in the in-car views and on the roof, the remote one
-in the chase and TV views and the pre-race shot; replays differ (§D9).
+cluster (§D1): the onboard one in the in-car views, the remote one in the chase and
+TV views, on the roof and in the pre-race shot; replays differ (§D9).
 
 **The lines.** All are right-aligned at x 615 (pushed), in amber. The lap count
 is the value in sw_20 with "Lap" in sw_16, its right edge 10 units left of the
@@ -2433,8 +2433,8 @@ All ours:
   length estimate the same seat. The car is drawn ahead (the seat looks over the
   hood); the view is physical — a look back shows the roof below and the track
   behind, with no fade. It is an onboard view (GT3's on-board treatment): the
-  rear-view mirror, the in-car HUD cluster and the cockpit sound, with the car
-  drawn.
+  rear-view mirror and the cockpit sound, with the car drawn. Its HUD is the
+  remote cluster's (§D1), unlike the original's roof camera (dev/RACE.md).
 - **Free orbit.** Right stick or mouse; L2 / R2 or the wheel zoom from 2 to 400 m.
 
 Free orbit is not in the R1 cycle: only the debug presets and the
