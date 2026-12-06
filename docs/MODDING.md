@@ -598,8 +598,62 @@ mode is **Mask** (Blender: "Alpha Clip") is cut out where its texture's alpha
 is under the cutoff, for grilles and spokes.
 
 The body is lit with GT3's car lighting and gets GT3's reflection pass on paint
-and glass. Wheels, tyres, the ground shadow, lamp glows and camera points still
-come from the donor's car file; the shadow is stretched to the car's size.
+and glass. Wheels, tyres, the ground shadow and camera points still come from
+the donor's car file; the shadow is stretched to the car's size. The lamp glows
+(the flares round the lamps at night and on the brake lamps) are the donor's
+too, unless the car file places them:
+
+#### Lamps
+
+```ini
+[lamps]
+head = 0.62 0.62 2.07, -0.62 0.62 2.07   ; lit with the lights on
+tail = 0.62 0.86 -2.08, -0.62 0.86 -2.08 ; lit with the lights on (rear)
+; brake: left out, the tail lamps' points
+```
+
+Each list is the glow's points, a comma between them: x y z in the body's own
+glTF frame (metres, the car facing +Z, the origin on the ground). Blender's
+glTF export turns its Z up into +Y, so a point Blender shows at (x, y, z) is
+written `x z -y`. The glows move with the body (`lower_mm` too).
+
+- `head` is every lamp lit with the lights on: headlamps, but also markers, fog
+  lamps or a racing car's single rear light. `tail` and `brake` are the rear
+  lamps lit with the lights on and while braking.
+- A list replaces the donor's. One left out keeps the donor's, except `brake`,
+  which takes `tail`'s points. Write a list empty (`brake =`) for none.
+- Each glow is drawn like the donor's nearest lamp of the same list, turned to
+  its side of the car: its colour, beam, size and so on.
+- `head_scale`, `tail_scale` and `brake_scale` size a list's glows against the
+  course's lamp (1 = normal, 1.5 = half again as big); two numbers make a bar,
+  wide and high (`brake_scale = 2.5 0.3` for a strip).
+
+Any lamp can also set its own look after its point, in any order:
+
+```ini
+brake = 0.62 0.86 -2.08, -0.62 0.86 -2.08, 0 1.10 -1.90 scale 2.7 0.25 color 1 0 0
+```
+
+| Field | Meaning |
+|---|---|
+| `faces x y z` | the way it shines (glTF frame), 1 long; shorter dims a lamp with a power above 0 |
+| `across x y z` | the direction of its width (a bar's long side), 1 long; longer widens a bar |
+| `scale a [b]` | as `<list>_scale`, for this lamp |
+| `test x y z` | the point tested for being in sight: on the lens, or a little outside it |
+| `color r g b` | its own colour, 0 to 1 (the course's lamp colour and brightness multiply it) |
+| `power n` | how narrow its beam is, 0 to 32: 0 the same from every side, 16 a headlamp's, 4 a tail lamp's |
+| `fade 0` / `fade 1` | a brake lamp lit only while the brake is down (0), or fading in and out with it (1) |
+| `flash n phase`, `spoiler 0` / `spoiler 1` | Gran Turismo 4 Revisited: a flashing lamp's pattern (1, 2) and phase in seconds; a lamp on the stock spoiler. Read here and ignored |
+
+A lamp that sets `faces`, `color` and `power` needs nothing from the donor (its
+other fields: as wide as high, scale 1, tested at its point, fading).
+`gt3tool car-lamps <label>` prints a disc car's lamps in this form, every field
+set, in the frame of a body standing where that car does: a starting point to
+move, or to compare against.
+
+```bash
+gt3tool car-lamps game.iso r34_gtr_v_99
+```
 
 ## Adding wheels
 
