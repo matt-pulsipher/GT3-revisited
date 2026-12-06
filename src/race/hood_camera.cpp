@@ -107,6 +107,16 @@ void collect_body_triangles(const scene::Model& body, std::vector<Tri>& tris) {
     }
 }
 
+// The body's box in the model frame over the collected triangles.
+void body_bounds(const std::vector<Tri>& tris, render::Vec3& lo, render::Vec3& hi) {
+    lo = {FLT_MAX, FLT_MAX, FLT_MAX}, hi = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (const Tri& t : tris)
+        for (const render::Vec3& v : {t.a, t.b, t.c}) {
+            lo.x = std::min(lo.x, v.x), lo.y = std::min(lo.y, v.y), lo.z = std::min(lo.z, v.z);
+            hi.x = std::max(hi.x, v.x), hi.y = std::max(hi.y, v.y), hi.z = std::max(hi.z, v.z);
+        }
+}
+
 // `t` clipped to the centre strip and the roof band; the piece ends up in `out` (scratch in `tmp`).
 void clip_to_roof_region(const Tri& t, Poly& out, Poly& tmp, float strip, float z_lo, float z_hi) {
     out.v[0] = t.a, out.v[1] = t.b, out.v[2] = t.c, out.n = 3;
@@ -123,12 +133,8 @@ HoodCameraProfile make_hood_camera_profile(const scene::Model& body, float wheel
     std::vector<Tri> tris;
     collect_body_triangles(body, tris);
     if (tris.empty()) return profile;
-    render::Vec3 lo{FLT_MAX, FLT_MAX, FLT_MAX}, hi{-FLT_MAX, -FLT_MAX, -FLT_MAX};
-    for (const Tri& t : tris)
-        for (const render::Vec3& v : {t.a, t.b, t.c}) {
-            lo.x = std::min(lo.x, v.x), lo.y = std::min(lo.y, v.y), lo.z = std::min(lo.z, v.z);
-            hi.x = std::max(hi.x, v.x), hi.y = std::max(hi.y, v.y), hi.z = std::max(hi.z, v.z);
-        }
+    render::Vec3 lo, hi;
+    body_bounds(tris, lo, hi);
     const float front_z = lo.z, length = hi.z - lo.z, width = hi.x - lo.x;
     if (!std::isfinite(length) || !std::isfinite(width) || !(length > 0) || !(width > 0)) return profile;
     const float wb = std::isfinite(wheelbase) && wheelbase > 0 ? wheelbase
@@ -218,12 +224,8 @@ RoofCameraProfile make_roof_camera_profile(const scene::Model& body) {
     std::vector<Tri> tris;
     collect_body_triangles(body, tris);
     if (tris.empty()) return profile;
-    render::Vec3 lo{FLT_MAX, FLT_MAX, FLT_MAX}, hi{-FLT_MAX, -FLT_MAX, -FLT_MAX};
-    for (const Tri& t : tris)
-        for (const render::Vec3& v : {t.a, t.b, t.c}) {
-            lo.x = std::min(lo.x, v.x), lo.y = std::min(lo.y, v.y), lo.z = std::min(lo.z, v.z);
-            hi.x = std::max(hi.x, v.x), hi.y = std::max(hi.y, v.y), hi.z = std::max(hi.z, v.z);
-        }
+    render::Vec3 lo, hi;
+    body_bounds(tris, lo, hi);
     const float length = hi.z - lo.z, width = hi.x - lo.x;
     if (!std::isfinite(length) || !std::isfinite(width) || !(length > 0) || !(width > 0)) return profile;
     const float strip = kStripHalf * width;
