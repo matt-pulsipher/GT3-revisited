@@ -38,6 +38,7 @@ TEST(career_laps_scope) {
     CHECK(game::career_race_laps(5, "single_race", "Gff_e_0001", 8) == 5);
     CHECK(game::career_race_laps(5, "theater_replay", "Gff_e_0001", 8) == 5);
     CHECK(game::career_race_laps(5, "theater_demo", "Gff_e_0001", 8) == 5);
+    CHECK(game::career_race_laps(5, "logger", "Gff_e_0001", 8) == 5);
     CHECK(game::career_race_laps(3, "go_license", "L0A0001", 8) == 3);
     CHECK(game::career_race_laps(1, "go_machine_test", "M1000", 8) == 1);
     // A time-limited event has no laps to multiply.

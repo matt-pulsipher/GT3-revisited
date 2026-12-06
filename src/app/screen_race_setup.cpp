@@ -711,8 +711,11 @@ bool RaceScreen::build_vehicle(App& app) {
             const data::Event* ev = db_.event(race_event_);
             race_laps_ = race_chosen_laps_ > 0 ? race_chosen_laps_ : ev && ev->laps ? ev->laps : time_limit_ > 0 ? 0 : 3;
             // Ours (Settings > General > Simulation mode > Race length): a GT Mode race runs its event's laps
-            // multiplied; endurance keeps its own (a time-limited event has no laps to multiply).
-            if (race_chosen_laps_ <= 0 && ev && ev->laps > 0)
+            // multiplied (endurance keeps its own; a time-limited event has no laps to multiply); a replay
+            // shows the laps its run recorded (RaceRecord::laps, -1: the event's), never today's setting.
+            if (replaying_ && replay_.exact && replay_.exact->laps >= 0 && !replay_.battle)
+                race_laps_ = replay_.exact->laps;
+            else if (race_chosen_laps_ <= 0 && ev && ev->laps > 0)
                 race_laps_ = game::career_race_laps(int(ev->laps), launch_.request.mode, race_event_,
                                                     menu::flow::option_career_laps_x(&app.config()));
             if (two_player_ && replaying_ && replay_.battle) race_laps_ = replay_.battle->laps;
