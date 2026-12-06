@@ -34,5 +34,8 @@ std::optional<WheelSpec> wheel_spec_for_car(const data::CarDatabase& db, const s
 // body a mod with several draws (the menus' or a race's time of day; ModCar::model_files).
 CarBodyMod body_mod_for_car(const data::CarDatabase& db, const std::string& car_label, int paint,
                             data::CarScene scene);
+// The height of a car's body frame above the ground a glTF body stands on (m): its stock front ride
+// height (suspension +0x54), which the race lifts the body frame by; 0 when unknown.
+float body_frame_height(const data::CarDatabase& db, const std::string& car_label);
 
 } // namespace gt3r

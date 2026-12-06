@@ -393,6 +393,11 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                     if (auto n = num()) d.model_lower_mm = float(*n);
                 }
                 else known = false;
+            } else if (sn == "lamps") {
+                std::string e;
+                const int r = race::parse_lamps_key(d.lamps, key, v, &e);
+                if (r < 0) return fail(e);
+                known = r > 0;
             } else if (sn == "paints") {
                 std::string hex = v;
                 if (!hex.empty() && hex[0] == '#') hex = hex.substr(1);
@@ -1120,6 +1125,7 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
     m.wheel = def.wheel;
     m.driver_side = def.driver_side;
     m.model_lower = def.model_lower_mm * 0.001f;
+    if (def.lamps.any()) m.lamps = std::make_shared<const race::ModLamps>(def.lamps);
     {
         const std::array<std::string, kCarScenes> files = resolve_model_files(def);
         for (size_t i = 0; i < kCarScenes; ++i) m.model_files[i] = mod_path(def.file, files[i]);

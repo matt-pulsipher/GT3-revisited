@@ -23,6 +23,10 @@
 #include <string>
 #include <vector>
 
+namespace gt3r::race {
+struct ModLamps;
+}
+
 namespace gt3r {
 
 struct CarFile {
@@ -79,6 +83,7 @@ struct CarBodyMod {
     std::shared_ptr<const texture_pack::Pack> livery;
     std::optional<std::array<float, 3>> livery_paint;
     std::string wheel;                         // a rim to fit by default (wheel/<label>), empty = the car file's
+    std::shared_ptr<const race::ModLamps> lamps; // a glTF body's lamp glows in place of the car file's ([lamps])
     bool active() const { return fit || glb; }
 };
 

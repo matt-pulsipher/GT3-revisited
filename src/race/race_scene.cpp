@@ -4,6 +4,7 @@
 #include "base/log.h"
 #include "formats/course/course_model.h"
 #include "formats/model/wheel_model.h"
+#include "race/car_lamp_list.h"
 #include "race/interp.h"
 
 #include <algorithm>
@@ -484,6 +485,11 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan car_file, const std::stri
     }
     try {
         lamps_ = CarLampSet::parse(CarFile::parse(car_file).info);
+        if (body_mod.glb && body_mod.lamps) { // a body of its own's lamps ([lamps])
+            std::vector<std::string> warnings;
+            to_lamp_set(resolve_lamps(*body_mod.lamps, lamp_defs(lamps_), body_mod.glb_ground, &warnings), lamps_);
+            for (const std::string& w : warnings) LOG_WARN("Car %s: %s", model.c_str(), w.c_str());
+        }
         LOG_INFO("Car %s: lamps %zu head, %zu tail, %zu brake", model.c_str(), lamps_.head.size(), lamps_.tail.size(), lamps_.brake.size());
     } catch (const std::exception&) {
     }
