@@ -20,6 +20,7 @@
 #include "game/gt_mode.h"
 #include "game/save_folder.h"
 #include "menu/flow/menu_sound.h"
+#include "menu/flow/options.h"
 #include "menu/flow/save_page.h"
 #include "net/session.h"
 #include "platform/document_tree.h"
@@ -2417,6 +2418,17 @@ private:
                    if (i == 0) a->config().remove("race", "units");
                    else a->config().set("race", "units", i == 2 ? "mph" : "kmh");
                    set_speed_unit(i == 0 ? std::nullopt : std::optional<bool>(i == 2));
+                   a->save_config();
+               });
+
+        // [options] career_laps_x (ours): the laps of GT Mode races, multiplied at the race start.
+        static const char* const kCareerLapsX[] = {"1", "2", "4", "8"};
+        const int laps_x = menu::flow::option_career_laps_x(&app.config());
+        choice("Career race length",
+               "Multiplies the laps of GT Mode races: series, championships, rally and mod events. Endurance "
+               "races, licence tests and machine tests keep theirs. Takes effect at the next race start.",
+               {"1x", "2x", "4x", "8x"}, laps_x == 8 ? 3 : laps_x == 4 ? 2 : laps_x == 2 ? 1 : 0, [a](int i) {
+                   a->config().set("options", "career_laps_x", kCareerLapsX[i]);
                    a->save_config();
                });
 

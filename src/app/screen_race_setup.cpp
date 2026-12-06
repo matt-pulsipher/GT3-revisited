@@ -9,6 +9,7 @@
 #include "base/parallel_for.h"
 #include "formats/texture_pack.h"
 #include "game/data/mod_event_def.h"
+#include "game/gt_mode.h"
 #include "render/deferred_uploads.h"
 #include "sim/exact/race_flow.h"
 #include "sim/exact/race_record.h"
@@ -709,6 +710,11 @@ bool RaceScreen::build_vehicle(App& app) {
         {
             const data::Event* ev = db_.event(race_event_);
             race_laps_ = race_chosen_laps_ > 0 ? race_chosen_laps_ : ev && ev->laps ? ev->laps : time_limit_ > 0 ? 0 : 3;
+            // Ours (Settings > General > Career race length): a GT Mode race runs its event's laps
+            // multiplied; endurance keeps its own (a time-limited event has no laps to multiply).
+            if (race_chosen_laps_ <= 0 && ev && ev->laps > 0)
+                race_laps_ = game::career_race_laps(int(ev->laps), launch_.request.mode, race_event_,
+                                                    menu::flow::option_career_laps_x(&app.config()));
             if (two_player_ && replaying_ && replay_.battle) race_laps_ = replay_.battle->laps;
             else if (two_player_ && preset_.laps <= 0) race_laps_ = menu::flow::option_laps(&app.config());
             if (two_player_) battle_.laps = race_laps_;
