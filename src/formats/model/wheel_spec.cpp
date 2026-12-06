@@ -31,6 +31,14 @@ std::optional<WheelSpec> wheel_spec_for_car(const data::CarDatabase& db, const s
     return wheel_spec_of(db, db.car(car_label));
 }
 
+float body_frame_height(const data::CarDatabase& db, const std::string& car_label) {
+    // Stock front ride height (suspension +0x54, mm): the race lifts the body frame by it.
+    if (const data::Car* c = db.car(car_label))
+        if (const ByteSpan* su = db.record(data::TableId::Suspension, part_id(*c, data::TableId::Suspension)); su && su->size() >= 0x56)
+            return rd16(*su, 0x54) * 0.001f;
+    return 0;
+}
+
 CarBodyMod body_mod_for_car(const data::CarDatabase& db, const std::string& car_label, int paint,
                             data::CarScene scene) {
     CarBodyMod out;
@@ -58,12 +66,8 @@ CarBodyMod body_mod_for_car(const data::CarDatabase& db, const std::string& car_
             out.paint.emplace();
             for (int k = 0; k < 3; ++k) (*out.paint)[size_t(k)] = float(custom->computed->rgb >> (8 * k) & 0xFF) / 255.0f;
         }
-        // Stock front ride height (suspension +0x54, mm): the race lifts the body frame by it.
-        if (const data::Car* c = db.car(car_label))
-            if (const ByteSpan* su = db.record(data::TableId::Suspension, part_id(*c, data::TableId::Suspension));
-                su && su->size() >= 0x56)
-                out.glb_ground = rd16(*su, 0x54) * 0.001f;
-        out.glb_ground += m->model_lower;
+        out.glb_ground = body_frame_height(db, car_label) + m->model_lower;
+        out.lamps = m->lamps;
     }
     if (!out.glb && f.active()) out.fit = fit;
     out.wheel = m->wheel;
