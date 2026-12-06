@@ -2387,7 +2387,14 @@ triggers, `force_feedback_1p` / `2p` for the wheel. Player 2 too in a 2P battle.
 ## Performance
 
 `Race perf [...]` is logged every 3 s (frame time, 3D pass time, meshes
-drawn/culled, draw calls, triangles, active voices). This Mac (Metal,
+drawn/culled, draw calls, triangles, active voices). The race's first frame
+logs `Race: 3D view WxH pixels`, and a `Display:` line gives what the game
+draws with: the window's size in pixels, the display's refresh rate, the 3D
+scale (and whether dynamic resolution moves it), then every `[video]`
+setting that changes the picture or its cost, in `config.ini`'s words
+(`render/video_settings.h`). It is written at the start, when the
+fullscreen mode changes, from Settings' Display page and as a race draws
+its first frame, each time only when it differs from the last one. This Mac (Metal,
 4× MSAA, 2560×1440, 120 Hz vsync), auto-drive, `gpusync=1`:
 
 | Course | Frame | 3D pass (CPU+GPU) | Meshes drawn / total | Draw calls | Triangles |

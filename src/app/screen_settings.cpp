@@ -861,6 +861,7 @@ private:
 #endif
             if (app.gpu()) info("Graphics driver", app.gpu()->driver_name());
         info("2D renderer", SDL_GetRendererName(app.renderer()));
+        app.log_display(); // (built after each change: the line once it differs)
     }
 
 #if GT3R_XR

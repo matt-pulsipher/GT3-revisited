@@ -268,6 +268,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
         }
         LOG_INFO("Race: %s with %s (%s); track %s, %zu scenery meshes, %zu triangles", ce.label.c_str(), ca.label.c_str(),
                  ca.model.c_str(), track_->backend_name(), course_scene_->stats().meshes, course_scene_->stats().triangles);
+        view_logged_ = false; // (its first frame writes the 3D view's size)
     } catch (const std::exception& e) {
         error_ = e.what();
         LOG_WARN("Race: could not start: %s", e.what());
