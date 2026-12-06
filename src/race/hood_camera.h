@@ -39,8 +39,8 @@ inline constexpr float kHoodHeightMin = -0.10f, kHoodHeightMax = 0.35f; // metre
 
 // The roof camera's seat over the cabin: the eye this far above the roof surface and this far
 // behind the roof's front edge (the windshield header).
-inline constexpr float kRoofClearance = 0.15f;
-inline constexpr float kRoofBehind = 0.15f;
+inline constexpr float kRoofClearance = 0.10f;
+inline constexpr float kRoofBehind = 0.25f;
 
 // The mount's eye in the car model's frame (the body origin, as CameraRig's custom-camera
 // space): mount picked by cam.offset.z (metres fore/aft of the middle mount, ±kHoodForward),
