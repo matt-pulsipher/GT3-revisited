@@ -737,6 +737,11 @@ bool RaceScreen::build_vehicle(App& app) {
         o.records_off = backdrop_;
         o.locked = race_preview_; // (the Preview's runner 0x100538, after building the race)
         o.laps = race_laps_;
+        // The tyre wear multiplier (Settings > General > Simulation mode > Tyre wear): the same GT Mode scope
+        // as the laps above (`ev`, the laps block's, fetched again here).
+        const data::Event* ev = db_.event(race_event_);
+        o.wear_x = game::career_wear_x(ev ? int(ev->laps) : 0, launch_.request.mode, race_event_,
+                                       menu::flow::option_tyre_wear_x(&app.config()));
         if (two_player_) {
             o.second.car = launch_source2_.value_or(ExactCarSource{car2});
             o.second.pedal_style = manual2_ == 1 ? 1 : 0;

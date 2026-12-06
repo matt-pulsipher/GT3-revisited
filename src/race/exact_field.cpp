@@ -324,9 +324,10 @@ public:
         static const std::vector<u8> kNoEvent(0x200, 0);
         rs.event = ev && ev->bytes.size() >= 0x1F4 ? ev->bytes : ByteSpan(kNoEvent.data(), kNoEvent.size());
         ex::RaceConfig own_rules{};
-        if (cfg_.no_rubber_band) {
+        if (cfg_.no_rubber_band || opts_.wear_x > 0) {
             own_rules = ex::race_config(rs.event);
-            ex::clear_rubber_band(own_rules);
+            if (cfg_.no_rubber_band) ex::clear_rubber_band(own_rules);
+            if (opts_.wear_x > 0) apply_wear_x(own_rules, opts_.wear_x, db);
             rs.rules = &own_rules;
         }
         rs.course_category = exact_course_category(db, opts_.course);

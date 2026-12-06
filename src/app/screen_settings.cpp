@@ -2433,6 +2433,19 @@ private:
                    a->save_config();
                });
 
+        // [options] tyre_wear_x (ours): the tyre wear of GT Mode races, forced and multiplied at the race start.
+        static const char* const kTyreWearX[] = {"0", "1", "2", "4", "8"};
+        const int wear_x = menu::flow::option_tyre_wear_x(&app.config());
+        choice("Tyre wear",
+               "Multiplies tyre wear in GT Mode races: series, championships, rally and mod events. By event: each "
+               "race as its event designed it. 1x-8x wear tyres even in races designed without wear. Never on dirt. "
+               "Takes effect at the next race start.",
+               {"By event", "1x", "2x", "4x", "8x"}, wear_x == 8 ? 4 : wear_x == 4 ? 3 : wear_x == 2 ? 2 : wear_x == 1 ? 1 : 0,
+               [a](int i) {
+                   a->config().set("options", "tyre_wear_x", kTyreWearX[i]);
+                   a->save_config();
+               });
+
         // [game] new_car_asm / new_car_tcs = off (absent: stock): the levels of cars joining the GT Mode
         // garage (game::NewCarAids).
         heading("New cars");
