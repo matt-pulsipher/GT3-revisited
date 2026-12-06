@@ -36,6 +36,9 @@ bool option_on(const IniDocument* cfg, const std::string& key); // value "on" (o
 // default 0; negative = the 1P line): [options] split_laps / split_handicap.
 int option_laps(const IniDocument* cfg);
 int option_handicap(const IniDocument* cfg);
+// The GT Mode race length multiplier (ours: Settings > General > Career race length): [options]
+// career_laps_x = 1 | 2 | 4 | 8 (default 1); other values snap down to the nearest (3: 2, 16: 8).
+int option_career_laps_x(const IniDocument* cfg);
 
 // Preview widgets: false when a widget of that class must not be drawn for the
 // current values; true for classes that are not option previews.

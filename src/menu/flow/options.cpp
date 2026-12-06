@@ -98,6 +98,10 @@ int option_int(const IniDocument* cfg, const char* key, int def, int lo, int hi)
 
 int option_laps(const IniDocument* cfg) { return option_int(cfg, "split_laps", 2, 1, 99); }
 int option_handicap(const IniDocument* cfg) { return option_int(cfg, "split_handicap", 0, -150, 150) / 5 * 5; }
+int option_career_laps_x(const IniDocument* cfg) {
+    const int v = option_int(cfg, "career_laps_x", 1, 1, 8);
+    return v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
+}
 
 bool option_preview_visible(const IniDocument* cfg, const std::string& widget_class) {
     std::string c = widget_class, suffix;

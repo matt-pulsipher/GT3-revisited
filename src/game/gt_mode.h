@@ -279,6 +279,10 @@ void set_new_car_aids(NewCarAids a);
 NewCarAids new_car_aids();
 // A [game] new_car_asm / new_car_tcs value: "off" (any case) is off, anything else stock.
 bool parse_new_car_aid_off(std::string_view value);
+// The laps a GT Mode race runs (ours: Settings > General > Career race length): the event's laps
+// multiplied on a career race ("go_race") of a series, championship, rally or mod event — never
+// endurance (GtMode::code_league "end"); licences and machine tests run as "go_license"/"go_machine_test".
+int career_race_laps(int event_laps, const std::string& mode, const std::string& code, int laps_x);
 
 class GtMode {
 public:

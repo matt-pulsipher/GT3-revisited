@@ -1790,6 +1790,11 @@ std::string GtMode::code_league(const std::string& code) {
     }
 }
 
+int career_race_laps(int event_laps, const std::string& mode, const std::string& code, int laps_x) {
+    if (event_laps <= 0 || mode != "go_race" || GtMode::code_league(code) == "end") return event_laps;
+    return event_laps * laps_x;
+}
+
 bool GtMode::all_races_won() const {
     if (data_->race_codes.empty()) return false;
     for (const std::string& c : data_->race_codes)
