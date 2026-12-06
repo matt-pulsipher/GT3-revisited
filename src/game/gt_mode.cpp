@@ -1790,9 +1790,22 @@ std::string GtMode::code_league(const std::string& code) {
     }
 }
 
+namespace {
+// The scope both GT Mode multipliers share: an event with laps, run as a career race
+// ("go_race"), never endurance (GtMode::code_league "end").
+bool multiplied_career_race(int event_laps, const std::string& mode, const std::string& code) {
+    return event_laps > 0 && mode == "go_race" && GtMode::code_league(code) != "end";
+}
+} // namespace
+
 int career_race_laps(int event_laps, const std::string& mode, const std::string& code, int laps_x) {
-    if (event_laps <= 0 || mode != "go_race" || GtMode::code_league(code) == "end") return event_laps;
+    if (!multiplied_career_race(event_laps, mode, code)) return event_laps;
     return event_laps * laps_x;
+}
+
+int career_wear_x(int event_laps, const std::string& mode, const std::string& code, int wear_x) {
+    if (!multiplied_career_race(event_laps, mode, code)) return 0;
+    return wear_x;
 }
 
 bool GtMode::all_races_won() const {

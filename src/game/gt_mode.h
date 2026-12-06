@@ -283,6 +283,9 @@ bool parse_new_car_aid_off(std::string_view value);
 // multiplied on a career race ("go_race") of a series, championship, rally or mod event — never
 // endurance (GtMode::code_league "end"); licences and machine tests run as "go_license"/"go_machine_test".
 int career_race_laps(int event_laps, const std::string& mode, const std::string& code, int laps_x);
+// The tyre wear multiplier the race runs with (ours: Settings > General > Simulation mode > Tyre wear):
+// wear_x on exactly the races career_race_laps multiplies, else 0 (By event).
+int career_wear_x(int event_laps, const std::string& mode, const std::string& code, int wear_x);
 
 class GtMode {
 public:

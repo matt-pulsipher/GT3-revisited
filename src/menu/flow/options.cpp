@@ -102,6 +102,10 @@ int option_career_laps_x(const IniDocument* cfg) {
     const int v = option_int(cfg, "career_laps_x", 1, 1, 8);
     return v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
 }
+int option_tyre_wear_x(const IniDocument* cfg) {
+    const int v = option_int(cfg, "tyre_wear_x", 0, 0, 8);
+    return v <= 0 ? 0 : v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
+}
 
 bool option_preview_visible(const IniDocument* cfg, const std::string& widget_class) {
     std::string c = widget_class, suffix;
