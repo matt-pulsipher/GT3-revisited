@@ -2434,13 +2434,13 @@ private:
                });
 
         // [options] tyre_wear_x (ours): the tyre wear of GT Mode races, forced and multiplied at the race start.
-        static const char* const kTyreWearX[] = {"0", "1", "2", "4", "8"};
+        static const char* const kTyreWearX[] = {"0", "1", "2", "3", "4"};
         const int wear_x = menu::flow::option_tyre_wear_x(&app.config());
         choice("Tyre wear",
                "Multiplies tyre wear in GT Mode races: series, championships, rally and mod events. Default: each "
-               "race as its event designed it. 1x-8x wear tyres even in races designed without wear. Never on dirt. "
+               "race as its event designed it. 1x-4x wear tyres even in races designed without wear. Never on dirt. "
                "Takes effect at the next race start.",
-               {"Default", "1x", "2x", "4x", "8x"}, wear_x == 8 ? 4 : wear_x == 4 ? 3 : wear_x == 2 ? 2 : wear_x == 1 ? 1 : 0,
+               {"Default", "1x", "2x", "3x", "4x"}, wear_x,
                [a](int i) {
                    a->config().set("options", "tyre_wear_x", kTyreWearX[i]);
                    a->save_config();

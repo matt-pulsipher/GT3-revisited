@@ -102,10 +102,7 @@ int option_career_laps_x(const IniDocument* cfg) {
     const int v = option_int(cfg, "career_laps_x", 1, 1, 8);
     return v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
 }
-int option_tyre_wear_x(const IniDocument* cfg) {
-    const int v = option_int(cfg, "tyre_wear_x", 0, 0, 8);
-    return v <= 0 ? 0 : v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
-}
+int option_tyre_wear_x(const IniDocument* cfg) { return option_int(cfg, "tyre_wear_x", 0, 0, 4); }
 int option_career_opponents(const IniDocument* cfg) { return option_int(cfg, "career_opponents", 0, 0, 31); }
 bool option_career_catch_up(const IniDocument* cfg) { return !raw_off(cfg, "career_catch_up"); }
 

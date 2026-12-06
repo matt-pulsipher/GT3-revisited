@@ -21,13 +21,13 @@ using namespace gt3r::test;
 TEST(tyre_wear_config_values) {
     IniDocument cfg;
     CHECK(menu::flow::option_tyre_wear_x(&cfg) == 0); // missing key -> 0 (By event)
-    for (const char* v : {"0", "1", "2", "4", "8"}) { // stored verbatim
+    for (const char* v : {"0", "1", "2", "3", "4"}) { // stored verbatim
         cfg.set("options", "tyre_wear_x", v);
         CHECK(menu::flow::option_tyre_wear_x(&cfg) == std::atoi(v));
     }
-    // Hand-edited: clamped to 0..8, then snapped down to the nearest of 0/1/2/4/8.
+    // Hand-edited: clamped to 0..4 (5..9: 4; non-numeric or negative: 0).
     const std::pair<const char*, int> edited[] = {
-        {"3", 2}, {"5", 4}, {"7", 4}, {"9", 8}, {"-2", 0}, {"abc", 0},
+        {"5", 4}, {"7", 4}, {"9", 4}, {"-2", 0}, {"abc", 0},
     };
     for (const auto& [value, want] : edited) {
         cfg.set("options", "tyre_wear_x", value);
@@ -36,14 +36,14 @@ TEST(tyre_wear_config_values) {
 }
 
 TEST(tyre_wear_scope) {
-    CHECK(game::career_wear_x(5, "go_race", "Gff_e_0001", 8) == 8); // a series race
-    CHECK(game::career_wear_x(5, "go_race", "E000001", 8) == 0);    // endurance keeps its own
-    CHECK(game::career_wear_x(0, "go_race", "Gff_e_0001", 8) == 0); // time-limited (laps <= 0)
-    CHECK(game::career_wear_x(5, "theater_replay", "Gff_e_0001", 8) == 0);
-    CHECK(game::career_wear_x(5, "theater_demo", "Gff_e_0001", 8) == 0);
-    CHECK(game::career_wear_x(5, "logger", "Gff_e_0001", 8) == 0);
-    CHECK(game::career_wear_x(3, "go_license", "L0A0001", 8) == 0);
-    CHECK(game::career_wear_x(1, "go_machine_test", "M1000", 8) == 0);
+    CHECK(game::career_wear_x(5, "go_race", "Gff_e_0001", 3) == 3); // a series race
+    CHECK(game::career_wear_x(5, "go_race", "E000001", 3) == 0);    // endurance keeps its own
+    CHECK(game::career_wear_x(0, "go_race", "Gff_e_0001", 3) == 0); // time-limited (laps <= 0)
+    CHECK(game::career_wear_x(5, "theater_replay", "Gff_e_0001", 3) == 0);
+    CHECK(game::career_wear_x(5, "theater_demo", "Gff_e_0001", 3) == 0);
+    CHECK(game::career_wear_x(5, "logger", "Gff_e_0001", 3) == 0);
+    CHECK(game::career_wear_x(3, "go_license", "L0A0001", 3) == 0);
+    CHECK(game::career_wear_x(1, "go_machine_test", "M1000", 3) == 0);
     CHECK(game::career_wear_x(5, "go_race", "Gff_e_0001", 0) == 0); // By event passthrough
 }
 
@@ -80,9 +80,10 @@ TEST(tyre_wear_compress_identity) {
     CHECK(rules == before);
 }
 
-TEST(tyre_wear_compress_x2_x4_x8) {
+TEST(tyre_wear_compress_x2_x3_x4_x8) {
     // thresholds (max, fresh, knee1, knee2) divide by x rounding up; losses/worn untouched:
     // x=2: knee1=2, knee2=8, max=11, fresh=1
+    // x=3: knee1=2, knee2=5, max=7,  fresh=1
     // x=4: knee1=1, knee2=4, max=6,  fresh=1
     // x=8: knee1=1, knee2=2, max=3,  fresh=1
     data::CarDatabase db;
@@ -90,7 +91,7 @@ TEST(tyre_wear_compress_x2_x4_x8) {
         int x;
         u8 knee1, knee2, maxb, fresh;
     };
-    const Want want[] = {{2, 2, 8, 11, 1}, {4, 1, 4, 6, 1}, {8, 1, 2, 3, 1}};
+    const Want want[] = {{2, 2, 8, 11, 1}, {3, 2, 5, 7, 1}, {4, 1, 4, 6, 1}, {8, 1, 2, 3, 1}};
     for (const Want& w : want) {
         sim::exact::RaceConfig rules = wear_rules();
         race::apply_wear_x(rules, w.x, db);
