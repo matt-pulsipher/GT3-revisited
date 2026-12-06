@@ -2401,8 +2401,9 @@ private:
         heading("Expert mode");
         expert_row_ = int(rows_.size());
         toggle("Expert mode",
-               "Your own rules for GT Mode races, kept with each game: race length, tire wear, opponents and catch-up. "
-               "GT Mode shows them on its race pages. Off: every game plays as the original.",
+               "Your own rules for GT Mode races: race length, tire wear, opponents and catch-up. Each game keeps its own, "
+               "set below for the game you are playing. GT Mode shows them on its race pages. Off: every game plays as "
+               "the original.",
                game::expert_mode(), [a](bool v) {
                    game::set_expert_mode(v);
                    if (v) a->config().set("game", "expert_mode", "on");
@@ -2411,13 +2412,8 @@ private:
                });
         if (!game::expert_mode()) return;
         game::GtModeSession* gs = game::gt_mode_session();
-        if (!gs) {
-            info("This game", "None loaded", "Open GT Mode to set its Expert rules.");
-            return;
-        }
+        if (!gs) return; // (the rules are the loaded game's: none to show until GT Mode has one)
         const game::ExpertRules x = gs->gt().state().expert.valid();
-        const std::string& name = gs->gt().state().file_comment;
-        info("This game", name.empty() ? std::string("GT Mode") : name, "These rules belong to this game and are saved with it.");
         auto set = [gs](auto edit) {
             game::ExpertRules r = gs->gt().state().expert.valid();
             edit(r);
