@@ -10,6 +10,7 @@
 #include "vfs/vfs.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -166,4 +167,46 @@ TEST(car_glass_all_models_disc) {
     // sample bodies have none (US 1.10: 239 of 244).
     std::printf("car glass: %zu of %zu bodies\n", with_glass, cars);
     CHECK(cars > 200 && with_glass * 100 >= cars * 95);
+}
+
+// The Altezza RS200's tail lamps (US 1.10 `ty0005`) are drawn under covers blended with the frame alpha write-masked,
+// their pictures clear (alpha 0) over the lamps. The reflection pass after them adds by the frame alpha, which through
+// the clear texels is what the lamps left: the original shows the covers' shine over the lamps (PCSX2, Super Speedway,
+// chase view), not the bare lamps the covers' own alpha 0 gave. The reflection triangles over the covers that weigh
+// by the covers' pictures take, in the clear texels, the alpha behind them.
+TEST(car_lamp_covers_reflect_what_lies_behind_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    Vfs vfs(&disc->volume());
+    data::CarDatabase db;
+    CHECK(db.load(vfs));
+    const data::Car* car = nullptr;
+    for (const data::Car& c : db.cars())
+        if (c.label == "altezza_rs200_98") car = &c;
+    CHECK(car != nullptr);
+    if (!car) return;
+    const std::string model = db.model_of(*car);
+    std::optional<Bytes> bytes = vfs.read("cars/day/" + model);
+    CHECK(bytes && CarFile::is_car(*bytes));
+    if (!bytes) return;
+    CarModelOptions options;
+    options.wheels = false, options.effects = false, options.lod = 0;
+    options.wheel_spec = wheel_spec_from_database(db, model);
+    const scene::Model m = load_car_model(*bytes, options, model);
+    size_t over = 0, through = 0;
+    for (const scene::Mesh& mesh : m.meshes)
+        for (const scene::Primitive& p : mesh.primitives) {
+            constexpr u32 kReflection = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit;
+            if ((p.flags & kReflection) != kReflection || p.texture < 0) continue;
+            for (u32 i = p.first_index; i + 2 < p.first_index + p.index_count; i += 3) {
+                float mid[3] = {0, 0, 0};
+                for (u32 j = 0; j < 3; ++j)
+                    for (int k = 0; k < 3; ++k) mid[k] += mesh.vertices[mesh.indices[i + j]].pos[k] / 3;
+                if (std::fabs(mid[0]) < 0.4f || mid[1] < 0.38f || mid[1] > 0.8f || mid[2] < 1.9f) continue; // the tail lamps
+                ++over;
+                if (p.under_ref == 0.0f && p.under_alpha > 0.0f) ++through;
+            }
+        }
+    std::printf("altezza tail lamps: %zu of %zu reflection triangles weigh their clear texels by what lies behind\n", through, over);
+    CHECK(over > 0 && through > 0);
 }
