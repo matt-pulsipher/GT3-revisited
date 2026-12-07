@@ -74,13 +74,6 @@ std::vector<u32> indices_of(const std::vector<u32>& rgba, const std::vector<u32>
     return out;
 }
 
-// What the GS shows of palette colour `v` stored as `psm`.
-u32 shown_of(u32 v, u32 psm, bool opaque) {
-    if (psm == u32(Psm::CT16) || psm == u32(Psm::CT16S))
-        return (v & 0x1F) << 3 | ((v >> 5) & 0x1F) << 11 | ((v >> 10) & 0x1F) << 19 | (opaque || (v & 0x8000) ? 0xFFu : 0u) << 24;
-    return (v & 0xFFFFFF) | (opaque ? 0xFFu : wide_alpha(v >> 24)) << 24;
-}
-
 // A CLAMP register's region (REGION_CLAMP's rectangle, REGION_REPEAT's mask and fix) for a texture `num / den` times
 // the size.
 u64 scale_clamp(u64 c, u32 num_u, u32 den_u, u32 num_v, u32 den_v) {
@@ -98,8 +91,7 @@ u64 scale_clamp(u64 c, u32 num_u, u32 den_u, u32 num_v, u32 den_v) {
 
 } // namespace
 
-void encode_texture(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& rgba, u32 width, u32 height, u32 tw, u32 th,
-                    bool new_palettes) {
+void encode_texture(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& rgba, u32 width, u32 height, u32 tw, u32 th) {
     const bool tcc = (t.tex0 >> 34) & 1;
     if (tw != t.width || th != t.height) t.clamp = scale_clamp(t.clamp, tw, t.width, th, t.height);
     t.width = tw, t.height = th;
@@ -117,29 +109,21 @@ void encode_texture(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& r
         const bool opaque = !tcc || t.cpsm == u32(Psm::CT24);
         const size_t n = four_bit(t.psm) ? 16 : 256;
         std::vector<u32> shown(n);
-        if (new_palettes || t.palettes.size() != n / 16) {
-            std::vector<u32> all;
-            for (const std::vector<u32>& level : levels)
-                for (u32 c : level) all.push_back(opaque ? c | 0xFF000000u : c);
-            std::vector<u32> colors = quantize(all, n);
-            colors.resize(n, colors.empty() ? 0xFF000000u : colors.back());
-            t.palettes.clear();
-            for (size_t p = 0; p < n / 16; ++p) {
-                tex1::Palette pal;
-                pal.psm = storage;
-                for (size_t e = 0; e < 16; ++e) {
-                    const Stored st = store(colors[16 * p + e], storage, opaque);
-                    pal.colors[e] = st.value, shown[16 * p + e] = st.shown;
-                }
-                t.palettes.push_back(u32(s.palettes.size()));
-                s.palettes.push_back(pal);
+        std::vector<u32> all;
+        for (const std::vector<u32>& level : levels)
+            for (u32 c : level) all.push_back(opaque ? c | 0xFF000000u : c);
+        std::vector<u32> colors = quantize(all, n);
+        colors.resize(n, colors.empty() ? 0xFF000000u : colors.back());
+        t.palettes.clear();
+        for (size_t p = 0; p < n / 16; ++p) {
+            tex1::Palette pal;
+            pal.psm = storage;
+            for (size_t e = 0; e < 16; ++e) {
+                const Stored st = store(colors[16 * p + e], storage, opaque);
+                pal.colors[e] = st.value, shown[16 * p + e] = st.shown;
             }
-        } else {
-            for (size_t p = 0; p < n / 16; ++p)
-                for (size_t e = 0; e < 16; ++e) {
-                    const tex1::Palette& pal = s.palettes.at(t.palettes[p]);
-                    shown[16 * p + e] = shown_of(pal.colors[e], pal.psm, opaque);
-                }
+            t.palettes.push_back(u32(s.palettes.size()));
+            s.palettes.push_back(pal);
         }
         for (std::vector<u32>& level : levels) {
             if (opaque)
@@ -295,7 +279,7 @@ Bytes edit_texture_set(ByteSpan set, u32 blob, const scene::Model& model) {
         const scene::Texture& pic = *it->second;
         if (pic.width == decoded[r].width && pic.height == decoded[r].height && pic.rgba == decoded[r].rgba) continue;
         if (pic.width == 0 || pic.height == 0 || pic.rgba.size() != size_t(pic.width) * pic.height) continue;
-        encode_texture(s.textures[r], s, pic.rgba.vec(), pic.width, pic.height, ps2_side(pic.width), ps2_side(pic.height), true);
+        encode_texture(s.textures[r], s, pic.rgba.vec(), pic.width, pic.height, ps2_side(pic.width), ps2_side(pic.height));
         changed = true;
     }
     if (!changed) return Bytes(set.begin(), set.end());

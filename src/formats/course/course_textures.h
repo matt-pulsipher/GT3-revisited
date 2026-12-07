@@ -1,9 +1,9 @@
 #pragma once
 
 // A course layer's texture sets with the pictures of its model textures: a texture whose picture differs from what its
-// Tex1 record decodes to (gtm1::decode_texture_set, "set<blob>_<record>") is made again from it, at the record's size
-// in its format and at the picture's size (a power of two, at most kMaxSide), an indexed one with palettes of its own
-// (quantized from the picture). Fitting the course to the PS2 (course_fit.h) shrinks them afterwards where needed.
+// Tex1 record decodes to (gtm1::decode_texture_set, "set<blob>_<record>") is made again from it, in the record's
+// format at the picture's size (a power of two, at most kMaxSide), an indexed one with palettes of its own
+// (quantized from the picture). The PS2 limits are checked afterwards (course_limits.h).
 
 #include "base/bytes.h"
 #include "formats/tex1_writer.h"
@@ -26,10 +26,8 @@ Bytes edit_texture_set(ByteSpan set, u32 blob, const scene::Model& model);
 
 // Texture `t` of `s` made again from `rgba` (`width` x `height`) at `tw` x `th` (powers of two): its texels and mips
 // resampled from the picture, a REGION_CLAMP / REGION_REPEAT region scaled with it. An indexed one gets palettes of its
-// own quantized from the picture (appended to `s`) when `new_palettes`, else keeps its palettes (each texel the
-// nearest of their colors).
-void encode_texture(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& rgba, u32 width, u32 height, u32 tw, u32 th,
-                    bool new_palettes);
+// own quantized from the picture (appended to `s`).
+void encode_texture(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& rgba, u32 width, u32 height, u32 tw, u32 th);
 
 // An image resampled to `w` x `h`: each texel the mean of the texels it covers (color weighted by alpha), or the
 // nearest one when it grows.

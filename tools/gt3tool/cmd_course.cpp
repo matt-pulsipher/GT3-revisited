@@ -4,15 +4,15 @@
 //   course-obj    <vol-path> <outdir> [opts]       OBJ + MTL + PNG textures (+ road / lines; glb: binary glTF too)
 //   course-shot   <vol-path> <out.png> [opts]      software-rendered preview
 //   course-survey [prefix]                         decode every course file, report coverage
-//   course-import <course.glb> <out> [textures=D]  a course .glb (course-obj glb) back to a course file, fitted to the
-//                                                  PS2; pictures bigger than their textures to D (default: textures/
-//                                                  beside <out>)
+//   course-import <course.glb> <out> [textures=D]  a course .glb (course-obj glb) back to a course file, warning of
+//                                                  what passes the PS2's limits; pictures bigger than their textures
+//                                                  to D (default: textures/ beside <out>)
 //
 // Options: top | persp (shot view), road, lines, sky, scenery2, reflections, noscenery, courseline, size=N, glb.
 
 #include "tool.h"
 
-#include "formats/course/course_fit.h"
+#include "formats/course/course_limits.h"
 #include "formats/course/course_glb.h"
 #include "formats/course/course_native.h"
 #include "formats/model/gltf.h"
@@ -381,22 +381,22 @@ int cmd_course_import(Disc& disc, const Args& a) {
             sections[size_t(l.slot)] = gtm1::write_gtm1(native_source(models[i], native.recipes, native.layer, &moving));
             sources[size_t(l.slot)] = &models[i];
         }
-        // Fitted to the disc's own courses.
+        // Measured against the disc's own courses.
         Ps2Limits limits;
         for (const Volume::Entry& e : disc.volume().entries()) {
             if (e.path.rfind("courses/", 0) != 0) continue;
             const Bytes data = disc.volume().read(e);
             if (CourseFile::looks_like_course(data)) limits.add(data);
         }
-        Fit fit = fit_to_ps2(sections, limits, sources);
-        for (const std::string& w : fit.warnings) std::fprintf(stderr, "warning: %s (written as it is)\n", w.c_str());
+        const Ps2Report report = check_ps2_limits(sections, limits, sources);
+        for (const std::string& w : report.warnings)
+            std::fprintf(stderr, "warning: %s (more than a PS2 may load; written as it is)\n", w.c_str());
         const Bytes course = write_course_file(sections);
         if (!save(a[1], course)) return 1;
-        if (!fit.pictures.empty()) std::filesystem::create_directories(textures);
-        for (const Picture& p : fit.pictures)
+        if (!report.pictures.empty()) std::filesystem::create_directories(textures);
+        for (const Picture& p : report.pictures)
             if (!save(textures + "/" + texture_pack::key_name(p.key) + ".png", encode_png(p.width, p.height, p.rgba))) return 1;
-        std::printf("%s: %zu bytes, %zu textures shrunk to fit, %zu pictures in %s\n", a[1].c_str(), course.size(), fit.shrunk,
-                    fit.pictures.size(), textures.c_str());
+        std::printf("%s: %zu bytes, %zu pictures in %s\n", a[1].c_str(), course.size(), report.pictures.size(), textures.c_str());
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s: %s\n", a[0].c_str(), e.what());
         return 1;
@@ -413,7 +413,7 @@ GT3TOOL_COMMAND(course_obj, "course-obj", "<vol-path> <outdir> [road] [lines] [s
 GT3TOOL_COMMAND(course_shot, "course-shot", "<vol-path> <out.png> [top|persp] [road] [lines] [size=N]",
                 "software-render a course preview", 2, cmd_course_shot);
 GT3TOOL_COMMAND(course_import, "course-import", "<course.glb> <out> [textures=<dir>]",
-                "a course .glb (course-obj glb) back to a course file fitted to the PS2, its larger pictures to textures/", 2,
+                "a course .glb (course-obj glb) back to a course file, its larger pictures to textures/", 2,
                 cmd_course_import);
 GT3TOOL_COMMAND(course_survey, "course-survey", "[prefix] [textures]", "decode every course file", 0,
                 cmd_course_survey);

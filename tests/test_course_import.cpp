@@ -6,10 +6,11 @@
 #include "model_diff.h"
 
 #include "formats/course/course_file.h"
-#include "formats/course/course_fit.h"
+#include "formats/course/course_limits.h"
 #include "formats/course/course_glb.h"
 #include "formats/course/course_model.h"
 #include "formats/course/course_native.h"
+#include "formats/course/course_textures.h"
 #include "formats/model/gltf.h"
 #include "formats/model/gtm1.h"
 #include "formats/model/gtm1_writer.h"
@@ -224,25 +225,13 @@ course::Ps2Limits disc_limits(Disc* disc) {
     return limits;
 }
 
-// Whether `course` keeps within `limits` (what passes them, or empty).
-std::string over_limits(ByteSpan course, const course::Ps2Limits& limits) {
-    course::Ps2Limits mine;
-    mine.add(course);
-    if (mine.set_blocks > limits.set_blocks) return "set " + std::to_string(mine.set_blocks);
-    for (size_t k = 0; k < course::kSlotCount; ++k)
-        if (mine.slot_blocks[k] > limits.slot_blocks[k]) return "slot " + std::to_string(k);
-    if (mine.course_blocks > limits.course_blocks) return "course " + std::to_string(mine.course_blocks);
-    if (mine.file_size > limits.file_size) return "file " + std::to_string(mine.file_size);
-    return {};
-}
-
 // Every picture a texture of `b` (the course's layer as built) under its key, and one for each texture of `b` smaller
-// than its picture in `pictures_from` (by name).
-void check_pictures(const course::Fit& fit, const scene::Model& b, const std::string& layer,
+// than its picture in `picture_size` (by name).
+void check_pictures(const course::Ps2Report& report, const scene::Model& b, const std::string& layer,
                     const std::map<std::string, std::pair<u32, u32>>& picture_size) {
     std::map<u64, const course::Picture*> by_key;
-    for (const course::Picture& p : fit.pictures) by_key[p.key] = &p;
-    CHECK(by_key.size() == fit.pictures.size());
+    for (const course::Picture& p : report.pictures) by_key[p.key] = &p;
+    CHECK(by_key.size() == report.pictures.size());
     size_t expected = 0;
     std::set<u64> seen;
     for (const scene::Texture& y : b.textures) {
@@ -257,7 +246,7 @@ void check_pictures(const course::Fit& fit, const scene::Model& b, const std::st
         CHECK(p->second->texture == layer + " " + y.name);
         CHECK(p->second->width == it->second.first && p->second->height == it->second.second);
     }
-    CHECK(expected == fit.pictures.size());
+    CHECK(expected == report.pictures.size());
 }
 
 } // namespace
@@ -270,7 +259,6 @@ TEST(course_import_texture_edit_disc) {
     CHECK(e);
     if (!e) return;
     const Bytes data = disc->volume().read(*e);
-    CHECK(over_limits(data, limits).empty());
     const Bytes glb = course::export_course_glb(data, "c");
     GlbNative native;
     gtm1::MovingParts moving;
@@ -283,14 +271,17 @@ TEST(course_import_texture_edit_disc) {
             for (u32 x = 0; x < w; ++x) v[size_t(y) * w + x] = c[(y * 2 / h) * 2 + x * 2 / w];
         return v;
     };
-    // Every texture edited: those of even records at their own size, the odd ones at four times it (the file then
-    // holds them as large as the PS2 can).
+    // Every texture edited: those of even records at their own size, the odd ones at four times it, or three times
+    // (the file then holds the power of two below, the picture going to textures/).
     std::map<std::string, std::pair<u32, u32>> picture_size;
     for (scene::Texture& t : m.textures) {
         if (t.name.rfind("set", 0) != 0 || t.name.find("_cut") != std::string::npos || t.name.find("_mask") != std::string::npos)
             continue;
         const int record = std::stoi(t.name.substr(t.name.find('_') + 1));
-        if (record % 2 && t.width >= 4 && t.height >= 4) t.width *= 4, t.height *= 4;
+        if (record % 2 && t.width >= 4 && t.height >= 4) {
+            const u32 k = record % 4 == 1 ? 4 : 3;
+            t.width *= k, t.height *= k;
+        }
         t.rgba = quarters(t.width, t.height);
         picture_size[t.name] = {t.width, t.height};
     }
@@ -299,11 +290,9 @@ TEST(course_import_texture_edit_disc) {
     s[size_t(course::kSlotScenery)] = gtm1::write_gtm1(course::native_source(m, native.recipes, native.layer, &moving));
     std::array<const scene::Model*, course::kSlotCount> sources{};
     sources[size_t(course::kSlotScenery)] = &m;
-    const course::Fit fit = course::fit_to_ps2(s, limits, sources);
-    for (const std::string& w : fit.warnings) std::printf("  warning: %s\n", w.c_str());
-    CHECK(fit.warnings.empty());
+    const course::Ps2Report report = course::check_ps2_limits(s, limits, sources);
+    for (const std::string& w : report.warnings) std::printf("  warning: %s\n", w.c_str());
     const Bytes rebuilt = course::write_course_file(s);
-    CHECK(over_limits(rebuilt, limits).empty());
     const scene::Model a = layer_model(data, course::kSlotScenery), b = layer_model(rebuilt, course::kSlotScenery);
     CHECK(a.textures.size() == b.textures.size());
     size_t edited = 0, bigger = 0;
@@ -318,7 +307,7 @@ TEST(course_import_texture_edit_disc) {
         }
         ++edited;
         bigger += y.width * y.height > x.width * x.height;
-        CHECK(y.width <= it->second.first && y.height <= it->second.second);
+        CHECK(y.width == course::ps2_side(it->second.first) && y.height == course::ps2_side(it->second.second));
         const std::vector<u32> want = quarters(y.width, y.height);
         u32 worst = 0;
         for (size_t k = 0; k < y.rgba.size(); ++k)
@@ -327,13 +316,15 @@ TEST(course_import_texture_edit_disc) {
         if (worst > 8) std::printf("  %s: off by %u\n", y.name.c_str(), worst);
         CHECK(worst <= 8);
     }
-    std::printf("  %zu edited, %zu larger in the file, %zu shrunk to fit, %zu pictures\n", edited, bigger, fit.shrunk, fit.pictures.size());
+    std::printf("  %zu edited, %zu larger in the file, %zu pictures, %zu warnings\n", edited, bigger, report.pictures.size(),
+                report.warnings.size());
     CHECK(edited == picture_size.size());
     CHECK(bigger > 0);
-    check_pictures(fit, b, "scenery", picture_size);
+    CHECK(!report.pictures.empty());
+    check_pictures(report, b, "scenery", picture_size);
 }
 
-TEST(course_fit_disc) {
+TEST(course_limits_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     const course::Ps2Limits limits = disc_limits(disc);
@@ -341,30 +332,22 @@ TEST(course_fit_disc) {
     CHECK(e);
     if (!e) return;
     const Bytes data = disc->volume().read(*e);
-    // A disc course fits as it is.
+    const std::array<Bytes, course::kSlotCount> s = course::sections_of(data);
+    // A disc course passes no limit.
     {
-        std::array<Bytes, course::kSlotCount> s = course::sections_of(data);
-        const course::Fit fit = course::fit_to_ps2(s, limits, {});
-        CHECK(fit.shrunk == 0 && fit.warnings.empty() && fit.pictures.empty());
-        CHECK(course::write_course_file(s) == course::write_course_file(course::sections_of(data)));
+        const course::Ps2Report r = course::check_ps2_limits(s, limits, {});
+        CHECK(r.warnings.empty() && r.pictures.empty());
     }
-    // Under tighter limits its textures shrink, the largest first, each keeping its picture.
+    // Under tighter limits, each one passed is reported.
     course::Ps2Limits tight = limits;
     tight.set_blocks = 400;
     tight.course_blocks = 6000;
-    std::array<Bytes, course::kSlotCount> s = course::sections_of(data);
-    const course::Fit fit = course::fit_to_ps2(s, tight, {});
-    for (const std::string& w : fit.warnings) std::printf("  warning: %s\n", w.c_str());
-    CHECK(fit.warnings.empty());
-    CHECK(fit.shrunk > 0);
-    const Bytes rebuilt = course::write_course_file(s);
-    CHECK(over_limits(rebuilt, tight).empty());
-    const scene::Model a = layer_model(data, course::kSlotScenery), b = layer_model(rebuilt, course::kSlotScenery);
-    std::map<std::string, std::pair<u32, u32>> sizes;
-    for (const scene::Texture& t : a.textures) sizes[t.name] = {t.width, t.height};
-    std::printf("  %zu shrunk, %zu pictures\n", fit.shrunk, fit.pictures.size());
-    // (pictures of the other layers' textures too: the scenery's checked)
-    course::Fit scenery = fit;
-    std::erase_if(scenery.pictures, [](const course::Picture& p) { return p.texture.rfind("scenery ", 0) != 0; });
-    check_pictures(scenery, b, "scenery", sizes);
+    tight.file_size = data.size() - 1;
+    const course::Ps2Report r = course::check_ps2_limits(s, tight, {});
+    for (const std::string& w : r.warnings) std::printf("  warning: %s\n", w.c_str());
+    auto has = [&](const char* text) {
+        return std::any_of(r.warnings.begin(), r.warnings.end(), [&](const std::string& w) { return w.find(text) != std::string::npos; });
+    };
+    CHECK(has("texture set") && has("the course's texture sets") && has("the course file is"));
+    CHECK(r.pictures.empty());
 }

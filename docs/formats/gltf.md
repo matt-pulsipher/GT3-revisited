@@ -311,20 +311,18 @@ quantized from the picture (16 or 256 colors), so the textures that shared its o
 them; palettes no texture reads any longer are dropped with their color animations. A set with a
 changed texture is laid out afresh.
 
-### Fitting to the PS2
+### PS2 limits
 
-A converted course is then fitted to what the game loads (`course::fit_to_ps2`), the limits
-measured from the disc's own courses (`course::Ps2Limits`):
+A converted course is then measured against what the game loads (`course::check_ps2_limits`),
+the limits taken from the disc's own courses (`course::Ps2Limits`):
 
-- no texture set takes more GS memory than the disc's largest set;
-- the sets of a layer (a course slot) together take no more than that slot's most on the disc;
-- the sets of the whole course together take no more than the disc's most;
-- the file is no larger than the disc's largest course file.
+- a texture set taking more GS memory than the disc's largest set;
+- the sets of a layer (a course slot) together taking more than that slot's most on the disc;
+- the sets of the whole course together taking more than the disc's most;
+- the file larger than the disc's largest course file.
 
-While a limit is passed, the largest texture among the sets it concerns is halved (sides of 8 and
-less are kept), resampled from its picture, an indexed one keeping its palettes. A limit no
-texture can bring the course within (the geometry alone passes it) is reported, and the course
-is written as it is. Every texture smaller in the file than its picture (an edited one larger
-than the PS2 holds, or one the fit shrank) keeps the picture as a texture pack picture
-(docs/MODDING.md "Texture packs") under the key of the texture as written, so this engine shows
-it at its full size while the file holds what the PS2 can.
+Each limit passed is reported, and the course is written as it is: the limits are soft, since
+an emulator may load more than the PS2 does. Every texture smaller in the file than its picture
+(a picture larger than 1024 or with a side that is not a power of two) keeps the picture as a
+texture pack picture (docs/MODDING.md "Texture packs") under the key of the texture as written,
+so this engine shows it at its full size.
