@@ -260,8 +260,10 @@ masks that switch the sheen off), and the course file's other sections (lighting
 road, the AI lines, the cameras...) travel inside the file unchanged. A course with a road
 reflection also gets `<course>.ini` with its settings (`[road_reflection]`: picture size, blur,
 blend, color and gain...). Read back, the course is the one exported, down to every texture,
-vertex color and draw setting (texture color animations come out at their first frame, moving
-parts where they stand at the start). docs/formats/gltf.md describes the file.
+vertex color and draw setting. The moving parts (waving flags, spinning wheels, flip-book
+crowds) are one glTF animation that Blender plays (set the end frame to its length): scale it
+to make them all faster or slower, or change an animator's `speed` in the custom properties. Each texture color animation's colors are a small picture on a quad below the
+course (a row per frame) that you can paint. docs/formats/gltf.md describes the file.
 
 In Blender, tick **Include > Custom Properties** when you export, or the draw settings
 (custom properties) are lost and the materials fall back to what glTF itself says.

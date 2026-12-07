@@ -28,6 +28,11 @@
 
 namespace gt3r {
 
+namespace gtm1 {
+class MovingParts;
+struct ClutSet;
+} // namespace gtm1
+
 struct GlbExportOptions {
     int lod = 0;              // the meshes of this LOD; -1: every LOD, each under a node "LOD <n>"
     bool reflections = false; // keep the reflection passes (they repeat the surfaces they shine on)
@@ -49,6 +54,12 @@ Bytes export_glb(const scene::Model& model, const GlbExportOptions& opt = {});
 struct GlbLayer {
     const scene::Model* model = nullptr;
     std::string name;
+    // The layer's moving parts (left out of `model`): nodes whose draws the animators move, each as glTF
+    // animations a 3D program plays and with the exact data in extras (docs/formats/gltf.md "Moving parts").
+    const gtm1::MovingParts* moving = nullptr;
+    // The color (CLUT) animations of the model's textures (ClutSet::first indexes `model`'s textures): their
+    // timing and texels in extras, each animation's colors as a picture (docs/formats/gltf.md "Color animations").
+    const std::vector<gtm1::ClutSet>* clut_sets = nullptr;
 };
 // `blobs`: data carried as it is (a course file's other sections), each in a buffer view the asset's extras name
 // ("gt3r": {"blobs": [{"name", "bufferView"}]}); glb_blobs reads them back.

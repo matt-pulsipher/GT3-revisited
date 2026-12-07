@@ -35,6 +35,10 @@ namespace gt3r {
 namespace texture_pack {
 class Pack;
 }
+namespace gtm1 {
+class MovingParts;
+struct ClutSet;
+} // namespace gtm1
 
 struct GlbOptions {
     std::optional<std::array<float, 3>> paint; // replaces the paint materials' colour (0..1)
@@ -65,8 +69,12 @@ struct GlbSurface {
     float roughness = 1;                                  // roughnessFactor
     std::shared_ptr<const scene::Texture> roughness_map; // metallicRoughnessTexture (roughness in green), null for none
 };
+// `moving` (when given) receives the layer's moving parts (GlbLayer::moving), left out of the model; without it
+// they are in the model as they stand at the start, after its other meshes. `clut_sets` (when given) receives its
+// color animations (GlbLayer::clut_sets).
 scene::Model load_glb_model(ByteSpan file, const std::string& layer = {}, u32 max_texture_dim = 8192,
-                            std::vector<std::vector<GlbSurface>>* surfaces = nullptr);
+                            std::vector<std::vector<GlbSurface>>* surfaces = nullptr, gtm1::MovingParts* moving = nullptr,
+                            std::vector<gtm1::ClutSet>* clut_sets = nullptr);
 
 // The data export_glb_layers carried as it is (GlbBlob), by name, in its order.
 std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan file);

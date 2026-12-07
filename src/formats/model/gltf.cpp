@@ -539,6 +539,12 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
     std::function<void(int, const Mat4&, int)> visit = [&](int n, const Mat4& parent, int depth) {
         if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
         const Value& node = g.doc["nodes"][size_t(n)];
+        // (a course's color animation pictures are no surfaces; a moving part's chunks not shown at the start, scaled
+        // to nothing, are left out: the moving parts load as they stand at the start)
+        if (node["extras"]["gt3r"]["colorAnimations"].boolean()) return;
+        if (node["scale"].size() == 3 && node["scale"][0].number(1) == 0 && node["scale"][1].number(1) == 0 &&
+            node["scale"][2].number(1) == 0)
+            return;
         Mat4 world = parent * node_matrix(node);
         if (node.has("mesh"))
             for (const Value& prim : g.doc["meshes"][size_t(node["mesh"].integer())]["primitives"].items()) add_primitive(prim, world);
@@ -613,7 +619,8 @@ std::vector<GlbLiveryTexture> glb_livery_textures(ByteSpan d, const std::optiona
 }
 
 scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_texture_dim,
-                            std::vector<std::vector<GlbSurface>>* surfaces) {
+                            std::vector<std::vector<GlbSurface>>* surfaces, gtm1::MovingParts* moving,
+                            std::vector<gtm1::ClutSet>* clut_sets) {
     const Glb g = parse_glb(d);
     const Value& nodes = g.doc["nodes"];
     // The layer's roots, and the root node's record of its textures.
@@ -680,28 +687,11 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
         return idx;
     };
 
-    std::function<void(int, const Mat4&, int, int)> visit = [&](int n, const Mat4& parent, int lod, int depth) {
-        if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
-        const Value& node = nodes[size_t(n)];
-        // (under an identity parent the node's own matrix as it is: a product would turn its -0s into +0s)
-        const bool identity = std::equal(parent.m, parent.m + 16, Mat4{}.m);
-        const Mat4 world = identity ? node_matrix(node) : parent * node_matrix(node);
-        const std::string nm = node["name"].string();
-        if (!node.has("mesh") && nm.rfind("LOD ", 0) == 0) lod = std::atoi(nm.c_str() + 4);
-        if (node.has("mesh")) {
-            scene::Mesh mesh;
-            mesh.name = nm;
-            const Value& x = node["extras"]["gt3r"];
-            mesh.lod = x.has("lod") ? x["lod"].integer(0) : lod;
-            mesh.node = x["node"].integer(-1);
-            for (int c = 0; c < 4; ++c) // R W R: back into GT3's axes
-                for (int r = 0; r < 4; ++r) {
-                    const float t[4] = {-1, 1, -1, 1};
-                    mesh.transform[size_t(c * 4 + r)] = world.m[c * 4 + r] * t[r] * t[c];
-                }
+    // A glTF mesh's triangles into `mesh` (and a moving part's key frame 1 into `key1`).
+    auto read_mesh = [&](const Value& gm, scene::Mesh& mesh, std::vector<scene::Vertex>* key1, bool want_surfaces) {
             std::map<std::array<int, 4>, u32> base_of; // attribute accessors -> first vertex
-            if (surfaces) surfaces->emplace_back();
-            for (const Value& prim : g.doc["meshes"][size_t(node["mesh"].integer())]["primitives"].items()) {
+            if (want_surfaces) surfaces->emplace_back();
+            for (const Value& prim : gm["primitives"].items()) {
                 if ((prim.has("mode") ? prim["mode"].integer() : 4) != 4) continue;
                 const Value& attrs = prim["attributes"];
                 if (!attrs.has("POSITION")) continue;
@@ -733,6 +723,27 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                         v.color = rgba8(c[0], c[1], c[2], c[3]);
                         mesh.vertices.push_back(v);
                     }
+                    if (key1) { // a moving part's key frame 1: our attributes, else the morph target added, else key frame 0
+                        const Value& tg = prim["targets"][0];
+                        std::optional<Glb::Accessor> kp, kn, ku, kc, dp, dn;
+                        if (attrs.has("_KEY1_POSITION")) kp = g.accessor(attrs["_KEY1_POSITION"].integer());
+                        if (attrs.has("_KEY1_NORMAL")) kn = g.accessor(attrs["_KEY1_NORMAL"].integer());
+                        if (attrs.has("_KEY1_TEXCOORD_0")) ku = g.accessor(attrs["_KEY1_TEXCOORD_0"].integer());
+                        if (attrs.has("_KEY1_COLOR_0")) kc = g.accessor(attrs["_KEY1_COLOR_0"].integer());
+                        if (!kp && tg.is_object() && tg.has("POSITION")) dp = g.accessor(tg["POSITION"].integer());
+                        if (!kp && tg.is_object() && tg.has("NORMAL")) dn = g.accessor(tg["NORMAL"].integer());
+                        for (size_t i = 0; i < pos.count; ++i) {
+                            scene::Vertex v = mesh.vertices[vbase + i];
+                            if (kp && i < kp->count) v.pos[0] = -kp->get(i, 0), v.pos[1] = kp->get(i, 1), v.pos[2] = -kp->get(i, 2);
+                            if (kn && i < kn->count) v.normal[0] = -kn->get(i, 0), v.normal[1] = kn->get(i, 1), v.normal[2] = -kn->get(i, 2);
+                            if (ku && i < ku->count) v.uv[0] = ku->get(i, 0), v.uv[1] = ku->get(i, 1);
+                            if (kc && i < kc->count)
+                                v.color = rgba8(kc->get(i, 0), kc->get(i, 1), kc->get(i, 2), kc->comps > 3 ? kc->get(i, 3) : 1.0f);
+                            if (dp && i < dp->count) v.pos[0] -= dp->get(i, 0), v.pos[1] += dp->get(i, 1), v.pos[2] -= dp->get(i, 2);
+                            if (dn && i < dn->count) v.normal[0] -= dn->get(i, 0), v.normal[1] += dn->get(i, 1), v.normal[2] -= dn->get(i, 2);
+                            key1->push_back(v);
+                        }
+                    }
                     if (plain) base_of[key] = vbase;
                 }
                 scene::Primitive p;
@@ -759,7 +770,7 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                 p.first_index = first_index, p.index_count = index_count;
                 p.texture = pbr["baseColorTexture"].is_object() ? texture_index(pbr["baseColorTexture"]["index"].integer()) : -1;
                 mesh.primitives.push_back(p);
-                if (surfaces) {
+                if (want_surfaces) {
                     GlbSurface sf;
                     sf.roughness = float(pbr["roughnessFactor"].number(1));
                     const Value& rt = pbr["metallicRoughnessTexture"];
@@ -771,11 +782,181 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                     surfaces->back().push_back(std::move(sf));
                 }
             }
+    };
+    std::function<void(int, const Mat4&, int, int)> visit = [&](int n, const Mat4& parent, int lod, int depth) {
+        if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
+        const Value& node = nodes[size_t(n)];
+        if (node["extras"]["gt3r"]["movingParts"].boolean() || node["extras"]["gt3r"]["colorAnimations"].boolean()) return;
+        // (under an identity parent the node's own matrix as it is: a product would turn its -0s into +0s)
+        const bool identity = std::equal(parent.m, parent.m + 16, Mat4{}.m);
+        const Mat4 world = identity ? node_matrix(node) : parent * node_matrix(node);
+        const std::string nm = node["name"].string();
+        if (!node.has("mesh") && nm.rfind("LOD ", 0) == 0) lod = std::atoi(nm.c_str() + 4);
+        if (node.has("mesh")) {
+            scene::Mesh mesh;
+            mesh.name = nm;
+            const Value& x = node["extras"]["gt3r"];
+            mesh.lod = x.has("lod") ? x["lod"].integer(0) : lod;
+            mesh.node = x["node"].integer(-1);
+            if (std::memcmp(world.m, Mat4{}.m, sizeof world.m) != 0) // (the identity as it is: turned, its 0s would be -0s)
+                for (int c = 0; c < 4; ++c) // R W R: back into GT3's axes
+                    for (int r = 0; r < 4; ++r) {
+                        const float t[4] = {-1, 1, -1, 1};
+                        mesh.transform[size_t(c * 4 + r)] = world.m[c * 4 + r] * t[r] * t[c];
+                    }
+            read_mesh(g.doc["meshes"][size_t(node["mesh"].integer())], mesh, nullptr, surfaces != nullptr);
             model.meshes.push_back(std::move(mesh));
         }
         for (const Value& c : node["children"].items()) visit(c.integer(), world, lod, depth + 1);
     };
     for (int n : roots) visit(n, Mat4{}, 0, 0);
+
+    const Value& lx = layer_root ? (*layer_root)["extras"]["gt3r"] : Value{};
+    auto child_with = [&](const char* flag) -> const Value* {
+        for (const Value& c : (*layer_root)["children"].items())
+            if (nodes[size_t(c.integer())]["extras"]["gt3r"][flag].boolean()) return &nodes[size_t(c.integer())];
+        return nullptr;
+    };
+    // Moving parts (docs/formats/gltf.md "Moving parts").
+    if (layer_root && lx["animators"].size()) {
+        gtm1::MovingParts mp;
+        for (const Value& a : lx["animators"].items()) {
+            gtm1::MovingParts::Animator an;
+            an.type = u16(a["type"].integer(0));
+            an.speed = float(a["speed"].number(0)), an.start = float(a["start"].number(0));
+            an.first = u16(a["first"].integer(0)), an.end = u16(a["end"].integer(0));
+            mp.animators.push_back(an);
+        }
+        std::map<int, int> animator_of; // the nodes the animators' channels move -> animator
+        if (const Value* parts = child_with("movingParts"))
+            for (const Value& nn : (*parts)["children"].items()) {
+                const Value& nv = nodes[size_t(nn.integer())];
+                gtm1::MovingParts::Node mn;
+                mn.node = u32(nv["extras"]["gt3r"]["node"].integer(0));
+                mn.lod = nv["extras"]["gt3r"]["lod"].integer(0);
+                for (const Value& dn : nv["children"].items()) {
+                    const Value& dv = nodes[size_t(dn.integer())];
+                    const Value& dx = dv["extras"]["gt3r"]["draw"];
+                    gtm1::MovingParts::Draw d;
+                    d.animator = dx["animator"].integer(-1);
+                    if (d.animator >= int(mp.animators.size())) throw FormatError("glTF: a moving part's animator is missing");
+                    d.has_matrix = dx["placed"].boolean();
+                    const Mat4 m = node_matrix(dv);
+                    if (d.has_matrix && dv.has("matrix")) // (none: the identity, as it is)
+                        for (int c = 0; c < 4; ++c)
+                            for (int r = 0; r < 4; ++r) {
+                                const float t[4] = {-1, 1, -1, 1};
+                                d.matrix[size_t(c * 4 + r)] = m.m[c * 4 + r] * t[r] * t[c];
+                            }
+                    d.morph = float(dx["morph"].number(0));
+                    d.base = u32(dx["base"].integer(0));
+                    const int pieces = dx["pieces"].integer(0);
+                    if (pieces < 0 || pieces > 65536) throw FormatError("glTF: bad moving part");
+                    d.pieces.resize(size_t(pieces));
+                    auto read_piece = [&](const Value& holder, size_t j) {
+                        if (!holder.has("mesh") || j >= d.pieces.size()) return;
+                        scene::Mesh pm;
+                        std::vector<scene::Vertex> key1;
+                        read_mesh(g.doc["meshes"][size_t(holder["mesh"].integer())], pm, &key1, false);
+                        gtm1::MovingParts::Piece& pc = d.pieces[j];
+                        pc.key0 = std::move(pm.vertices), pc.key1 = std::move(key1);
+                        pc.indices = std::move(pm.indices), pc.primitives = std::move(pm.primitives);
+                    };
+                    read_piece(dv, 0); // (a fixed draw's mesh is its own)
+                    for (const Value& kn : dv["children"].items()) {
+                        const Value& kv = nodes[size_t(kn.integer())];
+                        read_piece(kv, size_t(kv["extras"]["gt3r"]["piece"].integer(0)));
+                        if (d.animator >= 0) animator_of[kn.integer()] = d.animator;
+                    }
+                    mn.draws.push_back(std::move(d));
+                }
+                mp.nodes.push_back(std::move(mn));
+            }
+        // The animation made longer or shorter in a 3D program: the animators' speeds follow. (Its length as written:
+        // the longest cycle of the file's animators, every layer's.)
+        float written = 0;
+        for (const Value& r : g.doc["scenes"][size_t(g.doc["scene"].integer(0))]["nodes"].items())
+            for (const Value& a : nodes[size_t(r.integer())]["extras"]["gt3r"]["animators"].items())
+                written = std::max(written, gltf_state::animator_period(u16(a["type"].integer(0)), float(a["speed"].number(0)),
+                                                                        u16(a["first"].integer(0)), u16(a["end"].integer(0))));
+        written = std::min(written, gltf_state::kMaxAnimationSeconds);
+        std::map<int, float> length; // animator -> the last key of the channels that move its parts
+        for (const Value& an : g.doc["animations"].items())
+            for (const Value& ch : an["channels"].items()) {
+                auto it = animator_of.find(ch["target"]["node"].integer(-1));
+                if (it == animator_of.end()) continue;
+                const Value& sm = an["samplers"][size_t(ch["sampler"].integer(-1))];
+                const Value& in = g.doc["accessors"][size_t(sm["input"].integer(-1))];
+                if (in["max"].size()) length[it->second] = std::max(length[it->second], float(in["max"][0].number(0)));
+            }
+        // (within half a frame at 24 frames a second, and 0.1 %: a 3D program keeps its keys on its frames)
+        for (const auto& [ai, len] : length)
+            if (written > 0 && len > 0 && std::fabs(len - written) > 1.0f / 48 + written * 1e-3f)
+                mp.animators[size_t(ai)].speed *= written / len;
+        mp.reset();
+        if (moving) *moving = std::move(mp);
+        else
+            for (scene::Mesh& m : mp.meshes()) model.meshes.push_back(std::move(m));
+    }
+    // Color animations (docs/formats/gltf.md "Color animations").
+    if (layer_root && clut_sets && lx["colorSets"].size()) {
+        std::map<std::pair<int, int>, std::vector<u32>> colors; // (set, animation) -> its picture's texels
+        std::map<std::pair<int, int>, std::pair<u32, u32>> sizes;
+        if (const Value* holder = child_with("colorAnimations"))
+            for (const Value& qn : (*holder)["children"].items()) {
+                const Value& qv = nodes[size_t(qn.integer())];
+                const Value& cx = qv["extras"]["gt3r"]["colors"];
+                if (!cx.is_object() || !qv.has("mesh")) continue;
+                const Value& prim = g.doc["meshes"][size_t(qv["mesh"].integer())]["primitives"][0];
+                const Value& mat = g.doc["materials"][size_t(prim["material"].integer(-1))];
+                const int t = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"].integer(-1);
+                if (t < 0) continue;
+                scene::Texture tx;
+                decode(t, tx);
+                const std::pair<int, int> key{cx["set"].integer(-1), cx["animation"].integer(-1)};
+                sizes[key] = {tx.width, tx.height};
+                colors[key] = std::vector<u32>(tx.rgba.begin(), tx.rgba.end());
+            }
+        for (size_t si = 0; si < lx["colorSets"].size(); ++si) {
+            const Value& cs = lx["colorSets"][si];
+            std::vector<Tex1::ClutAnimation> anims;
+            for (size_t ai = 0; ai < cs["animations"].size(); ++ai) {
+                const Value& av = cs["animations"][ai];
+                Tex1::ClutAnimation a;
+                a.group = u16(av["group"].integer(0)), a.mode = u16(av["mode"].integer(0));
+                a.words = u32(av["words"].integer(0)), a.target = u32(av["target"].integer(0));
+                for (size_t f = 0; f < av["seconds"].size(); ++f)
+                    a.frames.push_back({float(av["seconds"][f].number(0)), u32(av["sources"][f].integer(0))});
+                const std::pair<int, int> key{int(si), int(ai)};
+                const auto sz = sizes.find(key);
+                if (a.frames.empty() || a.words == 0 || a.words > 256 || sz == sizes.end() || sz->second.first != a.words ||
+                    sz->second.second != a.frames.size())
+                    throw FormatError("glTF: a color animation's picture is missing or the wrong size");
+                a.colours = colors[key];
+                anims.push_back(std::move(a));
+            }
+            std::vector<ClutTextures::Record> recs;
+            for (const Value& rv : cs["records"].items()) {
+                ClutTextures::Record r;
+                r.index = u32(rv["texture"].integer(0));
+                r.width = u32(rv["width"].integer(0)), r.height = u32(rv["height"].integer(0));
+                r.tcc = rv["tcc"].boolean(), r.cpsm = u32(rv["cpsm"].integer(0));
+                std::vector<u8> bytes;
+                if (!gltf_state::from_base64(rv["texels"].string(), r.texels) || r.texels.size() != size_t(r.width) * r.height ||
+                    !gltf_state::from_base64(rv["palette"].string(), bytes) || bytes.size() != sizeof r.palette)
+                    throw FormatError("glTF: a color animation's texture is malformed");
+                std::memcpy(r.palette, bytes.data(), sizeof r.palette);
+                if (!gltf_state::from_base64(rv["source"].string(), bytes) || bytes.size() != sizeof r.source)
+                    throw FormatError("glTF: a color animation's texture is malformed");
+                std::memcpy(r.source, bytes.data(), sizeof r.source);
+                for (s32 src : r.source)
+                    if (src >= 0 && (size_t(src >> 16) >= anims.size() || u32(src & 0xFFFF) >= anims[size_t(src >> 16)].words))
+                        throw FormatError("glTF: a color animation's texture is malformed");
+                recs.push_back(std::move(r));
+            }
+            clut_sets->push_back({cs["firstTexture"].integer(0), ClutTextures(std::move(anims), std::move(recs))});
+        }
+    }
     model.compute_bounds();
     return model;
 }

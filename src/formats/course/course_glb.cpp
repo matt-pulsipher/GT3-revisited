@@ -219,7 +219,11 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
     const CourseFile file = CourseFile::parse(course);
     std::vector<scene::Model> models;
     std::vector<const char*> names;
+    std::vector<gtm1::MovingParts> moving;          // per layer: its moving parts
+    std::vector<std::vector<gtm1::ClutSet>> cluts; // and its color animations
     models.reserve(std::size(kCourseLayers));
+    moving.reserve(std::size(kCourseLayers));
+    cluts.reserve(std::size(kCourseLayers));
     for (const CourseLayer& l : kCourseLayers) {
         const ByteSpan s = file.section(course, l.slot);
         if (s.empty() || !gtm1::Gtm1::is_gtm1(s)) continue;
@@ -229,11 +233,14 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
         o.sky_object = l.slot == kSlotSkyObject, o.road_reflection = l.slot == 9, o.road_reflection_mask = l.slot == 13;
         o.reflections = true;  // the road sheen and the environment passes
         o.frame_alpha = true;  // the frame-alpha masks and colour-only passes
-        models.push_back(build_course_model(course, o, name));
+        std::vector<gtm1::AnimatedNodes> animated;
+        cluts.emplace_back();
+        models.push_back(build_course_model(course, o, name, &cluts.back(), &animated));
+        moving.push_back(animated.empty() ? gtm1::MovingParts{} : animated[0].moving_parts());
         names.push_back(l.name);
     }
     std::vector<GlbLayer> layers;
-    for (size_t i = 0; i < models.size(); ++i) layers.push_back({&models[i], names[i]});
+    for (size_t i = 0; i < models.size(); ++i) layers.push_back({&models[i], names[i], &moving[i], &cluts[i]});
     GlbExportOptions eo;
     eo.lod = -1;
     eo.passes = true;

@@ -6,6 +6,9 @@
 #include "scene/model.h"
 
 #include <cmath>
+#include <cstring>
+#include <string>
+#include <vector>
 
 namespace gt3r::gltf_state {
 
@@ -55,5 +58,55 @@ inline float shininess_of_roughness(float r) {
     const double a = std::max(double(r) * double(r), 1e-4);
     return float(2.0 / (a * a) - 2.0);
 }
+
+// Base64 (RFC 4648, padded): data a 3D program keeps as text in custom properties (a color animation's texels).
+inline std::string base64(const void* data, size_t size) {
+    static const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const u8* p = static_cast<const u8*>(data);
+    std::string out;
+    for (size_t i = 0; i < size; i += 3) {
+        const u32 v = u32(p[i]) << 16 | (i + 1 < size ? u32(p[i + 1]) << 8 : 0) | (i + 2 < size ? u32(p[i + 2]) : 0);
+        out += kDigits[(v >> 18) & 63];
+        out += kDigits[(v >> 12) & 63];
+        out += i + 1 < size ? kDigits[(v >> 6) & 63] : '=';
+        out += i + 2 < size ? kDigits[v & 63] : '=';
+    }
+    return out;
+}
+// False for text that is not base64.
+inline bool from_base64(const std::string& s, std::vector<u8>& out) {
+    out.clear();
+    u32 v = 0;
+    int bits = 0;
+    for (char c : s) {
+        int d;
+        if (c >= 'A' && c <= 'Z') d = c - 'A';
+        else if (c >= 'a' && c <= 'z') d = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') d = c - '0' + 52;
+        else if (c == '+') d = 62;
+        else if (c == '/') d = 63;
+        else if (c == '=') break;
+        else return false;
+        v = (v << 6) | u32(d), bits += 6;
+        if (bits >= 8) bits -= 8, out.push_back(u8(v >> bits));
+    }
+    return true;
+}
+
+// The length of one cycle of a moving part's animator (gtm1::MovingParts::Animator), in seconds: a spin's full
+// turn, a flip-book's run through its chunks, a wave's phase from 0 to 1; 0 when it does not cycle.
+inline float animator_period(u16 type, float speed, u16 first, u16 end) {
+    const float s = std::fabs(speed);
+    if (!(s > 0)) return 0;
+    if (type >= 1 && type <= 4) return 360.0f / s;
+    if (type == 5) return end > first ? float(end - first) / s : 0.0f;
+    if (type == 7) return 1.0f / s;
+    return 0;
+}
+
+// A file's moving parts are one glTF animation (a 3D program such as Blender plays one at a time), as long as
+// the longest cycle of its animators, at most this; each part's keys repeat their own cycle until its end. One
+// read back lasting otherwise scales every animator's speed (the animation made faster or slower).
+inline constexpr float kMaxAnimationSeconds = 60.0f;
 
 } // namespace gt3r::gltf_state

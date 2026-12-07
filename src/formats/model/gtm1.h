@@ -389,6 +389,67 @@ struct Options {
     bool node_fog = false;
 };
 
+// A model's moving parts as data (the +0x3C animators and the draws they move, docs/formats/gltf.md
+// "Moving parts"): what a file other than a GTM1 block carries, played as the game plays them. Each
+// draw of a moving node takes one animator's value: a spin turns it (ops 0x14 / 0x15 / 0x16, the last
+// turn before the draw), a flip-book picks the chunk it draws (op 0x05), a wave picks a chunk of its
+// range and the weight of its second key frame (ops 0x34, 0x35); a draw no animator moves is fixed.
+// meshes() gives what AnimatedNodes::meshes() gives for the same animator values.
+class MovingParts {
+public:
+    struct Animator {
+        u16 type = 0;           // as Gtm1::Animator: 2 / 3 / 4 a spin about X / Y / Z (degrees), 5 a
+                                // flip-book (a chunk number), 7 a wave (a phase); 1 and 6 move nothing
+        float speed = 0;        // per second
+        float start = 0;        // the value at reset
+        u16 first = 0, end = 0; // flip-book: chunk numbers first..end-1
+        bool operator==(const Animator&) const = default;
+    };
+    // A chunk as a draw state draws it, in the chunk's own space: key frames 0 and 1.
+    struct Piece {
+        std::vector<scene::Vertex> key0, key1;
+        std::vector<u32> indices;                 // into key0 / key1
+        std::vector<scene::Primitive> primitives; // first_index into indices
+    };
+    struct Draw {
+        int animator = -1;      // -1: fixed
+        Matrix matrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; // a spin's: the one it turns
+        bool has_matrix = false; // the vertices are placed by `matrix` (their normals made unit length)
+        float morph = 0;        // a fixed draw's weight of key frame 1
+        u32 base = 0;           // a flip-book's: the chunk number of pieces[0]
+        std::vector<Piece> pieces; // fixed and spin: one; flip-book: chunk numbers base, base + 1...
+                                   // (empty: draws nothing); wave: the chunks of its range
+    };
+    struct Node {
+        u32 node = 0; // the GTM1 node
+        int lod = 0;
+        std::vector<Draw> draws;
+    };
+    std::vector<Animator> animators;
+    std::vector<Node> nodes;
+
+    bool empty() const { return nodes.empty(); }
+    // The animators' start values; advances them by `seconds` (as AnimatedNodes).
+    void reset();
+    void update(float seconds);
+    // The animators' values and what each writes now (a spin's angle and a wave's phase as f32 bits, a
+    // flip-book's chunk number).
+    struct State {
+        std::vector<float> values;
+        std::vector<u32> outputs;
+    };
+    State state() const { return {values_, outputs_}; }
+    void set_state(const State& s) { values_ = s.values, outputs_ = s.outputs; }
+    // The nodes as drawn now: one mesh per node ("node<N>"), in model space.
+    std::vector<scene::Mesh> meshes() const;
+    // Adds `base` to the pieces' texture indices.
+    void rebase_textures(int base);
+
+private:
+    std::vector<float> values_;
+    std::vector<u32> outputs_;
+};
+
 // The nodes the +0x3C animators move (flags, spinning parts, flip-book crowds and screens;
 // docs/formats/course.md) drawn as the game draws them: every frame it advances the animators,
 // writes their values into the node programs' operands and runs the programs again. Built by
@@ -419,6 +480,9 @@ public:
     std::vector<scene::Mesh> meshes() const;
     // Adds `base` to the parts' texture indices (their model's textures appended to others).
     void rebase_textures(int base);
+    // The same nodes as data, at the animators' start values (throws FormatError for a draw two
+    // animators move, which no disc model has).
+    MovingParts moving_parts() const;
 
 private:
     friend scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& name);

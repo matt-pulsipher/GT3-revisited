@@ -3,7 +3,8 @@
 The game writes models as binary glTF 2.0 (`.glb`) and reads them back: car bodies, wheels and
 courses (`src/formats/model/gltf_export.h`, `gltf.h`, `src/formats/course/course_glb.h`). An
 exported model read back with `load_glb_model` is the model it was written from, field for
-field; the test `gltf_course_round_trip_disc` checks this on every course file of the disc. A
+field, its moving parts and color animations included; the test `gltf_course_round_trip_disc` checks
+this on every course file of the disc. A
 3D program opens the file with glTF's own fields; everything else is in plainly named
 `extras`, which Blender shows as custom properties on the object or material.
 
@@ -136,8 +137,72 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
 - load_glb, by default, reads the nodes outside any layer and the `scenery` layer
   (`GlbOptions::layer` picks another); load_glb_model reads one layer back exactly.
 
-Not yet carried: the texture sets' color (CLUT) animations, exported at their first frame, and
-the nodes that move, exported where they stand at the start.
+- A layer's **moving parts** and **color animations** (below) are under its root as well: the
+  nodes "moving parts" and "color animations".
+
+### Moving parts
+
+The scenery and the distant scenery have parts the animators move (docs/formats/course.md,
+`+0x3C`): flags and banners that wave, wheels that spin, crowds and screens that flip through
+pictures. A layer exports them apart from its other meshes, under its node **moving parts**, as
+glTF animations a 3D program plays, with the exact data in extras
+(`gtm1::MovingParts`; load_glb_model's `moving` reads them back).
+
+The layer root's extras list the **animators** (`animators`, in order):
+
+| Key | Meaning |
+|---|---|
+| `kind` | `spinX`, `spinY`, `spinZ` (a turn about the part's own X, Y or Z axis in Gran Turismo 3's axes, in degrees), `flipbook` (a chunk number), `wave` (a phase, 0 to 1), `other` |
+| `type` | the animator's type number (2, 3, 4 spins; 5 flip-book; 7 wave) |
+| `speed` | per second (degrees, chunks or phase) |
+| `start` | the value at the start of a run |
+| `first`, `end` | a flip-book's chunk numbers, `first` to `end` − 1 |
+
+Under "moving parts", a node per moving node (extras `gt3r`: `node`, the GTM1 node, and `lod`),
+and under it a node per draw, in the order drawn, named "node<N> draw <k>". Its extras `gt3r`
+→ `draw`: `animator` (−1: a draw no animator moves), `placed` (the vertices are placed by the
+node's matrix, their normals made unit length), `morph` (a fixed draw's weight of its second key
+frame), `base` (a flip-book's chunk number of piece 0) and `pieces`. Each piece is a mesh in the
+chunk's own space, its second key frame in attributes of their own, `_KEY1_POSITION`,
+`_KEY1_NORMAL`, `_KEY1_TEXCOORD_0` and `_KEY1_COLOR_0`, when it differs from the first.
+
+- **Spin**: the draw node's matrix is the part's place before the turn; its child "turn" holds
+  the piece and turns about the axis from the start angle, a key every eighth of a turn.
+- **Flip-book**: a child per chunk number ("chunk <j>", extras `piece`), shown one at a time
+  (scale 1, the others scale 0) by STEP keys, `first` to `end` − 1 and round again. A draw
+  also carries any chunk another flip-book of the node draws with the same state (the game's
+  flip-book reaches them when one step passes `end` by more than one chunk).
+- **Wave**: a child per chunk of the range, shown one at a time, each with a morph target (its
+  second key frame minus its first) whose weight goes from 0 to 1 while it is shown: the phase
+  times the chunk count picks the chunk and the weight.
+- **Fixed**: the piece on the draw node itself.
+
+The file has one glTF animation, "moving parts", for every layer's parts (Blender plays one
+animation at a time): as long as the longest cycle among the animators (a full turn, a run
+through the chunks, the phase from 0 to 1), at most 60 seconds, each part's keys repeating its
+own cycle until the end. In Blender, set the scene's end frame to the animation's length to see
+it all. Reading back, the extras give every value; an animation made longer or shorter as a
+whole (beyond half a frame at 24 frames a second) scales every animator's speed to match, and
+an animator's `speed` in the layer's custom properties sets one alone. load_glb (a mod's
+scenery) and load_glb_model without `moving` read the moving parts as they stand at the start.
+
+### Color animations
+
+A texture set's color (CLUT) animations rewrite palette entries over time: flashing lights,
+signs, the start lights (docs/FORMATS.md "Tex1"). The layer's model textures show them at the
+start of a run; the layer root's extras hold them (`colorSets`, one per texture set with
+animations; load_glb_model's `clut_sets` reads them back):
+
+| Key | Meaning |
+|---|---|
+| `firstTexture` | the model texture of the set's texture 0 |
+| `animations` | per animation: `group` (0 runs from the course's load, 1 the start signal), `mode` (0 loop, 1 ping-pong, 2 once), `words` (colors per frame), `target` (where in the set's palette memory it writes), `seconds` (per frame; negative holds the animation there), `sources` (each frame's own field, kept as it is) |
+| `records` | per texture it recolors: `texture` (in the set), `width`, `height`, `tcc` (the palette's alpha used), `cpsm` (how the palette's colors read), `texels` (a palette index per texel), `palette` (RGBA, 256), `source` (per palette entry, animation << 16 \| color, or −1) — the last three in base64 |
+
+Each animation's **colors** are a picture: a column per color, a row per frame, the bytes as
+stored (alpha 0x80 is opaque). It is the texture of a flat quad, 0.05 m a color, under the
+layer's node "color animations" (below the course, extras `gt3r` → `colors`: `set`,
+`animation`). Painting the picture changes the colors; they come back from it as it is.
 
 ### Road reflection
 

@@ -2189,36 +2189,46 @@ void AnimatedNodes::reset() {
     update(0.0f);
 }
 
+namespace {
+
+// Advances an animator's value `v` by `seconds` and gives the operand it writes; false for the types
+// that write none (6: none on the disc).
+bool advance_animator(u16 type, float speed, u16 first, u16 end, float seconds, float& v, u32& out) {
+    if (type >= 1 && type <= 4) { // an angle, wrapped once into 0..360
+        v += speed * seconds;
+        if (v > 360.0f) v -= 360.0f;
+        else if (v < 0.0f) v += 360.0f;
+        std::memcpy(&out, &v, 4);
+    } else if (type == 5) { // a chunk number: the phase rounded, first..end-1
+        v += speed * seconds;
+        s32 frame = s32(double(v) + 0.5);
+        if (frame >= s32(end)) {
+            v -= float(s32(end) - s32(first));
+            frame -= s32(end) - s32(first);
+        }
+        out = u32(frame) & 0xFFFF;
+    } else if (type == 7) { // a phase, wrapped into 0..1
+        v += speed * seconds;
+        if (v < 0.0f) {
+            do v += 1.0f;
+            while (v < 0.0f);
+        } else {
+            while (v >= 1.0f) v -= 1.0f;
+        }
+        std::memcpy(&out, &v, 4);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 void AnimatedNodes::update(float seconds) {
     for (size_t i = 0; i < animators_.size(); ++i) {
         const Gtm1::Animator& a = animators_[i];
-        float& v = values_[i];
         u32 out = 0;
-        if (a.type >= 1 && a.type <= 4) { // an angle, wrapped once into 0..360
-            v += a.speed * seconds;
-            if (v > 360.0f) v -= 360.0f;
-            else if (v < 0.0f) v += 360.0f;
-            std::memcpy(&out, &v, 4);
-        } else if (a.type == 5) { // a chunk number: the phase rounded, first..end-1
-            v += a.speed * seconds;
-            s32 frame = s32(double(v) + 0.5);
-            if (frame >= s32(a.end)) {
-                v -= float(s32(a.end) - s32(a.first));
-                frame -= s32(a.end) - s32(a.first);
-            }
-            out = u32(frame) & 0xFFFF;
-        } else if (a.type == 7) { // a phase, wrapped into 0..1
-            v += a.speed * seconds;
-            if (v < 0.0f) {
-                do v += 1.0f;
-                while (v < 0.0f);
-            } else {
-                while (v >= 1.0f) v -= 1.0f;
-            }
-            std::memcpy(&out, &v, 4);
-        } else {
-            continue; // (type 6: none on the disc)
-        }
+        if (!advance_animator(a.type, a.speed, a.first, a.end, seconds, values_[i], out)) continue;
         for (u32 t : a.targets) operands_[t] = out;
     }
 }
@@ -2249,6 +2259,176 @@ void AnimatedNodes::rebase_textures(int base) {
     for (auto& [k, p] : parts_)
         for (scene::Primitive& q : p.primitives)
             if (q.texture >= 0) q.texture += base;
+}
+
+MovingParts AnimatedNodes::moving_parts() const {
+    MovingParts m;
+    std::map<u32, size_t> owner; // operand -> animator
+    std::map<u32, u32> reset_ops;
+    for (size_t i = 0; i < animators_.size(); ++i) {
+        const Gtm1::Animator& a = animators_[i];
+        m.animators.push_back({a.type, a.speed, a.start, a.first, a.end});
+        float v = a.start;
+        u32 out = 0;
+        const bool writes = advance_animator(a.type, a.speed, a.first, a.end, 0.0f, v, out);
+        for (u32 t : a.targets) {
+            owner[t] = i;
+            if (writes) reset_ops[t] = out;
+        }
+    }
+    auto run_with = [&](const std::map<u32, u32>& ops, u32 node) {
+        RunParams r = run_;
+        r.operands = &ops;
+        return g_.run(node, r);
+    };
+    auto with_value = [&](size_t i, u32 bits) {
+        std::map<u32, u32> ops = reset_ops;
+        for (u32 t : animators_[i].targets) ops[t] = bits;
+        return ops;
+    };
+    auto f32 = [](float f) {
+        u32 v;
+        std::memcpy(&v, &f, 4);
+        return v;
+    };
+    auto piece_of = [&](Draw d, u32 chunk) {
+        MovingParts::Piece piece;
+        d.chunk = chunk;
+        if (auto it = parts_.find(key(d)); it != parts_.end())
+            piece = {it->second.key0, it->second.key1, it->second.indices, it->second.primitives};
+        return piece;
+    };
+    for (u32 n : nodes_) {
+        MovingParts::Node node{n, run_.lod, {}};
+        std::vector<Draw> draws;
+        try {
+            draws = run_with(reset_ops, n);
+        } catch (const FormatError&) {
+            continue; // (AnimatedNodes::meshes draws nothing for it either)
+        }
+        // Each draw's animator: a flip-book's writes the chunk number of its op 0x05; a spin or a
+        // wave changes the draws it moves.
+        std::vector<int> by(draws.size(), -1);
+        for (size_t k = 0; k < draws.size(); ++k)
+            if (g_.data[draws[k].op] == 0x05)
+                if (auto it = owner.find(draws[k].op + 1); it != owner.end() && animators_[it->second].type == 5)
+                    by[k] = int(it->second);
+        for (size_t i = 0; i < animators_.size(); ++i) {
+            const u16 type = animators_[i].type;
+            if (!(type >= 2 && type <= 4) && type != 7) continue;
+            std::vector<Draw> moved;
+            try {
+                moved = run_with(with_value(i, f32(type == 7 ? 0.6180339f : 137.5f)), n);
+            } catch (const FormatError&) {
+                continue;
+            }
+            if (moved.size() != draws.size()) throw FormatError("GTM1 moving node: an animator changes its draws");
+            for (size_t k = 0; k < draws.size(); ++k) {
+                if (moved[k] == draws[k]) continue;
+                if (by[k] >= 0 && by[k] != int(i)) throw FormatError("GTM1 moving node: a draw two animators move");
+                by[k] = int(i);
+            }
+        }
+        for (size_t k = 0; k < draws.size(); ++k) {
+            const Draw& d = draws[k];
+            MovingParts::Draw md;
+            md.animator = by[k];
+            md.matrix = d.matrix, md.has_matrix = d.has_matrix, md.morph = d.morph;
+            const u16 type = by[k] < 0 ? 0 : animators_[size_t(by[k])].type;
+            if (type >= 2 && type <= 4) { // the matrix it turns: the one at angle 0
+                const std::vector<Draw> at0 = run_with(with_value(size_t(by[k]), f32(0.0f)), n);
+                md.matrix = at0[k].matrix, md.has_matrix = at0[k].has_matrix;
+                md.pieces.push_back(piece_of(d, d.chunk));
+            } else if (type == 5) { // every chunk number the draw has a part for (its own first..end - 1, and
+                                    // any other a step past `end` reaches) with its state
+                u32 lo = UINT32_MAX, hi = 0;
+                const Key want = key(d);
+                for (const auto& [pk, part] : parts_)
+                    if (pk.size() == want.size() && std::equal(pk.begin() + 1, pk.end(), want.begin() + 1))
+                        lo = std::min(lo, pk[0]), hi = std::max(hi, pk[0]);
+                if (lo <= hi) {
+                    md.base = lo;
+                    for (u32 c = lo; c <= hi; ++c) md.pieces.push_back(piece_of(d, c));
+                }
+                md.morph = 0;
+            } else if (type == 7) {
+                if (!d.range_count) throw FormatError("GTM1 moving node: a wave without a chunk range");
+                for (u32 c = 0; c < d.range_count; ++c) md.pieces.push_back(piece_of(d, d.range_base + c));
+                md.morph = 0;
+            } else {
+                md.pieces.push_back(piece_of(d, d.chunk));
+            }
+            node.draws.push_back(std::move(md));
+        }
+        m.nodes.push_back(std::move(node));
+    }
+    m.reset();
+    return m;
+}
+
+void MovingParts::reset() {
+    values_.assign(animators.size(), 0.0f);
+    outputs_.assign(animators.size(), 0u);
+    for (size_t i = 0; i < animators.size(); ++i) values_[i] = animators[i].start;
+    update(0.0f);
+}
+
+void MovingParts::update(float seconds) {
+    if (values_.size() != animators.size()) values_.resize(animators.size()), outputs_.resize(animators.size());
+    for (size_t i = 0; i < animators.size(); ++i) {
+        const Animator& a = animators[i];
+        advance_animator(a.type, a.speed, a.first, a.end, seconds, values_[i], outputs_[i]);
+    }
+}
+
+std::vector<scene::Mesh> MovingParts::meshes() const {
+    std::vector<scene::Mesh> out;
+    auto f32 = [](u32 bits) {
+        float f;
+        std::memcpy(&f, &bits, 4);
+        return f;
+    };
+    for (const Node& n : nodes) {
+        scene::Mesh mesh;
+        mesh.name = "node" + std::to_string(n.node);
+        mesh.node = int(n.node);
+        mesh.lod = n.lod;
+        for (const Draw& d : n.draws) {
+            const bool moved = d.animator >= 0 && size_t(d.animator) < animators.size() && size_t(d.animator) < outputs_.size();
+            const u16 type = moved ? animators[size_t(d.animator)].type : 0;
+            const u32 out = moved ? outputs_[size_t(d.animator)] : 0;
+            if (type >= 2 && type <= 4) { // as op 0x14 / 0x15 / 0x16 turn the matrix
+                if (d.pieces.empty()) continue;
+                const float rad = f32(out) * 3.14159265f / 180.0f;
+                const Matrix m = mul(rotation(type == 2, type == 3, type == 4, rad), d.matrix);
+                append_part(mesh, d.pieces[0], d.morph, m, true);
+            } else if (type == 5) { // the chunk number it writes
+                const u32 chunk = out & 0xFFFF;
+                if (chunk < d.base || chunk - d.base >= d.pieces.size()) continue;
+                append_part(mesh, d.pieces[chunk - d.base], 0.0f, d.matrix, d.has_matrix);
+            } else if (type == 7) { // as op 0x34 sets the phase and op 0x35 draws with it
+                if (d.pieces.empty()) continue;
+                const float phase = std::clamp(f32(out), 0.0f, 1.0f);
+                const u32 count = u32(d.pieces.size());
+                const float f = phase * float(count);
+                s32 k = s32(f);
+                if (!(k < s32(count))) k = s32(count) - 1;
+                append_part(mesh, d.pieces[size_t(k)], f - float(k), d.matrix, d.has_matrix);
+            } else if (!d.pieces.empty()) {
+                append_part(mesh, d.pieces[0], d.morph, d.matrix, d.has_matrix);
+            }
+        }
+        if (!mesh.primitives.empty()) out.push_back(std::move(mesh));
+    }
+    return out;
+}
+
+void MovingParts::rebase_textures(int base) {
+    for (Node& n : nodes)
+        for (Draw& d : n.draws)
+            for (Piece& p : d.pieces)
+                for (scene::Primitive& q : p.primitives)
+                    if (q.texture >= 0) q.texture += base;
 }
 
 std::vector<int> MorphDraws::ids() const {
