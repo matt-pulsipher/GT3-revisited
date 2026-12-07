@@ -10,6 +10,7 @@
 #include "vfs/vfs.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
