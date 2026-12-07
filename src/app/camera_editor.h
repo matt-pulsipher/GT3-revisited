@@ -32,8 +32,6 @@
 
 namespace gt3r {
 
-class App;
-
 class CameraEditor {
 public:
     enum class Result : u8 { None, Save, Cancel };
@@ -54,7 +52,8 @@ public:
     // A new camera starts as the car's chase view (following the car), once the scene's car is there.
     void begin();
     void event(const SDL_Event& e, const Scene& scene);
-    Result update(App& app, const Scene& scene, double dt);
+    // `menu`: the menus' input this frame; `pad`: the menu pad's state (its sticks and held buttons).
+    Result update(const MenuInput& menu, const PadState& pad, const Scene& scene, double dt);
     void draw(Ui& ui, const Scene& scene);
     bool clickable(float x, float y) const;
     // The picture without the editor (Hide): the race's own look.
@@ -97,7 +96,7 @@ private:
     void move_mirror(const Scene& s, float dx, float dy);
     void keep_above_road(const Scene& s) { cam_.offset.y = std::max(cam_.offset.y, s.min_y); }
     float pivot_distance(const Scene& s) const;
-    void pad_input(App& app, const Scene& s, double dt);
+    void pad_input(const PadState& pad, const Scene& s, double dt);
     std::string legend() const;
 
     race::CustomCamera cam_, start_;
