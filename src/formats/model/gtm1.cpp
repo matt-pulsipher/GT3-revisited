@@ -1518,6 +1518,15 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     under = u32(a + 0.5f);
                 under = std::min<u32>(255, (under + 32) / 64 * 64); // five values: few extra primitives
                 for (Written& x : tw) x.under_ref = ref, x.under = under;
+            } else if (keep && opt.masked_holes_behind && tw[0].texture >= 0 && tw[1].texture == tw[0].texture &&
+                       tw[2].texture == tw[0].texture &&
+                       has_holes(tw[0].texture, {{{tw[0].uv[0], tw[0].uv[1]}, {tw[1].uv[0], tw[1].uv[1]}, {tw[2].uv[0], tw[2].uv[1]}}})) {
+                // A write-masked blended pass: its clear texels (alpha 0) draw nothing and keep the frame alpha what
+                // lay behind them (Options::masked_holes_behind).
+                if (const float a = alpha_behind(c, tw[0].pass); a >= 0) {
+                    const u32 under = std::min<u32>(255, (u32(a + 0.5f) + 32) / 64 * 64);
+                    for (Written& x : tw) x.under_ref = 0, x.under = under;
+                }
             }
             for (const auto& corner : c)
                 for (int j = 0; j < 3; ++j)

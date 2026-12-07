@@ -328,6 +328,11 @@ struct Options {
     // in the vertex alpha. The env map itself is a runtime slot, so the
     // renderer supplies the reflection colour.
     bool weighted_reflection = false;
+    // With weighted_reflection: a blended pass with the alpha write-masked (glass, a lamp's cover) draws nothing
+    // where its texel alpha is 0 and leaves the frame alpha behind it, so a reflection pass after it adds there by
+    // what was drawn behind (scene::Primitive::under_ref 0, under_alpha that surface's alpha) rather than by the
+    // pass's own alpha. GT4's Mazda 787B: its headlamp covers, clear over the lamps, 5 to 40 cm in front of them.
+    bool masked_holes_behind = false;
     // Textures whose Tex1 record's TEX1 has MXL 0 (the GS samples only the full-size image) get
     // Texture::no_mips: no generated mip levels blend a packed picture with its neighbours (the
     // 787B's far windshield took the orange paint around it, issue 418). Car bodies: every texture
