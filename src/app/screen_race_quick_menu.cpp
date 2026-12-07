@@ -302,6 +302,9 @@ void RaceScreen::open_prerace_menu(App& app) {
 }
 
 void RaceScreen::open_quick_menu(App& app) {
+    // The result menu after a finished run: the next race start is a new attempt and draws the grid again (a fresh draw
+    // at every race start).
+    shuffle_grid_seed_.reset();
     prerace_ = false;
     finish_menu_shown_ = true;
     quick_ = true;

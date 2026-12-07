@@ -1611,6 +1611,11 @@ TEST(shuffle_grid_places_draw) {
     CHECK(race::shuffle_grid_places(0, rng).empty());
     GameRandom a, b; // the same seed draws the same grid
     CHECK(race::shuffle_grid_places(8, a) == race::shuffle_grid_places(8, b));
+    // One draw per attempt (FieldConfig::shuffle_seed): the same seed draws the same grid — the pre-race entry list's
+    // draw and the race start's — and the seed picks which draw.
+    CHECK(race::shuffle_grid_places(8, 0x1234u) == race::shuffle_grid_places(8, 0x1234u));
+    CHECK(race::shuffle_grid_places(8, 0x1234u) != race::shuffle_grid_places(8, 0x4321u));
+    CHECK(race::shuffle_grid_places(0, 0x1234u).empty());
 }
 
 // A judged licence run as GT3's licence display shows it, from the race flow's result words: a medal with its time; slower

@@ -64,6 +64,13 @@ std::vector<int> shuffle_grid_places(int opponents, GameRandom& rng) {
     return place;
 }
 
+// The same draw again from a seed (FieldConfig::shuffle_seed): one draw per race attempt, shared by the attempt's field
+// builds (the pre-race entry list's draw and the race start's).
+std::vector<int> shuffle_grid_places(int opponents, u32 seed) {
+    GameRandom rng{seed};
+    return shuffle_grid_places(opponents, rng);
+}
+
 bool ranks_ahead(const RaceField::Standing& a, const RaceField::Standing& b) {
     if (a.laps != b.laps) return a.laps > b.laps;
     if (a.finished != b.finished) return !a.finished; // a finished car's place on the lap stopped at the line

@@ -7,6 +7,7 @@
 #include "app/screen_race_impl.h"
 #include "race/course_ahead.h"
 
+#include "base/game_random.h"
 #include "base/parallel_for.h"
 #include "formats/texture_pack.h"
 #include "game/data/mod_event_def.h"
@@ -30,6 +31,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     reset_session_best(); // a new visit: the runs and retries that follow share it
     qm_items_ = {};       // ... and its quick menus' item switches (menus §11)
     practice_best_.clear(), practice_grid_.clear(), practice_entry_best_.clear(); // ... and its free practices' times and grid
+    shuffle_grid_seed_.reset(); // ... and the drawn grid: a new attempt draws again
     kept_opponents_.clear(); // ... and its opponents' models (built with its settings and course: race/kept_models.h)
     kept_second_.clear();    // (and player 2's)
     // Speed unit: the game language's (language_units: mph in US English, else km/h, like the
@@ -710,6 +712,12 @@ bool RaceScreen::build_vehicle(App& app) {
         cfg.grid_by_power = from_menu_ && ((launch_.request.mode.rfind("go_", 0) == 0 && !race_listed_grid_) || race_grid_by_power_);
         cfg.grid_hp = app.vfs() && language_units(app.vfs()->language()).power_hp;
         cfg.shuffle_grid = game::career_shuffle_grid(launch_.request.mode, launch_.request.expert_shuffle_grid);
+        // Ours (Shuffle grid): one draw per attempt, shared by the attempt's builds — the pre-race entry list shows the
+        // draw the START rebuild lines the cars up on (race::FieldConfig::shuffle_seed).
+        if (cfg.shuffle_grid) {
+            if (!shuffle_grid_seed_) shuffle_grid_seed_ = race_info_random().next();
+            cfg.shuffle_seed = shuffle_grid_seed_;
+        }
         cfg.grid_slots = practice_grid_;
         // A race replay's field as its run had it, wherever it is played (the theater has
         // its own launch and today's settings).

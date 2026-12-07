@@ -1166,6 +1166,10 @@ private:
     std::vector<u32> practice_best_;
     std::vector<int> practice_grid_;
     std::vector<u32> practice_entry_best_; // each entry's best lap so far (entry + 0x11D8), the next practice's start
+    // Ours (Expert mode > Shuffle grid): the attempt's drawn grid seed (race::FieldConfig::shuffle_seed) — one draw per
+    // attempt, shared by its field builds (the pre-race entry list shows the draw the race start uses); drawn at the
+    // attempt's first build, dropped where a new attempt begins (entering the race; a RETRY after a finished run).
+    std::optional<u32> shuffle_grid_seed_;
     static constexpr int kNoPoleCar = -100;
     // Gran Turismo Concept's pod races (concept §9.2): the event is one (its test kind is 5); the display's three
     // notes at the start of a live one-player run (once a run); a player's car's stop prompt now (player 0 / 1: 0 none,

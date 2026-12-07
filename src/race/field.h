@@ -148,8 +148,11 @@ struct FieldConfig {
     bool grid_by_power = false;
     bool grid_hp = false;
     // Ours (Expert mode > Shuffle grid): the starting order drawn at random (race::shuffle_grid_places), the player at
-    // the 80% place (race::shuffle_player_place). The free practice's grid (grid_slots) still overrides it.
+    // the 80% place (race::shuffle_player_place). The free practice's grid (grid_slots) still overrides it. One draw per
+    // race attempt: `shuffle_seed` carries the attempt's drawn seed, shared by the attempt's builds (the pre-race entry
+    // list shows the draw the race start uses); unset: a fresh draw here on every build.
     bool shuffle_grid = false;
+    std::optional<u32> shuffle_seed;
     // Quick race's custom race: each opponent's skill, an event label whose driver overrides it takes in place of the race's
     // ("" or past the list: the race's), and the race without its event's rubber band.
     std::vector<std::string> opponent_skills;
@@ -213,6 +216,9 @@ constexpr double kRollingAutoDrive = 5.0;
 // cars (16 of 20) — and the opponents' places over the slots left (a permutation of 0..opponents - 1, every place once).
 int shuffle_player_place(int cars);
 std::vector<int> shuffle_grid_places(int opponents, GameRandom& rng);
+// The same draw again from a seed: one draw per race attempt (FieldConfig::shuffle_seed), shared by the attempt's field
+// builds (the pre-race entry list's draw and the race start's).
+std::vector<int> shuffle_grid_places(int opponents, u32 seed);
 
 // GT Mode's starting grid (gt_mode §22.1; GT3's GT race grid 0x12E670 and championship grid 0x18E190). A car's figure is its
 // whole kg (the showroom spec's mass, sim::exact::Showroom::mass) over the whole power the menus show for it (HP, BHP or CV
