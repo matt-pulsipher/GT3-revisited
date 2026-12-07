@@ -352,8 +352,8 @@ private:
             car_picker_.set_database(db_);
             colors_.load(*app.vfs());
             build_car_list(app);
-            for (const data::Course& c : db_.courses())
-                if (c.label.rfind("L_", 0) != 0 && has_course(*app.vfs(), c.label))
+            for (const data::Course& c : db_.courses()) // (not the mods' own: the other players may lack them)
+                if (c.label.rfind("L_", 0) != 0 && !db_.mod_course(c.label) && has_course(*app.vfs(), c.label))
                     courses_.push_back({c.label, ascii(c.name.empty() ? c.label : c.name)});
         }
         IniDocument& cfg = app.config();

@@ -5,7 +5,10 @@
 #include "game/data/mod_cars.h"
 #include "game/data/mod_events.h"
 #include "disc/volume.h"
+#include "formats/course/course_file.h"
+#include "formats/model/gtm1.h"
 #include "formats/text/charset.h"
+#include "track/track.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -130,6 +133,7 @@ bool CarDatabase::load(const Reader& read, std::optional<std::string> suffix_opt
     extra_records_.clear();
     mod_cars_.clear();
     mod_makers_.clear();
+    mod_courses_.clear();
     mod_events_.clear();
     mod_car_errors_.clear();
     mod_car_warnings_.clear();
@@ -195,11 +199,15 @@ bool CarDatabase::load(const Reader& read, std::optional<std::string> suffix_opt
             std::vector<std::pair<std::string, std::vector<std::string>>> events; // after every mod's cars
             for (const std::string& mod : order) {
                 std::vector<std::string> cars, evs;
+                bool course_added = false;
                 for (const std::string& f : by_mod[mod]) {
                     if (f.find("/makers/") != std::string::npos) load_mod_maker_file(*this, f, mod, jp);
+                    else if (const size_t dir = f.find_last_of('/'); dir != std::string::npos && f.substr(0, dir).ends_with("/courses"))
+                        course_added |= load_mod_course_file(f, read);
                     else if (f.find("/events/") != std::string::npos) evs.push_back(f);
                     else cars.push_back(f);
                 }
+                if (course_added) rebuild();
                 load_mod_car_files(*this, cars, mod, jp);
                 if (!evs.empty()) events.emplace_back(mod, std::move(evs));
             }
@@ -276,6 +284,63 @@ void CarDatabase::add_mod_car(ModCar m) {
             return;
         }
     mod_cars_.push_back(std::move(m));
+}
+
+bool CarDatabase::load_mod_course_file(const std::string& file, const Reader& read) {
+    auto fail = [&](const std::string& why) {
+        LOG_WARN("Mod course %s: %s", file.c_str(), why.c_str());
+        add_mod_car_error(file + ": " + why);
+        return false;
+    };
+    const std::optional<IniDocument> ini = IniDocument::load(file);
+    if (!ini) return fail("cannot read");
+    std::string id = file.substr(file.find_last_of('/') + 1);
+    id.resize(id.size() - 4);
+    const u64 key = db::id_hash(id);
+    if (record(TableId::Course, key)) return fail("there is already a course '" + id + "'");
+    const std::string surface = ini->get("course", "surface").value_or("tarmac");
+    if (surface != "tarmac" && surface != "dirt") return fail("surface is tarmac or dirt, not '" + surface + "'");
+    if (table(TableId::Course).records.empty()) return fail("this disc has no course table");
+    if (id.starts_with("L_")) return fail("a label starting L_ is a license section's, which the course lists leave out");
+    // The course file: found where a race looks for it, and loaded as a race loads it.
+    std::optional<Bytes> data;
+    std::string path;
+    for (const char* dir : {"courses/US/", "courses/", "courses/UK/", "courses/EU/", "courses/JP/"})
+        if ((data = read(path = dir + id))) break;
+    if (!data) return fail("no course file: put it at files/courses/US/" + id);
+    try {
+        track::Track::from_course_file(*data, id);
+        const course::CourseFile cf = course::CourseFile::parse(*data);
+        const ByteSpan scenery = cf.section(*data, course::kSlotScenery);
+        if (scenery.empty() || !gtm1::Gtm1::is_gtm1(scenery)) throw FormatError("no GTM1 scenery");
+        gtm1::Gtm1::parse(scenery);
+    } catch (const std::exception& e) {
+        return fail(path + " is not a course file the game can race on (" + e.what() + ")");
+    }
+    const std::string name = ini->get("course", "name").value_or(id);
+    // The disc's first record, with this course's key, surface, label and name.
+    const ByteSpan first = table(TableId::Course).records[0];
+    Bytes r(first.begin(), first.end());
+    if (r.size() < 14) r.resize(14, 0);
+    for (size_t k = 0; k < 8; ++k) r[k] = u8(key >> (8 * k));
+    r[8] = surface == "dirt" ? 2 : 0;
+    const u16 label_at = add_string(id), name_at = add_unistring(name);
+    r[10] = u8(label_at), r[11] = u8(label_at >> 8);
+    r[12] = u8(name_at), r[13] = u8(name_at >> 8);
+    add_label(id);
+    put_record(TableId::Course, std::move(r));
+    // Pictures: relative to the mod folder (the parent of courses/).
+    const std::string root = file.substr(0, file.find_last_of('/', file.find_last_of('/') - 1) + 1);
+    auto picture = [&](const char* field) {
+        const std::string p = ini->get("course", field).value_or("");
+        return p.empty() || p[0] == '/' || p.find("://") != std::string::npos ? p : root + p;
+    };
+    mod_courses_.push_back({id, name, picture("icon"), picture("logo"), picture("map"), picture("picture")});
+    return true;
+}
+
+bool CarDatabase::mod_course(const std::string& label) const {
+    return std::any_of(mod_courses_.begin(), mod_courses_.end(), [&](const ModCourse& c) { return c.label == label; });
 }
 
 void CarDatabase::add_mod_event(ModEvent e) {
