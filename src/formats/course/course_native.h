@@ -12,6 +12,7 @@
 
 #include "base/bytes.h"
 #include "formats/json.h"
+#include "formats/course/course_textures.h"
 #include "formats/model/gtm1.h"
 #include "formats/model/gtm1_writer.h"
 #include "scene/model.h"
@@ -32,8 +33,9 @@ NativeJson native_json(ByteSpan block, const std::vector<gtm1::PacketRecipe>& re
 // The block's parts for `model` (load_glb_model of a layer) and its `moving` parts, whose primitives' recipes index
 // `recipes` and whose layer data is `layer`. A primitive without a recipe, or a mesh without a node, throws
 // FormatError (naming it). The moving parts' nodes keep their programs; each chunk they draw is made from its part,
-// the chunks numbered in their order after the others.
+// the chunks numbered in their order after the others. The texture sets take the model's textures' pictures
+// (edit_texture_set; the bigger pictures to `pictures`).
 gtm1::Source native_source(const scene::Model& model, const std::vector<json::Value>& recipes, const json::Value& layer,
-                           const gtm1::MovingParts* moving = nullptr);
+                           const gtm1::MovingParts* moving = nullptr, std::vector<Picture>* pictures = nullptr);
 
 } // namespace gt3r::course

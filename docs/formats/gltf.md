@@ -299,3 +299,14 @@ its own, its triangles in strips of at most 64 vertices a packet (32 with a seco
 moving node keeps its program; the chunks it draws are made from its parts and numbered after
 the others, its draw ops and its flip-books' chunk numbers (first, end and start) moved with
 them. The block draws the same triangles in the same states as the course it came from.
+
+The texture sets come back as they were, except where a texture's picture changed
+(`course::edit_texture_set`): a model texture named for a set's record ("set<blob>_<record>")
+whose picture is not what the record decodes to is made again from the picture, at the record's
+size (each texel the mean of the picture's texels it covers, color weighted by alpha) and in its
+format, its mip levels from the picture as well. An indexed texture gets palettes of its own,
+quantized from the picture (16 or 256 colors), so the textures that shared its old ones keep
+them; palettes no texture reads any longer are dropped with their color animations. A set with a
+changed texture is laid out afresh. A picture bigger than its record is also kept whole as a
+texture pack picture (docs/MODDING.md "Texture packs") under the key of the texture it became,
+so this engine shows it at its full size while the set holds what the PS2 can.

@@ -12,6 +12,7 @@
 #include "formats/model/gltf.h"
 #include "formats/model/gtm1.h"
 #include "formats/model/gtm1_writer.h"
+#include "formats/texture_pack.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -180,4 +181,101 @@ TEST(course_import_round_trip_disc) {
     std::printf("  %zu layers, %zu differ\n", layers, failed);
     CHECK(layers > 0);
     CHECK(failed == 0);
+}
+
+TEST(course_textures_resample_quantize) {
+    // 2 x 2 to 1 x 1: the mean, color weighted by alpha.
+    const std::vector<u32> four = {0xFF0000FFu, 0xFF0000FFu, 0x00FF0000u, 0x00FF0000u};
+    const std::vector<u32> one = course::resample(four, 2, 2, 1, 1);
+    CHECK(one.size() == 1);
+    CHECK((one[0] & 0xFFFFFF) == 0x0000FFu); // the transparent texels give no color
+    CHECK((one[0] >> 24) == 0x80);
+    // Growing: the nearest.
+    const std::vector<u32> grown = course::resample({1, 2}, 2, 1, 4, 2);
+    CHECK(grown == (std::vector<u32>{1, 1, 2, 2, 1, 1, 2, 2}));
+    // As many colors as fit: each as it is.
+    std::vector<u32> few = course::quantize({5, 7, 5, 9}, 16);
+    std::sort(few.begin(), few.end());
+    CHECK(few == (std::vector<u32>{5, 7, 9}));
+    // More: n colors, each near its texels.
+    std::vector<u32> ramp;
+    for (u32 i = 0; i < 256; ++i) ramp.push_back(0xFF000000u | i | i << 8 | i << 16);
+    const std::vector<u32> sixteen = course::quantize(ramp, 16);
+    CHECK(sixteen.size() == 16);
+    for (u32 c : ramp) {
+        u32 best = 255;
+        for (u32 p : sixteen) best = std::min<u32>(best, u32(std::abs(int(c & 0xFF) - int(p & 0xFF))));
+        CHECK(best <= 12);
+    }
+}
+
+TEST(course_import_texture_edit_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    const Volume::Entry* e = disc->volume().find("courses/US/trialmt");
+    CHECK(e);
+    if (!e) return;
+    const Bytes data = disc->volume().read(*e);
+    const Bytes glb = course::export_course_glb(data, "c");
+    GlbNative native;
+    gtm1::MovingParts moving;
+    scene::Model m = load_glb_model(glb, "scenery", 8192, nullptr, &moving, nullptr, &native);
+    // A picture of four colors (as CT16 keeps them), opaque.
+    auto quarters = [](u32 w, u32 h) {
+        std::vector<u32> v(size_t(w) * h);
+        const u32 c[4] = {0xFF0000F8u, 0xFF00F800u, 0xFFF80000u, 0xFFF8F8F8u};
+        for (u32 y = 0; y < h; ++y)
+            for (u32 x = 0; x < w; ++x) v[size_t(y) * w + x] = c[(y * 2 / h) * 2 + x * 2 / w];
+        return v;
+    };
+    // Every texture edited: those of even records at their own size, the odd ones at twice it.
+    std::map<std::string, std::vector<u32>> want;
+    std::vector<std::string> doubled;
+    for (scene::Texture& t : m.textures) {
+        if (t.name.rfind("set", 0) != 0 || t.name.find("_cut") != std::string::npos || t.name.find("_mask") != std::string::npos)
+            continue;
+        const int record = std::stoi(t.name.substr(t.name.find('_') + 1));
+        want[t.name] = quarters(t.width, t.height);
+        if (record % 2 && t.width >= 4 && t.height >= 4) {
+            t.width *= 2, t.height *= 2;
+            doubled.push_back(t.name);
+        }
+        t.rgba = quarters(t.width, t.height);
+    }
+    CHECK(!want.empty());
+    std::vector<course::Picture> pictures;
+    std::array<Bytes, course::kSlotCount> s = course::sections_of(data);
+    s[size_t(course::kSlotScenery)] = gtm1::write_gtm1(course::native_source(m, native.recipes, native.layer, &moving, &pictures));
+    const Bytes rebuilt = course::write_course_file(s);
+    const scene::Model a = layer_model(data, course::kSlotScenery), b = layer_model(rebuilt, course::kSlotScenery);
+    CHECK(a.textures.size() == b.textures.size());
+    size_t edited = 0;
+    for (size_t i = 0; i < a.textures.size() && i < b.textures.size(); ++i) {
+        const scene::Texture& x = a.textures[i];
+        const scene::Texture& y = b.textures[i];
+        CHECK(x.name == y.name && x.width == y.width && x.height == y.height);
+        auto it = want.find(y.name);
+        if (it == want.end()) {
+            if (y.name.find("_cut") == std::string::npos && y.name.find("_mask") == std::string::npos) CHECK(x.rgba == y.rgba);
+            continue;
+        }
+        ++edited;
+        u32 worst = 0;
+        for (size_t k = 0; k < y.rgba.size(); ++k)
+            for (int c = 0; c < 3; ++c)
+                worst = std::max<u32>(worst, u32(std::abs(int(y.rgba[k] >> (8 * c) & 0xFF) - int(it->second[k] >> (8 * c) & 0xFF))));
+        if (worst > 8) std::printf("  %s: off by %u\n", y.name.c_str(), worst);
+        CHECK(worst <= 8);
+    }
+    std::printf("  %zu edited, %zu pictures\n", edited, pictures.size());
+    CHECK(edited == want.size());
+    // A picture for each doubled texture, under the key of the texture it became.
+    CHECK(pictures.size() == doubled.size());
+    for (const course::Picture& p : pictures) {
+        CHECK(std::find(doubled.begin(), doubled.end(), p.texture) != doubled.end());
+        bool found = false;
+        for (const scene::Texture& y : b.textures)
+            found = found || (y.name == p.texture && texture_pack::key_of(y.width, y.height, y.rgba.data()) == p.key);
+        CHECK(found);
+    }
 }
