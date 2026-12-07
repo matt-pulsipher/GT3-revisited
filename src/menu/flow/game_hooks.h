@@ -107,6 +107,7 @@ struct GameRequest {
     // catch-up. The race applies each where its scope rules (game::career_race_laps and the rest).
     int expert_laps_x = 1, expert_wear_x = 0, expert_opponents = 0;
     bool expert_catch_up = true;
+    bool expert_shuffle_grid = false;
     // Championship round (GT mode): 1-based round and round count, 0 = not a championship.
     int champ_round = 0;
     int champ_rounds = 0;

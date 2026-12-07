@@ -144,6 +144,9 @@ struct FieldConfig {
     // (arcade: the random draw).
     bool grid_by_power = false;
     bool grid_hp = false;
+    // Ours (Expert mode > Shuffle grid): the starting order drawn at random (race::shuffle_grid_places), the player at
+    // the 80% place (race::shuffle_player_place). The free practice's grid (grid_slots) still overrides it.
+    bool shuffle_grid = false;
     // Quick race's custom race: each opponent's skill, an event label whose driver overrides it takes in place of the race's
     // ("" or past the list: the race's), and the race without its event's rubber band.
     std::vector<std::string> opponent_skills;

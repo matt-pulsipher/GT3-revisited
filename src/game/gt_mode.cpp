@@ -1857,6 +1857,10 @@ bool career_no_rubber_band(const std::string& mode, bool catch_up) {
     return !catch_up && (mode == "go_race" || mode == "single_race");
 }
 
+bool career_shuffle_grid(const std::string& mode, bool chosen) {
+    return chosen && (mode == "go_race" || mode == "single_race");
+}
+
 bool GtMode::all_races_won() const {
     if (data_->race_codes.empty()) return false;
     for (const std::string& c : data_->race_codes)

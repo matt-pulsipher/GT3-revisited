@@ -305,6 +305,9 @@ int career_wear_x(int event_laps, const std::string& mode, const std::string& co
 int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen);
 // Whether a race runs without its event's rubber band (Catch-up off).
 bool career_no_rubber_band(const std::string& mode, bool catch_up);
+// The grid a race starts on (Shuffle grid): `chosen` on for exactly the races career_no_rubber_band covers (GT Mode and
+// arcade Single Race); every other mode keeps its own grid. A championship draws each round's grid.
+bool career_shuffle_grid(const std::string& mode, bool chosen);
 
 class GtMode {
 public:
