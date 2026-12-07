@@ -12,9 +12,6 @@
 #include <cstring>
 #include <functional>
 #include <map>
-#include <string_view>
-#include <tuple>
-#include <unordered_map>
 #include <optional>
 #include <array>
 #include <cstdlib>
@@ -230,186 +227,6 @@ void unscale(scene::Texture& t, float scale) {
         c = o;
     }
     t.rgba = std::move(v);
-}
-
-// A mesh's exact copy (mesh extras "exact", docs/formats/gltf.md "Exact copies"). Empty `vertices`: none, or
-// malformed.
-struct ExactMesh {
-    std::array<float, 16> transform{};
-    std::vector<scene::Vertex> vertices, key1;
-    std::vector<u32> indices;
-    std::vector<std::pair<u32, u32>> ranges; // per primitive: first index, index count
-    std::vector<std::string> materials;      // per primitive
-};
-
-ExactMesh decode_exact(const Value& x) {
-    ExactMesh e;
-    std::vector<u8> b;
-    if (!x.is_object() || !gltf_state::from_base64(x["data"].string(), b) || b.size() < 80) return e;
-    u32 head[4];
-    std::memcpy(head, b.data(), 16);
-    const u64 n = head[0], keys = head[1] ? 2 : 1, ni = head[2], np = head[3];
-    if (head[1] > 1 || u64(b.size()) != 80 + n * keys * sizeof(scene::Vertex) + ni * 4 + np * 8 || x["materials"].size() != np)
-        return e;
-    const u8* q = b.data() + 16;
-    std::memcpy(e.transform.data(), q, 64), q += 64;
-    std::vector<scene::Vertex> v(static_cast<size_t>(n));
-    std::memcpy(v.data(), q, size_t(n) * sizeof(scene::Vertex)), q += n * sizeof(scene::Vertex);
-    if (keys == 2) {
-        e.key1.resize(size_t(n));
-        std::memcpy(e.key1.data(), q, size_t(n) * sizeof(scene::Vertex)), q += n * sizeof(scene::Vertex);
-    }
-    e.indices.resize(size_t(ni));
-    std::memcpy(e.indices.data(), q, size_t(ni) * 4), q += ni * 4;
-    for (u32 i : e.indices)
-        if (i >= n) return {};
-    for (u64 k = 0; k < np; ++k, q += 8) {
-        u32 r[2];
-        std::memcpy(r, q, 8);
-        if (u64(r[0]) + r[1] > ni || r[1] % 3) return {};
-        e.ranges.emplace_back(r[0], r[1]);
-        e.materials.push_back(x["materials"][size_t(k)].string());
-    }
-    e.vertices = std::move(v);
-    return e;
-}
-
-// True when glTF mesh `gm` still draws exact copy `e`'s triangles: per material (by name) the same triangles,
-// positions bit for bit (and a moving part's second key frame's), texture coordinates within float rounding, and
-// at each place the same colors within 2/255. (A 3D program may start a triangle at another corner, merge and
-// split primitives and vertices, drop the colors' alpha and recompute normals; it may also hand the colors of
-// triangles drawn in one place to one another.)
-bool exact_matches(const Glb& g, const Value& gm, const ExactMesh& e) {
-    struct Corner {
-        float pos[3], uv[2], col[3], key1[3];
-    };
-    struct Tri {
-        Corner c[3];
-        bool used = false;
-    };
-    auto z = [](float f) { return f + 0.0f; }; // (-0 as 0)
-    // Corners in the rotation whose positions come first in order.
-    auto canonical = [&](Corner* c) {
-        auto seq = [&](int r) {
-            std::array<float, 9> s;
-            for (int k = 0; k < 3; ++k)
-                for (int j = 0; j < 3; ++j) s[size_t(k * 3 + j)] = z(c[(r + k) % 3].pos[j]);
-            return s;
-        };
-        int best = 0;
-        for (int r = 1; r < 3; ++r)
-            if (seq(r) < seq(best)) best = r;
-        std::rotate(c, c + best, c + 3);
-    };
-    auto place = [&](const Tri& t) {
-        std::string k(36, '\0');
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 3; ++j) {
-                const float f = z(t.c[i].pos[j]);
-                std::memcpy(&k[size_t(i * 12 + j * 4)], &f, 4);
-            }
-        return k;
-    };
-    auto near = [](float a, float b, float tol) { return std::fabs(a - b) <= tol * std::max(1.0f, std::fabs(a)); };
-    const bool has_key1 = !e.key1.empty();
-
-    std::vector<Tri> ours;
-    std::vector<std::string> our_mat;
-    for (size_t pi = 0; pi < e.ranges.size(); ++pi)
-        for (u32 i = 0; i < e.ranges[pi].second; i += 3) {
-            Tri t;
-            for (int k = 0; k < 3; ++k) {
-                const u32 vi = e.indices[e.ranges[pi].first + i + u32(k)];
-                const scene::Vertex& v = e.vertices[vi];
-                Corner& c = t.c[k];
-                c.pos[0] = -v.pos[0], c.pos[1] = v.pos[1], c.pos[2] = -v.pos[2];
-                c.uv[0] = v.uv[0], c.uv[1] = v.uv[1];
-                for (int j = 0; j < 3; ++j) c.col[j] = float((v.color >> (8 * j)) & 0xFF) / 255.0f;
-                const scene::Vertex& w = has_key1 ? e.key1[vi] : v;
-                c.key1[0] = -w.pos[0], c.key1[1] = w.pos[1], c.key1[2] = -w.pos[2];
-            }
-            canonical(t.c);
-            ours.push_back(t), our_mat.push_back(e.materials[pi]);
-        }
-    std::unordered_map<std::string, std::vector<size_t>> by_key; // material + place -> our triangles
-    for (size_t i = 0; i < ours.size(); ++i) by_key[our_mat[i] + '\0' + place(ours[i])].push_back(i);
-
-    std::vector<Tri> theirs;
-    for (const Value& prim : gm["primitives"].items()) {
-        if ((prim.has("mode") ? prim["mode"].integer() : 4) != 4) return false;
-        const Value& attrs = prim["attributes"];
-        if (!attrs.has("POSITION") || !prim.has("indices")) return false;
-        const std::string mat = g.doc["materials"][size_t(prim["material"].integer(-1))]["name"].string();
-        const Glb::Accessor pos = g.accessor(attrs["POSITION"].integer());
-        std::optional<Glb::Accessor> uv, col, k1;
-        if (attrs.has("TEXCOORD_0")) uv = g.accessor(attrs["TEXCOORD_0"].integer());
-        if (attrs.has("COLOR_0")) col = g.accessor(attrs["COLOR_0"].integer());
-        if (attrs.has("_KEY1_POSITION")) {
-            if (!has_key1) return false;
-            k1 = g.accessor(attrs["_KEY1_POSITION"].integer());
-        }
-        const Glb::Accessor ia = g.accessor(prim["indices"].integer());
-        if (ia.count % 3) return false;
-        for (size_t i = 0; i < ia.count; i += 3) {
-            Tri t;
-            for (int k = 0; k < 3; ++k) {
-                const u32 vi = ia.index(i + size_t(k));
-                if (vi >= pos.count || (uv && vi >= uv->count) || (col && vi >= col->count) || (k1 && vi >= k1->count)) return false;
-                Corner& c = t.c[k];
-                for (int j = 0; j < 3; ++j) c.pos[j] = pos.get(vi, size_t(j));
-                c.uv[0] = uv ? uv->get(vi, 0) : 0, c.uv[1] = uv ? uv->get(vi, 1) : 0;
-                for (int j = 0; j < 3; ++j) c.col[j] = col ? col->get(vi, size_t(j)) : 1.0f;
-                for (int j = 0; j < 3; ++j) c.key1[j] = k1 ? k1->get(vi, size_t(j)) : 0;
-            }
-            canonical(t.c);
-            auto it = by_key.find(mat + '\0' + place(t));
-            if (it == by_key.end()) return false;
-            bool found = false;
-            for (size_t oi : it->second) {
-                Tri& o = ours[oi];
-                if (o.used) continue;
-                bool same = true;
-                for (int k = 0; k < 3 && same; ++k) {
-                    same = near(o.c[k].uv[0], t.c[k].uv[0], 1e-5f) && near(o.c[k].uv[1], t.c[k].uv[1], 1e-5f);
-                    for (int j = 0; j < 3 && same && k1; ++j) same = z(o.c[k].key1[j]) == z(t.c[k].key1[j]);
-                }
-                if (!same) continue;
-                o.used = found = true;
-                break;
-            }
-            if (!found) return false;
-            theirs.push_back(t);
-        }
-    }
-    if (theirs.size() != ours.size()) return false;
-    // Colors: at each place (its corners in either winding), every one of their triangles has the colors of one of
-    // ours there, corner by corner, or is white (Blender's exporter, by default, writes white for the colors of a
-    // material whose shader it finds not using them).
-    auto unwound = [&](Tri t) {
-        std::sort(t.c, t.c + 3, [&](const Corner& a, const Corner& b) {
-            return std::make_tuple(z(a.pos[0]), z(a.pos[1]), z(a.pos[2])) < std::make_tuple(z(b.pos[0]), z(b.pos[1]), z(b.pos[2]));
-        });
-        return t;
-    };
-    std::unordered_map<std::string, std::vector<size_t>> at_place;
-    for (Tri& o : ours) o = unwound(o);
-    for (size_t i = 0; i < ours.size(); ++i) at_place[place(ours[i])].push_back(i);
-    for (const Tri& their : theirs) {
-        const Tri t = unwound(their);
-        bool found = true;
-        for (int k = 0; k < 3 && found; ++k)
-            for (int j = 0; j < 3 && found; ++j) found = t.c[k].col[j] >= 1.0f - 2.0f / 255.0f;
-        if (!found)
-            for (size_t oi : at_place[place(t)]) {
-                const Tri& o = ours[oi];
-                bool same = true;
-                for (int k = 0; k < 3 && same; ++k)
-                    for (int j = 0; j < 3 && same; ++j) same = std::fabs(o.c[k].col[j] - t.c[k].col[j]) <= 2.0f / 255.0f;
-                if ((found = same)) break;
-            }
-        if (!found) return false;
-    }
-    return true;
 }
 
 // The layer a root node holds (export_glb_layers), "" for none.
@@ -907,8 +724,6 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
         return idx;
     };
 
-    std::map<std::string, int> material_named;
-    for (size_t i = 0; i < g.doc["materials"].size(); ++i) material_named.emplace(g.doc["materials"][i]["name"].string(), int(i));
     // A primitive's draw state and texture from its material (and its surface).
     auto finish = [&](const Value& mat, scene::Primitive& p, scene::Mesh& mesh, bool want_surfaces) {
         const Value& pbr = mat["pbrMetallicRoughness"];
@@ -936,25 +751,9 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
         }
     };
 
-    // A glTF mesh's triangles into `mesh` (and a moving part's key frame 1 into `key1`): its exact copy while the
-    // triangles are still that copy's (then true, and the copy's transform in `exact_transform`).
-    auto read_mesh = [&](const Value& gm, scene::Mesh& mesh, std::vector<scene::Vertex>* key1, bool want_surfaces,
-                         std::array<float, 16>* exact_transform) -> bool {
+    // A glTF mesh's triangles into `mesh` (and a moving part's key frame 1 into `key1`).
+    auto read_mesh = [&](const Value& gm, scene::Mesh& mesh, std::vector<scene::Vertex>* key1, bool want_surfaces) {
             if (want_surfaces) surfaces->emplace_back();
-            if (const Value& x = gm["extras"]["gt3r"]["exact"]; x.is_object()) {
-                ExactMesh e = decode_exact(x);
-                if (!e.vertices.empty() && exact_matches(g, gm, e)) {
-                    mesh.vertices = e.vertices, mesh.indices = e.indices;
-                    if (key1) *key1 = e.key1.empty() ? e.vertices : e.key1;
-                    for (size_t i = 0; i < e.ranges.size(); ++i) {
-                        scene::Primitive p;
-                        p.first_index = e.ranges[i].first, p.index_count = e.ranges[i].second;
-                        finish(g.doc["materials"][size_t(material_named.at(e.materials[i]))], p, mesh, want_surfaces);
-                    }
-                    if (exact_transform) *exact_transform = e.transform;
-                    return true;
-                }
-            }
             std::map<std::array<int, 4>, u32> base_of; // attribute accessors -> first vertex
             for (const Value& prim : gm["primitives"].items()) {
                 if ((prim.has("mode") ? prim["mode"].integer() : 4) != 4) continue;
@@ -1027,7 +826,6 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                 p.index_count = u32(mesh.indices.size()) - p.first_index;
                 finish(mat, p, mesh, want_surfaces);
             }
-            return false;
     };
     std::function<void(int, const Mat4&, int, int)> visit = [&](int n, const Mat4& parent, int lod, int depth) {
         if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
@@ -1044,19 +842,13 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
             const Value& x = node["extras"]["gt3r"];
             mesh.lod = x.has("lod") ? x["lod"].integer(0) : lod;
             mesh.node = x["node"].integer(-1);
-            std::array<float, 16> exact{};
-            const bool same = read_mesh(g.doc["meshes"][size_t(node["mesh"].integer())], mesh, nullptr, surfaces != nullptr, &exact);
-            std::array<float, 16> turned; // R W R: back into GT3's axes
-            for (int c = 0; c < 4; ++c)
-                for (int r = 0; r < 4; ++r) {
-                    const float t[4] = {-1, 1, -1, 1};
-                    turned[size_t(c * 4 + r)] = world.m[c * 4 + r] * t[r] * t[c];
-                }
-            bool moved = !same;
-            for (size_t i = 0; i < 16 && !moved; ++i)
-                moved = std::fabs(turned[i] - exact[i]) > 1e-5f * std::max(1.0f, std::fabs(exact[i]));
-            if (!moved) mesh.transform = exact; // (as it was, bit for bit)
-            else if (std::memcmp(world.m, Mat4{}.m, sizeof world.m) != 0) mesh.transform = turned; // (the identity as it is: turned, its 0s would be -0s)
+            if (std::memcmp(world.m, Mat4{}.m, sizeof world.m) != 0) // (the identity as it is: turned, its 0s would be -0s)
+                for (int c = 0; c < 4; ++c) // R W R: back into GT3's axes
+                    for (int r = 0; r < 4; ++r) {
+                        const float t[4] = {-1, 1, -1, 1};
+                        mesh.transform[size_t(c * 4 + r)] = world.m[c * 4 + r] * t[r] * t[c];
+                    }
+            read_mesh(g.doc["meshes"][size_t(node["mesh"].integer())], mesh, nullptr, surfaces != nullptr);
             model.meshes.push_back(std::move(mesh));
         }
         for (const Value& c : node["children"].items()) visit(c.integer(), world, lod, depth + 1);
@@ -1093,21 +885,15 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                     d.animator = dx["animator"].integer(-1);
                     if (d.animator >= int(mp.animators.size())) throw FormatError("glTF: a moving part's animator is missing");
                     d.has_matrix = dx["placed"].boolean();
-                    if (d.has_matrix) { // the node's transform; as it was, bit for bit, while still that (none: the identity)
+                    // The node's matrix, or its translation, rotation and scale (as a 3D program writes it). None: the
+                    // identity, as it is.
+                    if (d.has_matrix && (dv.has("matrix") || dv.has("translation") || dv.has("rotation") || dv.has("scale"))) {
                         const Mat4 m = node_matrix(dv);
-                        std::array<float, 16> turned, exact;
                         for (int c = 0; c < 4; ++c)
                             for (int r = 0; r < 4; ++r) {
                                 const float t[4] = {-1, 1, -1, 1};
-                                turned[size_t(c * 4 + r)] = m.m[c * 4 + r] * t[r] * t[c];
+                                d.matrix[size_t(c * 4 + r)] = m.m[c * 4 + r] * t[r] * t[c];
                             }
-                        std::vector<u8> eb;
-                        bool same = gltf_state::from_base64(dx["exactMatrix"].string(), eb) && eb.size() == 64;
-                        if (same) std::memcpy(exact.data(), eb.data(), 64);
-                        for (size_t i = 0; i < 16 && same; ++i)
-                            same = std::fabs(turned[i] - exact[i]) <= 1e-5f * std::max(1.0f, std::fabs(exact[i]));
-                        if (same) d.matrix = exact;
-                        else if (dv.has("matrix") || dv.has("translation") || dv.has("rotation") || dv.has("scale")) d.matrix = turned;
                     }
                     d.morph = float(dx["morph"].number(0));
                     d.base = u32(dx["base"].integer(0));
@@ -1118,7 +904,7 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                         if (!holder.has("mesh") || j >= d.pieces.size()) return;
                         scene::Mesh pm;
                         std::vector<scene::Vertex> key1;
-                        read_mesh(g.doc["meshes"][size_t(holder["mesh"].integer())], pm, &key1, false, nullptr);
+                        read_mesh(g.doc["meshes"][size_t(holder["mesh"].integer())], pm, &key1, false);
                         gtm1::MovingParts::Piece& pc = d.pieces[j];
                         pc.key0 = std::move(pm.vertices), pc.key1 = std::move(key1);
                         pc.indices = std::move(pm.indices), pc.primitives = std::move(pm.primitives);

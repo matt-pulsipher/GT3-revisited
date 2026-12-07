@@ -12,13 +12,19 @@ this on every course file of the disc. A
 Properties** ticked in the glTF export dialog (and a moving part's second key frame only with
 **Data > Mesh > Attributes**). Without it the file keeps what glTF itself holds
 (geometry, UVs, vertex colors, textures, alpha mode and cutoff, double-sided, unlit), and the
-rest of the draw state falls back to glTF's meaning (see "Files without the extras"). With it,
-a course opened in Blender and exported again reads back exactly as the file Blender opened,
-apart from what was edited there (see "Exact copies"); checked with Blender 5.2 on Trial
-Mountain, every layer, its moving parts, color animations and other sections. **Data > Mesh >
-Use Vertex Color: Active** keeps the vertex colors: with the default (Material), Blender writes
-white for those of many materials, which an untouched mesh's exact copy restores but an edited
-mesh keeps.
+rest of the draw state falls back to glTF's meaning (see "Files without the extras").
+
+### Through Blender
+
+Opened in Blender 5.2 and exported again with **Include > Custom Properties**, **Data > Mesh >
+Attributes** and **Data > Mesh > Use Vertex Color: Active**, a course reads back with the same
+triangles, draw state and textures; checked on Trial Mountain (every layer, about 105,000
+triangles): no triangle lost or changed, vertex colors and their alpha within 2 / 255, the same
+normals and texture coordinates, and wherever two passes draw in one place, the same one first.
+What Blender changes is how the meshes are laid out: it merges the primitives that share a
+material, splits and reorders vertices, and starts triangles at other corners. With the
+default **Use Vertex Color** (Material), Blender writes white or drops the alpha for many
+surfaces' colors (about a fifth of Trial Mountain's triangles), and the course reads back so.
 
 ## Axes and geometry
 
@@ -35,29 +41,6 @@ mesh keeps.
 - COLOR_0 holds the vertex color bytes as they are, alpha included. A primitive flagged
   `vertexColor2x` (below) counts 0x80 as 1.0 (the GS's texel × color >> 7); every other one
   counts 0xFF as 1.0.
-
-### Exact copies
-
-A 3D program rewrites a mesh as it holds it: Blender starts triangles at other corners, merges
-the primitives that share a material and splits vertices, keeps colors as floats without alpha,
-recomputes normals, and may hand the colors of triangles drawn in one place (a surface and the
-passes drawn over it) to one another. So each mesh's extras `gt3r.exact` hold the mesh as the
-model holds it: `data` (base64: vertex count, whether a second key frame follows, index count,
-primitive count (4 × u32); the node's transform (16 floats); the vertices (position, normal, UV
-as floats, color as 4 bytes); a moving part's second key frame the same way; the primitives'
-indices (u32), one primitive after another; per primitive its first index and index count
-(2 × u32)) and `materials` (per primitive its material's name).
-
-Reading back, the copy is the mesh while the mesh still draws its triangles: per material (by
-name) the same triangles, positions bit for bit (a moving part's second key frame's too),
-texture coordinates within float rounding, and at each place (its corners, in either winding)
-the colors of one of the copy's triangles there within 2 / 255, or white.
-Then the vertices, indices and primitives are the copy's, each primitive's draw state comes
-from its material as the file has it (an edited material takes effect), and the node's
-transform is the copy's while the node's is the same within float rounding. A mesh whose
-triangles changed (a vertex moved, a triangle added or deleted, its material swapped, a color
-painted) reads as the file holds it. A moving part's draw keeps its transform the same way
-(draw extras `exactMatrix`, base64).
 
 ## Textures
 

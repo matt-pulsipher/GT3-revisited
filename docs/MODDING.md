@@ -269,10 +269,9 @@ In Blender's glTF export, tick **Include > Custom Properties** (or the draw sett
 course's other sections are lost and the materials fall back to what glTF itself says) and
 **Data > Mesh > Attributes** (the moving parts' second key frames), and set **Data > Mesh > Use
 Vertex Color** to **Active** (otherwise Blender writes white for many surfaces' vertex colors).
-Opened and exported again that way, the course reads back exactly as it was, apart from what
-you changed: a mesh you did not touch comes back as the game had it even though Blender
-rewrites its vertices, and a mesh you edited (moved, added or deleted geometry, painted vertex
-colors, another material) comes back as you left it. Texture wrap and filter settings come
+Opened and exported again that way, the course reads back as it was apart from what you
+changed: the same triangles, colors, textures and draw settings (Blender only lays the
+meshes out differently). Texture wrap and filter settings come
 from the course's custom properties (`textures` on each layer), since Blender does not keep
 them.
 

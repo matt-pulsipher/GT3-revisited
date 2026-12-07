@@ -281,58 +281,30 @@ TEST(gltf_round_trip_every_field) {
     CHECK(export_glb(back, everything()) == glb);
 }
 
-// A layer as a 3D program writes it back (each triangle started at another corner, the colors' alpha dropped,
-// the normals recomputed) reads back as its meshes' exact copies; a mesh with a vertex moved reads as the file holds
-// it, the others still exactly.
-TEST(gltf_exact_copies) {
-    const scene::Model m = every_field();
-    Bytes glb = export_glb_layers({{&m, "scenery"}}, everything());
+// A layer's textures as a 3D program needs them: image names unique and without dots (it would take what follows
+// a dot for a file extension), and the picture of a texture no material draws in the layer's list (it drops those
+// images). Read back, each texture is the model's.
+TEST(gltf_layer_textures) {
+    scene::Model m = every_field();
+    m.textures[0].name = "dim.0";
+    m.textures.push_back(texture("unused.1", 2, 2, 0xFF));
+    m.textures.push_back(texture("unused.1", 2, 2, 0x20)); // (a second of the same name)
+    m.textures.back().clamp_u = true;
+    const Bytes glb = export_glb_layers({{&m, "scenery"}}, everything());
     const json::Value doc = json::Value::parse(json_of(glb));
-    const size_t bin = 20 + rd32(glb, 12) + 8;
-    auto data = [&](int accessor) {
-        const json::Value& a = doc["accessors"][size_t(accessor)];
-        const json::Value& v = doc["bufferViews"][size_t(a["bufferView"].integer())];
-        return glb.data() + bin + size_t(v["byteOffset"].integer(0)) + size_t(a["byteOffset"].integer(0));
-    };
-    auto count = [&](int accessor) { return size_t(doc["accessors"][size_t(accessor)]["count"].integer()); };
-    std::set<int> done;
-    for (const json::Value& mesh : doc["meshes"].items())
-        for (const json::Value& p : mesh["primitives"].items()) {
-            u8* ix = data(p["indices"].integer());
-            for (size_t t = 0; t + 3 <= count(p["indices"].integer()); t += 3) { // (a, b, c) -> (b, c, a)
-                u32 c[3];
-                std::memcpy(c, ix + t * 4, 12);
-                const u32 r[3] = {c[1], c[2], c[0]};
-                std::memcpy(ix + t * 4, r, 12);
-            }
-            const json::Value& at = p["attributes"];
-            if (done.insert(at["COLOR_0"].integer()).second)
-                for (size_t i = 0; i < count(at["COLOR_0"].integer()); ++i) data(at["COLOR_0"].integer())[i * 4 + 3] = 0xFF;
-            if (at.has("NORMAL") && done.insert(at["NORMAL"].integer()).second)
-                std::memset(data(at["NORMAL"].integer()), 0, count(at["NORMAL"].integer()) * 12);
-        }
+    std::set<std::string> names;
+    for (const json::Value& im : doc["images"].items()) {
+        CHECK(im["name"].string().find('.') == std::string::npos);
+        CHECK(names.insert(im["name"].string()).second);
+    }
+    const json::Value& list = doc["nodes"][size_t(doc["scenes"][0]["nodes"][0].integer())]["extras"]["gt3r"]["textures"];
+    CHECK(list.size() == m.textures.size());
+    CHECK(list[0]["name"].string() == "dim.0" && list[0]["image"].string() == "dim_0" && list[0]["seen"].string() == "dim_0 seen");
+    CHECK(!list[0].has("png"));
+    CHECK(list[list.size() - 1]["png"].string().size() > 0 && list[list.size() - 1]["clampU"].boolean());
     const std::string d = model_diff(m, load_glb_model(glb, "scenery"));
     if (!d.empty()) std::printf("  differs: %s\n", d.c_str());
     CHECK(d.empty());
-    // A vertex of mesh 0's first triangle moved up 1 m.
-    const json::Value& p0 = doc["meshes"][0]["primitives"][0];
-    u32 v0;
-    std::memcpy(&v0, data(p0["indices"].integer()), 4);
-    float y;
-    u8* py = data(p0["attributes"]["POSITION"].integer()) + v0 * 12 + 4;
-    std::memcpy(&y, py, 4);
-    y += 1;
-    std::memcpy(py, &y, 4);
-    const scene::Model back = load_glb_model(glb, "scenery");
-    CHECK(back.meshes.size() == m.meshes.size());
-    bool moved = false;
-    for (const scene::Vertex& v : back.meshes[0].vertices) moved |= v.pos[1] == y;
-    CHECK(moved);
-    for (size_t i = 1; i < back.meshes.size() && i < m.meshes.size(); ++i) {
-        scene::Model a, b;
-        a.meshes = {m.meshes[i]}, b.meshes = {back.meshes[i]};
-        CHECK(model_diff(a, b).empty());
-    }
 }
 
 // The dim texture drawn by a kVertexColor2x primitive is written as seen (x 255/128), and the vertex colours as
