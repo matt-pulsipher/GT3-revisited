@@ -277,8 +277,34 @@ struct NewCarAids {
 };
 void set_new_car_aids(NewCarAids a);
 NewCarAids new_car_aids();
+// Expert mode (ours: Settings > General > Expert mode, [game] expert_mode = on; default off): while on, GT Mode
+// shows each game's Expert settings (GameState::expert) and its races run by them; off, every game plays as the
+// original, its Expert settings kept in its save but not used. The game layer keeps the switch because it cannot
+// read the config: app start and the settings page set it.
+void set_expert_mode(bool on);
+bool expert_mode();
+// A [game] expert_mode value: "on" (any case, spaces around ignored) is on, anything else off.
+bool parse_expert_mode(std::string_view value);
+// A game's Expert settings as its races use them: GameState::expert while Expert mode is on, else the defaults.
+ExpertRules active_expert_rules(const GameState& s);
 // A [game] new_car_asm / new_car_tcs value: "off" (any case) is off, anything else stock.
 bool parse_new_car_aid_off(std::string_view value);
+// Expert mode's rules by race (ours: Settings > General > Expert mode). They rule GT Mode's career races ("go_race":
+// series, championships, rally, endurance and mod events) and arcade Single Race ("single_race" on an arcade event,
+// A????000?); licenses, machine tests, time trials and 2P battles run as "go_license"/"go_machine_test"/
+// "time_trial"/"two_player_battle" and keep their event's rules. The request carries the rules only from GT Mode's and
+// the arcade menu's races (GameRequest::expert_*), so Quick race's races keep theirs.
+// The laps a race runs (Race length): the event's laps multiplied, never endurance's (GtMode::code_league "end").
+int career_race_laps(int event_laps, const std::string& mode, const std::string& code, int laps_x);
+// The tire wear multiplier the race runs with (Tire wear): wear_x on exactly the races career_race_laps multiplies,
+// else 0 (the event's own).
+int career_wear_x(int event_laps, const std::string& mode, const std::string& code, int wear_x);
+// The opponents a race runs (Opponents): exactly `chosen`, and on GT Mode's Preview ("go_preview": the field the race
+// will have); dirt races (GT Mode's rally, arcade dirt) keep their event field; else `event_opponents`. Counts are
+// opponents: a 6-car event has 5.
+int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen);
+// Whether a race runs without its event's rubber band (Catch-up off).
+bool career_no_rubber_band(const std::string& mode, bool catch_up);
 
 class GtMode {
 public:
@@ -437,12 +463,12 @@ public:
     std::vector<int> points_table(const std::string& code) const;
     // Opponents of the current championship (car variant labels).
     const std::vector<std::string>& championship_field() const { return state_.championship.entrants; }
-    // Random opponents for a race (the original's pool draw, gt_mode §20.4), cars - 1 of them. `paints`
-    // (optional) gets each one's paint as its pool entry gives it (+0x110: the car build gives the car
-    // drawn from an entry that entry's colour), an index into the car's colours, -1 = drawn at the race
-    // start; left empty when no entry gives one of its car's colours.
-    std::vector<std::string> pick_opponents(const std::string& code, GameRandom& rng = race_info_random(),
-                                            std::vector<int>* paints = nullptr);
+    // Random opponents for a race (the original's pool draw, gt_mode §20.4): the event's cars - 1, or
+    // exactly the game's Expert mode Opponents where career_opponents rules (ours: active_expert_rules). `paints` (optional) gets each one's paint as its pool entry gives it (+0x110:
+    // the car build gives the car drawn from an entry that entry's colour), an index into the car's
+    // colours, -1 = drawn at the race start; left empty when no entry gives one of its car's colours.
+    std::vector<std::string> pick_opponents(const std::string& code, const std::string& mode,
+                                            GameRandom& rng = race_info_random(), std::vector<int>* paints = nullptr);
     // The pool paints of opponents drawn earlier (a championship's field in its first round): each
     // label's first entry not yet matched (a repeat of a car: its first entry's). Empty when no entry
     // gives a paint.

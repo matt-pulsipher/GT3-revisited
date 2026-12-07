@@ -146,6 +146,7 @@ struct MenuState {
     std::optional<GameRequest> last_request;
     std::string free_run_course;
     bool round_pending = false;
+    bool open_expert = false; // (ours) the Expert panel asked for the Expert settings (GameFlow::take_expert_settings)
     size_t attract_index = 0;
     // Presentations (presentations.cpp): queued, the one being shown, its frame, and a serial
     // bumped for every presentation shown.
@@ -399,6 +400,15 @@ int garage_tap(MenuController& ctl, float x, float y);
 
 // --- extra_draws.cpp
 void extra_draws(const MenuController& ctl, std::vector<menu::ElementDraw>& out);
+// Expert mode (ours): whether the page shows the Expert panel (a race's entry page while Expert mode is on); the
+// panel's line for the race the entry runs (`picked`, or the championship's next round); a tap on it or Select opens
+// the Expert settings (MenuState::open_expert; the tap returns 1 when it took the point).
+bool expert_panel_shown(const MenuController& ctl);
+std::string expert_panel_text(const GtMode& gt, const std::string& picked);
+int expert_panel_tap(MenuController& ctl, float x, float y);
+// Arcade Single Race's panel line (its class page; `dirt`: the field stays the event's); empty: Expert mode off.
+std::string arcade_expert_text(bool dirt);
+void expert_panel_key(MenuController& ctl, menu::flow::MenuKeys pressed);
 
 // --- arcade.cpp: the arcade menus' game data and results.
 void on_arcade_result(const GameResult& r);

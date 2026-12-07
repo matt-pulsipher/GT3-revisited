@@ -508,9 +508,73 @@ void patch_dealer_layout(const menu::flow::FileReader& read, int pmb, MenuScene&
         if (a.image) a.image->image = image;
 }
 
+// Mod courses on GT Mode's race pages: their hidden art for each course is a tile "<course>" and its name "<course>_doc"
+// (gt_mode_menu widget_art.cpp, extra_draws.cpp). Each mod course gets a copy of a disc course's pair.
+void patch_course_layout(const menu::flow::FileReader& read, MenuScene& scene) {
+    const data::CarDatabase* db = database(read);
+    if (!db || db->mod_courses().empty()) return;
+    std::map<std::string, int> icons; // one scene image for all pages
+    for (Page& pg : scene.mutable_file().pages) {
+        if (!starts(pg.name, "r/")) continue;
+        Layer* hidden = find_layer(pg, "hidden");
+        if (!hidden) continue;
+        const Element *tile = nullptr, *doc = nullptr;
+        for (const Element& d : hidden->elements) {
+            if (!d.text || d.name.size() < 5 || d.name.compare(d.name.size() - 4, 4, "_doc") != 0) continue;
+            for (const Element& t : hidden->elements)
+                if (t.image && d.name == t.name + "_doc") tile = &t, doc = &d;
+            if (tile) break;
+        }
+        if (!tile) continue;
+        const Element tile_from = *tile, doc_from = *doc;
+        for (const data::ModCourse& c : db->mod_courses()) {
+            if (!icons.count(c.label)) icons[c.label] = add_picture(scene, c.icon);
+            if (icons[c.label] >= 0) {
+                Element t = tile_from;
+                t.name = c.label;
+                set_picture(t, icons[c.label]);
+                hidden->elements.push_back(std::move(t));
+            }
+            Element d = doc_from;
+            d.name = c.label + "_doc";
+            set_text(d, c.name);
+            hidden->elements.push_back(std::move(d));
+        }
+    }
+}
+
+// Mod courses' art with the arcade course page's, where our own course pickers find it (app/online_pickers.cpp). Without
+// a "<course>_doc" the arcade's own strip does not list them.
+void add_course_art(MenuScene& scene, Page& pg, const data::CarDatabase& db) {
+    Layer* hidden = find_layer(pg, "hidden");
+    if (!hidden) return;
+    const auto from = std::find_if(hidden->elements.begin(), hidden->elements.end(), [](const Element& e) { return e.image.has_value(); });
+    if (from == hidden->elements.end()) return;
+    const Element base = *from;
+    auto add = [&](const std::string& name, const std::string& path) {
+        const int image = add_picture(scene, path);
+        if (image < 0) return;
+        Element e = base;
+        e.name = name;
+        e.image->uv = {0, 0, 1, 0, 1, 1, 0, 1};
+        e.w = float(scene.images()[size_t(image)].width), e.h = float(scene.images()[size_t(image)].height);
+        set_picture(e, image);
+        hidden->elements.push_back(std::move(e));
+    };
+    for (const data::ModCourse& c : db.mod_courses()) {
+        add(c.label + "_mini", c.icon);
+        add(c.label + "_logo", c.logo);
+        add(c.label, c.map);
+    }
+}
+
 void patch_arcade_layout(const menu::flow::FileReader& read, MenuScene& scene) {
     const data::CarDatabase* db = database(read);
-    if (!db || db->mod_cars().empty()) return;
+    if (!db) return;
+    if (!db->mod_courses().empty())
+        for (Page& pg : scene.mutable_file().pages)
+            if (pg.name == "ar/select_course") add_course_art(scene, pg, *db);
+    if (db->mod_cars().empty()) return;
     for (Page& pg : scene.mutable_file().pages)
         if (pg.name == "ar/select_car" || pg.name == "ar/select_car_2p") add_arcade_icons(scene, pg, *db);
 }
@@ -536,6 +600,7 @@ void install_mod_menu_patches() {
         if (set == "gt_mode") {
             patch_dealer_layout(read, pmb, scene);
             patch_gt_layout(read, scene, &gt_flow());
+            patch_course_layout(read, scene); // before the events' pages, which are copies of the disc's
             patch_event_layout(read, scene, gt_flow());
             patch_wheel_layout(read, scene, gt_flow());
         }

@@ -12,6 +12,7 @@
 
 #include "net/protocol.h"
 #include "race/field.h"
+#include "sim/exact/race_inputs.h"
 #include "sim/exact/tick.h"
 
 #include <map>
@@ -33,6 +34,11 @@ namespace gt3r::race {
 // refuses). cfg.exact must be set.
 std::unique_ptr<RaceField> make_exact_field(const RaceTrack& track, const data::CarDatabase& db, const FieldConfig& cfg,
                                             std::string* error = nullptr);
+// Tire wear x (ours: Expert mode > Tire wear): `rules` with its wear curve compressed to
+// 1/x of its wear units (tyres degrade x times faster; x == 1 keeps a present curve as it is); when the block has no
+// wear (max byte 0), the standard curve (physics §8.1: every disc race with wear has the same bytes) is taken from
+// `db` (an endurance race's, else any with wear) and compressed the same way. No donor: unchanged, with a warning.
+void apply_wear_x(sim::exact::RaceConfig& rules, int wear_x, const data::CarDatabase& db);
 // Each car's spark points (ExactFieldOptions::spark_points) for the cars with these labels (database, variant or arcade
 // labels: the base car's model); empty without a source.
 std::vector<std::vector<sim::exact::SparkPoint>> exact_spark_points(

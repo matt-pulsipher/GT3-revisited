@@ -118,6 +118,8 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
             if (name.size() > 4 && to_lower(name.substr(name.size() - 4)) == ".ini") mod.cars.push_back(root + "/cars/" + name);
         for (const std::string& name : list_host_dir(root + "/makers"))
             if (name.size() > 4 && to_lower(name.substr(name.size() - 4)) == ".ini") mod.makers.push_back(root + "/makers/" + name);
+        for (const std::string& name : list_host_dir(root + "/courses"))
+            if (name.size() > 4 && to_lower(name.substr(name.size() - 4)) == ".ini") mod.courses.push_back(root + "/courses/" + name);
         for (const std::string& name : list_host_dir(root + "/events"))
             if (name.size() > 4 && to_lower(name.substr(name.size() - 4)) == ".ini") mod.events.push_back(root + "/events/" + name);
         for (const std::string& name : list_host_dir(root + "/liveries")) {
@@ -226,6 +228,7 @@ std::optional<Bytes> Vfs::read(const std::string& path) const {
             if (m.active()) {
                 for (const std::string& f : m.makers) text += m.id + "\t" + f + "\n"; // makers first
                 for (const std::string& f : m.cars) text += m.id + "\t" + f + "\n";
+                for (const std::string& f : m.courses) text += m.id + "\t" + f + "\n";
                 for (const std::string& f : m.events) text += m.id + "\t" + f + "\n";
             }
         return Bytes(text.begin(), text.end());

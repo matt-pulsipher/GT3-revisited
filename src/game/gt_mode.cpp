@@ -796,11 +796,33 @@ std::optional<GarageCar> GtMode::make_car(const std::string& car) const {
 
 namespace {
 NewCarAids g_new_car_aids;
+bool g_expert_mode = false;
 } // namespace
 
 void set_new_car_aids(NewCarAids a) { g_new_car_aids = a; }
 
 NewCarAids new_car_aids() { return g_new_car_aids; }
+
+void set_expert_mode(bool on) { g_expert_mode = on; }
+
+bool expert_mode() { return g_expert_mode; }
+
+bool parse_expert_mode(std::string_view value) {
+    std::string v;
+    for (char ch : value)
+        if (!std::isspace(static_cast<unsigned char>(ch))) v += char(std::tolower(static_cast<unsigned char>(ch)));
+    return v == "on";
+}
+
+ExpertRules active_expert_rules(const GameState& s) { return g_expert_mode ? s.expert.valid() : ExpertRules{}; }
+
+ExpertRules ExpertRules::valid() const {
+    ExpertRules r = *this;
+    r.laps_x = laps_x >= 8 ? 8 : laps_x >= 4 ? 4 : laps_x >= 2 ? 2 : 1;
+    r.wear_x = std::clamp(wear_x, 0, 4);
+    r.opponents = std::clamp(opponents, 0, 31);
+    return r;
+}
 
 bool parse_new_car_aid_off(std::string_view value) {
     std::string v(value);
@@ -1432,21 +1454,25 @@ bool GtMode::series_unlocked(const std::string& code) const {
     return (license_held(4) ? 1 : 0) >= level;
 }
 
-std::vector<std::string> GtMode::pick_opponents(const std::string& code, GameRandom& rng, std::vector<int>* paints) {
+std::vector<std::string> GtMode::pick_opponents(const std::string& code, const std::string& mode, GameRandom& rng,
+                                               std::vector<int>* paints) {
     std::optional<EventRules> r = rules(code);
     const data::Event* ev = db().event(code);
     if (paints) paints->clear();
     if (!r || !ev) return {};
-    // Slots 1 .. cars-1 (slot 0 is the player), gt_mode §20.4.
+    // Slots 1 .. cars-1 (slot 0 is the player), gt_mode §20.4; ours (Expert mode > Opponents) rules the count
+    // where career_opponents applies it.
+    const int opponents =
+        career_opponents(std::max(int(r->cars), 1) - 1, mode, code, active_expert_rules(state_).opponents);
     std::vector<u32> ids;
     std::vector<std::string> out;
     const data::ModEvent* me = db().mod_event(code);
     const data::ModEventRace* mr = me ? me->race_of(code) : nullptr;
     if (mr && mr->grid == 1) {
         // A mod event race with its grid as listed (not GT3's): the pool's cars in its order.
-        out = race::listed_opponents(db(), *ev, std::max(r->cars, 1) - 1, &ids);
+        out = race::listed_opponents(db(), *ev, opponents, &ids);
     } else {
-        out = race::draw_opponents(db(), *ev, std::max(r->cars, 1) - 1, rng, &ids);
+        out = race::draw_opponents(db(), *ev, opponents, rng, &ids);
     }
     if (paints) {
         for (size_t i = 0; i < out.size(); ++i) paints->push_back(pool_paint(out[i], i < ids.size() ? ids[i] : 0xFFFFFFFFu));
@@ -1527,7 +1553,7 @@ bool GtMode::start_championship(const std::string& first_round) {
         if (c.races[i] == first_round) c.next = int(i);
     state_.championship = c;
     // The field is drawn once and kept for every round.
-    state_.championship.entrants = pick_opponents(first_round, race_info_random());
+    state_.championship.entrants = pick_opponents(first_round, "go_race", race_info_random());
     state_.championship.points.assign(state_.championship.entrants.size() + 1, 0);
     return true;
 }
@@ -1788,6 +1814,47 @@ std::string GtMode::code_league(const std::string& code) {
     case 'D': return "dirt";
     default: return {};
     }
+}
+
+namespace {
+// An arcade Single Race event: A<level E/N/H/P><class C/B/A/S, A on dirt><T road, D dirt>000<variant>.
+bool arcade_race_code(const std::string& code) {
+    return code.size() == 8 && code[0] == 'A' && (code[3] == 'T' || code[3] == 'D');
+}
+// The races Expert mode rules: GT Mode's career races ("go_race") and arcade Single Race ("single_race" on an arcade
+// event; only the arcade menu's request carries the rules, so Quick race's races, of the same mode, keep theirs).
+bool expert_race(const std::string& mode, const std::string& code) {
+    return mode == "go_race" || (mode == "single_race" && arcade_race_code(code));
+}
+// Dirt races keep their field: GT Mode's rally (GtMode::code_league "dirt") and arcade dirt.
+bool dirt_race(const std::string& code) {
+    return GtMode::code_league(code) == "dirt" || (arcade_race_code(code) && code[3] == 'D');
+}
+// The scope both multipliers share: an event with laps, run as an Expert mode race, never endurance
+// (GtMode::code_league "end").
+bool multiplied_career_race(int event_laps, const std::string& mode, const std::string& code) {
+    return event_laps > 0 && expert_race(mode, code) && GtMode::code_league(code) != "end";
+}
+} // namespace
+
+int career_race_laps(int event_laps, const std::string& mode, const std::string& code, int laps_x) {
+    if (!multiplied_career_race(event_laps, mode, code)) return event_laps;
+    return event_laps * laps_x;
+}
+
+int career_wear_x(int event_laps, const std::string& mode, const std::string& code, int wear_x) {
+    if (!multiplied_career_race(event_laps, mode, code)) return 0;
+    return wear_x;
+}
+
+int career_opponents(int event_opponents, const std::string& mode, const std::string& code, int chosen) {
+    return chosen > 0 && (expert_race(mode, code) || mode == "go_preview") && !dirt_race(code)
+               ? chosen
+               : event_opponents;
+}
+
+bool career_no_rubber_band(const std::string& mode, bool catch_up) {
+    return !catch_up && (mode == "go_race" || mode == "single_race");
 }
 
 bool GtMode::all_races_won() const {

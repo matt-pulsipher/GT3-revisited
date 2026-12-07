@@ -82,6 +82,8 @@ struct ExactFieldOptions {
     bool records_off = false;   // race info + 0x6C, which the drivers set for the quick menu's race: no run is judged
     bool locked = false;        // race info + 0x7C, which GT Mode's Preview sets: no laps, no time limit, no records
     int laps = 0;               // the race's laps (0: the event's time limit)
+    int wear_x = 0;             // the tire wear multiplier (ours: Expert mode > Tire wear);
+                                // 0: the event's own (By event)
     ExactHuman player, second;
     // A replay: the race as recorded (sim/exact/race_record.h), built from its setup and stepped from its frames and changes
     // (the cars, grid, laps and words above are not used; the players' pads and inputs are ignored).

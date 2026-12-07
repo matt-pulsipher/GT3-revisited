@@ -17,7 +17,9 @@
 
 #include "base/file.h"
 #include "disc/region.h"
+#include "base/log.h"
 #include "game/gt_mode.h"
+#include "game/gt_mode_menu.h"
 #include "game/save_folder.h"
 #include "menu/flow/menu_sound.h"
 #include "menu/flow/save_page.h"
@@ -96,7 +98,8 @@ bool disc_available(const std::string& path) {
 
 class SettingsScreen : public Screen {
 public:
-    SettingsScreen(int tab, bool to_game) : tab_(std::clamp(tab, 0, kTabCount - 1)), to_game_(to_game) {
+    SettingsScreen(int tab, bool to_game, int focus = 0)
+        : tab_(std::clamp(tab, 0, kTabCount - 1)), to_game_(to_game), focus_(focus) {
         // Screenshots / testing: GT3R_SETTINGS_TAB=<0..7> opens that page; GT3R_CAMERA_EDITOR=new (or a
         // camera's id) opens the camera editor on the Cameras page.
         if (const char* t = SDL_getenv("GT3R_SETTINGS_TAB"); t && *t) tab_ = std::clamp(std::atoi(t), 0, kTabCount - 1);
@@ -559,6 +562,7 @@ private:
 
     void build(App& app) {
         rows_.clear();
+        expert_row_ = -1;
         switch (tab_) {
         case kGeneral: build_general(app); break;
         case kDisplay: build_display(app); break;
@@ -574,6 +578,9 @@ private:
         default: break;
         }
         if (sel_ < 0 || sel_ >= int(rows_.size()) || !rows_[sel_].selectable()) sel_ = first_selectable();
+        // Opened on a row (make_settings_screen's focus): selected once, the list scrolled to it.
+        if (focus_ == kSettingsFocusExpert && tab_ == kGeneral && expert_row_ >= 0)
+            sel_ = expert_row_, follow_sel_ = true, focus_ = 0;
     }
 
     void build_display(App& app) {
@@ -2386,6 +2393,58 @@ private:
     }
 
     // The game as a whole: language and units, GT Mode's new cars, two players, updates and online, startup.
+    // Expert mode (ours): [game] expert_mode = on switches it on (game::expert_mode); the rules are the loaded GT Mode
+    // game's own (GameState::expert), kept in its save. GT Mode's race entry pages, home and new game open Settings here
+    // (make_settings_screen's focus kSettingsFocusExpert).
+    void build_expert(App& app) {
+        App* a = &app;
+        heading("Expert mode");
+        expert_row_ = int(rows_.size());
+        toggle("Expert mode",
+               "Your own rules for GT Mode and arcade Single Race: race length, tire wear, opponents and catch-up. Each "
+               "game keeps its own, set below for the game you are playing, and shows them before its races. Off: every "
+               "game plays as the original.",
+               game::expert_mode(), [a](bool v) {
+                   game::set_expert_mode(v);
+                   if (v) a->config().set("game", "expert_mode", "on");
+                   else a->config().remove("game", "expert_mode");
+                   a->save_config();
+               });
+        if (!game::expert_mode()) return;
+        game::GtModeSession* gs = game::gt_mode_session();
+        if (!gs) return; // (the rules are the loaded game's: none to show until GT Mode has one)
+        const game::ExpertRules x = gs->gt().state().expert.valid();
+        auto set = [gs](auto edit) {
+            game::ExpertRules r = gs->gt().state().expert.valid();
+            edit(r);
+            gs->gt().state().expert = r;
+            std::string err;
+            if (!gs->save(&err)) LOG_WARN("Settings: Expert mode: the game was not saved: %s", err.c_str());
+        };
+        static const int kLapsX[] = {1, 2, 4, 8};
+        choice("Race length",
+               "Multiplies the laps of GT Mode and arcade races. Endurance races keep theirs, as do license tests, machine "
+               "tests and time trials.",
+               {"Default", "2x", "4x", "8x"}, x.laps_x == 8 ? 3 : x.laps_x == 4 ? 2 : x.laps_x == 2 ? 1 : 0,
+               [set](int i) { set([i](game::ExpertRules& r) { r.laps_x = kLapsX[i]; }); });
+        choice("Tire wear",
+               "Tires wear in every GT Mode and arcade race, this many times faster than the event's own. Endurance races and "
+               "dirt keep theirs. Default: as each event was designed.",
+               {"Default", "1x", "2x", "3x", "4x"}, x.wear_x,
+               [set](int i) { set([i](game::ExpertRules& r) { r.wear_x = i; }); });
+        std::vector<std::string> counts{"Default"};
+        for (int n = 6; n <= 31; ++n) counts.push_back(std::to_string(n));
+        choice("Opponents",
+               "Races run this many opponents; cars repeat when the event has fewer. Dirt races keep their own, the course's "
+               "grid can hold fewer, and a championship keeps the field it started with.",
+               counts, x.opponents == 0 ? 0 : std::clamp(x.opponents - 5, 1, 26),
+               [set](int i) { set([i](game::ExpertRules& r) { r.opponents = i == 0 ? 0 : i + 5; }); });
+        choice("Catch-up",
+               "Cars far ahead slow down and cars far behind speed up. Off: no catch-up in GT Mode and arcade races.",
+               {"Default", "Off"}, x.catch_up ? 0 : 1,
+               [set](int i) { set([i](game::ExpertRules& r) { r.catch_up = i == 0; }); });
+    }
+
     void build_general(App& app) {
         App* a = &app;
         // PAL: the language chosen at the first start; the other discs have one.
@@ -2419,6 +2478,8 @@ private:
                    set_speed_unit(i == 0 ? std::nullopt : std::optional<bool>(i == 2));
                    a->save_config();
                });
+
+        build_expert(app);
 
         // [game] new_car_asm / new_car_tcs = off (absent: stock): the levels of cars joining the GT Mode
         // garage (game::NewCarAids).
@@ -2731,6 +2792,8 @@ private:
     std::vector<Row> rows_;
     int tab_ = 0;
     bool to_game_ = false;
+    int focus_ = 0;        // make_settings_screen's focus, until the first build shows it
+    int expert_row_ = -1;  // General: the Expert mode switch's row
     int sel_ = -1;
     float scroll_ = 0;
     bool follow_sel_ = true; // keep the selection in view (keyboard / pad); off while scrolling by touch
@@ -2785,8 +2848,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<Screen> make_settings_screen(int tab, bool to_game) {
-    return std::make_unique<SettingsScreen>(tab, to_game);
+std::unique_ptr<Screen> make_settings_screen(int tab, bool to_game, int focus) {
+    return std::make_unique<SettingsScreen>(tab, to_game, focus);
 }
 
 GT3R_REGISTER_PLAYER_SCREEN_NO_DISC(settings, "settings", "Settings",

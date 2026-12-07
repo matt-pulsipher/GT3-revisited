@@ -408,7 +408,7 @@ static std::optional<ModArchivePlan> plan_unguarded(const ZipArchive& zip, std::
     if (roots.empty()) {
         auto has_mod_folders = [&](const std::string& prefix) {
             for (const Entry* e : files)
-                for (const char* sub : {"files/", "cars/", "makers/", "events/", "textures/", "liveries/", "wheels/", "replacements/"})
+                for (const char* sub : {"files/", "cars/", "makers/", "courses/", "events/", "textures/", "liveries/", "wheels/", "replacements/"})
                     if (starts_with(e->name, prefix + sub)) return true;
             return false;
         };
