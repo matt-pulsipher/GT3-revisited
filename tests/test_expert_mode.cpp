@@ -69,7 +69,7 @@ TEST(expert_rules_shuffle_grid_save) {
     const std::string text = save_to_text(s);
     CHECK(text.find("expert 1 0 0 1 1\n") != std::string::npos);
     CHECK(load_from_text(text).expert == s.expert);
-    // A line from before the rule (four words) loads as Default.
+    // A line from before the rule (four words) keeps its four words; the missing 5th word defaults to false.
     std::string edited = text;
     const std::string line = "expert 1 0 0 1 1";
     edited.replace(edited.find(line), line.size(), "expert 8 3 15 0");
