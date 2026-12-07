@@ -11,13 +11,9 @@ namespace gt3r::gtm1 {
 
 namespace {
 
-void put16(Bytes& b, size_t o, u32 v) { b[o] = u8(v), b[o + 1] = u8(v >> 8); }
-void put32(Bytes& b, size_t o, u32 v) {
-    for (int k = 0; k < 4; ++k) b[o + size_t(k)] = u8(v >> (8 * k));
-}
 void add32(Bytes& b, u32 v) {
     b.resize(b.size() + 4);
-    put32(b, b.size() - 4, v);
+    wr32(b, b.size() - 4, v);
 }
 void addf(Bytes& b, float f) {
     u32 v;
@@ -244,25 +240,25 @@ Source source_of(const Gtm1& g) {
 Bytes write_gtm1(const Source& s) {
     Bytes b(0x50, 0);
     std::memcpy(b.data(), "GTM1", 4);
-    put16(b, 0x10, u32(s.nodes.size()));
-    put16(b, 0x12, u32(s.chunks.size()));
-    put16(b, 0x14, u32(s.materials.size()));
-    put16(b, 0x16, u32(s.texset_table.size()));
-    put16(b, 0x18, u32(s.lod_tables.size()));
+    wr16(b, 0x10, u32(s.nodes.size()));
+    wr16(b, 0x12, u32(s.chunks.size()));
+    wr16(b, 0x14, u32(s.materials.size()));
+    wr16(b, 0x16, u32(s.texset_table.size()));
+    wr16(b, 0x18, u32(s.lod_tables.size()));
     if (!s.materials.empty()) {
-        put32(b, 0x28, u32(b.size()));
+        wr32(b, 0x28, u32(b.size()));
         for (const Bytes& m : s.materials) {
             if (m.size() != 0x50) throw FormatError("GTM1 material: 0x50 bytes");
             b.insert(b.end(), m.begin(), m.end());
         }
     }
     const size_t node_tab = b.size();
-    put32(b, 0x20, u32(node_tab));
+    wr32(b, 0x20, u32(node_tab));
     b.resize(b.size() + 4 * s.nodes.size(), 0);
     const size_t chunk_tab = b.size();
-    put32(b, 0x24, u32(chunk_tab));
+    wr32(b, 0x24, u32(chunk_tab));
     b.resize(b.size() + 4 * s.chunks.size(), 0);
-    put32(b, 0x30, u32(b.size()));
+    wr32(b, 0x30, u32(b.size()));
     for (const SourceNode& n : s.nodes)
         for (float f : n.sphere) addf(b, f);
     // Programs: each op's offset kept for the animators' targets.
@@ -270,7 +266,7 @@ Bytes write_gtm1(const Source& s) {
     for (size_t i = 0; i < s.nodes.size(); ++i) {
         const std::vector<SourceOp>& prog = s.nodes[i].program;
         if (prog.empty() || prog.back().code != 0x00) throw FormatError("GTM1 program: ends with op 0x00");
-        put32(b, node_tab + 4 * i, u32(b.size()));
+        wr32(b, node_tab + 4 * i, u32(b.size()));
         std::vector<size_t>& at = op_at[i];
         size_t o = b.size();
         for (const SourceOp& op : prog) {
@@ -294,35 +290,35 @@ Bytes write_gtm1(const Source& s) {
         const SourceChunk& c = s.chunks[i];
         align(b, 16);
         const size_t at = b.size();
-        put32(b, chunk_tab + 4 * i, u32(at));
+        wr32(b, chunk_tab + 4 * i, u32(at));
         b.resize(b.size() + 16 + 8 * c.packets.size(), 0);
         u32 verts = 0, tris = 0;
         for (size_t k = 0; k < c.packets.size(); ++k) {
             align(b, 16);
             const Bytes pk = packet_bytes(c.packets[k]);
-            put32(b, at + 16 + 8 * k, u32(b.size() - at));
-            put16(b, at + 20 + 8 * k, u32(pk.size() / 16));
-            put16(b, at + 22 + 8 * k, c.packets[k].mat);
+            wr32(b, at + 16 + 8 * k, u32(b.size() - at));
+            wr16(b, at + 20 + 8 * k, u32(pk.size() / 16));
+            wr16(b, at + 22 + 8 * k, c.packets[k].mat);
             b.insert(b.end(), pk.begin(), pk.end());
             verts += u32(c.packets[k].vertex_count());
             for (u32 n : c.packets[k].strips) tris += n - 2;
         }
-        put16(b, at + 8, c.flags);
-        put16(b, at + 10, u32(c.packets.size()));
-        put16(b, at + 12, verts);
-        put16(b, at + 14, tris);
+        wr16(b, at + 8, c.flags);
+        wr16(b, at + 10, u32(c.packets.size()));
+        wr16(b, at + 12, verts);
+        wr16(b, at + 14, tris);
     }
     // Animators: u32 count, u32 entry offsets[count], the entries.
     if (!s.animators.empty()) {
         align(b, 16);
         const size_t list = b.size();
-        put32(b, 0x3C, u32(list));
+        wr32(b, 0x3C, u32(list));
         add32(b, u32(s.animators.size()));
         b.resize(b.size() + 4 * s.animators.size(), 0);
         for (size_t i = 0; i < s.animators.size(); ++i) {
             const SourceAnimator& sa = s.animators[i];
             const Gtm1::Animator& a = sa.animator;
-            put32(b, list + 4 + 4 * i, u32(b.size()));
+            wr32(b, list + 4 + 4 * i, u32(b.size()));
             add32(b, u32(a.type) | u32(sa.targets.size()) << 16);
             addf(b, a.speed);
             if (a.type == 5) add32(b, u32(a.first) | u32(a.end) << 16);
@@ -346,15 +342,15 @@ Bytes write_gtm1(const Source& s) {
     if (!s.lod_tables.empty()) {
         align(b, 16);
         const size_t lod = b.size();
-        put32(b, 0x34, u32(lod));
+        wr32(b, 0x34, u32(lod));
         b.resize(b.size() + 4 * s.lod_tables.size(), 0);
         for (size_t v = 0; v < s.lod_tables.size(); ++v) {
             if (s.lod_tables[v].size() != s.texset_table.size()) throw FormatError("GTM1 texture-LOD table: one entry per set");
-            put32(b, lod + 4 * v, u32(b.size()));
+            wr32(b, lod + 4 * v, u32(b.size()));
             table(s.lod_tables[v]);
         }
     }
-    put32(b, 0x2C, u32(b.size()));
+    wr32(b, 0x2C, u32(b.size()));
     table(s.texset_table);
     std::vector<u32> set_at(s.texsets.size());
     for (size_t i = 0; i < s.texsets.size(); ++i) {
@@ -365,7 +361,7 @@ Bytes write_gtm1(const Source& s) {
     for (size_t k = 0; k < set_fields.size(); ++k) {
         if (set_of[k] == kNoTexset) continue;
         if (set_of[k] >= set_at.size()) throw FormatError("GTM1 texture set table names no set");
-        put32(b, set_fields[k], set_at[set_of[k]]);
+        wr32(b, set_fields[k], set_at[set_of[k]]);
     }
     align(b, 16);
     return b;

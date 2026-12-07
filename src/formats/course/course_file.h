@@ -37,6 +37,7 @@
 
 #include "base/bytes.h"
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -88,5 +89,12 @@ public:
 private:
     std::vector<CourseSection> sections_;
 };
+
+// The bytes of every slot of `data` (empty: absent).
+std::array<Bytes, kSlotCount> sections_of(ByteSpan data);
+
+// A course file from its slots' bytes (empty: absent), as the disc's are laid out: the offset table, then the
+// sections in slot order, each starting on a 64-byte boundary (zeros between).
+Bytes write_course_file(const std::array<Bytes, kSlotCount>& sections);
 
 } // namespace gt3r::course

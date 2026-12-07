@@ -54,11 +54,6 @@ bool clut_format(u32 cpsm) {
 // The CLUT entry a texture's first palette begins at (TEX0.CSA counts 16 entries; an 8-bit texture's begin at 0).
 u32 first_entry(u32 psm, u32 csa) { return four_bit(psm) ? csa * 16 : 0; }
 
-void put16(Bytes& b, size_t o, u32 v) { b[o] = u8(v), b[o + 1] = u8(v >> 8); }
-void put32(Bytes& b, size_t o, u32 v) {
-    for (int k = 0; k < 4; ++k) b[o + size_t(k)] = u8(v >> (8 * k));
-}
-void put64(Bytes& b, size_t o, u64 v) { put32(b, o, u32(v)), put32(b, o + 4, u32(v >> 32)); }
 
 // The fields of TEX0 kept from the source (the others are the layout): TCC, TFX, CSM, CLD.
 constexpr u64 kTex0Kept = 1ull << 34 | 3ull << 35 | 1ull << 55 | 7ull << 61;
@@ -354,11 +349,11 @@ Bytes write_tex1(const Source& s) {
     // The file: header, texture records, animations, buffer table, upload data.
     Bytes out(0x30 + 0x28 * s.textures.size(), 0);
     std::memcpy(out.data(), "Tex1", 4);
-    put16(out, 0x10, 0);
-    put16(out, 0x12, total);
-    put16(out, 0x14, u32(s.textures.size()));
-    put16(out, 0x16, u32(pieces.size()));
-    put32(out, 0x18, 0x30);
+    wr16(out, 0x10, 0);
+    wr16(out, 0x12, total);
+    wr16(out, 0x14, u32(s.textures.size()));
+    wr16(out, 0x16, u32(pieces.size()));
+    wr32(out, 0x18, 0x30);
     for (size_t i = 0; i < s.textures.size(); ++i) {
         const Texture& t = s.textures[i];
         const Texture::Place& p = place[i];
@@ -369,11 +364,11 @@ Bytes write_tex1(const Source& s) {
         for (size_t l = 0; l < t.mips.size() && l < 3; ++l)
             mip1 |= (u64(p.mip_tbp[l]) | u64(p.mip_tbw[l]) << 14) << (20 * l);
         const size_t r = 0x30 + 0x28 * i;
-        put64(out, r, tex0);
-        put64(out, r + 0x08, t.tex1);
-        put64(out, r + 0x10, mip1);
-        put64(out, r + 0x18, t.miptbp2);
-        put64(out, r + 0x20, t.clamp);
+        wr64(out, r, tex0);
+        wr64(out, r + 0x08, t.tex1);
+        wr64(out, r + 0x10, mip1);
+        wr64(out, r + 0x18, t.miptbp2);
+        wr64(out, r + 0x20, t.clamp);
     }
     // Data offsets are known once the tables are placed: the animations' targets point into it.
     const size_t anim_colours = out.size();
@@ -385,18 +380,18 @@ Bytes write_tex1(const Source& s) {
     std::vector<size_t> piece_at;
     for (const Piece& p : pieces) piece_at.push_back(data), data += size_t(p.w) * p.h * 4;
     out.resize(data, 0);
-    put32(out, 0x0C, u32(data));
-    put32(out, 0x1C, u32(buf_table));
+    wr32(out, 0x0C, u32(data));
+    wr32(out, 0x1C, u32(buf_table));
     for (size_t k = 0; k < pieces.size(); ++k) {
         const Piece& p = pieces[k];
         const size_t e = buf_table + 12 * k;
-        put32(out, e, u32(piece_at[k]));
-        put16(out, e + 4, p.dbp);
+        wr32(out, e, u32(piece_at[k]));
+        wr16(out, e + 4, p.dbp);
         out[e + 6] = 1, out[e + 7] = u8(Psm::CT32);
-        put16(out, e + 8, p.w), put16(out, e + 10, p.h);
+        wr16(out, e + 8, p.w), wr16(out, e + 10, p.h);
         std::vector<u32> words(size_t(p.w) * p.h);
         gs.read_texels(p.dbp, 1, u32(Psm::CT32), 0, 0, p.w, p.h, words.data());
-        for (size_t i = 0; i < words.size(); ++i) put32(out, piece_at[k] + 4 * i, words[i]);
+        for (size_t i = 0; i < words.size(); ++i) wr32(out, piece_at[k] + 4 * i, words[i]);
     }
     if (!s.animations.empty()) {
         // Each animation: its colours, its frame table, then the 0x20-byte entries and the table.
@@ -409,13 +404,13 @@ Bytes write_tex1(const Source& s) {
             for (const std::vector<u32>& f : a.colours) {
                 if (f.size() != a.entries.size()) throw FormatError("Tex1 CLUT animation: a colour per entry per frame");
                 sources.push_back(at);
-                for (u32 c : f) put32(out, at, c), at += 4;
+                for (u32 c : f) wr32(out, at, c), at += 4;
             }
             frame_tables.push_back({at, a.colours.size()});
             for (size_t f = 0; f < a.colours.size(); ++f) {
                 u32 bits;
                 std::memcpy(&bits, &a.seconds[f], 4);
-                put32(out, at, bits), put32(out, at + 4, u32(sources[f]));
+                wr32(out, at, bits), wr32(out, at + 4, u32(sources[f]));
                 at += 8;
             }
         }
@@ -447,14 +442,14 @@ Bytes write_tex1(const Source& s) {
             for (size_t k = 1; k < words.size(); ++k)
                 if (words[k] != words[0] + 4 * k) throw FormatError("Tex1 CLUT animation: entries not consecutive in the upload");
             const size_t e = entries + 0x20 * i;
-            put16(out, e, a.group), put16(out, e + 2, a.mode);
-            put16(out, e + 4, u32(a.entries.size())), put16(out, e + 6, u32(a.colours.size()));
-            put32(out, e + 8, u32(words[0]));
-            put32(out, e + 12, u32(frame_tables[i][0]));
+            wr16(out, e, a.group), wr16(out, e + 2, a.mode);
+            wr16(out, e + 4, u32(a.entries.size())), wr16(out, e + 6, u32(a.colours.size()));
+            wr32(out, e + 8, u32(words[0]));
+            wr32(out, e + 12, u32(frame_tables[i][0]));
         }
-        put32(out, anim_table, u32(s.animations.size()));
-        put32(out, anim_table + 4, u32(entries));
-        put32(out, 0x24, u32(anim_table));
+        wr32(out, anim_table, u32(s.animations.size()));
+        wr32(out, anim_table + 4, u32(entries));
+        wr32(out, 0x24, u32(anim_table));
     }
     return out;
 }
