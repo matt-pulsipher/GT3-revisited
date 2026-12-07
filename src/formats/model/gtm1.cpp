@@ -1419,9 +1419,13 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         // of the nearest triangle an earlier pass wrote within 0.6 m, looking from c into the car
         // (towards the middle of what has been drawn) at its centre and halfway to each corner. On
         // the GS the hole keeps that per pixel (the Celica GT-FOUR's rear window frame: the cabin
-        // 5-33 cm behind it). `shell`: only an earlier reflection's triangles within 1 cm on either
-        // side (a layer over the same pixels: the Celica's glass, 5 mm inside the first reflection's
-        // triangles). < 0: nothing there.
+        // 5-33 cm behind it). The centre's when it meets one, else the mean of the others: a mean
+        // across different surfaces is the alpha of none of them, and a reflection pass that tests
+        // the destination alpha adds part of itself over the whole triangle where it adds all or
+        // nothing (the Impreza's grille, the radiator behind its middle and the bumper's lip
+        // behind its lower edge: public issue 362). `shell`: only an earlier reflection's
+        // triangles within 1 cm on either side (a layer over the same pixels: the Celica's glass,
+        // 5 mm inside the first reflection's triangles), their mean. < 0: nothing there.
         auto alpha_behind = [&](const Corners& c, int pass, bool shell = false) -> float {
             const float near = shell ? -0.01f : -0.002f, reach = shell ? 0.01f : 0.6f;
             if (behind_pass != pass) {
@@ -1468,6 +1472,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     if (t >= near && t <= reach && std::fabs(t) < std::fabs(best[s])) best[s] = t, alpha[s] = alpha_at(tw, bary);
                 }
             }
+            if (!shell && best[0] < 1e30f) return alpha[0];
             float sum = 0;
             int hits = 0;
             for (int s = 0; s < 4; ++s)
@@ -1478,7 +1483,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         // only fills a triangle nothing wrote before. `tested`: the pass's GS alpha test (an opaque
         // textured pass), whose failing texels keep the alpha this triangle held before.
         auto write_tri = [&](const std::array<const float*, 3>& p, const std::array<Written, 3>& w, bool keep,
-                             const Draw* tested, const std::array<u32, 3>& before = {}) {
+                             const Draw* tested) {
             std::array<int, 3> o{0, 1, 2};
             std::sort(o.begin(), o.end(), [&](int a, int b) {
                 return std::lexicographical_compare(p[size_t(a)], p[size_t(a)] + 3, p[size_t(b)], p[size_t(b)] + 3);
@@ -1498,9 +1503,12 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                                 ? cutout_for(tw[0].texture, method, tested->alpha_test_ref)
                                 : -1;
             if (cut >= 0 && cut != tw[0].texture) {
-                // The pass that last drew exactly this triangle; else what lies behind its holes;
-                // else the corners' alpha before this pass (`before`).
-                u32 under = (before[0] + before[1] + before[2]) / 3;
+                // The pass that last drew exactly this triangle; else what lies behind its holes; else
+                // nothing (0). Not the alpha its corners held: on the GS each failing texel keeps the
+                // alpha at its own pixel, and a blend of the corners' (the Impreza's grille, its
+                // corners on the body around it: public issue 362) lets a reflection pass that
+                // tests the destination alpha add part of itself where it adds all or nothing.
+                u32 under = 0;
                 if (auto it = written_tris.find(c); it != written_tris.end() && !it->second[0].masked)
                     under = (it->second[0].weight + it->second[1].weight + it->second[2].weight) / 3;
                 else if (float a = has_holes(cut, {{{tw[0].uv[0], tw[0].uv[1]}, {tw[1].uv[0], tw[1].uv[1]}, {tw[2].uv[0], tw[2].uv[1]}}})
@@ -1800,7 +1808,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 if (opt.weighted_reflection && !env && !depth_only) {
                     bool masked = (d.fb_mask & 0xFF000000u) != 0;
                     std::vector<Written> ws;
-                    std::vector<u32> before; // the frame alpha at each vertex before this pass
                     // An opaque pass the GS alpha-tests (as cut out below).
                     const Draw* tested =
                         opt.program_alpha_test && d.alpha_test && prim.texture >= 0 && !dp.prim.abe ? &d : nullptr;
@@ -1815,8 +1822,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         if (prim.texture >= 0)
                             w.weight = w.weight * texel_alpha(model.textures[size_t(prim.texture)], v.uv[0], v.uv[1]) / 255;
                         std::array<float, 3> key{v.pos[0], v.pos[1], v.pos[2]};
-                        auto prev = written_alpha.find(key);
-                        before.push_back(prev != written_alpha.end() ? std::min<u32>(255, prev->second.weight) : 0u);
                         // (of two write-masked passes, the more reflective estimate stands, as in write_tri)
                         if (!masked) written_alpha[key] = w, masked_alpha.erase(key);
                         else if (auto [it, fresh] = written_alpha.emplace(key, w); fresh) masked_alpha.insert(key);
@@ -1826,8 +1831,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     for (u32 k = prim.first_index; k + 2 < prim.first_index + prim.index_count; k += 3) {
                         u32 a = mesh.indices[k], b = mesh.indices[k + 1], c = mesh.indices[k + 2];
                         write_tri({mesh.vertices[a].pos, mesh.vertices[b].pos, mesh.vertices[c].pos},
-                                  {ws[a - base], ws[b - base], ws[c - base]}, masked, tested,
-                                  {before[a - base], before[b - base], before[c - base]});
+                                  {ws[a - base], ws[b - base], ws[c - base]}, masked, tested);
                     }
                 }
                 if (opt.program_alpha_test && d.alpha_test && prim.texture >= 0 && !dp.prim.abe) {

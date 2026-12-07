@@ -19,6 +19,7 @@ class IniDocument;
 //   mod.ini   [mod] name, version, author, description, priority, discs
 //   files/    files mirroring GT3.VOL paths; each overrides or adds a file
 //   cars/     new car definitions (*.ini, see game/data/mod_cars.h)
+//   courses/  new courses (*.ini: name and surface; the course file itself is in files/courses/US/)
 //   events/   GT Mode events (*.ini, see game/data/mod_events.h)
 //   textures/ replacement textures (PNGs named by key, formats/texture_pack.h)
 //   liveries/ custom paint colours (*.ini or <name>/livery.ini, race/custom_paints.h)
@@ -43,6 +44,7 @@ struct ModInfo {
     std::vector<std::string> files; // VOL-relative paths provided
     std::vector<std::string> cars;  // host paths of cars/*.ini (game/data/mod_cars.h)
     std::vector<std::string> makers; // host paths of makers/*.ini
+    std::vector<std::string> courses; // host paths of courses/*.ini (CarDatabase::load_mod_course_file)
     std::vector<std::string> events; // host paths of events/*.ini (game/data/mod_events.h)
     std::vector<std::string> liveries; // host paths of liveries/*.ini and liveries/*/livery.ini (race/custom_paints.h)
     std::string pcsx2_folder; // PCSX2 replacements: the registered pack's folder, or mods/<id>/replacements

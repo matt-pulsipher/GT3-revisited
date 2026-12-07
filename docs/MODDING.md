@@ -816,6 +816,31 @@ The file can be edited like any wheel (a `picture`, a `[shape]`), and the mod
 turned off on the Mods screen. Any wheel without a `picture` whose rim is the
 disc's (`disc:`) shows a picture of that rim as its tile.
 
+## Adding courses
+
+`courses/<label>.ini` lists a course of your own next to the disc's, in the custom race and the
+Event creator:
+
+```ini
+[course]
+name = My Circuit
+surface = tarmac     ; or dirt: the cars get dirt tires
+icon = icon.png      ; the small tile on GT Mode's race buttons and in the course picker (55 x 42, or a multiple)
+logo = logo.png      ; the course picker's logo (3:1 fills its space)
+map = map.png        ; the course picker's map
+picture = still.png  ; the picture behind the course picker (4:3)
+```
+
+The pictures are PNGs in the mod's folder, each optional. GT Mode's race pages show the name either way.
+
+The course itself is a course file ([formats/course.md](formats/course.md)) at
+`files/courses/US/<label>` in the same mod. The game loads it when the mod loads, as a race
+would: a course whose file is missing, or whose road, AI lines, driver sets or scenery do not read,
+is left out, and the reason is in the mod's errors. A label the disc already has is refused (put a
+replacement for a disc course in `files/` alone), and so is one starting `L_` (the license
+sections' labels, which the course lists leave out). Online battle does not offer these courses: the
+other players may not have them.
+
 ## Adding events
 
 GT Mode events of your own: one or more races, each on a course of the disc with
@@ -1204,6 +1229,7 @@ tune playing (the log says why).
 | Liveries (`liveries/<name>/`) | Works now: pictures painted over a disc or mod car on a template of it (New livery on the Mods screen), any size, shown at every distance and sent to the players you race online (see "Liveries") |
 | Wheels (`wheels/*.ini`) | Works now: new rims as glTF models or the disc's rims reshaped (depth, dish, lip), sold at the wheel shop by its makers or new ones, worn by mod cars and shared online (see "Adding wheels") |
 | GT Mode events (`events/*.ini`) | Works now: your own series and championships on the disc's courses, with entry rules, prizes, prize cars (with the roulette), starts, tire wear and points, listed on a league page; made with the Event creator or by hand (see "Adding events") |
+| New courses (`courses/*.ini`) | Works now: a course file of your own listed next to the disc's courses (see "Adding courses") |
 | Any other file | Overrides are loaded wherever the game reads the file (menus, models, courses, sounds, databases, movies) |
 
 ## Planned
@@ -1211,7 +1237,6 @@ tune playing (the log says why).
 - **Data patches**: small text files that change individual database
   records (e.g. one car's power or price) instead of replacing whole
   databases, so several mods can combine.
-- **New content**: courses as new entries.
 - **Scripting** (Lua) for rule sets.
 
 ## Rules

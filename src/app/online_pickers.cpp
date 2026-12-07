@@ -4,6 +4,7 @@
 
 #include "app/app.h"
 #include "app/ui.h"
+#include "base/file.h"
 #include "base/frame_clock.h"
 #include "base/log.h"
 #include "formats/course/ai_lines.h"
@@ -11,8 +12,10 @@
 #include "formats/course/road.h"
 #include "formats/model/car_model.h"
 #include "formats/model/wheel_spec.h"
+#include "formats/png_reader.h"
 #include "game/data/car_database.h"
 #include "game/gt_mode_menu.h"
+#include "game/gt_mode_mods.h"
 #include "game/net_car.h"
 #include "menu/flow/menu_set.h"
 #include "menu/flow/menu_sound.h"
@@ -175,6 +178,7 @@ struct PickerArt::Art {
     Ref reflection;
     video::CoursePreviews previews;
     bool previews_ok = false;
+    std::map<std::string, std::string> mod_stills; // a mod course's picture (a PNG's path)
 };
 
 PickerArt::PickerArt() = default;
@@ -248,8 +252,11 @@ void PickerArt::load(App& app) {
         else if (ends(e.name, "_logo")) a.course_logos[e.name.substr(0, e.name.size() - 5)] = r;
         else others[e.name] = r;
     });
+    const data::CarDatabase* mods = game::mod_menu::database(read);
+    if (mods)
+        for (const data::ModCourse& c : mods->mod_courses()) a.mod_stills[c.label] = c.picture;
     for (const auto& [name, r] : others)
-        if (a.course_icons.count(name)) a.course_maps[name] = r;
+        if (a.course_icons.count(name) || a.mod_stills.count(name)) a.course_maps[name] = r;
     // Arcade class page: "<class>_logo" (250 x 130) per class and the home garage.
     page("arcade", "ar/select_class", [&](const menu::Element& e, const Ref& r) {
         if (ends(e.name, "_logo")) a.class_logos[e.name.substr(0, e.name.size() - 5)] = r;
@@ -394,11 +401,24 @@ bool PickerArt::region_flag(App& app, int region, const SDL_FRect& dst, float al
 
 bool PickerArt::course_still(App& app, const std::string& course, const SDL_FRect& dst, bool cover, float alpha) {
     load(app);
-    if (!art_->previews_ok) return false;
+    const auto mod = art_->mod_stills.find(course);
+    if (!art_->previews_ok && mod == art_->mod_stills.end()) return false;
     auto it = stills_.find(course);
     if (it == stills_.end()) {
         SDL_Texture* t = nullptr;
-        if (const video::RgbaImage* img = art_->previews.image(course)) {
+        video::RgbaImage own;
+        if (mod != art_->mod_stills.end() && !mod->second.empty()) {
+            try {
+                if (const std::optional<Bytes> file = read_host_file(mod->second)) {
+                    PngImage png = decode_png(*file);
+                    own = {int(png.width), int(png.height), std::move(png.rgba)};
+                }
+            } catch (const std::exception& e) {
+                LOG_WARN("course picture %s: %s", mod->second.c_str(), e.what());
+            }
+        }
+        const video::RgbaImage* img = !own.rgba.empty() ? &own : art_->previews_ok ? art_->previews.image(course) : nullptr;
+        if (img) {
             t = SDL_CreateTexture(app.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, img->width,
                                   img->height);
             if (t) {
