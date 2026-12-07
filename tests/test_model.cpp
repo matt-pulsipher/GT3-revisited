@@ -1129,7 +1129,8 @@ TEST(car_reflection_rear_window_reads_the_cabin_disc) {
 // PR 607. The Pagani Zonda's windshield: its tint (alpha 0 over the glass) and the glass (219) are
 // both drawn with the alpha write-masked and share four triangles. Neither writes the frame alpha;
 // the first drawn (the tint) used to stand, so those four triangles had no reflection. The more
-// reflective estimate stands now: every reflection triangle over the windshield has some weight.
+// reflective estimate stands now: every reflection triangle over the windshield has some weight. (The tint's
+// clear texels draw nothing at all, so they weigh by what lies behind the windshield.)
 TEST(car_reflection_windshield_tint_over_glass_disc) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -1157,7 +1158,9 @@ TEST(car_reflection_windshield_tint_over_glass_disc) {
                 auto wrap = [](float x) { return x - std::floor(x); };
                 u32 x = std::min(t.width - 1, u32(wrap(uv[0]) * float(t.width)));
                 u32 y = std::min(t.height - 1, u32(wrap(uv[1]) * float(t.height)));
-                weight = weight * float(t.rgba[size_t(y) * t.width + x] >> 24) / 255.0f;
+                float ta = float(t.rgba[size_t(y) * t.width + x] >> 24) / 255.0f;
+                if (p->under_ref >= 0 && ta <= p->under_ref) ta = p->under_alpha; // (a texel that drew nothing: what lay behind)
+                weight = weight * ta;
             }
             CHECK(weight > 0);
         }
