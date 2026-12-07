@@ -262,6 +262,47 @@ void draw_race_buttons(const MenuController& ctl, GtModeSession& s, const PageRe
     }
 }
 
+// Expert mode (ours): a race's entry page ("r/<league>/<race>_entry") shows, while Expert mode is on, the rules the race
+// will run with, in a strip between the page's text bar (bar_text, layout y 88) and the status line, drawn the way the bar
+// is: its dark box ("bar_text") and its white text ("text1"). Tapping the strip, or Select, opens the Expert settings.
+constexpr SDL_FRect kExpertPanelBox{20, 60, 600, 22};
+
+const Element* page_element(const menu::Page& p, const std::string& name) {
+    for (const menu::Layer& l : p.layers)
+        for (const Element& e : l.elements)
+            if (e.name == name) return &e;
+    return nullptr;
+}
+
+std::string count_text(int n, const char* one, const char* many) {
+    return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
+void draw_expert_panel(const MenuController& ctl, GtModeSession& s, const PageRef& ref, DrawList& out) {
+    if (!expert_panel_shown(ctl)) return;
+    const Element* bar = page_element(ref.layout(), "bar_text");
+    const Element* text = page_element(ref.layout(), "text1");
+    if (!bar || !text) return;
+    menu::ElementDraw b;
+    b.scene = ref.scene;
+    b.element = bar;
+    b.has_box = true;
+    b.box = kExpertPanelBox;
+    b.z = bar->z;
+    out.push_back(b);
+    menu::ElementDraw t;
+    t.scene = ref.scene;
+    t.element = text;
+    t.has_box = true;
+    t.box = kExpertPanelBox;
+    t.z = std::max(text->z, bar->z + 0.01f);
+    std::string line = expert_panel_text(s.gt(), s.race_code);
+    // The strip holds about 62 of the font's characters (measured); a longer line is drawn smaller to fit.
+    t.scale = std::min(1.0f, 62.0f / float(std::max<size_t>(line.size(), 1)));
+    t.text = std::make_shared<const std::string>(std::move(line));
+    out.push_back(t);
+}
+
 // Settings sliders: the value marker ("pinch"; "pinch_fix" for a fixed setting) and
 // the value the page opened with ("pinch_prev", until a commit).
 void draw_slider_marks(const MenuController& ctl, GtModeSession& s, const PageRef& ref, const std::string& page,
@@ -672,6 +713,7 @@ void extra_draws(const MenuController& ctl, std::vector<menu::ElementDraw>& out)
     inset_garage_car_texts(ref, page, out);
     draw_prize_reason(ref, page, out);
     draw_race_buttons(ctl, *s, ref, page, out);
+    draw_expert_panel(ctl, *s, ref, out);
     draw_slider_marks(ctl, *s, ref, page, out);
     draw_records(ctl, *s, ref, page, out);
     draw_permitted_cars(ctl, *s, ref, page, out);
@@ -684,6 +726,66 @@ void extra_draws(const MenuController& ctl, std::vector<menu::ElementDraw>& out)
     draw_paint_column(*s, ref, page, out);
     draw_garage_list(ctl, *s, ref, page, out);
     draw_garage_wheels(ctl, *s, out);
+}
+
+
+bool expert_panel_shown(const MenuController& ctl) {
+    if (!expert_mode() || !S() || !ctl.has_page() || ctl.depth() != 0) return false;
+    const std::string& p = ctl.page_name();
+    return starts(p, "r/") && p.size() > 6 && p.compare(p.size() - 6, 6, "_entry") == 0;
+}
+
+std::string expert_panel_text(const GtMode& gt, const std::string& picked) {
+    // The race the entry runs: the championship's next round while one is under way (prepare_request), else the picked race.
+    const Championship& ch = gt.state().championship;
+    const std::string code = ch.active() ? ch.races[size_t(ch.next)] : picked;
+    const ExpertRules x = active_expert_rules(gt.state());
+    std::vector<std::string> parts;
+    if (const data::Event* ev = gt.db().event(code)) {
+        if (ev->laps > 0)
+            parts.push_back(count_text(career_race_laps(int(ev->laps), "go_race", code, x.laps_x), "lap", "laps"));
+        const int event_opp = std::max(int(ev->cars_in_race), 1) - 1;
+        const int opp = ch.active() ? int(ch.entrants.size()) : career_opponents(event_opp, "go_race", code, x.opponents);
+        parts.push_back(count_text(opp, "opponent", "opponents"));
+        if (const int w = career_wear_x(int(ev->laps), "go_race", code, x.wear_x); w > 0)
+            parts.push_back("tire wear " + std::to_string(w) + "x");
+    }
+    if (career_no_rubber_band("go_race", x.catch_up)) parts.push_back("no catch-up");
+    std::string t = "Expert:";
+    for (size_t i = 0; i < parts.size(); ++i) t += (i ? ", " : " ") + parts[i];
+    return t + " (SELECT)";
+}
+
+std::string arcade_expert_text(bool dirt) {
+    GtModeSession* s = S();
+    if (!expert_mode() || !s) return {};
+    // The class page comes before the car (whose class can change the event's laps), so the rules show as they are set.
+    const ExpertRules x = active_expert_rules(s->gt().state());
+    std::vector<std::string> parts;
+    if (x.laps_x > 1) parts.push_back(std::to_string(x.laps_x) + "x laps");
+    if (x.opponents > 0 && !dirt) parts.push_back(count_text(x.opponents, "opponent", "opponents"));
+    if (x.wear_x > 0) parts.push_back("tire wear " + std::to_string(x.wear_x) + "x");
+    if (!x.catch_up) parts.push_back("no catch-up");
+    if (parts.empty()) parts.push_back("original rules");
+    std::string t = "Expert:";
+    for (size_t i = 0; i < parts.size(); ++i) t += (i ? ", " : " ") + parts[i];
+    return t + " (SELECT)";
+}
+
+int expert_panel_tap(MenuController& ctl, float x, float y) {
+    if (!expert_panel_shown(ctl)) return 0;
+    const SDL_FRect& b = kExpertPanelBox; // (taps come in layout units, as the boxes)
+    if (x < b.x || x >= b.x + b.w || y < b.y - 4 || y >= b.y + b.h + 4) return 0;
+    menu_state().open_expert = true;
+    menu_state().event_sounds.push_back("ok");
+    return 1;
+}
+
+void expert_panel_key(MenuController& ctl, menu::flow::MenuKeys pressed) {
+    if ((pressed & menu::flow::key_bit(menu::flow::MenuKey::Select)) && !ctl.busy() && expert_panel_shown(ctl)) {
+        menu_state().open_expert = true;
+        menu_state().event_sounds.push_back("ok");
+    }
 }
 
 } // namespace gt3r::game::gt_menu

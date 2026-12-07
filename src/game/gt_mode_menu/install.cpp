@@ -82,7 +82,13 @@ void install_gt_mode_menu() {
     h.on_result = on_result;
     h.next_request = next_request;
     h.extra_draws = extra_draws;
-    h.tap = garage_tap;
+    h.tap = [](MenuController& ctl, float x, float y) {
+        if (int r = expert_panel_tap(ctl, x, y)) return r;
+        return garage_tap(ctl, x, y);
+    };
+    h.page_keys = expert_panel_key;
+    h.take_expert_settings = [] { return std::exchange(menu_state().open_expert, false); };
+    h.arcade_expert_line = arcade_expert_text;
     h.hover = garage_hover;
     h.take_popup = []() { return std::exchange(menu_state().popup, std::string()); };
     h.name_backspace = name_backspace;

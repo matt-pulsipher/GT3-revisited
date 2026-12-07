@@ -84,7 +84,7 @@ void prepare_request(GameRequest& r) {
             r.champ_table = gt.points_table(r.race_code);
         } else {
             r.race_code = s->race_code;
-            r.opponents = gt.pick_opponents(r.race_code, race_info_random(), &r.opponent_paints);
+            r.opponents = gt.pick_opponents(r.race_code, r.mode, race_info_random(), &r.opponent_paints);
         }
         r.event = r.race_code;
         // A mod event race's own grid (data::ModEventRace::grid, place): its cars as listed, the player on its place.
@@ -112,6 +112,11 @@ void prepare_request(GameRequest& r) {
     } else if (r.mode == "go_preview") {
         r.race_code = s->race_code;
         r.event = s->race_code;
+    }
+    if (r.mode == "go_race" || r.mode == "go_preview") { // (ours) the game's Expert mode rules, as the race is entered
+        const ExpertRules x = active_expert_rules(gt.state());
+        r.expert_laps_x = x.laps_x, r.expert_wear_x = x.wear_x, r.expert_opponents = x.opponents;
+        r.expert_catch_up = x.catch_up;
     }
     ms.last_request = r;
 }

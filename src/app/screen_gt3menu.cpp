@@ -546,10 +546,12 @@ private:
             else app.audio().bgm().play_if_different(app.audio(), *app.vfs(), bgm::kRace, p->track | bgm::kIntro, true, 1.0f);
         }
         if (auto r = flow_->take_request()) start_game(app, *r);
-        if (flow_->take_controller_settings()) {
-            // Our controller settings over the menus (Key Configuration): the menus wait on
-            // their page underneath and go on when it closes, without the keys still held then.
-            app.push(make_settings_screen(kSettingsTabControls, true));
+        const bool controllers = flow_->take_controller_settings(), expert = !controllers && flow_->take_expert_settings();
+        if (controllers || expert) {
+            // Our settings over the menus (Key Configuration's Controller Settings, GT Mode's Expert panel): the
+            // menus wait on their page underneath and go on when it closes, without the keys still held then.
+            app.push(expert ? make_settings_screen(0, true, kSettingsFocusExpert)
+                            : make_settings_screen(kSettingsTabControls, true));
             held_over_ = MenuKeys(~0);
             acc_ = 0;
         }

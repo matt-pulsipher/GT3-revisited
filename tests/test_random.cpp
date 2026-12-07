@@ -227,7 +227,7 @@ TEST(random_gtmode_disc) {
 
     // Opponents: the race module's generator, one step per car, no repeats.
     GameRandom r1{0x5555AAAAu}, r2{0x5555AAAAu};
-    std::vector<std::string> a = gt.pick_opponents("Gsunday_e_0001", r1), b = gt.pick_opponents("Gsunday_e_0001", r2);
+    std::vector<std::string> a = gt.pick_opponents("Gsunday_e_0001", "go_race", r1), b = gt.pick_opponents("Gsunday_e_0001", "go_race", r2);
     CHECK(a == b && a.size() == 5 && r1.x == r2.x);
     CHECK(std::set<std::string>(a.begin(), a.end()).size() == a.size());
     // A drawn car has its pool entry's paint (+0x110 + 4 k) in whatever slot it lands: the Trial Mountain demo gives every

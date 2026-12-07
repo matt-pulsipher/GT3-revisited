@@ -324,9 +324,10 @@ public:
         static const std::vector<u8> kNoEvent(0x200, 0);
         rs.event = ev && ev->bytes.size() >= 0x1F4 ? ev->bytes : ByteSpan(kNoEvent.data(), kNoEvent.size());
         ex::RaceConfig own_rules{};
-        if (cfg_.no_rubber_band) {
+        if (cfg_.no_rubber_band || opts_.wear_x > 0) {
             own_rules = ex::race_config(rs.event);
-            ex::clear_rubber_band(own_rules);
+            if (cfg_.no_rubber_band) ex::clear_rubber_band(own_rules);
+            if (opts_.wear_x > 0) apply_wear_x(own_rules, opts_.wear_x, db);
             rs.rules = &own_rules;
         }
         rs.course_category = exact_course_category(db, opts_.course);
@@ -1250,6 +1251,36 @@ std::unique_ptr<RaceField> make_exact_field(const RaceTrack&, const data::CarDat
     auto f = std::make_unique<ExactField>(cfg);
     if (!f->build(db, error)) return nullptr;
     return f;
+}
+
+void apply_wear_x(sim::exact::RaceConfig& rules, int wear_x, const data::CarDatabase& db) {
+    if (rules[0x2C] == 0) { // no wear: take the standard curve (physics §8.1) from an event that has one.
+        const data::Event* donor = nullptr;
+        for (const data::Event& e : db.events()) {
+            if (e.bytes.size() < 0x1F8 || e.bytes[0x1BD] == 0) continue;
+            if (e.label[0] == 'E') {
+                donor = &e;
+                break;
+            }
+            if (!donor) donor = &e;
+        }
+        if (!donor) {
+            LOG_WARN("Race (exact): tyre wear x%d: no donor event with a wear curve; wear stays off", wear_x);
+            return;
+        }
+        const sim::exact::RaceConfig src = sim::exact::race_config(donor->bytes);
+        for (u32 i = 0x2C; i <= 0x34; ++i) rules[i] = src[i];
+    }
+    // Compress the curve to 1/wear_x of its wear units: the four thresholds divide by wear_x rounding up (the clamps
+    // keep the order wear_params requires: knee1 >= 1 and knee1 < knee2 < max); losses and worn never change.
+    const auto ceil_div = [](int a, int x) { return (a + x - 1) / x; };
+    int knee1 = std::max(1, ceil_div(rules[0x31], wear_x));
+    int knee2 = std::max(knee1 + 1, ceil_div(rules[0x33], wear_x));
+    int maxb = std::min(255, std::max(knee2 + 1, ceil_div(rules[0x2C], wear_x)));
+    knee2 = std::min(knee2, maxb - 1);
+    knee1 = std::min(knee1, knee2 - 1);
+    rules[0x31] = u8(knee1), rules[0x33] = u8(knee2), rules[0x2C] = u8(maxb);
+    rules[0x2F] = u8(ceil_div(rules[0x2F], wear_x)); // fresh; 0 stays 0
 }
 
 std::vector<std::vector<ex::SparkPoint>> exact_spark_points(

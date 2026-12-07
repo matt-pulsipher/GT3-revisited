@@ -61,6 +61,8 @@ bool is_car_page(const std::string& p) { return p == "ar/select_car" || is_two_p
 // elements of the page (layer defaultLayer) and of its view on the top page (layer m5), the
 // action rows, their labels and the 1P / 2P headings, are not drawn.
 constexpr SDL_FRect kControllerSettingsBox{190, 177, 260, 26};
+// Ours: arcade Single Race's Expert panel, a dark strip under the class page's icon row (layout y up).
+constexpr SDL_FRect kArcadeExpertBox{40, 30, 560, 22};
 bool key_config_hidden(const std::string& element) {
     static const char* const kHidden[] = {"bace1_7", "bace2_7", "bace3_7", "bace4_7", "bace5_7", "item2_7",
                                           "item3_7", "item4_7", "item5_7", "item6_7", "item7_7", "item8_7",
@@ -604,6 +606,12 @@ bool GameFlow::tap(float x, float y) {
                 if (r == 2) injected_ = key_bit(MenuKey::Confirm);
                 return true;
             }
+    if (const SDL_FRect& b = kArcadeExpertBox; x >= b.x && x < b.x + b.w && y >= b.y - 4 && y < b.y + b.h + 4 &&
+                                                 !arcade_expert_line().empty()) {
+        sounds_.push_back("ok");
+        expert_settings_ = true;
+        return true;
+    }
     if (key_config_page()) {
         // Our Controller Settings button: as Confirm (the page has no items).
         const SDL_FRect& b = kControllerSettingsBox;
@@ -754,6 +762,17 @@ void GameFlow::tick(MenuKeys held) {
             if (!ctl_->busy()) h.map_input(*ctl_, held);
             held &= MenuKeys(~dirs);
         }
+    // Ours: a GT Mode page's own keys (the Expert panel's Select on a race's entry page).
+    {
+        const MenuKeys pressed = held & MenuKeys(~held_page_);
+        held_page_ = held;
+        if (gt_active() && ctl_->has_page() && pressed)
+            if (const GtModeHooks& h = gt_mode_hooks(); h.page_keys) h.page_keys(*ctl_, pressed);
+        if ((pressed & key_bit(MenuKey::Select)) && !ctl_->busy() && !arcade_expert_line().empty()) {
+            sounds_.push_back("ok");
+            expert_settings_ = true;
+        }
+    }
     // Concept's Game Status map: the directions move the pointer between the buttons (concept_flow.cpp).
     if (control_ == "concept" || control_ == "setting") held = concept_map_input(held);
     // Record name entry (presentation page): Triangle / Square = Back Space only, Start
@@ -1396,6 +1415,25 @@ void GameFlow::handle_option(const MenuEvent& e) {
     }
 }
 
+bool GameFlow::take_expert_settings() {
+    if (std::exchange(expert_settings_, false)) return true;
+    const GtModeHooks& h = gt_mode_hooks();
+    return gt_active() && h.take_expert_settings && h.take_expert_settings();
+}
+
+bool GameFlow::arcade_course_dirt() const {
+    const GtModeHooks& h = gt_mode_hooks();
+    return h.arcade_disabled && !h.arcade_disabled("ar/select_class", course_, "class_c").empty();
+}
+
+std::string GameFlow::arcade_expert_line() const {
+    if (concept_ || control_ != "arcade" || arcade_action_ != "single_race" || !ctl_ || !ctl_->has_page() ||
+        ctl_->page_name() != "ar/select_class")
+        return {};
+    const GtModeHooks& h = gt_mode_hooks();
+    return h.arcade_expert_line ? h.arcade_expert_line(arcade_course_dirt()) : std::string();
+}
+
 bool GameFlow::key_config_page() const {
     return control_ == "option" && ctl_ && ctl_->has_page() && ctl_->depth() == 0 && ctl_->page_name() == "key/key" &&
            !ctl_->busy();
@@ -1502,10 +1540,8 @@ void GameFlow::handle_arcade(const MenuEvent& e) {
 std::vector<int> GameFlow::car_steps() const {
     // AUTOMATIC / MANUAL, then RACING / DRIFT (skipped on a dirt course and for garage cars), then Concept's driving
     // assist (concept §5.7).
-    const GtModeHooks& h = gt_mode_hooks();
     const ConceptHooks& ch = concept_hooks();
-    const bool dirt = concept_ ? ch.course_dirt && ch.course_dirt(course_)
-                               : h.arcade_disabled && !h.arcade_disabled("ar/select_class", course_, "class_c").empty();
+    const bool dirt = concept_ ? ch.course_dirt && ch.course_dirt(course_) : arcade_course_dirt();
     // Concept (its car pages' step machine, Tokyo-Geneva 0x10C978): the tire step's test answers "skip" in every
     // Concept program (0x10FC50, a constant where GT3 tests the course), so the page never asks RACING / DRIFT; the
     // assist step is skipped on a dirt course (0x107E98, GT3's tire test).
@@ -1976,6 +2012,30 @@ void GameFlow::car_gauge_draws(std::vector<ElementDraw>& out, const Layer* hidde
 
 std::vector<ElementDraw> GameFlow::draw_list() const {
     std::vector<ElementDraw> out = draw_list_impl();
+    // Ours: arcade Single Race's Expert panel (the rules its races run with), on top of the class page, in the page's
+    // own class text (white sw_16).
+    if (std::string line = arcade_expert_line(); !line.empty() && !out.empty() && ctl_->page())
+        if (const Layer* hidden = find_layer(ctl_->page().layout(), "hidden"))
+            if (const Element* text = find_element(hidden, "class_c_doc")) {
+                float top = 0;
+                for (const ElementDraw& d : out) top = std::max(top, d.z);
+                ElementDraw b;
+                b.kind = ElementDraw::Kind::Fill;
+                b.has_box = true;
+                b.box = kArcadeExpertBox;
+                b.fill = {0, 0, 0, 0.8f}; // (GT Mode's text bars: 000000cf)
+                b.z = top + 0.01f;
+                out.push_back(b);
+                ElementDraw t;
+                t.scene = ctl_->page().scene;
+                t.element = text;
+                t.has_box = true;
+                t.box = kArcadeExpertBox;
+                t.scale = std::min(1.0f, 62.0f / float(line.size())); // (about 62 characters fit, as in GT Mode)
+                t.text = std::make_shared<const std::string>(std::move(line));
+                t.z = top + 0.02f;
+                out.push_back(t);
+            }
     // Name entry: the text box's caret is the hidden red bar "cursor" (3 x 16, brightest
     // at its bottom), drawn at the text box's cursor: after the text before it (TextBox, menus §12.3;
     // the reference).
@@ -2503,8 +2563,7 @@ bool GameFlow::two_player_step(int p, MenuKeys f) {
         return true;
     };
     const ConceptHooks& ch = concept_hooks();
-    const bool dirt = concept_ ? ch.course_dirt && ch.course_dirt(course_)
-                               : h.arcade_disabled && !h.arcade_disabled("ar/select_class", course_, "class_c").empty();
+    const bool dirt = concept_ ? ch.course_dirt && ch.course_dirt(course_) : arcade_course_dirt();
     ++t.age;
     t.pulse -= 1.0f / 15.0f;
     if (t.pulse < 0.25f) t.pulse = 1.0f;

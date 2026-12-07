@@ -161,6 +161,8 @@ public:
     // screen opens our controller settings over the menus, which stay on the page and carry on
     // when it closes. True once per choice.
     bool take_controller_settings() { return std::exchange(controller_settings_, false); }
+    // Ours: GT Mode's Expert panel asked for the Expert settings (a tap on it, or Select on a race's entry page).
+    bool take_expert_settings();
 
     const std::string& control() const { return control_; }
     // True for the GT-mode control and its prize / license presentations
@@ -395,6 +397,11 @@ private:
     bool name_mode_ = false; // the save page's name entry (Edit file name, a new save)
     TextBox name_box_;       // its text and cursor
     MenuKeys held_name_ = 0;
+    MenuKeys held_page_ = 0; // the keys held at the last tick (GtModeHooks::page_keys)
+    bool expert_settings_ = false; // (ours) the arcade Expert panel asked for the Expert settings
+    // Ours: arcade Single Race's class page shows the Expert panel (its line; empty: no panel).
+    std::string arcade_expert_line() const;
+    bool arcade_course_dirt() const;
     Target save_back_, save_ok_;
 public:
     const SavePage* save_page() const {
