@@ -174,7 +174,8 @@ Binding conventions follow SDL_GPU's rules:
 
 - Vertex uniforms: `set = 1`.
 - Fragment textures/samplers: `set = 2`.
-- Fragment uniforms: `set = 3`.
+- Fragment uniforms: `set = 3`. The model shaders' `FragmentUniforms` is binding 0 and `Beams` (the headlight
+  beams, "Headlight beams") binding 1; View3D pushes both with every pass, an empty `Beams` where there are none.
 - MSL uses `--msl-decoration-binding`, so `[[buffer(0)]]`, `[[texture(0)]]`
   etc. match SDL's Metal slots. Vertex buffers start at 14 and are handled
   by SDL.
@@ -505,13 +506,35 @@ a 6-car Trial Mountain race this cut the draws by about a third (1,668 to 1,106 
 main view) and the scene's CPU time by about a quarter.
 `math3d.h` has `rotate_x`, `rotate_z` and `rotate_quat`.
 
+## Headlight beams
+
+Ours, for night races: a game sets `DrawOptions::beams` (at most `kMaxBeams`, 8), one a car, and marks the items the
+beams light with `DrawItem::beams` (the course, the cars, the road's things; not the sky). Nothing in GT3 Revisited
+sets them yet; GT4 Revisited lights its time-of-day races by them. With no beams every frame is the same as before,
+pixel for pixel.
+
+- A beam is the middle of a car's head lamps (`pos`, world), the car's forward and up axes (`fwd`, `up`) and a
+  strength 0..1. `beam_rgb` is the lamps' colour at full strength, `beam_range` the distance to half strength
+  (24 m).
+- `model.frag`'s `beam_light` lights a pixel as a dipped beam: soft edges across at about 17 and 33 degrees either
+  side, a cut-off just above the lamps' height (the road lit far ahead, the trees not), and a fall-off with
+  distance to nothing at 3 x `beam_range`. The sum of the beams (at most 1.4) times `beam_rgb` times the pixel's
+  colour is added to it after the fog, so a lit pixel keeps its texture.
+- The cheap tests come first. View3D gives each mesh a mask of the beams that can reach it (`beam_reaches`: its
+  bounding sphere within the reach, not wholly behind the lamps or above their cut-off), and a blended primitive the
+  beams that reach its own sphere (the foliage's many layers would cost the most). Cut-out primitives get none.
+  The mask goes to the shader in `FragmentUniforms::camera_pos.w`; a pixel of a mesh no beam reaches returns at
+  once.
+- The code is in every `model.frag` build, `PLAIN` included, since the plain draws are most of the road. Its cost
+  on phone GPUs has not been measured.
+
 ## API summary
 
 | Header | What |
 |---|---|
 | `render/gpu_context.h` | `GpuContext` (device, 2D renderer, pipelines, samplers), `Uploader` |
 | `render/gpu_model.h` | `GpuModel` (upload of a `scene::Model`; `update_vertices`, `update_textures`, `update_geometry` for per-frame changes: billboards, palette animations, moving course nodes, the cars' mud flaps and steering parts), `model_stats()` |
-| `render/view3d.h` | `View3D::draw(renderer, rect, camera, items, options)`, `draw_to` (straight into a texture: VR eyes), `DrawOptions`, `WireMode` |
+| `render/view3d.h` | `View3D::draw(renderer, rect, camera, items, options)`, `draw_to` (straight into a texture: VR eyes), `DrawOptions` (its `beams`: "Headlight beams"), `WireMode` |
 | `render/camera.h` | `OrbitCamera` (pad, mouse, touch, turntable) |
 | `render/math3d.h` | `Vec3`, `Mat4` (column-major), `perspective`, `frustum` (off-centre, VR eyes), `Frustum` (screen placement for any field of view), `look_at`, `inverse` |
 | `render/test_models.h` | procedural test scenes, ground grid |

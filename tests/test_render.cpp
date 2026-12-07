@@ -566,6 +566,25 @@ TEST(render_spin_copy_samples) {
     CHECK(spin_copy_period(1) == 1 && spin_copy_period(4) == 2 && spin_copy_period(16) == 4);
 }
 
+// A headlight beam lights a sphere within 3 x its range ahead of the lamps, not one wholly behind them or above
+// their cut-off, and none at strength 0 (View3D's beam masks: the rest of the course costs model.frag nothing).
+TEST(render_beam_reaches) {
+    DrawOptions::Beam b;
+    b.pos = {0, 1, 0}, b.fwd = {0, 0, 1}, b.up = {0, 1, 0}, b.strength = 1;
+    const float range = 24.0f;
+    CHECK(beam_reaches(b, {0, -1, 20}, 1, range));    // the road ahead
+    CHECK(beam_reaches(b, {0, -1, 72.5f}, 1, range)); // its edge within the reach (72 m)
+    CHECK(!beam_reaches(b, {0, -1, 74}, 1, range));   // beyond it
+    CHECK(beam_reaches(b, {0, 0, 0.5f}, 1, range));   // round the lamps: partly ahead
+    CHECK(!beam_reaches(b, {0, -1, -2}, 1, range));   // behind the lamps
+    CHECK(beam_reaches(b, {0, 1.4f, 10}, 1, range));  // its bottom under the cut-off
+    CHECK(!beam_reaches(b, {0, 2, 10}, 1, range));    // wholly above it
+    CHECK(beam_reaches(b, {30, -1, 10}, 2, range));   // beside the beam: the shader's edges judge the pixels
+    CHECK(!beam_reaches(b, {0, -1, 20}, 1, 0.5f) && beam_reaches(b, {0, -1, 2}, 1, 0.5f)); // range: at least 1 m
+    b.strength = 0;
+    CHECK(!beam_reaches(b, {0, -1, 20}, 1, range));   // off
+}
+
 TEST(render_sheen_vertex_program) {
     // Super Speedway's sheen material and scene light 0's specular.
     scene::Material m;

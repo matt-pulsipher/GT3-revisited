@@ -31,6 +31,16 @@ enum class WireMode : u8 { Off, Overlay, Only };
 
 struct DrawOptions {
     WireMode wire = WireMode::Off;
+    // Ours: the cars' headlight beams (for night races), lighting the items with DrawItem::beams.
+    // Each a dipped beam from `pos` along `fwd`, cut off above the lamps (`up`), its strength 0..1.
+    struct Beam {
+        Vec3 pos, fwd, up;
+        float strength = 0;
+    };
+    static constexpr int kMaxBeams = 8;
+    std::vector<Beam> beams;                     // at most kMaxBeams are used
+    std::array<float, 3> beam_rgb{1.0f, 0.94f, 0.82f}; // the lamps' colour at full strength
+    float beam_range = 24.0f;                    // metres to half strength
     int lod = 0;                       // draw only meshes of this LOD; -1 = all
     std::optional<CullMode> cull;      // override per-primitive culling (debugging decoders)
     float clear[4] = {0.10f, 0.11f, 0.14f, 1.0f};
@@ -287,6 +297,10 @@ int spin_copy_at(int x, int y, int sample, int cells);
 // lie 1.5 pixels apart over a radian of its edge (a small rim's blur hides its spokes sooner; 64
 // from 96 pixels).
 int spin_copy_count(float spread_px, float radius_px, int samples);
+// Ours: whether a headlight beam (DrawOptions::beams) can light a sphere `d` from its lamps with radius `r`: within its
+// reach (3 x `range`, DrawOptions::beam_range), not wholly behind the lamps and not wholly above them (the beam's cut-off
+// leaves that dark). View3D lights a mesh, and a blended primitive, only by the beams that pass.
+bool beam_reaches(const DrawOptions::Beam& b, const Vec3& d, float r, float range);
 // The pixels the cells' pattern repeats over (1: one cell; 2 x 2 up to 4 cells, else 4 x 4), and so
 // the taps of View3D's filter weighing every cell alike: two bilinear taps a pixel apart each way
 // (a 3 x 3 tent, 1 2 1) or four (1 2 2 2 1).
@@ -324,6 +338,8 @@ struct DrawItem {
     // reflection_scale): GT3's car colour scale (fn_0024F580(0, s)), e.g. 0 for a black
     // silhouette.
     float tint = 1.0f;
+    // Ours: lit by the cars' headlight beams (DrawOptions::beams) when above 0.
+    float beams = 0.0f;
     // Prize scenes (.prm loaded with gtm1::Options::static_env_maps) and course environment
     // passes (chunk kind 2, gtm1::Options::course_env_maps): textured kEnvironmentMap
     // primitives sample their own texture as a sphere map with GT3's reflection kernel

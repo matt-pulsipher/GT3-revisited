@@ -251,7 +251,7 @@ SDL_GPUShader* GpuContext::make_shader(Stage stage) {
     const bool vertex = stage == Stage::Vertex || stage == Stage::ClippedVertex || stage == Stage::CopyVertex;
     // Vertex: transforms, GT3 per-vertex lighting. Fragment: the texture, the environment cube,
     // the sphere map.
-    return create_shader(kCode[size_t(stage)], vertex, vertex ? 0 : 3, vertex ? 2 : 1);
+    return create_shader(kCode[size_t(stage)], vertex, vertex ? 0 : 3, 2); // (fragment slot 1: View3D's beams)
 }
 
 SDL_GPUShader* GpuContext::create_shader(const ShaderCode& code, bool vertex, Uint32 samplers,
