@@ -2348,6 +2348,11 @@ by the course area):
   `in_order` items inserted right after the scenery (before the cars and their shadows); the frame alpha's GS range above 0x80 (weights up to 2) is clamped
   to 1; the main view only (not 2P halves or the mirror). Slots 9 / 13 were drawn as visible
   scenery before.
+  A course made from a glTF file takes the same pass from models of its own
+  (`WetRoad::load` with a reflection and a mask model, `course::glb_road_reflection`) and
+  the `[road_reflection]` settings of its settings file (`course::RoadReflectionSettings`, the
+  fields above plus Env0 +0xC10..+0xC1C, the composite's color times its gain); both models
+  are drawn whole (no visibility lists). docs/formats/gltf.md "Road reflection".
 - **Draw order of translucent scenery**: the PS2 draws a course's packets in file order, opaque
   and blended interleaved, all before the wet-road pass and the cars (presentation §I7).
   Trial Mountain's tree avenue has untextured white light-shaft sheets (vertex alpha <= 0x34)

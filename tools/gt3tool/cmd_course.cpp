@@ -9,6 +9,7 @@
 
 #include "tool.h"
 
+#include "formats/course/course_glb.h"
 #include "formats/course/course_model.h"
 #include "formats/model/gltf_export.h"
 #include "formats/png_writer.h"
@@ -116,10 +117,10 @@ int cmd_course_obj(Disc& disc, const Args& a) {
     bool ok = save(dir + "/" + name + ".obj", ByteSpan(reinterpret_cast<const u8*>(obj.data()), obj.size())) &&
               save(dir + "/" + name + ".mtl", ByteSpan(reinterpret_cast<const u8*>(mtl.data()), mtl.size()));
     if (ok && has_opt(a, 2, "glb")) {
-        GlbExportOptions o;
-        o.lod = -1;
-        o.reflections = has_opt(a, 2, "reflections");
-        ok = save(dir + "/" + name + ".glb", export_glb(m, o));
+        // The whole course, a layer per model, every pass kept; the road reflection's settings beside it.
+        std::string ini;
+        ok = save(dir + "/" + name + ".glb", export_course_glb(data, name, &ini));
+        if (ok && !ini.empty()) ok = save(dir + "/" + name + ".ini", ByteSpan(reinterpret_cast<const u8*>(ini.data()), ini.size()));
     }
     std::printf("%zu meshes, %zu textures -> %s\n", m.meshes.size(), m.textures.size(), dir.c_str());
     return ok ? 0 : 1;
@@ -344,7 +345,7 @@ int cmd_course_survey(Disc& disc, const Args& a) {
 GT3TOOL_COMMAND(course_info, "course-info", "<vol-path>", "course sections, road and AI line stats", 1,
                 cmd_course_info);
 GT3TOOL_COMMAND(course_obj, "course-obj", "<vol-path> <outdir> [road] [lines] [sky] [scenery2] [glb]",
-                "export a course as OBJ+MTL+PNG (glb: and binary glTF)", 2, cmd_course_obj);
+                "export a course as OBJ+MTL+PNG (glb: and the whole course as binary glTF, its road reflection's settings as INI)", 2, cmd_course_obj);
 GT3TOOL_COMMAND(course_shot, "course-shot", "<vol-path> <out.png> [top|persp] [road] [lines] [size=N]",
                 "software-render a course preview", 2, cmd_course_shot);
 GT3TOOL_COMMAND(course_survey, "course-survey", "[prefix] [textures]", "decode every course file", 0,

@@ -1,0 +1,175 @@
+# glTF models and courses
+
+The game writes models as binary glTF 2.0 (`.glb`) and reads them back: car bodies, wheels and
+courses (`src/formats/model/gltf_export.h`, `gltf.h`, `src/formats/course/course_glb.h`). An
+exported model read back with `load_glb_model` is the model it was written from, field for
+field; the test `gltf_course_round_trip_disc` checks this on every course file of the disc. A
+3D program opens the file with glTF's own fields; everything else is in plainly named
+`extras`, which Blender shows as custom properties on the object or material.
+
+**In Blender**, the custom properties come back into the file only with **Include > Custom
+Properties** ticked in the glTF export dialog. Without it the file keeps what glTF itself holds
+(geometry, UVs, vertex colors, textures, alpha mode and cutoff, double-sided, unlit), and the
+rest of the draw state falls back to glTF's meaning (see "Files without the extras").
+
+## Axes and geometry
+
+- glTF's axes: +Y up, the model facing +Z, meters. GT3's frame turned half a turn about Y:
+  a position (x, y, z) is written (−x, y, −z), and a node matrix M as R M R with
+  R = diag(−1, 1, −1). Reading back turns them again (exactly: only signs change).
+- Each mesh is a node, named as the mesh, with its transform as the node's matrix. Node
+  extras `gt3r`: `lod` (when not 0) and `node` (the GTM1 node a course's visibility lists name,
+  when it has one). With every level of detail exported, each level's nodes sit under a node
+  "LOD n".
+- POSITION, TEXCOORD_0 and COLOR_0 for every vertex of the mesh; NORMAL as the model holds
+  them (a vertex without a normal is (0, 0, 0); a mesh with none has no NORMAL). Every
+  primitive is a triangle list of its own indices into the mesh's vertices.
+- COLOR_0 holds the vertex color bytes as they are, alpha included. A primitive flagged
+  `vertexColor2x` (below) counts 0x80 as 1.0 (the GS's texel × color >> 7); every other one
+  counts 0xFF as 1.0.
+
+## Textures
+
+- Every texture of the model is written, in the model's order, as an embedded PNG named as the
+  texture (texture i of a model is the file's texture i, or the layer's first texture + i). An
+  empty texture is a 1 × 1 PNG with image extras `gt3r.empty`.
+- The sampler holds the texture's flags: wrapS / wrapT CLAMP_TO_EDGE for `clamp_u` / `clamp_v`,
+  REPEAT otherwise; magFilter NEAREST for `nearest` (LINEAR otherwise); minFilter without
+  mipmaps (NEAREST or LINEAR) for `no_mips`, LINEAR_MIPMAP_LINEAR (NEAREST_MIPMAP_LINEAR when
+  nearest) otherwise.
+- **As seen.** A texture drawn by `vertexColor2x` primitives whose texels are all 0x80 or below
+  in R, G and B gets a second copy with R, G and B times 255 / 128, rounded: the colors drawn
+  with a vertex color of 0x80. Those primitives use the copy, so a 3D program shows the
+  texture as the game draws it. The copy's texture extras `gt3r`: `texture` (the model texture
+  it copies) and `texelScale` (255 / 128); its material's extras also carry `texelScale`.
+  Reading back divides by the scale and rounds, which gives every texel exactly (the scale is
+  over 1). Gran Turismo 4's course textures are stored this way (up to 0x7F, drawn with vertex
+  colors past 0x80); Trial Mountain's GT3 textures are not (texels past 0x80): those stay as
+  they are, and their primitives draw darker in a 3D program than in the game.
+
+## Materials: the draw state
+
+One material per distinct draw state (a primitive's flags, alpha reference, lighting,
+environment pass, fog...). Its name is the role load_glb recognizes, then the texture and mode:
+`paint_tex3_blend`, `mat_tex12_cutout_2s`, `sheen_tex40`. Passes are named for what they do:
+`sheen`, `env`, `framealpha`, `depthpass`, `multiply`.
+
+glTF's own fields:
+
+| glTF | Meaning |
+|---|---|
+| `pbrMetallicRoughness.baseColorTexture` | the texture (the as-seen copy for `vertexColor2x`) |
+| `alphaMode` BLEND | blended or added (flag `alphaBlend` or `add`) |
+| `alphaMode` MASK, `alphaCutoff` | alpha test, not blended; texels at or below the cutoff are dropped (no cutoff: the renderer's default) |
+| `alphaMode` OPAQUE | neither |
+| `doubleSided` | no back-face culling |
+| `KHR_materials_unlit` | vertex colors only (pre-lit scenery) |
+| `roughnessFactor` | lit materials: from the specular exponent s, (2 / (s + 2))^¼ (the GGX roughness whose lobe matches s = 2 / α² − 2, α = roughness²); exponent 0 and unlit materials: 1 |
+| `metallicFactor` | 0 |
+| `KHR_materials_specular.specularColorFactor` | the specular color Ms (lit materials) |
+| `emissiveFactor` | the emission, clamped to 1 (lit materials) |
+
+The material's extras, `gt3r`:
+
+| Key | Meaning |
+|---|---|
+| `flags` | every flag the primitive has, by name (table below) |
+| `alphaRef` | the alpha test's reference, 0..1 (−1: the renderer's default); with alphaMode BLEND and the `alphaTest` flag, a blended cut-out: texels above it are drawn and write depth, the rest are dropped |
+| `lighting` | a lit material: `ambient`, `diffuse`, `specular`, `emission`, `lampEmission` (RGB, the brake lamps' emission scaled by the lamp factor), `shininess` (the exponent), `scale` (255/128 for packets lit at the 255 scale), `localViewer` (the road sheen's lighting: docs/formats/course.md "Lighting") |
+| `environment` | an environment pass: `kind` (0 a car's reflection map, 2 a sphere map, 3 the panoramic map), `rows` (the weight rows apply), `c0`, `c1` (RGB weight = c0 + c1 min(V.N, 0)), `alpha` (their alpha lanes), `point` (kind 3's op 0x31 point, glTF axes) and `pointSet` |
+| `under` | car reflection passes over a cut-out: `ref` (that pass's alpha reference) and `alpha` (the frame alpha before it) |
+| `uvRegion` | the part of its texture the primitive shows: min u, min v, max u, max v |
+| `fog` | the fog color its node program set (RGB 0..1) |
+| `texelScale` | the texture is the as-seen copy (above) |
+
+Flags (`scene::PrimitiveFlags`): `alphaBlend`, `add`, `alphaTest`, `doubleSided`,
+`environmentMap`, `unlit`, `noDepthWrite`, `paint` (takes the car's color), `blendBelowCutoff`
+(fragments failing the alpha test still blend, without depth writes), `multiplyBehind` (the
+frame times the fragment alpha), `frameAlphaOnly` (writes the frame alpha only: masks),
+`keepFrameAlpha`, `addByFrameAlpha` (added weighted by the frame alpha: the road sheen),
+`vertexColor2x`, `depthOnly`, `belowFrameAlpha` (drawn where the frame alpha is below 0x80),
+`glass`, `overlay` (lies on an earlier surface: drawn with a depth bias), `clampU`, `clampV`
+(UVs inside the texture: sampled clamped).
+
+Reading back, glTF's fields win over the extras for what they hold, so an edit in a 3D program
+takes effect: alphaMode OPAQUE drops the blend and test flags, MASK sets the test and drops the
+blend flags, BLEND keeps the extras' blend flag (or sets `alphaBlend`); `alphaCutoff` with MASK
+is the reference; `doubleSided` and `KHR_materials_unlit` set or clear their flags. Everything
+else comes from the extras as they are.
+
+### Files without the extras
+
+A material without `gt3r` extras (a model made in a 3D program, or saved without custom
+properties) loads with glTF's meaning: BLEND blended without depth writes, MASK cut out at
+`alphaCutoff` (0.5 when absent), `doubleSided`, `KHR_materials_unlit`. load_glb (mod cars,
+wheels, course scenery) also gives car materials their lighting by name, as docs/MODDING.md
+"Car models" lists, and makes reflection passes for paint, glass and metal unless the file
+has environment passes of its own.
+
+## Courses
+
+`gt3tool course-obj <iso> <course> <outdir> glb` (`course::export_course_glb`) writes the whole
+course: `<course>.glb`, and `<course>.ini` with its road reflection's settings when it has one.
+
+- A root node per model, its **layer** (node extras `gt3r`: `layer`, `model` (the model's
+  name), `firstTexture` and `textures` (its textures in the file's list)):
+
+  | Layer | Course slot | What the race draws it as |
+  |---|---|---|
+  | `scenery` | 1 | the scenery |
+  | `scenery2` | 5 | the scenery of the cars' reflection map |
+  | `course_line` | 27 | a licence test's driving line |
+  | `backdrop` | 22 | the distant scenery |
+  | `sky` | 21 | the sky dome |
+  | `sky_low` | 24 | the rear-view mirror's sky dome |
+  | `sky_object` | 23 | the reflection map's sky dome |
+  | `road_reflection` | 9 | the scenery mirrored below the road |
+  | `road_reflection_mask` | 13 | where the reflection shows: texel alpha × vertex alpha |
+
+- Every primitive is kept, the passes drawn over other surfaces included: the road sheen
+  (`sheen_` materials, `addByFrameAlpha`, lighting with `localViewer`), the environment passes,
+  the frame-alpha masks and the color-only passes. Each sits in its mesh in the order it is
+  drawn.
+- Every other section of the course file goes into the file as it is, in a buffer view the
+  asset's extras list (`gt3r.blobs`: `name` "slot <n>", `bufferView`): the environment block
+  (slot 32), the visibility lists, the road surface, the AI lines, the replay cameras, the map.
+- load_glb, by default, reads the nodes outside any layer and the `scenery` layer
+  (`GlbOptions::layer` picks another); load_glb_model reads one layer back exactly.
+
+Not yet carried: the texture sets' color (CLUT) animations, exported at their first frame, and
+the nodes that move, exported where they stand at the start.
+
+### Road reflection
+
+The road reflection (docs/dev/RACE.md "Wet-road reflection") takes two models and the course's
+settings. A course `.glb` gets them (`course::glb_road_reflection`):
+
+- from its `road_reflection` and `road_reflection_mask` layers when it has both (an exported
+  course);
+- else from its scenery's **roughness**: a surface reflects with strength
+  clamp((0.5 − roughness) / 0.5, 0, 1): fully at 0 (smooth), not at 0.5 (Blender's default)
+  and above. The mask is every reflecting surface, alpha-only, its vertex alpha that strength;
+  with a `metallicRoughnessTexture` (roughness in green, times roughnessFactor), a texture of
+  its own whose alpha is each texel's strength. The mirror is every other surface mirrored about
+  the height of the reflecting surface under it (the nearest one where none is under it, on a
+  grid of at least 2 m), triangles wholly below it left out. The passes over the scenery are
+  in neither.
+
+Both models are the kinds slots 9 and 13 hold, so they convert into those slots.
+`WetRoad::load` takes them with the settings.
+
+The settings, `[road_reflection]` in the course's settings file (Env0's fields in brackets):
+
+| Key | Meaning |
+|---|---|
+| `blend` | `mix` ((picture − frame) × alpha + frame, 0x54) or `add` (picture × alpha + frame, 0x58), or the GS ALPHA byte (+0xC20) |
+| `size` | the picture's width and height in pixels, 8 to 1024 (+0xC24, +0xC28) |
+| `blur` | blur passes, 0 to 16 (+0xC2C) |
+| `color`, `gain` | the composite's color (RGB) and gain, multiplied (+0xC10..+0xC18, +0xC1C; Gran Turismo 3's pass reads neither) |
+| `fog`, `fog_distance`, `fog_visibility` | the picture's fog: RGB, distance A, minimum visibility b (1: none) (+0xC40 block) |
+| `mirrored_cars` | the cars mirrored into the picture (+0x10 bit 16) |
+| `lamp_streaks` | the cars' lamps' streaks (+0x10 bit 17) |
+| `streak_color`, `streak_gain`, `streak_width`, `streak_cap`, `streak_length` | the streaks' RGB, gain, half width head-on and side-on, cap above the lamp's image and length below (+0xE60..+0xE7C) |
+
+Keys left out keep their default: mix, 64 × 128, 1 blur pass, color 1 and gain 1, no fog, no
+cars or streaks. An exported course's file holds every key, each value as it reads back exactly.

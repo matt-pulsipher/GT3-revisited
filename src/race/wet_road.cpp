@@ -17,13 +17,6 @@ namespace gt3r::race {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
-
 // A quad model: corners in (x, y, z) with UVs, one primitive with `flags`, the given colour.
 std::unique_ptr<render::GpuModel> make_quad(render::GpuContext& ctx, const std::array<render::Vec3, 4>& pos,
                                             const std::array<std::array<float, 2>, 4>& uv, u32 color, u32 flags,
@@ -91,20 +84,28 @@ bool WetRoad::load(render::GpuContext& ctx, const Vfs& vfs, ByteSpan course, Byt
         reflection_.reset();
         return false;
     }
-    u32 flags = rd32(env, 0x10);
-    p_.mode = int(rd32(env, 0xC20) & 0xFF);
-    p_.width = std::clamp(int(rd32(env, 0xC24)), 8, 1024);
-    p_.height = std::clamp(int(rd32(env, 0xC28)), 8, 1024);
-    p_.blur = std::clamp(int(rd32(env, 0xC2C)), 0, 16);
-    p_.fog_rgb = {rdf(env, 0xC40), rdf(env, 0xC44), rdf(env, 0xC48)};
-    p_.fog_a = rdf(env, 0xC50), p_.fog_b = rdf(env, 0xC54);
-    p_.cars = (flags & 0x10000) != 0;
-    p_.streaks = (flags & 0x20000) != 0;
-    p_.streak_rgb = {rdf(env, 0xE60), rdf(env, 0xE64), rdf(env, 0xE68)};
-    p_.streak_gain = rdf(env, 0xE6C);
-    p_.width_head_on = rdf(env, 0xE70), p_.width_side = rdf(env, 0xE74);
-    p_.cap = rdf(env, 0xE78), p_.length = rdf(env, 0xE7C);
+    p_ = WetRoadParams::from_env0(env);
+    finish(ctx, vfs);
+    return true;
+}
 
+bool WetRoad::load(render::GpuContext& ctx, const Vfs& vfs, const scene::Model& reflection, const scene::Model& mask,
+                   const WetRoadParams& p) {
+    ctx_ = &ctx;
+    reflection_.reset(), mask_.reset(), streaks_.reset();
+    reflection_vis_ = mask_vis_ = {};
+    for (FrameQuads& q : quads_) q = FrameQuads{};
+    for (auto& q : blur_quad_) q.reset();
+    cluts_ = {};
+    p_ = p;
+    if (reflection.meshes.empty() || mask.meshes.empty()) return false;
+    reflection_ = std::make_unique<render::GpuModel>(ctx, reflection);
+    mask_ = std::make_unique<render::GpuModel>(ctx, mask, true);
+    finish(ctx, vfs);
+    return true;
+}
+
+void WetRoad::finish(render::GpuContext& ctx, const Vfs& vfs) {
     // Blur passes: the buffer onto itself through an NDC quad (identity view and projection),
     // source shifted by -0.5 / +0.5 texel (GT3's sprites: UV 0 / 1 at the GS's pixels).
     for (int k = 0; k < 2; ++k) {
@@ -149,7 +150,6 @@ bool WetRoad::load(render::GpuContext& ctx, const Vfs& vfs, ByteSpan course, Byt
             }
     LOG_INFO("Wet road: reflection pass, mode 0x%02X, %dx%d buffer, %d blur pass(es), mask %s, cars %s, streaks %s", p_.mode,
              p_.width, p_.height, p_.blur, mask_ ? "yes" : "no", p_.cars ? "yes" : "no", streaks_ ? "yes" : "no");
-    return true;
 }
 
 void WetRoad::add_buffer_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Vec3& eye,
@@ -271,7 +271,11 @@ WetRoad::FrameQuads& WetRoad::frame_quads(const render::Frustum& fr) {
         // of ours.
         float du = -0.5f / float(p_.width), dv = -0.5f / float(p_.height);
         q->clear = make_quad(*ctx_, pos, {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}, 0x00FFFFFFu, scene::kAlphaOnly | kQuadFlags);
-        q->frame = make_quad(*ctx_, pos, {{{du, dv}, {1 + du, dv}, {1 + du, 1 + dv}, {du, 1 + dv}}}, 0xFFFFFFFFu,
+        // Its colour: the settings' tint x gain (1 on Gran Turismo 3's courses: the picture as it is).
+        u32 color = 0xFF000000u;
+        for (int k = 0; k < 3; ++k)
+            color |= u32(std::lround(std::clamp(p_.tint[size_t(k)] * p_.gain, 0.0f, 1.0f) * 255.0f)) << (8 * k);
+        q->frame = make_quad(*ctx_, pos, {{{du, dv}, {1 + du, dv}, {1 + du, 1 + dv}, {du, 1 + dv}}}, color,
                              scene::kAlphaBlend | kQuadFlags);
     }
     q->used = ++quad_uses_;

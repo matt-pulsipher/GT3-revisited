@@ -243,12 +243,32 @@ the vertex colours (course scenery is lit by them: its materials are unlit,
 `KHR_materials_unlit`), and a node per mesh (a car's body, each wheel and tyre). Reflection
 passes and the passes drawn over other surfaces are left out. Material names follow the car
 model loader's (see "Car models"), so an exported body, edited and saved as `.glb` without its
-wheel and tyre nodes, can come back as a mod car's own body.
+wheel and tyre nodes, can come back as a mod car's own body. Each material also carries the
+game's own draw state as custom properties (`gt3r`: its flags, alpha reference, lighting,
+reflection pass...), and the game reads them back; docs/formats/gltf.md lists them.
 
 From the command line: `gt3tool model <iso> <vol-path> <outdir> --gltf` (cars, wheels, prize
 models) writes `<outdir>/<name>.glb`, a single binary glTF file with its textures inside, the
 file mod cars and mod wheels read (it also writes an OBJ of the model with its textures as
-PNGs, for other programs). Courses: `gt3tool course-obj <iso> <vol-path> <outdir> glb`.
+PNGs, for other programs).
+
+**Whole courses**: `gt3tool course-obj <iso> <vol-path> <outdir> glb` writes `<course>.glb`
+with everything the course draws, each model in a group of its own: the scenery, the scenery of
+the cars' reflections, the backdrop, the skies, the licence driving line and the road
+reflection's mirrored scenery and mask. Every pass is kept (the road sheen, reflections, the
+masks that switch the sheen off), and the course file's other sections (lighting and fog, the
+road, the AI lines, the cameras...) travel inside the file unchanged. A course with a road
+reflection also gets `<course>.ini` with its settings (`[road_reflection]`: picture size, blur,
+blend, color and gain...). Read back, the course is the one exported, down to every texture,
+vertex color and draw setting (texture color animations come out at their first frame, moving
+parts where they stand at the start). docs/formats/gltf.md describes the file.
+
+In Blender, tick **Include > Custom Properties** when you export, or the draw settings
+(custom properties) are lost and the materials fall back to what glTF itself says.
+
+A surface's **roughness** sets the road reflection of a course you make: 0 reflects fully,
+0.5 (Blender's default) and above not at all, and a roughness texture sets it per texel. The
+game mirrors the rest of the scenery below those surfaces for the reflection.
 
 When you save your edit from Blender, keep its default glTF format, **glTF Binary (.glb)**:
 the game reads `.glb` only, not the **glTF Separate** (`.gltf` + `.bin` + pictures) or

@@ -1,26 +1,39 @@
 #pragma once
 
 // Binary glTF 2.0 (.glb) export of a decoded model, for 3D software such as Blender (car and
-// course viewers, `gt3tool model --gltf`).
+// course viewers, `gt3tool model --gltf`, `gt3tool course-obj ... glb`).
 //
 // The file follows glTF's conventions: +Y up, the model facing +Z, metres. That is GT3's frame
 // turned half a turn about Y, the turn load_glb undoes, so an exported car body loads back as a
 // mod car's body (docs/MODDING.md "Car models"). Each mesh is a node with its transform; each
-// texture is an embedded PNG; vertex colours are COLOR_0 (prelit course scenery is lit by them,
-// with KHR_materials_unlit). Materials are named for load_glb's recognition: "paint_..." for
-// primitives that take the car colour, "brake_..." and "lamp_..." for lamps, "glass_..." for
-// a car's blended lit surfaces.
+// texture is an embedded PNG; vertex colours are COLOR_0, the bytes as the model holds them
+// (prelit course scenery is lit by them, with KHR_materials_unlit). Materials are named for
+// load_glb's recognition: "paint_..." for primitives that take the car colour, "brake_..." and
+// "lamp_..." for lamps, "glass_..." for a car's blended lit surfaces.
 //
-// Passes drawn over other geometry are left out: reflection (environment-map) passes unless
-// asked for, and the frame-alpha, depth-only and multiply passes.
+// Every primitive's draw state goes into its material: glTF's own fields where glTF has one
+// (alphaMode, alphaCutoff, doubleSided, KHR_materials_unlit, the sampler's filters and wraps,
+// roughness and KHR_materials_specular from the lighting), the rest in the material's extras
+// ("gt3r": flags, lighting, environment pass, fog...). load_glb_model reads a file back into the
+// same model; docs/formats/gltf.md lists the mapping.
+//
+// Passes drawn over other geometry are left out unless asked for (`passes`): reflection
+// (environment-map) passes unless `reflections`, and the frame-alpha, depth-only and multiply
+// passes.
 
 #include "scene/model.h"
+
+#include <string>
+#include <vector>
 
 namespace gt3r {
 
 struct GlbExportOptions {
     int lod = 0;              // the meshes of this LOD; -1: every LOD, each under a node "LOD <n>"
     bool reflections = false; // keep the reflection passes (they repeat the surfaces they shine on)
+    // Keep every primitive, passes over other surfaces included (reflections, road sheen, frame-alpha masks, depth-only
+    // and multiply passes), each in the place it is drawn: the file holds the whole model (course export).
+    bool passes = false;
     // A wheel's rim, named for the rim loader (wheel_model.h): no "glass_" (a rim's blended surfaces are see-through
     // spokes, not windows), and when the rim draws reflection passes, its opaque surfaces "chrome_", which loads them
     // back with a shine and reflections of their own (the passes themselves are left out, as above).
@@ -28,5 +41,22 @@ struct GlbExportOptions {
 };
 
 Bytes export_glb(const scene::Model& model, const GlbExportOptions& opt = {});
+
+// Several models in one file, each under a root node named `name` (extras "gt3r": {"layer": name}):
+// a course's scenery, backdrop, sky and road-reflection models (formats/course/course_glb.h).
+// load_glb_model reads one layer back; load_glb, by default, only the "scenery" layer and nodes
+// outside any layer.
+struct GlbLayer {
+    const scene::Model* model = nullptr;
+    std::string name;
+};
+// `blobs`: data carried as it is (a course file's other sections), each in a buffer view the asset's extras name
+// ("gt3r": {"blobs": [{"name", "bufferView"}]}); glb_blobs reads them back.
+struct GlbBlob {
+    std::string name;
+    ByteSpan data;
+};
+Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOptions& opt = {},
+                        const std::vector<GlbBlob>& blobs = {});
 
 } // namespace gt3r
