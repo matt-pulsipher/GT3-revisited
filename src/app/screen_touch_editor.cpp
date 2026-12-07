@@ -29,6 +29,7 @@ constexpr ControlName kNames[] = {
     {"menu.dpad", "D-pad"},           {"menu.buttons", "Face buttons"}, {"menu.l1", "L1"},
     {"menu.r1", "R1"},                {"menu.select", "Select"},        {"menu.start", "Start"},
     {"drive.music", "Song buttons"},  {"drive.extra", "Extra button"},
+    {"drive.ghost", "Ghost"},         {"drive.line", "Racing line"},
 };
 
 std::string_view control_name(std::string_view key) {
@@ -130,6 +131,7 @@ private:
         shown.mode = TouchConfig::Mode::On;
         shown.opacity = std::max(shown.opacity, 0.6f);
         ctl_.configure(shown);
+        ctl_.set_switches({.ghost = true}); // (GT3 has no racing line to switch)
         ctl_.set_layout(layout_);
     }
 

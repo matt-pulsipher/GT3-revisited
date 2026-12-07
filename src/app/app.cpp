@@ -959,6 +959,7 @@ SDL_AppResult App::iterate() {
 #endif
     pointer_script();
     touch_.controls().set_menu_top_row(!top || top->touch_top_row());
+    touch_.controls().set_switches(top ? top->touch_switches() : TouchSwitches{});
     touch_.update(dt, touch_layout, !modal && top && top->touch_fades(), *input_);
     input_->update(dt);
 #if GT3R_XR

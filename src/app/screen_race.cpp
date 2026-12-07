@@ -238,6 +238,15 @@ TouchLayout RaceScreen::touch_layout() const {
                                                                                                      : TouchLayout::Menu;
 }
 
+TouchSwitches RaceScreen::touch_switches() const {
+    TouchSwitches s;
+    if (touch_layout() != TouchLayout::Driving || !preset_.ghost || !(whole_run_ghost() || lap_ghost())) return s;
+    // The race's own recorders: a free run's lap becomes the ghost there, the visit's follow only when the race ends.
+    const sim::exact::SoloRecorders* rec = exact_field() ? exact_solo_recorders(*exact_field()) : nullptr;
+    s.ghost = rec && !rec->ghost_empty, s.ghost_off = !ghost_shown_;
+    return s;
+}
+
 bool RaceScreen::touch_fades() const {
     // (Not the pause menu over a replay, nor the quick menus: they are used, not watched. Photo
     // mode's controls fade off the picture while it is left alone, as a replay's.)

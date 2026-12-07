@@ -50,6 +50,9 @@ public:
     // Ours: the menu layout's L1 / R1 / SELECT / START (TouchControls::set_menu_top_row). Pages that
     // never read them return false.
     virtual bool touch_top_row() const { return true; }
+    // Ours: the driving layout's ghost and racing line buttons (TouchControls::set_switches): those the run has
+    // something to show or hide for.
+    virtual TouchSwitches touch_switches() const { return {}; }
     // Ours: the controls fade out while nobody touches them (TouchControls::set_fade): a race
     // that is only watched (replays, demonstrations).
     virtual bool touch_fades() const { return false; }

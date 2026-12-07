@@ -357,7 +357,7 @@ is off controllers by default (under `gt3` the menu pad's R3 looks back in a
 race); bind it under the race controls in **Settings → Controls** if wanted. In time
 trials, free runs, machine tests and licence tests the controller's own Select (the
 menu pad's: Back / Select, Tab on the keyboard) shows or hides the ghost, as in the
-original.
+original; so does the [touch controls](#touch-controls-phones-and-tablets)' ghost button (ours).
 
 **Look around** (ours): the stick's direction is where the view
 turns (right: 90° right, pulled back: behind, pushed up: ahead), eased there
@@ -632,12 +632,20 @@ Each changed control is one `[touch]` key, `drive.<control>` or
 
 | Layout | Controls |
 |---|---|
-| `drive.` | `gas`, `brake`, `up`, `down`, `handbrake`, `reverse`, `pause`, `camera`, `steer` (the steering buttons), `music` (Previous / Next song), `extra` (an app's extra button, below) |
+| `drive.` | `gas`, `brake`, `up`, `down`, `handbrake`, `reverse`, `pause`, `camera`, `steer` (the steering buttons), `music` (Previous / Next song), `extra` (an app's extra button, below), `ghost`, `line` (the ghost and racing line buttons, below) |
 | `menu.` | `dpad`, `buttons` (Cross, Circle, Square, Triangle), `l1`, `r1`, `select`, `start` |
 
 An app built on the engine may add one button of its own to the driving layout, above shift down
 (`TouchControls::set_extra_button`): held, it holds one of the app's extra controls
 (`input/extra_controls.h`) on player 1's pads, as a binding of that control does. GT3 has none.
+
+Two more buttons of the driving layout show or hide the ghost and the racing line, each there only
+while the run has one (`Screen::touch_switches`, `TouchControls::set_switches`). They sit at the
+screen's edge over the steering, the line's above the ghost's; one alone takes the upper place. Each
+is gray while what it switches is hidden. A finger sliding onto one presses nothing. GT3 has the
+ghost's, in time trials, free runs, machine tests and license tests once there is a ghost;
+its license tests' course line has no switch. An app reads them with
+`TouchControls::action_pressed` (`TouchAction::Ghost`, `TouchAction::Line`).
 
 The value is `[left|center|right <x> top|bottom <y>] [size <s>] [hidden|shown]`
 (`shown`: the song buttons, which are hidden by default, shown):
