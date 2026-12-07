@@ -471,7 +471,7 @@ public:
     // A course of a mod's own, from <mod>/courses/<label>.ini ([course] name, surface = tarmac | dirt, pictures): a record
     // in the course table, and its menu art in mod_courses(). Its course file is <label> in the disc's course folder
     // (the mod's files/courses/US/<label>). A label the disc has is refused. Call rebuild() afterwards.
-    bool load_mod_course_file(const std::string& file);
+    bool load_mod_course_file(const std::string& file, const Reader& read);
     const std::vector<ModCourse>& mod_courses() const { return mod_courses_; }
     bool mod_course(const std::string& label) const;
     // --- mod events (game/data/mod_events.h) ---

@@ -55,22 +55,38 @@ TEST(mod_course_disc) {
           bytes_of("[course]\nname = Test Ring\nsurface = dirt\nicon = icon.png\nlogo = logo.png\nmap = map.png\npicture = still.png\n"));
     write("courses/trialmt.ini", bytes_of("[course]\nname = Not this one\n"));
     write("courses/bad_ring.ini", bytes_of("[course]\nsurface = water\n"));
+    write("courses/no_file.ini", bytes_of("[course]\nname = No file\n"));
+    write("courses/junk_ring.ini", bytes_of("[course]\nname = Junk\n"));
+    write("courses/L_ring.ini", bytes_of("[course]\nname = License\n"));
     write("icon.png", encode_png(110, 84, std::vector<u32>(110 * 84, 0xFF0000FFu)));
     write("logo.png", encode_png(30, 10, std::vector<u32>(30 * 10, 0xFF0000FFu)));
     write("map.png", encode_png(20, 20, std::vector<u32>(20 * 20, 0xFF0000FFu)));
     std::string list;
-    for (const char* f : {"test_ring", "trialmt", "bad_ring"}) list += "ring\t" + (mod / "courses" / f).generic_string() + ".ini\n";
-    const menu::flow::FileReader read = [vfs, list](const std::string& p) -> std::optional<Bytes> {
-        return p == Vfs::kModCarsList ? std::optional<Bytes>(bytes_of(list)) : vfs->read(p);
+    for (const char* f : {"test_ring", "trialmt", "bad_ring", "no_file", "junk_ring", "L_ring"})
+        list += "ring\t" + (mod / "courses" / f).generic_string() + ".ini\n";
+    // The mod's course files: Trial Mountain's as test_ring's, and one that is not a course file.
+    const std::optional<Bytes> trial = vfs->read(course_file_path(*vfs, "trialmt"));
+    CHECK(trial.has_value());
+    const menu::flow::FileReader read = [vfs, list, trial](const std::string& p) -> std::optional<Bytes> {
+        if (p == Vfs::kModCarsList) return bytes_of(list);
+        if (p == "courses/US/test_ring" || p == "courses/US/L_ring") return trial;
+        if (p == "courses/US/junk_ring") return bytes_of("not a course file");
+        return vfs->read(p);
     };
     data::CarDatabase db;
     for (int k = 0; k < 2; ++k) { // (loaded again: listed once)
         CHECK(db.load(read));
         CHECK(db.mod_courses().size() == 1 && db.mod_course("test_ring") && !db.mod_course("trialmt"));
-        CHECK(db.mod_car_errors().size() == 2); // a label the disc has, an unknown surface
+        // A label the disc has, an unknown surface, no course file, a file that is not a course, a license label.
+        CHECK(db.mod_car_errors().size() == 5);
     }
     const auto c = std::find_if(db.courses().begin(), db.courses().end(), [](const data::Course& x) { return x.label == "test_ring"; });
     CHECK(c != db.courses().end() && c->name == "Test Ring" && c->surface == 2);
+    // The rest of the record is the disc's first course's.
+    const auto& courses = db.table(data::TableId::Course);
+    const ByteSpan* ring = db.record(data::TableId::Course, std::string("test_ring"));
+    CHECK(ring && ring->size() == courses.records[0].size());
+    if (ring && ring->size() > 14) CHECK(std::equal(ring->begin() + 14, ring->end(), courses.records[0].begin() + 14));
     if (!db.mod_courses().empty()) CHECK(db.mod_courses()[0].picture == (mod / "still.png").generic_string());
 
     game::install_mod_menu_patches();

@@ -834,8 +834,11 @@ picture = still.png  ; the picture behind the course picker (4:3)
 The pictures are PNGs in the mod's folder, each optional. GT Mode's race pages show the name either way.
 
 The course itself is a course file ([formats/course.md](formats/course.md)) at
-`files/courses/US/<label>` in the same mod. A label the disc already has is refused (put a
-replacement for a disc course in `files/` alone). Online battle does not offer these courses: the
+`files/courses/US/<label>` in the same mod. The game loads it when the mod loads, as a race
+would: a course whose file is missing, or whose road, AI lines, driver sets or scenery do not read,
+is left out, and the reason is in the mod's errors. A label the disc already has is refused (put a
+replacement for a disc course in `files/` alone), and so is one starting `L_` (the license
+sections' labels, which the course lists leave out). Online battle does not offer these courses: the
 other players may not have them.
 
 ## Adding events
