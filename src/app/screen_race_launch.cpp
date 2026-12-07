@@ -4,10 +4,14 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "game/net_car.h"
+#include "race/arcade_car.h"
 #include "game/data/mod_event_def.h"
 #include "game/gt_mode.h"
 #include "game/language_rules.h"
 #include "race/pool_draw.h"
+
+#include <cctype>
 
 namespace gt3r::race_screen {
 
@@ -29,6 +33,10 @@ DebugPreset read_preset() {
         if (k == "course") p.course = v;
         else if (k == "car") p.car = v;
         else if (k == "cam") p.cam = std::atoi(v.c_str());
+        else if (k == "tod") // an hour (20.5) or a named time (dusk): race::TimeOfDay
+            p.tod_hour = std::isdigit(static_cast<unsigned char>(v[0])) ? float(std::atof(v.c_str()))
+                                                                     : race::TimeOfDay::time_hour(race::TimeOfDay::time_index(v));
+        else if (k == "tod_speed") p.tod_speed = float(std::atof(v.c_str()));
         else if (k == "auto") p.autodrive = v != "0";
         else if (k == "mt") p.manual = v != "0";
         else if (k == "warp") p.warp = std::atof(v.c_str());
@@ -66,6 +74,7 @@ DebugPreset read_preset() {
         else if (k == "split") p.split = v;
         else if (k == "car2") p.car2 = v;
         else if (k == "qm") p.qm = v;
+        else if (k == "tstrat") p.tstrat = std::atoi(v.c_str());
         else if (k == "ropts") p.pause = true, p.ropts = std::atoi(v.c_str());
         else if (k == "rmode") p.rmode = std::atoi(v.c_str());
         else if (k == "rtarget") p.rtarget = std::atoi(v.c_str());
@@ -144,6 +153,9 @@ void RaceScreen::resolve_launch() {
     if (car.empty() && ev && !ev->entries.empty()) car = base_car(license_mode ? license.entry : ev->entries[0]);
     if (car.empty()) car = "r34_gtr_v_99";
     preset_.course = course;
+    tod_.configure(rq.time_of_day, rq.time_speed); // (ours: Quick race's time of day)
+    if (preset_.tod_hour >= 0 || preset_.tod_speed >= 0) // GT3R_RACE tod= / tod_speed=
+        tod_.configure(preset_.tod_hour, std::max(preset_.tod_speed, 0.0f));
     preset_.car = car;
     // Courses the menu offers that are not in the database course list (e.g. licence layouts).
     bool listed = false;
@@ -156,6 +168,15 @@ void RaceScreen::resolve_launch() {
         race_opponent_paints_ = rq.opponent_paints;
         race_opponent_skills_ = rq.opponent_skills;
         race_no_rubber_band_ = rq.no_rubber_band;
+        race_tire_wear_ = rq.tire_wear;
+        race_free_tires_ = rq.free_tires && rq.tire_wear == 1;
+        race_spec_ = {race::WearMode(rq.wear_mode), rq.laps, rq.lap_m > 0 ? rq.lap_m : 4000.0f};
+        player_plan_ = recommended_plan_ = {rq.tire_stage, rq.stop_stages};
+        tire_strategy_ = 0;
+        opponent_plans_.clear();
+        for (size_t i = 0; i < rq.opponents.size(); ++i)
+            opponent_plans_.push_back({i < rq.opponent_tire_stages.size() ? rq.opponent_tire_stages[i] : -1,
+                                       i < rq.opponent_stop_stages.size() ? rq.opponent_stop_stages[i] : std::array<int, 3>{-1, -1, -1}});
         race_grid_by_power_ = rq.grid_by_power;
         race_listed_grid_ = rq.listed_grid;
         race_chosen_laps_ = rq.laps;
@@ -292,6 +313,11 @@ void RaceScreen::resolve_launch() {
             LOG_INFO("Race: arcade car %s, tyres stage %d (%s)", ac->label.c_str(), ac->stage,
                      tire_mode == 1 ? "drift" : "racing");
         }
+        // Ours (Quick race's custom race): every car on its tire plan (the arcade sets; with free tires the chosen sets and
+        // stops, the player's from the SETTINGS panel's choice of player_tire_sets_).
+        if (race_free_tires_) player_tire_sets_ = race::race_tire_sets(db_, launch_.request.car, race_spec_);
+        if (race_free_tires_ && preset_.tstrat >= 0) set_tire_strategy(preset_.tstrat); // (tests)
+        set_tire_sources(preset_.course);
     }
     if (!rq.car_model.empty()) launch_model_ = rq.car_model;
     preset_.paint = std::max(0, rq.car_color);

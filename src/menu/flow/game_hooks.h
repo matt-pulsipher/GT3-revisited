@@ -95,6 +95,20 @@ struct GameRequest {
     std::vector<int> opponent_paints;
     std::vector<std::string> opponent_skills;
     bool no_rubber_band = false;
+    int tire_wear = -1;   // ours, Quick race's custom race: -1 the event's, 0 off, 1 on (race::FieldConfig::tire_wear)
+    bool qualifying = false; // ours, Quick race's custom race: GT mode's pre-race menu first, with its QUALIFY practice
+    // Ours, Quick race's custom race with tire wear: the player's tire set (a tire type, game::tire_type_name; -1 the car's
+    // own) and each opponent's (`opponents` order). Controlled tires: every car on its arcade set (10); off, `free_tires`:
+    // each on the set best for the race, the player's changed with SETTING.
+    // Each car's stops 1 .. 3 (-1: fresh tires of the set it is on). Without tire wear: every car on its arcade set (10) too.
+    // `wear_mode`: the wear rate (race::WearMode), on a course of laps of `lap_m` metres.
+    bool free_tires = false;
+    int wear_mode = 0;
+    float lap_m = 0;
+    int tire_stage = -1;
+    std::array<int, 3> stop_stages{-1, -1, -1};
+    std::vector<int> opponent_tire_stages;
+    std::vector<std::array<int, 3>> opponent_stop_stages;
     bool grid_by_power = false; // the opponents' grid as GT mode orders it (race::FieldConfig::grid_by_power), not `opponents` order
     bool listed_grid = false;   // GT mode: a mod event race's grid in `opponents` order, not GT mode's by weight per power
     int laps = 0;
@@ -107,6 +121,10 @@ struct GameRequest {
     // catch-up. The race applies each where its scope rules (game::career_race_laps and the rest).
     int expert_laps_x = 1, expert_wear_x = 0, expert_opponents = 0;
     bool expert_catch_up = true;
+    // Ours: Quick race's time of day (race::TimeOfDay): the start hour (-1: the course's own) and the clock's speed (race
+    // seconds to clock seconds, 0: it stands still).
+    float time_of_day = -1;
+    float time_speed = 0;
     // Championship round (GT mode): 1-based round and round count, 0 = not a championship.
     int champ_round = 0;
     int champ_rounds = 0;

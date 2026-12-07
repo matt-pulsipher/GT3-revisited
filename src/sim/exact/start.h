@@ -25,6 +25,7 @@
 #include "sim/exact/program_data.h"
 #include "sim/exact/race_inputs.h"
 #include "sim/exact/tick.h"
+#include "sim/exact/tire_tune.h"
 
 #include <array>
 #include <optional>
@@ -73,6 +74,12 @@ struct StartRace {
 };
 
 // A race entry (the race info's entry list, i).
+// Ours: the set's tyre records in `p` tuned by `t` (tire_tune.h).
+// The car's wear load term: phase 13's (tire_wear) at a quarter of its weight and half its axle's downforce at 60 m/s on
+// each wheel, an axle's wheel each (TireTune).
+float tire_load_term(const Params& p);
+void tune_tires(Params& p, const TireTune& t);
+
 struct StartEntry {
     Equipment eq;                      // entry + 0x20: the car, its parts and settings
     u32 human = 0;                     // entry + 0x20DC (car + 0xC)
@@ -87,6 +94,24 @@ struct StartEntry {
     u32 car = 0;                       // the record's address (the parameter block's tables point into it)
     // A CPU car's own overrides in place of the race's (Quick race's custom race, not in GT3). Unset: the race's.
     std::optional<DriverOverrides> driver;
+    // Ours (Quick race's pit-stop tyre plan, not in GT3): the front and rear tyre parts the car's stops 1 .. 3 fit ({0, 0}:
+    // fresh tyres of the set it is on, as GT3's stops). ExactRace switches the car's tyre parameters as such a stop fits them.
+    std::array<std::array<u64, 2>, 3> stop_tires{};
+    bool has_stop_tires() const {
+        for (const auto& s : stop_tires)
+            if (s[0] || s[1]) return true;
+        return false;
+    }
+    // Ours (Quick race's wear rates and compounds): the tune of the set it starts on and of each stop's (stop_tires; an open
+    // stop keeps the set it is on, tune and all), and the lap from which a CPU car stays out on worn tyres (0: never; it
+    // pits as GT3's whenever they are worn).
+    std::array<TireTune, 4> tire_tune{};
+    u16 stay_out_lap = 0;
+    bool has_tire_tune() const {
+        for (const TireTune& t : tire_tune)
+            if (!t.identity()) return true;
+        return stay_out_lap != 0;
+    }
 };
 
 // The per-car part of 0x1F3628 for entry i of the race: the whole record. `later`: the later builds' own words of the

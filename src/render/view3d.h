@@ -31,6 +31,16 @@ enum class WireMode : u8 { Off, Overlay, Only };
 
 struct DrawOptions {
     WireMode wire = WireMode::Off;
+    // Ours: the cars' headlight beams (race::TimeOfDay at night), lighting the items with DrawItem::beams.
+    // Each a dipped beam from `pos` along `fwd`, cut off above the lamps (`up`), its strength 0..1.
+    struct Beam {
+        Vec3 pos, fwd, up;
+        float strength = 0;
+    };
+    static constexpr int kMaxBeams = 8;
+    std::vector<Beam> beams;                     // at most kMaxBeams are used
+    std::array<float, 3> beam_rgb{1.0f, 0.94f, 0.82f}; // the lamps' colour at full strength
+    float beam_range = 24.0f;                    // metres to half strength
     int lod = 0;                       // draw only meshes of this LOD; -1 = all
     std::optional<CullMode> cull;      // override per-primitive culling (debugging decoders)
     float clear[4] = {0.10f, 0.11f, 0.14f, 1.0f};
@@ -324,6 +334,10 @@ struct DrawItem {
     // reflection_scale): GT3's car colour scale (fn_0024F580(0, s)), e.g. 0 for a black
     // silhouette.
     float tint = 1.0f;
+    // Ours: a colour on top of `tint` (race::TimeOfDay's grade of a course drawn at another hour).
+    std::array<float, 3> tint_rgb{1.0f, 1.0f, 1.0f};
+    // Ours: lit by the cars' headlight beams (DrawOptions::beams), 0..1 (race::TimeOfDay at night).
+    float beams = 0.0f;
     // Prize scenes (.prm loaded with gtm1::Options::static_env_maps) and course environment
     // passes (chunk kind 2, gtm1::Options::course_env_maps): textured kEnvironmentMap
     // primitives sample their own texture as a sphere map with GT3's reflection kernel

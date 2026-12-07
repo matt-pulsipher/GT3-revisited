@@ -33,6 +33,7 @@
 #include "race/custom_paints.h"
 #include "race/field.h"
 #include "race/scenery_fade.h"
+#include "race/tire_strategy.h"
 #include "race/exact_field.h"
 #include "race/exact_setup.h"
 #include "race/car_sfx.h"
@@ -86,6 +87,7 @@
 #include "net/session.h"
 #include "race/replay_cameras.h"
 #include "race/time_text.h"
+#include "race/time_of_day.h"
 #include "formats/course/course_file.h"
 #include "render/view3d.h"
 
@@ -131,6 +133,8 @@ struct DebugPreset {
     int cam = -1, paint = 0;
     bool autodrive = false, manual = false, have = false, hud = true, perf = false, gpusync = false, sheen = true, pause = false;
     int pause_sel = 0;       // pause=1: the cursor on this button (screenshots)
+    // tod=<hour | named time>, tod_speed=<clock speed>: the time of day (race::TimeOfDay); -1 = the menu's.
+    float tod_hour = -1, tod_speed = -1;
     bool prerace = false;    // open GT mode's pre-race quick menu (screenshots)
     bool gt_result = false;  // gtq=1: the GT-mode result quick menu (screenshots)
     bool watch = false, save = false, ghost = true, music = true;
@@ -167,6 +171,7 @@ struct DebugPreset {
     bool demo = false;       // start the demonstration (licence: the disc's demo run)
     std::string qm;          // quick menu: choose this item when it opens ("option", "record", "data_logger", ...)
     int ropts = -1;          // replays (screenshots): open REPLAY OPTIONS with the cursor on this row
+    int tstrat = -1;         // free tires (tests): SETTINGS' Recommended pit strategy (0 .. 3, set_tire_strategy)
     int rmode = -1;          // replays (screenshots): this view mode (not stored)
     int rtarget = -1;        // replays (screenshots): this TARGET for the view mode (not stored)
     int hud_mode = -1;       // screenshots: draw the HUD in this layout (race::HudMode number)
@@ -554,6 +559,8 @@ private:
     void update_quick_menu(App& app, double dt);
     std::vector<OptionRow> option_rows() const;
     void change_option(App& app, int row, int dir);
+    void set_tire_strategy(int s); // SETTINGS' Recommended pit strategy (tire_strategy_), the player's plan with it
+    void apply_player_tires(App& app);
     void update_panel(App& app);
     void open_records(App& app);
     void draw_panel(App& app, const SDL_FRect& dst);
@@ -1024,6 +1031,18 @@ private:
                                               : data::CarScene::Day;
     }
     CarLampGlows car_lamps_;
+    // Ours: the course drawn at another time of day (race/time_of_day.h), off on courses with their own.
+    race::TimeOfDay tod_;
+    bool tod_day_course_ = true;    // the course is a day course (no own time of day)
+    float tod_headlamp_pool_ = 0;   // the night course's headlamp pool strength (Env0 +0x58)
+    int tod_pool_level_ = -1;       // the pool strength the cars' shadows were built with (eighths)
+    race::TodLook tod_look() const { return tod_.look(field_ ? field_->race_time() : 0.0); }
+    // Grades the items [first, end) for the time of day: sky domes by its sky colour, the rest by `rgb`.
+    // Ours: the cars' headlight beams at night (race::TimeOfDay), the ones nearest the camera (DrawOptions::beams).
+    std::vector<render::DrawOptions::Beam> head_beams() const;
+    static constexpr float kTodTailLamp = 0.4f; // the lamp lenses' glow at night (1 = braking)
+    void tod_tint(std::vector<render::DrawItem>& items, size_t first, size_t end, const std::array<float, 3>& rgb,
+                  const std::array<float, 3>& sky) const;
     WetRoad wet_;                                // the wet-road reflection pass (course slots 9 / 13)
     std::vector<render::DrawItem> wet_items_;    // its buffer's scene
     Pylons pylons_;
@@ -1378,6 +1397,22 @@ private:
     std::vector<u32> race_opponent_color_ids_; // opponents drawn here from a pool: each entry's paint (race::pool_color_id)
     std::vector<std::string> race_opponent_skills_;
     bool race_no_rubber_band_ = false;
+    int race_tire_wear_ = -1; // (GameRequest::tire_wear)
+    // Free tires (GameRequest::free_tires): the opponents' cars on their sets, the sets the player's car can take (the
+    // SETTINGS panel's Tires row) and whether the player changed it there (the car is built again as the panel closes).
+    bool race_free_tires_ = false;
+    race::RaceSpec race_spec_; // the wear rate and the race the tire plans are for
+    race::TirePlan recommended_plan_;           // the plan the AI's choice gives the player (SETTINGS' Recommended: Neutral)
+    // SETTINGS' Recommended pit strategy: 0 .. 2 a race::StrategyLeaning (the player on the plan an AI driver of that
+    // leaning would take, the Tires and Pit stop rows greyed), 3 off (the player's own plan).
+    int tire_strategy_ = 0;
+    bool tires_recommended() const { return tire_strategy_ < 3; }
+    race::TirePlan player_plan_;                // the player's (GameRequest::tire_stage, stop_stages; SETTINGS)
+    std::vector<race::TirePlan> opponent_plans_; // the opponents' (GameRequest::opponent_tire_stages, opponent_stop_stages)
+    std::vector<ExactCarSource> race_opponent_sources_;
+    void set_tire_sources(const std::string& course); // the cars' sources from the plans
+    std::vector<race::TireSet> player_tire_sets_;
+    bool player_tires_changed_ = false;
     bool race_grid_by_power_ = false; // GameRequest::grid_by_power
     bool race_listed_grid_ = false;   // GameRequest::listed_grid
     int race_chosen_laps_ = 0, race_player_slot_ = -1;

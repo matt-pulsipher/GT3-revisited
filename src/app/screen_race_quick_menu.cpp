@@ -4,6 +4,8 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "game/net_car.h"
+#include "race/arcade_car.h"
 #include "race/exact_field.h"
 #include "sim/exact/race.h"
 
@@ -88,6 +90,8 @@ std::string RaceScreen::quick_menu_layout(bool before) const {
 bool RaceScreen::menu_before_run() const {
     const std::string& m = launch_.request.mode;
     if (m == "single_race" && concept_menus()) return true;
+    // Ours, Quick race's custom race: GT mode's race menu first with Qualifying (its QUALIFY) or free tires (its SETTING).
+    if (m == "single_race" && (launch_.request.qualifying || race_free_tires_)) return true; // (ours: Quick race's custom race with qualifying)
     return m == "go_race" || m == "go_machine_test" || m == "go_license" || m == "go_free_run" ||
            m == "time_trial" || m == "free_run";
 }
@@ -259,7 +263,8 @@ bool RaceScreen::dirt_course() const {
 
 void RaceScreen::update_quick_menu_items() {
     race::QuickMenuItems q = qm_items_;
-    q.visit(run_kind(), launch_.request.car_parts.has_value(), dirt_course());
+    q.visit(run_kind(), launch_.request.car_parts.has_value() || race_free_tires_, dirt_course()); // (free tires: SETTING)
+    if (race_free_tires_ && !launch_.request.qualifying) q.free_run_locked = true; // (no QUALIFY without Qualifying)
     quick_menu_.set_items(q);
 }
 
@@ -483,7 +488,20 @@ void RaceScreen::update_quick_menu(App& app, double dt) {
 std::vector<OptionRow> RaceScreen::option_rows() const {
     std::vector<OptionRow> rows;
     rows.push_back({"Transmission", controls_.config().automatic ? "AT" : "MT"});
-    if (panel_ == Panel::Settings) return rows;
+    if (panel_ == Panel::Settings) {
+        // Ours (free tires): the player's set, of those GT Mode fits on the car.
+        if (race_free_tires_ && !player_tire_sets_.empty()) {
+            // Recommended (Neutral by default): the plan an AI driver of that leaning takes, the rows below it greyed.
+            static constexpr const char* kStrategyNames[] = {"Neutral", "Aggressive", "Conservative", "OFF"};
+            rows.push_back({"Recommended pit strategy", kStrategyNames[std::clamp(tire_strategy_, 0, 3)]});
+            rows.push_back({"Tires", race::tire_choice_name(player_plan_.start), tires_recommended()});
+            for (int k = 0; k < 3; ++k) {
+                const int st = player_plan_.stops[size_t(k)];
+                rows.push_back({"Pit stop " + std::to_string(k + 1), st < 0 ? "-" : race::tire_choice_name(st), tires_recommended()});
+            }
+        }
+        return rows;
+    }
     const CustomCamera* custom = drive_camera_ == CameraMode::Custom
                                      ? find_custom_camera(camera_.custom_cameras(), camera_.custom_id())
                                      : nullptr;
@@ -495,7 +513,50 @@ std::vector<OptionRow> RaceScreen::option_rows() const {
     return rows;
 }
 
+void RaceScreen::set_tire_strategy(int s) {
+    tire_strategy_ = std::clamp(s, 0, 3);
+    if (!tires_recommended()) return;
+    const auto leaning = race::StrategyLeaning(tire_strategy_);
+    race::TirePlan plan = recommended_plan_;
+    if (leaning != race::StrategyLeaning::Neutral)
+        plan = race::leaning_plan(race::ranked_tire_plans(player_tire_sets_, race_spec_.laps, race_spec_.lap_m,
+                                                          race::two_compound_plans(race_spec_)),
+                                  leaning);
+    if (plan.start < 0) plan = recommended_plan_;
+    if (plan.start != player_plan_.start || plan.stops != player_plan_.stops) {
+        player_plan_ = plan;
+        player_tires_changed_ = true;
+    }
+    LOG_INFO("Race: recommended pit strategy %s: %s%s%s%s", race::strategy_leaning_name(leaning),
+             race::tire_choice_name(plan.start).c_str(), plan.stops[0] >= 0 ? (", then " + race::tire_choice_name(plan.stops[0])).c_str() : "",
+             plan.stops[1] >= 0 ? (", then " + race::tire_choice_name(plan.stops[1])).c_str() : "",
+             plan.stops[2] >= 0 ? (", then " + race::tire_choice_name(plan.stops[2])).c_str() : "");
+}
+
 void RaceScreen::change_option(App& app, int row, int dir) {
+    if (panel_ == Panel::Settings && row == 1) {
+        // Recommended: Neutral, Aggressive, Conservative (the player on the plan an AI driver of that leaning takes), OFF
+        // (the plan it was on kept to start from).
+        set_tire_strategy((tire_strategy_ + (dir < 0 ? 3 : 1)) % 4);
+        return;
+    }
+    if (panel_ == Panel::Settings && row >= 2 && row <= 5) {
+        // Tires and Pit stop 1 .. 3 (free tires, Recommended off): the next set (a stop also "-", fresh tires of the set it
+        // is on); the car is built again as the panel closes.
+        if (tires_recommended()) return;
+        --row;
+        std::vector<int> choices;
+        if (row > 1) choices.push_back(-1);
+        for (const race::TireSet& t : player_tire_sets_) choices.push_back(t.stage);
+        const int n = int(choices.size());
+        if (n == 0) return;
+        int& v = row == 1 ? player_plan_.start : player_plan_.stops[size_t(row - 2)];
+        int i = int(std::find(choices.begin(), choices.end(), v) - choices.begin());
+        i = i < n ? (i + (dir < 0 ? -1 : 1) + n) % n : 0;
+        v = choices[size_t(i)];
+        player_tires_changed_ = true;
+        return;
+    }
     switch (row) {
     case 0: controls_.config().automatic = !controls_.config().automatic; break;
     case 1: { // drive cameras: Chase .. Orbit, then the player's own
@@ -531,6 +592,7 @@ void RaceScreen::update_panel(App& app) {
     }
     if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle) ||
         (panel_ == Panel::Records && m.pressed(PadButton::Cross))) {
+        if (panel_ == Panel::Settings) apply_player_tires(app);
         panel_ = Panel::None;
         return;
     }
@@ -539,6 +601,56 @@ void RaceScreen::update_panel(App& app) {
         panel_sel_ = std::clamp(panel_sel_ + m.vertical(), 0, n - 1);
         int h = m.horizontal();
         if (h || m.pressed(PadButton::Cross)) change_option(app, panel_sel_, h ? h : 1);
+    }
+}
+
+// Ours (free tires): the car on the set the SETTINGS panel chose. Before the first run the grid takes it at once, as GT
+// mode's settings do (the run state's reset closes the menu: open it again); after a run the next START builds it.
+void RaceScreen::apply_player_tires(App& app) {
+    if (!player_tires_changed_) return;
+    player_tires_changed_ = false;
+    set_tire_sources(courses_[size_t(course_sel_)].label);
+    if (prerace_ && build_vehicle(app)) {
+        restart(true);
+        quick_ = true;
+    }
+    toast("Settings applied");
+}
+
+// Ours (Quick race's custom race): the player's and the opponents' cars on their tire plans, each set tuned for the race's
+// wear rate (with tire wear); a car without a plan, or without its sets, on its own tires.
+void RaceScreen::set_tire_sources(const std::string& course) {
+    auto source = [&](const std::string& label, const race::TirePlan& plan) -> std::optional<ExactCarSource> {
+        if (plan.start < 0) return std::nullopt;
+        std::optional<ExactCarSource> src = car_source_on_tires(db_, label, plan.start, course);
+        if (src) {
+            src->stop_tires = race::stop_tire_parts(db_, label, plan);
+            if (race_tire_wear_ == 1) {
+                const race::PlanTuning t = race::plan_tuning(db_, label, plan, race_spec_);
+                src->tire_tune = t.tune, src->stay_out_lap = t.stay_out_lap;
+                LOG_INFO("Race: %s's tires: wear x%.2f, grip x%.2f, floor %.2f; stays out from lap %d", label.c_str(),
+                         double(t.tune[0].wear), double(t.tune[0].grip), double(t.tune[0].floor), int(t.stay_out_lap));
+            }
+        }
+        return src;
+    };
+    auto describe = [](const race::TirePlan& p) {
+        std::string s = race::tire_choice_name(p.start);
+        for (int st : p.stops)
+            if (st >= 0) s += ", then " + race::tire_choice_name(st);
+        return s;
+    };
+    if (std::optional<ExactCarSource> src = source(launch_.request.car, player_plan_)) {
+        launch_source_ = *src;
+        LOG_INFO("Race: the player's car on %s", describe(player_plan_).c_str());
+    }
+    race_opponent_sources_.clear();
+    for (size_t i = 0; i < race_opponents_.size(); ++i) {
+        const race::TirePlan plan = i < opponent_plans_.size() ? opponent_plans_[i] : race::TirePlan{};
+        const std::optional<ExactCarSource> src = source(race_opponents_[i], plan);
+        race_opponent_sources_.push_back(src.value_or(ExactCarSource{}));
+        if (plan.start >= 0)
+            LOG_INFO("Race: opponent %s on %s%s", race_opponents_[i].c_str(), describe(plan).c_str(), src ? "" : " (not its sets: its own)");
     }
 }
 

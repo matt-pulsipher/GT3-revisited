@@ -4,11 +4,13 @@
 
 #include "formats/course/course_file.h"
 #include "sim/course_collision.h"
+#include "game/data/car_database.h"
 #include "sim/exact/ai_setup.h"
 #include "sim/exact/build_math.h"
 
 #include <algorithm>
 #include <stdexcept>
+#include <type_traits>
 
 namespace gt3r::sim::exact {
 
@@ -200,6 +202,28 @@ ExactRace::ExactRace(const RaceSetup& s) {
         load_image(cars_[i], sr.records[i].data()), cars_[i].later = sr.later[i];
     }
     order_ = sr.order;
+    // Ours: the pit-stop tyre plans: each planned stop's tyres built as the start builds the car (its parameter block).
+    tire_plans_.assign(n, {});
+    for (size_t i = 0; i < n; ++i) {
+        const StartEntry& e = s.entries[i];
+        if (!e.has_stop_tires() && !e.has_tire_tune()) continue;
+        TirePlan& plan = tire_plans_[i];
+        tune_tires(cars_[i].p, e.tire_tune[0]);
+        plan.stay_out_lap = e.stay_out_lap;
+        plan.sets.push_back(cars_[i].p);
+        for (size_t k = 0; k < e.stop_tires.size(); ++k) {
+            const std::array<u64, 2>& t = e.stop_tires[k];
+            if (!t[0] || !t[1]) continue;
+            StartEntry alt = e;
+            alt.eq.part[size_t(data::TableId::FrontTire)] = t[0], alt.eq.part[size_t(data::TableId::RearTire)] = t[1];
+            const Record rec = start_car(r, alt, int(i));
+            Car tmp;
+            load_image(tmp, rec.data());
+            tune_tires(tmp.p, e.tire_tune[k + 1]);
+            plan.stop_set[k] = int(plan.sets.size());
+            plan.sets.push_back(tmp.p);
+        }
+    }
     // The rest of virtual 22: the proximity matrices cleared (0x1EBED8 / 0x1EBBA0), the gap matrices (0x1ED410, 0x1ED458),
     // the bodies built (0x1FA6A0: 0x1FA740 per car, the pair tables 0x1FA870) after the copy-in 0x1E8730 (the build leaves
     // the committed state alone; ours clears it, so the copy-in runs after it).
@@ -478,6 +502,7 @@ void ExactRace::step(std::span<const PadFrame> pads) {
     rec_applied_ = 0;
     race_info_frame(info_, events_, steps_per_second(data_->behaviour()));
     run(pads, 0);
+    tire_plan_step();
     rng_step_ = rng_;
     spark_frame();
 }
@@ -502,6 +527,63 @@ void ExactRace::race_step(std::span<const PadFrame> pads) {
     events_.clear(), pit_events_.clear(), hits_.clear(), particles_.clear(), car_contacts_.clear(), flow_.recorder.clear();
     rec_applied_ = 0;
     run(pads, 0);
+    tire_plan_step();
+}
+
+// Ours (Quick race's pit-stop tyre plan): a stop's tyre change (0x1DD110 in the stop line's hold: every wheel's wear back to
+// the fresh value, on the stop line) puts the car on the set its plan gives that stop: the words of its parameter block that
+// differ between the set it is on and that one (the tyre records and what the converter derives from them) take the new
+// set's values. A stop the plan leaves open, or past its third, keeps the set it is on (fresh, as GT3's).
+float tire_load_term(const Params& p) {
+    // Phase 13's load term (tire_wear) at each wheel's share of the car's weight and of its axle's downforce at
+    // kWearLoadSpeed, summed over an axle's wheel of each axle. (A race car's wide tyres leave its weight alone little
+    // over the term's offset; at speed its downforce loads them far more: measured, a field of race and road cars' wear
+    // follows this within about 17 % of each car's, the weight alone 32 %.)
+    constexpr float kWearLoadSpeed = 60; // m/s
+    float u = 0;
+    for (size_t a = 0; a < 2; ++a) {
+        const float load = p.mass.host() * 9.8f / 4 + p.downforce_coef[a].host() * kWearLoadSpeed * kWearLoadSpeed / 2;
+        u += std::max(0.0f, p.wear_load_offset[a].host() + load * p.wear_load_gain[a].host());
+    }
+    return u;
+}
+
+void tune_tires(Params& p, const TireTune& t) {
+    if (t.identity()) return;
+    float wear = t.wear;
+    if (const float u = tire_load_term(p); t.load_ref > 0 && u > 0) wear *= t.load_ref / u;
+    for (TireRecord& r : p.tire) {
+        r.wear_rate = r.wear_rate * F(wear);
+        const float floor = r.mu[11].host();
+        for (size_t s = 0; s < r.mu.size(); ++s)
+            if (s != 11) r.mu[s] = r.mu[s] * F(t.grip);
+        r.mu[11] = F(t.floor > 0 ? t.floor : std::min(1.0f, floor / t.grip));
+    }
+}
+
+void ExactRace::tire_plan_step() {
+    static_assert(std::is_trivially_copyable_v<Params> && sizeof(Params) % 4 == 0);
+    const F fresh = race_.prep.wear.fresh;
+    for (size_t i = 0; i < tire_plans_.size() && i < cars_.size(); ++i) {
+        TirePlan& plan = tire_plans_[i];
+        if (plan.sets.empty()) continue;
+        Car& c = cars_[i];
+        bool is_fresh = true;
+        for (const Wheel& w : c.w) is_fresh = is_fresh && w.wear == fresh;
+        if (plan.used && is_fresh && c.driver_kind == 3) {
+            const int k = plan.stops++;
+            const int to = k < 3 ? plan.stop_set[size_t(k)] : -1;
+            if (to >= 0 && to != plan.on) {
+                const auto* a = reinterpret_cast<const u32*>(&plan.sets[size_t(plan.on)]);
+                const auto* b = reinterpret_cast<const u32*>(&plan.sets[size_t(to)]);
+                auto* d = reinterpret_cast<u32*>(&c.p);
+                for (size_t w = 0; w < sizeof(Params) / 4; ++w)
+                    if (a[w] != b[w]) d[w] = b[w];
+                plan.on = to;
+            }
+        }
+        plan.used = !is_fresh;
+    }
 }
 
 void ExactRace::run(std::span<const PadFrame> pads, int mode) {
@@ -535,6 +617,9 @@ void ExactRace::run(std::span<const PadFrame> pads, int mode) {
             if (ntsc_j_rules(c, Rule::DrawMode)) k.x70 = 0, k.ghost_switch = ghost_switch_;
             else k.x70 = x70_, k.ghost_switch = x70_ ? 0 : ghost_switch_;
             k.pit = {pits, pmode, flow_byte_};
+            // (ours: a CPU car past its plan's stay-out lap keeps its worn tyres to the end)
+            if (i < tire_plans_.size() && tire_plans_[i].stay_out_lap > 0 && c.control != 0)
+                k.pit.hold = int(c.laps) - int(c.lap_base) >= tire_plans_[i].stay_out_lap; // (the lap it is on, from 1)
             k.posed = posed_[i] != 0;
         }
         const std::span<const CarInputs> ins(in.data() + first, n - first);

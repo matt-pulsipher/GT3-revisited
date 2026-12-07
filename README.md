@@ -50,7 +50,10 @@ PS2.
   triggers, and every control remappable
 - Quick race: any event with any car, nothing to unlock. In a custom race you
   pick the track, the laps, up to 31 opponents with their cars, colors and
-  skill, and your grid slot.
+  skill (or all of your car's class or model), your grid slot, and the time of
+  day (fixed, or a day/night cycle, with headlights at night). With tire wear,
+  choose your tires and pit stops or take a recommended strategy, under
+  Realistic, Proportionate or GT3's own wear rates.
 - Custom cameras: build your own race views in the camera editor (chase, hood,
   cockpit) with your own field of view and mirror, and share them
 - NTSC-U, PAL and NTSC-J discs, the *Gran Turismo Concept* discs, and modded

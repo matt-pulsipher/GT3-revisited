@@ -161,6 +161,9 @@ public:
     // sprites for the 3D views too.
     void load(SDL_Renderer* r, render::GpuContext* gpu, ByteSpan env0, ByteSpan flare);
     bool active() const { return active_; }
+    // Ours: the glows' strength (race::TimeOfDay fades them in at dusk on a day course), 1 = GT3's.
+    void set_strength(float s) { strength_ = s; }
+    float strength() const { return strength_; }
     struct Car {
         const CarLampSet* lamps = nullptr;
         render::Mat4 model; // car (model) frame -> world
@@ -184,6 +187,7 @@ public:
 
 private:
     bool active_ = false;
+    float strength_ = 1;
     LampType type_;
     Flare flare_;
     render::SpriteTexture glow_; // stand-in when race/flare.bin is missing

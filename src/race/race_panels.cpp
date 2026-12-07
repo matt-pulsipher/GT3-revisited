@@ -177,9 +177,9 @@ void draw_option_list(SDL_Renderer* r, text::GameFonts& fonts, const std::string
         float y = kOptionY0 + kOptionStep * float(i);
         bool sel = int(i) == selected;
         fill(r, f, 120, y - 14, 400, 28, sel ? SDL_Color{255, 120, 0, 70} : SDL_Color{40, 40, 46, 255});
-        SDL_Color c = sel ? kAmber : kGrey;
+        SDL_Color c = rows[i].greyed ? SDL_Color{90, 90, 96, 255} : sel ? kAmber : kGrey;
         text(fonts, f, 136, y, rows[i].label, "sw_16#1", 0.75f, c);
-        text(fonts, f, 504, y, sel ? "< " + rows[i].value + " >" : rows[i].value, "sw_16#1", 0.75f, c,
+        text(fonts, f, 504, y, sel && !rows[i].greyed ? "< " + rows[i].value + " >" : rows[i].value, "sw_16#1", 0.75f, c,
              text::HAlign::Right);
     }
     if (!help.empty()) text(fonts, f, 320, 410, help, "sw_16#1", 0.55f, kDim, text::HAlign::Center);

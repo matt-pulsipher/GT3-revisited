@@ -818,7 +818,7 @@ void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::
         it.lights = look.lights;
         return it;
     };
-    const render::GpuModel* body = look.brake_now && body_brake_ ? body_brake_.get() : body_.get();
+    const render::GpuModel* body = (look.brake_now || look.tail_lamps) && body_brake_ ? body_brake_.get() : body_.get();
     items.push_back(styled({body, world * render::translate({0, body_lift(setup), 0}), lod}));
     if (!morphs_.empty()) {
         Morph& mo = morph_of(look.slot, look.instance);

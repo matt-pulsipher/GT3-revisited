@@ -234,6 +234,14 @@ const char* tire_type_name(int type);
 // The tire types `c` can race on: a disc, mod or garage car's sets GT Mode fits on it (fittable_parts), an arcade car's sets
 // the database has for its base car (its own two and the tune shop's).
 std::vector<int> online_tire_choices(const data::CarDatabase& db, const OnlineCar& c);
+// Whether GT Mode fits tire type `type` (0 .. 9) on disc or mod car `label` (its own set, or the tune shop's that fit it).
+bool gt_mode_fits_tires(const data::CarDatabase& db, const std::string& label, int type);
+// Ours (Quick race's tire choice): disc or mod car `label`'s parts on tire type `type` (0 .. 11): 0 its own, else the set of
+// that stage (the tyre records' +0x10) of its own tyres' family (their +0x08). nullopt when the family has none.
+std::optional<std::array<u64, 27>> car_parts_on_tires(const data::CarDatabase& db, const std::string& label, int type);
+// The tire types (0 .. 9) Quick race's free tire choice offers disc or mod car `label`: those GT Mode fits on it, else (a car
+// GT Mode's shop has no tires for) every one its tyres' family has.
+std::vector<int> race_tire_types(const data::CarDatabase& db, const std::string& label);
 // The tire type `c` races on (on a road course): its chosen one, else a garage car's fitted set, a disc or mod car's own (0),
 // an arcade car's racing set (10). -1 when not known here.
 int online_car_tires(const data::CarDatabase& db, const OnlineCar& c);

@@ -116,6 +116,7 @@ struct HudData {
     // Tyre gauge (races with tyre wear): per-wheel level -63..127 (FL, FR, RL, RR).
     bool show_tires = false;
     std::array<int, 4> tire_levels{};
+    std::string tire_code; // ours: the set the car is on over the gauge (S, SP, RH, RM, RS, AR, AC; "" none)
     bool four_three = false;  // drawn into a 4:3 viewport (original resolution): no 16:9 widening
                               // (a 4:3 screen has none to give anyway)
     bool auto_drive = false;  // "AUTO DRIVE" (the computer drives: pit lane, flying start run-up)

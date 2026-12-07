@@ -89,6 +89,7 @@ void wear_flags(Car& c, const WearParams& cp, const PitMode& m) {
     if (!f) return;
     const u8 flags = c.x535 | 0x04;
     c.x535 = flags;
+    if (m.hold && !(f & 2)) return; // (ours)
     if (c.control == 2) c.x535 = flags | 0x08;
     else if (c.control == 1 && (m.kind != 3 || (f & 2))) c.x535 = flags | 0x08;
 }

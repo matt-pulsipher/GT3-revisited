@@ -414,8 +414,10 @@ void CarLampGlows::draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Ma
 void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
                        const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
                        const render::Mat4* proj) const {
-    if (!active_) return;
-    const LampType& ty = type_;
+    if (!active_ || strength_ <= 0.004f) return;
+    LampType faded = type_; // (race::TimeOfDay: the glow and halo fade together)
+    faded.intensity *= strength_, faded.halo_gain *= strength_;
+    const LampType& ty = faded;
     auto c8 = [](float v) { return float(u8(std::clamp(v, 0.0f, 1.0f) * 255.0f)) / 255.0f; };
     auto xdir = [](const render::Mat4& m, const render::Vec3& d) {
         return render::Vec3{m.at(0, 0) * d.x + m.at(0, 1) * d.y + m.at(0, 2) * d.z,

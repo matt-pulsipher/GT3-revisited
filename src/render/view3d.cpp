@@ -94,6 +94,36 @@ struct FragmentUniforms {
     float picture[4];     // DrawOptions::picture_scale: the colour c leaves as c + c x - y (0, 0: as it is)
 };
 
+// Ours: the headlight beams (model.frag's Beams block, fragment uniform slot 1; DrawOptions::beams).
+struct BeamUniforms {
+    float info[4]; // x the count, y 1 / range^2 (half strength), z the range to none, squared, w 1 / (0.7 z)
+    float rgb[4];
+    float pos[DrawOptions::kMaxBeams][4]; // w: strength
+    float fwd[DrawOptions::kMaxBeams][4];
+    float up[DrawOptions::kMaxBeams][4];
+    float right[DrawOptions::kMaxBeams][4];
+};
+
+// Every fragment shader of the model pipelines reads slot 1: pushed with each pass (none: no beams).
+void push_beams(SDL_GPUCommandBuffer* cmd, const DrawOptions* o) {
+    BeamUniforms b{};
+    if (o && !o->beams.empty()) {
+        const int n = std::min<int>(int(o->beams.size()), DrawOptions::kMaxBeams);
+        const float r = std::max(o->beam_range, 1.0f);
+        b.info[0] = float(n), b.info[1] = 1.0f / (r * r), b.info[2] = 9.0f * r * r, b.info[3] = 1.0f / (0.7f * 9.0f * r * r);
+        for (int i = 0; i < 3; ++i) b.rgb[i] = o->beam_rgb[size_t(i)];
+        for (int k = 0; k < n; ++k) {
+            const DrawOptions::Beam& m = o->beams[size_t(k)];
+            b.pos[k][0] = m.pos.x, b.pos[k][1] = m.pos.y, b.pos[k][2] = m.pos.z, b.pos[k][3] = m.strength;
+            b.fwd[k][0] = m.fwd.x, b.fwd[k][1] = m.fwd.y, b.fwd[k][2] = m.fwd.z;
+            b.up[k][0] = m.up.x, b.up[k][1] = m.up.y, b.up[k][2] = m.up.z;
+            const Vec3 rt = normalize(cross(m.fwd, m.up));
+            b.right[k][0] = rt.x, b.right[k][1] = rt.y, b.right[k][2] = rt.z;
+        }
+    }
+    SDL_PushGPUFragmentUniformData(cmd, 1, &b, sizeof(b));
+}
+
 // Frustum planes of `vp` (clip depth 0..w, far..near): w+x, w-x, w+y, w-y, z, w-z, normalised.
 void frustum_planes(const Mat4& vp, float planes[6][4]) {
     for (int i = 0; i < 4; ++i) {
@@ -1052,6 +1082,7 @@ void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL
         fu.grade[3] = grade->saturation;
         fu.grade2[0] = grade->black, fu.grade2[1] = grade->white, fu.grade2[2] = table ? 2.0f : 1.0f;
     }
+    push_beams(cmd, nullptr);
     SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
     SDL_DrawGPUIndexedPrimitives(pass, 6, 1, 0, 0, 0);
     ++stats_.draw_calls;
@@ -1250,6 +1281,7 @@ void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, c
                 fu.flat_color[3] = 1;
             }
         }
+        push_beams(cmd, nullptr);
         SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
         for (int k = 0; k < d.passes; ++k) {
             SDL_DrawGPUIndexedPrimitives(pass, d.count, 1, first_index + d.first, 0, 0);
@@ -1394,6 +1426,7 @@ void View3D::encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
     std::copy(r.clamp, r.clamp + 4, fu.view_row1);
     fu.grade[0] = r.taps[0], fu.grade[1] = r.taps[1], fu.grade[2] = r.step[0], fu.grade[3] = r.step[1];
     fu.flat_color[0] = r.sigma[0], fu.flat_color[1] = r.sigma[1];
+    push_beams(cmd, nullptr);
     SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
     SDL_DrawGPUIndexedPrimitives(pass, 6, 1, 0, 0, 0);
     ++stats_.draw_calls;
@@ -1710,6 +1743,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     float planes[6][4];
     frustum_planes(view_proj, planes);
 
+    push_beams(cmd, &opt);
     Vec3 l = normalize(opt.light_dir);
     FragmentUniforms fu{};
     fu.light_dir[0] = l.x, fu.light_dir[1] = l.y, fu.light_dir[2] = l.z, fu.light_dir[3] = opt.ambient;
@@ -1751,9 +1785,29 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         Mat4 world;
         float dist;
         int copies = 0, cells = 0; // a DrawItem::spin_turn item's turned copies (instances)
+        int beams = 0;             // ours: the headlight beams that can reach the mesh (bit k: DrawOptions::beams[k])
     };
     std::vector<Visible> vis;
     stats_ = {};
+    // Ours: which headlight beams reach a mesh (its bounding sphere within a beam's reach, not behind its lamps):
+    // model.frag lights each pixel by those alone, the rest of the course costs nothing.
+    const int beam_count = std::min<int>(int(opt.beams.size()), DrawOptions::kMaxBeams);
+    const float beam_reach = 3.0f * std::max(opt.beam_range, 1.0f);
+    // A sphere `d` from a beam's lamps with radius `r`: within its reach, not behind the lamps, not wholly above
+    // them (the beam's cut-off leaves that dark).
+    auto beam_reaches = [&](const DrawOptions::Beam& b, const Vec3& d, float r) {
+        return b.strength > 0 && length(d) - r < beam_reach && dot(d, b.fwd) > -r && dot(d, b.up) - r < 0.5f;
+    };
+    auto beam_mask = [&](const DrawItem& item, const Placed& m) {
+        int mask = 0;
+        if (item.beams <= 0) return mask;
+        for (int k = 0; k < beam_count; ++k) {
+            const DrawOptions::Beam& b = opt.beams[size_t(k)];
+            const Vec3 d = m.center - b.pos;
+            if (beam_reaches(b, d, m.radius)) mask |= 1 << k;
+        }
+        return mask;
+    };
     for (const DrawItem& item : items) {
         const GpuModel* model = item.model;
         if (!model || !model->valid()) continue;
@@ -1776,7 +1830,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             }
             ++stats_.meshes_drawn;
             if (item.spin_turn == 0 || !ctx_.spin_copies()) {
-                vis.push_back({&item, &mesh, m.world, m.dist});
+                vis.push_back({&item, &mesh, m.world, m.dist, 0, 0, beam_mask(item, m)});
                 return;
             }
             // A spinning modelled rim: copies turned about the item's x axis, as many as its size on
@@ -1793,7 +1847,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             const float spread_px = radius_px * std::fabs(item.spin_turn);
             const int n = spin_px_ > 0 ? spin_copy_count(spread_px, radius_px, samples) : samples;
             const int cells = std::max(n / samples, 1);
-            vis.push_back({&item, &mesh, m.world, m.dist, n, cells});
+            vis.push_back({&item, &mesh, m.world, m.dist, n, cells, beam_mask(item, m)});
             if (spin_px_ > 0 && in_front) { // (the SpinMask pass has no copies: only mask shapes)
                 const Vec3 cc = view_proj.transform_point(c);
                 const float rx = 1.1f * r * sx / (cw - r), ry = 1.1f * r * sy / (cw - r);
@@ -1907,6 +1961,23 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     push_lighting(VertexLighting{});
     bool vl_on = false;
     const bool spin_mask = which == Items::SpinMask;
+    // The beams of the mesh's mask that reach the primitive itself (its own bounding sphere).
+    auto prim_beams = [&](const Visible& v, const scene::Primitive& p) {
+        int mask = v.beams;
+        const auto& prims = v.mesh->primitives;
+        if (mask == 0 || &p < prims.data() || &p >= prims.data() + prims.size()) return mask;
+        const size_t pi = size_t(&p - prims.data());
+        if (pi >= v.mesh->primitive_spheres.size()) return mask;
+        const GpuModel::MeshInfo::Sphere& ps = v.mesh->primitive_spheres[pi];
+        float sc = 0;
+        for (int col = 0; col < 3; ++col)
+            sc = std::max(sc, length(Vec3{v.world.at(0, col), v.world.at(1, col), v.world.at(2, col)}));
+        const Vec3 c = v.world.transform_point(ps.center);
+        for (int k = 0; k < beam_count; ++k)
+            if ((mask & (1 << k)) && !beam_reaches(opt.beams[size_t(k)], c - opt.beams[size_t(k)].pos, ps.radius * sc))
+                mask &= ~(1 << k);
+        return mask;
+    };
     auto draw_prim = [&](const Visible& v, const scene::Primitive& p, int half = 0) {
         if (v.item->hide_glass && (p.flags & scene::kGlass)) return;
         // The mask: what covers the picture (not the depth-only, alpha-only or added passes).
@@ -2090,7 +2161,10 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             fu.wheel_blur[3] = float(v.item->half_samples == 1 ? even : all & ~even);
         }
         fu.tint[3] = std::max(v.item->alpha, 0.0f); // > 1 (blended items): the blend clamps
-        fu.tint[0] = fu.tint[1] = fu.tint[2] = v.item->tint;
+        for (int i = 0; i < 3; ++i) fu.tint[i] = v.item->tint * v.item->tint_rgb[size_t(i)];
+        // (ours: model.frag beam_light's beams; not on cut-out primitives, and a blended one only by the beams that
+        // reach it: the foliage's many layers would cost the most)
+        fu.camera_pos[3] = fu.params[0] < 0 ? float(v.beams) : blended_prim ? float(prim_beams(v, p)) : 0.0f;
         const bool guard = guard_on_ && v.item->guard_band;
         fu.output[1] = guard ? 1.0f : 0.0f; // model.vert sends the colour times w
         fu.output[2] = v.item->texture && v.item->gs_bilinear ? 1.0f : 0.0f;

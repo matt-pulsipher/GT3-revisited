@@ -223,6 +223,8 @@ public:
     const SoloRecorders* recorders() const { return rec_ ? &*rec_ : nullptr; }
     SoloRecorders* recorders() { return rec_ ? &*rec_ : nullptr; }
     int ghost_car() const { return ghost_car_; }
+    // Ours: the stops car i has made under its pit-stop tyre plan (StartEntry::stop_tires; 0 without one).
+    int tire_stops(int i) const { return i >= 0 && size_t(i) < tire_plans_.size() ? tire_plans_[size_t(i)].stops : 0; }
 
     // ---- the race ----
     int size() const { return int(cars_.size()); }
@@ -307,6 +309,17 @@ private:
     void restore_body(int k, const Snapshot& s); // 0x1EE6D8's body
     PadFrame device_frame(size_t i, const PadFrame& given); // 0x210740 (and the free run's virtual 20) for car i
     void apply_recorder_events();    // the free run's recorder events so far, on the recorders
+    void tire_plan_step();           // ours: the pit-stop tyre plans (StartEntry::stop_tires) after a step
+    // Ours: a car's pit-stop tyre plan: its parameter block on its start tyres (sets[0]) and on each planned stop's, the set
+    // stop k fits (-1: fresh tyres of the set it is on), the stops made, the set it is on and whether its tyres had wear.
+    struct TirePlan {
+        std::vector<Params> sets;
+        std::array<int, 3> stop_set{-1, -1, -1};
+        int stops = 0, on = 0;
+        bool used = false;
+        int stay_out_lap = 0; // StartEntry::stay_out_lap
+    };
+    std::vector<TirePlan> tire_plans_;
 
     std::shared_ptr<const RaceCourse> course_;
     std::shared_ptr<const ProgramData> data_;

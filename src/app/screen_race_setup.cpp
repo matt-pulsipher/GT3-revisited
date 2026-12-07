@@ -104,6 +104,9 @@ void RaceScreen::start(App& app, const Replay* replay) {
                 if (env.size() > 0x14 && std::memcmp(env.data(), "Env0", 4) == 0) {
                     u32 fl = rd32(env, 0x10);
                     car_folder_ = (fl & 0x80000) ? "cars/eve/" : (fl & 0x8000) ? "cars/night/" : "cars/day/";
+                    tod_day_course_ = car_folder_ == "cars/day/" && (fl & 0x200000) == 0;
+                    // Ours: a day course at a fixed time after dark takes the night car models (their lit headlamps).
+                    if (tod_day_course_ && tod_.active() && !tod_.moving() && tod_.look(0).lamps >= 0.5f) car_folder_ = "cars/night/";
                 }
             } catch (const std::exception&) {
             }
@@ -240,6 +243,27 @@ void RaceScreen::start(App& app, const Replay* replay) {
             car_lamps_.load(app.renderer(), app.gpu(), cf.section(*course, 32),
                             flare ? ByteSpan(*flare) : ByteSpan{}); // car lamp glows
             LOG_INFO("Race: car models from %s, car lamp glows %s", car_folder_.c_str(), car_lamps_.active() ? "on" : "off");
+            // Ours: another time of day (race/time_of_day.h), for day courses only: night and dusk courses have their own.
+            if (tod_.active() && (!tod_day_course_ || point_lights_.active())) {
+                tod_.disable();
+                LOG_INFO("Time of day: off (the course has its own time of day)");
+            } else if (tod_.active()) {
+                // The cars' lamp glows as a night course has them (Special Stage Route 5's Env0), faded in after sunset.
+                if (!car_lamps_.active()) {
+                    try {
+                        if (std::optional<Bytes> night = app.vfs()->read(course_path(*app.vfs(), "route5"))) {
+                            course::CourseFile ncf = course::CourseFile::parse(*night);
+                            car_lamps_.load(app.renderer(), app.gpu(), ncf.section(*night, 32), flare ? ByteSpan(*flare) : ByteSpan{});
+                            tod_headlamp_pool_ = SunParams::from_env0(ncf.section(*night, 32)).headlamp_pool;
+                        }
+                    } catch (const std::exception&) {
+                    }
+                }
+                car_lamps_.set_strength(0);
+                LOG_INFO("Time of day: from %.2f h, clock speed x%.0f, car lamp glows %s, headlamp pool %.2f, shadows %s",
+                         tod_.start_hour(), tod_.speed(), car_lamps_.active() ? "ready" : "unavailable", tod_headlamp_pool_,
+                         sun_.params().has_shadow ? "on" : "off");
+            }
             if (sun_.params().enabled)
                 LOG_INFO("Race: sun at elevation %.1f, azimuth %.1f, glare %.2f, style %d", sun_.params().elevation,
                          sun_.params().azimuth, sun_.params().glare_size, sun_.params().style);
@@ -666,6 +690,9 @@ bool RaceScreen::build_vehicle(App& app) {
         cfg.no_rubber_band =
             race_no_rubber_band_ ||
             game::career_no_rubber_band(launch_.request.mode, launch_.request.expert_catch_up);
+        cfg.tire_wear = race_tire_wear_;
+        cfg.tire_scrub_in = race_spec_.mode == race::WearMode::Original;
+        cfg.opponent_sources = race_opponent_sources_;
         cfg.player_slot = race_player_slot_;
         // The event's start (standing / rolling), car count and time limit.
         rolling_ = false;

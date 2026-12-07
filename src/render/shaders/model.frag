@@ -86,6 +86,44 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     vec4 picture;
 } u;
 
+// Ours: the cars' headlight beams (View3D's DrawOptions::beams, race::TimeOfDay at night), for the
+// items with DrawItem::beams (u.camera_pos.w: a mask of the beams that reach the mesh).
+layout(set = 3, binding = 1) uniform Beams {
+    vec4 info;     // x the count, y 1 / (the range to half strength)^2, z (the range to none)^2, w 1 / (0.7 z)
+    vec4 rgb;      // the lamps' colour
+    vec4 pos[8];   // xyz the lamps' middle (world), w the strength
+    vec4 fwd[8];   // xyz the car's forward axis
+    vec4 up[8];    // xyz the car's up axis
+    vec4 right[8]; // xyz the car's right axis
+} b;
+
+// A dipped beam each: across, soft edges at about 17 and 33 degrees either side; up, cut off just above the lamps'
+// height (a gentle edge, the light on the road reaching far ahead, none in the trees); along, a fall-off with
+// distance. Their sum, times the lamps' colour: light added to the item's colour as the day course has it. The
+// cheap tests first: most pixels a beam reaches the mesh of are behind it, above it or beside it.
+vec3 beam_light() {
+    int mask = int(u.camera_pos.w + 0.5); // the beams that reach this mesh (View3D)
+    if (mask == 0) return vec3(0.0);
+    float sum = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        if (((mask >> i) & 1) == 0) continue;
+        vec3 d = v_world - b.pos[i].xyz;
+        float z = dot(d, b.fwd[i].xyz);
+        if (z < 0.5) continue;
+        float iz = 1.0 / z;
+        float y = dot(d, b.up[i].xyz) * iz;
+        float x = abs(dot(d, b.right[i].xyz)) * iz;
+        float d2 = dot(d, d);
+        if (y > 0.05 || x > 0.65 || d2 > b.info.z) continue;
+        // Linear edges: across from 0.30 to 0.65, up from -0.005 to 0.05, along the last 70 % of the reach (squared).
+        float across = clamp((0.65 - x) * (1.0 / 0.35), 0.0, 1.0);
+        float cut = clamp((0.05 - y) * (1.0 / 0.055), 0.0, 1.0);
+        float along = clamp((b.info.z - d2) * b.info.w, 0.0, 1.0) / (1.0 + d2 * b.info.y);
+        sum += b.pos[i].w * across * cut * along;
+    }
+    return b.rgb.rgb * min(sum, 1.4);
+}
+
 // The texture coordinates kept inside the primitive's region of its texture (u.uv_region), in from
 // its edges by as far as the filter reaches along each axis: filtering never takes in a picture
 // packed beside it. A region narrower than that: its middle. The filter: half a texel of the mip
@@ -425,6 +463,7 @@ void shade() {
     c.rgb = gs_color(c.rgb);
     if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
     o_color = c * u.tint;
+    o_color.rgb += c.rgb * beam_light(); // (ours: the headlight beams)
     if (u.grade2.w > 0.5) o_color.a = 1.0;
 }
 

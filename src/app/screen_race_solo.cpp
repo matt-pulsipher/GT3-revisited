@@ -38,6 +38,9 @@ bool RaceScreen::build_exact_solo(App& app) {
         cfg.made_grid = own_field();
         cfg.opponent_skills = race_opponent_skills_;
         cfg.no_rubber_band = race_no_rubber_band_;
+        cfg.tire_wear = race_tire_wear_;
+        cfg.tire_scrub_in = race_spec_.mode == race::WearMode::Original;
+        cfg.opponent_sources = race_opponent_sources_;
         cfg.grid_by_power = field_grid_by_power_;
         cfg.grid_hp = app.vfs() && language_units(app.vfs()->language()).power_hp;
         cfg.grid_slots = practice_grid_;

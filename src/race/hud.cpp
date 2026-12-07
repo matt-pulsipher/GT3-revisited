@@ -972,6 +972,9 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
         }
         SDL_SetTextureColorMod(tire_outline_.tex, 32, 32, 32);
         SDL_RenderTexture(r, tire_outline_.tex, nullptr, &rc);
+        // Ours: the set the car is on, over the gauge.
+        if (!d.tire_code.empty())
+            text(r, rc.x + rc.w / 2, rc.y - 3 * vsy(), d.tire_code, "sw_16#1", 1, SDL_Color{235, 235, 235, 255}, text::HAlign::Center, true);
         g_dx = 0, g_dy = 0;
     }
     // Replay items (presentation §D9): the car's name, light grey sw_16 on its row (squeezed to

@@ -338,6 +338,52 @@ std::string lobby_setup_problem(const data::CarDatabase& db, const OnlineCar& c)
 
 } // namespace
 
+bool gt_mode_fits_tires(const data::CarDatabase& db, const std::string& label, int type) {
+    return fitted_tires(db, label, type).has_value();
+}
+
+namespace {
+
+// The tyre record (table 28 / 29) of stage `stage` in the family of record `like` (the records' +0x08 and +0x10).
+std::optional<u64> family_tire(const data::CarDatabase& db, data::TableId t, u64 like, int stage) {
+    const ByteSpan* r = db.record(t, like);
+    if (!r || r->size() < 0x11) return std::nullopt;
+    if ((*r)[0x10] == stage) return like;
+    const u64 family = rd64(*r, 0x08);
+    const db::Table& tab = db.table(t);
+    for (size_t i = 0; i < tab.size(); ++i) {
+        const ByteSpan& x = tab.records[i];
+        if (x.size() >= 0x11 && rd64(x, 0x08) == family && x[0x10] == stage) return tab.id_of(i);
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<std::array<u64, 27>> car_parts_on_tires(const data::CarDatabase& db, const std::string& label, int type) {
+    const data::Car* car = db.car(label);
+    if (!car || type < 0) return std::nullopt;
+    std::array<u64, 27> parts = car->parts;
+    if (type == 0) return parts;
+    const std::optional<u64> f = family_tire(db, data::TableId::FrontTire, parts[tire_slot(false)], type),
+                             r = family_tire(db, data::TableId::RearTire, parts[tire_slot(true)], type);
+    if (!f || !r) return std::nullopt;
+    parts[tire_slot(false)] = *f, parts[tire_slot(true)] = *r;
+    return parts;
+}
+
+std::vector<int> race_tire_types(const data::CarDatabase& db, const std::string& label) {
+    std::vector<int> out;
+    for (int t = 0; t <= 9; ++t)
+        if (fitted_tires(db, label, t) && car_parts_on_tires(db, label, t)) out.push_back(t);
+    if (out.size() <= 1) {
+        out.clear();
+        for (int t = 0; t <= 9; ++t)
+            if (car_parts_on_tires(db, label, t)) out.push_back(t);
+    }
+    return out;
+}
+
 const char* tire_type_name(int type) {
     static const char* const n[kTireTypes] = {
         "Stock tires",        "Sports tires",       "Racing Super-slick tires", "Racing Slick tires",

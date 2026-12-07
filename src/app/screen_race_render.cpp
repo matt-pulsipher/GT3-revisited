@@ -41,6 +41,10 @@ bool RaceScreen::update_env_cube(bool p2) {
     bool gt3_scene = course_scene_->add_env_items(env_items_, pos, sky_rot);
     env_gt3_scene_ = gt3_scene;
     if (!gt3_scene) course_scene_->add_items(env_items_, pos);
+    if (tod_.active()) { // (ours: the time of day's grade on the cars' reflections too)
+        const race::TodLook tl = tod_look();
+        tod_tint(env_items_, 0, env_items_.size(), tl.scenery, tl.sky);
+    }
     // Point-light courses: the six strongest lamps' discs over the map (GT3 draws them on the
     // sphere map before the car; we build them in its space as our lookup reads it: axis
     // towards the viewer, tilted 15 degrees up).
@@ -168,6 +172,7 @@ CarShadowParams RaceScreen::shadow_params() const {
     }
     p.brightness = 1; // F per frame from the road shade (car_look)
     p.headlamp = e.headlamp_pool;
+    if (tod_.active()) p.headlamp = tod_headlamp_pool_ * float(std::max(tod_pool_level_, 0)) / 8.0f; // (ours)
     float el = -e.shadow_elev * 3.14159265f / 180.0f, az = -e.shadow_az * 3.14159265f / 180.0f;
     p.shear = render::Vec3{std::sin(az), 0, std::cos(az)} * (e.shadow_len * std::cos(el));
     return p;
@@ -290,6 +295,12 @@ CarLook RaceScreen::car_look(const sim::VehicleState& s, bool player, size_t slo
         }
     }
     if (player && dirt_dims_) look.reflection = 1.0f - std::clamp(float(car_dirt_), 0.0f, 0.8f);
+    if (tod_.active()) { // (ours: the time of day's light on the cars; its colour goes on the items, collect_items)
+        const race::TodLook tl = tod_look();
+        const float k = tl.car_brightness();
+        for (float& l : look.light_scale) l *= k;
+        look.reflection *= 0.2126f * tl.sky[0] + 0.7152f * tl.sky[1] + 0.0722f * tl.sky[2];
+    }
     if (wheel_view_) {
         // The camera's car: the player's, or a replay's followed opponent (slot 2 + i).
         const bool followed_player = !(field_ && replay_focus_ >= 0);
@@ -321,6 +332,18 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                                 : view == ItemsView::SplitMirror ? SceneryView::SplitMirror
                                                                  : SceneryView::Main;
     item_lights_.clear();
+    if (tod_.active() && shadows_on_) { // (ours: the headlamp pools fade in with the time of day, rebuilt in eighths)
+        const int level = int(std::lround(std::clamp(tod_look().lamps, 0.0f, 1.0f) * 8.0f));
+        if (level != tod_pool_level_) {
+            tod_pool_level_ = level;
+            auto reset = [this](CarVisual* v) {
+                if (v) v->set_shadow(shadow_params());
+            };
+            reset(car_visual_.get());
+            reset(car2_visual_.get());
+            for (const auto& v : opp_visuals_) reset(v.get());
+        }
+    }
     if (shadows_on_) {
         auto apply = [this](CarVisual* v) {
             if (v && !v->shadow_set()) v->set_shadow(shadow_params());
@@ -336,6 +359,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     fade.update(course_scene_->visible_nodes(eye, scenery), eye, fade_frames_[f] == frame_serial_ ? 0.0f : float(frame_dt_));
     fade_frames_[f] = frame_serial_;
     course_scene_->add_items(items_, eye, scenery, &fade);
+    const size_t course_end = items_.size();
     // The sun disc after the sky dome, before the backdrop and the scenery (presentation §I6): the
     // main view and the 2P halves only, in the camera's screen plane.
     const render::Vec3 cam_r{right.x, right.y, right.z};
@@ -354,16 +378,18 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         pylons_.add_items(items_, eye, {l[0], l[1], l[2]});
     }
     player_items_[0] = player_items_[1] = items_.size();
+    // Ours: after sunset (race::TimeOfDay) the lamp lenses glow dimly as tail lamps, brighter while braking.
+    const float tail = tod_.active() ? kTodTailLamp * std::clamp(tod_look().lamps, 0.0f, 1.0f) : 0.0f;
     if (player) {
         CarLook look = car_look(render_state_, true, 0);
-        look.lamp = brake_lamps_.factor(0); look.brake_now = brake_lamps_.now(0);
+        look.tail_lamps = tail > 0.01f; look.lamp = std::max(tail, brake_lamps_.factor(0)); look.brake_now = brake_lamps_.now(0);
         car_visual_->add_items(items_, render_state_, vehicle_->setup(), eye, look);
         player_items_[1] = items_.size();
     }
     if (second && field_ && field_->has_second()) {
         const CarVisual* v2 = car2_visual_ ? car2_visual_.get() : car_visual_.get();
         CarLook look = car_look(render_state2_, false, 1);
-        look.lamp = brake_lamps_.factor(1); look.brake_now = brake_lamps_.now(1);
+        look.tail_lamps = tail > 0.01f; look.lamp = std::max(tail, brake_lamps_.factor(1)); look.brake_now = brake_lamps_.now(1);
         v2->add_items(items_, render_state2_, field_->second_setup(), eye, look);
     }
     if (const RaceField* f = exact_field()) // (the opponents on the course: a race's, a free practice's)
@@ -372,7 +398,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
             {
                 sim::VehicleState os = opponent_view_state(i);
                 CarLook look = car_look(os, false, 2 + size_t(i));
-                look.lamp = brake_lamps_.factor(2 + size_t(i)); look.brake_now = brake_lamps_.now(2 + size_t(i));
+                look.tail_lamps = tail > 0.01f; look.lamp = std::max(tail, brake_lamps_.factor(2 + size_t(i))); look.brake_now = brake_lamps_.now(2 + size_t(i));
                 size_t first = items_.size();
                 opp_visuals_[size_t(i)]->add_items(items_, os, f->opponent_setup(i), eye, look);
                 if (f->opponent_ghost(i)) // online: a ghosted remote car (no contact)
@@ -413,6 +439,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         const double ghost_t = (double(player_.tick()) - double(logger_begin_) + frame_alpha() - 1.0) * step_.step();
         if (logger_ghost_.state_at(ghost_t, 1.0 / step_.step(), gs)) add_ghost(vehicle_->setup());
     }
+    const size_t cars_end = items_.size();
     // The sparks after the cars, before the tyre smoke (presentation §L7): in the one-player view only.
     if (spark_pass_ && !mirror && sparks_.loaded())
         if (const RaceField* f = exact_field())
@@ -431,11 +458,74 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                     light.dir = e.light_dir, light.ambient = e.light_ambient, light.diffuse = e.light_diffuse;
                 leaves_.add_items(items_, r->sparks(), frame_alpha(), spark_view_, light);
             }
+    const size_t smoke_begin = items_.size();
     if (smoke_.loaded()) {
         render::Vec3 r = render::normalize(cam_r);
         // Camera-facing about the vertical: up is world up made orthogonal to the camera's right.
         render::Vec3 up = render::normalize(render::Vec3{0, 1, 0} - r * r.y);
         smoke_.add_items(items_, eye, r, up, smoke_v, mirror);
+    }
+    // Ours: the time of day's grade (race/time_of_day.h). The course by its colours, the sun disc faded below the
+    // horizon, the cars by the light's colour (its brightness is in their light, car_look), the smoke as the scenery.
+    if (tod_.active()) {
+        const race::TodLook tl = tod_look();
+        tod_tint(items_, 0, course_end, tl.scenery, tl.sky);
+        const std::array<float, 3> sun{tl.sky[0] * tl.sun, tl.sky[1] * tl.sun, tl.sky[2] * tl.sun};
+        tod_tint(items_, course_end, scenery_items_, sun, sun);
+        tod_tint(items_, scenery_items_, player_items_[0], tl.scenery, tl.sky);
+        const float k = std::max(tl.car_brightness(), 1e-3f);
+        std::array<float, 3> hue;
+        for (size_t c = 0; c < 3; ++c) hue[c] = std::clamp(tl.car[c] / k, 0.0f, 1.6f);
+        tod_tint(items_, player_items_[0], cars_end, hue, hue);
+        tod_tint(items_, smoke_begin, items_.size(), tl.scenery, tl.scenery);
+        car_lamps_.set_strength(tl.lamps);
+        // The headlight beams light the course (not its sky), the billboards and pylons, the cars and the smoke.
+        auto lit = [&](size_t first, size_t end) {
+            for (size_t i = first; i < std::min(end, items_.size()); ++i)
+                if (!items_[i].background) items_[i].beams = 1.0f;
+        };
+        lit(0, course_end);
+        lit(scenery_items_, cars_end);
+        lit(smoke_begin, items_.size());
+    }
+}
+
+std::vector<render::DrawOptions::Beam> RaceScreen::head_beams() const {
+    const float strength = std::clamp(tod_look().lamps, 0.0f, 1.0f);
+    const GlowCars cars = glow_cars(true, true, -1);
+    const render::Vec3 eye = camera_.eye();
+    std::vector<std::pair<float, render::DrawOptions::Beam>> all;
+    for (const CarLampGlows::Car& c : cars.lamps) {
+        if (!c.lamps || c.lamps->head.empty()) continue;
+        render::Vec3 mid{0, 0, 0};
+        for (const race::CarLampRecord& r : c.lamps->head) mid = mid + r.pos;
+        mid = mid * (1.0f / float(c.lamps->head.size()));
+        const render::Vec3 origin = c.model.transform_point({0, 0, 0});
+        render::DrawOptions::Beam b;
+        b.pos = c.model.transform_point(mid);
+        // The car's long axis, pointing to the lamps; its up axis, pointing up.
+        const render::Vec3 z = render::normalize(c.model.transform_point({0, 0, 1}) - origin);
+        const render::Vec3 y = render::normalize(c.model.transform_point({0, 1, 0}) - origin);
+        b.fwd = render::dot(z, b.pos - origin) >= 0 ? z : -z;
+        b.up = y.y >= 0 ? y : -y;
+        b.strength = strength;
+        const render::Vec3 d = b.pos - eye;
+        all.push_back({render::dot(d, d), b});
+    }
+    const size_t n = std::min<size_t>(all.size(), render::DrawOptions::kMaxBeams);
+    std::partial_sort(all.begin(), all.begin() + std::ptrdiff_t(n), all.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<render::DrawOptions::Beam> out;
+    for (size_t i = 0; i < n; ++i) out.push_back(all[i].second);
+    return out;
+}
+
+void RaceScreen::tod_tint(std::vector<render::DrawItem>& items, size_t first, size_t end, const std::array<float, 3>& rgb,
+                          const std::array<float, 3>& sky) const {
+    end = std::min(end, items.size());
+    for (size_t i = first; i < end; ++i) {
+        const std::array<float, 3>& c = items[i].background ? sky : rgb;
+        for (size_t k = 0; k < 3; ++k) items[i].tint_rgb[k] *= c[k];
     }
 }
 
@@ -618,6 +708,12 @@ HudData RaceScreen::hud_data(int player) {
         if (const sim::VehicleTelemetry* t = vehicle_->telemetry(); t && t->wear_on) {
             d.show_tires = true;
             for (int i = 0; i < 4; ++i) d.tire_levels[size_t(i)] = t->wear_level[size_t(i)];
+            // Ours (Quick race's tire plans): the set the player's car is on.
+            if (player_plan_.start >= 0) {
+                const RaceField* f = exact_field();
+                d.tire_code = race::tire_code(db_, launch_.request.car,
+                                              race::plan_set_after(player_plan_, f ? f->player_tire_stops() : 0));
+            }
         }
     if (license_times_.valid() && !p2) {
         for (int i = 0; i < 3; ++i) d.license_targets[size_t(i)] = license_times_.ms[size_t(i)] / 1000.0;
@@ -665,7 +761,9 @@ HudData RaceScreen::hud_data(int player) {
 // the course's opaque triangles and use the fraction that gets through.
 float RaceScreen::sun_visibility(const render::Vec3& eye, float fovy, float rect_h) {
     const SunParams& sp = sun_.params();
-    if (!sp.enabled || !course_scene_ || course_scene_->occluder().empty()) return 1.0f;
+    const float tod_sun = tod_.active() ? tod_look().sun : 1.0f; // (ours: the sun below the horizon)
+    if (tod_sun <= 0.001f) return 0.0f;
+    if (!sp.enabled || !course_scene_ || course_scene_->occluder().empty()) return tod_sun;
     (void)rect_h;
     render::Vec3 d = sp.direction();
     // Angular size of the box: N of 448 lines over the vertical field of view.
@@ -679,7 +777,7 @@ float RaceScreen::sun_visibility(const render::Vec3& eye, float fovy, float rect
             ++n;
             open += course_scene_->occluder().blocked(eye, dir, 6000.0f) ? 0 : 1;
         }
-    return float(open) / float(n);
+    return tod_sun * float(open) / float(n);
 }
 
 // `[race] split = auto|horizontal|vertical` (auto = vertical on our 16:9 screen, like GT3's
@@ -744,6 +842,11 @@ render::DrawOptions RaceScreen::draw_options() const {
     const float* ground = course_scene_->ground_color();
     // (From a car, scenery fills the horizon band; the sky shows only above it.)
     for (int i = 0; i < 3; ++i) o.env_sky[i] = sky[i], o.env_horizon[i] = ground[i], o.env_ground[i] = ground[i];
+    if (tod_.active()) { // (ours: the time of day)
+        const race::TodLook tl = tod_look();
+        for (size_t i = 0; i < 3; ++i) o.env_sky[i] *= tl.sky[i], o.env_horizon[i] *= tl.scenery[i], o.env_ground[i] *= tl.scenery[i];
+        if (tl.lamps > 0.01f) o.beams = head_beams();
+    }
     o.reflection_fresnel = 0.8f;
     if (env_cube_on_ && view_) o.env_cube = view_->env_cube();
     o.env_gt3_lookup = env_gt3_scene_;

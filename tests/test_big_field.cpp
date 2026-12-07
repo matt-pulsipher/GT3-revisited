@@ -316,3 +316,22 @@ TEST(big_field_rank_ordinal) {
     CHECK(race::rank_ordinal(21) == "21st" && race::rank_ordinal(22) == "22nd" && race::rank_ordinal(23) == "23rd");
     CHECK(race::rank_ordinal(31) == "31st" && race::rank_ordinal(32) == "32nd");
 }
+
+// Ours: Quick race's tire plans in a race record: the stops' tyres (version 9), and the sets' tunes and stay-out lap
+// (version 10, only when a car has them).
+TEST(race_record_tire_plans) {
+    ex::RaceRecord r;
+    r.entries.resize(3);
+    r.pads.assign(r.entries.size(), {});
+    r.entries[1].stop_tires[0] = {0x11, 0x22};
+    CHECK(r.serialize()[4] == 9);
+    r.entries[2].tire_tune[0] = {0.63f, 1.004f, 0};
+    r.entries[2].tire_tune[3] = {0.4f, 1, 0.89f};
+    r.entries[2].stay_out_lap = 18;
+    const Bytes file = r.serialize();
+    CHECK(file[4] == 10);
+    const ex::RaceRecord y = ex::RaceRecord::parse(file);
+    CHECK(y.entries[1].stop_tires[0][1] == 0x22 && y.entries[2].stay_out_lap == 18);
+    CHECK(y.entries[2].tire_tune[0] == r.entries[2].tire_tune[0] && y.entries[2].tire_tune[3].floor == 0.89f);
+    CHECK(y.entries[0].tire_tune[0].identity() && y.entries[0].stay_out_lap == 0);
+}

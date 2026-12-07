@@ -80,6 +80,7 @@ private:
 
 struct OptionRow {
     std::string label, value;
+    bool greyed = false; // dimmed and not changeable (ours: SETTINGS' tires while Recommended is on)
 };
 
 // A titled list with the selected row highlighted; `help` at the bottom.

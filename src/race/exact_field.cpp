@@ -254,6 +254,9 @@ public:
             std::string label;
             ex::Equipment eq;
             std::optional<ex::DriverOverrides> driver;
+            std::array<std::array<u64, 2>, 3> stop_tires{};
+            std::array<ex::TireTune, 4> tire_tune{};
+            u16 stay_out_lap = 0;
         };
         std::vector<Opp> opps;
         std::vector<int> figure;
@@ -274,7 +277,7 @@ public:
             else if (i < cfg_.opponent_skills.size())
                 if (const data::Event* skill = db.event(cfg_.opponent_skills[i]); skill && skill->bytes.size() >= 0x1F4)
                     driver = ex::driver_overrides(ex::race_config(skill->bytes));
-            opps.push_back({l, *eq, driver});
+            opps.push_back({l, *eq, driver, src.stop_tires, src.tire_tune, src.stay_out_lap});
         }
         const int n_opp = int(opps.size());
         // The players behind the opponents (or on the given slot), player 2 next; the opponents on the other slots in their
@@ -323,6 +326,28 @@ public:
         rs.made_grid = made ? ex::MadeGrid::On : ex::MadeGrid::Off;
         static const std::vector<u8> kNoEvent(0x200, 0);
         rs.event = ev && ev->bytes.size() >= 0x1F4 ? ev->bytes : ByteSpan(kNoEvent.data(), kNoEvent.size());
+        // Ours: the custom race's tire wear (FieldConfig::tire_wear): the event's wear bytes (+0x1BD .. +0x1C3) from a disc
+        // race that wears (an endurance race's first), or a maximum wear of 0 (off).
+        if (cfg_.tire_wear >= 0 && rs.event.size() >= 0x1F4) {
+            own_event_.assign(rs.event.begin(), rs.event.end());
+            constexpr size_t kWear = 0x1BD, kWearEnd = 0x1C4;
+            if (cfg_.tire_wear == 0) {
+                own_event_[kWear] = 0;
+            } else {
+                const data::Event* worn = nullptr;
+                for (int pass = 0; pass < 2 && !worn; ++pass)
+                    for (const data::Event& e : db.events())
+                        if (!e.label.empty() && (pass == 1 || e.label[0] == 'E') && e.bytes.size() >= 0x1F4 && e.bytes[kWear] != 0) {
+                            worn = &e;
+                            break;
+                        }
+                if (worn) std::copy(worn->bytes.begin() + kWear, worn->bytes.begin() + kWearEnd, own_event_.begin() + kWear);
+                if (worn && !cfg_.tire_scrub_in) own_event_[0x1C0] = 0, own_event_[0x1C1] = 0; // (no fresh wear, no loss)
+                else LOG_WARN("Race (exact): no race on this disc wears its tires; tire wear stays the event's");
+                if (worn) LOG_INFO("Race (exact): tire wear on (the wear of %s)", worn->label.c_str());
+            }
+            rs.event = ByteSpan(own_event_.data(), own_event_.size());
+        }
         ex::RaceConfig own_rules{};
         if (cfg_.no_rubber_band || opts_.wear_x > 0) {
             own_rules = ex::race_config(rs.event);
@@ -386,6 +411,8 @@ public:
             e.asm_on = h.asm_on, e.tcs_on = h.tcs_on;
             e.condition = exact_condition_words(h.condition, h.dirt);
             e.best_lap = 0x157529FF; // entry + 0x11D8: none (free practice keeps the lower of it and the car's)
+            e.stop_tires = h.car.stop_tires;
+            e.tire_tune = h.car.tire_tune, e.stay_out_lap = h.car.stay_out_lap;
             return e;
         };
         // Free practice: each entry's best lap of the visit's earlier practices (FieldConfig::entry_best), one for every car.
@@ -430,6 +457,8 @@ public:
             e.grid_slot = slot_of[i];
             e.best_lap = seeded ? cfg_.entry_best[i + 1] : 0x157529FF;
             e.driver = opps[i].driver;
+            e.stop_tires = opps[i].stop_tires;
+            e.tire_tune = opps[i].tire_tune, e.stay_out_lap = opps[i].stay_out_lap;
             rs.entries.push_back(e);
         }
         // Online: the other players' cars after the opponents, each on its grid slot as the session's grid has it.
@@ -684,6 +713,15 @@ public:
             return;
         }
         stepped_ = true;
+        // Ours: a car's stop under its pit-stop tyre plan (the log's record of the tyres it fitted).
+        tire_stops_.resize(size_t(race_->size()));
+        for (int i = 0; i < race_->size(); ++i)
+            if (const int n = race_->tire_stops(i); n != tire_stops_[size_t(i)]) {
+                tire_stops_[size_t(i)] = n;
+                const auto& st = rs_.entries[size_t(i)].stop_tires;
+                const bool planned = n >= 1 && n <= 3 && st[size_t(n - 1)][0];
+                LOG_INFO("Race (exact): car %d stop %d: %s", i, n, planned ? "the plan's tyres" : "fresh tyres of the set it is on");
+            }
         if (play_ && playback_.done() && !play_end_ && !jumped_) { // the replay's last frame: the recorded race again?
             play_end_ = ex::race_hash(*race_) == play_->final_hash;
             LOG_INFO("Race (exact): the replay's %u frames played; the race %s the recording", play_->frames,
@@ -762,9 +800,13 @@ public:
                     x.ms = (long long)c.x530 + x.split_ms;
                 }
                 crossings_.push_back({id_of(k), x});
-                if (k < humans_)
-                    LOG_INFO("Race (exact): car %d lap %d %.3f s (at %.3f s)", int(k), x.lap + 1, double(x.split_ms) / 1000.0,
-                             double(x.ms) / 1000.0);
+                static const bool all_laps = SDL_getenv("GT3R_LOG_LAPS") != nullptr; // (tests: every car's laps)
+                if (k < humans_ || all_laps) {
+                    float grip = 1;
+                    for (const auto& w : c.w) grip = std::min(grip, w.wear_grip.host());
+                    LOG_INFO("Race (exact): car %d lap %d %.3f s (at %.3f s), wear grip %.3f", int(k), x.lap + 1,
+                             double(x.split_ms) / 1000.0, double(x.ms) / 1000.0, double(grip));
+                }
             } else if (const std::optional<Sector>& sx = sector_of[size_t(k)]; sx && laps == b.laps && laps >= 1) {
                 // (the point and lap as the screen counts them: the sector passed in this lap, the lap from 0; the event's own
                 // numbers are its conductor's: the licence's count on over the laps)
@@ -878,6 +920,7 @@ public:
     void set_laps(int laps) override { (void)laps; } // set at the start (ExactFieldOptions::laps)
     const std::vector<CarCrossing>& last_crossings() const override { return crossings_; }
     std::vector<int> take_pit_entries() override { return std::exchange(pit_entries_, {}); }
+    int player_tire_stops() const override { return race_ ? race_->tire_stops(0) : 0; }
     int car_message(int player) const override {
         const size_t k = player == 2 ? 1 : 0;
         return k < size_t(race_->size()) && (k == 0 || humans_ > 1) ? race_->cars()[k].x51c : 0;
@@ -1172,6 +1215,7 @@ private:
     std::vector<std::string> labels_;
     std::vector<CarCrossing> crossings_;
     std::vector<int> pit_entries_;
+    std::vector<int> tire_stops_; // ours: each car's stops under its tyre plan, as last logged
     std::vector<PodNote> pod_notes_; // the later builds' pod race: stops noted, cars disqualified
     int humans_ = 1, contacts_ = 0;
     int opp0_ = 1, ghost_car_ = -1; // the first opponent's car; the ghost car (-1 none)
@@ -1180,6 +1224,7 @@ private:
     bool jumped_ = false;                      // the Analyzer's REPLAY jumped (exact_logger_jump)
     bool analysis_ = false;                    // an Analyzer race (ExactFieldOptions::analysis)
     bool wear_on_ = false, stepped_ = false, failed_ = false;
+    std::vector<u8> own_event_; // the event record with our changes (FieldConfig::tire_wear)
     double start_s_ = 0;
     TrackPose grid_, grid2_;
     sim::ControlInputs in2_;

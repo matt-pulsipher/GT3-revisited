@@ -1551,6 +1551,61 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
 - **Sound.** Past eight cars only eight play their tyre loops: the player's, the car the camera follows and the
   nearest others to the camera; engine notes were already limited to the nearest five.
 
+### Time of day (ours)
+
+GT3 bakes each course's time of day into its file: the scenery's lit packets take the Env0 scene lights, the rest
+carry vertex colours, the sky dome is a fixed picture, and the course's Env0 flags pick the car models (`cars/day/`,
+`cars/eve/`, `cars/night/`) and the car lamp pass. Quick race's custom race can draw a **day** course at another hour,
+fixed or moving with the race clock (`race::TimeOfDay`, race/time_of_day.h). Nothing is relit: the picture is graded.
+
+- **Options.** Two rows under Grid order: *Time of day* (Track = the course's own, Dawn, Morning, Midday, Evening,
+  Sunset, Dusk, Twilight, Night) and *Time speed* (Off, or a race minute = 10 min .. 8 hours of the day). In
+  `config.ini` a custom race keeps them as `time_of_day = track|dawn|morning|midday|evening|sunset|dusk|twilight|night`
+  and `time_speed = 0|10|30|60|120|240|480` (clock seconds per race second). Track with a speed starts at midday.
+  `GameRequest::time_of_day` (the hour, -1 = off) and `time_speed` carry them to the race; `GT3R_RACE`'s `tod=` (an
+  hour or a named time) and `tod_speed=` set them for scripted runs.
+- **Courses.** Day courses only: a course whose Env0 picks eve or night car models (flags 0x80000 / 0x8000: the route5
+  and route11 families, Seattle, Laguna, the reversed night layouts ...), turns on the course lamps (0x200000) or is
+  a point-light course keeps its own look, and the options do nothing there.
+- **The clock.** hour = start + speed x race time / 3600, from the race's own clock (`RaceField::race_time`): it
+  waits through the countdown, stops while paused, and a replay seen after the run follows the race.
+- **The look** at an hour is a smooth blend between keys (dawn 5.6 .. 8 h, day 10 .. 15.5 h, evening 17.5 h, sunset
+  18.7 h, dusk 19.5 h, blue hour 20.4 h, night from 21.5 h): a colour for the scenery, billboards and pylons (the
+  backdrop too), one for the sky domes (`DrawItem::background`), and one for the cars' light, a sun factor and a lamp
+  factor. Night is moonlit (scenery about 0.3 of the day's, blue), not black: a day course has no lamps of its own.
+  - Course items, the sun disc (sky colour x sun) and the tyre smoke take the colours on `DrawItem::tint_rgb` (a colour
+    on top of `tint`, after fog, so the fog darkens with them), the cars' reflection map scene and its stand-in colours
+    (`DrawOptions::env_sky` ...) likewise.
+  - The cars: their light scale (`CarLook::light_scale`) times the light colour's brightness, its hue on their items,
+    the reflection passes times the sky's brightness.
+  - The sun's glare: `sun_visibility` x the sun factor (none below the horizon).
+  - The car lamp pass (`CarLampGlows`, Env0 flag 0x8000 courses in GT3) with Special Stage Route 5's lamp type, its
+    glow and halo times the lamp factor (`CarLampGlows::set_strength`), and route5's headlamp pool (+0x58) on node 5
+    in eighths of the lamp factor (the cars' shadows rebuilt as it steps; only with car shadows on).
+  - A fixed time with the lamps at half or more (dusk to dawn) takes the `cars/night/` models (lit lenses); a moving
+    clock keeps the day models.
+- **Headlights.** After sunset the cars nearest the camera (up to 8) cast dipped beams from their head lamp
+  positions: a soft cone about 33 degrees either side, cut off just above the lamps, fading out by 3 x
+  `DrawOptions::beam_range` (model.frag's fragment uniform block, slot 1; a per-mesh mask of the beams that reach
+  it; cut-out primitives skipped, blended ones masked per primitive). The lit-lens body draws at 40 % as tail lamps
+  (`CarLook::tail_lamps`); braking still takes it to full.
+- **Not covered.** A replay saved and played from the Replay Theater is drawn at the course's own time (the replay
+  record keeps no time of day); online races, GT Mode and the arcade never set it.
+
+### Opponents vehicle (ours)
+
+A custom race's *Opponents vehicle* row (under Grid order; `opponent_cars = any|class|model` in `config.ini`,
+`GT3R_QUICKRACE` `ocars=0..2`) rewrites the lineup on the page, so the field shown is the field raced:
+
+- **Any**: the lineup as chosen (as it was before the row last left Any; not kept across a restart).
+- **Same class**: every opponent on a car of the player's car's class on the course's surface (`game::car_class`
+  from the car's figures: C, B, A, S, rally on dirt). Opponents already of it stay; the rest take the class's other
+  list cars in turn (no repeat until the class runs out), in an order fixed by the player's car. Garage cars and
+  arcade class entries are left out.
+- **Same model**: every opponent on the player's car, each in another of its colours where it has them.
+- It is applied again when the player's car or the course changes. Choosing an opponent's car that breaks the rule
+  turns the row to Any, keeping that car.
+
 ## Results and flags
 
 From the race workstream's research (presentation §B, `result1.pmb`,
@@ -2184,6 +2239,42 @@ screen, `screen_race_license.cpp` the flow. The rules (presentation §A):
 - **CPU cars** (ai §13): with wear on, a car is armed when the race sets "tires worn" and enters
   at its next pass of the stop line's first point (not on its last lap); then the same lane, stop
   and exit. "<car> Pitting in..." for every car.
+
+### Quick race tires and strategy (ours)
+
+A custom race's *Tires* row (below Qualifying, no arrows) opens a page: *Tire wear* (off / on), *Controlled tires*
+and *Wear rate* (both greyed without wear; config `tire_wear`, `controlled_tires`, `wear_rate =
+realistic|proportionate|original`). Controlled: every car on its arcade set (road `arc_normal` or racing
+`arc_racing`). Free: each car picks from the sets GT Mode fits it, Stock, Sports, Racing Hard, Medium, Soft (stages
+0, 1, 3, 5, 7), with up to three planned stops (`race/tire_strategy.{h,cpp}`).
+
+- **Wear rates** (`race::WearMode`): *Realistic*: a set lasts a distance, soft 20 km, medium 50, hard 80, Stock and
+  Sports 120, Controlled 65. *Proportionate*: a share of the race (soft 50 %, medium 70 %, hard 90 %, Stock and
+  Sports 150 %, Controlled 80 %) of at most 30 laps; more laps than that and it is not offered (it falls back to
+  Realistic). *GT3 original*: the compounds' own rates and scrub-in. The new modes drop the scrub-in
+  (`FieldConfig::tire_scrub_in`) and tune each set (`sim::exact::TireTune`: wear rate, grip, worn floor and the car's
+  wear load term, its weight and its downforce at 60 m/s, against the RX-7 Type RZ's, so heavy and light, road and
+  race cars wear alike within about 20 %).
+- **Pace** (measured: Professional CPU RX-7s on Trial Mountain): soft 101.0 s, medium 102.5, hard 103.2 (hards
+  0.7 s off the mediums, their worn floor 0.89 so staying out on them pays), Sports 106.0, Stock 108.0; Controlled
+  between medium and hard (road set grip 1.35, racing set 1.58).
+- **Plans.** `ranked_tire_plans` times every start and stop sequence (a stop when a set is worn, or the set kept to
+  the flag when the stop costs more, `stay_out_laps`; 20 s a stop); Proportionate plans that stop use a second
+  compound. A CPU car's strategy leaning (`strategy_leaning`, per four grid slots two Neutral, one Aggressive, one
+  Conservative, in an order fixed by the race) picks its plan (`leaning_plan`): Neutral the best; Aggressive the
+  fastest plan within 1 % of it with more stops, else a softer start, else a softer last set; Conservative fewer
+  stops, else a harder start; neither one that runs more than the last tenth of the race (or the best's) on worn
+  tires. A car on its last set holds its pit request from its stay-out lap (`StartEntry::stay_out_lap`,
+  `PitMode::hold`).
+- **SETTINGS** on the race menu: *Recommended pit strategy* (Neutral, Aggressive, Conservative: the plan a CPU driver
+  of that leaning would take, the Tires and Pit stop 1 .. 3 rows greyed but shown; OFF: the player's own), then
+  Tires and Pit stop 1 .. 3 ("-": fresh tires of the set on). The HUD shows the set's code above the wear gauge (S,
+  SP, RH, RM, RS; AR / AC the arcade road / racing set).
+- **Records.** The plans' stop sets and tunes are kept in the replay record (version 9: stops; 10: tunes and
+  stay-out laps).
+- **Tests and logs.** `GT3R_QUICKRACE` `wear=`, `ctire=`, `wmode=0..2`, `plan=<start>.<s1>.<s2>.<s3>`, `oplan=<plan>/..`
+  (the opponents'), `page=tires`; `GT3R_RACE` `tstrat=0..3` (SETTINGS' strategy); `GT3R_LOG_LAPS=1` logs every car's
+  laps with its wear grip. The log names each car's plan and leaning before the race.
 
 ## Course-out; no respawns (physics §11)
 

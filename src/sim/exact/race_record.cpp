@@ -68,7 +68,7 @@ private:
     size_t pos_ = 0;
 };
 
-void put_entry(Writer& w, const StartEntry& e) {
+void put_entry(Writer& w, const StartEntry& e, u32 version) {
     w.put<u64>(e.eq.car);
     for (u64 p : e.eq.part) w.put<u64>(p);
     for (s32 s : e.eq.setting) w.put<s32>(s);
@@ -85,6 +85,12 @@ void put_entry(Writer& w, const StartEntry& e) {
     w.put<u8>(e.driver ? 1 : 0);
     if (e.driver)
         for (u8 b : *e.driver) w.put<u8>(b);
+    if (version >= 9)
+        for (const auto& s : e.stop_tires) w.put<u64>(s[0]), w.put<u64>(s[1]);
+    if (version >= 10) {
+        for (const TireTune& t : e.tire_tune) w.put<float>(t.wear), w.put<float>(t.grip), w.put<float>(t.floor), w.put<float>(t.load_ref);
+        w.put<u16>(e.stay_out_lap);
+    }
 }
 
 void put_splits(Writer& w, const Splits& s) {
@@ -150,6 +156,12 @@ StartEntry get_entry(Reader& r, u32 version) {
         DriverOverrides d;
         for (u8& b : d) b = r.get<u8>();
         e.driver = d;
+    }
+    if (version >= 9)
+        for (auto& s : e.stop_tires) s[0] = r.get<u64>(), s[1] = r.get<u64>();
+    if (version >= 10) {
+        for (TireTune& t : e.tire_tune) t.wear = r.get<float>(), t.grip = r.get<float>(), t.floor = r.get<float>(), t.load_ref = r.get<float>();
+        e.stay_out_lap = r.get<u16>();
     }
     return e;
 }
@@ -482,7 +494,10 @@ PadFrame RaceRecord::pad(int i, u32 t) const {
 Bytes RaceRecord::serialize() const {
     Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 4));
-    w.put<u32>(made_grid == MadeGrid::On ? kVersion : 7); // (an older game reads the others)
+    bool plans = false, tunes = false;
+    for (const StartEntry& e : entries) plans = plans || e.has_stop_tires(), tunes = tunes || e.has_tire_tune();
+    const u32 version = tunes ? 10 : plans ? 9 : made_grid == MadeGrid::On ? 8 : 7; // (an older game reads the others)
+    w.put<u32>(version);
     w.put<u64>(program);
     w.put<u64>(data);
     w.put<u8>(u8(behaviour.rules));
@@ -505,7 +520,7 @@ Bytes RaceRecord::serialize() const {
     w.put<u32>(info), w.put<u32>(conductor), w.put<u32>(course_addr);
     w.put<u32>(road_addr);
     w.put<u8>(u8(entries.size()));
-    for (const StartEntry& e : entries) put_entry(w, e);
+    for (const StartEntry& e : entries) put_entry(w, e, version);
     w.put<u32>(frames);
     for (size_t i = 0; i < entries.size(); ++i) {
         const Bytes b = encode_pads(i < pads.size() ? pads[i] : std::vector<PadFrame>{}, frames);

@@ -10,6 +10,7 @@
 #include "race/backend.h"
 #include "race/net_race.h"
 #include "sim/car_spec.h"
+#include "sim/exact/tire_tune.h"
 #include "sim/program.h"
 
 #include <array>
@@ -48,6 +49,9 @@ struct ExactCarSource {
     std::optional<std::array<u64, 27>> parts;  // the car's fitted parts (data::Car::parts order)
     std::optional<sim::CarSettings> settings;  // with the parts: its settings (none: the parts' stock settings)
     int tire_stage = -1;                       // an arcade car's tyres (10 racing, 11 drift, 12 dirt, + 13 wet)
+    std::array<std::array<u64, 2>, 3> stop_tires{}; // ours: its pit-stop tyre plan (sim::exact::StartEntry::stop_tires)
+    std::array<sim::exact::TireTune, 4> tire_tune{}; // ours: its sets' tunes, start and stops (StartEntry::tire_tune)
+    u16 stay_out_lap = 0;                            // ours: StartEntry::stay_out_lap
 };
 
 // A human's race entry for the exact core: the car and what GT3's race information holds of the player (entry + 0x20E4 ..).
@@ -148,6 +152,12 @@ struct FieldConfig {
     // ("" or past the list: the race's), and the race without its event's rubber band.
     std::vector<std::string> opponent_skills;
     bool no_rubber_band = false;
+    // Ours, Quick race's custom race: tire wear (-1 the event's; 0 off; 1 on: the wear bytes of a disc race that wears, an
+    // endurance race's, as the Event Creator's races; GT3 has one wear curve, physics §8.1).
+    int tire_wear = -1;
+    // With tire wear: fresh tyres' scrub-in (GT3's: a new set 6% down on grip until it wears in, event +0x1C0 / +0x1C1);
+    // off, a new set at full grip (Quick race's wear rates other than GT3 original: a set that lasts long would take laps).
+    bool tire_scrub_in = true;
     // Each opponent's car as raced (an online race's CPU car: as every machine builds it, exact_online_source); an empty label
     // or past the list: its label in `opponents`.
     std::vector<ExactCarSource> opponent_sources;
@@ -307,6 +317,8 @@ public:
     virtual const std::vector<CarCrossing>& last_crossings() const = 0;
     // Opponents that entered the pit lane since the last call ("%s Pitting in...").
     // (-1 / -2: player 1's / 2's car, from a field that drives the players' pit lane itself.)
+    // Ours: the stops the player's car has made under its pit-stop tyre plan (sim::exact::StartEntry::stop_tires).
+    virtual int player_tire_stops() const { return 0; }
     virtual std::vector<int> take_pit_entries() = 0;
     virtual bool opponent_in_pits(int i) const = 0;
     // The HUD message the race shows on a player's car (2: player 2's): the exact core's car message (F +0x51C; the later

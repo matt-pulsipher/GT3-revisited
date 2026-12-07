@@ -655,6 +655,7 @@ struct PitMode {
     bool pits = false;
     s32 mode = 0;
     u8 kind = 0; // the race-flow byte
+    bool hold = false; // ours (Quick race's tire plans): a CPU car staying out on worn tyres: "worn", but no pit request
 };
 // Phase 13 (0x1E8340): the "tyres worn" flag and the pit request (F +0x535 bits 2 and 3) [physics §8.7].
 void wear_flags(Car& c, const WearParams& cp, const PitMode& m);

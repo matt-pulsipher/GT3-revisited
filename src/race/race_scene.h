@@ -160,6 +160,7 @@ struct CarLook {
     float shadow = 1;
     float lamp = 0; // brake-lamp factor k/4 (lamp materials' emission)
     bool brake_now = false; // the brake pedal is pressed this frame (the lit-lens geometry)
+    bool tail_lamps = false; // ours: the lit-lens geometry at night as well (race::TimeOfDay; `lamp` its glow)
     // Which drawing of the car this is, 0 the car, 1 its ghost, and which car of the race (cars of one model share their
     // CarVisual): each has its own morph geometry and callback textures (CarVisual::step_look).
     int instance = 0;
