@@ -283,6 +283,26 @@ When you save your edit from Blender, keep its default glTF format, **glTF Binar
 the game reads `.glb` only, not the **glTF Separate** (`.gltf` + `.bin` + pictures) or
 **glTF Embedded** formats.
 
+**Back to a course file**: `gt3tool course-import <iso> <course.glb> <mod>/files/courses/US/<course>`
+turns an exported course, edited, into a course file of the game's own format, which a mod's
+`files/` folder puts in place of the disc's (see "Layout"). Each layer is made again from its
+meshes and their draw settings (custom properties), the course's other sections come from the
+file as they were, and every picture you changed goes into its texture. A texture takes its
+picture's size (the power of two at or below each side, up to 1024), so a sharper picture
+makes a sharper texture where the PS2 has room for it.
+
+The course file is then fitted to what the game loads: no texture set, no layer's sets and no
+course's sets together using more of the PS2's video memory than the disc's own courses do,
+and the file no larger than the disc's largest. Where it would, the largest textures are
+halved until it fits. Each texture left smaller than its picture keeps the picture in the mod's
+`textures/` folder (beside `files/`, as `<key>.png`, see "Texture packs"), so this game shows
+the full picture while the file stays one the PS2 can load. What shrinking textures cannot fit
+(too much geometry) is reported as a warning, and the file is written anyway.
+`textures=<dir>` puts the pictures elsewhere.
+
+Not yet read back from the `.glb`: textures that are not the course's own (new pictures under
+new names), the course's lower-detail texture sets, and the color animations' painted colors.
+
 ## Exporting cars
 
 A car from one of your discs can be exported whole, as a mod your other discs load: a Gran
@@ -1233,6 +1253,7 @@ tune playing (the log says why).
 | Liveries (`liveries/<name>/`) | Works now: pictures painted over a disc or mod car on a template of it (New livery on the Mods screen), any size, shown at every distance and sent to the players you race online (see "Liveries") |
 | Wheels (`wheels/*.ini`) | Works now: new rims as glTF models or the disc's rims reshaped (depth, dish, lip), sold at the wheel shop by its makers or new ones, worn by mod cars and shared online (see "Adding wheels") |
 | GT Mode events (`events/*.ini`) | Works now: your own series and championships on the disc's courses, with entry rules, prizes, prize cars (with the roulette), starts, tire wear and points, listed on a league page; made with the Event creator or by hand (see "Adding events") |
+| Course edits | Works now: a course exported to `.glb`, edited and turned back into a course file of the game's own format with `gt3tool course-import`, fitted to the PS2, its larger pictures as a texture pack (see "Exporting models") |
 | Any other file | Overrides are loaded wherever the game reads the file (menus, models, courses, sounds, databases, movies) |
 
 ## Planned

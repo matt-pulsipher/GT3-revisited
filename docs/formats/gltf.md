@@ -302,11 +302,29 @@ them. The block draws the same triangles in the same states as the course it cam
 
 The texture sets come back as they were, except where a texture's picture changed
 (`course::edit_texture_set`): a model texture named for a set's record ("set<blob>_<record>")
-whose picture is not what the record decodes to is made again from the picture, at the record's
-size (each texel the mean of the picture's texels it covers, color weighted by alpha) and in its
-format, its mip levels from the picture as well. An indexed texture gets palettes of its own,
+whose picture is not what the record decodes to is made again from the picture, at the
+picture's size (the power of two at or below each side, at most 1024), in the record's format,
+its mip levels from the picture as well (each texel the mean of the picture's texels it covers,
+color weighted by alpha). A REGION_CLAMP or REGION_REPEAT region is scaled with the texture
+(texture coordinates are fractions of its size). An indexed texture gets palettes of its own,
 quantized from the picture (16 or 256 colors), so the textures that shared its old ones keep
 them; palettes no texture reads any longer are dropped with their color animations. A set with a
-changed texture is laid out afresh. A picture bigger than its record is also kept whole as a
-texture pack picture (docs/MODDING.md "Texture packs") under the key of the texture it became,
-so this engine shows it at its full size while the set holds what the PS2 can.
+changed texture is laid out afresh.
+
+### Fitting to the PS2
+
+A converted course is then fitted to what the game loads (`course::fit_to_ps2`), the limits
+measured from the disc's own courses (`course::Ps2Limits`):
+
+- no texture set takes more GS memory than the disc's largest set;
+- the sets of a layer (a course slot) together take no more than that slot's most on the disc;
+- the sets of the whole course together take no more than the disc's most;
+- the file is no larger than the disc's largest course file.
+
+While a limit is passed, the largest texture among the sets it concerns is halved (sides of 8 and
+less are kept), resampled from its picture, an indexed one keeping its palettes. A limit no
+texture can bring the course within (the geometry alone passes it) is reported, and the course
+is written as it is. Every texture smaller in the file than its picture (an edited one larger
+than the PS2 holds, or one the fit shrank) keeps the picture as a texture pack picture
+(docs/MODDING.md "Texture packs") under the key of the texture as written, so this engine shows
+it at its full size while the file holds what the PS2 can.

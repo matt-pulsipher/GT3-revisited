@@ -375,7 +375,7 @@ void push_draw(std::vector<gtm1::SourceOp>& prog, u32 c) {
 } // namespace
 
 gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& recipes, const Value& layer,
-                           const gtm1::MovingParts* moving, std::vector<Picture>* pictures) {
+                           const gtm1::MovingParts* moving) {
     gtm1::Source s;
     auto blob = [](const Value& v) {
         Bytes b;
@@ -388,7 +388,7 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
         if (s.materials.back().size() != 0x50) throw FormatError("course native data: a material record of 0x50 bytes");
     }
     for (const Value& t : layer["texsets"].items())
-        s.texsets.push_back(edit_texture_set(blob(t), u32(s.texsets.size()), model, pictures));
+        s.texsets.push_back(edit_texture_set(blob(t), u32(s.texsets.size()), model));
     for (const Value& i : layer["texsetTable"].items()) s.texset_table.push_back(u32(i.number(gtm1::kNoTexset)));
     for (const Value& t : layer["lodTables"].items()) {
         std::vector<u32> x;

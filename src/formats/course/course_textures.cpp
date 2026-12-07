@@ -3,7 +3,6 @@
 #include "formats/model/gtm1.h"
 #include "formats/tex1.h"
 #include "formats/tex1_writer.h"
-#include "formats/texture_pack.h"
 
 #include <algorithm>
 #include <array>
@@ -75,14 +74,39 @@ std::vector<u32> indices_of(const std::vector<u32>& rgba, const std::vector<u32>
     return out;
 }
 
-// Texture `t` made again from `rgba` (`width` x `height`): its texels and mips, and for an indexed one new palettes
-// (appended to `s`).
-void encode(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& rgba, u32 width, u32 height) {
+// What the GS shows of palette colour `v` stored as `psm`.
+u32 shown_of(u32 v, u32 psm, bool opaque) {
+    if (psm == u32(Psm::CT16) || psm == u32(Psm::CT16S))
+        return (v & 0x1F) << 3 | ((v >> 5) & 0x1F) << 11 | ((v >> 10) & 0x1F) << 19 | (opaque || (v & 0x8000) ? 0xFFu : 0u) << 24;
+    return (v & 0xFFFFFF) | (opaque ? 0xFFu : wide_alpha(v >> 24)) << 24;
+}
+
+// A CLAMP register's region (REGION_CLAMP's rectangle, REGION_REPEAT's mask and fix) for a texture `num / den` times
+// the size.
+u64 scale_clamp(u64 c, u32 num_u, u32 den_u, u32 num_v, u32 den_v) {
+    auto field = [&](int at) { return u32(c >> at) & 0x3FF; };
+    auto scaled = [](u32 v, u32 num, u32 den, bool last) {
+        return std::min<u32>(0x3FF, last ? u32((u64(v) + 1) * num / den) - (((u64(v) + 1) * num / den) > 0 ? 1 : 0) : u32(u64(v) * num / den));
+    };
+    u64 out = c & ~((u64(0xFFFFF) << 4) | (u64(0xFFFFF) << 24));
+    const u32 wms = c & 3, wmt = (c >> 2) & 3;
+    const bool ru = wms >= 2, rv = wmt >= 2;
+    const u32 minu = ru ? scaled(field(4), num_u, den_u, wms == 3) : field(4), maxu = ru ? scaled(field(14), num_u, den_u, wms == 2) : field(14);
+    const u32 minv = rv ? scaled(field(24), num_v, den_v, wmt == 3) : field(24), maxv = rv ? scaled(field(34), num_v, den_v, wmt == 2) : field(34);
+    return out | u64(minu) << 4 | u64(maxu) << 14 | u64(minv) << 24 | u64(maxv) << 34;
+}
+
+} // namespace
+
+void encode_texture(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& rgba, u32 width, u32 height, u32 tw, u32 th,
+                    bool new_palettes) {
     const bool tcc = (t.tex0 >> 34) & 1;
+    if (tw != t.width || th != t.height) t.clamp = scale_clamp(t.clamp, tw, t.width, th, t.height);
+    t.width = tw, t.height = th;
     std::vector<std::vector<u32>> levels; // level 0 and each mip, as pictures
-    levels.push_back(resample(rgba, width, height, t.width, t.height));
+    levels.push_back(resample(rgba, width, height, tw, th));
     for (size_t l = 1; l <= t.mips.size(); ++l)
-        levels.push_back(resample(rgba, width, height, std::max<u32>(1, t.width >> l), std::max<u32>(1, t.height >> l)));
+        levels.push_back(resample(rgba, width, height, std::max<u32>(1, tw >> l), std::max<u32>(1, th >> l)));
     const bool indexed = four_bit(t.psm) || eight_bit(t.psm);
     if (!indexed) {
         const bool opaque = !tcc || t.psm == u32(Psm::CT24);
@@ -92,22 +116,30 @@ void encode(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& rgba, u32
         const u32 storage = t.cpsm == u32(Psm::CT24) ? u32(Psm::CT32) : t.cpsm;
         const bool opaque = !tcc || t.cpsm == u32(Psm::CT24);
         const size_t n = four_bit(t.psm) ? 16 : 256;
-        std::vector<u32> all;
-        for (const std::vector<u32>& level : levels)
-            for (u32 c : level) all.push_back(opaque ? c | 0xFF000000u : c);
-        std::vector<u32> colors = quantize(all, n);
-        colors.resize(n, colors.empty() ? 0xFF000000u : colors.back());
         std::vector<u32> shown(n);
-        t.palettes.clear();
-        for (size_t p = 0; p < n / 16; ++p) {
-            tex1::Palette pal;
-            pal.psm = storage;
-            for (size_t e = 0; e < 16; ++e) {
-                const Stored st = store(colors[16 * p + e], storage, opaque);
-                pal.colors[e] = st.value, shown[16 * p + e] = st.shown;
+        if (new_palettes || t.palettes.size() != n / 16) {
+            std::vector<u32> all;
+            for (const std::vector<u32>& level : levels)
+                for (u32 c : level) all.push_back(opaque ? c | 0xFF000000u : c);
+            std::vector<u32> colors = quantize(all, n);
+            colors.resize(n, colors.empty() ? 0xFF000000u : colors.back());
+            t.palettes.clear();
+            for (size_t p = 0; p < n / 16; ++p) {
+                tex1::Palette pal;
+                pal.psm = storage;
+                for (size_t e = 0; e < 16; ++e) {
+                    const Stored st = store(colors[16 * p + e], storage, opaque);
+                    pal.colors[e] = st.value, shown[16 * p + e] = st.shown;
+                }
+                t.palettes.push_back(u32(s.palettes.size()));
+                s.palettes.push_back(pal);
             }
-            t.palettes.push_back(u32(s.palettes.size()));
-            s.palettes.push_back(pal);
+        } else {
+            for (size_t p = 0; p < n / 16; ++p)
+                for (size_t e = 0; e < 16; ++e) {
+                    const tex1::Palette& pal = s.palettes.at(t.palettes[p]);
+                    shown[16 * p + e] = shown_of(pal.colors[e], pal.psm, opaque);
+                }
         }
         for (std::vector<u32>& level : levels) {
             if (opaque)
@@ -118,6 +150,8 @@ void encode(tex1::Texture& t, tex1::Source& s, const std::vector<u32>& rgba, u32
     t.texels = std::move(levels[0]);
     for (size_t l = 1; l < levels.size(); ++l) t.mips[l - 1] = std::move(levels[l]);
 }
+
+namespace {
 
 // Palettes no texture reads are dropped (with their animations).
 void drop_unused_palettes(tex1::Source& s) {
@@ -239,7 +273,13 @@ std::vector<u32> quantize(const std::vector<u32>& rgba, size_t n) {
     return palette;
 }
 
-Bytes edit_texture_set(ByteSpan set, u32 blob, const scene::Model& model, std::vector<Picture>* pictures) {
+u32 ps2_side(u32 side) {
+    u32 p = 1;
+    while (p * 2 <= side && p < kMaxSide) p *= 2;
+    return p;
+}
+
+Bytes edit_texture_set(ByteSpan set, u32 blob, const scene::Model& model) {
     if (!Tex1::is_tex1(set)) return Bytes(set.begin(), set.end());
     const std::string prefix = "set" + std::to_string(blob) + "_";
     std::vector<scene::Texture> decoded;
@@ -248,7 +288,6 @@ Bytes edit_texture_set(ByteSpan set, u32 blob, const scene::Model& model, std::v
     for (const scene::Texture& t : model.textures)
         if (t.name.rfind(prefix, 0) == 0) by_name.emplace(t.name, &t);
     tex1::Source s = tex1::source_of(set);
-    std::vector<size_t> bigger; // records whose picture is bigger than they are
     bool changed = false;
     for (size_t r = 0; r < s.textures.size() && r < decoded.size(); ++r) {
         auto it = by_name.find(decoded[r].name);
@@ -256,24 +295,13 @@ Bytes edit_texture_set(ByteSpan set, u32 blob, const scene::Model& model, std::v
         const scene::Texture& pic = *it->second;
         if (pic.width == decoded[r].width && pic.height == decoded[r].height && pic.rgba == decoded[r].rgba) continue;
         if (pic.width == 0 || pic.height == 0 || pic.rgba.size() != size_t(pic.width) * pic.height) continue;
-        encode(s.textures[r], s, pic.rgba.vec(), pic.width, pic.height);
+        encode_texture(s.textures[r], s, pic.rgba.vec(), pic.width, pic.height, ps2_side(pic.width), ps2_side(pic.height), true);
         changed = true;
-        if (pic.width > s.textures[r].width || pic.height > s.textures[r].height) bigger.push_back(r);
     }
     if (!changed) return Bytes(set.begin(), set.end());
     drop_unused_palettes(s);
     for (tex1::Texture& t : s.textures) t.place.reset();
-    Bytes out = tex1::write_tex1(s);
-    if (pictures && !bigger.empty()) {
-        std::vector<scene::Texture> now;
-        gtm1::decode_texture_set(out, now, prefix, 0, nullptr, false);
-        for (size_t r : bigger) {
-            const scene::Texture& pic = *by_name.at(decoded[r].name);
-            pictures->push_back({texture_pack::key_of(now[r].width, now[r].height, now[r].rgba.data()), pic.name, pic.width,
-                                 pic.height, pic.rgba.vec()});
-        }
-    }
-    return out;
+    return tex1::write_tex1(s);
 }
 
 } // namespace gt3r::course
