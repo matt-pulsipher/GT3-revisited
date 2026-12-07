@@ -751,6 +751,7 @@ std::string expert_panel_text(const GtMode& gt, const std::string& picked) {
             parts.push_back("tire wear " + std::to_string(w) + "x");
     }
     if (career_no_rubber_band("go_race", x.catch_up)) parts.push_back("no catch-up");
+    if (career_shuffle_grid("go_race", x.shuffle_grid)) parts.push_back("shuffled grid");
     std::string t = "Expert:";
     for (size_t i = 0; i < parts.size(); ++i) t += (i ? ", " : " ") + parts[i];
     return t + " (SELECT)";
@@ -766,6 +767,7 @@ std::string arcade_expert_text(bool dirt) {
     if (x.opponents > 0 && !dirt) parts.push_back(count_text(x.opponents, "opponent", "opponents"));
     if (x.wear_x > 0) parts.push_back("tire wear " + std::to_string(x.wear_x) + "x");
     if (!x.catch_up) parts.push_back("no catch-up");
+    if (x.shuffle_grid) parts.push_back("shuffled grid");
     if (parts.empty()) parts.push_back("original rules");
     std::string t = "Expert:";
     for (size_t i = 0; i < parts.size(); ++i) t += (i ? ", " : " ") + parts[i];

@@ -2401,9 +2401,9 @@ private:
         heading("Expert mode");
         expert_row_ = int(rows_.size());
         toggle("Expert mode",
-               "Your own rules for GT Mode and arcade Single Race: race length, tire wear, opponents and catch-up. Each "
-               "game keeps its own, set below for the game you are playing, and shows them before its races. Off: every "
-               "game plays as the original.",
+               "Your own rules for GT Mode and arcade Single Race: race length, tire wear, opponents, catch-up and grid "
+               "shuffle. Each game keeps its own, set below for the game you are playing, and shows them before its "
+               "races. Off: every game plays as the original.",
                game::expert_mode(), [a](bool v) {
                    game::set_expert_mode(v);
                    if (v) a->config().set("game", "expert_mode", "on");
@@ -2443,6 +2443,11 @@ private:
                "Cars far ahead slow down and cars far behind speed up. Off: no catch-up in GT Mode and arcade races.",
                {"Default", "Off"}, x.catch_up ? 0 : 1,
                [set](int i) { set([i](game::ExpertRules& r) { r.catch_up = i == 0; }); });
+        choice("Shuffle grid",
+               "The starting grid is drawn at random and you start at 80% of it (16th of 20). A free practice's "
+               "classification still decides the grid. Default: each race's own grid.",
+               {"Default", "On"}, x.shuffle_grid ? 1 : 0,
+               [set](int i) { set([i](game::ExpertRules& r) { r.shuffle_grid = i == 1; }); });
     }
 
     void build_general(App& app) {
