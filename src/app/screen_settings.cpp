@@ -2443,7 +2443,7 @@ private:
                "Cars far ahead slow down and cars far behind speed up. Off: no catch-up in GT Mode and arcade races.",
                {"Default", "Off"}, x.catch_up ? 0 : 1,
                [set](int i) { set([i](game::ExpertRules& r) { r.catch_up = i == 0; }); });
-        choice("Shuffle grid",
+        choice("Grid shuffle",
                "The starting grid is drawn at random: no rows of identical cars, and you start at the back of the "
                "grid. A free practice's classification still decides the grid. Default: each race's own grid.",
                {"Default", "On"}, x.shuffle_grid ? 1 : 0,
