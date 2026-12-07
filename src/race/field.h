@@ -22,6 +22,9 @@
 #include <utility>
 #include <vector>
 
+namespace gt3r {
+struct GameRandom;
+} // namespace gt3r
 namespace gt3r::data {
 struct Event;
 } // namespace gt3r::data
@@ -205,6 +208,11 @@ struct EventStart {
 EventStart event_start(const data::Event& ev);
 // Rolling start: the computer drives the player's car for this long after the start (300 frames).
 constexpr double kRollingAutoDrive = 5.0;
+
+// Ours (Expert mode > Shuffle grid): the player's place when the grid draws at random — the 80% place of the field's
+// cars (16 of 20) — and the opponents' places over the slots left (a permutation of 0..opponents - 1, every place once).
+int shuffle_player_place(int cars);
+std::vector<int> shuffle_grid_places(int opponents, GameRandom& rng);
 
 // GT Mode's starting grid (gt_mode §22.1; GT3's GT race grid 0x12E670 and championship grid 0x18E190). A car's figure is its
 // whole kg (the showroom spec's mass, sim::exact::Showroom::mass) over the whole power the menus show for it (HP, BHP or CV
