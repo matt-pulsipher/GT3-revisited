@@ -265,8 +265,16 @@ crowds) are one glTF animation that Blender plays (set the end frame to its leng
 to make them all faster or slower, or change an animator's `speed` in the custom properties. Each texture color animation's colors are a small picture on a quad below the
 course (a row per frame) that you can paint. docs/formats/gltf.md describes the file.
 
-In Blender, tick **Include > Custom Properties** when you export, or the draw settings
-(custom properties) are lost and the materials fall back to what glTF itself says.
+In Blender's glTF export, tick **Include > Custom Properties** (or the draw settings and the
+course's other sections are lost and the materials fall back to what glTF itself says) and
+**Data > Mesh > Attributes** (the moving parts' second key frames), and set **Data > Mesh > Use
+Vertex Color** to **Active** (otherwise Blender writes white for many surfaces' vertex colors).
+Opened and exported again that way, the course reads back exactly as it was, apart from what
+you changed: a mesh you did not touch comes back as the game had it even though Blender
+rewrites its vertices, and a mesh you edited (moved, added or deleted geometry, painted vertex
+colors, another material) comes back as you left it. Texture wrap and filter settings come
+from the course's custom properties (`textures` on each layer), since Blender does not keep
+them.
 
 A surface's **roughness** sets the road reflection of a course you make: 0 reflects fully,
 0.5 (Blender's default) and above not at all, and a roughness texture sets it per texel. The

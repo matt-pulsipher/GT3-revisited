@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <string>
 
 using namespace gt3r;
@@ -280,6 +281,60 @@ TEST(gltf_round_trip_every_field) {
     CHECK(export_glb(back, everything()) == glb);
 }
 
+// A layer as a 3D program writes it back (each triangle started at another corner, the colors' alpha dropped,
+// the normals recomputed) reads back as its meshes' exact copies; a mesh with a vertex moved reads as the file holds
+// it, the others still exactly.
+TEST(gltf_exact_copies) {
+    const scene::Model m = every_field();
+    Bytes glb = export_glb_layers({{&m, "scenery"}}, everything());
+    const json::Value doc = json::Value::parse(json_of(glb));
+    const size_t bin = 20 + rd32(glb, 12) + 8;
+    auto data = [&](int accessor) {
+        const json::Value& a = doc["accessors"][size_t(accessor)];
+        const json::Value& v = doc["bufferViews"][size_t(a["bufferView"].integer())];
+        return glb.data() + bin + size_t(v["byteOffset"].integer(0)) + size_t(a["byteOffset"].integer(0));
+    };
+    auto count = [&](int accessor) { return size_t(doc["accessors"][size_t(accessor)]["count"].integer()); };
+    std::set<int> done;
+    for (const json::Value& mesh : doc["meshes"].items())
+        for (const json::Value& p : mesh["primitives"].items()) {
+            u8* ix = data(p["indices"].integer());
+            for (size_t t = 0; t + 3 <= count(p["indices"].integer()); t += 3) { // (a, b, c) -> (b, c, a)
+                u32 c[3];
+                std::memcpy(c, ix + t * 4, 12);
+                const u32 r[3] = {c[1], c[2], c[0]};
+                std::memcpy(ix + t * 4, r, 12);
+            }
+            const json::Value& at = p["attributes"];
+            if (done.insert(at["COLOR_0"].integer()).second)
+                for (size_t i = 0; i < count(at["COLOR_0"].integer()); ++i) data(at["COLOR_0"].integer())[i * 4 + 3] = 0xFF;
+            if (at.has("NORMAL") && done.insert(at["NORMAL"].integer()).second)
+                std::memset(data(at["NORMAL"].integer()), 0, count(at["NORMAL"].integer()) * 12);
+        }
+    const std::string d = model_diff(m, load_glb_model(glb, "scenery"));
+    if (!d.empty()) std::printf("  differs: %s\n", d.c_str());
+    CHECK(d.empty());
+    // A vertex of mesh 0's first triangle moved up 1 m.
+    const json::Value& p0 = doc["meshes"][0]["primitives"][0];
+    u32 v0;
+    std::memcpy(&v0, data(p0["indices"].integer()), 4);
+    float y;
+    u8* py = data(p0["attributes"]["POSITION"].integer()) + v0 * 12 + 4;
+    std::memcpy(&y, py, 4);
+    y += 1;
+    std::memcpy(py, &y, 4);
+    const scene::Model back = load_glb_model(glb, "scenery");
+    CHECK(back.meshes.size() == m.meshes.size());
+    bool moved = false;
+    for (const scene::Vertex& v : back.meshes[0].vertices) moved |= v.pos[1] == y;
+    CHECK(moved);
+    for (size_t i = 1; i < back.meshes.size() && i < m.meshes.size(); ++i) {
+        scene::Model a, b;
+        a.meshes = {m.meshes[i]}, b.meshes = {back.meshes[i]};
+        CHECK(model_diff(a, b).empty());
+    }
+}
+
 // The dim texture drawn by a kVertexColor2x primitive is written as seen (x 255/128), and the vertex colours as
 // they are: the picture in a 3D program and the colours load_glb draws match the game's.
 TEST(gltf_texel_scale) {
@@ -454,6 +509,59 @@ TEST(gltf_road_reflection_from_roughness) {
     CHECK(course::make_road_reflection(m, rough).empty());
 }
 
+namespace {
+
+// A course's .glb read back: each layer's model as the course file decodes it (its moving parts and color
+// animations too), and every other section byte for byte. Prints and counts what differs.
+size_t course_glb_failures(const Bytes& data, ByteSpan glb, const std::string& path, size_t& layers) {
+    const course::CourseFile file = course::CourseFile::parse(data);
+    const std::string name = path.substr(path.find_last_of('/') + 1);
+    size_t failed = 0;
+    for (const course::CourseLayer& l : course::kCourseLayers) {
+        const ByteSpan s = file.section(data, l.slot);
+        if (s.empty() || !gtm1::Gtm1::is_gtm1(s)) continue;
+        course::CourseModelOptions o;
+        o.scenery = l.slot == course::kSlotScenery, o.scenery2 = l.slot == course::kSlotScenery2;
+        o.course_line = l.slot == course::kSlotCourseLine, o.backdrop = l.slot == course::kSlotBackdrop;
+        o.sky = l.slot == course::kSlotSky, o.sky_low = l.slot == course::kSlotSky2, o.sky_object = l.slot == course::kSlotSkyObject;
+        o.road_reflection = l.slot == 9, o.road_reflection_mask = l.slot == 13;
+        o.reflections = o.frame_alpha = true;
+        std::vector<gtm1::ClutSet> cluts, cluts_back;
+        std::vector<gtm1::AnimatedNodes> animated;
+        const scene::Model want = course::build_course_model(data, o, name, &cluts, &animated);
+        gtm1::MovingParts moving_back;
+        std::string d = model_diff(want, load_glb_model(glb, l.name, 8192, nullptr, &moving_back, &cluts_back));
+        if (d.empty()) d = moving_diff(animated.empty() ? gtm1::MovingParts{} : animated[0].moving_parts(), moving_back);
+        if (d.empty() && !animated.empty()) { // (and as the game's node runs draw them)
+            gtm1::AnimatedNodes& a = animated[0];
+            a.reset(), moving_back.reset();
+            for (float dt : {0.37f, 4.9f}) {
+                a.update(dt), moving_back.update(dt);
+                scene::Model x, y;
+                x.meshes = a.meshes(), y.meshes = moving_back.meshes();
+                if (d.empty()) d = model_diff(x, y);
+            }
+        }
+        if (d.empty()) d = clut_diff(cluts, cluts_back);
+        ++layers;
+        if (!d.empty()) {
+            std::printf("  %s %s: %s\n", path.c_str(), l.name, d.c_str());
+            ++failed;
+        }
+    }
+    size_t sections = 0;
+    for (const auto& [blob, bytes] : glb_blobs(glb)) {
+        const int slot = std::atoi(blob.c_str() + 5);
+        const ByteSpan s = file.section(data, slot);
+        if (!(bytes == Bytes(s.begin(), s.end()))) std::printf("  %s %s differs\n", path.c_str(), blob.c_str()), ++failed;
+        ++sections;
+    }
+    if (sections == 0) std::printf("  %s: no other sections\n", path.c_str()), ++failed;
+    return failed;
+}
+
+} // namespace
+
 // Every course on the disc, exported whole and read back: each layer's model as the course file decodes it, every
 // other section byte for byte, and the road reflection's layers and settings.
 TEST(gltf_course_round_trip_disc) {
@@ -474,46 +582,7 @@ TEST(gltf_course_round_trip_disc) {
         std::string ini;
         const Bytes glb = course::export_course_glb(data, name, &ini);
         ++courses;
-        for (const course::CourseLayer& l : course::kCourseLayers) {
-            const ByteSpan s = file.section(data, l.slot);
-            if (s.empty() || !gtm1::Gtm1::is_gtm1(s)) continue;
-            course::CourseModelOptions o;
-            o.scenery = l.slot == course::kSlotScenery, o.scenery2 = l.slot == course::kSlotScenery2;
-            o.course_line = l.slot == course::kSlotCourseLine, o.backdrop = l.slot == course::kSlotBackdrop;
-            o.sky = l.slot == course::kSlotSky, o.sky_low = l.slot == course::kSlotSky2, o.sky_object = l.slot == course::kSlotSkyObject;
-            o.road_reflection = l.slot == 9, o.road_reflection_mask = l.slot == 13;
-            o.reflections = o.frame_alpha = true;
-            std::vector<gtm1::ClutSet> cluts, cluts_back;
-            std::vector<gtm1::AnimatedNodes> animated;
-            const scene::Model want = course::build_course_model(data, o, name, &cluts, &animated);
-            gtm1::MovingParts moving_back;
-            std::string d = model_diff(want, load_glb_model(glb, l.name, 8192, nullptr, &moving_back, &cluts_back));
-            if (d.empty()) d = moving_diff(animated.empty() ? gtm1::MovingParts{} : animated[0].moving_parts(), moving_back);
-            if (d.empty() && !animated.empty()) { // (and as the game's node runs draw them)
-                gtm1::AnimatedNodes& a = animated[0];
-                a.reset(), moving_back.reset();
-                for (float dt : {0.37f, 4.9f}) {
-                    a.update(dt), moving_back.update(dt);
-                    scene::Model x, y;
-                    x.meshes = a.meshes(), y.meshes = moving_back.meshes();
-                    if (d.empty()) d = model_diff(x, y);
-                }
-            }
-            if (d.empty()) d = clut_diff(cluts, cluts_back);
-            ++layers;
-            if (!d.empty()) {
-                std::printf("  %s %s: %s\n", e.path.c_str(), l.name, d.c_str());
-                ++failed;
-            }
-        }
-        size_t sections = 0;
-        for (const auto& [blob, bytes] : glb_blobs(glb)) {
-            const int slot = std::atoi(blob.c_str() + 5);
-            const ByteSpan s = file.section(data, slot);
-            if (!(bytes == Bytes(s.begin(), s.end()))) std::printf("  %s %s differs\n", e.path.c_str(), blob.c_str()), ++failed;
-            ++sections;
-        }
-        CHECK(sections > 0);
+        failed += course_glb_failures(data, glb, e.path, layers);
         // The road reflection: the file's own layers, and its settings as Env0 holds them.
         if (!ini.empty()) {
             const course::RoadReflectionModels r = course::glb_road_reflection(glb);

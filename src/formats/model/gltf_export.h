@@ -61,8 +61,8 @@ struct GlbLayer {
     // timing and texels in extras, each animation's colors as a picture (docs/formats/gltf.md "Color animations").
     const std::vector<gtm1::ClutSet>* clut_sets = nullptr;
 };
-// `blobs`: data carried as it is (a course file's other sections), each in a buffer view the asset's extras name
-// ("gt3r": {"blobs": [{"name", "bufferView"}]}); glb_blobs reads them back.
+// `blobs`: data carried as it is (a course file's other sections), in the extras of a root node "course data"
+// ("gt3r": {"blobs": [{"name", "data" (base64)}]}); glb_blobs reads them back.
 struct GlbBlob {
     std::string name;
     ByteSpan data;

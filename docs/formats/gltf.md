@@ -9,9 +9,16 @@ this on every course file of the disc. A
 `extras`, which Blender shows as custom properties on the object or material.
 
 **In Blender**, the custom properties come back into the file only with **Include > Custom
-Properties** ticked in the glTF export dialog. Without it the file keeps what glTF itself holds
+Properties** ticked in the glTF export dialog (and a moving part's second key frame only with
+**Data > Mesh > Attributes**). Without it the file keeps what glTF itself holds
 (geometry, UVs, vertex colors, textures, alpha mode and cutoff, double-sided, unlit), and the
-rest of the draw state falls back to glTF's meaning (see "Files without the extras").
+rest of the draw state falls back to glTF's meaning (see "Files without the extras"). With it,
+a course opened in Blender and exported again reads back exactly as the file Blender opened,
+apart from what was edited there (see "Exact copies"); checked with Blender 5.2 on Trial
+Mountain, every layer, its moving parts, color animations and other sections. **Data > Mesh >
+Use Vertex Color: Active** keeps the vertex colors: with the default (Material), Blender writes
+white for those of many materials, which an untouched mesh's exact copy restores but an edited
+mesh keeps.
 
 ## Axes and geometry
 
@@ -29,11 +36,36 @@ rest of the draw state falls back to glTF's meaning (see "Files without the extr
   `vertexColor2x` (below) counts 0x80 as 1.0 (the GS's texel × color >> 7); every other one
   counts 0xFF as 1.0.
 
+### Exact copies
+
+A 3D program rewrites a mesh as it holds it: Blender starts triangles at other corners, merges
+the primitives that share a material and splits vertices, keeps colors as floats without alpha,
+recomputes normals, and may hand the colors of triangles drawn in one place (a surface and the
+passes drawn over it) to one another. So each mesh's extras `gt3r.exact` hold the mesh as the
+model holds it: `data` (base64: vertex count, whether a second key frame follows, index count,
+primitive count (4 × u32); the node's transform (16 floats); the vertices (position, normal, UV
+as floats, color as 4 bytes); a moving part's second key frame the same way; the primitives'
+indices (u32), one primitive after another; per primitive its first index and index count
+(2 × u32)) and `materials` (per primitive its material's name).
+
+Reading back, the copy is the mesh while the mesh still draws its triangles: per material (by
+name) the same triangles, positions bit for bit (a moving part's second key frame's too),
+texture coordinates within float rounding, and at each place (its corners, in either winding)
+the colors of one of the copy's triangles there within 2 / 255, or white.
+Then the vertices, indices and primitives are the copy's, each primitive's draw state comes
+from its material as the file has it (an edited material takes effect), and the node's
+transform is the copy's while the node's is the same within float rounding. A mesh whose
+triangles changed (a vertex moved, a triangle added or deleted, its material swapped, a color
+painted) reads as the file holds it. A moving part's draw keeps its transform the same way
+(draw extras `exactMatrix`, base64).
+
 ## Textures
 
 - Every texture of the model is written, in the model's order, as an embedded PNG named as the
   texture (texture i of a model is the file's texture i, or the layer's first texture + i). An
-  empty texture is a 1 × 1 PNG with image extras `gt3r.empty`.
+  empty texture is a 1 × 1 PNG with image extras `gt3r.empty`. Image names are unique and
+  without dots (a dot becomes `_`; a 3D program takes what follows a dot for a file extension
+  and drops it); a second image of one name gets " (2)", " (3)" and so on.
 - The sampler holds the texture's flags: wrapS / wrapT CLAMP_TO_EDGE for `clamp_u` / `clamp_v`,
   REPEAT otherwise; magFilter NEAREST for `nearest` (LINEAR otherwise); minFilter without
   mipmaps (NEAREST or LINEAR) for `no_mips`, LINEAR_MIPMAP_LINEAR (NEAREST_MIPMAP_LINEAR when
@@ -42,7 +74,8 @@ rest of the draw state falls back to glTF's meaning (see "Files without the extr
   in R, G and B gets a second copy with R, G and B times 255 / 128, rounded: the colors drawn
   with a vertex color of 0x80. Those primitives use the copy, so a 3D program shows the
   texture as the game draws it. The copy's texture extras `gt3r`: `texture` (the model texture
-  it copies) and `texelScale` (255 / 128); its material's extras also carry `texelScale`.
+  it copies) and `texelScale` (255 / 128); its material's extras also carry `texelScale`. Its
+  image is named as the texture's with " seen".
   Reading back divides by the scale and rounds, which gives every texel exactly (the scale is
   over 1). Gran Turismo 4's course textures are stored this way (up to 0x7F, drawn with vertex
   colors past 0x80); Trial Mountain's GT3 textures are not (texels past 0x80): those stay as
@@ -113,7 +146,7 @@ has environment passes of its own.
 course: `<course>.glb`, and `<course>.ini` with its road reflection's settings when it has one.
 
 - A root node per model, its **layer** (node extras `gt3r`: `layer`, `model` (the model's
-  name), `firstTexture` and `textures` (its textures in the file's list)):
+  name), `firstTexture` (its first texture in the file's list) and `textures`, below):
 
   | Layer | Course slot | What the race draws it as |
   |---|---|---|
@@ -131,8 +164,15 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
   (`sheen_` materials, `addByFrameAlpha`, lighting with `localViewer`), the environment passes,
   the frame-alpha masks and the color-only passes. Each sits in its mesh in the order it is
   drawn.
-- Every other section of the course file goes into the file as it is, in a buffer view the
-  asset's extras list (`gt3r.blobs`: `name` "slot <n>", `bufferView`): the environment block
+- A layer's `textures` list its model's textures in order, each with `name`, `image` (its
+  image's name), `seen` and `texelScale` (its as-seen copy's image, when it has one), its flags
+  (`clampU`, `clampV`, `nearest`, `noMips`, each when set), `empty`, and `png` (the picture,
+  base64) when no material draws the texture or its copy (a 3D program drops those images).
+  Reading back finds each texture's image by name (a 3D program reorders and merges the
+  file's textures), its copy when the image itself is gone, else `png`; the flags come from the
+  list (Blender does not keep the samplers' wrap modes).
+- Every other section of the course file goes into the file as it is, in the extras of a root
+  node "course data" (`gt3r.blobs`: `name` "slot <n>", `data` (base64)): the environment block
   (slot 32), the visibility lists, the road surface, the AI lines, the replay cameras, the map.
 - load_glb, by default, reads the nodes outside any layer and the `scenery` layer
   (`GlbOptions::layer` picks another); load_glb_model reads one layer back exactly.
@@ -164,7 +204,8 @@ and under it a node per draw, in the order drawn, named "node<N> draw <k>". Its 
 node's matrix, their normals made unit length), `morph` (a fixed draw's weight of its second key
 frame), `base` (a flip-book's chunk number of piece 0) and `pieces`. Each piece is a mesh in the
 chunk's own space, its second key frame in attributes of their own, `_KEY1_POSITION`,
-`_KEY1_NORMAL`, `_KEY1_TEXCOORD_0` and `_KEY1_COLOR_0`, when it differs from the first.
+`_KEY1_NORMAL`, `_KEY1_TEXCOORD_0`, `_KEY1_RGB` and `_KEY1_ALPHA` (the color as floats, 1.0
+for 0xFF), when it differs from the first.
 
 - **Spin**: the draw node's matrix is the part's place before the turn; its child "turn" holds
   the piece and turns about the axis from the start angle, a key every eighth of a turn.
