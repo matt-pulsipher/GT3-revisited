@@ -34,7 +34,7 @@ namespace {
 
 scene::Model gtm1_model(ByteSpan block, const CourseModelOptions& opt, const std::string& name,
                         std::vector<gtm1::ClutSet>* clut_sets, gtm1::AnimatedNodes* animated,
-                        bool carry_state = false) {
+                        bool carry_state = false, std::vector<gtm1::PacketRecipe>* recipes = nullptr) {
     gtm1::Gtm1 g = gtm1::Gtm1::parse(block);
     if (!opt.reflections)
         for (gtm1::Chunk& c : g.chunks)
@@ -52,6 +52,7 @@ scene::Model gtm1_model(ByteSpan block, const CourseModelOptions& opt, const std
     o.carry_state = carry_state;
     o.clut_sets = clut_sets;
     o.animated = animated;
+    o.recipes = recipes;
     scene::Model m = gtm1::build_model(g, o, name);
     for (scene::Mesh& mesh : m.meshes) {
         mesh.name = name + "/" + mesh.name;
@@ -125,7 +126,8 @@ scene::Mesh make_ribbon(const std::vector<Vec3>& pts, float width, u32 color, fl
 }
 
 scene::Model build_course_model(ByteSpan data, const CourseModelOptions& opt, const std::string& name,
-                                std::vector<gtm1::ClutSet>* clut_sets, std::vector<gtm1::AnimatedNodes>* animated) {
+                                std::vector<gtm1::ClutSet>* clut_sets, std::vector<gtm1::AnimatedNodes>* animated,
+                                std::vector<gtm1::PacketRecipe>* recipes) {
     CourseFile file = CourseFile::parse(data);
     scene::Model model;
     model.name = name;
@@ -135,7 +137,7 @@ scene::Model build_course_model(ByteSpan data, const CourseModelOptions& opt, co
         size_t sets = clut_sets ? clut_sets->size() : 0;
         int base = int(model.textures.size());
         gtm1::AnimatedNodes nodes;
-        append_model(model, gtm1_model(s, opt, label, clut_sets, animated ? &nodes : nullptr, slot == kSlotCourseLine));
+        append_model(model, gtm1_model(s, opt, label, clut_sets, animated ? &nodes : nullptr, slot == kSlotCourseLine, recipes));
         if (clut_sets)
             for (size_t i = sets; i < clut_sets->size(); ++i) (*clut_sets)[i].first += base;
         if (animated && !nodes.empty()) {

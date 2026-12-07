@@ -262,3 +262,40 @@ The settings, `[road_reflection]` in the course's settings file (Env0's fields i
 
 Keys left out keep their default: mix, 64 × 128, 1 blur pass, color 1 and gain 1, no fog, no
 cars or streaks. An exported course's file holds every key, each value as it reads back exactly.
+
+### Native data
+
+An exported course carries what it takes to make each layer's GTM1 block again
+(`course::native_json`, `course::native_source`): each material the packet it was built from, and
+each layer what is not geometry.
+
+A material's extras `gt3r` → `native` (one material per scene primitive, a primitive per draw of a
+packet):
+
+| Key | Meaning |
+|---|---|
+| `chunk` | the chunk's flags (its kind) |
+| `mat` | the packet's material and texture field (low 9 bits: texture + 1; above: material + 1) |
+| `gif` | the packet's GIF tag words |
+| `attributes` | the vertex data it has besides positions: `key1Position`, `normal`, `key1Normal`, `color`, `key1Color`, `uv`, `key1Uv`, `envNormal` |
+| `set` | the texture set number its node program selects (an index into the LOD 0 set table) |
+| `alpha` | the GS ALPHA mode and FIX byte |
+| `fbMask` | the frame buffer mask |
+| `alphaTest` | on, method, reference, fail action |
+| `destAlphaTest`, `depthWrite`, `depthTest`, `cull` | 1 or 0 |
+| `fog` | the fog color, when the program sets one |
+| `envC0`, `envC1` | the environment pass colors (RGBA) |
+| `point` | the panorama point, when set |
+
+A layer root's extras `gt3r` → `native`: `nodes` (the node count), `materials` (the 0x50-byte
+lighting material records, base64), `texsets` (the texture sets as stored, base64), `texsetTable`
+and `lodTables` (the set tables), and for the moving parts `moving`: `nodes` (per moving node its
+`node`, bounding `sphere` and `program`, each op `[code, operands (base64), skip]`) and
+`animators` (per animator its `targets`, `[node, op]` pairs).
+
+Reading a layer back (load_glb_model with `native`), every mesh becomes the program of its node:
+a box cull around the mesh, then per primitive the ops that set its state and a draw of a chunk of
+its own, its triangles in strips of at most 64 vertices a packet (32 with a second key frame). A
+moving node keeps its program; the chunks it draws are made from its parts and numbered after
+the others, its draw ops and its flip-books' chunk numbers (first, end and start) moved with
+them. The block draws the same triangles in the same states as the course it came from.

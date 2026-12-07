@@ -316,7 +316,10 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                 specular_used = true;
             }
             if (!ext.empty()) m += ",\"extensions\":{" + ext + "}";
-            m += ",\"extras\":" + state_extras(p, scaled);
+            std::string extras = state_extras(p, scaled);
+            if (layer.native && p.recipe >= 0 && size_t(p.recipe) < layer.native->size())
+                extras.insert(extras.size() - 2, ",\"native\":" + (*layer.native)[size_t(p.recipe)]);
+            m += ",\"extras\":" + extras;
             if (auto it = material_of.find(m); it != material_of.end()) return it->second;
             const int n = int(material_of.size());
             std::string name = role_of(p, opt.rim, shiny_rim) + (tex >= 0 ? "_tex" + std::to_string(tex) : "_plain") +
@@ -757,7 +760,8 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
         nodes += std::string(node_count ? "," : "") + "{\"name\":" + quoted(layer.name) +
                  (top.empty() ? std::string() : ",\"children\":[" + join(top) + "]") + ",\"extras\":{\"gt3r\":{\"layer\":" +
                  quoted(layer.name) + ",\"model\":" + quoted(model.name) + ",\"firstTexture\":" + std::to_string(first_texture) +
-                 ",\"textures\":[" + texture_list + "]" + layer_extras + "}}}";
+                 ",\"textures\":[" + texture_list + "]" + layer_extras +
+                 (layer.native_layer.empty() ? std::string() : ",\"native\":" + layer.native_layer) + "}}}";
         roots.push_back(node_count++);
     }
 

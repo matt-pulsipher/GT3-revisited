@@ -120,6 +120,7 @@ struct Draw {
     //     0x00FFFFFF = alpha-only pass (course shadow masks that only feed the
     //     sheen weighting), 0xFF000000 = colour-only (decals keep the alpha).
     u8 alpha_mode = 0x44;
+    u8 alpha_fix = 0; // op 0x20's second byte: ALPHA.FIX
     u32 fb_mask = 0;
     //   ops 0x36 f / 0x37 vec4: reflection row C0 (f -> (f, f, f, 1)); 0x32 f / 0x33 vec4:
     //   row C1 (f -> (f, f, f, 0)). Reflection (env-normal) packets are weighted per vertex
@@ -290,6 +291,8 @@ struct ComputedPaint;
 class BuildCache; // formats/model/build_cache.h
 class SharedBuilds;
 
+struct PacketRecipe;
+
 struct Options {
     RunParams run;
     int node = -1;            // -1 = every node
@@ -395,6 +398,15 @@ struct Options {
     // (scene::Primitive::fog_own); without it every draw fogs to the scene's colour (and the road
     // sheen to black, as its program sets).
     bool node_fog = false;
+    // Receives the native source of every primitive built from a packet (scene::Primitive::recipe indexes it).
+    std::vector<PacketRecipe>* recipes = nullptr;
+};
+
+// A primitive's native source: the draw (its chunk, texture set and render state) and the packet of the chunk.
+struct PacketRecipe {
+    Draw draw;
+    u32 packet = 0;
+    bool operator==(const PacketRecipe&) const = default;
 };
 
 // A model's moving parts as data (the +0x3C animators and the draws they move, docs/formats/gltf.md

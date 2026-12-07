@@ -60,6 +60,10 @@ struct GlbLayer {
     // The color (CLUT) animations of the model's textures (ClutSet::first indexes `model`'s textures): their
     // timing and texels in extras, each animation's colors as a picture (docs/formats/gltf.md "Color animations").
     const std::vector<gtm1::ClutSet>* clut_sets = nullptr;
+    // The native data the model was built from, as JSON (docs/formats/gltf.md "Native data"): per
+    // scene::Primitive::recipe, an object for the material's extras ("native"), and one for the layer's.
+    const std::vector<std::string>* native = nullptr;
+    std::string native_layer;
 };
 // `blobs`: data carried as it is (a course file's other sections), in the extras of a root node "course data"
 // ("gt3r": {"blobs": [{"name", "data" (base64)}]}); glb_blobs reads them back.

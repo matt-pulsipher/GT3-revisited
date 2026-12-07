@@ -22,6 +22,7 @@
 //   head, lamp, light  lamps: self-lit
 //   anything else      lit with its base colour (trim, tyres, grille...)
 
+#include "formats/json.h"
 #include "scene/model.h"
 
 #include <array>
@@ -72,9 +73,15 @@ struct GlbSurface {
 // `moving` (when given) receives the layer's moving parts (GlbLayer::moving), left out of the model; without it
 // they are in the model as they stand at the start, after its other meshes. `clut_sets` (when given) receives its
 // color animations (GlbLayer::clut_sets).
+// `native` (when given) receives the native data the layer was exported with (GlbLayer::native): the layer's, and
+// each material's that has one, which its primitives' scene::Primitive::recipe indexes.
+struct GlbNative {
+    json::Value layer;
+    std::vector<json::Value> recipes;
+};
 scene::Model load_glb_model(ByteSpan file, const std::string& layer = {}, u32 max_texture_dim = 8192,
                             std::vector<std::vector<GlbSurface>>* surfaces = nullptr, gtm1::MovingParts* moving = nullptr,
-                            std::vector<gtm1::ClutSet>* clut_sets = nullptr);
+                            std::vector<gtm1::ClutSet>* clut_sets = nullptr, GlbNative* native = nullptr);
 
 // The data export_glb_layers carried as it is (GlbBlob), by name, in its order.
 std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan file);

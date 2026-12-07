@@ -620,7 +620,7 @@ std::vector<GlbLiveryTexture> glb_livery_textures(ByteSpan d, const std::optiona
 
 scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_texture_dim,
                             std::vector<std::vector<GlbSurface>>* surfaces, gtm1::MovingParts* moving,
-                            std::vector<gtm1::ClutSet>* clut_sets) {
+                            std::vector<gtm1::ClutSet>* clut_sets, GlbNative* native) {
     const Glb g = parse_glb(d);
     const Value& nodes = g.doc["nodes"];
     // The layer's roots, and the root node's record of its textures.
@@ -724,6 +724,11 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
         return idx;
     };
 
+    std::map<const Value*, int> native_of; // material -> GlbNative::recipes
+    if (native) {
+        *native = {};
+        if (layer_root) native->layer = (*layer_root)["extras"]["gt3r"]["native"];
+    }
     // A primitive's draw state and texture from its material (and its surface).
     auto finish = [&](const Value& mat, scene::Primitive& p, scene::Mesh& mesh, bool want_surfaces) {
         const Value& pbr = mat["pbrMetallicRoughness"];
@@ -736,6 +741,12 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
             if (mat["extensions"].has("KHR_materials_unlit")) p.flags |= scene::kUnlit;
         }
         p.first_index = first_index, p.index_count = index_count;
+        if (native)
+            if (const Value& n = mat["extras"]["gt3r"]["native"]; n.is_object()) {
+                auto [it, added] = native_of.emplace(&mat, int(native->recipes.size()));
+                if (added) native->recipes.push_back(n);
+                p.recipe = it->second;
+            }
         p.texture = pbr["baseColorTexture"].is_object() ? texture_index(pbr["baseColorTexture"]["index"].integer()) : -1;
         mesh.primitives.push_back(p);
         if (want_surfaces) {

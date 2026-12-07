@@ -2,6 +2,7 @@
 
 #include "formats/course/course_file.h"
 #include "formats/course/course_model.h"
+#include "formats/course/course_native.h"
 #include "formats/model/gltf_export.h"
 #include "formats/model/gtm1.h"
 
@@ -221,9 +222,11 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
     std::vector<const char*> names;
     std::vector<gtm1::MovingParts> moving;          // per layer: its moving parts
     std::vector<std::vector<gtm1::ClutSet>> cluts; // and its color animations
+    std::vector<NativeJson> native;                // and its native data
     models.reserve(std::size(kCourseLayers));
     moving.reserve(std::size(kCourseLayers));
     cluts.reserve(std::size(kCourseLayers));
+    native.reserve(std::size(kCourseLayers));
     for (const CourseLayer& l : kCourseLayers) {
         const ByteSpan s = file.section(course, l.slot);
         if (s.empty() || !gtm1::Gtm1::is_gtm1(s)) continue;
@@ -235,12 +238,15 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
         o.frame_alpha = true;  // the frame-alpha masks and colour-only passes
         std::vector<gtm1::AnimatedNodes> animated;
         cluts.emplace_back();
-        models.push_back(build_course_model(course, o, name, &cluts.back(), &animated));
+        std::vector<gtm1::PacketRecipe> recipes;
+        models.push_back(build_course_model(course, o, name, &cluts.back(), &animated, &recipes));
+        native.push_back(native_json(s, recipes));
         moving.push_back(animated.empty() ? gtm1::MovingParts{} : animated[0].moving_parts());
         names.push_back(l.name);
     }
     std::vector<GlbLayer> layers;
-    for (size_t i = 0; i < models.size(); ++i) layers.push_back({&models[i], names[i], &moving[i], &cluts[i]});
+    for (size_t i = 0; i < models.size(); ++i)
+        layers.push_back({&models[i], names[i], &moving[i], &cluts[i], &native[i].recipes, native[i].layer});
     GlbExportOptions eo;
     eo.lod = -1;
     eo.passes = true;

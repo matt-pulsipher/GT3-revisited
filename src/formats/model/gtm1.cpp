@@ -233,7 +233,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     size_t pc = nodes[node];
     u32 texset = sets.empty() ? 0 : sets[0];
     bool matrix_used = false;
-    u8 alpha_mode = 0x44;
+    u8 alpha_mode = 0x44, alpha_fix = 0;
     u32 fb_mask = 0;
     // Entry state: car/wheel programs end by restoring ATE on, (GREATER, 0x20), DATE off, so that is the
     // convention they are entered with.
@@ -242,7 +242,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     std::array<float, 4> env_c0{1, 1, 1, 1}, env_c1{0, 0, 0, 0}; // reflection weight rows; see Draw
     std::optional<u32> fog_rgb;                                  // see Draw
     if (state) { // continue from the caller's state (Options::carry_state)
-        alpha_mode = state->alpha_mode, fb_mask = state->fb_mask;
+        alpha_mode = state->alpha_mode, alpha_fix = state->alpha_fix, fb_mask = state->fb_mask;
         ate = state->alpha_test, date = state->dest_alpha_test, zwrite = state->depth_write;
         ztest = state->depth_test, cull = state->cull;
         atst = state->alpha_test_method, aref = state->alpha_test_ref, afail = state->alpha_fail;
@@ -285,7 +285,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
         d.texset = texset;
         d.matrix = stack.back();
         d.has_matrix = matrix_used;
-        d.alpha_mode = alpha_mode;
+        d.alpha_mode = alpha_mode, d.alpha_fix = alpha_fix;
         d.fb_mask = fb_mask;
         d.alpha_test = ate;
         d.alpha_test_method = atst;
@@ -308,7 +308,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     // The node's end: the render state it leaves (Options::carry_state).
     auto leave = [&] {
         if (!state) return;
-        state->alpha_mode = alpha_mode, state->fb_mask = fb_mask;
+        state->alpha_mode = alpha_mode, state->alpha_fix = alpha_fix, state->fb_mask = fb_mask;
         state->alpha_test = ate, state->dest_alpha_test = date, state->depth_write = zwrite;
         state->depth_test = ztest, state->cull = cull;
         state->alpha_test_method = atst, state->alpha_test_ref = aref, state->alpha_fail = afail;
@@ -420,7 +420,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
             pc = a + (op == 0x13 ? 16 : 4);
             continue;
         }
-        case 0x20: alpha_mode = data[a]; pc = a + 2; continue;
+        case 0x20: alpha_mode = data[a], alpha_fix = data[a + 1]; pc = a + 2; continue;
         case 0x21: fog_rgb = rd32(data, a) & 0xFFFFFF; pc = a + 4; continue;
         case 0x22: fog_kept = fog_rgb; pc = a; continue;
         case 0x23: fog_rgb = fog_kept; pc = a; continue;
@@ -1685,6 +1685,10 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 }
                 scene::Primitive prim;
                 prim.first_index = u32(mesh.indices.size());
+                if (opt.recipes) {
+                    prim.recipe = int(opt.recipes->size());
+                    opt.recipes->push_back({d, u32(&pk - g.chunks[d.chunk].packets.data())});
+                }
                 u32 strip_start = base;
                 for (u32 len : dp.strips) {
                     for (u32 i = 0; i + 2 < len; ++i) {
