@@ -218,6 +218,13 @@ struct DecodedPacket {
     bool rgb_2x = false;
 };
 
+// A texture set table's empty slot (Gtm1::texset_tables).
+inline constexpr u32 kNoTexset = 0xFFFFFFFFu;
+
+// The operand bytes after node program op `op`: -1 for ops whose operands vary (0x00 end, 0x06, 0x07, 0x08, 0x09,
+// 0x0A), -2 for an op no model has.
+int fixed_operand_bytes(u8 op);
+
 class Gtm1 {
 public:
     static bool is_gtm1(ByteSpan data);
@@ -247,6 +254,7 @@ public:
         float start = 0;  // the value at reset (type 5: its initial phase)
         u16 first = 0, end = 0; // type 5: chunk numbers first..end-1
         std::vector<u32> targets;
+        bool operator==(const Animator&) const = default;
     };
     std::vector<Animator> animators;
     // +0x40 skeleton of a skinned model (see SkinWeights): model space -> bone space; empty otherwise.

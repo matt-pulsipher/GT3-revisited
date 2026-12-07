@@ -28,7 +28,6 @@ float rdf(ByteSpan d, size_t o) {
     return f;
 }
 
-constexpr u32 kNoTexset = 0xFFFFFFFFu;
 constexpr Matrix kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 // a * b with row vectors (apply a, then b).
@@ -57,6 +56,19 @@ Matrix rotation(float ax, float ay, float az, float radians) {
 
 // Operand bytes after each opcode for the fixed-size ops. -1 = variable or
 // control flow handled explicitly, -2 = unknown.
+// A GS vertex colour in our 0..255 terms, 0x80 = 1.0: alpha is a blend weight, RGB a factor (a
+// texture's MODULATE, or the VU's lighting / reflection maths). `rgb_as_is`: the RGB bytes as
+// they are: a pre-lit packet's colour that the VU passes straight to an untextured primitive,
+// which the GS shows as it is (0x80 = mid grey: the licence course line's coasting dashes), or a
+// packet with a factor past 0x80 (DecodedPacket::rgb_2x: the renderer applies 255/128).
+u32 expand_color(const std::array<u32, 4>& c, bool rgb_as_is) {
+    auto ch = [](u32 v) { return std::min<u32>(255, (v * 255 + 64) / 128); };
+    auto rgb = [&](u32 v) { return rgb_as_is ? std::min<u32>(255, v) : ch(v); };
+    return rgb(c[0]) | rgb(c[1]) << 8 | rgb(c[2]) << 16 | ch(c[3]) << 24;
+}
+
+} // namespace
+
 int fixed_operand_bytes(u8 op) {
     switch (op) {
     case 0x01: case 0x0B: case 0x0C: case 0x0D: case 0x17: case 0x18: case 0x1A: case 0x1B: case 0x1D: case 0x1E:
@@ -80,19 +92,6 @@ int fixed_operand_bytes(u8 op) {
         return -2;
     }
 }
-
-// A GS vertex colour in our 0..255 terms, 0x80 = 1.0: alpha is a blend weight, RGB a factor (a
-// texture's MODULATE, or the VU's lighting / reflection maths). `rgb_as_is`: the RGB bytes as
-// they are: a pre-lit packet's colour that the VU passes straight to an untextured primitive,
-// which the GS shows as it is (0x80 = mid grey: the licence course line's coasting dashes), or a
-// packet with a factor past 0x80 (DecodedPacket::rgb_2x: the renderer applies 255/128).
-u32 expand_color(const std::array<u32, 4>& c, bool rgb_as_is) {
-    auto ch = [](u32 v) { return std::min<u32>(255, (v * 255 + 64) / 128); };
-    auto rgb = [&](u32 v) { return rgb_as_is ? std::min<u32>(255, v) : ch(v); };
-    return rgb(c[0]) | rgb(c[1]) << 8 | rgb(c[2]) << 16 | ch(c[3]) << 24;
-}
-
-} // namespace
 
 bool Gtm1::is_gtm1(ByteSpan data) { return has_magic(data, "GTM1") && data.size() >= 0x40; }
 
