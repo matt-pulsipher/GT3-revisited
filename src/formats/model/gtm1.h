@@ -366,7 +366,7 @@ struct Options {
     bool course_env_maps = false;
     // Courses: map the node program's GS state per packet instead of the generic
     // `alpha_test` guess. Culling off (op 0x2E) -> kDoubleSided; ZMSK (ops 0x25/0x26) -> kNoDepthWrite; an enabled alpha test
-    // (TEST.ATE, ATST GREATER/GEQUAL, AREF) on a textured packet -> kAlphaTest with
+    // (TEST.ATE, ATST GREATER/GEQUAL, AREF) on a textured or an opaque pre-lit packet -> kAlphaTest with
     // Primitive::alpha_ref = the GS reference; on blended packets with AFAIL RGB_ONLY
     // also kAlphaFailBlend (the failing fragments still blend, without depth write).
     // Opaque packets with the test off are drawn whole (the GS writes every texel; their texel

@@ -1877,9 +1877,12 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     if (!d.depth_write) prim.flags |= scene::kNoDepthWrite;
                     if (!d.cull) prim.flags |= scene::kDoubleSided;
                     // GS alpha test of the fragment alpha (texel x vertex alpha, 0x80 = 1.0):
-                    // GREATER AREF / GEQUAL AREF as a "discard alpha <= ref" threshold.
+                    // GREATER AREF / GEQUAL AREF as a "discard alpha <= ref" threshold. An opaque pre-lit
+                    // packet without a texture is tested by its vertex alpha alone (one with alpha 0
+                    // shows nothing: GT4's George V Paris has such pieces under its corners' pavement).
                     u8 m = d.alpha_test_method;
-                    if (d.alpha_test && prim.texture >= 0 && (m == 5 || m == 6)) {
+                    const bool plain = !dp.prim.tme && dp.has_colors && !dp.prim.abe;
+                    if (d.alpha_test && (prim.texture >= 0 || plain) && (m == 5 || m == 6)) {
                         float ref = (float(d.alpha_test_ref) + (m == 6 ? 0.5f : -0.5f)) / 128.0f;
                         if (ref < 0) {
                             gs_tested = true; // GEQUAL 0: every fragment passes
@@ -1890,7 +1893,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         } else if (d.alpha_fail == 0) {
                             // Only where something can fail (keeps early depth for solid packets).
                             u32 cut = u32(ref * 255.0f);
-                            bool fails = lowest_alpha(prim.texture) <= cut;
+                            bool fails = prim.texture >= 0 && lowest_alpha(prim.texture) <= cut;
                             for (u32 vi = base; vi < mesh.vertices.size() && !fails; ++vi)
                                 fails = (mesh.vertices[vi].color >> 24) <= cut;
                             if (fails) prim.flags |= scene::kAlphaTest, prim.alpha_ref = ref;
