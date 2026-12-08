@@ -70,6 +70,19 @@ inline constexpr MenuTint kGreen{{23, 76, 57}, {101, 211, 151}};
 inline constexpr MenuTint kMuted{{32, 43, 61}, {94, 117, 150}};
 } // namespace lobby_tint
 
+// A session the app was started to open (`--host`, `--join <code>`): the next lobby to reach its start page opens it,
+// once, as if the player had chosen Create session (Host (IP) when no relay server is set) or Join with a code.
+// A host's session code goes to standard output and the log ("Session code: ABCD-EFGH") once the relay gives it.
+struct LaunchSession {
+    enum class Kind { None, Host, Join };
+    Kind kind = Kind::None;
+    std::string code; // Join
+};
+// Reads `--host` or `--join <code>` at args[i] (i moves past the code); false: neither (or --join without a code).
+bool read_launch_session(const std::vector<std::string>& args, size_t& i, LaunchSession& out);
+void request_launch_session(LaunchSession s);
+bool launch_session_requested();
+
 // How OnlineLobby::draw_row draws a row: its highlight's tint, as a button of a tint, "-" "+" for its arrows.
 struct LobbyRowLook {
     const MenuTint* tint = &lobby_tint::kRed;
@@ -262,6 +275,8 @@ private:
         int id = 0; // the side's
     };
 
+    void open_launch_session();
+    void announce_session();
     void update_start(MenuInput& m);
     void start_action(int row, bool circle);
     int start_row_count(const std::vector<LobbyRow>& extra) const { return kServer + 1 + int(extra.size()) + 1; }
@@ -296,6 +311,7 @@ private:
     SDL_Window* text_window_ = nullptr; // where text is typed (begin_edit)
     std::string status_;
     bool status_bad_ = false;
+    bool announce_ = false; // a launch's host: print the session code once it is known
 };
 
 template <class Act>

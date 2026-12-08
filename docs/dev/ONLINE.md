@@ -6,6 +6,12 @@ program, so there is no i.LINK traffic to tunnel. The mode is rebuilt on our own
 netcode over UDP instead. Choosing i.LINK Battle in the arcade menu opens the
 online lobby (`src/app/online_lobby.*` with GT3's side, `src/app/screen_online.cpp`; also `gt3r --screen online`).
 
+`gt3r --host` and `gt3r --join <code>` start in the lobby (over the title menu) with a session opened from its
+start page, as Create session (Host (IP) when no relay server is set) and Join with a code would
+(`LaunchSession`, `src/app/online_lobby.h`; any game on this engine reads the same two options). The host prints
+`Session code: ABCD-EFGH` (or `Hosting on port 47630 (LAN address ...)`) on standard output and in the log once it
+is known. Joining fills in the code on the start page, so a code the relay does not know is one Cross from editing.
+
 ## Model: every player owns their car
 
 - Each player runs **only their own car**, on the exact core (GT3's own race step,

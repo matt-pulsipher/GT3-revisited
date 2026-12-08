@@ -39,6 +39,7 @@ protected:
 public:
     using OnlineLobby::course_label;
     using OnlineLobby::remember;
+    const std::string& code() const { return code_; }
 };
 
 } // namespace
@@ -74,4 +75,31 @@ TEST(online_lobby_remembers) {
     CHECK(side.cfg.get("online", "laps").value_or("") == "2");
     CHECK(side.cfg.get("online", "ghost_ms").value_or("") == "150");
     CHECK(side.cfg.get("online", "name").value_or("") == "Player");
+}
+
+TEST(online_lobby_launch_session) {
+    // --host and --join <code> among the arguments.
+    std::vector<std::string> args = {"disc.iso", "--join", "abcd-efgh", "--host", "--join"};
+    LaunchSession s;
+    size_t i = 0;
+    CHECK(!read_launch_session(args, i, s));
+    i = 1;
+    CHECK(read_launch_session(args, i, s));
+    CHECK(s.kind == LaunchSession::Kind::Join && s.code == "abcd-efgh" && i == 2);
+    i = 3;
+    CHECK(read_launch_session(args, i, s));
+    CHECK(s.kind == LaunchSession::Kind::Host && i == 3);
+    i = 4;
+    CHECK(!read_launch_session(args, i, s)); // --join without a code
+    // The next lobby takes a join once, with the code on its start page (whether the join gets through depends on the
+    // machine's network: not checked).
+    request_launch_session({LaunchSession::Kind::Join, "abcd-efgh"});
+    CHECK(launch_session_requested());
+    TestSide side;
+    MenuInput m;
+    side.lobby_update(m);
+    CHECK(!launch_session_requested());
+    CHECK(side.code() == "abcd-efgh");
+    CHECK(!net::online().active() || !net::online().is_host());
+    net::online().close();
 }

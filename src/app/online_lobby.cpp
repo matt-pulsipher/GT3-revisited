@@ -1,11 +1,13 @@
 #include "app/online_lobby.h"
 
 #include "base/config.h"
+#include "base/log.h"
 #include "net/socket.h"
 
 #include <SDL3/SDL_clipboard.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <utility>
 
@@ -44,7 +46,27 @@ std::string warnings_of(const net::Session& ns, u8 id) {
     return n ? std::to_string(n) + (n == 1 ? " warning: " : " warnings: ") + t : "";
 }
 
+LaunchSession& launch_session() {
+    static LaunchSession s;
+    return s;
+}
+
 } // namespace
+
+bool read_launch_session(const std::vector<std::string>& args, size_t& i, LaunchSession& out) {
+    if (args[i] == "--host") {
+        out = {LaunchSession::Kind::Host, {}};
+        return true;
+    }
+    if (args[i] == "--join" && i + 1 < args.size()) {
+        out = {LaunchSession::Kind::Join, args[++i]};
+        return true;
+    }
+    return false;
+}
+
+void request_launch_session(LaunchSession s) { launch_session() = std::move(s); }
+bool launch_session_requested() { return launch_session().kind != LaunchSession::Kind::None; }
 
 LobbyRow lobby_row_of(int id, std::string label, std::string value, bool enabled, bool arrows, std::string hint) {
     LobbyRow r;
@@ -122,6 +144,8 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         status("Start cancelled: not everyone is ready", true);
     }
     if (page_ != kPageStart && !ns.active()) to_start();
+    open_launch_session();
+    announce_session();
     run_script();
     if (editing_) { // text entry has the keyboard (lobby_event); a click elsewhere finishes it
         if (!keyboard_.is_open()) edit_pointer(m);
@@ -334,6 +358,53 @@ void OnlineLobby::edit_pointer(MenuInput& m) {
         end_edit(m, true);
         return;
     }
+}
+
+// ---- A session asked for at launch.
+
+void OnlineLobby::open_launch_session() {
+    if (page_ != kPageStart || editing_ || net::online().active() || !launch_session_requested()) return;
+    const LaunchSession s = std::exchange(launch_session(), {});
+    // Too old for the relay: the update dialog, as the start page's rows (direct IP stays open).
+    if (update_required() && !server_.empty()) {
+        open_update_dialog();
+        if (s.kind == LaunchSession::Kind::Join) code_ = s.code, sel_ = kJoinCode;
+        return;
+    }
+    if (s.kind == LaunchSession::Kind::Join) {
+        code_ = s.code;
+        sel_ = kJoinCode;
+        join_code();
+        return;
+    }
+    announce_ = true;
+    if (server_.empty()) {
+        sel_ = kHostIp;
+        host();
+    } else {
+        sel_ = kCreate;
+        create();
+    }
+}
+
+void OnlineLobby::announce_session() {
+    if (!announce_) return;
+    const net::Session& ns = net::online();
+    if (!ns.active() || !ns.is_host()) {
+        announce_ = false; // (it did not open, or it closed before the code came)
+        return;
+    }
+    std::string line;
+    if (!ns.code().empty()) line = "Session code: " + net::format_code(ns.code());
+    else if (server_.empty()) {
+        std::string where;
+        for (const std::string& a : net::local_addresses()) where += (where.empty() ? "" : ", ") + a;
+        line = "Hosting on port " + std::to_string(ns.port()) + (where.empty() ? "" : " (LAN address " + where + ")");
+    } else return; // (waiting for the relay's code)
+    announce_ = false;
+    std::printf("%s\n", line.c_str());
+    std::fflush(stdout);
+    LOG_INFO("Online: %s", line.c_str());
 }
 
 // ---- The start page.
