@@ -12,10 +12,11 @@
 //
 // [discord] app_id: another Discord application to show as (the default is GT3 Revisited's).
 // Joining from Discord: in an online battle through a relay server, the status carries the session
-// as a party with a join secret (net::join_secret: the code and the relay server), so the profile
-// has a Join / Ask to Join button and friends can be invited from a chat. A Join clicked on this
-// computer opens Online battle from the main menus and joins (the lobby asks first when it is in
-// another session); a friend asking to join is asked about in the lobby (OnlineLobby).
+// as a public party with a join secret (net::join_secret: the code and the relay server), so the
+// profile has a Join button and friends can be invited from a chat (anyone with the code can join
+// anyway: there is nothing to ask). A Join clicked on this computer opens Online battle from the
+// main menus and joins (the lobby asks first when it is in another session). Discord starts the
+// game for a Join when it is not running (the launch registered at the start).
 //
 // [discord] join_code = on: in an online battle through a relay server, the second line also shows
 // the session code ("Hosting · Code ABCD-2345"), so friends can join with it. Off by default.
@@ -54,8 +55,6 @@ public:
 
     // Joining from Discord, for the online lobby (platform::DiscordPresence's).
     std::optional<std::string> take_join() { return client_.take_join(); }
-    std::optional<platform::DiscordJoinRequest> take_join_request() { return client_.take_join_request(); }
-    void answer_join_request(const std::string& user_id, bool accept) { client_.answer_join_request(user_id, accept); }
 
 private:
     void apply(App& app);

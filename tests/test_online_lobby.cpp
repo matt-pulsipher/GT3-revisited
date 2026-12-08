@@ -19,10 +19,8 @@ class TestSide : public OnlineLobby {
 public:
     IniDocument cfg;
     int saves = 0, start_actions = 0;
-    // Discord's side: a Join's secret and a friend asking, each taken once; the answers given.
+    // Discord's side: a Join's secret, taken once.
     std::optional<std::string> discord_join;
-    std::optional<platform::DiscordJoinRequest> discord_ask;
-    std::vector<std::pair<std::string, bool>> answers;
 
     TestSide() {
         set_courses({{"one", "Course One"}, {"two", "Course Two"}});
@@ -43,8 +41,6 @@ protected:
     LobbyRow lobby_row(int id) override { return lobby_row_of(id, "Row " + std::to_string(id), "", true, false); }
     void row_action(int, int, bool) override {}
     std::optional<std::string> take_discord_join() override { return std::exchange(discord_join, std::nullopt); }
-    std::optional<platform::DiscordJoinRequest> take_discord_ask() override { return std::exchange(discord_ask, std::nullopt); }
-    void answer_discord_ask(const std::string& id, bool yes) override { answers.emplace_back(id, yes); }
 
 public:
     using OnlineLobby::course_label;
@@ -103,7 +99,7 @@ TEST(online_lobby_launch_session) {
     CHECK(!read_launch_session(args, i, s)); // --join without a code
     // The next lobby takes a join once, with the code on its start page (whether the join gets through depends on the
     // machine's network: not checked).
-    request_launch_session({LaunchSession::Kind::Join, "abcd-efgh"});
+    request_launch_session({LaunchSession::Kind::Join, "abcd-efgh", {}});
     CHECK(launch_session_requested());
     TestSide side;
     MenuInput m;
@@ -178,20 +174,6 @@ TEST(online_lobby_joins_from_discord) {
         lobby_frame(fresh, m);
         CHECK(fresh.page() == OnlineLobby::kPageLobby && ns.session_code() == "ABCD2345" && ns.server_text() == "127.0.0.1:7651");
         CHECK(fresh.cfg.get("online", "server").value_or("") != "127.0.0.1:7651");
-        net::online().close();
-    }
-
-    // A friend asking with no session to join: no without a question.
-    side.discord_ask = platform::DiscordJoinRequest{"42", "Nelly"};
-    lobby_frame(side, m);
-    CHECK(side.answers.size() == 1 && side.answers[0] == std::make_pair(std::string("42"), false));
-    // Hosting: asked; Cross lets them join.
-    if (net::online().host(0, "Me", "", 0)) {
-        side.discord_ask = platform::DiscordJoinRequest{"43", "Ana"};
-        lobby_frame(side, m);
-        CHECK(side.answers.size() == 1); // (the question is open)
-        lobby_frame(side, m, PadButton::Cross);
-        CHECK(side.answers.size() == 2 && side.answers[1] == std::make_pair(std::string("43"), true));
         net::online().close();
     }
 }

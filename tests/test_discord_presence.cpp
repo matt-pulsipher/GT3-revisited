@@ -106,7 +106,7 @@ TEST(discord_events) {
 }
 
 TEST(discord_join_json) {
-    // A party with a join secret: the Join / Ask to Join button.
+    // A party with a join secret: Ask to Join; public: Join.
     DiscordActivity a;
     a.state = "Hosting";
     a.party_size = 2, a.party_max = 6;
@@ -115,26 +115,28 @@ TEST(discord_join_json) {
     std::string j = dc::activity_json(a, 5, 1);
     CHECK(j.find("\"party\":{\"id\":\"gt3r-ABCD2345\",\"size\":[2,6]},\"secrets\":{\"join\":\"ABCD2345|relay.example.org\"}") !=
           std::string::npos);
+    a.public_party = true;
+    CHECK(dc::activity_json(a, 5, 1).find("\"size\":[2,6],\"privacy\":1}") != std::string::npos);
     a.party_size = 0; // no party: no secret either
     CHECK(dc::activity_json(a, 5, 1).find("secrets") == std::string::npos);
 
     CHECK(dc::subscribe_json("ACTIVITY_JOIN", 3) == "{\"cmd\":\"SUBSCRIBE\",\"evt\":\"ACTIVITY_JOIN\",\"args\":{},\"nonce\":\"3\"}");
-    CHECK(dc::join_answer_json("42", true, 4) ==
-          "{\"cmd\":\"SEND_ACTIVITY_JOIN_INVITE\",\"args\":{\"user_id\":\"42\"},\"nonce\":\"4\"}");
-    CHECK(dc::join_answer_json("42", false, 5).find("\"cmd\":\"CLOSE_ACTIVITY_REQUEST\"") == 1);
 
-    // The events: a Join's secret, a friend asking (display name, else user name), a command's own answer (none).
+    // The events: a Join's secret, a command's own answer (none).
     const std::string join = "{\"cmd\":\"DISPATCH\",\"data\":{\"secret\":\"ABCD2345|relay.example.org\"},\"evt\":\"ACTIVITY_JOIN\"}";
     CHECK(dc::event_name(join) == "ACTIVITY_JOIN" && dc::join_secret(join) == "ABCD2345|relay.example.org");
-    const std::string ask = "{\"cmd\":\"DISPATCH\",\"data\":{\"user\":{\"id\":\"80351110224678912\",\"username\":\"nelly\","
-                            "\"global_name\":\"Nelly\",\"avatar\":null}},\"evt\":\"ACTIVITY_JOIN_REQUEST\"}";
-    std::optional<DiscordJoinRequest> r = dc::join_request(ask);
-    CHECK(dc::event_name(ask) == "ACTIVITY_JOIN_REQUEST" && r && r->user_id == "80351110224678912" && r->name == "Nelly");
-    r = dc::join_request("{\"data\":{\"user\":{\"id\":\"7\",\"username\":\"nelly\",\"global_name\":null}}}");
-    CHECK(r && r->name == "nelly");
-    CHECK(!dc::join_request("{\"data\":{}}"));
     CHECK(dc::event_name("{\"cmd\":\"SUBSCRIBE\",\"data\":{\"evt\":\"ACTIVITY_JOIN\"},\"evt\":null}").empty());
     CHECK(dc::event_name("{\"cmd\":\"SUBSCRIBE\",\"evt\":\"ERROR\",\"data\":{\"message\":\"x\"}}") == "ERROR");
+}
+
+TEST(discord_launch_entry) {
+    // Linux: the handler of discord-<app id> that Discord opens for a Join.
+    CHECK(dc::desktop_entry("1234", "\"/opt/gt3r/gt3r\"") ==
+          "[Desktop Entry]\nName=Game 1234\nExec=\"/opt/gt3r/gt3r\"\nType=Application\nNoDisplay=true\n"
+          "Categories=Discord;Games;\nMimeType=x-scheme-handler/discord-1234;\n");
+#if defined(_WIN32) || defined(__linux__)
+    CHECK(!dc::register_launch("12; rm")); // an id of digits only (refused before anything is written)
+#endif
 }
 
 TEST(discord_join_secret) {
@@ -222,7 +224,7 @@ struct FakeDiscord {
             bool sent = false;
             while (got.size() < 1 + frames && read_frame(fd, op, json, 8000)) {
                 got.emplace_back(op, json);
-                if (!sent && of("SUBSCRIBE").size() == 2) {
+                if (!sent && of("SUBSCRIBE").size() == 1) {
                     sent = true;
                     for (const std::string& e : events) {
                         auto ef = dc::frame(dc::Op::Frame, e);
@@ -253,7 +255,7 @@ TEST(discord_presence_talks_to_the_app) {
     FakeDiscord fake;
     CHECK(fake.listen(sock));
     // The subscriptions, two activities 5 s apart (the rate limit), then the clear at stop().
-    std::thread server([&] { fake.serve(5); });
+    std::thread server([&] { fake.serve(4); });
     {
         DiscordPresence p;
         DiscordActivity a;
@@ -268,17 +270,16 @@ TEST(discord_presence_talks_to_the_app) {
         p.set(a); // the same again: not sent twice
         a.state = "Mazda RX-7 Type RS · Lap 2/5";
         p.set(a);
-        for (int i = 0; i < 400 && fake.got.size() < 5; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        for (int i = 0; i < 400 && fake.got.size() < 4; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         p.stop();
         CHECK(!p.running());
     }
     server.join();
 
-    CHECK(fake.got.size() == 6);
+    CHECK(fake.got.size() == 5);
     CHECK(!fake.got.empty() && fake.got[0].first == 0 && fake.got[0].second == "{\"v\":1,\"client_id\":\"1234\"}");
     const std::vector<std::string> subs = fake.of("SUBSCRIBE"), acts = fake.of("SET_ACTIVITY");
-    CHECK(subs.size() == 2 && subs[0].find("\"evt\":\"ACTIVITY_JOIN\"") != std::string::npos &&
-          subs[1].find("\"evt\":\"ACTIVITY_JOIN_REQUEST\"") != std::string::npos);
+    CHECK(subs.size() == 1 && subs[0].find("\"evt\":\"ACTIVITY_JOIN\"") != std::string::npos);
     CHECK(acts.size() == 3);
     if (acts.size() == 3) {
         CHECK(acts[0].find("\"state\":\"Mazda RX-7 Type RS\"") != std::string::npos);
@@ -288,32 +289,23 @@ TEST(discord_presence_talks_to_the_app) {
 
     ::unlink(sock.c_str());
 
-    // Joining from Discord: a Join and a friend asking arrive; the answer goes back.
+    // Joining from Discord: a Join arrives, taken once.
     FakeDiscord fake2;
-    fake2.events = {"{\"cmd\":\"DISPATCH\",\"data\":{\"secret\":\"ABCD2345|relay\"},\"evt\":\"ACTIVITY_JOIN\"}",
-                    "{\"cmd\":\"DISPATCH\",\"data\":{\"user\":{\"id\":\"42\",\"username\":\"nelly\"}},\"evt\":\"ACTIVITY_JOIN_REQUEST\"}"};
+    fake2.events = {"{\"cmd\":\"DISPATCH\",\"data\":{\"secret\":\"ABCD2345|relay\"},\"evt\":\"ACTIVITY_JOIN\"}"};
     CHECK(fake2.listen(sock));
-    std::thread server2([&] { fake2.serve(4); }); // the subscriptions, the answer, the clear
+    std::thread server2([&] { fake2.serve(2); }); // the subscription, the clear
     {
         DiscordPresence p;
         p.start("1234");
         std::optional<std::string> join;
-        std::optional<DiscordJoinRequest> ask;
-        for (int i = 0; i < 200 && !(join && ask); ++i) {
-            if (!join) join = p.take_join();
-            if (!ask) ask = p.take_join_request();
+        for (int i = 0; i < 200 && !join; ++i) {
+            join = p.take_join();
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         CHECK(join && *join == "ABCD2345|relay" && !p.take_join() && !p.join_waiting());
-        CHECK(ask && ask->user_id == "42" && ask->name == "nelly");
-        p.answer_join_request("42", true);
-        for (int i = 0; i < 100 && fake2.of("SEND_ACTIVITY_JOIN_INVITE").empty(); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
         p.stop();
     }
     server2.join();
-    CHECK(fake2.of("SEND_ACTIVITY_JOIN_INVITE").size() == 1 &&
-          fake2.of("SEND_ACTIVITY_JOIN_INVITE")[0].find("\"user_id\":\"42\"") != std::string::npos);
 
     ::unlink(sock.c_str());
     ::rmdir(dir);
