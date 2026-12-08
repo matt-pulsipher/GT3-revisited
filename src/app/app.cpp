@@ -1,6 +1,7 @@
 #include "app/app.h"
 #include "base/hitch.h"
 #include "app/button_prompts.h"
+#include "app/online_lobby.h"
 #include "app/screen_registry.h"
 #include "app/presence.h"
 #include "app/updates.h"
@@ -328,9 +329,11 @@ bool App::init(int argc, char** argv) {
 
     std::string disc_path, browse, screen;
     bool hub = to_lower(config_.get("app", "start").value_or("")) == "hub";
+    LaunchSession online;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         bool has_value = i + 1 < args.size();
+        if (read_launch_session(args, i, online)) continue;
         if (a == "--browse" && has_value) browse = args[++i];
         else if (a == "--shot" && has_value) auto_shot_path_ = args[++i];
         else if (a == "--screen" && has_value) screen = args[++i];
@@ -341,10 +344,17 @@ bool App::init(int argc, char** argv) {
     if (!disc_path.empty()) last_error_ = open_disc(disc_path);
     else open_saved_disc(config_.get("game", "disc").value_or(""));
     push(disc_ ? make_hub_screen() : make_setup_screen());
+    // --host / --join <code>: Online battle over the title menu, the session opened there (app/online_lobby.h).
+    const bool launch_online = disc_ && online.kind != LaunchSession::Kind::None && browse.empty() && screen.empty();
+    if (launch_online) request_launch_session(online);
     // Normal start is the game itself (opening movie, then the title menu);
     // the home menu sits underneath (backing out of the title menu shows it).
     // --hub or [app] start = hub opens Developer options instead.
-    if (disc_ && hub && browse.empty() && screen.empty()) push(make_developer_screen());
+    if (launch_online) {
+        push_game_start(false);
+        for (const ScreenEntry& entry : screen_registry())
+            if (std::string_view(entry.id) == "online") push(entry.factory());
+    } else if (disc_ && hub && browse.empty() && screen.empty()) push(make_developer_screen());
     else if (disc_ && browse.empty() && screen.empty()) push_game_start();
     if (disc_ && !browse.empty()) push(make_browser_screen(browse));
     if (!screen.empty())
@@ -942,8 +952,8 @@ SDL_AppResult App::iterate() {
     updates().poll(*this);
     music_.poll();
     apply_screen_changes();
-    discord_status().frame(*this);
     Screen* top = screens_.empty() ? nullptr : screens_.back().get();
+    discord_status().frame(*this, top && top->update_prompts());
     updates().frame(*this, top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
     TouchLayout touch_layout = modal ? TouchLayout::None : top ? top->touch_layout() : TouchLayout::None;
@@ -959,6 +969,7 @@ SDL_AppResult App::iterate() {
 #endif
     pointer_script();
     touch_.controls().set_menu_top_row(!top || top->touch_top_row());
+    touch_.controls().set_switches(top ? top->touch_switches() : TouchSwitches{});
     touch_.update(dt, touch_layout, !modal && top && top->touch_fades(), *input_);
     input_->update(dt);
 #if GT3R_XR

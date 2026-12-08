@@ -1,3 +1,55 @@
+# GT3 Revisited 0.9.5
+
+GT3 Revisited 0.9.5 lets you build GT3 courses: edit a course in Blender, turn it back into the game's own course file, and add it to the game as a mod. It also adds Expert mode with your own race rules, more responsive triggers, and a Discord Join button for online battles.
+
+As always, you need a disc image (`.iso` or `.chd`) made from your own copy of *Gran Turismo 3 A-Spec*, or of a *Gran Turismo Concept* release for Concept support.
+
+## New
+
+- Expert mode (Settings → General): your own rules for GT Mode and arcade Single Race, kept with each save (#649, thanks @19WAS85):
+  - Race length: 2x, 4x or 8x the laps
+  - Tire wear: on in every race, 1x to 4x as fast
+  - Opponents: 6 to 31, for fields of up to 32 cars
+  - Catch-up: off, so cars far ahead no longer slow down for you
+- Online: Discord shows a Join button and invites for online battles, with an option to show the join code
+- Online: launch an online battle from the command line: `--host` starts a session and prints its join code, `--join <code>` joins one
+- Camera creator: a Roof camera that fits every car, with sliders to move it (idea from @19WAS85)
+- Touch controls: a ghost button in time trials, free runs and license tests (thanks @gtpdz)
+- The log lists the display and graphics settings, for performance reports
+
+## Mods
+
+- Course authoring: `gt3tool course-import` turns a course exported to .glb and edited in Blender back into a course file, moving parts and color animations included
+- Edited course textures go back into the course file, and pictures larger than it holds load at full size as texture pack pictures
+- The course converter warns when a course passes the PS2's limits, and still writes it
+- New courses: a mod can add courses of its own, next to the disc's in custom races and the Event creator, with their own names, logos, maps and pictures (#651, thanks @sxdot)
+- A mod with only a `courses/` folder installs as a mod, from a folder or a .zip
+- Mod cars: a car with its own body sets where its head, tail and brake lamps glow (`[lamps]`)
+- `gt3tool car-lamps` prints a disc car's lamps, to start a mod car's `[lamps]` from
+- How-tos: [Modding guide](https://github.com/matt-pulsipher/GT3-revisited/blob/master/docs/MODDING.md) (Adding courses, Back to a course file, Lamps)
+
+## Fixes
+
+- Controllers: a smaller trigger dead zone for gas and brake, so light throttle and trail braking respond (2 % of travel, was 12 %)
+- Car reflections: tail lamps under clear covers (Altezza RS200 and others) shine as in the original
+- Car reflections: no more light patches over grilles and cut-outs (RSX, Corvette C5-R, R390 and others)
+- Touch controls: moving a corner block next to a control no longer freezes the game
+
+## Online
+
+0.9.5 plays online with 0.9.0 to 0.9.4. Players join hosts on their own version line (0.9.x with 0.9.x).
+
+## Downloads
+
+| Platform | File |
+|---|---|
+| Windows (x64) | `gt3r-windows-x64.zip` |
+| Windows PC VR (Quest Link, SteamVR) | `gt3r-windows-x64-vr.zip` |
+| macOS (Apple Silicon, macOS 12+) | `gt3r-macos-arm64.zip` |
+| Linux (x86_64, Vulkan or OpenGL ES) | `gt3r-linux-x86_64.tar.gz` |
+| Android (7.0+) | `gt3r-android.apk` |
+| Meta Quest | `gt3r-quest.apk` |
+
 # GT3 Revisited 0.9.4
 
 GT3 Revisited 0.9.4 adds mouse steering on computers, sells a car's stock wheels at the wheel shop, and installs PCSX2 texture packs straight from their .zip files.

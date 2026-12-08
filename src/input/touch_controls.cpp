@@ -40,7 +40,7 @@ std::string format_float(float v) {
 // Placement keys (TouchConfig::placements) of each layout's controls, in config.ini order.
 constexpr const char* kDriveKeys[] = {"drive.gas",     "drive.brake", "drive.up",     "drive.down",  "drive.handbrake",
                                       "drive.reverse", "drive.pause", "drive.camera", "drive.steer", "drive.music",
-                                      "drive.extra"};
+                                      "drive.extra",   "drive.ghost", "drive.line"};
 constexpr const char* kMenuKeys[] = {"menu.dpad", "menu.buttons", "menu.l1", "menu.r1", "menu.select", "menu.start"};
 
 std::string_view layout_prefix(TouchLayout layout) {
@@ -257,11 +257,27 @@ void TouchControls::set_extra_button(int control, std::string label) {
     if (control < 0 || control > 7) control = -1, label.clear();
     if (control == extra_control_ && label == extra_label_) return;
     extra_control_ = control, extra_label_ = std::move(label);
-    if (layout_ != TouchLayout::Driving) return;
-    // The widgets again; the extra button is the layout's last, so a finger on another keeps its
-    // widget (one on the button that went keeps none).
+    if (layout_ == TouchLayout::Driving) rebuild_keeping_fingers();
+}
+
+void TouchControls::set_switches(TouchSwitches s) {
+    if (s == switches_) return;
+    switches_ = s;
+    if (layout_ == TouchLayout::Driving) rebuild_keeping_fingers();
+}
+
+void TouchControls::rebuild_keeping_fingers() {
+    const std::vector<Widget> before = std::move(widgets_);
     build_layout();
-    std::erase_if(fingers_, [&](const Finger& f) { return f.widget >= int(widgets_.size()); });
+    std::erase_if(fingers_, [&](Finger& f) {
+        if (f.widget < 0) return false; // (looking around)
+        const Widget& was = before[size_t(f.widget)];
+        const auto same = std::find_if(widgets_.begin(), widgets_.end(), [&](const Widget& w) {
+            return std::string_view(w.key) == was.key && w.kind == was.kind && w.button == was.button && w.action == was.action;
+        });
+        f.widget = int(same - widgets_.begin());
+        return same == widgets_.end();
+    });
 }
 
 void TouchControls::set_menu_top_row(bool shown) {
@@ -418,6 +434,22 @@ void TouchControls::build_layout() {
             w.extra = extra_control_;
             add(w, "drive.extra");
         }
+        // Ours: the racing line's and the ghost's buttons (set_switches) at the edge over the steering, one under the
+        // other, the first a little under the race display's corner, or higher where the steering buttons are too
+        // large for two under that. One alone takes the first place.
+        const float br = 20 * s, below = 2 * br * kHitScale + kGap / 2;
+        const float lowest = mB - 96 * s - br * kHitScale - below; // (two of them over the steering buttons)
+        float sw_y = std::max(mT + br, std::min(mT + 56, lowest));
+        const auto add_switch = [&](TouchAction act, const char* key, bool off) {
+            Widget w = button(mL + br, sw_y, br, PadButton::Start, "");
+            w.kind = Widget::Kind::Action;
+            w.action = act;
+            w.off = off;
+            add(w, key);
+            sw_y += below;
+        };
+        if (switches_.line) add_switch(TouchAction::Line, "drive.line", switches_.line_off);
+        if (switches_.ghost) add_switch(TouchAction::Ghost, "drive.ghost", switches_.ghost_off);
     } else if (layout_ == TouchLayout::Photo) {
         // The left stick where the menus' D-pad sits, UP / DOWN where the driving layout's shift
         // buttons do (the right thumb), SAVE and BACK along the top.
@@ -612,7 +644,12 @@ TouchRect TouchControls::safe_area() const {
     TouchRect full{0, 0, W, H};
     if (!visible()) return full;
     float left = 0, right = W, top = 0;
-    for (const TouchRect& b : control_bounds()) {
+    for (const Widget& w : widgets_) {
+        if (w.kind == Widget::Kind::Steering || w.hidden) continue;
+        const TouchRect b = drawn_bounds(w);
+        // The ghost's and the line's buttons under the top corners: what is drawn there keeps clear of them by
+        // control_bounds, and they take nothing from the rest of the area.
+        if ((w.action == TouchAction::Ghost || w.action == TouchAction::Line) && b.y + b.h / 2 < H / 2) continue;
         float x0 = b.x, x1 = b.x + b.w, y0 = b.y, y1 = b.y + b.h;
         float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
         if (cy < H * 0.25f) top = std::max(top, y1);

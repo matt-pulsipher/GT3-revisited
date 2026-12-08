@@ -244,7 +244,7 @@ public:
     // The driver's eye in the car model's frame (x right, y up, z back, from the body origin):
     // where a custom camera's offset is measured from.
     render::Vec3 driver_eye() const { return point_[0] * -1.0f; }
-    // The followed car's bonnet-camera mounts (race/hood_camera.h): a Mount::Hood custom
+    // The followed car's bonnet-camera mounts and roof seat (race/hood_camera.h): a Mount::Hood or Mount::Roof custom
     // camera's seat. Rebound by the screen when the camera's car changes.
     void set_hood_profile(const HoodCameraProfile& p) { hood_profile_ = p, last_cut_.reset(); }
     const HoodCameraProfile& hood_profile() const { return hood_profile_; }

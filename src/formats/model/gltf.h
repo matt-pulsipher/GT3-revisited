@@ -11,6 +11,9 @@
 // Y. The origin should be the wheelbase midpoint on the ground, like GT3's
 // own car models.
 //
+// A material with export_glb's draw state (its "gt3r" extras, docs/formats/gltf.md) is drawn with that state
+// exactly; KHR_materials_unlit makes a primitive unlit (vertex colours only).
+//
 // Materials are recognised by name (case-insensitive substring):
 //   paint, body        car paint: takes the chosen paint colour, reflective
 //   glass, window      tinted glass (alpha blended when its alpha < 1), reflective
@@ -19,9 +22,11 @@
 //   head, lamp, light  lamps: self-lit
 //   anything else      lit with its base colour (trim, tyres, grille...)
 
+#include "formats/json.h"
 #include "scene/model.h"
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -31,6 +36,10 @@ namespace gt3r {
 namespace texture_pack {
 class Pack;
 }
+namespace gtm1 {
+class MovingParts;
+struct ClutSet;
+} // namespace gtm1
 
 struct GlbOptions {
     std::optional<std::array<float, 3>> paint; // replaces the paint materials' colour (0..1)
@@ -42,11 +51,43 @@ struct GlbOptions {
     const texture_pack::Pack* livery = nullptr;
     // The paint colour the pictures were painted over (the livery's paint; unset: the materials' own).
     std::optional<std::array<float, 3>> livery_paint;
+    // The layer of a file of several (export_glb_layers) whose nodes are loaded; empty: the nodes outside any layer
+    // and the "scenery" layer (a course's other layers, such as the road reflection, are not part of its scenery).
+    std::string layer;
 };
 
 // Mesh "body" (all materials), plus "body_env" (reflection passes) when
 // enabled. Throws FormatError on malformed files.
 scene::Model load_glb(ByteSpan file, const GlbOptions& opt = {}, const std::string& name = {});
+
+// A file export_glb wrote, read back as the model it was written from (docs/formats/gltf.md): one mesh per mesh
+// node (its name, transform, LOD and GTM1 node), every primitive's draw state from its material, the vertex
+// colours' bytes as they are, the textures in the model's order with their sampling flags. Nodes and materials
+// without the exported state load with glTF's own fields. `layer`: the layer of a file of several (empty: the
+// nodes outside any layer). Throws FormatError on malformed files and when the layer is missing.
+// `surfaces` (when given) receives each primitive's glTF roughness, per mesh and primitive of the model.
+struct GlbSurface {
+    float roughness = 1;                                  // roughnessFactor
+    std::shared_ptr<const scene::Texture> roughness_map; // metallicRoughnessTexture (roughness in green), null for none
+};
+// `moving` (when given) receives the layer's moving parts (GlbLayer::moving), left out of the model; without it
+// they are in the model as they stand at the start, after its other meshes. `clut_sets` (when given) receives its
+// color animations (GlbLayer::clut_sets).
+// `native` (when given) receives the native data the layer was exported with (GlbLayer::native): the layer's, and
+// each material's that has one, which its primitives' scene::Primitive::recipe indexes.
+struct GlbNative {
+    json::Value layer;
+    std::vector<json::Value> recipes;
+};
+scene::Model load_glb_model(ByteSpan file, const std::string& layer = {}, u32 max_texture_dim = 8192,
+                            std::vector<std::vector<GlbSurface>>* surfaces = nullptr, gtm1::MovingParts* moving = nullptr,
+                            std::vector<gtm1::ClutSet>* clut_sets = nullptr, GlbNative* native = nullptr);
+
+// The data export_glb_layers carried as it is (GlbBlob), by name, in its order.
+std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan file);
+
+// The layers of a file export_glb_layers wrote, in its order (empty for a file of one model).
+std::vector<std::string> glb_layers(ByteSpan file);
 
 // A texture a livery can cover, as its template shows it: the picture a primitive's material draws in `paint`
 // (unset: the materials' own base colours), and where the body uses it.

@@ -219,6 +219,55 @@ void GsMemory::upload(u32 dbp, u32 dbw, u32 dpsm, u32 w, u32 h, ByteSpan src) {
     }
 }
 
+void GsMemory::write_texel(u32 bp, u32 bw, u32 psm, u32 x, u32 y, u32 v) {
+    u8* m = mem_.get();
+    auto touch = [&](u32 block) {
+        if (block >= kBlocks) throw FormatError("texel past GS memory");
+        if (!written_[block]) {
+            std::memset(m + size_t(block) * 256, 0, 256);
+            written_[block] = 1;
+        }
+    };
+    auto word = [&](u32 a, u32 mask, u32 bits) {
+        touch(a >> 6);
+        u32 w;
+        std::memcpy(&w, m + size_t(a) * 4, 4);
+        w = (w & ~mask) | (bits & mask);
+        std::memcpy(m + size_t(a) * 4, &w, 4);
+    };
+    switch (psm) {
+    case 0x00: word(addr32(bp, bw, x, y), 0xFFFFFFFFu, v); break;
+    case 0x01: word(addr32(bp, bw, x, y), 0x00FFFFFFu, v); break;
+    case 0x1B: word(addr32(bp, bw, x, y), 0xFF000000u, v << 24); break;
+    case 0x24: word(addr32(bp, bw, x, y), 0x0F000000u, v << 24); break;
+    case 0x2C: word(addr32(bp, bw, x, y), 0xF0000000u, v << 28); break;
+    case 0x02:
+    case 0x0A: {
+        const u32 a = addr16(bp, bw, x, y);
+        touch(a >> 7);
+        const u16 h = u16(v);
+        std::memcpy(m + size_t(a) * 2, &h, 2);
+        break;
+    }
+    case 0x13: {
+        const u32 a = addr8(bp, bw, x, y);
+        touch(a >> 8);
+        m[a] = u8(v);
+        break;
+    }
+    case 0x14: {
+        const u32 a = addr4(bp, bw, x, y);
+        touch(a >> 9);
+        u8& b = m[a >> 1];
+        b = (a & 1) ? u8((b & 0x0F) | ((v & 0xF) << 4)) : u8((b & 0xF0) | (v & 0xF));
+        break;
+    }
+    default: throw FormatError("unsupported texel PSM");
+    }
+}
+
+u32 GsMemory::word_of(u32 bp, u32 bw, u32 x, u32 y) { return addr32(bp, bw, x, y); }
+
 u32 GsMemory::block_of(u32 bp, u32 bw, u32 psm, u32 x, u32 y) {
     switch (psm) {
     case 0x00:

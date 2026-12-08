@@ -50,10 +50,12 @@ Course load_course(ByteSpan data);
 // Merges the selected GTM1 blocks and overlays into one model. `clut_sets` (when given)
 // receives the texture sets with CLUT animations, `first` indexing the merged model's textures.
 // `animated` (when given) receives each block's nodes the +0x3C animators move, left out of the
-// model (texture indices: the merged model's).
+// model (texture indices: the merged model's). `recipes` (when given) receives each primitive's native source
+// (scene::Primitive::recipe indexes it).
 scene::Model build_course_model(ByteSpan data, const CourseModelOptions& opt = {}, const std::string& name = {},
                                 std::vector<gtm1::ClutSet>* clut_sets = nullptr,
-                                std::vector<gtm1::AnimatedNodes>* animated = nullptr);
+                                std::vector<gtm1::AnimatedNodes>* animated = nullptr,
+                                std::vector<gtm1::PacketRecipe>* recipes = nullptr);
 
 // The licence course line (slot 27) on its own: a 0.4 m wide ribbon about 0.1 m above the
 // road along the test's section, untextured, pre-lit, coloured per dash (blue, grey, red and

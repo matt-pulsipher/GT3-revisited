@@ -357,7 +357,7 @@ is off controllers by default (under `gt3` the menu pad's R3 looks back in a
 race); bind it under the race controls in **Settings → Controls** if wanted. In time
 trials, free runs, machine tests and licence tests the controller's own Select (the
 menu pad's: Back / Select, Tab on the keyboard) shows or hides the ghost, as in the
-original.
+original; so does the [touch controls](#touch-controls-phones-and-tablets)' ghost button (ours).
 
 **Look around** (ours): the stick's direction is where the view
 turns (right: 90° right, pulled back: behind, pushed up: ahead), eased there
@@ -392,17 +392,18 @@ left stick moves the rear-view mirror, the wheel, a pinch or L2 / R2 size it.
 The panel's first row is the Anchor, what the camera hangs off: **Follows the
 car** (trails its turns, level, like the chase view), **Fixed to the car**
 (pitches and rolls with it), **Hood** (a seat on the hood that comes from the
-car body's own shape, so it lands on the bodywork of any car) or **Driver's
-seat** (at the driver's eye). On the Hood and the Driver's seat, the Fore/aft,
+car body's own shape, so it lands on the bodywork of any car), **Roof** (a seat
+just over the roof behind the windshield, found the same way) or **Driver's
+seat** (at the driver's eye). On the Hood, the Roof and the Driver's seat, the Fore/aft,
 Sideways and Height sliders nudge the seat (Sideways at 0 is dead center) and
 drags on the picture only aim the view. **Body roll** is how much the view
 rolls with the car's body roll in corners, 0% keeping the horizon level; while
 it is selected the frozen car rocks so its effect shows (following the car is
 always level). **Tilt** is a fixed tilt of the view. **Your car: Shown** draws
 the car but fades it out while a camera on or in the car looks back across it,
-and back in after; Hidden gives GT3's floating in-car look. **Reset** puts the
+and back in after (not on the Roof, which looks back over the roof); Hidden gives GT3's floating in-car look. **Reset** puts the
 camera back where its anchor starts (the chase view, over the roof, the hood's
-center seat, the driver's eye); Reset rotation turns it straight along the car
+center seat, the roof's seat, the driver's eye); Reset rotation turns it straight along the car
 and takes out its tilt, keeping how far it looks up or down; Undo changes goes
 back to how it was when the editor opened.
 
@@ -632,12 +633,20 @@ Each changed control is one `[touch]` key, `drive.<control>` or
 
 | Layout | Controls |
 |---|---|
-| `drive.` | `gas`, `brake`, `up`, `down`, `handbrake`, `reverse`, `pause`, `camera`, `steer` (the steering buttons), `music` (Previous / Next song), `extra` (an app's extra button, below) |
+| `drive.` | `gas`, `brake`, `up`, `down`, `handbrake`, `reverse`, `pause`, `camera`, `steer` (the steering buttons), `music` (Previous / Next song), `extra` (an app's extra button, below), `ghost`, `line` (the ghost and racing line buttons, below) |
 | `menu.` | `dpad`, `buttons` (Cross, Circle, Square, Triangle), `l1`, `r1`, `select`, `start` |
 
 An app built on the engine may add one button of its own to the driving layout, above shift down
 (`TouchControls::set_extra_button`): held, it holds one of the app's extra controls
 (`input/extra_controls.h`) on player 1's pads, as a binding of that control does. GT3 has none.
+
+Two more buttons of the driving layout show or hide the ghost and the racing line, each there only
+while the run has one (`Screen::touch_switches`, `TouchControls::set_switches`). They sit at the
+screen's edge over the steering, the line's above the ghost's; one alone takes the upper place. Each
+is gray while what it switches is hidden. A finger sliding onto one presses nothing. GT3 has the
+ghost's, in time trials, free runs, machine tests and license tests once there is a ghost;
+its license tests' course line has no switch. An app reads them with
+`TouchControls::action_pressed` (`TouchAction::Ghost`, `TouchAction::Line`).
 
 The value is `[left|center|right <x> top|bottom <y>] [size <s>] [hidden|shown]`
 (`shown`: the song buttons, which are hidden by default, shown):

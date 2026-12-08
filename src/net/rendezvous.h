@@ -171,5 +171,9 @@ std::string make_code(u64 random);
 bool valid_code(const std::string& code);
 std::string normalize_code(const std::string& text); // upper case, spaces and dashes removed
 std::string format_code(const std::string& code);    // "ABCD-EFGH" (other text unchanged)
+// What a Discord join secret carries (app/presence.h): the session code and the relay server,
+// "ABCD2345|relay.example.org:7650". parse_join_secret: false for anything else.
+std::string join_secret(const std::string& server, const std::string& code);
+bool parse_join_secret(const std::string& secret, std::string& server, std::string& code);
 
 } // namespace gt3r::net

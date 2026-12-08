@@ -70,6 +70,20 @@ inline constexpr MenuTint kGreen{{23, 76, 57}, {101, 211, 151}};
 inline constexpr MenuTint kMuted{{32, 43, 61}, {94, 117, 150}};
 } // namespace lobby_tint
 
+// A session the app was started to open (`--host`, `--join <code>`; a Join from Discord): the next lobby to reach its start page opens it,
+// once, as if the player had chosen Create session (Host (IP) when no relay server is set) or Join with a code.
+// A host's session code goes to standard output and the log ("Session code: ABCD-EFGH") once the relay gives it.
+struct LaunchSession {
+    enum class Kind { None, Host, Join };
+    Kind kind = Kind::None;
+    std::string code;   // Join
+    std::string server; // Join: through this relay server for this session only ("" : the player's own)
+};
+// Reads `--host` or `--join <code>` at args[i] (i moves past the code); false: neither (or --join without a code).
+bool read_launch_session(const std::vector<std::string>& args, size_t& i, LaunchSession& out);
+void request_launch_session(LaunchSession s);
+bool launch_session_requested();
+
 // How OnlineLobby::draw_row draws a row: its highlight's tint, as a button of a tint, "-" "+" for its arrows.
 struct LobbyRowLook {
     const MenuTint* tint = &lobby_tint::kRed;
@@ -201,6 +215,9 @@ protected:
     virtual void render_overlay(Ui&) {}
     // Kept with the lobby's own settings (remember).
     virtual void remember_side(IniDocument&) {}
+    // Joining from Discord (each game's Discord status; the default: none): the secret of a Join clicked or an invite
+    // accepted on this computer (net::join_secret's), once.
+    virtual std::optional<std::string> take_discord_join() { return std::nullopt; }
 
     // ---- What the lobby gives the side.
 
@@ -262,6 +279,17 @@ private:
         int id = 0; // the side's
     };
 
+    void open_launch_session();
+    void announce_session();
+    // A Join from Discord that would leave this session: asked over every page.
+    struct DiscordPrompt {
+        std::string server, code;
+    };
+    void discord_frame();
+    void update_discord_prompt(MenuInput& m);
+    void render_discord_prompt(Ui& ui);
+    void join_through(const std::string& server, const std::string& code); // another relay server, the player's own kept
+
     void update_start(MenuInput& m);
     void start_action(int row, bool circle);
     int start_row_count(const std::vector<LobbyRow>& extra) const { return kServer + 1 + int(extra.size()) + 1; }
@@ -296,6 +324,8 @@ private:
     SDL_Window* text_window_ = nullptr; // where text is typed (begin_edit)
     std::string status_;
     bool status_bad_ = false;
+    bool announce_ = false; // a launch's host: print the session code once it is known
+    std::optional<DiscordPrompt> discord_;
 };
 
 template <class Act>

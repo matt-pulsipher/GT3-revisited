@@ -120,6 +120,7 @@ struct Draw {
     //     0x00FFFFFF = alpha-only pass (course shadow masks that only feed the
     //     sheen weighting), 0xFF000000 = colour-only (decals keep the alpha).
     u8 alpha_mode = 0x44;
+    u8 alpha_fix = 0; // op 0x20's second byte: ALPHA.FIX
     u32 fb_mask = 0;
     //   ops 0x36 f / 0x37 vec4: reflection row C0 (f -> (f, f, f, 1)); 0x32 f / 0x33 vec4:
     //   row C1 (f -> (f, f, f, 0)). Reflection (env-normal) packets are weighted per vertex
@@ -218,6 +219,13 @@ struct DecodedPacket {
     bool rgb_2x = false;
 };
 
+// A texture set table's empty slot (Gtm1::texset_tables).
+inline constexpr u32 kNoTexset = 0xFFFFFFFFu;
+
+// The operand bytes after node program op `op`: -1 for ops whose operands vary (0x00 end, 0x06, 0x07, 0x08, 0x09,
+// 0x0A), -2 for an op no model has.
+int fixed_operand_bytes(u8 op);
+
 class Gtm1 {
 public:
     static bool is_gtm1(ByteSpan data);
@@ -247,6 +255,7 @@ public:
         float start = 0;  // the value at reset (type 5: its initial phase)
         u16 first = 0, end = 0; // type 5: chunk numbers first..end-1
         std::vector<u32> targets;
+        bool operator==(const Animator&) const = default;
     };
     std::vector<Animator> animators;
     // +0x40 skeleton of a skinned model (see SkinWeights): model space -> bone space; empty otherwise.
@@ -282,6 +291,8 @@ struct ComputedPaint;
 class BuildCache; // formats/model/build_cache.h
 class SharedBuilds;
 
+struct PacketRecipe;
+
 struct Options {
     RunParams run;
     int node = -1;            // -1 = every node
@@ -316,7 +327,8 @@ struct Options {
     // textured packets: texels that fail it become transparent cut-outs
     // (kAlphaTest, on a derived copy of the texture with binary alpha). Car
     // bodies rely on this for wheel arches and grilles (texel alpha 0 = hole,
-    // otherwise >= 0x21 = reflectivity).
+    // otherwise >= 0x21 = reflectivity). Blended packets whose failing texels
+    // write no depth (soft_cutout_ref) get kAlphaTest | kAlphaFailBlend.
     bool program_alpha_test = false;
     // Car reflection passes (environment-map packets drawn with ALPHA 0x58 =
     // Cs*Ad + Cd): the game weights the reflection by the frame buffer alpha
@@ -387,6 +399,76 @@ struct Options {
     // (scene::Primitive::fog_own); without it every draw fogs to the scene's colour (and the road
     // sheen to black, as its program sets).
     bool node_fog = false;
+    // Receives the native source of every primitive built from a packet (scene::Primitive::recipe indexes it).
+    std::vector<PacketRecipe>* recipes = nullptr;
+};
+
+// A primitive's native source: the draw (its chunk, texture set and render state) and the packet of the chunk.
+struct PacketRecipe {
+    Draw draw;
+    u32 packet = 0;
+    bool operator==(const PacketRecipe&) const = default;
+};
+
+// A model's moving parts as data (the +0x3C animators and the draws they move, docs/formats/gltf.md
+// "Moving parts"): what a file other than a GTM1 block carries, played as the game plays them. Each
+// draw of a moving node takes one animator's value: a spin turns it (ops 0x14 / 0x15 / 0x16, the last
+// turn before the draw), a flip-book picks the chunk it draws (op 0x05), a wave picks a chunk of its
+// range and the weight of its second key frame (ops 0x34, 0x35); a draw no animator moves is fixed.
+// meshes() gives what AnimatedNodes::meshes() gives for the same animator values.
+class MovingParts {
+public:
+    struct Animator {
+        u16 type = 0;           // as Gtm1::Animator: 2 / 3 / 4 a spin about X / Y / Z (degrees), 5 a
+                                // flip-book (a chunk number), 7 a wave (a phase); 1 and 6 move nothing
+        float speed = 0;        // per second
+        float start = 0;        // the value at reset
+        u16 first = 0, end = 0; // flip-book: chunk numbers first..end-1
+        bool operator==(const Animator&) const = default;
+    };
+    // A chunk as a draw state draws it, in the chunk's own space: key frames 0 and 1.
+    struct Piece {
+        std::vector<scene::Vertex> key0, key1;
+        std::vector<u32> indices;                 // into key0 / key1
+        std::vector<scene::Primitive> primitives; // first_index into indices
+    };
+    struct Draw {
+        int animator = -1;      // -1: fixed
+        Matrix matrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; // a spin's: the one it turns
+        bool has_matrix = false; // the vertices are placed by `matrix` (their normals made unit length)
+        float morph = 0;        // a fixed draw's weight of key frame 1
+        u32 base = 0;           // a flip-book's: the chunk number of pieces[0]
+        std::vector<Piece> pieces; // fixed and spin: one; flip-book: chunk numbers base, base + 1...
+                                   // (empty: draws nothing); wave: the chunks of its range
+    };
+    struct Node {
+        u32 node = 0; // the GTM1 node
+        int lod = 0;
+        std::vector<Draw> draws;
+    };
+    std::vector<Animator> animators;
+    std::vector<Node> nodes;
+
+    bool empty() const { return nodes.empty(); }
+    // The animators' start values; advances them by `seconds` (as AnimatedNodes).
+    void reset();
+    void update(float seconds);
+    // The animators' values and what each writes now (a spin's angle and a wave's phase as f32 bits, a
+    // flip-book's chunk number).
+    struct State {
+        std::vector<float> values;
+        std::vector<u32> outputs;
+    };
+    State state() const { return {values_, outputs_}; }
+    void set_state(const State& s) { values_ = s.values, outputs_ = s.outputs; }
+    // The nodes as drawn now: one mesh per node ("node<N>"), in model space.
+    std::vector<scene::Mesh> meshes() const;
+    // Adds `base` to the pieces' texture indices.
+    void rebase_textures(int base);
+
+private:
+    std::vector<float> values_;
+    std::vector<u32> outputs_;
 };
 
 // The nodes the +0x3C animators move (flags, spinning parts, flip-book crowds and screens;
@@ -419,6 +501,9 @@ public:
     std::vector<scene::Mesh> meshes() const;
     // Adds `base` to the parts' texture indices (their model's textures appended to others).
     void rebase_textures(int base);
+    // The same nodes as data, at the animators' start values (throws FormatError for a draw two
+    // animators move, which no disc model has).
+    MovingParts moving_parts() const;
 
 private:
     friend scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& name);
@@ -480,6 +565,11 @@ private:
     std::vector<Entry> draws_;
     int lod_ = 0;
 };
+
+// A blended draw (ALPHA 0x44) with depth writes, the alpha test GREATER / GEQUAL and AFAIL RGB_ONLY:
+// the texels that pass write depth, the failing ones only blend their colour. Returns the "fails at alpha
+// <= ref" threshold (0..1), or -1 for any other draw and when nothing fails (`lowest_alpha`, 0..255).
+float soft_cutout_ref(const Draw& d, u32 lowest_alpha);
 
 // Turns a parsed GTM1 block into a scene::Model: one Mesh per node that draws
 // something (named "node<N>"), matrices baked into the vertices, triangle

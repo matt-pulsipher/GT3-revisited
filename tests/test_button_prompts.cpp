@@ -6,6 +6,9 @@
 #include "app/ui.h"
 #include "app/ui_font.h"
 
+#include <cmath>
+#include <optional>
+
 using namespace gt3r;
 
 namespace {
@@ -43,6 +46,51 @@ TEST(button_prompts_expand) {
     CHECK(Ui::expand_prompts("{Select|Delete}: clear") == "Delete: clear"); // no readable keycap: its name
     CHECK(Ui::expand_prompts("{Cross|Return}: OK") == g(0x242E) + ": OK");
     Ui::set_prompts(names());
+}
+
+// Letters the embedded fonts lack come from the app's font while it has one, and draw as '?' without.
+TEST(ui_font_borrowed_letters) {
+    if (!ui_font::available()) SKIP("UI fonts not embedded");
+    const float em = Ui::kBodyEm;
+    const std::string ka = "\xE3\x82\xAB", star = "\xE2\x98\x86"; // U+30AB, U+2606
+    const auto width = [&](const std::string& s) { return ui_font::width(FontFace::Body, em, s); };
+    ui_font::set_borrowed_font({});
+    CHECK(!ui_font::can_draw("GT-R " + ka) && ui_font::can_draw("Citro\xC3\xABn '02") && width(ka) == width("?"));
+    CHECK(ui_font::can_draw("\xEF\xBC\xA7\xEF\xBD\xA5") && width("\xEF\xBC\xA7") == width("G")); // (full-width G, U+FF65: plain)
+    int asked = 0;
+    ui_font::set_borrowed_font([&](u32 cp) -> std::optional<ui_font::BorrowedGlyph> {
+        ++asked;
+        if (cp != 0x30AB) return std::nullopt;
+        return ui_font::BorrowedGlyph{22, 22, std::vector<u8>(22 * 22, 255)};
+    });
+    CHECK(ui_font::can_draw("GT-R " + ka) && !ui_font::can_draw(star) && asked == 2);
+    CHECK(std::fabs(width(ka + ka) - 2 * em) < 1e-3f && std::fabs(width("A" + ka) - width("A") - em) < 1e-3f);
+    CHECK(width(star) == width("?") && asked == 2);                 // (each asked for once)
+    CHECK(ui_font::can_draw("Citro\xC3\xABn") && asked == 2);       // (an embedded letter never)
+    ui_font::set_borrowed_font([](u32) { return std::optional(ui_font::BorrowedGlyph{22, 22, std::vector<u8>(3)}); });
+    CHECK(!ui_font::can_draw(ka)); // (a picture of the wrong size)
+    ui_font::set_borrowed_font({});
+    CHECK(!ui_font::can_draw(ka));
+}
+
+// A borrowed letter at another size: a bar keeps its place and its weight, and its edge stays about a pixel wide.
+TEST(ui_font_borrowed_letter_sizes) {
+    ui_font::BorrowedGlyph g{16, 16, std::vector<u8>(16 * 16, 0)};
+    for (int y = 0; y < 16; ++y)
+        for (int x = 6; x < 10; ++x) g.alpha[size_t(y * 16 + x)] = 255;
+    CHECK(ui_font::resize_glyph(g, 16, 16) == g.alpha);
+    for (int size : {8, 11, 24, 48, 64}) {
+        const std::vector<u8> r = ui_font::resize_glyph(g, size, size);
+        CHECK(int(r.size()) == size * size);
+        float sum = 0, at = 0;
+        int partial = 0;
+        for (int x = 0; x < size; ++x) {
+            const float v = float(r[size_t(size / 2 * size + x)]) / 255;
+            sum += v, at += v * (float(x) + 0.5f), partial += v > 0.02f && v < 0.98f;
+        }
+        CHECK(std::fabs(sum / float(size) - 0.25f) < 0.03f && std::fabs(at / sum / float(size) - 0.5f) < 0.01f && partial <= 4);
+    }
+    CHECK(ui_font::resize_glyph({16, 16, {}}, 4, 4) == std::vector<u8>(16, 0)); // (a blank)
 }
 
 TEST(button_prompts_glyph_text) {

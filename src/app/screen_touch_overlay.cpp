@@ -10,6 +10,7 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <vector>
 
 namespace gt3r {
 
@@ -102,6 +103,64 @@ void body(Ui& ui, const Widget& w, float a, float radius) {
     ui.frame_round(x, y, bw, bh, rad, 1.2f, with_alpha(w.active ? kHot : kRim, a * (w.active ? 1.0f : 0.7f)));
 }
 
+// The ghost's and the racing line's symbols, in units of a button of radius 50 around (0, 0), each made
+// without overlaps: they are see-through.
+struct Symbol {
+    float x, y, k; // the button's middle and the size of a unit
+    std::vector<SDL_Vertex> v;
+
+    void quad(SDL_FPoint a, SDL_FPoint b, SDL_FPoint c, SDL_FPoint d, SDL_FColor col) {
+        for (const SDL_FPoint& p : {a, b, c, a, c, d}) v.push_back({{x + p.x * k, y + p.y * k}, col, {0, 0}});
+    }
+    // A curve `t` thick, whole or (`dash` > 0) in dashes with gaps between.
+    void curve(const SDL_FPoint (&p)[4], float t, SDL_FColor col, float dash = 0, float gap = 0) {
+        constexpr int kSteps = 96;
+        float run = 0;
+        SDL_FPoint at{}, l{}, r{};
+        for (int i = 0; i <= kSteps; ++i) {
+            const float u = float(i) / kSteps, w = 1 - u;
+            const float b[4] = {w * w * w, 3 * w * w * u, 3 * w * u * u, u * u * u}, d[3] = {w * w, 2 * w * u, u * u};
+            SDL_FPoint q{}, g{};
+            for (int n = 0; n < 4; ++n) q.x += b[n] * p[n].x, q.y += b[n] * p[n].y;
+            for (int n = 0; n < 3; ++n) g.x += d[n] * (p[n + 1].x - p[n].x), g.y += d[n] * (p[n + 1].y - p[n].y);
+            const float len = std::max(std::hypot(g.x, g.y), 1e-4f), nx = -g.y / len * t / 2, ny = g.x / len * t / 2;
+            const SDL_FPoint l1{q.x + nx, q.y + ny}, r1{q.x - nx, q.y - ny};
+            if (i > 0) {
+                if (dash <= 0 || std::fmod(run, dash + gap) < dash) quad(l, l1, r1, r, col);
+                run += std::hypot(q.x - at.x, q.y - at.y);
+            }
+            at = q, l = l1, r = r1;
+        }
+    }
+    // A round head, two eyes and a ragged hem; in columns, each from its top to its hem past the eye in it.
+    void ghost(SDL_FColor col) {
+        constexpr float kHalf = 21, kHead = -5, kStep = 0.5f;
+        const auto top = [](float px) { return kHead - std::sqrt(std::max(0.0f, kHalf * kHalf - px * px)); };
+        const auto hem = [](float px) { return 18 + std::fabs(std::fmod(px + kHalf, 14.0f) - 7); };
+        const auto eye = [](float px) { // half its height here
+            const float e = (std::fabs(px) - 8) / 5;
+            return 6 * std::sqrt(std::max(0.0f, 1 - e * e));
+        };
+        for (float x0 = -kHalf; x0 < kHalf; x0 += kStep) {
+            const float x1 = x0 + kStep, a = eye(x0), b = eye(x1);
+            if (a <= 0 && b <= 0) {
+                quad({x0, top(x0)}, {x1, top(x1)}, {x1, hem(x1)}, {x0, hem(x0)}, col);
+                continue;
+            }
+            quad({x0, top(x0)}, {x1, top(x1)}, {x1, kHead - b}, {x0, kHead - a}, col);
+            quad({x0, kHead + a}, {x1, kHead + b}, {x1, hem(x1)}, {x0, hem(x0)}, col);
+        }
+    }
+    // A bend's two edges and the dashed line through it.
+    void line(SDL_FColor col) {
+        SDL_FColor edge = col;
+        edge.a *= 0.6f;
+        curve({{-25, 27}, {-25, -8}, {-8, -25}, {27, -25}}, 4, edge);
+        curve({{11, 27}, {11, 15}, {15, 11}, {27, 11}}, 4, edge);
+        curve({{-10, 32}, {-7, 11}, {11, -7}, {32, -10}}, 6, col, 10, 6);
+    }
+};
+
 void draw_controls(Ui& ui, const TouchControls& controls, float ox, float oy) {
     SDL_Renderer* r = ui.renderer();
     const TouchConfig& cfg = controls.config();
@@ -139,6 +198,17 @@ void draw_controls(Ui& ui, const TouchControls& controls, float ox, float oy) {
             break;
         }
         case Widget::Kind::Action: {
+            if (w.action == TouchAction::Ghost || w.action == TouchAction::Line) { // ours: gray while it is hidden
+                const bool gray = w.off && !w.active;
+                body(ui, w, gray ? a * 0.6f : a, w.w);
+                Symbol s{w.x, w.y, w.w / 50, {}};
+                const Color c = gray ? with_alpha({125, 128, 134}, ink * 0.8f) : fg;
+                const SDL_FColor col{c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f};
+                if (w.action == TouchAction::Ghost) s.ghost(col);
+                else s.line(col);
+                SDL_RenderGeometry(r, nullptr, s.v.data(), int(s.v.size()), nullptr, 0);
+                break;
+            }
             if (w.action != TouchAction::PreviousSong && w.action != TouchAction::NextSong) {
                 // Photo mode's: the roll, MENU and the camera menu's rows labelled; the crosshair's
                 // focus button is the screen's own drawing.

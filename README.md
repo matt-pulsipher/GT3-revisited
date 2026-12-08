@@ -479,6 +479,17 @@ It's off until you turn on **Show what you're playing** under Settings → Gener
   nothing when Discord is closed, and nothing over the internet itself.
 - Windows, macOS and Linux (including Discord's Flatpak and Snap packages).
   Phones and Meta Quest headsets don't have it.
+- **Show the join code** (`[discord] join_code = on`) adds the session code
+  to the status while you're in an online battle through a relay server
+  ("Hosting · Code ABCD-2345"), so friends can join you with it. It's off
+  until you turn it on, since anyone who can see your profile can read it.
+- In an online battle through a relay server, your profile gets Discord's
+  **Join** button, and you can invite friends from a Discord chat (the **+**
+  next to the message box). Anyone who can see your status can join, as anyone
+  with the code can. When you click Join (or accept an invite), GT3 Revisited
+  opens Online battle from the main menus and joins through your friend's relay
+  server. If you're already in another session, it asks you first. If the game
+  isn't running, Discord starts it (once it has run with the status on).
 - `[discord] app_id` shows the status as another Discord application.
 
 ### Mods
@@ -579,13 +590,17 @@ read [CONTRIBUTING](CONTRIBUTING.md) before sending changes.
 ### Command line
 
 ```text
-gt3r [disc.iso] [--hub] [--screen <id>] [--browse <vol path>] [--shot <out.png>]
+gt3r [disc.iso] [--hub] [--host | --join <code>] [--screen <id>] [--browse <vol path>] [--shot <out.png>]
      [--visible] [--headless] [--pace <n>|display|off]
      [--msaa <n>] [--render-scale <s>] [--no-gpu] [--gles] [--gles-driver] [--help]
 ```
 
 - `--help` lists the options, every screen id and the testing variables (`GT3R_*`).
 - `--hub` starts in Developer options (or set `start = hub` under `[app]`).
+- `--host` starts in Online battle with a session created, and prints its code
+  (`Session code: ABCD-EFGH`) when the relay server gives it. With no relay server set,
+  it hosts by address and prints the port and LAN addresses instead.
+- `--join <code>` starts in Online battle joining the session with that code.
 - `--screen <id>` opens a screen: the main menu's `online`, `settings`,
   `mods`, `jukebox`, `quickrace`, `race` (time trial), `movies`,
   `database`, `saveeditor`, or a developer tool (`browser`, `gt3menu`, `cars`,

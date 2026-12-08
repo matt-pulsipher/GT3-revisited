@@ -686,8 +686,9 @@ void RaceScreen::update_drive(App& app, double dt) {
         look_around(app, camera_, pad);
     }
     // Runs with a ghost: the controller's own Select (the menu pad's) shows / hides it for the
-    // rest of the visit, as in the original (presentation §G11).
-    if ((whole_run_ghost() || lap_ghost()) && !replaying_ && !demo_ && m.pressed(PadButton::Select))
+    // rest of the visit, as in the original (presentation §G11); ours, the touch controls' ghost button too.
+    if ((whole_run_ghost() || lap_ghost()) && !replaying_ && !demo_ &&
+        (m.pressed(PadButton::Select) || app.touch().controls().action_pressed(TouchAction::Ghost)))
         ghost_shown_ = !ghost_shown_;
     if (own_race_pad && rpressed(PadButton::R3)) show_perf_ = !show_perf_;
 

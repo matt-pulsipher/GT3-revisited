@@ -37,6 +37,9 @@ int& failures();
 // tests that work on every region use any_region_disc().
 Disc* test_disc();
 Disc* any_region_disc();
+// The folder of the disc's NTSC-U course files: "courses/US/", or "courses/" on GT3's NTSC-J disc,
+// which keeps one set of courses there.
+std::string course_dir(Disc* disc);
 
 // This run's own folder: <temp>/gt3r-tests-<pid>-<random>, made as the run starts and removed
 // when it ends (kept, and its path printed, when GT3R_KEEP_TEST_TMP is set). The run also

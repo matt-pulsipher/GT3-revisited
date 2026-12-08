@@ -26,7 +26,8 @@ sim::Quat rolled(const sim::Quat& q, float a) {
 
 RaceScreen::RaceScreen(MenuLaunch l, CustomCamera edit, bool is_new) : RaceScreen(std::move(l)) {
     // Reset's places, by anchor: following the car, the chase view; fixed to it, over the roof;
-    // the hood's centred seat at 55 degrees, half its body roll; the driver's seat, the in-car view.
+    // the hood's centred seat at 55 degrees, half its body roll; the roof's seat aimed as the
+    // fixed anchor's roof view; the driver's seat, the in-car view.
     editor_ = std::make_unique<CameraEditor>(std::move(edit), is_new, [this](CustomCamera::Mount m) {
         const sim::VehicleSetup setup = vehicle_ ? vehicle_->setup() : sim::VehicleSetup{};
         CustomCamera c;
@@ -37,6 +38,12 @@ RaceScreen::RaceScreen(MenuLaunch l, CustomCamera edit, bool is_new) : RaceScree
             c.fov = 55;
             c.body_roll = 0.5f;
             break;
+        case CustomCamera::Mount::Roof: { // 0.9 m down at 10 m, as CameraMode::Roof
+            const CustomCamera roof = camera_.preset(CameraMode::Roof, setup);
+            c.offset = {};
+            c.pitch = roof.pitch, c.fov = roof.fov;
+            break;
+        }
         case CustomCamera::Mount::Incar: c = camera_.preset(CameraMode::Bumper, setup); break;
         case CustomCamera::Mount::Follow:
         default: c = camera_.preset(CameraMode::Chase, setup); break;
@@ -75,7 +82,7 @@ void RaceScreen::apply_editor_camera() {
 }
 
 void RaceScreen::update_camera_editor(App& app, double dt) {
-    switch (editor_->update(app, editor_scene(), dt)) {
+    switch (editor_->update(app.menu(), app.input().menu_pad(), editor_scene(), dt)) {
     case CameraEditor::Result::Save: {
         std::vector<CustomCamera> cams = load_custom_cameras(app.config());
         const CustomCamera& c = editor_->camera();

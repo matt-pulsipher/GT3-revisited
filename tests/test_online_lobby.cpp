@@ -4,6 +4,9 @@
 
 #include "app/online_lobby.h"
 #include "base/config.h"
+#include "net/session.h"
+
+#include <utility>
 
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_surface.h>
@@ -16,6 +19,8 @@ class TestSide : public OnlineLobby {
 public:
     IniDocument cfg;
     int saves = 0, start_actions = 0;
+    // Discord's side: a Join's secret, taken once.
+    std::optional<std::string> discord_join;
 
     TestSide() {
         set_courses({{"one", "Course One"}, {"two", "Course Two"}});
@@ -35,10 +40,12 @@ protected:
     Layout lobby_layout() const override { return {{}, {1}, {2, 3}}; }
     LobbyRow lobby_row(int id) override { return lobby_row_of(id, "Row " + std::to_string(id), "", true, false); }
     void row_action(int, int, bool) override {}
+    std::optional<std::string> take_discord_join() override { return std::exchange(discord_join, std::nullopt); }
 
 public:
     using OnlineLobby::course_label;
     using OnlineLobby::remember;
+    const std::string& code() const { return code_; }
 };
 
 } // namespace
@@ -74,4 +81,99 @@ TEST(online_lobby_remembers) {
     CHECK(side.cfg.get("online", "laps").value_or("") == "2");
     CHECK(side.cfg.get("online", "ghost_ms").value_or("") == "150");
     CHECK(side.cfg.get("online", "name").value_or("") == "Player");
+}
+
+TEST(online_lobby_launch_session) {
+    // --host and --join <code> among the arguments.
+    std::vector<std::string> args = {"disc.iso", "--join", "abcd-efgh", "--host", "--join"};
+    LaunchSession s;
+    size_t i = 0;
+    CHECK(!read_launch_session(args, i, s));
+    i = 1;
+    CHECK(read_launch_session(args, i, s));
+    CHECK(s.kind == LaunchSession::Kind::Join && s.code == "abcd-efgh" && i == 2);
+    i = 3;
+    CHECK(read_launch_session(args, i, s));
+    CHECK(s.kind == LaunchSession::Kind::Host && i == 3);
+    i = 4;
+    CHECK(!read_launch_session(args, i, s)); // --join without a code
+    // The next lobby takes a join once, with the code on its start page (whether the join gets through depends on the
+    // machine's network: not checked).
+    request_launch_session({LaunchSession::Kind::Join, "abcd-efgh", {}});
+    CHECK(launch_session_requested());
+    TestSide side;
+    MenuInput m;
+    side.lobby_update(m);
+    CHECK(!launch_session_requested());
+    CHECK(side.code() == "abcd-efgh");
+    CHECK(!net::online().active() || !net::online().is_host());
+    net::online().close();
+}
+
+namespace {
+
+// One frame of the lobby with `b` pressed (none: nothing).
+void lobby_frame(OnlineLobby& l, MenuInput& m, std::optional<PadButton> b = std::nullopt) {
+    PadState up;
+    m.update(up, 1.0 / 60);
+    if (b) {
+        PadState down;
+        down.buttons = u16(1u << unsigned(*b));
+        m.update(down, 1.0 / 60);
+    }
+    l.lobby_update(m);
+}
+
+} // namespace
+
+TEST(online_lobby_joins_from_discord) {
+    // A Join from Discord: the session through the friend's relay server, the player's own server kept.
+    net::online().close();
+    TestSide side;
+    MenuInput m;
+    side.cfg.set("online", "server", "mine.example.org");
+    side.discord_join = "ABCD2345|127.0.0.1:7650";
+    lobby_frame(side, m);
+    net::Session& ns = net::online();
+    if (!ns.active()) SKIP("no UDP sockets here");
+    CHECK(ns.session_code() == "ABCD2345" && ns.server_text() == "127.0.0.1:7650");
+    CHECK(side.page() == OnlineLobby::kPageLobby);
+    CHECK(side.cfg.get("online", "server").value_or("") != "127.0.0.1:7650");
+
+    // Another session's Join while in one: asked first; Circle stays.
+    side.discord_join = "EFGH2345|127.0.0.1:7650";
+    lobby_frame(side, m);
+    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    if (renderer) {
+        Ui ui(renderer);
+        side.lobby_render(ui);
+        CHECK(side.lobby_clickable(Ui::kWidth / 2 - 90, 116 + 86)); // the prompt's buttons, nothing behind it
+        CHECK(!side.lobby_clickable(30, 60));
+        SDL_DestroyRenderer(renderer);
+    }
+    if (surface) SDL_DestroySurface(surface);
+    lobby_frame(side, m, PadButton::Circle);
+    CHECK(ns.session_code() == "ABCD2345");
+    // Cross joins it.
+    side.discord_join = "EFGH2345|127.0.0.1:7650";
+    lobby_frame(side, m);
+    lobby_frame(side, m, PadButton::Cross);
+    CHECK(ns.session_code() == "EFGH2345");
+    // The same session again: nothing to ask.
+    side.discord_join = "EFGH-2345|127.0.0.1:7650";
+    lobby_frame(side, m);
+    lobby_frame(side, m, PadButton::Circle);
+    CHECK(ns.session_code() == "EFGH2345");
+    net::online().close();
+
+    // A Join from Discord taken in the menus: the next lobby's start page joins through the friend's relay server.
+    {
+        TestSide fresh;
+        request_launch_session({LaunchSession::Kind::Join, "abcd-2345", "127.0.0.1:7651"});
+        lobby_frame(fresh, m);
+        CHECK(fresh.page() == OnlineLobby::kPageLobby && ns.session_code() == "ABCD2345" && ns.server_text() == "127.0.0.1:7651");
+        CHECK(fresh.cfg.get("online", "server").value_or("") != "127.0.0.1:7651");
+        net::online().close();
+    }
 }

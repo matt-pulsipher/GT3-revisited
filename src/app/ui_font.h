@@ -4,9 +4,12 @@
 
 #include <SDL3/SDL_render.h>
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace gt3r {
 
@@ -18,6 +21,7 @@ enum class FontFace : u8 {
     Body,   // Barlow Semi Condensed Medium
     Title,  // Barlow Condensed SemiBold
     Prompt, // PromptFont (SIL OFL 1.1): controller and keyboard button glyphs, see prompt_glyph()
+    Borrowed, // the app's own letters, see set_borrowed_font(); not for draw() or width()
 };
 
 namespace ui_font {
@@ -34,6 +38,23 @@ std::string prompt_glyph(u32 cp);
 bool available();
 // False if PromptFont could not be parsed (prompt_glyph()s then draw as '?').
 bool prompts_available();
+
+// Letters the embedded fonts lack (kana, kanji, hangul), from a font of the app's own: a game's, read from its disc. Each is a
+// picture of the letter's whole cell, one em tall, drawn at the text's size with its middle on the capitals' and never kerned.
+struct BorrowedGlyph {
+    int width = 0, height = 0; // px
+    std::vector<u8> alpha;     // coverage, row by row; empty for a blank
+};
+// Asked once for each code point that is drawn or measured, when no embedded glyph has it; nullopt: it draws as
+// its plain form (full-width Latin, the Japanese middle dots) or as '?'.
+using BorrowedFont = std::function<std::optional<BorrowedGlyph>(u32 cp)>;
+// Null takes it away. From the thread that draws, as everything here.
+void set_borrowed_font(BorrowedFont font);
+// Whether every character of `s` (UTF-8) has a glyph, embedded or borrowed.
+bool can_draw(std::string_view s);
+// The coverage of a borrowed glyph at `w` x `h` px: enlarged with its edges kept sharp, or averaged down.
+std::vector<u8> resize_glyph(const BorrowedGlyph& g, int w, int h);
+
 // Advance width of `s` (UTF-8) at `em` units per em, including kerning.
 float width(FontFace f, float em, std::string_view s);
 // Height of a capital letter at `em`.

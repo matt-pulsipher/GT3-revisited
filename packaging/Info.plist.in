@@ -30,6 +30,18 @@
 	<true/>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Discord Join</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<!-- Discord starts the game for a Join through discord-<application id> (app/presence.h) -->
+				<string>discord-1570301497529344040</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

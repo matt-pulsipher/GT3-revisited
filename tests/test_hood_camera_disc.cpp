@@ -230,6 +230,30 @@ TEST(hood_camera_all_models_disc) {
                 std::printf("  hood framing: %s eye=(%.3f %.3f %.3f) body_y=%.3f..%.3f body_z=%.3f..%.3f\n",
                             entry->path.c_str(), camera.eye().x, camera.eye().y, camera.eye().z,
                             profile.bounds_min.y, profile.bounds_max.y, profile.bounds_min.z, profile.bounds_max.z);
+            // The roof seat: over the body, and its own bodywork in the lower half of a view aimed
+            // 15 degrees down (at the default 5 a short-nosed car's hood is under the picture: the
+            // Mini) where the bonnet sees its own (a body with a hood ahead; not Concept's Toyota
+            // Pod, a bubble). A flat body (Concept's unused au0010, a 415 m plane) has no roof.
+            if (profile.bounds_max.y - profile.bounds_min.y >= 0.3f) {
+                CHECK(profile.roof_valid);
+                const render::Vec3 r = profile.roof_eye;
+                CHECK(finite(r) && r.y > profile.bounds_min.y && r.y <= profile.bounds_max.y + kRoofClearance + 1e-4f);
+                CHECK(r.z >= profile.bounds_min.z && r.z <= profile.bounds_max.z);
+                CustomCamera rc = bonnet();
+                rc.mount = CustomCamera::Mount::Roof;
+                rc.pitch = -15;
+                rc.fov = 0.85f * (180.0f / 3.14159265f);
+                CameraRig roof;
+                roof.set_custom_cameras({rc});
+                roof.set_mode(CameraMode::Custom);
+                roof.set_hood_profile(profile);
+                roof.update(sim::VehicleState{}, setup, PadState{}, 1.0 / 60.0);
+                const bool seen = !visible || lower_view_has_body(body, roof, 0.13f, 16.0f / 9.0f);
+                CHECK(seen);
+                if (!seen)
+                    std::printf("  roof: %s eye=(%.3f %.3f %.3f) body_y=%.3f..%.3f body_z=%.3f..%.3f\n", entry->path.c_str(), r.x,
+                                r.y, r.z, profile.bounds_min.y, profile.bounds_max.y, profile.bounds_min.z, profile.bounds_max.z);
+            }
         } catch (const std::exception& e) {
             std::printf("  hood model exception: %s: %s\n", entry->path.c_str(), e.what());
             CHECK(false);

@@ -896,6 +896,9 @@ TEST(net_relay_code_join_direct) {
     RvParty p;
     if (!p.start()) SKIP("no UDP sockets here");
     std::printf("  session code %s\n", p.host.code().c_str());
+    // Everyone in the session knows its code (the Discord status can show it).
+    CHECK(p.host.session_code() == p.host.code() && p.c1.session_code() == p.host.code() &&
+          p.c2.session_code() == p.host.code());
     CHECK(p.c1.link(0).direct && p.c2.link(0).direct);
     CHECK(pump_rv(p.srv, p.all(), [&] { return p.c1.link(2).direct && p.c2.link(1).direct; }));
     CHECK(p.srv.stats().relayed_datagrams == 0);

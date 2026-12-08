@@ -428,6 +428,24 @@ TEST(gtm1_program_cull) {
     CHECK((flags_of(gtm1::decode_gtm1(make_gtm1_state_node({0x2E, 0x2D}), o)) & scene::kDoubleSided) == 0);
 }
 
+// A blended draw whose failing texels write no depth (AFAIL RGB_ONLY): GREATER 0x7F, 2F 03.
+TEST(gtm1_soft_cutout_ref) {
+    const auto draw = [](const Bytes& ops) {
+        gtm1::Draw state;
+        const Bytes g = make_gtm1_state_node(ops);
+        const gtm1::Gtm1 parsed = gtm1::Gtm1::parse(g);
+        parsed.run(0, {}, &state);
+        return parsed.run(1, {}, &state).at(0);
+    };
+    const gtm1::Draw soft = draw({0x1C, 0x06, 0x7F, 0x2F, 0x03});
+    const float ref = gtm1::soft_cutout_ref(soft, 0);
+    CHECK(ref > 127.0f / 128.0f && ref < 1.0f); // only 0x80 passes
+    CHECK(gtm1::soft_cutout_ref(soft, 255) < 0); // a solid picture: nothing fails
+    CHECK(gtm1::soft_cutout_ref(draw({0x1C, 0x06, 0x7F}), 0) < 0);                   // AFAIL KEEP
+    CHECK(gtm1::soft_cutout_ref(draw({0x1C, 0x06, 0x7F, 0x2F, 0x03, 0x1B}), 0) < 0); // the test off
+    CHECK(gtm1::soft_cutout_ref(draw({0x1C, 0x06, 0x7F, 0x2F, 0x03, 0x25}), 0) < 0); // no depth writes at all
+}
+
 // gtm1::Options::node_fog: op 0x21 sets the GS fog colour for the draws after it, op 0x22 keeps the
 // one in force and op 0x23 puts the kept one back (the one the node was entered with until op 0x22).
 TEST(gtm1_node_fog_colour) {
@@ -1129,7 +1147,8 @@ TEST(car_reflection_rear_window_reads_the_cabin_disc) {
 // PR 607. The Pagani Zonda's windshield: its tint (alpha 0 over the glass) and the glass (219) are
 // both drawn with the alpha write-masked and share four triangles. Neither writes the frame alpha;
 // the first drawn (the tint) used to stand, so those four triangles had no reflection. The more
-// reflective estimate stands now: every reflection triangle over the windshield has some weight.
+// reflective estimate stands now: every reflection triangle over the windshield has some weight. (The tint's
+// clear texels draw nothing at all, so they weigh by what lies behind the windshield.)
 TEST(car_reflection_windshield_tint_over_glass_disc) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -1157,7 +1176,9 @@ TEST(car_reflection_windshield_tint_over_glass_disc) {
                 auto wrap = [](float x) { return x - std::floor(x); };
                 u32 x = std::min(t.width - 1, u32(wrap(uv[0]) * float(t.width)));
                 u32 y = std::min(t.height - 1, u32(wrap(uv[1]) * float(t.height)));
-                weight = weight * float(t.rgba[size_t(y) * t.width + x] >> 24) / 255.0f;
+                float ta = float(t.rgba[size_t(y) * t.width + x] >> 24) / 255.0f;
+                if (p->under_ref >= 0 && ta <= p->under_ref) ta = p->under_alpha; // (a texel that drew nothing: what lay behind)
+                weight = weight * ta;
             }
             CHECK(weight > 0);
         }

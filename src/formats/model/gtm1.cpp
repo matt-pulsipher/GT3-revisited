@@ -28,7 +28,6 @@ float rdf(ByteSpan d, size_t o) {
     return f;
 }
 
-constexpr u32 kNoTexset = 0xFFFFFFFFu;
 constexpr Matrix kIdentity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 // a * b with row vectors (apply a, then b).
@@ -57,6 +56,19 @@ Matrix rotation(float ax, float ay, float az, float radians) {
 
 // Operand bytes after each opcode for the fixed-size ops. -1 = variable or
 // control flow handled explicitly, -2 = unknown.
+// A GS vertex colour in our 0..255 terms, 0x80 = 1.0: alpha is a blend weight, RGB a factor (a
+// texture's MODULATE, or the VU's lighting / reflection maths). `rgb_as_is`: the RGB bytes as
+// they are: a pre-lit packet's colour that the VU passes straight to an untextured primitive,
+// which the GS shows as it is (0x80 = mid grey: the licence course line's coasting dashes), or a
+// packet with a factor past 0x80 (DecodedPacket::rgb_2x: the renderer applies 255/128).
+u32 expand_color(const std::array<u32, 4>& c, bool rgb_as_is) {
+    auto ch = [](u32 v) { return std::min<u32>(255, (v * 255 + 64) / 128); };
+    auto rgb = [&](u32 v) { return rgb_as_is ? std::min<u32>(255, v) : ch(v); };
+    return rgb(c[0]) | rgb(c[1]) << 8 | rgb(c[2]) << 16 | ch(c[3]) << 24;
+}
+
+} // namespace
+
 int fixed_operand_bytes(u8 op) {
     switch (op) {
     case 0x01: case 0x0B: case 0x0C: case 0x0D: case 0x17: case 0x18: case 0x1A: case 0x1B: case 0x1D: case 0x1E:
@@ -80,19 +92,6 @@ int fixed_operand_bytes(u8 op) {
         return -2;
     }
 }
-
-// A GS vertex colour in our 0..255 terms, 0x80 = 1.0: alpha is a blend weight, RGB a factor (a
-// texture's MODULATE, or the VU's lighting / reflection maths). `rgb_as_is`: the RGB bytes as
-// they are: a pre-lit packet's colour that the VU passes straight to an untextured primitive,
-// which the GS shows as it is (0x80 = mid grey: the licence course line's coasting dashes), or a
-// packet with a factor past 0x80 (DecodedPacket::rgb_2x: the renderer applies 255/128).
-u32 expand_color(const std::array<u32, 4>& c, bool rgb_as_is) {
-    auto ch = [](u32 v) { return std::min<u32>(255, (v * 255 + 64) / 128); };
-    auto rgb = [&](u32 v) { return rgb_as_is ? std::min<u32>(255, v) : ch(v); };
-    return rgb(c[0]) | rgb(c[1]) << 8 | rgb(c[2]) << 16 | ch(c[3]) << 24;
-}
-
-} // namespace
 
 bool Gtm1::is_gtm1(ByteSpan data) { return has_magic(data, "GTM1") && data.size() >= 0x40; }
 
@@ -234,7 +233,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     size_t pc = nodes[node];
     u32 texset = sets.empty() ? 0 : sets[0];
     bool matrix_used = false;
-    u8 alpha_mode = 0x44;
+    u8 alpha_mode = 0x44, alpha_fix = 0;
     u32 fb_mask = 0;
     // Entry state: car/wheel programs end by restoring ATE on, (GREATER, 0x20), DATE off, so that is the
     // convention they are entered with.
@@ -243,7 +242,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     std::array<float, 4> env_c0{1, 1, 1, 1}, env_c1{0, 0, 0, 0}; // reflection weight rows; see Draw
     std::optional<u32> fog_rgb;                                  // see Draw
     if (state) { // continue from the caller's state (Options::carry_state)
-        alpha_mode = state->alpha_mode, fb_mask = state->fb_mask;
+        alpha_mode = state->alpha_mode, alpha_fix = state->alpha_fix, fb_mask = state->fb_mask;
         ate = state->alpha_test, date = state->dest_alpha_test, zwrite = state->depth_write;
         ztest = state->depth_test, cull = state->cull;
         atst = state->alpha_test_method, aref = state->alpha_test_ref, afail = state->alpha_fail;
@@ -286,7 +285,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
         d.texset = texset;
         d.matrix = stack.back();
         d.has_matrix = matrix_used;
-        d.alpha_mode = alpha_mode;
+        d.alpha_mode = alpha_mode, d.alpha_fix = alpha_fix;
         d.fb_mask = fb_mask;
         d.alpha_test = ate;
         d.alpha_test_method = atst;
@@ -309,7 +308,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
     // The node's end: the render state it leaves (Options::carry_state).
     auto leave = [&] {
         if (!state) return;
-        state->alpha_mode = alpha_mode, state->fb_mask = fb_mask;
+        state->alpha_mode = alpha_mode, state->alpha_fix = alpha_fix, state->fb_mask = fb_mask;
         state->alpha_test = ate, state->dest_alpha_test = date, state->depth_write = zwrite;
         state->depth_test = ztest, state->cull = cull;
         state->alpha_test_method = atst, state->alpha_test_ref = aref, state->alpha_fail = afail;
@@ -421,7 +420,7 @@ void Gtm1::run_at(u32 node, const RunParams& p, std::vector<Matrix>& stack, std:
             pc = a + (op == 0x13 ? 16 : 4);
             continue;
         }
-        case 0x20: alpha_mode = data[a]; pc = a + 2; continue;
+        case 0x20: alpha_mode = data[a], alpha_fix = data[a + 1]; pc = a + 2; continue;
         case 0x21: fog_rgb = rd32(data, a) & 0xFFFFFF; pc = a + 4; continue;
         case 0x22: fog_kept = fog_rgb; pc = a; continue;
         case 0x23: fog_rgb = fog_kept; pc = a; continue;
@@ -936,6 +935,13 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
         if (!replaced[i]) clamp_to_region(out[size_t(first) + i], t.textures[i].clamp);
     if (clut && !c.empty()) *clut = std::move(c);
     return first;
+}
+
+float soft_cutout_ref(const Draw& d, u32 lowest_alpha) {
+    const u8 m = d.alpha_test_method;
+    if (!d.alpha_test || !d.depth_write || d.alpha_fail != 3 || d.alpha_mode != 0x44 || (m != 5 && m != 6)) return -1;
+    const float ref = (float(d.alpha_test_ref) + (m == 6 ? 0.5f : -0.5f)) / 128.0f; // (0x80 = 1.0)
+    return ref >= 0 && float(lowest_alpha) / 255.0f <= ref ? ref : -1;
 }
 
 void colour_cut_texels(scene::Texture& t) { colour_cut_texels(t, !t.clamp_u, !t.clamp_v); }
@@ -1518,6 +1524,17 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     under = u32(a + 0.5f);
                 under = std::min<u32>(255, (under + 32) / 64 * 64); // five values: few extra primitives
                 for (Written& x : tw) x.under_ref = ref, x.under = under;
+            } else if (keep && tw[0].texture >= 0 && tw[1].texture == tw[0].texture &&
+                       tw[2].texture == tw[0].texture &&
+                       has_holes(tw[0].texture, {{{tw[0].uv[0], tw[0].uv[1]}, {tw[1].uv[0], tw[1].uv[1]}, {tw[2].uv[0], tw[2].uv[1]}}})) {
+                // A pass with the alpha write-masked (glass, a lamp's cover): its clear texels (alpha 0) draw nothing,
+                // so the frame alpha there stays what was drawn behind them, and a reflection pass after it adds by
+                // that, not by the pass's own 0. GT3's Altezza RS200 draws its tail lamps' covers so, and the original
+                // shows their shine over the lamps (GT4's Mazda 787B its headlamps').
+                if (const float a = alpha_behind(c, tw[0].pass); a >= 0) {
+                    const u32 under = std::min<u32>(255, (u32(a + 0.5f) + 32) / 64 * 64);
+                    for (Written& x : tw) x.under_ref = 0, x.under = under;
+                }
             }
             for (const auto& corner : c)
                 for (int j = 0; j < 3; ++j)
@@ -1694,6 +1711,10 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 }
                 scene::Primitive prim;
                 prim.first_index = u32(mesh.indices.size());
+                if (opt.recipes) {
+                    prim.recipe = int(opt.recipes->size());
+                    opt.recipes->push_back({d, u32(&pk - g.chunks[d.chunk].packets.data())});
+                }
                 u32 strip_start = base;
                 for (u32 len : dp.strips) {
                     for (u32 i = 0; i + 2 < len; ++i) {
@@ -1837,6 +1858,14 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 if (opt.program_alpha_test && d.alpha_test && prim.texture >= 0 && !dp.prim.abe) {
                     int cut = cutout_for(prim.texture, d.alpha_test_method, d.alpha_test_ref);
                     if (cut != prim.texture) prim.texture = cut, prim.flags |= scene::kAlphaTest;
+                }
+                // A blended cut-out whose failing texels write no depth: what is drawn after it shows through them.
+                if (opt.program_alpha_test && prim.texture >= 0 && dp.prim.abe && !env && !depth_only) {
+                    u32 lowest = lowest_alpha(prim.texture);
+                    for (u32 vi = base; vi < mesh.vertices.size(); ++vi)
+                        lowest = std::min(lowest, mesh.vertices[vi].color >> 24);
+                    if (const float ref = soft_cutout_ref(d, lowest); ref >= 0)
+                        prim.flags |= scene::kAlphaTest | scene::kAlphaFailBlend, prim.alpha_ref = ref;
                 }
                 // Car decals are drawn with depth writes off (op 0x25), colour only: the body's depth
                 // stays under them, so the reflection passes after them add over the decal as over
@@ -2193,36 +2222,46 @@ void AnimatedNodes::reset() {
     update(0.0f);
 }
 
+namespace {
+
+// Advances an animator's value `v` by `seconds` and gives the operand it writes; false for the types
+// that write none (6: none on the disc).
+bool advance_animator(u16 type, float speed, u16 first, u16 end, float seconds, float& v, u32& out) {
+    if (type >= 1 && type <= 4) { // an angle, wrapped once into 0..360
+        v += speed * seconds;
+        if (v > 360.0f) v -= 360.0f;
+        else if (v < 0.0f) v += 360.0f;
+        std::memcpy(&out, &v, 4);
+    } else if (type == 5) { // a chunk number: the phase rounded, first..end-1
+        v += speed * seconds;
+        s32 frame = s32(double(v) + 0.5);
+        if (frame >= s32(end)) {
+            v -= float(s32(end) - s32(first));
+            frame -= s32(end) - s32(first);
+        }
+        out = u32(frame) & 0xFFFF;
+    } else if (type == 7) { // a phase, wrapped into 0..1
+        v += speed * seconds;
+        if (v < 0.0f) {
+            do v += 1.0f;
+            while (v < 0.0f);
+        } else {
+            while (v >= 1.0f) v -= 1.0f;
+        }
+        std::memcpy(&out, &v, 4);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 void AnimatedNodes::update(float seconds) {
     for (size_t i = 0; i < animators_.size(); ++i) {
         const Gtm1::Animator& a = animators_[i];
-        float& v = values_[i];
         u32 out = 0;
-        if (a.type >= 1 && a.type <= 4) { // an angle, wrapped once into 0..360
-            v += a.speed * seconds;
-            if (v > 360.0f) v -= 360.0f;
-            else if (v < 0.0f) v += 360.0f;
-            std::memcpy(&out, &v, 4);
-        } else if (a.type == 5) { // a chunk number: the phase rounded, first..end-1
-            v += a.speed * seconds;
-            s32 frame = s32(double(v) + 0.5);
-            if (frame >= s32(a.end)) {
-                v -= float(s32(a.end) - s32(a.first));
-                frame -= s32(a.end) - s32(a.first);
-            }
-            out = u32(frame) & 0xFFFF;
-        } else if (a.type == 7) { // a phase, wrapped into 0..1
-            v += a.speed * seconds;
-            if (v < 0.0f) {
-                do v += 1.0f;
-                while (v < 0.0f);
-            } else {
-                while (v >= 1.0f) v -= 1.0f;
-            }
-            std::memcpy(&out, &v, 4);
-        } else {
-            continue; // (type 6: none on the disc)
-        }
+        if (!advance_animator(a.type, a.speed, a.first, a.end, seconds, values_[i], out)) continue;
         for (u32 t : a.targets) operands_[t] = out;
     }
 }
@@ -2253,6 +2292,176 @@ void AnimatedNodes::rebase_textures(int base) {
     for (auto& [k, p] : parts_)
         for (scene::Primitive& q : p.primitives)
             if (q.texture >= 0) q.texture += base;
+}
+
+MovingParts AnimatedNodes::moving_parts() const {
+    MovingParts m;
+    std::map<u32, size_t> owner; // operand -> animator
+    std::map<u32, u32> reset_ops;
+    for (size_t i = 0; i < animators_.size(); ++i) {
+        const Gtm1::Animator& a = animators_[i];
+        m.animators.push_back({a.type, a.speed, a.start, a.first, a.end});
+        float v = a.start;
+        u32 out = 0;
+        const bool writes = advance_animator(a.type, a.speed, a.first, a.end, 0.0f, v, out);
+        for (u32 t : a.targets) {
+            owner[t] = i;
+            if (writes) reset_ops[t] = out;
+        }
+    }
+    auto run_with = [&](const std::map<u32, u32>& ops, u32 node) {
+        RunParams r = run_;
+        r.operands = &ops;
+        return g_.run(node, r);
+    };
+    auto with_value = [&](size_t i, u32 bits) {
+        std::map<u32, u32> ops = reset_ops;
+        for (u32 t : animators_[i].targets) ops[t] = bits;
+        return ops;
+    };
+    auto f32 = [](float f) {
+        u32 v;
+        std::memcpy(&v, &f, 4);
+        return v;
+    };
+    auto piece_of = [&](Draw d, u32 chunk) {
+        MovingParts::Piece piece;
+        d.chunk = chunk;
+        if (auto it = parts_.find(key(d)); it != parts_.end())
+            piece = {it->second.key0, it->second.key1, it->second.indices, it->second.primitives};
+        return piece;
+    };
+    for (u32 n : nodes_) {
+        MovingParts::Node node{n, run_.lod, {}};
+        std::vector<Draw> draws;
+        try {
+            draws = run_with(reset_ops, n);
+        } catch (const FormatError&) {
+            continue; // (AnimatedNodes::meshes draws nothing for it either)
+        }
+        // Each draw's animator: a flip-book's writes the chunk number of its op 0x05; a spin or a
+        // wave changes the draws it moves.
+        std::vector<int> by(draws.size(), -1);
+        for (size_t k = 0; k < draws.size(); ++k)
+            if (g_.data[draws[k].op] == 0x05)
+                if (auto it = owner.find(draws[k].op + 1); it != owner.end() && animators_[it->second].type == 5)
+                    by[k] = int(it->second);
+        for (size_t i = 0; i < animators_.size(); ++i) {
+            const u16 type = animators_[i].type;
+            if (!(type >= 2 && type <= 4) && type != 7) continue;
+            std::vector<Draw> moved;
+            try {
+                moved = run_with(with_value(i, f32(type == 7 ? 0.6180339f : 137.5f)), n);
+            } catch (const FormatError&) {
+                continue;
+            }
+            if (moved.size() != draws.size()) throw FormatError("GTM1 moving node: an animator changes its draws");
+            for (size_t k = 0; k < draws.size(); ++k) {
+                if (moved[k] == draws[k]) continue;
+                if (by[k] >= 0 && by[k] != int(i)) throw FormatError("GTM1 moving node: a draw two animators move");
+                by[k] = int(i);
+            }
+        }
+        for (size_t k = 0; k < draws.size(); ++k) {
+            const Draw& d = draws[k];
+            MovingParts::Draw md;
+            md.animator = by[k];
+            md.matrix = d.matrix, md.has_matrix = d.has_matrix, md.morph = d.morph;
+            const u16 type = by[k] < 0 ? 0 : animators_[size_t(by[k])].type;
+            if (type >= 2 && type <= 4) { // the matrix it turns: the one at angle 0
+                const std::vector<Draw> at0 = run_with(with_value(size_t(by[k]), f32(0.0f)), n);
+                md.matrix = at0[k].matrix, md.has_matrix = at0[k].has_matrix;
+                md.pieces.push_back(piece_of(d, d.chunk));
+            } else if (type == 5) { // every chunk number the draw has a part for (its own first..end - 1, and
+                                    // any other a step past `end` reaches) with its state
+                u32 lo = UINT32_MAX, hi = 0;
+                const Key want = key(d);
+                for (const auto& [pk, part] : parts_)
+                    if (pk.size() == want.size() && std::equal(pk.begin() + 1, pk.end(), want.begin() + 1))
+                        lo = std::min(lo, pk[0]), hi = std::max(hi, pk[0]);
+                if (lo <= hi) {
+                    md.base = lo;
+                    for (u32 c = lo; c <= hi; ++c) md.pieces.push_back(piece_of(d, c));
+                }
+                md.morph = 0;
+            } else if (type == 7) {
+                if (!d.range_count) throw FormatError("GTM1 moving node: a wave without a chunk range");
+                for (u32 c = 0; c < d.range_count; ++c) md.pieces.push_back(piece_of(d, d.range_base + c));
+                md.morph = 0;
+            } else {
+                md.pieces.push_back(piece_of(d, d.chunk));
+            }
+            node.draws.push_back(std::move(md));
+        }
+        m.nodes.push_back(std::move(node));
+    }
+    m.reset();
+    return m;
+}
+
+void MovingParts::reset() {
+    values_.assign(animators.size(), 0.0f);
+    outputs_.assign(animators.size(), 0u);
+    for (size_t i = 0; i < animators.size(); ++i) values_[i] = animators[i].start;
+    update(0.0f);
+}
+
+void MovingParts::update(float seconds) {
+    if (values_.size() != animators.size()) values_.resize(animators.size()), outputs_.resize(animators.size());
+    for (size_t i = 0; i < animators.size(); ++i) {
+        const Animator& a = animators[i];
+        advance_animator(a.type, a.speed, a.first, a.end, seconds, values_[i], outputs_[i]);
+    }
+}
+
+std::vector<scene::Mesh> MovingParts::meshes() const {
+    std::vector<scene::Mesh> out;
+    auto f32 = [](u32 bits) {
+        float f;
+        std::memcpy(&f, &bits, 4);
+        return f;
+    };
+    for (const Node& n : nodes) {
+        scene::Mesh mesh;
+        mesh.name = "node" + std::to_string(n.node);
+        mesh.node = int(n.node);
+        mesh.lod = n.lod;
+        for (const Draw& d : n.draws) {
+            const bool moved = d.animator >= 0 && size_t(d.animator) < animators.size() && size_t(d.animator) < outputs_.size();
+            const u16 type = moved ? animators[size_t(d.animator)].type : 0;
+            const u32 out = moved ? outputs_[size_t(d.animator)] : 0;
+            if (type >= 2 && type <= 4) { // as op 0x14 / 0x15 / 0x16 turn the matrix
+                if (d.pieces.empty()) continue;
+                const float rad = f32(out) * 3.14159265f / 180.0f;
+                const Matrix m = mul(rotation(type == 2, type == 3, type == 4, rad), d.matrix);
+                append_part(mesh, d.pieces[0], d.morph, m, true);
+            } else if (type == 5) { // the chunk number it writes
+                const u32 chunk = out & 0xFFFF;
+                if (chunk < d.base || chunk - d.base >= d.pieces.size()) continue;
+                append_part(mesh, d.pieces[chunk - d.base], 0.0f, d.matrix, d.has_matrix);
+            } else if (type == 7) { // as op 0x34 sets the phase and op 0x35 draws with it
+                if (d.pieces.empty()) continue;
+                const float phase = std::clamp(f32(out), 0.0f, 1.0f);
+                const u32 count = u32(d.pieces.size());
+                const float f = phase * float(count);
+                s32 k = s32(f);
+                if (!(k < s32(count))) k = s32(count) - 1;
+                append_part(mesh, d.pieces[size_t(k)], f - float(k), d.matrix, d.has_matrix);
+            } else if (!d.pieces.empty()) {
+                append_part(mesh, d.pieces[0], d.morph, d.matrix, d.has_matrix);
+            }
+        }
+        if (!mesh.primitives.empty()) out.push_back(std::move(mesh));
+    }
+    return out;
+}
+
+void MovingParts::rebase_textures(int base) {
+    for (Node& n : nodes)
+        for (Draw& d : n.draws)
+            for (Piece& p : d.pieces)
+                for (scene::Primitive& q : p.primitives)
+                    if (q.texture >= 0) q.texture += base;
 }
 
 std::vector<int> MorphDraws::ids() const {

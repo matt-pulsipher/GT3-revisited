@@ -70,6 +70,10 @@ void CustomCamera::clamp() {
         offset.x = std::isfinite(offset.x) ? std::clamp(offset.x, -kHoodLateral, kHoodLateral) : 0.0f;
         offset.y = std::isfinite(offset.y) ? std::clamp(offset.y, kHoodHeightMin, kHoodHeightMax) : 0.0f;
         offset.z = std::isfinite(offset.z) ? std::clamp(offset.z, -kHoodForward, kHoodForward) : 0.0f;
+    } else if (mount == Mount::Roof) {
+        offset.x = std::isfinite(offset.x) ? std::clamp(offset.x, -kRoofLateral, kRoofLateral) : 0.0f;
+        offset.y = std::isfinite(offset.y) ? std::clamp(offset.y, kRoofHeightMin, kRoofHeightMax) : 0.0f;
+        offset.z = std::isfinite(offset.z) ? std::clamp(offset.z, -kRoofForward, kRoofForward) : 0.0f;
     } else if (mount == Mount::Incar) {
         offset.x = std::isfinite(offset.x) ? std::clamp(offset.x, -kSeatLateral, kSeatLateral) : 0.0f;
         offset.y = std::isfinite(offset.y) ? std::clamp(offset.y, kSeatHeightMin, kSeatHeightMax) : 0.0f;
@@ -108,6 +112,7 @@ std::vector<CustomCamera> load_custom_cameras(const IniDocument& cfg) {
             const std::string m = to_lower(text(s, "mount"));
             c.mount = m == "body" ? CustomCamera::Mount::Body
                                 : (m == "bonnet" || m == "hood") ? CustomCamera::Mount::Hood
+                                : m == "roof" ? CustomCamera::Mount::Roof
                                 : (m == "incar" || m == "cockpit") ? CustomCamera::Mount::Incar
                                                                    : CustomCamera::Mount::Follow;
         }
@@ -144,6 +149,7 @@ void save_custom_cameras(IniDocument& cfg, const std::vector<CustomCamera>& cams
         cfg.set(sec, "enabled", c.enabled ? "yes" : "no");
         cfg.set(sec, "mount", c.mount == CustomCamera::Mount::Body ? "body"
                             : c.mount == CustomCamera::Mount::Hood ? "hood"
+                            : c.mount == CustomCamera::Mount::Roof ? "roof"
                             : c.mount == CustomCamera::Mount::Incar ? "incar"
                                                                     : "follow");
         cfg.set(sec, "x", format(c.offset.x));
