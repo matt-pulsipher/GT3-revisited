@@ -30,7 +30,7 @@ option(GT3R_SDL_SHARED "Build the fetched SDL3 as a shared library" OFF)
 # builds take SDL from its development branch at a pinned commit (the Quest APK's
 # android/fetch-sdl.sh --xr fetches the same one); every other build stays on 3.4.
 option(GT3R_XR "OpenXR mode for VR headsets (Meta Quest, PC VR); needs SDL 3.6 with SDL_GPU OpenXR" OFF)
-set(GT3R_SDL_TAG release-3.4.12)
+set(GT3R_SDL_TAG release-3.4.22)
 set(GT3R_SDL_SHALLOW TRUE)
 if(GT3R_XR)
   set(GT3R_SDL_TAG c17963b8ff64ebd51cbc0bac7389dd48a57c1786) # SDL main, 2026-10-18
