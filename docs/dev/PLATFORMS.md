@@ -10,7 +10,7 @@ run interactively; "unverified" means neither.
 |---|---|---|---|
 | macOS 26 arm64 | Apple clang 21 | ✅ verified | Daily development platform; full game, Metal |
 | macOS arm64 | Homebrew GCC 16 (libstdc++) | ✅ built, tests pass | `-Wall -Wextra` clean, `gt3r_tests` 0 failures |
-| Linux x86_64/arm64 (Ubuntu 24.04) | GCC 13 | ✅ built, tests pass | Docker `ubuntu:24.04` with the CI apt list; SDL 3.4.12 fetched; warning-free; ctest passes |
+| Linux x86_64/arm64 (Ubuntu 24.04) | GCC 13 | ✅ built, tests pass | Docker `ubuntu:24.04` with the CI apt list; SDL 3.4.22 fetched; warning-free; ctest passes |
 | Linux (Ubuntu 24.04) | clang 18 | ✅ built, tests pass | Same container, `CC=clang CXX=clang++` |
 | Linux desktop session | GCC 11 (Ubuntu 22.04 container) | ✅ verified | Linux Mint 22.3 (X11), Intel HD 520 (Mesa 25.2): races on Vulkan and on the OpenGL ES renderer (OpenGL ES 3.2), which also takes over when SDL_GPU fails |
 | Windows x64 | MinGW-w64 GCC 13 (cross) | ✅ built | All executables link; see below for the wine test run |
@@ -111,7 +111,7 @@ See [android/README.md](../../android/README.md). Short version:
 
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)   # JDK 17 or 21
-android/fetch-sdl.sh                                 # SDL 3.4.12 into android/third_party/SDL
+android/fetch-sdl.sh                                 # SDL 3.4.22 into android/third_party/SDL
 cd android && ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```

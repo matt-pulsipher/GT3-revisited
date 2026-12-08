@@ -76,7 +76,7 @@ renderer then composites the view as an ordinary texture
 **SDL version:** this needs SDL ≥ 3.4 (`SDL_CreateGPURenderer`, wrapping GPU
 textures). The code compiles against 3.2 (guarded by
 `SDL_VERSION_ATLEAST(3, 4, 0)`) and then runs 2D-only. The build, CI and
-Android all fetch `release-3.4.12` (`cmake/Dependencies.cmake`); the VR builds
+Android all fetch `release-3.4.22` (`cmake/Dependencies.cmake`); the VR builds
 take a pinned commit of SDL's 3.6 development branch ([VR](VR.md#building)).
 
 ## Fallback

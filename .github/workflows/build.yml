@@ -39,7 +39,7 @@ concurrency:
 # master. A version tag's run doesn't run them again; its job `checked` waits for the commit's run
 # that passed them (tools/release/checks-passed.sh), and job `release` needs it.
 #
-# SDL 3.4.12 and zlib are fetched by CMake (cmake/Dependencies.cmake) when the
+# SDL 3.4.22 and zlib are fetched by CMake (cmake/Dependencies.cmake) when the
 # runner has no system package. Shaders are compiled offline and committed
 # (src/render/shaders/generated), so no shader tools are needed here.
 #

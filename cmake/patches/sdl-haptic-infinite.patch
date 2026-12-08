@@ -1,7 +1,7 @@
 SDL: an effect of infinite length (SDL_HAPTIC_INFINITY) is infinite on DirectInput (Windows) and on
 macOS. Both multiplied it by 1000 into a 32-bit number of microseconds, 4294966296, which isn't the
 API's INFINITE; a wheel's driver fits that into its own duration field, and force feedback stopped
-about 30 s into a race (issues 276 and 444). The code is the same in SDL 3.4.12 and on SDL main.
+about 30 s into a race (issues 276 and 444). The code is the same in SDL 3.4.22 and on SDL main.
 Applied by cmake/Dependencies.cmake.
 
 diff --git a/src/haptic/darwin/SDL_syshaptic.c b/src/haptic/darwin/SDL_syshaptic.c
