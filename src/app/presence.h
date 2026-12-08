@@ -11,9 +11,20 @@
 // builds only; --shot runs leave Discord alone unless GT3R_DISCORD=1.
 //
 // [discord] app_id: another Discord application to show as (the default is GT3 Revisited's).
+// Joining from Discord: in an online battle through a relay server, the status carries the session
+// as a public party with a join secret (net::join_secret: the code and the relay server), so the
+// profile has a Join button and friends can be invited from a chat (anyone with the code can join
+// anyway: there is nothing to ask). A Join clicked on this computer opens Online battle from the
+// main menus and joins (the lobby asks first when it is in another session). Discord starts the
+// game for a Join when it is not running (the launch registered at the start).
+//
+// [discord] join_code = on: in an online battle through a relay server, the second line also shows
+// the session code ("Hosting · Code ABCD-2345"), so friends can join with it. Off by default.
 
+#include "net/rendezvous.h"
 #include "platform/discord_presence.h"
 
+#include <optional>
 #include <string>
 
 namespace gt3r {
@@ -30,13 +41,20 @@ struct PresenceText {
 class Presence {
 public:
     void startup(App& app, bool allowed); // `allowed` false: never connects (--shot runs)
-    void frame(App& app);                 // every frame: asks the screens about once a second
+    // Every frame: asks the screens about once a second. `menus`: the top screen is one the update
+    // dialog may open over (Screen::update_prompts), so a Join from Discord may open Online battle.
+    void frame(App& app, bool menus);
     void shutdown();                      // clears the status and disconnects
 
     static bool supported() { return platform::DiscordPresence::supported(); }
     bool enabled(App& app) const; // [discord] status (default off)
     void set_enabled(App& app, bool on);
+    bool show_join_code(App& app) const; // [discord] join_code (default off)
+    void set_show_join_code(App& app, bool on);
     std::string status_text() const; // one line for Settings
+
+    // Joining from Discord, for the online lobby (platform::DiscordPresence's).
+    std::optional<std::string> take_join() { return client_.take_join(); }
 
 private:
     void apply(App& app);
@@ -49,5 +67,10 @@ private:
 };
 
 Presence& discord_status(); // the process-wide one
+
+// The session code added to a status's second line ("Hosting · Code ABCD-2345"); "" adds nothing.
+inline void add_join_code(PresenceText& t, const std::string& code) {
+    if (!code.empty()) t.state += (t.state.empty() ? "" : " · ") + std::string("Code ") + net::format_code(code);
+}
 
 } // namespace gt3r

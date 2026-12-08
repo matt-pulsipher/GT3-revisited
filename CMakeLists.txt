@@ -69,7 +69,7 @@ endif()
 # Online play (src/net): Winsock on Windows. The video export's MP4 (formats/mp4_writer.cpp):
 # Media Foundation.
 if(WIN32)
-  target_link_libraries(gt3r_engine PUBLIC ws2_32 mfplat mfreadwrite mfuuid ole32)
+  target_link_libraries(gt3r_engine PUBLIC ws2_32 mfplat mfreadwrite mfuuid ole32 advapi32)
 endif()
 # The OpenGL ES 3.0 renderer (src/render/gpu_gles.*, docs/dev/RENDERING.md "OpenGL ES"): the
 # fallback for PCs whose GPU SDL_GPU has no backend for (no Vulkan). It compiles to nothing
