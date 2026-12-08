@@ -10,10 +10,10 @@
 //   name = Hood
 //   enabled = yes           ; in the change-view rotation
 //   mount = hood            ; follow: follows the car (trails its turns, level); body: fixed to
-//                           ; the car; hood: on the hood, seated by the car's own shape;
-//                           ; incar: the driver's seat, at the driver's eye
+//                           ; the car; hood: on the hood, seated by the car's own shape; roof:
+//                           ; over the roof, seated the same way; incar: the driver's seat
 //   x = 0  y = 0.1  z = -1.2      ; the eye from the driver's eye, metres (x right, y up, z back);
-//                           ; a bonnet mount's nudge: sideways, up, fore/aft; an in-car
+//                           ; a hood or roof mount's nudge: sideways, up, fore/aft; an in-car
 //                           ; mount's: a seat nudge from the driver's eye, same axes
 //   yaw = 0  pitch = -4  roll = 0 ; degrees: turned right, up, tilted clockwise (the editor's Tilt)
 //   body_roll = 100         ; 0..100: how much of the car's body roll the view rolls with, 0 level
@@ -45,9 +45,10 @@ namespace gt3r::race {
 struct CustomCamera {
     // What the camera hangs off (the editor's Anchor): fixed to the car's body (it pitches and
     // rolls with the car, as the in-car view does), following its heading smoothly and level (as
-    // the chase view), seated on the hood at the place the body's own shape gives
-    // (race/hood_camera.h), or in the driver's seat at the driver's eye (a fixed mount's frame).
-    enum class Mount : u8 { Body, Follow, Hood, Incar };
+    // the chase view), seated on the hood or over the roof at the place the body's own shape
+    // gives (race/hood_camera.h), or in the driver's seat at the driver's eye (a fixed mount's
+    // frame).
+    enum class Mount : u8 { Body, Follow, Hood, Incar, Roof };
 
     // Whether the player's car body is drawn. Shown fades it out by itself while the camera is on
     // or in the body and looks back across it (a hood camera's look back is not the inside of the
@@ -68,8 +69,8 @@ struct CustomCamera {
     bool enabled = true;
     Mount mount = Mount::Follow;
     // The eye from the driver's eye (the car's in-car camera point), metres in the mount's frame:
-    // x right, y up, z back (the car model's axes). A bonnet mount instead reads them as nudges
-    // from its own mounts (hood_camera_eye), an in-car mount as a seat nudge from the driver's
+    // x right, y up, z back (the car model's axes). A hood or roof mount instead reads them as
+    // nudges from its own seat (hood_camera_eye, roof_camera_eye), an in-car mount as a seat nudge from the driver's
     // eye — both within the bounds clamp() keeps (the editor's Fore/aft, Sideways and Height
     // sliders).
     render::Vec3 offset{0, 0.7f, 6.0f};

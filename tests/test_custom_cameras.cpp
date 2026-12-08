@@ -110,6 +110,20 @@ TEST(custom_cameras_config) {
     CHECK(near(bn[2].offset.x, kHoodLateral) && near(bn[2].offset.y, kHoodHeightMax) && near(bn[2].offset.z, kHoodForward));
     CHECK(near(bn[3].offset.x, 9.0f) && near(bn[3].offset.z, 9.0f));
 
+    // The roof mount: a nudge kept inside the roof seat's bounds, and written back as "roof".
+    {
+        const std::vector<CustomCamera> rf = load_custom_cameras(
+            IniDocument::parse("[custom_camera1]\nid = 11\nname = Roof\nmount = roof\nx = 9\ny = -9\nz = -9\n"));
+        CHECK(rf.size() == 1 && rf[0].mount == CustomCamera::Mount::Roof);
+        CHECK(near(rf[0].offset.x, kRoofLateral) && near(rf[0].offset.y, kRoofHeightMin) && near(rf[0].offset.z, -kRoofForward));
+        IniDocument out;
+        save_custom_cameras(out, rf);
+        CHECK(out.get("custom_camera1", "mount") == "roof");
+        const std::vector<CustomCamera> back = load_custom_cameras(out);
+        CHECK(back.size() == 1 && back[0].mount == CustomCamera::Mount::Roof &&
+              near(back[0].offset.x, kRoofLateral) && near(back[0].offset.z, -kRoofForward));
+    }
+
     // The in-car mount (and its "cockpit" alias): a seat nudge bounded like the bonnet's — the
     // default position offset clamps into the seat's box rather than the mounts'.
     const std::vector<CustomCamera> ic =

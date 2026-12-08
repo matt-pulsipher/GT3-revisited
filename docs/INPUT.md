@@ -392,17 +392,18 @@ left stick moves the rear-view mirror, the wheel, a pinch or L2 / R2 size it.
 The panel's first row is the Anchor, what the camera hangs off: **Follows the
 car** (trails its turns, level, like the chase view), **Fixed to the car**
 (pitches and rolls with it), **Hood** (a seat on the hood that comes from the
-car body's own shape, so it lands on the bodywork of any car) or **Driver's
-seat** (at the driver's eye). On the Hood and the Driver's seat, the Fore/aft,
+car body's own shape, so it lands on the bodywork of any car), **Roof** (a seat
+just over the roof behind the windshield, found the same way) or **Driver's
+seat** (at the driver's eye). On the Hood, the Roof and the Driver's seat, the Fore/aft,
 Sideways and Height sliders nudge the seat (Sideways at 0 is dead center) and
 drags on the picture only aim the view. **Body roll** is how much the view
 rolls with the car's body roll in corners, 0% keeping the horizon level; while
 it is selected the frozen car rocks so its effect shows (following the car is
 always level). **Tilt** is a fixed tilt of the view. **Your car: Shown** draws
 the car but fades it out while a camera on or in the car looks back across it,
-and back in after; Hidden gives GT3's floating in-car look. **Reset** puts the
+and back in after (not on the Roof, which looks back over the roof); Hidden gives GT3's floating in-car look. **Reset** puts the
 camera back where its anchor starts (the chase view, over the roof, the hood's
-center seat, the driver's eye); Reset rotation turns it straight along the car
+center seat, the roof's seat, the driver's eye); Reset rotation turns it straight along the car
 and takes out its tilt, keeping how far it looks up or down; Undo changes goes
 back to how it was when the editor opened.
 

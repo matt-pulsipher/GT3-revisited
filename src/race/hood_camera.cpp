@@ -23,6 +23,30 @@ constexpr float kBodyRear = 0.55f;
 constexpr float kStripHalf = 0.20f;
 constexpr float kClearance = 0.40f;
 
+// The roof seat (find_roof): the centre strip's height profile over this band of the body's length
+// (from the front) in kRoofStep slices, from faces flatter than 60 degrees (an aerial or a pillar
+// is steep: the Delta HF Integrale rally car's reaches 1.1 m over its roof). A slice standing more
+// than kRoofSpike over the profile's running median (kRoofWindow long) is a fitting on the roof,
+// not the roof (vents and mounts: the Impreza rally car's stand 0.3-0.4 m up), and reads as that
+// median. The roof's top is the profile's highest slice in the band's middle (a rear spoiler at the
+// band's end is not the roof: the New Beetle's stands 0.22 m over it). Its front edge, the
+// windshield header, is the frontmost slice within kRoofNear of the top from which the surface stays
+// flatter than kRoofSlope, up or down, for kRoofAhead (a short flat kink in a windshield is not the
+// roof): looked for from the front, so an intake on the roof's rear (the JGTC NSX's) doesn't pull
+// the seat back. A windshield raked flatter than kRoofSlope passes for roof: the XJ220's (about 15
+// degrees) seats it 0.25 m forward, on the glass. (The glass scene::kGlass marks reaches too far
+// back on some bodies, the RX-7's and RX-8's, to start from its end.) Cut-out and unlit primitives
+// aren't roof (an unlit pane stands 0.4 m over the Impreza rally car's roof, never drawn in a race).
+constexpr float kRoofBandFront = 0.25f, kRoofBandRear = 0.75f;
+constexpr float kRoofTopFront = 0.30f, kRoofTopRear = 0.65f;
+constexpr float kRoofFlat = 0.5f;   // |normal.y| over |normal| at least this (cos 60 degrees)
+constexpr float kRoofStep = 0.02f;  // metres
+constexpr float kRoofWindow = 0.30f; // metres
+constexpr float kRoofSpike = 0.03f; // metres
+constexpr float kRoofSlope = 0.364f; // tan 20 degrees
+constexpr float kRoofNear = 0.25f;  // metres under the top
+constexpr float kRoofAhead = 0.25f; // metres
+
 constexpr float kDeg = 3.14159265f / 180.0f;
 constexpr float kTiltMargin = 20.0f * kDeg;
 constexpr float kTiltMax = 22.0f * kDeg;
@@ -35,6 +59,7 @@ int mount_index(float forward_offset) {
 
 struct Tri {
     render::Vec3 a, b, c;
+    u32 flags = 0; // the primitive's scene::PrimitiveFlags
 };
 
 // A triangle clipped by up to four planes, in fixed arrays: the profile clips every body triangle for every
@@ -70,7 +95,77 @@ bool skip_primitive(const scene::Primitive& p) {
 
 bool finite(const render::Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
+// The roof seat (see kRoofBandFront): profile.roof_eye and roof_valid.
+void find_roof(const std::vector<Tri>& tris, float front_z, float length, float strip, HoodCameraProfile& profile) {
+    const float r_lo = front_z + kRoofBandFront * length, r_hi = front_z + kRoofBandRear * length;
+    const int n = std::max(1, int(std::ceil((r_hi - r_lo) / kRoofStep)));
+    constexpr float kNone = -std::numeric_limits<float>::infinity();
+    // Each slice's highest flat point, and the frontmost point within kRoofSpike of it.
+    std::vector<float> h(size_t(n), kNone), front(size_t(n), 0.0f);
+    Poly p, q, r, t;
+    for (const Tri& tri : tris) {
+        if (tri.flags & (scene::kAlphaTest | scene::kUnlit)) continue;
+        const render::Vec3 nrm = render::cross(tri.b - tri.a, tri.c - tri.a);
+        if (std::fabs(nrm.y) < kRoofFlat * render::length(nrm)) continue;
+        p.v[0] = tri.a, p.v[1] = tri.b, p.v[2] = tri.c, p.n = 3;
+        clip(p, q, {1, 0, 0}, strip);
+        clip(q, p, {-1, 0, 0}, strip);
+        clip(p, q, {0, 0, 1}, -r_lo);
+        clip(q, p, {0, 0, -1}, r_hi);
+        if (p.n < 3) continue;
+        float z0 = FLT_MAX, z1 = -FLT_MAX;
+        for (int k = 0; k < p.n; ++k) z0 = std::min(z0, p.v[k].z), z1 = std::max(z1, p.v[k].z);
+        const int i0 = std::clamp(int((z0 - r_lo) / kRoofStep), 0, n - 1), i1 = std::clamp(int((z1 - r_lo) / kRoofStep), 0, n - 1);
+        for (int i = i0; i <= i1; ++i) {
+            const float s0 = r_lo + float(i) * kRoofStep;
+            clip(p, r, {0, 0, 1}, -s0);
+            clip(r, t, {0, 0, -1}, s0 + kRoofStep);
+            for (int k = 0; k < t.n; ++k) {
+                const render::Vec3& v = t.v[k];
+                if (v.y > h[size_t(i)] + kRoofSpike) front[size_t(i)] = v.z;
+                else if (v.y >= h[size_t(i)] - kRoofSpike) front[size_t(i)] = std::min(front[size_t(i)], v.z);
+                h[size_t(i)] = std::max(h[size_t(i)], v.y);
+            }
+        }
+    }
+    // Fittings on the roof read as the running median.
+    const int half = int(kRoofWindow / kRoofStep / 2);
+    std::vector<float> roof = h, win;
+    for (int i = 0; i < n; ++i) {
+        if (h[size_t(i)] == kNone) continue;
+        win.clear();
+        for (int j = std::max(0, i - half); j <= std::min(n - 1, i + half); ++j)
+            if (h[size_t(j)] != kNone) win.push_back(h[size_t(j)]);
+        std::nth_element(win.begin(), win.begin() + win.size() / 2, win.end());
+        const float median = win[win.size() / 2];
+        if (h[size_t(i)] > median + kRoofSpike) roof[size_t(i)] = median, front[size_t(i)] = r_lo + float(i) * kRoofStep;
+    }
+    // The top in the band's middle, then the header: from the front, the first slice near the top
+    // with a gentle surface ahead of it (behind it, towards the rear).
+    const int t0 = std::clamp(int((front_z + kRoofTopFront * length - r_lo) / kRoofStep), 0, n - 1);
+    const int t1 = std::clamp(int((front_z + kRoofTopRear * length - r_lo) / kRoofStep), 0, n - 1);
+    int at = -1;
+    for (int i = t0; i <= t1; ++i)
+        if (roof[size_t(i)] != kNone && (at < 0 || roof[size_t(i)] > roof[size_t(at)])) at = i;
+    if (at < 0) return; // no roof in the band
+    const float top = roof[size_t(at)];
+    const int ahead = std::max(1, int(std::lround(kRoofAhead / kRoofStep)));
+    for (int i = 0; i < at; ++i) {
+        if (roof[size_t(i)] == kNone || roof[size_t(i)] < top - kRoofNear) continue;
+        bool gentle = true;
+        for (int j = i + 1; j <= std::min(i + ahead, n - 1) && gentle; ++j)
+            gentle = roof[size_t(j)] != kNone &&
+                     std::fabs(roof[size_t(j)] - roof[size_t(i)]) <= kRoofSlope * kRoofStep * float(j - i);
+        if (gentle) {
+            at = i;
+            break;
+        }
+    }
+    profile.roof_eye = {0, roof[size_t(at)] + kRoofClearance, front[size_t(at)] + kRoofBehind};
+    profile.roof_valid = true;
 }
+
+} // namespace
 
 HoodCameraProfile make_hood_camera_profile(const scene::Model& body, float wheelbase) {
     HoodCameraProfile profile;
@@ -99,7 +194,7 @@ HoodCameraProfile make_hood_camera_profile(const scene::Model& body, float wheel
                 const render::Vec3 n = render::cross(e1, e2);
                 const float area2 = render::dot(n, n);
                 if (!std::isfinite(area2) || area2 <= 1e-12f) continue;
-                tris.push_back({v[0], v[1], v[2]});
+                tris.push_back({v[0], v[1], v[2], p.flags});
             }
         }
     }
@@ -160,6 +255,7 @@ HoodCameraProfile make_hood_camera_profile(const scene::Model& body, float wheel
         }
         profile.pitch_down[i] = std::isfinite(alpha) ? std::clamp(alpha - kTiltMargin, 0.0f, kTiltMax) : 0.0f;
     }
+    find_roof(tris, front_z, length, strip, profile);
     profile.bounds_min = lo, profile.bounds_max = hi;
     profile.valid = true;
     return profile;
@@ -192,6 +288,23 @@ float hood_camera_pitch(const HoodCameraProfile& profile, const CustomCamera& ca
     if (!profile.valid) return 0.0f;
     const float forward = std::isfinite(cam.offset.z) ? cam.offset.z : 0.0f;
     return profile.pitch_down[size_t(mount_index(forward))];
+}
+
+render::Vec3 roof_camera_eye(const HoodCameraProfile& profile, const sim::VehicleSetup& setup,
+                             const CustomCamera& cam) {
+    const auto nudge = [](float v, float lo, float hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : 0.0f; };
+    const render::Vec3 n{nudge(cam.offset.x, -kRoofLateral, kRoofLateral), nudge(cam.offset.y, kRoofHeightMin, kRoofHeightMax),
+                         nudge(cam.offset.z, -kRoofForward, kRoofForward)};
+    if (profile.valid && profile.roof_valid) return profile.roof_eye + n;
+    // No mesh: the roof at the setup's height over the body origin (which sits the ride height
+    // up), its front edge a little ahead of the middle.
+    const auto sane = [](float v, float fallback, float lo, float hi) {
+        return std::isfinite(v) && v > 0 ? std::clamp(v, lo, hi) : fallback;
+    };
+    const float length = sane(setup.length, 4.5f, 1.0f, 12.0f);
+    const float height = sane(setup.height, 1.35f, 0.3f, 4.0f);
+    const float q = sane(setup.wheels[0].ride_height, 0.13f, 0.0f, 1.0f);
+    return render::Vec3{0, height - q + kRoofClearance, -0.05f * length + kRoofBehind} + n;
 }
 
 } // namespace gt3r::race
