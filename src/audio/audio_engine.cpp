@@ -5,6 +5,9 @@
 #include "base/log.h"
 #include "vfs/vfs.h"
 
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_log.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -50,7 +53,25 @@ private:
 bool open_pair(SDL_AudioDeviceID phys, SDL_AudioDeviceID& music, SDL_AudioDeviceID& voices) {
     music = SDL_OpenAudioDevice(phys, &kMusicSpec);
     voices = music ? SDL_OpenAudioDevice(phys, &kVoiceSpec) : 0;
-    if (voices) return true;
+    if (voices) {
+        const bool low_latency = SDL_GetHintBoolean(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, true);
+        const char* driver = SDL_GetCurrentAudioDriver();
+        auto log_device = [driver, low_latency](const char* name, SDL_AudioDeviceID device) {
+            SDL_AudioSpec spec{};
+            int frames = 0;
+            if (SDL_GetAudioDeviceFormat(device, &spec, &frames)) {
+                SDL_Log("GT4R audio: driver=%s stream=%s format=%s frequency=%d Hz buffer=%d frames low_latency_requested=%s",
+                        driver ? driver : "unknown", name, SDL_GetAudioFormatName(spec.format), spec.freq, frames,
+                        low_latency ? "yes" : "no");
+            } else {
+                SDL_Log("GT4R audio: driver=%s stream=%s format unavailable: %s low_latency_requested=%s",
+                        driver ? driver : "unknown", name, SDL_GetError(), low_latency ? "yes" : "no");
+            }
+        };
+        log_device("music", music);
+        log_device("voices", voices);
+        return true;
+    }
     if (music) SDL_CloseAudioDevice(music);
     return false;
 }
