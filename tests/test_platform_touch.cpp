@@ -241,6 +241,109 @@ TEST(touch_extra_button) {
     CHECK(ini.get("touch", "drive.extra") == std::optional<std::string>("hidden"));
 }
 
+// The ghost's and the racing line's buttons (set_switches): each there only when asked for, over the steering, the
+// line's above the ghost's and one alone in the upper place, on the screen and clear of the other controls' touch areas at every size, hand, screen and
+// way to steer; the area left for the race display is the same with them.
+TEST(touch_ghost_and_line_buttons) {
+    const auto by_key = [](const TouchControls& c, std::string_view key) -> const Widget* {
+        for (const Widget& w : c.widgets())
+            if (key == w.key) return &w;
+        return nullptr;
+    };
+    for (float size : {0.6f, 1.0f, 1.3f, 1.6f})
+        for (bool left_handed : {false, true})
+            for (bool drag : {false, true})
+                for (float side : {0.0f, 70.0f})
+                    for (int extra : {-1, 0}) {
+                        TouchConfig cfg;
+                        cfg.size = size, cfg.left_handed = left_handed;
+                        cfg.steering = drag ? TouchConfig::Steering::Drag : TouchConfig::Steering::Buttons;
+                        TouchControls t = driving(cfg);
+                        t.set_screen(-side, 0, 640 + side, 360);
+                        t.set_extra_button(extra, "X");
+                        t.note_touch();
+                        CHECK(!by_key(t, "drive.ghost") && !by_key(t, "drive.line"));
+                        const TouchRect area = t.safe_area();
+                        t.set_switches({.ghost = true});
+                        CHECK(by_key(t, "drive.ghost") && !by_key(t, "drive.line"));
+                        const Widget alone = *by_key(t, "drive.ghost");
+                        t.set_switches({.ghost = true, .line = true});
+                        const TouchRect with = t.safe_area();
+                        CHECK(with.x == area.x && with.y == area.y && with.w == area.w && with.h == area.h);
+                        const Widget *g = by_key(t, "drive.ghost"), *l = by_key(t, "drive.line");
+                        CHECK(g && l);
+                        if (!g || !l) continue;
+                        CHECK(l->x == g->x && l->y < g->y && (left_handed ? l->x > 480 : l->x < 160));
+                        CHECK(alone.x == l->x && alone.y == l->y);
+                        for (const Widget* b : {g, l}) {
+                            const float hr = b->w * 1.2f;
+                            CHECK(b->x - b->w >= -side && b->x + b->w <= 640 + side && b->y - b->w >= 0);
+                            for (const Widget& w : t.widgets()) {
+                                if (w.kind == Widget::Kind::Steering || &w == b) continue;
+                                if (w.shape == Widget::Shape::Circle) CHECK(std::hypot(w.x - b->x, w.y - b->y) > hr + w.w * 1.2f);
+                                else CHECK(b->y + hr <= w.y || b->y - hr >= w.y + w.h || b->x + hr <= w.x || b->x - hr >= w.x + w.w);
+                            }
+                        }
+                    }
+
+    // Pressed once a tap, and nothing on the pad. A finger sliding onto one presses nothing.
+    TouchControls t = driving();
+    t.set_switches({.ghost = true, .line = true});
+    const Widget ghost = *by_key(t, "drive.ghost"), line = *by_key(t, "drive.line");
+    CHECK(t.finger_down(1, ghost.x, ghost.y, 1.0f));
+    t.finger_up(1);
+    t.update(0.016, 0);
+    CHECK(t.action_pressed(TouchAction::Ghost) && !t.action_pressed(TouchAction::Line) && t.pad().buttons == 0);
+    t.update(0.016, 0);
+    CHECK(!t.action_pressed(TouchAction::Ghost));
+    const Widget gas = *find_widget(t, Widget::Kind::Pedal, PadButton::Cross);
+    CHECK(t.finger_down(1, gas.x + 5, gas.y + 5, 1.0f));
+    t.finger_move(1, ghost.x, ghost.y, 1.0f);
+    t.update(0.016, 0);
+    CHECK(!t.action_held(TouchAction::Ghost) && t.pad().down(PadButton::Cross));
+
+    // Gray while what it switches is hidden, with the finger that switched it still on it.
+    CHECK(!by_key(t, "drive.ghost")->off && !by_key(t, "drive.line")->off);
+    CHECK(t.finger_down(3, ghost.x, ghost.y, 1.0f));
+    t.update(0.016, 0);
+    t.set_switches({.ghost = true, .line = true, .ghost_off = true});
+    t.update(0.016, 0);
+    CHECK(by_key(t, "drive.ghost")->off && !by_key(t, "drive.line")->off);
+    CHECK(t.action_held(TouchAction::Ghost) && !t.action_pressed(TouchAction::Ghost)); // (not pressed again)
+    t.finger_up(3);
+
+    // Buttons that come and go leave the other fingers on theirs; one on the button that went holds nothing.
+    t.set_extra_button(2, "X");
+    CHECK(t.finger_down(2, line.x, line.y, 1.0f));
+    t.set_switches({.line = true});
+    t.set_extra_button(-1, "");
+    t.update(0.016, 0);
+    CHECK(t.pad().down(PadButton::Cross) && t.action_held(TouchAction::Line));
+    t.set_switches({});
+    t.update(0.016, 0);
+    CHECK(t.pad().down(PadButton::Cross) && !t.action_held(TouchAction::Line));
+}
+
+// The layout editor places each on its own, left-handed too, and config.ini keeps it.
+TEST(touch_ghost_and_line_placement) {
+    for (bool left_handed : {false, true}) {
+        TouchConfig cfg;
+        cfg.left_handed = left_handed;
+        TouchControls t = driving(cfg);
+        t.set_switches({.ghost = true, .line = true});
+        const TouchRect line = t.group_bounds("drive.line");
+        cfg.set_placement("drive.ghost", t.placement_at("drive.ghost", 250, 150));
+        IniDocument ini;
+        cfg.save(ini);
+        t.configure(TouchConfig::load(ini));
+        const TouchRect g = t.group_bounds("drive.ghost"), l = t.group_bounds("drive.line");
+        CHECK(std::fabs(g.x + g.w / 2 - 250) <= 1 && std::fabs(g.y + g.h / 2 - 150) <= 1);
+        CHECK(l.x == line.x && l.y == line.y);
+    }
+    const TouchConfig cfg = TouchConfig::load(IniDocument::parse("[touch]\ndrive.ghost = hidden\n"));
+    CHECK(cfg.hidden("drive.ghost") && !cfg.hidden("drive.line"));
+}
+
 // Reverse: GT3's back input (Triangle, held) on its own button above shift up, away from the thumb
 // on the pedals. A finger put down on it reverses; one sliding onto it never does, and one on it can
 // slide onto the pedals.

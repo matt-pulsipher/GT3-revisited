@@ -38,6 +38,7 @@ class IniDocument;
 //   menu.dpad  = hidden                      ; layout editor (TouchPlacement)
 //   drive.music = shown                      ; the song buttons, shown though hidden by default
 //   drive.extra = right 20 bottom 150        ; an app's extra button (set_extra_button), placed like the rest
+//   drive.ghost = left 60 top 40             ; the ghost and racing line buttons (set_switches): drive.ghost, drive.line
 //
 // The Photo layout (ours, a paused replay's photo mode, app/screen_race_photo.cpp): a left stick
 // (the pad's left stick: the camera's moves), UP / DOWN (R2 / L2: its height) with the roll
@@ -57,13 +58,15 @@ struct TouchGesture {
 };
 
 // Ours: what a touch control does besides pressing the pad: the driving layout's song buttons
-// (the race's Previous / Next song, as the controls' chords do).
+// (the race's Previous / Next song, as the controls' chords do), and its ghost and racing line
+// buttons (set_switches): each shown or hidden.
 // The Photo layout's (photo mode's): focus at the crosshair, the camera menu shown / hidden, its
 // rows' < and >, and the roll left / right (held).
 enum class TouchAction : u8 {
     None, PreviousSong, NextSong,
     Focus, PhotoMenu, FollowPrev, FollowNext, ShutterPrev, ShutterNext, RollLeft, RollRight,
-    AspectPrev, AspectNext, GridPrev, GridNext, AperturePrev, ApertureNext, OrientationPrev, OrientationNext
+    AspectPrev, AspectNext, GridPrev, GridNext, AperturePrev, ApertureNext, OrientationPrev, OrientationNext,
+    Ghost, Line
 };
 // The camera menu's rows (TouchControls::set_photo_menu, in this order): each row's < and >.
 constexpr TouchAction kPhotoMenuActions[][2] = {{TouchAction::FollowPrev, TouchAction::FollowNext},
@@ -72,6 +75,14 @@ constexpr TouchAction kPhotoMenuActions[][2] = {{TouchAction::FollowPrev, TouchA
                                                  {TouchAction::AspectPrev, TouchAction::AspectNext},
                                                  {TouchAction::OrientationPrev, TouchAction::OrientationNext},
                                                  {TouchAction::GridPrev, TouchAction::GridNext}};
+
+// Ours: which of the driving layout's ghost and racing line buttons are there (TouchControls::set_switches),
+// and whether what each switches is hidden now: the button is drawn gray.
+struct TouchSwitches {
+    bool ghost = false, line = false;
+    bool ghost_off = false, line_off = false;
+    bool operator==(const TouchSwitches&) const = default;
+};
 
 // Rectangle in UI units (Ui::kWidth x Ui::kHeight space).
 struct TouchRect {
@@ -163,6 +174,7 @@ public:
         TouchAction action = TouchAction::None; // Action
         std::string label;                   // short text; empty for face-button symbols
         bool active = false;                 // currently held
+        bool off = false;                    // the ghost's and the line's: hidden now, drawn gray
         float value = 0.0f;                  // pedal pressure / steering -1..1
         // Steering: where the finger went down (knob origin), valid while active. Stick: its
         // knob (knob_x, knob_y; at its centre unless active).
@@ -269,6 +281,12 @@ public:
     // It sits above shift down (placement key drive.extra), `label` on it. -1, the default: no such button.
     void set_extra_button(int control, std::string label);
     int extra_button() const { return extra_control_; }
+    // Ours: the driving layout's buttons that show or hide the ghost and the racing line (TouchAction::Ghost,
+    // Line; placement keys drive.ghost, drive.line), each there only while the run has one. They sit at the
+    // screen's edge over the steering, the line's above the ghost's; one alone takes the upper place; gray while
+    // what it switches is hidden. Neither by default.
+    void set_switches(TouchSwitches s);
+    TouchSwitches switches() const { return switches_; }
 
 private:
     struct Finger {
@@ -290,6 +308,7 @@ private:
     };
     Area area() const;
     void build_layout();
+    void rebuild_keeping_fingers(); // with other widgets: a finger keeps its own, one whose widget went is dropped
     void apply_placements(const Area& a);
     int widget_at(float x, float y, bool hidden = false) const;
     Finger* find(u64 id);
@@ -315,6 +334,7 @@ private:
     bool menu_top_row_ = true; // set_menu_top_row
     int extra_control_ = -1; // set_extra_button
     std::string extra_label_;
+    TouchSwitches switches_; // set_switches
 };
 
 } // namespace gt3r
