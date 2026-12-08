@@ -7,8 +7,10 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -127,8 +129,15 @@ std::string activity_json(const std::optional<DiscordActivity>& a, long long pid
         if (a->party_size > 0 && a->party_max >= a->party_size) {
             if (!first) out += ',';
             first = false;
-            out += "\"party\":{\"id\":\"gt3r-" + std::to_string(pid) + "\",\"size\":[" + std::to_string(a->party_size) +
-                   "," + std::to_string(a->party_max) + "]}";
+            const std::string id = a->party_id.empty() ? "gt3r-" + std::to_string(pid) : utf8_cut(a->party_id, kMaxText);
+            out += "\"party\":{\"id\":\"" + json_escape(id) + "\",\"size\":[" + std::to_string(a->party_size) + "," +
+                   std::to_string(a->party_max) + "]}";
+            if (a->join_secret.size() >= kMinText && a->join_secret.size() <= kMaxText) {
+                out += ",\"secrets\":{";
+                bool f2 = true;
+                text_field(out, f2, "join", a->join_secret);
+                out += '}';
+            }
         }
         if (!first) out += ',';
         out += "\"instance\":false}";
@@ -178,15 +187,16 @@ std::vector<std::string> socket_paths(const std::function<const char*(const char
 
 namespace {
 
-// The string value of "key" in a flat JSON object (no unescaping beyond \" and \\).
-std::string string_value(std::string_view json, std::string_view key) {
+// The string value of the first "key" in a JSON object from `from` on (no unescaping beyond \"
+// and \\; "" when it is not a string).
+std::string string_value(std::string_view json, std::string_view key, size_t from = 0) {
     std::string pat = "\"" + std::string(key) + "\"";
-    size_t at = json.find(pat);
+    size_t at = json.find(pat, from);
     if (at == std::string_view::npos) return "";
     at = json.find(':', at + pat.size());
     if (at == std::string_view::npos) return "";
-    at = json.find('"', at);
-    if (at == std::string_view::npos) return "";
+    for (++at; at < json.size() && (json[at] == ' ' || json[at] == '\t' || json[at] == '\n' || json[at] == '\r');) ++at;
+    if (at >= json.size() || json[at] != '"') return "";
     std::string out;
     for (size_t i = at + 1; i < json.size(); ++i) {
         char c = json[i];
@@ -203,6 +213,36 @@ bool is_ready(std::string_view json) { return string_value(json, "evt") == "READ
 
 std::string error_message(std::string_view json) { return string_value(json, "message"); }
 
+std::string subscribe_json(std::string_view evt, unsigned nonce) {
+    return "{\"cmd\":\"SUBSCRIBE\",\"evt\":\"" + json_escape(evt) + "\",\"args\":{},\"nonce\":\"" + std::to_string(nonce) +
+           "\"}";
+}
+
+std::string join_answer_json(std::string_view user_id, bool accept, unsigned nonce) {
+    return std::string("{\"cmd\":\"") + (accept ? "SEND_ACTIVITY_JOIN_INVITE" : "CLOSE_ACTIVITY_REQUEST") +
+           "\",\"args\":{\"user_id\":\"" + json_escape(user_id) + "\"},\"nonce\":\"" + std::to_string(nonce) + "\"}";
+}
+
+std::string event_name(std::string_view json) {
+    // (a command's own answer names its event too: {"cmd":"SUBSCRIBE","data":{"evt":...},"evt":null})
+    if (json.find("\"evt\":\"ERROR\"") != std::string_view::npos) return "ERROR";
+    return string_value(json, "cmd") == "DISPATCH" ? string_value(json, "evt") : "";
+}
+
+std::string join_secret(std::string_view json) { return string_value(json, "secret"); }
+
+std::optional<DiscordJoinRequest> join_request(std::string_view json) {
+    const size_t user = json.find("\"user\"");
+    if (user == std::string_view::npos) return std::nullopt;
+    DiscordJoinRequest r;
+    r.user_id = string_value(json, "id", user);
+    r.name = string_value(json, "global_name", user);
+    if (r.name.empty()) r.name = string_value(json, "username", user);
+    if (r.user_id.empty()) return std::nullopt;
+    if (r.name.empty()) r.name = "A friend";
+    return r;
+}
+
 } // namespace discord
 
 // --- the client ----------------------------------------------------------------------------
@@ -213,6 +253,9 @@ struct DiscordPresence::Shared {
     bool quit = false;
     bool dirty = false; // `want` not sent yet
     std::optional<DiscordActivity> want;
+    std::optional<std::string> join;          // ACTIVITY_JOIN's secret, not taken yet
+    std::deque<DiscordJoinRequest> requests;  // ACTIVITY_JOIN_REQUEST, not taken yet
+    std::deque<std::pair<std::string, bool>> answers; // to send: (user id, accept)
     bool connected = false;
     std::string status = "Starting";
     std::thread thread;
@@ -408,6 +451,12 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id) {
             connected = true;
             sent_any = false;
             set_status(*s, true, "Connected");
+            // Joining from Discord: the Join button and invites, and friends asking.
+            if (!pipe.write(discord::Op::Frame, discord::subscribe_json("ACTIVITY_JOIN", ++nonce)) ||
+                !pipe.write(discord::Op::Frame, discord::subscribe_json("ACTIVITY_JOIN_REQUEST", ++nonce))) {
+                hang_up("Disconnected");
+                continue;
+            }
         }
 
         // Send the latest activity when it changed and the rate allows.
@@ -427,6 +476,19 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id) {
             last_send = Clock::now();
             sent_any = true;
         }
+        // Answers to friends asking to join.
+        std::deque<std::pair<std::string, bool>> answers;
+        {
+            std::lock_guard<std::mutex> lock(s->mu);
+            answers.swap(s->answers);
+        }
+        bool broken = false;
+        for (const auto& [user, accept] : answers)
+            if (!pipe.write(discord::Op::Frame, discord::join_answer_json(user, accept, ++nonce))) broken = true;
+        if (broken) {
+            hang_up("Disconnected");
+            continue;
+        }
 
         discord::Op op{};
         std::string json;
@@ -442,8 +504,24 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id) {
             } else if (op == discord::Op::Close) {
                 LOG_INFO("Discord: closed (%s)", discord::error_message(json).c_str());
                 hang_up("Disconnected");
-            } else if (op == discord::Op::Frame && json.find("\"evt\":\"ERROR\"") != std::string::npos) {
-                LOG_WARN("Discord: %s", discord::error_message(json).c_str());
+            } else if (op == discord::Op::Frame) {
+                const std::string evt = discord::event_name(json);
+                if (evt == "ERROR") {
+                    LOG_WARN("Discord: %s", discord::error_message(json).c_str());
+                } else if (evt == "ACTIVITY_JOIN") {
+                    if (std::string secret = discord::join_secret(json); !secret.empty()) {
+                        LOG_INFO("Discord: joining from Discord");
+                        std::lock_guard<std::mutex> lock(s->mu);
+                        s->join = secret;
+                    }
+                } else if (evt == "ACTIVITY_JOIN_REQUEST") {
+                    if (std::optional<DiscordJoinRequest> r = discord::join_request(json)) {
+                        LOG_INFO("Discord: %s asks to join", r->name.c_str());
+                        std::lock_guard<std::mutex> lock(s->mu);
+                        std::erase_if(s->requests, [&](const DiscordJoinRequest& q) { return q.user_id == r->user_id; });
+                        s->requests.push_back(*r);
+                    }
+                }
             }
         }
     }
@@ -501,6 +579,33 @@ void DiscordPresence::set(const std::optional<DiscordActivity>& a) {
     if (s_->want == a) return;
     s_->want = a;
     s_->dirty = true;
+}
+
+std::optional<std::string> DiscordPresence::take_join() {
+    if (!s_) return std::nullopt;
+    std::lock_guard<std::mutex> lock(s_->mu);
+    return std::exchange(s_->join, std::nullopt);
+}
+
+bool DiscordPresence::join_waiting() const {
+    if (!s_) return false;
+    std::lock_guard<std::mutex> lock(s_->mu);
+    return s_->join.has_value();
+}
+
+std::optional<DiscordJoinRequest> DiscordPresence::take_join_request() {
+    if (!s_) return std::nullopt;
+    std::lock_guard<std::mutex> lock(s_->mu);
+    if (s_->requests.empty()) return std::nullopt;
+    DiscordJoinRequest r = s_->requests.front();
+    s_->requests.pop_front();
+    return r;
+}
+
+void DiscordPresence::answer_join_request(const std::string& user_id, bool accept) {
+    if (!s_ || user_id.empty()) return;
+    std::lock_guard<std::mutex> lock(s_->mu);
+    s_->answers.emplace_back(user_id, accept);
 }
 
 bool DiscordPresence::connected() const {
