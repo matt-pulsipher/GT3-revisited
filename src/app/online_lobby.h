@@ -15,7 +15,6 @@
 #include "app/text_keyboard.h"
 #include "app/ui.h"
 #include "net/session.h"
-#include "platform/discord_presence.h"
 
 #include <optional>
 #include <string>
@@ -216,11 +215,9 @@ protected:
     virtual void render_overlay(Ui&) {}
     // Kept with the lobby's own settings (remember).
     virtual void remember_side(IniDocument&) {}
-    // Joining from Discord (each game's Discord status; the defaults: none). The secret of a Join clicked or an invite
-    // accepted on this computer (net::join_secret's), once; the next friend asking to join; the player's answer to them.
+    // Joining from Discord (each game's Discord status; the default: none): the secret of a Join clicked or an invite
+    // accepted on this computer (net::join_secret's), once.
     virtual std::optional<std::string> take_discord_join() { return std::nullopt; }
-    virtual std::optional<platform::DiscordJoinRequest> take_discord_ask() { return std::nullopt; }
-    virtual void answer_discord_ask(const std::string&, bool) {}
 
     // ---- What the lobby gives the side.
 
@@ -284,9 +281,8 @@ private:
 
     void open_launch_session();
     void announce_session();
-    // A question from Discord over every page: a friend asking to join, or a Join that would leave this session.
+    // A Join from Discord that would leave this session: asked over every page.
     struct DiscordPrompt {
-        platform::DiscordJoinRequest ask; // (user_id "" : a Join)
         std::string server, code;
     };
     void discord_frame();

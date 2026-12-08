@@ -7,7 +7,6 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
-#include <deque>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -131,7 +130,7 @@ std::string activity_json(const std::optional<DiscordActivity>& a, long long pid
             first = false;
             const std::string id = a->party_id.empty() ? "gt3r-" + std::to_string(pid) : utf8_cut(a->party_id, kMaxText);
             out += "\"party\":{\"id\":\"" + json_escape(id) + "\",\"size\":[" + std::to_string(a->party_size) + "," +
-                   std::to_string(a->party_max) + "]}";
+                   std::to_string(a->party_max) + "]" + (a->public_party ? ",\"privacy\":1" : "") + "}";
             if (a->join_secret.size() >= kMinText && a->join_secret.size() <= kMaxText) {
                 out += ",\"secrets\":{";
                 bool f2 = true;
@@ -218,11 +217,6 @@ std::string subscribe_json(std::string_view evt, unsigned nonce) {
            "\"}";
 }
 
-std::string join_answer_json(std::string_view user_id, bool accept, unsigned nonce) {
-    return std::string("{\"cmd\":\"") + (accept ? "SEND_ACTIVITY_JOIN_INVITE" : "CLOSE_ACTIVITY_REQUEST") +
-           "\",\"args\":{\"user_id\":\"" + json_escape(user_id) + "\"},\"nonce\":\"" + std::to_string(nonce) + "\"}";
-}
-
 std::string event_name(std::string_view json) {
     // (a command's own answer names its event too: {"cmd":"SUBSCRIBE","data":{"evt":...},"evt":null})
     if (json.find("\"evt\":\"ERROR\"") != std::string_view::npos) return "ERROR";
@@ -231,16 +225,116 @@ std::string event_name(std::string_view json) {
 
 std::string join_secret(std::string_view json) { return string_value(json, "secret"); }
 
-std::optional<DiscordJoinRequest> join_request(std::string_view json) {
-    const size_t user = json.find("\"user\"");
-    if (user == std::string_view::npos) return std::nullopt;
-    DiscordJoinRequest r;
-    r.user_id = string_value(json, "id", user);
-    r.name = string_value(json, "global_name", user);
-    if (r.name.empty()) r.name = string_value(json, "username", user);
-    if (r.user_id.empty()) return std::nullopt;
-    if (r.name.empty()) r.name = "A friend";
-    return r;
+std::string desktop_entry(std::string_view app_id, std::string_view command) {
+    const std::string scheme = "discord-" + std::string(app_id);
+    return "[Desktop Entry]\nName=Game " + std::string(app_id) + "\nExec=" + std::string(command) +
+           "\nType=Application\nNoDisplay=true\nCategories=Discord;Games;\nMimeType=x-scheme-handler/" + scheme + ";\n";
+}
+
+
+#if GT3R_DISCORD
+namespace {
+
+// This executable's path ("" unknown).
+std::string own_executable() {
+#if defined(_WIN32)
+    std::wstring w(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = GetModuleFileNameW(nullptr, w.data(), DWORD(w.size()));
+        if (n == 0) return {};
+        if (n < w.size()) {
+            w.resize(n);
+            break;
+        }
+        w.resize(w.size() * 2);
+    }
+    const int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(size_t(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), out.data(), len, nullptr, nullptr);
+    return out;
+#elif defined(__linux__)
+    char buf[4096];
+    const ssize_t n = readlink("/proc/self/exe", buf, sizeof buf);
+    return n > 0 && size_t(n) < sizeof buf ? std::string(buf, size_t(n)) : std::string();
+#else
+    return {};
+#endif
+}
+
+[[maybe_unused]] bool digits_only(std::string_view s) {
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+#if defined(_WIN32)
+std::wstring wide(const std::string& s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    std::wstring w(size_t(n > 0 ? n : 0), L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+    return w;
+}
+
+bool set_value(HKEY root, const std::wstring& key, const wchar_t* name, const std::wstring& value) {
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(root, key.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
+    const LONG r = RegSetValueExW(k, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                                  DWORD((value.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS;
+}
+#endif
+
+} // namespace
+#endif
+
+std::string launch_command() {
+#if GT3R_DISCORD && defined(__linux__)
+    if (const char* appimage = std::getenv("APPIMAGE"); appimage && *appimage) return "\"" + std::string(appimage) + "\"";
+    if (const char* flatpak = std::getenv("FLATPAK_ID"); flatpak && *flatpak) return "flatpak run " + std::string(flatpak);
+#endif
+#if GT3R_DISCORD
+    const std::string exe = own_executable();
+    return exe.empty() ? std::string() : "\"" + exe + "\"";
+#else
+    return {};
+#endif
+}
+
+bool register_launch(std::string_view app_id) {
+#if GT3R_DISCORD && defined(_WIN32)
+    if (!digits_only(app_id)) return false;
+    const std::string command = launch_command();
+    if (command.empty()) return false;
+    const std::wstring key = L"Software\\Classes\\discord-" + wide(std::string(app_id));
+    const std::string exe = own_executable();
+    return set_value(HKEY_CURRENT_USER, key, nullptr, L"URL:Run game " + wide(std::string(app_id)) + L" protocol") &&
+           set_value(HKEY_CURRENT_USER, key, L"URL Protocol", L"") &&
+           set_value(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, wide(exe)) &&
+           set_value(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", nullptr, wide(command));
+#elif GT3R_DISCORD && defined(__linux__)
+    if (!digits_only(app_id)) return false;
+    const std::string command = launch_command();
+    if (command.empty()) return false;
+    std::string dir;
+    if (const char* d = std::getenv("XDG_DATA_HOME"); d && *d) dir = d;
+    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/share";
+    else return false;
+    dir += "/applications";
+    std::string mk = "mkdir -p '" + dir + "'";
+    if (dir.find('\'') != std::string::npos || std::system(mk.c_str()) != 0) return false;
+    const std::string name = "discord-" + std::string(app_id) + ".desktop";
+    const std::string entry = desktop_entry(app_id, command);
+    std::FILE* f = std::fopen((dir + "/" + name).c_str(), "wb");
+    if (!f) return false;
+    const bool wrote = std::fwrite(entry.data(), 1, entry.size(), f) == entry.size();
+    std::fclose(f);
+    if (!wrote) return false;
+    const std::string xdg = "xdg-mime default " + name + " x-scheme-handler/discord-" + std::string(app_id) + " >/dev/null 2>&1";
+    return std::system(xdg.c_str()) == 0;
+#else
+    (void)app_id;
+    return true; // macOS: the bundle's Info.plist declares the scheme
+#endif
 }
 
 } // namespace discord
@@ -254,8 +348,6 @@ struct DiscordPresence::Shared {
     bool dirty = false; // `want` not sent yet
     std::optional<DiscordActivity> want;
     std::optional<std::string> join;          // ACTIVITY_JOIN's secret, not taken yet
-    std::deque<DiscordJoinRequest> requests;  // ACTIVITY_JOIN_REQUEST, not taken yet
-    std::deque<std::pair<std::string, bool>> answers; // to send: (user id, accept)
     bool connected = false;
     std::string status = "Starting";
     std::thread thread;
@@ -402,7 +494,7 @@ void set_status(DiscordPresence::Shared& s, bool connected, const char* text) {
     s.status = text;
 }
 
-void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id) {
+void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id, bool register_launch) {
     Pipe pipe;
     bool connected = false;
     Clock::time_point next_try{}, last_send{};
@@ -410,6 +502,8 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id) {
     unsigned nonce = 0;
     const long long pid = this_pid();
     bool logged_missing = false;
+    if (register_launch && !discord::register_launch(app_id))
+        LOG_WARN("Discord: could not register how Discord starts the game for a Join");
 
     auto hang_up = [&](const char* why) {
         pipe.close();
@@ -451,9 +545,8 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id) {
             connected = true;
             sent_any = false;
             set_status(*s, true, "Connected");
-            // Joining from Discord: the Join button and invites, and friends asking.
-            if (!pipe.write(discord::Op::Frame, discord::subscribe_json("ACTIVITY_JOIN", ++nonce)) ||
-                !pipe.write(discord::Op::Frame, discord::subscribe_json("ACTIVITY_JOIN_REQUEST", ++nonce))) {
+            // Joining from Discord: the Join button and invites.
+            if (!pipe.write(discord::Op::Frame, discord::subscribe_json("ACTIVITY_JOIN", ++nonce))) {
                 hang_up("Disconnected");
                 continue;
             }
@@ -475,19 +568,6 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id) {
             }
             last_send = Clock::now();
             sent_any = true;
-        }
-        // Answers to friends asking to join.
-        std::deque<std::pair<std::string, bool>> answers;
-        {
-            std::lock_guard<std::mutex> lock(s->mu);
-            answers.swap(s->answers);
-        }
-        bool broken = false;
-        for (const auto& [user, accept] : answers)
-            if (!pipe.write(discord::Op::Frame, discord::join_answer_json(user, accept, ++nonce))) broken = true;
-        if (broken) {
-            hang_up("Disconnected");
-            continue;
         }
 
         discord::Op op{};
@@ -513,13 +593,6 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id) {
                         LOG_INFO("Discord: joining from Discord");
                         std::lock_guard<std::mutex> lock(s->mu);
                         s->join = secret;
-                    }
-                } else if (evt == "ACTIVITY_JOIN_REQUEST") {
-                    if (std::optional<DiscordJoinRequest> r = discord::join_request(json)) {
-                        LOG_INFO("Discord: %s asks to join", r->name.c_str());
-                        std::lock_guard<std::mutex> lock(s->mu);
-                        std::erase_if(s->requests, [&](const DiscordJoinRequest& q) { return q.user_id == r->user_id; });
-                        s->requests.push_back(*r);
                     }
                 }
             }
@@ -548,14 +621,14 @@ DiscordPresence::DiscordPresence() = default;
 
 DiscordPresence::~DiscordPresence() { stop(); }
 
-void DiscordPresence::start(const std::string& app_id) {
+void DiscordPresence::start(const std::string& app_id, bool register_launch) {
     if (s_ && app_id == app_id_) return;
     stop();
 #if GT3R_DISCORD
     if (app_id.empty()) return;
     app_id_ = app_id;
     s_ = std::make_shared<Shared>();
-    s_->thread = std::thread(run, s_, app_id);
+    s_->thread = std::thread(run, s_, app_id, register_launch);
 #endif
 }
 
@@ -591,21 +664,6 @@ bool DiscordPresence::join_waiting() const {
     if (!s_) return false;
     std::lock_guard<std::mutex> lock(s_->mu);
     return s_->join.has_value();
-}
-
-std::optional<DiscordJoinRequest> DiscordPresence::take_join_request() {
-    if (!s_) return std::nullopt;
-    std::lock_guard<std::mutex> lock(s_->mu);
-    if (s_->requests.empty()) return std::nullopt;
-    DiscordJoinRequest r = s_->requests.front();
-    s_->requests.pop_front();
-    return r;
-}
-
-void DiscordPresence::answer_join_request(const std::string& user_id, bool accept) {
-    if (!s_ || user_id.empty()) return;
-    std::lock_guard<std::mutex> lock(s_->mu);
-    s_->answers.emplace_back(user_id, accept);
 }
 
 bool DiscordPresence::connected() const {

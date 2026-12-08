@@ -16,13 +16,13 @@
 // player's friends. Desktop only (Windows, macOS, Linux): phones and standalone headsets have
 // no Discord app on the same device to talk to (supported() is false there).
 //
-// Joining from Discord: an activity with a party and a join secret gets a Join / Ask to Join
-// button on the profile, and friends can be invited from a chat. The client subscribes to two
-// events after the handshake:
-//   {"cmd":"SUBSCRIBE","evt":"ACTIVITY_JOIN"}          -> the secret of a Join clicked or an invite
-//                                                         accepted on this computer (take_join)
-//   {"cmd":"SUBSCRIBE","evt":"ACTIVITY_JOIN_REQUEST"}  -> a friend asking to join (take_join_request)
-// and answers a request with SEND_ACTIVITY_JOIN_INVITE (yes) or CLOSE_ACTIVITY_REQUEST (no).
+// Joining from Discord: an activity with a public party and a join secret gets a Join button on
+// the profile (a private party: Ask to Join), and friends can be invited from a chat. The client
+// subscribes to one event after the handshake:
+//   {"cmd":"SUBSCRIBE","evt":"ACTIVITY_JOIN"}  -> the secret of a Join clicked or an invite accepted
+//                                                 on this computer (take_join)
+// For a Join on a computer where the game is not running, Discord starts it by the URL scheme
+// discord-<application id> (start(..., register_launch)), then hands it the secret once it connects.
 //
 //   DiscordPresence p;
 //   p.start("1234567890");             // a background thread connects, and reconnects
@@ -50,14 +50,9 @@ struct DiscordActivity {
     int party_size = 0, party_max = 0; // "(2 of 8)" after the state (0: none)
     std::string party_id;    // the same for everyone in one party ("" : one of this process's own)
     std::string join_secret; // with a party: what a friend's game gets to join with ("" none; 2..128 bytes)
+    bool public_party = false; // anyone who sees it may join (Join); else they ask first (Ask to Join)
 
     bool operator==(const DiscordActivity&) const = default;
-};
-
-// A friend asking to join (Ask to Join on the profile).
-struct DiscordJoinRequest {
-    std::string user_id; // Discord's id of the user, for the answer
-    std::string name;    // their display name, else their user name
 };
 
 class DiscordPresence {
@@ -73,7 +68,9 @@ public:
     // Starts the background thread for this Discord application: it finds the Discord app
     // (again every 15 s while there is none) and sends the activity. A running thread for
     // another id is stopped first. Nothing happens when unsupported or `app_id` is empty.
-    void start(const std::string& app_id);
+    // `register_launch`: the thread first registers how Discord starts this game for a Join
+    // (discord::register_launch).
+    void start(const std::string& app_id, bool register_launch = false);
     // Clears the activity from the profile and disconnects (waits for the thread, at most a
     // moment: it never blocks on the Discord app for long).
     void stop();
@@ -84,13 +81,10 @@ public:
     // 20 s), else when that time is up. The latest one wins.
     void set(const std::optional<DiscordActivity>& a);
 
-    // Joining from Discord (latest first out; nothing while stopped). take_join: the secret of a
-    // Join clicked or an invite accepted on this computer, once. take_join_request: the next friend
-    // asking to join; answer_join_request sends the answer (accept: Discord gives them the secret).
+    // Joining from Discord (nothing while stopped): the secret of a Join clicked or an invite
+    // accepted on this computer, once.
     std::optional<std::string> take_join();
     bool join_waiting() const;
-    std::optional<DiscordJoinRequest> take_join_request();
-    void answer_join_request(const std::string& user_id, bool accept);
 
     bool connected() const; // a Discord app answered the handshake
     std::string status() const; // one line for Settings ("Connected", "Discord is not running", ...)
@@ -131,14 +125,22 @@ std::vector<std::string> socket_paths(const std::function<const char*(const char
 bool is_ready(std::string_view json);
 std::string error_message(std::string_view json);
 
-// The joining frames: SUBSCRIBE to an event; the answer to a friend's request (accept:
-// SEND_ACTIVITY_JOIN_INVITE, else CLOSE_ACTIVITY_REQUEST).
+// SUBSCRIBE to an event.
 std::string subscribe_json(std::string_view evt, unsigned nonce);
-std::string join_answer_json(std::string_view user_id, bool accept, unsigned nonce);
-// A dispatched event's name, or "ERROR" ("" neither); an ACTIVITY_JOIN's secret; an ACTIVITY_JOIN_REQUEST's user.
+// A dispatched event's name, or "ERROR" ("" neither); an ACTIVITY_JOIN's secret.
 std::string event_name(std::string_view json);
 std::string join_secret(std::string_view json);
-std::optional<DiscordJoinRequest> join_request(std::string_view json);
+
+// How Discord starts the game for a Join (the URL scheme discord-<app_id>), registered for this
+// user: Windows, the scheme's key under HKEY_CURRENT_USER\Software\Classes running `command`;
+// Linux, a discord-<app_id>.desktop file in $XDG_DATA_HOME/applications (else
+// ~/.local/share/applications) made the scheme's handler with xdg-mime; macOS, nothing at run time
+// (the app bundle's Info.plist declares the scheme). The texts, for tests:
+std::string desktop_entry(std::string_view app_id, std::string_view command);
+// This program as Discord should start it: an AppImage's own file ($APPIMAGE), a Flatpak's
+// "flatpak run <id>", else this executable (quoted); "" when unknown.
+std::string launch_command();
+bool register_launch(std::string_view app_id);
 
 } // namespace discord
 

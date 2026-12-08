@@ -64,7 +64,7 @@ void Presence::apply(App& app) {
             since_ = (long long)std::time(nullptr);
             disc_ = app.disc() ? app.disc()->info().key : "";
         }
-        client_.start(app_id(app));
+        client_.start(app_id(app), true); // (and how Discord starts the game for a Join)
         next_ask_ = 0; // say what we are doing at once
     } else {
         client_.stop();
@@ -112,6 +112,7 @@ void Presence::frame(App& app, bool menus) {
         if (a.party_max <= 0) a.party_size = int(s.players().size()), a.party_max = net::kMaxPlayers;
         a.party_id = "gt3r-" + s.session_code();
         a.join_secret = net::join_secret(s.server_text(), s.session_code());
+        a.public_party = true; // (the code lets anyone in: no asking)
     }
     client_.set(a);
 }

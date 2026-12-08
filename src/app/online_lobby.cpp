@@ -56,11 +56,11 @@ LaunchSession& launch_session() {
 
 bool read_launch_session(const std::vector<std::string>& args, size_t& i, LaunchSession& out) {
     if (args[i] == "--host") {
-        out = {LaunchSession::Kind::Host, {}};
+        out = {LaunchSession::Kind::Host, {}, {}};
         return true;
     }
     if (args[i] == "--join" && i + 1 < args.size()) {
-        out = {LaunchSession::Kind::Join, args[++i]};
+        out = {LaunchSession::Kind::Join, args[++i], {}};
         return true;
     }
     return false;
@@ -550,11 +550,8 @@ void OnlineLobby::discord_frame() {
         std::string server, code;
         if (!net::parse_join_secret(*secret, server, code)) status("Discord: that invitation is not for this game", true);
         else if (ns.active() && ns.session_code() == code) status("You're already in that session", false);
-        else if (ns.active()) discord_ = DiscordPrompt{{}, server, code};
+        else if (ns.active()) discord_ = DiscordPrompt{server, code};
         else join_through(server, code);
-    } else if (std::optional<platform::DiscordJoinRequest> ask = take_discord_ask()) {
-        if (ns.joined()) discord_ = DiscordPrompt{*ask, {}, {}};
-        else answer_discord_ask(ask->user_id, false); // (no session to join any more)
     }
 }
 
@@ -586,35 +583,22 @@ void OnlineLobby::update_discord_prompt(MenuInput& m) {
     const DiscordPrompt p = *discord_;
     discord_.reset();
     m.suppress();
-    if (!p.ask.user_id.empty()) {
-        answer_discord_ask(p.ask.user_id, yes);
-        status(yes ? p.ask.name + " can join through Discord now" : "Said no to " + p.ask.name, false);
-    } else if (yes) {
-        join_through(p.server, p.code);
-    } else {
-        status("Stayed in this session", false);
-    }
+    if (yes) join_through(p.server, p.code);
+    else status("Stayed in this session", false);
 }
 
 void OnlineLobby::render_discord_prompt(Ui& ui) {
     const DiscordPrompt& p = *discord_;
-    const bool ask = !p.ask.user_id.empty();
     const float w = 440, h = 112, x = (Ui::kWidth - w) / 2, y = 116;
     ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, Color{0, 0, 0, 120}); // modal
     ui.fill_round(x, y, w, h, 8, colors::kPanel);
     ui.frame_round(x, y, w, h, 8, 1, colors::kOutline);
-    if (ask) {
-        ui.text_center_in(x, w, y + 14, "Discord", colors::kDim);
-        ui.text_center_in(x, w, y + 32, Ui::clip(p.ask.name + " asks to join this session", w - 40), colors::kText);
-        ui.text_center_in(x, w, y + 50, "Discord then gives them the session code.", colors::kDim);
-    } else {
-        ui.text_center_in(x, w, y + 14, "Discord", colors::kDim);
-        ui.text_center_in(x, w, y + 32, "Join session " + net::format_code(p.code) + "?", colors::kText);
-        ui.text_center_in(x, w, y + 50, "You leave the session you're in now.", colors::kDim);
-    }
+    ui.text_center_in(x, w, y + 14, "Discord", colors::kDim);
+    ui.text_center_in(x, w, y + 32, "Join session " + net::format_code(p.code) + "?", colors::kText);
+    ui.text_center_in(x, w, y + 50, "You leave the session you're in now.", colors::kDim);
     const UiRect yes{x + w / 2 - 170, y + 74, 160, 24}, no{x + w / 2 + 10, y + 74, 160, 24};
-    ui.button(yes, ask ? "{Cross}: let them join" : "{Cross}: join", hovering(pointer_, yes), false, true);
-    ui.button(no, ask ? "{Circle}: no" : "{Circle}: stay", hovering(pointer_, no), false);
+    ui.button(yes, "{Cross}: join", hovering(pointer_, yes), false, true);
+    ui.button(no, "{Circle}: stay", hovering(pointer_, no), false);
     hits_.add({0, 0, Ui::kWidth, Ui::kHeight}, -1); // nothing behind the prompt
     hits_.add(yes, kHitPromptYes);
     hits_.add(no, kHitPromptNo);

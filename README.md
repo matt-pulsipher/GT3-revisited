@@ -484,11 +484,12 @@ It's off until you turn on **Show what you're playing** under Settings → Gener
   ("Hosting · Code ABCD-2345"), so friends can join you with it. It's off
   until you turn it on, since anyone who can see your profile can read it.
 - In an online battle through a relay server, your profile gets Discord's
-  **Join** / **Ask to Join** button, and you can invite friends from a Discord
-  chat. When a friend asks to join, the lobby asks you first. When you click
-  Join (or accept an invite), GT3 Revisited opens Online battle from the main
-  menus and joins. If you're already in another session, it asks you first.
-  The game has to be running: Discord doesn't start it for you yet.
+  **Join** button, and you can invite friends from a Discord chat (the **+**
+  next to the message box). Anyone who can see your status can join, as anyone
+  with the code can. When you click Join (or accept an invite), GT3 Revisited
+  opens Online battle from the main menus and joins through your friend's relay
+  server. If you're already in another session, it asks you first. If the game
+  isn't running, Discord starts it (once it has run with the status on).
 - `[discord] app_id` shows the status as another Discord application.
 
 ### Mods
