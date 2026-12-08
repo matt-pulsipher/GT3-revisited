@@ -230,6 +230,20 @@ std::string format_code(const std::string& code) {
     return valid_code(code) ? code.substr(0, 4) + "-" + code.substr(4) : code;
 }
 
+std::string join_secret(const std::string& server, const std::string& code) {
+    return valid_code(code) && !server.empty() ? code + "|" + server : std::string();
+}
+
+bool parse_join_secret(const std::string& secret, std::string& server, std::string& code) {
+    const size_t bar = secret.find('|');
+    if (bar == std::string::npos || bar + 1 >= secret.size()) return false;
+    std::string c = normalize_code(secret.substr(0, bar));
+    if (!valid_code(c)) return false;
+    code = c;
+    server = secret.substr(bar + 1);
+    return true;
+}
+
 std::string normalize_code(const std::string& text) {
     std::string s;
     for (char c : text) {

@@ -952,8 +952,8 @@ SDL_AppResult App::iterate() {
     updates().poll(*this);
     music_.poll();
     apply_screen_changes();
-    discord_status().frame(*this);
     Screen* top = screens_.empty() ? nullptr : screens_.back().get();
+    discord_status().frame(*this, top && top->update_prompts());
     updates().frame(*this, top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
     TouchLayout touch_layout = modal ? TouchLayout::None : top ? top->touch_layout() : TouchLayout::None;

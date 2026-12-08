@@ -2,6 +2,7 @@
 
 #include "base/config.h"
 #include "base/log.h"
+#include "net/rendezvous.h"
 #include "net/socket.h"
 
 #include <SDL3/SDL_clipboard.h>
@@ -147,6 +148,11 @@ void OnlineLobby::lobby_update(MenuInput& m) {
     open_launch_session();
     announce_session();
     run_script();
+    discord_frame();
+    if (discord_) {
+        update_discord_prompt(m);
+        return;
+    }
     if (editing_) { // text entry has the keyboard (lobby_event); a click elsewhere finishes it
         if (!keyboard_.is_open()) edit_pointer(m);
         else if (TextKeyboard::Result r = keyboard_.update(m, pointer_.take(), edit_target()); r != TextKeyboard::Result::None)
@@ -222,6 +228,7 @@ void OnlineLobby::lobby_render(Ui& ui) {
     else side_page_render(ui);
     if (keyboard_.is_open()) keyboard_.draw(ui, edit_target());
     if (page_ != kPageStart && modal_open()) modal_render(ui);
+    if (discord_) render_discord_prompt(ui);
     render_overlay(ui);
     if (!status_.empty())
         ui.text_center(Ui::kHeight - 32, Ui::clip(status_, Ui::kWidth - 40), status_bad_ ? colors::kBad : colors::kGood);
@@ -232,7 +239,7 @@ bool OnlineLobby::lobby_clickable(float x, float y) const {
         if (std::optional<bool> c = side_page_clickable(x, y)) return *c;
     if (keyboard_.is_open()) return keyboard_.clickable(x, y);
     const HitArea* h = hits_.at(x, y);
-    if (h && page_ != kPageStart && modal_open()) return h->id == kHitPromptYes || h->id == kHitPromptNo;
+    if (h && (discord_ || (page_ != kPageStart && modal_open()))) return h->id == kHitPromptYes || h->id == kHitPromptNo;
     return h != nullptr;
 }
 
@@ -369,6 +376,10 @@ void OnlineLobby::open_launch_session() {
     if (update_required() && !server_.empty()) {
         open_update_dialog();
         if (s.kind == LaunchSession::Kind::Join) code_ = s.code, sel_ = kJoinCode;
+        return;
+    }
+    if (s.kind == LaunchSession::Kind::Join && !s.server.empty()) { // (a Join from Discord: the friend's relay server)
+        join_through(s.server, net::normalize_code(s.code));
         return;
     }
     if (s.kind == LaunchSession::Kind::Join) {
@@ -528,6 +539,85 @@ void OnlineLobby::join() {
     to_lobby(kJoinIp, false);
     status("Connecting to " + address_ + "...", false);
     remember();
+}
+
+// ---- Joining from Discord.
+
+void OnlineLobby::discord_frame() {
+    if (discord_ || editing_) return;
+    net::Session& ns = net::online();
+    if (std::optional<std::string> secret = take_discord_join()) {
+        std::string server, code;
+        if (!net::parse_join_secret(*secret, server, code)) status("Discord: that invitation is not for this game", true);
+        else if (ns.active() && ns.session_code() == code) status("You're already in that session", false);
+        else if (ns.active()) discord_ = DiscordPrompt{{}, server, code};
+        else join_through(server, code);
+    } else if (std::optional<platform::DiscordJoinRequest> ask = take_discord_ask()) {
+        if (ns.joined()) discord_ = DiscordPrompt{*ask, {}, {}};
+        else answer_discord_ask(ask->user_id, false); // (no session to join any more)
+    }
+}
+
+void OnlineLobby::join_through(const std::string& server, const std::string& code) {
+    if (update_required()) {
+        status(update_text(), true);
+        open_update_dialog();
+        return;
+    }
+    if (net::online().active()) net::online().close();
+    // The friend's relay server for this session only: the player's own stays as it was.
+    const std::string own_server = server_, own_code = code_;
+    server_ = server, code_ = code;
+    join_code();
+    server_ = own_server, code_ = own_code;
+    remember();
+}
+
+void OnlineLobby::update_discord_prompt(MenuInput& m) {
+    bool yes = m.pressed(PadButton::Cross), no = m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle);
+    using K = PointerInput::Action::Kind;
+    for (const PointerInput::Action& a : pointer_.take())
+        if (a.kind == K::Click)
+            if (const HitArea* h = hits_.at(a.x, a.y)) {
+                yes = yes || h->id == kHitPromptYes;
+                no = no || h->id == kHitPromptNo;
+            }
+    if (!yes && !no) return;
+    const DiscordPrompt p = *discord_;
+    discord_.reset();
+    m.suppress();
+    if (!p.ask.user_id.empty()) {
+        answer_discord_ask(p.ask.user_id, yes);
+        status(yes ? p.ask.name + " can join through Discord now" : "Said no to " + p.ask.name, false);
+    } else if (yes) {
+        join_through(p.server, p.code);
+    } else {
+        status("Stayed in this session", false);
+    }
+}
+
+void OnlineLobby::render_discord_prompt(Ui& ui) {
+    const DiscordPrompt& p = *discord_;
+    const bool ask = !p.ask.user_id.empty();
+    const float w = 440, h = 112, x = (Ui::kWidth - w) / 2, y = 116;
+    ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, Color{0, 0, 0, 120}); // modal
+    ui.fill_round(x, y, w, h, 8, colors::kPanel);
+    ui.frame_round(x, y, w, h, 8, 1, colors::kOutline);
+    if (ask) {
+        ui.text_center_in(x, w, y + 14, "Discord", colors::kDim);
+        ui.text_center_in(x, w, y + 32, Ui::clip(p.ask.name + " asks to join this session", w - 40), colors::kText);
+        ui.text_center_in(x, w, y + 50, "Discord then gives them the session code.", colors::kDim);
+    } else {
+        ui.text_center_in(x, w, y + 14, "Discord", colors::kDim);
+        ui.text_center_in(x, w, y + 32, "Join session " + net::format_code(p.code) + "?", colors::kText);
+        ui.text_center_in(x, w, y + 50, "You leave the session you're in now.", colors::kDim);
+    }
+    const UiRect yes{x + w / 2 - 170, y + 74, 160, 24}, no{x + w / 2 + 10, y + 74, 160, 24};
+    ui.button(yes, ask ? "{Cross}: let them join" : "{Cross}: join", hovering(pointer_, yes), false, true);
+    ui.button(no, ask ? "{Circle}: no" : "{Circle}: stay", hovering(pointer_, no), false);
+    hits_.add({0, 0, Ui::kWidth, Ui::kHeight}, -1); // nothing behind the prompt
+    hits_.add(yes, kHitPromptYes);
+    hits_.add(no, kHitPromptNo);
 }
 
 void OnlineLobby::leave() {

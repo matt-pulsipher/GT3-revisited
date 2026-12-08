@@ -247,6 +247,7 @@ bool Session::host_via(const std::string& server, const std::string& name, const
     if (!resolve(server, kDefaultRelayPort, srv, error)) return false;
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
+    server_text_ = server;
     host_ = true;
     my_id_ = 0;
     std::random_device rd;
@@ -281,6 +282,7 @@ bool Session::join_code(const std::string& server, const std::string& code, cons
     if (!resolve(server, kDefaultRelayPort, srv, error)) return false;
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
+    server_text_ = server;
     lookup_code_ = c;
     host_ = false;
     my_id_ = -1;
@@ -327,6 +329,7 @@ void Session::close() {
     start_host_ms_ = 0;
     phase_ = Phase::Lobby;
     server_ = Address{};
+    server_text_.clear();
     code_.clear();
     lookup_code_.clear();
     registered_ = false;
