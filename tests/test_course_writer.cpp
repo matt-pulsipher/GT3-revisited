@@ -68,6 +68,8 @@ TEST(course_write_round_trip_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     size_t files = 0, rebuilt = 0, failed = 0;
+    const std::string dir = test::course_dir(disc);
+    const bool one_set = dir == "courses/"; // NTSC-J: one region's courses
     for (const Volume::Entry& e : disc->volume().entries()) {
         if (e.path.rfind("courses/", 0) != 0) continue;
         const Bytes data = disc->volume().read(e);
@@ -77,7 +79,7 @@ TEST(course_write_round_trip_disc) {
         try {
             std::array<Bytes, course::kSlotCount> s = course::sections_of(data);
             if (course::write_course_file(s) != data) d = "bytes";
-            if (d.empty() && e.path.rfind("courses/US/", 0) == 0) {
+            if (d.empty() && e.path.rfind(dir, 0) == 0) {
                 ++rebuilt;
                 for (Bytes& b : s) {
                     if (gtm1::Gtm1::is_gtm1(b)) b = rewrite_gtm1(b);
@@ -91,6 +93,6 @@ TEST(course_write_round_trip_disc) {
         if (!d.empty() && ++failed <= 20) std::printf("  %s: %s\n", e.path.c_str(), d.c_str());
     }
     std::printf("  %zu course files, %zu rebuilt, %zu differ\n", files, rebuilt, failed);
-    CHECK(files > 300);
+    CHECK(files > (one_set ? 50u : 300u));
     CHECK(failed == 0);
 }
