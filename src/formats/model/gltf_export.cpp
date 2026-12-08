@@ -826,6 +826,8 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
     return out;
 }
 
-Bytes export_glb(const scene::Model& model, const GlbExportOptions& opt) { return export_glb_layers({{&model, ""}}, opt); }
+Bytes export_glb(const scene::Model& model, const GlbExportOptions& opt) {
+    return export_glb_layers({{.model = &model, .name = ""}}, opt);
+}
 
 } // namespace gt3r
