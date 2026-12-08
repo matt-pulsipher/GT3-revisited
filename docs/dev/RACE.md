@@ -181,7 +181,7 @@ SDL's trigger rumble does nothing there.
 - Car: `cars/day/<model>` (eve / night models on dusk and night courses, see "Car lamps")
   with all LODs; body LOD by size on screen as GT3 picks it (`race::car_size`, `race::car_lod`,
   `RaceScreen::set_car_lod`; docs/specs/presentation.md §U), or LOD 0 for the cars
-  `[video] full_car_detail = on` has room for (Settings → Display → Automatic car detail; the default except on phones and
+  `[video] full_car_detail = on` has room for (Settings → Display → Higher car details; the default except on phones and
   tablets; `RaceScreen::plan_detail`, [RENDERING](RENDERING.md#automatic-car-detail)). LOD 0's wheels are the menus' with
   `[video] showroom_wheels = on` (Settings → Display → Showroom wheels in races; the
   default except on phones and tablets): the `menu/cars/<model>` rim and tyre, a fitted

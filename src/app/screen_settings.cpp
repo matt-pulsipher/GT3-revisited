@@ -733,7 +733,7 @@ private:
         dyn.enabled = scale.enabled;
         if (!dyn.enabled) dyn.desc = msaa.desc;
 
-        Row& detail = toggle("Automatic car detail",
+        Row& detail = toggle("Higher car details",
                              "As many cars as your device can draw at 60 fps keep their sharpest model and textures, "
                              "however far away. Off: distant cars switch to GT3's simpler models.",
                              app.automatic_car_detail(), [a](bool v) {
