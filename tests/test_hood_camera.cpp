@@ -493,3 +493,114 @@ TEST(hood_camera_rig_steps_and_cuts) {
     c.update(s, setup, PadState{}, 1.0 / 60.0);
     CHECK(c.eye_velocity().z == 0);
 }
+
+namespace {
+
+// A Mount::Roof custom camera, the car shown.
+CustomCamera roof_cam(render::Vec3 nudge = {}) {
+    CustomCamera c;
+    c.id = 2, c.name = "Roof";
+    c.mount = CustomCamera::Mount::Roof;
+    c.offset = nudge;
+    c.car = CustomCamera::OwnCar::Shown;
+    c.clamp();
+    return c;
+}
+
+} // namespace
+
+// The roof seat sits a clearance over the cabin top, just behind the roof's front edge, and
+// follows each body's own shape.
+TEST(roof_camera_profile_seat) {
+    const HoodCameraProfile p = make_hood_camera_profile(sedan(), 2.6f);
+    CHECK(p.roof_valid);
+    CHECK(near(p.roof_eye.x, 0) && near(p.roof_eye.y, 1.35f + kRoofClearance) && near(p.roof_eye.z, -0.5f + kRoofBehind));
+    // A taller cabin starting further back: the seat moves with it.
+    const HoodCameraProfile t = make_hood_camera_profile(body(0.9f, -2.25f, 2.25f, 0.8f, 1.9f, -0.2f), 2.6f);
+    CHECK(t.roof_valid && near(t.roof_eye.y, 1.9f + kRoofClearance) && near(t.roof_eye.z, -0.2f + kRoofBehind));
+    // A spoiler standing over the roof at the cabin band's rear is not the roof.
+    scene::Model spoiler = sedan();
+    add_quad(spoiler.meshes[0], {{{-0.5f, 1.6f, 0.9f}, {0.5f, 1.6f, 0.9f}, {0.5f, 1.6f, 1.1f}, {-0.5f, 1.6f, 1.1f}}});
+    const HoodCameraProfile sp = make_hood_camera_profile(spoiler, 2.6f);
+    CHECK(sp.roof_valid && near(sp.roof_eye.y, 1.35f + kRoofClearance) && near(sp.roof_eye.z, -0.5f + kRoofBehind));
+    // A rear wing behind the cabin's band is not the roof.
+    scene::Model winged = sedan();
+    add_quad(winged.meshes[0], {{{-0.8f, 1.6f, 1.9f}, {0.8f, 1.6f, 1.9f}, {0.8f, 1.6f, 2.2f}, {-0.8f, 1.6f, 2.2f}}});
+    const HoodCameraProfile w = make_hood_camera_profile(winged, 2.6f);
+    CHECK(w.roof_valid && near(w.roof_eye.y, 1.35f + kRoofClearance) && near(w.roof_eye.z, -0.5f + kRoofBehind));
+    // A thin aerial standing on the roof is not the roof.
+    scene::Model aerial = sedan();
+    add_quad(aerial.meshes[0], {{{-0.01f, 1.35f, -0.1f}, {0.01f, 1.35f, -0.1f}, {0.0f, 2.4f, -0.1f}, {-0.01f, 2.4f, -0.1f}}});
+    const HoodCameraProfile a = make_hood_camera_profile(aerial, 2.6f);
+    CHECK(a.roof_valid && near(a.roof_eye.y, 1.35f + kRoofClearance) && near(a.roof_eye.z, -0.5f + kRoofBehind));
+    // Wheels and the env-mapped / additive passes are left out.
+    scene::Model extra = sedan();
+    scene::Mesh wheel;
+    wheel.name = "wheel_fl";
+    add_quad(wheel, {{{-0.2f, 2.5f, -0.4f}, {0.2f, 2.5f, -0.4f}, {0.2f, 2.5f, 0.0f}, {-0.2f, 2.5f, 0.0f}}});
+    extra.meshes.push_back(wheel);
+    add_quad(extra.meshes[0], {{{-0.2f, 2.4f, -0.4f}, {0.2f, 2.4f, -0.4f}, {0.2f, 2.4f, 0.0f}, {-0.2f, 2.4f, 0.0f}}},
+             scene::kAdditive);
+    const HoodCameraProfile e = make_hood_camera_profile(extra, 2.6f);
+    CHECK(e.roof_valid && near(e.roof_eye.y, 1.35f + kRoofClearance));
+    // Nothing on the centre strip: no roof seat.
+    scene::Model sides;
+    {
+        scene::Mesh m;
+        m.name = "body";
+        add_quad(m, {{{-0.9f, 1.0f, -2.0f}, {-0.6f, 1.0f, -2.0f}, {-0.6f, 1.0f, 2.0f}, {-0.9f, 1.0f, 2.0f}}});
+        add_quad(m, {{{0.6f, 1.0f, -2.0f}, {0.9f, 1.0f, -2.0f}, {0.9f, 1.0f, 2.0f}, {0.6f, 1.0f, 2.0f}}});
+        sides.meshes.push_back(m);
+    }
+    CHECK(!make_hood_camera_profile(sides, 2.6f).roof_valid);
+    CHECK(!make_hood_camera_profile(scene::Model{}, 2.6f).roof_valid);
+}
+
+// The camera's eye: the seat plus its nudge (clamped), or the setup's estimate without a mesh.
+TEST(roof_camera_eye_nudge_and_fallback) {
+    const HoodCameraProfile p = make_hood_camera_profile(sedan(), 2.6f);
+    sim::VehicleSetup setup;
+    setup.length = 4.5f, setup.height = 1.4f;
+    setup.wheels[0].ride_height = 0.13f;
+    CHECK(near(render::length(roof_camera_eye(p, setup, roof_cam()) - p.roof_eye), 0));
+    const render::Vec3 e = roof_camera_eye(p, setup, roof_cam({0.1f, 0.2f, 0.3f}));
+    CHECK(near(e.x, 0.1f) && near(e.y, p.roof_eye.y + 0.2f) && near(e.z, p.roof_eye.z + 0.3f));
+    CustomCamera far = roof_cam();
+    far.offset = {5, 5, -5};
+    far.clamp();
+    CHECK(near(far.offset.x, kRoofLateral) && near(far.offset.y, kRoofHeightMax) && near(far.offset.z, -kRoofForward));
+    const render::Vec3 f = roof_camera_eye(HoodCameraProfile{}, setup, roof_cam());
+    CHECK(finite(f) && near(f.x, 0) && near(f.y, 1.4f - 0.13f + kRoofClearance));
+    CHECK(finite(roof_camera_eye(HoodCameraProfile{}, sim::VehicleSetup{}, roof_cam())));
+}
+
+// In the rig: the eye on the seat, fixed to the body, and the car never faded looking back.
+TEST(roof_camera_rig) {
+    constexpr float kPi = 3.14159265f;
+    const HoodCameraProfile p = make_hood_camera_profile(sedan(), 2.6f);
+    sim::VehicleSetup setup;
+    CameraRig c = rig_on_bonnet(roof_cam(), p);
+    CHECK(c.car_mounted() && !c.hides_car() && !c.incar_hud());
+    sim::VehicleState s;
+    c.update(s, setup, PadState{}, 1.0 / 60.0);
+    const render::Vec3 at_rest = c.eye();
+    CHECK(finite(at_rest));
+    // Higher than the bonnet camera of the same car.
+    CameraRig h = rig_on_bonnet(bonnet(), p);
+    h.update(s, setup, PadState{}, 1.0 / 60.0);
+    CHECK(at_rest.y > h.eye().y);
+    for (float angle : {90.0f, 135.0f, 180.0f}) {
+        CameraRig r = rig_on_bonnet(roof_cam(), p);
+        const float rad = angle * kDeg;
+        for (int i = 0; i < 120; ++i) r.set_look(std::sin(rad), -std::cos(rad)), r.update(s, setup, PadState{}, 1.0 / 60.0);
+        CHECK(!r.body_blocks_view());
+    }
+    c.set_look_back(true);
+    c.update(s, setup, PadState{}, 1.0 / 60.0);
+    CHECK(!c.body_blocks_view());
+    // Pitched with the body: the eye turns with it (fixed to the car).
+    s.orientation = axis_angle(1, 0, 0, kPi / 12);
+    c.set_look_back(false);
+    c.update(s, setup, PadState{}, 1.0 / 60.0);
+    CHECK(render::length(c.eye() - at_rest) > 0.01f && orthonormal(c.view()));
+}

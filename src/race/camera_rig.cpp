@@ -382,10 +382,11 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
                 du = render::cross(rd, d);
             }
         }
-        // The eye in the mount's frame: the offset, or the bonnet mount the car's shape gives.
+        // The eye in the mount's frame: the offset, or the hood or roof seat the car's shape gives.
         const render::Vec3 e = driver_eye() + turn.transform_point(
-            c->mount == CustomCamera::Mount::Hood ? hood_camera_eye(hood_profile_, setup, *c) - driver_eye()
-                                                : c->offset);
+            c->mount == CustomCamera::Mount::Hood   ? hood_camera_eye(hood_profile_, setup, *c) - driver_eye()
+            : c->mount == CustomCamera::Mount::Roof ? roof_camera_eye(hood_profile_, setup, *c) - driver_eye()
+                                                    : c->offset);
         d = turn.transform_point(d), du = turn.transform_point(du);
         // Would the body block the view? The eye over the body's footprint and near it, body
         // behind it, looking back across it (the body's box from the hood profile, else the setup).
@@ -399,7 +400,8 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
             }
             const bool over = e.x > lo.x - 0.1f && e.x < hi.x + 0.1f && e.z > lo.z - 0.1f && e.z < hi.z + 0.1f &&
                               e.y > lo.y - 0.5f && e.y < hi.y + kNearBody;
-            body_blocks_ = over && e.z < hi.z - 0.3f && d.z > kLookBack; // (local z is back)
+            // (A roof camera's look back is over the roof, the way it was set up to see.)
+            body_blocks_ = over && e.z < hi.z - 0.3f && d.z > kLookBack && c->mount != CustomCamera::Mount::Roof; // (local z is back)
         }
         auto world = [&](const render::Vec3& v) { return r * v.x + u * v.y - f * v.z; }; // (local z is back)
         eye_ = origin + world(e);

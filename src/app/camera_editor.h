@@ -105,10 +105,11 @@ private:
     // translate, and a seat anchor always starts at its default centred seat aimed ahead.
     render::Vec3 pos_offset_{0, 0.7f, 6.0f};
     float pos_yaw_ = 0, pos_pitch_ = 0, pos_roll_ = 0;
-    // A seat anchor (hood or driver's seat): the offset is a bounded nudge from a seat, and the
-    // seat's rows are its only moves — drags aim the view in place.
+    // A seat anchor (hood, roof or driver's seat): the offset is a bounded nudge from a seat, and
+    // the seat's rows are its only moves — drags aim the view in place.
     bool seat_mount() const {
-        return cam_.mount == race::CustomCamera::Mount::Hood || cam_.mount == race::CustomCamera::Mount::Incar;
+        return cam_.mount == race::CustomCamera::Mount::Hood || cam_.mount == race::CustomCamera::Mount::Roof ||
+               cam_.mount == race::CustomCamera::Mount::Incar;
     }
     void keep_mount_offset() {
         if (seat_mount()) return;
