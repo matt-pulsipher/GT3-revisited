@@ -39,6 +39,7 @@ protected:
 public:
     using OnlineLobby::course_label;
     using OnlineLobby::remember;
+    const std::string& code() const { return code_; }
 };
 
 } // namespace
@@ -90,13 +91,15 @@ TEST(online_lobby_launch_session) {
     CHECK(s.kind == LaunchSession::Kind::Host && i == 3);
     i = 4;
     CHECK(!read_launch_session(args, i, s)); // --join without a code
-    // The next lobby takes a join once, to its lobby page looking for the session (closed with the lobby).
+    // The next lobby takes a join once, with the code on its start page (whether the join gets through depends on the
+    // machine's network: not checked).
     request_launch_session({LaunchSession::Kind::Join, "abcd-efgh"});
     CHECK(launch_session_requested());
     TestSide side;
     MenuInput m;
     side.lobby_update(m);
     CHECK(!launch_session_requested());
-    CHECK(side.page() == OnlineLobby::kPageLobby);
-    CHECK(net::online().active() && !net::online().is_host());
+    CHECK(side.code() == "abcd-efgh");
+    CHECK(!net::online().active() || !net::online().is_host());
+    net::online().close();
 }
