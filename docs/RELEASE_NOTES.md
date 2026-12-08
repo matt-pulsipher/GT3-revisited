@@ -1,3 +1,41 @@
+# GT3 Revisited 0.9.5
+
+GT3 Revisited 0.9.5 adds Simulation mode settings for GT Mode races, lets mods add courses, and brings a Discord Join button for online battles.
+
+As always, you need a disc image (`.iso` or `.chd`) made from your own copy of *Gran Turismo 3 A-Spec*, or of a *Gran Turismo Concept* release for Concept support.
+
+## New
+
+- Settings: Simulation mode for GT Mode races: race length, tire wear, opponent count and catch-up (#649, thanks @19WAS85)
+- Mods: mods can add courses, raced in custom races and the Event creator (#651, thanks @sxdot)
+- Mods: a mod car with its own body places its own lamp glows (`[lamps]`)
+- Mods: the course converter turns a .glb back into a course file
+- Online: Discord shows a Join button and invites for online battles, with an option to show the join code
+- Online: `--host` and `--join <code>` start the game in an online session
+- Camera creator: a Roof anchor that fits every car
+- Touch controls: a ghost button (thanks @gtpdz)
+
+## Fixes
+
+- Controllers: triggers on gas and brake respond from the first 2 % of travel, not 12 %
+- Car reflections: tail lamps under clear covers (Altezza RS200 and others) shine as in the original
+- Touch controls: moving a corner block next to a control no longer freezes the game
+
+## Online
+
+0.9.5 plays online with 0.9.0 to 0.9.4. Players join hosts on their own version line (0.9.x with 0.9.x).
+
+## Downloads
+
+| Platform | File |
+|---|---|
+| Windows (x64) | `gt3r-windows-x64.zip` |
+| Windows PC VR (Quest Link, SteamVR) | `gt3r-windows-x64-vr.zip` |
+| macOS (Apple Silicon, macOS 12+) | `gt3r-macos-arm64.zip` |
+| Linux (x86_64, Vulkan or OpenGL ES) | `gt3r-linux-x86_64.tar.gz` |
+| Android (7.0+) | `gt3r-android.apk` |
+| Meta Quest | `gt3r-quest.apk` |
+
 # GT3 Revisited 0.9.4
 
 GT3 Revisited 0.9.4 adds mouse steering on computers, sells a car's stock wheels at the wheel shop, and installs PCSX2 texture packs straight from their .zip files.

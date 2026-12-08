@@ -113,6 +113,6 @@ TEST(gtm1_write_round_trip_disc) {
         }
     }
     std::printf("  %zu blocks, %zu differ\n", blocks, failed);
-    CHECK(blocks > 1000);
+    CHECK(blocks > (test::course_dir(disc) == "courses/" ? 400u : 1000u)); // NTSC-J: one region's courses
     CHECK(failed == 0);
 }

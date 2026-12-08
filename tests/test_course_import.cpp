@@ -153,9 +153,10 @@ TEST(course_import_round_trip_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     const char* only = std::getenv("GT3R_COURSE");
+    const std::string dir = test::course_dir(disc);
     size_t layers = 0, failed = 0;
     for (const Volume::Entry& e : disc->volume().entries()) {
-        if (e.path.rfind("courses/US/", 0) != 0) continue;
+        if (e.path.rfind(dir, 0) != 0) continue;
         if (only && e.path.find(only) == std::string::npos) continue;
         const Bytes data = disc->volume().read(e);
         if (!course::CourseFile::looks_like_course(data)) continue;
@@ -217,8 +218,9 @@ namespace {
 // The disc's limits, from its US courses.
 course::Ps2Limits disc_limits(Disc* disc) {
     course::Ps2Limits limits;
+    const std::string dir = test::course_dir(disc);
     for (const Volume::Entry& e : disc->volume().entries()) {
-        if (e.path.rfind("courses/US/", 0) != 0) continue;
+        if (e.path.rfind(dir, 0) != 0) continue;
         const Bytes data = disc->volume().read(e);
         if (course::CourseFile::looks_like_course(data)) limits.add(data);
     }
@@ -255,7 +257,7 @@ TEST(course_import_texture_edit_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     const course::Ps2Limits limits = disc_limits(disc);
-    const Volume::Entry* e = disc->volume().find("courses/US/trialmt");
+    const Volume::Entry* e = disc->volume().find(test::course_dir(disc) + "trialmt");
     CHECK(e);
     if (!e) return;
     const Bytes data = disc->volume().read(*e);
@@ -328,7 +330,7 @@ TEST(course_limits_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     const course::Ps2Limits limits = disc_limits(disc);
-    const Volume::Entry* e = disc->volume().find("courses/US/trialmt");
+    const Volume::Entry* e = disc->volume().find(test::course_dir(disc) + "trialmt");
     CHECK(e);
     if (!e) return;
     const Bytes data = disc->volume().read(*e);

@@ -143,6 +143,10 @@ Disc* any_region_disc() {
     return disc.get();
 }
 
+std::string course_dir(Disc* disc) {
+    return disc->volume().find("courses/US/trialmt") ? "courses/US/" : "courses/";
+}
+
 } // namespace gt3r::test
 
 namespace {
