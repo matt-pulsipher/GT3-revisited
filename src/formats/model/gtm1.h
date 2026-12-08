@@ -327,7 +327,8 @@ struct Options {
     // textured packets: texels that fail it become transparent cut-outs
     // (kAlphaTest, on a derived copy of the texture with binary alpha). Car
     // bodies rely on this for wheel arches and grilles (texel alpha 0 = hole,
-    // otherwise >= 0x21 = reflectivity).
+    // otherwise >= 0x21 = reflectivity). Blended packets whose failing texels
+    // write no depth (soft_cutout_ref) get kAlphaTest | kAlphaFailBlend.
     bool program_alpha_test = false;
     // Car reflection passes (environment-map packets drawn with ALPHA 0x58 =
     // Cs*Ad + Cd): the game weights the reflection by the frame buffer alpha
@@ -564,6 +565,11 @@ private:
     std::vector<Entry> draws_;
     int lod_ = 0;
 };
+
+// A blended draw (ALPHA 0x44) with depth writes, the alpha test GREATER / GEQUAL and AFAIL RGB_ONLY:
+// the texels that pass write depth, the failing ones only blend their colour. Returns the "fails at alpha
+// <= ref" threshold (0..1), or -1 for any other draw and when nothing fails (`lowest_alpha`, 0..255).
+float soft_cutout_ref(const Draw& d, u32 lowest_alpha);
 
 // Turns a parsed GTM1 block into a scene::Model: one Mesh per node that draws
 // something (named "node<N>"), matrices baked into the vertices, triangle
