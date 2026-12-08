@@ -40,6 +40,16 @@ void Presence::set_enabled(App& app, bool on) {
     apply(app);
 }
 
+bool Presence::show_join_code(App& app) const {
+    return to_lower(app.config().get("discord", "join_code").value_or("off")) == "on";
+}
+
+void Presence::set_show_join_code(App& app, bool on) {
+    app.config().set("discord", "join_code", on ? "on" : "off");
+    app.save_config();
+    next_ask_ = 0; // at once
+}
+
 void Presence::startup(App& app, bool allowed) {
     allowed_ = allowed && supported();
     apply(app);
@@ -68,6 +78,10 @@ void Presence::frame(App& app) {
 
     PresenceText t;
     if (!app.screen_presence(t) || t.details.empty()) t = {"In the menus", "", 0, 0};
+    if (show_join_code(app)) {
+        const net::Session& s = net::online();
+        if (s.joined()) add_join_code(t, s.session_code());
+    }
     // The clock is the session's, as for a game Discord finds itself: it starts again only with
     // another disc (from the library), the nearest thing to starting another game.
     const std::string disc = app.disc() ? app.disc()->info().key : "";

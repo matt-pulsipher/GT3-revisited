@@ -479,6 +479,10 @@ It's off until you turn on **Show what you're playing** under Settings → Gener
   nothing when Discord is closed, and nothing over the internet itself.
 - Windows, macOS and Linux (including Discord's Flatpak and Snap packages).
   Phones and Meta Quest headsets don't have it.
+- **Show the join code** (`[discord] join_code = on`) adds the session code
+  to the status while you're in an online battle through a relay server
+  ("Hosting · Code ABCD-2345"), so friends can join you with it. It's off
+  until you turn it on, since anyone who can see your profile can read it.
 - `[discord] app_id` shows the status as another Discord application.
 
 ### Mods

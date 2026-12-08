@@ -3,6 +3,7 @@
 
 #include "test_framework.h"
 
+#include "app/presence.h"
 #include "platform/discord_presence.h"
 
 #include <chrono>
@@ -37,6 +38,18 @@ TEST(discord_utf8_cut) {
     // "·" is two bytes (C2 B7): a cut through it drops the whole character.
     CHECK(dc::utf8_cut("ab·cd", 3) == "ab");
     CHECK(dc::utf8_cut("ab·cd", 4) == "ab·");
+}
+
+TEST(discord_join_code_text) {
+    // [discord] join_code: the session code after the second line, as the lobby writes it.
+    PresenceText t{"Online battle lobby", "Hosting", 2, 6};
+    add_join_code(t, "ABCD2345");
+    CHECK(t.state == "Hosting · Code ABCD-2345" && t.details == "Online battle lobby" && t.party_size == 2);
+    PresenceText bare{"Online battle", "", 0, 0};
+    add_join_code(bare, "ABCD2345");
+    CHECK(bare.state == "Code ABCD-2345");
+    add_join_code(bare, ""); // a direct or LAN session: nothing
+    CHECK(bare.state == "Code ABCD-2345");
 }
 
 TEST(discord_frames) {
