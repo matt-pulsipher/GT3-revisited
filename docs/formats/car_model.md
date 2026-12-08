@@ -252,7 +252,10 @@ in their alpha (texel alpha 0 = hole, otherwise 0x21..0x80). The opaque body
 passes run with the alpha test (alpha > 0x20), which cuts the wheel arches,
 grilles and so on out of flat side panels; without it the wheels are hidden
 behind dark panels (the R34 front wheels, for example). The decoder applies the test as a binary-alpha copy of
-the texture plus `kAlphaTest` (`Options::program_alpha_test`). Many of these
+the texture plus `kAlphaTest` (`Options::program_alpha_test`). A blended part under
+AFAIL RGB_ONLY (GREATER 0x7F; none on GT3's cars, Gran Turismo 4's draw frames and
+aerials this way) writes depth only where its texels pass, so parts drawn later show
+through the rest: `kAlphaTest | kAlphaFailBlend` (`gtm1::soft_cutout_ref`). Many of these
 textures are sampled point-filtered (their Tex1 record's TEX1 has MMAG NEAREST, and
 the game sends it to the GS as stored), so the colour of a cut texel never shows, and
 some are keyed in a loud colour there (the Astra Touring Car's headlamp surrounds:

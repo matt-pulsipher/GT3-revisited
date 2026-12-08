@@ -277,7 +277,7 @@ There is one shader pair. Per-primitive state comes from
 | `kAlphaBlend` | src·α + dst·(1−α), drawn after opaque, in model order |
 | `kAdditive` | src·α + dst, drawn after opaque |
 | `kAlphaTest` | `discard` if α ≤ `Primitive::alpha_ref` when ≥ 0 (the GS AREF from the node program), else `DrawOptions::alpha_ref` (0.5) / `blend_alpha_ref` |
-| `kAlphaBlend \| kAlphaTest \| kAlphaFailBlend` | GS AFAIL = RGB_ONLY (course foliage): drawn twice, the fragments passing the test in the opaque phase (with depth write), the failing ones blended in the blended phase without depth write |
+| `kAlphaBlend \| kAlphaTest \| kAlphaFailBlend` | GS AFAIL = RGB_ONLY (course foliage, cars' soft cut-outs): drawn twice, the fragments passing the test in the opaque phase (with depth write), the failing ones blended in the blended phase without depth write |
 | `kDoubleSided` | no culling; normals flipped for back faces |
 | `kUnlit` | colour = texture × vertex colour, no lighting |
 | `kVertexColor2x` | the vertex RGB are the GS bytes (0x80 = 128): `model.vert` scales them by 255/128 (GTM1 packets with a colour factor past 0x80; texel × colour >> 7 as on the GS) |

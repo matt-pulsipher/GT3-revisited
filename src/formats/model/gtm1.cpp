@@ -937,6 +937,13 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
     return first;
 }
 
+float soft_cutout_ref(const Draw& d, u32 lowest_alpha) {
+    const u8 m = d.alpha_test_method;
+    if (!d.alpha_test || !d.depth_write || d.alpha_fail != 3 || d.alpha_mode != 0x44 || (m != 5 && m != 6)) return -1;
+    const float ref = (float(d.alpha_test_ref) + (m == 6 ? 0.5f : -0.5f)) / 128.0f; // (0x80 = 1.0)
+    return ref >= 0 && float(lowest_alpha) / 255.0f <= ref ? ref : -1;
+}
+
 void colour_cut_texels(scene::Texture& t) { colour_cut_texels(t, !t.clamp_u, !t.clamp_v); }
 
 void colour_cut_texels(scene::Texture& t, bool wrap_u, bool wrap_v) {
@@ -1851,6 +1858,14 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 if (opt.program_alpha_test && d.alpha_test && prim.texture >= 0 && !dp.prim.abe) {
                     int cut = cutout_for(prim.texture, d.alpha_test_method, d.alpha_test_ref);
                     if (cut != prim.texture) prim.texture = cut, prim.flags |= scene::kAlphaTest;
+                }
+                // A blended cut-out whose failing texels write no depth: what is drawn after it shows through them.
+                if (opt.program_alpha_test && prim.texture >= 0 && dp.prim.abe && !env && !depth_only) {
+                    u32 lowest = lowest_alpha(prim.texture);
+                    for (u32 vi = base; vi < mesh.vertices.size(); ++vi)
+                        lowest = std::min(lowest, mesh.vertices[vi].color >> 24);
+                    if (const float ref = soft_cutout_ref(d, lowest); ref >= 0)
+                        prim.flags |= scene::kAlphaTest | scene::kAlphaFailBlend, prim.alpha_ref = ref;
                 }
                 // Car decals are drawn with depth writes off (op 0x25), colour only: the body's depth
                 // stays under them, so the reflection passes after them add over the decal as over
