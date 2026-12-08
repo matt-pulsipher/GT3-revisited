@@ -1,7 +1,10 @@
 #include "app/presence.h"
 
 #include "app/app.h"
+#include "app/online_lobby.h"
+#include "app/screen_online.h"
 #include "base/config.h"
+#include "net/rendezvous.h"
 #include "net/session.h"
 
 #include <SDL3/SDL.h>
@@ -40,6 +43,16 @@ void Presence::set_enabled(App& app, bool on) {
     apply(app);
 }
 
+bool Presence::show_join_code(App& app) const {
+    return to_lower(app.config().get("discord", "join_code").value_or("off")) == "on";
+}
+
+void Presence::set_show_join_code(App& app, bool on) {
+    app.config().set("discord", "join_code", on ? "on" : "off");
+    app.save_config();
+    next_ask_ = 0; // at once
+}
+
 void Presence::startup(App& app, bool allowed) {
     allowed_ = allowed && supported();
     apply(app);
@@ -51,7 +64,7 @@ void Presence::apply(App& app) {
             since_ = (long long)std::time(nullptr);
             disc_ = app.disc() ? app.disc()->info().key : "";
         }
-        client_.start(app_id(app));
+        client_.start(app_id(app), true); // (and how Discord starts the game for a Join)
         next_ask_ = 0; // say what we are doing at once
     } else {
         client_.stop();
@@ -60,14 +73,26 @@ void Presence::apply(App& app) {
 
 void Presence::shutdown() { client_.stop(); }
 
-void Presence::frame(App& app) {
+void Presence::frame(App& app, bool menus) {
     if (!client_.running()) return;
+    // A Join clicked in Discord from the menus: Online battle opens and joins through the friend's relay server (in an
+    // open lobby, OnlineLobby takes it instead).
+    if (menus && app.disc() && client_.join_waiting()) {
+        std::string server, code;
+        if (net::parse_join_secret(client_.take_join().value_or(""), server, code)) {
+            request_launch_session({LaunchSession::Kind::Join, code, server});
+            app.push(make_online_lobby_screen());
+        }
+    }
     const double now = double(SDL_GetTicks()) / 1000.0;
     if (now < next_ask_) return;
     next_ask_ = now + kAskEvery;
 
     PresenceText t;
     if (!app.screen_presence(t) || t.details.empty()) t = {"In the menus", "", 0, 0};
+    const net::Session& s = net::online();
+    const bool relayed = s.joined() && !s.session_code().empty();
+    if (relayed && show_join_code(app)) add_join_code(t, s.session_code());
     // The clock is the session's, as for a game Discord finds itself: it starts again only with
     // another disc (from the library), the nearest thing to starting another game.
     const std::string disc = app.disc() ? app.disc()->info().key : "";
@@ -83,6 +108,12 @@ void Presence::frame(App& app) {
     a.large_text = "GT3 Revisited " + net::this_game_version().to_string();
     a.party_size = t.party_size;
     a.party_max = t.party_max;
+    if (relayed) { // the session as a party friends can join from Discord
+        if (a.party_max <= 0) a.party_size = int(s.players().size()), a.party_max = net::kMaxPlayers;
+        a.party_id = "gt3r-" + s.session_code();
+        a.join_secret = net::join_secret(s.server_text(), s.session_code());
+        a.public_party = true; // (the code lets anyone in: no asking)
+    }
     client_.set(a);
 }
 

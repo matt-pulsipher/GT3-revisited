@@ -170,6 +170,11 @@ public:
     bool join_code(const std::string& server, const std::string& code, const std::string& name, const std::string& car,
                    u8 paint, std::string* error = nullptr);
     const std::string& code() const { return code_; } // empty until the server registered the host
+    // The code players join this session with: the host's once the server registered it, a player's the
+    // one they joined with. Empty for a direct or LAN session.
+    const std::string& session_code() const { return host_ ? code_ : lookup_code_; }
+    // The relay server as given to host_via / join_code ("" for a direct or LAN session).
+    const std::string& server_text() const { return server_text_; }
     // Set when the relay server answered UpdateRequired (the session then ends with Disconnected /
     // Rejected, or, at a race start, a Queue event); kept after it closed until the next start.
     const std::optional<UpdateRequired>& update_required() const { return update_required_; }
@@ -359,6 +364,7 @@ private:
     int my_id_ = -1;
     // Rendezvous server.
     Address server_;
+    std::string server_text_; // as given to host_via / join_code
     std::string code_, lookup_code_;
     bool registered_ = false;
     double server_started_ = 0, server_sent_ = 0;

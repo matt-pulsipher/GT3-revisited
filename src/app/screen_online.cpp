@@ -228,6 +228,8 @@ private:
     void open_update_dialog() override { updates().open_dialog(net::UpdatePrompt::Required); }
     void note_update_required(const net::UpdateRequired& u) override { updates().note_required(*app_, u); }
     std::string start_hint() const override { return "i.LINK Battle over the internet or a LAN"; }
+    // Joining from Discord (app/presence.h).
+    std::optional<std::string> take_discord_join() override { return discord_status().take_join(); }
     std::string default_server() const override { return kDefaultServer; }
     // ASM / TCS on the start page.
     enum StartRow { kStartAsm, kStartTcs };

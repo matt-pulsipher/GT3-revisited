@@ -3,6 +3,8 @@
 
 #include "test_framework.h"
 
+#include "app/presence.h"
+#include "net/rendezvous.h"
 #include "platform/discord_presence.h"
 
 #include <chrono>
@@ -37,6 +39,18 @@ TEST(discord_utf8_cut) {
     // "·" is two bytes (C2 B7): a cut through it drops the whole character.
     CHECK(dc::utf8_cut("ab·cd", 3) == "ab");
     CHECK(dc::utf8_cut("ab·cd", 4) == "ab·");
+}
+
+TEST(discord_join_code_text) {
+    // [discord] join_code: the session code after the second line, as the lobby writes it.
+    PresenceText t{"Online battle lobby", "Hosting", 2, 6};
+    add_join_code(t, "ABCD2345");
+    CHECK(t.state == "Hosting · Code ABCD-2345" && t.details == "Online battle lobby" && t.party_size == 2);
+    PresenceText bare{"Online battle", "", 0, 0};
+    add_join_code(bare, "ABCD2345");
+    CHECK(bare.state == "Code ABCD-2345");
+    add_join_code(bare, ""); // a direct or LAN session: nothing
+    CHECK(bare.state == "Code ABCD-2345");
 }
 
 TEST(discord_frames) {
@@ -91,6 +105,49 @@ TEST(discord_events) {
     CHECK(dc::error_message("{}") == "");
 }
 
+TEST(discord_join_json) {
+    // A party with a join secret: Ask to Join; public: Join.
+    DiscordActivity a;
+    a.state = "Hosting";
+    a.party_size = 2, a.party_max = 6;
+    a.party_id = "gt3r-ABCD2345";
+    a.join_secret = "ABCD2345|relay.example.org";
+    std::string j = dc::activity_json(a, 5, 1);
+    CHECK(j.find("\"party\":{\"id\":\"gt3r-ABCD2345\",\"size\":[2,6]},\"secrets\":{\"join\":\"ABCD2345|relay.example.org\"}") !=
+          std::string::npos);
+    a.public_party = true;
+    CHECK(dc::activity_json(a, 5, 1).find("\"size\":[2,6],\"privacy\":1}") != std::string::npos);
+    a.party_size = 0; // no party: no secret either
+    CHECK(dc::activity_json(a, 5, 1).find("secrets") == std::string::npos);
+
+    CHECK(dc::subscribe_json("ACTIVITY_JOIN", 3) == "{\"cmd\":\"SUBSCRIBE\",\"evt\":\"ACTIVITY_JOIN\",\"args\":{},\"nonce\":\"3\"}");
+
+    // The events: a Join's secret, a command's own answer (none).
+    const std::string join = "{\"cmd\":\"DISPATCH\",\"data\":{\"secret\":\"ABCD2345|relay.example.org\"},\"evt\":\"ACTIVITY_JOIN\"}";
+    CHECK(dc::event_name(join) == "ACTIVITY_JOIN" && dc::join_secret(join) == "ABCD2345|relay.example.org");
+    CHECK(dc::event_name("{\"cmd\":\"SUBSCRIBE\",\"data\":{\"evt\":\"ACTIVITY_JOIN\"},\"evt\":null}").empty());
+    CHECK(dc::event_name("{\"cmd\":\"SUBSCRIBE\",\"evt\":\"ERROR\",\"data\":{\"message\":\"x\"}}") == "ERROR");
+}
+
+TEST(discord_launch_entry) {
+    // Linux: the handler of discord-<app id> that Discord opens for a Join.
+    CHECK(dc::desktop_entry("1234", "\"/opt/gt3r/gt3r\"") ==
+          "[Desktop Entry]\nName=Game 1234\nExec=\"/opt/gt3r/gt3r\"\nType=Application\nNoDisplay=true\n"
+          "Categories=Discord;Games;\nMimeType=x-scheme-handler/discord-1234;\n");
+#if defined(_WIN32) || defined(__linux__)
+    CHECK(!dc::register_launch("12; rm")); // an id of digits only (refused before anything is written)
+#endif
+}
+
+TEST(discord_join_secret) {
+    CHECK(net::join_secret("relay.example.org:7650", "ABCD2345") == "ABCD2345|relay.example.org:7650");
+    CHECK(net::join_secret("", "ABCD2345").empty() && net::join_secret("relay", "nope").empty());
+    std::string server, code;
+    CHECK(net::parse_join_secret("abcd-2345|[::1]:7650", server, code) && code == "ABCD2345" && server == "[::1]:7650");
+    CHECK(!net::parse_join_secret("ABCD2345|", server, code) && !net::parse_join_secret("ABCD2345", server, code) &&
+          !net::parse_join_secret("ABC|relay", server, code));
+}
+
 TEST(discord_socket_paths) {
     std::map<std::string, std::string> env = {{"XDG_RUNTIME_DIR", "/run/user/1000/"}, {"TMPDIR", "/tmp"}};
     auto paths = dc::socket_paths([&](const char* v) -> const char* {
@@ -110,11 +167,19 @@ TEST(discord_socket_paths) {
 #if !defined(_WIN32)
 namespace {
 
-// A stand-in for the Discord app: accepts one connection, answers the handshake with READY and
-// keeps the activity frames it gets.
+// A stand-in for the Discord app: accepts one connection, answers the handshake with READY, sends
+// `events` once both subscriptions arrived, and keeps the frames it gets.
 struct FakeDiscord {
     int listen_fd = -1;
     std::vector<std::pair<u32, std::string>> got;
+    std::vector<std::string> events;
+    // The frames of a command ("SET_ACTIVITY", "SUBSCRIBE", ...).
+    std::vector<std::string> of(const std::string& cmd) const {
+        std::vector<std::string> out;
+        for (const auto& [op, json] : got)
+            if (op == 1 && json.find("\"cmd\":\"" + cmd + "\"") != std::string::npos) out.push_back(json);
+        return out;
+    }
 
     bool listen(const std::string& path) {
         listen_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
@@ -144,7 +209,7 @@ struct FakeDiscord {
         return false;
     }
 
-    // Serves until `frames` activity frames arrived (or a few seconds pass).
+    // Serves until `frames` frames after the handshake arrived (or a few seconds pass).
     void serve(size_t frames) {
         pollfd p{listen_fd, POLLIN, 0};
         if (::poll(&p, 1, 5000) <= 0) return;
@@ -156,7 +221,17 @@ struct FakeDiscord {
             got.emplace_back(op, json);
             auto f = dc::frame(dc::Op::Frame, "{\"cmd\":\"DISPATCH\",\"data\":{\"v\":1},\"evt\":\"READY\",\"nonce\":null}");
             ::send(fd, f.data(), f.size(), 0);
-            while (got.size() < 1 + frames && read_frame(fd, op, json, 8000)) got.emplace_back(op, json);
+            bool sent = false;
+            while (got.size() < 1 + frames && read_frame(fd, op, json, 8000)) {
+                got.emplace_back(op, json);
+                if (!sent && of("SUBSCRIBE").size() == 1) {
+                    sent = true;
+                    for (const std::string& e : events) {
+                        auto ef = dc::frame(dc::Op::Frame, e);
+                        ::send(fd, ef.data(), ef.size(), 0);
+                    }
+                }
+            }
         }
         ::close(fd);
     }
@@ -179,8 +254,8 @@ TEST(discord_presence_talks_to_the_app) {
 
     FakeDiscord fake;
     CHECK(fake.listen(sock));
-    // Two activities 5 s apart (the rate limit), then the clear at stop().
-    std::thread server([&] { fake.serve(3); });
+    // The subscriptions, two activities 5 s apart (the rate limit), then the clear at stop().
+    std::thread server([&] { fake.serve(4); });
     {
         DiscordPresence p;
         DiscordActivity a;
@@ -195,19 +270,42 @@ TEST(discord_presence_talks_to_the_app) {
         p.set(a); // the same again: not sent twice
         a.state = "Mazda RX-7 Type RS · Lap 2/5";
         p.set(a);
-        for (int i = 0; i < 400 && fake.got.size() < 3; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        for (int i = 0; i < 400 && fake.got.size() < 4; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         p.stop();
         CHECK(!p.running());
     }
     server.join();
 
-    CHECK(fake.got.size() == 4);
-    if (fake.got.size() == 4) {
-        CHECK(fake.got[0].first == 0 && fake.got[0].second == "{\"v\":1,\"client_id\":\"1234\"}");
-        CHECK(fake.got[1].first == 1 && fake.got[1].second.find("\"state\":\"Mazda RX-7 Type RS\"") != std::string::npos);
-        CHECK(fake.got[2].first == 1 && fake.got[2].second.find("Lap 2/5") != std::string::npos);
-        CHECK(fake.got[3].first == 1 && fake.got[3].second.find("\"activity\":null") != std::string::npos);
+    CHECK(fake.got.size() == 5);
+    CHECK(!fake.got.empty() && fake.got[0].first == 0 && fake.got[0].second == "{\"v\":1,\"client_id\":\"1234\"}");
+    const std::vector<std::string> subs = fake.of("SUBSCRIBE"), acts = fake.of("SET_ACTIVITY");
+    CHECK(subs.size() == 1 && subs[0].find("\"evt\":\"ACTIVITY_JOIN\"") != std::string::npos);
+    CHECK(acts.size() == 3);
+    if (acts.size() == 3) {
+        CHECK(acts[0].find("\"state\":\"Mazda RX-7 Type RS\"") != std::string::npos);
+        CHECK(acts[1].find("Lap 2/5") != std::string::npos);
+        CHECK(acts[2].find("\"activity\":null") != std::string::npos);
     }
+
+    ::unlink(sock.c_str());
+
+    // Joining from Discord: a Join arrives, taken once.
+    FakeDiscord fake2;
+    fake2.events = {"{\"cmd\":\"DISPATCH\",\"data\":{\"secret\":\"ABCD2345|relay\"},\"evt\":\"ACTIVITY_JOIN\"}"};
+    CHECK(fake2.listen(sock));
+    std::thread server2([&] { fake2.serve(2); }); // the subscription, the clear
+    {
+        DiscordPresence p;
+        p.start("1234");
+        std::optional<std::string> join;
+        for (int i = 0; i < 200 && !join; ++i) {
+            join = p.take_join();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK(join && *join == "ABCD2345|relay" && !p.take_join() && !p.join_waiting());
+        p.stop();
+    }
+    server2.join();
 
     ::unlink(sock.c_str());
     ::rmdir(dir);
