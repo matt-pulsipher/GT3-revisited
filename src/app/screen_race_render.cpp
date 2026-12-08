@@ -1226,14 +1226,14 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
 // GT3's wet-road reflection (docs/dev/RACE.md) for the main view: the buffer (slot 9, mirrored cars, lamp
 // streaks) rendered and blurred, then the frame items (alpha clear, slot 13 mask, composite).
 size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& view, const render::Mat4& proj,
-                                const render::Frustum& fr, const render::DrawOptions& o) {
+                                const render::Frustum& fr, const render::DrawOptions& o, float zoom) {
     wet_items_.clear();
     std::vector<WetRoad::Car> cars;
     auto add = [&](const CarVisual* v, const sim::VehicleState& s, const sim::VehicleSetup& su, size_t idx) {
         if (!v) return;
         render::Mat4 mir;
         if (!CarVisual::road_mirror(s, mir)) return;
-        if (wet_.params().cars) v->add_mirror_items(wet_items_, s, su, eye);
+        if (wet_.params().cars) v->add_mirror_items(wet_items_, s, su, eye, zoom);
         if (!v->lamps().empty()) cars.push_back({&v->lamps(), v->body_matrix(s, su), mir, brake_lamps_.factor(idx), brake_lamps_.now(idx)});
     };
     add(car_visual_.get(), render_state_, vehicle_->setup(), 0);

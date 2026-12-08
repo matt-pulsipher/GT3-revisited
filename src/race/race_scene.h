@@ -199,8 +199,8 @@ public:
               ByteSpan showroom_wheel = {}, std::function<std::optional<Bytes>()> stand_in_rim = {},
               std::function<std::optional<Bytes>()> other_tyre = {}, const CarBuild& build = {});
 
-    // Car draw items for the (interpolated) state. LOD is picked from the
-    // camera distance (car_lod).
+    // Car draw items for the (interpolated) state. LOD is picked from the car's size on screen (car_lod): its distance and
+    // the lens of look.wheels (none: the distance alone).
     void add_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s, const sim::VehicleSetup& setup,
                    const render::Vec3& eye, const CarLook& look = {}) const;
     // One race step of the car on `slot` (CarLook::slot; its drawing 0): the CLUT animations of its callback textures,
@@ -212,9 +212,10 @@ public:
     // the new field draws it on.
     void reset_looks() { morph_.clear(); }
     // The wet-road reflection's mirrored car (docs/dev/RACE.md "Wet-road reflection"): body and wheels only, reflected about
-    // the road plane under the car (the four wheel contacts). False when the plane is unusable.
+    // the road plane under the car (the four wheel contacts). `zoom`: the view's (car_lod). False when the plane is unusable.
     bool add_mirror_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s,
-                          const sim::VehicleSetup& setup, const render::Vec3& eye, const CarLook& look = {}) const;
+                          const sim::VehicleSetup& setup, const render::Vec3& eye, float zoom = 1,
+                          const CarLook& look = {}) const;
     // Reflection about the road plane under the car (I - 2 n n^T, through the contacts' centre).
     static bool road_mirror(const sim::VehicleState& s, render::Mat4& out);
     int lod_count() const { return lods_; }
@@ -329,9 +330,12 @@ bool car_camera_points(ByteSpan car_file, render::Vec3& p0, render::Vec3& p1);
 // Car frame -> world matrix for a vehicle state.
 render::Mat4 car_matrix(const sim::VehicleState& s);
 
-// The car LOD at `dist` metres from the camera for a model with `lods` levels: 0 under 30 m, 1 under
-// 80 m, else 2, at most lods - 1; 0 at any distance with `full_detail` ([video] full_car_detail = on).
-int car_lod(float dist, int lods, bool full_detail = false);
+// The car LOD by its size on screen: `dist` metres from a camera that magnifies it `zoom` times (lens_zoom), for a model
+// with `lods` levels. 0 under 30 m, 1 under 80 m, else 2 at the chase camera's lens (zoom 1), twice as far at zoom 2; at
+// most lods - 1; 0 at any size with `full_detail` ([video] full_car_detail = on).
+int car_lod(float dist, float zoom, int lods, bool full_detail = false);
+// How many times larger a projection shows a car than the chase and onboard cameras' lens does.
+float lens_zoom(const render::Mat4& proj);
 
 // The car callback's values for a state (gtm1::RunParams::callback; RacePS2Base's frame, 0x1A9B00 on Tokyo-Geneva
 // Europe): ids 1-4 the flaps, 0.5 + 0.5 x (physics §8.8); id 5 the steering, 0.5 + 0.5 steer / lock (0.5 straight

@@ -471,19 +471,28 @@ TEST(race_focus_loss) {
     CHECK(race::focus_loss(false, false, true) == FocusLoss::None);
 }
 
-// The car LOD by camera distance (< 30 m, < 80 m, beyond; at most the model's levels), and
-// [video] full_car_detail = on: full detail at every distance.
+// The car LOD by size on screen (at the chase camera's lens < 30 m, < 80 m, beyond; farther through a longer lens; at most
+// the model's levels), and [video] full_car_detail = on: full detail at every distance.
 TEST(race_car_lod) {
-    CHECK(car_lod(5, 3) == 0);
-    CHECK(car_lod(29.9f, 3) == 0);
-    CHECK(car_lod(30, 3) == 1);
-    CHECK(car_lod(79.9f, 3) == 1);
-    CHECK(car_lod(80, 3) == 2);
-    CHECK(car_lod(500, 4) == 2);
-    CHECK(car_lod(500, 2) == 1);
-    CHECK(car_lod(500, 1) == 0);
-    CHECK(car_lod(500, 0) == 0);
-    for (float d : {0.0f, 30.0f, 80.0f, 2500.0f}) CHECK(car_lod(d, 3, true) == 0);
+    CHECK(car_lod(5, 1, 3) == 0);
+    CHECK(car_lod(29.9f, 1, 3) == 0);
+    CHECK(car_lod(30, 1, 3) == 1);
+    CHECK(car_lod(79.9f, 1, 3) == 1);
+    CHECK(car_lod(80, 1, 3) == 2);
+    CHECK(car_lod(500, 1, 4) == 2);
+    CHECK(car_lod(500, 1, 2) == 1);
+    CHECK(car_lod(500, 1, 1) == 0);
+    CHECK(car_lod(500, 1, 0) == 0);
+    for (float d : {0.0f, 30.0f, 80.0f, 2500.0f}) CHECK(car_lod(d, 1, 3, true) == 0);
+    // A trackside camera zoomed in on a far car, and a wide lens close to one.
+    CHECK(car_lod(200, 8, 3) == 0);
+    CHECK(car_lod(200, 4, 3) == 1);
+    CHECK(car_lod(20, 0.5f, 3) == 1);
+    const auto zoom = [](float z) {
+        return lens_zoom(render::perspective(ReplayDirector::zoom_fovy(1.7320508f * z), 16.0f / 9, 0.1f, 1000));
+    };
+    CHECK(std::fabs(zoom(1) - 1) < 1e-3f);
+    CHECK(std::fabs(zoom(8) - 8) < 1e-2f);
 }
 
 TEST(race_control_mapper) {

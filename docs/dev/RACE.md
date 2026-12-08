@@ -179,8 +179,8 @@ SDL's trigger rumble does nothing there.
   write (ZMSK), culling, alpha test reference and AFAIL (foliage). See
   docs/formats/course.md.
 - Car: `cars/day/<model>` (eve / night models on dusk and night courses, see "Car lamps")
-  with all LODs; body LOD by camera distance
-  (< 30 m, < 80 m, beyond; `race::car_lod`), or LOD 0 at any distance with
+  with all LODs; body LOD by size on screen (< 30 m, < 80 m, beyond at the chase camera's lens, the distances
+  times the lens's zoom over it; `race::car_lod`, `race::lens_zoom`), or LOD 0 at any distance with
   `[video] full_car_detail = on` (Settings → Display → Always show full car
   detail; the default except on phones and tablets). LOD 0's wheels are the menus' with
   `[video] showroom_wheels = on` (Settings → Display → Showroom wheels in races; the
