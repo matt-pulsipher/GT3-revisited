@@ -139,6 +139,8 @@ struct Primitive {
     // instead of render::DrawOptions::fog_color.
     bool fog_own = false;
     float fog_rgb[3] = {0, 0, 0};
+    // The GTM1 packet it was built from (gtm1::Options::recipes), -1 none.
+    int recipe = -1;
 };
 
 struct Mesh {

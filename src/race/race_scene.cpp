@@ -66,8 +66,9 @@ int car_lod(float dist, int lods, bool full_detail) {
 }
 
 namespace {
-// A field added to these must be compared below (a new one the size does not show: placed in padding).
-static_assert(sizeof(scene::Vertex) == 36 && sizeof(scene::Material) == 72 && sizeof(scene::Primitive) == 184,
+// A field added to these must be compared below (a new one the size does not show: placed in padding). Primitive::recipe
+// is where the primitive came from, not how it draws.
+static_assert(sizeof(scene::Vertex) == 36 && sizeof(scene::Material) == 72 && sizeof(scene::Primitive) == 188,
               "scene::Primitive, Material or Vertex changed: compare the new fields in same_drawing");
 // Whether two models draw the same: their meshes' geometry and passes and their textures' texels and sampling (names
 // aside), so that one GPU model serves both.

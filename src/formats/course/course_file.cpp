@@ -47,4 +47,26 @@ ByteSpan CourseFile::section(ByteSpan data, int slot) const {
     return s ? data.subspan(s->offset, s->size) : ByteSpan{};
 }
 
+std::array<Bytes, kSlotCount> sections_of(ByteSpan data) {
+    const CourseFile f = CourseFile::parse(data);
+    std::array<Bytes, kSlotCount> out;
+    for (const CourseSection& s : f.sections()) out[size_t(s.slot)].assign(data.begin() + s.offset, data.begin() + s.offset + s.size);
+    return out;
+}
+
+Bytes write_course_file(const std::array<Bytes, kSlotCount>& sections) {
+    if (!sections[0].empty()) throw FormatError("course: slot 0 is always empty");
+    Bytes out(kSlotCount * 4, 0);
+    for (int i = 0; i < kSlotCount; ++i) {
+        const Bytes& s = sections[size_t(i)];
+        if (s.empty()) continue;
+        out.resize((out.size() + 63) / 64 * 64, 0);
+        if (out.size() > 0xFFFFFFFFu - s.size()) throw FormatError("course: too large");
+        wr32(out, size_t(i) * 4, u32(out.size()));
+        out.insert(out.end(), s.begin(), s.end());
+    }
+    out.resize((out.size() + 63) / 64 * 64, 0);
+    return out;
+}
+
 } // namespace gt3r::course

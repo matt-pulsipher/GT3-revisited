@@ -61,6 +61,12 @@ public:
     // picked once for the rect, not per texel).
     void read_texels(u32 bp, u32 bw, u32 psm, u32 x0, u32 y0, u32 w, u32 h, u32* out) const;
 
+    // Writes a texel's raw value (index for T8 / T4 and the high-bit formats, which keep the word's other bits; colour
+    // for CT formats), as an upload of that one texel would.
+    void write_texel(u32 bp, u32 bw, u32 psm, u32 x, u32 y, u32 v);
+    // The 32-bit word (0..1048575) holding texel (x, y) of a CT32 buffer at bp / bw.
+    static u32 word_of(u32 bp, u32 bw, u32 x, u32 y);
+
     // The block (0..16383, 256 bytes each) holding texel (x, y) of a buffer at bp / bw in format psm,
     // as the GS arranges blocks in pages; 16384 for a format with no layout here.
     static u32 block_of(u32 bp, u32 bw, u32 psm, u32 x, u32 y);

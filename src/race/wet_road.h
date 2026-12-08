@@ -23,6 +23,7 @@
 // E60..E68 x E6C, added (Cs + Cd), depth-tested against the buffer, no depth write.
 
 #include "base/bytes.h"
+#include "formats/course/course_glb.h"
 #include "formats/course/visibility.h"
 #include "race/clut_animations.h"
 #include "race/lamp_glows.h"
@@ -44,16 +45,8 @@ class GpuModel;
 
 namespace gt3r::race {
 
-struct WetRoadParams {
-    int mode = 0x54;              // +0xC20 composite ALPHA mode
-    int width = 64, height = 128; // +0xC24 / +0xC28
-    int blur = 1;                 // +0xC2C
-    std::array<float, 3> fog_rgb{}; // +0xC40 block: RGB, +0xC50 distance A, +0xC54 minimum visibility b
-    float fog_a = 0, fog_b = 1;
-    bool cars = false, streaks = false; // Env0 +0x10 bits 0x10000 / 0x20000
-    std::array<float, 3> streak_rgb{1, 1, 1}; // +0xE60..+0xE68
-    float streak_gain = 0, width_head_on = 0, width_side = 0, cap = 0, length = 0; // E6C, E70, E74, E78, E7C
-};
+// Env0 +0xC10..+0xE7C and the +0x10 bits (formats/course/course_glb.h).
+using WetRoadParams = course::RoadReflectionSettings;
 
 class WetRoad {
 public:
@@ -61,6 +54,11 @@ public:
     ~WetRoad();
     // `course` = the course file, `env0` = its slot 32. Inactive without a slot 9 model.
     bool load(render::GpuContext& ctx, const Vfs& vfs, ByteSpan course, ByteSpan env0);
+    // The pass from models of their own (a course made from a .glb: course::glb_road_reflection, settings from its
+    // settings file's [road_reflection]): `reflection` slot 9's kind, `mask` slot 13's, each drawn whole (no
+    // visibility lists). The composite takes `p`'s tint x gain. Inactive when either is empty.
+    bool load(render::GpuContext& ctx, const Vfs& vfs, const scene::Model& reflection, const scene::Model& mask,
+              const WetRoadParams& p);
     bool active() const { return reflection_ != nullptr; }
     const WetRoadParams& params() const { return p_; }
     // CLUT animations of the slot 9 texture sets.
@@ -96,6 +94,7 @@ public:
                          SDL_GPUTexture* buffer);
 
 private:
+    void finish(render::GpuContext& ctx, const Vfs& vfs); // the blur quads, the streaks
     struct FrameQuads {
         render::Frustum fr;
         std::unique_ptr<render::GpuModel> clear, frame;

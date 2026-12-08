@@ -178,6 +178,13 @@ ClutTextures::ClutTextures(ByteSpan tex1, bool region_crop) {
     refresh();
 }
 
+ClutTextures::ClutTextures(std::vector<Tex1::ClutAnimation> animations, std::vector<Record> records)
+    : player_(std::move(animations)), records_(std::move(records)) {
+    colours_.assign(player_.animations().size(), {});
+    for (Record& r : records_) r.rgba.clear();
+    refresh();
+}
+
 std::vector<u32> ClutTextures::records() const {
     std::vector<u32> out;
     for (const Record& r : records_) out.push_back(r.index);

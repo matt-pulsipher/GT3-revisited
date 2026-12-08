@@ -67,6 +67,22 @@ public:
     // `tex1` begins with the set's "Tex1" header. Starts at the animations' reset state.
     explicit ClutTextures(ByteSpan tex1, bool region_crop = false);
 
+    // A texture the animations recolour.
+    struct Record {
+        u32 index = 0;          // texture record
+        u32 width = 0, height = 0;
+        bool tcc = true;        // TEX0.TCC: the palette's alpha is used (else opaque)
+        u32 cpsm = 0;           // TEX0.CPSM: how the palette's colours read (clut_rgba)
+        std::vector<u8> texels; // palette index per texel
+        u32 palette[256] = {};  // RGBA8 of the static entries
+        s32 source[256];        // animated entries: (animation << 16 | word), else -1
+        std::vector<u32> rgba;  // the texels' colours now
+    };
+    // The set from its data (what a file other than a Tex1 carries: docs/formats/gltf.md "Color
+    // animations"), at the animations' reset state.
+    ClutTextures(std::vector<Tex1::ClutAnimation> animations, std::vector<Record> records);
+    const std::vector<Record>& record_list() const { return records_; }
+
     bool empty() const { return records_.empty(); }
     ClutPlayer& player() { return player_; }
     const ClutPlayer& player() const { return player_; }
@@ -83,16 +99,6 @@ public:
     void erase(u32 index);
 
 private:
-    struct Record {
-        u32 index = 0;          // texture record
-        u32 width = 0, height = 0;
-        bool tcc = true;
-        u32 cpsm = 0;
-        std::vector<u8> texels; // palette index per texel
-        u32 palette[256] = {};  // RGBA8 of the static entries
-        s32 source[256];        // animated entries: (animation << 16 | word), else -1
-        std::vector<u32> rgba;
-    };
     void recolour(Record& r) const;
 
     ClutPlayer player_;
