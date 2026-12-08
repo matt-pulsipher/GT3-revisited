@@ -579,13 +579,17 @@ read [CONTRIBUTING](CONTRIBUTING.md) before sending changes.
 ### Command line
 
 ```text
-gt3r [disc.iso] [--hub] [--screen <id>] [--browse <vol path>] [--shot <out.png>]
+gt3r [disc.iso] [--hub] [--host | --join <code>] [--screen <id>] [--browse <vol path>] [--shot <out.png>]
      [--visible] [--headless] [--pace <n>|display|off]
      [--msaa <n>] [--render-scale <s>] [--no-gpu] [--gles] [--gles-driver] [--help]
 ```
 
 - `--help` lists the options, every screen id and the testing variables (`GT3R_*`).
 - `--hub` starts in Developer options (or set `start = hub` under `[app]`).
+- `--host` starts in Online battle with a session created, and prints its code
+  (`Session code: ABCD-EFGH`) when the relay server gives it. With no relay server set,
+  it hosts by address and prints the port and LAN addresses instead.
+- `--join <code>` starts in Online battle joining the session with that code.
 - `--screen <id>` opens a screen: the main menu's `online`, `settings`,
   `mods`, `jukebox`, `quickrace`, `race` (time trial), `movies`,
   `database`, `saveeditor`, or a developer tool (`browser`, `gt3menu`, `cars`,
