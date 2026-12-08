@@ -12,6 +12,7 @@
 #include "platform/recent_discs.h"
 #include "race/custom_music.h"
 #include "race/interp.h"
+#include "render/detail_budget.h"
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
@@ -135,10 +136,12 @@ public:
     // Ours: an aspect the game area takes for now instead of the setting (Super Sampled PS2's
     // 4:3 in replays), never saved; nothing: the setting's again.
     void set_aspect_override(std::optional<platform::Aspect> a) { aspect_override_ = a; }
-    // [video] full_car_detail = on | off (default on, off on phones and tablets): every car with its
-    // full-detail model and textures at any distance; off: GT3's simpler models in the distance
+    // [video] full_car_detail = on | off (default on, off on phones and tablets): the cars' full-detail models and textures
+    // farther away than GT3's while the frame rate holds (render/detail_plan.h); off: GT3's simpler models by size on screen
     // (race::car_lod). Read when a race starts.
-    bool full_car_detail() const;
+    bool automatic_car_detail() const;
+    // How much detail the race view's picture may have; null in scripted runs, whose pictures must not depend on the time.
+    render::DetailBudget* detail_budget() { return auto_shot_path_.empty() && !windowless_ ? &detail_ : nullptr; }
     // [video] showroom_wheels = on | off (default on, off on phones and tablets): close cars'
     // rims and tyres as the menus draw them (CarModelOptions::showroom_car); off: GT3's race
     // wheels. Read when a race starts.
@@ -368,6 +371,7 @@ private:
     float configured_scale_ = 1;
     bool scale_auto_ = true; // [video] render_scale = auto (no --render-scale)
     bool render_scale_arg_ = false;
+    render::DetailBudget detail_;
     render::DynamicScale dyn_;
     bool dyn_on_ = false;
     bool hold_scale_ = false; // hold_render_scale

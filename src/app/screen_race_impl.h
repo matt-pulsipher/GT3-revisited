@@ -42,6 +42,7 @@
 #include "formats/sound/crss.h"
 #include "race/demo_replay.h"
 #include "race/exact_demo.h"
+#include "render/detail_plan.h"
 #include "render/prize_view.h"
 #include "race/license.h"
 #include "race/machine_test.h"
@@ -966,9 +967,6 @@ private:
     void load_opponent_cars(App& app, const RaceField& f);
     void build_player_visual(App& app, const std::string& model, ByteSpan car_file);
     void load_player_engines(App& app, bool force = false);
-    // Photo mode's cars (screen_race_photo.cpp): every car at full detail while it is open, then
-    // the detail as set again.
-    void photo_car_models(bool on);
     // The rig's car: its bonnet-camera mounts (race/hood_camera.h) and its camera points (the
     // in-car eye, the chase point: CameraRig::set_car_mounts), from the car the camera is on:
     // bound when the car visual behind camera_ / camera2_ changes (player 2, a replay's or the
@@ -1051,7 +1049,12 @@ private:
     WheelTrack ghost_wheel_track_;
     bool env_cube_on_ = true; // [video] car_reflections
     bool shadows_on_ = true;  // [video] car_shadows
-    bool full_car_detail_ = false; // [video] full_car_detail (CarVisual::set_full_detail)
+    // The cars' models in the view being collected (plan_detail, collect_items): more than the game's by the frame rate, or
+    // every car's nearest one. A car's index in the plan is its car_look slot.
+    void plan_detail(const render::Vec3& eye, bool player, bool second, ItemsView view);
+    bool automatic_detail_ = false; // [video] full_car_detail
+    bool all_nearest_ = false;
+    render::DetailPlan detail_plan_;
     bool showroom_wheels_ = false; // [video] showroom_wheels (read_showroom)
     bool view_logged_ = false;     // the race's 3D view size and display settings are in the log (render_drive)
     std::vector<render::DrawItem> env_items_;

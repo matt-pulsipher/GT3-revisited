@@ -5,6 +5,7 @@
 
 #include "app/screen_race_impl.h"
 #include "base/frame_clock.h"
+#include "platform/render_scale.h"
 #include "race/car_icon_camera.h"
 
 namespace gt3r::race_screen {
@@ -311,6 +312,39 @@ TyreSmoke::View RaceScreen::smoke_view(const CameraRig& c, float aspect, float f
     return v;
 }
 
+// How detailed this view's cars are. Photo mode and the video export: every car's nearest model, on any device and setting.
+// [video] full_car_detail = on, the one-player view: the game's level by size on screen and more while the frame rate holds
+// (render/detail_plan.h). Its other views, whose frames it does not judge (a split screen, a headset, Super Sampled PS2,
+// scripted runs): every car's nearest model on a computer, the game's on a phone or tablet. The mirrors: the game's.
+void RaceScreen::plan_detail(const render::Vec3& eye, bool player, bool second, ItemsView view) {
+    all_nearest_ = false;
+    if (view == ItemsView::Mirror || view == ItemsView::SplitMirror) return; // (the main view's plan stays)
+    render::DetailBudget* budget = app_ ? app_->detail_budget() : nullptr;
+    const bool offline = photo_ || export_;
+    if (offline || !automatic_detail_ || view != ItemsView::Main || !wheel_view_ || !view_ || !budget || ss_active()) {
+        detail_plan_.stop();
+        all_nearest_ = offline || (automatic_detail_ && !platform::is_mobile());
+        return;
+    }
+    const RaceField* f = exact_field();
+    detail_plan_.begin(*budget, {*app_->gpu(), *view_, eye, wheel_view_->view, wheel_view_->proj}, view_->stats().triangles,
+                       2 + (f ? size_t(std::max(f->opponents(), 0)) : 0));
+    const render::DetailView& dv = detail_plan_.view();
+    const float zoom = race::lens_zoom(wheel_view_->proj);
+    auto add = [&](size_t slot, const CarVisual* v, const sim::VehicleState& s) {
+        const render::Vec3 at{s.position.x, s.position.y, s.position.z};
+        if (!v || !dv.sees(at, 3.5f)) return;
+        const int level = v->level(s, eye, zoom), copies = dv.far_copies();
+        detail_plan_.car(slot, zoom / std::max(render::length(at - eye), 0.1f), level == 0, level > 0 ? v->triangles(0, copies) : 0,
+                         level > 0 ? v->triangles(level, copies) : 0);
+    };
+    if (player) add(0, car_visual_.get(), render_state_);
+    if (second && field_ && field_->has_second()) add(1, car2_visual_ ? car2_visual_.get() : car_visual_.get(), render_state2_);
+    for (int i = 0; f && i < f->opponents() && size_t(i) < opp_visuals_.size(); ++i)
+        if (i != hidden_opponent_) add(2 + size_t(i), opp_visuals_[size_t(i)].get(), opponent_view_state(i));
+    detail_plan_.share_models();
+}
+
 // Draw items seen from `eye`: course, every car, the ghost.
 void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, bool player,
                                bool second, const TyreSmoke::View& smoke_v, ItemsView view, int seat) {
@@ -354,17 +388,24 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         pylons_.add_items(items_, eye, {l[0], l[1], l[2]});
     }
     player_items_[0] = player_items_[1] = items_.size();
+    plan_detail(eye, player, second, view);
+    const auto nearest = [this](size_t slot) { return all_nearest_ || detail_plan_.nearest(slot); };
     if (player) {
         CarLook look = car_look(render_state_, true, 0);
         look.lamp = brake_lamps_.factor(0); look.brake_now = brake_lamps_.now(0);
+        look.nearest = nearest(0);
         car_visual_->add_items(items_, render_state_, vehicle_->setup(), eye, look);
         player_items_[1] = items_.size();
+        detail_plan_.add_items(0, player_items_[0], player_items_[1]);
     }
     if (second && field_ && field_->has_second()) {
         const CarVisual* v2 = car2_visual_ ? car2_visual_.get() : car_visual_.get();
         CarLook look = car_look(render_state2_, false, 1);
         look.lamp = brake_lamps_.factor(1); look.brake_now = brake_lamps_.now(1);
+        look.nearest = nearest(1);
+        const size_t first = items_.size();
         v2->add_items(items_, render_state2_, field_->second_setup(), eye, look);
+        detail_plan_.add_items(1, first, items_.size());
     }
     if (const RaceField* f = exact_field()) // (the opponents on the course: a race's, a free practice's)
         for (int i = 0; i < f->opponents() && size_t(i) < opp_visuals_.size(); ++i)
@@ -373,11 +414,14 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                 sim::VehicleState os = opponent_view_state(i);
                 CarLook look = car_look(os, false, 2 + size_t(i));
                 look.lamp = brake_lamps_.factor(2 + size_t(i)); look.brake_now = brake_lamps_.now(2 + size_t(i));
+                look.nearest = nearest(2 + size_t(i));
                 size_t first = items_.size();
                 opp_visuals_[size_t(i)]->add_items(items_, os, f->opponent_setup(i), eye, look);
+                detail_plan_.add_items(2 + size_t(i), first, items_.size());
                 if (f->opponent_ghost(i)) // online: a ghosted remote car (no contact)
                     for (size_t k = first; k < items_.size(); ++k) items_[k].alpha = 0.5f;
             }
+    detail_plan_.finish(items_);
     // The ghost (presentation §G11), live only, while Select's switch is on: a car of the race (a whole run's ghost car:
     // licence tests, time trials, machine tests; the free run's ghost car), drawn as the race draws it (not while the
     // computer drives it). The Analyzer's REPLAY: track B's lap in step with track A's.
@@ -393,6 +437,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         // showroom rims' turned copies, whose MSAA samples the screen door below would cut into.
         ghost_look.wheels = wheel_view_, ghost_look.wheel_track = &ghost_wheel_track_;
         ghost_look.spin_copies = false;
+        ghost_look.nearest = all_nearest_;
         car_visual_->add_items(items_, gs, su, eye, ghost_look);
         const u8 half = u8(1 + (frame_serial_ & 1)); // which half of each pixel's samples: swapped each frame
         // GT3 draws the ghost car whole, with every pass the player's car has (shadow, body with its depth, glass, the
@@ -710,6 +755,7 @@ render::DrawOptions RaceScreen::draw_options() const {
     // GT3's far plane (Env0 +0x20; CameraRig::gt3_far) is the race view's only draw distance.
     o.far_clip = camera_.gt3_far;
     o.draw_distance = o.far_clip > 0 ? 0 : 2500;
+    if (platform::is_mobile()) o.spin_copy_gap = 3.0f; // (showroom wheels: half the turned copies)
     o.fog = true;
     o.fog_start = 350;
     o.fog_end = 3000;
@@ -1229,11 +1275,13 @@ size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& vie
                                 const render::Frustum& fr, const render::DrawOptions& o, float zoom) {
     wet_items_.clear();
     std::vector<WetRoad::Car> cars;
+    CarLook mirrored;
+    mirrored.nearest = all_nearest_;
     auto add = [&](const CarVisual* v, const sim::VehicleState& s, const sim::VehicleSetup& su, size_t idx) {
         if (!v) return;
         render::Mat4 mir;
         if (!CarVisual::road_mirror(s, mir)) return;
-        if (wet_.params().cars) v->add_mirror_items(wet_items_, s, su, eye, zoom);
+        if (wet_.params().cars) v->add_mirror_items(wet_items_, s, su, eye, zoom, mirrored);
         if (!v->lamps().empty()) cars.push_back({&v->lamps(), v->body_matrix(s, su), mir, brake_lamps_.factor(idx), brake_lamps_.now(idx)});
     };
     add(car_visual_.get(), render_state_, vehicle_->setup(), 0);

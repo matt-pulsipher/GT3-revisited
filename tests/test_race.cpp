@@ -472,7 +472,7 @@ TEST(race_focus_loss) {
 }
 
 // The car LOD by size on screen (at the chase camera's lens < 30 m, < 80 m, beyond; farther through a longer lens; at most
-// the model's levels), and [video] full_car_detail = on: full detail at every distance.
+// the model's levels), and CarLook::nearest: full detail at every distance.
 TEST(race_car_lod) {
     CHECK(car_lod(5, 1, 3) == 0);
     CHECK(car_lod(29.9f, 1, 3) == 0);

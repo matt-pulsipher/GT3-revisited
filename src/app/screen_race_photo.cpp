@@ -28,7 +28,7 @@
 // screenshots/gt3r-photo-<date>-<time>.png in the save folder chosen in the settings ([saves]
 // folder, App::save_folder; by default the user data folder); no crosshair, menu, legend or line.
 //
-// Photo mode draws every car at full detail whatever the settings say (photo_car_models); leaving
+// Photo mode draws every car at full detail whatever the settings say (plan_detail); leaving
 // it puts back the cars' detail, and the replays' own depth of field, as the settings have them.
 //
 // The course's animations (moving nodes, CLUT animations: flags, spinning parts, flip-book screens,
@@ -135,7 +135,6 @@ void RaceScreen::open_photo(App& app) {
 #else
     (void)app;
 #endif
-    photo_car_models(true); // (every car at full detail)
     photo_anims_ = CourseAnimations{course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{},
                                     wet_.clut_animations().state(), billboards_.clut_animations().state()};
     photo_.emplace();
@@ -176,22 +175,12 @@ void RaceScreen::open_photo(App& app) {
 void RaceScreen::close_photo() {
     photo_save_ = false;
     if (!photo_) return;
-    photo_car_models(false); // (the cars' detail as set again)
     photo_anims_.reset(); // (each render put the moment's back already; a new replay has its own)
     camera_.clear_free_view();
     photo_.reset();
     if (app_) app_->hold_render_scale(false);
     if (view_) view_->release_accumulation(); // (its picture-sized target too: phones' memory)
     LOG_INFO("Photo mode: off");
-}
-
-// Photo mode's cars: on, every car drawn at full detail whatever [video] full_car_detail says (a
-// flag on each model: nothing is built again); off, the detail as set.
-void RaceScreen::photo_car_models(bool on) {
-    const bool full = on || full_car_detail_;
-    if (car_visual_) car_visual_->set_full_detail(full);
-    for (const std::shared_ptr<CarVisual>& v : opp_visuals_)
-        if (v) v->set_full_detail(full);
 }
 
 float RaceScreen::photo_focus_distance() const {

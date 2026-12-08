@@ -2867,8 +2867,10 @@ k = 0, so no glare is drawn.
   a trackside camera zooms in on is drawn as finely as a near one of that size.
   (The limits are ours. The rear-view mirror and a headset's view go by the
   distance alone.)
-  `[video] full_car_detail = on` (the default except on phones and tablets) draws
-  every car in full detail at any distance.
+  Ours: `[video] full_car_detail = on` (the default except on phones and tablets)
+  draws more cars in full detail than that while the game keeps 60 frames a
+  second; photo mode and exported videos draw every car in full detail on any
+  device.
 - **Wheels.** GT3's races draw the race wheels (`wheel/`): flat rims with the
   spokes painted on and cut out, and simpler tyres; only the menus load the
   modelled rims and finer tyres (`menu/cars`, `menu/wheel`). Ours draws the

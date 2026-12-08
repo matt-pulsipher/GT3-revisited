@@ -563,6 +563,13 @@ TEST(render_spin_copy_samples) {
     CHECK(spin_copy_count(1000.0f, 96.0f, 4) == 64 && spin_copy_count(1000.0f, 95.0f, 4) == 32);
     CHECK(spin_copy_count(1000.0f, 24.0f, 4) == 16 && spin_copy_count(1000.0f, 6.0f, 4) == 4);
     CHECK(spin_copy_count(1000.0f, 200.0f, 1) == 16 && spin_copy_count(1000.0f, 200.0f, 8) == 64);
+    // Twice the gap: half the copies, and never fewer than the samples.
+    for (int samples : {1, 2, 4, 8})
+        for (float radius : {3.0f, 6.0f, 24.0f, 50.0f, 95.0f, 96.0f, 200.0f})
+            for (float spread : {0.0f, 3.1f, 6.1f, 20.0f, 47.0f, 1000.0f})
+                CHECK(spin_copy_count(spread, radius, samples, 3.0f) ==
+                      std::max(spin_copy_count(spread, radius, samples) / 2, samples));
+    CHECK(spin_copy_count(1000.0f, 200.0f, 2) == 32 && spin_copy_count(1000.0f, 200.0f, 2, 3.0f) == 16);
     CHECK(spin_copy_period(1) == 1 && spin_copy_period(4) == 2 && spin_copy_period(16) == 4);
 }
 

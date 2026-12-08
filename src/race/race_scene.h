@@ -174,6 +174,7 @@ struct CarLook {
     // camera's car (GT3 blurs its tyres and rims; the other cars' rims show their spinning image).
     const WheelView* wheels = nullptr;
     WheelTrack* wheel_track = nullptr;
+    bool nearest = false; // ours: LOD 0 (the full-detail body, wheels and textures) at any size on screen
     bool focus = false;
     // Showroom rims ([video] showroom_wheels): blurred by turned copies and their filter mask (ours). Off: the modelled rim
     // drawn once, unturned (the ghost car: its screen-door share (DrawItem::fade) and the copies' MSAA samples don't mix).
@@ -219,8 +220,10 @@ public:
     // Reflection about the road plane under the car (I - 2 n n^T, through the contacts' centre).
     static bool road_mirror(const sim::VehicleState& s, render::Mat4& out);
     int lod_count() const { return lods_; }
-    // [video] full_car_detail = on: LOD 0 (the full-detail body, wheels and textures) at any distance.
-    void set_full_detail(bool on) { full_detail_ = on; }
+    // The LOD add_items draws (car_lod) without CarLook::nearest, and about how many triangles a LOD has, a showroom rim
+    // `copies` times (automatic car detail: render/detail_plan.h).
+    int level(const sim::VehicleState& s, const render::Vec3& eye, float zoom) const;
+    size_t triangles(int lod, int copies) const;
     // The GTCI lamp lists (headlamps, tail and brake lamps) in the model frame, and the
     // model frame -> world for a state (the body as drawn).
     const CarLampSet& lamps() const { return lamps_; }
@@ -319,7 +322,6 @@ private:
     CarShadowParams shadow_params_;
     render::GpuContext* ctx_ = nullptr;
     bool shadow_set_ = false;
-    bool full_detail_ = false;
     int lods_ = 1;
 };
 
@@ -332,8 +334,8 @@ render::Mat4 car_matrix(const sim::VehicleState& s);
 
 // The car LOD by its size on screen: `dist` metres from a camera that magnifies it `zoom` times (lens_zoom), for a model
 // with `lods` levels. 0 under 30 m, 1 under 80 m, else 2 at the chase camera's lens (zoom 1), twice as far at zoom 2; at
-// most lods - 1; 0 at any size with `full_detail` ([video] full_car_detail = on).
-int car_lod(float dist, float zoom, int lods, bool full_detail = false);
+// most lods - 1; 0 at any size with `nearest` (CarLook::nearest).
+int car_lod(float dist, float zoom, int lods, bool nearest = false);
 // How many times larger a projection shows a car than the chase and onboard cameras' lens does.
 float lens_zoom(const render::Mat4& proj);
 

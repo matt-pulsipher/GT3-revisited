@@ -41,7 +41,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     env_cube_on_ = app.config().get("video", "car_reflections").value_or("on") != "off";
     if (SDL_getenv("GT3R_NO_ENV")) env_cube_on_ = false;
     shadows_on_ = app.config().get("video", "car_shadows").value_or("on") != "off";
-    full_car_detail_ = app.full_car_detail();
+    automatic_detail_ = app.automatic_car_detail();
     showroom_wheels_ = app.showroom_wheels();
     heat_haze_ = to_lower(app.config().get("video", "heat_haze").value_or("off")) == "on";
     vignette_ = to_lower(app.config().get("video", "replay_vignette").value_or("on")) != "off";
@@ -816,7 +816,6 @@ bool RaceScreen::build_vehicle(App& app) {
                                                                    w2 ? ByteSpan(*w2) : ByteSpan{}, bm2,
                                                                    sh2.car_span(), sh2.wheel_span(), sh2.stand_in, sh2.tyre,
                                                                    race::CarBuild{&shared_builds_, false});
-                        car2_visual_->set_full_detail(full_car_detail_);
                         if (brake_parts_) car2_visual_->set_brake_parts(*brake_parts_);
                     }
                     if (car2_visual_) kept_second_.keep({{key, car2_visual_}}, custom, pack);
@@ -903,7 +902,6 @@ void RaceScreen::build_player_visual(App& app, const std::string& model, ByteSpa
                                               wheel_file ? ByteSpan(*wheel_file) : ByteSpan{}, body_mod,
                                               showroom.car_span(), showroom.wheel_span(), showroom.stand_in, showroom.tyre,
                                               race::CarBuild{&shared_builds_});
-    car_visual_->set_full_detail(full_car_detail_);
     if (brake_parts_) car_visual_->set_brake_parts(*brake_parts_);
     camera_car_.reset();
     camera2_car_.reset();
@@ -1095,7 +1093,6 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
             try {
                 uploads[k].run();
                 std::shared_ptr<CarVisual>& v = by_model[todo[k]->key] = std::move(built[k]);
-                v->set_full_detail(full_car_detail_);
                 if (brake_parts_) v->set_brake_parts(*brake_parts_);
             } catch (const std::exception& e) {
                 LOG_WARN("Race: opponent model %s: %s", todo[k]->model.c_str(), e.what());
