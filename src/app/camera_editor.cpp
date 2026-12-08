@@ -1,7 +1,5 @@
 #include "app/camera_editor.h"
 
-#include "app/app.h"
-
 #include "race/hood_camera.h"
 
 #include <SDL3/SDL_gamepad.h>
@@ -512,8 +510,7 @@ void CameraEditor::event(const SDL_Event& e, const Scene& s) {
     }
 }
 
-void CameraEditor::pad_input(App& app, const Scene& s, double dt) {
-    const PadState& pad = app.input().menu_pad();
+void CameraEditor::pad_input(const PadState& pad, const Scene& s, double dt) {
     const float t = float(std::min(dt, 0.1));
     const float lx = stick(pad, PadAxis::LX), ly = stick(pad, PadAxis::LY);
     const float rx = stick(pad, PadAxis::RX), ry = stick(pad, PadAxis::RY);
@@ -540,8 +537,7 @@ void CameraEditor::pad_input(App& app, const Scene& s, double dt) {
     build_rows();
 }
 
-CameraEditor::Result CameraEditor::update(App& app, const Scene& s, double dt) {
-    const MenuInput& m = app.menu();
+CameraEditor::Result CameraEditor::update(const MenuInput& m, const PadState& pad, const Scene& s, double dt) {
     if (!input_known_) { // (opened from a controller or a keyboard: nothing used here yet)
         input_known_ = true;
         input_ = touch_ ? Input::Touch : SDL_HasGamepad() ? Input::Pad : Input::Pointer;
@@ -550,7 +546,7 @@ CameraEditor::Result CameraEditor::update(App& app, const Scene& s, double dt) {
     // The D-pad alone (MenuInput takes the left stick as one too): edges and repeats.
     const u16 dpad_bits[4] = {u16(1u << unsigned(PadButton::Up)), u16(1u << unsigned(PadButton::Down)),
                               u16(1u << unsigned(PadButton::Left)), u16(1u << unsigned(PadButton::Right))};
-    const u16 now = app.input().menu_pad().buttons;
+    const u16 now = pad.buttons;
     bool fire[4] = {};
     for (int i = 0; i < 4; ++i) {
         const bool held = now & dpad_bits[i], was = dpad_prev_ & dpad_bits[i];
@@ -631,7 +627,7 @@ CameraEditor::Result CameraEditor::update(App& app, const Scene& s, double dt) {
         }
         build_rows();
     }
-    pad_input(app, s, dt);
+    pad_input(pad, s, dt);
     cam_.clamp();
     return Result::None;
 }

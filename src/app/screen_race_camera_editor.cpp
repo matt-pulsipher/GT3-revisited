@@ -75,7 +75,7 @@ void RaceScreen::apply_editor_camera() {
 }
 
 void RaceScreen::update_camera_editor(App& app, double dt) {
-    switch (editor_->update(app, editor_scene(), dt)) {
+    switch (editor_->update(app.menu(), app.input().menu_pad(), editor_scene(), dt)) {
     case CameraEditor::Result::Save: {
         std::vector<CustomCamera> cams = load_custom_cameras(app.config());
         const CustomCamera& c = editor_->camera();
