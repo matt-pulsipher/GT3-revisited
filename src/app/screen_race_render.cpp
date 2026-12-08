@@ -217,7 +217,9 @@ void RaceScreen::draw_car_icon(App& app, int car, const SDL_FRect& rc, size_t sl
     race::CarIconCamera cam = race::car_icon_camera(height_mm > 0 ? height_mm : su->wheels[0].rest_center.y * 2000.0f);
     std::vector<render::DrawItem> items;
     const render::Vec3 eye = cam.eye;
-    v->add_items(items, st, *su, eye);
+    CarLook look;
+    look.lod = 0; // (as the icon maker draws it)
+    v->add_items(items, st, *su, eye, look);
     render::DrawOptions o;
     o.gt3_lighting = true;
     o.light_dir = {-0.4f, 0.8f, -0.5f};
@@ -312,6 +314,20 @@ TyreSmoke::View RaceScreen::smoke_view(const CameraRig& c, float aspect, float f
     return v;
 }
 
+// The view's own car (its slot): player 2's in the second half, else the player's or a replay's followed opponent.
+size_t RaceScreen::own_slot(int seat) const {
+    const bool followed_player = !(field_ && replay_focus_ >= 0);
+    return seat == 1 ? 1 : followed_player ? 0 : 2 + size_t(replay_focus_);
+}
+
+// The LOD GT3 gives the car in `slot` (0 the player's, 1 player 2's, 2 + i opponent i) in a view (docs/specs/presentation.md
+// §U): the last in the mirrors, the first in the licence menu's box, else by its size on screen, the view's own car (a 2P
+// half's player's, a replay's followed one) at half the course's limit.
+void RaceScreen::set_car_lod(CarLook& look, size_t slot, ItemsView view, int seat) const {
+    look.lod_size = sun_.params().car_lod_size * (slot == own_slot(seat) ? 0.5f : 1.0f);
+    look.lod = view == ItemsView::Mirror || view == ItemsView::SplitMirror ? 2 : licence_view_ ? 0 : -1;
+}
+
 // How detailed this view's cars are. Photo mode and the video export: every car's nearest model, on any device and setting.
 // [video] full_car_detail = on, the one-player view: the game's level by size on screen and more while the frame rate holds
 // (render/detail_plan.h). Its other views, whose frames it does not judge (a split screen, a headset, Super Sampled PS2,
@@ -334,9 +350,12 @@ void RaceScreen::plan_detail(const render::Vec3& eye, bool player, bool second, 
     auto add = [&](size_t slot, const CarVisual* v, const sim::VehicleState& s) {
         const render::Vec3 at{s.position.x, s.position.y, s.position.z};
         if (!v || !dv.sees(at, 3.5f)) return;
-        const int level = v->level(s, eye, zoom), copies = dv.far_copies();
-        detail_plan_.car(slot, zoom / std::max(render::length(at - eye), 0.1f), level == 0, level > 0 ? v->triangles(0, copies) : 0,
-                         level > 0 ? v->triangles(level, copies) : 0);
+        CarLook look;
+        look.wheels = wheel_view_;
+        set_car_lod(look, slot, view, 0);
+        const int level = v->level(s, eye, look), copies = dv.far_copies();
+        detail_plan_.car(slot, zoom / std::max(render::length(at - eye), 0.1f), slot == own_slot(0), level == 0,
+                         level > 0 ? v->triangles(0, copies) : 0, level > 0 ? v->triangles(level, copies) : 0);
     };
     if (player) add(0, car_visual_.get(), render_state_);
     if (second && field_ && field_->has_second()) add(1, car2_visual_ ? car2_visual_.get() : car_visual_.get(), render_state2_);
@@ -394,6 +413,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         CarLook look = car_look(render_state_, true, 0);
         look.lamp = brake_lamps_.factor(0); look.brake_now = brake_lamps_.now(0);
         look.nearest = nearest(0);
+        set_car_lod(look, 0, view, seat);
         car_visual_->add_items(items_, render_state_, vehicle_->setup(), eye, look);
         player_items_[1] = items_.size();
         detail_plan_.add_items(0, player_items_[0], player_items_[1]);
@@ -403,6 +423,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         CarLook look = car_look(render_state2_, false, 1);
         look.lamp = brake_lamps_.factor(1); look.brake_now = brake_lamps_.now(1);
         look.nearest = nearest(1);
+        set_car_lod(look, 1, view, seat);
         const size_t first = items_.size();
         v2->add_items(items_, render_state2_, field_->second_setup(), eye, look);
         detail_plan_.add_items(1, first, items_.size());
@@ -415,6 +436,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                 CarLook look = car_look(os, false, 2 + size_t(i));
                 look.lamp = brake_lamps_.factor(2 + size_t(i)); look.brake_now = brake_lamps_.now(2 + size_t(i));
                 look.nearest = nearest(2 + size_t(i));
+                set_car_lod(look, 2 + size_t(i), view, seat);
                 size_t first = items_.size();
                 opp_visuals_[size_t(i)]->add_items(items_, os, f->opponent_setup(i), eye, look);
                 detail_plan_.add_items(2 + size_t(i), first, items_.size());
@@ -438,6 +460,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         ghost_look.wheels = wheel_view_, ghost_look.wheel_track = &ghost_wheel_track_;
         ghost_look.spin_copies = false;
         ghost_look.nearest = all_nearest_;
+        set_car_lod(ghost_look, size_t(-1), view, seat); // (no view's own car)
         car_visual_->add_items(items_, gs, su, eye, ghost_look);
         const u8 half = u8(1 + (frame_serial_ & 1)); // which half of each pixel's samples: swapped each frame
         // GT3 draws the ghost car whole, with every pass the player's car has (shadow, body with its depth, glass, the
@@ -876,10 +899,12 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
             render::Vec3 eye = camera_.eye();
             const WheelView wv{camera_.view(), camera_.projection(box.w / box.h), eye, true, wheel_env_};
             wheel_view_ = &wv;
+            licence_view_ = licence_box;
             spark_pass_ = true, spark_view_ = camera_.view();
             collect_items(eye, cam_right(camera_), !camera_.hides_car() && !camera_.body_blocks_view(), true,
                           smoke_view(camera_, box.w / box.h * CameraRig::kPixelAspect, camera_.fovy()));
             spark_pass_ = false;
+            licence_view_ = false;
             wheel_view_ = nullptr;
             // The car's reflection map around the box's car, every frame as in the race (without it
             // the box showed none before a run, then the map of wherever the last run ended).
@@ -1021,7 +1046,8 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     hidden_opponent_ = hidden;
     // The wheels: GT3 blurs them in the 1P frame, not in the 2P halves (docs/formats/car_model.md
     // "Wheel spin blur").
-    const WheelView wv{camera_.view(), camera_.projection(rect.w / rect.h), eye, !split && spin_blur_on(), wheel_env_};
+    const WheelView wv{camera_.view(), camera_.projection(rect.w / rect.h), eye, !split && spin_blur_on(), wheel_env_,
+                       split ? rect.h / H : 1.0f};
     wheel_view_ = &wv;
     spark_pass_ = !split, spark_view_ = camera_.view(); // (the split-screen halves draw none)
     collect_items(eye, cam_right(camera_), own_car, true,
@@ -1076,7 +1102,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     if (split) {
         if (!view2_) view2_ = std::make_unique<render::View3D>(*app.gpu());
         render::Vec3 eye2 = camera2_.eye();
-        const WheelView wv2{camera2_.view(), camera2_.projection(rect2.w / rect2.h), eye2, false, wheel_env_};
+        const WheelView wv2{camera2_.view(), camera2_.projection(rect2.w / rect2.h), eye2, false, wheel_env_, rect2.h / H};
         wheel_view_ = &wv2;
         collect_items(eye2, cam_right(camera2_), true, !camera2_.hides_car() && !camera2_.body_blocks_view(), // in-car: own car not drawn
                       smoke_view(camera2_, rect2.w / rect2.h * CameraRig::kPixelAspect, camera2_.fovy()), ItemsView::Split,
@@ -1272,16 +1298,17 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
 // GT3's wet-road reflection (docs/dev/RACE.md) for the main view: the buffer (slot 9, mirrored cars, lamp
 // streaks) rendered and blurred, then the frame items (alpha clear, slot 13 mask, composite).
 size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& view, const render::Mat4& proj,
-                                const render::Frustum& fr, const render::DrawOptions& o, float zoom) {
+                                const render::Frustum& fr, const render::DrawOptions& o) {
     wet_items_.clear();
     std::vector<WetRoad::Car> cars;
     CarLook mirrored;
     mirrored.nearest = all_nearest_;
+    mirrored.lod = 2; // (GT3's, at any size)
     auto add = [&](const CarVisual* v, const sim::VehicleState& s, const sim::VehicleSetup& su, size_t idx) {
         if (!v) return;
         render::Mat4 mir;
         if (!CarVisual::road_mirror(s, mir)) return;
-        if (wet_.params().cars) v->add_mirror_items(wet_items_, s, su, eye, zoom, mirrored);
+        if (wet_.params().cars) v->add_mirror_items(wet_items_, s, su, eye, mirrored);
         if (!v->lamps().empty()) cars.push_back({&v->lamps(), v->body_matrix(s, su), mir, brake_lamps_.factor(idx), brake_lamps_.now(idx)});
     };
     add(car_visual_.get(), render_state_, vehicle_->setup(), 0);

@@ -126,18 +126,25 @@ TEST(detail_budget_shares_by_size) {
 
 TEST(detail_budget_shares_rims) {
     std::vector<DetailCar> cars(2);
-    cars[0].size = 100, cars[1].size = 200;
     for (DetailCar& c : cars) c.rim_cost = {2000, 6000, 14000, 30000};
+    // The view's own car gets all its copies, the other at most half.
+    cars[0].size = 1.5f, cars[1].size = 1, cars[1].own = true;
+    CHECK(cars[1].most_copies() == 32 && cars[0].most_copies() == 16);
     size_t room = 60000;
     CHECK(!share_rims(cars, room, 0));
-    CHECK(cars[0].rim == 3 && cars[1].rim == 3 && room == 0);
-    // Half the copies for both before all of them for the larger one.
-    room = 45000;
+    CHECK(cars[1].rim == 3 && cars[0].rim == 2 && room == 16000);
+    // Half of them for both before all of them for the own car.
+    room = 25000;
     CHECK(share_rims(cars, room, 0));
-    CHECK(cars[1].rim == 3 && cars[0].rim == 2 && room == 1000);
-    room = 17000;
+    CHECK(cars[1].rim == 2 && cars[0].rim == 1 && room == 5000);
+    // It goes first up to twice its size, then the larger one does.
+    room = 14000;
     CHECK(share_rims(cars, room, 0));
-    CHECK(cars[1].rim == 2 && cars[0].rim == 0 && room == 1000);
+    CHECK(cars[1].rim == 2 && cars[0].rim == -1 && room == 0);
+    cars[0].size = 2.5f;
+    room = 7000;
+    CHECK(share_rims(cars, room, 0));
+    CHECK(cars[0].rim == 1 && cars[1].rim == -1 && room == 1000);
     room = 0;
     CHECK(share_rims(cars, room, 0));
     CHECK(cars[0].rim == -1 && cars[1].rim == -1);

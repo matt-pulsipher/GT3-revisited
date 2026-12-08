@@ -373,7 +373,7 @@ smoke code).
 | +0x10 | u32 flags: bits 0-3 car lights 0-3; 5 heat haze (replay course shots); 6 replay vignette; 7 colour-grade pass; 8 replay depth of field; 10 sun disc + glare; 11-14 scene lights 0-3; 15 car lamp glows (and the `cars/night/` car models); 16 mirrored cars and 17 lamp streaks in the wet-road reflection; 19 the `cars/eve/` car models (before bit 15); 21 GTFX lamp glows (9, 18, 20, 22: replay / car-model modes, partly unknown) |
 | +0x20 | far clip (m; 610 Monte Carlo .. 3010 L_testcourse3, 1000 on most): the race projection's far plane, where the scenery and the cars end (see "Lighting"); the sun sits at far / 2 |
 | +0x28 / +0x48 | yaw / pitch (degrees) of the small sky dome (slot 23) in the cars' reflection map: turned by the yaw first, then the pitch |
-| +0x50 / +0x54 | scenery texture-LOD threshold / car LOD size threshold |
+| +0x50 / +0x54 | scenery texture-LOD threshold / car LOD size threshold (pixels; `SunParams::car_lod_size`, docs/specs/presentation.md §U): 220 on most courses; 440 on route5, r_route5 and the skid pads (L_circle60 / L_circle100, dry and wet); 200 on r_grandvalley |
 | +0x58 | headlamp pool strength (car model node 5, drawn only when non-zero: night and dusk courses) |
 | +0x60..+0x68 | fog RGB (0..1) |
 | +0x70 / +0x74 | fog distance A / minimum visibility b (1.0 = no fog): visibility = b + (1 - b) min(1, A / z), z = view depth (per vertex). The backdrop (slot 22) gets the same fog at true distance |

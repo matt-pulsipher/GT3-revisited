@@ -2860,13 +2860,19 @@ k = 0, so no glare is drawn.
   courses, §I3), the headlamp pool (node 5), node 6, then the body and wheels,
   which cover them.
 - **Level of detail.** The body, wheels and moving parts are drawn at one of the
-  model's levels of detail. GT3 picks the level from the projected size of a 3 m
-  sphere around the car; ours from the car's distance and the lens: full detail
-  under 30 m, the second level under 80 m and the third beyond at the chase
-  camera's lens, and in proportion farther through a longer one, so a distant car
-  a trackside camera zooms in on is drawn as finely as a near one of that size.
-  (The limits are ours. The rear-view mirror and a headset's view go by the
-  distance alone.)
+  model's levels of detail, picked by the size on screen of a 3 m sphere around
+  the car against a limit the course sets (docs/specs/presentation.md §U). At the
+  chase camera's lens a car has full detail up to 7.6 m and the second level up
+  to 22.9 m on most courses, and the third beyond. The view's own car (the
+  player's, a split-screen half's player's, a replay's followed car) keeps each
+  level twice as far, 15.1 m and 45.8 m. Special Stage Route 5 (wet) and the
+  skid pads of the license tests have half these distances. A longer lens
+  carries them farther in proportion, so a distant car a trackside camera zooms
+  in on is drawn as finely as a near one of that size; a split-screen half, whose
+  picture is smaller, brings them nearer. The rear-view mirror and the wet road's
+  reflections always have the third level, the license menu's box and the car
+  pictures full detail. Ours: a headset's view goes by the distance at the chase
+  camera's lens.
   Ours: `[video] full_car_detail = on` (the default except on phones and tablets)
   draws more cars in full detail than that while the game keeps 60 frames a
   second; photo mode and exported videos draw every car in full detail on any

@@ -453,17 +453,15 @@ private:
     render::DrawOptions draw_options() const;
     void render_drive(App& app, Ui& ui);
     size_t add_wet_road(const render::Vec3& eye, float aspect, const render::DrawOptions& o) {
-        return add_wet_road(eye, camera_.view(), camera_.projection(aspect), camera_.frustum(aspect), o,
-                            race::lens_zoom(camera_.projection(aspect)));
+        return add_wet_road(eye, camera_.view(), camera_.projection(aspect), camera_.frustum(aspect), o);
     }
     void remove_wet_road(size_t n) {
         auto first = items_.begin() + std::ptrdiff_t(scenery_items_);
         items_.erase(first, first + std::ptrdiff_t(n));
     }
     // Returns the number of frame items inserted at items_[scenery_items_] (remove them after the draw).
-    // `zoom`: the lens's, for the mirrored cars' level of detail (race::car_lod; a headset's view: 1).
     size_t add_wet_road(const render::Vec3& eye, const render::Mat4& view, const render::Mat4& proj,
-                        const render::Frustum& fr, const render::DrawOptions& o, float zoom = 1);
+                        const render::Frustum& fr, const render::DrawOptions& o);
     // The cars a view draws (collect_items' `player` and `second`, the opponents but
     // `hidden_opponent`), for the glow passes: their lamps (GT3 visits the lamps of the cars the
     // camera draws: not its own car on board) and their bodies, which hide glows behind them.
@@ -1052,6 +1050,9 @@ private:
     // The cars' models in the view being collected (plan_detail, collect_items): more than the game's by the frame rate, or
     // every car's nearest one. A car's index in the plan is its car_look slot.
     void plan_detail(const render::Vec3& eye, bool player, bool second, ItemsView view);
+    size_t own_slot(int seat) const;
+    void set_car_lod(CarLook& look, size_t slot, ItemsView view, int seat) const;
+    bool licence_view_ = false; // collect_items: the licence menu's box
     bool automatic_detail_ = false; // [video] full_car_detail
     bool all_nearest_ = false;
     render::DetailPlan detail_plan_;

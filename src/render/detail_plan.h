@@ -15,6 +15,7 @@ namespace gt3r::render {
 
 struct DetailCar {
     float size = 0;          // on screen, in any unit
+    bool own = false;        // the view's own car: it counts as twice as large, and its rims may have twice the copies
     size_t model_cost = 0;   // the nearest model's triangles over the game's level's; 0: it is at that level already
     bool model_held = false; // it had the nearest model in the last picture
     bool model = false;      // (out) it gets it
@@ -22,14 +23,16 @@ struct DetailCar {
     // show there as separate rims).
     static constexpr int kFewestNear = 4;
     int fewest = 1;
-    static constexpr int kMostCopies = 32; // at any size and gap
+    static constexpr int kMostCopies = 32; // at any size and gap (another car than the view's own: half)
+    int most_copies() const { return own ? kMostCopies : kMostCopies / 2; }
     // The triangles of its rims' copies over the fewest, at each of kRimGaps; all 0: no rims turning.
     static constexpr std::array<float, 4> kRimGaps{12.0f, 6.0f, 3.0f, 1.5f};
     std::array<size_t, 4> rim_cost{};
     int rim_held = -1;       // the last picture's `rim`
     int rim = -1;            // (out) an index of kRimGaps; -1: the fewest copies
 };
-// The room shared out: first every car's nearest model, the largest on screen first, then its rims' copies.
+// The room shared out: first every car's nearest model, the largest on screen first, then its rims' copies, the view's own
+// car a step of kRimGaps ahead of the others, who do not get the last.
 // Each returns whether it ran out of room, and takes what it used from `room`. `margin`: the triangles that must be left
 // over for a car to go up, not for it to stay, so that a car at the limit does not change to and fro.
 bool share_models(std::vector<DetailCar>& cars, size_t& room, size_t margin);
@@ -57,9 +60,9 @@ public:
     void stop();
     bool active() const { return budget_ != nullptr; }
     const DetailView& view() const { return view_; }
-    // Car i in view: its size, whether the game draws it at level 0, and the triangles of its nearest model and of the game's
+    // Car i in view: its size, whether it is the view's own car (the one the camera follows), whether the game draws it at level 0, and the triangles of its nearest model and of the game's
     // level (0 and 0 when they are the same one). Cars not told of stay as the game has them.
-    void car(size_t i, float size, bool near_level, size_t nearest_triangles, size_t level_triangles);
+    void car(size_t i, float size, bool own, bool near_level, size_t nearest_triangles, size_t level_triangles);
     void share_models();
     bool nearest(size_t i) const { return active() && i < cars_.size() && cars_[i].model; }
     // Car i's draw items are [first, end) of the list finish() gets.

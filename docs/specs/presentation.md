@@ -3562,6 +3562,46 @@ Env0 or any file.
   rate; a cut of our camera (its mode, TV camera, director record or procedural cut, look-back) drops the saved positions.
   While the race stands still the streaks keep their last length (the original's fall to squares [I]).
 
+## U. The cars' level of detail [C unless marked; US v1.10 addresses]
+
+### U1. The size
+- A car body's op 0x07 has a sphere of radius 3.0 at the model's origin (all 287 `cars/day` files). Its size
+  (`fn_00224DE8`) is v = K x 3.0 / depth, the depth along the view of the sphere's centre, at least 0.0001
+  (0x3509BC).
+- K (0x353258, set by `fn_00225C68`) is the width in pixels of one unit at depth 1 through the view's projection
+  and viewport: the viewport's half width (`fn_00252BE8`) x the projection's x scale. Each view sets its own:
+  - one player (`RacePS2Base::vf45`): 320 x zoom, 554 at the chase camera's 1.732; x 0.75 when 0x2F424C is set;
+  - the 2P halves (vf48): the x scale is times 1.4285 x (height / width) x m, m = 1.2 (0x34FD0C) one above the
+    other, 1 side by side: 0.6 and about 0.73 of the one-player K.
+
+### U2. The level
+- The car model's callback picks it (`CarModel::Callback::vf3`, `fn_0021ED08`): the level at +8 when that is 0 or
+  more; else, with the limit T at +0xC, 0 for v > T, 1 for v > 0.33 T (0x350928), else 2. The constructor
+  (`fn_0021EC08`) sets -1 and 220.
+- `RacePS2Base::vf51` (the car pass) sets both before each car: the level its caller gives, and T = Env0 +0x54,
+  halved for the race's current car (race +0x96D8, set by `fn_00208B58`): the player's, the half's own player's in
+  a 2P race (`RaceSplitBattle::vf3` sets it before each half), and the followed car in a replay (`fn_00177A50`
+  and `fn_001A79C0` set it) [I].
+- Env0 +0x54 (docs/formats/course.md): 220 on most courses, 440 on route5, r_route5 and the skid pads, 200 on
+  r_grandvalley.
+- The level the callers give: -1 (by size) in the one-player view and the 2P halves; 0 in the licence menu's box
+  (vf48 with a2 = 0); 2 in the mirror (vf54). The wet road's mirrored cars (vf52) have 2, the car icon maker
+  (`fn_001ADCB8`) 0.
+
+Where the levels end at the chase camera's lens, in metres (3 K / T and 3 K / 0.33 T):
+
+| T | another car: level 0 / level 1 | the current car: level 0 / level 1 |
+|---|---|---|
+| 220 | 7.6 / 22.9 | 15.1 / 45.8 |
+| 440 | 3.8 / 11.5 | 7.6 / 22.9 |
+| 200 | 8.3 / 25.2 | 16.6 / 50.4 |
+
+### U3. Ours
+`race::car_size` and `race::car_lod`, set up for each view by `RaceScreen::set_car_lod`. The size is taken from the
+picture's height (`race::lens_zoom`, `WheelView::height`), so a wide screen has the 4:3 picture's levels (without the
+x 0.75). A headset's view goes by the distance at the chase camera's lens. `[video] full_car_detail = on` draws more
+cars at level 0 (docs/dev/RENDERING.md "Automatic car detail").
+
 ## D. Differences to the repo notes / what to change
 
 1. Licence result "NO PRIZE": original shows "Time Over" (slower than bronze; the time still

@@ -13,7 +13,7 @@ std::vector<size_t> by_size(const std::vector<DetailCar>& cars) {
     std::vector<size_t> order(cars.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     // (a car that has the nearest model counts as a little larger: two side by side do not trade it)
-    const auto size = [&](size_t i) { return cars[i].size * (cars[i].model_held ? 1.15f : 1.0f); };
+    const auto size = [&](size_t i) { return cars[i].size * (cars[i].own ? 2.0f : 1.0f) * (cars[i].model_held ? 1.15f : 1.0f); };
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return size(a) > size(b); });
     return order;
 }
@@ -40,11 +40,12 @@ bool share_rims(std::vector<DetailCar>& cars, size_t& room, size_t margin) {
     bool out = false;
     const std::vector<size_t> order = by_size(cars);
     for (DetailCar& c : cars) c.rim = -1;
-    // Half the copies for every car, then all of them.
-    for (int most : {kFinest - 1, kFinest})
+    // Half the copies for every car, then all of them: the view's own car's down to the last gap, the others' to the one before.
+    for (int step : {1, 0})
         for (size_t i : order) {
             DetailCar& c = cars[i];
-            if (c.rim_cost[size_t(kFinest)] == 0 || (most == kFinest && c.rim != kFinest - 1)) continue;
+            const int finest = c.own ? kFinest : kFinest - 1, most = finest - step;
+            if (c.rim_cost[size_t(finest)] == 0 || (step == 0 && c.rim != finest - 1)) continue;
             const size_t has = c.rim >= 0 ? c.rim_cost[size_t(c.rim)] : 0;
             int g = most;
             for (; g > c.rim; --g) {
@@ -99,10 +100,10 @@ void DetailPlan::stop() {
     rim_fill_ = 0;
 }
 
-void DetailPlan::car(size_t i, float size, bool near_level, size_t nearest_triangles, size_t level_triangles) {
+void DetailPlan::car(size_t i, float size, bool own, bool near_level, size_t nearest_triangles, size_t level_triangles) {
     if (i >= cars_.size()) return;
     DetailCar& c = cars_[i];
-    c.size = size;
+    c.size = size, c.own = own;
     if (near_level && view_.rim_copies) c.fewest = std::max(view_.samples, DetailCar::kFewestNear);
     if (nearest_triangles > 0 || level_triangles > 0)
         c.model_cost = nearest_triangles > level_triangles ? nearest_triangles - level_triangles : 1;
@@ -152,7 +153,7 @@ void DetailPlan::finish(std::vector<DrawItem>& items) {
                 for (size_t g = 0; g < kGaps; ++g) {
                     const float spread = px * std::fabs(it.spin_turn);
                     const int n = std::min(spin_copy_count(spread, px, view_.samples, DetailCar::kRimGaps[g]),
-                                           DetailCar::kMostCopies);
+                                           cars_[i].most_copies());
                     const size_t more = size_t(std::max(n, fewest) - fewest);
                     cars_[i].rim_cost[g] += (triangles + fill) * more;
                     fills[i].more[g] += fill * more;
@@ -168,7 +169,7 @@ void DetailPlan::finish(std::vector<DrawItem>& items) {
         for (size_t k = ranges_[i].first; k < std::min(ranges_[i].end, items.size()); ++k)
             if (DrawItem& it = items[k]; it.spin_turn != 0) {
                 it.spin_copy_gap = c.rim < 0 ? kNoMore : DetailCar::kRimGaps[size_t(c.rim)];
-                it.spin_copy_least = c.fewest, it.spin_copy_most = DetailCar::kMostCopies;
+                it.spin_copy_least = c.fewest, it.spin_copy_most = c.most_copies();
             }
     }
     budget_->planned(room_at_first_ - room_, wants_more_);

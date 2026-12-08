@@ -513,9 +513,12 @@ shares what that leaves over the game's own detail among the cars: first LOD 0 m
 copies for turning showroom rims (`DrawItem::spin_turn`).
 
 - The cars start at the game's LODs, their turning rims at the fewest copies (4 on a car the game draws at LOD 0, one a sample
-  beyond), and never get more than 32. Each second without a missed frame adds some triangles while a car could use them; missed
-  frames take them away, and that many are not tried again for 15 s (30 s, then up to 2 minutes after more; 15 s again in the
-  next race and after a minute without a miss).
+  beyond), and never get more than 32 (16 on another car than the view's own). Each second without a missed
+  frame adds some triangles while a car could use them; missed frames take them away, and that many are not tried again for 15 s
+  (30 s, then up to 2 minutes after more; 15 s again in the next race and after a minute without a miss).
+- The view's own car (the player's, or a replay's followed car) counts as twice its size when the room is shared out, as GT3's
+  rule keeps its LODs twice as far (docs/specs/presentation.md §U), on every device. Another car's rims get at most half the copies the own car's
+  would at that size (3 pixels between them at the edge, not 1.5), and are a step behind them while there is room for fewer.
 - The pixels a turning rim's copies paint count too, 32 as a triangle, so a wheel close to the camera gets fewer copies in the
   same picture. Frames that miss one after the other (two within a quarter of a second) halve the added detail at once; it comes
   back by steps after a second.
