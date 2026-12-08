@@ -2557,6 +2557,10 @@ private:
                    "Your Discord profile shows GT3 Revisited with the mode, course, car and lap, through the Discord "
                    "app on this computer. Nothing is sent when Discord is closed.",
                    discord_status().enabled(app), [a](bool v) { discord_status().set_enabled(*a, v); });
+            toggle("Show the join code",
+                   "In an online battle through a relay server, your Discord status also shows the session code, so "
+                   "friends can join you with it.",
+                   discord_status().show_join_code(app), [a](bool v) { discord_status().set_show_join_code(*a, v); });
             info("Discord", discord_status().status_text());
         }
         heading("Online battle");

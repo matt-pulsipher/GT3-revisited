@@ -11,7 +11,10 @@
 // builds only; --shot runs leave Discord alone unless GT3R_DISCORD=1.
 //
 // [discord] app_id: another Discord application to show as (the default is GT3 Revisited's).
+// [discord] join_code = on: in an online battle through a relay server, the second line also shows
+// the session code ("Hosting · Code ABCD-2345"), so friends can join with it. Off by default.
 
+#include "net/rendezvous.h"
 #include "platform/discord_presence.h"
 
 #include <string>
@@ -36,6 +39,8 @@ public:
     static bool supported() { return platform::DiscordPresence::supported(); }
     bool enabled(App& app) const; // [discord] status (default off)
     void set_enabled(App& app, bool on);
+    bool show_join_code(App& app) const; // [discord] join_code (default off)
+    void set_show_join_code(App& app, bool on);
     std::string status_text() const; // one line for Settings
 
 private:
@@ -49,5 +54,10 @@ private:
 };
 
 Presence& discord_status(); // the process-wide one
+
+// The session code added to a status's second line ("Hosting · Code ABCD-2345"); "" adds nothing.
+inline void add_join_code(PresenceText& t, const std::string& code) {
+    if (!code.empty()) t.state += (t.state.empty() ? "" : " · ") + std::string("Code ") + net::format_code(code);
+}
 
 } // namespace gt3r
