@@ -89,6 +89,8 @@ public:
     void reset();
     // The spark constants and rules of build `b` (GT3's until set).
     void set_rules(const Behaviour& b) { sr_ = spark_rules(b); }
+    // Another program's constants on the same code (a game built on this engine whose tuning block has its own numbers).
+    void set_rules(const SparkRules& r) { sr_ = r; }
     const SparkRules& rules() const { return sr_; }
     // The later builds' leaves in this pool, with the constants of build `b` (GT3's programs have none: leaves stay off).
     void set_leaves(const Behaviour& b);
