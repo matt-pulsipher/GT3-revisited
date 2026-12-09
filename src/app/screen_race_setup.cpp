@@ -715,7 +715,7 @@ bool RaceScreen::build_vehicle(App& app) {
         // Ours (Shuffle grid): one draw per attempt, shared by the attempt's builds — the pre-race entry list shows the
         // draw the START rebuild lines the cars up on (race::FieldConfig::shuffle_seed).
         if (cfg.shuffle_grid) {
-            if (!shuffle_grid_seed_) shuffle_grid_seed_ = race_info_random().next();
+            if (!shuffle_grid_seed_) shuffle_grid_seed_ = race::shuffle_grid_seed();
             cfg.shuffle_seed = shuffle_grid_seed_;
         }
         cfg.grid_slots = practice_grid_;

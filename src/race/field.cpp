@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <random>
 
 namespace gt3r::race {
 
@@ -70,6 +71,8 @@ std::vector<int> shuffle_grid_places(int opponents, u32 seed) {
     GameRandom rng{seed};
     return shuffle_grid_places(opponents, rng);
 }
+
+u32 shuffle_grid_seed() { return u32(std::random_device{}()); }
 
 bool ranks_ahead(const RaceField::Standing& a, const RaceField::Standing& b) {
     if (a.laps != b.laps) return a.laps > b.laps;

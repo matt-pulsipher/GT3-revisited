@@ -2,7 +2,6 @@
 
 #include "race/exact_field.h"
 
-#include "base/game_random.h"
 #include "base/log.h"
 #include "game/data/car_database.h"
 #include "race/exact_car.h"
@@ -296,8 +295,7 @@ public:
         // The attempt's drawn seed (FieldConfig::shuffle_seed: one draw shared by the attempt's builds, so the pre-race
         // entry list shows the grid the race starts on) or a fresh draw here.
         if (cfg_.shuffle_grid)
-            place = cfg_.shuffle_seed ? shuffle_grid_places(n_opp, *cfg_.shuffle_seed)
-                                      : shuffle_grid_places(n_opp, race_info_random());
+            place = shuffle_grid_places(n_opp, cfg_.shuffle_seed ? *cfg_.shuffle_seed : shuffle_grid_seed());
         else if (cfg_.grid_by_power) place = gt_grid_places(figure);
         std::vector<int> slot_of(opps.size());
         for (size_t i = 0; i < place.size(); ++i) slot_of[i] = free[size_t(place[i])];

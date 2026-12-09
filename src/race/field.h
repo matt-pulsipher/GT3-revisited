@@ -219,6 +219,9 @@ std::vector<int> shuffle_grid_places(int opponents, GameRandom& rng);
 // The same draw again from a seed: one draw per race attempt (FieldConfig::shuffle_seed), shared by the attempt's field
 // builds (the pre-race entry list's draw and the race start's).
 std::vector<int> shuffle_grid_places(int opponents, u32 seed);
+// A new attempt's seed: from the system's random source, not GT3's race generator (race_info_random), which starts from
+// the same state at every launch (the same menu path drew the same grid) and drives the opponent and paint draws.
+u32 shuffle_grid_seed();
 
 // GT Mode's starting grid (gt_mode §22.1; GT3's GT race grid 0x12E670 and championship grid 0x18E190). A car's figure is its
 // whole kg (the showroom spec's mass, sim::exact::Showroom::mass) over the whole power the menus show for it (HP, BHP or CV
