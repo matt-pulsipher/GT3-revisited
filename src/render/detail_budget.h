@@ -5,8 +5,19 @@
 // render/detail_plan.h shares them out. docs/dev/RENDERING.md "Automatic car detail".
 
 #include <cstddef>
+#include <optional>
+#include <string_view>
 
 namespace gt3r::render {
+
+// The cars' detail in races, a setting of each game ([video] car_detail): the game's own levels of detail by size on screen,
+// more than that while the frame rate holds (DetailBudget, DetailPlan), or every car's nearest model at any size.
+enum class CarDetail { Original, High, Full };
+// Its config.ini words: original, high, full.
+const char* car_detail_word(CarDetail d);
+std::optional<CarDetail> parse_car_detail(std::string_view word); // (any case, spaces round it)
+// The default: Original on phones and tablets, Full elsewhere.
+CarDetail default_car_detail(bool mobile);
 
 // How much the race view's picture may have, found by trying: fed every frame, decides once a second. It counts triangles, and
 // the pixels the turning rims' copies paint as triangles (kRimPixels): a rim that fills the picture costs by its size. Frames

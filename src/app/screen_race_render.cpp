@@ -328,18 +328,18 @@ void RaceScreen::set_car_lod(CarLook& look, size_t slot, ItemsView view, int sea
     look.lod = view == ItemsView::Mirror || view == ItemsView::SplitMirror ? 2 : licence_view_ ? 0 : -1;
 }
 
-// How detailed this view's cars are. Photo mode and the video export: every car's nearest model, on any device and setting.
-// [video] full_car_detail = on, the one-player view: the game's level by size on screen and more while the frame rate holds
-// (render/detail_plan.h). Its other views, whose frames it does not judge (a split screen, a headset, Super Sampled PS2,
-// scripted runs): every car's nearest model on a computer, the game's on a phone or tablet. The mirrors: the game's.
+// How detailed this view's cars are. Photo mode, the video export and [video] car_detail = full: every car's nearest model in
+// every view, the mirrors and the wet road's reflection too. car_detail = high, the one-player race view: the game's level by
+// size on screen and more while the frame rate holds (render/detail_plan.h); the views whose frames it does not judge (a split
+// screen, a headset, Super Sampled PS2, scripted runs, the race behind a menu) and the mirrors keep the game's, as does
+// car_detail = original.
 void RaceScreen::plan_detail(const render::Vec3& eye, bool player, bool second, ItemsView view) {
-    all_nearest_ = false;
+    all_nearest_ = photo_ || export_ || car_detail_ == render::CarDetail::Full;
     if (view == ItemsView::Mirror || view == ItemsView::SplitMirror) return; // (the main view's plan stays)
     render::DetailBudget* budget = app_ ? app_->detail_budget() : nullptr;
-    const bool offline = photo_ || export_;
-    if (offline || !automatic_detail_ || view != ItemsView::Main || !wheel_view_ || !view_ || !budget || ss_active()) {
+    if (all_nearest_ || car_detail_ != render::CarDetail::High || view != ItemsView::Main || menu_view_ || !wheel_view_ ||
+        !view_ || !budget || ss_active()) {
         detail_plan_.stop();
-        all_nearest_ = offline || (automatic_detail_ && !platform::is_mobile());
         return;
     }
     const RaceField* f = exact_field();
@@ -899,12 +899,12 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
             render::Vec3 eye = camera_.eye();
             const WheelView wv{camera_.view(), camera_.projection(box.w / box.h), eye, true, wheel_env_};
             wheel_view_ = &wv;
-            licence_view_ = licence_box;
+            licence_view_ = licence_box, menu_view_ = true;
             spark_pass_ = true, spark_view_ = camera_.view();
             collect_items(eye, cam_right(camera_), !camera_.hides_car() && !camera_.body_blocks_view(), true,
                           smoke_view(camera_, box.w / box.h * CameraRig::kPixelAspect, camera_.fovy()));
             spark_pass_ = false;
-            licence_view_ = false;
+            licence_view_ = menu_view_ = false;
             wheel_view_ = nullptr;
             // The car's reflection map around the box's car, every frame as in the race (without it
             // the box showed none before a run, then the map of wherever the last run ended).

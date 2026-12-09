@@ -1053,7 +1053,8 @@ private:
     size_t own_slot(int seat) const;
     void set_car_lod(CarLook& look, size_t slot, ItemsView view, int seat) const;
     bool licence_view_ = false; // collect_items: the licence menu's box
-    bool automatic_detail_ = false; // [video] full_car_detail
+    bool menu_view_ = false;    // collect_items: the race behind a menu (the licence menu's box too)
+    render::CarDetail car_detail_ = render::CarDetail::Original; // [video] car_detail
     bool all_nearest_ = false;
     render::DetailPlan detail_plan_;
     bool showroom_wheels_ = false; // [video] showroom_wheels (read_showroom)

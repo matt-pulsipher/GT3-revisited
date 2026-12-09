@@ -2873,10 +2873,11 @@ k = 0, so no glare is drawn.
   reflections always have the third level, the license menu's box and the car
   pictures full detail. Ours: a headset's view goes by the distance at the chase
   camera's lens.
-  Ours: `[video] full_car_detail = on` (the default except on phones and tablets)
-  draws more cars in full detail than that while the game keeps 60 frames a
-  second; photo mode and exported videos draw every car in full detail on any
-  device.
+  Ours: `[video] car_detail` (Settings → Display → Car detail in races): `original`
+  is that rule (the default on phones and tablets); `high` draws more cars in full
+  detail than that while the game keeps 60 frames a second; `full` (the default
+  elsewhere) draws every car in full detail in every view. Photo mode and exported
+  videos draw every car in full detail on any device.
 - **Wheels.** GT3's races draw the race wheels (`wheel/`): flat rims with the
   spokes painted on and cut out, and simpler tyres; only the menus load the
   modelled rims and finer tyres (`menu/cars`, `menu/wheel`). Ours draws the

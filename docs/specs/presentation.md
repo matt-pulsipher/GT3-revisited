@@ -3599,8 +3599,8 @@ Where the levels end at the chase camera's lens, in metres (3 K / T and 3 K / 0.
 ### U3. Ours
 `race::car_size` and `race::car_lod`, set up for each view by `RaceScreen::set_car_lod`. The size is taken from the
 picture's height (`race::lens_zoom`, `WheelView::height`), so a wide screen has the 4:3 picture's levels (without the
-x 0.75). A headset's view goes by the distance at the chase camera's lens. `[video] full_car_detail = on` draws more
-cars at level 0 (docs/dev/RENDERING.md "Automatic car detail").
+x 0.75). A headset's view goes by the distance at the chase camera's lens. `[video] car_detail = high` draws more
+cars at level 0, `full` every car (docs/dev/RENDERING.md "Automatic car detail").
 
 ## D. Differences to the repo notes / what to change
 

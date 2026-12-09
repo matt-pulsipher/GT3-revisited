@@ -136,10 +136,11 @@ public:
     // Ours: an aspect the game area takes for now instead of the setting (Super Sampled PS2's
     // 4:3 in replays), never saved; nothing: the setting's again.
     void set_aspect_override(std::optional<platform::Aspect> a) { aspect_override_ = a; }
-    // [video] full_car_detail = on | off (default on, off on phones and tablets): the cars' full-detail models and textures
-    // farther away than GT3's while the frame rate holds (render/detail_plan.h); off: GT3's simpler models by size on screen
-    // (race::car_lod). Read when a race starts.
-    bool automatic_car_detail() const;
+    // [video] car_detail = original | high | full (default full, original on phones and tablets; without it the earlier
+    // full_car_detail = on is full, off original): GT3's models by size on screen (race::car_lod); more cars with their
+    // full-detail models and textures while the frame rate holds (render/detail_plan.h); every car's at any distance.
+    // Read when a race starts.
+    render::CarDetail car_detail() const;
     // How much detail the race view's picture may have; null in scripted runs, whose pictures must not depend on the time.
     render::DetailBudget* detail_budget() { return auto_shot_path_.empty() && !windowless_ ? &detail_ : nullptr; }
     // [video] showroom_wheels = on | off (default on, off on phones and tablets): close cars'

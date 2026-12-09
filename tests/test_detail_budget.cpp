@@ -149,3 +149,12 @@ TEST(detail_budget_shares_rims) {
     CHECK(share_rims(cars, room, 0));
     CHECK(cars[0].rim == -1 && cars[1].rim == -1);
 }
+
+// [video] car_detail's words, and its default.
+TEST(detail_budget_car_detail_setting) {
+    for (CarDetail d : {CarDetail::Original, CarDetail::High, CarDetail::Full})
+        CHECK(parse_car_detail(car_detail_word(d)) == d);
+    CHECK(parse_car_detail(" FULL ") == CarDetail::Full);
+    CHECK(!parse_car_detail("on") && !parse_car_detail(""));
+    CHECK(default_car_detail(true) == CarDetail::Original && default_car_detail(false) == CarDetail::Full);
+}

@@ -728,9 +728,7 @@ void App::set_aspect(platform::Aspect a) {
     save_config();
 }
 
-bool App::automatic_car_detail() const {
-    return to_lower(config_.get("video", "full_car_detail").value_or(platform::is_mobile() ? "off" : "on")) == "on";
-}
+render::CarDetail App::car_detail() const { return render::car_detail_setting(config_, platform::is_mobile()); }
 
 std::string App::depth_of_field() const {
     return to_lower(config_.get("video", "depth_of_field").value_or(platform::is_mobile() ? "off" : "high"));

@@ -1,10 +1,28 @@
 #include "render/detail_budget.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <utility>
 
 namespace gt3r::render {
+
+const char* car_detail_word(CarDetail d) { return d == CarDetail::Full ? "full" : d == CarDetail::High ? "high" : "original"; }
+
+std::optional<CarDetail> parse_car_detail(std::string_view word) {
+    while (!word.empty() && std::isspace(static_cast<unsigned char>(word.front()))) word.remove_prefix(1);
+    while (!word.empty() && std::isspace(static_cast<unsigned char>(word.back()))) word.remove_suffix(1);
+    for (CarDetail d : {CarDetail::Original, CarDetail::High, CarDetail::Full}) {
+        const std::string_view w = car_detail_word(d);
+        if (word.size() == w.size() && std::equal(word.begin(), word.end(), w.begin(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == b;
+            }))
+            return d;
+    }
+    return std::nullopt;
+}
+
+CarDetail default_car_detail(bool mobile) { return mobile ? CarDetail::Original : CarDetail::Full; }
 
 namespace {
 constexpr size_t kLeastStep = 8000; // triangles

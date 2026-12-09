@@ -41,7 +41,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     env_cube_on_ = app.config().get("video", "car_reflections").value_or("on") != "off";
     if (SDL_getenv("GT3R_NO_ENV")) env_cube_on_ = false;
     shadows_on_ = app.config().get("video", "car_shadows").value_or("on") != "off";
-    automatic_detail_ = app.automatic_car_detail();
+    car_detail_ = app.car_detail();
     showroom_wheels_ = app.showroom_wheels();
     heat_haze_ = to_lower(app.config().get("video", "heat_haze").value_or("off")) == "on";
     vignette_ = to_lower(app.config().get("video", "replay_vignette").value_or("on")) != "off";
