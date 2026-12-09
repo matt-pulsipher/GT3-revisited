@@ -280,6 +280,9 @@ public:
         // The players behind the opponents (or on the given slot), player 2 next; the opponents on the other slots in their
         // order.
         int p1 = std::clamp(cfg_.player_slot >= 0 ? cfg_.player_slot : n_opp, 0, slots - 1);
+        // Ours (Expert mode > Shuffle grid): the player at the field's 80% place (race::shuffle_player_place), not on the
+        // given slot; the opponents draw the places left below.
+        if (cfg_.shuffle_grid) p1 = std::min(shuffle_player_place(n_opp + 1) - 1, slots - 1);
         int p2 = p1 + 1 < slots ? p1 + 1 : p1 - 1;
         std::vector<int> free;
         auto remote_slot = [&](int s) {
@@ -289,7 +292,11 @@ public:
             if (s != p1 && !(humans_ > 1 && s == p2) && !remote_slot(s)) free.push_back(s);
         std::vector<int> place(opps.size());
         for (size_t i = 0; i < place.size(); ++i) place[i] = int(i);
-        if (cfg_.grid_by_power) place = gt_grid_places(figure);
+        // The attempt's drawn seed (FieldConfig::shuffle_seed: one draw shared by the attempt's builds, so the pre-race
+        // entry list shows the grid the race starts on) or a fresh draw here.
+        if (cfg_.shuffle_grid)
+            place = shuffle_grid_places(n_opp, cfg_.shuffle_seed ? *cfg_.shuffle_seed : shuffle_grid_seed());
+        else if (cfg_.grid_by_power) place = gt_grid_places(figure);
         std::vector<int> slot_of(opps.size());
         for (size_t i = 0; i < place.size(); ++i) slot_of[i] = free[size_t(place[i])];
         // A free practice's grid (the pre-race menus after it): a slot for every car, each once.
@@ -309,11 +316,12 @@ public:
                          g.size(), opps.size() + 1);
             }
         }
-        if (cfg_.grid_by_power) {
+        if (cfg_.grid_by_power || cfg_.shuffle_grid) {
             std::string grid;
             for (size_t i = 0; i < opps.size(); ++i)
                 grid += (grid.empty() ? "" : ", ") + opps[i].label + " " + std::to_string(slot_of[i] + 1);
-            LOG_INFO("Race (exact): the grid by weight per power (place 1 pole): %s", grid.c_str());
+            LOG_INFO("Race (exact): the grid %s (place 1 pole): %s",
+                     cfg_.shuffle_grid ? "drawn at random" : "by weight per power", grid.c_str());
         }
         // The setup.
         ex::RaceSetup rs;

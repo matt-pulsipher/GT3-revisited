@@ -153,6 +153,8 @@ void RaceScreen::pause_more_choose(App& app) {
     if (it == "Resume" || it == "Resume replay") {
         if (!(replaying_ && player_.done())) paused_ = false;
     } else if (it == "Restart") {
+        // The run starts over from its start (RETRY's twin): a fresh draw at every race start (Shuffle grid).
+        shuffle_grid_seed_.reset();
         restart();
     } else if (it == "Restart replay") {
         start_playback(Replay(replay_));

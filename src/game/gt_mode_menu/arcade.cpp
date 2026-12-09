@@ -291,6 +291,7 @@ void arcade_prepare(GameRequest& r) {
         const ExpertRules x = active_expert_rules(gt.state());
         r.expert_laps_x = x.laps_x, r.expert_wear_x = x.wear_x, r.expert_opponents = x.opponents;
         r.expert_catch_up = x.catch_up;
+        r.expert_shuffle_grid = x.shuffle_grid;
     }
     if (g1) fill_car(r, gt, g1);
     fill_condition(r, gt, g1); // single race / free run: the garage car's engine, or a fresh one

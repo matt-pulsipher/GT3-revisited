@@ -148,7 +148,8 @@ struct ExpertRules {
     int wear_x = 0;         // Tire wear: 0 the event's own, 1..4 wear forced on and that many times faster
     int opponents = 0;      // Opponents: 0 the event's field, else exactly this many (1..31)
     bool catch_up = true;   // Catch-up: false runs the races without their event's catch-up
-    bool custom() const { return laps_x != 1 || wear_x != 0 || opponents != 0 || !catch_up; }
+    bool shuffle_grid = false; // Shuffle grid (ours): the starting order drawn at random, the player at the 80% place
+    bool custom() const { return laps_x != 1 || wear_x != 0 || opponents != 0 || !catch_up || shuffle_grid; }
     bool operator==(const ExpertRules&) const = default;
     // Values from a save or a hand edit made valid: laps_x snaps down to 1/2/4/8, wear_x clamps to 0..4,
     // opponents to 0..31.

@@ -418,7 +418,7 @@ std::string save_to_text(const GameState& s) {
     // (Ours) the game's Expert mode rules (GameState::expert), only when not the defaults.
     if (s.expert.custom())
         o << "expert " << s.expert.laps_x << " " << s.expert.wear_x << " " << s.expert.opponents << " "
-          << int(s.expert.catch_up) << "\n";
+          << int(s.expert.catch_up) << " " << int(s.expert.shuffle_grid) << "\n";
     for (int i = 0; i < kLicenseCount * kTestsPerLicense; ++i) {
         const LicenseTestRecord& t = s.license_tests[size_t(i)];
         if (t.medal == Medal::None && t.best_time < 0) continue;
@@ -585,9 +585,10 @@ GameState load_from_text(const std::string& text) {
             need(bool(l >> a >> b));
             s.ending_short_seen = a != 0, s.ending_long_seen = b != 0;
         } else if (key == "expert") {
-            int laps_x = 1, wear_x = 0, opponents = 0, catch_up = 1;
+            int laps_x = 1, wear_x = 0, opponents = 0, catch_up = 1, shuffle_grid = 0;
             need(bool(l >> laps_x >> wear_x >> opponents >> catch_up));
-            s.expert = ExpertRules{laps_x, wear_x, opponents, catch_up != 0}.valid();
+            l >> shuffle_grid; // (the 5th word; lines written before the rule end at catch_up)
+            s.expert = ExpertRules{laps_x, wear_x, opponents, catch_up != 0, shuffle_grid != 0}.valid();
         } else if (key == "concepttransfer") {
             int a = 0;
             need(bool(l >> a));

@@ -32,6 +32,7 @@
 #include "race/exact_car.h"
 #include "race/exact_field.h"
 #include "race/exact_setup.h"
+#include "base/game_random.h"
 #include "disc/core_image.h"
 #include "sim/exact/race.h"
 #include "race/interp.h"
@@ -60,6 +61,7 @@
 #include <algorithm>
 #include <map>
 #include <cmath>
+#include <numeric>
 #include <set>
 #include <cstdlib>
 #include <cstring>
@@ -1621,6 +1623,32 @@ TEST(race_gt_grid_rule) {
     CHECK(sim::exact::shown_power(ee::F(300.0f), true) == 295); // 295.857
     CHECK(sim::exact::shown_power(ee::F(304.9f), true) == 300); // 300.69
     CHECK(sim::exact::shown_power(ee::F(304.2f), true) == 299); // 299.99898
+}
+
+TEST(shuffle_player_place_80_percent) {
+    CHECK(race::shuffle_player_place(20) == 16);
+    CHECK(race::shuffle_player_place(6) == 5);
+    CHECK(race::shuffle_player_place(3) == 2);
+    CHECK(race::shuffle_player_place(2) == 2);
+    CHECK(race::shuffle_player_place(1) == 1);
+}
+
+TEST(shuffle_grid_places_draw) {
+    GameRandom rng;
+    const std::vector<int> places = race::shuffle_grid_places(19, rng);
+    CHECK(places.size() == 19);
+    std::vector<int> sorted = places, want(19);
+    std::iota(want.begin(), want.end(), 0);
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(sorted == want); // every place exactly once
+    CHECK(race::shuffle_grid_places(0, rng).empty());
+    GameRandom a, b; // the same seed draws the same grid
+    CHECK(race::shuffle_grid_places(8, a) == race::shuffle_grid_places(8, b));
+    // One draw per attempt (FieldConfig::shuffle_seed): the same seed draws the same grid — the pre-race entry list's
+    // draw and the race start's — and the seed picks which draw.
+    CHECK(race::shuffle_grid_places(8, 0x1234u) == race::shuffle_grid_places(8, 0x1234u));
+    CHECK(race::shuffle_grid_places(8, 0x1234u) != race::shuffle_grid_places(8, 0x4321u));
+    CHECK(race::shuffle_grid_places(0, 0x1234u).empty());
 }
 
 // A judged licence run as GT3's licence display shows it, from the race flow's result words: a medal with its time; slower

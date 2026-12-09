@@ -51,13 +51,30 @@ TEST(expert_rules_native_save) {
     CHECK(save_to_text(s).find("expert") == std::string::npos);
     s.expert = {8, 3, 15, false};
     const std::string text = save_to_text(s);
-    CHECK(text.find("expert 8 3 15 0\n") != std::string::npos);
+    CHECK(text.find("expert 8 3 15 0 0\n") != std::string::npos);
     CHECK(load_from_text(text).expert == s.expert);
     // A hand-edited line loads made valid.
     std::string edited = text;
     edited.replace(edited.find("expert 8 3 15 0"), 15, "expert 5 9 50 1");
     GameState e = load_from_text(edited);
     CHECK(e.expert == (ExpertRules{4, 4, 31, true}));
+}
+
+TEST(expert_rules_shuffle_grid_save) {
+    // The shuffle rule alone is a custom rule: it must survive a save.
+    CHECK(!ExpertRules{}.custom());
+    CHECK((ExpertRules{1, 0, 0, true, true}.custom()));
+    GameState s;
+    s.expert = {1, 0, 0, true, true};
+    const std::string text = save_to_text(s);
+    CHECK(text.find("expert 1 0 0 1 1\n") != std::string::npos);
+    CHECK(load_from_text(text).expert == s.expert);
+    // A line from before the rule (four words) keeps its four words; the missing 5th word defaults to false.
+    std::string edited = text;
+    const std::string line = "expert 1 0 0 1 1";
+    edited.replace(edited.find(line), line.size(), "expert 8 3 15 0");
+    GameState e = load_from_text(edited);
+    CHECK(e.expert == (ExpertRules{8, 3, 15, false, false}));
 }
 
 TEST(expert_rules_dropped_by_ps2_export) {

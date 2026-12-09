@@ -2,10 +2,14 @@
 #include "race/exact_field.h"
 
 #include "base/bytes.h"
+#include "base/game_random.h"
 #include "game/data/car_database.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
+#include <numeric>
+#include <random>
 
 namespace gt3r::race {
 
@@ -48,6 +52,27 @@ std::vector<int> gt_grid_places(std::span<const int> f) {
     }
     return place;
 }
+
+// Ours (Expert mode > Shuffle grid): the 80% place of the field's cars, rounded (16 of 20, 5 of 6) and kept a real place.
+int shuffle_player_place(int cars) { return std::clamp(int(std::lround(0.8 * cars)), 1, cars); }
+
+// Ours (Expert mode > Shuffle grid): a Fisher-Yates shuffle of 0..opponents - 1 drawing the race's generator — every
+// opponent's place over the slots left, every place once.
+std::vector<int> shuffle_grid_places(int opponents, GameRandom& rng) {
+    std::vector<int> place(static_cast<size_t>(opponents));
+    std::iota(place.begin(), place.end(), 0);
+    for (size_t i = place.size(); i > 1; --i) std::swap(place[i - 1], place[size_t(rng.next()) % i]);
+    return place;
+}
+
+// The same draw again from a seed (FieldConfig::shuffle_seed): one draw per race attempt, shared by the attempt's field
+// builds (the pre-race entry list's draw and the race start's).
+std::vector<int> shuffle_grid_places(int opponents, u32 seed) {
+    GameRandom rng{seed};
+    return shuffle_grid_places(opponents, rng);
+}
+
+u32 shuffle_grid_seed() { return u32(std::random_device{}()); }
 
 bool ranks_ahead(const RaceField::Standing& a, const RaceField::Standing& b) {
     if (a.laps != b.laps) return a.laps > b.laps;
