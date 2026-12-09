@@ -30,6 +30,7 @@
 #include "race/backend.h"
 #include "race/camera_rig.h"
 #include "race/controls.h"
+#include "race/h_shifter.h"
 #include "race/custom_paints.h"
 #include "race/field.h"
 #include "race/scenery_fade.h"
@@ -1365,6 +1366,8 @@ private:
     double flying_go_t_ = -1;   // race_time_ of the flying start's signal (< 0: not yet)
     CarColors colors_;
     ControlMapper controls2_;
+    HShifter shifter2_;
+    PadState shifted2_; // player 2's race pad as the H-pattern shifter's gates change it (the race reads it in the step)
     CameraRig camera2_;
     RumbleModel rumble2_;
     EngineSound engine2_;
@@ -1485,6 +1488,7 @@ private:
     sim::VehicleState prev_, render_state_;
     sim::ControlInputs last_in_;
     ControlMapper controls_;
+    HShifter shifter_; // the H-pattern shifter's gates on the race pad (race/h_shifter.h)
     RumbleModel rumble_;
     CameraRig camera_;
     Hud hud_;

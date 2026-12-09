@@ -1179,6 +1179,7 @@ void RaceScreen::reset_run_state() {
     track_->lap_reset(0);
     track_->lap_update(vehicle_->state().position, 0);
     controls_.reset();
+    shifter_.reset();
     rumble_.reset();
     step_.reset();
     camera_.snap(vehicle_->state());
@@ -1217,6 +1218,7 @@ void RaceScreen::reset_run_state() {
     finished2_ = false;
     finish_position2_ = 0;
     controls2_.reset();
+    shifter2_.reset();
     if (manual2_ >= 0) controls2_.config().automatic = manual2_ == 0;
     rumble2_.reset();
     if (field_ && field_->has_second()) {

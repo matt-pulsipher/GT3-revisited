@@ -40,9 +40,14 @@ struct PadState {
     // An app's own controls beyond the DualShock 2's buttons (input/extra_controls.h): bit i set =
     // Extra i+1 is pressed.
     u8 extra = 0;
+    // Ours: an H-pattern shifter's gates (race bindings "GearR", "Gear1" .. "Gear7"; race/h_shifter.h):
+    // bit 0 = reverse, bit g = gear g. None set: the lever is in neutral.
+    u8 gears = 0;
 
     bool down(PadButton b) const { return buttons & (1u << static_cast<unsigned>(b)); }
     bool extra_down(size_t i) const { return i < 8 && (extra & (1u << i)); }
+    // Gate `slot` (0 reverse, 1..7 a gear) of an H-pattern shifter is engaged.
+    bool gear_down(int slot) const { return slot >= 0 && slot < 8 && (gears & (1u << slot)); }
     u8 press(PadButton b) const { return pressure[static_cast<size_t>(b)]; }
     u8 axis(PadAxis a) const { return axes[static_cast<size_t>(a)]; }
     // -1..1 convenience for engine code.

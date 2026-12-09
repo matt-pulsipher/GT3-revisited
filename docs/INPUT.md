@@ -457,6 +457,28 @@ cut to a new shot instead (presentation §G3). On a quick menu's main page,
 Triangle or Square leave at once as its EXIT, except in championships
 (presentation §C2).
 
+### H-pattern shifter
+
+Ours: GT3's gearbox only shifts one gear up or down (R2 / L2) and has no neutral, so
+a wheel's gated shifter gets race controls of its own: **Gear 1** to **Gear 7** and
+**Gear R** (Settings → Controls, the race controls' **H-pattern shifter** rows;
+`Gear1` .. `Gear7`, `GearR` in `[playerN.race]`). Nothing is bound by default, and
+any button or key can stand in for a gate. They work in MT; in AT they do nothing.
+
+- A gear's gate: the race presses R2 or L2 for the player, every other frame (GT3's
+  shift lock-out takes a release between two shifts), until the car is in that
+  gear: 2nd to 5th is three up-shifts in 0.1 s. A gate above the car's top gear is
+  its top gear. While a gate drives the gearbox, the player's own shift buttons
+  are ignored.
+- **Gear R**: while it is held, the throttle drives the reverse input (Triangle),
+  GT3's reverse in MT, so the throttle backs the car up.
+- Neutral (no gate): the car keeps its gear, and R2 / L2 shift as ever. A gear
+  chosen with a gate is still reached after the gate is let go, so a button tapped
+  once selects its gear; reverse lasts only while its gate is held.
+
+The race reads (and records) the shifts as pad presses, as a DualShock 2 would
+make them, so replays play them back (`src/race/h_shifter.h`).
+
 ### Song controls
 
 Ours, with the [player's own music](MUSIC.md) or the disc's: in a
