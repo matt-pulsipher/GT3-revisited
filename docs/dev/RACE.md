@@ -478,7 +478,8 @@ SDL's trigger rumble does nothing there.
   near clipping exists for puffs): a puff is drawn only while its centre's view depth d is inside
   (near, far) and it is under two screen widths across (P0 x size < 2 d, P0 the projection's x
   scale), so a camera inside or right next to a puff does not see it (test
-  `race_tyre_smoke_cull`). No fog, depth test on, no depth write, normal alpha blend. Route 5
+  `race_tyre_smoke_cull`). No fog (a game built on this engine can have the course's fog thin the puffs:
+  `SmokeView::fog_a` / `fog_b`), depth test on, no depth write, normal alpha blend. Route 5
   (Env0 +0x914 / +0x91C x / y divisors 2 / 2 on route5 and r_route5 only; each 1 when <= 0 or
   > 64): GT3 draws the puffs over black into a half-resolution buffer (the frame's depth copied
   in), without the ground-line split, and adds that buffer to the frame (Cd + Cs, nearest), so

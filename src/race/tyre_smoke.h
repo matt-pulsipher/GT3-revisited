@@ -27,6 +27,8 @@ struct SmokeView {
     render::Vec3 forward{0, 0, 0};
     float proj_x = 0;
     float near_m = 0.1f, far_m = 1e9f;
+    // A course whose fog thins the puffs: its fog's A and b (DrawOptions::fog_gt3); b = 1 leaves them as they are.
+    float fog_a = 0, fog_b = 1;
 };
 
 class TyreSmoke {
@@ -47,6 +49,12 @@ public:
     static bool visible(const View& v, float depth, float size) {
         if (v.forward.x == 0 && v.forward.y == 0 && v.forward.z == 0) return true;
         return depth > v.near_m && depth < v.far_m && !(v.proj_x > 0 && v.proj_x * size >= 2.0f * depth);
+    }
+    // A puff's share of its alpha at depth d: the visibility of the view's fog there, b + (1 - b) min(1, A / d).
+    static float fog_share(const View& v, float depth) {
+        if (v.fog_b >= 1.0f || depth <= v.fog_a) return 1.0f;
+        const float b = v.fog_b > 0 ? v.fog_b : 0.0f, a = v.fog_a > 0 ? v.fog_a : 0.0f;
+        return b + (1 - b) * (a / depth);
     }
     // Writes the quads facing the camera, sorted back to front, and appends the item.
     // `mirror`: the rear-view mirror's pass (GT3 draws every puff whole there, without the

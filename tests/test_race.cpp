@@ -534,6 +534,18 @@ TEST(race_tyre_smoke_cull) {
     CHECK(!TyreSmoke::visible(v, 3.0f, 3.5f));   // 1.732 x 3.5 = 6.06: over two screen widths
 }
 
+// A view with fog thins the puffs by the fog's visibility at their depth; without it, or nearer than A, they are whole.
+TEST(race_tyre_smoke_fog) {
+    TyreSmoke::View v;
+    CHECK(TyreSmoke::fog_share(v, 1000.0f) == 1.0f);
+    v.fog_a = 50, v.fog_b = 0.2f;
+    CHECK(TyreSmoke::fog_share(v, 10.0f) == 1.0f && TyreSmoke::fog_share(v, 50.0f) == 1.0f);
+    CHECK(near(TyreSmoke::fog_share(v, 100.0f), 0.6f, 1e-5f));
+    CHECK(near(TyreSmoke::fog_share(v, 1e7f), 0.2f, 1e-3f));
+    v.fog_a = 0;
+    CHECK(near(TyreSmoke::fog_share(v, 1.0f), 0.2f, 1e-5f));
+}
+
 TEST(race_fixed_step) {
     FixedStep f(60.0);
     CHECK(f.advance(1.0 / 30.0) == 2);
