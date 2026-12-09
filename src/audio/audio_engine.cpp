@@ -50,7 +50,18 @@ private:
 bool open_pair(SDL_AudioDeviceID phys, SDL_AudioDeviceID& music, SDL_AudioDeviceID& voices) {
     music = SDL_OpenAudioDevice(phys, &kMusicSpec);
     voices = music ? SDL_OpenAudioDevice(phys, &kVoiceSpec) : 0;
-    if (voices) return true;
+    if (voices) {
+        // Both streams play through the same physical device, so one line describes it.
+        SDL_AudioSpec spec{};
+        int frames = 0;
+        const char* driver = SDL_GetCurrentAudioDriver();
+        if (SDL_GetAudioDeviceFormat(music, &spec, &frames))
+            LOG_INFO("Audio device: %s driver, %s, %d Hz, %d-frame buffer", driver ? driver : "?",
+                     SDL_GetAudioFormatName(spec.format), spec.freq, frames);
+        else
+            LOG_DEBUG("Audio device format unavailable: %s", SDL_GetError());
+        return true;
+    }
     if (music) SDL_CloseAudioDevice(music);
     return false;
 }
