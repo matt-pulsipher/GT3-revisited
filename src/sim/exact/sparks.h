@@ -89,6 +89,8 @@ public:
     void reset();
     // The spark constants and rules of build `b` (GT3's until set).
     void set_rules(const Behaviour& b) { sr_ = spark_rules(b); }
+    // Another program's constants on the same code (a game built on this engine whose tuning block has its own numbers).
+    void set_rules(const SparkRules& r) { sr_ = r; }
     const SparkRules& rules() const { return sr_; }
     // The later builds' leaves in this pool, with the constants of build `b` (GT3's programs have none: leaves stay off).
     void set_leaves(const Behaviour& b);
@@ -96,6 +98,10 @@ public:
     // The leaf maker (Rule::Leaves) for one wheel's request whose ground has flag 0x20, the car's velocity `vel` (course
     // frame: x, height, z): one draw, and when the throw is fast enough and the pool has room, a leaf (twelve more).
     void leaf(const TyreEffect& q, const Vec3& vel, Vu0Random& rng);
+    // A particle put in whole (a saved one read back): the pool's next free slot onto the active list's head, its record
+    // `p` with the slot's list link and a new number. False when the pool is full, or for a leaf when leaves are off.
+    bool place(const Spark& p);
+    bool place(const Leaf& p);
     // 0x1AADD0: car c's bursts this frame. `points` its model's spark points; `road` the course's single-point query; `drawn`
     // the car's draw mode (0x1E0668) is 2 or 3 (a hidden ghost makes none) [presentation §L7]; the bursts on the car body's
     // plane where the build's rules say (SparkRules::body_plane).

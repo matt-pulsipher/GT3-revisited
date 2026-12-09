@@ -56,6 +56,27 @@ TEST(leaves_off_under_gt3_rules) {
     CHECK(s.leaves_on());
 }
 
+// A particle put in whole: on the active list's head in the order put, a new number each, its record as given; a leaf only
+// with leaves on; none once the pool is full.
+TEST(sparks_place_whole) {
+    ex::Sparks s;
+    ex::Leaf l;
+    l.pos = {F(1.0f), F(2.0f), F(3.0f)}, l.shape = 5;
+    CHECK(!s.place(l) && s.first() == -1);
+    s.set_leaves(kTokyo);
+    ex::Spark p;
+    p.pos = {F(4.0f), F(5.0f), F(6.0f)}, p.life = F(0.5f), p.next = 99;
+    CHECK(s.place(p) && s.place(l));
+    const int a = s.first(), b = s.pool()[size_t(a)].next;
+    CHECK(s.is_leaf(a) && !s.is_leaf(b) && s.pool()[size_t(b)].next == -1);
+    CHECK(s.leaves()[size_t(a)].shape == 5 && s.leaves()[size_t(a)].pos.y.value() == 2);
+    CHECK(s.pool()[size_t(b)].pos.z.value() == 6 && s.pool()[size_t(b)].life.value() == 0.5f);
+    CHECK(s.serial(a) == s.serial(b) + 1);
+    int n = 2;
+    while (s.place(p)) ++n;
+    CHECK(n == ex::Sparks::kPool && s.active() == ex::Sparks::kPool && !s.place(l));
+}
+
 TEST(leaf_shapes) {
     const ex::LeafRules t = ex::leaf_rules(kTokyo), g = ex::leaf_rules(kGeneva);
     const float sides[8] = {0.12f, 0.13f, 0.14f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};

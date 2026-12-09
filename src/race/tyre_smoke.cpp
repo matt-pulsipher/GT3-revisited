@@ -184,7 +184,7 @@ void TyreSmoke::add_items(std::vector<render::DrawItem>& items, const render::Ve
     for (size_t q = 0; q < order.size(); ++q) {
         const Puff& p = puffs_[order[q]];
         const Class& k = classes_[size_t(p.cls)];
-        float a = std::min(1.0f, 1.99f * p.strength * p.weight * k.opacity);
+        float a = std::min(1.0f, 1.99f * p.strength * p.weight * k.opacity * fog_share(view, render::dot(p.pos - eye, view.forward)));
         u32 rgb = u32(std::clamp(p.rgb[0], 0.0f, 1.0f) * 255) | u32(std::clamp(p.rgb[1], 0.0f, 1.0f) * 255) << 8 |
                   u32(std::clamp(p.rgb[2], 0.0f, 1.0f) * 255) << 16;
         float r = p.rot * 3.14159265f / 180.0f, cs = std::cos(r), sn = std::sin(r);

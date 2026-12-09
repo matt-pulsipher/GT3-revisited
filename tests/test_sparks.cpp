@@ -130,6 +130,25 @@ TEST(sparks_burst_draws_and_ranges) {
     }
 }
 
+// Constants given whole: the burst takes its sizes and masses from them, with the same draws.
+TEST(sparks_rules_given) {
+    ex::Sparks s;
+    ex::SparkRules rules = ex::spark_rules(gt3r::sim::Behaviour{});
+    rules.size_max = F(0.02f), rules.density = F(300.0f);
+    s.set_rules(rules);
+    Vu0Random r;
+    r.init(Vu0Random::kRunSeed);
+    const Vu0Random start = r;
+    const ex::Vec3 p{F(0.0f), F(0.05f), F(0.0f)}, v{F(40.0f), F(0.0f), F(0.0f)}, n{F(0.0f), F(1.0f), F(0.0f)};
+    s.burst(p, v, n, F(0.0f), 20, r);
+    CHECK(s.active() == 20 && r.r == after(start, 6 * 20).r);
+    for (int k = s.first(); k >= 0; k = s.pool()[size_t(k)].next) {
+        const ex::Spark& q = s.pool()[size_t(k)];
+        CHECK(q.size.value() >= 0.0099 && q.size.value() < 0.02);
+        CHECK(std::fabs(q.inv_mass.value() * 300 * std::pow(q.size.value(), 3) - 1) < 1e-4);
+    }
+}
+
 TEST(sparks_update_drag_gravity_kick_bounce) {
     // One particle by hand: no drag at w = 0 isn't possible (w >= 0.01), so check against the update's own formulas.
     ex::Sparks s;
