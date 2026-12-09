@@ -35,7 +35,7 @@ bool RaceScreen::build_exact_solo(App& app) {
     if (*kind == sim::exact::Conductor::FreePractice) {
         cfg.opponents = race_opponents_;
         cfg.max_opponents = int(race_opponents_.size());
-        cfg.made_grid = own_field();
+        cfg.made_grid = field_made_grid_; // (as big as the race's: our own fields, Expert mode > Opponents)
         cfg.opponent_skills = race_opponent_skills_;
         cfg.no_rubber_band = race_no_rubber_band_;
         cfg.grid_by_power = field_grid_by_power_;
