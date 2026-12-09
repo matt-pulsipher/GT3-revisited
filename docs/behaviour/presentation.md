@@ -2874,7 +2874,7 @@ k = 0, so no glare is drawn.
   pictures full detail. Ours: a headset's view goes by the distance at the chase
   camera's lens.
   Ours: `[video] car_detail` (Settings → Display → Car detail in races): `original`
-  is that rule (the default on phones and tablets); `high` draws more cars in full
+  is that rule; `high` (the default on phones and tablets) draws more cars in full
   detail than that while the game keeps 60 frames a second; `full` (the default
   elsewhere) draws every car in full detail in every view. Photo mode and exported
   videos draw every car in full detail on any device.

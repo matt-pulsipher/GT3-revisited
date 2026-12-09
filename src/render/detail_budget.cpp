@@ -22,7 +22,7 @@ std::optional<CarDetail> parse_car_detail(std::string_view word) {
     return std::nullopt;
 }
 
-CarDetail default_car_detail(bool mobile) { return mobile ? CarDetail::Original : CarDetail::Full; }
+CarDetail default_car_detail(bool mobile) { return mobile ? CarDetail::High : CarDetail::Full; }
 
 namespace {
 constexpr size_t kLeastStep = 8000; // triangles

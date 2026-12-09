@@ -156,5 +156,5 @@ TEST(detail_budget_car_detail_setting) {
         CHECK(parse_car_detail(car_detail_word(d)) == d);
     CHECK(parse_car_detail(" FULL ") == CarDetail::Full);
     CHECK(!parse_car_detail("on") && !parse_car_detail(""));
-    CHECK(default_car_detail(true) == CarDetail::Original && default_car_detail(false) == CarDetail::Full);
+    CHECK(default_car_detail(true) == CarDetail::High && default_car_detail(false) == CarDetail::Full);
 }

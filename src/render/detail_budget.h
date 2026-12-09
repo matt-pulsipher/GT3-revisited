@@ -16,7 +16,7 @@ enum class CarDetail { Original, High, Full };
 // Its config.ini words: original, high, full.
 const char* car_detail_word(CarDetail d);
 std::optional<CarDetail> parse_car_detail(std::string_view word); // (any case, spaces round it)
-// The default: Original on phones and tablets, Full elsewhere.
+// The default: High on phones and tablets, Full elsewhere.
 CarDetail default_car_detail(bool mobile);
 
 // How much the race view's picture may have, found by trying: fed every frame, decides once a second. It counts triangles, and

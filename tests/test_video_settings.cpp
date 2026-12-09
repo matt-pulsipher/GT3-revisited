@@ -17,7 +17,7 @@ TEST(video_settings_described_at_defaults) {
     // car models and wheels far off, no depth of field.
     CHECK(render::describe_video_settings(none, true) ==
           "fullscreen on, vsync on, limit_60fps off, msaa 2, anisotropy 4, render_scale auto, dynamic_resolution on, "
-          "aspect 16:9, gamma 1.00, car_detail original, showroom_wheels off, sharp_menu_models on, car_reflections on, "
+          "aspect 16:9, gamma 1.00, car_detail high, showroom_wheels off, sharp_menu_models on, car_reflections on, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field off, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off");
 }
@@ -77,7 +77,7 @@ TEST(video_settings_display_described) {
 TEST(video_settings_car_detail) {
     using render::CarDetail;
     const auto read = [](const char* text, bool mobile) { return render::car_detail_setting(IniDocument::parse(text), mobile); };
-    CHECK(read("", false) == CarDetail::Full && read("", true) == CarDetail::Original);
+    CHECK(read("", false) == CarDetail::Full && read("", true) == CarDetail::High);
     CHECK(read("[video]\ncar_detail = high\n", true) == CarDetail::High);
     CHECK(read("[video]\nfull_car_detail = on\n", true) == CarDetail::Full);
     CHECK(read("[video]\nfull_car_detail = off\n", false) == CarDetail::Original);
