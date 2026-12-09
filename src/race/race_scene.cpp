@@ -6,6 +6,7 @@
 #include "formats/model/wheel_model.h"
 #include "race/car_lamp_list.h"
 #include "race/interp.h"
+#include "race/replay_cameras.h"
 
 #include <algorithm>
 #include <cstring>
@@ -60,9 +61,15 @@ render::Mat4 car_matrix(const sim::VehicleState& s) {
     return render::translate({s.position.x, s.position.y, s.position.z}) * render::rotate_quat(q.w, q.x, q.y, q.z);
 }
 
-int car_lod(float dist, int lods, bool full_detail) {
+int car_lod(float dist, float zoom, int lods, bool full_detail) {
     if (full_detail) return 0;
-    return std::max(0, std::min(dist < 30 ? 0 : dist < 80 ? 1 : 2, lods - 1));
+    const float d = dist / std::max(zoom, 1e-3f);
+    return std::max(0, std::min(d < 30 ? 0 : d < 80 ? 1 : 2, lods - 1));
+}
+
+float lens_zoom(const render::Mat4& proj) {
+    static const float chase = std::tan(0.5f * ReplayDirector::zoom_fovy(1.7320508f));
+    return std::fabs(proj.at(1, 1)) * chase;
 }
 
 namespace {
@@ -680,7 +687,7 @@ void CarVisual::set_shadow(const CarShadowParams& p) {
 void CarVisual::add_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s,
                           const sim::VehicleSetup& setup, const render::Vec3& eye, const CarLook& look) const {
     float dist = render::length(render::Vec3{s.position.x, s.position.y, s.position.z} - eye);
-    const int lod = car_lod(dist, lods_, full_detail_);
+    const int lod = car_lod(dist, look.wheels ? lens_zoom(look.wheels->proj) : 1.0f, lods_, full_detail_);
     if (shadow_params_.enabled && (shadow_[0] || shadow_[1])) {
         // Ground frame: the plane through the four wheel contacts, the car's heading.
         sim::Vec3 c{0, 0, 0};
@@ -755,11 +762,12 @@ bool CarVisual::road_mirror(const sim::VehicleState& s, render::Mat4& out) {
 }
 
 bool CarVisual::add_mirror_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s,
-                                 const sim::VehicleSetup& setup, const render::Vec3& eye, const CarLook& look) const {
+                                 const sim::VehicleSetup& setup, const render::Vec3& eye, float zoom,
+                                 const CarLook& look) const {
     render::Mat4 m;
     if (!road_mirror(s, m)) return false;
     float dist = render::length(render::Vec3{s.position.x, s.position.y, s.position.z} - eye);
-    add_body_items(items, s, setup, look, m, car_lod(dist, lods_, full_detail_), false);
+    add_body_items(items, s, setup, look, m, car_lod(dist, zoom, lods_, full_detail_), false);
     return true;
 }
 

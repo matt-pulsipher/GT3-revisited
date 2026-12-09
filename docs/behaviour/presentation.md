@@ -2861,8 +2861,12 @@ k = 0, so no glare is drawn.
   which cover them.
 - **Level of detail.** The body, wheels and moving parts are drawn at one of the
   model's levels of detail. GT3 picks the level from the projected size of a 3 m
-  sphere around the car; ours approximates it by the distance from the camera:
-  full detail under 30 m, the second level under 80 m, the third beyond.
+  sphere around the car; ours from the car's distance and the lens: full detail
+  under 30 m, the second level under 80 m and the third beyond at the chase
+  camera's lens, and in proportion farther through a longer one, so a distant car
+  a trackside camera zooms in on is drawn as finely as a near one of that size.
+  (The limits are ours. The rear-view mirror and a headset's view go by the
+  distance alone.)
   `[video] full_car_detail = on` (the default except on phones and tablets) draws
   every car in full detail at any distance.
 - **Wheels.** GT3's races draw the race wheels (`wheel/`): flat rims with the
