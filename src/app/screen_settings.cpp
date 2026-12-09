@@ -733,11 +733,11 @@ private:
         dyn.enabled = scale.enabled;
         if (!dyn.enabled) dyn.desc = msaa.desc;
 
-        Row& detail = toggle("Always show full car detail",
-                             "Every car with its sharpest model and textures, however far away. Off: distant cars "
-                             "switch to GT3's simpler models.",
-                             app.full_car_detail(), [a](bool v) {
-                                 a->config().set("video", "full_car_detail", v ? "on" : "off");
+        Row& detail = choice("Car detail in races",
+                             "Original: distant cars switch to GT3's simpler models. High: more cars keep their sharpest "
+                             "model and textures while your device holds 60 fps. Full: every car, however far away.",
+                             {"Original", "High", "Full"}, int(app.car_detail()), [a](int i) {
+                                 a->config().set("video", "car_detail", render::car_detail_word(render::CarDetail(i)));
                                  a->save_config();
                              });
         detail.enabled = scale.enabled;

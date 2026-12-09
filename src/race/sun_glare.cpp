@@ -93,6 +93,7 @@ SunParams SunParams::from_env0(ByteSpan b) {
     p.style = s32(rd32(b, 0x9E4));
     p.test_box = f(0x9E8);
     p.has_env = true;
+    if (f(0x54) > 0) p.car_lod_size = f(0x54);
     p.fog_rgb = {f(0x60), f(0x64), f(0x68)};
     p.sky_yaw = f(0x28), p.sky_pitch = f(0x48);
     p.fog_a = f(0x70);

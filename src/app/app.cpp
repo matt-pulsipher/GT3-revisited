@@ -728,9 +728,7 @@ void App::set_aspect(platform::Aspect a) {
     save_config();
 }
 
-bool App::full_car_detail() const {
-    return to_lower(config_.get("video", "full_car_detail").value_or(platform::is_mobile() ? "off" : "on")) == "on";
-}
+render::CarDetail App::car_detail() const { return render::car_detail_setting(config_, platform::is_mobile()); }
 
 std::string App::depth_of_field() const {
     return to_lower(config_.get("video", "depth_of_field").value_or(platform::is_mobile() ? "off" : "high"));
@@ -802,6 +800,8 @@ double App::dyn_cycle_s() {
 void App::reset_dynamic_scale() {
     dyn_on_ = false;
     if (!gpu_) return;
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
+    detail_.reset(mode ? mode->refresh_rate : 0);
 #if GT3R_XR
     if (xr_) return; // the eyes are sized by [vr] resolution
 #endif
@@ -824,7 +824,6 @@ void App::reset_dynamic_scale() {
                 start = std::clamp(f, render::DynamicScale::kMin, ceiling);
                 LOG_INFO("Dynamic resolution: starting at %d%% (the last race's)", int(std::lround(start * 100)));
             }
-    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
     dyn_.reset(ceiling, mode ? mode->refresh_rate : 0, start);
     if (dyn_on_) gpu_->set_render_scale(dyn_.scale()), gpu_->set_render_ceiling(ceiling); // targets sized once
 }
@@ -1083,8 +1082,11 @@ SDL_AppResult App::iterate() {
                                      window_);
         return SDL_APP_FAILURE;
     }
-    if (dyn_on_ && !hold_scale_) {
-        float s = dyn_.frame(frame_s * 1000.0, present_ms);
+    // Automatic car detail first: a slow frame takes the added detail away before the resolution, and the detail grows
+    // before the resolution does. One of them at a time judges the frames.
+    detail_.frame(frame_s * 1000.0);
+    if (const double ms = detail_.for_resolution(frame_s * 1000.0); dyn_on_ && !hold_scale_ && ms >= 0) {
+        float s = dyn_.frame(ms, present_ms);
         if (const double c = dyn_cycle_s(); c > 0) { // testing: down to 50% and back up every c seconds
             const double t = std::fmod(double(SDL_GetTicksNS()) / 1e9 / c, 1.0);
             const float top = dyn_.max_scale(), k = render::DynamicScale::kStep;
@@ -1092,6 +1094,7 @@ SDL_AppResult App::iterate() {
         }
         if (s != gpu_->render_scale()) {
             LOG_INFO("Dynamic resolution: %d%%", int(std::lround(s * 100)));
+            if (s > gpu_->render_scale()) detail_.resolution_went_up();
             gpu_->set_render_scale(s);
         }
     }

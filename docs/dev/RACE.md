@@ -179,10 +179,11 @@ SDL's trigger rumble does nothing there.
   write (ZMSK), culling, alpha test reference and AFAIL (foliage). See
   docs/formats/course.md.
 - Car: `cars/day/<model>` (eve / night models on dusk and night courses, see "Car lamps")
-  with all LODs; body LOD by size on screen (< 30 m, < 80 m, beyond at the chase camera's lens, the distances
-  times the lens's zoom over it; `race::car_lod`, `race::lens_zoom`), or LOD 0 at any distance with
-  `[video] full_car_detail = on` (Settings → Display → Always show full car
-  detail; the default except on phones and tablets). LOD 0's wheels are the menus' with
+  with all LODs; body LOD by size on screen as GT3 picks it (`race::car_size`, `race::car_lod`,
+  `RaceScreen::set_car_lod`; docs/specs/presentation.md §U) with `[video] car_detail = original` (Settings → Display → Car
+  detail in races), LOD 0 also for the cars `high` has room for (the default on phones and tablets;
+  `RaceScreen::plan_detail`, [RENDERING](RENDERING.md#automatic-car-detail)), or LOD 0 for every car with `full` (the
+  default elsewhere). LOD 0's wheels are the menus' with
   `[video] showroom_wheels = on` (Settings → Display → Showroom wheels in races; the
   default except on phones and tablets): the `menu/cars/<model>` rim and tyre, a fitted
   wheel's `menu/wheel/<label>` (docs/formats/car_model.md "Tyres"), its images' painted light evened out round the
@@ -557,8 +558,8 @@ SDL's trigger rumble does nothing there.
   sets it back, advances it by its time past the shutter's opening and uploads it (`photo_animate`;
   they only run forward, so their window is the shutter's length later than the cars', alike to
   the eye), then puts the moment's back.
-  Photo mode draws every car at full detail whatever [video] full_car_detail says
-  (`photo_car_models`: each model's `set_full_detail`, nothing built again); the wheels stay as
+  Photo mode draws every car at full detail whatever [video] car_detail says, as the video export does
+  (`RaceScreen::plan_detail`, `CarLook::nearest`: nothing built again); the wheels stay as
   [video] showroom_wheels has them. Leaving it puts back the detail as set and the replays' depth
   of field. The camera menu's rows: the follow setting (`race::PhotoFollow`, Roadside at
   first) and the shutter (1/1000 s to 1/8 s, 1/60 s at first). Roadside pans

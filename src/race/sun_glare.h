@@ -62,6 +62,7 @@ struct SunParams {
     std::array<float, 3> shadow_rgb{};
     float shadow_alpha = 0.5f, shadow_elev = 0, shadow_az = 0, shadow_len = 1, shadow_f_lit = 1, shadow_f_shade = 1;
     float headlamp_pool = 0;
+    float car_lod_size = 220; // the cars' size on screen LOD 0 takes (Env0 +0x54; race::car_lod)
     // Scene light 0's direction (Env0 +0xAD0): the course pylons' planar shadows are projected
     // along it.
     std::array<float, 3> scene_light0_dir{0, 1, 0};

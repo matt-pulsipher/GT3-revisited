@@ -340,10 +340,13 @@ int spin_copy_at(int x, int y, int sample, int cells) {
     return kCells[(y & 3) * 4 + (x & 3)] * cells / 16 + cells * sample;
 }
 
-int spin_copy_count(float spread_px, float radius_px, int samples) {
-    int n = std::max(samples, 1);
-    const float most = std::min(64.0f, radius_px / 1.5f); // (copies 1.5 pixels apart over a radian)
-    while (2 * n <= most && n < 16 * samples && spread_px > 1.5f * float(n)) n *= 2;
+int spin_copy_count(float spread_px, float radius_px, int samples, float gap) {
+    samples = std::max(samples, 1);
+    gap = std::max(gap, 1.5f); // (the pattern has 16 cells)
+    int n = samples;
+    const float most = std::min(96.0f, radius_px) / gap; // (copies a gap apart over a radian)
+    const float cells = 24.0f / gap;
+    while (float(2 * n) <= most && float(2 * n) <= cells * float(samples) && spread_px > gap * float(n)) n *= 2;
     return n;
 }
 
@@ -1791,7 +1794,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             const bool in_front = cw - r > 1e-3f;
             const float radius_px = in_front ? r * sx / cw * spin_px_ : 0.0f;
             const float spread_px = radius_px * std::fabs(item.spin_turn);
-            const int n = spin_px_ > 0 ? spin_copy_count(spread_px, radius_px, samples) : samples;
+            const float gap = item.spin_copy_gap > 0 ? item.spin_copy_gap : opt.spin_copy_gap;
+            const int most = item.spin_copy_most > 0 ? std::max(item.spin_copy_most, samples) : 64;
+            const int n = spin_px_ > 0 ? std::max(std::min(spin_copy_count(spread_px, radius_px, samples, gap), most),
+                                                  item.spin_copy_least)
+                                       : samples;
             const int cells = std::max(n / samples, 1);
             vis.push_back({&item, &mesh, m.world, m.dist, n, cells});
             if (spin_px_ > 0 && in_front) { // (the SpinMask pass has no copies: only mask shapes)

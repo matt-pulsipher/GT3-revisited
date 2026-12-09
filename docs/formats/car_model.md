@@ -164,7 +164,7 @@ front and rear axles' brake disc and caliper (about 80 triangles each). They
 are modelled for a left wheel, in the rim's unit frame (x about 0.31..0.54
 inboard of the rim face, radius about 0.64), and drawn with the wheels (see
 "Brake parts" below). Each has 3 or 4 LODs. Op 0x07 picks the LOD from the projected size of a sphere (always radius
-3.0 on disc); car models use 3 levels. Wheels have 1 node with 4 LODs. Every car has 4 texture sets, one per
+3.0 at the model's origin on disc; docs/specs/presentation.md §U); car models use 3 levels. Wheels have 1 node with 4 LODs. Every car has 4 texture sets, one per
 body LOD plus one for the shadow.
 
 ### Node programs

@@ -472,22 +472,34 @@ TEST(race_focus_loss) {
 }
 
 // The car LOD by size on screen (at the chase camera's lens < 30 m, < 80 m, beyond; farther through a longer lens; at most
-// the model's levels), and [video] full_car_detail = on: full detail at every distance.
+// the model's levels), and CarLook::nearest: full detail at every distance.
 TEST(race_car_lod) {
-    CHECK(car_lod(5, 1, 3) == 0);
-    CHECK(car_lod(29.9f, 1, 3) == 0);
-    CHECK(car_lod(30, 1, 3) == 1);
-    CHECK(car_lod(79.9f, 1, 3) == 1);
-    CHECK(car_lod(80, 1, 3) == 2);
-    CHECK(car_lod(500, 1, 4) == 2);
-    CHECK(car_lod(500, 1, 2) == 1);
-    CHECK(car_lod(500, 1, 1) == 0);
-    CHECK(car_lod(500, 1, 0) == 0);
-    for (float d : {0.0f, 30.0f, 80.0f, 2500.0f}) CHECK(car_lod(d, 1, 3, true) == 0);
-    // A trackside camera zoomed in on a far car, and a wide lens close to one.
-    CHECK(car_lod(200, 8, 3) == 0);
-    CHECK(car_lod(200, 4, 3) == 1);
-    CHECK(car_lod(20, 0.5f, 3) == 1);
+    CHECK(car_lod(221, 220, 3) == 0);
+    CHECK(car_lod(220, 220, 3) == 1);
+    CHECK(car_lod(73, 220, 3) == 1);
+    CHECK(car_lod(72, 220, 3) == 2);
+    CHECK(car_lod(1, 220, 4) == 2);
+    CHECK(car_lod(1, 220, 2) == 1);
+    CHECK(car_lod(1, 220, 1) == 0);
+    CHECK(car_lod(1, 220, 0) == 0);
+    // At the chase camera's lens: 7.6 m and 22.9 m, the view's own car (half the limit) twice as far.
+    CHECK(car_lod(car_size(7.5f, 1), 220, 3) == 0);
+    CHECK(car_lod(car_size(7.6f, 1), 220, 3) == 1);
+    CHECK(car_lod(car_size(22.8f, 1), 220, 3) == 1);
+    CHECK(car_lod(car_size(23, 1), 220, 3) == 2);
+    CHECK(car_lod(car_size(15, 1), 110, 3) == 0);
+    CHECK(car_lod(car_size(45, 1), 110, 3) == 1);
+    // A trackside camera zoomed in on a far car; a car beside or behind the camera.
+    CHECK(car_lod(car_size(60, 8), 220, 3) == 0);
+    CHECK(car_lod(car_size(200, 1), 220, 3) == 2);
+    CHECK(car_lod(car_size(-5, 1), 220, 3) == 0);
+    // The course's limit (Env0 +0x54).
+    std::vector<u8> env(0xF40);
+    std::memcpy(env.data(), "Env0", 4);
+    CHECK(SunParams::from_env0(env).car_lod_size == 220);
+    const float strict = 440;
+    std::memcpy(env.data() + 0x54, &strict, 4);
+    CHECK(SunParams::from_env0(env).car_lod_size == 440);
     const auto zoom = [](float z) {
         return lens_zoom(render::perspective(ReplayDirector::zoom_fovy(1.7320508f * z), 16.0f / 9, 0.1f, 1000));
     };

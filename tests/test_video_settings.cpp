@@ -10,14 +10,14 @@ TEST(video_settings_described_at_defaults) {
     const IniDocument none;
     CHECK(render::describe_video_settings(none, false) ==
           "fullscreen off, vsync on, limit_60fps off, msaa 4, anisotropy 4, render_scale auto, dynamic_resolution off, "
-          "aspect 16:9, gamma 1.00, full_car_detail on, showroom_wheels on, sharp_menu_models on, car_reflections on, "
+          "aspect 16:9, gamma 1.00, car_detail full, showroom_wheels on, sharp_menu_models on, car_reflections on, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field high, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off");
     // A phone's or tablet's defaults: always full screen, 2x MSAA, dynamic resolution, GT3's own
     // car models and wheels far off, no depth of field.
     CHECK(render::describe_video_settings(none, true) ==
           "fullscreen on, vsync on, limit_60fps off, msaa 2, anisotropy 4, render_scale auto, dynamic_resolution on, "
-          "aspect 16:9, gamma 1.00, full_car_detail off, showroom_wheels off, sharp_menu_models on, car_reflections on, "
+          "aspect 16:9, gamma 1.00, car_detail high, showroom_wheels off, sharp_menu_models on, car_reflections on, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field off, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off");
 }
@@ -33,7 +33,7 @@ TEST(video_settings_described_as_read) {
                                              "dynamic_resolution = on\n"
                                              "aspect = fill\n"
                                              "gamma = 1.2\n"
-                                             "full_car_detail = off\n"
+                                             "car_detail = High\n"
                                              "showroom_wheels = off\n"
                                              "sharp_menu_models = off\n"
                                              "car_reflections = off\n"
@@ -51,7 +51,7 @@ TEST(video_settings_described_as_read) {
                                              "dynamic_start = 0.85\n");
     CHECK(render::describe_video_settings(c, false) ==
           "fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, render_scale 0.75, dynamic_resolution on, "
-          "aspect fill, gamma 1.20, full_car_detail off, showroom_wheels off, sharp_menu_models off, car_reflections off, "
+          "aspect fill, gamma 1.20, car_detail high, showroom_wheels off, sharp_menu_models off, car_reflections off, "
           "car_shadows off, heat_haze on, replay_vignette off, replay_trail off, depth_of_field standard, super_sampled_ps2 4k, "
           "original_res on, original_filter bilinear, gpu gles, gpu_debug on");
     // Values the game reads as another: an unknown depth of field is high, a 3D resolution past
@@ -71,4 +71,16 @@ TEST(video_settings_display_described) {
           "window 2560x1440 pixels (full screen), 120 Hz, 3D at 100% of it (dynamic)");
     CHECK(render::describe_display(1280, 720, false, 59.94, 0.75f, false) == "window 1280x720 pixels, 60 Hz, 3D at 75% of it");
     CHECK(render::describe_display(800, 600, false, 0, 0, false) == "window 800x600 pixels, refresh rate unknown, 3D none");
+}
+
+// [video] car_detail, and the key it replaced (full_car_detail = on drew every car in full detail).
+TEST(video_settings_car_detail) {
+    using render::CarDetail;
+    const auto read = [](const char* text, bool mobile) { return render::car_detail_setting(IniDocument::parse(text), mobile); };
+    CHECK(read("", false) == CarDetail::Full && read("", true) == CarDetail::High);
+    CHECK(read("[video]\ncar_detail = high\n", true) == CarDetail::High);
+    CHECK(read("[video]\nfull_car_detail = on\n", true) == CarDetail::Full);
+    CHECK(read("[video]\nfull_car_detail = off\n", false) == CarDetail::Original);
+    CHECK(read("[video]\nfull_car_detail = on\ncar_detail = original\n", false) == CarDetail::Original);
+    CHECK(read("[video]\ncar_detail = ultra\nfull_car_detail = off\n", false) == CarDetail::Original); // (unknown: the old key)
 }
