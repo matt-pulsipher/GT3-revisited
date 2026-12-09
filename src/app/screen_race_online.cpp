@@ -359,7 +359,9 @@ void RaceScreen::online_after_step() {
     // This step's frame in front of the last ones (each state repeats them: no input is lost with a datagram).
     std::copy_backward(net_.inputs, net_.inputs + net::kInputHistory - 1, net_.inputs + net::kInputHistory);
     const sim::exact::PadFrame& f = (*frames)[0];
-    net_.inputs[0] = {f.flags, f.kind, f.shift, f.steer, f.throttle, f.brake, f.back, f.third};
+    // (not the clutch pedal, ours: the protocol carries GT3's fields; the others predict the car with GT3's clutch, and its
+    // states correct it)
+    net_.inputs[0] = {u8(f.flags & ~sim::exact::kPadClutch), f.kind, f.shift, f.steer, f.throttle, f.brake, f.back, f.third};
     net_.input_count = std::min(net_.input_count + 1, net::kInputHistory);
     ns.send_state(make_snapshot(race->cars()[0], *entry, ++net_.state_tick, field_->race_time(), track_->laps_completed(),
                                 net_.inputs, net_.input_count));

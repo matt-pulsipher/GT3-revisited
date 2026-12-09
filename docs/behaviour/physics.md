@@ -383,7 +383,9 @@ rpm < idle.
   blipped to 1 while it turns faster.
 
 The game also has clutch-pedal setups (pedal styles 3 and 6); GT3 Revisited's pads use
-styles 0 and 1 (§2.6).
+styles 0 and 1 (§2.6). (Ours, not GT3's: a player who binds a clutch pedal works the
+clutch in the manual gearbox instead, `docs/INPUT.md` "Clutch pedal"; everything above
+holds for every other car and frame.)
 
 **Gear change with the clutch engaged** (§2.6): a change to or from reverse → 2; a forward
 → forward change → 3. A locked clutch never just opens on a shift.

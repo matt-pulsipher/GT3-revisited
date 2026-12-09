@@ -86,6 +86,10 @@ u16 frame_value(float u, const std::function<ex::F(ex::F)>& shape) {
 // a wheel's pedal curves) is that pressure's fraction (from c on: the shaping's own least step).
 ex::PadFrame pad_frame(const PadState& p, const ExactHuman& h, const ex::ProgramData& d, const ex::PadConstants& k) {
     ex::PadFrame f = ex::pad_read(pad_reading(p, h), d);
+    if (p.has_clutch) { // ours: a clutch pedal (sim::exact::pedal_clutch)
+        f.flags = u8(f.flags | ex::kPadClutch);
+        f.clutch = p.clutch;
+    }
     if (h.original_response) return f;
     const ex::F one = ex::F::raw(0x3F800000);
     const std::function<ex::F(ex::F)> plain = [&](ex::F x) { return x + k.analog_jump * (one - x); };

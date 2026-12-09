@@ -8,7 +8,7 @@ namespace gt3r::sim::exact {
 RawPad raw_pad(const PadFrame& f) {
     RawPad r{};
     auto h = [&](u32 o, u16 v) { r[o] = u8(v), r[o + 1] = u8(v >> 8); };
-    r[0] = f.flags, r[1] = f.kind, r[2] = u8(f.shift);
+    r[0] = f.flags, r[1] = f.kind, r[2] = u8(f.shift), r[3] = f.clutch;
     h(4, u16(f.steer)), h(8, f.throttle), h(0xA, f.brake), h(0xC, f.back), h(0xE, f.third);
     return r;
 }
@@ -16,7 +16,7 @@ RawPad raw_pad(const PadFrame& f) {
 PadFrame pad_of(const RawPad& r) {
     auto h = [&](u32 o) { return u16(r[o] | r[o + 1] << 8); };
     PadFrame f;
-    f.flags = r[0], f.kind = r[1], f.shift = s8(r[2]);
+    f.flags = r[0], f.kind = r[1], f.shift = s8(r[2]), f.clutch = r[3];
     f.steer = s16(h(4)), f.throttle = h(8), f.brake = h(0xA), f.back = h(0xC), f.third = h(0xE);
     return f;
 }
@@ -128,12 +128,13 @@ void predict(ControlRecorder& r) {
     set16(r.last, 4, u16(p));
 }
 
-// The fields by their bit in the change mask, in the order they are coded: offset in the frame, size.
+// The fields by their bit in the change mask, in the order they are coded: offset in the frame, size. Ours: the clutch pedal
+// (+0x03, PadFrame::clutch) last, as bit 0x200; GT3's pad read never sets it, so its recordings code as GT3's.
 struct Field {
     u32 bit, off, size; // size 1 unsigned byte, 0 signed byte, 2 halfword
 };
 constexpr Field kFields[] = {{0x100, 0, 1}, {0x80, 1, 1}, {0x10, 2, 0}, {0x02, 4, 2}, {0x01, 6, 2},
-                             {0x04, 8, 2},  {0x08, 0xA, 2}, {0x40, 0xC, 2}, {0x20, 0xE, 2}};
+                             {0x04, 8, 2},  {0x08, 0xA, 2}, {0x40, 0xC, 2}, {0x20, 0xE, 2}, {0x200, 3, 1}};
 
 } // namespace
 

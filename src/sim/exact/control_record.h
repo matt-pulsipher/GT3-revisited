@@ -23,7 +23,7 @@
 namespace gt3r::sim::exact {
 
 // A pad frame as the recorder keeps it: the 16 bytes of the device's frame (PadFrame's fields; +0x03 and +0x06 are kept too,
-// though nothing the pad read writes sets them).
+// though nothing GT3's pad read writes sets them; ours: +0x03 is the clutch pedal, PadFrame::clutch).
 using RawPad = std::array<u8, 16>;
 RawPad raw_pad(const PadFrame& f);
 PadFrame pad_of(const RawPad& r);

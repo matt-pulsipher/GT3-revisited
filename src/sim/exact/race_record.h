@@ -46,7 +46,8 @@ struct RaceRecord {
     // The record's own layout (inside a replay file; versions 1 to 5 still read). 6: each recorder snapshot keeps its
     // car's electric drive (Car::ev), which the car's record image does not hold. 7: up to kMaxCars cars and the made grid
     // (RaceSetup::made_grid). 8: the made grid of today's races (MadeGrid::On); only a record that has one is written as 8.
-    static constexpr u32 kVersion = 8;
+    // 9: frames with the clutch pedal (ours, PadFrame::clutch); only a record that has one is written as 9.
+    static constexpr u32 kVersion = 9;
 
     // ---- the program and the course ----
     u64 program = 0;        // ProgramData::fingerprint of the program the race ran on

@@ -160,6 +160,8 @@ void InputManager::load(const IniDocument& cfg) {
         p.wheel_steering_curve = parse_curve(cfg.get(sec, "wheel_steering_curve"));
         p.steering_deadzone = parse_deadzone(cfg.get(sec, "steering_deadzone"), kStickDeadzone);
         p.wheel_steering_deadzone = parse_deadzone(cfg.get(sec, "wheel_steering_deadzone"), 0.0f);
+        p.clutch_engaged = parse_range(cfg.get(sec, "clutch_engaged"), 0.0f, 0.0f, 1.0f - kClutchGapMin);
+        p.clutch_grip = std::max(parse_range(cfg.get(sec, "clutch_grip"), 1.0f, kClutchGapMin, 1.0f), p.clutch_engaged + kClutchGapMin);
         const std::string mouse = to_lower(cfg.get(sec, "mouse_steering").value_or("off"));
         p.mouse_steering = mouse == "pedals" ? MouseSteering::Pedals
                            : mouse == "steer" || mouse == "on" ? MouseSteering::Steer
@@ -194,6 +196,8 @@ void InputManager::save(IniDocument& cfg) const {
         cfg.set(sec, "wheel_steering_curve", format_hundredths(p.wheel_steering_curve));
         cfg.set(sec, "steering_deadzone", format_hundredths(p.steering_deadzone));
         cfg.set(sec, "wheel_steering_deadzone", format_hundredths(p.wheel_steering_deadzone));
+        cfg.set(sec, "clutch_engaged", format_hundredths(p.clutch_engaged));
+        cfg.set(sec, "clutch_grip", format_hundredths(p.clutch_grip));
         cfg.set(sec, "mouse_steering", p.mouse_steering == MouseSteering::Pedals  ? "pedals"
                                        : p.mouse_steering == MouseSteering::Steer ? "steer"
                                                                                    : "off");
@@ -523,6 +527,23 @@ void InputManager::set_steering_deadzone(int player, float deadzone) {
     Player& p = players_[player];
     deadzone = std::clamp(std::round(deadzone * 100.0f) / 100.0f, 0.0f, kSteeringDeadzoneMax);
     (wheel_steering(p) ? p.wheel_steering_deadzone : p.steering_deadzone) = deadzone;
+}
+
+void InputManager::set_clutch_engaged(int player, float v) {
+    Player& p = players_[player];
+    p.clutch_engaged = std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, 1.0f - kClutchGapMin);
+    p.clutch_grip = std::max(p.clutch_grip, p.clutch_engaged + kClutchGapMin); // (pushed along)
+}
+
+void InputManager::set_clutch_grip(int player, float v) {
+    Player& p = players_[player];
+    p.clutch_grip = std::clamp(std::round(v * 100.0f) / 100.0f, kClutchGapMin, 1.0f);
+    p.clutch_engaged = std::min(p.clutch_engaged, p.clutch_grip - kClutchGapMin);
+}
+
+float InputManager::clutch_travel(float pressed, float engaged, float grip) {
+    const float gap = std::max(grip - engaged, kClutchGapMin);
+    return std::clamp((pressed - engaged) / gap, 0.0f, 1.0f);
 }
 
 void InputManager::set_steering_curve(int player, float curve) {
@@ -911,6 +932,8 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
     float axis_val[kPadAxisCount] = {};
     u8 extra = 0; // the app's own controls (input/extra_controls.h)
     u8 gears = 0; // an H-pattern shifter's gates (PadState::gears)
+    float clutch = 0.0f; // the clutch pedal (PadState::clutch)
+    bool has_clutch = false;
     if (ramps.size() != prof.bindings.size()) ramps.assign(prof.bindings.size(), 0.0f);
     const float steer_deadzone = race ? steering_deadzone(p) : 0.0f;
 
@@ -920,6 +943,9 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
         // A source that isn't there is left out, not read as 0: `pedal` and `invert` would
         // turn that 0 into a press (the wheel preset with no wheel held Cross and Square).
         std::optional<float> read = read_source(p, dev, keyboard, b.source);
+        // A clutch bound where it can be read (its device connected, a pedal not yet moved included): the race works the clutch
+        // from it.
+        if (read && b.target.kind == PadTarget::Kind::Clutch) has_clutch = true;
         if (!read || (o.pedal && idle_centred(p, dev, b.source)) || chord_takes(p, b.source)) {
             ramps[bi] = 0.0f;
             continue;
@@ -959,6 +985,8 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
         } else if (b.target.kind == PadTarget::Kind::Gear) {
             const float thr = o.threshold > 0.0f ? o.threshold : !b.source.is_analog() ? 0.0f : kPressThreshold;
             if (std::clamp(v, 0.0f, 1.0f) > thr && b.target.gear < kGearSlotCount) gears = u8(gears | (1u << b.target.gear));
+        } else if (b.target.kind == PadTarget::Kind::Clutch) {
+            clutch = std::max(clutch, std::clamp(v, 0.0f, 1.0f));
         } else if (b.target.kind == PadTarget::Kind::Button) {
             size_t i = static_cast<size_t>(b.target.button);
             float bv = std::clamp(v, 0.0f, 1.0f);
@@ -988,6 +1016,9 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
     s.connected = dev != nullptr || p.keyboard || p.overlay.connected;
     s.extra = u8(extra | (p.overlay.connected ? p.overlay.extra : 0)); // (the on-screen controls' extra button)
     s.gears = gears;
+    if (race) clutch = clutch_travel(clutch, p.clutch_engaged, p.clutch_grip); // (the menus read the pedal as it is)
+    s.clutch = u8(std::lround(clutch * 255.0f));
+    s.has_clutch = has_clutch;
     s.buttons = 0;
     for (size_t i = 0; i < kPadButtonCount; ++i) {
         bool pressed = button_digital[i];
@@ -1170,6 +1201,8 @@ PadState merge_pads(const std::vector<PadState>& pads) {
         out.buttons |= p.buttons;
         out.extra |= p.extra;
         out.gears |= p.gears;
+        out.clutch = std::max(out.clutch, p.clutch);
+        out.has_clutch |= p.has_clutch;
         for (size_t i = 0; i < kPadButtonCount; ++i) out.pressure[i] = std::max(out.pressure[i], p.pressure[i]);
         for (size_t i = 0; i < kPadAxisCount; ++i) {
             const PadAxis a = static_cast<PadAxis>(i);

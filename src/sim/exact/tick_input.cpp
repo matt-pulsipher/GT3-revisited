@@ -68,6 +68,15 @@ void steer_follow(Car& c, const PadConstants& k, F target, F rate_out, F rate_ba
 }
 
 void pad_clutch(Car& c, const PadFrame& f, u8 style) {
+    // Ours: the driver's clutch pedal (PadFrame::clutch) in the manual gearbox. The request is how far the pedal is up, but
+    // for the holds below. Below idle the clutch slips rather than opening (pedal_engage), and holds the engine at idle
+    // (pedal_clutch_torque): opening and grabbing again would chatter.
+    c.pedal.on = u8((f.flags & kPadClutch) != 0 && style == 1);
+    c.pedal.engage = kOne - ee::int_to_f(s32(f.clutch)) / F::raw(0x437F0000); // (255)
+    if (c.pedal.on && !(c.race_hold != 0 || c.hold != 0 || c.driver_kind == 8)) {
+        c.clutch_req = c.pedal.engage;
+        return;
+    }
     if (c.race_hold != 0 || c.hold != 0 || c.driver_kind == 8) {
         c.clutch_req = kZero;
         return;

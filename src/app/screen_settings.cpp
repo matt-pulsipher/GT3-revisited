@@ -1438,6 +1438,25 @@ private:
                            a->save_config();
                        });
             }
+            {
+                // (two linked ends: setting one past the other pushes it along)
+                const float g = in.clutch_grip(p), e = in.clutch_engaged(p);
+                slider("Clutch starts to grip at",
+                       "Races, a clutch bound in the race controls. How far the clutch pedal or trigger is pulled in where "
+                       "the clutch starts to grip as you let it out. Pulled in further than this, the clutch is fully "
+                       "disconnected. 100%: only all the way in.",
+                       g, InputManager::kClutchGapMin, 1, 0.01f, percent(g) + " pulled in", [a, p](float v) {
+                           a->input().set_clutch_grip(p, v);
+                           a->save_config();
+                       });
+                slider("Clutch fully engaged at",
+                       "Races. How far it is pulled in where the clutch is fully connected: let out past this, the trigger "
+                       "no longer changes anything. Between the two the clutch slips. 0%: only when fully released.",
+                       e, 0, 1 - InputManager::kClutchGapMin, 0.01f, percent(e) + " pulled in", [a, p](float v) {
+                           a->input().set_clutch_engaged(p, v);
+                           a->save_config();
+                       });
+            }
 #if !GT3R_XR
             if (!platform::is_mobile()) {
                 using MS = InputManager::MouseSteering;
@@ -1526,8 +1545,15 @@ private:
             r.desc = "GT3 original: the race reads the menu buttons, so this is " + target_name(t) +
                      "'s. Editing it makes custom race controls from GT3 original plus the change.";
         }
-        // Ours: an H-pattern shifter's gates (race/h_shifter.h), whatever the race layout; none by default.
-        heading(who + "H-pattern shifter").columns = true;
+        // Ours: a clutch pedal (sim::exact::pedal_clutch) and an H-pattern shifter's gates (race/h_shifter.h), whatever the
+        // race layout; none by default.
+        heading(who + "clutch and H-pattern shifter").columns = true;
+        {
+            Row& r = binding(app, p, true, clutch_target());
+            r.desc = "A clutch pedal (or a trigger or button), for MT: once bound, you work the clutch. Pressed home it "
+                     "opens; let it out to pull away. The engine never stalls. Unbound, the game works the clutch for you.";
+            if (gt3) r.desc += " Editing it makes custom race controls from GT3 original plus the change.";
+        }
         for (int g = 1; g <= kGearSlotCount; ++g) {
             Row& r = binding(app, p, true, gear_slot(g % kGearSlotCount)); // 1 .. 7, then R
             r.desc = "An H-pattern shifter's gate (or any button standing in for one), for MT: the car shifts "
@@ -1583,8 +1609,9 @@ private:
             const bool same_half = t.kind == PadTarget::Kind::Axis && (exact || t.half != InputSource::Half::Full);
             const bool match = b.target.kind == t.kind &&
                                (t.kind == PadTarget::Kind::Button ? b.target.button == t.button
-                                : t.kind == PadTarget::Kind::Gear ? b.target.gear == t.gear
-                                                                  : b.target.axis == t.axis) &&
+                                : t.kind == PadTarget::Kind::Gear   ? b.target.gear == t.gear
+                                : t.kind == PadTarget::Kind::Clutch ? true
+                                                                    : b.target.axis == t.axis) &&
                                (!same_half || b.target.half == t.half);
             if (!match) continue;
             if (!out.empty()) out += ", ";
@@ -2791,6 +2818,8 @@ private:
             } else if (r.target.kind == PadTarget::Kind::Gear) {
                 const bool held = pad.gear_down(r.target.gear);
                 ui.bar(mx, my, mw, 6, held ? 1.0f : 0.0f, held ? colors::kGood : colors::kDim);
+            } else if (r.target.kind == PadTarget::Kind::Clutch) {
+                ui.bar(mx, my, mw, 6, pad.clutch / 255.0f, pad.clutch > 0 ? colors::kGood : colors::kDim);
             } else {
                 const float v = std::clamp(pad.axis_f(r.target.axis), -1.0f, 1.0f), c = mx + mw / 2, w = mw / 2 * v;
                 ui.fill(mx, my, mw, 6, colors::kPanel);

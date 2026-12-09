@@ -222,6 +222,7 @@ void axle_step_later(Car& c, const Awd3& k, const Stepless& sl, const Hybrid& h)
         if (c.clutch == 1) tc = t;
         else {
             if (c.clutch == 3) tc = d.shift_clutch_torque;
+            else if (pedal_clutch(c)) tc = pedal_clutch_torque(c, t); // (ours: the driver's clutch pedal)
             else {
                 tc = c.torque_wot * F::raw(geneva ? 0x3D4CCCCC : 0x3D4CCCCD);
                 if (F() < t) tc = tc + clutch_slip_factor(c.clutch_engine - c.clutch_wheel, geneva) * t;
@@ -408,6 +409,7 @@ void axle_step(Car& c, const Awd3& k, const Stepless& sl, const Hybrid& h) {
         if (c.clutch == 1) tc = t;
         else {
             if (c.clutch == 3) tc = d.shift_clutch_torque;
+            else if (pedal_clutch(c)) tc = pedal_clutch_torque(c, t); // (ours: the driver's clutch pedal)
             else {
                 tc = c.torque_wot * F::raw(0x3D4CCCCD);
                 if (F() < t) tc = tc + clutch_slip_factor(c.clutch_engine - c.clutch_wheel, toward_zero(c.behaviour)) * t;

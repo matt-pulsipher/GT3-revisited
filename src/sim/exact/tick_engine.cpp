@@ -90,7 +90,50 @@ F electric_output(Car& c, F x) {
     return power_cap(e, t, aw);
 }
 
+// Ours: the driver's clutch pedal before the step (pedal_clutch). Pressed home it opens the clutch, from any state; off
+// home it slips (a shift's state 3 stays until the speeds meet, as GT3's); a locked clutch slips again when the engine's
+// torque is more than the pedal lets it carry. The speeds meeting locks it (engine_speed, as GT3's).
+void pedal_engage(Car& c) {
+    const F e = c.clutch_req;
+    if (e == F()) {
+        c.clutch = 0;
+        return;
+    }
+    if (c.clutch == 0) c.clutch = 2;
+    else if (c.clutch == 1) {
+        // (the engine's torque as engine_output gives it, without the turbo's step: the capacity is a margin, not GT3's)
+        const F t = c.throttle * (c.torque_wot + c.torque_friction) - c.torque_friction;
+        if (pedal_clutch_capacity(c) < abs_f(t) || s32(c.rpm) < s32(c.p.e.idle)) c.clutch = 2; // (below idle: it slips)
+    }
+}
+
 } // namespace
+
+// (not an electric car, whose motor is never disconnected, nor the later builds' stepless gearboxes)
+bool pedal_clutch(const Car& c) { return c.pedal.on != 0 && style_of(c) == 1 && !c.ev.on && !(u8(c.p.d.kind - 1) < 2); }
+
+F pedal_clutch_capacity(const Car& c) { return (c.pedal.engage * F::raw(0x3FC00000)) * c.torque_wot; } // (1.5)
+
+F pedal_clutch_torque(const Car& c, F t) {
+    F tc = pedal_clutch_capacity(c);
+    // The clutch eases the engine toward the speed it is pulled to over kEase: no more than the engine's own torque and
+    // J dw / kEase, dw the way left to go. Driving the wheels (the engine the faster) that is down to the wheel side or to
+    // idle, whichever comes first: the engine settles at idle instead of stalling, and the car pulls away on the engine's
+    // torque. Pulled up by the wheels, up to the wheel side. So the engine's slowing (or speeding) fades out as it gets
+    // there and the lock (engine_speed: within kSync) comes without a jolt, as a real clutch's grip and driveline give it.
+    const Driveline& d = c.p.d;
+    if (!(F() < d.inv_engine_inertia)) return tc;
+    const F ease = d.inv_engine_inertia * F::raw(0x3E19999A); // (kEase 0.15 s: 1 / (J / kEase))
+    F limit;
+    if (c.clutch_wheel < c.clutch_engine) {
+        const F idle = ee::int_to_f(s32(c.p.e.idle)) * kRpmToW;
+        F dw = c.clutch_engine - c.clutch_wheel;
+        if (c.clutch_engine - idle < dw) dw = c.clutch_engine - idle;
+        limit = t + dw / ease;
+    } else limit = (c.clutch_wheel - c.clutch_engine) / ease - t;
+    if (limit < tc) tc = limit < F() ? F() : limit;
+    return tc;
+}
 
 F driven_axle_speed(const Car& c) {
     const F wf = c.axle_speed[0], wr = c.axle_speed[1];
@@ -134,7 +177,8 @@ void clutch_engage(Car& c) {
         c.clutch = 1;
         return;
     }
-    if (c.clutch == 0) {
+    if (pedal_clutch(c)) pedal_engage(c);
+    else if (c.clutch == 0) {
         if (!(c.clutch_req == F())) {
             const F v = c.speed;
             const F kKmh10 = folded(c.behaviour, sim::exact::kKmh10.bits, 0x4031C71B); // (2002 Tokyo-Geneva's: Europe 0x1DE1D0)
@@ -328,7 +372,12 @@ void engine_speed(Car& c, const Hybrid& h) {
         } else {
             const F e0 = c.clutch_engine, w0 = c.clutch_wheel;
             w = c.omega;
-            if ((e0 <= w0 && ws <= w) || (w0 <= e0 && w <= ws)) { // the speeds crossed: lock
+            bool lock = (e0 <= w0 && ws <= w) || (w0 <= e0 && w <= ws); // the speeds crossed: lock
+            // Ours: under the driver's pedal also within 3 rad/s (the end of its ease), but only with the wheel side 5 rad/s
+            // (about 50 rpm) above idle: below idle the clutch slips (pedal_engage), and locking there would chatter.
+            if (pedal_clutch(c))
+                lock = (lock || abs_f(w - ws) < F::raw(0x40400000)) && ee::int_to_f(e.idle) * kRpmToW + F::raw(0x40A00000) < ws;
+            if (lock) {
                 c.clutch = 1;
                 w = ws;
                 c.shift_lockout = pal_rate(c) ? 10 : 12;

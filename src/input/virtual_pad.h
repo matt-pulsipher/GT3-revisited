@@ -43,6 +43,10 @@ struct PadState {
     // Ours: an H-pattern shifter's gates (race bindings "GearR", "Gear1" .. "Gear7"; race/h_shifter.h):
     // bit 0 = reverse, bit g = gear g. None set: the lever is in neutral.
     u8 gears = 0;
+    // Ours: a clutch pedal (race binding "Clutch"), 0 up .. 255 pressed home. `has_clutch`: one is bound, so the race works
+    // the clutch from it (sim::exact::PadFrame::clutch) instead of GT3's, worked for the driver.
+    u8 clutch = 0;
+    bool has_clutch = false;
 
     bool down(PadButton b) const { return buttons & (1u << static_cast<unsigned>(b)); }
     bool extra_down(size_t i) const { return i < 8 && (extra & (1u << i)); }
