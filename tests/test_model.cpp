@@ -271,12 +271,12 @@ TEST(vif_signed_8bit) {
 
 // The quad with vertex colours (V4-8 at 0x80: RGB 0x80, 0xFF, 0x40, alpha 0x80) and the GIF
 // tag's PRIM word `prim` (0x7C textured, 0x2C untextured).
-Bytes make_coloured_packet(u32 prim, u8 green = 0x60) {
+Bytes make_coloured_packet(u32 prim, u8 green = 0x60, u8 alpha = 0x80) {
     Bytes b = make_packet();
     const u32 tag1 = 0x30004000u | (prim << 15); // NREG 3, PRE, PRIM
     for (int i = 0; i < 4; ++i) b[8 + size_t(i)] = u8(tag1 >> (8 * i));
     put32(b, 0x6E04C080); // after the padding (VIF no-ops): V4-8 num=4 @0x80, colours
-    for (int i = 0; i < 4; ++i) b.push_back(0x80), b.push_back(green), b.push_back(0x40), b.push_back(0x80);
+    for (int i = 0; i < 4; ++i) b.push_back(0x80), b.push_back(green), b.push_back(0x40), b.push_back(alpha);
     while (b.size() % 16) put32(b, 0);
     return b;
 }
@@ -315,6 +315,28 @@ TEST(gtm1_colour_factors_past_0x80) {
     check(decode(0x7C, 0), true);  // pre-lit, textured: MODULATE
     check(decode(0x2C, 1), true);  // a factor of the VU's maths
     check(decode(0x2C, 0), false); // pre-lit, untextured: shown as it is
+}
+
+// The default alpha test (GREATER 0x20) on an opaque pre-lit packet without a texture, by its vertex
+// alpha: at 0x20 or less the GS draws nothing of it.
+TEST(gtm1_untextured_alpha_test) {
+    gtm1::Options o;
+    o.gs_state = true;
+    auto tested = [&](u32 prim, u8 alpha) {
+        const scene::Model m = gtm1::decode_gtm1(make_gtm1(make_coloured_packet(prim, 0x60, alpha), 0), o);
+        CHECK(m.meshes.size() == 1 && m.meshes[0].primitives.size() == 1);
+        if (m.meshes.empty() || m.meshes[0].primitives.empty()) return false;
+        const scene::Primitive& p = m.meshes[0].primitives[0];
+        if (!(p.flags & scene::kAlphaTest)) return false;
+        const float a = float(m.meshes[0].vertices[0].color >> 24) / 255.0f;
+        CHECK(a <= p.alpha_ref); // (the renderer discards it)
+        return true;
+    };
+    CHECK(tested(0x2C, 0));
+    CHECK(tested(0x2C, 0x20));
+    CHECK(!tested(0x2C, 0x21)); // solid: nothing can fail
+    CHECK(!tested(0x2C, 0x80));
+    CHECK(!tested(0x6C, 0)); // blended (ABE): as before
 }
 
 TEST(gtm1_synthetic_model) {

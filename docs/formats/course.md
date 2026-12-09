@@ -508,6 +508,8 @@ fixed-function maths and these inputs, all from the course file:
   panels (alpha 0x30 on the frame, 0 on the mesh: the orange kind-2 pass shows on the frames
   only), the road-edge strips (a ragged alpha that keeps the sheen off the dirt) and Laguna's
   wall banners (alpha 0x40 throughout) are such packets, not cut-outs.
+- The alpha test (on by default, alpha > 0x20) applies to packets without a texture too, by their
+  vertex alpha: an opaque pre-lit one with alpha 0 shows nothing and writes no depth.
 - Dirt and wet courses have no lighting of their own: the differences are data. The wet routes
   have no sheen; their wet look is the reflection pass (+0xC20; docs/dev/RACE.md "Wet-road
   reflection"). Its blur copies and composite are bilinear GS sprites: the GS weights the four
