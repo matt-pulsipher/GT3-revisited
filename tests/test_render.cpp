@@ -140,6 +140,32 @@ TEST(render_dynamic_scale_keeps_cpu_bound_and_fast_frames) {
     CHECK(d.scale() < 0.85f);
 }
 
+TEST(render_dynamic_scale_finds_a_hidden_gpu_wait) {
+    // A driver that holds the CPU for the GPU before present (an Adreno 650 under the reflection
+    // cube): 30 ms of GPU at full size, 1 ms in present. The trial step helps: the scale goes down
+    // to what keeps 60 fps (0.7 or less), as for frames that wait in present.
+    render::DynamicScale d;
+    d.reset(1.0f, 60);
+    for (double t = 0; t < 120000;) {
+        const double busy = std::max(30.0 * d.scale() * d.scale(), 4.0);
+        const double frame = std::ceil(busy / (1000.0 / 60) - 1e-9) * (1000.0 / 60);
+        d.frame(frame, 1.0);
+        t += frame;
+    }
+    CHECK(d.scale() <= 0.76f);
+    // Truly the CPU's (30 ms, 5 ms of GPU, 1 ms in present): each trial is undone, a minute apart.
+    d.reset(0.85f, 60);
+    int smaller = 0;
+    for (double t = 0, last = 0; t < 120000;) {
+        const double frame = 2 * (1000.0 / 60);
+        d.frame(frame, 1.0);
+        t += frame;
+        if (t - last >= 1000) last = t, smaller += d.scale() < 0.85f;
+    }
+    CHECK(near(d.scale(), 0.85f));
+    CHECK(smaller <= 3);
+}
+
 TEST(render_dynamic_scale_is_calm) {
     // A GPU right at the edge: 17.5 ms at 70% would miss a 60 Hz refresh every frame, 14.8 ms at
     // 65% never does. The scale steps down to 65% and stays there: the odd probe of 70% is undone

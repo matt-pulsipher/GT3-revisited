@@ -17,7 +17,11 @@
 // Pixel 10 took 25 s). A late frame counts as a miss only if the next one does not make up for
 // it: with the frame rate capped below the display's (Pixels hold games to 60 fps on their
 // 120 Hz screens), frame times wobble around the target, 22 ms then 11 ms, while the average
-// stays on it; a frame really shown a refresh late is not followed by a short one.
+// stays on it; a frame really shown a refresh late is not followed by a short one. Slow frames that
+// do not wait in present are tried for a second at the size that would keep the target were they
+// the GPU's, once a minute: some drivers hold the CPU for the GPU before present (frames that look
+// the CPU's). If the smaller picture is faster they count as the GPU's for the next minute, else the
+// size is put back.
 
 namespace gt3r::render {
 
@@ -47,6 +51,13 @@ private:
     int ceiling_windows_ = 0;                // ...this many windows have passed
     bool probed_ = false;                    // the last change was a step up
     bool quick_ = true;                      // since the start or a load: no failed step up or step down
+    // Slow frames that do not wait in present: a trial step down tells whether the GPU's (it helps).
+    static constexpr int kTrialWindows = 60;
+    bool trial_ = false;                     // the last change was a trial step down
+    double trial_avg_ = 0;                   // the second before it
+    float before_trial_ = 1;
+    int cpu_windows_ = 0;                    // a trial did not help: none for this many windows
+    int gpu_windows_ = 0;                    // a trial helped: slow frames are the GPU's for this many
     int settle_ = 0;                         // windows not judged after a load or pause
 };
 
