@@ -1105,6 +1105,35 @@ private:
                    a->config().set("audio", "surround_cue", v ? "on" : "off");
                    a->save_config();
                });
+        {
+            const auto interp = au.voices().interpolation();
+            const int idx = interp == VoiceMixer::Interpolation::Cubic ? 1
+                            : interp == VoiceMixer::Interpolation::Sinc ? 2
+                                                                        : 0;
+            choice("Sound interpolation",
+                   "How sound samples are resampled to 48 kHz. Original is the console's soft Gaussian filter; "
+                   "Cubic is sharper; High uses a band-limited sinc filter for clear highs without pitch-up aliasing.",
+                   {"Original (PS2 Gaussian)", "Cubic", "High (band-limited sinc)"}, idx, [a](int i) {
+                       static constexpr VoiceMixer::Interpolation kModes[] = {
+                           VoiceMixer::Interpolation::Gaussian, VoiceMixer::Interpolation::Cubic,
+                           VoiceMixer::Interpolation::Sinc};
+                       static constexpr const char* kNames[] = {"original", "cubic", "sinc"};
+                       const int pick = std::clamp(i, 0, 2);
+                       a->audio().voices().set_interpolation(kModes[pick]);
+                       a->config().set("audio", "interpolation", kNames[pick]);
+                       a->save_config();
+                   });
+            const bool unlimited = au.voices().voice_limit() == 0;
+            choice("Voice limit",
+                   "How many voices can sound at once. Original matches the console's 46-voice cap, cutting quieter "
+                   "sounds in busy packs. Unlimited removes the cap so engines, tyres and effects never drop out.",
+                   {"Original (46 voices)", "Unlimited"}, unlimited ? 1 : 0, [a](int i) {
+                       const bool on = i == 1;
+                       a->audio().voices().set_voice_limit(on ? 0 : VoiceMixer::kVoices);
+                       a->config().set("audio", "voice_limit", on ? "unlimited" : "original");
+                       a->save_config();
+                   });
+        }
         if (!au.ok()) info("Audio device", "Not available", "No audio output device was found.");
         // Ours ([music] next_race; race/race_audio.h RaceMusic::set_first_song).
         const bool same = race::same_song_next_race(app.config().get("music", "next_race").value_or(""));

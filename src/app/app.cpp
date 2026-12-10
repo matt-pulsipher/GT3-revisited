@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -325,6 +326,18 @@ bool App::init(int argc, char** argv) {
     if (auto vol = config_.get("audio", "music_volume")) audio_->set_music_volume(std::strtof(vol->c_str(), nullptr));
     if (auto vol = config_.get("audio", "sfx_volume")) audio_->set_sfx_volume(std::strtof(vol->c_str(), nullptr));
     if (auto v = config_.get("audio", "surround_cue")) audio_->voices().set_surround_cue(*v == "on");
+    if (auto v = config_.get("audio", "interpolation")) {
+        const std::string s = to_lower(*v);
+        audio_->voices().set_interpolation(s == "sinc"    ? VoiceMixer::Interpolation::Sinc
+                                           : s == "cubic" ? VoiceMixer::Interpolation::Cubic
+                                                          : VoiceMixer::Interpolation::Gaussian);
+    }
+    if (auto v = config_.get("audio", "voice_limit")) {
+        const std::string s = to_lower(*v);
+        if (s == "unlimited" || s == "0") audio_->voices().set_voice_limit(0);
+        else if (s == "original" || s.empty()) audio_->voices().set_voice_limit(VoiceMixer::kVoices);
+        else if (const int n = std::atoi(s.c_str()); n > 0) audio_->voices().set_voice_limit(n);
+    }
     dialog_mutex_ = SDL_CreateMutex();
 
     std::string disc_path, browse, screen;
