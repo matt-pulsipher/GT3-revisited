@@ -1755,6 +1755,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         Mat4 world;
         float dist;
         int copies = 0, cells = 0; // a DrawItem::spin_turn item's turned copies (instances)
+        bool prepass = false;      // its opaque passes go into the depth pre-pass (DrawItem::depth_prepass)
     };
     std::vector<Visible> vis;
     stats_ = {};
@@ -1770,6 +1771,20 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             continue;
         }
         const int lod = item_lod(item, opt);
+        // DrawItem::depth_prepass: where nothing of the mesh lies beyond GT3's far plane (model.frag
+        // drops those fragments; the pre-pass's no_color.frag would write their depth).
+        auto prepass_ok = [&](const DrawItem& it, const Placed& m) {
+            if (!it.depth_prepass || !it.model_order || it.alpha < 1.0f || it.fade < 1.0f || it.wheel_blur ||
+                it.half_samples || it.spin_turn != 0 || it.background || it.helper || (guard_on_ && it.guard_band) ||
+                which == Items::SpinMask)
+                return false;
+            const float far = item_far(it, opt);
+            if (far <= 0) return true;
+            if (clip_scale(it) != 1.0f) return false;
+            const Vec3 c = m.center;
+            const float w = view_proj.at(3, 0) * c.x + view_proj.at(3, 1) * c.y + view_proj.at(3, 2) * c.z + view_proj.at(3, 3);
+            return w + m.radius < far;
+        };
         for_each_mesh(item, [&](size_t mi) {
             const GpuModel::MeshInfo& mesh = model->meshes()[mi];
             if (lod >= 0 && mesh.lod != lod) return;
@@ -1781,6 +1796,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             ++stats_.meshes_drawn;
             if (item.spin_turn == 0 || !ctx_.spin_copies()) {
                 vis.push_back({&item, &mesh, m.world, m.dist});
+                vis.back().prepass = prepass_ok(item, m);
                 return;
             }
             // A spinning modelled rim: copies turned about the item's x axis, as many as its size on
@@ -1965,6 +1981,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             const CullMode cull = key.cull;
             key = PipelineKey{};
             key.cull = cull, key.depth_write = false, key.spin_copy = key.spin_mask = true;
+        }
+        if (half == 5) { // the depth pre-pass (DrawItem::depth_prepass)
+            const CullMode cull = key.cull;
+            key = PipelineKey{};
+            key.cull = cull, key.depth_write = true, key.depth_only = key.prepass = true;
         }
         if (!bind(key)) return;
         use_mesh(v, false);
@@ -2221,6 +2242,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         constexpr u32 kReflection = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit;
         return (p.flags & kReflection) == kReflection && p.under_ref >= 0 && p.under_alpha > 0;
     };
+    // DrawItem::model_order: every pass of the item in model order, at its place in the list.
+    auto model_order = [](const Visible& v) { return v.item->model_order && v.item->alpha >= 1.0f; };
     bool solid = opt.wire != WireMode::Only;
 
     // Background (sky, backdrop): everything in model order, no depth writes.
@@ -2229,7 +2252,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             for (const scene::Primitive& p : v.mesh->primitives) draw_prim(v, p);
     auto draw_blended = [&](const Visible& v) {
         for (const scene::Primitive& p : v.mesh->primitives)
-            if (prim_blended(p) || v.item->alpha < 1.0f)
+            if ((prim_blended(p) || v.item->alpha < 1.0f) && !model_order(v))
                 draw_prim(v, p, v.item->alpha < 1.0f ? 0 : split(p) ? 2 : hole_split(p) ? 4 : 0);
     };
     // Opaque and alpha-tested, item by item; an in-order item's blended primitives follow its
@@ -2264,11 +2287,41 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         const DrawItem* b = vis[i].item;
         return a == b || (a->in_order && b->in_order && b->in_order_join);
     };
+    // DrawItem::depth_prepass: the items' opaque passes, depth only, nearest item first (the list
+    // has them far to near), before the first model_order item.
+    auto depth_prepass = [&] {
+        constexpr u32 kSkip = scene::kAlphaTest | scene::kDestAlphaTest | scene::kNoDepthWrite | scene::kCoplanarOverlay |
+                              scene::kGlass | scene::kAlphaFailBlend;
+        for (size_t i = vis.size(); i-- > 0;) {
+            const Visible& v = vis[i];
+            if (!v.prepass || v.copies > 0 || !model_order(v)) continue;
+            for (const scene::Primitive& p : v.mesh->primitives)
+                if (!prim_blended(p) && !(p.flags & kSkip) && !hole_split(p)) draw_prim(v, p, 5);
+        }
+    };
+    bool prepassed = !solid;
+    size_t prepass_at = vis.size(); // (DrawOptions::prepass_first: the entry it comes before)
+    if (opt.prepass_first) {
+        prepass_at = 0;
+        for (size_t i = 0; i < vis.size(); ++i)
+            if (vis[i].item->depth_reset && vis[i].item->in_order && !vis[i].item->background) prepass_at = i + 1;
+    }
     size_t run = 0; // first entry of the current item (or joined items)
     for (size_t i = 0; i < vis.size(); ++i) {
         const Visible& v = vis[i];
         if (i > 0 && !same_run(i)) run = i;
+        if (!prepassed && i >= prepass_at) prepassed = true, depth_prepass();
         if (v.item->background || !(solid || v.item->helper)) continue;
+        if (model_order(v)) {
+            if (!prepassed) prepassed = true, depth_prepass();
+            for (const scene::Primitive& p : v.mesh->primitives) {
+                if (!prim_blended(p)) draw_prim(v, p);
+                else if (split(p)) draw_prim(v, p, 1), draw_prim(v, p, 2);
+                else if (hole_split(p)) draw_prim(v, p, 3), draw_prim(v, p, 4);
+                else draw_prim(v, p);
+            }
+            continue;
+        }
         for (const scene::Primitive& p : v.mesh->primitives) {
             if (v.item->alpha < 1.0f) continue;
             if (!prim_blended(p)) draw_prim(v, p);
@@ -2283,7 +2336,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     // The other blended primitives: model order, or back to front by mesh distance.
     std::vector<const Visible*> blended;
     for (const Visible& v : vis)
-        if (!v.item->background && !v.item->in_order && (solid || v.item->helper))
+        if (!v.item->background && !v.item->in_order && !model_order(v) && (solid || v.item->helper))
             for (const scene::Primitive& p : v.mesh->primitives)
                 if (prim_blended(p) || v.item->alpha < 1.0f) {
                     blended.push_back(&v);

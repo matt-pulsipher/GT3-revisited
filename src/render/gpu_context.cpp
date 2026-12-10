@@ -511,6 +511,12 @@ std::vector<PipelineKey> warm_keys() {
             k.cull = c, k.coverage = coverage, k.depth_only = true;
             keys.push_back(k);
         }
+    // The cars' depth pre-pass (DrawItem::depth_prepass).
+    for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
+        PipelineKey k;
+        k.cull = c, k.depth_write = true, k.depth_only = k.prepass = true;
+        keys.push_back(k);
+    }
     // The depth reset after the course backdrop (DrawItem::depth_reset).
     PipelineKey reset;
     reset.cull = CullMode::None, reset.depth_write = false, reset.depth_reset = true;
@@ -595,11 +601,11 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
              "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, gs filter %d, resample %d, "
-             "single %d, clipped %d, depth bias %d, half samples %d",
+             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
              int(key.fx), int(key.plain), int(key.gs_filter), int(key.resample), int(key.single), int(key.clipped),
-             int(key.depth_bias), int(key.half_samples));
+             int(key.depth_bias), int(key.half_samples), int(key.prepass));
     std::lock_guard lock(pipelines_mutex_);
     auto [it, added] = pipelines_.emplace(key, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
@@ -736,7 +742,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
 
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = key.clipped ? vs_clipped_ : key.spin_copy ? vs_copy_ : vs_;
-    info.fragment_shader = key.depth_reset ? fs_no_color_
+    info.fragment_shader = key.depth_reset || key.prepass ? fs_no_color_
                            : key.spin_copy ? fs_copy_
                            : key.resample  ? fs_resample_
                            : key.half_samples ? fs_half_
@@ -755,7 +761,12 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                                                                             : SDL_GPU_CULLMODE_FRONT;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     info.rasterizer_state.enable_depth_clip = true;
-    if (key.depth_bias) {
+    if (key.prepass) {
+        // Away from the eye on the reversed depth: the item's own passes compute their depth in
+        // other pipelines, which may round it differently.
+        info.rasterizer_state.enable_depth_bias = true;
+        info.rasterizer_state.depth_bias_constant_factor = depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT ? -16.0f : -2.0f;
+    } else if (key.depth_bias) {
         // Towards the eye on the reversed depth. A float buffer's unit is 2^-23 of the face's
         // depth: 64 of them are about 0.5 mm at 60 m, more than the faces' differences and well
         // under GT3's Z step there (~3 mm). The fixed-point fallbacks' unit is absolute and larger.
