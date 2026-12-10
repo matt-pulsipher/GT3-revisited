@@ -360,9 +360,13 @@ private:
         bool cycle;
     };
     u32 stage(const void* data, u32 size);
+    void flush_if_full(size_t incoming);
+    // Flush staged uploads before a single transfer buffer grows unboundedly (e.g. multi-2K/4K
+    // mod car textures), while still batching normal models into one submit.
+    static constexpr size_t kFlushBytes = 32u << 20;
     SDL_GPUDevice* device_;
     std::vector<Pending> pending_;
-    // Every upload's data, copied into a single transfer buffer at submit(): SDL's Vulkan
+    // Staged upload data copied into a single transfer buffer per submit(): SDL's Vulkan
     // backend gives each transfer buffer its own device memory allocation.
     std::vector<u8> staging_;
 };

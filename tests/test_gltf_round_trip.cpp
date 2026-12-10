@@ -731,3 +731,132 @@ TEST(gltf_color_animations_round_trip) {
     }
     CHECK(threw);
 }
+
+TEST(gltf_merges_primitives_and_optimizes_cache) {
+    // Plain external .glb (no extras.gt3r): a 20x20 grid (800 triangles) split into 4 interleaved
+    // primitives across 2 opaque materials (paint, trim) in scrambled triangle order, plus 1 blended
+    // glass primitive. load_glb must merge same-state opaque primitives, preserve blended order,
+    // keep exact triangle counts, and improve 32-entry post-transform vertex cache locality.
+    constexpr int kN = 20;
+    std::vector<float> pos;
+    for (int y = 0; y <= kN; ++y)
+        for (int x = 0; x <= kN; ++x) {
+            pos.push_back(float(x) * 0.1f);
+            pos.push_back(0.0f);
+            pos.push_back(float(y) * 0.1f);
+        }
+    std::vector<u32> grid_tris;
+    for (int y = 0; y < kN; ++y)
+        for (int x = 0; x < kN; ++x) {
+            const u32 a = u32(y * (kN + 1) + x), b = a + 1, c = a + u32(kN + 1), d = c + 1;
+            grid_tris.insert(grid_tris.end(), {a, c, b, b, c, d});
+        }
+    // Scramble triangle order across the grid to create poor initial cache locality.
+    const size_t ntris = grid_tris.size() / 3;
+    std::vector<u32> scrambled(grid_tris.size());
+    for (size_t t = 0; t < ntris; ++t) {
+        const size_t src = (t * 257) % ntris; // gcd(257, 800) == 1
+        for (int k = 0; k < 3; ++k) scrambled[3 * t + k] = grid_tris[3 * src + k];
+    }
+    auto acmr32 = [](const u32* idx, size_t count) {
+        std::vector<u32> cache;
+        size_t misses = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const u32 v = idx[i];
+            auto it = std::find(cache.begin(), cache.end(), v);
+            if (it == cache.end()) {
+                ++misses;
+                cache.insert(cache.begin(), v);
+                if (cache.size() > 32) cache.pop_back();
+            } else {
+                cache.erase(it);
+                cache.insert(cache.begin(), v);
+            }
+        }
+        return double(misses) / double(count / 3);
+    };
+    const double raw_acmr = acmr32(scrambled.data(), scrambled.size());
+
+    // Split scrambled triangles into 4 chunks (2 paint + 2 trim, interleaved), plus 1 glass quad.
+    std::vector<u32> c0(scrambled.begin(), scrambled.begin() + 600);
+    std::vector<u32> c1(scrambled.begin() + 600, scrambled.begin() + 1200);
+    std::vector<u32> c2(scrambled.begin() + 1200, scrambled.begin() + 1800);
+    std::vector<u32> c3(scrambled.begin() + 1800, scrambled.end());
+    std::vector<u32> glass{0, 1, 2, 1, 3, 2};
+
+    Bytes bin;
+    auto add_view = [&](const void* data, size_t bytes) {
+        while (bin.size() & 3) bin.push_back(0);
+        const size_t off = bin.size();
+        const auto* p = static_cast<const u8*>(data);
+        bin.insert(bin.end(), p, p + bytes);
+        return std::pair<size_t, size_t>{off, bytes};
+    };
+    const auto vpos = add_view(pos.data(), pos.size() * sizeof(float));
+    const auto vc0 = add_view(c0.data(), c0.size() * sizeof(u32));
+    const auto vc1 = add_view(c1.data(), c1.size() * sizeof(u32));
+    const auto vc2 = add_view(c2.data(), c2.size() * sizeof(u32));
+    const auto vc3 = add_view(c3.data(), c3.size() * sizeof(u32));
+    const auto vg = add_view(glass.data(), glass.size() * sizeof(u32));
+    while (bin.size() & 3) bin.push_back(0);
+
+    char jbuf[4096];
+    std::snprintf(
+        jbuf, sizeof jbuf,
+        "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+        "\"nodes\":[{\"mesh\":0}],"
+        "\"materials\":["
+        "{\"name\":\"body_paint\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.1,0.1,1]}},"
+        "{\"name\":\"trim_black\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.1,0.1,0.1,1]}},"
+        "{\"name\":\"window_glass\",\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.2,0.2,0.2,0.4]}}],"
+        "\"meshes\":[{\"primitives\":["
+        "{\"attributes\":{\"POSITION\":0},\"indices\":1,\"material\":0},"
+        "{\"attributes\":{\"POSITION\":0},\"indices\":2,\"material\":1},"
+        "{\"attributes\":{\"POSITION\":0},\"indices\":3,\"material\":0},"
+        "{\"attributes\":{\"POSITION\":0},\"indices\":4,\"material\":1},"
+        "{\"attributes\":{\"POSITION\":0},\"indices\":5,\"material\":2}]}],"
+        "\"accessors\":["
+        "{\"bufferView\":0,\"componentType\":5126,\"count\":%zu,\"type\":\"VEC3\"},"
+        "{\"bufferView\":1,\"componentType\":5125,\"count\":%zu,\"type\":\"SCALAR\"},"
+        "{\"bufferView\":2,\"componentType\":5125,\"count\":%zu,\"type\":\"SCALAR\"},"
+        "{\"bufferView\":3,\"componentType\":5125,\"count\":%zu,\"type\":\"SCALAR\"},"
+        "{\"bufferView\":4,\"componentType\":5125,\"count\":%zu,\"type\":\"SCALAR\"},"
+        "{\"bufferView\":5,\"componentType\":5125,\"count\":%zu,\"type\":\"SCALAR\"}],"
+        "\"bufferViews\":["
+        "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu},"
+        "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu},"
+        "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu},"
+        "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu},"
+        "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu},"
+        "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu}],"
+        "\"buffers\":[{\"byteLength\":%zu}]}",
+        pos.size() / 3, c0.size(), c1.size(), c2.size(), c3.size(), glass.size(), vpos.first, vpos.second, vc0.first,
+        vc0.second, vc1.first, vc1.second, vc2.first, vc2.second, vc3.first, vc3.second, vg.first, vg.second, bin.size());
+    std::string jstr(jbuf);
+    while (jstr.size() & 3) jstr.push_back(' ');
+    Bytes glb;
+    auto push32 = [&](u32 v) {
+        u8 b[4];
+        std::memcpy(b, &v, 4);
+        glb.insert(glb.end(), b, b + 4);
+    };
+    const u32 total = u32(12 + 8 + jstr.size() + 8 + bin.size());
+    push32(0x46546C67u), push32(2), push32(total);
+    push32(u32(jstr.size())), push32(0x4E4F534Au);
+    glb.insert(glb.end(), jstr.begin(), jstr.end());
+    push32(u32(bin.size())), push32(0x004E4942u);
+    glb.insert(glb.end(), bin.begin(), bin.end());
+
+    const scene::Model m = load_glb(glb);
+    CHECK(m.meshes.size() == 2); // body + body_env
+    const scene::Mesh& body = m.meshes[0];
+    // 4 interleaved opaque primitives merged into 2 (paint + trim), plus 1 blended glass primitive at the end.
+    CHECK(body.primitives.size() == 3);
+    CHECK(body.indices.size() == grid_tris.size() + glass.size());
+    CHECK((body.primitives[2].flags & scene::kAlphaBlend) != 0);
+    // Env mesh merged paint chunks into 1 paint env primitive + 1 glass env primitive.
+    CHECK(m.meshes[1].primitives.size() == 2);
+    // Forsyth cache optimization should substantially lower ACMR on the merged 400-tri paint primitive.
+    const double opt_acmr = acmr32(body.indices.data() + body.primitives[0].first_index, body.primitives[0].index_count);
+    CHECK(opt_acmr < raw_acmr * 0.75);
+}

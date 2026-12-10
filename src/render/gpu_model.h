@@ -25,7 +25,8 @@ class GpuModel {
 public:
     // `keep_geometry`: also keep the vertices and indices on the CPU (geometry()), for the
     // triangles GT3 clips at the guard band (DrawItem::guard_band).
-    GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometry = false);
+    // `wireframe`: also build a unique-edge line index list per mesh (ModelViewer wireframe).
+    GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometry = false, bool wireframe = false);
     // A model whose geometry changes (update_geometry), drawn with `textures`' textures (shared:
     // that model must outlive this one; texture indices are its). Empty until the first update.
     GpuModel(GpuContext& ctx, const GpuModel& textures);
@@ -102,6 +103,9 @@ public:
     const std::vector<TextureInfo>& textures() const { return texture_source_ ? texture_source_->textures_ : textures_; }
     SDL_GPUBuffer* vertex_buffer() const { return vertices_; }
     SDL_GPUBuffer* index_buffer() const { return indices_; }
+    SDL_GPUIndexElementSize index_element_size() const {
+        return index16_ ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT;
+    }
 
 private:
     // The constructor's GPU part (deferred on a thread with a DeferredUploads installed).
@@ -130,6 +134,7 @@ private:
     const GpuModel* texture_source_ = nullptr; // the model whose textures this one draws with
     u32 vertex_capacity_ = 0, index_capacity_ = 0; // update_geometry's buffers (bytes)
     size_t vertex_count_ = 0;
+    bool index16_ = false; // indices_ holds u16 (when every mesh's local vertex count <= 65535)
     // The updates' transfer buffer, kept between them (mapped with cycling: one an upload still
     // reads is set aside, so after a few frames none is created). A new one per update allocated
     // device memory every frame, ~7% of a Hiby R4's frame on Trial Mountain.

@@ -1895,7 +1895,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             SDL_GPUBufferBinding vb{model->vertex_buffer(), 0};
             SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
             SDL_GPUBufferBinding ib{model->index_buffer(), 0};
-            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_BindGPUIndexBuffer(pass, &ib, model->index_element_size());
             bound_model = model;
         }
         if (pushed == &v && pushed_lines == lines) return;
@@ -1989,6 +1989,21 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         if (!bind(key)) return;
         use_mesh(v, false);
+        if (half == 5) {
+            // Depth pre-pass uses fs_no_color_ (no samplers, no fragment uniforms): skip all
+            // material/lighting setup so consecutive opaque primitives coalesce into one draw call.
+            const u32 first = v.mesh->index_offset + p.first_index;
+            const u32 instances = u32(std::max(v.copies, 1));
+            if (pending.count > 0 && pending.first + pending.count == first &&
+                pending.vertex_offset == v.mesh->vertex_offset && pending.instances == instances)
+                pending.count += p.index_count;
+            else {
+                flush();
+                pending = {first, p.index_count, v.mesh->vertex_offset, instances};
+            }
+            stats_.triangles += p.index_count / 3 * instances;
+            return;
+        }
         const GpuModel* model = v.item->model;
         SDL_GPUTextureSamplerBinding sb{ctx_.white_texture(), ctx_.sampler(false, false)};
         bool textured = false;

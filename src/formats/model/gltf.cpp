@@ -88,6 +88,36 @@ struct Glb {
             return 0;
         }
         u32 index(size_t i) const { return u32(get(i, 0)); }
+        void read_float3(size_t i, float out[3]) const {
+            if (ctype == 5126) {
+                std::memcpy(out, base + i * stride, 12);
+                return;
+            }
+            out[0] = get(i, 0), out[1] = get(i, 1), out[2] = get(i, 2);
+        }
+        void read_float2(size_t i, float out[2]) const {
+            if (ctype == 5126) {
+                std::memcpy(out, base + i * stride, 8);
+                return;
+            }
+            out[0] = get(i, 0), out[1] = get(i, 1);
+        }
+        void read_indices(std::vector<u32>& out) const {
+            out.resize(count);
+            if (ctype == 5123 && stride == 2) {
+                for (size_t i = 0; i < count; ++i) {
+                    u16 v;
+                    std::memcpy(&v, base + i * 2, 2);
+                    out[i] = v;
+                }
+            } else if (ctype == 5125 && stride == 4) {
+                std::memcpy(out.data(), base, count * 4);
+            } else if (ctype == 5121 && stride == 1) {
+                for (size_t i = 0; i < count; ++i) out[i] = base[i];
+            } else {
+                for (size_t i = 0; i < count; ++i) out[i] = index(i);
+            }
+        }
     };
 
     // A size or offset from the document: whole, non-negative and at most `max` (the file
@@ -329,6 +359,264 @@ void apply_livery(scene::Model& m, scene::Mesh& body, const std::vector<LiveryPa
     }
 }
 
+bool same_material(const scene::Material& a, const scene::Material& b) {
+    return a.valid == b.valid && a.specular_local == b.specular_local && a.shininess == b.shininess && a.scale == b.scale &&
+           std::memcmp(a.ambient, b.ambient, sizeof(a.ambient)) == 0 && std::memcmp(a.diffuse, b.diffuse, sizeof(a.diffuse)) == 0 &&
+           std::memcmp(a.specular, b.specular, sizeof(a.specular)) == 0 && std::memcmp(a.emission, b.emission, sizeof(a.emission)) == 0 &&
+           std::memcmp(a.lamp_emission, b.lamp_emission, sizeof(a.lamp_emission)) == 0;
+}
+
+bool same_primitive_state(const scene::Primitive& a, const scene::Primitive& b) {
+    return a.texture == b.texture && a.flags == b.flags && a.alpha_ref == b.alpha_ref && a.env_rows == b.env_rows &&
+           a.env_kind == b.env_kind && a.env_point == b.env_point && a.under_ref == b.under_ref && a.under_alpha == b.under_alpha &&
+           a.fog_own == b.fog_own && a.recipe == b.recipe && same_material(a.material, b.material) &&
+           std::memcmp(a.env_c0, b.env_c0, sizeof(a.env_c0)) == 0 && std::memcmp(a.env_c1, b.env_c1, sizeof(a.env_c1)) == 0 &&
+           std::memcmp(a.env_point_pos, b.env_point_pos, sizeof(a.env_point_pos)) == 0 &&
+           std::memcmp(a.env_alpha, b.env_alpha, sizeof(a.env_alpha)) == 0 &&
+           std::memcmp(a.uv_region, b.uv_region, sizeof(a.uv_region)) == 0 &&
+           std::memcmp(a.fog_rgb, b.fog_rgb, sizeof(a.fog_rgb)) == 0;
+}
+
+// Merges opaque primitives (or all additive primitives when `all_additive`) that share identical
+// draw state into contiguous index runs, reducing draw calls and uniform uploads on multi-part
+// mod exports without changing any rendered pixel. Blended primitives keep their exact order.
+void merge_mesh_primitives(scene::Mesh& mesh, bool all_additive) {
+    if (mesh.primitives.size() <= 1) return;
+    constexpr u32 kBlended = scene::kAlphaBlend | scene::kAdditive | scene::kMultiplyDest | scene::kAlphaOnly | scene::kDepthOnly;
+    std::vector<scene::Primitive> merged;
+    std::vector<std::vector<size_t>> groups;
+    std::vector<size_t> blended;
+    for (size_t i = 0; i < mesh.primitives.size(); ++i) {
+        const scene::Primitive& p = mesh.primitives[i];
+        if (!all_additive && (p.flags & kBlended)) {
+            blended.push_back(i);
+            continue;
+        }
+        size_t g = 0;
+        for (; g < merged.size(); ++g)
+            if (same_primitive_state(merged[g], p)) break;
+        if (g == merged.size()) {
+            merged.push_back(p);
+            groups.emplace_back();
+        }
+        groups[g].push_back(i);
+    }
+    const size_t new_count = merged.size() + blended.size();
+    if (new_count == mesh.primitives.size()) return;
+
+    std::vector<u32> new_indices;
+    new_indices.reserve(mesh.indices.size());
+    std::vector<scene::Primitive> out_prims;
+    out_prims.reserve(new_count);
+    for (size_t g = 0; g < merged.size(); ++g) {
+        scene::Primitive dst = merged[g];
+        dst.first_index = u32(new_indices.size());
+        for (size_t pi : groups[g]) {
+            const scene::Primitive& src = mesh.primitives[pi];
+            new_indices.insert(new_indices.end(), mesh.indices.begin() + ptrdiff_t(src.first_index),
+                               mesh.indices.begin() + ptrdiff_t(src.first_index + src.index_count));
+        }
+        dst.index_count = u32(new_indices.size()) - dst.first_index;
+        out_prims.push_back(dst);
+    }
+    for (size_t pi : blended) {
+        scene::Primitive dst = mesh.primitives[pi];
+        dst.first_index = u32(new_indices.size());
+        new_indices.insert(new_indices.end(), mesh.indices.begin() + ptrdiff_t(mesh.primitives[pi].first_index),
+                           mesh.indices.begin() + ptrdiff_t(mesh.primitives[pi].first_index + mesh.primitives[pi].index_count));
+        out_prims.push_back(dst);
+    }
+    mesh.indices = std::move(new_indices);
+    mesh.primitives = std::move(out_prims);
+}
+
+struct CacheOptScratch {
+    std::vector<u32> live, adj_off, adj, used, out;
+    std::vector<s8> cache_pos;
+    std::vector<float> vscore, tscore;
+    std::vector<u8> emitted;
+};
+
+// Tom Forsyth's linear-speed post-transform vertex cache optimizer (32-entry LRU cache) on a
+// triangle list `tri_indices` referencing vertices in `0..vertex_count - 1`.
+void optimize_primitive_cache(u32* tri_indices, u32 index_count, u32 vertex_count, CacheOptScratch& sc) {
+    const u32 tri_count = index_count / 3;
+    if (tri_count < 256 || vertex_count == 0) return;
+
+    constexpr int kCacheSize = 32;
+    struct Tables {
+        float cache[kCacheSize];
+        float valence[33];
+        Tables() {
+            for (int i = 0; i < kCacheSize; ++i) {
+                if (i < 3) cache[i] = 0.75f;
+                else {
+                    const float s = 1.0f - float(i - 3) / float(kCacheSize - 3);
+                    cache[i] = std::pow(s, 1.5f);
+                }
+            }
+            valence[0] = 0.0f;
+            for (int i = 1; i <= 32; ++i) valence[i] = 2.0f * std::pow(float(i), -0.5f);
+        }
+    };
+    static const Tables kTab;
+    auto vertex_score = [](int cache_pos, u32 live) -> float {
+        if (live == 0) return -1.0f;
+        float s = cache_pos >= 0 && cache_pos < kCacheSize ? kTab.cache[cache_pos] : 0.0f;
+        s += live <= 32 ? kTab.valence[live] : 2.0f * std::pow(float(live), -0.5f);
+        return s;
+    };
+
+    if (sc.live.size() < vertex_count) {
+        sc.live.assign(vertex_count, 0);
+        sc.adj_off.resize(vertex_count, 0);
+        sc.cache_pos.assign(vertex_count, -1);
+        sc.vscore.resize(vertex_count, -1.0f);
+    }
+    u32* live = sc.live.data();
+    u32* adj_off = sc.adj_off.data();
+    s8* cache_pos = sc.cache_pos.data();
+    float* vscore = sc.vscore.data();
+
+    sc.used.clear();
+    for (u32 i = 0; i < tri_count * 3; ++i) {
+        const u32 v = tri_indices[i];
+        if (live[v]++ == 0) sc.used.push_back(v);
+    }
+    u32 total_adj = 0;
+    for (u32 v : sc.used) {
+        adj_off[v] = total_adj;
+        total_adj += live[v];
+        live[v] = 0; // reuse live[] as fill cursor
+    }
+    sc.adj.resize(total_adj);
+    u32* adj = sc.adj.data();
+    for (u32 t = 0; t < tri_count; ++t) {
+        const u32 v0 = tri_indices[3 * t], v1 = tri_indices[3 * t + 1], v2 = tri_indices[3 * t + 2];
+        adj[adj_off[v0] + live[v0]++] = t;
+        adj[adj_off[v1] + live[v1]++] = t;
+        adj[adj_off[v2] + live[v2]++] = t;
+    }
+
+    for (u32 v : sc.used) vscore[v] = vertex_score(-1, live[v]);
+
+    sc.tscore.resize(tri_count);
+    float* tscore = sc.tscore.data();
+    u32 best_t = 0;
+    float best_s = -1.0f;
+    for (u32 t = 0; t < tri_count; ++t) {
+        const float s = vscore[tri_indices[3 * t]] + vscore[tri_indices[3 * t + 1]] + vscore[tri_indices[3 * t + 2]];
+        tscore[t] = s;
+        if (s > best_s) best_s = s, best_t = t;
+    }
+
+    sc.emitted.assign(tri_count, 0);
+    u8* emitted = sc.emitted.data();
+    sc.out.resize(tri_count * 3);
+    u32* out = sc.out.data();
+    u32 cache[kCacheSize + 3];
+    int cache_len = 0;
+    u32 scan = 0;
+
+    for (u32 out_t = 0; out_t < tri_count; ++out_t) {
+        if (best_s < 0.0f) {
+            while (scan < tri_count && emitted[scan]) ++scan;
+            if (scan >= tri_count) break;
+            best_t = scan;
+        }
+        const u32 t = best_t;
+        emitted[t] = 1;
+        const u32 v0 = tri_indices[3 * t], v1 = tri_indices[3 * t + 1], v2 = tri_indices[3 * t + 2];
+        out[3 * out_t + 0] = v0;
+        out[3 * out_t + 1] = v1;
+        out[3 * out_t + 2] = v2;
+
+        const u32 tv[3] = {v0, v1, v2};
+        for (int k = 0; k < 3; ++k) {
+            const u32 v = tv[k];
+            // Swap-remove emitted triangle `t` from v's live adjacency list.
+            u32& cnt = live[v];
+            u32* list = adj + adj_off[v];
+            for (u32 ai = 0; ai < cnt; ++ai) {
+                if (list[ai] == t) {
+                    list[ai] = list[--cnt];
+                    break;
+                }
+            }
+            int pos = cache_pos[v];
+            if (pos < 0) pos = cache_len++;
+            for (int j = pos; j > 0; --j) {
+                cache[j] = cache[j - 1];
+                cache_pos[cache[j]] = s8(j);
+            }
+            cache[0] = v;
+            cache_pos[v] = 0;
+        }
+
+        best_s = -1.0f;
+        int write_pos = 0;
+        for (int j = 0; j < cache_len; ++j) {
+            const u32 v = cache[j];
+            const u32 cnt = live[v];
+            const bool evicted = j >= kCacheSize || cnt == 0;
+            if (evicted) {
+                cache_pos[v] = -1;
+            } else {
+                cache[write_pos] = v;
+                cache_pos[v] = s8(write_pos);
+                ++write_pos;
+            }
+            if (cnt == 0) {
+                vscore[v] = -1.0f;
+                continue;
+            }
+            const float ns = vertex_score(evicted ? -1 : cache_pos[v], cnt);
+            const float delta = ns - vscore[v];
+            vscore[v] = ns;
+            const u32* list = adj + adj_off[v];
+            if (evicted) {
+                if (delta != 0.0f)
+                    for (u32 ai = 0; ai < cnt; ++ai) tscore[list[ai]] += delta;
+            } else {
+                for (u32 ai = 0; ai < cnt; ++ai) {
+                    const u32 nt = list[ai];
+                    const float ts = (tscore[nt] += delta);
+                    if (ts > best_s) best_s = ts, best_t = nt;
+                }
+            }
+        }
+        cache_len = write_pos;
+    }
+    for (int j = 0; j < cache_len; ++j) cache_pos[cache[j]] = -1;
+    for (u32 v : sc.used) live[v] = 0;
+    std::memcpy(tri_indices, out, sc.out.size() * sizeof(u32));
+}
+
+// Optimizes triangle order for GPU post-transform vertex cache and remaps vertices in sequential
+// first-use order (improving mobile DRAM vertex-fetch locality and dropping unreferenced vertices).
+void optimize_mesh_locality(scene::Mesh& mesh) {
+    if (mesh.vertices.empty() || mesh.indices.size() < 3 * 256) return;
+    const u32 nv = u32(mesh.vertices.size());
+    CacheOptScratch sc;
+    for (const scene::Primitive& p : mesh.primitives) {
+        if (p.first_index + p.index_count <= mesh.indices.size())
+            optimize_primitive_cache(mesh.indices.data() + p.first_index, p.index_count, nv, sc);
+    }
+    std::vector<u32> remap(nv, ~u32(0));
+    std::vector<scene::Vertex> new_verts;
+    new_verts.reserve(nv);
+    for (u32& idx : mesh.indices) {
+        u32 r = remap[idx];
+        if (r == ~u32(0)) {
+            r = u32(new_verts.size());
+            remap[idx] = r;
+            new_verts.push_back(mesh.vertices[idx]);
+        }
+        idx = r;
+    }
+    mesh.vertices = std::move(new_verts);
+}
+
 scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, std::vector<LiveryPart>* parts) {
     const Glb g = parse_glb(d);
 
@@ -376,6 +664,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
     scene::Mesh body, env;
     body.name = "body";
     env.name = "body_env";
+    bool any_gt3r_extras = false;
     // One primitive per (material) run; vertices transformed into GT3 axes.
     auto add_primitive = [&](const Value& prim, const Mat4& world) {
         int mode = prim.has("mode") ? prim["mode"].integer() : 4;
@@ -389,10 +678,10 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (attrs.has("COLOR_0")) col = g.accessor(attrs["COLOR_0"].integer());
         std::vector<u32> idx;
         if (prim.has("indices")) {
-            Glb::Accessor ia = g.accessor(prim["indices"].integer());
-            for (size_t i = 0; i < ia.count; ++i) idx.push_back(ia.index(i));
+            g.accessor(prim["indices"].integer()).read_indices(idx);
         } else {
-            for (size_t i = 0; i < pos.count; ++i) idx.push_back(u32(i));
+            idx.resize(pos.count);
+            for (size_t i = 0; i < pos.count; ++i) idx[i] = u32(i);
         }
         for (u32 i : idx)
             if (i >= pos.count) throw FormatError("glTF: index out of range");
@@ -410,6 +699,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         scene::Primitive state;
         float texel_scale = 1;
         const bool ours = read_state(mat, state, &texel_scale);
+        any_gt3r_extras |= ours;
         int tex = pbr["baseColorTexture"].is_object() ? texture_for(pbr["baseColorTexture"]["index"].integer(), ours, texel_scale) : 0;
         float emissive[3] = {0, 0, 0};
         for (int k = 0; k < 3; ++k)
@@ -424,28 +714,36 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         Mat4 nm = world;
         nm.m[12] = nm.m[13] = nm.m[14] = 0;
         u32 first = u32(body.vertices.size());
+        body.vertices.resize(first + pos.count);
+        const u32 const_color = rgba8(base[0], base[1], base[2], base[3]);
+        const u32 const_plain = rgba8(1, 1, 1, base[3]);
+        if (parts) part.plain.resize(pos.count);
         for (size_t i = 0; i < pos.count; ++i) {
-            scene::Vertex v;
-            float p[3] = {pos.get(i, 0), pos.get(i, 1), pos.get(i, 2)}, q[3];
+            scene::Vertex& v = body.vertices[first + i];
+            float p[3], q[3];
+            pos.read_float3(i, p);
             world.point(p, q);
             v.pos[0] = -q[0], v.pos[1] = q[1], v.pos[2] = -q[2]; // glTF faces +Z; GT3 noses point to -Z
             if (nrm) {
-                float n[3] = {nrm->get(i, 0), nrm->get(i, 1), nrm->get(i, 2)}, m[3];
+                float n[3], m[3];
+                nrm->read_float3(i, n);
                 nm.dir(n, m);
                 float l = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
                 if (l > 0) v.normal[0] = -m[0] / l, v.normal[1] = m[1] / l, v.normal[2] = -m[2] / l;
             }
-            if (uv) v.uv[0] = uv->get(i, 0), v.uv[1] = uv->get(i, 1);
-            float c[4] = {base[0], base[1], base[2], base[3]};
-            if (col)
+            if (uv) uv->read_float2(i, v.uv);
+            if (col) {
+                float c[4] = {base[0], base[1], base[2], base[3]};
                 for (size_t k = 0; k < std::min<size_t>(col->comps, 4); ++k) c[k] *= col->get(i, k);
-            v.color = rgba8(c[0], c[1], c[2], c[3]);
-            body.vertices.push_back(v);
-            if (parts) {
-                float w[3] = {1, 1, 1};
-                if (col)
+                v.color = rgba8(c[0], c[1], c[2], c[3]);
+                if (parts) {
+                    float w[3] = {1, 1, 1};
                     for (size_t k = 0; k < std::min<size_t>(col->comps, 3); ++k) w[k] = col->get(i, k);
-                part.plain.push_back(rgba8(w[0], w[1], w[2], c[3]));
+                    part.plain[i] = rgba8(w[0], w[1], w[2], c[3]);
+                }
+            } else {
+                v.color = const_color;
+                if (parts) part.plain[i] = const_plain;
             }
         }
         if (!nrm) { // smooth normals from the faces
@@ -470,12 +768,19 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                     world.m[8] * (world.m[1] * world.m[6] - world.m[5] * world.m[2]);
         scene::Primitive p;
         p.first_index = u32(body.indices.size());
-        for (size_t t = 0; t + 2 < idx.size(); t += 3) {
-            u32 a = first + idx[t], b = first + idx[t + 1], c = first + idx[t + 2];
-            if (det < 0) std::swap(b, c);
-            body.indices.insert(body.indices.end(), {a, b, c});
+        const size_t tri_idx = (idx.size() / 3) * 3;
+        body.indices.resize(p.first_index + tri_idx);
+        u32* dst_idx = body.indices.data() + p.first_index;
+        if (det < 0) {
+            for (size_t t = 0; t < tri_idx; t += 3) {
+                dst_idx[t + 0] = first + idx[t + 0];
+                dst_idx[t + 1] = first + idx[t + 2];
+                dst_idx[t + 2] = first + idx[t + 1];
+            }
+        } else {
+            for (size_t t = 0; t < tri_idx; ++t) dst_idx[t] = first + idx[t];
         }
-        p.index_count = u32(body.indices.size()) - p.first_index;
+        p.index_count = u32(tri_idx);
         p.texture = tex;
         if (blend) p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite;
         if (mask) p.flags |= scene::kAlphaTest, p.alpha_ref = std::clamp(cutoff, 0.0f, 1.0f);
@@ -517,16 +822,22 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         // (Not over a cut-out: the pass would fill its holes.)
         if (opt.reflections && !explicit_env && (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask &&
             p.index_count) {
-            u32 efirst = u32(env.vertices.size());
-            float w = role == Role::Glass ? 0.55f : role == Role::Metal ? 0.45f : 0.32f;
-            for (u32 i = first; i < body.vertices.size(); ++i) {
-                scene::Vertex v = body.vertices[i];
-                v.color = rgba8(w, w, w, 1);
-                env.vertices.push_back(v);
+            const u32 efirst = u32(env.vertices.size());
+            const u32 vcount = u32(body.vertices.size()) - first;
+            const float w = role == Role::Glass ? 0.55f : role == Role::Metal ? 0.45f : 0.32f;
+            const u32 env_col = rgba8(w, w, w, 1);
+            env.vertices.resize(efirst + vcount);
+            for (u32 i = 0; i < vcount; ++i) {
+                scene::Vertex v = body.vertices[first + i];
+                v.color = env_col;
+                env.vertices[efirst + i] = v;
             }
             scene::Primitive e;
             e.first_index = u32(env.indices.size());
-            for (u32 k = p.first_index; k < p.first_index + p.index_count; ++k) env.indices.push_back(body.indices[k] - first + efirst);
+            env.indices.resize(e.first_index + p.index_count);
+            u32* edst = env.indices.data() + e.first_index;
+            const u32* esrc = body.indices.data() + p.first_index;
+            for (u32 k = 0; k < p.index_count; ++k) edst[k] = esrc[k] - first + efirst;
             e.index_count = p.index_count;
             e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
                       (role == Role::Glass ? scene::kGlass : 0u);
@@ -565,6 +876,16 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
     }
     if (body.indices.empty()) throw FormatError("glTF: no triangles");
     if (opt.livery && parts) apply_livery(model, body, *parts, opt);
+    // External mod .glb files (no exported gt3r packet state, and not building livery templates):
+    // merge identical-state opaque/additive primitives and optimize triangle/vertex cache locality.
+    if (!any_gt3r_extras && (!parts || opt.livery != nullptr)) {
+        merge_mesh_primitives(body, false);
+        optimize_mesh_locality(body);
+        if (!env.indices.empty()) {
+            merge_mesh_primitives(env, true);
+            optimize_mesh_locality(env);
+        }
+    }
     model.meshes.push_back(std::move(body));
     if (!env.indices.empty()) model.meshes.push_back(std::move(env));
     model.compute_bounds();
