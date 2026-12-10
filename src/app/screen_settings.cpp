@@ -743,6 +743,17 @@ private:
         detail.enabled = scale.enabled;
         if (!detail.enabled) detail.desc = msaa.desc;
 
+        Row& glod = toggle("Generate LODs for mod cars",
+                           "Generates simplified mid- and far-distance models on load for high-poly mod cars that do not "
+                           "include their own LODs. Used when Car detail in races is Original or High. Takes effect at the "
+                           "next race.",
+                           app.generate_mod_lods(), [a](bool v) {
+                               a->config().set("video", "generate_mod_lods", v ? "on" : "off");
+                               a->save_config();
+                           });
+        glod.enabled = scale.enabled;
+        if (!glod.enabled) glod.desc = msaa.desc;
+
         Row& refl = choice("Reflection quality",
                            "High: the wet road's reflection and the cars' reflections are drawn at your 3D resolution, "
                            "the cars' with scenery three times as far away. Original: at the game's own small sizes. "
