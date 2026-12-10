@@ -124,6 +124,10 @@ std::string join_link_in_request(std::string_view scheme, std::string_view reque
 bool hand_over_join_link(const std::string& link, int wait_ms) {
     Address to;
     if (!resolve("127.0.0.1", config().port, to)) return false;
+    {
+        UdpSocket free; // the port is free: no copy is running, so this one starts at once
+        if (free.open_local(config().port)) return false;
+    }
     UdpSocket s;
     if (!s.open_local(0)) return false;
     const std::string req = join_link_request(config().scheme, link);

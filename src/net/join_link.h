@@ -14,7 +14,8 @@
 // One copy at a time, as for a Join from Discord: a copy started with a link first offers it to a copy
 // already running (hand_over_join_link: one datagram to 127.0.0.1:<port>, answered "OK") and quits when
 // that copy took it. The running copy listens on that port (JoinLinkInbox) and opens the link from the
-// menus, asking first when it is in another session.
+// menus, asking first when it is in another session or the link names a relay server that is not the
+// player's own (app/online_lobby.h).
 //   UDP 127.0.0.1:<port>   "<scheme> join-link\n<link>"  ->  "OK"
 // Only this computer can reach the port, and a link only names a session to join.
 
@@ -51,8 +52,9 @@ std::string join_link_request(std::string_view scheme, std::string_view link);
 std::string join_link_in_request(std::string_view scheme, std::string_view request);
 
 // Offers `link` to a copy of the game already running on this computer: true when it took it (this
-// copy can quit). Waits at most `wait_ms` for the answer.
-bool hand_over_join_link(const std::string& link, int wait_ms = 400);
+// copy can quit). False at once when none is running (the port is free); else it waits at most
+// `wait_ms` for the answer, which a copy busy loading gives late.
+bool hand_over_join_link(const std::string& link, int wait_ms = 5000);
 
 // The running copy's side: listens on this game's port while open.
 class JoinLinkInbox {

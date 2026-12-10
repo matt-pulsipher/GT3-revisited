@@ -78,6 +78,7 @@ struct LaunchSession {
     Kind kind = Kind::None;
     std::string code;   // Join
     std::string server; // Join: through this relay server for this session only ("" : the player's own)
+    bool link = false;  // Join: from a join link (net/join_link.h), which asks first when `server` is not the player's own
 };
 // Reads `--host`, `--join <code>` or a join link (net/join_link.h: gt3r://join/<CODE>) at args[i] (i moves past the
 // code); false: none of them (or --join without a code).
@@ -282,10 +283,13 @@ private:
 
     void open_launch_session();
     void announce_session();
-    // A Join from Discord that would leave this session: asked over every page.
+    // A Join from Discord or a join link that would leave this session, or a link through a relay server that is not the
+    // player's own (anybody can write a link; the server sees who connects): asked over every page.
     struct DiscordPrompt {
         std::string server, code;
+        bool link = false;
     };
+    bool other_server(const std::string& server) const; // named, and not the player's own
     void discord_frame();
     void update_discord_prompt(MenuInput& m);
     void render_discord_prompt(Ui& ui);

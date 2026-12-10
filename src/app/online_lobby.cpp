@@ -9,6 +9,7 @@
 #include <SDL3/SDL_clipboard.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -66,7 +67,7 @@ bool read_launch_session(const std::vector<std::string>& args, size_t& i, Launch
     }
     std::string server, code;
     if (net::parse_join_link(args[i], server, code)) { // gt3r://join/<CODE> (net/join_link.h)
-        out = {LaunchSession::Kind::Join, code, server};
+        out = {LaunchSession::Kind::Join, code, server, true};
         return true;
     }
     return false;
@@ -376,12 +377,16 @@ void OnlineLobby::edit_pointer(MenuInput& m) {
 // ---- A session asked for at launch.
 
 void OnlineLobby::open_launch_session() {
-    if (page_ != kPageStart || editing_ || net::online().active() || !launch_session_requested()) return;
+    if (page_ != kPageStart || editing_ || discord_ || net::online().active() || !launch_session_requested()) return;
     const LaunchSession s = std::exchange(launch_session(), {});
     // Too old for the relay: the update dialog, as the start page's rows (direct IP stays open).
     if (update_required() && !server_.empty()) {
         open_update_dialog();
         if (s.kind == LaunchSession::Kind::Join) code_ = s.code, sel_ = kJoinCode;
+        return;
+    }
+    if (s.link && other_server(s.server)) { // (a join link through somebody else's relay server)
+        discord_ = DiscordPrompt{s.server, net::normalize_code(s.code), true};
         return;
     }
     if (s.kind == LaunchSession::Kind::Join && !s.server.empty()) { // (a Join from Discord: the friend's relay server)
@@ -554,12 +559,25 @@ void OnlineLobby::discord_frame() {
     net::Session& ns = net::online();
     if (std::optional<std::string> secret = take_discord_join()) {
         std::string server, code;
-        if (!net::parse_join_secret(*secret, server, code) && !net::parse_join_link(*secret, server, code))
+        const bool link = net::parse_join_link(*secret, server, code);
+        if (!link && !net::parse_join_secret(*secret, server, code))
             status("Discord: that invitation is not for this game", true);
         else if (ns.active() && ns.session_code() == code) status("You're already in that session", false);
-        else if (ns.active()) discord_ = DiscordPrompt{server, code};
+        else if (ns.active() || (link && other_server(server))) discord_ = DiscordPrompt{server, code, link};
         else join_through(server, code);
     }
+}
+
+bool OnlineLobby::other_server(const std::string& server) const {
+    // "host" is "host:<the relay servers' port>", in any case.
+    const auto plain = [](const std::string& s) {
+        std::string t;
+        for (char c : s) t += char(std::tolower(u8(c)));
+        const std::string port = ":" + std::to_string(net::kDefaultRelayPort);
+        if (t.size() > port.size() && t.ends_with(port)) t.resize(t.size() - port.size());
+        return t;
+    };
+    return !server.empty() && plain(server) != plain(server_);
 }
 
 void OnlineLobby::join_through(const std::string& server, const std::string& code) {
@@ -591,21 +609,35 @@ void OnlineLobby::update_discord_prompt(MenuInput& m) {
     discord_.reset();
     m.suppress();
     if (yes) join_through(p.server, p.code);
-    else status("Stayed in this session", false);
+    else status(net::online().active() ? "Stayed in this session" : "Did not join", false);
 }
 
 void OnlineLobby::render_discord_prompt(Ui& ui) {
     const DiscordPrompt& p = *discord_;
-    const float w = 440, h = 112, x = (Ui::kWidth - w) / 2, y = 116;
+    const bool leaves = net::online().active(), other = p.link && other_server(p.server);
+    const float more = leaves && other ? 18.0f : 0.0f; // (the two reasons to ask, one under the other)
+    const float w = 440, h = 112 + (other ? 16 : 0) + more, x = (Ui::kWidth - w) / 2, y = 116;
     ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, Color{0, 0, 0, 120}); // modal
     ui.fill_round(x, y, w, h, 8, colors::kPanel);
     ui.frame_round(x, y, w, h, 8, 1, colors::kOutline);
-    ui.text_center_in(x, w, y + 14, "Discord", colors::kDim);
+    ui.text_center_in(x, w, y + 14, p.link ? "Join link" : "Discord", colors::kDim);
     ui.text_center_in(x, w, y + 32, "Join session " + net::format_code(p.code) + "?", colors::kText);
-    ui.text_center_in(x, w, y + 50, "You leave the session you're in now.", colors::kDim);
-    const UiRect yes{x + w / 2 - 170, y + 74, 160, 24}, no{x + w / 2 + 10, y + 74, 160, 24};
+    float line = y + 50;
+    if (other) {
+        // (the name's end is what says whose server it is: a long one loses its start)
+        std::string server = p.server;
+        if (Ui::text_width(server) > w - 40) {
+            while (!server.empty() && Ui::text_width("..." + server) > w - 40) server.erase(0, 1);
+            server = "..." + server;
+        }
+        ui.text_center_in(x, w, line, "This link uses another relay server, not yours:", colors::kDim);
+        ui.text_center_in(x, w, line + 16, server, colors::kAccent);
+        line += 16 + more;
+    }
+    if (leaves) ui.text_center_in(x, w, line, "You leave the session you're in now.", colors::kDim);
+    const UiRect yes{x + w / 2 - 170, y + h - 38, 160, 24}, no{x + w / 2 + 10, y + h - 38, 160, 24};
     ui.button(yes, "{Cross}: join", hovering(pointer_, yes), false, true);
-    ui.button(no, "{Circle}: stay", hovering(pointer_, no), false);
+    ui.button(no, leaves ? "{Circle}: stay" : "{Circle}: cancel", hovering(pointer_, no), false);
     hits_.add({0, 0, Ui::kWidth, Ui::kHeight}, -1); // nothing behind the prompt
     hits_.add(yes, kHitPromptYes);
     hits_.add(no, kHitPromptNo);

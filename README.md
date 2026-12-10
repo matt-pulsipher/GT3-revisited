@@ -493,7 +493,8 @@ It's off until you turn on **Show what you're playing** under Settings → Gener
 - **Join links**: opening `gt3r://join/ABCD-2345` (from a browser, a chat or a
   web page) does the same as Discord's Join: GT3 Revisited opens Online battle
   and joins that session, starting the game if it isn't running. Add
-  `?server=relay.example.org:7650` to join through another relay server. The
+  `?server=relay.example.org:7650` to join through another relay server; the
+  game shows that server's name and asks you before it joins. The
   game registers the link for you each time it starts on Windows, Linux and
   macOS, with or without the status on.
 - `[discord] app_id` shows the status as another Discord application.

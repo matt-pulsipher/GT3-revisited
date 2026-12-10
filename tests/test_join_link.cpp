@@ -53,7 +53,7 @@ TEST(join_link_launch_session) {
     LaunchSession s;
     size_t i = 0;
     CHECK(read_launch_session(args, i, s));
-    CHECK(s.kind == LaunchSession::Kind::Join && s.code == "ABCD2345" && s.server == "relay.example.org" && i == 0);
+    CHECK(s.kind == LaunchSession::Kind::Join && s.code == "ABCD2345" && s.server == "relay.example.org" && s.link && i == 0);
     i = 1;
     CHECK(!read_launch_session(args, i, s)); // another game's
 }
@@ -72,7 +72,9 @@ TEST(join_link_hand_over) {
     net::JoinLinkConfig c = saved;
     c.port = u16(40000 + rd() % 20000);
     net::set_join_link_config(c);
-    CHECK(!net::hand_over_join_link("gt3r://join/ABCD-2345", 100));
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(!net::hand_over_join_link("gt3r://join/ABCD-2345", 10000)); // (at once: the port is free)
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
     net::JoinLinkInbox inbox;
     if (!inbox.open()) { // the port is taken on this machine: nothing to check
         net::set_join_link_config(saved);
@@ -80,10 +82,11 @@ TEST(join_link_hand_over) {
     }
     std::atomic<bool> done = false, taken = false;
     std::thread second([&] {
-        taken = net::hand_over_join_link("gt3r://join/ABCD-2345", 2000);
+        taken = net::hand_over_join_link("gt3r://join/ABCD-2345");
         done = true;
     });
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    std::this_thread::sleep_for(std::chrono::milliseconds(700)); // (a copy busy loading answers late)
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(6);
     while (!done && std::chrono::steady_clock::now() < until) {
         inbox.poll();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

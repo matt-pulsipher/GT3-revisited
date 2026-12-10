@@ -96,7 +96,7 @@ void Presence::frame(App& app, bool menus) {
     if (menus && app.disc() && net::join_links().waiting()) {
         std::string server, code;
         if (net::parse_join_link(net::join_links().take().value_or(""), server, code)) {
-            request_launch_session({LaunchSession::Kind::Join, code, server});
+            request_launch_session({LaunchSession::Kind::Join, code, server, true});
             app.push(make_online_lobby_screen());
         }
     }

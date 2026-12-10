@@ -491,10 +491,14 @@ before it reads the command line (GT3: `gt3r`, 47629).
   macOS gives the link to the running copy, or to the one it starts, as an Apple event that SDL passes on as
   `SDL_EVENT_DROP_FILE`; the app hands it to the inbox below instead of opening it as a disc.
 - **One copy.** A copy started with a link first offers it to a running copy: one datagram to `127.0.0.1:<port>`,
-  `"<scheme> join-link\n<link>"`, answered `OK` (`hand_over_join_link`, 0.4 s at most). When it is taken, the new copy ends
-  before it opens a window. The running copy listens on that port, bound to 127.0.0.1 only (`JoinLinkInbox`), answers every
-  frame, and opens the link as a Join from Discord: from the menus, or in the lobby, asking first when it is in another
-  session. A link only names a session to join, and only programs on this computer can reach the port.
+  `"<scheme> join-link\n<link>"`, answered `OK` (`hand_over_join_link`). When it is taken, the new copy ends before it
+  opens a window. With the port free no copy is running and the new one starts at once; with it taken the new copy
+  waits up to 5 s for the answer, as a copy busy loading answers late. The running copy listens on that port, bound to
+  127.0.0.1 only (`JoinLinkInbox`), answers every frame, and opens the link as a Join from Discord: from the menus, or
+  in the lobby, asking first when it is in another session. A link whose `server` is not the player's own relay server
+  (the port `47631` understood) also asks first, naming that server, since anybody can write a link and the server
+  sees the addresses of those who connect; a link without `server`, or with the player's own, joins at once. A link
+  only names a session to join, and only programs on this computer can reach the port.
 
 Discord's link buttons open only `https://` addresses, so a bot or a web page links to a small page on a web site that
 forwards to the game's link (for example `https://example.org/join/gt3r/ABCD-2345` -> `gt3r://join/ABCD-2345`).

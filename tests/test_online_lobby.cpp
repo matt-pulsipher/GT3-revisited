@@ -4,6 +4,7 @@
 
 #include "app/online_lobby.h"
 #include "base/config.h"
+#include "net/rendezvous.h"
 #include "net/session.h"
 
 #include <utility>
@@ -22,7 +23,8 @@ public:
     // Discord's side: a Join's secret, taken once.
     std::optional<std::string> discord_join;
 
-    TestSide() {
+    explicit TestSide(const std::string& server = {}) {
+        if (!server.empty()) cfg.set("online", "server", server);
         set_courses({{"one", "Course One"}, {"two", "Course Two"}});
         load_lobby_config("two");
     }
@@ -176,4 +178,43 @@ TEST(online_lobby_joins_from_discord) {
         CHECK(fresh.cfg.get("online", "server").value_or("") != "127.0.0.1:7651");
         net::online().close();
     }
+}
+
+TEST(online_lobby_link_through_another_server) {
+    // A join link through a relay server that is not the player's own asks first; one through the player's own does not.
+    net::online().close();
+    net::Session& ns = net::online();
+    MenuInput m;
+    const std::string link = "gt3r://join/ABCD-2345?server=127.0.0.1:7650";
+    TestSide side; // (no relay server of its own)
+    side.discord_join = link;
+    lobby_frame(side, m);
+    CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart);
+    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    if (renderer) {
+        Ui ui(renderer);
+        side.lobby_render(ui);
+        CHECK(side.lobby_clickable(Ui::kWidth / 2 - 90, 116 + 102)); // the prompt's buttons, nothing behind it
+        CHECK(!side.lobby_clickable(100, 46));
+        SDL_DestroyRenderer(renderer);
+    }
+    if (surface) SDL_DestroySurface(surface);
+    lobby_frame(side, m, PadButton::Circle); // not joined, and not asked again
+    lobby_frame(side, m);
+    CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart);
+    // As the game starts with it, or opens it from the menus: the same question.
+    request_launch_session({LaunchSession::Kind::Join, "ABCD2345", "127.0.0.1:7650", true});
+    lobby_frame(side, m);
+    CHECK(!ns.active() && !launch_session_requested());
+    lobby_frame(side, m, PadButton::Cross);
+    if (!ns.active()) SKIP("no UDP sockets here");
+    CHECK(ns.session_code() == "ABCD2345" && ns.server_text() == "127.0.0.1:7650");
+    net::online().close();
+    // The player's own server, in any case and with the port understood: joined at once.
+    TestSide own("localhost");
+    own.discord_join = "gt3r://join/ABCD-2345?server=LocalHost:" + std::to_string(net::kDefaultRelayPort);
+    lobby_frame(own, m);
+    CHECK(ns.active() && ns.session_code() == "ABCD2345");
+    net::online().close();
 }
