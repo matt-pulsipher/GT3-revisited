@@ -106,13 +106,7 @@ bool WetRoad::load(render::GpuContext& ctx, const Vfs& vfs, const scene::Model& 
 }
 
 void WetRoad::finish(render::GpuContext& ctx, const Vfs& vfs) {
-    // Blur passes: the buffer onto itself through an NDC quad (identity view and projection),
-    // source shifted by -0.5 / +0.5 texel (GT3's sprites: UV 0 / 1 at the GS's pixels).
-    for (int k = 0; k < 2; ++k) {
-        float du = (k == 0 ? -0.5f : 0.5f) / float(p_.width), dv = (k == 0 ? -0.5f : 0.5f) / float(p_.height);
-        blur_quad_[k] = make_quad(ctx, {render::Vec3{-1, 1, 0}, {1, 1, 0}, {1, -1, 0}, {-1, -1, 0}},
-                                  {{{du, dv}, {1 + du, dv}, {1 + du, 1 + dv}, {du, 1 + dv}}}, 0xFFFFFFFFu, kQuadFlags);
-    }
+    resize(wet_road_size({p_.width, p_.height}, p_.blur, {}, {}));
     // Streaks: race/reflection.img; the blend ignores the alpha (Cs + Cd), so the texels' is 1.
     if (p_.streaks)
         if (std::optional<Bytes> img = vfs.read("race/reflection.img")) try {
@@ -228,25 +222,78 @@ render::DrawOptions WetRoad::buffer_options(const render::DrawOptions& main) con
     return o;
 }
 
+WetRoadSize wet_road_size(std::array<int, 2> size, int blur, std::array<int, 2> pixels, std::array<float, 2> frame) {
+    WetRoadSize r;
+    r.size = size;
+    r.passes = {std::max(blur, 0), std::max(blur, 0)};
+    for (size_t a = 0; a < 2; ++a) {
+        if (pixels[a] <= 0 || frame[a] <= 0 || size[a] <= 0) continue;
+        float s = float(pixels[a]) / frame[a];
+        if (blur > 0) s = std::min(s, std::sqrt(float(WetRoadSize::kMaxPasses) / float(blur)));
+        if (s <= 1) continue;
+        r.size[a] = std::max(size[a], int(std::lround(float(size[a]) * s)));
+        const float k = float(r.size[a]) / float(size[a]);
+        r.passes[a] = std::clamp(int(std::lround(float(blur) * k * k)), 0, WetRoadSize::kMaxPasses);
+    }
+    return r;
+}
+
+void WetRoad::resize(const WetRoadSize& at) {
+    at_ = at;
+    if (!ctx_) return;
+    // Blur passes: the buffer onto itself through an NDC quad (identity view and projection),
+    // source shifted by -0.5 / +0.5 texel (GT3's sprites: UV 0 / 1 at the GS's pixels): both axes, then one.
+    const float hu = 0.5f / float(at.size[0]), hv = 0.5f / float(at.size[1]);
+    const float steps[6][2] = {{-hu, -hv}, {hu, hv}, {-hu, 0}, {hu, 0}, {0, -hv}, {0, hv}};
+    for (int k = 0; k < 6; ++k) {
+        const float du = steps[k][0], dv = steps[k][1];
+        blur_quad_[k] = make_quad(*ctx_, {render::Vec3{-1, 1, 0}, {1, 1, 0}, {1, -1, 0}, {-1, -1, 0}},
+                                  {{{du, dv}, {1 + du, dv}, {1 + du, 1 + dv}, {du, 1 + dv}}}, 0xFFFFFFFFu, kQuadFlags);
+    }
+}
+
 SDL_GPUTexture* WetRoad::render(render::View3D& v, const render::Mat4& view, const render::Mat4& proj,
                                 const render::Vec3& eye, const std::vector<render::DrawItem>& items,
-                                const render::DrawOptions& main) {
+                                const render::DrawOptions& main, std::array<int, 2> pixels, std::array<float, 2> frame) {
     if (!reflection_) return nullptr;
-    SDL_GPUTexture* t = v.render_offscreen(0, p_.width, p_.height, view, proj, eye, items, buffer_options(main));
+    // The buffer's size for the view's: a new one only past a tenth of the old (the dynamic 3D scale moves in small
+    // steps, and each new size makes new buffers), or back at the original's.
+    const WetRoadSize want = wet_road_size({p_.width, p_.height}, p_.blur, pixels, frame);
+    auto close = [](int a, int b) { return b > 0 && std::abs(a - b) * 10 <= b; };
+    const bool original = want.size[0] == p_.width && want.size[1] == p_.height;
+    if (want.size != at_.size && (original || !close(want.size[0], at_.size[0]) || !close(want.size[1], at_.size[1])))
+        resize(want);
+    const int w = at_.size[0], h = at_.size[1];
+    SDL_GPUTexture* t = v.render_offscreen(0, w, h, view, proj, eye, items, buffer_options(main));
     if (!t) return nullptr;
     render::DrawOptions bo;
     for (float& c : bo.clear) c = 0;
     bo.fog = false;
     bo.frustum_cull = false;
     bo.sort_blended = false;
-    for (int k = 0; k < p_.blur && blur_quad_[0]; ++k) {
-        render::DrawItem it{blur_quad_[k & 1].get(), {}, 0};
+    int k = 0;
+    // (The GS's filter and colour, each step truncated, lose about a level of light a pass: the original's passes keep it,
+    // a larger buffer's many more filter plainly with nothing truncated (DrawItem::exact_texel), or they would darken it by
+    // several levels.)
+    const bool gs = w == p_.width && h == p_.height;
+    auto pass = [&](const render::GpuModel* q) {
+        render::DrawItem it{q, {}, 0};
         it.texture = t;
-        it.gs_bilinear = true;
-        it.wheel_steps = {float(p_.width), float(p_.height), 0, 0};
-        t = v.render_offscreen(1 + (k & 1), p_.width, p_.height, {}, {}, {0, 0, 0}, {it}, bo);
-        if (!t) return nullptr;
-    }
+        it.gs_bilinear = gs;
+        it.exact_texel = !gs;
+        it.wheel_steps = {float(w), float(h), 0, 0};
+        t = v.render_offscreen(1 + (k++ & 1), w, h, {}, {}, {0, 0, 0}, {it}, bo);
+        return t != nullptr;
+    };
+    // Both axes' steps together as the original's passes, then the axis with more its own; along each axis -0.5 and
+    // +0.5 by turns.
+    const int both = std::min(at_.passes[0], at_.passes[1]);
+    for (int i = 0; i < both && blur_quad_[0]; ++i)
+        if (!pass(blur_quad_[i & 1].get())) return nullptr;
+    for (int i = both; i < at_.passes[0] && blur_quad_[2]; ++i)
+        if (!pass(blur_quad_[2 + (i & 1)].get())) return nullptr;
+    for (int i = both; i < at_.passes[1] && blur_quad_[4]; ++i)
+        if (!pass(blur_quad_[4 + (i & 1)].get())) return nullptr;
     return t;
 }
 
@@ -257,10 +304,11 @@ WetRoad::FrameQuads& WetRoad::frame_quads(const render::Frustum& fr) {
     };
     FrameQuads* q = nullptr;
     for (FrameQuads& c : quads_)
-        if (c.clear && same(c.fr)) q = &c;
+        if (c.clear && same(c.fr) && c.at.size == at_.size && c.at.passes == at_.passes) q = &c;
     if (!q) { // the least recently used pair
         q = quads_[0].used <= quads_[1].used ? &quads_[0] : &quads_[1];
         q->fr = fr;
+        q->at = at_;
         // Camera space (x right, y up, looking down -z), just past the 0.1 m near plane.
         const float d = 0.105f * 1.01f;
         const float l = fr.left * d, r = fr.right * d, b = fr.down * d, t = fr.up * d;
@@ -268,8 +316,14 @@ WetRoad::FrameQuads& WetRoad::frame_quads(const render::Frustum& fr) {
                                                  {l, b, -0.105f}};
         // The composite's net -0.5 texel shift: a GS pixel samples the scene at its integer position
         // (the buffer's XYOFFSET is whole pixels), so GT3's texels hold it half a texel up and left
-        // of ours.
-        float du = -0.5f / float(p_.width), dv = -0.5f / float(p_.height);
+        // of ours. A larger buffer's: the original's shift with its blur's (an odd count of passes: -0.5 of a texel),
+        // less the larger one's blur's.
+        auto shift = [&](int original, int passes_orig, int now, int passes_now) {
+            const float want = (-0.5f - (passes_orig & 1 ? 0.5f : 0.0f)) / float(original);
+            return want - (passes_now & 1 ? -0.5f : 0.0f) / float(now);
+        };
+        const float du = shift(p_.width, p_.blur, at_.size[0], at_.passes[0]);
+        const float dv = shift(p_.height, p_.blur, at_.size[1], at_.passes[1]);
         q->clear = make_quad(*ctx_, pos, {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}, 0x00FFFFFFu, scene::kAlphaOnly | kQuadFlags);
         // Its colour: the settings' tint x gain (1 on Gran Turismo 3's courses: the picture as it is).
         u32 color = 0xFF000000u;
@@ -301,7 +355,7 @@ void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render
     comp.in_order = true;
     comp.texture = buffer;
     comp.gs_bilinear = true;
-    comp.wheel_steps = {float(p_.width), float(p_.height), 0, 0};
+    comp.wheel_steps = {float(at_.size[0]), float(at_.size[1]), 0, 0};
     comp.no_fog = true;
     comp.dest_alpha_blend = p_.mode == 0x54 ? 1 : 2;
     items.push_back(comp);

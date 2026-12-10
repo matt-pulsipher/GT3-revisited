@@ -72,6 +72,7 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     vec4 output_mode;    // x = 1: store 5 bits per channel (GT3's PSMCT16 reflection map);
                          // y = 1: the vertex colour is linear in screen space (GT3's guard band);
                          // z = 1: the texture filtered as the GS does (gs_bilinear below);
+                         //   z = -1: the texel and colour not truncated (DrawItem::exact_texel);
                          // w = 1: a car reflection pass with GS TEST.DATE (drawn where Ad < 0x80)
     // GT3's wheel spin blurs (DrawItem::wheel_blur; wheel_texture below): x 1 = the tyre's tread,
     // 2 = the rim; y the rim's mip level; z > 0: DrawItem::fade, the share of pixels drawn. wheel_steps: the tread's three S shifts / the rim's
@@ -382,7 +383,8 @@ void shade() {
     }
 #endif // PLAIN
     vec4 t = wheel_texture(region_uv(v_uv));
-    vec4 c = vec4(gs_texel(t.rgb), t.a) * v_color;
+    bool exact = u.output_mode.z < -0.5; // DrawItem::exact_texel: the frame buffer rounds
+    vec4 c = vec4(exact ? t.rgb : gs_texel(t.rgb), t.a) * v_color;
     if (u.params.w > 1.5) {
         // Road sheen: the texel modulated by its VU program's lit colour (model.vert), fogged
         // to black (the node program sets the fog colour to 0 for this pass); added weighted by
@@ -422,7 +424,7 @@ void shade() {
         }
     }
 #endif
-    c.rgb = gs_color(c.rgb);
+    if (!exact) c.rgb = gs_color(c.rgb);
     if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
     o_color = c * u.tint;
     if (u.grade2.w > 0.5) o_color.a = 1.0;
