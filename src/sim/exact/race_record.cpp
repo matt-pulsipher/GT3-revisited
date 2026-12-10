@@ -162,7 +162,7 @@ bool same(const PadFrame& a, const PadFrame& b) {
            a.brake == b.brake && a.back == b.back && a.third == b.third && a.clutch == b.clutch;
 }
 
-// A frame used the clutch pedal (a record that has one is written as version 9).
+// A frame with a clutch pedal (version 9): its pedal byte follows its other fields.
 bool clutch_frame(const PadFrame& f) { return (f.flags & kPadClutch) != 0; }
 
 Bytes encode_pads(const std::vector<PadFrame>& pads, u32 frames) {
@@ -489,11 +489,7 @@ PadFrame RaceRecord::pad(int i, u32 t) const {
 Bytes RaceRecord::serialize() const {
     Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 4));
-    // (an older game reads the others: 9 only with the clutch pedal's frames, 8 only with today's made grid)
-    bool clutch = false;
-    for (const std::vector<PadFrame>& p : pads) clutch = clutch || std::any_of(p.begin(), p.end(), clutch_frame);
-    for (const Nested& n : nested) clutch = clutch || std::any_of(n.pads.begin(), n.pads.end(), clutch_frame);
-    w.put<u32>(clutch ? kVersion : made_grid == MadeGrid::On ? 8 : 7);
+    w.put<u32>(kVersion);
     w.put<u64>(program);
     w.put<u64>(data);
     w.put<u8>(u8(behaviour.rules));

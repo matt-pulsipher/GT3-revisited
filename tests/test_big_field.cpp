@@ -292,8 +292,7 @@ TEST(big_field_pit_stops) {
     }
 }
 
-// A race record of a big field: its cars and the made grid survive the file. One without a grid made as today's races make it
-// keeps version 7, which v0.8.0 reads.
+// A race record of a big field: its cars and the made grid survive the file.
 TEST(big_field_race_record) {
     ex::RaceRecord r;
     r.entries.resize(20);
@@ -302,7 +301,7 @@ TEST(big_field_race_record) {
     for (const ex::MadeGrid made : {ex::MadeGrid::Off, ex::MadeGrid::V080, ex::MadeGrid::On}) {
         r.made_grid = made;
         const Bytes file = r.serialize();
-        CHECK(file[4] == (made == ex::MadeGrid::On ? 8 : 7));
+        CHECK(file[4] == ex::RaceRecord::kVersion);
         const ex::RaceRecord y = ex::RaceRecord::parse(file);
         CHECK(y.entries.size() == 20 && y.made_grid == made);
         CHECK(y.entries[19].grid_slot == 19 && y.entries[19].eq.car == 0x1000 + 19);

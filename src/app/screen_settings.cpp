@@ -1438,25 +1438,6 @@ private:
                            a->save_config();
                        });
             }
-            {
-                // (two linked ends: setting one past the other pushes it along)
-                const float g = in.clutch_grip(p), e = in.clutch_engaged(p);
-                slider("Clutch starts to grip at",
-                       "Races, a clutch bound in the race controls. How far the clutch pedal or trigger is pulled in where "
-                       "the clutch starts to grip as you let it out. Pulled in further than this, the clutch is fully "
-                       "disconnected. 100%: only all the way in.",
-                       g, InputManager::kClutchGapMin, 1, 0.01f, percent(g) + " pulled in", [a, p](float v) {
-                           a->input().set_clutch_grip(p, v);
-                           a->save_config();
-                       });
-                slider("Clutch fully engaged at",
-                       "Races. How far it is pulled in where the clutch is fully connected: let out past this, the trigger "
-                       "no longer changes anything. Between the two the clutch slips. 0%: only when fully released.",
-                       e, 0, 1 - InputManager::kClutchGapMin, 0.01f, percent(e) + " pulled in", [a, p](float v) {
-                           a->input().set_clutch_engaged(p, v);
-                           a->save_config();
-                       });
-            }
 #if !GT3R_XR
             if (!platform::is_mobile()) {
                 using MS = InputManager::MouseSteering;
@@ -1553,6 +1534,7 @@ private:
             r.desc = "A clutch pedal (or a trigger or button), for MT: once bound, you work the clutch. Pressed home it "
                      "opens; let it out to pull away. The engine never stalls. Unbound, the game works the clutch for you.";
             if (gt3) r.desc += " Editing it makes custom race controls from GT3 original plus the change.";
+            if (!r.value.empty() || !r.keys.empty()) clutch_take_up(app, p); // (bound: where on its travel it takes up)
         }
         for (int g = 1; g <= kGearSlotCount; ++g) {
             Row& r = binding(app, p, true, gear_slot(g % kGearSlotCount)); // 1 .. 7, then R
@@ -1590,6 +1572,26 @@ private:
         }
         for (size_t i = 0; i < kPadButtonCount; ++i) binding(app, p, false, button(PadButton(i)));
         for (size_t i = 0; i < kPadAxisCount; ++i) binding(app, p, false, axis(PadAxis(i)));
+    }
+
+    // Where a bound clutch takes up on its travel: two linked ends (setting one past the other pushes it along).
+    void clutch_take_up(App& app, int p) {
+        App* a = &app;
+        const float g = app.input().clutch_grip(p), e = app.input().clutch_engaged(p);
+        slider("Clutch starts to grip at",
+               "Races. How far the clutch pedal or trigger is pulled in where the clutch starts to grip as you let it "
+               "out. Pulled in further than this, the clutch is fully disconnected. 100%: only all the way in.",
+               g, InputManager::kClutchGapMin, 1, 0.01f, percent(g) + " pulled in", [a, p](float v) {
+                   a->input().set_clutch_grip(p, v);
+                   a->save_config();
+               });
+        slider("Clutch fully engaged at",
+               "Races. How far it is pulled in where the clutch is fully connected: let out past this, the trigger "
+               "no longer changes anything. Between the two the clutch slips. 0%: only when fully released.",
+               e, 0, 1 - InputManager::kClutchGapMin, 0.01f, percent(e) + " pulled in", [a, p](float v) {
+                   a->input().set_clutch_engaged(p, v);
+                   a->save_config();
+               });
     }
 
     static std::string target_name(const PadTarget& t) {

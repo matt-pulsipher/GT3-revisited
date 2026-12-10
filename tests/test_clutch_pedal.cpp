@@ -151,7 +151,7 @@ TEST(clutch_pedal_torque) {
     CHECK(!ex::pedal_clutch(c));
 }
 
-// The pedal in a race record: frames with it read back as written, and only a record that has them is version 9.
+// The pedal in a race record: frames with it read back as written. Every record is the newest version.
 TEST(clutch_pedal_race_record) {
     ex::RaceRecord r;
     r.entries.resize(1);
@@ -159,14 +159,14 @@ TEST(clutch_pedal_race_record) {
     std::vector<ex::PadFrame> p(6);
     for (ex::PadFrame& f : p) f.flags = 0x1F, f.kind = 2, f.throttle = 4096;
     r.pads = {p};
-    CHECK(r.serialize()[4] == 7); // (no pedal: as before)
+    CHECK(r.serialize()[4] == ex::RaceRecord::kVersion); // (no pedal: the same version)
     p[1] = clutch_frame(255);
     p[2] = clutch_frame(255);
     p[3] = clutch_frame(100); // (only the pedal changed)
     p[4] = clutch_frame(0);
     r.pads = {p};
     const Bytes file = r.serialize();
-    CHECK(file[4] == 9);
+    CHECK(file[4] == ex::RaceRecord::kVersion);
     const ex::RaceRecord back = ex::RaceRecord::parse(file);
     CHECK(back.pads.size() == 1 && back.pads[0].size() == 6);
     for (size_t t = 0; t < 6 && back.pads.size() == 1 && back.pads[0].size() == 6; ++t) {
