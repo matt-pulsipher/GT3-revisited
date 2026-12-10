@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace gt3r {
 
@@ -13,6 +14,98 @@ constexpr s32 kEnvMax = 0x7FFF;
 // applies register writes at once; the game limits its own steps for engine notes.)
 constexpr s32 kVolSlew = 0x3FFF / 256 + 1;
 constexpr u8 kFlagEnd = 1, kFlagRepeat = 2, kFlagLoopStart = 4;
+
+// VoiceId packs the slot index in the low 12 bits (up to 4096 voices, well above
+// kSpareVoices + kMaxVoices) and the reuse generation in the upper 20 bits.
+constexpr u32 kIndexBits = 12;
+constexpr u32 kIndexMask = (1u << kIndexBits) - 1;
+constexpr u32 kGenMask = (1u << (32 - kIndexBits)) - 1;
+static_assert(VoiceMixer::kSpareVoices + VoiceMixer::kMaxVoices <= int(kIndexMask) + 1);
+
+// 32-tap Kaiser-windowed sinc polyphase filter bank (beta = 7.0, ~75 dB stopband).
+// Eight pitch bands scale the low-pass cutoff inversely with pitch ratio so voices
+// pitched above 1x (up to the SPU2's 4x ceiling, 0x4000) are band-limited against
+// aliasing while <=1x (including 44.1->48 kHz streams) stays flat through the passband.
+constexpr int kSincTaps = 32;
+constexpr int kSincPhaseBits = 7;
+constexpr int kSincPhases = 1 << kSincPhaseBits; // 128 phases
+constexpr int kSincSubBits = 12 - kSincPhaseBits; // 5-bit linear phase interpolation
+constexpr int kSincSubScale = 1 << kSincSubBits;
+constexpr double kSincBeta = 7.0;
+
+struct SincBand {
+    u16 max_pitch;
+    double cutoff; // normalized to source Nyquist (1.0 = f_s / 2)
+};
+
+constexpr SincBand kSincBands[] = {
+    {0x1000, 0.95},         // <= 1.00x (44.1->48 kHz streams & pitched-down voices)
+    {0x1333, 0.92 / 1.20},  // <= 1.20x
+    {0x1733, 0.92 / 1.45},  // <= 1.45x
+    {0x1C00, 0.92 / 1.75},  // <= 1.75x
+    {0x2266, 0.92 / 2.15},  // <= 2.15x
+    {0x2A66, 0.92 / 2.65},  // <= 2.65x
+    {0x3466, 0.92 / 3.275}, // <= 3.275x
+    {0x4000, 0.92 / 4.00},  // <= 4.00x (hardware pitch ceiling)
+};
+constexpr int kSincBandCount = int(std::size(kSincBands));
+
+double bessel_i0(double x) {
+    double sum = 1.0, term = 1.0;
+    for (int k = 1; k < 25; ++k) {
+        const double r = 0.5 * x / k;
+        term *= r * r;
+        sum += term;
+        if (term < 1e-15 * sum) break;
+    }
+    return sum;
+}
+
+struct SincTable {
+    // [band][phase][tap], Q15 signed (each phase sums to 32768 for unity DC gain).
+    // Includes phase == kSincPhases (frac == 1.0) so phase interpolation is branchless.
+    s16 taps[kSincBandCount][kSincPhases + 1][kSincTaps];
+
+    SincTable() {
+        const double half = kSincTaps * 0.5;
+        const double inv_i0 = 1.0 / bessel_i0(kSincBeta);
+        for (int b = 0; b < kSincBandCount; ++b) {
+            const double fc = kSincBands[b].cutoff;
+            for (int p = 0; p <= kSincPhases; ++p) {
+                const double frac = double(p) / kSincPhases;
+                const double center = half - 1.0 + frac;
+                double raw[kSincTaps];
+                double total = 0.0;
+                for (int k = 0; k < kSincTaps; ++k) {
+                    const double d = double(k) - center;
+                    const double u = d / half;
+                    const double w = std::abs(u) < 1.0
+                                         ? bessel_i0(kSincBeta * std::sqrt(std::max(0.0, 1.0 - u * u))) * inv_i0
+                                         : 0.0;
+                    const double x = fc * d;
+                    const double s = std::abs(x) < 1e-12 ? 1.0 : std::sin(std::numbers::pi * x) / (std::numbers::pi * x);
+                    raw[k] = fc * s * w;
+                    total += raw[k];
+                }
+                const double scale = 32768.0 / total;
+                int sum_q = 0;
+                int q[kSincTaps];
+                for (int k = 0; k < kSincTaps; ++k) {
+                    q[k] = int(std::lround(raw[k] * scale));
+                    sum_q += q[k];
+                }
+                // Fold the tiny quantization residual onto the center tap for exact unity DC gain.
+                q[kSincTaps / 2 - 1] += 32768 - sum_q;
+                for (int k = 0; k < kSincTaps; ++k) taps[b][p][k] = s16(std::clamp(q[k], -32767, 32767));
+            }
+        }
+    }
+};
+
+const SincTable& sinc_table() {
+    static const SincTable table;
+    return table;
+}
 
 // The SPU's 4-point Gaussian interpolation table (hardware constant, as
 // documented in "psx-spx"; the SPU2 uses the same filter). Indexed by bits
@@ -87,15 +180,18 @@ constexpr s16 kGauss[512] = {
 } // namespace
 
 VoiceMixer::VoiceMixer() {
+    voices_.resize(kAllVoices);
     for (auto& v : voices_) v.gen = 1;
+    block_.reserve(kAllVoices);
+    active_.reserve(kAllVoices);
     changes_.reserve(64);
 }
 
 VoiceMixer::Voice* VoiceMixer::find(VoiceId id) {
-    u32 idx = id.value & 0xFF;
-    if (!id.valid() || idx >= u32(kAllVoices)) return nullptr;
+    const u32 idx = id.value & kIndexMask;
+    if (!id.valid() || idx >= voices_.size()) return nullptr;
     Voice& v = voices_[idx];
-    return (v.gen == (id.value >> 8) && v.phase != Phase::Off) ? &v : nullptr;
+    return (v.gen == (id.value >> kIndexBits) && v.phase != Phase::Off) ? &v : nullptr;
 }
 
 const VoiceMixer::Voice* VoiceMixer::find(VoiceId id) const { return const_cast<VoiceMixer*>(this)->find(id); }
@@ -103,16 +199,24 @@ const VoiceMixer::Voice* VoiceMixer::find(VoiceId id) const { return const_cast<
 VoiceId VoiceMixer::key_on(const VoiceParams& p) {
     if (!p.data || p.start + PsAdpcmDecoder::kFrameBytes > p.data->size()) return {};
     std::lock_guard lock(mutex_);
-    // A free voice first. Otherwise steal like the game's allocator: only
-    // voices whose priority value is >= the request's, preferring the
-    // highest value, then the oldest.
+    // A free voice first; grow the pool if under the configured limit.
+    // Otherwise steal like the game's allocator: only voices whose priority
+    // value is >= the request's, preferring the highest value, then the oldest.
+    const int limit = voice_limit_ > 0 ? voice_limit_ : kMaxVoices;
+    const int max_end = kSpareVoices + limit;
+    const int scan_end = std::min(int(voices_.size()), max_end);
     int pick = -1;
-    for (int i = 0; i < kVoices && pick < 0; ++i)
+    for (int i = kSpareVoices; i < scan_end && pick < 0; ++i)
         if (voices_[i].phase == Phase::Off) pick = i;
+    if (pick < 0 && int(voices_.size()) < max_end) {
+        pick = int(voices_.size());
+        voices_.emplace_back();
+        voices_.back().gen = 1;
+    }
     if (pick < 0) {
         int best_prio = -1;
         u64 best_age = ~0ull;
-        for (int i = 0; i < kVoices; ++i) {
+        for (int i = kSpareVoices; i < scan_end; ++i) {
             const Voice& v = voices_[i];
             if (v.priority < p.priority) continue;
             if (v.priority > best_prio || (v.priority == best_prio && v.age < best_age))
@@ -126,12 +230,12 @@ VoiceId VoiceMixer::key_on(const VoiceParams& p) {
 VoiceId VoiceMixer::key_on_spare(int spare, const VoiceParams& p) {
     if (spare < 0 || spare >= kSpareVoices || !p.data || p.start + PsAdpcmDecoder::kFrameBytes > p.data->size()) return {};
     std::lock_guard lock(mutex_);
-    return key_on_at(kVoices + spare, p);
+    return key_on_at(spare, p);
 }
 
 VoiceId VoiceMixer::key_on_at(int pick, const VoiceParams& p) {
     Voice& v = voices_[pick];
-    u32 gen = (v.gen + 1) & 0xFFFFFF;
+    u32 gen = (v.gen + 1) & kGenMask;
     v = Voice{};
     v.gen = gen ? gen : 1;
     v.phase = Phase::Attack;
@@ -146,7 +250,7 @@ VoiceId VoiceMixer::key_on_at(int pick, const VoiceParams& p) {
     v.priority = p.priority;
     v.bus = u8(p.bus);
     v.age = ++clock_;
-    const VoiceId id{u32(pick) | (v.gen << 8)};
+    const VoiceId id{u32(pick) | (v.gen << kIndexBits)};
     if (rendering_) {
         Change c(Change::Kind::KeyOn, id);
         c.voice = v;
@@ -199,7 +303,16 @@ void VoiceMixer::change(Change c) {
 void VoiceMixer::apply(const Change& c) {
     using Kind = Change::Kind;
     switch (c.kind) {
-    case Kind::KeyOn: voices_[c.id.value & 0xFF] = c.voice; return;
+    case Kind::KeyOn: {
+        const u32 idx = c.id.value & kIndexMask;
+        if (idx >= voices_.size()) {
+            const size_t old = voices_.size();
+            voices_.resize(idx + 1);
+            for (size_t i = old; i < voices_.size(); ++i) voices_[i].gen = 1;
+        }
+        voices_[idx] = c.voice;
+        return;
+    }
     case Kind::StopAll:
         for (auto& v : voices_) {
             v.phase = Phase::Off;
@@ -274,6 +387,16 @@ float VoiceMixer::bus_gain(VoiceBus bus) const {
 void VoiceMixer::set_interpolation(Interpolation i) {
     std::lock_guard lock(mutex_);
     interp_ = i;
+}
+
+void VoiceMixer::set_voice_limit(int limit) {
+    std::lock_guard lock(mutex_);
+    voice_limit_ = limit <= 0 ? 0 : std::clamp(limit, 1, kMaxVoices);
+}
+
+int VoiceMixer::voice_limit() const {
+    std::lock_guard lock(mutex_);
+    return voice_limit_;
 }
 
 void VoiceMixer::set_reverb(int mode, s16 depth_l, s16 depth_r) {
@@ -426,11 +549,14 @@ void VoiceMixer::render_block(s16* out, size_t frames) {
         std::lock_guard lock(mutex_);
         block_ = voices_;
         p.master = s32(master_ * 4096.0f);
-        p.gauss = interp_ == Interpolation::Gaussian;
+        p.interp = interp_;
         p.bus_gain = bus_gain_;
         p.ramp = volume_ramp_;
         rendering_ = true;
     }
+    active_.clear();
+    for (u16 i = 0; i < block_.size(); ++i)
+        if (block_[i].phase != Phase::Off) active_.push_back(i);
     render(out, frames, p);
     std::lock_guard lock(mutex_);
     voices_.swap(block_);
@@ -439,9 +565,37 @@ void VoiceMixer::render_block(s16* out, size_t frames) {
     changes_.clear();
 }
 
+s32 VoiceMixer::interpolate_sinc(const Voice& v) {
+    int band = 0;
+    if (v.hw_pitch > 0x1000) {
+        while (band + 1 < kSincBandCount && v.hw_pitch > kSincBands[band].max_pitch) ++band;
+    }
+    const u32 phase = (v.counter >> kSincSubBits) & (kSincPhases - 1);
+    const s64 sub = s64(v.counter & (kSincSubScale - 1));
+    const auto& table = sinc_table().taps[band];
+    const s16* t0 = table[phase];
+    const s16* t1 = table[phase + 1];
+    s64 a0 = 0, a1 = 0;
+    const int pos = v.hist_pos;
+    const int tail = kHistSize - pos;
+    for (int k = 0; k < tail; ++k) {
+        const s32 s = v.hist[pos + k];
+        a0 += s64(t0[k]) * s;
+        a1 += s64(t1[k]) * s;
+    }
+    for (int k = 0; k < pos; ++k) {
+        const s32 s = v.hist[k];
+        a0 += s64(t0[tail + k]) * s;
+        a1 += s64(t1[tail + k]) * s;
+    }
+    constexpr int kShift = 15 + kSincSubBits;
+    const s64 val = (a0 * (kSincSubScale - sub) + a1 * sub + (s64(1) << (kShift - 1))) >> kShift;
+    return s32(std::clamp<s64>(val, -32768, 32767));
+}
+
 void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
     const s32 master = p.master;
-    const bool gauss = p.gauss;
+    const Interpolation interp = p.interp;
     const bool rev = reverb_.mode() != SpuReverb::Off;
     // Each bus sums its voices on its own and is scaled by its gain before the mix (a
     // gain of 1 leaves the sum unchanged), so the reverb return follows the gains too.
@@ -450,39 +604,45 @@ void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
     };
     for (size_t n = 0; n < frames; ++n) {
         s32 bus_l[2] = {}, bus_r[2] = {}, bus_wet_l[2] = {}, bus_wet_r[2] = {};
-        for (Voice& v : block_) {
+        for (u16 idx : active_) {
+            Voice& v = block_[idx];
             if (v.phase == Phase::Off) continue;
             // Advance the source position by pitch/0x1000 samples.
             v.counter += v.hw_pitch;
             while (v.counter >= 0x1000 && !v.ended) {
                 v.counter -= 0x1000;
-                s32 s = next_sample(v);
-                v.hist[0] = v.hist[1];
-                v.hist[1] = v.hist[2];
-                v.hist[2] = v.hist[3];
-                v.hist[3] = s;
+                v.hist[v.hist_pos] = next_sample(v);
+                v.hist_pos = u8((v.hist_pos + 1) & kHistMask);
             }
             if (v.ended) {
                 v.phase = Phase::Off;
                 v.data.reset();
                 continue;
             }
-            const s32 p0 = v.hist[0], p1 = v.hist[1], p2 = v.hist[2], p3 = v.hist[3];
             s32 sample;
-            if (gauss) {
-                // Four taps from the table, each product scaled down on its
-                // own as the hardware does.
-                const u32 i = (v.counter >> 4) & 0xFF;
-                sample = ((kGauss[0x0FF - i] * p0) >> 15) + ((kGauss[0x1FF - i] * p1) >> 15) +
-                         ((kGauss[0x100 + i] * p2) >> 15) + ((kGauss[i] * p3) >> 15);
+            if (interp == Interpolation::Sinc) {
+                sample = interpolate_sinc(v);
             } else {
-                // 4-point Catmull-Rom between hist[1] and hist[2].
-                s64 a = -p0 + 3 * p1 - 3 * p2 + p3;
-                s64 b = 2 * p0 - 5 * p1 + 4 * p2 - p3;
-                s64 c = -p0 + p2;
-                s64 t = s32(v.counter);
-                s64 val = (((a * t >> 12) * t >> 12) * t >> 12) + ((b * t >> 12) * t >> 12) + (c * t >> 12) + 2 * p1;
-                sample = s32(std::clamp<s64>(val / 2, -32768, 32767));
+                const s32 p0 = v.hist[(v.hist_pos - 4) & kHistMask];
+                const s32 p1 = v.hist[(v.hist_pos - 3) & kHistMask];
+                const s32 p2 = v.hist[(v.hist_pos - 2) & kHistMask];
+                const s32 p3 = v.hist[(v.hist_pos - 1) & kHistMask];
+                if (interp == Interpolation::Gaussian) {
+                    // Four taps from the table, each product scaled down on its
+                    // own as the hardware does.
+                    const u32 i = (v.counter >> 4) & 0xFF;
+                    sample = ((kGauss[0x0FF - i] * p0) >> 15) + ((kGauss[0x1FF - i] * p1) >> 15) +
+                             ((kGauss[0x100 + i] * p2) >> 15) + ((kGauss[i] * p3) >> 15);
+                } else {
+                    // 4-point Catmull-Rom between hist[1] and hist[2].
+                    s64 a = -p0 + 3 * p1 - 3 * p2 + p3;
+                    s64 b = 2 * p0 - 5 * p1 + 4 * p2 - p3;
+                    s64 c = -p0 + p2;
+                    s64 t = s32(v.counter);
+                    s64 val = (((a * t >> 12) * t >> 12) * t >> 12) + ((b * t >> 12) * t >> 12) + (c * t >> 12) +
+                              2 * p1;
+                    sample = s32(std::clamp<s64>(val / 2, -32768, 32767));
+                }
             }
 
             step_envelope(v);

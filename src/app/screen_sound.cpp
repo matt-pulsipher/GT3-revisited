@@ -2,7 +2,7 @@
 // voice mixer, and rev any car's engine with the pressure-sensitive Cross
 // button (analog trigger in the default bindings). Effects whose region has
 // the effect-send flag go through the reverb (R2 toggles the game's studio C
-// setting; L2 switches Gaussian/cubic interpolation).
+// setting; L2 cycles Gaussian/cubic/sinc interpolation).
 
 #include "app/app.h"
 #include "app/screen_registry.h"
@@ -56,10 +56,14 @@ public:
         if (m.pressed(PadButton::R2))
             mixer.set_reverb(mixer.reverb_mode() == SpuReverb::Off ? SpuReverb::StudioC : SpuReverb::Off, 0x0FFF,
                              0x0FFF);
-        if (m.pressed(PadButton::L2))
-            mixer.set_interpolation(mixer.interpolation() == VoiceMixer::Interpolation::Gaussian
-                                        ? VoiceMixer::Interpolation::Cubic
-                                        : VoiceMixer::Interpolation::Gaussian);
+        if (m.pressed(PadButton::L2)) {
+            const auto next = mixer.interpolation() == VoiceMixer::Interpolation::Gaussian
+                                  ? VoiceMixer::Interpolation::Cubic
+                              : mixer.interpolation() == VoiceMixer::Interpolation::Cubic
+                                  ? VoiceMixer::Interpolation::Sinc
+                                  : VoiceMixer::Interpolation::Gaussian;
+            mixer.set_interpolation(next);
+        }
 
         // Engine simulation: throttle from Cross pressure, rpm chases a
         // throttle-dependent target with a rev limiter.
@@ -91,9 +95,11 @@ public:
     void render(App& app, Ui& ui) override {
         char hint[96];
         const VoiceMixer& mx = app.audio().voices();
+        const char* interp_name = mx.interpolation() == VoiceMixer::Interpolation::Gaussian ? "gauss"
+                                  : mx.interpolation() == VoiceMixer::Interpolation::Cubic  ? "cubic"
+                                                                                            : "sinc";
         std::snprintf(hint, sizeof(hint), "%d voices  reverb %s  %s", mx.active_voices(),
-                      SpuReverb::mode_name(mx.reverb_mode()),
-                      mx.interpolation() == VoiceMixer::Interpolation::Gaussian ? "gauss" : "cubic");
+                      SpuReverb::mode_name(mx.reverb_mode()), interp_name);
         ui.header("SOUND TEST", hint);
         if (!error_.empty()) ui.text(10, 30, error_, colors::kBad);
         render_effects(ui);

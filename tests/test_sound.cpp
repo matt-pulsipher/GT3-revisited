@@ -32,6 +32,13 @@ void put_frame(Bytes& out, u8 nib, u8 flags) {
     for (int i = 0; i < 14; ++i) out.push_back(u8(nib | nib << 4));
 }
 
+// A PS-ADPCM frame with filter 0 / shift 0 built from an explicit 28-nibble pattern.
+void put_pattern_frame(Bytes& out, const u8 nibs[28], u8 flags) {
+    out.push_back(0x00);
+    out.push_back(flags);
+    for (int i = 0; i < 14; ++i) out.push_back(u8((nibs[2 * i] & 0xF) | ((nibs[2 * i + 1] & 0xF) << 4)));
+}
+
 } // namespace
 
 TEST(sound_note_to_pitch) {
@@ -244,6 +251,148 @@ TEST(sound_mixer_pitch) {
     CHECK(VoiceMixer::hardware_pitch(0x1000) == 0x0EB3);
     // 3095 samples / 60.95 per period * 2 crossings per period.
     CHECK(std::abs(crossings - int(3095 * 2 / 60.95)) <= 2);
+}
+
+TEST(sound_mixer_sinc_interpolation) {
+    // Default interpolation remains the SPU2's Gaussian filter.
+    VoiceMixer defaults;
+    CHECK(defaults.interpolation() == VoiceMixer::Interpolation::Gaussian);
+
+    // 1. Unity DC gain: sinc has no Gaussian DC droop (~4076 vs 4095).
+    Bytes dc;
+    put_frame(dc, 1, 0x06);
+    put_frame(dc, 1, 0x03);
+    {
+        VoiceMixer m;
+        m.set_master_volume(1.0f);
+        m.set_interpolation(VoiceMixer::Interpolation::Sinc);
+        CHECK(m.interpolation() == VoiceMixer::Interpolation::Sinc);
+        VoiceParams p;
+        p.data = std::make_shared<const Bytes>(dc);
+        m.key_on(p);
+        std::vector<s16> out(2 * 2000);
+        m.mix(out.data(), 2000);
+        CHECK(std::abs(out[2 * 1500] - 4095) <= 2);
+        CHECK(std::abs(out[2 * 1500 + 1] - 4095) <= 2);
+    }
+
+    // 2. High-frequency passband flatness at 44.1 -> 48 kHz (game pitch 0x1000).
+    // A 4-sample sine [0, +16384, 0, -16384] repeats cleanly every 28 samples (f = fs/4 = 11.025 kHz).
+    u8 qwave[28];
+    const u8 qcycle[4] = {0, 4, 0, 0xC};
+    for (int i = 0; i < 28; ++i) qwave[i] = qcycle[i & 3];
+    Bytes sine_q;
+    put_pattern_frame(sine_q, qwave, 0x06);
+    put_pattern_frame(sine_q, qwave, 0x03);
+
+    auto measure_rms = [](const Bytes& wave, u16 game_pitch, VoiceMixer::Interpolation interp) {
+        VoiceMixer m;
+        m.set_master_volume(1.0f);
+        m.set_interpolation(interp);
+        VoiceParams p;
+        p.data = std::make_shared<const Bytes>(wave);
+        p.pitch = game_pitch;
+        m.key_on(p);
+        constexpr size_t kN = 4096;
+        std::vector<s16> out(2 * kN);
+        m.mix(out.data(), kN);
+        double sq = 0.0;
+        for (size_t i = 512; i < kN; ++i) sq += double(out[2 * i]) * double(out[2 * i]);
+        return std::sqrt(sq / double(kN - 512));
+    };
+
+    const double expected_rms = 16384.0 / std::sqrt(2.0);
+    const double gauss_rms = measure_rms(sine_q, 0x1000, VoiceMixer::Interpolation::Gaussian);
+    const double sinc_rms = measure_rms(sine_q, 0x1000, VoiceMixer::Interpolation::Sinc);
+    // Gaussian rolls off 11 kHz by ~3 dB; sinc stays flat within 0.2 dB.
+    CHECK(gauss_rms < expected_rms * 0.78);
+    CHECK(std::abs(sinc_rms - expected_rms) < expected_rms * 0.02);
+
+    // 3. Anti-aliasing on pitch-up: a 3-sample cycle (f = fs/3 = 0.667 * source Nyquist)
+    // played at 2x hardware pitch (above output Nyquist 0.50) aliases loudly through Cubic
+    // but is heavily attenuated by the band-limited sinc filter.
+    u8 twave[3][28];
+    const u8 tcycle[3] = {0, 4, 0xC};
+    for (int i = 0; i < 84; ++i) twave[i / 28][i % 28] = tcycle[i % 3];
+    Bytes high_tone;
+    put_pattern_frame(high_tone, twave[0], 0x06);
+    put_pattern_frame(high_tone, twave[1], 0x02);
+    put_pattern_frame(high_tone, twave[2], 0x03);
+    const double cubic_2x = measure_rms(high_tone, 0x2300, VoiceMixer::Interpolation::Cubic);
+    const double sinc_2x = measure_rms(high_tone, 0x2300, VoiceMixer::Interpolation::Sinc);
+    CHECK(cubic_2x > 5000.0);
+    CHECK(sinc_2x < cubic_2x * 0.01); // > 40 dB aliasing rejection
+
+    // 4. Anti-aliasing at 4x ceiling (hw_pitch = 0x4000): f = fs/4 (0.50 * Nyquist > 0.25) is rejected.
+    const double cubic_4x = measure_rms(sine_q, 0x5000, VoiceMixer::Interpolation::Cubic);
+    const double sinc_4x = measure_rms(sine_q, 0x5000, VoiceMixer::Interpolation::Sinc);
+    CHECK(cubic_4x > 5000.0);
+    CHECK(sinc_4x < cubic_4x * 0.01);
+}
+
+TEST(sound_mixer_voice_limit) {
+    Bytes loop;
+    put_frame(loop, 1, 0x06);
+    put_frame(loop, 1, 0x03);
+    VoiceParams p;
+    p.data = std::make_shared<const Bytes>(loop);
+    p.vol_l = 0x0400;
+    p.vol_r = 0x0400;
+
+    VoiceMixer m;
+    CHECK(m.voice_limit() == VoiceMixer::kVoices);
+
+    // Key spare voices before growing the pool; pool growth must never disturb them.
+    const VoiceId spare0 = m.key_on_spare(0, p);
+    const VoiceId spare1 = m.key_on_spare(1, p);
+    CHECK(spare0.valid() && spare1.valid());
+
+    // Unlimited mode (0): 100 regular voices coexist alongside both spares without stealing.
+    m.set_voice_limit(0);
+    CHECK(m.voice_limit() == 0);
+    std::vector<VoiceId> ids;
+    ids.reserve(100);
+    for (int i = 0; i < 100; ++i) ids.push_back(m.key_on(p));
+    CHECK(m.active_voices() == 102);
+    CHECK(m.playing(spare0) && m.playing(spare1));
+    for (VoiceId id : ids) CHECK(m.playing(id));
+
+    std::vector<s16> out(2 * 256);
+    m.mix(out.data(), 256);
+    CHECK(out[2 * 200] > 0);
+    CHECK(m.active_voices() == 102);
+
+    // Lowering the limit back to 46 lets active voices above it keep playing while new
+    // key_on calls steal within the 46-voice cap instead of growing further.
+    m.set_voice_limit(VoiceMixer::kVoices);
+    CHECK(m.voice_limit() == VoiceMixer::kVoices);
+    const VoiceId stolen = m.key_on(p);
+    CHECK(stolen.valid() && m.playing(stolen));
+    CHECK(!m.playing(ids[0]));   // oldest of the first 46 was stolen
+    CHECK(m.playing(ids[99]));   // voice above 46 continues untouched
+    CHECK(m.active_voices() == 102);
+    CHECK(m.playing(spare0) && m.playing(spare1));
+
+    // Dynamic growth while mix() renders on another thread must replay cleanly without dropping voices.
+    m.stop_all();
+    m.set_voice_limit(0);
+    std::vector<VoiceId> base;
+    for (int i = 0; i < 46; ++i) base.push_back(m.key_on(p));
+    std::atomic<bool> started{false};
+    m.set_tick_hook([&] { started = true; }, 1u << 30);
+    constexpr size_t kFrames = 2 * VoiceMixer::kRate;
+    std::vector<s16> big(2 * kFrames);
+    std::thread mixing([&] { m.mix(big.data(), kFrames); });
+    while (!started) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::vector<VoiceId> grown;
+    for (int i = 0; i < 44; ++i) grown.push_back(m.key_on(p));
+    m.set_pitch(grown.back(), 0x1800);
+    mixing.join();
+    m.set_tick_hook({}, 0);
+    CHECK(m.active_voices() == 90);
+    for (VoiceId id : base) CHECK(m.playing(id));
+    for (VoiceId id : grown) CHECK(m.playing(id));
 }
 
 TEST(sound_banks_on_disc) {

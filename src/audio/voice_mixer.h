@@ -66,11 +66,14 @@ class VoiceMixer {
 public:
     // The SPU2 has 2 cores x 24 voices; the game's allocator hands out only
     // the first 46 (what the last two are kept for is not known). key_on takes
-    // one of those 46; the last two (kSpareVoices) are keyed only by
-    // key_on_spare, for an app that keeps two voices of its own (a stream).
+    // up to voice_limit() regular voices (kVoices by default, or up to
+    // kMaxVoices when uncapped with set_voice_limit(0)); the kSpareVoices
+    // slots are keyed only by key_on_spare, for an app that keeps two voices
+    // of its own (a stream).
     static constexpr int kVoices = 46;
     static constexpr int kSpareVoices = 2;
     static constexpr int kAllVoices = kVoices + kSpareVoices;
+    static constexpr int kMaxVoices = 1024;
     static constexpr u32 kRate = 48000;
     // Output trim of the mix (headroom: full-level voices sum past 0 dBFS as on the SPU2).
     // The game streams its music through SPU2 voices as well, so the music and the
@@ -78,7 +81,7 @@ public:
     // factor to keep that balance (sound §2.4).
     static constexpr float kOutputTrim = 0.5f;
 
-    enum class Interpolation : u8 { Gaussian, Cubic };
+    enum class Interpolation : u8 { Gaussian, Cubic, Sinc };
 
     VoiceMixer();
 
@@ -123,6 +126,13 @@ public:
     void set_interpolation(Interpolation i);
     Interpolation interpolation() const { return interp_; }
 
+    // Maximum regular voices handed out by key_on (kVoices by default to match
+    // the SPU2; 0 removes the PS2 cap up to kMaxVoices). Spare voices are
+    // unaffected. Lowering the limit lets already-playing voices above it finish
+    // naturally while new key_on calls stay within the limit.
+    void set_voice_limit(int limit);
+    int voice_limit() const;
+
     // Reverb: libsd effect mode (SpuReverb::Mode) and return volume EVOL
     // (0x7FFF = 1.0). Off by default; AudioEngine selects the game's
     // boot setting (studio C, 0x0FFF).
@@ -142,6 +152,9 @@ public:
 private:
     enum class Phase : u8 { Off, Attack, Decay, Sustain, Release };
 
+    static constexpr int kHistSize = 32;
+    static constexpr int kHistMask = kHistSize - 1;
+
     struct Voice {
         u32 gen = 0;
         Phase phase = Phase::Off;
@@ -155,7 +168,8 @@ private:
         PsAdpcmDecoder dec;
         s16 block[28] = {};
         int block_pos = 28;
-        s32 hist[4] = {}; // oldest first, for interpolation
+        s32 hist[kHistSize] = {}; // ring buffer; hist[(hist_pos - 1) & kHistMask] is newest
+        u8 hist_pos = 0;
         u32 counter = 0;  // 12-bit fractional position
         u16 hw_pitch = 0x1000;
         s32 vol_l = 0, vol_r = 0;       // current (ramped)
@@ -178,7 +192,7 @@ private:
     // What a block renders with besides the voices, as it was when the block began.
     struct BlockParams {
         s32 master = 0;
-        bool gauss = true;
+        Interpolation interp = Interpolation::Gaussian;
         std::array<s32, 2> bus_gain{};
         bool ramp = true;
     };
@@ -190,17 +204,21 @@ private:
     void apply(const Change& c);
     void render_block(s16* out, size_t frames);
     void render(s16* out, size_t frames, const BlockParams& p);
+    static s32 interpolate_sinc(const Voice& v);
     static s32 next_sample(Voice& v);
     static void step_envelope(Voice& v);
     static bool env_tick(Voice& v, int rate, int rate_mask, bool exponential, bool decrease);
 
     mutable std::mutex mutex_;
-    std::array<Voice, kAllVoices> voices_;
-    std::array<Voice, kAllVoices> block_;   // the block being rendered (mixing thread, without mutex_)
+    // Indices 0..kSpareVoices-1 are spare voices; kSpareVoices.. are regular voices.
+    std::vector<Voice> voices_;
+    std::vector<Voice> block_;           // the block being rendered (mixing thread, without mutex_)
+    std::vector<u16> active_;            // non-Off indices in block_ for the current render()
     bool rendering_ = false;             // a block renders: block_ and reverb_ are the mixing thread's
     std::vector<Change> changes_;        // made while it renders, replayed after it
     std::mutex mix_mutex_;               // one mix() at a time
     u64 clock_ = 0;
+    int voice_limit_ = kVoices;          // 0 = unlimited (up to kMaxVoices)
     float master_ = kOutputTrim;
     std::array<s32, 2> bus_gain_{1 << 16, 1 << 16}; // per VoiceBus, 16.16 fixed point
     Interpolation interp_ = Interpolation::Gaussian;
