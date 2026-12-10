@@ -486,10 +486,13 @@ before it reads the command line (GT3: `gt3r`, 47629).
   `HKEY_CURRENT_USER\Software\Classes\gt3r` running `"<exe>" "%1"`. Linux: `gt3r-join.desktop` in
   `~/.local/share/applications` (`Exec=<exe> %u`; the AppImage's own file, or `flatpak run <id>`, when packaged so),
   made the handler with `xdg-mime` (and `update-desktop-database`, as the desktop portal's "Open with" lists only
-  registered handlers). macOS: the bundle's `Info.plist` (`CFBundleURLTypes`).
+  registered handlers). macOS: the bundle's `Info.plist` (`CFBundleURLTypes`). Android: an intent filter on `GT3Activity`
+  (`gt3r://join/...`; not the Quest build).
 - **Starting.** Windows and Linux start the game with the link as its argument, read like `--join` (`read_launch_session`).
   macOS gives the link to the running copy, or to the one it starts, as an Apple event that SDL passes on as
   `SDL_EVENT_DROP_FILE`; the app hands it to the inbox below instead of opening it as a disc.
+  Android opens the link in the one game activity, at launch or while it runs; `GT3Activity` keeps it (SDL would pass its
+  path on as a dropped file) and `Presence::frame` asks for it twice a second (`takeJoinLink`) and hands it to the inbox.
 - **One copy.** A copy started with a link first offers it to a running copy: one datagram to `127.0.0.1:<port>`,
   `"<scheme> join-link\n<link>"`, answered `OK` (`hand_over_join_link`, 0.4 s at most). When it is taken, the new copy ends
   before it opens a window. The running copy listens on that port, bound to 127.0.0.1 only (`JoinLinkInbox`), answers every
@@ -498,6 +501,8 @@ before it reads the command line (GT3: `gt3r`, 47629).
 
 Discord's link buttons open only `https://` addresses, so a bot or a web page links to a small page on a web site that
 forwards to the game's link (for example `https://example.org/join/gt3r/ABCD-2345` -> `gt3r://join/ABCD-2345`).
+On Android the page should use Chrome's `intent://join/ABCD-2345#Intent;scheme=gt3r;end`
+form, as Chrome opens a custom scheme only from a tap.
 
 ## Pickers (`src/app/online_pickers.cpp`)
 
