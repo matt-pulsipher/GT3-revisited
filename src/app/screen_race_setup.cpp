@@ -724,6 +724,7 @@ bool RaceScreen::build_vehicle(App& app) {
         // its own launch and today's settings).
         if (replaying_ && replay_.grid_by_power) cfg.grid_by_power = *replay_.grid_by_power;
         field_grid_by_power_ = cfg.grid_by_power;
+        field_made_grid_ = cfg.made_grid;
         const std::string car2 = preset_.car2.empty() ? car_.label : preset_.car2;
         if (two_player_) {
             battle_ = replaying_ && replay_.battle ? *replay_.battle : live_battle(app);

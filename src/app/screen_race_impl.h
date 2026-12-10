@@ -1403,6 +1403,7 @@ private:
     // to sim::exact::kMaxCars cars, the grid past the course's made (FieldConfig::made_grid).
     bool own_field() const { return race_big_field_ || (!race_event_.empty() && race_event_[0] == data::kModEventPrefix); }
     bool field_grid_by_power_ = false; // the field's rules (recorded in replays)
+    bool field_made_grid_ = false;     // the field's FieldConfig::made_grid, which its free practice runs with too
     ReplayBattle battle_; // 2P battle: the field's set-up (recorded in replays)
     int race_laps_ = 0;
     bool rolling_ = false;   // rolling start (GT endurance)
