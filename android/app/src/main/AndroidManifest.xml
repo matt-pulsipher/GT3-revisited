@@ -46,6 +46,13 @@
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
+            <!-- Join links (src/net/join_link.h): gt3r://join/<code> from gtmods.site's join page -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="gt3r" android:host="join" />
+            </intent-filter>
         </activity>
         <!-- The user data folder (mods, screenshots, settings) in the Files app and file pickers:
              app storage is private otherwise (GT3DocumentsProvider) -->

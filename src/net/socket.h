@@ -48,6 +48,8 @@ public:
     bool open(u16 port, std::string* error = nullptr);
     // Client: an ephemeral port in `peer`'s family.
     bool open_for(const Address& peer, std::string* error = nullptr);
+    // This computer only: bind `port` on 127.0.0.1 (net/join_link.h; 0 = any free port).
+    bool open_local(u16 port, std::string* error = nullptr);
     void close();
     bool is_open() const { return fd_ != kInvalid; }
     u16 local_port() const;
@@ -69,7 +71,7 @@ private:
     using Fd = int;
     static constexpr Fd kInvalid = -1;
 #endif
-    bool setup(int family, u16 port, std::string* error);
+    bool setup(int family, u16 port, std::string* error, bool loopback = false);
     Fd fd_ = kInvalid;
 };
 

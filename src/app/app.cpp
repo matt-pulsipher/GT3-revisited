@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "net/join_link.h"
 #include "base/hitch.h"
 #include "app/button_prompts.h"
 #include "app/online_lobby.h"
@@ -1206,7 +1207,9 @@ SDL_AppResult App::event(const SDL_Event& e) {
     if (audio_ && (e.type == SDL_EVENT_AUDIO_DEVICE_ADDED || e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED ||
                    e.type == SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED))
         audio_->device_event(e);
-    if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && (screens_.empty() || !screens_.back()->takes_dropped_file(e.drop.data)))
+    // macOS hands a join link (gt3r://join/<CODE>; net/join_link.h) to the game as a dropped file.
+    if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && net::is_join_link(e.drop.data)) net::join_links().add(e.drop.data);
+    else if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && (screens_.empty() || !screens_.back()->takes_dropped_file(e.drop.data)))
         set_dialog_result(e.drop.data);
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F12 && !e.key.repeat) screenshot_requested_ = true;
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_F11 && !e.key.repeat) set_fullscreen(!fullscreen());
