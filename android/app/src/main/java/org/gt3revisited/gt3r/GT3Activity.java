@@ -37,9 +37,14 @@ public class GT3Activity extends SDLActivity {
     // a dropped file, so the link's intent is replaced before SDL reads it.
     private static volatile String joinLink;
 
-    private static boolean keepJoinLink(Intent intent) {
+    /** The scheme of the game's join links (net::set_join_link_config); a game built on this one overrides it. */
+    protected String joinLinkScheme() {
+        return "gt3r";
+    }
+
+    private boolean keepJoinLink(Intent intent) {
         Uri data = intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData() : null;
-        if (data == null || !"gt3r".equalsIgnoreCase(data.getScheme())) return false;
+        if (data == null || !joinLinkScheme().equalsIgnoreCase(data.getScheme())) return false;
         joinLink = data.toString();
         return true;
     }
