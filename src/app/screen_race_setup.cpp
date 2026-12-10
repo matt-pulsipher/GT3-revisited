@@ -45,6 +45,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     shadows_on_ = app.config().get("video", "car_shadows").value_or("on") != "off";
     car_detail_ = app.car_detail();
     showroom_wheels_ = app.showroom_wheels();
+    sharp_reflections_ = app.sharp_reflections();
     heat_haze_ = to_lower(app.config().get("video", "heat_haze").value_or("off")) == "on";
     vignette_ = to_lower(app.config().get("video", "replay_vignette").value_or("on")) != "off";
     trail_ = to_lower(app.config().get("video", "replay_trail").value_or("on")) != "off";

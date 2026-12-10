@@ -24,7 +24,8 @@ RaceScreen::MapCar RaceScreen::env_map_car(bool p2) const {
 
 // The car reflection map (GT3 renders the course around the view car into a 256x256 sphere map
 // every frame, one per 2P half; we render a cube): course only, 0.8 m above that car, scenery
-// within 200 m. [video] car_reflections = off falls back to the sky/scenery gradient.
+// within 200 m. [video] car_reflections = off falls back to the sky/scenery gradient. [video] reflections = high
+// (App::sharp_reflections): the cube at the 3D picture's resolution, its scenery to 600 m, softened.
 bool RaceScreen::update_env_cube(bool p2) {
     render::View3D* view = (p2 ? view2_ : view_).get();
     if (!env_cube_on_ || !view || !course_scene_) return false;
@@ -58,7 +59,7 @@ bool RaceScreen::update_env_cube(bool p2) {
     }
     render::DrawOptions o = draw_options();
     o.env_cube = nullptr;
-    o.draw_distance = 200;
+    o.draw_distance = sharp_reflections_ ? 600.0f : 200.0f;
     o.far_clip = 0;
     o.frustum_cull = true;
     o.fixed_width = o.fixed_height = 0;
@@ -67,7 +68,21 @@ bool RaceScreen::update_env_cube(bool p2) {
         o.quantize_rgb5 = true;
         for (int i = 0; i < 3; ++i) o.clear[i] = 0;
     }
-    return view->render_env_cube(pos, env_items_, o, 128) != nullptr;
+    // High: 128 times the view's lines over the original's (448; a stacked 2P half's 224), in steps of 32 pixels, 64 to
+    // the most a face (1024 on a computer, 512 on a phone or tablet); a new size only past three quarters of a step (the dynamic 3D scale moves in small steps, and each
+    // size makes a new cube). Blurred to half of the 128-pixel cube's softness.
+    constexpr int kEnvCube = 128;
+    const int most = platform::is_mobile() ? 512 : 1024;
+    int size = kEnvCube, blur = 0;
+    if (const int ph = view->pixel_height(); sharp_reflections_ && ph > 0) {
+        const float lines = view->pixel_width() > 2 * ph ? 224.0f : 448.0f;
+        const float want = float(kEnvCube) * float(ph) / lines;
+        int& now = env_size_[p2 ? 1 : 0];
+        if (now <= 0 || std::fabs(want - float(now)) > 24.0f) now = std::clamp(int(std::lround(want / 32.0f)) * 32, 64, most);
+        size = now;
+        blur = render::env_cube_blur_passes(size, kEnvCube, 0.5f);
+    }
+    return view->render_env_cube(pos, env_items_, o, size, 0x3F, blur) != nullptr;
 }
 
 // The rear-view mirror's place in `frame` (GT3: rect (200, 20) 240x64 of the 640 x 448 picture).
@@ -1059,7 +1074,14 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     hidden_opponent_ = -1;
     Uint64 h_c1 = SDL_GetTicksNS();
     hitch::collect_ms = double(h_c1 - h_e1) / 1e6;
-    const size_t wet_items = wet_.active() ? add_wet_road(eye, rect.w / rect.h, o) : 0;
+    // ([video] reflections = high: the buffer at the view's resolution, against the original's frame or 2P half.)
+    std::array<int, 2> wet_pixels{};
+    std::array<float, 2> wet_frame{640, 448};
+    if (sharp_reflections_ && view_) {
+        wet_pixels = {view_->pixel_width(), view_->pixel_height()};
+        if (split) wet_frame = rect.w > 2 * rect.h ? std::array<float, 2>{640, 224} : std::array<float, 2>{320, 448};
+    }
+    const size_t wet_items = wet_.active() ? add_wet_road(eye, rect.w / rect.h, o, wet_pixels, wet_frame) : 0;
     // This view's post-process passes (presentation §G16): the dissolve's frozen picture at
     // trunc(128 x^3) / 128, view mode 1's trail at trunc(128 a) / 128; every picture kept.
     render::DrawOptions ov = o;
@@ -1298,7 +1320,8 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
 // GT3's wet-road reflection (docs/dev/RACE.md) for the main view: the buffer (slot 9, mirrored cars, lamp
 // streaks) rendered and blurred, then the frame items (alpha clear, slot 13 mask, composite).
 size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& view, const render::Mat4& proj,
-                                const render::Frustum& fr, const render::DrawOptions& o) {
+                                const render::Frustum& fr, const render::DrawOptions& o, std::array<int, 2> pixels,
+                                std::array<float, 2> frame_size) {
     wet_items_.clear();
     std::vector<WetRoad::Car> cars;
     CarLook mirrored;
@@ -1320,7 +1343,7 @@ size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& vie
                 add(opp_visuals_[size_t(i)].get(), opponent_view_state(i),
                     f->opponent_setup(i), 2 + size_t(i));
     wet_.add_buffer_items(wet_items_, view, eye, cars);
-    SDL_GPUTexture* t = wet_.render(*view_, view, proj, eye, wet_items_, o);
+    SDL_GPUTexture* t = wet_.render(*view_, view, proj, eye, wet_items_, o, pixels, frame_size);
     // GT3 composites it after the scenery, before the cars and their shadows (presentation §K, §I7).
     std::vector<render::DrawItem> frame;
     wet_.add_frame_items(frame, view, fr, t);
