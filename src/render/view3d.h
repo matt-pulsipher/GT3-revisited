@@ -380,6 +380,10 @@ struct DrawItem {
     // to a whole 8-bit level), for a buffer that holds whole levels: GT3's wet-road blur copies
     // and composite (race/wet_road.h). wheel_steps[0..1] hold the buffer's size.
     bool gs_bilinear = false;
+    // With texture and without gs_bilinear: the bilinear texel and its colour as they are, not truncated to whole 8-bit
+    // levels as the GS's arithmetic is (the frame buffer rounds them), so a picture blurred through many passes keeps its
+    // light: a larger wet-road buffer's blur steps (race/wet_road.h), the cars' reflection cube's (render_env_cube).
+    bool exact_texel = false;
     // Blended primitives weighted by the frame-buffer alpha instead (PS2 ALPHA): 1 = 0x54,
     // (Cs - Cd) Ad + Cd; 2 = 0x58, Cs Ad + Cd. The frame alpha is kept.
     u8 dest_alpha_blend = 0;

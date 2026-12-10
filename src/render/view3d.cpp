@@ -87,6 +87,7 @@ struct FragmentUniforms {
     float output[4]; // x = 1: quantise the colour to 5 bits per channel (DrawOptions::quantize_rgb5);
                      // y = 1: the vertex colour is linear in screen space (DrawItem::guard_band);
                      // z = 1: the bound texture filtered as the GS does (DrawItem::gs_bilinear);
+                     //   z = -1: its texel and colour not truncated (DrawItem::exact_texel);
                      // w = 1: a car reflection drawn only below full reflectivity (kDestAlphaTest)
     float wheel_blur[4];  // DrawItem::wheel_blur: x mode, y the rim's mip level; z DrawItem::fade (0 = none); w spin copies' cells
     float wheel_steps[4]; // DrawItem::wheel_steps
@@ -2100,7 +2101,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         fu.tint[0] = fu.tint[1] = fu.tint[2] = v.item->tint;
         const bool guard = guard_on_ && v.item->guard_band;
         fu.output[1] = guard ? 1.0f : 0.0f; // model.vert sends the colour times w
-        fu.output[2] = v.item->texture && v.item->gs_bilinear ? 1.0f : 0.0f;
+        fu.output[2] = !v.item->texture ? 0.0f : v.item->gs_bilinear ? 1.0f : v.item->exact_texel ? -1.0f : 0.0f;
         fu.output[3] = (p.flags & scene::kDestAlphaTest) ? 1.0f : 0.0f;
         // The picture's scale, on the items before the late ones (picture_multiply_level).
         const bool multiplied = !v.item->late && !spin_mask;
@@ -2675,6 +2676,7 @@ void View3D::blur_cube_face(SDL_GPUCommandBuffer* cmd, int face, int passes, boo
         dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
         DrawItem it{cube_blur_quad_[i & 1].get(), {}, 0};
         it.texture = cube_blur_[i & 1];
+        it.exact_texel = true; // (up to kMaxEnvCubeBlur passes: truncated, each would darken the face)
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
         encode(cmd, pass, Mat4{}, Mat4{}, {0, 0, 0}, {it}, bo);
         SDL_EndGPURenderPass(pass);

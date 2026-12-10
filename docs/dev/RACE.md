@@ -2348,7 +2348,8 @@ by the course area):
   the buffer's light (route5_dry's six: 17 %; a GPU's rounding gains instead). Ours, with `[video] reflections = high`
   ([RENDERING](RENDERING.md)): the buffer at the view's resolution (`race::wet_road_size`), its passes as many times
   the original's as the scale squared (the same spread on screen), both axes together then the finer one alone,
-  -0.5 / +0.5 by turns along each, filtered plainly (the GS filter's loss over that many passes would darken it); the
+  -0.5 / +0.5 by turns along each, filtered plainly with nothing truncated (`DrawItem::exact_texel`: the GS's
+  truncation, about a level a pass, over that many passes would darken it); the
   composite's texture coordinates keep the original's net shift (`WetRoad::frame_quads`). Streaks: per car the headlamps (I 1), brake lamps (k for flag-bit-0 records, else 1 while
   the pedal is down) and tail lamps (0.3) at the lamp's mirror image; c = cos(lamp axis, eye ->
   lamp), skipped when negative or behind the eye; a camera-facing quad 0.5 m nearer the eye,

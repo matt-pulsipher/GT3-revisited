@@ -272,13 +272,15 @@ SDL_GPUTexture* WetRoad::render(render::View3D& v, const render::Mat4& view, con
     bo.frustum_cull = false;
     bo.sort_blended = false;
     int k = 0;
-    // (The GS's filter, each lerp truncated, loses about a level of light a pass: the original's passes keep it, a larger
-    // buffer's many more passes filter plainly, or they would darken it by tens of levels.)
+    // (The GS's filter and colour, each step truncated, lose about a level of light a pass: the original's passes keep it,
+    // a larger buffer's many more filter plainly with nothing truncated (DrawItem::exact_texel), or they would darken it by
+    // several levels.)
     const bool gs = w == p_.width && h == p_.height;
     auto pass = [&](const render::GpuModel* q) {
         render::DrawItem it{q, {}, 0};
         it.texture = t;
         it.gs_bilinear = gs;
+        it.exact_texel = !gs;
         it.wheel_steps = {float(w), float(h), 0, 0};
         t = v.render_offscreen(1 + (k++ & 1), w, h, {}, {}, {0, 0, 0}, {it}, bo);
         return t != nullptr;
