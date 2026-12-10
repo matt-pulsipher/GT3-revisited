@@ -79,7 +79,8 @@ struct LaunchSession {
     std::string code;   // Join
     std::string server; // Join: through this relay server for this session only ("" : the player's own)
 };
-// Reads `--host` or `--join <code>` at args[i] (i moves past the code); false: neither (or --join without a code).
+// Reads `--host`, `--join <code>` or a join link (net/join_link.h: gt3r://join/<CODE>) at args[i] (i moves past the
+// code); false: none of them (or --join without a code).
 bool read_launch_session(const std::vector<std::string>& args, size_t& i, LaunchSession& out);
 void request_launch_session(LaunchSession s);
 bool launch_session_requested();

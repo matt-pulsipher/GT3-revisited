@@ -2,6 +2,7 @@
 
 #include "base/config.h"
 #include "base/log.h"
+#include "net/join_link.h"
 #include "net/rendezvous.h"
 #include "net/socket.h"
 
@@ -61,6 +62,11 @@ bool read_launch_session(const std::vector<std::string>& args, size_t& i, Launch
     }
     if (args[i] == "--join" && i + 1 < args.size()) {
         out = {LaunchSession::Kind::Join, args[++i], {}};
+        return true;
+    }
+    std::string server, code;
+    if (net::parse_join_link(args[i], server, code)) { // gt3r://join/<CODE> (net/join_link.h)
+        out = {LaunchSession::Kind::Join, code, server};
         return true;
     }
     return false;
@@ -548,7 +554,8 @@ void OnlineLobby::discord_frame() {
     net::Session& ns = net::online();
     if (std::optional<std::string> secret = take_discord_join()) {
         std::string server, code;
-        if (!net::parse_join_secret(*secret, server, code)) status("Discord: that invitation is not for this game", true);
+        if (!net::parse_join_secret(*secret, server, code) && !net::parse_join_link(*secret, server, code))
+            status("Discord: that invitation is not for this game", true);
         else if (ns.active() && ns.session_code() == code) status("You're already in that session", false);
         else if (ns.active()) discord_ = DiscordPrompt{server, code};
         else join_through(server, code);
@@ -564,7 +571,7 @@ void OnlineLobby::join_through(const std::string& server, const std::string& cod
     if (net::online().active()) net::online().close();
     // The friend's relay server for this session only: the player's own stays as it was.
     const std::string own_server = server_, own_code = code_;
-    server_ = server, code_ = code;
+    server_ = server.empty() ? own_server : server, code_ = code; // (a join link without a server: the player's own)
     join_code();
     server_ = own_server, code_ = own_code;
     remember();

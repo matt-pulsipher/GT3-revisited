@@ -53,8 +53,9 @@ public:
     void set_show_join_code(App& app, bool on);
     std::string status_text() const; // one line for Settings
 
-    // Joining from Discord, for the online lobby (platform::DiscordPresence's).
-    std::optional<std::string> take_join() { return client_.take_join(); }
+    // Joining from Discord, for the online lobby (platform::DiscordPresence's secret), or a join link opened while the
+    // game runs (net/join_link.h).
+    std::optional<std::string> take_join();
 
 private:
     void apply(App& app);

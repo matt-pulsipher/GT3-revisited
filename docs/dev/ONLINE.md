@@ -470,6 +470,34 @@ A game's screen derives from it and fills in its side (virtuals in `online_lobby
 pickers and the `GT3R_ONLINE` script. `menu_widgets.*` holds the small pieces both draw with (footer buttons, value
 arrows, hover, paint chips).
 
+## Join links (`src/net/join_link.*`)
+
+A link opens the game in Online battle joining a session, as `--join <code>` or a Join from Discord does:
+
+    gt3r://join/ABCD-2345                                  the session, through the player's own relay server
+    gt3r://join/ABCD-2345?server=relay.example.org:7650    through this relay server for this session only
+
+The code is read as typed in the lobby (case, dashes and spaces ignored); `server` takes only the characters of a host
+name, an address and a port, `%XX` escapes decoded. A game sets its own scheme and port with `net::set_join_link_config`
+before it reads the command line (GT3: `gt3r`, 47629).
+
+- **Registering.** On a desktop run (not `--shot`), the game registers the scheme for this user each start, as it does
+  `discord-<application id>` for Discord (`platform::discord::register_url_scheme`). Windows: the key
+  `HKEY_CURRENT_USER\Software\Classes\gt3r` running `"<exe>" "%1"`. Linux: `gt3r-join.desktop` in
+  `~/.local/share/applications` (`Exec=<exe> %u`; the AppImage's own file, or `flatpak run <id>`, when packaged so),
+  made the handler with `xdg-mime`. macOS: the bundle's `Info.plist` (`CFBundleURLTypes`).
+- **Starting.** Windows and Linux start the game with the link as its argument, read like `--join` (`read_launch_session`).
+  macOS gives the link to the running copy, or to the one it starts, as an Apple event that SDL passes on as
+  `SDL_EVENT_DROP_FILE`; the app hands it to the inbox below instead of opening it as a disc.
+- **One copy.** A copy started with a link first offers it to a running copy: one datagram to `127.0.0.1:<port>`,
+  `"<scheme> join-link\n<link>"`, answered `OK` (`hand_over_join_link`, 0.4 s at most). When it is taken, the new copy ends
+  before it opens a window. The running copy listens on that port, bound to 127.0.0.1 only (`JoinLinkInbox`), answers every
+  frame, and opens the link as a Join from Discord: from the menus, or in the lobby, asking first when it is in another
+  session. A link only names a session to join, and only programs on this computer can reach the port.
+
+Discord's link buttons open only `https://` addresses, so a bot or a web page links to a small page on a web site that
+forwards to the game's link (for example `https://example.org/join/gt3r/ABCD-2345` -> `gt3r://join/ABCD-2345`).
+
 ## Pickers (`src/app/online_pickers.cpp`)
 
 Cross on the lobby's Change car row (or its car picture) opens the car page, on the Course row (host) the course

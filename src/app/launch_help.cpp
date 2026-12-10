@@ -25,6 +25,7 @@ const char kOptions[] = R"(Usage: gt3r [disc.iso|disc.chd] [options]
   --host                 start in Online battle hosting a session; its code is printed
                          (Host (IP) when no relay server is set)
   --join <code>          start in Online battle joining the session with this code
+  gt3r://join/<code>     the same, as a link (?server=<relay> joins through that relay server)
   --browse <vol path>    open the asset browser on a file in GT3.VOL
   --shot <out.png>       save frame 30 (GT3R_SHOT_FRAME) as a PNG and quit
   --visible              show the window in a scripted run (--shot, the GT3R_* scripts)
