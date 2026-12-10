@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
@@ -28,6 +29,43 @@ public class GT3Activity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         return new String[] { "main" };
+    }
+
+    // Join links (gt3r://join/<code>, src/net/join_link.h) from the browser or Discord: at launch
+    // (onCreate) or while the game runs (onNewIntent, the activity being singleInstance). The
+    // game asks for them with takeJoinLink. SDL would hand a launch intent's path to the game as
+    // a dropped file, so the link's intent is replaced before SDL reads it.
+    private static volatile String joinLink;
+
+    /** The scheme of the game's join links (net::set_join_link_config); a game built on this one overrides it. */
+    protected String joinLinkScheme() {
+        return "gt3r";
+    }
+
+    private boolean keepJoinLink(Intent intent) {
+        Uri data = intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData() : null;
+        if (data == null || !joinLinkScheme().equalsIgnoreCase(data.getScheme())) return false;
+        joinLink = data.toString();
+        return true;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        if (keepJoinLink(getIntent())) setIntent(new Intent(Intent.ACTION_MAIN));
+        super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        if (keepJoinLink(intent)) return;
+        super.onNewIntent(intent);
+    }
+
+    /** Called from native code (src/app/presence.cpp): a join link opened since the last call, or null. */
+    public String takeJoinLink() {
+        String link = joinLink;
+        joinLink = null;
+        return link;
     }
 
     // The game's Quit (SDL's main returned): SDL finishes the activity but keeps the process, which

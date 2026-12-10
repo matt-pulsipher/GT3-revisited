@@ -65,6 +65,7 @@ private:
     double next_ask_ = 0;     // seconds (SDL ticks)
     std::string disc_;        // the disc the clock started for (DiscInfo::key, "" none)
     long long since_ = 0;     // Unix seconds: the session's start
+    unsigned android_link_frames_ = 0; // Android: frames since the activity was last asked for a link
 };
 
 Presence& discord_status(); // the process-wide one
