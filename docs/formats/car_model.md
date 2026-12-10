@@ -232,7 +232,9 @@ the replay cameras' 100-150 m telephoto distances (docs/dev/RENDERING.md, coordi
 conventions). Most decals are drawn with depth writes off (op 0x25) and colour only
 (FBMSK 0xFF000000), before the reflection passes: the body's depth and alpha stay
 under them, so the reflection over the body's vertices covers the decal as it covers
-the paint around it (682 draws on 265 of the 286 models in `cars/day/`). The glass,
+the paint around it (682 draws on 265 of the 286 models in `cars/day/`). The program
+draws in model order, so an opaque part drawn after a decal covers it wherever the
+part lies in front of the body's depth (`DrawItem::model_order`). The glass,
 drawn the same way, leaves its depth: in its own draw (`ty2056`), or in a depth-only
 pass (FBMSK 0xFFFFFFFF) over its vertices after its reflection (`nm0006`).
 

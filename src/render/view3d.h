@@ -44,6 +44,10 @@ struct DrawOptions {
     // colour with alpha = 1 - that (its coverage), so the target's alpha must be 1 there
     // beforehand. Needs clear = (0, 0, 0, 1); composite_alpha is not applied.
     bool transmission = false;
+    // DrawItem::depth_prepass at the start of the opaque items (after the last depth_reset one)
+    // instead of before the first model_order item: what lies behind those items' opaque passes
+    // is not shaded, the course drawn before them too.
+    bool prepass_first = false;
     Vec3 light_dir{0.45f, 0.8f, 0.4f}; // towards the light, world space
     float ambient = 0.35f;
     float alpha_ref = 0.5f;            // alpha test threshold for kAlphaTest (opaque primitives)
@@ -352,6 +356,20 @@ struct DrawItem {
     // opaque meshes follow that item's opaque ones, its blended ones that item's blended ones
     // (the course's moving nodes, gtm1::AnimatedNodes, with the scenery they were taken from).
     bool in_order_join = false;
+    // Every pass in model order, opaque and blended interleaved, at the item's place in the list
+    // (never in the blended pass after the opaque items; ignored while the item fades, alpha < 1).
+    // A car's program runs its draws so: an opaque part drawn after a decal that wrote no depth
+    // covers it where the part lies in front of the body (a plate in a recess under a stripe
+    // running down the tail), and the glass leaves its depth before the parts behind it are
+    // drawn (a banner on the rear window stays over the interior). The items behind such an item
+    // are to come before it in the list: its glass hides what is drawn after it.
+    bool model_order = false;
+    // With model_order: the item's opaque passes first write their depth alone, nearest item first,
+    // before the first model_order item is drawn, so that what they hide is not shaded (the cars
+    // drawn far to near, overlapping). Not its blended, alpha-tested, depth-only, coplanar or glass
+    // passes; not while it fades, spins or blurs, or where GT3's guard band or far plane drops a
+    // part of it (no_color.frag drops nothing).
+    bool depth_prepass = false;
     // With in_order: once the item (with the items joined to it) is drawn, the depth buffer is
     // reset to the far plane's, as GT3 resets its Z after the course backdrop (slot 22): the
     // items after it cover it wherever its planes lie (presentation §M2, frame order).

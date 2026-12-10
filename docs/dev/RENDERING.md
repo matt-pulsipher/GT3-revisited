@@ -494,7 +494,22 @@ wet-road frame passes and car shadows, so passes without depth writes stay
 under the cars drawn after them). `DrawItem::in_order_join` makes an in-order item part
 of the in-order item before it (its opaque meshes after that item's opaque ones, its blended
 ones after that item's blended ones): the course's moving nodes, a model of their own, keep
-their opaque passes under the scenery's translucent ones (fences, light shafts). `View3D::stats()`
+their opaque passes under the scenery's translucent ones (fences, light shafts).
+`DrawItem::model_order` draws every pass of an item in model order, opaque and blended
+interleaved, at its place in the list and outside the blended phase, as the PS2 runs a car's
+program: an opaque part drawn after a decal that wrote no depth covers it, and the glass leaves
+its depth before the parts behind it (the cabin) are drawn. The items behind such an item come
+before it in the list (cars far to near): its glass hides what is drawn after it. Fading items
+(`alpha` < 1) are drawn as without it. Drawn far to near, such items shade what the nearer ones
+then cover: with `DrawItem::depth_prepass` their opaque passes first write their depth alone,
+the nearest item first, through `no_color.frag` (`PipelineKey::prepass`, pushed a little away
+from the eye so that the item's own passes at that depth pass over it), before the first
+`model_order` item, or with `DrawOptions::prepass_first` at the start of the opaque items
+(after the last `depth_reset` one), so what they hide of the course is not shaded either. Not
+their blended, alpha-tested, depth-only, coplanar or glass passes, nor an item that fades,
+spins or blurs, nor one that GT3's guard band or far plane would cut (model.frag drops those
+fragments, `no_color.frag` would write their depth). Six cars together under a long lens on an
+Adreno 650: 49-50 fps without it, 56-57 with it. `View3D::stats()`
 returns meshes drawn/culled, draw calls and triangles of the last draw.
 
 `View3D::encode` sets the pipeline, buffers, textures and uniforms only when they differ from
