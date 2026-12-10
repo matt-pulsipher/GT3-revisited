@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -325,6 +326,11 @@ bool App::init(int argc, char** argv) {
     if (auto vol = config_.get("audio", "music_volume")) audio_->set_music_volume(std::strtof(vol->c_str(), nullptr));
     if (auto vol = config_.get("audio", "sfx_volume")) audio_->set_sfx_volume(std::strtof(vol->c_str(), nullptr));
     if (auto v = config_.get("audio", "surround_cue")) audio_->voices().set_surround_cue(*v == "on");
+    if (auto v = config_.get("audio", "interpolation"))
+        audio_->voices().set_interpolation(*v == "sinc"    ? VoiceMixer::Interpolation::Sinc
+                                           : *v == "cubic" ? VoiceMixer::Interpolation::Cubic
+                                                           : VoiceMixer::Interpolation::Gaussian);
+    if (auto v = config_.get("audio", "voices")) audio_->voices().set_voice_limit(std::atoi(v->c_str()));
     dialog_mutex_ = SDL_CreateMutex();
 
     std::string disc_path, browse, screen;
