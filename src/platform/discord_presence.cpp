@@ -294,8 +294,8 @@ bool set_value(HKEY root, const std::wstring& key, const wchar_t* name, const st
 
 #if GT3R_DISCORD && defined(__linux__)
 namespace {
-// Writes `entry` as $XDG_DATA_HOME/applications/<file> (else ~/.local/share/applications) and makes it the
-// handler of x-scheme-handler/<scheme>.
+// Writes `entry` as $XDG_DATA_HOME/applications/<file> (else ~/.local/share/applications), refreshes the folder's
+// mimeinfo.cache and makes it the handler of x-scheme-handler/<scheme>.
 bool install_handler(const std::string& file, const std::string& entry, const std::string& scheme) {
     std::string dir;
     if (const char* d = std::getenv("XDG_DATA_HOME"); d && *d) dir = d;
@@ -309,6 +309,10 @@ bool install_handler(const std::string& file, const std::string& entry, const st
     const bool wrote = std::fwrite(entry.data(), 1, entry.size(), f) == entry.size();
     std::fclose(f);
     if (!wrote) return false;
+    // The folder's mimeinfo.cache too (best effort): the desktop portal's "Open with" (sandboxed browsers, Flatpak and
+    // Electron Discord clients) lists only the handlers registered there, whatever mimeapps.list's default says.
+    const std::string cache = "update-desktop-database '" + dir + "' >/dev/null 2>&1";
+    (void)std::system(cache.c_str());
     const std::string xdg = "xdg-mime default " + file + " x-scheme-handler/" + scheme + " >/dev/null 2>&1";
     return std::system(xdg.c_str()) == 0;
 }

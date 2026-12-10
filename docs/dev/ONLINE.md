@@ -485,7 +485,8 @@ before it reads the command line (GT3: `gt3r`, 47629).
   `discord-<application id>` for Discord (`platform::discord::register_url_scheme`). Windows: the key
   `HKEY_CURRENT_USER\Software\Classes\gt3r` running `"<exe>" "%1"`. Linux: `gt3r-join.desktop` in
   `~/.local/share/applications` (`Exec=<exe> %u`; the AppImage's own file, or `flatpak run <id>`, when packaged so),
-  made the handler with `xdg-mime`. macOS: the bundle's `Info.plist` (`CFBundleURLTypes`).
+  made the handler with `xdg-mime` (and `update-desktop-database`, as the desktop portal's "Open with" lists only
+  registered handlers). macOS: the bundle's `Info.plist` (`CFBundleURLTypes`).
 - **Starting.** Windows and Linux start the game with the link as its argument, read like `--join` (`read_launch_session`).
   macOS gives the link to the running copy, or to the one it starts, as an Apple event that SDL passes on as
   `SDL_EVENT_DROP_FILE`; the app hands it to the inbox below instead of opening it as a disc.
