@@ -99,6 +99,9 @@ struct PipelineKey {
     bool accum = false;
     // Half of each pixel's samples (DrawItem::half_samples): model.frag's HALF_SAMPLES variant.
     bool half_samples = false;
+    // With depth_only: an item's depth pre-pass (DrawItem::depth_prepass), through no_color.frag
+    // and a little away from the eye, so that the item's own passes at that depth pass over it.
+    bool prepass = false;
     auto operator<=>(const PipelineKey&) const = default;
 };
 
