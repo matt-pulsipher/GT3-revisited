@@ -63,9 +63,10 @@ struct BindingOptions {
 
 // Where a binding writes to. Extra: one of an app's own controls (input/extra_controls.h). Gear (ours,
 // race bindings): a gate of an H-pattern shifter, `gear` 0 for reverse or 1..kGearSlotCount - 1
-// ("GearR", "Gear1" .. "Gear7"; PadState::gears, race/h_shifter.h).
+// ("GearR", "Gear1" .. "Gear7"; PadState::gears, race/h_shifter.h). Clutch (ours, race bindings): a clutch pedal ("Clutch";
+// PadState::clutch), read like a pressure button.
 struct PadTarget {
-    enum class Kind : u8 { None, Button, Axis, Extra, Gear };
+    enum class Kind : u8 { None, Button, Axis, Extra, Gear, Clutch };
     Kind kind = Kind::None;
     PadButton button = PadButton::Cross;
     PadAxis axis = PadAxis::LX;
@@ -92,6 +93,8 @@ struct Binding {
 constexpr int kGearSlotCount = 8;
 // The binding target of gate `slot` (0 reverse, 1 .. 7).
 PadTarget gear_slot(int slot);
+// The clutch pedal's binding target ("Clutch").
+PadTarget clutch_target();
 
 // The dead zone a stick bound to an axis gets (Profile::bind).
 constexpr float kStickDeadzone = 0.08f;

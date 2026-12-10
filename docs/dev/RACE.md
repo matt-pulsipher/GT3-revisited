@@ -1542,8 +1542,8 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
   (half a row where the table's rows are closer; at least 6 m), closing up where the road is narrow and facing along the line. The road is the grid's own surface (not a kerb the line
   cuts across), to the first wall, and half way to the pit lane line where that leaves the main one; no wall may stand
   between a place and the line, there or up to 30 m on. v0.8.0's grid (nearest line point, no walls; on many courses it
-  put cars elsewhere on the lap) stays as `MadeGrid::V080` for the replays recorded on it (record version 7; a record with
-  today's grid is version 8). In GT3's floats, so every machine of an online race places them alike. A
+  put cars elsewhere on the lap) stays as `MadeGrid::V080` for the replays recorded on it (record version 7;
+  today's grid came with version 8). In GT3's floats, so every machine of an online race places them alike. A
   course without racing lines keeps its grid's size (`course_field_size`). GT3's races never set it: a place past
   their table still reads what follows it, as the program does.
 - **Field.** `GameRequest::big_field` (Quick race's custom race) or a mod event's code (`X…`) lets the field take

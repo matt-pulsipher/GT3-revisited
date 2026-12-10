@@ -250,6 +250,8 @@ steering_curve = 1.00  ; race steering = |x|^curve, 0.5..2.5 (see Race controls)
 wheel_steering_curve = 1.00 ; the same for a wheel
 steering_deadzone = 0.08 ; race steering's dead zone, 0..0.3 (see Race controls)
 wheel_steering_deadzone = 0.00 ; the same for a wheel
+clutch_grip = 1.00     ; how far the Clutch is pulled in where the clutch starts to grip, 0.05..1 (see Clutch pedal)
+clutch_engaged = 0.00  ; how far it is pulled in where the clutch is fully engaged, 0..0.95, below clutch_grip
 phone_vibration = off  ; Android, player 1 only: rumble on the device's own motor (see Native features)
 mouse_steering = off   ; computers: off | steer | pedals (see Mouse steering)
 mouse_steering_width = 0.50 ; the part of the window's width from full lock left to full lock right, 0.1..1
@@ -456,6 +458,46 @@ replay cameras and the view you drove with, and Up/Down change the followed car
 cut to a new shot instead (presentation §G3). On a quick menu's main page,
 Triangle or Square leave at once as its EXIT, except in championships
 (presentation §C2).
+
+### Clutch pedal
+
+Ours: GT3 works the clutch for the driver (physics §2.4). Bind **Clutch** (Settings →
+Controls, the race controls' **clutch and H-pattern shifter** rows; `Clutch` in
+`[playerN.race]`) to a wheel's clutch pedal, a trigger or a button, and in MT you work
+it yourself; nothing is bound by default, and in AT it does nothing.
+
+- Pressed home, the clutch is open: the engine revs freely and the gears change
+  without the shift's throttle cut and blip.
+- Off home it slips, passing up to 1.5 times the engine's full-throttle torque as the
+  pedal comes up, and locks once the engine and wheels turn together. A locked clutch
+  slips again when the engine's torque is more than the pedal lets it carry.
+- So you pull away yourself: hold the revs and let the pedal out. GT3's launch at a
+  set rpm is gone.
+- It takes up gradually: as the engine nears the speed the clutch is pulling it to, the
+  clutch eases off (over about 0.15 s of the engine's own inertia), so the lock comes
+  without a jolt.
+- The engine never stalls: letting the pedal out with too few revs, the clutch passes
+  no more than keeps the engine at idle, and the car pulls away on the engine's own
+  torque. Below idle a locked clutch slips; it locks again about 50 rpm above idle.
+- Shifting without it still works, as GT3's clutchless shift.
+- The handbrake no longer opens the clutch for you, as GT3's does on cars whose driven
+  axle is the rear: pull it alone and the engine keeps driving against it; press the clutch
+  with it for GT3's handbrake turn.
+
+**Clutch starts to grip at** and **Clutch fully engaged at** (Settings → Controls,
+under the **Clutch** row once one is bound; `clutch_grip` and `clutch_engaged` in `[playerN]`) set
+where on the pedal's or trigger's travel the clutch takes up, each as how far it is
+pulled in (0% released, 100% all the way). Pulled in further than the grip point the
+clutch is fully disconnected; let out past the engaged point it is fully connected and
+the trigger changes nothing more; between the two it slips. Setting one past the other
+pushes the other along (they stay at least 5% apart). The defaults (100%, 0%) use the
+whole travel. A trigger usually feels better with margins at both ends, for example
+grip at 75% and engaged at 25%. The race records the clutch after these, so a replay
+plays back the same whatever they are later.
+
+The race records the pedal with each frame (race record version 9, which older versions
+don't read). Online, the others' games see the car
+through its states; its frames reach them without the pedal.
 
 ### H-pattern shifter
 

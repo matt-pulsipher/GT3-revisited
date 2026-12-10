@@ -236,6 +236,17 @@ public:
     static constexpr float kSteeringDeadzoneMax = 0.3f;
     float steering_deadzone(int player) const { return steering_deadzone(players_[player]); }
     void set_steering_deadzone(int player, float deadzone);
+    // Ours: [playerN] clutch_engaged / clutch_grip: where on the Clutch binding's travel the race's clutch takes up, as how
+    // far it is pressed in (0 released .. 1 all the way). Up to clutch_engaged the clutch is fully engaged; from clutch_grip
+    // fully open (it starts to grip there as the pedal comes out); between, it slips. At least kClutchGapMin apart: setting
+    // one past the other pushes the other along. Defaults 0 and 1: the whole travel.
+    static constexpr float kClutchGapMin = 0.05f;
+    float clutch_engaged(int player) const { return players_[player].clutch_engaged; }
+    float clutch_grip(int player) const { return players_[player].clutch_grip; }
+    void set_clutch_engaged(int player, float v);
+    void set_clutch_grip(int player, float v);
+    // How far the clutch is let out of engagement (0 engaged .. 1 open) with the pedal pressed in `pressed` (0..1).
+    static float clutch_travel(float pressed, float engaged, float grip);
     // Ours, computers only: [playerN] mouse_steering steers races with the mouse, as a wheel, by where
     // the cursor is across the game's window (its middle is straight ahead): `off` (the default),
     // `steer`, or `pedals` (steer, and the left button accelerates, the right one brakes). It adds to
@@ -346,6 +357,7 @@ private:
         std::string rumble_mode = "auto"; // [playerN] rumble
         float steering_curve = 1.0f, wheel_steering_curve = 1.0f; // [playerN]
         float steering_deadzone = kStickDeadzone, wheel_steering_deadzone = 0.0f; // [playerN]
+        float clutch_engaged = 0.0f, clutch_grip = 1.0f;                          // [playerN]
         MouseSteering mouse_steering = MouseSteering::Off; // [playerN] mouse_steering
         float mouse_width = 0.5f;                          // [playerN] mouse_steering_width
         Profile mouse;                                     // its race bindings (refresh)

@@ -491,6 +491,12 @@ struct Car {
     // Not in the record either: an electric mod car's drive (GT3 has no electric cars). The caller sets it from the
     // database (electric_drive, start.h; load_image keeps it); off, the car is GT3's.
     ElectricDrive ev;
+    // Not in the record either: ours, the driver's clutch pedal (PadFrame::clutch; pedal_clutch, tick.h). The driver input
+    // sets it from every frame, so it carries nothing from one step to the next.
+    struct Pedal {
+        u8 on = 0;     // the frame had a clutch pedal
+        F engage;      // 1 the pedal up (the clutch engaged) .. 0 pressed home (open)
+    } pedal;
 };
 
 // The conductor's per-pair state the proximity phase writes (conductor + 0xB7B4 / + 0xB8B4), [car][other car].

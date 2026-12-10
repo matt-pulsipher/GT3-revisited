@@ -155,11 +155,15 @@ StartEntry get_entry(Reader& r, u32 version) {
 }
 
 // A car's frames: per frame a mask of the fields that changed from the frame before (bit 0 flags, 1 kind, 2 shift, 3 steer,
-// 4 throttle, 5 brake, 6 back, 7 third) and those fields; a run of unchanged frames as mask 0 and its length.
+// 4 throttle, 5 brake, 6 back, 7 third) and those fields; a run of unchanged frames as mask 0 and its length. A frame whose
+// flags have kPadClutch (version 9) ends with its clutch pedal byte; one that changes only that writes its flags.
 bool same(const PadFrame& a, const PadFrame& b) {
     return a.flags == b.flags && a.kind == b.kind && a.shift == b.shift && a.steer == b.steer && a.throttle == b.throttle &&
-           a.brake == b.brake && a.back == b.back && a.third == b.third;
+           a.brake == b.brake && a.back == b.back && a.third == b.third && a.clutch == b.clutch;
 }
+
+// A frame with a clutch pedal (version 9): its pedal byte follows its other fields.
+bool clutch_frame(const PadFrame& f) { return (f.flags & kPadClutch) != 0; }
 
 Bytes encode_pads(const std::vector<PadFrame>& pads, u32 frames) {
     Writer w;
@@ -177,7 +181,8 @@ Bytes encode_pads(const std::vector<PadFrame>& pads, u32 frames) {
         flush();
         const u8 mask = u8((f.flags != prev.flags ? 1 : 0) | (f.kind != prev.kind ? 2 : 0) | (f.shift != prev.shift ? 4 : 0) |
                            (f.steer != prev.steer ? 8 : 0) | (f.throttle != prev.throttle ? 16 : 0) |
-                           (f.brake != prev.brake ? 32 : 0) | (f.back != prev.back ? 64 : 0) | (f.third != prev.third ? 128 : 0));
+                           (f.brake != prev.brake ? 32 : 0) | (f.back != prev.back ? 64 : 0) | (f.third != prev.third ? 128 : 0) |
+                           (f.clutch != prev.clutch ? 1 : 0)); // (only the clutch changed: the flags, which have kPadClutch)
         w.put<u8>(mask);
         if (mask & 1) w.put<u8>(f.flags);
         if (mask & 2) w.put<u8>(f.kind);
@@ -187,6 +192,7 @@ Bytes encode_pads(const std::vector<PadFrame>& pads, u32 frames) {
         if (mask & 32) w.put<u16>(f.brake);
         if (mask & 64) w.put<u16>(f.back);
         if (mask & 128) w.put<u16>(f.third);
+        if (clutch_frame(f)) w.put<u8>(f.clutch);
         prev = f;
     }
     flush();
@@ -214,6 +220,7 @@ std::vector<PadFrame> decode_pads(ByteSpan b, u32 frames) {
         if (mask & 32) f.brake = r.get<u16>();
         if (mask & 64) f.back = r.get<u16>();
         if (mask & 128) f.third = r.get<u16>();
+        f.clutch = clutch_frame(f) ? r.get<u8>() : 0;
         out.push_back(f);
     }
     if (!r.at_end()) throw FormatError("race record: frames past the end");
@@ -482,7 +489,7 @@ PadFrame RaceRecord::pad(int i, u32 t) const {
 Bytes RaceRecord::serialize() const {
     Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 4));
-    w.put<u32>(made_grid == MadeGrid::On ? kVersion : 7); // (an older game reads the others)
+    w.put<u32>(kVersion);
     w.put<u64>(program);
     w.put<u64>(data);
     w.put<u8>(u8(behaviour.rules));
@@ -530,6 +537,7 @@ Bytes RaceRecord::serialize() const {
         for (const PadFrame& f : n.pads) {
             w.put<u8>(f.flags), w.put<u8>(f.kind), w.put<s8>(f.shift), w.put<s16>(f.steer);
             w.put<u16>(f.throttle), w.put<u16>(f.brake), w.put<u16>(f.back), w.put<u16>(f.third);
+            if (clutch_frame(f)) w.put<u8>(f.clutch);
         }
     }
     w.put<u8>(recorders ? 1 : 0);
@@ -620,6 +628,7 @@ RaceRecord RaceRecord::parse(ByteSpan data) {
             PadFrame f;
             f.flags = rd.get<u8>(), f.kind = rd.get<u8>(), f.shift = rd.get<s8>(), f.steer = rd.get<s16>();
             f.throttle = rd.get<u16>(), f.brake = rd.get<u16>(), f.back = rd.get<u16>(), f.third = rd.get<u16>();
+            if (clutch_frame(f)) f.clutch = rd.get<u8>();
             n.pads.push_back(f);
         }
         r.nested.push_back(std::move(n));

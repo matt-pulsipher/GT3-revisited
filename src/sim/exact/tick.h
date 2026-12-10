@@ -115,15 +115,20 @@ void prep(Car& c, const PrepInput& in);
 // A pad / replay frame (16 bytes) as the pad read 0x210740 and the conductor's pad hook (virtual 20; only free run's merges
 // another device) deliver it.
 struct PadFrame {
-    u8 flags = 0;     // +0x0 analog axes: bit 0 steer, 1 throttle, 2 brake, 3 back axis, 4 third axis (clear: a 0 / 1 button)
+    u8 flags = 0;     // +0x0 analog axes: bit 0 steer, 1 throttle, 2 brake, 3 back axis, 4 third axis (clear: a 0 / 1 button);
+                      // ours: bit 5 (kPadClutch) a clutch pedal in `clutch`
     u8 kind = 0;      // +0x1 controller kind: 0 digital, 2 table-mapped analog, 3 DualShock stick, 4 steering wheel
     s8 shift = 0;     // +0x2 shift request (+1 up, -1 down)
+    u8 clutch = 0;    // +0x3 (unused by GT3's pad read) ours: the clutch pedal, 0 up .. 255 pressed home, with kPadClutch
     s16 steer = 0;    // +0x4 +-4096 full lock (+ = left)
     u16 throttle = 0; // +0x8
     u16 brake = 0;    // +0xA
     u16 back = 0;     // +0xC the back (reverse) axis
     u16 third = 0;    // +0xE the third axis (handbrake)
 };
+// Ours: the frame's flag for a clutch pedal (PadFrame::clutch). Without it the clutch is GT3's own, worked for the driver.
+constexpr u8 kPadClutch = 0x20;
+
 // The controller constants the driver input reads. 0x1E3EA0 derives them, when a race is set up, from the controller settings
 // (static data at 0x2D4628 that no code writes); pad_constants (race_inputs.h) builds them from the program's data.
 struct PadConstants {
@@ -342,6 +347,14 @@ void engine_speed(Car& c, const Hybrid& h = {});
 void engine_rpm(Car& c);
 // 0x1E17F0: engine torque for the throttle x: turbo load and lag, the turbo sound values, the fuel cut and power cap.
 F engine_torque(Car& c, F x);
+// Ours: the driver's clutch pedal (PadFrame::clutch, Car::pedal) works the clutch: a pad-driven car in the manual gearbox
+// (pedal style 1) whose frame has one. Otherwise GT3's clutch, worked for the driver [physics §2.4].
+bool pedal_clutch(const Car& c);
+// Ours: the clutch's capacity under the pedal: its engagement times 1.5 x the engine's full-throttle torque at its speed.
+F pedal_clutch_capacity(const Car& c);
+// Ours: the torque a slipping clutch passes under the pedal (its magnitude) with the engine's torque `t` this step: the
+// capacity, but while it drives the wheels no more than leaves the engine at idle (it never stalls).
+F pedal_clutch_torque(const Car& c, F t);
 // 0x1E1768: the throttle blend x (T_wot + friction) - friction (friction only under the fuel cut), power-capped.
 F engine_output(Car& c, F x);
 // 0x1E0C38: the power cap of power-restricted events.
