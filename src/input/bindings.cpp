@@ -181,6 +181,7 @@ std::string PadTarget::to_string() const {
     if (kind == Kind::Button) return std::string(pad_button_name(button));
     if (kind == Kind::Axis) return std::string(pad_axis_name(axis)) + half_suffix(half);
     if (kind == Kind::Extra) return "Extra" + std::to_string(extra + 1);
+    if (kind == Kind::Gear) return gear == 0 ? "GearR" : "Gear" + std::to_string(gear);
     return "none";
 }
 
@@ -188,6 +189,10 @@ bool PadTarget::parse(std::string_view tok, PadTarget& out) {
     out = PadTarget{};
     if (tok.size() == 6 && tok.substr(0, 5) == "Extra" && tok[5] >= '1' && tok[5] < char('1' + kExtraControlCount)) {
         out = extra_control(size_t(tok[5] - '1'));
+        return true;
+    }
+    if (tok.size() == 5 && tok.substr(0, 4) == "Gear" && (tok[4] == 'R' || (tok[4] >= '1' && tok[4] < char('0' + kGearSlotCount)))) {
+        out = gear_slot(tok[4] == 'R' ? 0 : tok[4] - '0');
         return true;
     }
     if (auto b = pad_button_from_name(tok)) {
@@ -578,6 +583,13 @@ void add_extra_defaults(Profile& p, std::string_view preset, bool race) {
 
 } // namespace
 
+PadTarget gear_slot(int slot) {
+    PadTarget t;
+    t.kind = PadTarget::Kind::Gear;
+    t.gear = u8(std::clamp(slot, 0, kGearSlotCount - 1));
+    return t;
+}
+
 PadTarget extra_control(size_t i) {
     PadTarget t;
     t.kind = PadTarget::Kind::Extra;
@@ -666,6 +678,12 @@ std::string_view race_action_name(const PadTarget& t) {
         case PadAxis::RY: return t.half == H::Full ? "Look ahead / behind" : "";
         default: return "";
         }
+    }
+    if (t.kind == PadTarget::Kind::Gear) {
+        // Ours: an H-pattern shifter's gates (race/h_shifter.h).
+        static constexpr std::string_view kGears[kGearSlotCount] = {"Gear R", "Gear 1", "Gear 2", "Gear 3",
+                                                                    "Gear 4", "Gear 5", "Gear 6", "Gear 7"};
+        return t.gear < kGearSlotCount ? kGears[t.gear] : "";
     }
     if (t.kind != PadTarget::Kind::Button) return "";
     switch (t.button) {

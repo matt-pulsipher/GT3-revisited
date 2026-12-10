@@ -910,6 +910,7 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
     bool button_digital[kPadButtonCount] = {};
     float axis_val[kPadAxisCount] = {};
     u8 extra = 0; // the app's own controls (input/extra_controls.h)
+    u8 gears = 0; // an H-pattern shifter's gates (PadState::gears)
     if (ramps.size() != prof.bindings.size()) ramps.assign(prof.bindings.size(), 0.0f);
     const float steer_deadzone = race ? steering_deadzone(p) : 0.0f;
 
@@ -955,6 +956,9 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
         if (b.target.kind == PadTarget::Kind::Extra) {
             const float thr = o.threshold > 0.0f ? o.threshold : !b.source.is_analog() ? 0.0f : race && race_pedal(b) ? kRacePedalPress : kPressThreshold;
             if (std::clamp(v, 0.0f, 1.0f) > thr && b.target.extra < 8) extra = u8(extra | (1u << b.target.extra));
+        } else if (b.target.kind == PadTarget::Kind::Gear) {
+            const float thr = o.threshold > 0.0f ? o.threshold : !b.source.is_analog() ? 0.0f : kPressThreshold;
+            if (std::clamp(v, 0.0f, 1.0f) > thr && b.target.gear < kGearSlotCount) gears = u8(gears | (1u << b.target.gear));
         } else if (b.target.kind == PadTarget::Kind::Button) {
             size_t i = static_cast<size_t>(b.target.button);
             float bv = std::clamp(v, 0.0f, 1.0f);
@@ -983,6 +987,7 @@ void InputManager::evaluate_profile(const Player& p, const Device* dev, bool key
 
     s.connected = dev != nullptr || p.keyboard || p.overlay.connected;
     s.extra = u8(extra | (p.overlay.connected ? p.overlay.extra : 0)); // (the on-screen controls' extra button)
+    s.gears = gears;
     s.buttons = 0;
     for (size_t i = 0; i < kPadButtonCount; ++i) {
         bool pressed = button_digital[i];
@@ -1164,6 +1169,7 @@ PadState merge_pads(const std::vector<PadState>& pads) {
         out.connected |= p.connected;
         out.buttons |= p.buttons;
         out.extra |= p.extra;
+        out.gears |= p.gears;
         for (size_t i = 0; i < kPadButtonCount; ++i) out.pressure[i] = std::max(out.pressure[i], p.pressure[i]);
         for (size_t i = 0; i < kPadAxisCount; ++i) {
             const PadAxis a = static_cast<PadAxis>(i);

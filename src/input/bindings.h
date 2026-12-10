@@ -61,14 +61,17 @@ struct BindingOptions {
     float threshold = 0.0f;  // digital press threshold for analog -> button (0 = auto)
 };
 
-// Where a binding writes to. Extra: one of an app's own controls (input/extra_controls.h).
+// Where a binding writes to. Extra: one of an app's own controls (input/extra_controls.h). Gear (ours,
+// race bindings): a gate of an H-pattern shifter, `gear` 0 for reverse or 1..kGearSlotCount - 1
+// ("GearR", "Gear1" .. "Gear7"; PadState::gears, race/h_shifter.h).
 struct PadTarget {
-    enum class Kind : u8 { None, Button, Axis, Extra };
+    enum class Kind : u8 { None, Button, Axis, Extra, Gear };
     Kind kind = Kind::None;
     PadButton button = PadButton::Cross;
     PadAxis axis = PadAxis::LX;
     InputSource::Half half = InputSource::Half::Full; // for axes: LX+ / LX-
     u8 extra = 0;                                     // Extra: 0 .. kExtraControlCount - 1
+    u8 gear = 0;                                      // Gear: 0 reverse, 1 .. 7
 
     std::string to_string() const;
     static bool parse(std::string_view token, PadTarget& out);
@@ -84,6 +87,11 @@ struct Binding {
     static std::vector<Binding> parse_line(std::string_view target, std::string_view sources);
     std::string source_with_options() const;
 };
+
+// An H-pattern shifter's gates: reverse and gears 1 .. 7 (GT3's cars have at most 7).
+constexpr int kGearSlotCount = 8;
+// The binding target of gate `slot` (0 reverse, 1 .. 7).
+PadTarget gear_slot(int slot);
 
 // The dead zone a stick bound to an axis gets (Profile::bind).
 constexpr float kStickDeadzone = 0.08f;

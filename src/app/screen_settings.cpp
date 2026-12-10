@@ -1537,6 +1537,15 @@ private:
             r.desc = "GT3 original: the race reads the menu buttons, so this is " + target_name(t) +
                      "'s. Editing it makes custom race controls from GT3 original plus the change.";
         }
+        // Ours: an H-pattern shifter's gates (race/h_shifter.h), whatever the race layout; none by default.
+        heading(who + "H-pattern shifter").columns = true;
+        for (int g = 1; g <= kGearSlotCount; ++g) {
+            Row& r = binding(app, p, true, gear_slot(g % kGearSlotCount)); // 1 .. 7, then R
+            r.desc = "An H-pattern shifter's gate (or any button standing in for one), for MT: the car shifts "
+                     "into this gear, one gear at a time as GT3 shifts. Neutral keeps the gear; a tapped "
+                     "button's gear is still reached. Gear R: the throttle drives in reverse while held.";
+            if (gt3) r.desc += " Editing it makes custom race controls from GT3 original plus the change.";
+        }
         // Ours: the race song controls (chords), whatever the race layout.
         heading(who + "song controls").columns = true;
         for (PadAction act : {PadAction::NextSong, PadAction::PreviousSong}) action_binding(app, p, act);
@@ -1584,7 +1593,9 @@ private:
         for (const Binding& b : prof.bindings) {
             const bool same_half = t.kind == PadTarget::Kind::Axis && (exact || t.half != InputSource::Half::Full);
             const bool match = b.target.kind == t.kind &&
-                               (t.kind == PadTarget::Kind::Button ? b.target.button == t.button : b.target.axis == t.axis) &&
+                               (t.kind == PadTarget::Kind::Button ? b.target.button == t.button
+                                : t.kind == PadTarget::Kind::Gear ? b.target.gear == t.gear
+                                                                  : b.target.axis == t.axis) &&
                                (!same_half || b.target.half == t.half);
             if (!match) continue;
             if (!out.empty()) out += ", ";
@@ -2788,6 +2799,9 @@ private:
                 ui.bar(mx, my, mw, 6, held ? 1.0f : 0.0f, held ? colors::kGood : colors::kDim);
             } else if (r.target.kind == PadTarget::Kind::Button) {
                 ui.bar(mx, my, mw, 6, pad.press(r.target.button) / 255.0f, pad.down(r.target.button) ? colors::kGood : colors::kDim);
+            } else if (r.target.kind == PadTarget::Kind::Gear) {
+                const bool held = pad.gear_down(r.target.gear);
+                ui.bar(mx, my, mw, 6, held ? 1.0f : 0.0f, held ? colors::kGood : colors::kDim);
             } else {
                 const float v = std::clamp(pad.axis_f(r.target.axis), -1.0f, 1.0f), c = mx + mw / 2, w = mw / 2 * v;
                 ui.fill(mx, my, mw, 6, colors::kPanel);

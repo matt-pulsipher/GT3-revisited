@@ -102,10 +102,11 @@ void RaceScreen::look_around([[maybe_unused]] App& app, CameraRig& cam, const Pa
     cam.set_look(on ? pad.axis_fine(PadAxis::RX) : 0.0f, on ? pad.axis_fine(PadAxis::RY) : 0.0f);
 }
 
-void RaceScreen::tick(App& app, const PadState& pad) {
+void RaceScreen::tick(App& app, const PadState& race_pad) {
     double dt = step_.step();
     animate_course(float(dt)); // the course's animations run with the race
     sim::ControlInputs in;
+    PadState pad = race_pad;
     // The race pad when it drives this step (the car reads it itself: RaceVehicle::set_pad); player 2's.
     const PadState* live_pad = nullptr;
     bool live_pad2 = false;
@@ -126,6 +127,8 @@ void RaceScreen::tick(App& app, const PadState& pad) {
         // the pit lane and after the finish (AUTO DRIVE), with the test autopilot (auto=1, configuration 3) and in the menu's
         // race (play mode 2): the pad is not read then (its frame decoded, not used).
         const bool ai_drives = preset_.autodrive || finished_ || rolling_runup() || flying_runup() || demo_ || backdrop_;
+        // An H-pattern shifter's gates as GT3's shifts (race/h_shifter.h): the pad the car and the mapper read.
+        pad = shifter_.apply(race_pad, vehicle_->state().gear, vehicle_->setup().forward_gears, controls_.config().automatic);
         sim::ControlInputs want = ai_drives ? sim::ControlInputs{} : controls_.update(pad, dt);
         if (!ai_drives) live_pad = &pad;
         // The player's reverse request (the back input at least the throttle; the shift logic's
@@ -173,10 +176,12 @@ void RaceScreen::tick(App& app, const PadState& pad) {
         } else {
             const bool ai2 = preset_.autodrive || finished2_;
             const bool line2 = !ai2 && preset_.line_pace > 0; // (the test driver drives player 2's car too)
+            shifted2_ = shifter2_.apply(app.input().race_pad(1), field_->second_state().gear, field_->second_setup().forward_gears,
+                                        controls2_.config().automatic);
             sim::ControlInputs w2 = ai2     ? sim::ControlInputs{}
                                     : line2 ? line_inputs(1)
-                                            : controls2_.update(app.input().race_pad(1), dt);
-            field_->set_second_pad(ai2 || line2 ? nullptr : &app.input().race_pad(1));
+                                            : controls2_.update(shifted2_, dt);
+            field_->set_second_pad(ai2 || line2 ? nullptr : &shifted2_);
             live_pad2 = !ai2 && !line2;
             const bool pad_reverse2 = !ai2 && controls2_.reverse();
             field_->set_second_reverse(pad_reverse2);
