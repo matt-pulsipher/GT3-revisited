@@ -243,6 +243,7 @@ bool App::init(int argc, char** argv) {
     gpu_opts.msaa = platform::default_msaa(platform::is_mobile());
     if (auto v = config_.get("video", "msaa")) gpu_opts.msaa = std::atoi(v->c_str());
     if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy = std::atoi(v->c_str());
+    gpu_opts.texture_compression = texture_compression();
     if (auto v = config_.get("video", "vsync")) gpu_opts.vsync = *v != "0";
     if (windowless_) gpu_opts.vsync = false; // nothing presented: --pace paces the frames
     if (auto v = config_.get("video", "gpu_debug")) gpu_opts.debug = *v == "1";
@@ -730,6 +731,14 @@ void App::set_aspect(platform::Aspect a) {
 }
 
 render::CarDetail App::car_detail() const { return render::car_detail_setting(config_, platform::is_mobile()); }
+
+bool App::texture_compression() const { return render::texture_compression_setting(config_); }
+
+void App::set_texture_compression(bool on) {
+    config_.set("video", "texture_compression", on ? "on" : "off");
+    if (gpu_) gpu_->set_texture_compression(on);
+    save_config();
+}
 
 std::string App::depth_of_field() const {
     return to_lower(config_.get("video", "depth_of_field").value_or(platform::is_mobile() ? "off" : "high"));

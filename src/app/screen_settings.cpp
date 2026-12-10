@@ -682,6 +682,17 @@ private:
         if (!msaa.enabled) af.desc = msaa.desc;
         else if (!af.enabled) af.desc = "This GPU has no anisotropic filtering.";
 
+        Row& tc = choice("Texture compression",
+                         "Compresses large (>= 512x512) static model textures on the GPU (BC7 / ASTC 4x4 / BC3) to cut "
+                         "VRAM and texture bandwidth by 4x for high-res mod cars and texture packs. Takes effect on newly "
+                         "loaded models.",
+                         {"Enable", "Disable"}, app.texture_compression() ? 0 : 1, [a](int i) {
+                             a->set_texture_compression(i == 0);
+                         });
+        tc.enabled = msaa.enabled && app.gpu()->texture_compression_supported();
+        if (!msaa.enabled) tc.desc = msaa.desc;
+        else if (!tc.enabled) tc.desc = "This GPU does not support BC7, ASTC 4x4, or BC3 texture compression.";
+
         // Auto sits among the fixed sizes at the scale it picks, so Left is always lower.
         int win_w = 0, win_h = 0;
         SDL_GetWindowSizeInPixels(app.window(), &win_w, &win_h);

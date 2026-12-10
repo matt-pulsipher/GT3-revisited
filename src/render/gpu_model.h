@@ -82,7 +82,8 @@ public:
     struct TextureInfo {
         SDL_GPUTexture* texture = nullptr;
         bool clamp_u = false, clamp_v = false;
-        bool no_mips = false; // scene::Texture::no_mips
+        bool no_mips = false;
+        bool compressed = false; // scene::Texture::no_mips
         u32 width = 0, height = 0;
     };
 

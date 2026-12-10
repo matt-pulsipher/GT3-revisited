@@ -21,6 +21,8 @@ std::string describe_video_settings(const IniDocument& config, bool mobile);
 // [video] car_detail as the game reads it: the value, else the earlier key full_car_detail (on: full, off: original), else
 // default_car_detail.
 CarDetail car_detail_setting(const IniDocument& config, bool mobile);
+// [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
+bool texture_compression_setting(const IniDocument& config);
 
 // The window and the 3D views' share of it: "window 2560x1440 pixels (full screen), 120 Hz, 3D
 // at 100% of it (dynamic)". `hz` 0: the refresh rate is unknown; `render_scale` 0: no 3D
