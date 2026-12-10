@@ -453,16 +453,19 @@ private:
     static sim::Vec3 cam_forward(const CameraRig& c);
     render::DrawOptions draw_options() const;
     void render_drive(App& app, Ui& ui);
-    size_t add_wet_road(const render::Vec3& eye, float aspect, const render::DrawOptions& o) {
-        return add_wet_road(eye, camera_.view(), camera_.projection(aspect), camera_.frustum(aspect), o);
+    size_t add_wet_road(const render::Vec3& eye, float aspect, const render::DrawOptions& o, std::array<int, 2> pixels = {},
+                        std::array<float, 2> frame = {640, 448}) {
+        return add_wet_road(eye, camera_.view(), camera_.projection(aspect), camera_.frustum(aspect), o, pixels, frame);
     }
     void remove_wet_road(size_t n) {
         auto first = items_.begin() + std::ptrdiff_t(scenery_items_);
         items_.erase(first, first + std::ptrdiff_t(n));
     }
     // Returns the number of frame items inserted at items_[scenery_items_] (remove them after the draw).
+    // `pixels`, `frame`: the view's size and the original's for a buffer at the 3D resolution (WetRoad::render).
     size_t add_wet_road(const render::Vec3& eye, const render::Mat4& view, const render::Mat4& proj,
-                        const render::Frustum& fr, const render::DrawOptions& o);
+                        const render::Frustum& fr, const render::DrawOptions& o, std::array<int, 2> pixels = {},
+                        std::array<float, 2> frame_size = {640, 448});
     // The cars a view draws (collect_items' `player` and `second`, the opponents but
     // `hidden_opponent`), for the glow passes: their lamps (GT3 visits the lamps of the cars the
     // camera draws: not its own car on board) and their bodies, which hide glows behind them.
@@ -1047,6 +1050,8 @@ private:
     mutable std::deque<WheelTrack> wheel_tracks_;
     WheelTrack ghost_wheel_track_;
     bool env_cube_on_ = true; // [video] car_reflections
+    bool sharp_reflections_ = false; // [video] reflections = high (App::sharp_reflections)
+    int env_size_[2] = {};           // the cars' reflection map's pixels a face now, per 2P half
     bool shadows_on_ = true;  // [video] car_shadows
     // The cars' models in the view being collected (plan_detail, collect_items): more than the game's by the frame rate, or
     // every car's nearest one. A car's index in the plan is its car_look slot.
@@ -1401,6 +1406,7 @@ private:
     // to sim::exact::kMaxCars cars, the grid past the course's made (FieldConfig::made_grid).
     bool own_field() const { return race_big_field_ || (!race_event_.empty() && race_event_[0] == data::kModEventPrefix); }
     bool field_grid_by_power_ = false; // the field's rules (recorded in replays)
+    bool field_made_grid_ = false;     // the field's FieldConfig::made_grid, which its free practice runs with too
     ReplayBattle battle_; // 2P battle: the field's set-up (recorded in replays)
     int race_laps_ = 0;
     bool rolling_ = false;   // rolling start (GT endurance)

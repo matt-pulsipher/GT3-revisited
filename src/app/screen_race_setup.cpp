@@ -45,6 +45,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     shadows_on_ = app.config().get("video", "car_shadows").value_or("on") != "off";
     car_detail_ = app.car_detail();
     showroom_wheels_ = app.showroom_wheels();
+    sharp_reflections_ = app.sharp_reflections();
     heat_haze_ = to_lower(app.config().get("video", "heat_haze").value_or("off")) == "on";
     vignette_ = to_lower(app.config().get("video", "replay_vignette").value_or("on")) != "off";
     trail_ = to_lower(app.config().get("video", "replay_trail").value_or("on")) != "off";
@@ -723,6 +724,7 @@ bool RaceScreen::build_vehicle(App& app) {
         // its own launch and today's settings).
         if (replaying_ && replay_.grid_by_power) cfg.grid_by_power = *replay_.grid_by_power;
         field_grid_by_power_ = cfg.grid_by_power;
+        field_made_grid_ = cfg.made_grid;
         const std::string car2 = preset_.car2.empty() ? car_.label : preset_.car2;
         if (two_player_) {
             battle_ = replaying_ && replay_.battle ? *replay_.battle : live_battle(app);

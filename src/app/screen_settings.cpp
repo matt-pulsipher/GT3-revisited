@@ -743,6 +743,17 @@ private:
         detail.enabled = scale.enabled;
         if (!detail.enabled) detail.desc = msaa.desc;
 
+        Row& refl = choice("Reflection quality",
+                           "High: the wet road's reflection and the cars' reflections are drawn at your 3D resolution, "
+                           "the cars' with scenery three times as far away. Original: at the game's own small sizes. "
+                           "Takes effect at the next race.",
+                           {"Original", "High"}, app.sharp_reflections() ? 1 : 0, [a](int i) {
+                               a->config().set("video", "reflections", i == 1 ? "high" : "original");
+                               a->save_config();
+                           });
+        refl.enabled = scale.enabled;
+        if (!refl.enabled) refl.desc = msaa.desc;
+
         Row& rims = toggle("Showroom wheels in races",
                            "Cars up close get the detailed rims and tires of the car menus. Off: GT3's race "
                            "wheels, flat rims with painted spokes.",
