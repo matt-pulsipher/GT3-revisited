@@ -610,11 +610,13 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
              "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, gs filter %d, resample %d, "
-             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d",
+             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d, transmission %d, stencil %d, cover %d, "
+             "cover alpha %d, alpha fill %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
              int(key.fx), int(key.plain), int(key.gs_filter), int(key.resample), int(key.single), int(key.clipped),
-             int(key.depth_bias), int(key.half_samples), int(key.prepass));
+             int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission), int(key.stencil), int(key.cover),
+             int(key.cover_alpha), int(key.alpha_fill));
     std::lock_guard lock(pipelines_mutex_);
     auto [it, added] = pipelines_.emplace(key, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
