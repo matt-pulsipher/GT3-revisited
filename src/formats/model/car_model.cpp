@@ -215,6 +215,7 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
     o.livery = opt.livery.get();
     o.program_alpha_test = true;  // wheel-arch / grille cut-outs
     o.weighted_reflection = true; // reflection passes weighted by the body's texel alpha
+    o.frame_alpha_reflection = opt.frame_alpha_reflection;
     o.gs_mip_levels = true;       // the full-size images only, as the GS samples them (MXL 0)
     o.node_fog = true;            // the lamp glows and glints fogged to black (op 0x21)
     o.brake_variant = brake_body;
@@ -251,6 +252,7 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
         wo.run.lod = lod;
         wo.program_alpha_test = true;
         wo.weighted_reflection = true;
+        wo.frame_alpha_reflection = o.frame_alpha_reflection;
         wo.node_fog = true;
         wo.runtime_set = 1; // the rim image
         // Showroom wheels: LOD 0's rim and tyre texture from the menu car file.
