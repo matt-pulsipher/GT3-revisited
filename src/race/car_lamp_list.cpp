@@ -171,9 +171,9 @@ int parse_lamps_key(ModLamps& out, std::string_view key, std::string_view value,
                     s.scale = std::array<float, 2>{v[0], n == 2 ? v[1] : v[0]};
                 } else if (f == "ring") {
                     const size_t n = i + 1 < w.size() && number(w[i + 1]) && (i + 2 >= w.size() || !number(w[i + 2])) ? 2 : 1;
-                    if (auto e = nums(w, i, n, 5, v)) return fail(*e);
+                    if (auto e = nums(w, i, n, 32, v)) return fail(*e);
                     i += n;
-                    if (v[0] <= 0) return fail("ring: a radius above 0 (metres)");
+                    if (v[0] <= 0 || v[0] > 2) return fail("ring: a radius above 0, at most 2 (metres)");
                     if (n == 2 && (v[1] < 3 || v[1] > 32 || v[1] != std::floor(v[1]))) return fail("ring: 3 to 32 segments");
                     s.ring = std::pair<float, int>{v[0], n == 2 ? int(v[1]) : 12};
                 } else if (f == "power" || f == "fade" || f == "spoiler" || f == "glow") {
