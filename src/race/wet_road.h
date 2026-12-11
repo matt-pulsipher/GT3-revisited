@@ -48,17 +48,6 @@ namespace gt3r::race {
 // Env0 +0xC10..+0xE7C and the +0x10 bits (formats/course/course_glb.h).
 using WetRoadParams = course::RoadReflectionSettings;
 
-// The buffer at a view's resolution (ours: [video] reflections = high): along each axis the original's +0xC24 / +0xC28
-// times the view's pixels over the original's frame (640 x 448; a split half's), so the picture is as fine against the
-// view as GT3's is against its frame. The blur keeps its spread on screen: the original's n passes (a quarter of a
-// texel squared each, along each axis) become n x s^2 passes s times as fine, at most kMaxPasses an axis (past that the
-// scale is held to sqrt(kMaxPasses / n)). Without `pixels` (or at the original's size or below): the original's.
-struct WetRoadSize {
-    static constexpr int kMaxPasses = 24;
-    std::array<int, 2> size{}, passes{};
-};
-WetRoadSize wet_road_size(std::array<int, 2> size, int blur, std::array<int, 2> pixels, std::array<float, 2> frame);
-
 class WetRoad {
 public:
     WetRoad();
@@ -89,12 +78,10 @@ public:
                           const std::vector<Car>& cars);
     // The buffer's draw options from the main view's.
     render::DrawOptions buffer_options(const render::DrawOptions& main) const;
-    // Renders the buffer and its blur passes; returns the texture to composite (null on failure). `pixels`: the view's
-    // size for a buffer at its resolution (wet_road_size; none: the original's), `frame` the original's view.
+    // Renders the buffer and its blur passes; returns the texture to composite (null on failure).
     SDL_GPUTexture* render(render::View3D& view3d, const render::Mat4& view, const render::Mat4& proj,
                            const render::Vec3& eye, const std::vector<render::DrawItem>& items,
-                           const render::DrawOptions& main, std::array<int, 2> pixels = {},
-                           std::array<float, 2> frame = {640, 448});
+                           const render::DrawOptions& main);
     // The frame's items, after the scenery: the alpha clear, the slot 13 mask (the nodes of slot
     // 14's list for the camera) and the composite of `buffer` (a camera-space quad just past the
     // near plane; `fovy` vertical, `aspect` w / h).
@@ -110,7 +97,6 @@ private:
     void finish(render::GpuContext& ctx, const Vfs& vfs); // the blur quads, the streaks
     struct FrameQuads {
         render::Frustum fr;
-        WetRoadSize at;
         std::unique_ptr<render::GpuModel> clear, frame;
         u64 used = 0;
     };
@@ -122,10 +108,7 @@ private:
     course::Visibility reflection_vis_, mask_vis_; // slots 10 and 14
     FrameQuads quads_[2];                       // the frame's alpha clear and composite, per view frustum
     u64 quad_uses_ = 0;
-    void resize(const WetRoadSize& at); // the blur quads for the buffer's size
-    WetRoadSize at_;                    // the buffer's size and blur passes now
-    // Blur: -0.5 / +0.5 texel along both axes, then along x alone, then y alone.
-    std::unique_ptr<render::GpuModel> blur_quad_[6];
+    std::unique_ptr<render::GpuModel> blur_quad_[2]; // blur: -0.5 / +0.5 texel
     std::unique_ptr<render::GpuModel> streaks_;
     std::vector<scene::Vertex> streak_verts_;
     static constexpr int kMaxStreaks = 128;
