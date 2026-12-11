@@ -147,7 +147,7 @@ public:
     // rims and tyres as the menus draw them (CarModelOptions::showroom_car); off: GT3's race
     // wheels. Read when a race starts.
     bool showroom_wheels() const;
-    // [video] reflections = high | original (default high, original on phones and tablets): the wet road's reflection and
+    // [video] reflections = high | original (default original): the wet road's reflection and
     // the cars' reflection map at the 3D picture's resolution (race::wet_road_size; the map at most 1024 pixels a face, 512 on phones and tablets),
     // the map's scenery to 600 m and the map softened to half of GT3's (render::env_cube_blur_passes); original: GT3's
     // sizes and 200 m. Read when a race starts.

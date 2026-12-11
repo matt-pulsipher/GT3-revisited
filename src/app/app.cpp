@@ -752,7 +752,7 @@ SDL_Point App::menu_model_size() const {
 }
 
 bool App::sharp_reflections() const {
-    return to_lower(config_.get("video", "reflections").value_or(platform::is_mobile() ? "original" : "high")) != "original";
+    return to_lower(config_.get("video", "reflections").value_or("original")) != "original";
 }
 
 bool App::showroom_wheels() const {

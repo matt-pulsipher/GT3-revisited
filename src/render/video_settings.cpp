@@ -43,7 +43,7 @@ std::string describe_video_settings(const IniDocument& config, bool mobile) {
                   on(low("dynamic_resolution", mobile ? "on" : "off") == "on"),
                   platform::aspect_value(platform::parse_aspect(low("aspect", "16:9"))), gamma_text,
                   car_detail_word(car_detail_setting(config, mobile)),
-                  low("reflections", mobile ? "original" : "high") == "original" ? "original" : "high",
+                  low("reflections", "original") == "original" ? "original" : "high",
                   on(low("showroom_wheels", mobile ? "off" : "on") == "on"),
                   on(low("sharp_menu_models", "on") == "on"), on(raw("car_reflections", "on") != "off"),
                   on(raw("car_shadows", "on") != "off"), on(low("heat_haze", "off") == "on"), on(low("replay_vignette", "on") != "off"),
