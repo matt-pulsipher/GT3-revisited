@@ -80,8 +80,9 @@ int logitech_driver_axis(int axis);
 // joystick (flight sticks, but also odd HID devices such as some keyboards, mice and macro pads).
 enum class AutoRank : u8 { Wheel, LikelyWheel, Gamepad, VrControllers, Other };
 // An "auto" player's device among the ones no other player has, in connection order: the first
-// of the best rank. -1 = none.
-int pick_auto_device(const std::vector<AutoRank>& devices);
+// of the best rank, or `own` (the one the player had before; -1: none) when it has that rank too.
+// -1 = none.
+int pick_auto_device(const std::vector<AutoRank>& devices, int own = -1);
 // The kind of a player's device: none connected is the keyboard's; a gamepad SDL maps the pad's;
 // a wheel (is_wheel, or `named_wheel`: the device the player named was a 0.3 `preset = wheel`'s)
 // the wheel's; any other joystick has no default bindings.
@@ -363,6 +364,9 @@ private:
         Profile mouse;                                     // its race bindings (refresh)
         std::vector<float> mouse_ramps;                    // parallel to them
         SDL_JoystickID device = 0; // 0 = none
+        // Auto's device as a tag: it is theirs again when it comes back after dropping out, also
+        // when another took its place meanwhile (assign_devices).
+        std::string auto_device;
         DeviceKind kind = DeviceKind::Keyboard; // of `device` (assign_devices)
         PlayerBindings bindings;
         Profile menu, race; // in use: both sets for `kind` together (refresh)

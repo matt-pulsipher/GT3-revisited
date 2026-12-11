@@ -69,7 +69,8 @@ folder in VS). SDL3 and zlib are fetched; the fetched SDL gets the fixes in
 `cmake/patches` (on AMD GPUs the Vulkan swapchain keeps fullscreen out of the
 driver's own exclusive mode, in which the window froze; a wheel's force effects
 last until they are stopped, not the ~30 s SDL's overflowing length came out as on some
-wheels, issues 276 and 444). The renderer uses Vulkan on
+wheels, issues 276 and 444; a USB controller whose read fails is opened again, where SDL
+left it dead until it was unplugged). The renderer uses Vulkan on
 Windows (we ship SPIR-V and MSL only, no DXIL yet; see RENDERING.md), and on
 GPUs without Vulkan OpenGL ES 3.0: ANGLE's (Direct3D 11) when
 `-DGT3R_ANGLE_DIR=<folder>` puts its DLLs next to the game, as release
