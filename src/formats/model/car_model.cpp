@@ -215,6 +215,7 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
     o.livery = opt.livery.get();
     o.program_alpha_test = true;  // wheel-arch / grille cut-outs
     o.weighted_reflection = true; // reflection passes weighted by the body's texel alpha
+    o.frame_alpha_reflection = opt.frame_alpha_reflection;
     o.gs_mip_levels = true;       // the full-size images only, as the GS samples them (MXL 0)
     o.node_fog = true;            // the lamp glows and glints fogged to black (op 0x21)
     o.brake_variant = brake_body;
@@ -251,6 +252,7 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
         wo.run.lod = lod;
         wo.program_alpha_test = true;
         wo.weighted_reflection = true;
+        wo.frame_alpha_reflection = o.frame_alpha_reflection;
         wo.node_fog = true;
         wo.runtime_set = 1; // the rim image
         // Showroom wheels: LOD 0's rim and tyre texture from the menu car file.
@@ -377,7 +379,8 @@ namespace {
 // Mod cars: stretch the borrowed body, then (with a glTF body) put the mod's
 // body in place of the car file's, at every LOD the file has. `loaded`: the mod's body, read on first use and kept for
 // a second model (the brake body).
-void apply_body_mod(scene::Model& m, const CarBodyMod& mod, const std::string& name, std::optional<scene::Model>& loaded) {
+void apply_body_mod(scene::Model& m, const CarBodyMod& mod, const std::string& name, std::optional<scene::Model>& loaded,
+                    bool generate_lods) {
     if (mod.fit) fit_body(m, *mod.fit);
     if (!mod.glb) return;
     if (!loaded) {
@@ -390,11 +393,15 @@ void apply_body_mod(scene::Model& m, const CarBodyMod& mod, const std::string& n
         go.paint_shininess_multiplier = mod.paint_shininess_multiplier;
         go.env_weight_multiplier = mod.env_weight_multiplier;
         go.env_c1_multiplier = mod.env_c1_multiplier;
+        go.generate_lods = generate_lods;
+
         loaded = load_glb(*mod.glb, go, name);
         for (scene::Mesh& mesh : loaded->meshes)
             for (scene::Vertex& v : mesh.vertices) v.pos[1] -= mod.glb_ground;
     }
     const scene::Model& own = *loaded;
+    int max_own_lod = 0;
+    for (const scene::Mesh& src : own.meshes) max_own_lod = std::max(max_own_lod, src.lod);
     std::vector<int> lods;
     std::vector<scene::Mesh> kept;
     for (scene::Mesh& mesh : m.meshes) {
@@ -409,14 +416,21 @@ void apply_body_mod(scene::Model& m, const CarBodyMod& mod, const std::string& n
     const int tex0 = int(m.textures.size());
     for (const scene::Texture& t : own.textures) m.textures.push_back(t);
     m.meshes = std::move(kept);
-    for (int lod : lods)
+    for (int lod : lods) {
+        // Pick the closest available LOD from the .glb (falling back to the coarsest authored/generated LOD).
+        int pick = std::min(lod, max_own_lod);
+        while (pick > 0 && std::none_of(own.meshes.begin(), own.meshes.end(),
+                                        [pick](const scene::Mesh& s) { return s.lod == pick; }))
+            --pick;
         for (const scene::Mesh& src : own.meshes) {
+            if (src.lod != pick) continue;
             scene::Mesh mesh = src;
             mesh.lod = lod;
             for (scene::Primitive& p : mesh.primitives)
                 if (p.texture >= 0) p.texture += tex0;
             m.meshes.push_back(std::move(mesh));
         }
+    }
 }
 
 } // namespace
@@ -689,7 +703,7 @@ scene::Model load_car_model(ByteSpan data, const CarModelOptions& opt_in, const 
         gtm1::MorphDraws md;
         scene::Model m = car_lod(f, g, opt, opt.lod, name, morphs ? &md : nullptr, opt.clut_sets, cache, opt.brake_body);
         auto complete = [&](scene::Model& x) {
-            if (opt.body_mod.active()) apply_body_mod(x, opt.body_mod, name, own_body);
+            if (opt.body_mod.active()) apply_body_mod(x, opt.body_mod, name, own_body, opt.generate_mod_lods);
             carry_livery(x);
             x.compute_bounds();
         };
@@ -722,7 +736,7 @@ scene::Model load_car_model(ByteSpan data, const CarModelOptions& opt_in, const 
         }
     }
     auto complete = [&](scene::Model& x) {
-        if (opt.body_mod.active()) apply_body_mod(x, opt.body_mod, name, own_body);
+        if (opt.body_mod.active()) apply_body_mod(x, opt.body_mod, name, own_body, opt.generate_mod_lods);
         carry_livery(x);
         x.compute_bounds();
     };

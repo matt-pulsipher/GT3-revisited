@@ -42,7 +42,8 @@ SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert
            ("model_frag_half", "model.frag", ["HALF_SAMPLES", "FX"], ["NO_SAMPLE_MASK"]),
            ("no_color_frag", "no_color.frag", [], []),
            ("present_vert", "present.vert", [], []), ("present_frag", "present.frag", [], []),
-           ("gamma_vert", "gamma.vert", [], []), ("gamma_frag", "gamma.frag", [], [])]
+           ("gamma_vert", "gamma.vert", [], []), ("gamma_frag", "gamma.frag", [], []),
+           ("texture_check_frag", "texture_check.frag", [], [])]
 
 
 def run(*args):

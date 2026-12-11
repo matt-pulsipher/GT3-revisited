@@ -53,8 +53,9 @@ public:
     void set_show_join_code(App& app, bool on);
     std::string status_text() const; // one line for Settings
 
-    // Joining from Discord, for the online lobby (platform::DiscordPresence's).
-    std::optional<std::string> take_join() { return client_.take_join(); }
+    // Joining from Discord, for the online lobby (platform::DiscordPresence's secret), or a join link opened while the
+    // game runs (net/join_link.h).
+    std::optional<std::string> take_join();
 
 private:
     void apply(App& app);
@@ -64,6 +65,7 @@ private:
     double next_ask_ = 0;     // seconds (SDL ticks)
     std::string disc_;        // the disc the clock started for (DiscInfo::key, "" none)
     long long since_ = 0;     // Unix seconds: the session's start
+    unsigned android_link_frames_ = 0; // Android: frames since the activity was last asked for a link
 };
 
 Presence& discord_status(); // the process-wide one

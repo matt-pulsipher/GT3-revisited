@@ -4,12 +4,16 @@
 #include "app/online_lobby.h"
 #include "app/screen_online.h"
 #include "base/config.h"
+#include "base/log.h"
+#include "net/join_link.h"
 #include "net/rendezvous.h"
 #include "net/session.h"
+#include "platform/android_activity.h"
 
 #include <SDL3/SDL.h>
 
 #include <ctime>
+#include <thread>
 
 namespace gt3r {
 
@@ -55,6 +59,16 @@ void Presence::set_show_join_code(App& app, bool on) {
 
 void Presence::startup(App& app, bool allowed) {
     allowed_ = allowed && supported();
+    // Join links (gt3r://join/<CODE>; net/join_link.h), with or without the status: registered for this user (in the
+    // background: Linux runs xdg-mime), and taken from copies started with one while this one runs.
+    if (allowed_) {
+        std::thread([] {
+            if (!platform::discord::register_url_scheme(net::join_link_config().scheme, "GT3 Revisited"))
+                LOG_WARN("Could not register the %s:// join links", net::join_link_config().scheme.c_str());
+        }).detach();
+        std::string error;
+        if (!net::join_links().open(&error)) LOG_WARN("Join links from other copies: %s", error.c_str());
+    }
     apply(app);
 }
 
@@ -71,9 +85,31 @@ void Presence::apply(App& app) {
     }
 }
 
-void Presence::shutdown() { client_.stop(); }
+void Presence::shutdown() {
+    client_.stop();
+    net::join_links().close();
+}
 
 void Presence::frame(App& app, bool menus) {
+    // A join link opened while the game runs (net/join_link.h), from the menus as a Join from Discord (in an open lobby,
+    // OnlineLobby takes it instead). Other copies' links are answered every frame, so they never start a second copy.
+    net::join_links().poll();
+#if defined(SDL_PLATFORM_ANDROID)
+    // Android opens a link in this activity (GT3Activity.takeJoinLink), at launch or while it runs.
+    if (++android_link_frames_ % 30 == 0) {
+        std::string link = platform::with_activity_method("takeJoinLink", "()Ljava/lang/String;", [](JNIEnv* env, jobject act, jmethodID m) {
+            return platform::take_java_string(env, static_cast<jstring>(env->CallObjectMethod(act, m)));
+        });
+        if (!link.empty()) net::join_links().add(std::move(link));
+    }
+#endif
+    if (menus && app.disc() && net::join_links().waiting()) {
+        std::string server, code;
+        if (net::parse_join_link(net::join_links().take().value_or(""), server, code)) {
+            request_launch_session({LaunchSession::Kind::Join, code, server, true});
+            app.push(make_online_lobby_screen());
+        }
+    }
     if (!client_.running()) return;
     // A Join clicked in Discord from the menus: Online battle opens and joins through the friend's relay server (in an
     // open lobby, OnlineLobby takes it instead).
@@ -115,6 +151,11 @@ void Presence::frame(App& app, bool menus) {
         a.public_party = true; // (the code lets anyone in: no asking)
     }
     client_.set(a);
+}
+
+std::optional<std::string> Presence::take_join() {
+    if (std::optional<std::string> secret = client_.take_join()) return secret;
+    return net::join_links().take();
 }
 
 std::string Presence::status_text() const {

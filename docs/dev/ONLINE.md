@@ -470,6 +470,44 @@ A game's screen derives from it and fills in its side (virtuals in `online_lobby
 pickers and the `GT3R_ONLINE` script. `menu_widgets.*` holds the small pieces both draw with (footer buttons, value
 arrows, hover, paint chips).
 
+## Join links (`src/net/join_link.*`)
+
+A link opens the game in Online battle joining a session, as `--join <code>` or a Join from Discord does:
+
+    gt3r://join/ABCD-2345                                  the session, through the player's own relay server
+    gt3r://join/ABCD-2345?server=relay.example.org:7650    through this relay server for this session only
+
+The code is read as typed in the lobby (case, dashes and spaces ignored); `server` takes only the characters of a host
+name, an address and a port, `%XX` escapes decoded. A game sets its own scheme and port with `net::set_join_link_config`
+before it reads the command line (GT3: `gt3r`, 47629).
+
+- **Registering.** On a desktop run (not `--shot`), the game registers the scheme for this user each start, as it does
+  `discord-<application id>` for Discord (`platform::discord::register_url_scheme`). Windows: the key
+  `HKEY_CURRENT_USER\Software\Classes\gt3r` running `"<exe>" "%1"`. Linux: `gt3r-join.desktop` in
+  `~/.local/share/applications` (`Exec=<exe> %u`; the AppImage's own file, or `flatpak run <id>`, when packaged so),
+  made the handler with `xdg-mime` (and `update-desktop-database`, as the desktop portal's "Open with" lists only
+  registered handlers). macOS: the bundle's `Info.plist` (`CFBundleURLTypes`). Android: an intent filter on `GT3Activity`
+  (`gt3r://join/...`; not the Quest build).
+- **Starting.** Windows and Linux start the game with the link as its argument, read like `--join` (`read_launch_session`).
+  macOS gives the link to the running copy, or to the one it starts, as an Apple event that SDL passes on as
+  `SDL_EVENT_DROP_FILE`; the app hands it to the inbox below instead of opening it as a disc.
+  Android opens the link in the one game activity, at launch or while it runs; `GT3Activity` keeps it (SDL would pass its
+  path on as a dropped file) and `Presence::frame` asks for it twice a second (`takeJoinLink`) and hands it to the inbox.
+- **One copy.** A copy started with a link first offers it to a running copy: one datagram to `127.0.0.1:<port>`,
+  `"<scheme> join-link\n<link>"`, answered `OK` (`hand_over_join_link`). When it is taken, the new copy ends before it
+  opens a window. With the port free no copy is running and the new one starts at once; with it taken the new copy
+  waits up to 5 s for the answer, as a copy busy loading answers late. The running copy listens on that port, bound to
+  127.0.0.1 only (`JoinLinkInbox`), answers every frame, and opens the link as a Join from Discord: from the menus, or
+  in the lobby, asking first when it is in another session. A link whose `server` is not the player's own relay server
+  (the port `47631` understood) also asks first, naming that server, since anybody can write a link and the server
+  sees the addresses of those who connect; a link without `server`, or with the player's own, joins at once. A link
+  only names a session to join, and only programs on this computer can reach the port.
+
+Discord's link buttons open only `https://` addresses, so a bot or a web page links to a small page on a web site that
+forwards to the game's link (for example `https://example.org/join/gt3r/ABCD-2345` -> `gt3r://join/ABCD-2345`).
+On Android the page should use Chrome's `intent://join/ABCD-2345#Intent;scheme=gt3r;end`
+form, as Chrome opens a custom scheme only from a tap.
+
 ## Pickers (`src/app/online_pickers.cpp`)
 
 Cross on the lobby's Change car row (or its car picture) opens the car page, on the Course row (host) the course

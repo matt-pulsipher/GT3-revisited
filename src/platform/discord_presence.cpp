@@ -231,6 +231,11 @@ std::string desktop_entry(std::string_view app_id, std::string_view command) {
            "\nType=Application\nNoDisplay=true\nCategories=Discord;Games;\nMimeType=x-scheme-handler/" + scheme + ";\n";
 }
 
+std::string url_desktop_entry(std::string_view scheme, std::string_view name, std::string_view command) {
+    return "[Desktop Entry]\nName=" + std::string(name) + "\nExec=" + std::string(command) +
+           " %u\nType=Application\nNoDisplay=true\nCategories=Game;\nMimeType=x-scheme-handler/" + std::string(scheme) +
+           ";\n";
+}
 
 #if GT3R_DISCORD
 namespace {
@@ -287,6 +292,43 @@ bool set_value(HKEY root, const std::wstring& key, const wchar_t* name, const st
 } // namespace
 #endif
 
+#if GT3R_DISCORD && defined(__linux__)
+namespace {
+// Writes `entry` as $XDG_DATA_HOME/applications/<file> (else ~/.local/share/applications), refreshes the folder's
+// mimeinfo.cache and makes it the handler of x-scheme-handler/<scheme>.
+bool install_handler(const std::string& file, const std::string& entry, const std::string& scheme) {
+    std::string dir;
+    if (const char* d = std::getenv("XDG_DATA_HOME"); d && *d) dir = d;
+    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/share";
+    else return false;
+    dir += "/applications";
+    std::string mk = "mkdir -p '" + dir + "'";
+    if (dir.find('\'') != std::string::npos || std::system(mk.c_str()) != 0) return false;
+    std::FILE* f = std::fopen((dir + "/" + file).c_str(), "wb");
+    if (!f) return false;
+    const bool wrote = std::fwrite(entry.data(), 1, entry.size(), f) == entry.size();
+    std::fclose(f);
+    if (!wrote) return false;
+    // The folder's mimeinfo.cache too (best effort): the desktop portal's "Open with" (sandboxed browsers, Flatpak and
+    // Electron Discord clients) lists only the handlers registered there, whatever mimeapps.list's default says.
+    const std::string cache = "update-desktop-database '" + dir + "' >/dev/null 2>&1";
+    (void)std::system(cache.c_str());
+    const std::string xdg = "xdg-mime default " + file + " x-scheme-handler/" + scheme + " >/dev/null 2>&1";
+    return std::system(xdg.c_str()) == 0;
+}
+} // namespace
+#endif
+
+#if GT3R_DISCORD
+namespace {
+[[maybe_unused]] bool scheme_text(std::string_view s) {
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
+    });
+}
+} // namespace
+#endif
+
 std::string launch_command() {
 #if GT3R_DISCORD && defined(__linux__)
     if (const char* appimage = std::getenv("APPIMAGE"); appimage && *appimage) return "\"" + std::string(appimage) + "\"";
@@ -315,24 +357,32 @@ bool register_launch(std::string_view app_id) {
     if (!digits_only(app_id)) return false;
     const std::string command = launch_command();
     if (command.empty()) return false;
-    std::string dir;
-    if (const char* d = std::getenv("XDG_DATA_HOME"); d && *d) dir = d;
-    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/share";
-    else return false;
-    dir += "/applications";
-    std::string mk = "mkdir -p '" + dir + "'";
-    if (dir.find('\'') != std::string::npos || std::system(mk.c_str()) != 0) return false;
-    const std::string name = "discord-" + std::string(app_id) + ".desktop";
-    const std::string entry = desktop_entry(app_id, command);
-    std::FILE* f = std::fopen((dir + "/" + name).c_str(), "wb");
-    if (!f) return false;
-    const bool wrote = std::fwrite(entry.data(), 1, entry.size(), f) == entry.size();
-    std::fclose(f);
-    if (!wrote) return false;
-    const std::string xdg = "xdg-mime default " + name + " x-scheme-handler/discord-" + std::string(app_id) + " >/dev/null 2>&1";
-    return std::system(xdg.c_str()) == 0;
+    const std::string scheme = "discord-" + std::string(app_id);
+    return install_handler(scheme + ".desktop", desktop_entry(app_id, command), scheme);
 #else
     (void)app_id;
+    return true; // macOS: the bundle's Info.plist declares the scheme
+#endif
+}
+
+bool register_url_scheme(std::string_view scheme, std::string_view name) {
+#if GT3R_DISCORD && defined(_WIN32)
+    if (!scheme_text(scheme)) return false;
+    const std::string command = launch_command();
+    if (command.empty()) return false;
+    const std::wstring key = L"Software\\Classes\\" + wide(std::string(scheme));
+    return set_value(HKEY_CURRENT_USER, key, nullptr, L"URL:" + wide(std::string(name)) + L" join link") &&
+           set_value(HKEY_CURRENT_USER, key, L"URL Protocol", L"") &&
+           set_value(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, wide(own_executable())) &&
+           set_value(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", nullptr, wide(command + " \"%1\""));
+#elif GT3R_DISCORD && defined(__linux__)
+    if (!scheme_text(scheme)) return false;
+    const std::string command = launch_command();
+    if (command.empty()) return false;
+    return install_handler(std::string(scheme) + "-join.desktop", url_desktop_entry(scheme, name, command),
+                           std::string(scheme));
+#else
+    (void)scheme, (void)name;
     return true; // macOS: the bundle's Info.plist declares the scheme
 #endif
 }

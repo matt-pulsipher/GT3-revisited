@@ -142,6 +142,14 @@ std::string desktop_entry(std::string_view app_id, std::string_view command);
 std::string launch_command();
 bool register_launch(std::string_view app_id);
 
+// The game's own link scheme (net/join_link.h: <scheme>://join/<CODE>), registered the same way, so that
+// opening a link starts the game with the link as its argument: Windows, the scheme's key under
+// HKEY_CURRENT_USER\Software\Classes running `command "%1"`; Linux, a <scheme>-join.desktop file with
+// `Exec=command %u`, made the handler with xdg-mime; macOS, nothing at run time (Info.plist). `scheme`:
+// lower-case letters, digits, + - . only; `name`: the game's name, shown by the system.
+std::string url_desktop_entry(std::string_view scheme, std::string_view name, std::string_view command);
+bool register_url_scheme(std::string_view scheme, std::string_view name);
+
 } // namespace discord
 
 } // namespace gt3r::platform

@@ -41,6 +41,15 @@
 				<string>discord-1570301497529344040</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Join link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<!-- gt3r://join/<CODE> opens Online battle joining that session (net/join_link.h) -->
+				<string>gt3r</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>

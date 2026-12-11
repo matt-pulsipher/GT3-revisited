@@ -134,7 +134,7 @@ bool resolve(const std::string& text, u16 default_port, Address& out, std::strin
     return out.valid();
 }
 
-bool UdpSocket::setup(int family, u16 port, std::string* error) {
+bool UdpSocket::setup(int family, u16 port, std::string* error, bool loopback) {
     close();
     ensure_init();
     Fd fd = Fd(::socket(family, SOCK_DGRAM, IPPROTO_UDP));
@@ -157,7 +157,7 @@ bool UdpSocket::setup(int family, u16 port, std::string* error) {
     } else {
         auto* s = reinterpret_cast<sockaddr_in*>(&local);
         s->sin_family = AF_INET;
-        s->sin_addr.s_addr = htonl(INADDR_ANY);
+        s->sin_addr.s_addr = htonl(loopback ? INADDR_LOOPBACK : INADDR_ANY);
         s->sin_port = htons(port);
         len = sizeof(sockaddr_in);
     }
@@ -210,6 +210,8 @@ bool UdpSocket::open(u16 port, std::string* error) {
 bool UdpSocket::open_for(const Address& peer, std::string* error) {
     return setup(peer.family() == AF_INET6 ? AF_INET6 : AF_INET, 0, error);
 }
+
+bool UdpSocket::open_local(u16 port, std::string* error) { return setup(AF_INET, port, error, true); }
 
 void UdpSocket::close() {
     if (fd_ == kInvalid) return;

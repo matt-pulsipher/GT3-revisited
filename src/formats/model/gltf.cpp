@@ -3,15 +3,18 @@
 #include "formats/json.h"
 #include "formats/model/gltf_state.h"
 #include "formats/model/gtm1.h"
+#include "formats/model/mesh_simplify.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <optional>
 #include <array>
 #include <cstdlib>
@@ -76,6 +79,7 @@ struct Glb {
         int ctype = 0;
         bool normalized = false;
         float get(size_t i, size_t c) const {
+            if (c >= comps) return 0; // a component the accessor doesn't have (VEC2 positions): past its bytes
             const u8* p = base + i * stride;
             switch (ctype) {
             case 5126: { float f; std::memcpy(&f, p + c * 4, 4); return f; }
@@ -88,6 +92,36 @@ struct Glb {
             return 0;
         }
         u32 index(size_t i) const { return u32(get(i, 0)); }
+        void read_float3(size_t i, float out[3]) const {
+            if (ctype == 5126 && comps >= 3) {
+                std::memcpy(out, base + i * stride, 12);
+                return;
+            }
+            out[0] = get(i, 0), out[1] = get(i, 1), out[2] = get(i, 2);
+        }
+        void read_float2(size_t i, float out[2]) const {
+            if (ctype == 5126 && comps >= 2) {
+                std::memcpy(out, base + i * stride, 8);
+                return;
+            }
+            out[0] = get(i, 0), out[1] = get(i, 1);
+        }
+        void read_indices(std::vector<u32>& out) const {
+            out.resize(count);
+            if (ctype == 5123 && stride == 2) {
+                for (size_t i = 0; i < count; ++i) {
+                    u16 v;
+                    std::memcpy(&v, base + i * 2, 2);
+                    out[i] = v;
+                }
+            } else if (ctype == 5125 && stride == 4) {
+                std::memcpy(out.data(), base, count * 4);
+            } else if (ctype == 5121 && stride == 1) {
+                for (size_t i = 0; i < count; ++i) out[i] = base[i];
+            } else {
+                for (size_t i = 0; i < count; ++i) out[i] = index(i);
+            }
+        }
     };
 
     // A size or offset from the document: whole, non-negative and at most `max` (the file
@@ -329,6 +363,21 @@ void apply_livery(scene::Model& m, scene::Mesh& body, const std::vector<LiveryPa
     }
 }
 
+// Recognises modder-authored LOD parent/mesh node names: "LOD 0", "LOD0", "LOD_1", "lod 2", etc.
+// Returns its number, or -1 if the name is not an LOD tag.
+int parse_lod_node(const std::string& name) {
+    const std::string n = lower(name);
+    if (n.size() < 4 || n.compare(0, 3, "lod") != 0) return -1;
+    size_t i = 3;
+    while (i < n.size() && (n[i] == ' ' || n[i] == '_' || n[i] == '-')) ++i;
+    if (i >= n.size() || n[i] < '0' || n[i] > '9') return -1;
+    size_t j = i;
+    while (j < n.size() && n[j] >= '0' && n[j] <= '9') ++j;
+    // Allow trailing non-alphanumeric suffix (e.g. "LOD1_body") or exact end, reject e.g. "lod00x".
+    if (j < n.size() && std::isalnum(static_cast<unsigned char>(n[j]))) return -1;
+    return j - i > 3 ? -1 : std::atoi(n.c_str() + i);
+}
+
 scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, std::vector<LiveryPart>* parts) {
     const Glb g = parse_glb(d);
 
@@ -373,11 +422,24 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
     for (const Value& m : g.doc["materials"].items())
         for (const Value& f : m["extras"]["gt3r"]["flags"].items()) explicit_env |= f.string() == "environmentMap";
 
-    scene::Mesh body, env;
-    body.name = "body";
-    env.name = "body_env";
+    constexpr size_t kMaxLods = 3;
+    std::array<scene::Mesh, kMaxLods> bodies, envs;
+    for (size_t l = 0; l < kMaxLods; ++l) {
+        bodies[l].lod = int(l);
+        envs[l].lod = int(l);
+        bodies[l].name = l == 0 ? "body" : ("body_lod" + std::to_string(l));
+        envs[l].name = l == 0 ? "body_env" : ("body_env_lod" + std::to_string(l));
+    }
+    std::array<std::vector<LiveryPart>, kMaxLods> lod_parts;
+    std::vector<u32> body0_env_col; // parallel to bodies[0].primitives (0 = non-reflective)
+    std::vector<u8> body0_env_glass;
+    bool any_gt3r_extras = false;
+
     // One primitive per (material) run; vertices transformed into GT3 axes.
-    auto add_primitive = [&](const Value& prim, const Mat4& world) {
+    auto add_primitive = [&](const Value& prim, const Mat4& world, int lod) {
+        scene::Mesh& body = bodies[size_t(lod)];
+        scene::Mesh& env = envs[size_t(lod)];
+        std::vector<LiveryPart>* lp = (lod == 0 && parts) ? parts : (opt.livery ? &lod_parts[size_t(lod)] : nullptr);
         int mode = prim.has("mode") ? prim["mode"].integer() : 4;
         if (mode != 4) return; // triangles only
         const Value& attrs = prim["attributes"];
@@ -389,10 +451,10 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (attrs.has("COLOR_0")) col = g.accessor(attrs["COLOR_0"].integer());
         std::vector<u32> idx;
         if (prim.has("indices")) {
-            Glb::Accessor ia = g.accessor(prim["indices"].integer());
-            for (size_t i = 0; i < ia.count; ++i) idx.push_back(ia.index(i));
+            g.accessor(prim["indices"].integer()).read_indices(idx);
         } else {
-            for (size_t i = 0; i < pos.count; ++i) idx.push_back(u32(i));
+            idx.resize(pos.count);
+            for (size_t i = 0; i < pos.count; ++i) idx[i] = u32(i);
         }
         for (u32 i : idx)
             if (i >= pos.count) throw FormatError("glTF: index out of range");
@@ -410,6 +472,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         scene::Primitive state;
         float texel_scale = 1;
         const bool ours = read_state(mat, state, &texel_scale);
+        any_gt3r_extras |= ours;
         int tex = pbr["baseColorTexture"].is_object() ? texture_for(pbr["baseColorTexture"]["index"].integer(), ours, texel_scale) : 0;
         float emissive[3] = {0, 0, 0};
         for (int k = 0; k < 3; ++k)
@@ -424,28 +487,36 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         Mat4 nm = world;
         nm.m[12] = nm.m[13] = nm.m[14] = 0;
         u32 first = u32(body.vertices.size());
+        body.vertices.resize(first + pos.count);
+        const u32 const_color = rgba8(base[0], base[1], base[2], base[3]);
+        const u32 const_plain = rgba8(1, 1, 1, base[3]);
+        if (lp) part.plain.resize(pos.count);
         for (size_t i = 0; i < pos.count; ++i) {
-            scene::Vertex v;
-            float p[3] = {pos.get(i, 0), pos.get(i, 1), pos.get(i, 2)}, q[3];
+            scene::Vertex& v = body.vertices[first + i];
+            float p[3], q[3];
+            pos.read_float3(i, p);
             world.point(p, q);
             v.pos[0] = -q[0], v.pos[1] = q[1], v.pos[2] = -q[2]; // glTF faces +Z; GT3 noses point to -Z
             if (nrm) {
-                float n[3] = {nrm->get(i, 0), nrm->get(i, 1), nrm->get(i, 2)}, m[3];
+                float n[3], m[3];
+                nrm->read_float3(i, n);
                 nm.dir(n, m);
                 float l = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
                 if (l > 0) v.normal[0] = -m[0] / l, v.normal[1] = m[1] / l, v.normal[2] = -m[2] / l;
             }
-            if (uv) v.uv[0] = uv->get(i, 0), v.uv[1] = uv->get(i, 1);
-            float c[4] = {base[0], base[1], base[2], base[3]};
-            if (col)
+            if (uv) uv->read_float2(i, v.uv);
+            if (col) {
+                float c[4] = {base[0], base[1], base[2], base[3]};
                 for (size_t k = 0; k < std::min<size_t>(col->comps, 4); ++k) c[k] *= col->get(i, k);
-            v.color = rgba8(c[0], c[1], c[2], c[3]);
-            body.vertices.push_back(v);
-            if (parts) {
-                float w[3] = {1, 1, 1};
-                if (col)
+                v.color = rgba8(c[0], c[1], c[2], c[3]);
+                if (lp) {
+                    float w[3] = {1, 1, 1};
                     for (size_t k = 0; k < std::min<size_t>(col->comps, 3); ++k) w[k] = col->get(i, k);
-                part.plain.push_back(rgba8(w[0], w[1], w[2], c[3]));
+                    part.plain[i] = rgba8(w[0], w[1], w[2], c[3]);
+                }
+            } else {
+                v.color = const_color;
+                if (lp) part.plain[i] = const_plain;
             }
         }
         if (!nrm) { // smooth normals from the faces
@@ -470,12 +541,19 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                     world.m[8] * (world.m[1] * world.m[6] - world.m[5] * world.m[2]);
         scene::Primitive p;
         p.first_index = u32(body.indices.size());
-        for (size_t t = 0; t + 2 < idx.size(); t += 3) {
-            u32 a = first + idx[t], b = first + idx[t + 1], c = first + idx[t + 2];
-            if (det < 0) std::swap(b, c);
-            body.indices.insert(body.indices.end(), {a, b, c});
+        const size_t tri_idx = (idx.size() / 3) * 3;
+        body.indices.resize(p.first_index + tri_idx);
+        u32* dst_idx = body.indices.data() + p.first_index;
+        if (det < 0) {
+            for (size_t t = 0; t < tri_idx; t += 3) {
+                dst_idx[t + 0] = first + idx[t + 0];
+                dst_idx[t + 1] = first + idx[t + 2];
+                dst_idx[t + 2] = first + idx[t + 1];
+            }
+        } else {
+            for (size_t t = 0; t < tri_idx; ++t) dst_idx[t] = first + idx[t];
         }
-        p.index_count = u32(body.indices.size()) - p.first_index;
+        p.index_count = u32(tri_idx);
         p.texture = tex;
         if (blend) p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite;
         if (mask) p.flags |= scene::kAlphaTest, p.alpha_ref = std::clamp(cutoff, 0.0f, 1.0f);
@@ -504,43 +582,64 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             p = state;
             p.first_index = first_index, p.index_count = count, p.texture = tex;
         }
-        if (p.index_count) body.primitives.push_back(p);
-        if (parts && p.index_count) {
+        if (p.index_count) {
+            body.primitives.push_back(p);
+            if (lod == 0) {
+                const bool wants_env = opt.reflections && !explicit_env &&
+                                       (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask;
+				const float ew = role == Role::Glass ? 0.55f
+                            : role == Role::Metal ? 0.45f
+                                                  : 0.32f * opt.env_weight_multiplier;
+                body0_env_col.push_back(wants_env ? rgba8(ew, ew, ew, 1) : 0u);
+                body0_env_glass.push_back(role == Role::Glass ? 1u : 0u);
+            }
+        }
+        if (lp && p.index_count) {
             part.primitive = body.primitives.size() - 1;
             part.first = first, part.count = u32(body.vertices.size()) - first;
             part.role = role;
             part.material = mat["name"].string();
             std::copy(base, base + 3, part.base);
             part.uv = uv.has_value();
-            parts->push_back(std::move(part));
+            lp->push_back(std::move(part));
         }
 
         // Reflection pass (paint, glass and metal), like GT3's car env-map packets.
         // (Not over a cut-out: the pass would fill its holes.)
         if (opt.reflections && !explicit_env && (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask &&
             p.index_count) {
-            u32 efirst = u32(env.vertices.size());
-            float w = role == Role::Glass ? 0.55f
-                    : role == Role::Metal ? 0.45f
-                                          : 0.32f * opt.env_weight_multiplier;
-            for (u32 i = first; i < body.vertices.size(); ++i) {
-                scene::Vertex v = body.vertices[i];
-                v.color = rgba8(w, w, w, 1);
-                env.vertices.push_back(v);
-            }
+			const u32 efirst = u32(env.vertices.size());
+			const u32 vcount = u32(body.vertices.size()) - first;
+			const float w = role == Role::Glass ? 0.55f
+						   : role == Role::Metal ? 0.45f
+												 : 0.32f * opt.env_weight_multiplier;
+			const u32 env_col = rgba8(w, w, w, 1);
+			env.vertices.resize(efirst + vcount);
+			for (u32 i = 0; i < vcount; ++i) {
+				 scene::Vertex v = body.vertices[first + i];
+				 v.color = env_col;
+				 env.vertices[efirst + i] = v;
+			}
             scene::Primitive e;
             e.first_index = u32(env.indices.size());
-            for (u32 k = p.first_index; k < p.first_index + p.index_count; ++k) env.indices.push_back(body.indices[k] - first + efirst);
+            env.indices.resize(e.first_index + p.index_count);
+            u32* edst = env.indices.data() + e.first_index;
+            const u32* esrc = body.indices.data() + p.first_index;
+            for (u32 k = 0; k < p.index_count; ++k) edst[k] = esrc[k] - first + efirst;
             e.index_count = p.index_count;
             e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
                       (role == Role::Glass ? scene::kGlass : 0u);
             e.env_rows = true;
-            for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f * opt.env_c1_multiplier; // 1 - 0.8 cos: Fresnel-like
+            for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f * opt.env_c1_multiplier;
             env.primitives.push_back(e);
         }
     };
 
-    std::function<void(int, const Mat4&, int)> visit = [&](int n, const Mat4& parent, int depth) {
+    // The file's levels by their own numbers: first those that hold a mesh (`levels`), then their primitives. The lowest is
+    // LOD 0, the next two numbers LOD 1 and 2; coarser ones are left out.
+    std::set<int> levels;
+    bool counting = true;
+    std::function<void(int, const Mat4&, int, int)> visit = [&](int n, const Mat4& parent, int lod, int depth) {
         if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
         const Value& node = g.doc["nodes"][size_t(n)];
         // (a course's color animation pictures are no surfaces; a moving part's chunks not shown at the start, scaled
@@ -549,10 +648,18 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (node["scale"].size() == 3 && node["scale"][0].number(1) == 0 && node["scale"][1].number(1) == 0 &&
             node["scale"][2].number(1) == 0)
             return;
+        const Value& nx = node["extras"]["gt3r"];
+        int node_lod = lod;
+        if (nx.has("lod")) node_lod = std::max(nx["lod"].integer(lod), 0);
+        else if (const int parsed = parse_lod_node(node["name"].string()); parsed >= 0) node_lod = parsed;
         Mat4 world = parent * node_matrix(node);
-        if (node.has("mesh"))
-            for (const Value& prim : g.doc["meshes"][size_t(node["mesh"].integer())]["primitives"].items()) add_primitive(prim, world);
-        for (const Value& c : node["children"].items()) visit(c.integer(), world, depth + 1);
+        if (node.has("mesh")) {
+            if (counting) levels.insert(node_lod);
+            else if (const int at = node_lod - *levels.begin(); at < int(kMaxLods))
+                for (const Value& prim : g.doc["meshes"][size_t(node["mesh"].integer())]["primitives"].items())
+                    add_primitive(prim, world, at);
+        }
+        for (const Value& c : node["children"].items()) visit(c.integer(), world, node_lod, depth + 1);
     };
     // The roots of the layer asked for: by default those outside any layer and the "scenery" layer.
     auto wanted = [&](int n) {
@@ -560,17 +667,97 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         return opt.layer.empty() ? l.empty() || l == "scenery" : l == opt.layer;
     };
     const Value& scenes = g.doc["scenes"];
-    if (scenes.size()) {
-        for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
-            if (wanted(n.integer())) visit(n.integer(), Mat4{}, 0);
-    } else {
-        for (size_t i = 0; i < g.doc["nodes"].size(); ++i)
-            if (wanted(int(i))) visit(int(i), Mat4{}, 0);
+    for (bool first : {true, false}) {
+        counting = first;
+        if (scenes.size()) {
+            for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
+                if (wanted(n.integer())) visit(n.integer(), Mat4{}, 0, 0);
+        } else {
+            for (size_t i = 0; i < g.doc["nodes"].size(); ++i)
+                if (wanted(int(i))) visit(int(i), Mat4{}, 0, 0);
+        }
     }
-    if (body.indices.empty()) throw FormatError("glTF: no triangles");
-    if (opt.livery && parts) apply_livery(model, body, *parts, opt);
-    model.meshes.push_back(std::move(body));
-    if (!env.indices.empty()) model.meshes.push_back(std::move(env));
+    if (bodies[0].indices.empty()) throw FormatError("glTF: no triangles");
+    if (opt.livery && parts) {
+        apply_livery(model, bodies[0], *parts, opt);
+        for (size_t l = 1; l < kMaxLods; ++l)
+            if (!bodies[l].indices.empty() && !lod_parts[l].empty()) apply_livery(model, bodies[l], lod_parts[l], opt);
+    }
+    // Automatic LOD 1 / LOD 2 generation for single-LOD high-poly external .glb models.
+    // Modder-authored LOD 1 / LOD 2 nodes take precedence; LOD 0 is never modified.
+    const bool has_authored_lods = !bodies[1].indices.empty() || !bodies[2].indices.empty();
+    if (opt.generate_lods && !has_authored_lods && !any_gt3r_extras && (!parts || opt.livery != nullptr)) {
+        const size_t body_tris = bodies[0].indices.size() / 3;
+        constexpr size_t kAutoLodMinTris = 20000;
+        if (body_tris > kAutoLodMinTris) {
+            const size_t t1 = std::clamp(body_tris / 5, size_t(12000), size_t(24000));
+            const size_t t2 = std::clamp(body_tris / 20, size_t(3000), size_t(6000));
+            scene::SimplifyOptions s1, s2;
+            s1.max_error = 4.0e-6f;        // <= 0.2% car-length RMS deviation (~9 mm on a 4.5 m car)
+            s1.min_part_fraction = 0.015f; // drop tiny < ~7 cm bolts/switches at mid-distance
+            s1.min_normal_dot = 0.92f;     // keep glossy curved bodywork smooth (< ~23 deg on visible panels)
+            s2.max_error = 4.0e-5f;        // <= 0.63% car-length RMS deviation (~28 mm)
+            s2.min_part_fraction = 0.045f; // drop small < ~20 cm trim/badges/calipers at far/mirror distance
+            s2.min_normal_dot = 0.84f;     // keep far bodywork clean (< ~33 deg on visible panels)
+            std::vector<u32> map1, map2;
+            bodies[1] = scene::simplify_mesh(bodies[0], t1, &map1, s1);
+            bodies[1].lod = 1, bodies[1].name = "body_lod1";
+            bodies[2] = scene::simplify_mesh(bodies[1], t2, &map2, s2);
+            bodies[2].lod = 2, bodies[2].name = "body_lod2";
+            // A level earns its memory by being clearly smaller (a body of hard edges or loose triangles hardly simplifies).
+            const auto smaller = [](const scene::Mesh& m, const scene::Mesh& than) {
+                return !m.indices.empty() && m.indices.size() * 4 <= than.indices.size() * 3;
+            };
+            if (!smaller(bodies[1], bodies[0])) bodies[1] = {}, bodies[2] = {};
+            else if (!smaller(bodies[2], bodies[1])) bodies[2] = {};
+            // Rebuild LOD 1 / LOD 2 reflection passes directly from the simplified body triangles so
+            // body and env share identical triangulation (zero z-fighting, zero extra simplification).
+            if (!envs[0].indices.empty()) {
+                auto build_env = [&](const scene::Mesh& src_body, const std::vector<u32>& src_map, int lod) {
+                    scene::Mesh em;
+                    em.lod = lod;
+                    em.name = "body_env_lod" + std::to_string(lod);
+                    std::vector<u32> vremap(src_body.vertices.size(), ~u32(0));
+                    for (size_t pi = 0; pi < src_body.primitives.size(); ++pi) {
+                        const u32 orig = src_map[pi];
+                        if (orig >= body0_env_col.size() || body0_env_col[orig] == 0u) continue;
+                        const u32 col = body0_env_col[orig];
+                        const bool is_glass = body0_env_glass[orig] != 0;
+                        const scene::Primitive& bp = src_body.primitives[pi];
+                        scene::Primitive e;
+                        e.first_index = u32(em.indices.size());
+                        for (u32 k = bp.first_index; k < bp.first_index + bp.index_count; ++k) {
+                            const u32 sv = src_body.indices[k];
+                            u32 ev = vremap[sv];
+                            if (ev == ~u32(0) || em.vertices[ev].color != col) {
+                                ev = u32(em.vertices.size());
+                                scene::Vertex v = src_body.vertices[sv];
+                                v.color = col;
+                                em.vertices.push_back(v);
+                                vremap[sv] = ev;
+                            }
+                            em.indices.push_back(ev);
+                        }
+                        e.index_count = u32(em.indices.size()) - e.first_index;
+                        e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
+                                  (is_glass ? scene::kGlass : 0u);
+                        e.env_rows = true;
+                        for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f;
+                        em.primitives.push_back(e);
+                    }
+                    return em;
+                };
+                std::vector<u32> map2_orig(map2.size());
+                for (size_t i = 0; i < map2.size(); ++i) map2_orig[i] = map1[map2[i]];
+                if (!bodies[1].indices.empty()) envs[1] = build_env(bodies[1], map1, 1);
+                if (!bodies[2].indices.empty()) envs[2] = build_env(bodies[2], map2_orig, 2);
+            }
+        }
+    }
+    for (size_t l = 0; l < kMaxLods; ++l) {
+        if (l == 0 || !bodies[l].indices.empty()) model.meshes.push_back(std::move(bodies[l]));
+        if (!envs[l].indices.empty()) model.meshes.push_back(std::move(envs[l]));
+    }
     model.compute_bounds();
     return model;
 }

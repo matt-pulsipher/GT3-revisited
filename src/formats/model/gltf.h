@@ -60,6 +60,10 @@ struct GlbOptions {
     float paint_shininess_multiplier = 1.0f;
     float env_weight_multiplier = 1.0f;
     float env_c1_multiplier = 1.0f;
+    // Generate LOD 1 and LOD 2 meshes when an external .glb only provides LOD 0 and exceeds the
+    // high-poly threshold. Never alters LOD 0; skipped if the file already authors LOD 1 or LOD 2,
+    // and a level that stays near the size of the one before it is left out.
+    bool generate_lods = false;
 };
 
 // Mesh "body" (all materials), plus "body_env" (reflection passes) when
