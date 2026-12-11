@@ -35,16 +35,14 @@ std::string describe_video_settings(const IniDocument& config, bool mobile) {
     char b[768];
     std::snprintf(b, sizeof b,
                   "fullscreen %s, vsync %s, limit_60fps %s, msaa %d, anisotropy %d, render_scale %s, dynamic_resolution %s, "
-                  "aspect %s, gamma %s, car_detail %s, reflections %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, "
+                  "aspect %s, gamma %s, car_detail %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, "
                   "car_shadows %s, heat_haze %s, replay_vignette %s, replay_trail %s, depth_of_field %s, super_sampled_ps2 %s, "
                   "original_res %s, original_filter %s, gpu %s, gpu_debug %s",
                   on(mobile || low("fullscreen", "off") == "on"), on(raw("vsync", "1") != "0"), on(low("limit_60fps", "off") == "on"),
                   number("msaa", platform::default_msaa(mobile)), number("anisotropy", 4), scale_text,
                   on(low("dynamic_resolution", mobile ? "on" : "off") == "on"),
                   platform::aspect_value(platform::parse_aspect(low("aspect", "16:9"))), gamma_text,
-                  car_detail_word(car_detail_setting(config, mobile)),
-                  low("reflections", "original") == "original" ? "original" : "high",
-                  on(low("showroom_wheels", mobile ? "off" : "on") == "on"),
+                  car_detail_word(car_detail_setting(config, mobile)), on(low("showroom_wheels", mobile ? "off" : "on") == "on"),
                   on(low("sharp_menu_models", "on") == "on"), on(raw("car_reflections", "on") != "off"),
                   on(raw("car_shadows", "on") != "off"), on(low("heat_haze", "off") == "on"), on(low("replay_vignette", "on") != "off"),
                   on(low("replay_trail", "on") != "off"),
