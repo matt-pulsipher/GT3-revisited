@@ -343,7 +343,7 @@ struct SDL_GPUDevice {
     bool half_float_target = false; // RGBA16F renders and blends (EXT_color_buffer_half_float / _float)
     bool astc_4x4 = false;          // GL_KHR_texture_compression_astc_ldr
     bool bptc = false;              // GL_EXT_texture_compression_bptc (BC7)
-    bool s3tc = false;              // GL_EXT_texture_compression_s3tc (BC3)
+    bool s3tc = false;              // GL_EXT_texture_compression_s3tc, or ANGLE's dxt5 (BC3)
     float max_aniso = 1;
     // glDrawElementsInstancedBaseVertex (OpenGL ES 3.2, or OES / EXT_draw_elements_base_vertex):
     // draws keep their attribute pointers. Without it (OpenGL ES 3.0) they move the attribute
@@ -890,7 +890,7 @@ SDL_Renderer* gt3r_gl_CreateGPURenderer(SDL_GPUDevice* device, SDL_Window* windo
     device->half_float_target = has_extension("GL_EXT_color_buffer_half_float") || has_extension("GL_EXT_color_buffer_float");
     device->astc_4x4 = has_extension("GL_KHR_texture_compression_astc_ldr");
     device->bptc = has_extension("GL_EXT_texture_compression_bptc");
-    device->s3tc = has_extension("GL_EXT_texture_compression_s3tc");
+    device->s3tc = has_extension("GL_EXT_texture_compression_s3tc") || has_extension("GL_ANGLE_texture_compression_dxt5"); // (ANGLE's name)
     GLint major = 0, minor = 0;
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     glGetIntegerv(GL_MINOR_VERSION, &minor);
