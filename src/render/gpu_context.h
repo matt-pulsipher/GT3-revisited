@@ -166,9 +166,12 @@ public:
     // the device renders to and blends them, else the colour format (the mean then rounds to 8
     // bits at every picture).
     SDL_GPUTextureFormat accum_format() const { return accum_format_; }
+    // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
+    // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
+    // (check_block_format) the first time the setting is on. Not supported: none left.
     bool texture_compression_supported() const { return hw_compressed_format_ != BlockFormat::None; }
     bool texture_compression() const { return texture_compression_ && hw_compressed_format_ != BlockFormat::None; }
-    void set_texture_compression(bool on) { texture_compression_ = on; }
+    void set_texture_compression(bool on);
     BlockFormat compressed_format() const { return texture_compression_ ? hw_compressed_format_ : BlockFormat::None; }
     SDL_GPUSampleCount sample_count() const { return samples_; }
     // The SPIN_COPIES shader variants were created (PipelineKey::spin_copy).
@@ -251,6 +254,10 @@ private:
     };
     SDL_GPUShader* make_shader(Stage stage);
     bool create_samplers();
+    // Draws every mip level of a compressed picture and reads it back: whether the GPU shows the texels that went in.
+    bool check_block_format(BlockFormat format);
+    bool offers_block_format(BlockFormat format) const;
+    void next_block_format(); // hw_compressed_format_: the next one offered after it, or None
     void release_samplers();
     SDL_GPUGraphicsPipeline* create_pipeline(const PipelineKey& key);
     bool build_pipeline(const PipelineKey& key); // into pipelines_ unless there; true when built
@@ -288,7 +295,7 @@ private:
     SDL_GPUTextureFormat depth_format_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     SDL_GPUTextureFormat accum_format_ = kColorFormat;
     BlockFormat hw_compressed_format_ = BlockFormat::None;
-    bool texture_compression_ = false;
+    bool texture_compression_ = false, compression_checked_ = false;
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
     bool msaa_supported(SDL_GPUSampleCount c) const; // both the color and the depth target
     std::map<PipelineKey, SDL_GPUGraphicsPipeline*> pipelines_;
@@ -357,6 +364,7 @@ public:
     // Minimum texture dimension eligible for automatic GPU block compression (leaves small PS2
     // native textures bit-exact uncompressed RGBA8 while compressing 512px-4K mod/HD textures).
     static constexpr u32 kMinCompressDim = 512;
+    // A picture whose texels are all opaque (opaque_texels) is the caller's to see to: GpuContext::acquire_texture.
     bool will_compress(u32 width, u32 height, bool mipmaps, bool compress) const {
         return compress && compressed_ != BlockFormat::None && mipmaps && width >= kMinCompressDim &&
                height >= kMinCompressDim && (width & 3u) == 0 && (height & 3u) == 0;

@@ -1,8 +1,10 @@
 #include "test_framework.h"
 
 #include "render/block_compress.h"
+#include "render/gpu_context.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -245,4 +247,66 @@ TEST(block_compress_round_trip_quality) {
         CHECK(decode_astc_4x4(bytes.data(), dec));
         CHECK(dec[0] == tiny[0]);
     }
+}
+
+TEST(block_compress_keeps_opaque_and_clear) {
+    // The renderer compares alpha with exact values: an opaque block stays 255 and a clear one 0, whatever its colors.
+    u32 seed = 1;
+    const auto next = [&] { return seed = seed * 1664525u + 1013904223u, seed >> 8; };
+    for (int n = 0; n < 4000; ++n)
+        for (u32 alpha : {0u, 255u}) {
+            u32 block[16], dec[16];
+            const u32 base = next();
+            for (u32& c : block) c = ((n % 4 == 0 ? base : next()) & 0xFFFFFFu) | (alpha << 24);
+            u8 enc[16];
+            bool ok = true;
+            const auto same = [&] {
+                for (u32 c : dec) ok &= (c >> 24) == alpha;
+            };
+            encode_bc7_mode6_block(block, enc), ok &= decode_bc7_mode6(enc, dec), same();
+            encode_astc_4x4_block(block, enc), ok &= decode_astc_4x4(enc, dec), same();
+            encode_bc3_block(block, enc), decode_bc3(enc, dec), same();
+            CHECK(ok);
+        }
+    const u32 solid[3] = {0xFF000000u, 0xFFFFFFFFu, 0xFF123456u}, cut[3] = {0xFF000000u, 0xFEFFFFFFu, 0xFF123456u};
+    CHECK(opaque_texels(solid, 3));
+    CHECK(!opaque_texels(cut, 3));
+}
+
+TEST(block_compress_gpu_check) {
+    // The check a GPU passes before its compressed textures are used, on the decoders above in the GPU's place.
+    std::vector<std::vector<u32>> levels{check_picture()};
+    CHECK(opaque_texels(levels[0].data(), levels[0].size()));
+    for (u32 side = kCheckSide; side > 1; side /= 2) levels.push_back(half_size(levels.back().data(), side, side));
+    enum class Fault { None, Shifted, Swapped, Level, Black, Alpha };
+    for (BlockFormat f : {BlockFormat::BC7, BlockFormat::ASTC_4x4, BlockFormat::BC3})
+        for (Fault fault : {Fault::None, Fault::Shifted, Fault::Swapped, Fault::Level, Fault::Black, Fault::Alpha}) {
+            std::vector<u32> drawn;
+            for (size_t l = 0; l < levels.size(); ++l) {
+                const u32 side = kCheckSide >> l, blocks = (side + 3) / 4;
+                std::vector<u8> bytes;
+                compress_rgba_blocks(f, levels[l].data(), side, side, bytes);
+                for (u32 y = 0; y < kCheckTile; ++y)
+                    for (u32 x = 0; x < kCheckTile; ++x) {
+                        const u32 tx = check_texel(x, side), ty = check_texel(y, side);
+                        // (Shifted: one level's blocks read from a row further on)
+                        const u32 by = fault == Fault::Shifted && l == 2 ? (ty / 4 + 1) % blocks : ty / 4;
+                        const u8* block = bytes.data() + size_t(by * blocks + tx / 4) * 16;
+                        u32 dec[16];
+                        if (f == BlockFormat::BC7) CHECK(decode_bc7_mode6(block, dec));
+                        else if (f == BlockFormat::ASTC_4x4) CHECK(decode_astc_4x4(block, dec));
+                        else decode_bc3(block, dec);
+                        u32 c = dec[(ty % 4) * 4 + tx % 4];
+                        if (fault == Fault::Swapped) c = (c & 0xFF00FF00u) | (c & 0xFF) << 16 | (c >> 16 & 0xFF);
+                        if (fault == Fault::Level && l == 8) c = levels[0][0];
+                        if (fault == Fault::Black && l == 9) c = 0xFF000000u;
+                        if (fault == Fault::Alpha) c &= 0xFEFFFFFFu;
+                        drawn.push_back(c);
+                    }
+            }
+            const CheckResult r = check_drawn(drawn, levels);
+            CHECK(r.ok == (fault == Fault::None));
+            if (fault == Fault::None) std::printf("  %s: off by %d at most (level %d)\n", block_format_name(f), r.worst, r.worst_level);
+        }
+    CHECK(!check_drawn({}, levels).ok);
 }

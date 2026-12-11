@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -135,7 +136,7 @@ void encode_bc7_mode6_block(const u32 block[16], u8 out[16]) {
         int c[4];
         unpack_rgba(block[0], c);
         const int ones = (c[0] & 1) + (c[1] & 1) + (c[2] & 1) + (c[3] & 1);
-        const int p0 = ones >= 2 ? 1 : 0;
+        const int p0 = c[3] == 255 ? 1 : c[3] == 0 ? 0 : ones >= 2 ? 1 : 0; // (opaque and clear stay exactly so)
         u32 q0[4];
         for (int k = 0; k < 4; ++k) q0[k] = u32(std::clamp((c[k] - p0 + 1) >> 1, 0, 127));
         u64 lo = 0x40uLL;
@@ -186,10 +187,15 @@ void encode_bc7_mode6_block(const u32 block[16], u8 out[16]) {
     project(e0, e1, idx, wf);
     refine_endpoints_lsq<4>(px, wf, e0, e1);
 
+    // The endpoints' lowest bit is one for all four channels: an opaque block keeps alpha 255 with it set, a clear one 0
+    // with it clear.
+    int alpha_lo = 255, alpha_hi = 0;
+    for (int i = 0; i < 16; ++i) alpha_lo = std::min(alpha_lo, px[i][3]), alpha_hi = std::max(alpha_hi, px[i][3]);
+    const int p_first = alpha_lo == 255 ? 1 : 0, p_last = alpha_hi == 0 ? 0 : 1;
     int q0[4], q1[4], p0 = 0, p1 = 0;
-    auto quant_ep = [](const float ef[4], int q[4], int& pbit) {
+    auto quant_ep = [&](const float ef[4], int q[4], int& pbit) {
         int best_err = 1 << 30;
-        for (int p = 0; p < 2; ++p) {
+        for (int p = p_first; p <= p_last; ++p) {
             int err = 0, cand[4];
             for (int c = 0; c < 4; ++c) {
                 const int v = int(std::lround(ef[c]));
@@ -484,6 +490,57 @@ void encode_bc3_block(const u32 block[16], u8 out[16]) {
     }
     const u64 col = u64(c0) | (u64(c1) << 16) | (u64(cbits) << 32);
     store_le64(out + 8, col);
+}
+
+const char* block_format_name(BlockFormat fmt) {
+    switch (fmt) {
+    case BlockFormat::BC7: return "BC7";
+    case BlockFormat::ASTC_4x4: return "ASTC 4x4";
+    case BlockFormat::BC3: return "BC3";
+    case BlockFormat::None: break;
+    }
+    return "none";
+}
+
+bool opaque_texels(const u32* rgba, size_t count) {
+    return std::all_of(rgba, rgba + count, [](u32 c) { return (c >> 24) == 255; });
+}
+
+std::vector<u32> check_picture() {
+    std::vector<u32> out(size_t(kCheckSide) * kCheckSide);
+    for (u32 y = 0; y < kCheckSide; ++y)
+        for (u32 x = 0; x < kCheckSide; ++x) {
+            u32 h = (x / 8) * 0x9E3779B1u ^ (y / 8) * 0x85EBCA77u;
+            h = (h ^ (h >> 15)) * 0xC2B2AE3Du;
+            out[size_t(y) * kCheckSide + x] = (h >> 31) ? 0xFF28C8E6u : 0xFFD25014u; // (R, G, B: 230, 200, 40 and 20, 80, 210)
+        }
+    return out;
+}
+
+CheckResult check_drawn(const std::vector<u32>& drawn, const std::vector<std::vector<u32>>& levels) {
+    // A block's texels lie up to a sixth of its colors' distance from its four steps (BC3): 35 of 210. A wrong one is off
+    // by most of the distance.
+    constexpr int kAllowed = 56;
+    CheckResult r;
+    const size_t tile = size_t(kCheckTile) * kCheckTile;
+    if (levels.empty() || drawn.size() != tile * levels.size()) return r;
+    bool opaque = true;
+    for (size_t l = 0; l < levels.size(); ++l) {
+        const u32 side = std::max(1u, kCheckSide >> l);
+        if (levels[l].size() != size_t(side) * side) return r;
+        for (u32 y = 0; y < kCheckTile; ++y)
+            for (u32 x = 0; x < kCheckTile; ++x) {
+                const u32 want = levels[l][size_t(check_texel(y, side)) * side + check_texel(x, side)];
+                const u32 got = drawn[tile * l + size_t(y) * kCheckTile + x];
+                for (int c = 0; c < 32; c += 8) {
+                    const int d = std::abs(int((want >> c) & 255) - int((got >> c) & 255));
+                    if (d > r.worst) r.worst = d, r.worst_level = int(l);
+                }
+                opaque &= (got >> 24) == 255;
+            }
+    }
+    r.ok = opaque && r.worst <= kAllowed;
+    return r;
 }
 
 void compress_rgba_blocks(BlockFormat fmt, const u32* rgba, u32 w, u32 h, std::vector<u8>& out) {
