@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <unordered_map>
 #include <vector>
@@ -126,18 +127,65 @@ inline u16 cost_bucket(float cost) {
     return u16(b > 1023u ? 1023u : b);
 }
 
+// `src` with each primitive's identical vertices made one: an exporter that writes three vertices a triangle leaves no
+// shared edges to collapse. A vertex that several primitives index stays as it is.
+Mesh weld_identical(const Mesh& src) {
+    const u32 nv = u32(src.vertices.size());
+    constexpr u32 kNone = ~u32(0);
+    std::vector<u32> owner(nv, kNone), to(nv, kNone);
+    std::vector<u8> several(nv, 0);
+    for (u32 pi = 0; pi < u32(src.primitives.size()); ++pi) {
+        const Primitive& p = src.primitives[pi];
+        for (u32 i = p.first_index; i < p.first_index + p.index_count && i < src.indices.size(); ++i) {
+            const u32 v = src.indices[i];
+            if (v >= nv) continue;
+            if (owner[v] == kNone) owner[v] = pi;
+            else if (owner[v] != pi) several[v] = 1;
+        }
+    }
+    static_assert(sizeof(Vertex) == 36); // (no padding: compared as bytes)
+    std::vector<u32> order;
+    order.reserve(nv);
+    for (u32 v = 0; v < nv; ++v)
+        if (owner[v] != kNone && !several[v]) order.push_back(v);
+    const auto compare = [&](u32 a, u32 b) {
+        if (owner[a] != owner[b]) return owner[a] < owner[b] ? -1 : 1;
+        return std::memcmp(&src.vertices[a], &src.vertices[b], sizeof(Vertex));
+    };
+    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) {
+        const int c = compare(a, b);
+        return c != 0 ? c < 0 : a < b;
+    });
+    for (u32 v = 0; v < nv; ++v) to[v] = v;
+    bool any = false;
+    for (size_t i = 1; i < order.size(); ++i)
+        if (compare(order[i - 1], order[i]) == 0) to[order[i]] = to[order[i - 1]], any = true;
+    if (!any) return src;
+    Mesh out = src;
+    out.vertices.clear();
+    std::vector<u32> at(nv, kNone);
+    for (u32& i : out.indices) {
+        if (i >= nv) continue;
+        const u32 v = to[i];
+        if (at[v] == kNone) at[v] = u32(out.vertices.size()), out.vertices.push_back(src.vertices[v]);
+        i = at[v];
+    }
+    return out;
+}
+
 } // namespace
 
-Mesh simplify_mesh(const Mesh& src, size_t target_triangles, std::vector<u32>* out_prim_map, const SimplifyOptions& opt) {
-    const size_t total_tris = src.indices.size() / 3;
-    if (src.vertices.empty() || src.primitives.empty() || total_tris <= target_triangles) {
+Mesh simplify_mesh(const Mesh& given, size_t target_triangles, std::vector<u32>* out_prim_map, const SimplifyOptions& opt) {
+    const size_t total_tris = given.indices.size() / 3;
+    if (given.vertices.empty() || given.primitives.empty() || total_tris <= target_triangles) {
         if (out_prim_map) {
-            out_prim_map->resize(src.primitives.size());
-            for (u32 i = 0; i < u32(src.primitives.size()); ++i) (*out_prim_map)[i] = i;
+            out_prim_map->resize(given.primitives.size());
+            for (u32 i = 0; i < u32(given.primitives.size()); ++i) (*out_prim_map)[i] = i;
         }
-        return src;
+        return given;
     }
 
+    const Mesh src = weld_identical(given);
     const u32 nv = u32(src.vertices.size());
 
     // 1. Collect all non-degenerate triangles with their owning primitive index.
@@ -163,7 +211,7 @@ Mesh simplify_mesh(const Mesh& src, size_t target_triangles, std::vector<u32>* o
             out_prim_map->resize(src.primitives.size());
             for (u32 i = 0; i < u32(src.primitives.size()); ++i) (*out_prim_map)[i] = i;
         }
-        return src;
+        return given;
     }
 
     // 2. Weld spatially coincident vertices (~0.01% of model extent) into canonical positions.

@@ -3,6 +3,7 @@
 #include "formats/model/gltf.h"
 #include "formats/model/mesh_simplify.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -114,7 +115,8 @@ TEST(mesh_simplify_reduces_and_preserves_bounds_and_seams) {
 namespace {
 
 // Minimal valid GLB builder for testing authored LOD nodes and automatic LOD generation.
-Bytes make_grid_glb(const std::vector<std::pair<std::string, int>>& node_grids) {
+// `loose`: three vertices a triangle, none shared, curved both ways (without normals: shaded flat).
+Bytes make_grid_glb(const std::vector<std::pair<std::string, int>>& node_grids, bool loose = false) {
     std::vector<u8> bin;
     auto push_bytes = [&](const void* data, size_t n) -> size_t {
         while (bin.size() % 4) bin.push_back(0);
@@ -132,7 +134,7 @@ Bytes make_grid_glb(const std::vector<std::pair<std::string, int>>& node_grids) 
         for (int y = 0; y <= n; ++y)
             for (int x = 0; x <= n; ++x) {
                 pos.push_back(float(x) / float(n) * 2.0f - 1.0f);
-                pos.push_back(0.5f + 0.1f * std::sin(float(x) * 0.2f));
+                pos.push_back(0.5f + 0.1f * std::sin(float(x) * 0.2f) + (loose ? 0.1f * std::sin(float(y) * 0.3f + float(x) * 0.1f) : 0.0f));
                 pos.push_back(float(y) / float(n) * 4.0f - 2.0f);
             }
         for (int y = 0; y < n; ++y)
@@ -141,6 +143,14 @@ Bytes make_grid_glb(const std::vector<std::pair<std::string, int>>& node_grids) 
                 idx.push_back(a), idx.push_back(c), idx.push_back(b);
                 idx.push_back(b), idx.push_back(c), idx.push_back(d);
             }
+        if (loose) {
+            std::vector<float> apart;
+            for (u32& i : idx) {
+                for (u32 k = 0; k < 3; ++k) apart.push_back(pos[i * 3 + k]);
+                i = u32(apart.size() / 3 - 1);
+            }
+            pos = std::move(apart);
+        }
         const size_t poff = push_bytes(pos.data(), pos.size() * sizeof(float));
         const size_t plen = pos.size() * sizeof(float);
         const size_t ioff = push_bytes(idx.data(), idx.size() * sizeof(u32));
@@ -224,4 +234,49 @@ TEST(mesh_simplify_glb_authored_and_auto_lods) {
     // Default generate_lods = false leaves single-LOD model at LOD 0 only.
     const scene::Model plain = load_glb(hipoly_glb, GlbOptions{}, "hipoly_plain");
     for (const scene::Mesh& m : plain.meshes) CHECK(m.lod == 0);
+}
+
+TEST(mesh_simplify_glb_levels_in_the_file) {
+    const auto tris = [](const scene::Model& m) {
+        std::array<size_t, 3> n{};
+        for (const scene::Mesh& mesh : m.meshes)
+            if (mesh.name.rfind("body_env", 0) != 0) n[size_t(mesh.lod)] += mesh.indices.size() / 3;
+        return n;
+    };
+    using Levels = std::array<size_t, 3>;
+    // Coarser levels than the third are left out, not drawn over it.
+    CHECK(tris(load_glb(make_grid_glb({{"LOD0", 12}, {"LOD1", 6}, {"LOD2", 3}, {"LOD3", 2}, {"LOD4", 1}}))) == (Levels{288, 72, 18}));
+    // A file without a LOD 0 starts at its lowest.
+    CHECK(tris(load_glb(make_grid_glb({{"LOD 1", 6}, {"LOD 2", 3}}))) == (Levels{72, 18, 0}));
+    CHECK(tris(load_glb(make_grid_glb({{"LOD 2", 3}}))) == (Levels{18, 0, 0}));
+    // Names that are no level.
+    CHECK(tris(load_glb(make_grid_glb({{"lodge", 6}, {"LOD", 3}, {"lod1x", 3}}))) == (Levels{72 + 18 + 18, 0, 0}));
+}
+
+TEST(mesh_simplify_loose_triangles) {
+    // Three vertices a triangle simplify as the shared ones do.
+    const auto hood = [](bool loose) {
+        scene::Mesh m = make_two_material_hood(100);
+        if (loose) {
+            std::vector<scene::Vertex> apart;
+            for (u32& i : m.indices) apart.push_back(m.vertices[i]), i = u32(apart.size() - 1);
+            m.vertices = std::move(apart);
+        }
+        return scene::simplify_mesh(m, 4000).indices.size() / 3;
+    };
+    const size_t shared = hood(false), loose = hood(true);
+    CHECK(shared <= 4400);
+    CHECK(loose <= shared + shared / 10);
+}
+
+TEST(mesh_simplify_glb_without_gain) {
+    // Flat shading: every edge hard, nothing to collapse. LOD 0 alone, no copies of it.
+    GlbOptions opt;
+    opt.generate_lods = true;
+    size_t lod0 = 0;
+    for (const scene::Mesh& m : load_glb(make_grid_glb({{"Body", 110}}, true), opt).meshes) {
+        CHECK(m.lod == 0);
+        lod0 += m.name == "body" ? m.indices.size() / 3 : 0;
+    }
+    CHECK(lod0 == 24200);
 }

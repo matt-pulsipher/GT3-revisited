@@ -14,6 +14,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <optional>
 #include <array>
 #include <cstdlib>
@@ -332,7 +333,7 @@ void apply_livery(scene::Model& m, scene::Mesh& body, const std::vector<LiveryPa
 }
 
 // Recognises modder-authored LOD parent/mesh node names: "LOD 0", "LOD0", "LOD_1", "lod 2", etc.
-// Returns 0..2, or -1 if the name is not an LOD tag.
+// Returns its number, or -1 if the name is not an LOD tag.
 int parse_lod_node(const std::string& name) {
     const std::string n = lower(name);
     if (n.size() < 4 || n.compare(0, 3, "lod") != 0) return -1;
@@ -343,8 +344,7 @@ int parse_lod_node(const std::string& name) {
     while (j < n.size() && n[j] >= '0' && n[j] <= '9') ++j;
     // Allow trailing non-alphanumeric suffix (e.g. "LOD1_body") or exact end, reject e.g. "lod00x".
     if (j < n.size() && std::isalnum(static_cast<unsigned char>(n[j]))) return -1;
-    const int v = std::atoi(n.c_str() + i);
-    return std::clamp(v, 0, 2);
+    return j - i > 3 ? -1 : std::atoi(n.c_str() + i);
 }
 
 scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, std::vector<LiveryPart>* parts) {
@@ -577,6 +577,10 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         }
     };
 
+    // The file's levels by their own numbers: first those that hold a mesh (`levels`), then their primitives. The lowest is
+    // LOD 0, the next two numbers LOD 1 and 2; coarser ones are left out.
+    std::set<int> levels;
+    bool counting = true;
     std::function<void(int, const Mat4&, int, int)> visit = [&](int n, const Mat4& parent, int lod, int depth) {
         if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
         const Value& node = g.doc["nodes"][size_t(n)];
@@ -588,12 +592,15 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             return;
         const Value& nx = node["extras"]["gt3r"];
         int node_lod = lod;
-        if (nx.has("lod")) node_lod = std::clamp(nx["lod"].integer(lod), 0, int(kMaxLods) - 1);
+        if (nx.has("lod")) node_lod = std::max(nx["lod"].integer(lod), 0);
         else if (const int parsed = parse_lod_node(node["name"].string()); parsed >= 0) node_lod = parsed;
         Mat4 world = parent * node_matrix(node);
-        if (node.has("mesh"))
-            for (const Value& prim : g.doc["meshes"][size_t(node["mesh"].integer())]["primitives"].items())
-                add_primitive(prim, world, node_lod);
+        if (node.has("mesh")) {
+            if (counting) levels.insert(node_lod);
+            else if (const int at = node_lod - *levels.begin(); at < int(kMaxLods))
+                for (const Value& prim : g.doc["meshes"][size_t(node["mesh"].integer())]["primitives"].items())
+                    add_primitive(prim, world, at);
+        }
         for (const Value& c : node["children"].items()) visit(c.integer(), world, node_lod, depth + 1);
     };
     // The roots of the layer asked for: by default those outside any layer and the "scenery" layer.
@@ -602,12 +609,15 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         return opt.layer.empty() ? l.empty() || l == "scenery" : l == opt.layer;
     };
     const Value& scenes = g.doc["scenes"];
-    if (scenes.size()) {
-        for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
-            if (wanted(n.integer())) visit(n.integer(), Mat4{}, 0, 0);
-    } else {
-        for (size_t i = 0; i < g.doc["nodes"].size(); ++i)
-            if (wanted(int(i))) visit(int(i), Mat4{}, 0, 0);
+    for (bool first : {true, false}) {
+        counting = first;
+        if (scenes.size()) {
+            for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
+                if (wanted(n.integer())) visit(n.integer(), Mat4{}, 0, 0);
+        } else {
+            for (size_t i = 0; i < g.doc["nodes"].size(); ++i)
+                if (wanted(int(i))) visit(int(i), Mat4{}, 0, 0);
+        }
     }
     if (bodies[0].indices.empty()) throw FormatError("glTF: no triangles");
     if (opt.livery && parts) {
@@ -636,6 +646,12 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             bodies[1].lod = 1, bodies[1].name = "body_lod1";
             bodies[2] = scene::simplify_mesh(bodies[1], t2, &map2, s2);
             bodies[2].lod = 2, bodies[2].name = "body_lod2";
+            // A level earns its memory by being clearly smaller (a body of hard edges or loose triangles hardly simplifies).
+            const auto smaller = [](const scene::Mesh& m, const scene::Mesh& than) {
+                return !m.indices.empty() && m.indices.size() * 4 <= than.indices.size() * 3;
+            };
+            if (!smaller(bodies[1], bodies[0])) bodies[1] = {}, bodies[2] = {};
+            else if (!smaller(bodies[2], bodies[1])) bodies[2] = {};
             // Rebuild LOD 1 / LOD 2 reflection passes directly from the simplified body triangles so
             // body and env share identical triangulation (zero z-fighting, zero extra simplification).
             if (!envs[0].indices.empty()) {
@@ -675,8 +691,8 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                 };
                 std::vector<u32> map2_orig(map2.size());
                 for (size_t i = 0; i < map2.size(); ++i) map2_orig[i] = map1[map2[i]];
-                envs[1] = build_env(bodies[1], map1, 1);
-                envs[2] = build_env(bodies[2], map2_orig, 2);
+                if (!bodies[1].indices.empty()) envs[1] = build_env(bodies[1], map1, 1);
+                if (!bodies[2].indices.empty()) envs[2] = build_env(bodies[2], map2_orig, 2);
             }
         }
     }

@@ -667,7 +667,8 @@ trims detail on mobile and VR):
 To supply your own LODs in a single `.glb`, parent each level's meshes under an
 Empty node (or name the mesh node itself) starting with `LOD 0`, `LOD 1` and
 `LOD 2` (`LOD0`, `LOD_1`, `lod 2`, etc. are all accepted; unlabelled nodes go to
-LOD 0). Keep the same material names across levels so paint, glass and lamp
+LOD 0). The lowest number in the file is drawn as LOD 0 and the next two as LOD 1
+and LOD 2; any coarser levels are left out. Keep the same material names across levels so paint, glass and lamp
 behaviour stay consistent as a car switches distance.
 
 If a `.glb` has only LOD 0 and more than 20,000 triangles, players can opt into
@@ -675,7 +676,8 @@ automatic LOD 1 and LOD 2 generation on load via **Settings → Video → Genera
 LODs for mod cars** (`[video] generate_mod_lods = on`, off by default; used when
 **Car detail in races** is `Original` or `High`). Automatic generation uses a
 seam- and material-preserving simplifier while leaving LOD 0 completely
-untouched. Hand-authored `LOD 1` or `LOD 2` nodes are always used when LODs are
+untouched. A body that hardly simplifies (every edge hard, or many small loose
+parts) keeps LOD 0 at every distance. Hand-authored `LOD 1` or `LOD 2` nodes are always used when LODs are
 active and take precedence over automatic generation.
 
 #### Lamps
