@@ -17,9 +17,9 @@ namespace gt3r::race {
 
 class Occluder {
 public:
-    // Adds a model's opaque, non-additive LOD-0 triangles (mesh transforms applied).
-    void add(const scene::Model& model) { add(model.meshes); }
-    void add(const std::vector<scene::Mesh>& meshes);
+    // Adds a model's opaque, non-additive triangles at `lod` (default LOD 0, mesh transforms applied).
+    void add(const scene::Model& model, int lod = 0) { add(model.meshes, lod); }
+    void add(const std::vector<scene::Mesh>& meshes, int lod = 0);
     // Builds the tree over the triangles added so far.
     void build();
     bool empty() const { return tris_.empty(); }

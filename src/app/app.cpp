@@ -737,6 +737,8 @@ void App::set_aspect(platform::Aspect a) {
 
 render::CarDetail App::car_detail() const { return render::car_detail_setting(config_, platform::is_mobile()); }
 
+bool App::generate_mod_lods() const { return render::generate_mod_lods_setting(config_); }
+
 std::string App::depth_of_field() const {
     return to_lower(config_.get("video", "depth_of_field").value_or(platform::is_mobile() ? "off" : "high"));
 }

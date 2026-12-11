@@ -653,6 +653,33 @@ the donor's car file; the shadow is stretched to the car's size. The lamp glows
 (the flares round the lamps at night and on the brake lamps) are the donor's
 too, unless the car file places them:
 
+#### Levels of detail (LODs)
+
+Races switch cars between three levels of detail as they shrink on screen (and
+use the farthest level in the rear-view mirror and when the frame-rate budget
+trims detail on mobile and VR):
+
+- **LOD 0** — close up, the player's car, menus, garage and photo mode.
+- **LOD 1** — mid-distance opponents (~12,000–24,000 triangles works well for
+  high-detail mod cars).
+- **LOD 2** — far opponents and the rear-view mirror (~3,000–6,000 triangles).
+
+To supply your own LODs in a single `.glb`, parent each level's meshes under an
+Empty node (or name the mesh node itself) starting with `LOD 0`, `LOD 1` and
+`LOD 2` (`LOD0`, `LOD_1`, `lod 2`, etc. are all accepted; unlabelled nodes go to
+LOD 0). The lowest number in the file is drawn as LOD 0 and the next two as LOD 1
+and LOD 2; any coarser levels are left out. Keep the same material names across levels so paint, glass and lamp
+behaviour stay consistent as a car switches distance.
+
+If a `.glb` has only LOD 0 and more than 20,000 triangles, players can opt into
+automatic LOD 1 and LOD 2 generation on load via **Settings → Video → Generate
+LODs for mod cars** (`[video] generate_mod_lods = on`, off by default; used when
+**Car detail in races** is `Original` or `High`). Automatic generation uses a
+seam- and material-preserving simplifier while leaving LOD 0 completely
+untouched. A body that hardly simplifies (every edge hard, or many small loose
+parts) keeps LOD 0 at every distance. Hand-authored `LOD 1` or `LOD 2` nodes are always used when LODs are
+active and take precedence over automatic generation.
+
 #### Lamps
 
 ```ini
