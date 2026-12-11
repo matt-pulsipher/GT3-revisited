@@ -587,7 +587,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             if (lod == 0) {
                 const bool wants_env = opt.reflections && !explicit_env &&
                                        (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask;
-				const float ew = role == Role::Glass ? 0.55f
+                const float ew = role == Role::Glass ? 0.55f
                             : role == Role::Metal ? 0.45f
                                                   : 0.32f * opt.env_weight_multiplier;
                 body0_env_col.push_back(wants_env ? rgba8(ew, ew, ew, 1) : 0u);
@@ -608,18 +608,18 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         // (Not over a cut-out: the pass would fill its holes.)
         if (opt.reflections && !explicit_env && (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask &&
             p.index_count) {
-			const u32 efirst = u32(env.vertices.size());
-			const u32 vcount = u32(body.vertices.size()) - first;
-			const float w = role == Role::Glass ? 0.55f
-						   : role == Role::Metal ? 0.45f
-												 : 0.32f * opt.env_weight_multiplier;
-			const u32 env_col = rgba8(w, w, w, 1);
-			env.vertices.resize(efirst + vcount);
-			for (u32 i = 0; i < vcount; ++i) {
-				 scene::Vertex v = body.vertices[first + i];
-				 v.color = env_col;
-				 env.vertices[efirst + i] = v;
-			}
+            const u32 efirst = u32(env.vertices.size());
+            const u32 vcount = u32(body.vertices.size()) - first;
+            const float w = role == Role::Glass ? 0.55f
+                          : role == Role::Metal ? 0.45f
+                                                : 0.32f * opt.env_weight_multiplier;
+            const u32 env_col = rgba8(w, w, w, 1);
+            env.vertices.resize(efirst + vcount);
+            for (u32 i = 0; i < vcount; ++i) {
+                scene::Vertex v = body.vertices[first + i];
+                v.color = env_col;
+                env.vertices[efirst + i] = v;
+            }
             scene::Primitive e;
             e.first_index = u32(env.indices.size());
             env.indices.resize(e.first_index + p.index_count);
@@ -742,7 +742,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                         e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
                                   (is_glass ? scene::kGlass : 0u);
                         e.env_rows = true;
-                        for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f;
+                        for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f * opt.env_c1_multiplier;
                         em.primitives.push_back(e);
                     }
                     return em;
