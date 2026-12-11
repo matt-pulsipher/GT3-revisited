@@ -217,9 +217,117 @@ TEST(sound_mixer_volume_at_once_and_spare_voices) {
     const VoiceId s0 = m.key_on_spare(0, p), s1 = m.key_on_spare(1, p);
     CHECK(s0.valid() && s1.valid() && m.playing(s0) && m.playing(s1));
     CHECK(!m.key_on_spare(2, p).valid());
-    CHECK(m.active_voices() == VoiceMixer::kAllVoices);
+    CHECK(m.active_voices() == VoiceMixer::kVoices + VoiceMixer::kSpareVoices);
     const VoiceId again = m.key_on_spare(0, p); // cuts what spare 0 played
     CHECK(again.valid() && !m.playing(s0) && m.playing(again));
+}
+
+TEST(sound_mixer_voice_limit) {
+    Bytes loop;
+    put_frame(loop, 1, 0x06);
+    put_frame(loop, 1, 0x03);
+    VoiceParams p;
+    p.data = std::make_shared<const Bytes>(loop);
+    VoiceMixer m;
+    CHECK(m.voice_limit() == VoiceMixer::kVoices);
+    m.set_voice_limit(1000); // clamped
+    CHECK(m.voice_limit() == VoiceMixer::kMaxVoices);
+    for (int i = 0; i < VoiceMixer::kMaxVoices; ++i) CHECK(m.key_on(p).valid());
+    CHECK(m.active_voices() == VoiceMixer::kMaxVoices);
+    CHECK(m.key_on(p).valid()); // steals; the spares stay free
+    CHECK(m.active_voices() == VoiceMixer::kMaxVoices);
+    CHECK(m.key_on_spare(1, p).valid());
+    CHECK(m.active_voices() == VoiceMixer::kMaxVoices + 1);
+    m.set_voice_limit(0);
+    CHECK(m.voice_limit() == VoiceMixer::kVoices);
+}
+
+TEST(sound_mixer_sinc_rejects_alias_on_pitch_up) {
+    // Samples alternating +0x3000 / -0x3000 (the source's Nyquist), played at 3.5x the output rate:
+    // nothing of it belongs in the output band. Sinc's pitch band low-passes it away; cubic folds
+    // most of it back as an audible alias.
+    Bytes loop;
+    auto frame = [&](u8 flags) {
+        loop.push_back(0x00);
+        loop.push_back(flags);
+        for (int i = 0; i < 14; ++i) loop.push_back(0xD3); // nibbles 3, -3, 3, -3, ...
+    };
+    frame(0x06);
+    frame(0x03);
+    VoiceParams p;
+    p.data = std::make_shared<const Bytes>(loop);
+    p.pitch = 0x3C00; // about 3.5x after the 44.1 to 48 kHz step
+    p.vol_r = 0;
+    auto rms = [&](VoiceMixer::Interpolation mode) {
+        VoiceMixer m;
+        m.set_master_volume(1.0f);
+        m.set_interpolation(mode);
+        m.key_on(p);
+        std::vector<s16> out(2 * 4800);
+        m.mix(out.data(), 4800);
+        double e = 0;
+        for (int n = 2400; n < 4800; ++n) e += double(out[2 * n]) * out[2 * n];
+        return std::sqrt(e / 2400);
+    };
+    const double cubic = rms(VoiceMixer::Interpolation::Cubic), sinc = rms(VoiceMixer::Interpolation::Sinc);
+    std::printf("    alias rms: cubic %.1f, sinc %.1f\n", cubic, sinc);
+    CHECK(cubic > 100);
+    CHECK(sinc < cubic / 30); // at least ~30 dB less
+}
+
+// Not a check: the mixing cost of each mode, printed for comparing devices (64 sounding voices,
+// one second of output).
+TEST(sound_mixer_interpolation_cost) {
+    Bytes loop;
+    put_frame(loop, 1, 0x06);
+    put_frame(loop, 1, 0x03);
+    VoiceParams p;
+    p.data = std::make_shared<const Bytes>(loop);
+    p.pitch = 0x1800;
+    for (auto mode : {VoiceMixer::Interpolation::Gaussian, VoiceMixer::Interpolation::Cubic,
+                      VoiceMixer::Interpolation::Sinc}) {
+        VoiceMixer m;
+        m.set_voice_limit(64);
+        m.set_interpolation(mode);
+        for (int i = 0; i < 64; ++i) m.key_on(p);
+        std::vector<s16> out(2 * 1024);
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int b = 0; b < 47; ++b) m.mix(out.data(), 1024);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("    %s: %.2f ms per second of audio, 64 voices\n",
+                    mode == VoiceMixer::Interpolation::Gaussian ? "gaussian"
+                    : mode == VoiceMixer::Interpolation::Cubic  ? "cubic   "
+                                                                : "sinc    ",
+                    ms);
+        CHECK(m.active_voices() == 64);
+    }
+}
+
+TEST(sound_mixer_interpolation_modes_keep_level) {
+    // A constant looping sample played off-pitch: every filter passes DC at full level.
+    Bytes loop;
+    put_frame(loop, 1, 0x06);
+    put_frame(loop, 1, 0x03);
+    VoiceParams p;
+    p.data = std::make_shared<const Bytes>(loop);
+    p.pitch = 0x0C37;
+    p.vol_r = 0;
+    int level[3] = {};
+    const VoiceMixer::Interpolation modes[3] = {VoiceMixer::Interpolation::Gaussian, VoiceMixer::Interpolation::Cubic,
+                                                VoiceMixer::Interpolation::Sinc};
+    for (int k = 0; k < 3; ++k) {
+        VoiceMixer m;
+        m.set_master_volume(1.0f);
+        m.set_interpolation(modes[k]);
+        m.key_on(p);
+        std::vector<s16> out(2 * 2000);
+        m.mix(out.data(), 2000);
+        level[k] = out[2 * 1999];
+        CHECK(out[2 * 1999 + 1] == 0);
+    }
+    CHECK(level[0] != 0);
+    CHECK(std::abs(level[1] - level[0]) <= std::abs(level[0]) / 50 + 2);
+    CHECK(std::abs(level[2] - level[0]) <= std::abs(level[0]) / 50 + 2);
 }
 
 TEST(sound_mixer_pitch) {
