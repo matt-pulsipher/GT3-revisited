@@ -87,7 +87,6 @@ struct FragmentUniforms {
     float output[4]; // x = 1: quantise the colour to 5 bits per channel (DrawOptions::quantize_rgb5);
                      // y = 1: the vertex colour is linear in screen space (DrawItem::guard_band);
                      // z = 1: the bound texture filtered as the GS does (DrawItem::gs_bilinear);
-                     //   z = -1: its texel and colour not truncated (DrawItem::exact_texel);
                      // w = 1: a car reflection drawn only below full reflectivity (kDestAlphaTest)
     float wheel_blur[4];  // DrawItem::wheel_blur: x mode, y the rim's mip level; z DrawItem::fade (0 = none); w spin copies' cells
     float wheel_steps[4]; // DrawItem::wheel_steps
@@ -2176,7 +2175,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         fu.tint[0] = fu.tint[1] = fu.tint[2] = v.item->tint;
         const bool guard = guard_on_ && v.item->guard_band;
         fu.output[1] = guard ? 1.0f : 0.0f; // model.vert sends the colour times w
-        fu.output[2] = !v.item->texture ? 0.0f : v.item->gs_bilinear ? 1.0f : v.item->exact_texel ? -1.0f : 0.0f;
+        fu.output[2] = v.item->texture && v.item->gs_bilinear ? 1.0f : 0.0f;
         fu.output[3] = (p.flags & scene::kDestAlphaTest) && key.stencil != 3 ? 1.0f : 0.0f;
         // The picture's scale, on the items before the late ones (picture_multiply_level).
         const bool multiplied = !v.item->late && !spin_mask;
@@ -2746,109 +2745,10 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
 
 void View3D::release_cube() {
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&cube_, &cube_depth_, &cube_resolve_, &cube_msaa_, &cube_blur_[0], &cube_blur_[1]}) {
+    for (SDL_GPUTexture** t : {&cube_, &cube_depth_, &cube_resolve_, &cube_msaa_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
-    cube_blur_quad_[0].reset(), cube_blur_quad_[1].reset();
-}
-
-int env_cube_blur_passes(int size, int original, float amount) {
-    if (original <= 0 || size <= original || !(amount > 0)) return 0;
-    const float s = float(size) / float(original);
-    return std::clamp(int(std::lround(s * s / 6.0f * amount / 0.25f)), 0, kMaxEnvCubeBlur);
-}
-
-bool View3D::ensure_cube_blur() {
-    if (cube_blur_[0] && cube_blur_[1] && cube_blur_quad_[1]) return true;
-    SDL_GPUTextureCreateInfo ti{};
-    ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = GpuContext::kColorFormat;
-    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    ti.width = ti.height = u32(cube_size_);
-    ti.layer_count_or_depth = 1;
-    ti.num_levels = 1;
-    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    for (SDL_GPUTexture*& t : cube_blur_)
-        if (!t) t = SDL_CreateGPUTexture(ctx_.device(), &ti);
-    if (!cube_blur_[0] || !cube_blur_[1]) {
-        LOG_WARN("Environment cube blur %d: %s", cube_size_, SDL_GetError());
-        return false;
-    }
-    // The whole face through an NDC quad, its texture coordinates half a texel off.
-    for (int k = 0; k < 2; ++k) {
-        const float d = (k == 0 ? -0.5f : 0.5f) / float(cube_size_);
-        scene::Model m;
-        scene::Mesh mesh;
-        mesh.name = "cube blur";
-        const float xy[4][2] = {{-1, 1}, {1, 1}, {1, -1}, {-1, -1}}, uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        for (int i = 0; i < 4; ++i) {
-            scene::Vertex v;
-            v.pos[0] = xy[i][0], v.pos[1] = xy[i][1];
-            v.normal[2] = 1;
-            v.uv[0] = uv[i][0] + d, v.uv[1] = uv[i][1] + d;
-            mesh.vertices.push_back(v);
-        }
-        mesh.indices = {0, 1, 2, 0, 2, 3};
-        scene::Primitive p;
-        p.index_count = 6;
-        p.texture = -1;
-        p.flags = scene::kUnlit | scene::kNoDepthWrite | scene::kDoubleSided;
-        mesh.primitives.push_back(p);
-        m.meshes.push_back(std::move(mesh));
-        m.compute_bounds();
-        cube_blur_quad_[k] = std::make_unique<GpuModel>(ctx_, m);
-    }
-    return true;
-}
-
-// One face of the cube through `passes` blur passes, in `cmd` after the face is drawn. `first`: the first face blurred in
-// this command buffer (the blur textures cycled: the previous frame's may still use them).
-void View3D::blur_cube_face(SDL_GPUCommandBuffer* cmd, int face, int passes, bool first) {
-    auto copy = [&](SDL_GPUTexture* from, u32 from_layer, SDL_GPUTexture* to, u32 to_layer, bool cycle) {
-        SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
-        SDL_GPUTextureLocation src{}, dst{};
-        src.texture = from, src.layer = from_layer;
-        dst.texture = to, dst.layer = to_layer;
-        SDL_CopyGPUTextureToTexture(cp, &src, &dst, u32(cube_size_), u32(cube_size_), 1, cycle);
-        SDL_EndGPUCopyPass(cp);
-    };
-    DrawOptions bo;
-    for (float& c : bo.clear) c = 0;
-    bo.fog = false;
-    bo.frustum_cull = false;
-    bo.sort_blended = false;
-    copy(cube_, u32(face), cube_blur_[0], 0, first);
-    for (int i = 0; i < passes; ++i) {
-        SDL_GPUTexture* to = cube_blur_[(i + 1) & 1];
-        SDL_GPUColorTargetInfo ct{};
-        ct.load_op = SDL_GPU_LOADOP_CLEAR;
-        if (cube_msaa_) { // (the scene pipelines are built for the context's sample count)
-            ct.texture = cube_msaa_;
-            ct.store_op = SDL_GPU_STOREOP_RESOLVE;
-            ct.resolve_texture = to;
-            ct.cycle_resolve_texture = first && i == 0;
-        } else {
-            ct.texture = to;
-            ct.store_op = SDL_GPU_STOREOP_STORE;
-            ct.cycle = first && i == 0;
-        }
-        SDL_GPUDepthStencilTargetInfo dt{};
-        dt.texture = cube_depth_;
-        dt.clear_depth = kFarDepth;
-        dt.load_op = SDL_GPU_LOADOP_CLEAR;
-        dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
-        dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
-        dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
-        DrawItem it{cube_blur_quad_[i & 1].get(), {}, 0};
-        it.texture = cube_blur_[i & 1];
-        it.exact_texel = true; // (up to kMaxEnvCubeBlur passes: truncated, each would darken the face)
-        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
-        if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
-        encode(cmd, pass, Mat4{}, Mat4{}, {0, 0, 0}, {it}, bo);
-        SDL_EndGPURenderPass(pass);
-    }
-    copy(cube_blur_[passes & 1], 0, cube_, u32(face), false);
 }
 
 bool View3D::ensure_cube(int size) {
@@ -2893,11 +2793,8 @@ bool View3D::ensure_cube(int size) {
 }
 
 SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawItem>& items, const DrawOptions& opt,
-                                        int size, unsigned faces, int blur) {
+                                        int size, unsigned faces) {
     if (!ensure_cube(size)) return nullptr;
-    blur = std::clamp(blur, 0, kMaxEnvCubeBlur);
-    if (blur > 0 && !ensure_cube_blur()) blur = 0;
-    bool first_blur = true;
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
     if (!cmd) return nullptr;
     // Standard cube-map face frames (direction, up), as the sampler addresses them: texel row 0
@@ -2962,7 +2859,6 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
             SDL_CopyGPUTextureToTexture(cp, &src, &dst, u32(cube_size_), u32(cube_size_), 1, cycle_cube);
             SDL_EndGPUCopyPass(cp);
         }
-        if (blur > 0) blur_cube_face(cmd, f, blur, first_blur), first_blur = false;
     }
     SDL_SubmitGPUCommandBuffer(cmd);
     stats_ = keep;

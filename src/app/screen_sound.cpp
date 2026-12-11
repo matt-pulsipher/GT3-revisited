@@ -57,9 +57,7 @@ public:
             mixer.set_reverb(mixer.reverb_mode() == SpuReverb::Off ? SpuReverb::StudioC : SpuReverb::Off, 0x0FFF,
                              0x0FFF);
         if (m.pressed(PadButton::L2))
-            mixer.set_interpolation(mixer.interpolation() == VoiceMixer::Interpolation::Gaussian
-                                        ? VoiceMixer::Interpolation::Cubic
-                                        : VoiceMixer::Interpolation::Gaussian);
+            mixer.set_interpolation(VoiceMixer::Interpolation((int(mixer.interpolation()) + 1) % 3));
 
         // Engine simulation: throttle from Cross pressure, rpm chases a
         // throttle-dependent target with a rev limiter.
@@ -93,7 +91,9 @@ public:
         const VoiceMixer& mx = app.audio().voices();
         std::snprintf(hint, sizeof(hint), "%d voices  reverb %s  %s", mx.active_voices(),
                       SpuReverb::mode_name(mx.reverb_mode()),
-                      mx.interpolation() == VoiceMixer::Interpolation::Gaussian ? "gauss" : "cubic");
+                      mx.interpolation() == VoiceMixer::Interpolation::Gaussian ? "gauss"
+                      : mx.interpolation() == VoiceMixer::Interpolation::Cubic  ? "cubic"
+                                                                                : "sinc");
         ui.header("SOUND TEST", hint);
         if (!error_.empty()) ui.text(10, 30, error_, colors::kBad);
         render_effects(ui);

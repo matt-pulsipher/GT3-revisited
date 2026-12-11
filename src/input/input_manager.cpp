@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 namespace gt3r {
@@ -382,7 +383,12 @@ void InputManager::add_device(SDL_JoystickID id) {
     d.dualsense = d.gamepad && SDL_GetGamepadType(d.gamepad) == SDL_GAMEPAD_TYPE_PS5;
     if (const char* serial = SDL_GetJoystickSerial(d.joystick)) d.serial = serial;
     if (const char* path = SDL_GetJoystickPath(d.joystick)) d.path = path;
-    LOG_INFO("Input device connected: %s (%s)", d.name.c_str(), d.gamepad ? "gamepad" : "joystick");
+    Uint16 bus = 0; // (the GUID's first two bytes: SDL_hardware_bus)
+    const SDL_GUID guid = SDL_GetJoystickGUID(d.joystick);
+    std::memcpy(&bus, guid.data, sizeof(bus));
+    LOG_INFO("Input device connected: %s (%s, %s, %04x:%04x, driver %c)", d.name.c_str(), d.gamepad ? "gamepad" : "joystick",
+             bus == 0x03 ? "USB" : bus == 0x05 ? "Bluetooth" : "other", SDL_GetJoystickVendor(d.joystick),
+             SDL_GetJoystickProduct(d.joystick), guid.data[14] >= 0x20 && guid.data[14] < 0x7f ? char(guid.data[14]) : '-');
     devices_.push_back(std::move(d));
 }
 
@@ -422,15 +428,22 @@ void InputManager::assign_devices() {
                 const std::vector<bool> reserved = reserved_devices(ids_now, others);
                 std::vector<SDL_JoystickID> ids; // the devices no other player has
                 std::vector<AutoRank> ranks;
+                const int had = p.auto_device.empty() ? -1 : find_device_tag(ids_now, p.auto_device);
+                int own = -1; // the same in `ids`
                 for (size_t k = 0; k < devices_.size(); ++k) {
                     const Device& d = devices_[k];
                     if (is_taken(d.id) || reserved[k]) continue;
+                    if (int(k) == had) own = int(ids.size());
                     ids.push_back(d.id);
                     ranks.push_back(d.listed_wheel ? AutoRank::Wheel : d.wheel ? AutoRank::LikelyWheel
                                     : d.vr_pad     ? AutoRank::VrControllers
                                     : d.gamepad    ? AutoRank::Gamepad : AutoRank::Other);
                 }
-                if (int at = pick_auto_device(ranks); at >= 0) p.device = ids[size_t(at)];
+                if (int at = pick_auto_device(ranks, own); at >= 0) {
+                    p.device = ids[size_t(at)];
+                    // (one standing in for a device that dropped out isn't remembered)
+                    if (had >= 0 || p.auto_device.empty()) p.auto_device = tag_of(p.device);
+                }
             } else if (!keyboard_only(i)) {
                 for (const Device& d : devices_)
                     if (!is_taken(d.id) && contains_ci(d.name, p.device_filter)) {
@@ -461,6 +474,7 @@ bool InputManager::keyboard_fallback(int player) const {
 
 void InputManager::set_device_filter(int player, std::string filter) {
     players_[player].device_filter = filter.empty() ? "auto" : std::move(filter);
+    players_[player].auto_device.clear();
     assign_devices();
 }
 
@@ -1187,10 +1201,10 @@ bool menus_drivable(const Profile& menu, bool pad, bool joystick, bool keys) {
     return confirm && move;
 }
 
-int pick_auto_device(const std::vector<AutoRank>& devices) {
+int pick_auto_device(const std::vector<AutoRank>& devices, int own) {
     for (AutoRank rank : {AutoRank::Wheel, AutoRank::LikelyWheel, AutoRank::Gamepad, AutoRank::VrControllers, AutoRank::Other})
         if (auto it = std::find(devices.begin(), devices.end(), rank); it != devices.end())
-            return int(it - devices.begin());
+            return own >= 0 && devices[size_t(own)] == rank ? own : int(it - devices.begin());
     return -1;
 }
 
