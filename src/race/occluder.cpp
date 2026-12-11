@@ -37,9 +37,9 @@ struct Box {
 
 } // namespace
 
-void Occluder::add(const std::vector<scene::Mesh>& meshes) {
+void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod) {
     for (const scene::Mesh& m : meshes) {
-        if (m.lod != 0) continue;
+        if (m.lod != lod) continue;
         const auto& t = m.transform; // column-major
         auto xf = [&](const scene::Vertex& v) {
             const float* p = v.pos;

@@ -132,6 +132,8 @@ struct CarModelOptions {
     // Shared by the loads of one car (its buffers must outlive it); null: the load has its own.
     gtm1::BuildCache* cache = nullptr;
     CarBodyMod body_mod;       // mod cars: stretched or replaced body
+    // GlbOptions::generate_lods for a glTF mod body: a race's cars with [video] generate_mod_lods (menus draw LOD 0 alone).
+    bool generate_mod_lods = false;
     // When set, the draws the car's callback morphs (mud flaps, aerials, steering, the later
     // builds' wings) and the draws under the callback's branches (the pod's tail, lamps and faces)
     // are left out of the body and built into these, one per LOD that has any (texture indices:

@@ -739,6 +739,7 @@ void App::set_texture_compression(bool on) {
     if (gpu_) gpu_->set_texture_compression(on);
     save_config();
 }
+bool App::generate_mod_lods() const { return render::generate_mod_lods_setting(config_); }
 
 std::string App::depth_of_field() const {
     return to_lower(config_.get("video", "depth_of_field").value_or(platform::is_mobile() ? "off" : "high"));

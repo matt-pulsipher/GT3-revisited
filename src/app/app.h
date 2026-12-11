@@ -144,6 +144,8 @@ public:
     // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
     bool texture_compression() const;
     void set_texture_compression(bool on);
+    // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
+    bool generate_mod_lods() const;
     // How much detail the race view's picture may have; null in scripted runs, whose pictures must not depend on the time.
     render::DetailBudget* detail_budget() { return auto_shot_path_.empty() && !windowless_ ? &detail_ : nullptr; }
     // [video] showroom_wheels = on | off (default on, off on phones and tablets): close cars'

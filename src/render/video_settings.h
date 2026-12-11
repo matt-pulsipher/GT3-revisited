@@ -23,6 +23,8 @@ std::string describe_video_settings(const IniDocument& config, bool mobile);
 CarDetail car_detail_setting(const IniDocument& config, bool mobile);
 // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
 bool texture_compression_setting(const IniDocument& config);
+// [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
+bool generate_mod_lods_setting(const IniDocument& config);
 
 // The window and the 3D views' share of it: "window 2560x1440 pixels (full screen), 120 Hz, 3D
 // at 100% of it (dynamic)". `hz` 0: the refresh rate is unknown; `render_scale` 0: no 3D
