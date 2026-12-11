@@ -51,8 +51,12 @@ is connected, never in VR builds). Left/Right changes it; Cross does nothing
 there. Auto takes a wheel SDL lists, then one known only by its forces,
 otherwise the first free gamepad, otherwise any other joystick (SDL also lists flight sticks and some
 keyboards, mice and macro pads as joysticks, so those never take a player's
-gamepad); Settings shows it as "Auto: <name>". A device chosen by name is used
-whatever its type.
+gamepad); Settings shows it as "Auto: <name>". A controller that drops out and comes
+back is its player's again, even if another gamepad stood in for it meanwhile. A device
+chosen by name is used whatever its type.
+
+The log says when a controller connects (over USB or Bluetooth, its ids, SDL's driver) and
+disconnects.
 
 The kind of device in use picks the buttons; players don't choose a layout:
 

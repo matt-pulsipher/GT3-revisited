@@ -1,0 +1,133 @@
+SDL: a USB controller whose read fails is opened again. SDL took its joystick away and waited for the
+device to leave the list, but a controller that only glitched (its USB port was reset) can be back
+under the same path before the list is read again: it kept a dead handle, and the controller did
+nothing until it was unplugged. Reported with a DualSense on Windows. The code is the same in SDL
+3.4.22 and on SDL main. Applied by cmake/Dependencies.cmake.
+
+diff --git a/src/joystick/hidapi/SDL_hidapijoystick.c b/src/joystick/hidapi/SDL_hidapijoystick.c
+index 8902e77b6..77ddf3a18 100644
+--- a/src/joystick/hidapi/SDL_hidapijoystick.c
++++ b/src/joystick/hidapi/SDL_hidapijoystick.c
+@@ -243,6 +243,11 @@ float HIDAPI_RemapVal(float val, float val_min, float val_max, float output_min,
+     return output_min + (output_max - output_min) * (val - val_min) / (val_max - val_min);
+ }
+ 
++// Opening a USB device again after a read error (HIDAPI_ReopenDevices)
++#define REOPEN_TRIES 10
++#define REOPEN_INTERVAL_MS 500
++#define REOPEN_RESET_MS 10000 // Working this long, a controller has all its tries again
++
+ static void HIDAPI_UpdateDeviceList(void);
+ static void HIDAPI_JoystickClose(SDL_Joystick *joystick);
+ 
+@@ -1428,18 +1433,75 @@ SDL_GamepadType HIDAPI_GetGamepadTypeFromGUID(SDL_GUID guid)
+     return type;
+ }
+ 
++// A read error disconnects a controller's joystick, but a USB controller that only glitched (its port was reset) can be
++// back, under the same path, before the device list is read again. It was never missing from the list then, its handle
++// stays dead, and nothing connected it again until it was unplugged.
++static void HIDAPI_ReopenDevices(bool devices_changed)
++{
++    SDL_HIDAPI_Device *device;
++    Uint64 now = SDL_GetTicks();
++
++    SDL_AssertJoysticksLocked();
++
++    for (device = SDL_HIDAPI_devices; device; device = device->next) {
++        bool removed;
++
++        if (devices_changed && device->reopen_time && !device->driver) {
++            // Could not be opened so far: it may be ready now
++            device->reopen = true;
++            device->reopen_tries = REOPEN_TRIES;
++        }
++        if (!device->reopen || now < device->reopen_time) {
++            continue;
++        }
++        if (device->reopen_tries <= 0) {
++            device->reopen = false;
++            continue;
++        }
++        if (SDL_GetAtomicInt(&device->rumble_pending) > 0) {
++            continue; // The rumble thread is still using the handle
++        }
++        --device->reopen_tries;
++        device->reopen_time = now + REOPEN_INTERVAL_MS;
++
++        HIDAPI_CleanupDeviceDriver(device);
++        HIDAPI_SetupDeviceDriver(device, &removed);
++        if (device->driver) {
++            device->reopen = false;
++        }
++    }
++}
++
+ static void HIDAPI_JoystickDetect(void)
+ {
+     if (HIDAPI_StartUpdatingDevices()) {
+         Uint32 count = SDL_hid_device_change_count();
+-        if (SDL_HIDAPI_change_count != count) {
++        bool changed = (SDL_HIDAPI_change_count != count);
++        if (changed) {
+             SDL_HIDAPI_change_count = count;
+             HIDAPI_UpdateDeviceList();
+         }
++        HIDAPI_ReopenDevices(changed);
+         HIDAPI_FinishUpdatingDevices();
+     }
+ }
+ 
++static void HIDAPI_UpdateDevice(SDL_HIDAPI_Device *device)
++{
++    bool connected = (device->num_joysticks > 0);
++
++    if (!device->driver->UpdateDevice(device) && connected && device->num_joysticks == 0 &&
++        device->dev && !device->is_bluetooth) {
++        // A read error: HIDAPI_ReopenDevices() opens it again if it is still there
++        Uint64 now = SDL_GetTicks();
++        if (!device->reopen_time || now >= device->reopen_time + REOPEN_RESET_MS) {
++            device->reopen_tries = REOPEN_TRIES;
++        }
++        device->reopen = true;
++        device->reopen_time = now + REOPEN_INTERVAL_MS;
++    }
++}
++
+ void HIDAPI_UpdateDevices(void)
+ {
+     SDL_HIDAPI_Device *device;
+@@ -1455,7 +1517,7 @@ void HIDAPI_UpdateDevices(void)
+                 continue;
+             }
+             if (device->driver) {
+-                device->driver->UpdateDevice(device);
++                HIDAPI_UpdateDevice(device);
+             }
+         }
+         HIDAPI_FinishUpdatingDevices();
+@@ -1568,7 +1630,7 @@ static bool HIDAPI_JoystickOpen(SDL_Joystick *joystick, int device_index)
+     hwdata->device = device;
+ 
+     // Process any pending reports before opening the device
+-    device->driver->UpdateDevice(device);
++    HIDAPI_UpdateDevice(device);
+ 
+     // UpdateDevice() may have called HIDAPI_JoystickDisconnected() if the device went away
+     if (device->num_joysticks == 0) {
+diff --git a/src/joystick/hidapi/SDL_hidapijoystick_c.h b/src/joystick/hidapi/SDL_hidapijoystick_c.h
+index 7a2a1e587..4a8bed75f 100644
+--- a/src/joystick/hidapi/SDL_hidapijoystick_c.h
++++ b/src/joystick/hidapi/SDL_hidapijoystick_c.h
+@@ -107,6 +107,11 @@ typedef struct SDL_HIDAPI_Device
+     // Used during scanning for device changes
+     bool seen;
+ 
++    // Used to open a USB device again after a read error (HIDAPI_ReopenDevices)
++    bool reopen;
++    int reopen_tries;
++    Uint64 reopen_time;
++
+     // Used to flag devices that failed open
+     // This can happen on Windows with Bluetooth devices that have turned off
+     bool broken;

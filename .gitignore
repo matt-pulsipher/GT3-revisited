@@ -30,3 +30,7 @@ dist/
 # Signing keys
 *.jks
 *.keystore
+
+# Local agent settings and reference PDFs
+.claude/
+*.pdf
