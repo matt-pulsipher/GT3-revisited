@@ -751,10 +751,6 @@ SDL_Point App::menu_model_size() const {
     return {int(std::lround(pic.w * lr.w / float(lw))), int(std::lround(pic.h * lr.h / float(lh)))};
 }
 
-bool App::sharp_reflections() const {
-    return to_lower(config_.get("video", "reflections").value_or(platform::is_mobile() ? "original" : "high")) != "original";
-}
-
 bool App::showroom_wheels() const {
     return to_lower(config_.get("video", "showroom_wheels").value_or(platform::is_mobile() ? "off" : "on")) == "on";
 }
