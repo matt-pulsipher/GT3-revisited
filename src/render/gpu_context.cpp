@@ -186,12 +186,21 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     fs_copy_ = make_shader(Stage::CopyFragment);
     if (!gles_) fs_half_ = make_shader(Stage::HalfFragment);
 
-    for (SDL_GPUTextureFormat f :
-         {SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D24_UNORM, SDL_GPU_TEXTUREFORMAT_D16_UNORM})
-        if (SDL_GPUTextureSupportsFormat(device_, f, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
-            depth_format_ = f;
-            break;
-        }
+    stencil_ = false;
+    if (options.stencil && !gles_)
+        for (SDL_GPUTextureFormat f : {SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT})
+            if (SDL_GPUTextureSupportsFormat(device_, f, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+                depth_format_ = f;
+                stencil_ = true;
+                break;
+            }
+    if (!stencil_)
+        for (SDL_GPUTextureFormat f :
+             {SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D24_UNORM, SDL_GPU_TEXTUREFORMAT_D16_UNORM})
+            if (SDL_GPUTextureSupportsFormat(device_, f, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+                depth_format_ = f;
+                break;
+            }
     if (SDL_GPUTextureSupportsFormat(device_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
                                      SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER))
         accum_format_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -601,11 +610,13 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
              "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, gs filter %d, resample %d, "
-             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d",
+             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d, transmission %d, stencil %d, cover %d, "
+             "cover alpha %d, alpha fill %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
              int(key.fx), int(key.plain), int(key.gs_filter), int(key.resample), int(key.single), int(key.clipped),
-             int(key.depth_bias), int(key.half_samples), int(key.prepass));
+             int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission), int(key.stencil), int(key.cover),
+             int(key.cover_alpha), int(key.alpha_fill));
     std::lock_guard lock(pipelines_mutex_);
     auto [it, added] = pipelines_.emplace(key, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
@@ -726,6 +737,14 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                                  : SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B |
                                        SDL_GPU_COLORCOMPONENT_A;
     }
+    if (key.cover_alpha) {
+        b.enable_blend = true;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        b.src_alpha_blendfactor = key.cover_alpha == 1 ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE;
+        b.dst_alpha_blendfactor = key.cover_alpha == 1 ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        b.color_write_mask = SDL_GPU_COLORCOMPONENT_A;
+    }
     if (key.depth_only) b.color_write_mask = 0;
     if (key.spin_mask) { // black where the copies cover, whatever their colour
         b.enable_blend = true;
@@ -761,19 +780,22 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                                                                             : SDL_GPU_CULLMODE_FRONT;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     info.rasterizer_state.enable_depth_clip = true;
+    const bool float_depth =
+        depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT || depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
     if (key.prepass) {
         // Away from the eye on the reversed depth: the item's own passes compute their depth in
         // other pipelines, which may round it differently.
         info.rasterizer_state.enable_depth_bias = true;
-        info.rasterizer_state.depth_bias_constant_factor = depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT ? -16.0f : -2.0f;
+        info.rasterizer_state.depth_bias_constant_factor = float_depth ? -16.0f : -2.0f;
     } else if (key.depth_bias) {
         // Towards the eye on the reversed depth. A float buffer's unit is 2^-23 of the face's
         // depth: 64 of them are about 0.5 mm at 60 m, more than the faces' differences and well
         // under GT3's Z step there (~3 mm). The fixed-point fallbacks' unit is absolute and larger.
         info.rasterizer_state.enable_depth_bias = true;
         info.rasterizer_state.depth_bias_constant_factor =
-            depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT ? 64.0f
-            : depth_format_ == SDL_GPU_TEXTUREFORMAT_D24_UNORM ? 2.0f : 1.0f;
+            float_depth ? 64.0f
+            : depth_format_ == SDL_GPU_TEXTUREFORMAT_D24_UNORM || depth_format_ == SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT ? 2.0f
+                                                                                                                  : 1.0f;
         // At a grazing angle, a sixteenth of a pixel's depth change: covers the rounding of two
         // triangulations of one plane. Not more: a whole pixel's worth in a small or low-resolution
         // view is centimetres of road, and the face lifted that far hid the start line painted
@@ -787,9 +809,23 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     // (render::perspective: 1 near, 0 far), so second passes over the same vertices (decals,
     // reflections) pass on equal depth.
     info.depth_stencil_state.compare_op =
-        key.depth_reset ? SDL_GPU_COMPAREOP_ALWAYS : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+        key.depth_reset || key.alpha_fill ? SDL_GPU_COMPAREOP_ALWAYS : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
     info.target_info.color_target_descriptions = &color;
     info.target_info.num_color_targets = 1;
+    // (The reference: 1, or with cover 2 where the full bit is cleared or untouched and 3 where it is set; stencil 4's 2,
+    // 5's 0.)
+    if ((key.stencil || key.cover) && stencil_ && !key.single) {
+        SDL_GPUStencilOpState& s = info.depth_stencil_state.front_stencil_state;
+        s.fail_op = s.depth_fail_op = SDL_GPU_STENCILOP_KEEP;
+        s.pass_op = key.stencil >= 4 ? SDL_GPU_STENCILOP_KEEP
+                    : key.stencil == 1 && !key.cover ? SDL_GPU_STENCILOP_ZERO : SDL_GPU_STENCILOP_REPLACE;
+        s.compare_op = key.stencil == 3 ? SDL_GPU_COMPAREOP_NOT_EQUAL
+                       : key.stencil >= 4 ? SDL_GPU_COMPAREOP_EQUAL : SDL_GPU_COMPAREOP_ALWAYS;
+        info.depth_stencil_state.back_stencil_state = s;
+        info.depth_stencil_state.compare_mask = key.stencil >= 4 ? 2 : 1;
+        info.depth_stencil_state.write_mask = key.stencil >= 4 ? 0 : key.cover ? (key.stencil ? 3 : 2) : 1;
+        info.depth_stencil_state.enable_stencil_test = true;
+    }
     info.target_info.depth_stencil_format = depth_format_;
     info.target_info.has_depth_stencil_target = !key.single;
 

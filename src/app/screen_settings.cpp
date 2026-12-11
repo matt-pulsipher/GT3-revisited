@@ -743,17 +743,6 @@ private:
         detail.enabled = scale.enabled;
         if (!detail.enabled) detail.desc = msaa.desc;
 
-        Row& refl = choice("Reflection quality",
-                           "High: the wet road's reflection and the cars' reflections are drawn at your 3D resolution, "
-                           "the cars' with scenery three times as far away. Original: at the game's own small sizes. "
-                           "Takes effect at the next race.",
-                           {"Original", "High"}, app.sharp_reflections() ? 1 : 0, [a](int i) {
-                               a->config().set("video", "reflections", i == 1 ? "high" : "original");
-                               a->save_config();
-                           });
-        refl.enabled = scale.enabled;
-        if (!refl.enabled) refl.desc = msaa.desc;
-
         Row& rims = toggle("Showroom wheels in races",
                            "Cars up close get the detailed rims and tires of the car menus. Off: GT3's race "
                            "wheels, flat rims with painted spokes.",
@@ -1105,6 +1094,32 @@ private:
                    a->config().set("audio", "surround_cue", v ? "on" : "off");
                    a->save_config();
                });
+        {
+            const int idx = int(au.voices().interpolation());
+            choice("Sample interpolation",
+                   "How the game's sound samples are smoothed. PS2 (Gaussian) is the console's own soft sound; "
+                   "Cubic is clearer at the same cost. Sinc is the cleanest, with no harshness on high revs, "
+                   "and uses more CPU: pick Cubic on slower phones.",
+                   {"PS2 (Gaussian)", "Cubic", "Sinc"}, idx, [a](int i) {
+                       static const char* names[] = {"gaussian", "cubic", "sinc"};
+                       a->audio().voices().set_interpolation(VoiceMixer::Interpolation(i));
+                       a->config().set("audio", "interpolation", names[i]);
+                       a->save_config();
+                   });
+            static const int limits[] = {VoiceMixer::kVoices, 64, 96, 128, VoiceMixer::kMaxVoices};
+            const int lim = au.voices().voice_limit();
+            int li = 0;
+            for (int k = 0; k < 5; ++k)
+                if (limits[k] <= lim) li = k;
+            choice("Sound voices",
+                   "How many sounds can play at once. 46 is the PS2's limit: in a full field, quieter sounds are cut "
+                   "to make room. More keep them; only sounds actually playing cost CPU, so the limit itself is free.",
+                   {"46 (PS2)", "64", "96", "128", "256"}, li, [a](int i) {
+                       a->audio().voices().set_voice_limit(limits[i]);
+                       a->config().set("audio", "voices", std::to_string(limits[i]));
+                       a->save_config();
+                   });
+        }
         if (!au.ok()) info("Audio device", "Not available", "No audio output device was found.");
         // Ours ([music] next_race; race/race_audio.h RaceMusic::set_first_song).
         const bool same = race::same_song_next_race(app.config().get("music", "next_race").value_or(""));

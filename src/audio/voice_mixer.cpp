@@ -1,7 +1,9 @@
 #include "audio/voice_mixer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <memory>
 
 namespace gt3r {
 
@@ -17,6 +19,61 @@ constexpr u8 kFlagEnd = 1, kFlagRepeat = 2, kFlagLoopStart = 4;
 // The SPU's 4-point Gaussian interpolation table (hardware constant, as
 // documented in "psx-spx"; the SPU2 uses the same filter). Indexed by bits
 // 4..11 of the pitch counter.
+// The sinc filter: 16 taps, 256 fractional positions, four cutoff bands.
+// Band b serves voices whose pitch (source rate / 48 kHz) is at most
+// kSincBandPitch[b]; its cutoff is 0.9 of the output Nyquist divided by that
+// pitch, so a sample played faster than its rate is low-passed before it is
+// resampled (no aliasing on high engine notes). Kaiser window, beta 6. Each
+// row sums to 0x7FFF (unity at DC). Tap k weighs the window's sample k; the
+// output falls t of the way from sample 7 to sample 8. 32 KB, built once.
+constexpr int kSincTaps = 16, kSincPhases = 256, kSincBands = 4;
+constexpr u16 kSincBandPitch[kSincBands] = {0x1000, 0x1800, 0x2400, 0x4000};
+using SincTable = std::array<std::array<std::array<s16, kSincTaps>, kSincPhases>, kSincBands>;
+
+double bessel_i0(double x) {
+    double sum = 1, term = 1;
+    for (int k = 1; k < 32; ++k) {
+        term *= (x / (2 * k)) * (x / (2 * k));
+        sum += term;
+    }
+    return sum;
+}
+
+const SincTable& sinc_table() {
+    static const auto table = [] {
+        auto t = std::make_unique<SincTable>();
+        constexpr double kPi = 3.14159265358979323846, kBeta = 6.0;
+        const double i0b = bessel_i0(kBeta);
+        for (int b = 0; b < kSincBands; ++b) {
+            const double fc = 0.9 * 4096.0 / kSincBandPitch[b];
+            for (int ph = 0; ph < kSincPhases; ++ph) {
+                const double frac = ph / double(kSincPhases);
+                double w[kSincTaps], sum = 0;
+                for (int k = 0; k < kSincTaps; ++k) {
+                    const double x = (k - 7) - frac;
+                    const double r = x / 8.5; // window half-width: just past the outermost tap
+                    const double win = std::abs(r) < 1 ? bessel_i0(kBeta * std::sqrt(1 - r * r)) / i0b : 0;
+                    const double sinc = x == 0 ? 1.0 : std::sin(kPi * fc * x) / (kPi * fc * x);
+                    w[k] = sinc * win;
+                    sum += w[k];
+                }
+                int total = 0;
+                for (int k = 0; k < kSincTaps; ++k)
+                    total += (*t)[b][ph][k] = s16(std::lround(w[k] / sum * 32767.0));
+                (*t)[b][ph][frac < 0.5 ? 7 : 8] += s16(32767 - total); // rounding to the nearest tap
+            }
+        }
+        return t;
+    }();
+    return *table;
+}
+
+int sinc_band(u16 hw_pitch) {
+    int b = 0;
+    while (b < kSincBands - 1 && hw_pitch > kSincBandPitch[b]) ++b;
+    return b;
+}
+
 constexpr s16 kGauss[512] = {
     -1, -1, -1, -1, -1, -1, -1, -1,
     -1, -1, -1, -1, -1, -1, -1, -1,
@@ -92,10 +149,10 @@ VoiceMixer::VoiceMixer() {
 }
 
 VoiceMixer::Voice* VoiceMixer::find(VoiceId id) {
-    u32 idx = id.value & 0xFF;
+    u32 idx = id.value & 0x1FF;
     if (!id.valid() || idx >= u32(kAllVoices)) return nullptr;
     Voice& v = voices_[idx];
-    return (v.gen == (id.value >> 8) && v.phase != Phase::Off) ? &v : nullptr;
+    return (v.gen == (id.value >> 9) && v.phase != Phase::Off) ? &v : nullptr;
 }
 
 const VoiceMixer::Voice* VoiceMixer::find(VoiceId id) const { return const_cast<VoiceMixer*>(this)->find(id); }
@@ -103,16 +160,20 @@ const VoiceMixer::Voice* VoiceMixer::find(VoiceId id) const { return const_cast<
 VoiceId VoiceMixer::key_on(const VoiceParams& p) {
     if (!p.data || p.start + PsAdpcmDecoder::kFrameBytes > p.data->size()) return {};
     std::lock_guard lock(mutex_);
-    // A free voice first. Otherwise steal like the game's allocator: only
-    // voices whose priority value is >= the request's, preferring the
-    // highest value, then the oldest.
-    int pick = -1;
-    for (int i = 0; i < kVoices && pick < 0; ++i)
-        if (voices_[i].phase == Phase::Off) pick = i;
+    // A free voice while fewer than the limit sound. Otherwise steal like the
+    // game's allocator: only voices whose priority value is >= the request's,
+    // preferring the highest value, then the oldest.
+    int pick = -1, sounding = 0;
+    for (int i = 0; i < kMaxVoices; ++i) {
+        if (voices_[i].phase != Phase::Off) ++sounding;
+        else if (pick < 0) pick = i;
+    }
+    if (sounding >= voice_limit_.load()) pick = -1;
     if (pick < 0) {
         int best_prio = -1;
         u64 best_age = ~0ull;
-        for (int i = 0; i < kVoices; ++i) {
+        for (int i = 0; i < kMaxVoices; ++i) {
+            if (voices_[i].phase == Phase::Off) continue;
             const Voice& v = voices_[i];
             if (v.priority < p.priority) continue;
             if (v.priority > best_prio || (v.priority == best_prio && v.age < best_age))
@@ -126,12 +187,12 @@ VoiceId VoiceMixer::key_on(const VoiceParams& p) {
 VoiceId VoiceMixer::key_on_spare(int spare, const VoiceParams& p) {
     if (spare < 0 || spare >= kSpareVoices || !p.data || p.start + PsAdpcmDecoder::kFrameBytes > p.data->size()) return {};
     std::lock_guard lock(mutex_);
-    return key_on_at(kVoices + spare, p);
+    return key_on_at(kMaxVoices + spare, p);
 }
 
 VoiceId VoiceMixer::key_on_at(int pick, const VoiceParams& p) {
     Voice& v = voices_[pick];
-    u32 gen = (v.gen + 1) & 0xFFFFFF;
+    u32 gen = (v.gen + 1) & 0x7FFFFF;
     v = Voice{};
     v.gen = gen ? gen : 1;
     v.phase = Phase::Attack;
@@ -146,7 +207,7 @@ VoiceId VoiceMixer::key_on_at(int pick, const VoiceParams& p) {
     v.priority = p.priority;
     v.bus = u8(p.bus);
     v.age = ++clock_;
-    const VoiceId id{u32(pick) | (v.gen << 8)};
+    const VoiceId id{u32(pick) | (v.gen << 9)};
     if (rendering_) {
         Change c(Change::Kind::KeyOn, id);
         c.voice = v;
@@ -199,7 +260,7 @@ void VoiceMixer::change(Change c) {
 void VoiceMixer::apply(const Change& c) {
     using Kind = Change::Kind;
     switch (c.kind) {
-    case Kind::KeyOn: voices_[c.id.value & 0xFF] = c.voice; return;
+    case Kind::KeyOn: voices_[c.id.value & 0x1FF] = c.voice; return;
     case Kind::StopAll:
         for (auto& v : voices_) {
             v.phase = Phase::Off;
@@ -250,6 +311,11 @@ int VoiceMixer::active_voices() const {
     return int(std::count_if(voices_.begin(), voices_.end(), [](const Voice& v) { return v.phase != Phase::Off; }));
 }
 
+int VoiceMixer::keyed_voices() const {
+    std::lock_guard lock(mutex_);
+    return int(std::count_if(voices_.begin(), voices_.begin() + kMaxVoices, [](const Voice& v) { return v.phase != Phase::Off; }));
+}
+
 float VoiceMixer::envelope(VoiceId id) const {
     std::lock_guard lock(mutex_);
     const Voice* v = find(id);
@@ -275,6 +341,8 @@ void VoiceMixer::set_interpolation(Interpolation i) {
     std::lock_guard lock(mutex_);
     interp_ = i;
 }
+
+void VoiceMixer::set_voice_limit(int n) { voice_limit_ = std::clamp(n, kVoices, kMaxVoices); }
 
 void VoiceMixer::set_reverb(int mode, s16 depth_l, s16 depth_r) {
     std::lock_guard lock(mutex_);
@@ -424,16 +492,26 @@ void VoiceMixer::render_block(s16* out, size_t frames) {
     BlockParams p;
     {
         std::lock_guard lock(mutex_);
-        block_ = voices_;
+        // Only the sounding voices are copied, rendered and copied back.
+        sounding_count_ = 0;
+        for (int i = 0; i < kAllVoices; ++i)
+            if (voices_[size_t(i)].phase != Phase::Off) {
+                sounding_[size_t(sounding_count_++)] = u16(i);
+                block_[size_t(i)] = voices_[size_t(i)];
+            }
         p.master = s32(master_ * 4096.0f);
-        p.gauss = interp_ == Interpolation::Gaussian;
+        p.interp = interp_;
         p.bus_gain = bus_gain_;
         p.ramp = volume_ramp_;
         rendering_ = true;
     }
     render(out, frames, p);
     std::lock_guard lock(mutex_);
-    voices_.swap(block_);
+    for (int k = 0; k < sounding_count_; ++k) {
+        const size_t i = sounding_[size_t(k)];
+        voices_[i] = std::move(block_[i]);
+        block_[i].data.reset();
+    }
     rendering_ = false;
     for (const Change& c : changes_) apply(c);
     changes_.clear();
@@ -441,7 +519,8 @@ void VoiceMixer::render_block(s16* out, size_t frames) {
 
 void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
     const s32 master = p.master;
-    const bool gauss = p.gauss;
+    const Interpolation interp = p.interp;
+    const SincTable& sinc = sinc_table();
     const bool rev = reverb_.mode() != SpuReverb::Off;
     // Each bus sums its voices on its own and is scaled by its gain before the mix (a
     // gain of 1 leaves the sum unchanged), so the reverb return follows the gains too.
@@ -450,26 +529,33 @@ void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
     };
     for (size_t n = 0; n < frames; ++n) {
         s32 bus_l[2] = {}, bus_r[2] = {}, bus_wet_l[2] = {}, bus_wet_r[2] = {};
-        for (Voice& v : block_) {
+        for (int k = 0; k < sounding_count_; ++k) {
+            Voice& v = block_[sounding_[size_t(k)]];
             if (v.phase == Phase::Off) continue;
             // Advance the source position by pitch/0x1000 samples.
             v.counter += v.hw_pitch;
             while (v.counter >= 0x1000 && !v.ended) {
                 v.counter -= 0x1000;
                 s32 s = next_sample(v);
-                v.hist[0] = v.hist[1];
-                v.hist[1] = v.hist[2];
-                v.hist[2] = v.hist[3];
-                v.hist[3] = s;
+                v.hist_pos = u8((v.hist_pos + 1) & 15);
+                v.hist[v.hist_pos] = v.hist[v.hist_pos + 16] = s;
             }
             if (v.ended) {
                 v.phase = Phase::Off;
                 v.data.reset();
                 continue;
             }
-            const s32 p0 = v.hist[0], p1 = v.hist[1], p2 = v.hist[2], p3 = v.hist[3];
+            // The window, oldest first: Gaussian and cubic read the newest four; sinc all 16.
+            const s32* win = v.hist + v.hist_pos + 1;
+            const s32 p0 = win[12], p1 = win[13], p2 = win[14], p3 = win[15];
             s32 sample;
-            if (gauss) {
+            if (interp == Interpolation::Sinc) {
+                // Between win[7] and win[8], at the counter's top 8 fraction bits, in the band of the voice's pitch.
+                const s16* w = sinc[sinc_band(v.hw_pitch)][(v.counter >> 4) & 0xFF].data();
+                s64 acc = 0;
+                for (int k = 0; k < kSincTaps; ++k) acc += s32(w[k]) * win[k];
+                sample = s32(std::clamp<s64>(acc >> 15, -32768, 32767));
+            } else if (interp == Interpolation::Gaussian) {
                 // Four taps from the table, each product scaled down on its
                 // own as the hardware does.
                 const u32 i = (v.counter >> 4) & 0xFF;

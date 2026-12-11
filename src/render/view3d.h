@@ -398,10 +398,6 @@ struct DrawItem {
     // to a whole 8-bit level), for a buffer that holds whole levels: GT3's wet-road blur copies
     // and composite (race/wet_road.h). wheel_steps[0..1] hold the buffer's size.
     bool gs_bilinear = false;
-    // With texture and without gs_bilinear: the bilinear texel and its colour as they are, not truncated to whole 8-bit
-    // levels as the GS's arithmetic is (the frame buffer rounds them), so a picture blurred through many passes keeps its
-    // light: a larger wet-road buffer's blur steps (race/wet_road.h), the cars' reflection cube's (render_env_cube).
-    bool exact_texel = false;
     // Blended primitives weighted by the frame-buffer alpha instead (PS2 ALPHA): 1 = 0x54,
     // (Cs - Cd) Ad + Cd; 2 = 0x58, Cs Ad + Cd. The frame alpha is kept.
     u8 dest_alpha_blend = 0;
@@ -476,12 +472,6 @@ struct DrawItem {
 // depth_scale) times as far (the backdrop's 0.01 puts it 100 times as far); 0 for none.
 float item_far(const DrawItem& item, const DrawOptions& opt);
 
-// The blur passes (View3D::render_env_cube) that give a cube `size` pixels a face `amount` of the softness of one `original`
-// pixels a face: the smaller one's bilinear lookup spreads each of its texels over size / original of the larger's, a
-// spread of (size / original)^2 / 6 texels squared, a quarter a pass. 0 at or below `original`; at most kMaxEnvCubeBlur.
-constexpr int kMaxEnvCubeBlur = 16;
-int env_cube_blur_passes(int size, int original, float amount);
-
 class View3D {
 public:
     explicit View3D(GpuContext& ctx) : ctx_(ctx) {}
@@ -504,12 +494,9 @@ public:
 
     // Renders `items` into a cube map (six 90-degree views from `pos`, `size` pixels per face)
     // for the car reflection passes (DrawOptions::env_cube). `faces` = bit mask of the faces to
-    // refresh (+X, -X, +Y, -Y, +Z, -Z). `blur`: passes over each refreshed face after it is drawn
-    // (env_cube_blur_passes), each pixel the mean of the four texels half a texel up-left of it,
-    // then down-right, by turns: a quarter of a texel squared of spread along each axis a pass.
-    // Returns the cube (null on failure).
+    // refresh (+X, -X, +Y, -Y, +Z, -Z). Returns the cube (null on failure).
     SDL_GPUTexture* render_env_cube(const Vec3& pos, const std::vector<DrawItem>& items, const DrawOptions& options,
-                                    int size = 128, unsigned faces = 0x3F, int blur = 0);
+                                    int size = 128, unsigned faces = 0x3F);
     SDL_GPUTexture* env_cube() const { return cube_; }
 
     // Renders `items` into offscreen buffer `slot` (0..3; `w` x `h`, cleared to `options.clear`,
@@ -729,11 +716,6 @@ private:
     SDL_GPUTexture* cube_resolve_ = nullptr;
     SDL_GPUTexture* cube_depth_ = nullptr;
     int cube_size_ = 0, cube_samples_ = 0;
-    // render_env_cube's blur: a face copied out and drawn between the two by turns, then back.
-    SDL_GPUTexture* cube_blur_[2] = {};
-    std::unique_ptr<GpuModel> cube_blur_quad_[2]; // half a texel up-left, down-right
-    bool ensure_cube_blur();
-    void blur_cube_face(SDL_GPUCommandBuffer* cmd, int face, int passes, bool first);
     SDL_GPUTexture* placeholder_cube_ = nullptr; // 1x1 grey, bound when no cube is given
     SDL_GPUTexture* grade_table_ = nullptr;      // PostGrade::table, 256 x 1
     std::array<std::array<u8, 3>, 256> grade_table_bytes_{};

@@ -102,6 +102,20 @@ struct PipelineKey {
     // With depth_only: an item's depth pre-pass (DrawItem::depth_prepass), through no_color.frag
     // and a little away from the eye, so that the item's own passes at that depth pass over it.
     bool prepass = false;
+    // The frame alpha's full-0x80 bit (1) in the stencil (scene::kFrameAlpha, GpuContext::stencil()): 0 untouched,
+    // 1 cleared where the draw passes, 2 set, 3 drawn only where clear (GS TEST.DATE with DATM 0) and set there.
+    // (View3D sets the reference: 1, or with `cover` 2 or 3, so that one write sets both bits.)
+    u8 stencil = 0;
+    // The frame alpha set over the whole viewport (View3D, before the first scene::kFrameAlpha pass): the depth
+    // test always passes, nothing else is written.
+    bool alpha_fill = false;
+    // A picture over a transparent clear (View3D, scene::kFrameAlpha): the pass also sets the stencil's cover bit (2),
+    // where the car covers the picture. stencil 4: drawn only where that bit is set, 5: only where it is clear, the
+    // stencil untouched.
+    bool cover = false;
+    // The alpha alone, the glass's coverage again after the frame alpha's passes (View3D, in a picture over a
+    // transparent clear): 1 set to 0, 2 the source alpha laid over it (As + Ad x (1 - As)).
+    u8 cover_alpha = 0;
     auto operator<=>(const PipelineKey&) const = default;
 };
 
@@ -120,6 +134,9 @@ struct GpuOptions {
     // A file the Vulkan device keeps the pipelines it built in, for the next start (the Android
     // build's SDL: android/sdl-pipeline-cache.patch; other builds' SDL ignores it). Empty: none.
     std::string pipeline_cache;
+    // A depth buffer with a stencil, for the car passes on the frame alpha (scene::kFrameAlpha:
+    // their destination-alpha test). Not on OpenGL ES.
+    bool stencil = false;
 };
 
 class Uploader;
@@ -160,6 +177,8 @@ public:
     // Offscreen 3D formats.
     static constexpr SDL_GPUTextureFormat kColorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SDL_GPUTextureFormat depth_format() const { return depth_format_; }
+    // The depth buffer has a stencil (GpuOptions::stencil, where the device has such a format).
+    bool stencil() const { return stencil_; }
     // Photo mode's running mean of pictures (View3D, DrawOptions::accumulate): half floats where
     // the device renders to and blends them, else the colour format (the mean then rounds to 8
     // bits at every picture).
@@ -279,6 +298,7 @@ private:
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUTexture* white_ = nullptr;
     SDL_GPUTextureFormat depth_format_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    bool stencil_ = false;
     SDL_GPUTextureFormat accum_format_ = kColorFormat;
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
     bool msaa_supported(SDL_GPUSampleCount c) const; // both the color and the depth target

@@ -1193,6 +1193,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         }
         return texture_for(texset, 0);
     };
+    std::map<int, u32> max_alpha; // (frame_alpha_reflection: each texture's highest texel alpha)
     auto lowest_alpha = [&](int tex) {
         auto mt = min_alpha.find(tex);
         if (mt == min_alpha.end()) {
@@ -1205,8 +1206,9 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
     auto& cutouts = built.cutouts;
     auto& nearest_cuts = built.nearest_cuts;
     auto& repeats = built.repeats;
-    auto cutout_for = [&](int tex, u8 method, u8 ref) -> int {
-        std::array<int, 3> key{tex, method, ref};
+    // keep (the frame alpha, Options::frame_alpha_reflection): the passing texels keep their alpha ("_cutk").
+    auto cutout_for = [&](int tex, u8 method, u8 ref, bool keep = false) -> int {
+        std::array<int, 3> key{tex, method | (keep ? 0x100 : 0), ref};
         auto it = cutouts.find(key);
         if (it != cutouts.end()) return it->second;
         scene::Texture t = model.textures[size_t(tex)];
@@ -1214,11 +1216,11 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         for (u32& c : t.rgba) {
             bool pass = gs_alpha_pass(c >> 24, method, ref);
             all_pass &= pass;
-            c = (c & 0x00FFFFFFu) | (pass ? 0xFF000000u : 0u);
+            c = (c & 0x00FFFFFFu) | (!pass ? 0u : keep ? std::max<u32>(c >> 24, 1u) << 24 : 0xFF000000u);
         }
         int idx = tex; // nothing cut away: keep the original
         if (!all_pass) {
-            t.name += "_cut";
+            t.name += keep ? "_cutk" : "_cut";
             model.textures.push_back(std::move(t));
             idx = int(model.textures.size() - 1);
             if (model.textures.back().nearest) nearest_cuts.push_back(idx);
@@ -1608,7 +1610,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             // Cars: an alpha-only pass sets the reflectivity (the frame alpha, texel x vertex alpha)
             // that the reflection passes after it over the same vertices are weighted with. It is
             // drawn over the glass, which keeps whatever alpha lay behind it.
-            if (alpha_only && opt.weighted_reflection) {
+            if (alpha_only && opt.weighted_reflection && !opt.frame_alpha_reflection) {
                 for (const Packet& pk : g.chunks[d.chunk].packets) {
                     u32 tex = pk.mat & 0x1FF;
                     const DecodedPacket& dp = decode(pk);
@@ -1640,8 +1642,9 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 }
                 continue;
             }
-            if (alpha_only && !opt.static_env_maps && !opt.frame_alpha) continue;
-            if (alpha_only && !opt.frame_alpha) {
+            const bool frame_alpha = opt.frame_alpha || opt.frame_alpha_reflection;
+            if (alpha_only && !opt.static_env_maps && !frame_alpha) continue;
+            if (alpha_only && !frame_alpha) {
                 for (const Packet& pk : g.chunks[d.chunk].packets) {
                     u32 tex = pk.mat & 0x1FF;
                     const DecodedPacket& dp = decode(pk);
@@ -1683,6 +1686,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 // headlamp lenses, the Escudo's grilles, the 787B's decks). Not reflection passes.
                 const bool car_glint =
                     opt.weighted_reflection && !dp.env_normals && d.alpha_mode == 0x58 && dp.prim.abe;
+                const bool per_pixel = opt.weighted_reflection && opt.frame_alpha_reflection;
                 // Cars: ALPHA 0x48 (Cs*As + Cd) adds to what is behind. Lamp glows drawn so: the RX-8's lit
                 // brake-lamp rings (a red ring on black, issue 379), the dusk and night cars' lamp lenses.
                 const bool car_add =
@@ -1693,7 +1697,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 bool weighted = opt.weighted_reflection && env && d.alpha_mode == 0x58;
                 u32 base = u32(mesh.vertices.size());
                 auto prepare = [&](scene::Vertex v, const scene::Vertex& k0) {
-                    if (car_glint) {
+                    if (car_glint && !per_pixel) {
                         auto it = written_alpha.find({k0.pos[0], k0.pos[1], k0.pos[2]});
                         u32 a = it != written_alpha.end() ? std::min<u32>(255, it->second.weight) : 0u;
                         v.color = (v.color & 0x00FFFFFFu) | (a << 24);
@@ -1826,7 +1830,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 // for later reflection passes over the same vertices. Passes with the alpha channel
                 // write-masked (car glass) leave whatever lies behind them, which a per-vertex model
                 // cannot know; their own alpha is used as the estimate unless a real write exists.
-                if (opt.weighted_reflection && !env && !depth_only) {
+                if (opt.weighted_reflection && !per_pixel && !env && !depth_only) {
                     bool masked = (d.fb_mask & 0xFF000000u) != 0;
                     std::vector<Written> ws;
                     // An opaque pass the GS alpha-tests (as cut out below).
@@ -1856,7 +1860,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     }
                 }
                 if (opt.program_alpha_test && d.alpha_test && prim.texture >= 0 && !dp.prim.abe) {
-                    int cut = cutout_for(prim.texture, d.alpha_test_method, d.alpha_test_ref);
+                    int cut = cutout_for(prim.texture, d.alpha_test_method, d.alpha_test_ref, per_pixel);
                     if (cut != prim.texture) prim.texture = cut, prim.flags |= scene::kAlphaTest;
                 }
                 // A blended cut-out whose failing texels write no depth: what is drawn after it shows through them.
@@ -1925,9 +1929,10 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 if (dest_add) prim.flags = (prim.flags & ~u32(scene::kAlphaBlend)) | scene::kAdditive | scene::kDestAlphaAdd |
                                            scene::kNoDepthWrite;
                 if (sheen) prim.flags &= ~u32(scene::kUnlit);
-                if (car_glint) prim.flags = (prim.flags & ~u32(scene::kAlphaBlend)) | scene::kAdditive | scene::kNoDepthWrite;
+                if (car_glint) prim.flags = (prim.flags & ~u32(scene::kAlphaBlend)) | scene::kAdditive | scene::kNoDepthWrite |
+                                            (per_pixel ? u32(scene::kDestAlphaAdd) : 0u);
                 if (car_add) prim.flags = (prim.flags & ~u32(scene::kAlphaBlend)) | scene::kAdditive;
-                if (opt.frame_alpha) {
+                if (frame_alpha) {
                     if (alpha_only) { // writes only the frame alpha (texel x vertex alpha)
                         // (an alpha test only when the node program enables one: not the generic
                         // cut-out guess, which would drop the masks' low-alpha texels)
@@ -1939,7 +1944,50 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                 }
                 if (depth_only) prim.flags = (prim.flags & (scene::kAlphaTest | scene::kDoubleSided)) | scene::kDepthOnly | scene::kUnlit;
                 if (dp.rgb_2x) prim.flags |= scene::kVertexColor2x;
-                if (weighted) {
+                if (weighted && per_pixel) {
+                    // Cs * Ad + Cd on the frame alpha the earlier passes left, per pixel; the pass leaves
+                    // 0x80 (its vertex alpha: the reflection map's texels read TA1 = 0x80).
+                    prim.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
+                                 scene::kDestAlphaAdd | (prim.flags & scene::kVertexColor2x);
+                    if (d.dest_alpha_test) prim.flags |= scene::kDestAlphaTest;
+                    prim.texture = -1;
+                }
+                if (per_pixel && !(prim.flags & scene::kDepthOnly)) {
+                    // What the pass leaves in the frame alpha: kFullAlphaSome / All where its texel x vertex
+                    // alpha reaches 0x80 (255 here) on some / every fragment.
+                    prim.flags |= scene::kFrameAlpha;
+                    u32 vlo = 255, vhi = 0;
+                    for (u32 vi = base; vi < mesh.vertices.size(); ++vi) {
+                        const u32 a = mesh.vertices[vi].color >> 24;
+                        vlo = std::min(vlo, a), vhi = std::max(vhi, a);
+                    }
+                    u32 tlo = 255, thi = 255;
+                    if (prim.texture >= 0) {
+                        // (a cut-out, cutout_for with keep: its failing texels 0 and discarded, so the passing ones'
+                        // lowest alpha is the lowest drawn; the test halfway to it)
+                        const scene::Texture& tt = model.textures[size_t(prim.texture)];
+                        const bool cut = (prim.flags & scene::kAlphaTest) && tt.name.size() > 5 &&
+                                         tt.name.compare(tt.name.size() - 5, 5, "_cutk") == 0;
+                        if (cut) {
+                            tlo = 255;
+                            for (u32 c : tt.rgba.vec())
+                                if (c >> 24) tlo = std::min(tlo, c >> 24);
+                            prim.alpha_ref = float(tlo) * 0.5f / 255.0f;
+                        } else {
+                            tlo = lowest_alpha(prim.texture);
+                        }
+                        auto mt = max_alpha.find(prim.texture);
+                        if (mt == max_alpha.end()) {
+                            u32 hi = 0;
+                            for (u32 c : model.textures[size_t(prim.texture)].rgba.vec()) hi = std::max(hi, c >> 24);
+                            mt = max_alpha.emplace(prim.texture, hi).first;
+                        }
+                        thi = mt->second;
+                    }
+                    if (vhi >= 255 && thi >= 255) prim.flags |= scene::kFullAlphaSome;
+                    if (vlo >= 255 && tlo >= 255) prim.flags |= scene::kFullAlphaAll;
+                }
+                if (weighted && !per_pixel) {
                     // TEST.DATE (op 0x1D): GT3 draws these passes with DATM 0, where the frame alpha < 0x80.
                     if (d.dest_alpha_test) prim.flags |= scene::kDestAlphaTest;
                     emit_weighted_reflection(mesh, prim, written_alpha, written_tris, reflected, pass,

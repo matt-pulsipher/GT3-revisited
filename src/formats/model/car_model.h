@@ -92,6 +92,9 @@ struct CarModelOptions {
     bool effects = false;      // include the extra nodes (ground shadow, glow shells)
     bool floor_shadow = false; // include node 6 (mesh "node6"): in menu/cars files the showroom's floor shadow
     bool reflection = true;    // include the environment-map (reflection) passes
+    // The reflection passes weighted by the frame alpha, per pixel (gtm1::Options::frame_alpha_reflection): drawn
+    // where the renderer has a stencil (render::GpuContext::stencil()).
+    bool frame_alpha_reflection = false;
     int paint = 0;             // colour index into the car's list in database/carcolor.db (past it: computed paints)
     // A computed colour in place of `paint` (gtm1::ComputedPaint). Unset: load_car_model asks the
     // paint resolver (set_paint_resolver) about `paint`.
