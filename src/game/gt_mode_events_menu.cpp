@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <cmath>
 
 namespace gt3r::game {
 

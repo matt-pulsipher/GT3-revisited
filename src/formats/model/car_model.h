@@ -84,6 +84,12 @@ struct CarBodyMod {
     std::optional<std::array<float, 3>> livery_paint;
     std::string wheel;                         // a rim to fit by default (wheel/<label>), empty = the car file's
     std::shared_ptr<const race::ModLamps> lamps; // a glTF body's lamp glows in place of the car file's ([lamps])
+    // Per-car glTF material and environment-map multipliers ([model] *_multiplier).
+    float paint_specular_multiplier = 1.0f;
+    float metal_specular_multiplier = 1.0f;
+    float paint_shininess_multiplier = 1.0f;
+    float env_weight_multiplier = 1.0f;
+    float env_c1_multiplier = 1.0f;
     bool active() const { return fit || glb; }
 };
 

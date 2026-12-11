@@ -54,6 +54,12 @@ struct GlbOptions {
     // The layer of a file of several (export_glb_layers) whose nodes are loaded; empty: the nodes outside any layer
     // and the "scenery" layer (a course's other layers, such as the road reflection, are not part of its scenery).
     std::string layer;
+    // Multipliers applied to generated fixed-function specular and environment-map reflection parameters.
+    float paint_specular_multiplier = 1.0f;
+    float metal_specular_multiplier = 1.0f;
+    float paint_shininess_multiplier = 1.0f;
+    float env_weight_multiplier = 1.0f;
+    float env_c1_multiplier = 1.0f;
 };
 
 // Mesh "body" (all materials), plus "body_env" (reflection passes) when

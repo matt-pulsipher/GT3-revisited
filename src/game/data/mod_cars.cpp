@@ -391,6 +391,16 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                 else if (key == "wheel") d.wheel = v;
                 else if (key == "lower_mm") {
                     if (auto n = num()) d.model_lower_mm = float(*n);
+                } else if (key == "paint_specular_multiplier") {
+                    if (auto n = num()) d.paint_specular_multiplier = float(*n);
+                } else if (key == "metal_specular_multiplier") {
+                    if (auto n = num()) d.metal_specular_multiplier = float(*n);
+                } else if (key == "paint_shininess_multiplier") {
+                    if (auto n = num()) d.paint_shininess_multiplier = float(*n);
+                } else if (key == "env_weight_multiplier") {
+                    if (auto n = num()) d.env_weight_multiplier = float(*n);
+                } else if (key == "env_c1_multiplier") {
+                    if (auto n = num()) d.env_c1_multiplier = float(*n);
                 }
                 else known = false;
             } else if (sn == "lamps") {
@@ -1125,6 +1135,11 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
     m.wheel = def.wheel;
     m.driver_side = def.driver_side;
     m.model_lower = def.model_lower_mm * 0.001f;
+    m.paint_specular_multiplier = def.paint_specular_multiplier;
+    m.metal_specular_multiplier = def.metal_specular_multiplier;
+    m.paint_shininess_multiplier = def.paint_shininess_multiplier;
+    m.env_weight_multiplier = def.env_weight_multiplier;
+    m.env_c1_multiplier = def.env_c1_multiplier;
     if (def.lamps.any()) m.lamps = std::make_shared<const race::ModLamps>(def.lamps);
     {
         const std::array<std::string, kCarScenes> files = resolve_model_files(def);

@@ -484,9 +484,9 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (role == Role::Glass) p.flags |= scene::kGlass;
         // GT3-style fixed-function material: the base colour is in the vertex colours.
         p.material.valid = true;
-        float spec = role == Role::Paint   ? 0.55f
+        float spec = role == Role::Paint   ? 0.55f * opt.paint_specular_multiplier
                      : role == Role::Glass ? 0.8f
-                     : role == Role::Metal ? 0.7f
+                     : role == Role::Metal ? 0.7f * opt.metal_specular_multiplier
                                            : 0.15f + 0.4f * metallic * (1 - rough);
         for (int k = 0; k < 3; ++k) {
             p.material.ambient[k] = 0.42f;
@@ -495,7 +495,9 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             p.material.emission[k] = role == Role::Lamp ? 0.6f : emissive[k];
         }
         if (role == Role::BrakeLamp) p.material.lamp_emission[0] = 1.2f, p.material.lamp_emission[1] = 0.25f;
-        p.material.shininess = role == Role::Paint ? 24 : role == Role::Glass || role == Role::Metal ? 48 : 8 + 40 * (1 - rough);
+        p.material.shininess = role == Role::Paint ? 24.0f * opt.paint_shininess_multiplier
+                             : role == Role::Glass || role == Role::Metal ? 48
+                             : 8 + 40 * (1 - rough);
         if (mat["extensions"].has("KHR_materials_unlit")) p.flags |= scene::kUnlit; // (vertex colours only)
         if (ours) { // the draw state as exported, exactly (the texture and the geometry are this file's)
             const u32 first_index = p.first_index, count = p.index_count;
@@ -518,7 +520,9 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (opt.reflections && !explicit_env && (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask &&
             p.index_count) {
             u32 efirst = u32(env.vertices.size());
-            float w = role == Role::Glass ? 0.55f : role == Role::Metal ? 0.45f : 0.32f;
+            float w = role == Role::Glass ? 0.55f
+                    : role == Role::Metal ? 0.45f
+                                          : 0.32f * opt.env_weight_multiplier;
             for (u32 i = first; i < body.vertices.size(); ++i) {
                 scene::Vertex v = body.vertices[i];
                 v.color = rgba8(w, w, w, 1);
@@ -531,7 +535,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
                       (role == Role::Glass ? scene::kGlass : 0u);
             e.env_rows = true;
-            for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f; // 1 - 0.8 cos: Fresnel-like
+            for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f * opt.env_c1_multiplier; // 1 - 0.8 cos: Fresnel-like
             env.primitives.push_back(e);
         }
     };

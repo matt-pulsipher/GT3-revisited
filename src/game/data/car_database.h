@@ -330,6 +330,12 @@ struct ModCar {
     std::string wheel; // rim (wheel/<label> on the disc); empty = the donor's
     std::optional<DriverSide> driver_side; // the side its file gives (CarDatabase::driver_side)
     float model_lower = 0; // metres to move a glTF body down from its own ground line
+    // Multipliers for glTF paint/metal specular and environment-map reflections ([model] *_multiplier).
+    float paint_specular_multiplier = 1.0f;
+    float metal_specular_multiplier = 1.0f;
+    float paint_shininess_multiplier = 1.0f;
+    float env_weight_multiplier = 1.0f;
+    float env_c1_multiplier = 1.0f;
     std::shared_ptr<const race::ModLamps> lamps; // [lamps]: a body of its own's lamp glows (race/car_lamp_list.h)
     std::vector<std::pair<std::string, std::array<float, 3>>> paints;
     // GT Mode dealer: sold at its maker's dealer (a disc dealer, or a mod maker's) for its

@@ -597,6 +597,11 @@ A car can bring a body of its own instead, as a binary glTF file:
 file = models/my_car.glb       ; relative to the mod folder
 wheel = ozw004_b               ; optional: a rim from the disc (gt3r --browse wheel/) or a mod wheel's label
 lower_mm = 10                  ; optional: move the body down (negative = up) to fine-tune ride height
+paint_specular_multiplier = 1.0  ; optional: scale paint specular highlight intensity (default 1.0)
+metal_specular_multiplier = 1.0  ; optional: scale metal specular highlight intensity (default 1.0)
+paint_shininess_multiplier = 1.0 ; optional: scale paint specular exponent / tightness (default 1.0)
+env_weight_multiplier = 1.0      ; optional: scale paint environment-map reflection weight (default 1.0)
+env_c1_multiplier = 1.0          ; optional: scale Fresnel falloff coefficient (1 - c1 * cos) (default 1.0)
 
 [paints]                       ; in menu order; applied to the paint materials (pictures: "Liveries")
 Pearl White = #E9E9E6
