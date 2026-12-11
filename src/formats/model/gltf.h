@@ -54,6 +54,10 @@ struct GlbOptions {
     // The layer of a file of several (export_glb_layers) whose nodes are loaded; empty: the nodes outside any layer
     // and the "scenery" layer (a course's other layers, such as the road reflection, are not part of its scenery).
     std::string layer;
+    // Generate LOD 1 and LOD 2 meshes when an external .glb only provides LOD 0 and exceeds the
+    // high-poly threshold. Never alters LOD 0; skipped if the file already authors LOD 1 or LOD 2,
+    // and a level that stays near the size of the one before it is left out.
+    bool generate_lods = false;
 };
 
 // Mesh "body" (all materials), plus "body_env" (reflection passes) when

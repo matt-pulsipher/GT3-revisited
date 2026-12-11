@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -243,6 +244,7 @@ bool App::init(int argc, char** argv) {
     gpu_opts.msaa = platform::default_msaa(platform::is_mobile());
     if (auto v = config_.get("video", "msaa")) gpu_opts.msaa = std::atoi(v->c_str());
     if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy = std::atoi(v->c_str());
+    gpu_opts.texture_compression = texture_compression();
     if (auto v = config_.get("video", "vsync")) gpu_opts.vsync = *v != "0";
     if (windowless_) gpu_opts.vsync = false; // nothing presented: --pace paces the frames
     if (auto v = config_.get("video", "gpu_debug")) gpu_opts.debug = *v == "1";
@@ -326,6 +328,11 @@ bool App::init(int argc, char** argv) {
     if (auto vol = config_.get("audio", "music_volume")) audio_->set_music_volume(std::strtof(vol->c_str(), nullptr));
     if (auto vol = config_.get("audio", "sfx_volume")) audio_->set_sfx_volume(std::strtof(vol->c_str(), nullptr));
     if (auto v = config_.get("audio", "surround_cue")) audio_->voices().set_surround_cue(*v == "on");
+    if (auto v = config_.get("audio", "interpolation"))
+        audio_->voices().set_interpolation(*v == "sinc"    ? VoiceMixer::Interpolation::Sinc
+                                           : *v == "cubic" ? VoiceMixer::Interpolation::Cubic
+                                                           : VoiceMixer::Interpolation::Gaussian);
+    if (auto v = config_.get("audio", "voices")) audio_->voices().set_voice_limit(std::atoi(v->c_str()));
     dialog_mutex_ = SDL_CreateMutex();
 
     std::string disc_path, browse, screen;
@@ -731,6 +738,15 @@ void App::set_aspect(platform::Aspect a) {
 
 render::CarDetail App::car_detail() const { return render::car_detail_setting(config_, platform::is_mobile()); }
 
+bool App::texture_compression() const { return render::texture_compression_setting(config_); }
+
+void App::set_texture_compression(bool on) {
+    config_.set("video", "texture_compression", on ? "on" : "off");
+    if (gpu_) gpu_->set_texture_compression(on);
+    save_config();
+}
+bool App::generate_mod_lods() const { return render::generate_mod_lods_setting(config_); }
+
 std::string App::depth_of_field() const {
     return to_lower(config_.get("video", "depth_of_field").value_or(platform::is_mobile() ? "off" : "high"));
 }
@@ -749,10 +765,6 @@ SDL_Point App::menu_model_size() const {
         return {0, 0};
     const UiRect pic = ui_->picture43();
     return {int(std::lround(pic.w * lr.w / float(lw))), int(std::lround(pic.h * lr.h / float(lh)))};
-}
-
-bool App::sharp_reflections() const {
-    return to_lower(config_.get("video", "reflections").value_or(platform::is_mobile() ? "original" : "high")) != "original";
 }
 
 bool App::showroom_wheels() const {

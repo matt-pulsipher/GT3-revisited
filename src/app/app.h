@@ -141,17 +141,17 @@ public:
     // full-detail models and textures while the frame rate holds (render/detail_plan.h); every car's at any distance.
     // Read when a race starts.
     render::CarDetail car_detail() const;
+    // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
+    bool texture_compression() const;
+    void set_texture_compression(bool on);
+    // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
+    bool generate_mod_lods() const;
     // How much detail the race view's picture may have; null in scripted runs, whose pictures must not depend on the time.
     render::DetailBudget* detail_budget() { return auto_shot_path_.empty() && !windowless_ ? &detail_ : nullptr; }
     // [video] showroom_wheels = on | off (default on, off on phones and tablets): close cars'
     // rims and tyres as the menus draw them (CarModelOptions::showroom_car); off: GT3's race
     // wheels. Read when a race starts.
     bool showroom_wheels() const;
-    // [video] reflections = high | original (default high, original on phones and tablets): the wet road's reflection and
-    // the cars' reflection map at the 3D picture's resolution (race::wet_road_size; the map at most 1024 pixels a face, 512 on phones and tablets),
-    // the map's scenery to 600 m and the map softened to half of GT3's (render::env_cube_blur_passes); original: GT3's
-    // sizes and 200 m. Read when a race starts.
-    bool sharp_reflections() const;
     // [video] depth_of_field = off | standard | high (default off on phones and tablets, high
     // elsewhere): replays' depth of field, none, with GT3's own small pictures, or with pictures
     // built at this one's resolution (DrawOptions::DepthOfField). Read when a race starts.

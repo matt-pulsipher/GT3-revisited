@@ -884,6 +884,56 @@ TEST(glb_import) {
     CHECK(m.meshes[1].primitives[0].flags & scene::kEnvironmentMap);
 }
 
+// The loader's index and position reads: every index width, and a position accessor with fewer
+// components than a position (its missing ones read as 0, not the bytes after it).
+TEST(glb_import_accessor_types) {
+    auto glb = [](int index_type, bool vec2_pos) {
+        const float pos3[9] = {0, 0, 1, 1, 0, 1, 0, 1, 1}, pos2[6] = {0, 0, 1, 0, 0, 1};
+        const size_t pos_bytes = vec2_pos ? sizeof(pos2) : sizeof(pos3);
+        const size_t isize = index_type == 5121 ? 1 : index_type == 5123 ? 2 : 4;
+        Bytes bin(pos_bytes);
+        std::memcpy(bin.data(), vec2_pos ? pos2 : pos3, pos_bytes);
+        for (u32 i : {0u, 1u, 2u}) {
+            const size_t o = bin.size();
+            bin.resize(o + isize);
+            std::memcpy(bin.data() + o, &i, isize); // little-endian: the low bytes
+        }
+        while (bin.size() % 4) bin.push_back(0);
+        std::string js = std::string(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)") +
+                         R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"materials":[],)" +
+                         R"("buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],"bufferViews":[)" +
+                         R"({"buffer":0,"byteOffset":0,"byteLength":)" + std::to_string(pos_bytes) + "}," +
+                         R"({"buffer":0,"byteOffset":)" + std::to_string(pos_bytes) + R"(,"byteLength":)" + std::to_string(3 * isize) +
+                         R"(}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":")" +
+                         (vec2_pos ? "VEC2" : "VEC3") + R"("},{"bufferView":1,"componentType":)" + std::to_string(index_type) +
+                         R"(,"count":3,"type":"SCALAR"}]})";
+        while (js.size() % 4) js += ' ';
+        Bytes out(12);
+        auto put32 = [&](u32 v) { size_t o = out.size(); out.resize(o + 4); std::memcpy(out.data() + o, &v, 4); };
+        std::memcpy(out.data(), "glTF", 4);
+        u32 v2 = 2, total = u32(12 + 8 + js.size() + 8 + bin.size());
+        std::memcpy(out.data() + 4, &v2, 4);
+        std::memcpy(out.data() + 8, &total, 4);
+        put32(u32(js.size()));
+        put32(0x4E4F534A);
+        out.insert(out.end(), js.begin(), js.end());
+        put32(u32(bin.size()));
+        put32(0x004E4942);
+        out.insert(out.end(), bin.begin(), bin.end());
+        return out;
+    };
+    for (int type : {5121, 5123, 5125}) {
+        const scene::Model m = load_glb(glb(type, false), GlbOptions{}, "tiny");
+        const scene::Mesh& b = m.meshes[0];
+        CHECK(b.indices == (std::vector<u32>{0, 1, 2}));
+        CHECK(b.vertices.size() == 3 && b.vertices[1].pos[0] == -1 && b.vertices[0].pos[2] == -1);
+    }
+    const scene::Model flat = load_glb(glb(5123, true), GlbOptions{}, "flat");
+    const scene::Mesh& f = flat.meshes[0];
+    CHECK(f.vertices.size() == 3 && f.vertices[1].pos[0] == -1 && f.vertices[2].pos[1] == 1);
+    for (const scene::Vertex& v : f.vertices) CHECK(v.pos[2] == 0);
+}
+
 // --- the shipped example mod (examples/mods/example_coupe) --------------------------
 // Loads it the way the game does, checks its body and drives it, so the example that
 // docs/MODDING.md points modders to can't silently stop working.

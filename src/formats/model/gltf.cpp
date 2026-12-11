@@ -3,15 +3,18 @@
 #include "formats/json.h"
 #include "formats/model/gltf_state.h"
 #include "formats/model/gtm1.h"
+#include "formats/model/mesh_simplify.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <optional>
 #include <array>
 #include <cstdlib>
@@ -76,6 +79,7 @@ struct Glb {
         int ctype = 0;
         bool normalized = false;
         float get(size_t i, size_t c) const {
+            if (c >= comps) return 0; // a component the accessor doesn't have (VEC2 positions): past its bytes
             const u8* p = base + i * stride;
             switch (ctype) {
             case 5126: { float f; std::memcpy(&f, p + c * 4, 4); return f; }
@@ -89,14 +93,14 @@ struct Glb {
         }
         u32 index(size_t i) const { return u32(get(i, 0)); }
         void read_float3(size_t i, float out[3]) const {
-            if (ctype == 5126) {
+            if (ctype == 5126 && comps >= 3) {
                 std::memcpy(out, base + i * stride, 12);
                 return;
             }
             out[0] = get(i, 0), out[1] = get(i, 1), out[2] = get(i, 2);
         }
         void read_float2(size_t i, float out[2]) const {
-            if (ctype == 5126) {
+            if (ctype == 5126 && comps >= 2) {
                 std::memcpy(out, base + i * stride, 8);
                 return;
             }
@@ -359,262 +363,19 @@ void apply_livery(scene::Model& m, scene::Mesh& body, const std::vector<LiveryPa
     }
 }
 
-bool same_material(const scene::Material& a, const scene::Material& b) {
-    return a.valid == b.valid && a.specular_local == b.specular_local && a.shininess == b.shininess && a.scale == b.scale &&
-           std::memcmp(a.ambient, b.ambient, sizeof(a.ambient)) == 0 && std::memcmp(a.diffuse, b.diffuse, sizeof(a.diffuse)) == 0 &&
-           std::memcmp(a.specular, b.specular, sizeof(a.specular)) == 0 && std::memcmp(a.emission, b.emission, sizeof(a.emission)) == 0 &&
-           std::memcmp(a.lamp_emission, b.lamp_emission, sizeof(a.lamp_emission)) == 0;
-}
-
-bool same_primitive_state(const scene::Primitive& a, const scene::Primitive& b) {
-    return a.texture == b.texture && a.flags == b.flags && a.alpha_ref == b.alpha_ref && a.env_rows == b.env_rows &&
-           a.env_kind == b.env_kind && a.env_point == b.env_point && a.under_ref == b.under_ref && a.under_alpha == b.under_alpha &&
-           a.fog_own == b.fog_own && a.recipe == b.recipe && same_material(a.material, b.material) &&
-           std::memcmp(a.env_c0, b.env_c0, sizeof(a.env_c0)) == 0 && std::memcmp(a.env_c1, b.env_c1, sizeof(a.env_c1)) == 0 &&
-           std::memcmp(a.env_point_pos, b.env_point_pos, sizeof(a.env_point_pos)) == 0 &&
-           std::memcmp(a.env_alpha, b.env_alpha, sizeof(a.env_alpha)) == 0 &&
-           std::memcmp(a.uv_region, b.uv_region, sizeof(a.uv_region)) == 0 &&
-           std::memcmp(a.fog_rgb, b.fog_rgb, sizeof(a.fog_rgb)) == 0;
-}
-
-// Merges opaque primitives (or all additive primitives when `all_additive`) that share identical
-// draw state into contiguous index runs, reducing draw calls and uniform uploads on multi-part
-// mod exports without changing any rendered pixel. Blended primitives keep their exact order.
-void merge_mesh_primitives(scene::Mesh& mesh, bool all_additive) {
-    if (mesh.primitives.size() <= 1) return;
-    constexpr u32 kBlended = scene::kAlphaBlend | scene::kAdditive | scene::kMultiplyDest | scene::kAlphaOnly | scene::kDepthOnly;
-    std::vector<scene::Primitive> merged;
-    std::vector<std::vector<size_t>> groups;
-    std::vector<size_t> blended;
-    for (size_t i = 0; i < mesh.primitives.size(); ++i) {
-        const scene::Primitive& p = mesh.primitives[i];
-        if (!all_additive && (p.flags & kBlended)) {
-            blended.push_back(i);
-            continue;
-        }
-        size_t g = 0;
-        for (; g < merged.size(); ++g)
-            if (same_primitive_state(merged[g], p)) break;
-        if (g == merged.size()) {
-            merged.push_back(p);
-            groups.emplace_back();
-        }
-        groups[g].push_back(i);
-    }
-    const size_t new_count = merged.size() + blended.size();
-    if (new_count == mesh.primitives.size()) return;
-
-    std::vector<u32> new_indices;
-    new_indices.reserve(mesh.indices.size());
-    std::vector<scene::Primitive> out_prims;
-    out_prims.reserve(new_count);
-    for (size_t g = 0; g < merged.size(); ++g) {
-        scene::Primitive dst = merged[g];
-        dst.first_index = u32(new_indices.size());
-        for (size_t pi : groups[g]) {
-            const scene::Primitive& src = mesh.primitives[pi];
-            new_indices.insert(new_indices.end(), mesh.indices.begin() + ptrdiff_t(src.first_index),
-                               mesh.indices.begin() + ptrdiff_t(src.first_index + src.index_count));
-        }
-        dst.index_count = u32(new_indices.size()) - dst.first_index;
-        out_prims.push_back(dst);
-    }
-    for (size_t pi : blended) {
-        scene::Primitive dst = mesh.primitives[pi];
-        dst.first_index = u32(new_indices.size());
-        new_indices.insert(new_indices.end(), mesh.indices.begin() + ptrdiff_t(mesh.primitives[pi].first_index),
-                           mesh.indices.begin() + ptrdiff_t(mesh.primitives[pi].first_index + mesh.primitives[pi].index_count));
-        out_prims.push_back(dst);
-    }
-    mesh.indices = std::move(new_indices);
-    mesh.primitives = std::move(out_prims);
-}
-
-struct CacheOptScratch {
-    std::vector<u32> live, adj_off, adj, used, out;
-    std::vector<s8> cache_pos;
-    std::vector<float> vscore, tscore;
-    std::vector<u8> emitted;
-};
-
-// Tom Forsyth's linear-speed post-transform vertex cache optimizer (32-entry LRU cache) on a
-// triangle list `tri_indices` referencing vertices in `0..vertex_count - 1`.
-void optimize_primitive_cache(u32* tri_indices, u32 index_count, u32 vertex_count, CacheOptScratch& sc) {
-    const u32 tri_count = index_count / 3;
-    if (tri_count < 256 || vertex_count == 0) return;
-
-    constexpr int kCacheSize = 32;
-    struct Tables {
-        float cache[kCacheSize];
-        float valence[33];
-        Tables() {
-            for (int i = 0; i < kCacheSize; ++i) {
-                if (i < 3) cache[i] = 0.75f;
-                else {
-                    const float s = 1.0f - float(i - 3) / float(kCacheSize - 3);
-                    cache[i] = std::pow(s, 1.5f);
-                }
-            }
-            valence[0] = 0.0f;
-            for (int i = 1; i <= 32; ++i) valence[i] = 2.0f * std::pow(float(i), -0.5f);
-        }
-    };
-    static const Tables kTab;
-    auto vertex_score = [](int cache_pos, u32 live) -> float {
-        if (live == 0) return -1.0f;
-        float s = cache_pos >= 0 && cache_pos < kCacheSize ? kTab.cache[cache_pos] : 0.0f;
-        s += live <= 32 ? kTab.valence[live] : 2.0f * std::pow(float(live), -0.5f);
-        return s;
-    };
-
-    if (sc.live.size() < vertex_count) {
-        sc.live.assign(vertex_count, 0);
-        sc.adj_off.resize(vertex_count, 0);
-        sc.cache_pos.assign(vertex_count, -1);
-        sc.vscore.resize(vertex_count, -1.0f);
-    }
-    u32* live = sc.live.data();
-    u32* adj_off = sc.adj_off.data();
-    s8* cache_pos = sc.cache_pos.data();
-    float* vscore = sc.vscore.data();
-
-    sc.used.clear();
-    for (u32 i = 0; i < tri_count * 3; ++i) {
-        const u32 v = tri_indices[i];
-        if (live[v]++ == 0) sc.used.push_back(v);
-    }
-    u32 total_adj = 0;
-    for (u32 v : sc.used) {
-        adj_off[v] = total_adj;
-        total_adj += live[v];
-        live[v] = 0; // reuse live[] as fill cursor
-    }
-    sc.adj.resize(total_adj);
-    u32* adj = sc.adj.data();
-    for (u32 t = 0; t < tri_count; ++t) {
-        const u32 v0 = tri_indices[3 * t], v1 = tri_indices[3 * t + 1], v2 = tri_indices[3 * t + 2];
-        adj[adj_off[v0] + live[v0]++] = t;
-        adj[adj_off[v1] + live[v1]++] = t;
-        adj[adj_off[v2] + live[v2]++] = t;
-    }
-
-    for (u32 v : sc.used) vscore[v] = vertex_score(-1, live[v]);
-
-    sc.tscore.resize(tri_count);
-    float* tscore = sc.tscore.data();
-    u32 best_t = 0;
-    float best_s = -1.0f;
-    for (u32 t = 0; t < tri_count; ++t) {
-        const float s = vscore[tri_indices[3 * t]] + vscore[tri_indices[3 * t + 1]] + vscore[tri_indices[3 * t + 2]];
-        tscore[t] = s;
-        if (s > best_s) best_s = s, best_t = t;
-    }
-
-    sc.emitted.assign(tri_count, 0);
-    u8* emitted = sc.emitted.data();
-    sc.out.resize(tri_count * 3);
-    u32* out = sc.out.data();
-    u32 cache[kCacheSize + 3];
-    int cache_len = 0;
-    u32 scan = 0;
-
-    for (u32 out_t = 0; out_t < tri_count; ++out_t) {
-        if (best_s < 0.0f) {
-            while (scan < tri_count && emitted[scan]) ++scan;
-            if (scan >= tri_count) break;
-            best_t = scan;
-        }
-        const u32 t = best_t;
-        emitted[t] = 1;
-        const u32 v0 = tri_indices[3 * t], v1 = tri_indices[3 * t + 1], v2 = tri_indices[3 * t + 2];
-        out[3 * out_t + 0] = v0;
-        out[3 * out_t + 1] = v1;
-        out[3 * out_t + 2] = v2;
-
-        const u32 tv[3] = {v0, v1, v2};
-        for (int k = 0; k < 3; ++k) {
-            const u32 v = tv[k];
-            // Swap-remove emitted triangle `t` from v's live adjacency list.
-            u32& cnt = live[v];
-            u32* list = adj + adj_off[v];
-            for (u32 ai = 0; ai < cnt; ++ai) {
-                if (list[ai] == t) {
-                    list[ai] = list[--cnt];
-                    break;
-                }
-            }
-            int pos = cache_pos[v];
-            if (pos < 0) pos = cache_len++;
-            for (int j = pos; j > 0; --j) {
-                cache[j] = cache[j - 1];
-                cache_pos[cache[j]] = s8(j);
-            }
-            cache[0] = v;
-            cache_pos[v] = 0;
-        }
-
-        best_s = -1.0f;
-        int write_pos = 0;
-        for (int j = 0; j < cache_len; ++j) {
-            const u32 v = cache[j];
-            const u32 cnt = live[v];
-            const bool evicted = j >= kCacheSize || cnt == 0;
-            if (evicted) {
-                cache_pos[v] = -1;
-            } else {
-                cache[write_pos] = v;
-                cache_pos[v] = s8(write_pos);
-                ++write_pos;
-            }
-            if (cnt == 0) {
-                vscore[v] = -1.0f;
-                continue;
-            }
-            const float ns = vertex_score(evicted ? -1 : cache_pos[v], cnt);
-            const float delta = ns - vscore[v];
-            vscore[v] = ns;
-            const u32* list = adj + adj_off[v];
-            if (evicted) {
-                if (delta != 0.0f)
-                    for (u32 ai = 0; ai < cnt; ++ai) tscore[list[ai]] += delta;
-            } else {
-                for (u32 ai = 0; ai < cnt; ++ai) {
-                    const u32 nt = list[ai];
-                    const float ts = (tscore[nt] += delta);
-                    if (ts > best_s) best_s = ts, best_t = nt;
-                }
-            }
-        }
-        cache_len = write_pos;
-    }
-    for (int j = 0; j < cache_len; ++j) cache_pos[cache[j]] = -1;
-    for (u32 v : sc.used) live[v] = 0;
-    std::memcpy(tri_indices, out, sc.out.size() * sizeof(u32));
-}
-
-// Optimizes triangle order for GPU post-transform vertex cache and remaps vertices in sequential
-// first-use order (improving mobile DRAM vertex-fetch locality and dropping unreferenced vertices).
-void optimize_mesh_locality(scene::Mesh& mesh) {
-    if (mesh.vertices.empty() || mesh.indices.size() < 3 * 256) return;
-    const u32 nv = u32(mesh.vertices.size());
-    CacheOptScratch sc;
-    for (const scene::Primitive& p : mesh.primitives) {
-        if (p.first_index + p.index_count <= mesh.indices.size())
-            optimize_primitive_cache(mesh.indices.data() + p.first_index, p.index_count, nv, sc);
-    }
-    std::vector<u32> remap(nv, ~u32(0));
-    std::vector<scene::Vertex> new_verts;
-    new_verts.reserve(nv);
-    for (u32& idx : mesh.indices) {
-        u32 r = remap[idx];
-        if (r == ~u32(0)) {
-            r = u32(new_verts.size());
-            remap[idx] = r;
-            new_verts.push_back(mesh.vertices[idx]);
-        }
-        idx = r;
-    }
-    mesh.vertices = std::move(new_verts);
+// Recognises modder-authored LOD parent/mesh node names: "LOD 0", "LOD0", "LOD_1", "lod 2", etc.
+// Returns its number, or -1 if the name is not an LOD tag.
+int parse_lod_node(const std::string& name) {
+    const std::string n = lower(name);
+    if (n.size() < 4 || n.compare(0, 3, "lod") != 0) return -1;
+    size_t i = 3;
+    while (i < n.size() && (n[i] == ' ' || n[i] == '_' || n[i] == '-')) ++i;
+    if (i >= n.size() || n[i] < '0' || n[i] > '9') return -1;
+    size_t j = i;
+    while (j < n.size() && n[j] >= '0' && n[j] <= '9') ++j;
+    // Allow trailing non-alphanumeric suffix (e.g. "LOD1_body") or exact end, reject e.g. "lod00x".
+    if (j < n.size() && std::isalnum(static_cast<unsigned char>(n[j]))) return -1;
+    return j - i > 3 ? -1 : std::atoi(n.c_str() + i);
 }
 
 scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, std::vector<LiveryPart>* parts) {
@@ -661,12 +422,24 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
     for (const Value& m : g.doc["materials"].items())
         for (const Value& f : m["extras"]["gt3r"]["flags"].items()) explicit_env |= f.string() == "environmentMap";
 
-    scene::Mesh body, env;
-    body.name = "body";
-    env.name = "body_env";
+    constexpr size_t kMaxLods = 3;
+    std::array<scene::Mesh, kMaxLods> bodies, envs;
+    for (size_t l = 0; l < kMaxLods; ++l) {
+        bodies[l].lod = int(l);
+        envs[l].lod = int(l);
+        bodies[l].name = l == 0 ? "body" : ("body_lod" + std::to_string(l));
+        envs[l].name = l == 0 ? "body_env" : ("body_env_lod" + std::to_string(l));
+    }
+    std::array<std::vector<LiveryPart>, kMaxLods> lod_parts;
+    std::vector<u32> body0_env_col; // parallel to bodies[0].primitives (0 = non-reflective)
+    std::vector<u8> body0_env_glass;
     bool any_gt3r_extras = false;
+
     // One primitive per (material) run; vertices transformed into GT3 axes.
-    auto add_primitive = [&](const Value& prim, const Mat4& world) {
+    auto add_primitive = [&](const Value& prim, const Mat4& world, int lod) {
+        scene::Mesh& body = bodies[size_t(lod)];
+        scene::Mesh& env = envs[size_t(lod)];
+        std::vector<LiveryPart>* lp = (lod == 0 && parts) ? parts : (opt.livery ? &lod_parts[size_t(lod)] : nullptr);
         int mode = prim.has("mode") ? prim["mode"].integer() : 4;
         if (mode != 4) return; // triangles only
         const Value& attrs = prim["attributes"];
@@ -717,7 +490,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         body.vertices.resize(first + pos.count);
         const u32 const_color = rgba8(base[0], base[1], base[2], base[3]);
         const u32 const_plain = rgba8(1, 1, 1, base[3]);
-        if (parts) part.plain.resize(pos.count);
+        if (lp) part.plain.resize(pos.count);
         for (size_t i = 0; i < pos.count; ++i) {
             scene::Vertex& v = body.vertices[first + i];
             float p[3], q[3];
@@ -736,14 +509,14 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                 float c[4] = {base[0], base[1], base[2], base[3]};
                 for (size_t k = 0; k < std::min<size_t>(col->comps, 4); ++k) c[k] *= col->get(i, k);
                 v.color = rgba8(c[0], c[1], c[2], c[3]);
-                if (parts) {
+                if (lp) {
                     float w[3] = {1, 1, 1};
                     for (size_t k = 0; k < std::min<size_t>(col->comps, 3); ++k) w[k] = col->get(i, k);
                     part.plain[i] = rgba8(w[0], w[1], w[2], c[3]);
                 }
             } else {
                 v.color = const_color;
-                if (parts) part.plain[i] = const_plain;
+                if (lp) part.plain[i] = const_plain;
             }
         }
         if (!nrm) { // smooth normals from the faces
@@ -807,15 +580,24 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             p = state;
             p.first_index = first_index, p.index_count = count, p.texture = tex;
         }
-        if (p.index_count) body.primitives.push_back(p);
-        if (parts && p.index_count) {
+        if (p.index_count) {
+            body.primitives.push_back(p);
+            if (lod == 0) {
+                const bool wants_env = opt.reflections && !explicit_env &&
+                                       (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask;
+                const float ew = role == Role::Glass ? 0.55f : role == Role::Metal ? 0.45f : 0.32f;
+                body0_env_col.push_back(wants_env ? rgba8(ew, ew, ew, 1) : 0u);
+                body0_env_glass.push_back(role == Role::Glass ? 1u : 0u);
+            }
+        }
+        if (lp && p.index_count) {
             part.primitive = body.primitives.size() - 1;
             part.first = first, part.count = u32(body.vertices.size()) - first;
             part.role = role;
             part.material = mat["name"].string();
             std::copy(base, base + 3, part.base);
             part.uv = uv.has_value();
-            parts->push_back(std::move(part));
+            lp->push_back(std::move(part));
         }
 
         // Reflection pass (paint, glass and metal), like GT3's car env-map packets.
@@ -847,7 +629,11 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         }
     };
 
-    std::function<void(int, const Mat4&, int)> visit = [&](int n, const Mat4& parent, int depth) {
+    // The file's levels by their own numbers: first those that hold a mesh (`levels`), then their primitives. The lowest is
+    // LOD 0, the next two numbers LOD 1 and 2; coarser ones are left out.
+    std::set<int> levels;
+    bool counting = true;
+    std::function<void(int, const Mat4&, int, int)> visit = [&](int n, const Mat4& parent, int lod, int depth) {
         if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
         const Value& node = g.doc["nodes"][size_t(n)];
         // (a course's color animation pictures are no surfaces; a moving part's chunks not shown at the start, scaled
@@ -856,10 +642,18 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (node["scale"].size() == 3 && node["scale"][0].number(1) == 0 && node["scale"][1].number(1) == 0 &&
             node["scale"][2].number(1) == 0)
             return;
+        const Value& nx = node["extras"]["gt3r"];
+        int node_lod = lod;
+        if (nx.has("lod")) node_lod = std::max(nx["lod"].integer(lod), 0);
+        else if (const int parsed = parse_lod_node(node["name"].string()); parsed >= 0) node_lod = parsed;
         Mat4 world = parent * node_matrix(node);
-        if (node.has("mesh"))
-            for (const Value& prim : g.doc["meshes"][size_t(node["mesh"].integer())]["primitives"].items()) add_primitive(prim, world);
-        for (const Value& c : node["children"].items()) visit(c.integer(), world, depth + 1);
+        if (node.has("mesh")) {
+            if (counting) levels.insert(node_lod);
+            else if (const int at = node_lod - *levels.begin(); at < int(kMaxLods))
+                for (const Value& prim : g.doc["meshes"][size_t(node["mesh"].integer())]["primitives"].items())
+                    add_primitive(prim, world, at);
+        }
+        for (const Value& c : node["children"].items()) visit(c.integer(), world, node_lod, depth + 1);
     };
     // The roots of the layer asked for: by default those outside any layer and the "scenery" layer.
     auto wanted = [&](int n) {
@@ -867,27 +661,97 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         return opt.layer.empty() ? l.empty() || l == "scenery" : l == opt.layer;
     };
     const Value& scenes = g.doc["scenes"];
-    if (scenes.size()) {
-        for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
-            if (wanted(n.integer())) visit(n.integer(), Mat4{}, 0);
-    } else {
-        for (size_t i = 0; i < g.doc["nodes"].size(); ++i)
-            if (wanted(int(i))) visit(int(i), Mat4{}, 0);
-    }
-    if (body.indices.empty()) throw FormatError("glTF: no triangles");
-    if (opt.livery && parts) apply_livery(model, body, *parts, opt);
-    // External mod .glb files (no exported gt3r packet state, and not building livery templates):
-    // merge identical-state opaque/additive primitives and optimize triangle/vertex cache locality.
-    if (!any_gt3r_extras && (!parts || opt.livery != nullptr)) {
-        merge_mesh_primitives(body, false);
-        optimize_mesh_locality(body);
-        if (!env.indices.empty()) {
-            merge_mesh_primitives(env, true);
-            optimize_mesh_locality(env);
+    for (bool first : {true, false}) {
+        counting = first;
+        if (scenes.size()) {
+            for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
+                if (wanted(n.integer())) visit(n.integer(), Mat4{}, 0, 0);
+        } else {
+            for (size_t i = 0; i < g.doc["nodes"].size(); ++i)
+                if (wanted(int(i))) visit(int(i), Mat4{}, 0, 0);
         }
     }
-    model.meshes.push_back(std::move(body));
-    if (!env.indices.empty()) model.meshes.push_back(std::move(env));
+    if (bodies[0].indices.empty()) throw FormatError("glTF: no triangles");
+    if (opt.livery && parts) {
+        apply_livery(model, bodies[0], *parts, opt);
+        for (size_t l = 1; l < kMaxLods; ++l)
+            if (!bodies[l].indices.empty() && !lod_parts[l].empty()) apply_livery(model, bodies[l], lod_parts[l], opt);
+    }
+    // Automatic LOD 1 / LOD 2 generation for single-LOD high-poly external .glb models.
+    // Modder-authored LOD 1 / LOD 2 nodes take precedence; LOD 0 is never modified.
+    const bool has_authored_lods = !bodies[1].indices.empty() || !bodies[2].indices.empty();
+    if (opt.generate_lods && !has_authored_lods && !any_gt3r_extras && (!parts || opt.livery != nullptr)) {
+        const size_t body_tris = bodies[0].indices.size() / 3;
+        constexpr size_t kAutoLodMinTris = 20000;
+        if (body_tris > kAutoLodMinTris) {
+            const size_t t1 = std::clamp(body_tris / 5, size_t(12000), size_t(24000));
+            const size_t t2 = std::clamp(body_tris / 20, size_t(3000), size_t(6000));
+            scene::SimplifyOptions s1, s2;
+            s1.max_error = 4.0e-6f;        // <= 0.2% car-length RMS deviation (~9 mm on a 4.5 m car)
+            s1.min_part_fraction = 0.015f; // drop tiny < ~7 cm bolts/switches at mid-distance
+            s1.min_normal_dot = 0.92f;     // keep glossy curved bodywork smooth (< ~23 deg on visible panels)
+            s2.max_error = 4.0e-5f;        // <= 0.63% car-length RMS deviation (~28 mm)
+            s2.min_part_fraction = 0.045f; // drop small < ~20 cm trim/badges/calipers at far/mirror distance
+            s2.min_normal_dot = 0.84f;     // keep far bodywork clean (< ~33 deg on visible panels)
+            std::vector<u32> map1, map2;
+            bodies[1] = scene::simplify_mesh(bodies[0], t1, &map1, s1);
+            bodies[1].lod = 1, bodies[1].name = "body_lod1";
+            bodies[2] = scene::simplify_mesh(bodies[1], t2, &map2, s2);
+            bodies[2].lod = 2, bodies[2].name = "body_lod2";
+            // A level earns its memory by being clearly smaller (a body of hard edges or loose triangles hardly simplifies).
+            const auto smaller = [](const scene::Mesh& m, const scene::Mesh& than) {
+                return !m.indices.empty() && m.indices.size() * 4 <= than.indices.size() * 3;
+            };
+            if (!smaller(bodies[1], bodies[0])) bodies[1] = {}, bodies[2] = {};
+            else if (!smaller(bodies[2], bodies[1])) bodies[2] = {};
+            // Rebuild LOD 1 / LOD 2 reflection passes directly from the simplified body triangles so
+            // body and env share identical triangulation (zero z-fighting, zero extra simplification).
+            if (!envs[0].indices.empty()) {
+                auto build_env = [&](const scene::Mesh& src_body, const std::vector<u32>& src_map, int lod) {
+                    scene::Mesh em;
+                    em.lod = lod;
+                    em.name = "body_env_lod" + std::to_string(lod);
+                    std::vector<u32> vremap(src_body.vertices.size(), ~u32(0));
+                    for (size_t pi = 0; pi < src_body.primitives.size(); ++pi) {
+                        const u32 orig = src_map[pi];
+                        if (orig >= body0_env_col.size() || body0_env_col[orig] == 0u) continue;
+                        const u32 col = body0_env_col[orig];
+                        const bool is_glass = body0_env_glass[orig] != 0;
+                        const scene::Primitive& bp = src_body.primitives[pi];
+                        scene::Primitive e;
+                        e.first_index = u32(em.indices.size());
+                        for (u32 k = bp.first_index; k < bp.first_index + bp.index_count; ++k) {
+                            const u32 sv = src_body.indices[k];
+                            u32 ev = vremap[sv];
+                            if (ev == ~u32(0) || em.vertices[ev].color != col) {
+                                ev = u32(em.vertices.size());
+                                scene::Vertex v = src_body.vertices[sv];
+                                v.color = col;
+                                em.vertices.push_back(v);
+                                vremap[sv] = ev;
+                            }
+                            em.indices.push_back(ev);
+                        }
+                        e.index_count = u32(em.indices.size()) - e.first_index;
+                        e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
+                                  (is_glass ? scene::kGlass : 0u);
+                        e.env_rows = true;
+                        for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f;
+                        em.primitives.push_back(e);
+                    }
+                    return em;
+                };
+                std::vector<u32> map2_orig(map2.size());
+                for (size_t i = 0; i < map2.size(); ++i) map2_orig[i] = map1[map2[i]];
+                if (!bodies[1].indices.empty()) envs[1] = build_env(bodies[1], map1, 1);
+                if (!bodies[2].indices.empty()) envs[2] = build_env(bodies[2], map2_orig, 2);
+            }
+        }
+    }
+    for (size_t l = 0; l < kMaxLods; ++l) {
+        if (l == 0 || !bodies[l].indices.empty()) model.meshes.push_back(std::move(bodies[l]));
+        if (!envs[l].indices.empty()) model.meshes.push_back(std::move(envs[l]));
+    }
     model.compute_bounds();
     return model;
 }

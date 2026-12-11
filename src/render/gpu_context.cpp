@@ -4,6 +4,7 @@
 #include "base/log.h"
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
+#include "render/shaders/generated/gamma_vert.h"
 #include "render/shaders/generated/model_clip_vert.h"
 #include "render/shaders/generated/model_frag.h"
 #include "render/shaders/generated/model_frag_copy.h"
@@ -15,6 +16,7 @@
 #include "render/shaders/generated/model_vert.h"
 #include "render/shaders/generated/model_vert_copy.h"
 #include "render/shaders/generated/no_color_frag.h"
+#include "render/shaders/generated/texture_check_frag.h"
 #include "scene/model.h"
 
 #include <algorithm>
@@ -157,6 +159,20 @@ bool GpuContext::open_gles(SDL_Window* window, const GpuOptions& options) {
 #endif
 }
 
+namespace {
+
+SDL_GPUTextureFormat sdl_block_format(BlockFormat fmt) {
+    switch (fmt) {
+    case BlockFormat::BC7: return SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM;
+    case BlockFormat::ASTC_4x4: return SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM;
+    case BlockFormat::BC3: return SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM;
+    case BlockFormat::None: return GpuContext::kColorFormat;
+    }
+    return GpuContext::kColorFormat;
+}
+
+} // namespace
+
 bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 #if GT3R_HAVE_GPU_RENDERER
     // SDL_GPU first, OpenGL ES when it has no backend for this GPU; [video] gpu = gles turns
@@ -186,15 +202,25 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     fs_copy_ = make_shader(Stage::CopyFragment);
     if (!gles_) fs_half_ = make_shader(Stage::HalfFragment);
 
-    for (SDL_GPUTextureFormat f :
-         {SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D24_UNORM, SDL_GPU_TEXTUREFORMAT_D16_UNORM})
-        if (SDL_GPUTextureSupportsFormat(device_, f, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
-            depth_format_ = f;
-            break;
-        }
+    stencil_ = false;
+    if (options.stencil && !gles_)
+        for (SDL_GPUTextureFormat f : {SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT})
+            if (SDL_GPUTextureSupportsFormat(device_, f, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+                depth_format_ = f;
+                stencil_ = true;
+                break;
+            }
+    if (!stencil_)
+        for (SDL_GPUTextureFormat f :
+             {SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D24_UNORM, SDL_GPU_TEXTUREFORMAT_D16_UNORM})
+            if (SDL_GPUTextureSupportsFormat(device_, f, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+                depth_format_ = f;
+                break;
+            }
     if (SDL_GPUTextureSupportsFormat(device_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
                                      SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER))
         accum_format_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    next_block_format();
     set_msaa(options.msaa);
     set_render_scale(options.render_scale);
     aniso_level_ = std::clamp(options.anisotropy, 1, 16);
@@ -205,9 +231,10 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     white_ = up.texture_rgba(1, 1, &white, false);
     if (!white_ || !up.submit()) return false;
 
-    LOG_INFO("3D renderer: %s%s, MSAA %dx, anisotropy %dx, depth format %d, render scale %.2f",
+    set_texture_compression(options.texture_compression);
+    LOG_INFO("3D renderer: %s%s, MSAA %dx, anisotropy %dx, depth format %d, render scale %.2f, block compression %s (%s)",
              gles_ ? "OpenGL ES" : "SDL_GPU ", gles_ ? "" : driver_name(), msaa(), anisotropy(), int(depth_format_),
-             double(render_scale_));
+             double(render_scale_), block_format_name(hw_compressed_format_), texture_compression() ? "on" : "off");
     return true;
 #else
     (void)window;
@@ -325,6 +352,130 @@ void GpuContext::release_samplers() {
         if (s) SDL_ReleaseGPUSampler(device_, s);
         s = nullptr;
     }
+}
+
+bool GpuContext::offers_block_format(BlockFormat format) const {
+    return format != BlockFormat::None &&
+           SDL_GPUTextureSupportsFormat(device_, sdl_block_format(format), SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+}
+
+void GpuContext::next_block_format() {
+    static constexpr BlockFormat kOrder[] = {BlockFormat::BC7, BlockFormat::ASTC_4x4, BlockFormat::BC3};
+    const BlockFormat* at = std::find(std::begin(kOrder), std::end(kOrder), hw_compressed_format_);
+    at = at == std::end(kOrder) ? std::begin(kOrder) : at + 1; // (None: from the first)
+    const char* only = SDL_getenv("GT3R_TEXTURE_FORMAT"); // (testing: that format or none)
+    at = std::find_if(at, std::end(kOrder), [&](BlockFormat f) {
+        return offers_block_format(f) && (!only || !*only || SDL_strcasecmp(only, block_format_name(f)) == 0);
+    });
+    hw_compressed_format_ = at == std::end(kOrder) ? BlockFormat::None : *at;
+}
+
+void GpuContext::set_texture_compression(bool on) {
+    if (on && !compression_checked_) {
+        compression_checked_ = true;
+        while (hw_compressed_format_ != BlockFormat::None && !check_block_format(hw_compressed_format_)) next_block_format();
+        if (hw_compressed_format_ == BlockFormat::None) LOG_WARN("Texture compression: no format this GPU draws right; textures stay uncompressed");
+    }
+    texture_compression_ = on;
+}
+
+bool GpuContext::check_block_format(BlockFormat format) {
+    const Uint64 start = SDL_GetTicksNS();
+    const std::vector<u32> picture = check_picture();
+    std::vector<std::vector<u32>> levels{picture};
+    const u32 count = mip_levels(kCheckSide, kCheckSide);
+    for (u32 i = 1; i < count; ++i) levels.push_back(half_size(levels.back().data(), kCheckSide >> (i - 1), kCheckSide >> (i - 1)));
+
+    SDL_GPUTexture *texture = nullptr, *target = nullptr;
+    SDL_GPUBuffer* indices = nullptr;
+    SDL_GPUTransferBuffer* read = nullptr;
+    SDL_GPUGraphicsPipeline* pipeline = nullptr;
+    SDL_GPUShader* vs = create_shader(GT3R_SHADER_CODE(gamma_vert), true, 0, 0);
+    SDL_GPUShader* fs = create_shader(GT3R_SHADER_CODE(texture_check_frag), false, 1, 1);
+    const u32 tw = kCheckTile, th = kCheckTile * count;
+    if (vs && fs) {
+        SDL_GPUColorTargetDescription color{};
+        color.format = kColorFormat;
+        SDL_GPUGraphicsPipelineCreateInfo pi{};
+        pi.vertex_shader = vs;
+        pi.fragment_shader = fs;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pi.target_info.color_target_descriptions = &color;
+        pi.target_info.num_color_targets = 1;
+        pipeline = SDL_CreateGPUGraphicsPipeline(device_, &pi);
+        SDL_GPUTextureCreateInfo ti{};
+        ti.type = SDL_GPU_TEXTURETYPE_2D;
+        ti.format = kColorFormat;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ti.width = tw, ti.height = th;
+        ti.layer_count_or_depth = 1;
+        ti.num_levels = 1;
+        target = SDL_CreateGPUTexture(device_, &ti);
+        SDL_GPUTransferBufferCreateInfo bi{};
+        bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        bi.size = tw * th * 4;
+        read = SDL_CreateGPUTransferBuffer(device_, &bi);
+    }
+    std::vector<u32> drawn;
+    if (pipeline && target && read) {
+        Uploader up(device_, format);
+        bool made = false;
+        texture = up.texture_rgba(kCheckSide, kCheckSide, picture.data(), true, true, &made); // (as a model's)
+        static const Uint16 kTriangle[4] = {0, 1, 2, 0};
+        indices = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, kTriangle, sizeof(kTriangle));
+        SDL_GPUCommandBuffer* cmd = up.submit() && texture && made && indices ? SDL_AcquireGPUCommandBuffer(device_) : nullptr;
+        if (cmd) {
+            SDL_GPUColorTargetInfo ct{};
+            ct.texture = target;
+            ct.load_op = SDL_GPU_LOADOP_CLEAR;
+            ct.store_op = SDL_GPU_STOREOP_STORE;
+            if (SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr)) {
+                SDL_BindGPUGraphicsPipeline(pass, pipeline);
+                const SDL_GPUBufferBinding ib{indices, 0};
+                SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+                const SDL_GPUTextureSamplerBinding sb{texture, sampler(true, true)};
+                SDL_BindGPUFragmentSamplers(pass, 0, &sb, 1);
+                const float uniforms[4] = {float(count), float(kCheckSide), 0, 0};
+                SDL_PushGPUFragmentUniformData(cmd, 0, uniforms, sizeof(uniforms));
+                SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);
+                SDL_EndGPURenderPass(pass);
+            }
+            SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTextureRegion src{};
+            src.texture = target;
+            src.w = tw, src.h = th, src.d = 1;
+            SDL_GPUTextureTransferInfo dst{};
+            dst.transfer_buffer = read;
+            SDL_DownloadFromGPUTexture(cp, &src, &dst);
+            SDL_EndGPUCopyPass(cp);
+            if (SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
+                const bool done = SDL_WaitForGPUFences(device_, true, &f, 1);
+                SDL_ReleaseGPUFence(device_, f);
+                if (void* p = done ? SDL_MapGPUTransferBuffer(device_, read, false) : nullptr) {
+                    drawn.resize(size_t(tw) * th);
+                    std::memcpy(drawn.data(), p, drawn.size() * 4);
+                    SDL_UnmapGPUTransferBuffer(device_, read);
+                }
+            }
+        }
+    }
+    if (texture) SDL_ReleaseGPUTexture(device_, texture);
+    if (target) SDL_ReleaseGPUTexture(device_, target);
+    if (indices) SDL_ReleaseGPUBuffer(device_, indices);
+    if (read) SDL_ReleaseGPUTransferBuffer(device_, read);
+    if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device_, pipeline);
+    if (vs) SDL_ReleaseGPUShader(device_, vs);
+    if (fs) SDL_ReleaseGPUShader(device_, fs);
+    const double ms = double(SDL_GetTicksNS() - start) / 1e6;
+    if (drawn.empty()) {
+        LOG_WARN("Texture compression: no %s picture on this GPU", block_format_name(format));
+        return false;
+    }
+    const CheckResult r = check_drawn(drawn, levels);
+    if (r.ok) LOG_INFO("Texture compression: %s checked, off by %d at most, %.0f ms", block_format_name(format), r.worst, ms);
+    else LOG_WARN("Texture compression: %s drawn wrong by this GPU (off by %d at level %d)", block_format_name(format), r.worst, r.worst_level);
+    return r.ok;
 }
 
 void GpuContext::set_anisotropy(int level) {
@@ -601,11 +752,13 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
              "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, gs filter %d, resample %d, "
-             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d",
+             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d, transmission %d, stencil %d, cover %d, "
+             "cover alpha %d, alpha fill %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
              int(key.fx), int(key.plain), int(key.gs_filter), int(key.resample), int(key.single), int(key.clipped),
-             int(key.depth_bias), int(key.half_samples), int(key.prepass));
+             int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission), int(key.stencil), int(key.cover),
+             int(key.cover_alpha), int(key.alpha_fill));
     std::lock_guard lock(pipelines_mutex_);
     auto [it, added] = pipelines_.emplace(key, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
@@ -726,6 +879,14 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                                  : SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B |
                                        SDL_GPU_COLORCOMPONENT_A;
     }
+    if (key.cover_alpha) {
+        b.enable_blend = true;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        b.src_alpha_blendfactor = key.cover_alpha == 1 ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE;
+        b.dst_alpha_blendfactor = key.cover_alpha == 1 ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        b.color_write_mask = SDL_GPU_COLORCOMPONENT_A;
+    }
     if (key.depth_only) b.color_write_mask = 0;
     if (key.spin_mask) { // black where the copies cover, whatever their colour
         b.enable_blend = true;
@@ -761,19 +922,22 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                                                                             : SDL_GPU_CULLMODE_FRONT;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     info.rasterizer_state.enable_depth_clip = true;
+    const bool float_depth =
+        depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT || depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
     if (key.prepass) {
         // Away from the eye on the reversed depth: the item's own passes compute their depth in
         // other pipelines, which may round it differently.
         info.rasterizer_state.enable_depth_bias = true;
-        info.rasterizer_state.depth_bias_constant_factor = depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT ? -16.0f : -2.0f;
+        info.rasterizer_state.depth_bias_constant_factor = float_depth ? -16.0f : -2.0f;
     } else if (key.depth_bias) {
         // Towards the eye on the reversed depth. A float buffer's unit is 2^-23 of the face's
         // depth: 64 of them are about 0.5 mm at 60 m, more than the faces' differences and well
         // under GT3's Z step there (~3 mm). The fixed-point fallbacks' unit is absolute and larger.
         info.rasterizer_state.enable_depth_bias = true;
         info.rasterizer_state.depth_bias_constant_factor =
-            depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT ? 64.0f
-            : depth_format_ == SDL_GPU_TEXTUREFORMAT_D24_UNORM ? 2.0f : 1.0f;
+            float_depth ? 64.0f
+            : depth_format_ == SDL_GPU_TEXTUREFORMAT_D24_UNORM || depth_format_ == SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT ? 2.0f
+                                                                                                                  : 1.0f;
         // At a grazing angle, a sixteenth of a pixel's depth change: covers the rounding of two
         // triangulations of one plane. Not more: a whole pixel's worth in a small or low-resolution
         // view is centimetres of road, and the face lifted that far hid the start line painted
@@ -787,9 +951,23 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     // (render::perspective: 1 near, 0 far), so second passes over the same vertices (decals,
     // reflections) pass on equal depth.
     info.depth_stencil_state.compare_op =
-        key.depth_reset ? SDL_GPU_COMPAREOP_ALWAYS : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+        key.depth_reset || key.alpha_fill ? SDL_GPU_COMPAREOP_ALWAYS : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
     info.target_info.color_target_descriptions = &color;
     info.target_info.num_color_targets = 1;
+    // (The reference: 1, or with cover 2 where the full bit is cleared or untouched and 3 where it is set; stencil 4's 2,
+    // 5's 0.)
+    if ((key.stencil || key.cover) && stencil_ && !key.single) {
+        SDL_GPUStencilOpState& s = info.depth_stencil_state.front_stencil_state;
+        s.fail_op = s.depth_fail_op = SDL_GPU_STENCILOP_KEEP;
+        s.pass_op = key.stencil >= 4 ? SDL_GPU_STENCILOP_KEEP
+                    : key.stencil == 1 && !key.cover ? SDL_GPU_STENCILOP_ZERO : SDL_GPU_STENCILOP_REPLACE;
+        s.compare_op = key.stencil == 3 ? SDL_GPU_COMPAREOP_NOT_EQUAL
+                       : key.stencil >= 4 ? SDL_GPU_COMPAREOP_EQUAL : SDL_GPU_COMPAREOP_ALWAYS;
+        info.depth_stencil_state.back_stencil_state = s;
+        info.depth_stencil_state.compare_mask = key.stencil >= 4 ? 2 : 1;
+        info.depth_stencil_state.write_mask = key.stencil >= 4 ? 0 : key.cover ? (key.stencil ? 3 : 2) : 1;
+        info.depth_stencil_state.enable_stencil_test = true;
+    }
     info.target_info.depth_stencil_format = depth_format_;
     info.target_info.has_depth_stencil_target = !key.single;
 
@@ -811,16 +989,19 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     return p;
 }
 
-SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>* known) {
+SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>* known,
+                                            bool compress, bool* out_compressed) {
     if (w == 0 || h == 0) return nullptr;
+    const bool use_comp = up.will_compress(w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
+    if (out_compressed) *out_compressed = use_comp;
     // A 128-bit content key over the texels.
     const std::array<u64, 2> hash = known ? *known : texel_hash(rgba, size_t(w) * h);
-    TextureKey key{w, h, {hash[0], hash[1]}};
+    TextureKey key{w, h, {hash[0], hash[1]}, use_comp};
     if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
         ++shared_textures_[it->second].holders;
         return it->second;
     }
-    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true);
+    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed);
     if (t) {
         textures_by_key_[key] = t;
         shared_textures_[t] = {key, 1};
@@ -871,10 +1052,10 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
 
 void GpuContext::frame_presented() { pending_gpu_work().frame_presented(); }
 
-Uploader::Uploader(SDL_GPUDevice* device) : device_(device) {}
+Uploader::Uploader(SDL_GPUDevice* device, BlockFormat compressed) : device_(device), compressed_(compressed) {}
 
 void Uploader::flush_if_full(size_t incoming) {
-    if (!pending_.empty() && staging_.size() + incoming > kFlushBytes) submit();
+    if (!pending_.empty() && staging_.size() + incoming > kFlushBytes && !submit()) flush_failed_ = true;
 }
 
 u32 Uploader::stage(const void* data, u32 size) {
@@ -894,7 +1075,7 @@ SDL_GPUBuffer* Uploader::buffer(SDL_GPUBufferUsageFlags usage, const void* data,
     bi.size = size;
     SDL_GPUBuffer* b = SDL_CreateGPUBuffer(device_, &bi);
     if (!b) return nullptr;
-    pending_.push_back({b, nullptr, stage(data, size), size, 0, 0, 0, false});
+    pending_.push_back({b, nullptr, stage(data, size), size, 0, 0, 0, false, false});
     return b;
 }
 
@@ -972,28 +1153,52 @@ std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
     return out;
 }
 
-SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps) {
+SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed) {
+    if (compressed) *compressed = false;
     if (w == 0 || h == 0) return nullptr;
+    const bool use_comp = will_compress(w, h, mipmaps, compress);
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D;
-    ti.format = GpuContext::kColorFormat;
+    ti.format = use_comp ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
     ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
     ti.width = w;
     ti.height = h;
     ti.layer_count_or_depth = 1;
     ti.num_levels = mipmaps ? mip_levels(w, h) : 1;
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
+    if (!tex && use_comp) {
+        LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
+        return texture_rgba(w, h, rgba, mipmaps, false);
+    }
     if (!tex) return nullptr;
     note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
+    if (use_comp) {
+        if (compressed) *compressed = true;
+        std::vector<u8> blocks;
+        compress_rgba_blocks(compressed_, rgba, w, h, blocks);
+        flush_if_full(blocks.size() + blocks.size() / 3);
+        pending_.push_back({nullptr, tex, stage(blocks.data(), u32(blocks.size())), u32(blocks.size()), w, h, 0, false, true});
+        std::vector<u32> level;
+        const u32* above = rgba;
+        u32 mw = w, mh = h;
+        for (u32 i = 1, n = mip_levels(w, h); i < n; ++i) {
+            level = half_size(above, mw, mh);
+            mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
+            compress_rgba_blocks(compressed_, level.data(), mw, mh, blocks);
+            flush_if_full(blocks.size());
+            pending_.push_back({nullptr, tex, stage(blocks.data(), u32(blocks.size())), u32(blocks.size()), mw, mh, i, false, true});
+            above = level.data();
+        }
+        return tex;
+    }
     update_rgba(tex, w, h, rgba, mipmaps, false);
     return tex;
 }
 
 void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, bool mipmaps, bool cycle) {
     const size_t base_bytes = size_t(w) * h * 4;
-    const size_t est_bytes = mipmaps ? base_bytes + base_bytes / 3 : base_bytes;
-    flush_if_full(est_bytes);
-    pending_.push_back({nullptr, tex, stage(rgba, u32(base_bytes)), u32(base_bytes), w, h, 0, cycle});
+    flush_if_full(mipmaps ? base_bytes + base_bytes / 3 : base_bytes);
+    pending_.push_back({nullptr, tex, stage(rgba, u32(base_bytes)), u32(base_bytes), w, h, 0, cycle, false});
     if (!mipmaps) return;
     std::vector<u32> level_a, level_b;
     const u32* above = rgba;
@@ -1003,13 +1208,17 @@ void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, b
         w = std::max(1u, w / 2), h = std::max(1u, h / 2);
         const u32 bytes = u32(size_t(w) * h * 4);
         flush_if_full(bytes);
-        pending_.push_back({nullptr, tex, stage(cur.data(), bytes), bytes, w, h, i, false});
+        pending_.push_back({nullptr, tex, stage(cur.data(), bytes), bytes, w, h, i, false, false});
         above = cur.data();
     }
 }
 
 bool Uploader::submit() {
-    if (pending_.empty()) return true;
+    if (pending_.empty()) {
+        const bool ok = !flush_failed_;
+        flush_failed_ = false;
+        return ok;
+    }
     SDL_GPUTransferBufferCreateInfo ti{};
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     ti.size = u32(staging_.size());
@@ -1030,8 +1239,8 @@ bool Uploader::submit() {
                     SDL_GPUTextureTransferInfo src{};
                     src.transfer_buffer = t;
                     src.offset = p.offset;
-                    src.pixels_per_row = p.width;
-                    src.rows_per_layer = p.height;
+                    src.pixels_per_row = p.compressed ? 0u : p.width;
+                    src.rows_per_layer = p.compressed ? 0u : p.height;
                     SDL_GPUTextureRegion dst{};
                     dst.texture = p.texture;
                     dst.mip_level = p.level;
@@ -1049,6 +1258,9 @@ bool Uploader::submit() {
     if (ok) note_gpu_submits(device_, 1, staging_.size());
     pending_.clear();
     staging_ = {};
+    // An earlier flush of this batch that failed fails the whole batch.
+    ok = ok && !flush_failed_;
+    flush_failed_ = false;
     return ok;
 }
 

@@ -340,6 +340,12 @@ struct Options {
     // in the vertex alpha. The env map itself is a runtime slot, so the
     // renderer supplies the reflection colour.
     bool weighted_reflection = false;
+    // With weighted_reflection: the frame alpha left to the renderer, per pixel, as the GS keeps it,
+    // instead of the decoder's estimate of it. Every primitive is scene::kFrameAlpha: the passes
+    // write their alpha (texel x vertex alpha) unless write-masked (kKeepAlpha), the alpha-only
+    // passes are kAlphaOnly primitives, and the reflection passes and the ALPHA 0x58 glints are
+    // kAdditive | kDestAlphaAdd, untextured, weighted by the frame alpha (Cs * Ad + Cd).
+    bool frame_alpha_reflection = false;
     // Textures whose Tex1 record's TEX1 has MXL 0 (the GS samples only the full-size image) get
     // Texture::no_mips: no generated mip levels blend a packed picture with its neighbours (the
     // 787B's far windshield took the orange paint around it, issue 418). Car bodies: every texture

@@ -92,6 +92,9 @@ struct CarModelOptions {
     bool effects = false;      // include the extra nodes (ground shadow, glow shells)
     bool floor_shadow = false; // include node 6 (mesh "node6"): in menu/cars files the showroom's floor shadow
     bool reflection = true;    // include the environment-map (reflection) passes
+    // The reflection passes weighted by the frame alpha, per pixel (gtm1::Options::frame_alpha_reflection): drawn
+    // where the renderer has a stencil (render::GpuContext::stencil()).
+    bool frame_alpha_reflection = false;
     int paint = 0;             // colour index into the car's list in database/carcolor.db (past it: computed paints)
     // A computed colour in place of `paint` (gtm1::ComputedPaint). Unset: load_car_model asks the
     // paint resolver (set_paint_resolver) about `paint`.
@@ -132,6 +135,8 @@ struct CarModelOptions {
     // Shared by the loads of one car (its buffers must outlive it); null: the load has its own.
     gtm1::BuildCache* cache = nullptr;
     CarBodyMod body_mod;       // mod cars: stretched or replaced body
+    // GlbOptions::generate_lods for a glTF mod body: a race's cars with [video] generate_mod_lods (menus draw LOD 0 alone).
+    bool generate_mod_lods = false;
     // When set, the draws the car's callback morphs (mud flaps, aerials, steering, the later
     // builds' wings) and the draws under the callback's branches (the pod's tail, lamps and faces)
     // are left out of the body and built into these, one per LOD that has any (texture indices:

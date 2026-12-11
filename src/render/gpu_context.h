@@ -16,6 +16,7 @@
 // nullptr and the app runs 2D-only.
 
 #include "base/bytes.h"
+#include "render/block_compress.h"
 #include "render/gpu_gles.h" // the OpenGL ES fallback (GT3R_GLES): routes the SDL_GPU calls
 #include "xr/xr_session.h"   // VR builds (GT3R_XR)
 
@@ -102,6 +103,20 @@ struct PipelineKey {
     // With depth_only: an item's depth pre-pass (DrawItem::depth_prepass), through no_color.frag
     // and a little away from the eye, so that the item's own passes at that depth pass over it.
     bool prepass = false;
+    // The frame alpha's full-0x80 bit (1) in the stencil (scene::kFrameAlpha, GpuContext::stencil()): 0 untouched,
+    // 1 cleared where the draw passes, 2 set, 3 drawn only where clear (GS TEST.DATE with DATM 0) and set there.
+    // (View3D sets the reference: 1, or with `cover` 2 or 3, so that one write sets both bits.)
+    u8 stencil = 0;
+    // The frame alpha set over the whole viewport (View3D, before the first scene::kFrameAlpha pass): the depth
+    // test always passes, nothing else is written.
+    bool alpha_fill = false;
+    // A picture over a transparent clear (View3D, scene::kFrameAlpha): the pass also sets the stencil's cover bit (2),
+    // where the car covers the picture. stencil 4: drawn only where that bit is set, 5: only where it is clear, the
+    // stencil untouched.
+    bool cover = false;
+    // The alpha alone, the glass's coverage again after the frame alpha's passes (View3D, in a picture over a
+    // transparent clear): 1 set to 0, 2 the source alpha laid over it (As + Ad x (1 - As)).
+    u8 cover_alpha = 0;
     auto operator<=>(const PipelineKey&) const = default;
 };
 
@@ -111,6 +126,7 @@ struct GpuOptions {
     bool debug = false; // backend validation layers
     float render_scale = 1.0f; // 3D resolution relative to the display (0.5..4); the UI stays native
     int anisotropy = 4;        // anisotropic texture filtering: 1 (off), 2, 4, 8 or 16
+    bool texture_compression = false; // GPU block-compress >= 512x512 static model textures ([video] texture_compression)
     bool gles = false;         // OpenGL ES first, SDL_GPU after ([video] gpu = gles; GT3R_GLES builds)
     bool angle = true;         // Windows: OpenGL ES through ANGLE when bundled (off: gpu = gles_driver)
     // VR builds (GT3R_XR): create the device through the headset's OpenXR runtime when there is
@@ -120,6 +136,9 @@ struct GpuOptions {
     // A file the Vulkan device keeps the pipelines it built in, for the next start (the Android
     // build's SDL: android/sdl-pipeline-cache.patch; other builds' SDL ignores it). Empty: none.
     std::string pipeline_cache;
+    // A depth buffer with a stencil, for the car passes on the frame alpha (scene::kFrameAlpha:
+    // their destination-alpha test). Not on OpenGL ES.
+    bool stencil = false;
 };
 
 class Uploader;
@@ -160,10 +179,19 @@ public:
     // Offscreen 3D formats.
     static constexpr SDL_GPUTextureFormat kColorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SDL_GPUTextureFormat depth_format() const { return depth_format_; }
+    // The depth buffer has a stencil (GpuOptions::stencil, where the device has such a format).
+    bool stencil() const { return stencil_; }
     // Photo mode's running mean of pictures (View3D, DrawOptions::accumulate): half floats where
     // the device renders to and blends them, else the colour format (the mean then rounds to 8
     // bits at every picture).
     SDL_GPUTextureFormat accum_format() const { return accum_format_; }
+    // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
+    // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
+    // (check_block_format) the first time the setting is on. Not supported: none left.
+    bool texture_compression_supported() const { return hw_compressed_format_ != BlockFormat::None; }
+    bool texture_compression() const { return texture_compression_ && hw_compressed_format_ != BlockFormat::None; }
+    void set_texture_compression(bool on);
+    BlockFormat compressed_format() const { return texture_compression_ ? hw_compressed_format_ : BlockFormat::None; }
     SDL_GPUSampleCount sample_count() const { return samples_; }
     // The SPIN_COPIES shader variants were created (PipelineKey::spin_copy).
     bool spin_copies() const { return vs_copy_ && fs_copy_; }
@@ -215,7 +243,8 @@ public:
     // memory on every texture object besides its texels. New ones upload with `up`.
     // `hash` (when known): texel_hash of the width x height texels.
     SDL_GPUTexture* acquire_texture(Uploader& up, u32 width, u32 height, const u32* rgba,
-                                    const std::array<u64, 2>* hash = nullptr);
+                                    const std::array<u64, 2>* hash = nullptr, bool compress = false,
+                                    bool* out_compressed = nullptr);
     // Drops a hold from acquire_texture; other textures are released outright.
     void release_texture(SDL_GPUTexture* texture);
     // Before rewriting a texture's texels: takes it out of the sharing when the caller is its
@@ -244,6 +273,10 @@ private:
     };
     SDL_GPUShader* make_shader(Stage stage);
     bool create_samplers();
+    // Draws every mip level of a compressed picture and reads it back: whether the GPU shows the texels that went in.
+    bool check_block_format(BlockFormat format);
+    bool offers_block_format(BlockFormat format) const;
+    void next_block_format(); // hw_compressed_format_: the next one offered after it, or None
     void release_samplers();
     SDL_GPUGraphicsPipeline* create_pipeline(const PipelineKey& key);
     bool build_pipeline(const PipelineKey& key); // into pipelines_ unless there; true when built
@@ -279,7 +312,10 @@ private:
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUTexture* white_ = nullptr;
     SDL_GPUTextureFormat depth_format_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    bool stencil_ = false;
     SDL_GPUTextureFormat accum_format_ = kColorFormat;
+    BlockFormat hw_compressed_format_ = BlockFormat::None;
+    bool texture_compression_ = false, compression_checked_ = false;
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
     bool msaa_supported(SDL_GPUSampleCount c) const; // both the color and the depth target
     std::map<PipelineKey, SDL_GPUGraphicsPipeline*> pipelines_;
@@ -290,6 +326,7 @@ private:
     struct TextureKey {
         u32 width, height;
         u64 hash[2]; // two independent 64-bit hashes of the texels
+        bool compressed = false;
         auto operator<=>(const TextureKey&) const = default;
     };
     struct SharedTexture {
@@ -343,9 +380,19 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes = 0);
 // a GPU fault that loses the device on Mali (e.g. Galaxy A15).
 class Uploader {
 public:
-    explicit Uploader(SDL_GPUDevice* device);
+    explicit Uploader(SDL_GPUDevice* device, BlockFormat compressed = BlockFormat::None);
+    // Minimum texture dimension eligible for automatic GPU block compression (leaves small PS2
+    // native textures bit-exact uncompressed RGBA8 while compressing 512px-4K mod/HD textures).
+    static constexpr u32 kMinCompressDim = 512;
+    // A picture whose texels are all opaque (opaque_texels) is the caller's to see to: GpuContext::acquire_texture.
+    bool will_compress(u32 width, u32 height, bool mipmaps, bool compress) const {
+        return compress && compressed_ != BlockFormat::None && mipmaps && width >= kMinCompressDim &&
+               height >= kMinCompressDim && (width & 3u) == 0 && (height & 3u) == 0;
+    }
     SDL_GPUBuffer* buffer(SDL_GPUBufferUsageFlags usage, const void* data, u32 size);
-    SDL_GPUTexture* texture_rgba(u32 width, u32 height, const u32* rgba, bool mipmaps);
+    // `compress`: in the Uploader's block format, uncompressed where the device cannot make that one; `compressed` tells.
+    SDL_GPUTexture* texture_rgba(u32 width, u32 height, const u32* rgba, bool mipmaps, bool compress = false,
+                                 bool* compressed = nullptr);
     // New texels for a texture made by texture_rgba (same size and mipmaps). cycle: frames
     // still drawing keep the old texels.
     void update_rgba(SDL_GPUTexture* texture, u32 width, u32 height, const u32* rgba, bool mipmaps, bool cycle);
@@ -358,13 +405,16 @@ private:
         u32 offset, size; // in staging_
         u32 width, height, level;
         bool cycle;
+        bool compressed;
     };
     u32 stage(const void* data, u32 size);
     void flush_if_full(size_t incoming);
     // Flush staged uploads before a single transfer buffer grows unboundedly (e.g. multi-2K/4K
     // mod car textures), while still batching normal models into one submit.
     static constexpr size_t kFlushBytes = 32u << 20;
+    bool flush_failed_ = false; // a flush_if_full() submit failed: the next submit() reports it
     SDL_GPUDevice* device_;
+    BlockFormat compressed_ = BlockFormat::None;
     std::vector<Pending> pending_;
     // Staged upload data copied into a single transfer buffer per submit(): SDL's Vulkan
     // backend gives each transfer buffer its own device memory allocation.
