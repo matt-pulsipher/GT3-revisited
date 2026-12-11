@@ -9,14 +9,14 @@ using namespace gt3r;
 TEST(video_settings_described_at_defaults) {
     const IniDocument none;
     CHECK(render::describe_video_settings(none, false) ==
-          "fullscreen off, vsync on, limit_60fps off, msaa 4, anisotropy 4, render_scale auto, dynamic_resolution off, "
+          "fullscreen off, vsync on, limit_60fps off, msaa 4, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution off, "
           "aspect 16:9, gamma 1.00, car_detail full, generate_mod_lods off, showroom_wheels on, sharp_menu_models on, car_reflections on, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field high, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off");
     // A phone's or tablet's defaults: always full screen, 2x MSAA, dynamic resolution, GT3's own
     // car models and wheels far off, no depth of field.
     CHECK(render::describe_video_settings(none, true) ==
-          "fullscreen on, vsync on, limit_60fps off, msaa 2, anisotropy 4, render_scale auto, dynamic_resolution on, "
+          "fullscreen on, vsync on, limit_60fps off, msaa 2, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution on, "
           "aspect 16:9, gamma 1.00, car_detail high, generate_mod_lods off, showroom_wheels off, sharp_menu_models on, car_reflections on, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field off, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off");
@@ -29,6 +29,7 @@ TEST(video_settings_described_as_read) {
                                              "limit_60fps = on\n"
                                              "msaa = 8\n"
                                              "anisotropy = 16\n"
+                                             "texture_compression = on\n"
                                              "render_scale = 0.75\n"
                                              "dynamic_resolution = on\n"
                                              "aspect = fill\n"
@@ -51,7 +52,7 @@ TEST(video_settings_described_as_read) {
                                              "show_fps = on\n"
                                              "dynamic_start = 0.85\n");
     CHECK(render::describe_video_settings(c, false) ==
-          "fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, render_scale 0.75, dynamic_resolution on, "
+          "fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, texture_compression on, render_scale 0.75, dynamic_resolution on, "
           "aspect fill, gamma 1.20, car_detail high, generate_mod_lods on, showroom_wheels off, sharp_menu_models off, car_reflections off, "
           "car_shadows off, heat_haze on, replay_vignette off, replay_trail off, depth_of_field standard, super_sampled_ps2 4k, "
           "original_res on, original_filter bilinear, gpu gles, gpu_debug on");
@@ -84,6 +85,12 @@ TEST(video_settings_car_detail) {
     CHECK(read("[video]\nfull_car_detail = off\n", false) == CarDetail::Original);
     CHECK(read("[video]\nfull_car_detail = on\ncar_detail = original\n", false) == CarDetail::Original);
     CHECK(read("[video]\ncar_detail = ultra\nfull_car_detail = off\n", false) == CarDetail::Original); // (unknown: the old key)
+}
+
+TEST(video_settings_texture_compression) {
+    CHECK(!render::texture_compression_setting(IniDocument{}));
+    CHECK(render::texture_compression_setting(IniDocument::parse("[video]\ntexture_compression = ON\n")));
+    CHECK(!render::texture_compression_setting(IniDocument::parse("[video]\ntexture_compression = off\n")));
 }
 
 TEST(video_settings_generate_mod_lods) {
