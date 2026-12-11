@@ -17,6 +17,11 @@
 //   fade 0|1         a brake lamp that fades with the brake (1) or is lit only while braking (0)
 //   flash n phase    a flashing lamp: pattern 1 or 2, its phase in seconds (Gran Turismo 4)
 //   spoiler 0|1      a lamp on the stock spoiler, out when a wing is fitted (Gran Turismo 4)
+//   ring r [n]       a ring of n bar lamps (3..32, 12 if left out) of radius r metres about the point, square to
+//                    `faces` (which a ring needs), each along the ring; its other fields are each segment's, a test
+//                    point carried along with it. Read as its segments, which count against the 32
+//   glow 0|1         a tail lamp drawn with a glow as a head or brake lamp is (1), not only its halo (side
+//                    markers, running lights); an extension: the original draws a tail lamp's halo only
 //
 // A field left out comes from the nearest lamp of the body car's same list, turned to the point's
 // side of the car. `<list>_scale = a [b]` sets the scale of a list's lamps that give none. A list
@@ -53,8 +58,9 @@ struct LampSpec {
     std::optional<std::array<float, 3>> faces, across, test, color;
     std::optional<std::array<float, 2>> scale;
     std::optional<int> power;
-    std::optional<bool> fade, spoiler;
+    std::optional<bool> fade, spoiler, glow;
     std::optional<std::pair<int, float>> flash;
+    std::optional<std::pair<float, int>> ring; // radius, segments (expanded by parse_lamps_key: never set in a list read)
 };
 struct ModLamps {
     std::array<std::optional<std::vector<LampSpec>>, 3> lists; // unset: not written

@@ -694,6 +694,21 @@ brake = 0.62 0.86 -2.08, -0.62 0.86 -2.08, 0 1.10 -1.90 scale 2.7 0.25 color 1 0
 | `power n` | how narrow its beam is, 0 to 32: 0 the same from every side, 16 a headlamp's, 4 a tail lamp's |
 | `fade 0` / `fade 1` | a brake lamp lit only while the brake is down (0), or fading in and out with it (1) |
 | `flash n phase`, `spoiler 0` / `spoiler 1` | Gran Turismo 4 Revisited: a flashing lamp's pattern (1, 2) and phase in seconds; a lamp on the stock spoiler. Read here and ignored |
+| `ring r [n]` | a ring of `n` bars (3 to 32, 12 if left out) of radius `r` metres around the point, square to `faces` (which a ring needs), each bar along the ring: a headlamp's halo ring, a round tail lamp. The lamp's other fields are each bar's (`scale 0.4 0.1` for thin ones); its `test` point moves with each bar. The bars count against the list's 32 lamps |
+| `glow 0` / `glow 1` | a `tail` lamp drawn with a glow, as head and brake lamps are, not only the faint halo the original draws for tail lamps: side markers, LED running lights. Give it `faces` and a `power` |
+
+For example, a round LED ring around each headlamp and amber side markers lit with the lights:
+
+```ini
+head = 0.62 0.62 2.07 faces 0 0 1 ring 0.09 16 scale 0.35 0.08 test 0.62 0.62 2.11 color 1 1 1 power 8, -0.62 0.62 2.07 faces 0 0 1 ring 0.09 16 scale 0.35 0.08 test -0.62 0.62 2.11 color 1 1 1 power 8
+tail = 0.62 0.86 -2.08, -0.62 0.86 -2.08, 0.91 0.55 1.70 faces 1 0 0 test 0.94 0.55 1.70 color 1 0.45 0 power 2 glow 1, -0.91 0.55 1.70 faces -1 0 0 test -0.94 0.55 1.70 color 1 0.45 0 power 2 glow 1
+brake = 0.62 0.86 -2.08, -0.62 0.86 -2.08   ; written: left out, it would take the markers too
+```
+
+`ring` is a shorthand: the bars are lamps of the kind the disc's cars have, so a
+ring could be written into an original game's car file too. `glow` is not: the
+original games draw a tail lamp's halo only. (There, a side marker can go in
+`head`, whose lamps glow, lit with the lights.)
 
 A lamp that sets `faces`, `color` and `power` needs nothing from the donor (its
 other fields: as wide as high, scale 1, tested at its point, fading).
