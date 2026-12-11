@@ -79,6 +79,7 @@ struct Glb {
         int ctype = 0;
         bool normalized = false;
         float get(size_t i, size_t c) const {
+            if (c >= comps) return 0; // a component the accessor doesn't have (VEC2 positions): past its bytes
             const u8* p = base + i * stride;
             switch (ctype) {
             case 5126: { float f; std::memcpy(&f, p + c * 4, 4); return f; }
@@ -91,6 +92,36 @@ struct Glb {
             return 0;
         }
         u32 index(size_t i) const { return u32(get(i, 0)); }
+        void read_float3(size_t i, float out[3]) const {
+            if (ctype == 5126 && comps >= 3) {
+                std::memcpy(out, base + i * stride, 12);
+                return;
+            }
+            out[0] = get(i, 0), out[1] = get(i, 1), out[2] = get(i, 2);
+        }
+        void read_float2(size_t i, float out[2]) const {
+            if (ctype == 5126 && comps >= 2) {
+                std::memcpy(out, base + i * stride, 8);
+                return;
+            }
+            out[0] = get(i, 0), out[1] = get(i, 1);
+        }
+        void read_indices(std::vector<u32>& out) const {
+            out.resize(count);
+            if (ctype == 5123 && stride == 2) {
+                for (size_t i = 0; i < count; ++i) {
+                    u16 v;
+                    std::memcpy(&v, base + i * 2, 2);
+                    out[i] = v;
+                }
+            } else if (ctype == 5125 && stride == 4) {
+                std::memcpy(out.data(), base, count * 4);
+            } else if (ctype == 5121 && stride == 1) {
+                for (size_t i = 0; i < count; ++i) out[i] = base[i];
+            } else {
+                for (size_t i = 0; i < count; ++i) out[i] = index(i);
+            }
+        }
     };
 
     // A size or offset from the document: whole, non-negative and at most `max` (the file
@@ -420,10 +451,10 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (attrs.has("COLOR_0")) col = g.accessor(attrs["COLOR_0"].integer());
         std::vector<u32> idx;
         if (prim.has("indices")) {
-            Glb::Accessor ia = g.accessor(prim["indices"].integer());
-            for (size_t i = 0; i < ia.count; ++i) idx.push_back(ia.index(i));
+            g.accessor(prim["indices"].integer()).read_indices(idx);
         } else {
-            for (size_t i = 0; i < pos.count; ++i) idx.push_back(u32(i));
+            idx.resize(pos.count);
+            for (size_t i = 0; i < pos.count; ++i) idx[i] = u32(i);
         }
         for (u32 i : idx)
             if (i >= pos.count) throw FormatError("glTF: index out of range");
@@ -456,28 +487,36 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         Mat4 nm = world;
         nm.m[12] = nm.m[13] = nm.m[14] = 0;
         u32 first = u32(body.vertices.size());
+        body.vertices.resize(first + pos.count);
+        const u32 const_color = rgba8(base[0], base[1], base[2], base[3]);
+        const u32 const_plain = rgba8(1, 1, 1, base[3]);
+        if (lp) part.plain.resize(pos.count);
         for (size_t i = 0; i < pos.count; ++i) {
-            scene::Vertex v;
-            float p[3] = {pos.get(i, 0), pos.get(i, 1), pos.get(i, 2)}, q[3];
+            scene::Vertex& v = body.vertices[first + i];
+            float p[3], q[3];
+            pos.read_float3(i, p);
             world.point(p, q);
             v.pos[0] = -q[0], v.pos[1] = q[1], v.pos[2] = -q[2]; // glTF faces +Z; GT3 noses point to -Z
             if (nrm) {
-                float n[3] = {nrm->get(i, 0), nrm->get(i, 1), nrm->get(i, 2)}, m[3];
+                float n[3], m[3];
+                nrm->read_float3(i, n);
                 nm.dir(n, m);
                 float l = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
                 if (l > 0) v.normal[0] = -m[0] / l, v.normal[1] = m[1] / l, v.normal[2] = -m[2] / l;
             }
-            if (uv) v.uv[0] = uv->get(i, 0), v.uv[1] = uv->get(i, 1);
-            float c[4] = {base[0], base[1], base[2], base[3]};
-            if (col)
+            if (uv) uv->read_float2(i, v.uv);
+            if (col) {
+                float c[4] = {base[0], base[1], base[2], base[3]};
                 for (size_t k = 0; k < std::min<size_t>(col->comps, 4); ++k) c[k] *= col->get(i, k);
-            v.color = rgba8(c[0], c[1], c[2], c[3]);
-            body.vertices.push_back(v);
-            if (lp) {
-                float w[3] = {1, 1, 1};
-                if (col)
+                v.color = rgba8(c[0], c[1], c[2], c[3]);
+                if (lp) {
+                    float w[3] = {1, 1, 1};
                     for (size_t k = 0; k < std::min<size_t>(col->comps, 3); ++k) w[k] = col->get(i, k);
-                part.plain.push_back(rgba8(w[0], w[1], w[2], c[3]));
+                    part.plain[i] = rgba8(w[0], w[1], w[2], c[3]);
+                }
+            } else {
+                v.color = const_color;
+                if (lp) part.plain[i] = const_plain;
             }
         }
         if (!nrm) { // smooth normals from the faces
@@ -502,12 +541,19 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                     world.m[8] * (world.m[1] * world.m[6] - world.m[5] * world.m[2]);
         scene::Primitive p;
         p.first_index = u32(body.indices.size());
-        for (size_t t = 0; t + 2 < idx.size(); t += 3) {
-            u32 a = first + idx[t], b = first + idx[t + 1], c = first + idx[t + 2];
-            if (det < 0) std::swap(b, c);
-            body.indices.insert(body.indices.end(), {a, b, c});
+        const size_t tri_idx = (idx.size() / 3) * 3;
+        body.indices.resize(p.first_index + tri_idx);
+        u32* dst_idx = body.indices.data() + p.first_index;
+        if (det < 0) {
+            for (size_t t = 0; t < tri_idx; t += 3) {
+                dst_idx[t + 0] = first + idx[t + 0];
+                dst_idx[t + 1] = first + idx[t + 2];
+                dst_idx[t + 2] = first + idx[t + 1];
+            }
+        } else {
+            for (size_t t = 0; t < tri_idx; ++t) dst_idx[t] = first + idx[t];
         }
-        p.index_count = u32(body.indices.size()) - p.first_index;
+        p.index_count = u32(tri_idx);
         p.texture = tex;
         if (blend) p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite;
         if (mask) p.flags |= scene::kAlphaTest, p.alpha_ref = std::clamp(cutoff, 0.0f, 1.0f);
@@ -558,16 +604,22 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         // (Not over a cut-out: the pass would fill its holes.)
         if (opt.reflections && !explicit_env && (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask &&
             p.index_count) {
-            u32 efirst = u32(env.vertices.size());
-            float w = role == Role::Glass ? 0.55f : role == Role::Metal ? 0.45f : 0.32f;
-            for (u32 i = first; i < body.vertices.size(); ++i) {
-                scene::Vertex v = body.vertices[i];
-                v.color = rgba8(w, w, w, 1);
-                env.vertices.push_back(v);
+            const u32 efirst = u32(env.vertices.size());
+            const u32 vcount = u32(body.vertices.size()) - first;
+            const float w = role == Role::Glass ? 0.55f : role == Role::Metal ? 0.45f : 0.32f;
+            const u32 env_col = rgba8(w, w, w, 1);
+            env.vertices.resize(efirst + vcount);
+            for (u32 i = 0; i < vcount; ++i) {
+                scene::Vertex v = body.vertices[first + i];
+                v.color = env_col;
+                env.vertices[efirst + i] = v;
             }
             scene::Primitive e;
             e.first_index = u32(env.indices.size());
-            for (u32 k = p.first_index; k < p.first_index + p.index_count; ++k) env.indices.push_back(body.indices[k] - first + efirst);
+            env.indices.resize(e.first_index + p.index_count);
+            u32* edst = env.indices.data() + e.first_index;
+            const u32* esrc = body.indices.data() + p.first_index;
+            for (u32 k = 0; k < p.index_count; ++k) edst[k] = esrc[k] - first + efirst;
             e.index_count = p.index_count;
             e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
                       (role == Role::Glass ? scene::kGlass : 0u);

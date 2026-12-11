@@ -1054,6 +1054,10 @@ void GpuContext::frame_presented() { pending_gpu_work().frame_presented(); }
 
 Uploader::Uploader(SDL_GPUDevice* device, BlockFormat compressed) : device_(device), compressed_(compressed) {}
 
+void Uploader::flush_if_full(size_t incoming) {
+    if (!pending_.empty() && staging_.size() + incoming > kFlushBytes && !submit()) flush_failed_ = true;
+}
+
 u32 Uploader::stage(const void* data, u32 size) {
     // Each upload at a 512-byte boundary: D3D12 places texture data that way (SDL copies
     // anything else through a temporary buffer).
@@ -1065,6 +1069,7 @@ u32 Uploader::stage(const void* data, u32 size) {
 
 SDL_GPUBuffer* Uploader::buffer(SDL_GPUBufferUsageFlags usage, const void* data, u32 size) {
     if (size == 0) return nullptr;
+    flush_if_full(size);
     SDL_GPUBufferCreateInfo bi{};
     bi.usage = usage;
     bi.size = size;
@@ -1108,23 +1113,43 @@ u32 mip_levels(u32 w, u32 h) {
     return levels;
 }
 
-std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
+void half_size_into(const u32* rgba, u32 w, u32 h, std::vector<u32>& out) {
     const u32 hw = std::max(1u, w / 2), hh = std::max(1u, h / 2);
-    std::vector<u32> out(size_t(hw) * hh);
-    for (u32 y = 0; y < hh; ++y)
+    out.resize(size_t(hw) * hh);
+    // Bit-exact SWAR 2x2 average: (a + b + c + d + 2) >> 2 for all four RGBA8 lanes in parallel.
+    auto avg4 = [](u32 p0, u32 p1, u32 p2, u32 p3) -> u32 {
+        const u32 rb = (((p0 & 0x00FF00FFu) + (p1 & 0x00FF00FFu) + (p2 & 0x00FF00FFu) + (p3 & 0x00FF00FFu) + 0x00020002u) >> 2) &
+                       0x00FF00FFu;
+        const u32 ga = ((((p0 >> 8) & 0x00FF00FFu) + ((p1 >> 8) & 0x00FF00FFu) + ((p2 >> 8) & 0x00FF00FFu) +
+                         ((p3 >> 8) & 0x00FF00FFu) + 0x00020002u) >>
+                        2) &
+                       0x00FF00FFu;
+        return rb | (ga << 8);
+    };
+    if (w >= 2 && h >= 2 && (w & 1u) == 0 && (h & 1u) == 0) {
+        for (u32 y = 0; y < hh; ++y) {
+            const u32* r0 = rgba + size_t(2 * y) * w;
+            const u32* r1 = r0 + w;
+            u32* dst = out.data() + size_t(y) * hw;
+            for (u32 x = 0; x < hw; ++x) dst[x] = avg4(r0[2 * x], r0[2 * x + 1], r1[2 * x], r1[2 * x + 1]);
+        }
+        return;
+    }
+    for (u32 y = 0; y < hh; ++y) {
+        const u32 y0 = std::min(2 * y, h - 1), y1 = std::min(2 * y + 1, h - 1);
+        const u32* r0 = rgba + size_t(y0) * w;
+        const u32* r1 = rgba + size_t(y1) * w;
+        u32* dst = out.data() + size_t(y) * hw;
         for (u32 x = 0; x < hw; ++x) {
             const u32 x0 = std::min(2 * x, w - 1), x1 = std::min(2 * x + 1, w - 1);
-            const u32 y0 = std::min(2 * y, h - 1), y1 = std::min(2 * y + 1, h - 1);
-            const u32 p[4] = {rgba[size_t(y0) * w + x0], rgba[size_t(y0) * w + x1], rgba[size_t(y1) * w + x0],
-                              rgba[size_t(y1) * w + x1]};
-            u32 c = 0;
-            for (int shift = 0; shift < 32; shift += 8) {
-                u32 sum = 2;
-                for (u32 q : p) sum += (q >> shift) & 0xFF;
-                c |= (sum / 4) << shift;
-            }
-            out[size_t(y) * hw + x] = c;
+            dst[x] = avg4(r0[x0], r0[x1], r1[x0], r1[x1]);
         }
+    }
+}
+
+std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
+    std::vector<u32> out;
+    half_size_into(rgba, w, h, out);
     return out;
 }
 
@@ -1151,6 +1176,7 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
         if (compressed) *compressed = true;
         std::vector<u8> blocks;
         compress_rgba_blocks(compressed_, rgba, w, h, blocks);
+        flush_if_full(blocks.size() + blocks.size() / 3);
         pending_.push_back({nullptr, tex, stage(blocks.data(), u32(blocks.size())), u32(blocks.size()), w, h, 0, false, true});
         std::vector<u32> level;
         const u32* above = rgba;
@@ -1159,6 +1185,7 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
             level = half_size(above, mw, mh);
             mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
             compress_rgba_blocks(compressed_, level.data(), mw, mh, blocks);
+            flush_if_full(blocks.size());
             pending_.push_back({nullptr, tex, stage(blocks.data(), u32(blocks.size())), u32(blocks.size()), mw, mh, i, false, true});
             above = level.data();
         }
@@ -1169,20 +1196,29 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
 }
 
 void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, bool mipmaps, bool cycle) {
-    pending_.push_back({nullptr, tex, stage(rgba, w * h * 4), w * h * 4, w, h, 0, cycle, false});
+    const size_t base_bytes = size_t(w) * h * 4;
+    flush_if_full(mipmaps ? base_bytes + base_bytes / 3 : base_bytes);
+    pending_.push_back({nullptr, tex, stage(rgba, u32(base_bytes)), u32(base_bytes), w, h, 0, cycle, false});
     if (!mipmaps) return;
-    std::vector<u32> level;
+    std::vector<u32> level_a, level_b;
     const u32* above = rgba;
     for (u32 i = 1, n = mip_levels(w, h); i < n; ++i) {
-        level = half_size(above, w, h);
+        std::vector<u32>& cur = (i & 1u) ? level_a : level_b;
+        half_size_into(above, w, h, cur);
         w = std::max(1u, w / 2), h = std::max(1u, h / 2);
-        pending_.push_back({nullptr, tex, stage(level.data(), w * h * 4), w * h * 4, w, h, i, false, false});
-        above = level.data();
+        const u32 bytes = u32(size_t(w) * h * 4);
+        flush_if_full(bytes);
+        pending_.push_back({nullptr, tex, stage(cur.data(), bytes), bytes, w, h, i, false, false});
+        above = cur.data();
     }
 }
 
 bool Uploader::submit() {
-    if (pending_.empty()) return true;
+    if (pending_.empty()) {
+        const bool ok = !flush_failed_;
+        flush_failed_ = false;
+        return ok;
+    }
     SDL_GPUTransferBufferCreateInfo ti{};
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     ti.size = u32(staging_.size());
@@ -1222,6 +1258,9 @@ bool Uploader::submit() {
     if (ok) note_gpu_submits(device_, 1, staging_.size());
     pending_.clear();
     staging_ = {};
+    // An earlier flush of this batch that failed fails the whole batch.
+    ok = ok && !flush_failed_;
+    flush_failed_ = false;
     return ok;
 }
 
