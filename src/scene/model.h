@@ -74,6 +74,15 @@ enum PrimitiveFlags : u32 {
     // in the far side; our MSAA (shaded at pixel centres past the triangle) and mip levels would.
     kClampU = 1u << 18,
     kClampV = 1u << 19,
+    // A car pass on the PS2's frame-buffer alpha (gtm1::Options::frame_alpha_reflection), whatever
+    // the item: it writes its fragment alpha unless kKeepAlpha (kAlphaOnly: only that), and with
+    // kAdditive | kDestAlphaAdd it is added weighted by the frame alpha. kDestAlphaTest passes draw
+    // where no pass has left the full 0x80 (View3D keeps that in a stencil bit, from these flags).
+    kFrameAlpha = 1u << 20,
+    // With kFrameAlpha: some of the pass's fragments write the full alpha 0x80 (texel x vertex
+    // alpha); kFullAlphaAll: all of them.
+    kFullAlphaSome = 1u << 21,
+    kFullAlphaAll = 1u << 22,
 };
 
 // Fixed-function lighting material of a lit primitive (GT3 cars: GTM1 material
