@@ -370,7 +370,9 @@ public:
                height >= kMinCompressDim && (width & 3u) == 0 && (height & 3u) == 0;
     }
     SDL_GPUBuffer* buffer(SDL_GPUBufferUsageFlags usage, const void* data, u32 size);
-    SDL_GPUTexture* texture_rgba(u32 width, u32 height, const u32* rgba, bool mipmaps, bool compress = false);
+    // `compress`: in the Uploader's block format, uncompressed where the device cannot make that one; `compressed` tells.
+    SDL_GPUTexture* texture_rgba(u32 width, u32 height, const u32* rgba, bool mipmaps, bool compress = false,
+                                 bool* compressed = nullptr);
     // New texels for a texture made by texture_rgba (same size and mipmaps). cycle: frames
     // still drawing keep the old texels.
     void update_rgba(SDL_GPUTexture* texture, u32 width, u32 height, const u32* rgba, bool mipmaps, bool cycle);

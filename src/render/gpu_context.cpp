@@ -411,10 +411,11 @@ bool GpuContext::check_block_format(BlockFormat format) {
     std::vector<u32> drawn;
     if (pipeline && target && read) {
         Uploader up(device_, format);
-        texture = up.texture_rgba(kCheckSide, kCheckSide, picture.data(), true, true); // (as a model's)
+        bool made = false;
+        texture = up.texture_rgba(kCheckSide, kCheckSide, picture.data(), true, true, &made); // (as a model's)
         static const Uint16 kTriangle[4] = {0, 1, 2, 0};
         indices = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, kTriangle, sizeof(kTriangle));
-        SDL_GPUCommandBuffer* cmd = up.submit() && texture && indices ? SDL_AcquireGPUCommandBuffer(device_) : nullptr;
+        SDL_GPUCommandBuffer* cmd = up.submit() && texture && made && indices ? SDL_AcquireGPUCommandBuffer(device_) : nullptr;
         if (cmd) {
             SDL_GPUColorTargetInfo ct{};
             ct.texture = target;
@@ -450,7 +451,6 @@ bool GpuContext::check_block_format(BlockFormat format) {
             }
         }
     }
-    const std::string error = drawn.empty() ? SDL_GetError() : "";
     if (texture) SDL_ReleaseGPUTexture(device_, texture);
     if (target) SDL_ReleaseGPUTexture(device_, target);
     if (indices) SDL_ReleaseGPUBuffer(device_, indices);
@@ -460,7 +460,7 @@ bool GpuContext::check_block_format(BlockFormat format) {
     if (fs) SDL_ReleaseGPUShader(device_, fs);
     const double ms = double(SDL_GetTicksNS() - start) / 1e6;
     if (drawn.empty()) {
-        LOG_WARN("Texture compression: %s not tried (%s)", block_format_name(format), error.c_str());
+        LOG_WARN("Texture compression: no %s picture on this GPU", block_format_name(format));
         return false;
     }
     const CheckResult r = check_drawn(drawn, levels);
@@ -965,7 +965,7 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
         ++shared_textures_[it->second].holders;
         return it->second;
     }
-    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp);
+    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed);
     if (t) {
         textures_by_key_[key] = t;
         shared_textures_[t] = {key, 1};
@@ -1092,7 +1092,8 @@ std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
     return out;
 }
 
-SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress) {
+SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed) {
+    if (compressed) *compressed = false;
     if (w == 0 || h == 0) return nullptr;
     const bool use_comp = will_compress(w, h, mipmaps, compress);
     SDL_GPUTextureCreateInfo ti{};
@@ -1111,6 +1112,7 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
     if (!tex) return nullptr;
     note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
     if (use_comp) {
+        if (compressed) *compressed = true;
         std::vector<u8> blocks;
         compress_rgba_blocks(compressed_, rgba, w, h, blocks);
         pending_.push_back({nullptr, tex, stage(blocks.data(), u32(blocks.size())), u32(blocks.size()), w, h, 0, false, true});
