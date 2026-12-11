@@ -910,6 +910,8 @@ TEST(input_auto_prefers_a_wheel) {
     CHECK(pick_auto_device({R::Gamepad, R::Gamepad}) == 0);
     CHECK(pick_auto_device({R::Other}) == 0); // nothing better: still a controller
     CHECK(pick_auto_device({}) == -1);
+    CHECK(pick_auto_device({R::Gamepad, R::Gamepad}, 1) == 1); // the player's own pad, back after it dropped out
+    CHECK(pick_auto_device({R::Wheel, R::Gamepad}, 1) == 0); // a wheel still takes over
     CHECK(device_kind_preset(DeviceKind::Pad) == pad_preset() && device_kind_preset(DeviceKind::Wheel) == "wheel" &&
           device_kind_preset(DeviceKind::Keyboard) == "keyboard");
     // The kind: only a wheel SDL knows (or the 0.3 wheel the player named) gets the wheel layout;
@@ -1406,6 +1408,51 @@ TEST(input_wheel_adopts_joystick_sets) {
     set_up.load(IniDocument::parse(std::string(joystick) + "[player1.wheel.race]\nLX = joy.axis3\n"), "player1");
     set_up.adopt_joystick_sets();
     CHECK(line(set_up.set(DeviceKind::Wheel, true, BindingSet::Controller), "LX") == "joy.axis3");
+}
+
+// A controller that drops out and comes back (a bad USB connection) is its player's again under Auto,
+// though another gamepad (a second pad, a virtual one) took its place meanwhile.
+TEST(input_auto_returns_to_own_pad) {
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SKIP("no SDL gamepad subsystem");
+    int real = 0;
+    SDL_free(SDL_GetJoysticks(&real));
+    if (real) {
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        SKIP("a real controller is connected");
+    }
+    auto attach = [](const char* name) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.name = name;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        return SDL_AttachVirtualJoystick(&desc);
+    };
+    SDL_JoystickID own = attach("Own Pad");
+    const SDL_JoystickID other = attach("Other Pad");
+    CHECK(own && other);
+    {
+        InputManager in;
+        auto events = [&] {
+            SDL_UpdateJoysticks();
+            for (SDL_Event e; SDL_PollEvent(&e);) in.handle_event(e);
+        };
+        auto pad_of = [&](int player) { return in.gamepad(player) ? SDL_GetGamepadID(in.gamepad(player)) : 0; };
+        events();
+        CHECK(pad_of(0) == own && pad_of(1) == other);
+        for (int i = 0; i < 2; ++i) { // and again the next time
+            SDL_DetachVirtualJoystick(own);
+            events();
+            CHECK(pad_of(0) == other && pad_of(1) == 0);
+            own = attach("Own Pad");
+            events();
+            CHECK(pad_of(0) == own && pad_of(1) == other);
+        }
+    }
+    SDL_DetachVirtualJoystick(own);
+    SDL_DetachVirtualJoystick(other);
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
 }
 
 // The race's steering dead zone, on SDL's virtual joystick (a device with no type: read as a stick,
