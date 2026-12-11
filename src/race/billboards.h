@@ -36,9 +36,9 @@ public:
     // Turns every sprite to the camera (its right axis, flattened) and appends the item: the lists
     // of `nodes` in that order, as GT3 draws them after the view's scenery nodes
     // (CourseScene::visible_nodes; null = every list), with `fade` < 1 dithered (nodes fading in
-    // or out, SceneryFade; DrawItem::fade).
+    // or out, SceneryFade; DrawItem::fade; `leaving` DrawItem::fade_leaving).
     void add_items(std::vector<render::DrawItem>& items, const render::Vec3& camera_right,
-                   const std::vector<u16>* nodes = nullptr, float fade = 1.0f);
+                   const std::vector<u16>* nodes = nullptr, float fade = 1.0f, bool leaving = false);
 
 private:
     struct Sprite {

@@ -89,7 +89,7 @@ struct FragmentUniforms {
                      // z = 1: the bound texture filtered as the GS does (DrawItem::gs_bilinear);
                      //   z = -1: its texel and colour not truncated (DrawItem::exact_texel);
                      // w = 1: a car reflection drawn only below full reflectivity (kDestAlphaTest)
-    float wheel_blur[4];  // DrawItem::wheel_blur: x mode, y the rim's mip level; z DrawItem::fade (0 = none); w spin copies' cells
+    float wheel_blur[4];  // DrawItem::wheel_blur: x mode, y the rim's mip level; z DrawItem::fade (0 = none, < 0 fade_leaving's); w spin copies' cells
     float wheel_steps[4]; // DrawItem::wheel_steps
     float uv_region[4];   // scene::Primitive::uv_region (the model's textures; zero: none)
     float picture[4];     // DrawOptions::picture_scale: the colour c leaves as c + c x - y (0, 0: as it is)
@@ -2113,7 +2113,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         fu.wheel_blur[1] = v.item->wheel_blur_lod;
         for (int i = 0; i < 4; ++i) fu.wheel_steps[i] = v.item->wheel_steps[size_t(i)];
         fu.wheel_blur[3] = key.spin_copy && !spin_mask ? float(v.cells) : 0.0f; // (the mask: every copy everywhere)
-        fu.wheel_blur[2] = v.item->fade < 1.0f && !half_samples ? std::max(v.item->fade, 1e-3f) : 0.0f; // (DrawItem::fade)
+        fu.wheel_blur[2] = v.item->fade < 1.0f && !half_samples ? std::max(v.item->fade, 1e-3f) * (v.item->fade_leaving ? -1.0f : 1.0f) : 0.0f; // (DrawItem::fade)
         if (half_samples) { // the even samples (0x5 at 4x) or the odd ones (0xA)
             const u32 all = (1u << ctx_.msaa()) - 1u, even = all & 0x55555555u;
             fu.wheel_blur[3] = float(v.item->half_samples == 1 ? even : all & ~even);

@@ -2544,7 +2544,9 @@ filling the options each frame:
   at the right edge right after the start, the elevated highway beyond the right-hand wall):
   the scenery and its billboards fade a node in over 0.6 s when it joins the view's list and out
   when it leaves (`race::SceneryFade`, one per view in `RaceScreen::scenery_fades_`; drawn
-  dithered, `DrawItem::fade`), so a settled view shows exactly the list. The first frame and a
+  dithered, `DrawItem::fade`; a leaving node on the dither's other end, `DrawItem::fade_leaving`, so
+  a list that swaps a far model of a building for a near one cross-fades them with every pixel of it
+  drawn), so a settled view shows exactly the list. The first frame and a
   camera cut (the eye moving 20 m in a frame) switch at once; the reflection map and the wet
   road switch at once too. Measured on Route 11's first 50 s (every frame against every node
   drawn): frame-to-frame jumps over 0.1 of a level in the mean difference, 5 with instant

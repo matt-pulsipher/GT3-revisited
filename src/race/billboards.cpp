@@ -160,7 +160,7 @@ bool Billboards::load(render::GpuContext& ctx, ByteSpan b, const std::string& na
 }
 
 void Billboards::add_items(std::vector<render::DrawItem>& items, const render::Vec3& right,
-                           const std::vector<u16>* nodes, float fade) {
+                           const std::vector<u16>* nodes, float fade, bool leaving) {
     if (!gpu_) return;
     render::Vec3 r{right.x, 0, right.z};
     float n = std::sqrt(r.x * r.x + r.z * r.z);
@@ -183,6 +183,7 @@ void Billboards::add_items(std::vector<render::DrawItem>& items, const render::V
     render::DrawItem it{gpu_.get(), {}, 0};
     it.nodes = nodes;
     it.fade = fade;
+    it.fade_leaving = leaving;
     items.push_back(it);
 }
 

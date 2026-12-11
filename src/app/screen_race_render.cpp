@@ -415,7 +415,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     if (sun_.params().view_flags[size_t(mirror ? ItemsView::Mirror : view)] & 1) {
         billboards_.add_items(items_, cam_r, fade.solid());
         for (const race::SceneryFade::Group& g : fade.faded())
-            if (!g.nodes.empty()) billboards_.add_items(items_, cam_r, &g.nodes, g.weight);
+            if (!g.nodes.empty()) billboards_.add_items(items_, cam_r, &g.nodes, g.weight, g.leaving);
     }
     if (!mirror) { // the mirror draws no pylons (presentation §H2)
         const std::array<float, 3>& l = sun_.params().scene_light0_dir;

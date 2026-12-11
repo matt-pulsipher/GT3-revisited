@@ -381,6 +381,7 @@ void CourseScene::add_items(std::vector<render::DrawItem>& items, const render::
                 render::DrawItem it{m, {}, 0};
                 it.nodes = &g.nodes;
                 it.fade = g.weight;
+                it.fade_leaving = g.leaving;
                 it.in_order = it.in_order_join = true;
                 it.frame_alpha = frame_alpha_;
                 it.lights = lights;
