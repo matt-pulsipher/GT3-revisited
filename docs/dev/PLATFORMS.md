@@ -296,12 +296,20 @@ GT3R_SHOT_FRAME=120 GT3R_ONLINE="host" ./build/gt3r.app/Contents/MacOS/gt3r disc
 
 `.github/workflows/build.yml`:
 
-- **desktop** (ubuntu-24.04, windows-2022, macos-15): configure, build
-  `gt3r gt3tool gt3r_tests`, run ctest (tests that need a disc skip).
+- **changes**: on a pull request, whether it changes anything but documentation (Markdown files, `docs/`); one that
+  doesn't runs none of the jobs below.
+- **desktop** (ubuntu-24.04, windows-2022, macos-15): configure with Ninja (Windows: in the MSVC environment,
+  `tools/ci/msvc-env.ps1`), build `gt3r gt3tool gt3r_tests`, run ctest (`gt3r_tests -j auto`; tests that need a disc
+  skip).
 - **android**: JDK 21, installs NDK 27.0.12077973 + CMake 3.22.1 with
-  sdkmanager, fetches SDL, `assembleDebug`, uploads the APK.
-- **ios** (macos-15, or the self-hosted Xcode image on trusted runs): configures with the Xcode generator and builds the app for devices,
-  unsigned (no artifact: an unsigned app installs nowhere).
+  sdkmanager, fetches SDL, `assembleDebug` (a pull request's: `-Pabis=arm64-v8a`), uploads the APK.
+- **ios** (macos-15, or the self-hosted Xcode image on trusted runs): configures with Ninja and builds the app for
+  devices, unsigned (no artifact: an unsigned app installs nowhere); master's push runs also configure and build it with
+  the Xcode generator.
+
+The three compile through ccache (`-DCMAKE_<LANG>_COMPILER_LAUNCHER=ccache`, Gradle's `-PcompilerLauncher=ccache`),
+its files kept by `actions/cache` per job and platform: master's push runs save them, every run restores master's
+newest. Windows' ccache is the official build (`tools/ci/windows-ccache.ps1`).
 
 Validated locally with `actionlint`. GitHub Actions runs it on every push and
 pull request; `v*` tags also run the package jobs and `release` (below).

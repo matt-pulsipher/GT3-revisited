@@ -26,8 +26,12 @@ endif()
 include(cmake/Dependencies.cmake)
 
 if(MSVC)
-  # /MP: Visual Studio's MSBuild compiles a project's files one at a time without it.
-  add_compile_options(/W4 /permissive- /utf-8 /MP)
+  add_compile_options(/W4 /permissive- /utf-8)
+  # /MP: Visual Studio's MSBuild compiles a project's files one at a time without it. (Ninja runs one compiler per
+  # file, and ccache caches no /MP compile.)
+  if(CMAKE_GENERATOR MATCHES "Visual Studio")
+    add_compile_options(/MP)
+  endif()
   # fopen/getenv/localtime/sscanf are used portably; silence MSVC's "_s" suggestions.
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
@@ -234,7 +238,8 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
   target_include_directories(gt3r_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
   # Disc tests that load files from the source tree (examples/mods/...).
   target_compile_definitions(gt3r_tests PRIVATE GT3R_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-  add_test(NAME unit COMMAND gt3r_tests)
+  # (its shares in processes of their own, one per processor: tests/test_main.cpp)
+  add_test(NAME unit COMMAND gt3r_tests -j auto)
 endif()
 
 # Fuzz targets for untrusted input (downloaded mod cars, network data): tests/fuzz/fuzz.cpp.
