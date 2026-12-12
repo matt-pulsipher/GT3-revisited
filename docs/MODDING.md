@@ -240,10 +240,14 @@ levels: one node per level). Blender (File > Import > glTF 2.0) and most 3D prog
 
 The file has glTF's axes (+Y up, the model facing +Z, metres), every texture embedded as PNG,
 the vertex colours (course scenery is lit by them: its materials are unlit,
-`KHR_materials_unlit`), and a node per mesh (a car's body, each wheel and tyre). Reflection
-passes and the passes drawn over other surfaces are left out. Material names follow the car
-model loader's (see "Car models"), so an exported body, edited and saved as `.glb` without its
-wheel and tyre nodes, can come back as a mod car's own body. Each material also carries the
+`KHR_materials_unlit`), and a node per mesh (a car's body, each wheel and tyre). A car keeps
+its reflection passes: the `env_` materials, copies of the surfaces they shine on, each with
+the car's own reflection weights, so the body comes back with the shine it has on the disc.
+Other passes drawn over surfaces are left out. Material names follow the car model loader's
+(see "Car models"), so an exported body, edited and saved as `.glb` without its wheel and tyre
+nodes, can come back as a mod car's own body. If you change the body's shape, change or delete
+the `env_` surfaces with it: a file without them gets the reflection passes the game makes for
+`paint`, `glass` and `chrome` materials instead. Each material also carries the
 game's own draw state as custom properties (`gt3r`: its flags, alpha reference, lighting,
 reflection pass...), and the game reads them back; docs/formats/gltf.md lists them.
 

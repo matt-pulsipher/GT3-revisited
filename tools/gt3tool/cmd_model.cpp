@@ -164,6 +164,8 @@ int cmd_model(Disc& disc, const Args& a) {
     GlbExportOptions o;
     o.lod = m.car.lod;
     o.rim = WheelFile::is_wheel(data);
+    // A car keeps its reflection passes: its own weights, which a body loaded back as a mod car's draws as they are.
+    o.reflections = CarFile::is_car(data) && m.car.reflection;
     return save(a[1] + "/" + name + ".glb", export_glb(model, o)) ? 0 : 1;
 }
 
