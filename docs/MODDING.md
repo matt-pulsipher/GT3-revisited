@@ -695,7 +695,7 @@ brake = 0.62 0.86 -2.08, -0.62 0.86 -2.08, 0 1.10 -1.90 scale 2.7 0.25 color 1 0
 | `fade 0` / `fade 1` | a brake lamp lit only while the brake is down (0), or fading in and out with it (1) |
 | `flash n phase`, `spoiler 0` / `spoiler 1` | Gran Turismo 4 Revisited: a flashing lamp's pattern (1, 2) and phase in seconds; a lamp on the stock spoiler. Read here and ignored |
 | `ring r [n]` | a ring of `n` bars (3 to 32, 12 if left out) of radius `r` metres around the point, square to `faces` (which a ring needs), each bar along the ring: a headlamp's halo ring, a round tail lamp. The lamp's other fields are each bar's (`scale 0.4 0.1` for thin ones); its `test` point moves with each bar. The bars count against the list's 32 lamps |
-| `glow 0` / `glow 1` | a `tail` lamp drawn with a glow, as head and brake lamps are, not only the faint halo the original draws for tail lamps: side markers, LED running lights. Give it `faces` and a `power` |
+| `glow 0` / `glow 1` | a `tail` lamp drawn with a glow, as head and brake lamps are, not only the faint halo the original draws for tail lamps: side markers, LED running lights. Give it `faces` and a `power`. Round lamps only (`scale` as wide as high): a bar, as a ring's bars, has its halo only, as head and brake bars do |
 
 For example, a round LED ring around each headlamp and amber side markers lit with the lights:
 

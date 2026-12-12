@@ -21,7 +21,8 @@
 //                    `faces` (which a ring needs), each along the ring; its other fields are each segment's, a test
 //                    point carried along with it. Read as its segments, which count against the 32
 //   glow 0|1         a tail lamp drawn with a glow as a head or brake lamp is (1), not only its halo (side
-//                    markers, running lights); an extension: the original draws a tail lamp's halo only
+//                    markers, running lights); an extension: the original draws a tail lamp's halo only. Round
+//                    lamps only: a bar (a ring's too) has its halo only, as head and brake bars do
 //
 // A field left out comes from the nearest lamp of the body car's same list, turned to the point's
 // side of the car. `<list>_scale = a [b]` sets the scale of a list's lamps that give none. A list
