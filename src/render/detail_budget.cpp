@@ -133,7 +133,9 @@ DetailBudget::State DetailBudget::frame(double frame_ms) {
     const bool probed = std::exchange(probed_, false);
     const bool too_much = probed && (missed > 1 || avg > target_ms_ * 1.05);
     if (too_much || avg > target_ms_ * 1.1 || missed >= 3) {
-        if (extra_ == 0 && !probed) return slow_ = 0, state_ = State::Idle; // the game's own detail: the resolution's turn
+        // The game's own detail too slow already: the resolution's turn. No quick growth from now on (it held the resolution
+        // back in each of its seconds, and there is no room to grow into).
+        if (extra_ == 0 && !probed) return slow_ = 0, quick_ = false, state_ = State::Idle;
         // A second second too slow with the added detail cut: it was not what held the frames back, or too little of it.
         // All of it goes for a while (the cuts at once and the budget's steps would keep a little that costs next to
         // nothing, and the resolution would wait behind it), and the resolution judges the frames.
