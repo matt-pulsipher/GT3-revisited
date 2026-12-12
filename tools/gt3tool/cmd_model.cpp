@@ -128,9 +128,13 @@ int cmd_model(Disc& disc, const Args& a) {
     ModelArgs m = parse_flags(a, 2);
     Bytes data = disc.volume().read(need(disc.volume(), a[0]));
     std::string name = base_name(a[0]);
+    float ride_height = 0; // a car's stock ride height: the glTF stands it on the ground
     if (CarFile::is_car(data)) {
         data::CarDatabase db;
-        if (db.load(disc.volume())) m.car.wheel_spec = wheel_spec_from_database(db, name);
+        if (db.load(disc.volume())) {
+            m.car.wheel_spec = wheel_spec_from_database(db, name);
+            if (const data::Car* c = db.car_by_model(name)) ride_height = body_frame_height(db, c->label);
+        }
         if (const WheelSpec* w = m.car.wheel_spec ? &*m.car.wheel_spec : nullptr)
             std::printf("wheels: wheelbase %.3f, track %.3f/%.3f, tyre R %.4f/%.4f W %.3f/%.3f\n", w->wheelbase,
                         w->track[0], w->track[1], w->radius[0], w->radius[1], w->width[0], w->width[1]);
@@ -164,8 +168,11 @@ int cmd_model(Disc& disc, const Args& a) {
     GlbExportOptions o;
     o.lod = m.car.lod;
     o.rim = WheelFile::is_wheel(data);
-    // A car keeps its reflection passes: its own weights, which a body loaded back as a mod car's draws as they are.
-    o.reflections = CarFile::is_car(data) && m.car.reflection;
+    if (CarFile::is_car(data)) {
+        // A car whole, as the game draws it, standing on the ground: a body loaded back as a mod car's is the car's.
+        o.passes = true;
+        stand_on_ground(model, ride_height);
+    }
     return save(a[1] + "/" + name + ".glb", export_glb(model, o)) ? 0 : 1;
 }
 

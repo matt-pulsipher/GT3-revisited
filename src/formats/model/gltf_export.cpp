@@ -435,6 +435,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
             std::string extras;
             if (mesh.lod != 0) extras += "\"lod\":" + std::to_string(mesh.lod);
             if (mesh.node != -1) extras += std::string(extras.empty() ? "" : ",") + "\"node\":" + std::to_string(mesh.node);
+            if (mesh.name.rfind("wheel_", 0) == 0) extras += std::string(extras.empty() ? "" : ",") + "\"carWheel\":true";
             lod_nodes[mesh.lod].push_back(add_node("\"name\":" + quoted(mesh.name) + ",\"mesh\":" + std::to_string(mi) +
                                                    turned_matrix(mesh.transform) +
                                                    (extras.empty() ? "" : ",\"extras\":{\"gt3r\":{" + extras + "}}")));

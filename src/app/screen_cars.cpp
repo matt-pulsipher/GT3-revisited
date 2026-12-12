@@ -84,11 +84,7 @@ public:
                 if (rim) opt.wheel_override = *rim;
                 opt.other_tyre = [&a, &model] { return menu_tyre([&a](const std::string& p) { return a.vfs()->read(p); }, model); };
                 scene::Model m = load_car_model(*data, opt, label);
-                if (auto spec = sim::build_car_spec(*db, label); spec && spec->axle[0].ride_height > 0) {
-                    for (scene::Mesh& mesh : m.meshes)
-                        if (mesh.name.rfind("wheel_", 0) != 0) mesh.transform[13] += spec->axle[0].ride_height;
-                    m.bounds_max[1] += spec->axle[0].ride_height;
-                }
+                if (auto spec = sim::build_car_spec(*db, label)) stand_on_ground(m, spec->axle[0].ride_height);
                 return m;
             }
             std::string path = "cars/day/" + ids.at(i);
@@ -103,11 +99,7 @@ public:
             // Showroom pose (as the game's menus): the body rides q (ride height) above the
             // floor, the wheels stay on it.
             if (const data::Car* car = have_db ? db->car_by_model(ids[i]) : nullptr)
-                if (auto spec = sim::build_car_spec(*db, car->label); spec && spec->axle[0].ride_height > 0) {
-                    for (scene::Mesh& mesh : m.meshes)
-                        if (mesh.name.rfind("wheel_", 0) != 0) mesh.transform[13] += spec->axle[0].ride_height;
-                    m.bounds_max[1] += spec->axle[0].ride_height;
-                }
+                if (auto spec = sim::build_car_spec(*db, car->label)) stand_on_ground(m, spec->axle[0].ride_height);
             return m;
         }, {"cars", {}, true}));
     }

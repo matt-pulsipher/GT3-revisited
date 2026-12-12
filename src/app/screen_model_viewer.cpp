@@ -271,7 +271,7 @@ private:
             scene::Model model = (exports_.load ? exports_.load : load_)(app, size_t(index));
             GlbExportOptions o;
             o.lod = options_.lod;
-            o.reflections = exports_.reflections;
+            o.passes = exports_.passes;
             const Bytes glb = export_glb(model, o);
             const std::string rel = "exports/" + exports_.folder + "/" + file_name(items_[size_t(index)]) +
                                     (o.lod > 0 ? "_lod" + std::to_string(o.lod) : "") + ".glb";

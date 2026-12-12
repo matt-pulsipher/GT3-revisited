@@ -351,6 +351,13 @@ int gtm1_lod_count(const gtm1::Gtm1& g, u32 node) {
     return 8;
 }
 
+void stand_on_ground(scene::Model& m, float ride_height) {
+    if (ride_height <= 0) return;
+    for (scene::Mesh& mesh : m.meshes)
+        if (mesh.name.rfind("wheel_", 0) != 0) mesh.transform[13] += ride_height;
+    m.bounds_max[1] += ride_height;
+}
+
 void fit_body(scene::Model& m, const BodyFit& f) {
     if (f.from_wheelbase <= 0 || f.to_wheelbase <= 0 || f.from_width <= 0 || f.from_height <= 0) return;
     const float hw0 = f.from_wheelbase * 0.0005f, hw1 = f.to_wheelbase * 0.0005f; // half wheelbase, m
@@ -388,6 +395,7 @@ void apply_body_mod(scene::Model& m, const CarBodyMod& mod, const std::string& n
         go.paint = mod.paint;
         go.livery = mod.livery.get();
         go.livery_paint = mod.livery_paint;
+        go.car_body = true;
         go.generate_lods = generate_lods;
         loaded = load_glb(*mod.glb, go, name);
         for (scene::Mesh& mesh : loaded->meshes)
