@@ -422,6 +422,56 @@ TEST(touch_reverse_button) {
     CHECK(ini.get("touch", "drive.reverse") == std::optional<std::string>("hidden"));
 }
 
+// Look back: L1 held (race::look_back_held) on its own button in the top row, right of the camera (left of the song
+// buttons' places at the largest sizes), its touch area clear of every other control's (the song buttons, the ghost and
+// the racing line shown too). Player 1's race pad gets it in either race layout, and the race looks back while it is held.
+TEST(touch_look_back_button) {
+    TouchControls t = driving();
+    t.note_touch();
+    const Widget look = *find_widget(t, Widget::Kind::Button, PadButton::L1);
+    const Widget cam = *find_widget(t, Widget::Kind::Button, PadButton::R1);
+    CHECK(std::string_view(look.key) == "drive.look" && !look.hidden);
+    CHECK(look.y == cam.y && look.x - look.w * 1.2f > cam.x + cam.w * 1.2f);
+    for (float size : {0.6f, 1.0f, 1.4f, 1.6f}) { // inside the screen and clear of every other control's touch area
+        TouchConfig cfg;
+        cfg.size = size;
+        cfg.set_placement("drive.music", TouchPlacement::parse("shown"));
+        TouchControls z = driving(cfg);
+        z.set_switches({.ghost = true, .line = true});
+        const Widget lz = *find_widget(z, Widget::Kind::Button, PadButton::L1);
+        const float hr = lz.w * 1.2f;
+        CHECK(lz.y - lz.w >= 0 && lz.x + lz.w <= 640);
+        for (const Widget& w : z.widgets()) {
+            if (w.kind == Widget::Kind::Steering || w.button == PadButton::L1) continue;
+            if (w.shape == Widget::Shape::Circle) CHECK(std::hypot(w.x - lz.x, w.y - lz.y) > hr + w.w * 1.2f);
+            else CHECK(lz.y + hr < w.y || lz.x + hr < w.x || lz.x - hr > w.x + w.w);
+        }
+    }
+    CHECK(t.finger_down(1, look.x, look.y, 1.0f));
+    t.update(0.016, 0);
+    CHECK(t.pad().down(PadButton::L1) && t.pad().buttons == (1u << unsigned(PadButton::L1)));
+    for (const char* layout : {"modern", "gt3"}) {
+        InputManager input;
+        input.set_race_layout(0, layout);
+        input.set_overlay(0, t.pad());
+        input.update(0.016);
+        CHECK(race::look_back_held(input.race_pad(0), input.race_uses_menu_pad(0)));
+    }
+    t.finger_up(1);
+    t.update(0.016, 0);
+    CHECK(t.pad().buttons == 0);
+
+    // A layout key of its own: hidden in the editor, it takes no touches.
+    TouchConfig cfg = TouchConfig::load(IniDocument::parse("[touch]\ndrive.look = hidden\n"));
+    CHECK(cfg.hidden("drive.look"));
+    TouchControls h = driving(cfg);
+    h.note_touch();
+    CHECK(find_widget(h, Widget::Kind::Button, PadButton::L1)->hidden);
+    h.finger_down(2, look.x, look.y, 1.0f);
+    h.update(0.016, 0);
+    CHECK(!h.pad().down(PadButton::L1));
+}
+
 TEST(touch_drag_steering_and_multitouch) {
     TouchConfig cfg;
     cfg.steering = TouchConfig::Steering::Drag;
