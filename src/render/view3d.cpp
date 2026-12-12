@@ -1906,7 +1906,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             SDL_GPUBufferBinding vb{model->vertex_buffer(), 0};
             SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
             SDL_GPUBufferBinding ib{model->index_buffer(), 0};
-            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_BindGPUIndexBuffer(pass, &ib, model->index_element_size());
             bound_model = model;
         }
         if (pushed == &v && pushed_lines == lines) return;

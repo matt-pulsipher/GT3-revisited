@@ -319,7 +319,7 @@ private:
             if (debug_zoom_) camera_.distance *= *debug_zoom_;
             update_stats();
             if (app.gpu()) {
-                model_ = std::make_unique<render::GpuModel>(*app.gpu(), model);
+                model_ = std::make_unique<render::GpuModel>(*app.gpu(), model, false, true);
                 scene::Model grid = render::make_ground_grid(model.bounds_min, model.bounds_max);
                 grid_ = std::make_unique<render::GpuModel>(*app.gpu(), grid);
             }

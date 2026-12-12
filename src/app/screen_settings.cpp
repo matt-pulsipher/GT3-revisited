@@ -682,6 +682,14 @@ private:
         if (!msaa.enabled) af.desc = msaa.desc;
         else if (!af.enabled) af.desc = "This GPU has no anisotropic filtering.";
 
+        Row& tc = toggle("Texture compression",
+                         "Large textures of mod cars and texture packs (512 x 512 and up, without transparency) take a "
+                         "quarter of the video memory, for a slight loss of quality. Takes effect on models loaded from now on.",
+                         app.texture_compression(), [a](bool on) { a->set_texture_compression(on); });
+        tc.enabled = msaa.enabled && app.gpu()->texture_compression_supported();
+        if (!msaa.enabled) tc.desc = msaa.desc;
+        else if (!tc.enabled) tc.desc = "This GPU has no texture compression the game can use.";
+
         // Auto sits among the fixed sizes at the scale it picks, so Left is always lower.
         int win_w = 0, win_h = 0;
         SDL_GetWindowSizeInPixels(app.window(), &win_w, &win_h);
@@ -742,6 +750,17 @@ private:
                              });
         detail.enabled = scale.enabled;
         if (!detail.enabled) detail.desc = msaa.desc;
+
+        Row& glod = toggle("Generate LODs for mod cars",
+                           "Generates simplified mid- and far-distance models on load for high-poly mod cars that do not "
+                           "include their own LODs. Used when Car detail in races is Original or High. Takes effect at the "
+                           "next race.",
+                           app.generate_mod_lods(), [a](bool v) {
+                               a->config().set("video", "generate_mod_lods", v ? "on" : "off");
+                               a->save_config();
+                           });
+        glod.enabled = scale.enabled;
+        if (!glod.enabled) glod.desc = msaa.desc;
 
         Row& rims = toggle("Showroom wheels in races",
                            "Cars up close get the detailed rims and tires of the car menus. Off: GT3's race "
