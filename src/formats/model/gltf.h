@@ -77,6 +77,9 @@ struct GlbOptions {
     // The layer of a file of several (export_glb_layers) whose nodes are loaded; empty: the nodes outside any layer
     // and the "scenery" layer (a course's other layers, such as the road reflection, are not part of its scenery).
     std::string layer;
+    // A car's body: the nodes an export wrote for the car's wheels (extras "gt3r" carWheel) are left out, as the car
+    // draws its own wheels.
+    bool car_body = false;
     // Lighting and reflections set per material by name (GlbMaterialSettings).
     std::vector<GlbMaterialSettings> materials;
     // The weight rows (c0, c1) of every reflection pass whose material settings give none: the passes the loader makes

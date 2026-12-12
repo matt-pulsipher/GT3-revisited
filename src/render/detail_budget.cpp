@@ -86,13 +86,13 @@ DetailBudget::State DetailBudget::frame(double frame_ms) {
         start_window();
         late_ms_ = 0, probed_ = false;
         cap_ = kNoCap, since_miss_ms_ = since_cut_ms_ = 1e9, sudden_ = 0;
-        hold_ = kShortestHold, ceiling_windows_ = std::min(ceiling_windows_, hold_), clean_ = 0; // (the next race may be lighter)
+        hold_ = kShortestHold, ceiling_windows_ = std::min(ceiling_windows_, hold_), clean_ = 0, slow_ = 0; // (the next race may be lighter)
         return state_ = State::Idle;
     }
     if (frame_ms <= 0) return state_;
     if (frame_ms > 250) { // a load or a pause
         start_window();
-        late_ms_ = 0, settle_ = 5, cut_ = false, probed_ = false;
+        late_ms_ = 0, settle_ = 5, cut_ = false, probed_ = false, slow_ = 0;
         since_miss_ms_ = 1e9;
         return state_ = wants_more_ ? State::Growing : State::Cushion;
     }
@@ -133,7 +133,20 @@ DetailBudget::State DetailBudget::frame(double frame_ms) {
     const bool probed = std::exchange(probed_, false);
     const bool too_much = probed && (missed > 1 || avg > target_ms_ * 1.05);
     if (too_much || avg > target_ms_ * 1.1 || missed >= 3) {
-        if (extra_ == 0 && !probed) return state_ = State::Idle; // the game's own detail: the resolution's turn
+        // The game's own detail too slow already: the resolution's turn. No quick growth from now on (it held the resolution
+        // back in each of its seconds, and there is no room to grow into).
+        if (extra_ == 0 && !probed) return slow_ = 0, quick_ = false, state_ = State::Idle;
+        // A second second too slow with the added detail cut: it was not what held the frames back, or too little of it.
+        // All of it goes for a while (the cuts at once and the budget's steps would keep a little that costs next to
+        // nothing, and the resolution would wait behind it), and the resolution judges the frames.
+        if (++slow_ >= 2 && !too_much) {
+            ceiling_ = std::max(budget_, kLeastStep), ceiling_windows_ = hold_;
+            hold_ = std::min(hold_ * 2, kLongestHold);
+            budget_ = 0, cap_ = kNoCap, slow_ = 0;
+            settle_ = 1, cut_ = true;
+            quick_ = false;
+            return state_ = State::Growing;
+        }
         if (cap_ != kNoCap) { // (the picture is under the budget already)
             cut_at_once();
             return state_ = State::Growing;
@@ -147,6 +160,7 @@ DetailBudget::State DetailBudget::frame(double frame_ms) {
         quick_ = false;
         return state_ = State::Growing;
     }
+    slow_ = 0;
     if (missed > 0) return state_ = steady; // the odd miss: as it is
     if (!wanting || cap_ != kNoCap) return state_ = steady;
     const size_t from = std::max(budget_, total);

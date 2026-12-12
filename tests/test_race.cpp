@@ -117,6 +117,50 @@ TEST(race_billboard_corners_stand_upright) {
     check({1.002f, 0.998f, 0.002f, -0.002f}, {0.002f, 1.002f, -0.002f, 0.998f}, {-1, -1, 1, 1}, {1, 0, 1, 0});
 }
 
+TEST(race_billboards_alpha_fail_blend) {
+    // GT4R #529: BLBd sprites draw with GS ALPHA 0x44 and TEST ATE=1, ATST=EQUAL, AREF=0x80,
+    // AFAIL=FB_ONLY so opaque texels (0x80) write depth while semi-transparent texels (Route 5's
+    // streetlamp flares and soft foliage edges) still blend without depth writes.
+    Bytes b(0x90, 0);
+    auto wr16 = [&](size_t o, u16 v) { b[o] = u8(v), b[o + 1] = u8(v >> 8); };
+    auto wr32 = [&](size_t o, u32 v) {
+        b[o] = u8(v), b[o + 1] = u8(v >> 8), b[o + 2] = u8(v >> 16), b[o + 3] = u8(v >> 24);
+    };
+    auto wrf = [&](size_t o, float f) {
+        u32 v;
+        std::memcpy(&v, &f, 4);
+        wr32(o, v);
+    };
+    std::memcpy(b.data(), "BLBd", 4);
+    wr16(0x10, 1);    // 1 list
+    wr16(0x14, 1);    // 1 type
+    wr32(0x18, 0x30); // list_ptrs
+    wr32(0x1C, 0x90); // tex_off (past end: untextured)
+    wr32(0x24, 0x50); // type_off
+    wr32(0x30, 0x34); // list 0 offset
+    wr32(0x34, 1);    // 1 sprite in list 0
+    wr16(0x38, 0);    // type 0
+    wr16(0x3A, 1);    // param 1
+    wrf(0x3C, 10.0f); // x
+    wrf(0x40, 5.6f);  // y
+    wrf(0x44, 22.0f); // z
+    wrf(0x50, 3.6f);  // half-width
+    wrf(0x54, 7.2f);  // height
+    wr32(0x58, 0x60); // uvp (4 * 8 bytes: 0x60..0x80)
+    wr32(0x5C, 0x80); // colp (4 * 4 bytes: 0x80..0x90)
+    const float uv[8] = {1, 0, 1, 1, 0, 0, 0, 1};
+    for (int i = 0; i < 8; ++i) wrf(0x60 + 4 * size_t(i), uv[i]);
+    for (int c = 0; c < 4; ++c) wr32(0x80 + 4 * size_t(c), 0x4D51736Bu); // Route 5 streetlamp color
+
+    const scene::Model m = race::Billboards::build_model(b, "route5");
+    CHECK(m.meshes.size() == 1);
+    CHECK(m.meshes[0].primitives.size() == 1);
+    const scene::Primitive& p = m.meshes[0].primitives[0];
+    const u32 want = scene::kAlphaBlend | scene::kAlphaTest | scene::kAlphaFailBlend | scene::kUnlit | scene::kDoubleSided;
+    CHECK(p.flags == want);
+    CHECK(near(p.alpha_ref, (0x7F + 0.5f) / 128.0f, 1e-6f));
+}
+
 TEST(race_stick_mapping) {
     ControlConfig cfg;
     CHECK(stick_to_steer(128, cfg) == 0);

@@ -73,6 +73,7 @@ private:
     static constexpr int kShortestHold = 15;
     int ceiling_windows_ = 0, hold_ = kShortestHold; // ...this many windows have passed (twice as many after each)
     int clean_ = 0;                             // windows without a miss since then: a minute of them, and the short hold again
+    int slow_ = 0;                              // judged windows too slow in a row, the added detail cut in each
     bool quick_ = true;                         // no step down yet: larger steps up
     State state_ = State::Idle;
     // The cut within a second: the most added detail for now.

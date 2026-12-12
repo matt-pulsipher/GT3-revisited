@@ -32,16 +32,17 @@ void sprite_corners(const float (&s)[4], const float (&t)[4], float (&cx)[4], fl
     }
 }
 
-bool Billboards::load(render::GpuContext& ctx, ByteSpan b, const std::string& name) {
-    sprites_.clear();
-    verts_.clear();
-    gpu_.reset();
-    cluts_ = {};
+scene::Model Billboards::build_model(ByteSpan b, const std::string& name) {
+    return build(b, name, nullptr, nullptr);
+}
+
+scene::Model Billboards::build(ByteSpan b, const std::string& name, std::vector<Sprite>* sprites_out, ClutTextures* clut_out) {
+    std::vector<Sprite> sprites;
     ClutTextures clut;
-    if (b.size() < 0x28 || std::memcmp(b.data(), "BLBd", 4) != 0) return false;
+    if (b.size() < 0x28 || std::memcmp(b.data(), "BLBd", 4) != 0) return {};
     u16 lists = rd16(b, 0x10), types = rd16(b, 0x14);
     u32 list_ptrs = rd32(b, 0x18), tex_off = rd32(b, 0x1C), type_off = rd32(b, 0x24);
-    if (!lists || !types || list_ptrs + 4u * lists > b.size() || type_off + 16u * types > b.size()) return false;
+    if (!lists || !types || list_ptrs + 4u * lists > b.size() || type_off + 16u * types > b.size()) return {};
     scene::Model model;
     model.name = name + "/billboards";
     // The sprites' UVs address the full power-of-two size of their texture (TEX0 TW / TH) while
@@ -72,7 +73,7 @@ bool Billboards::load(render::GpuContext& ctx, ByteSpan b, const std::string& na
         }
     } catch (const std::exception& e) {
         LOG_WARN("Billboards %s: %s", name.c_str(), e.what());
-        return false;
+        return {};
     }
     // One mesh per list (one per slot 1 node), one primitive per texture.
     for (u16 l = 0; l < lists; ++l) {
@@ -119,7 +120,7 @@ bool Billboards::load(render::GpuContext& ctx, ByteSpan b, const std::string& na
                 v.normal[1] = 1;
                 mesh.vertices.push_back(v);
             }
-            sprites_.push_back(s);
+            sprites.push_back(s);
             by_tex[tex].insert(by_tex[tex].end(), {base, base + 1, base + 2, base + 2, base + 1, base + 3});
         }
         if (mesh.vertices.empty()) continue;
@@ -128,20 +129,24 @@ bool Billboards::load(render::GpuContext& ctx, ByteSpan b, const std::string& na
             p.first_index = u32(mesh.indices.size());
             p.index_count = u32(idx.size());
             p.texture = tex;
-            // (Double-sided: the types' corner orders wind both ways.)
-            p.flags = scene::kAlphaTest | scene::kUnlit | scene::kDoubleSided;
+            // Double-sided: the types' corner orders wind both ways. GT3's BLBd setup
+            // (presentation §L2; GT4's the same) enables blending, GS ALPHA 0x44 and TEST ATE=1,
+            // ATST=EQUAL, AREF=0x80, AFAIL=FB_ONLY: fully opaque texels (0x80) write depth while
+            // semi-transparent texels (soft foliage and spectator edges, GT4's Route 5 streetlamp
+            // flares) still blend without depth write.
+            p.flags = scene::kAlphaBlend | scene::kAlphaTest | scene::kAlphaFailBlend | scene::kUnlit | scene::kDoubleSided;
+            p.alpha_ref = (0x7F + 0.5f) / 128.0f;
             mesh.indices.insert(mesh.indices.end(), idx.begin(), idx.end());
             mesh.primitives.push_back(p);
         }
         model.meshes.push_back(std::move(mesh));
     }
-    if (sprites_.empty()) return false;
+    if (sprites.empty()) return {};
     // Initial placement (facing +z) so the per-mesh bounding spheres are right.
-    for (const scene::Mesh& m : model.meshes) verts_.insert(verts_.end(), m.vertices.begin(), m.vertices.end());
     size_t vi = 0;
     for (scene::Mesh& m : model.meshes)
         for (size_t k = 0; k < m.vertices.size(); k += 4) {
-            const Sprite& s = sprites_[vi / 4];
+            const Sprite& s = sprites[vi / 4];
             for (int c = 0; c < 4; ++c) {
                 m.vertices[k + c].pos[0] = s.x + s.cx[c] * s.w;
                 m.vertices[k + c].pos[1] = s.y + s.cy[c] * s.h;
@@ -149,6 +154,20 @@ bool Billboards::load(render::GpuContext& ctx, ByteSpan b, const std::string& na
             }
             vi += 4;
         }
+    if (sprites_out) *sprites_out = std::move(sprites);
+    if (clut_out) *clut_out = std::move(clut);
+    return model;
+}
+
+bool Billboards::load(render::GpuContext& ctx, ByteSpan b, const std::string& name) {
+    sprites_.clear();
+    verts_.clear();
+    gpu_.reset();
+    cluts_ = {};
+    ClutTextures clut;
+    scene::Model model = build(b, name, &sprites_, &clut);
+    if (sprites_.empty()) return false;
+    for (const scene::Mesh& m : model.meshes) verts_.insert(verts_.end(), m.vertices.begin(), m.vertices.end());
     gpu_ = std::make_unique<render::GpuModel>(ctx, model);
     if (!clut.empty()) {
         std::vector<gtm1::ClutSet> sets;
@@ -160,7 +179,7 @@ bool Billboards::load(render::GpuContext& ctx, ByteSpan b, const std::string& na
 }
 
 void Billboards::add_items(std::vector<render::DrawItem>& items, const render::Vec3& right,
-                           const std::vector<u16>* nodes, float fade) {
+                           const std::vector<u16>* nodes, float fade, bool leaving) {
     if (!gpu_) return;
     render::Vec3 r{right.x, 0, right.z};
     float n = std::sqrt(r.x * r.x + r.z * r.z);
@@ -181,8 +200,13 @@ void Billboards::add_items(std::vector<render::DrawItem>& items, const render::V
         gpu_->update_vertices(verts_);
     }
     render::DrawItem it{gpu_.get(), {}, 0};
+    // GT3 draws the billboards right after the view's scenery nodes, before the cars: the
+    // semi-transparent texels (AFAIL FB_ONLY) write no depth, so a car behind a sprite covers
+    // them, as with the scenery's passes without depth writes (DrawItem::in_order).
+    it.in_order = true;
     it.nodes = nodes;
     it.fade = fade;
+    it.fade_leaving = leaving;
     items.push_back(it);
 }
 

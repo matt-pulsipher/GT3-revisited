@@ -68,6 +68,11 @@ struct BodyFit {
 };
 void fit_body(scene::Model& m, const BodyFit& f);
 
+// A car standing on the ground, as the game's menus show it: its body (every mesh but the wheels) raised by its stock
+// ride height (wheel_spec.h body_frame_height), the wheels left on the ground. A glTF body's origin is on the ground, so
+// a car exported so loads back as a mod car's body where it was (CarBodyMod::glb_ground lowers it by the same height).
+void stand_on_ground(scene::Model& m, float ride_height);
+
 // How a mod car's body differs from the car file it borrows (game/data/mod_cars.h).
 struct CarBodyMod {
     std::optional<BodyFit> fit;                // stretch the borrowed body (and its shadows)

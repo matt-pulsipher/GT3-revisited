@@ -28,6 +28,9 @@ void sprite_corners(const float (&s)[4], const float (&t)[4], float (&cx)[4], fl
 
 class Billboards {
 public:
+    // Decodes a BLBd block into its scene model (without uploading to the GPU). Empty when absent,
+    // malformed or without sprites.
+    static scene::Model build_model(ByteSpan blbd, const std::string& name);
     // False when the block is absent or empty.
     bool load(render::GpuContext& ctx, ByteSpan blbd, const std::string& name);
     size_t count() const { return sprites_.size(); }
@@ -36,9 +39,9 @@ public:
     // Turns every sprite to the camera (its right axis, flattened) and appends the item: the lists
     // of `nodes` in that order, as GT3 draws them after the view's scenery nodes
     // (CourseScene::visible_nodes; null = every list), with `fade` < 1 dithered (nodes fading in
-    // or out, SceneryFade; DrawItem::fade).
+    // or out, SceneryFade; DrawItem::fade; `leaving` DrawItem::fade_leaving).
     void add_items(std::vector<render::DrawItem>& items, const render::Vec3& camera_right,
-                   const std::vector<u16>* nodes = nullptr, float fade = 1.0f);
+                   const std::vector<u16>* nodes = nullptr, float fade = 1.0f, bool leaving = false);
 
 private:
     struct Sprite {
@@ -47,6 +50,7 @@ private:
         // right), y in heights (0 foot, 1 top).
         float cx[4], cy[4];
     };
+    static scene::Model build(ByteSpan blbd, const std::string& name, std::vector<Sprite>* sprites, ClutTextures* clut);
     std::vector<Sprite> sprites_; // in vertex order (4 vertices each)
     std::vector<scene::Vertex> verts_;
     std::unique_ptr<render::GpuModel> gpu_;

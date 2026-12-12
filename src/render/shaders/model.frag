@@ -455,12 +455,15 @@ void spin_copy_samples() {
 }
 #endif
 
-// DrawItem::fade: a pixel is drawn when its 4 x 4 ordered-dither threshold lies below the share.
+// DrawItem::fade: a pixel is drawn when its 4 x 4 ordered-dither threshold lies below the share; with
+// DrawItem::fade_leaving (the share negative here) when it lies at or above 1 - the share, the pixels the
+// other share leaves, so a node fading out and one fading in at the same time cover every pixel between them.
 const float kDither[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 bool faded_out() {
-    if (u.wheel_blur.z <= 0.0) return false;
+    if (u.wheel_blur.z == 0.0) return false;
     ivec2 p = ivec2(gl_FragCoord.xy) & 3;
-    return (kDither[p.y * 4 + p.x] + 0.5) / 16.0 >= u.wheel_blur.z;
+    float t = (kDither[p.y * 4 + p.x] + 0.5) / 16.0;
+    return u.wheel_blur.z > 0.0 ? t >= u.wheel_blur.z : t < 1.0 + u.wheel_blur.z;
 }
 
 void main() {

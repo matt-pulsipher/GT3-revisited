@@ -2901,7 +2901,12 @@ wet Route 5 and Tahiti dirt (same look; the grids are not like for like).
   past the model's count (+0x10) or with a zero program offset: slot 6 of seattle,
   tahitidirt, tahitimaze (13 US files) names slot 1's nodes, past slot 5's 64 / 146 / 126, and
   those draw nothing. The billboards: `fn_00226EE8(blbd, node)` draws BLBd list `node` (node <
-  +0x10), for each node of the same list after the scenery.
+  +0x10), for each node of the same list after the scenery. `fn_00226D40` sets their state
+  first: texture, blending, fog, the depth test (GEQUAL), DATE off, the alpha test on with
+  ATST EQUAL, AREF 0x80 (`fn_00252730(4, 1.0)`), AFAIL FB_ONLY (`fn_002527A8(1)`), ALPHA 0x44
+  (`fn_002527E8(0x44, 0)`); `fn_00226EB0` turns texture, fog and blending off and AFAIL back to
+  KEEP. So a texel x vertex alpha of 0x80 writes colour and depth, any lower one blends without
+  depth (the same state as GT4's BLBd setup).
 - **The lists' order** is not the file's (none of the US slot 2 lists is sorted): blocks of 100
   nodes in ascending block order, each block in the same order of its own (Grand Valley from
   its hairpin: 47, 46, 45, 6, 5, 44, 74, ... then 147, 146, 145, ...). The packets reach the GS

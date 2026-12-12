@@ -240,12 +240,21 @@ levels: one node per level). Blender (File > Import > glTF 2.0) and most 3D prog
 
 The file has glTF's axes (+Y up, the model facing +Z, metres), every texture embedded as PNG,
 the vertex colours (course scenery is lit by them: its materials are unlit,
-`KHR_materials_unlit`), and a node per mesh (a car's body, each wheel and tyre). Reflection
-passes and the passes drawn over other surfaces are left out. Material names follow the car
-model loader's (see "Car models"), so an exported body, edited and saved as `.glb` without its
-wheel and tyre nodes, can come back as a mod car's own body. Each material also carries the
-game's own draw state as custom properties (`gt3r`: its flags, alpha reference, lighting,
-reflection pass...), and the game reads them back; docs/formats/gltf.md lists them.
+`KHR_materials_unlit`), and a node per mesh (a car's body, each wheel and tyre).
+
+A car is exported whole, as the game draws it, and loads back as a mod car's body exactly as
+it was: the same surfaces, textures, lighting and reflections. It stands on the ground, as the
+game's menus show it: the glTF's origin is on the ground, which is where a mod car's body
+starts (see "Car models"). Every pass is kept: the `env_` materials are the car's reflection
+passes, copies of the surfaces they shine on, each with the car's own reflection weights, and
+the other passes drawn over surfaces (such as the windows' depth passes) are kept too. The
+wheel and tyre nodes are marked as the car's wheels, and a mod car's body leaves them out: the
+car draws its own wheels (see "Adding wheels"), so you don't need to delete them. Material names follow
+the car model loader's, so an exported body, edited, can come back as a mod car's own body. If
+you change the body's shape, change or delete the `env_` surfaces with it: a file without them
+gets the reflection passes the game makes for `paint`, `glass` and `chrome` materials instead.
+Each material also carries the game's own draw state as custom properties (`gt3r`: its flags,
+alpha reference, lighting, reflection pass...), and the game reads them back; docs/formats/gltf.md lists them.
 
 From the command line: `gt3tool model <iso> <vol-path> <outdir> --gltf` (cars, wheels, prize
 models) writes `<outdir>/<name>.glb`, a single binary glTF file with its textures inside, the
@@ -759,6 +768,21 @@ brake = 0.62 0.86 -2.08, -0.62 0.86 -2.08, 0 1.10 -1.90 scale 2.7 0.25 color 1 0
 | `power n` | how narrow its beam is, 0 to 32: 0 the same from every side, 16 a headlamp's, 4 a tail lamp's |
 | `fade 0` / `fade 1` | a brake lamp lit only while the brake is down (0), or fading in and out with it (1) |
 | `flash n phase`, `spoiler 0` / `spoiler 1` | Gran Turismo 4 Revisited: a flashing lamp's pattern (1, 2) and phase in seconds; a lamp on the stock spoiler. Read here and ignored |
+| `ring r [n]` | a ring of `n` bars (3 to 32, 12 if left out) of radius `r` metres around the point, square to `faces` (which a ring needs), each bar along the ring: a headlamp's halo ring, a round tail lamp. The lamp's other fields are each bar's (`scale 0.4 0.1` for thin ones); its `test` point moves with each bar. The bars count against the list's 32 lamps |
+| `glow 0` / `glow 1` | a `tail` lamp drawn with a glow, as head and brake lamps are, not only the faint halo the original draws for tail lamps: side markers, LED running lights. Give it `faces` and a `power`. Round lamps only (`scale` as wide as high): a bar, as a ring's bars, has its halo only, as head and brake bars do |
+
+For example, a round LED ring around each headlamp and amber side markers lit with the lights:
+
+```ini
+head = 0.62 0.62 2.07 faces 0 0 1 ring 0.09 16 scale 0.35 0.08 test 0.62 0.62 2.11 color 1 1 1 power 8, -0.62 0.62 2.07 faces 0 0 1 ring 0.09 16 scale 0.35 0.08 test -0.62 0.62 2.11 color 1 1 1 power 8
+tail = 0.62 0.86 -2.08, -0.62 0.86 -2.08, 0.91 0.55 1.70 faces 1 0 0 test 0.94 0.55 1.70 color 1 0.45 0 power 2 glow 1, -0.91 0.55 1.70 faces -1 0 0 test -0.94 0.55 1.70 color 1 0.45 0 power 2 glow 1
+brake = 0.62 0.86 -2.08, -0.62 0.86 -2.08   ; written: left out, it would take the markers too
+```
+
+`ring` is a shorthand: the bars are lamps of the kind the disc's cars have, so a
+ring could be written into an original game's car file too. `glow` is not: the
+original games draw a tail lamp's halo only. (There, a side marker can go in
+`head`, whose lamps glow, lit with the lights.)
 
 A lamp that sets `faces`, `color` and `power` needs nothing from the donor (its
 other fields: as wide as high, scale 1, tested at its point, fading).

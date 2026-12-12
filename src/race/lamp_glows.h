@@ -147,6 +147,7 @@ struct CarLampRecord {
     std::array<float, 3> rgb{};
     int exponent = 0;
     bool fade = false; // brake list: scaled by k/4
+    bool glow = false; // tail list: drawn with the glow too, not the halo only (a mod car's [lamps] `glow 1`; never on the disc)
 };
 struct CarLampSet {
     std::vector<CarLampRecord> head, tail, brake;
