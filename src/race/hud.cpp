@@ -197,28 +197,51 @@ void Hud::load(const Vfs& vfs, SDL_Renderer* r, const std::string& language) {
     LOG_INFO("HUD: %zu display images, fonts %s", images_.size(), fonts_ok_ ? "loaded" : "missing");
 }
 
-void Hud::set_course_map(SDL_Renderer* r, ByteSpan g) {
-    if (map_.tex) SDL_DestroyTexture(map_.tex);
-    map_ = {};
-    if (g.size() < 0x30 || !has_magic(g, "GTCM")) return;
+bool decode_course_map(ByteSpan g, CourseMapImage& out) {
+    out = {};
+    if (g.size() < 0x30 || !has_magic(g, "GTCM")) return false;
     try {
-        map_ox_ = rdf(g, 0x18);
-        map_oz_ = rdf(g, 0x1C);
-        map_scale_ = rdf(g, 0x20);
-        map_rot_ = rdf(g, 0x24) * kPi / 180.0f;
+        out.ox = rdf(g, 0x18);
+        out.oz = rdf(g, 0x1C);
+        out.scale = rdf(g, 0x20);
+        out.rot = rdf(g, 0x24) * kPi / 180.0f;
         ByteSpan t = g.subspan(rd32(g, 0x28));
         Tex1 tex = Tex1::parse(t);
         GsMemory gs;
         tex.upload(t, gs);
         Tex1::Image img = tex.decode(gs, 0);
         // The map art uses PS2 alpha (0x80 = opaque); decode() already maps it to 0..255.
-        map_.w = float(img.width);
-        map_.h = float(img.height);
         texture_pack::replace_decoded(t, 0, img);
-        map_.tex = make_texture(r, img.width, img.height, img.rgba);
+        out.w = img.width, out.h = img.height, out.rgba = std::move(img.rgba);
+        return out.w > 0 && out.h > 0;
     } catch (const std::exception& e) {
-        LOG_WARN("HUD: course map: %s", e.what());
+        LOG_WARN("course map: %s", e.what());
+        out = {};
+        return false;
     }
+}
+
+void CourseMapImage::to_pixel(float x, float z, float& px, float& py) const {
+    const float dx = x - ox, dz = z - oz;
+    px = float(w) / 2 + scale * (std::cos(rot) * dx - std::sin(rot) * dz);
+    py = float(h) / 2 + scale * (std::sin(rot) * dx + std::cos(rot) * dz);
+}
+
+void CourseMapImage::to_world(float px, float py, float& x, float& z) const {
+    const float a = (px - float(w) / 2) / scale, b = (py - float(h) / 2) / scale; // rot(dx, dz) = (a, b): turned back
+    x = ox + std::cos(rot) * a + std::sin(rot) * b;
+    z = oz - std::sin(rot) * a + std::cos(rot) * b;
+}
+
+void Hud::set_course_map(SDL_Renderer* r, ByteSpan g) {
+    if (map_.tex) SDL_DestroyTexture(map_.tex);
+    map_ = {};
+    CourseMapImage m;
+    if (!decode_course_map(g, m)) return;
+    map_ox_ = m.ox, map_oz_ = m.oz, map_scale_ = m.scale, map_rot_ = m.rot;
+    map_.w = float(m.w);
+    map_.h = float(m.h);
+    map_.tex = make_texture(r, m.w, m.h, m.rgba);
 }
 
 const Hud::Image* Hud::image(const std::string& name) const {
@@ -777,6 +800,23 @@ void Hud::draw_map(SDL_Renderer* r, const HudData& d, int view) {
                 fill(r, ux(cx) - 2, uy(cy) - 2, 4, 4, kAmber);
             }
         };
+        if (!measuring_ && d.section) { // ours: the section's start (green) and finish (chequered), under the cars' dots
+            auto mark = [&](float wx, float wz, bool finish) {
+                float dx = wx - map_ox_, dz = wz - map_oz_;
+                float px = map_scale_ * (std::cos(map_rot_) * dx - std::sin(map_rot_) * dz);
+                float pz = map_scale_ * (std::sin(map_rot_) * dx + std::cos(map_rot_) * dz);
+                const float cx = ux(mx + (map_.w / 2 + px) * k), cy = uy(my + (map_.h / 2 + pz) * k);
+                const float s = std::max(2.0f, 3.0f * k * vsx());
+                fill(r, cx - s - 1, cy - s - 1, 2 * s + 2, 2 * s + 2, SDL_Color{0, 0, 0, 220});
+                if (!finish) fill(r, cx - s, cy - s, 2 * s, 2 * s, SDL_Color{60, 220, 90, 255});
+                else
+                    for (int q = 0; q < 4; ++q)
+                        fill(r, cx - s + (q % 2) * s, cy - s + (q / 2) * s, s, s,
+                             (q == 0 || q == 3) ? SDL_Color{255, 255, 255, 255} : SDL_Color{20, 20, 20, 255});
+            };
+            mark(d.section_start_x, d.section_start_z, false);
+            mark(d.section_finish_x, d.section_finish_z, true);
+        }
         if (!measuring_) { // the dots lie on the map
             for (const auto& [ox, oz] : d.others) dot(ox, oz, image("ecar_dot"));
             dot(d.player_x, d.player_z, image("1pcar_dot"));

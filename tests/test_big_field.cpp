@@ -55,7 +55,8 @@ struct BigField {
 // The event's race (on `course`; "": its own) with `opponents` CPU cars (its entries in turn), the player behind them; `made`:
 // FieldConfig::made_grid. `grid`: FieldConfig::grid_slots. `remote`: other players' cars on the places behind (online).
 BigField make_field(const std::string& event, int opponents, bool made, std::string course = "",
-                    ex::Conductor kind = ex::Conductor::SinglePlayer, std::vector<int> grid = {}, int remote = 0) {
+                    ex::Conductor kind = ex::Conductor::SinglePlayer, std::vector<int> grid = {}, int remote = 0,
+                    float section_start = -1, float section_finish = 0) {
     BigField out;
     data::CarDatabase& db = *database();
     const data::Event* ev = db.event(event);
@@ -83,6 +84,7 @@ BigField make_field(const std::string& event, int opponents, bool made, std::str
     o.kind = kind;
     o.laps = kind == ex::Conductor::FreePractice ? 0 : ev->laps;
     o.player.car = {"r34_gtr_v_99"};
+    if (section_start >= 0) o.section = true, o.section_start = section_start, o.section_finish = section_finish;
     cfg.exact = o;
     std::string err;
     out.field = race::RaceField::create(*out.track, db, cfg, &err);
@@ -306,6 +308,60 @@ TEST(big_field_race_record) {
         CHECK(y.entries.size() == 20 && y.made_grid == made);
         CHECK(y.entries[19].grid_slot == 19 && y.entries[19].eq.car == 0x1000 + 19);
     }
+}
+
+// A point-to-point section (issue 707): the grid behind its start on the racing line, apart and close to it; the CPU cars
+// finish at its finish, each once, with their time from the green light, ahead of the cars still racing; the start line on
+// the way (a section over it) counts no lap and ends nothing.
+TEST(point_to_point_section) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    struct Case {
+        float start, finish;
+    };
+    for (const Case s : {Case{0.3f, 0.6f}, Case{0.85f, 0.15f}}) {
+        BigField f = make_field("Gsunday_e_0001", 7, true, "", ex::Conductor::SinglePlayer, {}, 0, s.start, s.finish);
+        CHECK(f.race != nullptr);
+        if (!f.race) continue;
+        const std::span<const ex::Car> cars = f.race->cars();
+        const ex::RaceFlowInputs& in = f.race->flow_inputs();
+        CHECK(in.section);
+        const float lap = in.course->lap_length().host(), start = s.start * lap;
+        float closest = 1e9f;
+        for (size_t i = 0; i < cars.size(); ++i) {
+            const float d = ex::section_distance(cars[i], in.course->lap_length()).host();
+            std::printf("  section %.2f..%.2f: car %zu %.0f m behind the start\n", double(s.start), double(s.finish), i,
+                        double(start - d));
+            CHECK(d < start && start - d < 150.0f);
+            for (size_t j = i + 1; j < cars.size(); ++j)
+                closest = std::min(closest, std::hypot(cars[i].pos.x.host() - cars[j].pos.x.host(),
+                                                       cars[i].pos.y.host() - cars[j].pos.y.host()));
+        }
+        CHECK(closest > 2.5f);
+        run(f, 60 * 240);
+        int finished = 0;
+        for (size_t i = 1; i < cars.size(); ++i)
+            if (cars[i].finished != 0) {
+                ++finished;
+                CHECK(cars[i].x530 > 0);
+            }
+        std::printf("  section %.2f..%.2f: %d of %zu CPU cars finished\n", double(s.start), double(s.finish), finished,
+                    cars.size() - 1);
+        CHECK(finished == int(cars.size()) - 1);
+        // The player's car stood: not finished, ranked last.
+        CHECK(cars[0].finished == 0 && f.race->order()[cars.size() - 1] == 0);
+    }
+}
+
+// A race record keeps its section.
+TEST(point_to_point_race_record) {
+    ex::RaceRecord r;
+    r.entries.resize(2);
+    r.pads.assign(r.entries.size(), {});
+    r.section = true, r.section_start = 0.85f, r.section_finish = 0.15f;
+    const ex::RaceRecord y = ex::RaceRecord::parse(r.serialize());
+    CHECK(y.section && y.section_start == 0.85f && y.section_finish == 0.15f);
+    r.section = false;
+    CHECK(!ex::RaceRecord::parse(r.serialize()).section);
 }
 
 // The HUD's place past GT3's twelve strings, made of the same glyphs.

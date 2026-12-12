@@ -20,6 +20,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "game/data/mod_event_def.h"
 #include "base/frame_clock.h"
 #include "game/gt_catalog.h"
 #include "game/language_rules.h"
@@ -413,6 +414,11 @@ void RaceScreen::init(App& app) {
     ghost_on_ = menu::flow::option_value(&app.config(), "ghost") != "off";
     wide_mode_ = menu::flow::option_value(&app.config(), "wide_mode") == "on";
     if (!preset_.event.empty()) race_event_ = preset_.event;
+    // (A preset's mod event race: its point-to-point section, as a launch from the menus finds it.)
+    if (!preset_.event.empty() && !online_ && !preset_.two_player)
+        if (const data::ModEvent* me = db_.mod_event(race_event_))
+            if (const data::ModEventRace* mr = me->race_of(race_event_); mr && mr->section && mr->section_start != mr->section_finish)
+                race_section_ = true, race_section_start_ = mr->section_start, race_section_finish_ = mr->section_finish;
     // The preset's event= runs its pool's entries as the field; a pool smaller than the race's field (Concept's pod race:
     // one entry, six cars) is drawn from as the menus' Single Race draws it.
     if (!from_menu_ && !online_ && !preset_.two_player && race_opponents_.empty())

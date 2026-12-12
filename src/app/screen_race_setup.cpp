@@ -750,6 +750,8 @@ bool RaceScreen::build_vehicle(App& app) {
             else if (two_player_ && preset_.laps <= 0) race_laps_ = menu::flow::option_laps(&app.config());
             if (two_player_) battle_.laps = race_laps_;
             if (online_) race_laps_ = std::max(1, preset_.laps);
+            // Ours: a mod event race's point-to-point section runs once, start to finish (issue 707).
+            if (race_section_ && !replaying_) race_laps_ = 1;
         }
         // A replay: the race from its record (no grid, car or event decisions made again).
         ExactFieldOptions o = exact_options(app);
@@ -765,6 +767,8 @@ bool RaceScreen::build_vehicle(App& app) {
         o.records_off = backdrop_;
         o.locked = race_preview_; // (the Preview's runner 0x100538, after building the race)
         o.laps = race_laps_;
+        o.section = race_section_ && !replaying_;
+        o.section_start = race_section_start_, o.section_finish = race_section_finish_;
         // The tire wear multiplier (Expert mode > Tire wear): the same GT Mode scope
         // as the laps above (`ev`, the laps block's, fetched again here).
         const data::Event* ev = db_.event(race_event_);

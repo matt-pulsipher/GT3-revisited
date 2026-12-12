@@ -75,6 +75,9 @@ int course_grid_size(const Vfs& vfs, const std::string& course);
 // race::FieldConfig::made_grid), else its grid's slots; 0 when it cannot be read.
 constexpr int kMaxFieldCars = 32;
 int course_field_size(const Vfs& vfs, const std::string& course);
+// A course's lap length (metres; its road's header), 0 when its file cannot be read. (The event creator's point-to-point
+// sections are shown in its metres.)
+float course_lap_length(const Vfs& vfs, const std::string& course);
 
 // The arcade's class lists added to `cars` (the car page's classes: the cars as the arcade races them), every car of them,
 // nothing locked. Labels this disc's region lacks cannot be built and are left out.

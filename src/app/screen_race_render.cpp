@@ -542,8 +542,15 @@ HudData RaceScreen::hud_data(int player) {
     d.player_x = s.position.x, d.player_z = s.position.z;
     d.has_turbo = su.has_turbo;
     d.boost = p2 ? field_->second_boost() : vehicle_->boost();
-    if (const RaceField* f = exact_field())
+    if (const RaceField* f = exact_field()) {
         for (int i = 0; i < f->opponents(); ++i) d.others.push_back({f->opponent_state(i).position.x, f->opponent_state(i).position.z});
+        if (const sim::exact::ExactRace* er = exact_race_of(*f))
+            if (const auto& m = er->section_marks()) {
+                d.section = true;
+                d.section_start_x = m->start_x, d.section_start_z = m->start_z;
+                d.section_finish_x = m->finish_x, d.section_finish_z = m->finish_z;
+            }
+    }
     if (field_) {
         if (field_->has_second()) {
             const sim::VehicleState& o = p2 ? render_state_ : render_state2_;
