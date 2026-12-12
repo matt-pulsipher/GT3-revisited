@@ -115,6 +115,12 @@ struct RaceSetup {
     // Grid places past the course's table made along its main line (start.h StartRace::made_grid): our own bigger fields
     // (Quick race's custom race, mod events, online), never one of GT3's races.
     MadeGrid made_grid = MadeGrid::Off;
+    // Ours (a mod event race's point-to-point section, issue 707): the single race runs from `section_start` to
+    // `section_finish` (fractions of the lap from the start line; a finish below the start runs over the line). The grid
+    // is made along the main line behind the start, the clock runs from the green light and each car finishes at the
+    // finish; the start line only counts laps. Off: GT3's race.
+    bool section = false;
+    float section_start = 0, section_finish = 0;
     // The solo race modes' recorders as the run starts (race_flow.h SoloRecorders: the race object's input devices and their
     // recordings; the race keeps its own copy). With them car 0 is the player's car, whose frames (pads[0]) its device
     // records, and `ghost_car` (if any) the ghost car, whose frames its device plays, both when their phases run, and the
@@ -256,6 +262,12 @@ public:
     Conductor kind() const { return kind_; }
     const RaceInputs& inputs() const { return race_; }
     const RaceFlowInputs& flow_inputs() const { return flow_in_; }
+    // Ours: a point-to-point section's start and finish on the racing line (x, z in the world's axes: the car's x and -y),
+    // when the race has a section and the course a line.
+    struct SectionMarks {
+        float start_x, start_z, finish_x, finish_z;
+    };
+    const std::optional<SectionMarks>& section_marks() const { return section_marks_; }
     const RaceCourse& course() const { return *course_; }
     const RubberBand& band() const { return band_; }
     const RaceConfig& rules() const { return cfg_; }
@@ -317,6 +329,7 @@ private:
     s32 band_mode_ = -1;
     bool band_cap_ = false;
     RaceFlowInputs flow_in_;
+    std::optional<SectionMarks> section_marks_; // section_marks
     PitInputs pit_in_;
     std::array<u32, 16> effect_kinds_{}; // 0x3306D0: a surface's effect kind
     std::array<F, 8> effect_scales_{};   // 0x330730: the size classes' emission scales

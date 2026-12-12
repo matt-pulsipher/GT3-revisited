@@ -670,6 +670,41 @@ course = trialmt
     CHECK(d->prize_room() == 4);
 }
 
+TEST(mod_event_parse_section) {
+    std::string err;
+    std::vector<std::string> warns;
+    const char* text = R"(
+[event]
+title = Sprints
+[race1]
+course = trialmt
+section = true
+section_start = 0.8
+section_finish = 0.25
+[race2]
+course = rome
+section = yes
+section_start = 0.5
+section_finish = 0.5
+[race3]
+course = midfield
+section_start = 0.3
+)";
+    auto d = data::parse_mod_event(text, "sprints", &err, &warns);
+    CHECK(d.has_value());
+    if (!d) return;
+    CHECK(d->races[0].section && d->races[0].section_start == 0.8f && d->races[0].section_finish == 0.25f);
+    CHECK(!d->races[1].section && warns.size() == 1); // (the same point: laps)
+    CHECK(!d->races[2].section);
+    const std::string out = data::format_mod_event(*d);
+    CHECK(out.find("section = true") != std::string::npos && out.find("section_start = 0.8") != std::string::npos);
+    auto again = data::parse_mod_event(out, "sprints", &err);
+    CHECK(again.has_value());
+    if (!again) return;
+    CHECK(again->races[0].section && again->races[0].section_start == 0.8f && again->races[0].section_finish == 0.25f);
+    CHECK(!again->races[1].section && !again->races[2].section);
+}
+
 TEST(championship_points_table) {
     CHECK(race::championship_points(0) == 10 && race::championship_points(5) == 1 && race::championship_points(6) == 0);
     const std::vector<int> own = {25, 18, 15, 12, 10, 8, 6, 4, 2, 1};

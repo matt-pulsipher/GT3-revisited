@@ -35,6 +35,10 @@ struct ModEventTune {
 struct ModEventRace {
     std::string course; // course label (table 34)
     int laps = 3;
+    // Ours (issue 707): a point-to-point race, from section_start to section_finish once (fractions of the lap from the start
+    // line, 0 .. 1; a finish below the start runs over the line), in place of laps. The grid lines up behind the start.
+    bool section = false;
+    float section_start = 0, section_finish = 0;
     // Its own lineup; empty = the event's field. (Championship rounds always race the field.) It is
     // the race's pool: the race draws its opponents from it as GT3's races do (every car, in the draw's
     // order), the player behind them.

@@ -85,6 +85,9 @@ struct ExactFieldOptions {
     bool records_off = false;   // race info + 0x6C, which the drivers set for the quick menu's race: no run is judged
     bool locked = false;        // race info + 0x7C, which GT Mode's Preview sets: no laps, no time limit, no records
     int laps = 0;               // the race's laps (0: the event's time limit)
+    // Ours: a mod event race's point-to-point section (sim::exact::RaceSetup::section; fractions of the lap).
+    bool section = false;
+    float section_start = 0, section_finish = 0;
     int wear_x = 0;             // the tire wear multiplier (ours: Expert mode > Tire wear);
                                 // 0: the event's own (By event)
     ExactHuman player, second;

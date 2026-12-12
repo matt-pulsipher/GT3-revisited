@@ -1395,6 +1395,9 @@ private:
     bool race_no_rubber_band_ = false;
     bool race_grid_by_power_ = false; // GameRequest::grid_by_power
     bool race_listed_grid_ = false;   // GameRequest::listed_grid
+    // A mod event race's point-to-point section (data::ModEventRace::section; fractions of the lap), single races only.
+    bool race_section_ = false;
+    float race_section_start_ = 0, race_section_finish_ = 0;
     int race_chosen_laps_ = 0, race_player_slot_ = -1;
     bool race_big_field_ = false; // GameRequest::big_field
     // A field of ours (Quick race's custom race, a mod event: data::kModEventPrefix), as big as the player or the mod made it, up

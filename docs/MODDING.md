@@ -1097,6 +1097,12 @@ catch_up = off         ; league, off, on (default: league, the base race's)
 grid = listed          ; drawn, listed (default: drawn, as GT3)
 place = 1              ; your place on the grid, 1 = pole, or last (default: last, as GT3)
 
+[race3]
+course = smallova
+section = true         ; a point-to-point race in place of laps (default: false)
+section_start = 0.25   ; where it starts, a fraction of the lap from the start line (0 to 1)
+section_finish = 0.8   ; where it finishes; below the start, the race runs over the start line
+
 [race2]
 course = midfield
 laps = 3
@@ -1128,6 +1134,15 @@ opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
   information, prize pages, results and championship points. A race's `skill` copies the driving percentages of the
   arcade race of that difficulty (Easy `AEST0001` .. Professional `APST0001`, on
   dirt `A?AD0001`) into the race; `league` keeps the base race's.
+- `section` makes a race point to point: the grid lines up two by two along
+  the racing line behind `section_start`, the clock runs from the green light,
+  and each car finishes when it reaches `section_finish`, once (its `laps` are
+  not used; the race shows as 1 lap). The start line it may cross on the way
+  counts no lap. Points are fractions of the lap from the start line, and the
+  creator shows them in km and on the course's map (a tap there places
+  them). The race's mini-map marks the start (green) and finish (chequered). Single races of GT Mode and the arcade only; a
+  start and finish at the same point race laps. A course without a racing
+  line starts on its own grid.
 - `start` and `tire_wear` copy the disc's own races' bytes: `rolling` an
   endurance race's start (the field sets off at 80 km/h and you take the wheel
   after 5 seconds), `standing` a series race's; `on` an endurance race's tire
