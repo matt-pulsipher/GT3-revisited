@@ -41,6 +41,29 @@ class MovingParts;
 struct ClutSet;
 } // namespace gtm1
 
+// A material's lighting and reflection, set by name (a mod car's [material.<name>] sections, docs/MODDING.md
+// "Material settings"): the values a car model of the game's own holds for each of its materials, in place of
+// the ones load_glb gives a material by its role or reads from its "gt3r" extras. Unset fields keep those.
+struct GlbMaterialSettings {
+    std::string name; // matches each material whose name contains it, ignoring case; the longest match wins
+    // Lighting (scene::Material), RGB 0.. : ambient and diffuse weight the base colour, specular adds the
+    // highlight, emission glows. shininess picks the highlight's exponent: GT3 has three, under 6 (4),
+    // under 12 (8) and 12 or more (16).
+    std::optional<std::array<float, 3>> ambient, diffuse, specular, emission;
+    std::optional<float> shininess;
+    // The reflection pass over the material: its weight (0..1, the pass's vertex colours; 0: none, so any
+    // material can reflect or stop reflecting) and its weight rows, weight = c0 + c1 min(V.N, 0) per colour
+    // (scene::Primitive::env_c0, env_c1). On a pass the file holds itself (an export's "env" materials), the
+    // settings matching that pass's own name apply to it.
+    std::optional<float> reflection;
+    std::optional<std::array<float, 3>> reflection_c0, reflection_c1;
+};
+
+// Reads one key of a material's settings: 1 known, 0 not a key of a material, -1 a bad value (`error` says why).
+int parse_glb_material_key(GlbMaterialSettings& s, const std::string& key, const std::string& value, std::string* error);
+// The settings for a material name: the entry with the longest name contained in it (ignoring case), or null.
+const GlbMaterialSettings* glb_material_settings(const std::vector<GlbMaterialSettings>& all, const std::string& material);
+
 struct GlbOptions {
     std::optional<std::array<float, 3>> paint; // replaces the paint materials' colour (0..1)
     bool reflections = true;                   // environment-map passes on paint and glass
@@ -57,6 +80,12 @@ struct GlbOptions {
     // A car's body: the nodes an export wrote for the car's wheels (extras "gt3r" carWheel) are left out, as the car
     // draws its own wheels.
     bool car_body = false;
+    // Lighting and reflections set per material by name (GlbMaterialSettings).
+    std::vector<GlbMaterialSettings> materials;
+    // The weight rows (c0, c1) of every reflection pass whose material settings give none: the passes the loader makes
+    // (default 1, 0.8) and those the file holds. Gran Turismo 4 Revisited gives (1, 0), the rows its course's factors
+    // replace, as Gran Turismo 4 weighs a car's reflections; a material's own rows stay, like a draw's own factors.
+    std::optional<std::array<float, 2>> reflection_rows;
     // Generate LOD 1 and LOD 2 meshes when an external .glb only provides LOD 0 and exceeds the
     // high-poly threshold. Never alters LOD 0; skipped if the file already authors LOD 1 or LOD 2,
     // and a level that stays near the size of the one before it is left out.

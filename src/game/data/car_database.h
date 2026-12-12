@@ -33,6 +33,7 @@
 namespace gt3r {
 class Vfs;
 class Volume;
+struct GlbMaterialSettings;
 }
 namespace gt3r::race {
 struct ModLamps;
@@ -331,6 +332,8 @@ struct ModCar {
     std::optional<DriverSide> driver_side; // the side its file gives (CarDatabase::driver_side)
     float model_lower = 0; // metres to move a glTF body down from its own ground line
     std::shared_ptr<const race::ModLamps> lamps; // [lamps]: a body of its own's lamp glows (race/car_lamp_list.h)
+    // [material.<name>]: a body of its own's lighting and reflections per material (formats/model/gltf.h)
+    std::shared_ptr<const std::vector<GlbMaterialSettings>> materials;
     std::vector<std::pair<std::string, std::array<float, 3>>> paints;
     // GT Mode dealer: sold at its maker's dealer (a disc dealer, or a mod maker's) for its
     // price. Pictures are host paths of PNGs the mod bundles (empty = none): the full-screen

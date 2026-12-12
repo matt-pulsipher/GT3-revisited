@@ -23,6 +23,9 @@
 #include <string>
 #include <vector>
 
+namespace gt3r {
+struct GlbMaterialSettings;
+}
 namespace gt3r::race {
 struct ModLamps;
 }
@@ -89,6 +92,8 @@ struct CarBodyMod {
     std::optional<std::array<float, 3>> livery_paint;
     std::string wheel;                         // a rim to fit by default (wheel/<label>), empty = the car file's
     std::shared_ptr<const race::ModLamps> lamps; // a glTF body's lamp glows in place of the car file's ([lamps])
+    // A glTF body's lighting and reflections per material ([material.<name>], GlbOptions::materials)
+    std::shared_ptr<const std::vector<GlbMaterialSettings>> materials;
     bool active() const { return fit || glb; }
 };
 

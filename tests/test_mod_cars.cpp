@@ -839,7 +839,7 @@ TEST(png_roundtrip) {
 
 namespace {
 // One triangle with a "paint" material, facing +Z (the glTF front), 1 m in front of the origin.
-Bytes tiny_glb() {
+Bytes tiny_glb(const std::string& material = "Body Paint") {
     float pos[9] = {0, 0, 1, 1, 0, 1, 0, 1, 1};
     u16 idx[4] = {0, 1, 2, 0};
     Bytes bin(sizeof(pos) + sizeof(idx));
@@ -848,7 +848,7 @@ Bytes tiny_glb() {
     std::string js =
         R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
         R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],)"
-        R"("materials":[{"name":"Body Paint","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}}],)"
+        R"("materials":[{"name":")" + material + R"(","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}}],)"
         R"("buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
         R"({"buffer":0,"byteOffset":36,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
         R"({"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})";
@@ -882,6 +882,69 @@ TEST(glb_import) {
     CHECK(b.vertices[0].color == 0xFF0000FFu); // the paint colour (RGBA8 in memory order R, G, B, A)
     CHECK(b.vertices[0].normal[2] < -0.99f);   // computed normal, turned with the model (faces -Z now)
     CHECK(m.meshes[1].primitives[0].flags & scene::kEnvironmentMap);
+}
+
+// A material's lighting and reflection set by name ([material.<name>], GlbOptions::materials): the longest name the
+// material's contains wins, its unset fields keep the role's values, and a weight makes or removes the reflection pass.
+TEST(glb_material_settings) {
+    auto env_of = [](const scene::Model& m) -> const scene::Mesh* {
+        for (const scene::Mesh& mesh : m.meshes)
+            if (mesh.name == "body_env") return &mesh;
+        return nullptr;
+    };
+    const scene::Model plain = load_glb(tiny_glb(), {}, "tiny");
+    const scene::Material role = plain.meshes[0].primitives[0].material;
+
+    GlbOptions o;
+    GlbMaterialSettings paint{"paint"}, body_paint{"BODY PAINT"};
+    paint.specular = std::array<float, 3>{9, 9, 9};
+    body_paint.specular = std::array<float, 3>{3, 2, 1};
+    body_paint.shininess = 16;
+    body_paint.reflection = 1;
+    body_paint.reflection_c1 = std::array<float, 3>{0.5f, 0.5f, 0.5f};
+    o.materials = {paint, body_paint};
+    const scene::Model m = load_glb(tiny_glb(), o, "tiny");
+    const scene::Material& got = m.meshes[0].primitives[0].material;
+    CHECK(got.specular[0] == 3 && got.specular[1] == 2 && got.specular[2] == 1 && got.shininess == 16);
+    CHECK(got.ambient[0] == role.ambient[0] && got.diffuse[0] == role.diffuse[0]); // (unset: the role's)
+    const scene::Mesh* env = env_of(m);
+    CHECK(env && env->vertices[0].color == 0xFFFFFFFFu); // weight 1
+    CHECK(env && env->primitives[0].env_c0[0] == 1 && env->primitives[0].env_c1[0] == 0.5f);
+
+    // Weight 0: no reflection pass; a weight on a material without one by its role: a pass.
+    o.materials = {GlbMaterialSettings{"paint"}};
+    o.materials[0].reflection = 0;
+    CHECK(!env_of(load_glb(tiny_glb(), o, "tiny")));
+    CHECK(!env_of(load_glb(tiny_glb("trim"), {}, "tiny")));
+    o.materials = {GlbMaterialSettings{"trim"}};
+    o.materials[0].reflection = 0.5f;
+    const scene::Model trim = load_glb(tiny_glb("trim"), o, "tiny");
+    CHECK(env_of(trim) && (env_of(trim)->vertices[0].color & 0xFF) == 128);
+
+    // Rows for the passes no settings give rows (GlbOptions::reflection_rows); a material's own stay.
+    o.materials = {GlbMaterialSettings{"trim"}};
+    o.materials[0].reflection = 0.5f;
+    o.reflection_rows = std::array<float, 2>{1, 0};
+    CHECK(env_of(load_glb(tiny_glb(), o, "tiny"))->primitives[0].env_c1[0] == 0);
+    o.materials[0].reflection_c1 = std::array<float, 3>{0.3f, 0.3f, 0.3f};
+    CHECK(env_of(load_glb(tiny_glb("trim"), o, "tiny"))->primitives[0].env_c1[0] == 0.3f);
+    o.reflection_rows.reset();
+
+    // From a mod car's file: one number or three, the section's name as given; bad values are errors.
+    std::string err;
+    std::vector<std::string> warns;
+    auto d = data::parse_mod_car(std::string(kMinimal) + "\n[material.Paint]\nspecular = 1, 0.9 0.8\nshininess = 16\n"
+                                                          "reflection = 1\nreflection_c1 = -0.2\nsheen = 3\n",
+                                 &err, &warns);
+    CHECK(d && d->materials.size() == 1 && d->materials[0].name == "Paint");
+    CHECK(d && d->materials[0].specular && (*d->materials[0].specular)[2] == 0.8f && d->materials[0].shininess == 16.0f);
+    CHECK(d && d->materials[0].reflection == 1.0f && (*d->materials[0].reflection_c1)[1] == -0.2f);
+    CHECK(warns.size() == 1 && warns[0].find("sheen") != std::string::npos);
+    const std::string base = std::string(kMinimal) + "\n[material.paint]\n";
+    CHECK(!data::parse_mod_car(base + "reflection = 2\n", &err) && err.find("reflection") != std::string::npos);
+    CHECK(!data::parse_mod_car(base + "specular = 1 2\n", &err) && err.find("specular") != std::string::npos);
+    CHECK(!data::parse_mod_car(base + "shininess = shiny\n", &err));
+    CHECK(!data::parse_mod_car(std::string(kMinimal) + "\n[material.]\nshininess = 8\n", &err));
 }
 
 // The loader's index and position reads: every index width, and a position accessor with fewer

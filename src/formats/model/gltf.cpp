@@ -432,7 +432,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
     }
     std::array<std::vector<LiveryPart>, kMaxLods> lod_parts;
     std::vector<u32> body0_env_col; // parallel to bodies[0].primitives (0 = non-reflective)
-    std::vector<u8> body0_env_glass;
+    std::vector<scene::Primitive> body0_env_pass; // ... its pass's draw state (flags, weight rows)
     bool any_gt3r_extras = false;
 
     // One primitive per (material) run; vertices transformed into GT3 axes.
@@ -583,14 +583,59 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             p = state;
             p.first_index = first_index, p.index_count = count, p.texture = tex;
         }
+        // The material's own settings (GlbOptions::materials), over the role's and the extras'.
+        const GlbMaterialSettings* own = glb_material_settings(opt.materials, mat["name"].string());
+        if (own) {
+            scene::Material& m = p.material;
+            const bool lit = own->ambient || own->diffuse || own->specular || own->emission || own->shininess;
+            if (lit && !m.valid) m = {}, m.valid = true;
+            for (int k = 0; k < 3; ++k) {
+                if (own->ambient) m.ambient[k] = (*own->ambient)[size_t(k)];
+                if (own->diffuse) m.diffuse[k] = (*own->diffuse)[size_t(k)];
+                if (own->specular) m.specular[k] = (*own->specular)[size_t(k)];
+                if (own->emission) m.emission[k] = (*own->emission)[size_t(k)];
+            }
+            if (own->shininess) m.shininess = *own->shininess;
+            if (p.flags & scene::kEnvironmentMap) { // a reflection pass the file holds itself
+                for (int k = 0; k < 3; ++k) {
+                    if (own->reflection_c0) p.env_c0[k] = (*own->reflection_c0)[size_t(k)];
+                    if (own->reflection_c1) p.env_c1[k] = (*own->reflection_c1)[size_t(k)];
+                }
+                if (own->reflection) {
+                    const u32 w = rgba8(*own->reflection, *own->reflection, *own->reflection, 0);
+                    for (u32 i = first; i < u32(body.vertices.size()); ++i)
+                        body.vertices[i].color = (body.vertices[i].color & 0xFF000000u) | w;
+                }
+            }
+        }
+        const bool own_rows = own && (own->reflection_c0 || own->reflection_c1);
+        if ((p.flags & scene::kEnvironmentMap) && opt.reflection_rows && !own_rows) {
+            p.env_rows = true;
+            for (int k = 0; k < 3; ++k) p.env_c0[k] = (*opt.reflection_rows)[0], p.env_c1[k] = (*opt.reflection_rows)[1];
+        }
+        // The reflection pass made for the material (paint, glass and metal, or any its settings give a weight), like
+        // GT3's car env-map packets: its weight and weight rows. (Not over a cut-out: the pass would fill its holes.)
+        const bool reflective = own && own->reflection ? *own->reflection > 0
+                                                       : role == Role::Paint || role == Role::Glass || role == Role::Metal;
+        const bool wants_env = opt.reflections && !explicit_env && reflective && !mask && p.index_count;
+        const float env_weight = own && own->reflection ? *own->reflection
+                                 : role == Role::Glass  ? 0.55f
+                                 : role == Role::Metal  ? 0.45f
+                                                        : 0.32f;
+        scene::Primitive env_pass;
+        env_pass.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
+                         (role == Role::Glass ? scene::kGlass : 0u);
+        env_pass.env_rows = true;
+        const std::array<float, 2> rows = !own_rows && opt.reflection_rows ? *opt.reflection_rows : std::array<float, 2>{1.0f, 0.8f};
+        for (int k = 0; k < 3; ++k) { // 1 - 0.8 cos: Fresnel-like
+            env_pass.env_c0[k] = own && own->reflection_c0 ? (*own->reflection_c0)[size_t(k)] : rows[0];
+            env_pass.env_c1[k] = own && own->reflection_c1 ? (*own->reflection_c1)[size_t(k)] : rows[1];
+        }
         if (p.index_count) {
             body.primitives.push_back(p);
             if (lod == 0) {
-                const bool wants_env = opt.reflections && !explicit_env &&
-                                       (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask;
-                const float ew = role == Role::Glass ? 0.55f : role == Role::Metal ? 0.45f : 0.32f;
-                body0_env_col.push_back(wants_env ? rgba8(ew, ew, ew, 1) : 0u);
-                body0_env_glass.push_back(role == Role::Glass ? 1u : 0u);
+                body0_env_col.push_back(wants_env ? rgba8(env_weight, env_weight, env_weight, 1) : 0u);
+                body0_env_pass.push_back(env_pass);
             }
         }
         if (lp && p.index_count) {
@@ -603,31 +648,23 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             lp->push_back(std::move(part));
         }
 
-        // Reflection pass (paint, glass and metal), like GT3's car env-map packets.
-        // (Not over a cut-out: the pass would fill its holes.)
-        if (opt.reflections && !explicit_env && (role == Role::Paint || role == Role::Glass || role == Role::Metal) && !mask &&
-            p.index_count) {
+        if (wants_env) {
             const u32 efirst = u32(env.vertices.size());
             const u32 vcount = u32(body.vertices.size()) - first;
-            const float w = role == Role::Glass ? 0.55f : role == Role::Metal ? 0.45f : 0.32f;
-            const u32 env_col = rgba8(w, w, w, 1);
+            const u32 env_col = rgba8(env_weight, env_weight, env_weight, 1);
             env.vertices.resize(efirst + vcount);
             for (u32 i = 0; i < vcount; ++i) {
                 scene::Vertex v = body.vertices[first + i];
                 v.color = env_col;
                 env.vertices[efirst + i] = v;
             }
-            scene::Primitive e;
+            scene::Primitive e = env_pass;
             e.first_index = u32(env.indices.size());
             env.indices.resize(e.first_index + p.index_count);
             u32* edst = env.indices.data() + e.first_index;
             const u32* esrc = body.indices.data() + p.first_index;
             for (u32 k = 0; k < p.index_count; ++k) edst[k] = esrc[k] - first + efirst;
             e.index_count = p.index_count;
-            e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
-                      (role == Role::Glass ? scene::kGlass : 0u);
-            e.env_rows = true;
-            for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f; // 1 - 0.8 cos: Fresnel-like
             env.primitives.push_back(e);
         }
     };
@@ -720,9 +757,8 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                         const u32 orig = src_map[pi];
                         if (orig >= body0_env_col.size() || body0_env_col[orig] == 0u) continue;
                         const u32 col = body0_env_col[orig];
-                        const bool is_glass = body0_env_glass[orig] != 0;
                         const scene::Primitive& bp = src_body.primitives[pi];
-                        scene::Primitive e;
+                        scene::Primitive e = body0_env_pass[orig];
                         e.first_index = u32(em.indices.size());
                         for (u32 k = bp.first_index; k < bp.first_index + bp.index_count; ++k) {
                             const u32 sv = src_body.indices[k];
@@ -737,10 +773,6 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                             em.indices.push_back(ev);
                         }
                         e.index_count = u32(em.indices.size()) - e.first_index;
-                        e.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
-                                  (is_glass ? scene::kGlass : 0u);
-                        e.env_rows = true;
-                        for (int k = 0; k < 3; ++k) e.env_c0[k] = 1.0f, e.env_c1[k] = 0.8f;
                         em.primitives.push_back(e);
                     }
                     return em;
@@ -761,6 +793,60 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
 }
 
 } // namespace
+
+int parse_glb_material_key(GlbMaterialSettings& s, const std::string& key, const std::string& value, std::string* error) {
+    // One number, or three (red, green, blue), apart by spaces or commas.
+    std::vector<float> n;
+    for (size_t i = 0; i < value.size();) {
+        if (value[i] == ' ' || value[i] == '\t' || value[i] == ',') {
+            ++i;
+            continue;
+        }
+        const char* start = value.c_str() + i;
+        char* end = nullptr;
+        const float f = std::strtof(start, &end);
+        if (end == start || !std::isfinite(f)) {
+            n.clear();
+            break;
+        }
+        n.push_back(f);
+        i += size_t(end - start);
+    }
+    auto bad = [&](const char* want) {
+        if (error) *error = key + ": want " + want + ", got '" + value + "'";
+        return -1;
+    };
+    auto rgb = [&](std::optional<std::array<float, 3>>& o, bool signed_ok) {
+        if (n.size() != 1 && n.size() != 3) return bad("a number or three (red green blue)");
+        for (float f : n)
+            if (!signed_ok && f < 0) return bad("numbers of 0 or more");
+        o = n.size() == 1 ? std::array<float, 3>{n[0], n[0], n[0]} : std::array<float, 3>{n[0], n[1], n[2]};
+        return 1;
+    };
+    auto one = [&](std::optional<float>& o, float hi) {
+        if (n.size() != 1 || n[0] < 0 || n[0] > hi) return bad(hi > 1 ? "a number of 0 or more" : "a number from 0 to 1");
+        o = n[0];
+        return 1;
+    };
+    if (key == "ambient") return rgb(s.ambient, false);
+    if (key == "diffuse") return rgb(s.diffuse, false);
+    if (key == "specular") return rgb(s.specular, false);
+    if (key == "emission") return rgb(s.emission, false);
+    if (key == "shininess") return one(s.shininess, 1e6f);
+    if (key == "reflection") return one(s.reflection, 1);
+    if (key == "reflection_c0") return rgb(s.reflection_c0, true);
+    if (key == "reflection_c1") return rgb(s.reflection_c1, true);
+    return 0;
+}
+
+const GlbMaterialSettings* glb_material_settings(const std::vector<GlbMaterialSettings>& all, const std::string& material) {
+    const GlbMaterialSettings* best = nullptr;
+    const std::string name = lower(material);
+    for (const GlbMaterialSettings& s : all)
+        if (!s.name.empty() && name.find(lower(s.name)) != std::string::npos && (!best || s.name.size() > best->name.size()))
+            best = &s;
+    return best;
+}
 
 scene::Model load_glb(ByteSpan d, const GlbOptions& opt, const std::string& name) {
     std::vector<LiveryPart> parts;

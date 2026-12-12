@@ -396,6 +396,7 @@ void apply_body_mod(scene::Model& m, const CarBodyMod& mod, const std::string& n
         go.livery = mod.livery.get();
         go.livery_paint = mod.livery_paint;
         go.car_body = true;
+        if (mod.materials) go.materials = *mod.materials;
         go.generate_lods = generate_lods;
         loaded = load_glb(*mod.glb, go, name);
         for (scene::Mesh& mesh : loaded->meshes)

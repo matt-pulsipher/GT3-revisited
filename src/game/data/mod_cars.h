@@ -13,6 +13,7 @@
 // database tables, which makes the car work everywhere a disc car does.
 
 #include "game/data/car_database.h"
+#include "formats/model/gltf.h"
 #include "race/car_lamp_list.h"
 
 #include <array>
@@ -88,6 +89,8 @@ struct ModCarDef {
     float model_lower_mm = 0; // [model] lower_mm: move the body down (negative = up)
     std::string wheel; // [model] wheel: a rim from the disc (wheel/<label>) instead of the donor's
     race::ModLamps lamps; // [lamps]: a body of its own's lamp glows (race/car_lamp_list.h)
+    // [material.<name>] a body of its own's lighting and reflections, per material by name (GlbMaterialSettings)
+    std::vector<GlbMaterialSettings> materials;
     // [paints] name = #RRGGBB, in menu order
     std::vector<std::pair<std::string, std::array<float, 3>>> paints;
 
