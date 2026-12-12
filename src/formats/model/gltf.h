@@ -79,6 +79,10 @@ struct GlbOptions {
     std::string layer;
     // Lighting and reflections set per material by name (GlbMaterialSettings).
     std::vector<GlbMaterialSettings> materials;
+    // The weight rows (c0, c1) of every reflection pass whose material settings give none: the passes the loader makes
+    // (default 1, 0.8) and those the file holds. Gran Turismo 4 Revisited gives (1, 0), the rows its course's factors
+    // replace, as Gran Turismo 4 weighs a car's reflections; a material's own rows stay, like a draw's own factors.
+    std::optional<std::array<float, 2>> reflection_rows;
     // Generate LOD 1 and LOD 2 meshes when an external .glb only provides LOD 0 and exceeds the
     // high-poly threshold. Never alters LOD 0; skipped if the file already authors LOD 1 or LOD 2,
     // and a level that stays near the size of the one before it is left out.

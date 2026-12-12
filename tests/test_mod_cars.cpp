@@ -921,6 +921,15 @@ TEST(glb_material_settings) {
     const scene::Model trim = load_glb(tiny_glb("trim"), o, "tiny");
     CHECK(env_of(trim) && (env_of(trim)->vertices[0].color & 0xFF) == 128);
 
+    // Rows for the passes no settings give rows (GlbOptions::reflection_rows); a material's own stay.
+    o.materials = {GlbMaterialSettings{"trim"}};
+    o.materials[0].reflection = 0.5f;
+    o.reflection_rows = std::array<float, 2>{1, 0};
+    CHECK(env_of(load_glb(tiny_glb(), o, "tiny"))->primitives[0].env_c1[0] == 0);
+    o.materials[0].reflection_c1 = std::array<float, 3>{0.3f, 0.3f, 0.3f};
+    CHECK(env_of(load_glb(tiny_glb("trim"), o, "tiny"))->primitives[0].env_c1[0] == 0.3f);
+    o.reflection_rows.reset();
+
     // From a mod car's file: one number or three, the section's name as given; bad values are errors.
     std::string err;
     std::vector<std::string> warns;

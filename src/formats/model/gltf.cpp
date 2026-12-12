@@ -605,6 +605,11 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                 }
             }
         }
+        const bool own_rows = own && (own->reflection_c0 || own->reflection_c1);
+        if ((p.flags & scene::kEnvironmentMap) && opt.reflection_rows && !own_rows) {
+            p.env_rows = true;
+            for (int k = 0; k < 3; ++k) p.env_c0[k] = (*opt.reflection_rows)[0], p.env_c1[k] = (*opt.reflection_rows)[1];
+        }
         // The reflection pass made for the material (paint, glass and metal, or any its settings give a weight), like
         // GT3's car env-map packets: its weight and weight rows. (Not over a cut-out: the pass would fill its holes.)
         const bool reflective = own && own->reflection ? *own->reflection > 0
@@ -618,9 +623,10 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         env_pass.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
                          (role == Role::Glass ? scene::kGlass : 0u);
         env_pass.env_rows = true;
+        const std::array<float, 2> rows = !own_rows && opt.reflection_rows ? *opt.reflection_rows : std::array<float, 2>{1.0f, 0.8f};
         for (int k = 0; k < 3; ++k) { // 1 - 0.8 cos: Fresnel-like
-            env_pass.env_c0[k] = own && own->reflection_c0 ? (*own->reflection_c0)[size_t(k)] : 1.0f;
-            env_pass.env_c1[k] = own && own->reflection_c1 ? (*own->reflection_c1)[size_t(k)] : 0.8f;
+            env_pass.env_c0[k] = own && own->reflection_c0 ? (*own->reflection_c0)[size_t(k)] : rows[0];
+            env_pass.env_c1[k] = own && own->reflection_c1 ? (*own->reflection_c1)[size_t(k)] : rows[1];
         }
         if (p.index_count) {
             body.primitives.push_back(p);
