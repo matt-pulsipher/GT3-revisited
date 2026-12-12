@@ -129,10 +129,11 @@ scene::Model Billboards::build(ByteSpan b, const std::string& name, std::vector<
             p.first_index = u32(mesh.indices.size());
             p.index_count = u32(idx.size());
             p.texture = tex;
-            // Double-sided: the types' corner orders wind both ways. The PS2 BLBd setup enables
-            // GS ALPHA 0x44 and TEST ATE=1, ATST=EQUAL, AREF=0x80, AFAIL=FB_ONLY: fully opaque
-            // texels (0x80) write depth while semi-transparent texels (soft foliage edges and
-            // Special Stage / Clubman Route 5's streetlamp flares) still blend without depth write.
+            // Double-sided: the types' corner orders wind both ways. GT3's BLBd setup
+            // (presentation §L2; GT4's the same) enables blending, GS ALPHA 0x44 and TEST ATE=1,
+            // ATST=EQUAL, AREF=0x80, AFAIL=FB_ONLY: fully opaque texels (0x80) write depth while
+            // semi-transparent texels (soft foliage and spectator edges, GT4's Route 5 streetlamp
+            // flares) still blend without depth write.
             p.flags = scene::kAlphaBlend | scene::kAlphaTest | scene::kAlphaFailBlend | scene::kUnlit | scene::kDoubleSided;
             p.alpha_ref = (0x7F + 0.5f) / 128.0f;
             mesh.indices.insert(mesh.indices.end(), idx.begin(), idx.end());
@@ -199,6 +200,10 @@ void Billboards::add_items(std::vector<render::DrawItem>& items, const render::V
         gpu_->update_vertices(verts_);
     }
     render::DrawItem it{gpu_.get(), {}, 0};
+    // GT3 draws the billboards right after the view's scenery nodes, before the cars: the
+    // semi-transparent texels (AFAIL FB_ONLY) write no depth, so a car behind a sprite covers
+    // them, as with the scenery's passes without depth writes (DrawItem::in_order).
+    it.in_order = true;
     it.nodes = nodes;
     it.fade = fade;
     items.push_back(it);
