@@ -357,6 +357,32 @@ TEST(gtm1_synthetic_model) {
     CHECK(m.bounds_max[0] == 1.0f && m.bounds_max[1] == 1.0f);
 }
 
+// A draw mirrored by its matrix (op 0x12, x scaled by -1, as some cars draw their right side's parts from the left's):
+// its triangles in the other order, so that they still face as their normals; scaled by -1 twice, as written.
+TEST(gtm1_mirrored_draw_winding) {
+    auto facing = [](float sx, float sy) {
+        Bytes g = make_gtm1();
+        // node 0: 12 sx sy 1 | 04 00 | 00 (exactly the 16 bytes before the chunk)
+        g[0x50] = 0x12;
+        const float s[3] = {sx, sy, 1};
+        std::memcpy(&g[0x51], s, 12);
+        g[0x5D] = 0x04, g[0x5E] = 0x00, g[0x5F] = 0x00;
+        const scene::Model m = gtm1::decode_gtm1(g);
+        int with = 0, against = 0;
+        for (const scene::Mesh& mesh : m.meshes)
+            for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+                const scene::Vertex &a = mesh.vertices[mesh.indices[i]], &b = mesh.vertices[mesh.indices[i + 1]],
+                                    &c = mesh.vertices[mesh.indices[i + 2]];
+                const float cross_z = (b.pos[0] - a.pos[0]) * (c.pos[1] - a.pos[1]) - (b.pos[1] - a.pos[1]) * (c.pos[0] - a.pos[0]);
+                (cross_z * a.normal[2] > 0 ? with : against) += 1;
+            }
+        return std::make_pair(with, against);
+    };
+    CHECK(facing(1, 1) == std::make_pair(2, 0));
+    CHECK(facing(-1, 1) == std::make_pair(2, 0));
+    CHECK(facing(-1, -1) == std::make_pair(2, 0));
+}
+
 // A texture set whose data is not a Tex1 (zeros: courses/EU/L_apricot1's slot 23) is a set without
 // textures, as the game sets it up: the model loads and its textured packet is not drawn (the game
 // draws it with whatever texture the GS still holds); an untextured packet still is. An offset past
