@@ -597,11 +597,6 @@ A car can bring a body of its own instead, as a binary glTF file:
 file = models/my_car.glb       ; relative to the mod folder
 wheel = ozw004_b               ; optional: a rim from the disc (gt3r --browse wheel/) or a mod wheel's label
 lower_mm = 10                  ; optional: move the body down (negative = up) to fine-tune ride height
-paint_specular_multiplier = 1.0  ; optional: scale paint specular highlight intensity (default 1.0)
-metal_specular_multiplier = 1.0  ; optional: scale metal specular highlight intensity (default 1.0)
-paint_shininess_multiplier = 1.0 ; optional: scale paint specular exponent / tightness (default 1.0)
-env_weight_multiplier = 1.0      ; optional: scale paint environment-map reflection weight (default 1.0)
-env_c1_multiplier = 1.0          ; optional: scale Fresnel falloff coefficient (1 - c1 * cos) (default 1.0)
 
 [paints]                       ; in menu order; applied to the paint materials (pictures: "Liveries")
 Pearl White = #E9E9E6
@@ -657,6 +652,44 @@ and glass. Wheels, tyres, the ground shadow and camera points still come from
 the donor's car file; the shadow is stretched to the car's size. The lamp glows
 (the flares round the lamps at night and on the brake lamps) are the donor's
 too, unless the car file places them:
+
+#### Material settings
+
+A car of the game's own sets its lighting and reflection per material: how
+much of the light it takes, how bright and tight its highlight is, and how
+strongly its reflection pass shows. A glTF body gets those values from each
+material's name (the table above) or, in a file the game exported, from the
+material's own `gt3r` properties. A `[material.<name>]` section sets them
+for every material whose name contains `<name>` (ignoring case; when several
+sections match, the longest name wins):
+
+```ini
+[material.paint]       ; every material named ...paint...
+specular = 2           ; the highlight's strength (one number, or red green blue)
+shininess = 16         ; the highlight's tightness: under 6, under 12, or 12 and up
+reflection = 1         ; the reflection pass's weight, 0 to 1 (0: none)
+
+[material.trim]
+reflection = 0.4       ; any material can reflect: this one gets a pass of its own
+```
+
+| Key | What it sets | Paint without a section |
+|---|---|---|
+| `ambient` | the base colour's share of the ambient light | 0.42 |
+| `diffuse` | the base colour's share of the lights | 0.72 |
+| `specular` | the highlight's strength | 0.55 |
+| `emission` | a glow of its own | 0 |
+| `shininess` | the highlight's tightness | 24 |
+| `reflection` | the reflection pass's weight, 0 to 1; 0 removes the pass | 0.32 |
+| `reflection_c0`, `reflection_c1` | the pass's weight across the surface: c0 + c1 × min(cos, 0) of the angle between the eye and the surface, so a negative `reflection_c1` makes glancing angles reflect more | 1, 0.8 |
+
+Colors take one number or three (red, green, blue). GT3 draws only three
+highlight shapes, so `shininess` is a choice of three: under 6, 6 to 12, and
+12 or more. On the disc, painted bodies have a `specular` of about 1 to 3, a
+`shininess` of 8 or 16, and their reflection pass at full weight (1); a few
+have no highlight at all, only the reflection. Keys left out keep the values
+the material's name gives it. On a file that carries its own reflection
+passes (the `env_` materials of an exported car), `[material.env]` sets them.
 
 #### Levels of detail (LODs)
 

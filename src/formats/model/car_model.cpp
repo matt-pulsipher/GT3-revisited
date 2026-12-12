@@ -388,13 +388,8 @@ void apply_body_mod(scene::Model& m, const CarBodyMod& mod, const std::string& n
         go.paint = mod.paint;
         go.livery = mod.livery.get();
         go.livery_paint = mod.livery_paint;
-        go.paint_specular_multiplier = mod.paint_specular_multiplier;
-        go.metal_specular_multiplier = mod.metal_specular_multiplier;
-        go.paint_shininess_multiplier = mod.paint_shininess_multiplier;
-        go.env_weight_multiplier = mod.env_weight_multiplier;
-        go.env_c1_multiplier = mod.env_c1_multiplier;
+        if (mod.materials) go.materials = *mod.materials;
         go.generate_lods = generate_lods;
-
         loaded = load_glb(*mod.glb, go, name);
         for (scene::Mesh& mesh : loaded->meshes)
             for (scene::Vertex& v : mesh.vertices) v.pos[1] -= mod.glb_ground;

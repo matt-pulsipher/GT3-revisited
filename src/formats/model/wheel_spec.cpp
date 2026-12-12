@@ -67,12 +67,8 @@ CarBodyMod body_mod_for_car(const data::CarDatabase& db, const std::string& car_
             for (int k = 0; k < 3; ++k) (*out.paint)[size_t(k)] = float(custom->computed->rgb >> (8 * k) & 0xFF) / 255.0f;
         }
         out.glb_ground = body_frame_height(db, car_label) + m->model_lower;
-        out.paint_specular_multiplier = m->paint_specular_multiplier;
-        out.metal_specular_multiplier = m->metal_specular_multiplier;
-        out.paint_shininess_multiplier = m->paint_shininess_multiplier;
-        out.env_weight_multiplier = m->env_weight_multiplier;
-        out.env_c1_multiplier = m->env_c1_multiplier;
         out.lamps = m->lamps;
+        out.materials = m->materials;
     }
     if (!out.glb && f.active()) out.fit = fit;
     out.wheel = m->wheel;
