@@ -102,8 +102,9 @@ recognized by name:
 
 Avoid the role words in other names: a material called `underbody` would be painted.
 
-The game uses base color factors as they are (no linear-to-sRGB conversion), so
-`finish.py` sets them to the colors you want to see, not to PBR values. Wheels and
+Base color factors are linear, as glTF holds them and Blender writes them: the game
+shows a factor as Blender's color picker shows it. `finish.py` lists the colors as
+they should look and writes them linear. Wheels and
 tires come from the engine: their size from `[tires]`, their positions from the
 wheelbase and tracks, and the rim from `[model] wheel` (a disc rim). That is why
 the body has none.

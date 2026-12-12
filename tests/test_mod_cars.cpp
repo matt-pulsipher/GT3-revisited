@@ -896,7 +896,8 @@ TEST(glb_material_settings) {
     const scene::Material role = plain.meshes[0].primitives[0].material;
 
     GlbOptions o;
-    GlbMaterialSettings paint{"paint"}, body_paint{"BODY PAINT"};
+    GlbMaterialSettings paint, body_paint;
+    paint.name = "paint", body_paint.name = "BODY PAINT";
     paint.specular = std::array<float, 3>{9, 9, 9};
     body_paint.specular = std::array<float, 3>{3, 2, 1};
     body_paint.shininess = 16;
@@ -912,17 +913,17 @@ TEST(glb_material_settings) {
     CHECK(env && env->primitives[0].env_c0[0] == 1 && env->primitives[0].env_c1[0] == 0.5f);
 
     // Weight 0: no reflection pass; a weight on a material without one by its role: a pass.
-    o.materials = {GlbMaterialSettings{"paint"}};
+    o.materials = {GlbMaterialSettings{"paint", {}, {}, {}, {}, {}, {}, {}, {}}};
     o.materials[0].reflection = 0;
     CHECK(!env_of(load_glb(tiny_glb(), o, "tiny")));
     CHECK(!env_of(load_glb(tiny_glb("trim"), {}, "tiny")));
-    o.materials = {GlbMaterialSettings{"trim"}};
+    o.materials = {GlbMaterialSettings{"trim", {}, {}, {}, {}, {}, {}, {}, {}}};
     o.materials[0].reflection = 0.5f;
     const scene::Model trim = load_glb(tiny_glb("trim"), o, "tiny");
     CHECK(env_of(trim) && (env_of(trim)->vertices[0].color & 0xFF) == 128);
 
     // Rows for the passes no settings give rows (GlbOptions::reflection_rows); a material's own stay.
-    o.materials = {GlbMaterialSettings{"trim"}};
+    o.materials = {GlbMaterialSettings{"trim", {}, {}, {}, {}, {}, {}, {}, {}}};
     o.materials[0].reflection = 0.5f;
     o.reflection_rows = std::array<float, 2>{1, 0};
     CHECK(env_of(load_glb(tiny_glb(), o, "tiny"))->primitives[0].env_c1[0] == 0);

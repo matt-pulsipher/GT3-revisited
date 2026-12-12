@@ -647,10 +647,15 @@ recognised by name:
 |---|---|
 | `paint`, `body` | car paint: takes the chosen paint colour, reflective |
 | `glass`, `window` | glass, reflective; alpha blended when its alpha is under 1 |
-| `chrome`, `metal` | its base colour, shiny and reflective |
+| `chrome`, `metal` | its base colour, reflective |
 | `brake`, `tail` | rear lamps, lit while braking |
 | `head`, `lamp`, `light` | lamps, self-lit |
 | anything else | lit with its base colour (trim, grille, tyres...) |
+
+Colours are glTF's: base colour factors, vertex colours and emissive factors
+are linear, as Blender writes them, and the game shows them as your 3D program
+does (a paint picked as `#9B1B24` in Blender shows as `#9B1B24`). PNG textures
+are shown as they are.
 
 A material whose alpha mode is **Blend** is drawn see-through; one whose alpha
 mode is **Mask** (Blender: "Alpha Clip") is cut out where its texture's alpha
@@ -682,22 +687,26 @@ reflection = 1         ; the reflection pass's weight, 0 to 1 (0: none)
 reflection = 0.4       ; any material can reflect: this one gets a pass of its own
 ```
 
-| Key | What it sets | Paint without a section |
+| Key | What it sets | Without a section |
 |---|---|---|
-| `ambient` | the base colour's share of the ambient light | 0.42 |
-| `diffuse` | the base colour's share of the lights | 0.72 |
-| `specular` | the highlight's strength | 0.55 |
-| `emission` | a glow of its own | 0 |
-| `shininess` | the highlight's tightness | 24 |
-| `reflection` | the reflection pass's weight, 0 to 1; 0 removes the pass | 0.32 |
+| `ambient` | the base colour's share of the ambient light | 1 |
+| `diffuse` | the base colour's share of the lights | 1 |
+| `specular` | the highlight's strength | 0 (no highlight) |
+| `emission` | a glow of its own | 1 for lamps (brake lamps: while braking), else 0 |
+| `shininess` | the highlight's tightness | 0 |
+| `reflection` | the reflection pass's weight, 0 to 1; 0 removes the pass | 1 for paint and glass, 0.6 for chrome and metal, else 0 |
 | `reflection_c0`, `reflection_c1` | the pass's weight across the surface: c0 + c1 × min(cos, 0) of the angle between the eye and the surface, so a negative `reflection_c1` makes glancing angles reflect more | 1, 0.8 |
 
 Colors take one number or three (red, green, blue). GT3 draws only three
 highlight shapes, so `shininess` is a choice of three: under 6, 6 to 12, and
-12 or more. On the disc, painted bodies have a `specular` of about 1 to 3, a
-`shininess` of 8 or 16, and their reflection pass at full weight (1); a few
-have no highlight at all, only the reflection. Keys left out keep the values
-the material's name gives it. On a file that carries its own reflection
+12 or more. The values without a section are what the game's own cars most
+often have for each kind of surface (measured over all of the disc's cars and
+their paints): paint, glass, chrome and the rest of the body take the whole
+ambient and diffuse light with no highlight; painted bodies and windows reflect
+at full weight, chrome wheels at 0.6. Many of the disc's paints add a
+highlight: solid ones a `specular` of 1 with a `shininess` under 12, metallic
+ones a `diffuse` of 0.5, a `specular` of 1.5 to 2 and a `shininess` of 16.
+Keys left out keep the values the material's name gives it. On a file that carries its own reflection
 passes (the `env_` materials of an exported car), `[material.env]` sets them.
 
 #### Levels of detail (LODs)

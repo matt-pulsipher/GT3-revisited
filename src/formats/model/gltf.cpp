@@ -284,6 +284,14 @@ Role role_of(const std::string& name) {
     return Role::Plain;
 }
 
+// glTF's colours (base colour factors, vertex colours, emissive factors) are linear; GT3's are the colours shown, as
+// its textures are (and as a glTF's PNG textures are): the sRGB encoding of a linear value, so a colour picked in a 3D
+// program shows as picked.
+float shown_of_linear(float v) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+}
+
 u32 rgba8(float r, float g, float b, float a) {
     auto c = [](float v) { return u32(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     return c(r) | c(g) << 8 | c(b) << 16 | c(a) << 24;
@@ -462,25 +470,27 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         const Value& mat = g.doc["materials"][size_t(prim["material"].integer(-1))];
         Role role = role_of(mat["name"].string());
         const Value& pbr = mat["pbrMetallicRoughness"];
-        float base[4] = {1, 1, 1, 1};
-        for (int k = 0; k < 4; ++k)
-            if (pbr["baseColorFactor"].size() == 4) base[k] = float(pbr["baseColorFactor"][size_t(k)].number());
-        LiveryPart part;
-        std::copy(base, base + 3, part.own);
-        if (role == Role::Paint && opt.paint)
-            for (int k = 0; k < 3; ++k) base[k] = (*opt.paint)[size_t(k)];
         scene::Primitive state;
         float texel_scale = 1;
         const bool ours = read_state(mat, state, &texel_scale);
         any_gt3r_extras |= ours;
+        // (a file the game exported holds the colours shown, as they were; any other file glTF's linear ones)
+        auto shown = [&](float v) { return ours ? v : shown_of_linear(v); };
+        float base[4] = {1, 1, 1, 1};
+        for (int k = 0; k < 4; ++k)
+            if (pbr["baseColorFactor"].size() == 4) base[k] = float(pbr["baseColorFactor"][size_t(k)].number());
+        for (int k = 0; k < 3; ++k) base[k] = shown(base[k]);
+        LiveryPart part;
+        std::copy(base, base + 3, part.own);
+        if (role == Role::Paint && opt.paint)
+            for (int k = 0; k < 3; ++k) base[k] = (*opt.paint)[size_t(k)];
         // (an exported material without a texture draws none, as it was: GT3's reflection passes bind theirs when drawn)
         int tex = pbr["baseColorTexture"].is_object() ? texture_for(pbr["baseColorTexture"]["index"].integer(), ours, texel_scale)
                   : ours                              ? -1
                                                       : 0;
         float emissive[3] = {0, 0, 0};
         for (int k = 0; k < 3; ++k)
-            if (mat["emissiveFactor"].size() == 3) emissive[k] = float(mat["emissiveFactor"][size_t(k)].number());
-        float metallic = float(pbr["metallicFactor"].number(1)), rough = float(pbr["roughnessFactor"].number(1));
+            if (mat["emissiveFactor"].size() == 3) emissive[k] = shown(float(mat["emissiveFactor"][size_t(k)].number()));
         bool blend = mat["alphaMode"].string() == "BLEND" || (role == Role::Glass && base[3] < 0.999f && !ours);
         // MASK: cut out where the alpha is under the cutoff (alpha-cut spokes, grilles).
         const bool mask = ours ? (state.flags & scene::kAlphaTest) != 0 : !blend && mat["alphaMode"].string() == "MASK";
@@ -510,11 +520,11 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             if (uv) uv->read_float2(i, v.uv);
             if (col) {
                 float c[4] = {base[0], base[1], base[2], base[3]};
-                for (size_t k = 0; k < std::min<size_t>(col->comps, 4); ++k) c[k] *= col->get(i, k);
+                for (size_t k = 0; k < std::min<size_t>(col->comps, 4); ++k) c[k] *= k < 3 ? shown(col->get(i, k)) : col->get(i, k);
                 v.color = rgba8(c[0], c[1], c[2], c[3]);
                 if (lp) {
                     float w[3] = {1, 1, 1};
-                    for (size_t k = 0; k < std::min<size_t>(col->comps, 3); ++k) w[k] = col->get(i, k);
+                    for (size_t k = 0; k < std::min<size_t>(col->comps, 3); ++k) w[k] = shown(col->get(i, k));
                     part.plain[i] = rgba8(w[0], w[1], w[2], c[3]);
                 }
             } else {
@@ -563,20 +573,23 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (mat["doubleSided"].boolean()) p.flags |= scene::kDoubleSided;
         if (role == Role::Paint) p.flags |= scene::kTintable;
         if (role == Role::Glass) p.flags |= scene::kGlass;
-        // GT3-style fixed-function material: the base colour is in the vertex colours.
+        // GT3-style fixed-function material: the base colour is in the vertex colours, lit as the role's (GlbRoleLooks).
+        const GlbRoleLook& look = role == Role::Paint       ? opt.looks.paint
+                                  : role == Role::Glass     ? opt.looks.glass
+                                  : role == Role::Metal     ? opt.looks.metal
+                                  : role == Role::BrakeLamp ? opt.looks.brake_lamp
+                                  : role == Role::Lamp      ? opt.looks.lamp
+                                                            : opt.looks.plain;
         p.material.valid = true;
-        float spec = role == Role::Paint   ? 0.55f
-                     : role == Role::Glass ? 0.8f
-                     : role == Role::Metal ? 0.7f
-                                           : 0.15f + 0.4f * metallic * (1 - rough);
         for (int k = 0; k < 3; ++k) {
-            p.material.ambient[k] = 0.42f;
-            p.material.diffuse[k] = 0.72f;
-            p.material.specular[k] = spec;
-            p.material.emission[k] = role == Role::Lamp ? 0.6f : emissive[k];
+            p.material.ambient[k] = look.ambient;
+            p.material.diffuse[k] = look.diffuse;
+            p.material.specular[k] = look.specular;
+            // (the glTF's own emissive factor on a material whose role has no glow)
+            p.material.emission[k] = role == Role::BrakeLamp ? 0.0f : look.emission > 0 ? look.emission : emissive[k];
+            p.material.lamp_emission[k] = role == Role::BrakeLamp ? look.emission : 0.0f;
         }
-        if (role == Role::BrakeLamp) p.material.lamp_emission[0] = 1.2f, p.material.lamp_emission[1] = 0.25f;
-        p.material.shininess = role == Role::Paint ? 24 : role == Role::Glass || role == Role::Metal ? 48 : 8 + 40 * (1 - rough);
+        p.material.shininess = look.shininess;
         if (mat["extensions"].has("KHR_materials_unlit")) p.flags |= scene::kUnlit; // (vertex colours only)
         if (ours) { // the draw state as exported, exactly (the texture and the geometry are this file's)
             const u32 first_index = p.first_index, count = p.index_count;
@@ -614,18 +627,19 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
             for (int k = 0; k < 3; ++k) p.env_c0[k] = (*opt.reflection_rows)[0], p.env_c1[k] = (*opt.reflection_rows)[1];
         }
         // The reflection pass made for the material (paint, glass and metal, or any its settings give a weight), like
-        // GT3's car env-map packets: its weight and weight rows. (Not over a cut-out: the pass would fill its holes.)
-        const bool reflective = own && own->reflection ? *own->reflection > 0
-                                                       : role == Role::Paint || role == Role::Glass || role == Role::Metal;
-        const bool wants_env = opt.reflections && !explicit_env && reflective && !mask && p.index_count;
-        const float env_weight = own && own->reflection ? *own->reflection
-                                 : role == Role::Glass  ? 0.55f
-                                 : role == Role::Metal  ? 0.45f
-                                                        : 0.32f;
+        // GT3's car env-map packets: its weight and weight rows. As GT3's pass, it reflects as much as the surface under
+        // it is opaque (scene::Primitive::under_ref: the frame alpha the surface left, its texel alpha times vertex
+        // alpha): it binds the material's texture and keeps its vertex alpha. Over a cut-out, none where the texels
+        // fail the alpha test.
+        const bool reflective = own && own->reflection ? *own->reflection > 0 : look.reflection > 0;
+        const bool wants_env = opt.reflections && !explicit_env && reflective && p.index_count;
+        const float env_weight = own && own->reflection ? *own->reflection : look.reflection;
         scene::Primitive env_pass;
         env_pass.flags = scene::kAdditive | scene::kEnvironmentMap | scene::kUnlit | scene::kNoDepthWrite |
                          (role == Role::Glass ? scene::kGlass : 0u);
         env_pass.env_rows = true;
+        env_pass.texture = p.texture;
+        if (p.flags & scene::kAlphaTest) env_pass.under_ref = p.alpha_ref, env_pass.under_alpha = 0;
         const std::array<float, 2> rows = !own_rows && opt.reflection_rows ? *opt.reflection_rows : std::array<float, 2>{1.0f, 0.8f};
         for (int k = 0; k < 3; ++k) { // 1 - 0.8 cos: Fresnel-like
             env_pass.env_c0[k] = own && own->reflection_c0 ? (*own->reflection_c0)[size_t(k)] : rows[0];
@@ -651,11 +665,11 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         if (wants_env) {
             const u32 efirst = u32(env.vertices.size());
             const u32 vcount = u32(body.vertices.size()) - first;
-            const u32 env_col = rgba8(env_weight, env_weight, env_weight, 1);
+            const u32 env_col = rgba8(env_weight, env_weight, env_weight, 0);
             env.vertices.resize(efirst + vcount);
             for (u32 i = 0; i < vcount; ++i) {
                 scene::Vertex v = body.vertices[first + i];
-                v.color = env_col;
+                v.color = env_col | (v.color & 0xFF000000u);
                 env.vertices[efirst + i] = v;
             }
             scene::Primitive e = env_pass;
@@ -763,10 +777,11 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
                         for (u32 k = bp.first_index; k < bp.first_index + bp.index_count; ++k) {
                             const u32 sv = src_body.indices[k];
                             u32 ev = vremap[sv];
-                            if (ev == ~u32(0) || em.vertices[ev].color != col) {
+                            const u32 vcol = (col & 0x00FFFFFFu) | (src_body.vertices[sv].color & 0xFF000000u);
+                            if (ev == ~u32(0) || em.vertices[ev].color != vcol) {
                                 ev = u32(em.vertices.size());
                                 scene::Vertex v = src_body.vertices[sv];
-                                v.color = col;
+                                v.color = vcol;
                                 em.vertices.push_back(v);
                                 vremap[sv] = ev;
                             }
