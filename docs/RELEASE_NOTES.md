@@ -1,3 +1,56 @@
+# GT3 Revisited 0.9.6
+
+GT3 Revisited 0.9.6 adds H-pattern shifters and a clutch pedal, point-to-point races in mod events, automatic car detail, join links for online battles, and much lighter high-detail mod cars.
+
+As always, you need a disc image (`.iso` or `.chd`) made from your own copy of *Gran Turismo 3 A-Spec*, or of a *Gran Turismo Concept* release for Concept support.
+
+## New
+
+- H-pattern shifter: Gear 1 to 7 and Gear R race controls for a wheel's gated shifter or any buttons (Settings → Controls), in MT (#683, thanks @sxdot)
+- Clutch pedal: work the clutch yourself in MT, with where it starts to grip and where it is fully engaged on the pedal's travel (Settings → Controls) (#687, thanks @sxdot)
+- Expert mode: Grid shuffle, a random grid with you near the back, so identical cars no longer line up and race as a pack (#673, thanks @19WAS85)
+- Car detail in races (Settings → Display): Original (GT3's own rule, by the car's size on screen, the lens included), High (more cars keep their sharpest model while your device holds 60 fps, giving way to the dynamic resolution when frames are slow) or Full (#679, #680, #709, thanks @gtpdz)
+- Join links: `gt3r://join/<code>` opens Online battle and joins that session, from a browser or a chat; a game already running takes the link (#691, thanks @sxdot)
+- Sound (Settings → Audio): sample interpolation (PS2 Gaussian, Cubic or Sinc) and up to 256 voices (#694, thanks @sxdot)
+- Touch controls: a REAR button to look back (#715)
+
+## Mods
+
+- Mod events: point-to-point races from a start to a finish point instead of laps (`section = true`), and a Laps / Point to point row in the Event creator with both points on the course map (#713, thanks @sxdot)
+- Mod cars: lighting and reflection per material (`[material.<name>]`: specular, shininess, reflection and more) (#708, thanks @deepforestfish)
+- Mod cars: a body made in a 3D program (a plain glTF) looks like a disc car of the same color: its colors read as linear, and its lighting defaults measured from the disc's cars (#714)
+- Mod cars: ring lamps and tail lamps that glow in `[lamps]` (halo rings, side markers, LED running lights) (#705, thanks @sxdot)
+- Mod cars: a `.glb` body's own `LOD 0` / `LOD 1` / `LOD 2` levels, or simpler levels made as it loads (Settings → Display → Generate LODs for mod cars, off by default) (#695, thanks @keylimesoda)
+- High-detail mod cars load faster with about half the memory (#693, thanks @keylimesoda)
+- Texture compression (Settings → Display, off by default): large mod textures in a quarter of the memory (#696, thanks @keylimesoda)
+- A disc car exported as glTF (the car viewer, `gt3tool model --gltf`) loads back as the same car: its reflection passes, its windows and its ride height (#712)
+- How-tos: [Modding guide](https://github.com/matt-pulsipher/GT3-revisited/blob/master/docs/MODDING.md) (Levels of detail, Material settings, Lamps, Adding events)
+
+## Fixes
+
+- Expert mode: QUALIFY runs the race's whole field with more than five opponents, and your time sets your place on the grid (#684, thanks @Alejandro-Suarez-Rincon)
+- Dynamic resolution steps down on devices whose slow frames never wait for the GPU (an Adreno 650 tablet now holds 60 fps) (#690, thanks @gtpdz)
+- Scenery that swaps a far model for a near one no longer flickers (#704, thanks @gtpdz)
+- Billboards: softer edges on trackside foliage and spectators (#703, thanks @keylimesoda)
+- Controllers: a USB controller that glitches comes back, to the same player (#699)
+- A crash when the default sound output changed (Linux, PipeWire) (#672)
+- Android: the log names the sound device's setup, for audio reports (#677, thanks @JeffVc06)
+
+## Online
+
+0.9.6 plays online with 0.9.0 to 0.9.5. Players join hosts on their own version line (0.9.x with 0.9.x).
+
+## Downloads
+
+| Platform | File |
+|---|---|
+| Windows (x64) | `gt3r-windows-x64.zip` |
+| Windows PC VR (Quest Link, SteamVR) | `gt3r-windows-x64-vr.zip` |
+| macOS (Apple Silicon, macOS 12+) | `gt3r-macos-arm64.zip` |
+| Linux (x86_64, Vulkan or OpenGL ES) | `gt3r-linux-x86_64.tar.gz` |
+| Android (7.0+) | `gt3r-android.apk` |
+| Meta Quest | `gt3r-quest.apk` |
+
 # GT3 Revisited 0.9.5
 
 GT3 Revisited 0.9.5 lets you build GT3 courses: edit a course in Blender, turn it back into the game's own course file, and add it to the game as a mod. It also adds Expert mode with your own race rules, more responsive triggers, and a Discord Join button for online battles.

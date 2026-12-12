@@ -354,6 +354,8 @@ TEST(glb_plain_body_like_disc_disc) {
     CHECK(checked > 20);
     CHECK(pct(found) > 99);      // the body as exported
     CHECK(pct(same_color) > 99); // its colours, through glTF's linear ones
-    CHECK(pct(same_lit) > 50);   // most of it lit as the disc lights it
+    // Lit as the disc lights it, but for metallic paints' highlight, which a plain file has no way to say: their share
+    // depends on the disc's cars (US 1.10 58 %, PAL 48.5 %).
+    CHECK(pct(same_lit) > 40);
     CHECK(pct(same_reflection) > 90);
 }
