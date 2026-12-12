@@ -539,7 +539,11 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
   same picture. Frames that miss one after the other (two within a quarter of a second) halve the added detail at once; it comes
   back by steps after a second.
 - With dynamic resolution the added detail goes first when frames are slow, and the resolution rises once the cars need no more
-  or can have no more (`DetailBudget::for_resolution`).
+  or can have no more (`DetailBudget::for_resolution`). A second judged second still too slow after a cut takes all the added
+  detail away (not tried again for the same 15 s, doubling), so the resolution judges the frames: the cuts alone would keep a
+  little detail that costs next to nothing and hold the resolution behind it.
+  A race too slow at the game's own detail ends the quick growth of its first seconds at once (each of its seconds held the
+  resolution back, with no room to grow into).
 - The one-player race view only (`RaceScreen::plan_detail`). The mirror, a split screen, a headset, Super Sampled PS2, scripted
   runs and the race behind a menu keep the game's LODs. Photo mode and the video export draw every car at LOD 0 on any device
   and setting.
