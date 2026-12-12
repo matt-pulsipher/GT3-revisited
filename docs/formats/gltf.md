@@ -32,8 +32,9 @@ surfaces' colors (about a fifth of Trial Mountain's triangles), and the course r
   a position (x, y, z) is written (−x, y, −z), and a node matrix M as R M R with
   R = diag(−1, 1, −1). Reading back turns them again (exactly: only signs change).
 - Each mesh is a node, named as the mesh, with its transform as the node's matrix. Node
-  extras `gt3r`: `lod` (when not 0) and `node` (the GTM1 node a course's visibility lists name,
-  when it has one). With every level of detail exported, each level's nodes sit under a node
+  extras `gt3r`: `lod` (when not 0), `node` (the GTM1 node a course's visibility lists name,
+  when it has one) and `carWheel` (true on a car's wheel and tyre meshes, `wheel_*`: a mod
+  car's body leaves those nodes out, as the car draws its own wheels). With every level of detail exported, each level's nodes sit under a node
   "LOD n".
 - POSITION, TEXCOORD_0 and COLOR_0 for every vertex of the mesh; NORMAL as the model holds
   them (a vertex without a normal is (0, 0, 0); a mesh with none has no NORMAL). Every

@@ -473,7 +473,10 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         float texel_scale = 1;
         const bool ours = read_state(mat, state, &texel_scale);
         any_gt3r_extras |= ours;
-        int tex = pbr["baseColorTexture"].is_object() ? texture_for(pbr["baseColorTexture"]["index"].integer(), ours, texel_scale) : 0;
+        // (an exported material without a texture draws none, as it was: GT3's reflection passes bind theirs when drawn)
+        int tex = pbr["baseColorTexture"].is_object() ? texture_for(pbr["baseColorTexture"]["index"].integer(), ours, texel_scale)
+                  : ours                              ? -1
+                                                      : 0;
         float emissive[3] = {0, 0, 0};
         for (int k = 0; k < 3; ++k)
             if (mat["emissiveFactor"].size() == 3) emissive[k] = float(mat["emissiveFactor"][size_t(k)].number());
@@ -639,6 +642,7 @@ scene::Model load(ByteSpan d, const GlbOptions& opt, const std::string& name, st
         // (a course's color animation pictures are no surfaces; a moving part's chunks not shown at the start, scaled
         // to nothing, are left out: the moving parts load as they stand at the start)
         if (node["extras"]["gt3r"]["colorAnimations"].boolean()) return;
+        if (opt.car_body && node["extras"]["gt3r"]["carWheel"].boolean()) return; // (the car draws its own)
         if (node["scale"].size() == 3 && node["scale"][0].number(1) == 0 && node["scale"][1].number(1) == 0 &&
             node["scale"][2].number(1) == 0)
             return;
