@@ -337,12 +337,22 @@ TEST(point_to_point_section) {
                                                        cars[i].pos.y.host() - cars[j].pos.y.host()));
         }
         CHECK(closest > 2.5f);
-        run(f, 60 * 240);
+        // The screen's lap crossings: one per car, its finish, with its run's time (the start line on the way none).
+        int line_crossings = 0;
+        for (int k = 0; k < 60 * 240; ++k) {
+            run(f, 1);
+            for (const race::RaceField::CarCrossing& x : f.field->last_crossings())
+                if (x.crossing.line) {
+                    ++line_crossings;
+                    CHECK(x.crossing.lap == 0 && x.crossing.split_ms > 0);
+                }
+        }
+        CHECK(line_crossings == int(cars.size()) - 1);
         int finished = 0;
         for (size_t i = 1; i < cars.size(); ++i)
             if (cars[i].finished != 0) {
                 ++finished;
-                CHECK(cars[i].x530 > 0);
+                CHECK(cars[i].x530 > 0 && f.field->opponent_lap_count(int(i) - 1) == 2);
             }
         std::printf("  section %.2f..%.2f: %d of %zu CPU cars finished\n", double(s.start), double(s.finish), finished,
                     cars.size() - 1);

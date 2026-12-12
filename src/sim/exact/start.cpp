@@ -569,7 +569,6 @@ void v080_road_span(const StartRace& race, F x, F y, F z, F h, s32 hint, u8 road
 }
 } // namespace
 
-
 bool v080_made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
     const AiCourse& k = *race.ai;
     const int l = k.resolve(6);
