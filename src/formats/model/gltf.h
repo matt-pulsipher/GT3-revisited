@@ -14,10 +14,13 @@
 // A material with export_glb's draw state (its "gt3r" extras, docs/formats/gltf.md) is drawn with that state
 // exactly; KHR_materials_unlit makes a primitive unlit (vertex colours only).
 //
+// A material without that state is lit as its role's (GlbRoleLooks), and its colours (base colour factor, vertex
+// colours, emissive factor) are glTF's linear ones, shown sRGB-encoded as a 3D program shows them.
+//
 // Materials are recognised by name (case-insensitive substring):
 //   paint, body        car paint: takes the chosen paint colour, reflective
 //   glass, window      tinted glass (alpha blended when its alpha < 1), reflective
-//   chrome, metal      its base colour, shiny and reflective (not where cut out)
+//   chrome, metal      its base colour, reflective (not where cut out)
 //   brake, tail        rear lamps: light up while braking
 //   head, lamp, light  lamps: self-lit
 //   anything else      lit with its base colour (trim, tyres, grille...)
@@ -64,6 +67,30 @@ int parse_glb_material_key(GlbMaterialSettings& s, const std::string& key, const
 // The settings for a material name: the entry with the longest name contained in it (ignoring case), or null.
 const GlbMaterialSettings* glb_material_settings(const std::vector<GlbMaterialSettings>& all, const std::string& material);
 
+// How a material that holds no draw state of its own (no "gt3r" extras: a model made in a 3D program) is lit and
+// reflects, by the role its name gives it (above). Its base colour is weighted as a car model of the game's own
+// weights its colours: lit colour = emission + ambient x the light's ambient + diffuse x the lights' diffuse x
+// max(N.L, 0) + specular x their specular x max(N.H, 0)^(shininess's exponent) (scene::Material).
+struct GlbRoleLook {
+    float ambient = 1, diffuse = 1, specular = 0, shininess = 0;
+    float emission = 0;   // a glow of its own; on brake lamps, while braking (scene::Material::lamp_emission)
+    float reflection = 0; // the weight of the reflection pass made over it (0..1; 0: none)
+};
+// The defaults are Gran Turismo 3's own cars (US 1.10, all 242 car models, each paint's set of materials: the test
+// glb_body_role_looks_disc measures them): ambient 1, diffuse 1 and no highlight is the most common state of every
+// kind of surface, the painted body (the triangles under a reflection pass), the windows, the reflective rims and
+// the rest of the body; the paint's and the windows' reflection passes are at full weight (vertex colour 255), the
+// rims' at 153 / 255; the lamps' materials that glow have an emission of 1, as the brake lamps' (their lamp
+// emission). Gran Turismo 4 Revisited gives its own game's.
+struct GlbRoleLooks {
+    GlbRoleLook paint{1, 1, 0, 0, 0, 1};
+    GlbRoleLook glass{1, 1, 0, 0, 0, 1};
+    GlbRoleLook metal{1, 1, 0, 0, 0, 153.0f / 255.0f};
+    GlbRoleLook brake_lamp{1, 1, 0, 0, 1, 0};
+    GlbRoleLook lamp{1, 1, 0, 0, 1, 0};
+    GlbRoleLook plain{1, 1, 0, 0, 0, 0};
+};
+
 struct GlbOptions {
     std::optional<std::array<float, 3>> paint; // replaces the paint materials' colour (0..1)
     bool reflections = true;                   // environment-map passes on paint and glass
@@ -82,6 +109,8 @@ struct GlbOptions {
     bool car_body = false;
     // Lighting and reflections set per material by name (GlbMaterialSettings).
     std::vector<GlbMaterialSettings> materials;
+    // How the materials without draw state of their own are lit and reflect, by role (under `materials`).
+    GlbRoleLooks looks;
     // The weight rows (c0, c1) of every reflection pass whose material settings give none: the passes the loader makes
     // (default 1, 0.8) and those the file holds. Gran Turismo 4 Revisited gives (1, 0), the rows its course's factors
     // replace, as Gran Turismo 4 weighs a car's reflections; a material's own rows stay, like a draw's own factors.

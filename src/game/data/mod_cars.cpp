@@ -399,7 +399,11 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
                 if (name.empty()) return fail("[" + sec.name + "]: give a material name ([material.paint])");
                 auto it = std::find_if(d.materials.begin(), d.materials.end(),
                                        [&](const GlbMaterialSettings& m) { return to_lower(m.name) == to_lower(name); });
-                if (it == d.materials.end()) it = d.materials.insert(d.materials.end(), GlbMaterialSettings{name});
+                if (it == d.materials.end()) {
+                    GlbMaterialSettings m;
+                    m.name = name;
+                    it = d.materials.insert(d.materials.end(), m);
+                }
                 std::string e;
                 const int r = parse_glb_material_key(*it, key, v, &e);
                 if (r < 0) return fail("[" + sec.name + "] " + e);

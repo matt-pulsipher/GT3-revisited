@@ -121,8 +121,13 @@ A material without `gt3r` extras (a model made in a 3D program, or saved without
 properties) loads with glTF's meaning: BLEND blended without depth writes, MASK cut out at
 `alphaCutoff` (0.5 when absent), `doubleSided`, `KHR_materials_unlit`. load_glb (mod cars,
 wheels, course scenery) also gives car materials their lighting by name, as docs/MODDING.md
-"Car models" lists, and makes reflection passes for paint, glass and metal unless the file
-has environment passes of its own.
+"Car models" lists (the values the disc's own cars most often have for each kind of surface:
+formats/model/gltf.h GlbRoleLooks), and makes reflection passes for paint, glass and metal unless
+the file has environment passes of its own. As GT3's, a pass reflects as much as the surface under
+it is opaque: it binds the surface's texture and keeps its vertex alpha, and over a MASK material
+it leaves out the texels under the cutoff. The colours of such a material (base colour factor,
+COLOR_0, emissive factor) are glTF's linear ones and load sRGB-encoded, the colours a 3D program
+shows; a file the game exported keeps its colours' bytes as they are.
 
 ## Courses
 
