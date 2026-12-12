@@ -26,11 +26,15 @@ public:
     // The nodes drawn whole: the list's nodes at full weight, in the list's order; null = every
     // node.
     const std::vector<u16>* solid() const { return all_ ? nullptr : &solid_; }
-    // The nodes being faded in or out in fifteen groups by weight (1/16 .. 15/16, some empty):
-    // the list's ones in its order, then the leaving ones in the order they left.
+    // The nodes being faded in or out in groups by weight (1/16 .. 15/16, some empty): fifteen of the
+    // list's ones in its order, then fifteen of the leaving ones in the order they left. A leaving
+    // group's dither is the other end of the joining one's (DrawItem::fade_leaving): a list that
+    // swaps a far model of a building for a near one (Tsukuba's filling station past the start line)
+    // cross-fades them with every pixel of the building drawn by one or the other.
     static constexpr int kLevels = 16;
     struct Group {
         float weight = 0;
+        bool leaving = false;
         std::vector<u16> nodes;
     };
     const std::vector<Group>& faded() const { return faded_; }

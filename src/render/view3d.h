@@ -458,6 +458,10 @@ struct DrawItem {
     // passes keep their depth, blended ones their blend): course nodes fading in or out as a
     // view's visibility list changes (race::SceneryFade); the ghost car (presentation §G11).
     float fade = 1.0f;
+    // fade's share drawn from the pixels the same share fading in leaves (the other end of the dither): a node
+    // fading out of a visibility list and one fading in at the same time (a far and a near model of the same
+    // building swapped between two lists) cover every pixel between them, not the same ones.
+    bool fade_leaving = false;
     // With MSAA (and sample masks: not OpenGL ES): instead of fade's dither, the item writes half of each pixel's
     // samples, 1 the even ones, 2 the odd ones (model.frag's HALF_SAMPLES variant), depth test and writes kept: the
     // ghost car, as GT3's every other row (presentation §G11). 0: off.

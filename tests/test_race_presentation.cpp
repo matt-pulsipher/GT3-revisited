@@ -1693,13 +1693,19 @@ TEST(hud_top_blocks_beside_touch_controls) {
 
 // The scenery's fades between visibility lists (race::SceneryFade): the first frame, a camera cut
 // and the first list after none switch at once; a node that joins fades in over kSeconds and one
-// that leaves fades out, in groups of 1/16 steps; the list's order is kept; no list = every node.
+// that leaves fades out, in groups of 1/16 steps, the leaving ones in groups of their own (drawn on
+// the dither's other end, DrawItem::fade_leaving); the list's order is kept; no list = every node.
 TEST(race_scenery_fade) {
     using race::SceneryFade;
     auto weight = [](const SceneryFade& f, u16 n) {
         for (const SceneryFade::Group& g : f.faded())
             if (std::find(g.nodes.begin(), g.nodes.end(), n) != g.nodes.end()) return g.weight;
         return 0.0f;
+    };
+    auto leaving = [](const SceneryFade& f, u16 n) {
+        for (const SceneryFade::Group& g : f.faded())
+            if (std::find(g.nodes.begin(), g.nodes.end(), n) != g.nodes.end()) return g.leaving;
+        return false;
     };
     auto settled = [](const SceneryFade& f) {
         for (const SceneryFade::Group& g : f.faded())
@@ -1715,6 +1721,7 @@ TEST(race_scenery_fade) {
     CHECK((*f.solid() == std::vector<u16>{2, 5}));
     CHECK(weight(f, 7) == 3.0f / SceneryFade::kLevels);  // 1/6 of the way in
     CHECK(weight(f, 9) == 13.0f / SceneryFade::kLevels); // 1/6 of the way out
+    CHECK(!leaving(f, 7) && leaving(f, 9));
     f.update(&a, {2, 0, 0}, step); // back: 9 rejoins at its weight, 7 leaves again
     CHECK(*f.solid() == a && settled(f));
     f.update(&b, {3, 0, 0}, step);
