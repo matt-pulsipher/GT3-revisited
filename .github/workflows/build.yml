@@ -25,8 +25,7 @@ on:
 
 # A pull request's newer run, or its merge or close, cancels its run still in progress. Other runs
 # (master's push runs, tags, the nightly, manual runs) are never cancelled: a release's tag reads its
-# commit's push run (job `checked`), and the nightly takes the newest master commit whose push run
-# passed.
+# commit's push run (job `checked`).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
@@ -51,8 +50,8 @@ concurrency:
 # docs/RELEASE_NOTES.md as its notes (tools/release/release-notes.sh); review it, then publish.
 #
 # Nightly builds (docs/dev/RELEASE.md "Nightly builds"): the schedule (or a manual run with
-# nightly) packages the newest master commit whose push run passed, unless the nightly already
-# holds it, as version x.y.z-nightly.YYYYMMDD, and job `nightly-release` replaces the files of
+# nightly) packages master's newest commit whenever anything merged since the nightly before (its
+# push run's result is not waited for), as version x.y.z-nightly.YYYYMMDD, and job `nightly-release` replaces the files of
 # the prerelease `nightly` (its tag moved to that commit) once every package is built. A
 # prerelease is never .../releases/latest, so released games are never told about a nightly.
 #
@@ -176,10 +175,11 @@ jobs:
 
   # The nightly's commit and version. One nightly a day: a scheduled run does nothing when an earlier
   # one today passed or is still going; one still going after 75 minutes is stuck, so it is
-  # cancelled and this run builds instead. The commit: the newest master commit whose push run of
-  # this workflow passed (its tests ran there) by 08:00 UTC today, whenever the run starts, so a
-  # nightly's date says what it holds (a manual run: by now); nothing to build when the nightly
-  # already holds it. The
+  # cancelled and this run builds instead. The commit: master's newest as of 08:00 UTC today,
+  # whatever its push run's result (a stuck or failed check never holds the nightly back), whenever
+  # the run starts, so a nightly's date says what it holds (a manual run: by now); nothing to build
+  # when the nightly already holds it, so a nightly is made whenever something merged since the
+  # last one. The
   # version: CMakeLists.txt's x.y.z, with the patch + 1 once vx.y.z is tagged (a nightly comes
   # before the next release: after 0.9.2, 0.9.3-nightly.20261201), and the suffix
   # -nightly.YYYYMMDD (UTC). The relay compares x.y.z only, so the release that passes it tells the
@@ -190,7 +190,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      actions: write      # the master runs' results; cancel a stuck earlier nightly run
+      actions: write      # today's earlier nightly runs; cancel a stuck one
     outputs:
       build: ${{ steps.pick.outputs.build }}
       sha: ${{ steps.pick.outputs.sha }}
@@ -223,9 +223,8 @@ jobs:
           else
             cutoff=$(date -u +%FT%TZ)
           fi
-          sha=$(gh run list --workflow build.yml --branch master --event push --status success --limit 100 --json headSha,updatedAt \
-                --jq "[.[] | select(.updatedAt <= \"$cutoff\")][0].headSha // empty")
-          [ -n "$sha" ] || { echo "::error::no master commit's push run passed by $cutoff"; exit 1; }
+          sha=$(gh api "repos/$GH_REPO/commits?sha=master&until=$cutoff&per_page=1" --jq '.[0].sha // empty')
+          [ -n "$sha" ] || { echo "::error::no master commit by $cutoff"; exit 1; }
           have=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null || true)
           [ "$sha" = "$have" ] && nothing "the nightly already holds $sha: nothing to build"
           base=$(gh api "repos/$GH_REPO/contents/CMakeLists.txt?ref=$sha" -H 'Accept: application/vnd.github.raw' |

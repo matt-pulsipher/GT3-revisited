@@ -57,10 +57,11 @@ packages `master` for testers, as the prerelease **nightly**
   (about 15 minutes); the later ones do nothing, unless it failed, when they try again. A run
   still going after 75 minutes is stuck: the next start cancels it and builds instead. The
   package jobs stop after 60 minutes.
-- **Which commit.** The newest `master` commit whose push run of the workflow passed (its
-  tests ran there; the nightly run builds packages only) by 08:00 UTC that day, whenever the
-  run starts, so nightly.YYYYMMDD is master as of 08:00 UTC that day (a manual run: master as
-  of its start). A day when the nightly already holds that commit builds nothing.
+- **Which commit.** `master`'s newest commit as of 08:00 UTC that day, whether or not its
+  push run has passed (the nightly run builds packages only; its tests run in the push run),
+  whenever the run starts, so nightly.YYYYMMDD is master as of 08:00 UTC that day (a manual run: master as
+  of its start). A nightly is made whenever something merged since the last one; a day when
+  the nightly already holds that commit builds nothing.
 - **Failures.** A failed nightly opens the issue "Nightly build failed" (or comments on it);
   the next nightly made closes it.
 - **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged,
