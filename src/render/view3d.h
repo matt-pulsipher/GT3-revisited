@@ -196,6 +196,17 @@ struct DrawOptions {
         bool on = false, pyramid = false;
         float f_number = 10, focal_mm = 35, focus = 10, far = 1000;
     } dof;
+    // Off-screen particles: the DrawItem::late items (the tyre smoke, the dust, the spray) drawn
+    // into pictures 1 / `offscreen_particles` of the view's size, tested against that size's own
+    // depth of the scene, then laid over the view where the late items go (draw: the scene times
+    // their transmittance plus their colour, blurred where an object cuts them: encode_osp_composite).
+    // 0: drawn straight into the view (GT3's
+    // way); 1, 2 or 4: off screen at that division. -1: the GT3R_OFFSCREEN_PARTICLES environment
+    // variable's value, else 0. Not on OpenGL ES.
+    int offscreen_particles = -1;
+    // >= 0: no late item reaches farther than this from the eye (metres). The off-screen particles' depth then leaves
+    // out each mesh lying wholly beyond it: nothing there can hide them. < 0: unknown, every mesh drawn.
+    float offscreen_far = -1;
     // --- The passes between the 3D scene and the grade, and the vignette (GT3's frame order,
     // presentation §L6): the heat haze lenses, the DrawItem::late items (the tyre smoke), the
     // overlay; then the grade above, the vignette, the dissolve and the trail.
@@ -441,6 +452,10 @@ struct DrawItem {
     // against the scene like them: what lies in front of it (the body, another car, the tyre's
     // sidewall) stays out of the filter.
     bool spin_mask_shape = false;
+    // The off-screen particles' depth (DrawOptions::offscreen_particles): 0 drawn there as everywhere; 1 drawn only there
+    // (a stand-in for an item drawn in a way it cannot use, e.g. a race wheel for a spinning showroom wheel's turned
+    // copies); 2 never drawn there.
+    u8 offscreen_depth = 0;
     // Not fogged (a GS pass without FGE: the brake rotor's glow).
     bool no_fog = false;
     // GT3's cars pass (DrawOptions::far_clip): the model is dropped whole once any of it reaches
@@ -638,6 +653,11 @@ private:
         float threshold = 0;                         // > 0: every tap less it, held to 0 (DrawOptions::glow)
         float gain[3] = {1, 1, 1};                   // the result times these
         bool additive = false;                       // added to the target (at alpha) instead of laid over it
+        bool multiply = false;                       // the target times the result (PipelineKey::offscreen 4)
+        // > 0 (the off-screen particles' outlines): the taps' blur only where the steps of guide's opacity and of src's
+        // brightness reach this per texel, in full from twice it; the plain sample elsewhere (model.frag's dof_sample).
+        float edges = 0;
+        SDL_GPUTexture* guide = nullptr;
     };
     // `accum`: into the accumulation target (PipelineKey::accum).
     // `mask` (spin_resolve): a picture-sized mask, black where the taps count (white: left out),
@@ -703,6 +723,19 @@ private:
     DofLevel haze_low_;
     DofLevel glow_; // DrawOptions::glow's picture
     bool haze_low_valid_ = false;
+    // Off-screen particles (DrawOptions::offscreen_particles): the particles' colour (from black) and transmittance
+    // (from white) and the scene's depth, each 1 / osp_div_ of the targets' size; the passes into them
+    // (encode_offscreen_particles) before the scene's, laid over the view where the late items go (osp_ready_).
+    SDL_GPUTexture *osp_color_ = nullptr, *osp_through_ = nullptr, *osp_depth_ = nullptr;
+    int osp_w_ = 0, osp_h_ = 0, osp_div_ = 0;
+    int osp_pass_ = 0; // encode's off-screen pass (PipelineKey::offscreen 1-3), 0 the view's own
+    bool osp_ready_ = false;
+    static int offscreen_division(const DrawOptions& o);
+    bool ensure_osp(int div);
+    void release_osp();
+    bool encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                                    const std::vector<DrawItem>& items, const DrawOptions& opt);
+    void encode_osp_composite(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass);
     bool ensure_dof_texture(DofLevel& l, int w, int h);
     SDL_GPUTexture* dof_ = nullptr;
     void release_dof_levels();

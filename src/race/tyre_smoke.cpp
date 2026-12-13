@@ -119,6 +119,13 @@ size_t TyreSmoke::live() const {
     return size_t(std::count_if(puffs_.begin(), puffs_.end(), [](const Puff& p) { return p.live; }));
 }
 
+float TyreSmoke::farthest(const render::Vec3& eye) const {
+    float far = 0;
+    for (const Puff& p : puffs_)
+        if (p.live) far = std::max(far, render::length(p.pos - eye) + 2.0f * p.size); // (a margin past sqrt 2)
+    return far;
+}
+
 void TyreSmoke::emit(const render::Vec3& contact, int surface_index, float intensity, float sun, bool right_side) {
     if (!gpu_ || intensity <= 0.001f) return;
     int c = class_of(surface_index);
