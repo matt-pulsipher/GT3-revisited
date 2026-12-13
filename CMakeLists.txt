@@ -18,9 +18,12 @@ if(IOS)
   # The warnings are the flags below, as on every platform, not Xcode's iOS defaults on top
   # (-Wshorten-64-to-32).
   set(CMAKE_XCODE_ATTRIBUTE_GCC_WARN_64_TO_32_BIT_CONVERSION NO)
-  # libtool notes every file that compiles to nothing without its option (src/xr without
+  # Xcode's libtool notes every file that compiles to nothing without its option (src/xr without
   # GT3R_XR, SDL's other platforms); the static libraries pass this (gt3r_engine, SDL3-static).
-  set(GT3R_LIBTOOL_QUIET -no_warning_for_no_symbols)
+  # Other generators archive with ar, which has no such option.
+  if(CMAKE_GENERATOR STREQUAL "Xcode")
+    set(GT3R_LIBTOOL_QUIET -no_warning_for_no_symbols)
+  endif()
 endif()
 
 include(cmake/Dependencies.cmake)
