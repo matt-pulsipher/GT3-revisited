@@ -49,10 +49,15 @@ Android and release packaging) are in [README](README.md#building),
 ## Tests
 
 ```bash
-ctest --test-dir build                                   # unit tests, no game data
-GT3R_DISC="/path/to/image.iso" ./build/gt3r_tests        # also the disc tests
-GT3R_DISC="/path/to/image.iso" ./build/gt3r_tests ai_    # tests whose name contains "ai_"
+ctest --test-dir build                                         # unit tests, no game data
+GT3R_DISC="/path/to/image.iso" ./build/gt3r_tests -j auto      # also the disc tests, in parallel
+GT3R_DISC="/path/to/image.iso" ./build/gt3r_tests ai_ race_    # tests whose name contains "ai_" or "race_"
+./build/gt3r_tests --list net_                                 # the names those would run
 ```
+
+`-j N` (`-j auto`: one per processor) runs the tests in N processes at a time, each on a batch of them, and prints a
+batch's lines as it ends (so not in the usual order), then the summary of the whole run. `--shard K/N` runs only every
+N-th of the chosen tests from the K-th, to split a run between machines.
 
 - The **unit tests** need no game data and run in CI on Linux, Windows and
   macOS. Some build small worlds in the disc's formats from invented values
