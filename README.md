@@ -152,6 +152,12 @@ certificate, so the first launch needs one extra step:
   Wheels, pads and VR controllers all drive, and the window shows what the headset
   shows. Bind **Recenter view** to a wheel button in **Settings → Controls**, or
   press F9. Details: [VR](docs/dev/VR.md).
+- **Steam Frame and other arm64 Linux** (headsets, and arm64 computers such as a
+  Raspberry Pi or an ARM laptop): download `gt3r-linux-arm64-vr.AppImage`, make it
+  executable (Properties → Permissions, or `chmod +x`) and open it. In a headset it
+  plays in VR; with no headset it opens in its window like the other packages. If it
+  doesn't start, run it with `--appimage-extract-and-run`. Choose the disc on the
+  game's own folder page, which also lists memory cards and USB drives.
 - **iPhone and iPad** (iOS 16 or later): there is no package, because an iOS
   app has to be signed for the device it runs on. Build it on a Mac and install
   it with Xcode and your own Apple ID; a free account is enough
@@ -164,7 +170,8 @@ Direct links to the newest release, always the same:
 [gt3r-linux-x86_64.tar.gz](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-linux-x86_64.tar.gz),
 [gt3r-android.apk](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-android.apk),
 [gt3r-quest.apk](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-quest.apk),
-[gt3r-windows-x64-vr.zip](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-windows-x64-vr.zip).
+[gt3r-windows-x64-vr.zip](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-windows-x64-vr.zip),
+[gt3r-linux-arm64-vr.AppImage](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-linux-arm64-vr.AppImage).
 The game's **Download update** uses them.
 
 **Nightly builds**: the [nightly](../../releases/tag/nightly) prerelease holds

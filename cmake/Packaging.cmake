@@ -112,6 +112,10 @@ elseif(WIN32)
 else()
   include(GNUInstallDirs)
   install(TARGETS gt3r ${_tools} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  if(GT3R_OPENXR_LOADER) # VR builds (cmake/Dependencies.cmake): bin/gt3r's run path is ../lib
+    install(FILES ${GT3R_OPENXR_LOADER} DESTINATION lib RENAME libopenxr_loader.so.1)
+    install(FILES ${CMAKE_SOURCE_DIR}/third_party/openxr/LICENSE DESTINATION lib RENAME LICENSE-OpenXR.txt)
+  endif()
   install(FILES ${GT3R_PACKAGING_DIR}/gt3r.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES ${GT3R_PACKAGING_DIR}/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/1024x1024/apps
           RENAME gt3r.png)

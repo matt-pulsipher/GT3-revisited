@@ -3538,7 +3538,8 @@ TEST(net_release_asset_per_platform) {
     CHECK(net::release_asset(P::MacOS, A::X64).empty()); // no Intel package
     CHECK(net::release_asset(P::MacOS, A::Other).empty());
     CHECK(net::release_asset(P::Linux, A::X64) == "gt3r-linux-x86_64.tar.gz");
-    CHECK(net::release_asset(P::Linux, A::Arm64).empty());
+    CHECK(net::release_asset(P::Linux, A::Arm64).empty()); // no flat arm64 package
+    CHECK(net::release_asset(P::Linux, A::Arm64, true) == "gt3r-linux-arm64-vr.AppImage"); // the VR build (flat too)
     CHECK(net::release_asset(P::Linux, A::Other).empty());
     CHECK(net::release_asset(P::Android, A::Arm64) == "gt3r-android.apk");
     CHECK(net::release_asset(P::Android, A::X64) == "gt3r-android.apk"); // one APK for both ABIs
@@ -3557,6 +3558,8 @@ TEST(net_release_asset_per_platform) {
 #endif
 #elif defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
     CHECK(net::this_release_asset() == "gt3r-linux-x86_64.tar.gz");
+#elif defined(__linux__) && !defined(__ANDROID__) && defined(__aarch64__) && GT3R_XR
+    CHECK(net::this_release_asset() == "gt3r-linux-arm64-vr.AppImage");
 #endif
 }
 

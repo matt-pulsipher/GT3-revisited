@@ -178,10 +178,14 @@ if(WIN32 AND GT3R_ANGLE_DIR)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${GT3R_ANGLE_FILES} $<TARGET_FILE_DIR:gt3r>)
 endif()
 
-# Windows VR builds: the OpenXR loader next to gt3r.exe (cmake/Dependencies.cmake).
-if(GT3R_OPENXR_LOADER)
+# VR builds' OpenXR loader (cmake/Dependencies.cmake). Windows: next to gt3r.exe. Linux: in the
+# package's lib/ (cmake/Packaging.cmake), found by the run path; a build runs with the one it built.
+if(GT3R_OPENXR_LOADER AND WIN32)
   add_custom_command(TARGET gt3r POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${GT3R_OPENXR_LOADER} $<TARGET_FILE_DIR:gt3r>)
+elseif(GT3R_OPENXR_LOADER)
+  add_dependencies(gt3r openxr_loader_build)
+  set_target_properties(gt3r PROPERTIES BUILD_RPATH "${GT3R_OPENXR_LOADER_DIR}" INSTALL_RPATH "$ORIGIN/../lib")
 endif()
 
 # UI fonts compiled into the executable, rasterised at runtime with stb_truetype

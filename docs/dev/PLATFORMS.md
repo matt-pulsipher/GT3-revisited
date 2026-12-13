@@ -355,7 +355,8 @@ Verified locally: the macOS package (self-contained: `otool -L` shows only
 system frameworks; the bundle launches, `plutil -lint` OK); the Linux tarball
 and the Windows zip from a MinGW cross build in Docker (see below for what
 they contain). Released packages are the CI jobs' (the Windows zip there is
-MSVC-built); an AppImage is not made.
+MSVC-built). The Linux arm64 package is an AppImage (`tools/release/appimage.sh`, CI's
+`linux-arm64-vr` row; [VR](VR.md#building)).
 
 ## Windows / MSVC review
 
