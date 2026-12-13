@@ -514,12 +514,43 @@ Where the car is sold:
 ```ini
 [maker]
 name = TESLA                   ; matches the cars' [car] maker
-region = us                    ; jp, us, gr, fr, it, uk, bel or aus
+country = US                   ; or region = us (jp, us, gr, fr, it, uk, bel or aus)
 description = ...              ; the region page's scrolling text
 icon = images/tesla_icon.png             ; 51x27 strip button
 background = images/tesla_background.png ; 640x448 backdrop
 logo = images/tesla_logo.png             ; 475x190 logo (transparent; default: the name)
 ```
+
+The file's name is the maker's key: letters, digits and `_`, up to 40 characters
+(`tesla.ini`). The place is a `country` code or a `region` of the dealer map; with
+both, the country is used. The codes and the region page each one is on:
+
+| `country` | `region` | | `country` | `region` |
+|---|---|---|---|---|
+| `JP` | `jp` | | `GB` | `uk` |
+| `US` | `us` | | `BE` | `bel` |
+| `DE` | `gr` | | `AU` | `aus` |
+| `FR` | `fr` | | `KR`, `NL`, `SE`, `ES` | none: the maker is not loaded |
+| `IT` | `it` | | | |
+
+The same file works in GT4 Revisited, which reads `name`, `country` (or `region`),
+`description`, `icon` and `logo`, at its own picture sizes: the country page's button
+128 x 84 and the dealer page's logo 378 x 135 (its PLAYING.md, "Mod makers"); it does
+not use `background`.
+
+The Mods screen lists each mod's makers: the page each dealer is on, or why the file
+did not load, and under it what in the file is not used:
+
+- a key or section a maker file does not have (the maker still loads);
+- a key given twice (the first value is used);
+- a `region` and a `country` that name different places (the country is used);
+- `kind = tuner`: GT3 has no tuners' hall, so the maker gets an ordinary dealer
+  ("GT3 has no tuners' hall: an ordinary dealer"); without a country or region it
+  is not loaded ("GT3 has no tuners' hall");
+- `shop`: not used in GT3.
+
+A country GT3 has no page for ("GT3 has no page for KR"), a code that is no country
+or region, and a file without a `name` load nothing.
 
 A `maker` that neither the disc nor any enabled mod's `makers/*.ini` knows (a
 typo, or a maker whose mod is off) leaves the car its donor's maker: it is sold

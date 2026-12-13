@@ -17,16 +17,6 @@ namespace gt3r::race {
 
 namespace {
 
-// Value text without a trailing " ; comment" / " # comment" (a value may start with '#').
-std::string value_text(std::string_view v) {
-    for (size_t i = 1; i < v.size(); ++i)
-        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
-            v = v.substr(0, i);
-            break;
-        }
-    return std::string(trim(v));
-}
-
 constexpr size_t kMaxText = 64; // a name or author, in bytes
 
 } // namespace
@@ -61,7 +51,7 @@ std::optional<CustomPaint> parse_custom_paint(std::string_view ini_text, std::st
     bool has_rgb = false;
     for (const auto& [key_raw, val_raw] : ini.find("livery") ? ini.find("livery")->entries
                                                               : std::vector<std::pair<std::string, std::string>>{}) {
-        const std::string key = to_lower(key_raw), v = value_text(val_raw);
+        const std::string key = to_lower(key_raw), v = ini_value_text(val_raw);
         if (key == "name") p.name = v.substr(0, kMaxText);
         else if (key == "author") p.author = v.substr(0, kMaxText);
         else if (key == "model") p.model = to_lower(v);

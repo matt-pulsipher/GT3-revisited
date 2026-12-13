@@ -772,6 +772,10 @@ private:
                                : "For " + discs_text(mod) + (mod.for_disc ? "" : " (not this disc)"),
              mod.for_disc ? colors::kDim : colors::kBad);
         line("Folder: mods/" + mod.id, colors::kDim);
+        if (!mod.makers.empty()) {
+            y += 5;
+            render_makers(app, ui, mod, x, w, y, bottom);
+        }
         if (!mod.cars.empty()) {
             y += 5;
             render_cars(app, ui, mod, x, w, y, bottom);
@@ -783,20 +787,60 @@ private:
         ui.button(lay_.remove, "Remove", false, pressed(Target::Remove));
     }
 
+    // The database with the mods' cars and makers, loaded once per mod set.
+    void load_cars(App& app) {
+        if (cars_loaded_) return;
+        cars_loaded_ = true;
+        db_ok_ = db_.load(*app.vfs());
+        dealer_warnings_.clear();
+        if (db_ok_ && !db_.mod_cars().empty())
+            if (std::optional<Bytes> mb = app.vfs()->read("menu/gt_mode.mbl")) try {
+                    dealer_warnings_ = game::mod_car_dealer_warnings(db_, menu::MblFile::parse(*mb));
+                } catch (const std::exception& e) {
+                    LOG_INFO("mods: menu/gt_mode.mbl: %s", e.what());
+                }
+    }
+
+    // The mod's makers (mods/<id>/makers/*.ini): the region page each dealer is on, or why the
+    // file did not load, and what in it is not used.
+    void render_makers(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y, float bottom) {
+        load_cars(app);
+        if (y + Ui::kChar > bottom) return;
+        ui.text(x, y, mod.active() ? "Makers" : "Makers (the mod is off)", colors::kText);
+        y += 12;
+        for (const std::string& file : mod.makers) {
+            if (y + Ui::kChar > bottom) break;
+            const std::string base = file.substr(file.find_last_of('/') + 1);
+            std::string err;
+            for (const std::string& e : db_.mod_car_errors())
+                if (e.rfind(file + ": ", 0) == 0) err = e.substr(file.size() + 2);
+            const data::ModMaker* maker = nullptr;
+            for (const data::ModMaker& m : db_.mod_makers())
+                if (m.file == file) maker = &m;
+            std::string text = base;
+            Color c = colors::kDim;
+            if (db_ok_ && maker) {
+                text = text::game_text_to_utf8(maker->name, nullptr) + ": a dealer on the " + maker->region + " page", c = colors::kGood;
+            } else if (db_ok_ && !err.empty()) {
+                text = base + ": " + err, c = colors::kBad;
+            } else if (db_ok_ && mod.active()) {
+                text = base + ": replaced by another mod";
+            }
+            ui.text(x + 8, y, Ui::clip(text, w - 8), c);
+            y += 11;
+            if (!db_ok_) continue;
+            for (const std::string& wn : db_.mod_car_warnings()) {
+                if (wn.rfind(file + ": ", 0) != 0 || y + Ui::kChar > bottom) continue;
+                ui.text(x + 16, y, Ui::clip(wn.substr(file.size() + 2), w - 16), colors::kAccent);
+                y += 11;
+            }
+        }
+    }
+
     // The mod's cars (mods/<id>/cars/*.ini): what loaded, and why the others did not. The
     // database is reloaded whenever the mod set changes.
     void render_cars(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y, float bottom) {
-        if (!cars_loaded_) {
-            cars_loaded_ = true;
-            db_ok_ = db_.load(*app.vfs());
-            dealer_warnings_.clear();
-            if (db_ok_ && !db_.mod_cars().empty())
-                if (std::optional<Bytes> mb = app.vfs()->read("menu/gt_mode.mbl")) try {
-                        dealer_warnings_ = game::mod_car_dealer_warnings(db_, menu::MblFile::parse(*mb));
-                    } catch (const std::exception& e) {
-                        LOG_INFO("mods: menu/gt_mode.mbl: %s", e.what());
-                    }
-        }
+        load_cars(app);
         if (y + Ui::kChar > bottom) return;
         ui.text(x, y, mod.active() ? "Cars" : "Cars (the mod is off)", colors::kText);
         y += 12;

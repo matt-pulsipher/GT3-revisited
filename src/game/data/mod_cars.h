@@ -169,9 +169,12 @@ void load_mod_car_files(CarDatabase& db, const std::vector<std::string>& files, 
 // not_a_maker_warning) in db.mod_car_warnings().
 void settle_mod_car_makers(CarDatabase& db);
 
-// Loads a maker definition (mods/<id>/makers/<id>.ini, docs/MODDING.md):
-//   [maker] name, region, description, icon, background, logo
-// The name and description go in as game text (add_mod_car).
+// Loads a maker definition (mods/<id>/makers/<id>.ini, docs/MODDING.md; read by
+// parse_mod_maker_file, game/data/mod_maker_file.h): a dealer on the region page of its country
+// (JP US DE FR IT GB BE AU), else of its region. A country GT3 has no page for, or no country or
+// region, loads nothing (db.mod_car_errors()); `kind = tuner` is an ordinary dealer and `shop` is
+// not used, with warnings (db.mod_car_warnings(), as the file's other warnings). The name and
+// description go in as game text (add_mod_car).
 void load_mod_maker_file(CarDatabase& db, const std::string& file, const std::string& mod = {},
                          const text::JisTable* jis = nullptr);
 

@@ -363,7 +363,7 @@ struct ModCar {
 struct ModMaker {
     std::string id;     // file name: the dealer page is cd/cd_<region page>_<id>
     std::string name;   // as the cars' maker strings, e.g. "TESLA"
-    std::string region; // dealer map region: jp, us, gr, fr, it, uk, bel, aus
+    std::string region; // dealer map region: jp, us, gr, fr, it, uk, bel, aus (from the file's country or region)
     std::string description;
     std::string icon, background, logo; // 51x27 strip button, 640x448 backdrop, 475x190 logo
     std::string mod, file;

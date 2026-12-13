@@ -30,6 +30,15 @@ std::string to_lower(std::string_view s) {
     return out;
 }
 
+std::string ini_value_text(std::string_view v) {
+    for (size_t i = 1; i < v.size(); ++i)
+        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
+            v = v.substr(0, i);
+            break;
+        }
+    return std::string(trim(v));
+}
+
 IniDocument IniDocument::parse(std::string_view text) {
     IniDocument doc;
     Section* cur = &doc.get_or_add("");

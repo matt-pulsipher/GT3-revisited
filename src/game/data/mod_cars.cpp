@@ -1,5 +1,6 @@
 #include "game/data/mod_cars.h"
 #include "game/data/mod_car_dealer.h"
+#include "game/data/mod_maker_file.h"
 #include "game/data/weight_class.h"
 
 #include "base/config.h"
@@ -46,16 +47,6 @@ u16 get16(const Bytes& b, size_t o) { return o + 2 <= b.size() ? u16(b[o] | b[o 
 u8 clamp8(double v) { return u8(std::clamp(std::lround(v), 0L, 255L)); }
 u16 clamp16(double v) { return u16(std::clamp(std::lround(v), 0L, 65535L)); }
 s16 clamps16(double v) { return s16(std::clamp(std::lround(v), -32768L, 32767L)); }
-
-// Value text without a trailing " ; comment" / " # comment".
-std::string value_text(std::string_view v) {
-    for (size_t i = 1; i < v.size(); ++i)
-        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
-            v = v.substr(0, i);
-            break;
-        }
-    return std::string(trim(v));
-}
 
 std::optional<double> number(std::string_view s) {
     std::string t(trim(s));
@@ -257,7 +248,7 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
             if (!raw) return fail("[" + sec.name + "]: unknown table");
         }
         for (const auto& [key_raw, val_raw] : sec.entries) {
-            std::string key = to_lower(key_raw), v = value_text(val_raw);
+            std::string key = to_lower(key_raw), v = ini_value_text(val_raw);
             auto num = [&]() -> std::optional<double> {
                 auto n = number(v);
                 if (!n) warn("[" + sec.name + "] " + key + ": not a number: " + v);
@@ -1247,31 +1238,55 @@ void settle_mod_car_makers(CarDatabase& db) {
 }
 
 void load_mod_maker_file(CarDatabase& db, const std::string& file, const std::string& mod, const text::JisTable* jis) {
-    auto ini = IniDocument::load(file);
-    if (!ini) {
+    const std::optional<Bytes> bytes = read_host_file(file);
+    if (!bytes) {
         db.add_mod_car_error(file + ": cannot read");
         return;
     }
-    auto get = [&](const char* k) { return value_text(ini->get("maker", k).value_or("")); };
+    const std::string base = file.substr(file.find_last_of('/') + 1);
+    std::string err;
+    std::vector<std::string> warns;
+    std::optional<ModMakerFile> f = parse_mod_maker_file(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()),
+                                                         base.substr(0, base.size() >= 4 ? base.size() - 4 : base.size()), &err, &warns);
+    auto warn = [&](const std::string& w) {
+        LOG_WARN("Mod maker %s: %s", file.c_str(), w.c_str());
+        db.add_mod_car_warning(file + ": " + w);
+    };
+    auto fail = [&](const std::string& e) {
+        LOG_WARN("Mod maker %s: %s", file.c_str(), e.c_str());
+        db.add_mod_car_error(file + ": " + e);
+    };
+    if (!f) return fail(err);
+    for (const std::string& w : warns) warn(w);
+    // The region page it is on: the country's when the file gives one, else its region.
+    std::string region;
+    if (!f->country.empty()) {
+        if (!is_mod_maker_country(f->country))
+            return fail("[maker] country " + f->country + ": not one of JP, US, GB, DE, FR, IT, AU, KR, BE, NL, SE, ES");
+        region = gt3_region_of_country(f->country);
+        if (region.empty()) return fail("GT3 has no page for " + f->country);
+    } else if (!f->region.empty()) {
+        if (country_of_gt3_region(f->region).empty())
+            return fail("[maker] region " + f->region + ": not one of jp, us, gr, fr, it, uk, bel, aus");
+        region = f->region;
+    } else if (f->kind == "tuner") {
+        return fail("GT3 has no tuners' hall");
+    } else {
+        return fail("[maker] needs a country (JP, US, GB, DE, FR, IT, BE or AU) or a region (jp, us, gr, fr, it, uk, bel or aus)");
+    }
+    if (f->kind == "tuner") warn("GT3 has no tuners' hall: an ordinary dealer");
+    else if (!f->kind.empty() && f->kind != "maker") warn("[maker] kind " + f->kind + ": not maker or tuner; an ordinary dealer");
+    if (!f->shop.empty()) warn("[maker] shop: not used in GT3");
     ModMaker m;
-    std::string base = file.substr(file.find_last_of('/') + 1);
-    m.id = to_lower(base.substr(0, base.size() - 4));
-    m.name = get("name");
-    m.region = to_lower(get("region"));
-    m.description = get("description");
-    m.icon = mod_path(file, get("icon"));
-    m.background = mod_path(file, get("background"));
-    m.logo = mod_path(file, get("logo"));
+    m.id = f->key;
+    m.name = f->name;
+    m.region = region;
+    m.description = f->description;
+    m.icon = mod_path(file, f->icon);
+    m.background = mod_path(file, f->background);
+    m.logo = mod_path(file, f->logo);
     m.mod = mod;
     m.file = file;
-    static const char* kRegions[] = {"jp", "us", "gr", "fr", "it", "uk", "bel", "aus"};
-    bool ok = !m.name.empty() && valid_label(m.id);
-    bool region = false;
-    for (const char* r : kRegions) region = region || m.region == r;
-    if (!ok || !region) {
-        db.add_mod_car_error(file + ": [maker] needs a name and a region (jp, us, gr, fr, it, uk, bel or aus)");
-        return;
-    }
     LOG_INFO("Mod maker '%s' (%s, region %s) from %s", m.id.c_str(), m.name.c_str(), m.region.c_str(), mod.c_str());
     // Game text, as the cars' maker strings it is matched with (add_mod_car) and the menus draw.
     m.name = text::encode_game_text(text::utf8_decode(m.name), jis);

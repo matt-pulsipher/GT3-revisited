@@ -40,5 +40,8 @@ private:
 std::string_view trim(std::string_view s);
 std::vector<std::string_view> split(std::string_view s, char sep);
 std::string to_lower(std::string_view s);
+// A value of a mod's definition file without a trailing " ; comment" or " # comment" (a ';' or '#'
+// after a space or tab), trimmed. A value may start with '#' (a colour).
+std::string ini_value_text(std::string_view v);
 
 } // namespace gt3r

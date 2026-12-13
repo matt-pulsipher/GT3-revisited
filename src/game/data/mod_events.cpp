@@ -44,16 +44,6 @@ void put64(Bytes& b, size_t o, u64 v) {
     if (o + 8 <= b.size()) std::memcpy(b.data() + o, &v, 8);
 }
 
-// Value text without a trailing " ; comment" / " # comment".
-std::string value_text(std::string_view v) {
-    for (size_t i = 1; i < v.size(); ++i)
-        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
-            v = v.substr(0, i);
-            break;
-        }
-    return std::string(trim(v));
-}
-
 std::optional<long> integer(const std::string& s) {
     if (s.empty()) return std::nullopt;
     char* end = nullptr;
@@ -208,7 +198,7 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
     IniDocument ini = IniDocument::parse(text);
     ModEventDef d;
     d.id = id;
-    auto get = [&](const char* sec, const char* key) { return value_text(ini.get(sec, key).value_or("")); };
+    auto get = [&](const char* sec, const char* key) { return ini_value_text(ini.get(sec, key).value_or("")); };
     d.title = get("event", "title");
     d.description = get("event", "description");
     d.picture = get("event", "picture");
