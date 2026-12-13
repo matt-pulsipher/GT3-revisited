@@ -13,8 +13,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 
@@ -22,8 +22,8 @@ import java.util.Map;
  * The files of a folder the player picked (ACTION_OPEN_DOCUMENT_TREE), through its documents
  * provider: src/platform/document_tree.h. Native code names them by paths, the folder's tree URI
  * then "/" and the names inside it; each name's document is found among its folder's children
- * (by its exact name, else ignoring case) and remembered. A remembered document is checked
- * before use: other apps (a sync app) change the folder too.
+ * (by its exact name, else ignoring case) and remembered, folder by folder. A remembered
+ * document is checked before use: other apps (a sync app) change the folder too.
  */
 final class DocumentTree {
     private static final String TAG = "GT3R";
@@ -32,7 +32,9 @@ final class DocumentTree {
     private static final String FILE_TYPE = "application/octet-stream";
 
     private final ContentResolver resolver;
-    private final HashMap<String, String> ids = new HashMap<>(); // path -> document id
+    // A listed folder's path -> its children's names -> their document ids. Listing a folder
+    // replaces its own map only, so a tree of many files lists in time linear in its size.
+    private final HashMap<String, HashMap<String, String>> folders = new HashMap<>();
 
     DocumentTree(ContentResolver resolver) {
         this.resolver = resolver;
@@ -97,34 +99,54 @@ final class DocumentTree {
         }
     }
 
+    /** A child of a listed folder. */
+    private static final class Child {
+        final String id, name;
+        final boolean dir;
+        final long modified, size;
+
+        Child(String id, String name, boolean dir, long modified, long size) {
+            this.id = id;
+            this.name = name;
+            this.dir = dir;
+            this.modified = modified;
+            this.size = size;
+        }
+
+        /** As document_tree.cpp parses it: "F" or "D", modified ms, ':', size, ':', `name`. */
+        String entry(String name) {
+            return (dir ? "D" : "F") + modified + ":" + size + ":" + name;
+        }
+    }
+
     /**
-     * The children of the folder `dir` (document `id`), remembered under their paths: entries as
-     * document_tree.cpp parses them ("F" or "D", modified ms, ':', size, ':', name), or null when
-     * the folder cannot be read.
+     * The children of the folder `dir` (document `id`), remembered in place of those listed
+     * before; null when the folder cannot be read.
      */
-    private ArrayList<String> children(Path dir, String id) {
+    private ArrayList<Child> children(Path dir, String id) {
         String[] cols = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
                          Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE};
         Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(dir.treeUri, id);
-        ArrayList<String> out = new ArrayList<>();
-        String prefix = dir.key(dir.names.length) + "/";
+        String key = dir.key(dir.names.length);
         try (Cursor c = resolver.query(uri, cols, null, null, null)) {
-            if (c == null) return null;
-            // Gone ones are forgotten; the others are found again below.
-            for (Iterator<Map.Entry<String, String>> it = ids.entrySet().iterator(); it.hasNext();) {
-                String k = it.next().getKey();
-                if (k.startsWith(prefix) && k.indexOf('/', prefix.length()) < 0) it.remove();
+            if (c == null) {
+                folders.remove(key);
+                return null;
             }
+            ArrayList<Child> out = new ArrayList<>();
+            HashMap<String, String> kids = new HashMap<>();
             while (c.moveToNext()) {
                 String child = c.getString(0), name = c.getString(1), mime = c.getString(2);
                 if (child == null || name == null || name.isEmpty() || name.indexOf('/') >= 0) continue;
-                ids.put(prefix + name, child);
-                out.add((Document.MIME_TYPE_DIR.equals(mime) ? "D" : "F") + (c.isNull(3) ? 0 : c.getLong(3)) + ":"
-                        + (c.isNull(4) ? 0 : c.getLong(4)) + ":" + name);
+                kids.put(name, child);
+                out.add(new Child(child, name, Document.MIME_TYPE_DIR.equals(mime), c.isNull(3) ? 0 : c.getLong(3),
+                                  c.isNull(4) ? 0 : c.getLong(4)));
             }
+            folders.put(key, kids);
             return out;
         } catch (RuntimeException e) {
-            Log.w(TAG, "Cannot list " + prefix + ": " + e);
+            Log.w(TAG, "Cannot list " + key + ": " + e);
+            folders.remove(key);
             return null;
         }
     }
@@ -138,27 +160,24 @@ final class DocumentTree {
                 return null;
             }
         }
-        String key = p.key(n);
-        String id = ids.get(key);
+        String folder = p.key(n - 1), name = p.names[n - 1];
+        HashMap<String, String> kids = folders.get(folder);
+        String id = kids != null ? kids.get(name) : null;
         if (id != null) {
             if (query(p, id) != null) return id;
-            ids.remove(key);
+            kids.remove(name);
         }
         String parent = find(p, n - 1);
         if (parent == null) return null;
         Path dir = new Path(p.tree, Arrays.copyOf(p.names, n - 1));
         if (children(dir, parent) == null) return null;
-        id = ids.get(key);
+        kids = folders.get(folder);
+        id = kids.get(name);
         if (id != null) return id;
         // The same name in another case: storage that ignores case keeps one of them.
-        String prefix = dir.key(n - 1) + "/";
-        String want = p.names[n - 1].toLowerCase(Locale.ROOT);
-        for (Map.Entry<String, String> e : ids.entrySet()) {
-            String k = e.getKey();
-            if (k.startsWith(prefix) && k.indexOf('/', prefix.length()) < 0
-                    && k.substring(prefix.length()).toLowerCase(Locale.ROOT).equals(want))
-                return e.getValue();
-        }
+        String want = name.toLowerCase(Locale.ROOT);
+        for (Map.Entry<String, String> e : kids.entrySet())
+            if (e.getKey().toLowerCase(Locale.ROOT).equals(want)) return e.getValue();
         return null;
     }
 
@@ -168,9 +187,11 @@ final class DocumentTree {
 
     /** Forgets `path` and everything under it. */
     private void forget(String path) {
-        ids.remove(path);
         String prefix = path + "/";
-        ids.keySet().removeIf(k -> k.startsWith(prefix));
+        folders.keySet().removeIf(k -> k.equals(path) || k.startsWith(prefix));
+        int slash = path.lastIndexOf('/');
+        HashMap<String, String> kids = slash > 0 ? folders.get(path.substring(0, slash)) : null;
+        if (kids != null) kids.remove(path.substring(slash + 1));
     }
 
     synchronized String uri(String path) {
@@ -191,8 +212,41 @@ final class DocumentTree {
     synchronized String[] list(String dir) {
         Path p = split(dir);
         String id = p != null ? find(p) : null;
-        ArrayList<String> c = id != null ? children(p, id) : null;
-        return c != null ? c.toArray(new String[0]) : null;
+        ArrayList<Child> c = id != null ? children(p, id) : null;
+        if (c == null) return null;
+        String[] out = new String[c.size()];
+        for (int i = 0; i < out.length; i++) out[i] = c.get(i).entry(c.get(i).name);
+        return out;
+    }
+
+    /**
+     * The files under the folder `dir`, down to `depth` folders below it, as list() gives them
+     * but named by their paths below `dir` ("a/b.png"), each folder's in the order of its names;
+     * null when `dir` cannot be read. One listing per folder, all in one call.
+     */
+    synchronized String[] walk(String dir, int depth) {
+        Path p = split(dir);
+        String id = p != null ? find(p) : null;
+        if (id == null) return null;
+        ArrayList<String> out = new ArrayList<>();
+        if (!walk(p, id, "", depth, out)) return null;
+        return out.toArray(new String[0]);
+    }
+
+    private boolean walk(Path dir, String id, String rel, int depth, ArrayList<String> out) {
+        ArrayList<Child> kids = children(dir, id);
+        if (kids == null) return false;
+        Collections.sort(kids, (a, b) -> a.name.compareTo(b.name));
+        for (Child k : kids) {
+            if (!k.dir) {
+                out.add(k.entry(rel + k.name));
+            } else if (depth > 0) {
+                String[] names = Arrays.copyOf(dir.names, dir.names.length + 1);
+                names[names.length - 1] = k.name;
+                walk(new Path(dir.tree, names), k.id, rel + k.name + "/", depth - 1, out);
+            }
+        }
+        return true;
     }
 
     /** Makes the file or folder (and the folders above it); its URI, also when it was there. */
@@ -220,7 +274,8 @@ final class DocumentTree {
             // The provider names it (its own name when one was there after all: "GAME (1).sav").
             children(parent, parentId);
             String madeId = DocumentsContract.getDocumentId(made);
-            if (!madeId.equals(ids.get(p.key(p.names.length))))
+            HashMap<String, String> kids = folders.get(parent.key(parent.names.length));
+            if (kids == null || !madeId.equals(kids.get(p.name())))
                 Log.w(TAG, "Made " + p.name() + " under another name");
             return made.toString();
         } catch (Exception e) { // FileNotFoundException, or what the provider throws

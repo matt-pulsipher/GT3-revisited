@@ -214,6 +214,7 @@ public class GT3Activity extends SDLActivity {
     public String docUri(String path) { return documents().uri(path); }
     public String docInfo(String path) { return documents().info(path); }
     public String[] docList(String dir) { return documents().list(dir); }
+    public String[] docWalk(String dir, int depth) { return documents().walk(dir, depth); }
     public String docCreate(String path, boolean dir) { return documents().create(path, dir); }
     public boolean docRemove(String path) { return documents().remove(path); }
     public boolean docRename(String from, String to) { return documents().rename(from, to); }
