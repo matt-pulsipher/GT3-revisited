@@ -1183,9 +1183,11 @@ opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
   `sports` or `snow`, `years` (`1970-1979`, `-1979`, `1990-`), `min_power` (PS),
   `max_weight` (kg), `max_length` (mm) and `country` (`japan`, `usa`, `uk`,
   `italy`, `france`, `germany`, `europe`). The file keeps them, so an event
-  made for such a game still loads, but GT3 runs the race without them and the
-  log says so ("[entry] min_power: this game has no power limit"); GT3's entry
-  check has no such rule (gt_mode §8.3).
+  made for such a game still loads, but GT3 runs the race without them; GT3's
+  entry check has no such rule (gt_mode §8.3). The Mods screen lists each of
+  the mod's events with its races, or why it isn't in the game, and under it
+  what of its file GT3 leaves out or changes ("[entry] min_power: this game has
+  no power limit").
 - `start` and `tire_wear` copy the disc's own races' bytes: `rolling` an
   endurance race's start (the field sets off at 80 km/h and you take the wheel
   after 5 seconds), `standing` a series race's; `on` an endurance race's tire

@@ -34,12 +34,13 @@ std::string mod_event_series(const std::string& mod, const std::string& id);
 
 // Adds the event's race records (and its regulation, when it names its cars) to the database.
 // Call db.rebuild() afterwards; load_mod_event_files does. False with *error when the event cannot
-// run on this disc (a course or every opponent missing).
-bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error);
+// run on this disc (a course or every opponent missing). What it leaves out or changes goes to *warnings.
+bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, std::vector<std::string>* warnings = nullptr);
 
 // Loads definition files, in order (a later file with the same codes replaces an earlier one).
 // CarDatabase::load does this for every enabled mod after the mod cars, from the VFS's mod list
-// (Vfs::kModCarsList). Errors are logged and kept in db.mod_car_errors().
+// (Vfs::kModCarsList). Errors are logged and kept in db.mod_car_errors(), warnings in db.mod_car_warnings(), each
+// "<file>: <text>".
 void load_mod_event_files(CarDatabase& db, const std::vector<std::string>& files, const std::string& mod = {});
 
 // The arcade race whose driving a race's skill (0 Easy .. 3 Professional) takes, as Quick race's

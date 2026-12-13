@@ -1020,6 +1020,15 @@ time_limit = 30
     CHECK(st.laps == 0 && st.time_limit_s == 30 * 60);
     const data::ModEvent* me = db.mod_event("Xmy_events_timed_0001");
     CHECK(me && !me->def.limits.year_to && !me->def.limits.min_power && me->def.limits.tires == 3);
+    // What GT3 leaves out goes to the Mods screen under the file ("<file>: <warning>").
+    if (me) {
+        auto warned = [&](const std::string& w) {
+            const auto& ws = db.mod_car_warnings();
+            return std::find(ws.begin(), ws.end(), me->def.file + ": " + w) != ws.end();
+        };
+        CHECK(warned("[entry] min_power: this game has no power limit") && warned("[entry] years: this game has no model-year rule"));
+        CHECK(warned("[race1] time_limit: 255 minutes at most in this game"));
+    }
     // GT3's entry check: dirt tires owned, or the car is refused.
     game::GtMode gt(w.data);
     std::optional<game::EventRules> r = gt.rules("Xmy_events_timed_0002");
