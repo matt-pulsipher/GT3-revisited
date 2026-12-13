@@ -124,8 +124,10 @@ else()
     # (org.gt3revisited.gt3r) is only used unsigned (CI), never registered by accident.
     set(GT3R_IOS_TEAM "" CACHE STRING "Apple development team ID that signs the iOS app (empty: unsigned)")
     set(GT3R_IOS_BUNDLE_ID "" CACHE STRING "Bundle identifier of a signed iOS build, e.g. com.example.gt3r")
-    if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
-      message(FATAL_ERROR "iOS builds need the Xcode generator (-G Xcode): it signs the app and compiles its icon")
+    # Another generator (CI's Ninja check) compiles and links the app unsigned and without its icon:
+    # only Xcode signs it and compiles the asset catalog.
+    if(NOT CMAKE_GENERATOR STREQUAL "Xcode" AND NOT GT3R_IOS_TEAM STREQUAL "")
+      message(FATAL_ERROR "A signed iOS build needs the Xcode generator (-G Xcode)")
     endif()
     if(GT3R_IOS_TEAM STREQUAL "")
       set(_ios_bundle_id org.gt3revisited.gt3r)

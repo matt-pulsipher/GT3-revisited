@@ -208,7 +208,7 @@ qualifier ([Rendering](RENDERING.md)).
 ### iOS
 
 CMake's own iOS support with the Xcode generator (needed: it signs the app and compiles its
-icon catalog); no Xcode project is kept in the repository. SDL is always built from source
+icon catalog; another generator, such as CI's Ninja check, builds it unsigned and without the icon); no Xcode project is kept in the repository. SDL is always built from source
 (an installed one is a macOS build), and the MSL shaders are the ones macOS uses. iOS 16 or
 later, iPhone and iPad, landscape. The tools and tests are not built, as on Android.
 
