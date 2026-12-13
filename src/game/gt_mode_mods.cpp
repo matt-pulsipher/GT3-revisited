@@ -226,7 +226,7 @@ std::vector<std::pair<std::string, std::string>> mod_car_dealer_warnings(const d
         const data::Car* c = m.for_sale ? db.car(m.label) : nullptr;
         if (!c) continue;
         bool mod_maker = false; // (its own dealer: patch_gt_flow)
-        for (const data::ModMaker& mk : db.mod_makers()) mod_maker = mod_maker || mod_menu::lower(mk.name) == mod_menu::lower(c->maker);
+        for (const data::ModMaker& mk : db.mod_makers()) mod_maker = mod_maker || data::maker_match_key(mk.name) == data::maker_match_key(c->maker);
         if (mod_maker) continue;
         if (DiscDealers::Place p = disc.place(*c); !p.warning.empty()) out.push_back({m.label, std::move(p.warning)});
     }
@@ -258,7 +258,7 @@ void patch_gt_flow(const menu::flow::FileReader& read, MblFile& mbl) {
         if (!c) continue;
         const data::ModMaker* maker = nullptr;
         for (const data::ModMaker& mk : db->mod_makers())
-            if (lower(mk.name) == lower(c->maker)) maker = &mk;
+            if (data::maker_match_key(mk.name) == data::maker_match_key(c->maker)) maker = &mk;
         if (maker) {
             const char* rg = region_page(maker->region);
             if (!rg) continue;

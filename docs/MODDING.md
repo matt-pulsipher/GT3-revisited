@@ -394,7 +394,7 @@ car bought in GT Mode finds its cloned upgrade parts in the tune shop.
 [car]
 label = tesla_model_y_perf_26  ; unique id: a-z, 0-9, _
 name = Model Y Performance     ; the race results show it alone, without the maker
-maker = TESLA                  ; a maker or tuner of the disc (NISSAN, NISMO, Spoon...), or a new one
+maker = TESLA                  ; a maker or tuner of the disc (NISSAN, NISMO, Spoon...), or a mod's (makers/*.ini)
 year = 2026
 price = 57490                  ; credits
 category = production          ; production | race | rally
@@ -521,9 +521,11 @@ background = images/tesla_background.png ; 640x448 backdrop
 logo = images/tesla_logo.png             ; 475x190 logo (transparent; default: the name)
 ```
 
-A car whose maker no dealer sells (a new maker no mod has added yet) is in
-arcade mode and the quick race pickers only; the Mods screen says so under the
-car.
+A `maker` that neither the disc nor any enabled mod's `makers/*.ini` knows (a
+typo, or a maker whose mod is off) leaves the car its donor's maker: it is sold
+at the donor's dealer, and the Mods screen says so under the car. Names match
+without regard to case, spaces, dashes, dots and underscores. An exported car
+(`records`) keeps its own maker instead (see "Exporting cars").
 
 These pages are the disc's own pages, extended in memory as the menus load
 (`src/game/gt_mode_mods.cpp`, through `menu::flow::MenuPatches`). New entries

@@ -1222,6 +1222,30 @@ void load_mod_car_files(CarDatabase& db, const std::vector<std::string>& files, 
     if (any) db.rebuild();
 }
 
+void settle_mod_car_makers(CarDatabase& db) {
+    auto disc_name = [&](const std::string& key) {
+        for (const Car& c : db.cars())
+            if (!db.mod_car(c.label) && maker_match_key(c.maker) == key) return true;
+        return false;
+    };
+    bool changed = false;
+    for (const ModCar& m : db.mod_cars()) {
+        const Car* c = db.car(m.label);
+        const Car* donor = m.donor.empty() ? nullptr : db.car(m.donor);
+        if (!c || !donor) continue; // (an exported car keeps its own maker)
+        const std::string key = maker_match_key(c->maker);
+        bool known = key.empty() || disc_name(key);
+        for (const ModMaker& mk : db.mod_makers()) known = known || maker_match_key(mk.name) == key;
+        if (known) continue;
+        db.add_mod_car_warning(m.file + ": " + not_a_maker_warning(text::game_text_to_utf8(c->maker, nullptr)));
+        Bytes car(c->bytes.begin(), c->bytes.end());
+        put16(car, 0x104, db.add_unistring(donor->maker));
+        db.put_record(TableId::Car, std::move(car));
+        changed = true;
+    }
+    if (changed) db.rebuild();
+}
+
 void load_mod_maker_file(CarDatabase& db, const std::string& file, const std::string& mod, const text::JisTable* jis) {
     auto ini = IniDocument::load(file);
     if (!ini) {

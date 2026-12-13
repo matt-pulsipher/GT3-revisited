@@ -18,7 +18,9 @@ namespace gt3r::game {
 // sold (data/mod_car_dealer.h): the dealer of its brand (Car::brand_id: the page holding most of
 // the disc's cars of that brand), else its maker's (Car::maker_id) with a warning (no dealer sells
 // NISMO's or Spoon's cars: NISSAN's and HONDA's sell them), else none with a warning. A car whose
-// maker's name no car of the disc has (a mod maker's, or one a mod has yet to add) is sold nowhere.
+// maker's name no car of the disc has (a mod maker's: its own dealer; an exported car's maker a mod
+// has yet to add) is sold nowhere here. (A donor car naming an unknown maker has the donor's by
+// now: data::settle_mod_car_makers.)
 class DiscDealers {
 public:
     DiscDealers(const data::CarDatabase& db, const menu::MblFile& flow);

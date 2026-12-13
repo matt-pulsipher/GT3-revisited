@@ -134,7 +134,9 @@ TEST(mod_car_brand_dealer_disc) {
     // (The same file naming the tuner's maker: loaded into a database of its own, its records being the same car's.)
     const std::string as_maker = mod + "/cars/" + e->label + "_maker.ini";
     CHECK(write_text(as_maker, replace_line(text, "maker", "maker = " + other_maker)));
-    const std::string donor = src.cars().front().label;
+    std::string donor; // a car of a brand a dealer sells
+    for (const data::Car& c : src.cars())
+        if (donor.empty() && dealer_brands.count(c.brand_id)) donor = c.label;
     auto donor_car = [&](const std::string& label, const std::string& maker) {
         const std::string path = mod + "/cars/" + label + ".ini";
         CHECK(write_text(path, "[car]\nlabel = " + label + "\nname = " + label + "\ndonor = " + donor + "\n" +
@@ -146,6 +148,7 @@ TEST(mod_car_brand_dealer_disc) {
     data::CarDatabase db;
     CHECK(db.load(vfs));
     data::load_mod_car_files(db, files, data::export_mod_id(vfs.disc_key()));
+    data::settle_mod_car_makers(db); // (CarDatabase::load's, after every mod)
     data::CarDatabase db_m;
     CHECK(db_m.load(vfs));
     data::load_mod_car_files(db_m, {as_maker}, data::export_mod_id(vfs.disc_key()));
@@ -171,10 +174,14 @@ TEST(mod_car_brand_dealer_disc) {
     CHECK(t->maker_id == u16(tuner_ids->maker) && t->brand_id == u16(tuner_ids->brand));
     CHECK(m->maker_id == u16(maker_ids->maker) && m->brand_id == u16(maker_ids->brand));
     CHECK(none->maker_id == d->maker_id && none->brand_id == d->brand_id);
-    CHECK(nobody->maker_id == d->maker_id && nobody->brand_id == d->brand_id);
+    // A name the game does not know: the donor's maker, its name too, with a warning.
+    CHECK(nobody->maker_id == d->maker_id && nobody->brand_id == d->brand_id && nobody->maker == d->maker);
+    CHECK(std::any_of(db.mod_car_warnings().begin(), db.mod_car_warnings().end(), [&](const std::string& w) {
+        return w.ends_with(data::not_a_maker_warning("No Such Maker"));
+    }));
 
-    // Where they are sold: the tuner's at its maker's dealer, with a warning; the maker's at its own; a name the disc
-    // has no cars of nowhere, with a warning.
+    // Where they are sold: the tuner's at its maker's dealer, with a warning; the maker's at its own; the one naming an
+    // unknown maker at its donor's.
     const game::DiscDealers dealers(db, flow);
     const game::DiscDealers::Place pt = dealers.place(*t), pm = dealers.place(*m), pr = dealers.place(*rec), pn = dealers.place(*nobody);
     std::printf("  %s: %s (%s); %s: %s; %s: %s (%s)\n", t->label.c_str(), pt.page.c_str(), pt.warning.c_str(), m->label.c_str(),
@@ -182,12 +189,12 @@ TEST(mod_car_brand_dealer_disc) {
     CHECK(!pm.page.empty() && pm.warning.empty());
     CHECK(pt.page == pm.page && pt.warning == data::sold_at_maker_warning(own_maker, other_maker));
     CHECK(pr.page == pm.page && !pr.warning.empty());
-    CHECK(pn.page.empty() && pn.warning == data::no_dealer_warning("No Such Maker"));
-    // The Mods page's warnings: the tuner's cars and the one sold nowhere.
+    CHECK(!pn.page.empty() && pn.page == dealers.place(*d).page);
+    // The Mods page's dealer warnings: the tuner's cars.
     const auto warnings = game::mod_car_dealer_warnings(db, flow);
     auto warned = [&](const std::string& label) {
         return std::any_of(warnings.begin(), warnings.end(), [&](const auto& w) { return w.first == label; });
     };
-    CHECK(warned("test_tuner") && warned(e->label) && warned("test_nobody") && !warned("test_maker"));
+    CHECK(warned("test_tuner") && warned(e->label) && !warned("test_maker"));
     std::filesystem::remove_all(dir);
 }

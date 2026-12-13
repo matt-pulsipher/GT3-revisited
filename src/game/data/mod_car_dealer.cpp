@@ -37,6 +37,10 @@ DealerChoice choose_dealer(const DealerName& brand, const DealerName& maker,
     return {DealerShelf::None, {}, no_dealer_warning(who)};
 }
 
+std::string not_a_maker_warning(const std::string& name) {
+    return "[car] maker '" + name + "' is not a maker of this game: the donor's is kept";
+}
+
 std::string sold_at_maker_warning(const std::string& brand, const std::string& maker) {
     return "no dealer sells " + brand + "'s cars: sold at " + maker + "'s";
 }

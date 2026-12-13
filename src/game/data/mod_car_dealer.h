@@ -7,7 +7,8 @@
 // A car record carries two numbers: its maker (the dealer map's) and its brand (the name the
 // menus show for it: a tuner's cars, NISMO's or Spoon's, have their own brand and their maker's
 // number). A car file's `[car] maker` names a maker or a brand; the car gets the numbers most of
-// the disc's own cars of that name have. A dealer sells the cars of its brand; a brand no dealer
+// the disc's own cars of that name have. A name the game does not know (a typo) and no mod's
+// makers/*.ini defines leaves the car its donor's maker, with a warning (not_a_maker_warning). A dealer sells the cars of its brand; a brand no dealer
 // sells has its cars sold at its maker's dealer, with a warning on the Mods page.
 
 #include <functional>
@@ -55,6 +56,9 @@ DealerChoice choose_dealer(const DealerName& brand, const DealerName& maker,
                            const std::function<bool(DealerShelf, const std::string&)>& sells);
 
 // The Mods page's warnings.
+// A `[car] maker` that names no maker or brand of the game and no mod's maker: the car keeps its
+// donor's maker and brand, and is sold where the donor's cars are.
+std::string not_a_maker_warning(const std::string& name);
 std::string sold_at_maker_warning(const std::string& brand, const std::string& maker);
 std::string no_dealer_warning(const std::string& brand);
 
