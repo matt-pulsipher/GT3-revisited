@@ -9,6 +9,7 @@
 #include "input/input_manager.h"
 #include "platform/aspect.h"
 #include "platform/display_insets.h"
+#include "platform/file_window.h"
 #include "platform/recent_discs.h"
 #include "race/custom_music.h"
 #include "race/interp.h"
@@ -409,6 +410,8 @@ private:
 
 // Screen factories (one file each).
 std::unique_ptr<Screen> make_setup_screen();
+// The game's own file browser (platform/file_window.h): a file to open, a folder, or a place to save a file.
+std::unique_ptr<Screen> make_file_browser_screen(platform::FileWindowRequest request, platform::FileWindowAnswer answer);
 std::unique_ptr<Screen> make_hub_screen();       // home menu under the game
 std::unique_ptr<Screen> make_developer_screen(); // Developer options (tools)
 std::unique_ptr<Screen> make_browser_screen(const std::string& open_path = "");

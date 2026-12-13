@@ -14,6 +14,7 @@
 #include "formats/text/charset.h"
 #include "formats/texture_pack.h"
 #include "game/data/car_database.h"
+#include "platform/file_window.h"
 #include "platform/ios_files.h"
 #include "platform/windowless.h"
 #include "platform/music_folder.h"
@@ -50,17 +51,6 @@ struct PickSlot {
     std::string path;  // empty: cancelled
     std::string error; // the dialog could not open
 };
-
-void SDLCALL on_pick(void* user, const char* const* files, int) {
-    auto* slot = static_cast<std::shared_ptr<PickSlot>*>(user);
-    {
-        std::lock_guard lock((*slot)->mutex);
-        if (!files) (*slot)->error = SDL_GetError();
-        else if (files[0]) (*slot)->path = files[0];
-        (*slot)->answered = true;
-    }
-    delete slot;
-}
 
 // Reading an archive and unpacking it, off the main thread: a big archive, or one the system
 // must fetch first, takes seconds.
@@ -432,8 +422,15 @@ private:
                                                slot->answered = true;
                                            }))
             return;
-        SDL_ShowOpenFileDialog(on_pick, new std::shared_ptr<PickSlot>(pick_), app.window(), kZipFilters,
-                               SDL_arraysize(kZipFilters), nullptr, false);
+        platform::FileWindowRequest request; // SDL's window, or the game's own browser (platform/file_window.h)
+        request.extensions = platform::filter_extensions(kZipFilters, int(SDL_arraysize(kZipFilters)));
+        request.title = "Choose a mod (.zip)";
+        platform::show_file_window(app.window(), request, kZipFilters, int(SDL_arraysize(kZipFilters)),
+                                   [slot = pick_](std::string path, std::string error) {
+                                       std::lock_guard lock(slot->mutex);
+                                       slot->path = std::move(path), slot->error = std::move(error);
+                                       slot->answered = true;
+                                   });
     }
 
     void poll_pick(App& app) {

@@ -2,7 +2,7 @@
 
 // Choosing the player's music folder (Settings -> Audio -> Your music), read where it is on
 // every platform: the scan (race/custom_music.h) walks it by its path.
-//   desktop  SDL's folder dialog
+//   desktop  SDL's folder dialog, or the game's own browser (platform/file_window.h)
 //   iOS      the system's document picker for a folder; a bookmark of it gives the access back
 //            in later runs (as for disc images, ios_files.h)
 //   Android  the system's folder picker, once the game may read audio files (READ_MEDIA_AUDIO,

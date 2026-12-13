@@ -105,7 +105,9 @@ std::string release_asset(RvPlatform platform, CpuArch arch, bool vr) {
         if (arch != CpuArch::X64) return "";
         return vr ? "gt3r-windows-x64-vr.zip" : "gt3r-windows-x64.zip";
     case RvPlatform::MacOS: return arch == CpuArch::Arm64 ? "gt3r-macos-arm64.zip" : "";
-    case RvPlatform::Linux: return arch == CpuArch::X64 ? "gt3r-linux-x86_64.tar.gz" : "";
+    case RvPlatform::Linux: // arm64: the VR build only, which also plays on a screen (the Steam Frame, arm64 computers)
+        if (arch == CpuArch::X64) return "gt3r-linux-x86_64.tar.gz";
+        return arch == CpuArch::Arm64 && vr ? "gt3r-linux-arm64-vr.AppImage" : "";
     case RvPlatform::Android: // one APK for arm64-v8a and x86_64; the Quest APK is arm64 only
         if (vr) return arch == CpuArch::Arm64 ? "gt3r-quest.apk" : "";
         return arch == CpuArch::Other ? "" : "gt3r-android.apk";

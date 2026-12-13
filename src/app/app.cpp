@@ -21,6 +21,7 @@
 #include "game/gt_save.h"
 #include "game/save_folder.h"
 #include "platform/document_tree.h"
+#include "platform/file_window.h"
 #include "platform/aspect.h"
 #include "platform/ios_files.h"
 #include "platform/launcher.h"
@@ -91,10 +92,6 @@ std::string absolute_disc_path(const std::string& path) {
     return std::string(out.begin(), out.end());
 }
 
-void SDLCALL on_dialog(void* user, const char* const* files, int) {
-    auto* app = static_cast<App*>(user);
-    if (files && files[0]) app->set_dialog_result(files[0]);
-}
 
 } // namespace
 
@@ -351,6 +348,14 @@ bool App::init(int argc, char** argv) {
     }
     if (!disc_path.empty()) last_error_ = open_disc(disc_path);
     else open_saved_disc(config_.get("game", "disc").value_or(""));
+    // The game's own file browser, where the system's file window cannot be used (platform/file_window.h): first in a headset,
+    // which shows only the game's pages.
+    platform::set_game_file_browser([this](platform::FileWindowRequest request, platform::FileWindowAnswer answer) {
+        push(make_file_browser_screen(std::move(request), std::move(answer)));
+    });
+#if GT3R_XR
+    platform::set_game_file_browser_first(xr_ != nullptr);
+#endif
     push(disc_ ? make_hub_screen() : make_setup_screen());
     // --host / --join <code>: Online battle over the title menu, the session opened there (app/online_lobby.h).
     const bool launch_online = disc_ && online.kind != LaunchSession::Kind::None && browse.empty() && screen.empty();
@@ -861,7 +866,7 @@ void App::close_disc() {
 }
 
 void App::show_open_dialog() {
-    if (windowless_) { // (no window of the system's either)
+    if (windowless_ && !platform::game_file_browser_first()) { // (no window of the system's either)
         LOG_INFO("Windowless run: no file dialog");
         return;
     }
@@ -870,7 +875,14 @@ void App::show_open_dialog() {
             if (!path.empty()) set_dialog_result(std::move(path));
         }))
         return;
-    SDL_ShowOpenFileDialog(on_dialog, this, window_, kDiscFilters, SDL_arraysize(kDiscFilters), nullptr, false);
+    platform::FileWindowRequest request;
+    request.kind = platform::FileWindowRequest::Kind::OpenFile;
+    request.extensions = platform::filter_extensions(kDiscFilters, int(SDL_arraysize(kDiscFilters)));
+    request.title = "Choose a disc image";
+    if (const std::vector<std::string> recent = recent_discs(); !recent.empty()) request.browse_start = recent.front();
+    platform::show_file_window(window_, request, kDiscFilters, int(SDL_arraysize(kDiscFilters)), [this](std::string path, std::string) {
+        if (!path.empty()) set_dialog_result(std::move(path));
+    });
 }
 
 void App::set_dialog_result(std::string path) {
