@@ -14,6 +14,7 @@
 #include "formats/text/charset.h"
 #include "formats/texture_pack.h"
 #include "game/data/car_database.h"
+#include "game/gt_mode_mods.h"
 #include "platform/file_window.h"
 #include "platform/ios_files.h"
 #include "platform/windowless.h"
@@ -788,6 +789,13 @@ private:
         if (!cars_loaded_) {
             cars_loaded_ = true;
             db_ok_ = db_.load(*app.vfs());
+            dealer_warnings_.clear();
+            if (db_ok_ && !db_.mod_cars().empty())
+                if (std::optional<Bytes> mb = app.vfs()->read("menu/gt_mode.mbl")) try {
+                        dealer_warnings_ = game::mod_car_dealer_warnings(db_, menu::MblFile::parse(*mb));
+                    } catch (const std::exception& e) {
+                        LOG_INFO("mods: menu/gt_mode.mbl: %s", e.what());
+                    }
         }
         if (y + Ui::kChar > bottom) return;
         ui.text(x, y, mod.active() ? "Cars" : "Cars (the mod is off)", colors::kText);
@@ -821,12 +829,18 @@ private:
             }
             ui.text(x + 8, y, Ui::clip(text, w - 8), c);
             y += 11;
-            if (db_ok_ && car) // (body textures it draws white)
+            if (db_ok_ && car) { // (body textures it draws white; where it is sold)
                 for (const std::string& wn : db_.mod_car_warnings()) {
                     if (wn.rfind(file + ": ", 0) != 0 || y + Ui::kChar > bottom) continue;
                     ui.text(x + 16, y, Ui::clip(wn.substr(file.size() + 2), w - 16), colors::kAccent);
                     y += 11;
                 }
+                for (const auto& [label, wn] : dealer_warnings_) {
+                    if (label != car->label || y + Ui::kChar > bottom) continue;
+                    ui.text(x + 16, y, Ui::clip(wn, w - 16), colors::kAccent);
+                    y += 11;
+                }
+            }
         }
     }
 
@@ -944,6 +958,7 @@ private:
     bool message_bad_ = false;
 
     data::CarDatabase db_;
+    std::vector<std::pair<std::string, std::string>> dealer_warnings_; // (game::mod_car_dealer_warnings)
     bool cars_loaded_ = false, db_ok_ = false;
 };
 

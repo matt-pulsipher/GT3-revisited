@@ -457,6 +457,7 @@ void CarDatabase::decode() {
         c.label = label(rd64(r, 0));
         for (size_t i = 0; i < c.parts.size(); ++i) c.parts[i] = rd64(r, 8 + i * 8);
         c.maker_id = rd16(r, 0xE0);
+        c.brand_id = rd16(r, 0xE2);
         c.name = pu(r, names.name);
         c.name_alt = pu(r, names.second);
         c.latin_name = language_ == Language::JP ? pu(r, 0xE4) : c.name;
