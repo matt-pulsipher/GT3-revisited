@@ -51,6 +51,27 @@ std::string mod_event_skill_event(const CarDatabase& db, int skill, bool dirt);
 std::optional<std::array<u64, 27>> mod_event_tune_parts(const CarDatabase& db, const ModEventTune& t,
                                                         std::vector<std::string>* left_out = nullptr);
 
+// What a game's race records hold of ModEventLimits: the tire rules (bit 1 << ModEventLimits::tires), the other entry
+// limits, and the longest time limit (minutes).
+struct ModEventLimitsHeld {
+    unsigned tires = 0;
+    bool years = false, power = false, weight = false, length = false, country = false;
+    int max_time_limit = 0;
+};
+// GT3's: the dirt-tire rule (event +0x1D2 = 9) and a time limit in a byte (+0x1E4, minutes); its entry check has no
+// other limit (gt_mode §8.3).
+constexpr ModEventLimitsHeld kGt3LimitsHeld{1u << kModEventTireDirt, false, false, false, false, false, 255};
+// The limits a game holds: the rest left out, and a time limit past the game's longest cut to it, each with a warning
+// ("[entry] min_power: this game has no power limit").
+ModEventLimits mod_event_limits_held(const ModEventLimits& l, const ModEventLimitsHeld& held, std::vector<std::string>* warnings);
+
+// The Event creator's words for the limits: the summary of the car rules ("dirt tires", "500 PS or more", "1970-1979"),
+// the time limits it offers up to `most` minutes (0 first: none, the race runs laps; `now` added in its place when it is
+// not one of them) and a time limit's name ("None (laps)", "45 minutes", "2 hours").
+std::vector<std::string> mod_event_limits_summary(const ModEventLimits& l);
+std::vector<int> mod_event_time_limit_choices(int most, int now = 0);
+std::string mod_event_time_limit_name(int minutes);
+
 // Names in the files and in the creator.
 const char* license_key(int license);       // "none", "b", "a", "ib", "ia", "s", "r"
 const char* drivetrain_key(int drivetrain); // "any", "ff", "fr", "4wd", "mr", "rr"

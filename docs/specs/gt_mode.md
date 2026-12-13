@@ -633,7 +633,7 @@ muffler, ASCC, TCSC; the propeller shaft unless drivetrain +0x14 is 1, 3
 or 4; the intercooler only when the turbine kit's +0x11 is set. The
 settings words are never read. Any flag → the race is
 refused: `00cmn/license_violation` when the license flag is set, else
-`00cmn/regulation_violation`. There are **no power or weight limits**. No
+`00cmn/regulation_violation`. There are **no power, weight, length, model-year or country limits**, and no tire rule but dirt tires. No
 ride car → `00cmn/ride_car`. Free run on a dirt course needs owned dirt
 tires (`hm/need_dirt_tire`).
 
