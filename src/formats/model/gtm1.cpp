@@ -1425,7 +1425,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         // only ever replaced in place), rebuilt when the pass looking changes: what the pass itself
         // adds meanwhile is never behind it.
         struct Behind {
-            float lo[3], hi[3];
+            float lo[3], hi[3], n[3];
             const Corners* k;
             const TriWritten* tw;
         };
@@ -1439,18 +1439,25 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
         // across different surfaces is the alpha of none of them, and a reflection pass that tests
         // the destination alpha adds part of itself over the whole triangle where it adds all or
         // nothing (the Impreza's grille, the radiator behind its middle and the bumper's lip
-        // behind its lower edge: public issue 362). `shell`: only an earlier reflection's
-        // triangles within 1 cm on either side (a layer over the same pixels: the Celica's glass,
-        // 5 mm inside the first reflection's triangles), their mean. < 0: nothing there.
+        // behind its lower edge: public issue 362). `shell`: only an earlier reflection's nearly
+        // parallel triangles within 1 cm on either side (a layer over the same pixels: the Celica's
+        // glass, 5 mm inside the first reflection's triangles), requiring the centre or all three
+        // corner samples to hit so corners grazing an adjoining seam (the RX-8 LM's windshield
+        // meeting the dashboard) do not turn alternate strip triangles bright. < 0: nothing there.
         auto alpha_behind = [&](const Corners& c, int pass, bool shell = false) -> float {
             const float near = shell ? -0.01f : -0.002f, reach = shell ? 0.01f : 0.6f;
             if (behind_pass != pass) {
                 behind_pass = pass;
                 behind_list.clear();
                 for (const auto& [k, tw] : written_tris) {
-                    Behind b{{k[0][0], k[0][1], k[0][2]}, {k[0][0], k[0][1], k[0][2]}, &k, &tw};
+                    Behind b{{k[0][0], k[0][1], k[0][2]}, {k[0][0], k[0][1], k[0][2]}, {0, 0, 0}, &k, &tw};
                     for (const auto& p : k)
                         for (int j = 0; j < 3; ++j) b.lo[j] = std::min(b.lo[j], p[size_t(j)]), b.hi[j] = std::max(b.hi[j], p[size_t(j)]);
+                    float u[3], v[3];
+                    for (int j = 0; j < 3; ++j) u[j] = k[1][j] - k[0][j], v[j] = k[2][j] - k[0][j];
+                    b.n[0] = u[1] * v[2] - u[2] * v[1], b.n[1] = u[2] * v[0] - u[0] * v[2], b.n[2] = u[0] * v[1] - u[1] * v[0];
+                    if (const float l = std::sqrt(b.n[0] * b.n[0] + b.n[1] * b.n[1] + b.n[2] * b.n[2]); l > 0)
+                        for (float& x : b.n) x /= l;
                     behind_list.push_back(b);
                 }
             }
@@ -1481,6 +1488,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     continue;
                 const TriWritten& tw = *b.tw;
                 if (tw[0].masked || tw[0].pass == pass || (shell && !tw[0].reflection)) continue;
+                if (shell && std::fabs(n[0] * b.n[0] + n[1] * b.n[1] + n[2] * b.n[2]) < 0.85f) continue;
                 for (int s = 0; s < 4; ++s) {
                     float bary[3];
                     float t = ray_triangle(q[s], n, *b.k, bary);
@@ -1493,6 +1501,7 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
             int hits = 0;
             for (int s = 0; s < 4; ++s)
                 if (best[s] < 1e30f) sum += alpha[s], ++hits;
+            if (shell && best[0] >= 1e30f && hits < 3) return -1.0f;
             return hits ? sum / float(hits) : -1.0f;
         };
         // Records triangle (p, w) x 3 in written_tris; `keep`: a pass with the alpha write-masked
