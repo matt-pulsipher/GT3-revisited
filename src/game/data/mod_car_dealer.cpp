@@ -6,7 +6,7 @@ namespace gt3r::data {
 
 std::string maker_match_key(std::string_view name) {
     std::string s = to_lower(trim(name));
-    std::erase_if(s, [](char c) { return c == ' ' || c == '-' || c == '_' || c == '.'; });
+    std::erase_if(s, [](char c) { return c == ' ' || c == '-' || c == '_' || c == '.' || c == '\''; });
     return s;
 }
 
