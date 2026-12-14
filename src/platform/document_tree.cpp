@@ -93,22 +93,41 @@ std::optional<DocumentInfo> document_info(const std::string& path) {
     return DocumentInfo{e.dir, e.mtime, e.size};
 }
 
+namespace {
+
+std::vector<HostDirEntry> take_entries(JNIEnv* env, jobjectArray list) {
+    std::vector<HostDirEntry> out;
+    if (!list || env->ExceptionCheck()) return out;
+    const jsize n = env->GetArrayLength(list);
+    out.reserve(size_t(n));
+    for (jsize i = 0; i < n; ++i) {
+        HostDirEntry e;
+        if (parse_entry(take_java_string(env, static_cast<jstring>(env->GetObjectArrayElement(list, i))), e, true))
+            out.push_back(std::move(e));
+    }
+    env->DeleteLocalRef(list);
+    return out;
+}
+
+} // namespace
+
 std::vector<HostDirEntry> document_entries(const std::string& dir) {
     return with_activity_method(
         "docList", "(Ljava/lang/String;)[Ljava/lang/String;", [&](JNIEnv* env, jobject act, jmethodID m) {
-            std::vector<HostDirEntry> out;
             jstring s = env->NewStringUTF(dir.c_str());
             auto list = static_cast<jobjectArray>(env->CallObjectMethod(act, m, s));
             env->DeleteLocalRef(s);
-            if (!list || env->ExceptionCheck()) return out;
-            const jsize n = env->GetArrayLength(list);
-            for (jsize i = 0; i < n; ++i) {
-                HostDirEntry e;
-                if (parse_entry(take_java_string(env, static_cast<jstring>(env->GetObjectArrayElement(list, i))), e, true))
-                    out.push_back(std::move(e));
-            }
-            env->DeleteLocalRef(list);
-            return out;
+            return take_entries(env, list);
+        });
+}
+
+std::vector<HostDirEntry> document_files(const std::string& dir, int depth) {
+    return with_activity_method(
+        "docWalk", "(Ljava/lang/String;I)[Ljava/lang/String;", [&](JNIEnv* env, jobject act, jmethodID m) {
+            jstring s = env->NewStringUTF(dir.c_str());
+            auto list = static_cast<jobjectArray>(env->CallObjectMethod(act, m, s, jint(depth)));
+            env->DeleteLocalRef(s);
+            return take_entries(env, list);
         });
 }
 

@@ -1,0 +1,99 @@
+#version 450
+// Light culling for tier3's lights: for each 32x32-pixel tile of the screen, a 64-bit mask (uvec2) of the 48 lights
+// that may reach it. A 16x16 workgroup covers one tile at half resolution. Each light's sphere is tested against
+// the tile's view-space box, widened a little, so no light that reaches a pixel is left out.
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D u_half_depth; // hw x hh R32F linear depth
+layout(set = 1, binding = 0, rg32ui) writeonly uniform uimage2D o_light_mask;
+
+const int kMaxLights = 48;
+
+layout(set = 2, binding = 0) uniform LightCullUBO {
+    mat4 view;
+    vec4 proj_info;  // x: tan_x, y: tan_y, z: hw, w: hh
+    vec4 tile_info;  // x: n_lights, y: pw, z: ph, w: 0
+    vec4 light_pos[kMaxLights]; // xyz: world pos, w: range (m)
+} u;
+
+shared uint s_min_z;
+shared uint s_max_z;
+shared uint s_mask_lo;
+shared uint s_mask_hi;
+
+void main() {
+    uint lid = gl_LocalInvocationIndex;
+    if (lid == 0u) {
+        s_min_z = 0x7F7FFFFFu; // FLT_MAX
+        s_max_z = 0u;
+        s_mask_lo = 0u;
+        s_mask_hi = 0u;
+    }
+    barrier();
+
+    ivec2 hsz = ivec2(int(u.proj_info.z), int(u.proj_info.w));
+    ivec2 hp = ivec2(gl_WorkGroupID.xy) * 16 + ivec2(gl_LocalInvocationID.xy);
+    if (hp.x < hsz.x && hp.y < hsz.y) {
+        float d = texelFetch(u_half_depth, hp, 0).r;
+        if (d > 0.05 && d < 3500.0) {
+            uint du = floatBitsToUint(d);
+            atomicMin(s_min_z, du);
+            atomicMax(s_max_z, du);
+        }
+    }
+    barrier();
+
+    int n_lights = int(u.tile_info.x + 0.5);
+    if (s_min_z <= s_max_z && int(lid) < n_lights) {
+        float min_z = uintBitsToFloat(s_min_z);
+        float max_z = uintBitsToFloat(s_max_z);
+        // A depth margin for full-res pixels the half-res depth misses at edges.
+        min_z = max(0.05, min_z * 0.96 - 0.15);
+        max_z = max_z * 1.04 + 0.15;
+
+        float pw = u.tile_info.y;
+        float ph = u.tile_info.z;
+        // The tile's bounds, one pixel wider on each side.
+        float u0 = clamp((float(gl_WorkGroupID.x * 32u) - 1.0) / pw, 0.0, 1.0);
+        float u1 = clamp((float((gl_WorkGroupID.x + 1u) * 32u) + 1.0) / pw, 0.0, 1.0);
+        float v0 = clamp((float(gl_WorkGroupID.y * 32u) - 1.0) / ph, 0.0, 1.0);
+        float v1 = clamp((float((gl_WorkGroupID.y + 1u) * 32u) + 1.0) / ph, 0.0, 1.0);
+
+        float nx0 = u0 * 2.0 - 1.0;
+        float nx1 = u1 * 2.0 - 1.0;
+        // NDC y runs opposite to v (v 0: y +1, v 1: y -1).
+        float ny0 = 1.0 - v1 * 2.0;
+        float ny1 = 1.0 - v0 * 2.0;
+
+        float tx = u.proj_info.x;
+        float ty = u.proj_info.y;
+        vec3 bmin = vec3(
+            min(nx0 * tx * min_z, nx0 * tx * max_z),
+            min(ny0 * ty * min_z, ny0 * ty * max_z),
+            -max_z
+        );
+        vec3 bmax = vec3(
+            max(nx1 * tx * min_z, nx1 * tx * max_z),
+            max(ny1 * ty * min_z, ny1 * ty * max_z),
+            -min_z
+        );
+
+        vec4 lp = u.light_pos[lid];
+        vec3 lv = (u.view * vec4(lp.xyz, 1.0)).xyz;
+        vec3 clamped = clamp(lv, bmin, bmax);
+        vec3 diff = lv - clamped;
+        float r = lp.w;
+        if (dot(diff, diff) <= r * r) {
+            if (lid < 32u) {
+                atomicOr(s_mask_lo, 1u << lid);
+            } else {
+                atomicOr(s_mask_hi, 1u << (lid - 32u));
+            }
+        }
+    }
+    barrier();
+
+    if (lid == 0u) {
+        imageStore(o_light_mask, ivec2(gl_WorkGroupID.xy), uvec4(s_mask_lo, s_mask_hi, 0u, 0u));
+    }
+}

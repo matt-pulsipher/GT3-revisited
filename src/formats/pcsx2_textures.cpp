@@ -223,10 +223,11 @@ void collect_pictures(const std::string& dir, int depth, std::vector<std::pair<s
     if (depth > 16) return;
 #if defined(SDL_PLATFORM_ANDROID)
     if (platform::is_document_tree_path(dir)) {
-        for (const auto& entry : host_dir_entries(dir)) {
-            const std::string path = dir + "/" + entry.name;
-            if (entry.dir) collect_pictures(path, depth + 1, out);
-            else if (auto name = pcsx2_lookup_name(entry.name)) out.emplace_back(std::move(*name), path);
+        // The whole folder in one call (a folder at a time costs a provider round trip each).
+        for (const auto& entry : platform::document_files(dir, 16 - depth)) {
+            const size_t slash = entry.name.find_last_of('/');
+            if (auto name = pcsx2_lookup_name(slash == std::string::npos ? entry.name : entry.name.substr(slash + 1)))
+                out.emplace_back(std::move(*name), dir + "/" + entry.name);
         }
         return;
     }

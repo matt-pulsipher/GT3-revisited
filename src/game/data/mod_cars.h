@@ -163,6 +163,12 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
 void load_mod_car_files(CarDatabase& db, const std::vector<std::string>& files, const std::string& mod = {},
                         const text::JisTable* jis = nullptr);
 
+// After every mod's cars and makers are in (CarDatabase::load): a donor car whose `[car] maker`
+// names no maker of the disc and no mod's maker keeps its donor's maker (its numbers are the
+// donor's already; the name becomes the donor's too), with a warning (mod_car_dealer.h
+// not_a_maker_warning) in db.mod_car_warnings().
+void settle_mod_car_makers(CarDatabase& db);
+
 // Loads a maker definition (mods/<id>/makers/<id>.ini, docs/MODDING.md):
 //   [maker] name, region, description, icon, background, logo
 // The name and description go in as game text (add_mod_car).

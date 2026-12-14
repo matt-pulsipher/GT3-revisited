@@ -1,0 +1,50 @@
+#version 450
+// The spray's fluid grid (tier4), pass 4 of 6: the velocity's divergence, for the pressure projection.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image3D u_vel;
+layout(set = 1, binding = 0, r32f) uniform writeonly image3D u_div;
+
+const ivec3 GRID_N = ivec3(128, 24, 128);
+
+layout(set = 2, binding = 0) uniform FluidPassUBO {
+    ivec4 org;
+    vec4 cell_dt; // xyz = cell size, w = dt
+} u;
+
+ivec3 wrap_coord(ivec3 g) {
+    return ivec3(int(uint(g.x) & 127u), int(uint(g.y + 1572864) % 24u), int(uint(g.z) & 127u));
+}
+
+void main() {
+    ivec3 lid = ivec3(gl_GlobalInvocationID.xyz);
+    if (any(greaterThanEqual(lid, GRID_N))) return;
+
+    ivec3 g = u.org.xyz + lid;
+    ivec3 tex = wrap_coord(g);
+    vec4 vc = imageLoad(u_vel, tex);
+
+    if (vc.w > 0.5 ||
+        lid.x == 0 || lid.x == GRID_N.x - 1 ||
+        lid.y == 0 || lid.y == GRID_N.y - 1 ||
+        lid.z == 0 || lid.z == GRID_N.z - 1) {
+        imageStore(u_div, tex, vec4(0.0));
+        return;
+    }
+
+    vec4 vxp = imageLoad(u_vel, wrap_coord(g + ivec3(1, 0, 0)));
+    vec4 vxm = imageLoad(u_vel, wrap_coord(g - ivec3(1, 0, 0)));
+    vec4 vyp = imageLoad(u_vel, wrap_coord(g + ivec3(0, 1, 0)));
+    vec4 vym = imageLoad(u_vel, wrap_coord(g - ivec3(0, 1, 0)));
+    vec4 vzp = imageLoad(u_vel, wrap_coord(g + ivec3(0, 0, 1)));
+    vec4 vzm = imageLoad(u_vel, wrap_coord(g - ivec3(0, 0, 1)));
+
+    // Solid cells hold the car's velocity, so the flux through them pushes air ahead of a car and draws it behind.
+    vec3 inv2h = 0.5 / u.cell_dt.xyz;
+    float div = (vxp.x - vxm.x) * inv2h.x +
+                (vyp.y - vym.y) * inv2h.y +
+                (vzp.z - vzm.z) * inv2h.z;
+
+    imageStore(u_div, tex, vec4(div, 0.0, 0.0, 0.0));
+}

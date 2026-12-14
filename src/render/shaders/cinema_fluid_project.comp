@@ -1,0 +1,62 @@
+#version 450
+// The spray's fluid grid (tier4), pass 6 of 6: the projection that leaves the flow divergence-free (u -= grad p).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image3D u_vel_in;
+layout(set = 0, binding = 1, r32f) uniform readonly image3D u_pres;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image3D u_vel_out;
+
+const ivec3 GRID_N = ivec3(128, 24, 128);
+
+layout(set = 2, binding = 0) uniform FluidPassUBO {
+    ivec4 org;
+    vec4 cell_dt; // xyz = cell size, w = dt
+} u;
+
+ivec3 wrap_coord(ivec3 g) {
+    return ivec3(int(uint(g.x) & 127u), int(uint(g.y + 1572864) % 24u), int(uint(g.z) & 127u));
+}
+
+void main() {
+    ivec3 lid = ivec3(gl_GlobalInvocationID.xyz);
+    if (any(greaterThanEqual(lid, GRID_N))) return;
+
+    ivec3 g = u.org.xyz + lid;
+    ivec3 tex = wrap_coord(g);
+    vec4 vc = imageLoad(u_vel_in, tex);
+
+    if (vc.w > 0.5 ||
+        lid.x == 0 || lid.x == GRID_N.x - 1 ||
+        lid.y == 0 || lid.y == GRID_N.y - 1 ||
+        lid.z == 0 || lid.z == GRID_N.z - 1) {
+        imageStore(u_vel_out, tex, vc);
+        return;
+    }
+
+    float pc = imageLoad(u_pres, tex).r;
+    ivec3 txp = wrap_coord(g + ivec3(1, 0, 0));
+    ivec3 txm = wrap_coord(g - ivec3(1, 0, 0));
+    ivec3 typ = wrap_coord(g + ivec3(0, 1, 0));
+    ivec3 tym = wrap_coord(g - ivec3(0, 1, 0));
+    ivec3 tzp = wrap_coord(g + ivec3(0, 0, 1));
+    ivec3 tzm = wrap_coord(g - ivec3(0, 0, 1));
+
+    float pxp = (imageLoad(u_vel_in, txp).w > 0.5) ? pc : imageLoad(u_pres, txp).r;
+    float pxm = (imageLoad(u_vel_in, txm).w > 0.5) ? pc : imageLoad(u_pres, txm).r;
+    float pyp = (imageLoad(u_vel_in, typ).w > 0.5) ? pc : imageLoad(u_pres, typ).r;
+    float pym = (imageLoad(u_vel_in, tym).w > 0.5) ? pc : imageLoad(u_pres, tym).r;
+    float pzp = (imageLoad(u_vel_in, tzp).w > 0.5) ? pc : imageLoad(u_pres, tzp).r;
+    float pzm = (imageLoad(u_vel_in, tzm).w > 0.5) ? pc : imageLoad(u_pres, tzm).r;
+
+    vec3 inv2h = 0.5 / u.cell_dt.xyz;
+    vec3 grad_p = vec3((pxp - pxm) * inv2h.x,
+                       (pyp - pym) * inv2h.y,
+                       (pzp - pzm) * inv2h.z);
+
+    vec3 vel = vc.xyz - grad_p;
+    float vlen = length(vel);
+    if (vlen > 75.0) vel *= (75.0 / vlen);
+
+    imageStore(u_vel_out, tex, vec4(vel, vc.w));
+}
