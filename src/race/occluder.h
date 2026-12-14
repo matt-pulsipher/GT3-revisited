@@ -5,21 +5,25 @@
 // lamp glows' (GT3 depth-tests a box of pixels around the point against the finished
 // frame; we cast rays through the same box). The triangles sit in a bounding volume tree, so a
 // ray tests only the few whose boxes it crosses: dense city blocks (Seattle's downtown packs
-// over 1,500 triangles into some 16 m squares) cost no more than open country.
+// over 1,500 triangles into some 16 m squares) cost no more than open country. Cut-outs (alpha-
+// tested primitives: tree cards, fences) hide only where their texel passes the alpha test, as
+// on the GS, where a failing texel writes no depth: a ray through a gap goes on.
 
 #include "render/math3d.h"
 #include "scene/model.h"
 
 #include <cmath>
+#include <memory>
 #include <vector>
 
 namespace gt3r::race {
 
 class Occluder {
 public:
-    // Adds a model's opaque, non-additive triangles at `lod` (default LOD 0, mesh transforms applied).
-    void add(const scene::Model& model, int lod = 0) { add(model.meshes, lod); }
-    void add(const std::vector<scene::Mesh>& meshes, int lod = 0);
+    // Adds a model's opaque, non-additive triangles at `lod` (default LOD 0, mesh transforms applied),
+    // its cut-outs with their texels' alpha (the model's textures; without them, solid).
+    void add(const scene::Model& model, int lod = 0) { add(model.meshes, lod, &model.textures); }
+    void add(const std::vector<scene::Mesh>& meshes, int lod = 0, const std::vector<scene::Texture>* textures = nullptr);
     // Builds the tree over the triangles added so far.
     void build();
     bool empty() const { return tris_.empty(); }
@@ -38,7 +42,28 @@ public:
 private:
     struct Tri {
         render::Vec3 a, e1, e2;
+        u32 cut = kSolid; // cuts_ index: a cut-out's (kSolid: hides wherever hit)
     };
+    static constexpr u32 kSolid = ~0u;
+    // A texture's alpha (one byte a texel), for the cut-outs.
+    struct AlphaMap {
+        u32 w = 0, h = 0;
+        bool clamp_u = false, clamp_v = false;
+        std::vector<u8> a;
+    };
+    // A cut-out triangle: its UVs and vertex alpha at its corner a and their steps along e1 and e2,
+    // its texture's alpha and the test's threshold (hides where texel x vertex alpha > `ref`).
+    struct Cut {
+        float uv[2], du1[2], du2[2];
+        float va, dva1, dva2;
+        float ref;
+        const AlphaMap* map;
+    };
+    // Whether triangle `t` hides at barycentric (u, v).
+    bool solid_at(const Tri& t, float u, float v) const;
+    std::vector<Cut> cuts_;
+    std::vector<std::unique_ptr<AlphaMap>> maps_;
+    std::vector<std::pair<const void*, const AlphaMap*>> map_of_; // by texels, shared between models
     // A tree node: its box; a leaf holds tris_[first, first + count), an inner node (count 0)
     // has its children at `first` and `first` + 1.
     struct Node {

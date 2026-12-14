@@ -11,12 +11,14 @@
 // falloff towards the screen centre.
 
 #include "base/bytes.h"
+#include "race/occlusion_history.h"
 #include "render/math3d.h"
 #include "render/screen_batch.h"
 
 #include <SDL3/SDL_render.h>
 
 #include <array>
+#include <functional>
 
 namespace gt3r {
 class Vfs;
@@ -123,6 +125,16 @@ struct SunParams {
     std::array<float, 3> light_scale(float a, float b) const;
     float shadow_factor(float a, float b) const { return (shadow_f_shade + (shadow_f_lit - shadow_f_shade) * a) * b; }
     render::Vec3 direction() const; // towards the sun, y up
+    // How much of the sun is in sight from `eye`: the original depth-tests an N x N pixel box
+    // (N = test_box, of the 448-line frame) around the sun; here a 3 x 3 grid of 6000 m rays
+    // through that box (`fovy` the view's vertical field of view), one in each third of it,
+    // against `blocked(from, to)` (true if the segment is occluded: the course, the drawn cars),
+    // the fraction that gets through. `hist`: the view's OcclusionHistory (begun this frame), the
+    // grid shifted and the fraction averaged over its cycle (null: this frame's grid alone).
+    // 1 without the sun.
+    float visibility(const render::Vec3& eye, float fovy,
+                     const std::function<bool(const render::Vec3&, const render::Vec3&)>& blocked,
+                     OcclusionHistory* hist = nullptr) const;
     static SunParams from_env0(ByteSpan env0);
 };
 
