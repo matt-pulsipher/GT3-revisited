@@ -1,4 +1,5 @@
 #include "render/gpu_context.h"
+#include "render/cinema_pass.h"
 #include "base/texel_hash.h"
 
 #include "base/log.h"
@@ -245,6 +246,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 
 GpuContext::~GpuContext() {
     if (device_) {
+        stop_cinema();
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
         release_samplers();
@@ -518,6 +520,27 @@ bool GpuContext::hdr_supported() const {
 bool GpuContext::cinema_supported() const {
     return !gles_ && device_ &&
            (SDL_GetGPUShaderFormats(device_) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)) != 0;
+}
+
+void GpuContext::prepare_cinema() {
+    if (cinema_ || !cinema_supported()) return;
+    cinema_ = std::make_unique<CinemaPipelines>();
+    cinema_stop_ = false;
+    cinema_thread_ = std::thread([this] {
+        const u64 t0 = SDL_GetTicksNS();
+        if (cinema_->build(*this, cinema_stop_)) {
+            cinema_ready_.store(true, std::memory_order_release);
+            LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+        }
+    });
+}
+
+void GpuContext::stop_cinema() {
+    cinema_stop_ = true;
+    if (cinema_thread_.joinable()) cinema_thread_.join();
+    cinema_ready_ = false;
+    if (cinema_) cinema_->release(device_);
+    cinema_.reset();
 }
 
 std::vector<int> GpuContext::msaa_levels() const {

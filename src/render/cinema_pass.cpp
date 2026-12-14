@@ -408,17 +408,13 @@ void CinemaPass::release_targets() {
     w_ = h_ = 0;
 }
 
-void CinemaPass::release_pipelines() {
-    SDL_GPUDevice* dev = ctx_.device();
+void CinemaPipelines::release(SDL_GPUDevice* dev) {
     if (!dev) return;
     auto relp = [dev](SDL_GPUGraphicsPipeline*& p) {
         if (p) SDL_ReleaseGPUGraphicsPipeline(dev, p), p = nullptr;
     };
     auto rels = [dev](SDL_GPUShader*& s) {
         if (s) SDL_ReleaseGPUShader(dev, s), s = nullptr;
-    };
-    auto relt = [dev](SDL_GPUTexture*& t) {
-        if (t) SDL_ReleaseGPUTexture(dev, t), t = nullptr;
     };
     auto relc = [&](SDL_GPUComputePipeline*& cp) {
         if (cp) SDL_ReleaseGPUComputePipeline(dev, cp), cp = nullptr;
@@ -440,7 +436,16 @@ void CinemaPass::release_pipelines() {
     rels(fs_half_prep_), rels(fs_half_hdr_);
     rels(fs_dof_), rels(fs_mblur_tile_), rels(fs_mblur_);
     rels(fs_bloom_down_), rels(fs_bloom_up_), rels(fs_composite_);
+}
 
+void CinemaPass::release_pipelines() {
+    SDL_GPUDevice* dev = ctx_.device();
+    // The shaders and pipelines are the GpuContext's (GpuContext::cinema_pipelines): only forgotten here.
+    static_cast<CinemaPipelines&>(*this) = CinemaPipelines{};
+    if (!dev) return;
+    auto relt = [dev](SDL_GPUTexture*& t) {
+        if (t) SDL_ReleaseGPUTexture(dev, t), t = nullptr;
+    };
     relt(dummy_cube_), relt(dummy_black_), relt(dummy_u32_), relt(autoexp_tex_);
     relt(fluid_vel_a_), relt(fluid_vel_b_), relt(fluid_curl_), relt(fluid_div_), relt(fluid_pres_a_), relt(fluid_pres_b_);
     if (nearest_clamp_) SDL_ReleaseGPUSampler(dev, nearest_clamp_), nearest_clamp_ = nullptr;
@@ -454,48 +459,50 @@ void CinemaPass::release_pipelines() {
     fluid_initialized_ = false;
 }
 
-bool CinemaPass::ensure_pipelines() {
-    if (pipe_composite_) return true;
-    if (ctx_.gles()) return false;
-    SDL_GPUDevice* dev = ctx_.device();
-    if (!dev) return false;
+bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
+    SDL_GPUDevice* dev = ctx.device();
+    if (!dev || ctx.gles()) return false;
+    const auto fail = [&](const char* what) {
+        if (!stop) LOG_WARN("CinemaPass: %s creation failed: %s", what, SDL_GetError());
+        release(dev);
+        return false;
+    };
 
-    vs_quad_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_quad_vert), true, 0, 0);
-    vs_aux_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_aux_vert), true, 0, 1);
-    fs_aux_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_aux_frag), false, 1, 1);
-    fs_aux_opaque_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_aux_opaque_frag), false, 1, 1);
-    vs_emissive_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_emissive_vert), true, 0, 1);
-    fs_emissive_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_emissive_frag), false, 1, 1);
-    vs_shadow_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_shadow_vert), true, 0, 1);
-    fs_shadow_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_shadow_frag), false, 1, 1);
-    fs_shadow_eval_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_shadow_eval_frag), false, 5, 1);
-    fs_lighting_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_lighting_frag), false, 8, 1);
-    fs_ssgi_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_ssgi_frag), false, 4, 1);
-    fs_gtao_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_gtao_frag), false, 2, 1);
-    fs_veil_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_veil_frag), false, 2, 1);
+    vs_quad_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_quad_vert), true, 0, 0);
+    vs_aux_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_aux_vert), true, 0, 1);
+    fs_aux_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_aux_frag), false, 1, 1);
+    fs_aux_opaque_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_aux_opaque_frag), false, 1, 1);
+    vs_emissive_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_emissive_vert), true, 0, 1);
+    fs_emissive_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_emissive_frag), false, 1, 1);
+    vs_shadow_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_vert), true, 0, 1);
+    fs_shadow_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_frag), false, 1, 1);
+    fs_shadow_eval_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_eval_frag), false, 5, 1);
+    fs_lighting_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_lighting_frag), false, 8, 1);
+    fs_ssgi_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_ssgi_frag), false, 4, 1);
+    fs_gtao_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_gtao_frag), false, 2, 1);
+    fs_veil_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_veil_frag), false, 2, 1);
     vs_spray_ = make_vertex_ssbo_shader(dev, GT3R_SHADER_CODE(cinema_spray_vert), 0, 2, 1);
-    fs_spray_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_spray_frag), false, 1, 1);
-    fs_spray_drop_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_spray_drop_frag), false, 1, 1);
-    fs_spray_comp_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_spray_comp_frag), false, 2, 1);
-    fs_bilat_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_bilateral_frag), false, 2, 1);
-    fs_half_prep_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_half_prep_frag), false, 3, 1);
-    fs_half_hdr_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_half_hdr_frag), false, 1, 0);
-    fs_dof_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_dof_frag), false, 4, 1);
-    fs_mblur_tile_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_mblur_tile_frag), false, 1, 1);
-    fs_mblur_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_mblur_frag), false, 6, 1);
-    fs_bloom_down_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_bloom_down_frag), false, 1, 1);
-    fs_bloom_up_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_bloom_up_frag), false, 2, 1);
-    fs_composite_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_composite_frag), false, 6, 1);
+    fs_spray_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_spray_frag), false, 1, 1);
+    fs_spray_drop_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_spray_drop_frag), false, 1, 1);
+    fs_spray_comp_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_spray_comp_frag), false, 2, 1);
+    fs_bilat_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bilateral_frag), false, 2, 1);
+    fs_half_prep_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_half_prep_frag), false, 3, 1);
+    fs_half_hdr_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_half_hdr_frag), false, 1, 0);
+    fs_dof_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_dof_frag), false, 4, 1);
+    fs_mblur_tile_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_tile_frag), false, 1, 1);
+    fs_mblur_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_frag), false, 6, 1);
+    fs_bloom_down_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_down_frag), false, 1, 1);
+    fs_bloom_up_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_up_frag), false, 2, 1);
+    fs_composite_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_composite_frag), false, 6, 1);
 
     if (!vs_quad_ || !vs_aux_ || !fs_aux_ || !fs_aux_opaque_ || !vs_emissive_ || !fs_emissive_ ||
         !vs_shadow_ || !fs_shadow_ || !fs_shadow_eval_ ||
         !fs_lighting_ || !fs_ssgi_ || !fs_gtao_ || !fs_veil_ || !vs_spray_ || !fs_spray_ || !fs_spray_drop_ ||
         !fs_spray_comp_ || !fs_bilat_ || !fs_half_prep_ || !fs_half_hdr_ || !fs_dof_ || !fs_mblur_tile_ ||
         !fs_mblur_ || !fs_bloom_down_ || !fs_bloom_up_ || !fs_composite_) {
-        LOG_WARN("CinemaPass: shader creation failed");
-        release_pipelines();
-        return false;
+        return fail("shader");
     }
+    if (stop) return fail("pipeline");
 
     constexpr SDL_GPUTextureFormat kHdr = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     constexpr SDL_GPUTextureFormat kCol = GpuContext::kColorFormat;
@@ -746,6 +753,78 @@ bool CinemaPass::ensure_pipelines() {
     pipe_part_step_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_part_step_comp), 1, 0, 0, 0, 3, 1, 256, 1, 1);
     pipe_autoexp_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_autoexp_comp), 1, 0, 0, 1, 0, 1, 16, 16, 1);
     pipe_light_cull_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_light_cull_comp), 1, 0, 0, 1, 0, 1, 16, 16, 1);
+    if (stop) return fail("pipeline");
+
+    // 3. Fullscreen HDR & Post-Processing pipelines
+    {
+        SDL_GPUColorTargetDescription cts[3]{};
+        cts[0].format = kHdr;
+        cts[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        cts[2].format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+        SDL_GPUGraphicsPipelineCreateInfo pi{};
+        pi.vertex_shader = vs_quad_;
+        pi.fragment_shader = fs_half_prep_;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pi.target_info.color_target_descriptions = cts;
+        pi.target_info.num_color_targets = 3;
+        pipe_half_prep_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+    }
+    pipe_half_hdr_ = make_quad_pipe(dev, vs_quad_, fs_half_hdr_, kHdrRgb);
+    pipe_shadow_eval_ = make_quad_pipe(dev, vs_quad_, fs_shadow_eval_, kCol);
+    pipe_lighting_ = make_quad_pipe(dev, vs_quad_, fs_lighting_, kHdrRgb);
+    pipe_ssgi_ = make_quad_pipe(dev, vs_quad_, fs_ssgi_, kHdrRgb);
+    pipe_gtao_ = make_quad_pipe(dev, vs_quad_, fs_gtao_, kCol);
+    pipe_bilat_ao_ = make_quad_pipe(dev, vs_quad_, fs_bilat_, kCol);
+    pipe_bilat_hdr_ = make_quad_pipe(dev, vs_quad_, fs_bilat_, kHdrRgb);
+    pipe_dof_ = make_quad_pipe(dev, vs_quad_, fs_dof_, kHdr);
+    {
+        // Hardware alpha-blend Pass 2 of DoF directly onto cur_hdr (eliminates 4K read+write ping-pong & skips in-focus px!)
+        SDL_GPUColorTargetDescription ct{};
+        ct.format = kHdrRgb;
+        ct.blend_state.enable_blend = true;
+        ct.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        ct.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        ct.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        SDL_GPUGraphicsPipelineCreateInfo pi{};
+        pi.vertex_shader = vs_quad_;
+        pi.fragment_shader = fs_dof_;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pi.target_info.color_target_descriptions = &ct;
+        pi.target_info.num_color_targets = 1;
+        pipe_dof_comp_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+    }
+    pipe_dof_coc_ = make_quad_pipe(dev, vs_quad_, fs_dof_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT);
+    pipe_mblur_tile_ = make_quad_pipe(dev, vs_quad_, fs_mblur_tile_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT);
+    pipe_mblur_ = make_quad_pipe(dev, vs_quad_, fs_mblur_, kHdrRgb);
+    pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
+    pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb, false); // energy-conserving mix!
+    pipe_composite_ = make_quad_pipe(dev, vs_quad_, fs_composite_, kCol);
+
+    if (stop || !pipe_aux_back_ || !pipe_aux_none_ || !pipe_aux_front_ || !pipe_aux_opaque_back_ || !pipe_aux_opaque_none_ ||
+        !pipe_aux_opaque_front_ || !pipe_emissive_ || !pipe_csm_back_ || !pipe_csm_none_ ||
+        !pipe_half_prep_ || !pipe_half_hdr_ || !pipe_light_cull_ ||
+        !pipe_shadow_eval_ || !pipe_lighting_ || !pipe_ssgi_ || !pipe_gtao_ || !pipe_veil_ || !pipe_spray_ ||
+        !pipe_spray_drops_ || !pipe_spray_comp_ || !pipe_bilat_ao_ || !pipe_bilat_hdr_ || !pipe_dof_ ||
+        !pipe_dof_comp_ || !pipe_dof_coc_ || !pipe_mblur_tile_ || !pipe_mblur_ || !pipe_bloom_down_ || !pipe_bloom_up_ ||
+        !pipe_composite_ || !pipe_autoexp_ ||
+        !pipe_fluid_advect_ || !pipe_fluid_curl_ || !pipe_fluid_vort_ || !pipe_fluid_div_ || !pipe_fluid_jacobi_ ||
+        !pipe_fluid_project_ || !pipe_part_spawn_ || !pipe_part_step_)
+        return fail("pipeline");
+    return true;
+}
+
+bool CinemaPass::ensure_pipelines() {
+    if (pipe_composite_) return true;
+    const CinemaPipelines* shared = ctx_.cinema_pipelines();
+    if (!shared) return false;
+    SDL_GPUDevice* dev = ctx_.device();
+    constexpr SDL_GPUTextureFormat kHdr = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    constexpr SDL_GPUTextureFormat kCol = GpuContext::kColorFormat;
 
     // 3D Toroidal fluid grid textures (128x24x128) + 262,144-particle GPU SSBO (16 MB)
     {
@@ -811,56 +890,6 @@ bool CinemaPass::ensure_pipelines() {
         }
     }
 
-    // 3. Fullscreen HDR & Post-Processing pipelines
-    {
-        SDL_GPUColorTargetDescription cts[3]{};
-        cts[0].format = kHdr;
-        cts[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-        cts[2].format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_quad_;
-        pi.fragment_shader = fs_half_prep_;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        pi.target_info.color_target_descriptions = cts;
-        pi.target_info.num_color_targets = 3;
-        pipe_half_prep_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
-    }
-    pipe_half_hdr_ = make_quad_pipe(dev, vs_quad_, fs_half_hdr_, kHdrRgb);
-    pipe_shadow_eval_ = make_quad_pipe(dev, vs_quad_, fs_shadow_eval_, kCol);
-    pipe_lighting_ = make_quad_pipe(dev, vs_quad_, fs_lighting_, kHdrRgb);
-    pipe_ssgi_ = make_quad_pipe(dev, vs_quad_, fs_ssgi_, kHdrRgb);
-    pipe_gtao_ = make_quad_pipe(dev, vs_quad_, fs_gtao_, kCol);
-    pipe_bilat_ao_ = make_quad_pipe(dev, vs_quad_, fs_bilat_, kCol);
-    pipe_bilat_hdr_ = make_quad_pipe(dev, vs_quad_, fs_bilat_, kHdrRgb);
-    pipe_dof_ = make_quad_pipe(dev, vs_quad_, fs_dof_, kHdr);
-    {
-        // Hardware alpha-blend Pass 2 of DoF directly onto cur_hdr (eliminates 4K read+write ping-pong & skips in-focus px!)
-        SDL_GPUColorTargetDescription ct{};
-        ct.format = kHdrRgb;
-        ct.blend_state.enable_blend = true;
-        ct.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-        ct.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        ct.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-        ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-        ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_quad_;
-        pi.fragment_shader = fs_dof_;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        pi.target_info.color_target_descriptions = &ct;
-        pi.target_info.num_color_targets = 1;
-        pipe_dof_comp_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
-    }
-    pipe_dof_coc_ = make_quad_pipe(dev, vs_quad_, fs_dof_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT);
-    pipe_mblur_tile_ = make_quad_pipe(dev, vs_quad_, fs_mblur_tile_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT);
-    pipe_mblur_ = make_quad_pipe(dev, vs_quad_, fs_mblur_, kHdrRgb);
-    pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
-    pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb, false); // energy-conserving mix!
-    pipe_composite_ = make_quad_pipe(dev, vs_quad_, fs_composite_, kCol);
-
     // 4. Static dummy textures + persistent 1x1 auto-exposure state + exact nearest clamp sampler
     const SDL_GPUTextureUsageFlags rt = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     const SDL_GPUTextureUsageFlags ae_usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
@@ -882,19 +911,13 @@ bool CinemaPass::ensure_pipelines() {
         nearest_clamp_ = SDL_CreateGPUSampler(dev, &si);
     }
 
-    if (!pipe_aux_back_ || !pipe_aux_none_ || !pipe_aux_front_ || !pipe_csm_back_ || !pipe_csm_none_ ||
-        !pipe_half_prep_ || !pipe_half_hdr_ || !pipe_light_cull_ ||
-        !pipe_shadow_eval_ || !pipe_lighting_ || !pipe_ssgi_ || !pipe_gtao_ || !pipe_veil_ || !pipe_spray_ ||
-        !pipe_spray_drops_ || !pipe_spray_comp_ || !pipe_bilat_ao_ || !pipe_bilat_hdr_ || !pipe_dof_ ||
-        !pipe_dof_comp_ || !pipe_dof_coc_ || !pipe_mblur_tile_ || !pipe_mblur_ || !pipe_bloom_down_ || !pipe_bloom_up_ ||
-        !pipe_composite_ || !pipe_autoexp_ || !dummy_cube_ || !dummy_black_ || !dummy_u32_ || !autoexp_tex_ || !nearest_clamp_ ||
-        !pipe_fluid_advect_ || !pipe_fluid_curl_ || !pipe_fluid_vort_ || !pipe_fluid_div_ || !pipe_fluid_jacobi_ ||
-        !pipe_fluid_project_ || !pipe_part_spawn_ || !pipe_part_step_ || !fluid_vel_a_ || !fluid_vel_b_ ||
-        !fluid_curl_ || !fluid_div_ || !fluid_pres_a_ || !fluid_pres_b_ || !fluid_repeat_ || !part_buf_) {
-        LOG_WARN("CinemaPass: pipeline creation failed: %s", SDL_GetError());
+    if (!dummy_cube_ || !dummy_black_ || !dummy_u32_ || !autoexp_tex_ || !nearest_clamp_ || !fluid_vel_a_ ||
+        !fluid_vel_b_ || !fluid_curl_ || !fluid_div_ || !fluid_pres_a_ || !fluid_pres_b_ || !fluid_repeat_ || !part_buf_) {
+        LOG_WARN("CinemaPass: texture or buffer creation failed: %s", SDL_GetError());
         release_pipelines();
         return false;
     }
+    static_cast<CinemaPipelines&>(*this) = *shared;
     return true;
 }
 

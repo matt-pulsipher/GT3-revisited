@@ -35,6 +35,8 @@
 
 namespace gt3r::render {
 
+struct CinemaPipelines;
+
 enum class BlendMode : u8 {
     Opaque,
     Alpha,
@@ -131,6 +133,9 @@ struct PipelineKey {
                (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31);
     }
 };
+// pack() keeps every field, in the values each takes (blend and stencil up to 5, cull, alpha and cover_alpha up to
+// 2): one added to the key needs its bits there too.
+static_assert(sizeof(PipelineKey) == 26, "PipelineKey has a new field: give it bits in pack()");
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -202,6 +207,14 @@ public:
     // The optional lighting, post-processing and spray passes (render/cinema_pass.h) can run: a device that takes
     // SPIR-V (Vulkan) or MSL (Metal) shaders, not OpenGL ES.
     bool cinema_supported() const;
+    // Starts building those passes' shaders and pipelines on a background thread, once (later calls do
+    // nothing): when a setting that uses them is on at startup or is switched on, so they are ready
+    // before a race needs them. cinema_pipelines(): null until they are built (and when they cannot be).
+    void prepare_cinema();
+    const CinemaPipelines* cinema_pipelines() const {
+        return cinema_ready_.load(std::memory_order_acquire) ? cinema_.get() : nullptr;
+    }
+    bool cinema_ready() const { return cinema_pipelines() != nullptr; }
     // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
     // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
     // (check_block_format) the first time the setting is on. Not supported: none left.
@@ -342,6 +355,10 @@ private:
     std::thread warm_thread_;
     std::atomic<bool> warm_stop_{false};
     bool warm_ = false; // warm_pipelines was asked for (again after an MSAA change)
+    std::unique_ptr<CinemaPipelines> cinema_; // prepare_cinema's, built by cinema_thread_
+    std::thread cinema_thread_;
+    std::atomic<bool> cinema_ready_{false}, cinema_stop_{false};
+    void stop_cinema(); // waits for cinema_thread_ (stopping it) and releases cinema_
     struct TextureKey {
         u32 width, height;
         u64 hash[2]; // two independent 64-bit hashes of the texels

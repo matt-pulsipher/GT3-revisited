@@ -600,6 +600,15 @@ bool View3D::ensure_half(SDL_Renderer* renderer) {
 
 void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& view, const Mat4& proj, const Vec3& eye,
                   const std::vector<DrawItem>& items, const DrawOptions& opt) {
+    // The optional passes (opt.cinema) once their pipelines are built (GpuContext::prepare_cinema,
+    // in the background): the picture without them until then.
+    if (opt.cinema.any() && !ctx_.cinema_ready()) {
+        ctx_.prepare_cinema();
+        DrawOptions plain = opt;
+        plain.cinema = {};
+        draw(renderer, rect, view, proj, eye, items, plain);
+        return;
+    }
     // Logical (UI) rectangle -> physical pixels.
     float sx = 1, sy = 1;
     int lw = 0, lh = 0;
@@ -1984,17 +1993,18 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         PipelineKey k = key;
         if (hdr_active_) k.hdr = true;
         const u64 packed = k.pack();
-        if (has_bound_key && packed == bound_key_packed) return bound != nullptr;
+        if (has_bound_key && packed == bound_key_packed) return true; // (bound, its stencil reference set)
         SDL_GPUGraphicsPipeline* p = get_pipeline(k);
-        if (p && p != bound) flush(), SDL_BindGPUGraphicsPipeline(pass, p);
-        if (p) bound = p;
+        if (!p) return false; // (not drawn; what is bound stays, under its own key)
+        if (p != bound) flush(), SDL_BindGPUGraphicsPipeline(pass, p);
+        bound = p;
         bound_key_packed = packed;
         has_bound_key = true;
         const u8 ref = key.stencil == 4 ? 2 : key.stencil == 5 ? 0 : !key.cover ? 1 : key.stencil == 2 || key.stencil == 3 ? 3 : 2;
-        if (p && ctx_.stencil() && (key.stencil || key.cover) && ref != stencil_ref)
+        if (ctx_.stencil() && (key.stencil || key.cover) && ref != stencil_ref)
             flush(), SDL_SetGPUStencilReference(pass, ref), stencil_ref = ref;
-        covered = covered || (p && key.cover);
-        return p != nullptr;
+        covered = covered || key.cover;
+        return true;
     };
     SDL_GPUTextureSamplerBinding bound_sbs[3]{};
     bool sbs_bound = false;

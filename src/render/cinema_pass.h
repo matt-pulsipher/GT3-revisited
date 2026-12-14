@@ -9,6 +9,7 @@
 #include "render/math3d.h"
 
 #include <SDL3/SDL_gpu.h>
+#include <atomic>
 #include <span>
 #include <vector>
 
@@ -136,53 +137,13 @@ struct CinemaOptions {
     bool needs_aux() const { return (tier2 && (gtao || motion_blur || bokeh_dof)) || tier3 || (tier4 && volumetric_spray); }
 };
 
-class CinemaPass {
-public:
-    explicit CinemaPass(GpuContext& ctx);
-    ~CinemaPass();
-    CinemaPass(const CinemaPass&) = delete;
-    CinemaPass& operator=(const CinemaPass&) = delete;
-
-    // Runs all enabled Cinema tiers on `src_color` (active area pw x ph inside cap_w x cap_h;
-    // RGBA16F when `src_is_hdr` is true, else RGBA8), writing the final tone-mapped result into `dst_color` (pw x ph).
-    void encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
-                int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle);
-
-    void reset_history() {
-        has_prev_ = false;
-        autoexp_initialized_ = false;
-    }
-
-private:
-    bool ensure_pipelines();
-    bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
-                        bool need_tier3, bool need_fluid, bool need_bloom);
-    void release_targets();
-    void release_pipelines();
-
-    void encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                    std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp, const Mat4& prev_vp);
-    void encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_target, const Mat4& view, const Mat4& proj,
-                         const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt);
-    void encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Vec3& eye, const Vec3& sun_dir,
-                    std::span<const DrawItem> items, const DrawOptions& opt, Mat4 out_vp[2],
-                    float out_texel[2], float out_inv_z[2]);
-
-    GpuContext& ctx_;
-    int w_ = 0, h_ = 0;
-
-    // Previous-frame camera state for exact velocity + automatic TV camera-cut detection
-    bool has_prev_ = false;
-    Mat4 prev_vp_;
-    Vec3 prev_eye_;
-    bool dummies_valid_ = false;
-    bool autoexp_initialized_ = false;
-    bool fluid_initialized_ = false;
-    float fluid_active_timer_ = 0.0f; // >0 while particles may still be alive; 0 skips all F9 GPU passes on dry tracks!
-    int fluid_org_[3] = {0, 0, 0};
-    uint32_t fluid_frame_ = 0;
-    uint32_t part_cursor_ = 0;
+// The passes' shaders and pipelines: they depend on the device only, so one set serves every
+// CinemaPass. GpuContext::prepare_cinema builds it on a background thread (on a Mac, Metal
+// compiles its 39 pipelines, ~25 s the first time and quick once the system has cached them).
+struct CinemaPipelines {
+    // false (and nothing kept) when a shader or pipeline fails, or `stop` is set meanwhile.
+    bool build(GpuContext& ctx, const std::atomic<bool>& stop);
+    void release(SDL_GPUDevice* dev);
 
     // Shaders
     SDL_GPUShader* vs_quad_ = nullptr;
@@ -252,6 +213,58 @@ private:
     SDL_GPUGraphicsPipeline* pipe_bloom_down_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_up_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_composite_ = nullptr;
+    SDL_GPUTextureFormat hdr_rgb_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // the HDR targets' (R11G11B10F where it renders)
+    SDL_GPUTextureFormat dn_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;      // the normal/depth target's
+};
+
+// The shaders and pipelines (the base) are copies of GpuContext::cinema_pipelines(), not owned.
+class CinemaPass : private CinemaPipelines {
+public:
+    explicit CinemaPass(GpuContext& ctx);
+    ~CinemaPass();
+    CinemaPass(const CinemaPass&) = delete;
+    CinemaPass& operator=(const CinemaPass&) = delete;
+
+    // Runs all enabled Cinema tiers on `src_color` (active area pw x ph inside cap_w x cap_h;
+    // RGBA16F when `src_is_hdr` is true, else RGBA8), writing the final tone-mapped result into `dst_color` (pw x ph).
+    void encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
+                int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle);
+
+    void reset_history() {
+        has_prev_ = false;
+        autoexp_initialized_ = false;
+    }
+
+private:
+    bool ensure_pipelines();
+    bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
+                        bool need_tier3, bool need_fluid, bool need_bloom);
+    void release_targets();
+    void release_pipelines();
+
+    void encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                    std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp, const Mat4& prev_vp);
+    void encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_target, const Mat4& view, const Mat4& proj,
+                         const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt);
+    void encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Vec3& eye, const Vec3& sun_dir,
+                    std::span<const DrawItem> items, const DrawOptions& opt, Mat4 out_vp[2],
+                    float out_texel[2], float out_inv_z[2]);
+
+    GpuContext& ctx_;
+    int w_ = 0, h_ = 0;
+
+    // Previous-frame camera state for exact velocity + automatic TV camera-cut detection
+    bool has_prev_ = false;
+    Mat4 prev_vp_;
+    Vec3 prev_eye_;
+    bool dummies_valid_ = false;
+    bool autoexp_initialized_ = false;
+    bool fluid_initialized_ = false;
+    float fluid_active_timer_ = 0.0f; // >0 while particles may still be alive; 0 skips all F9 GPU passes on dry tracks!
+    int fluid_org_[3] = {0, 0, 0};
+    uint32_t fluid_frame_ = 0;
+    uint32_t part_cursor_ = 0;
 
     // Static fallback resources (valid 1x1x6 cubemap + 1x1 black dummy + nearest clamp sampler for D32F depth)
     SDL_GPUTexture* dummy_cube_ = nullptr;
@@ -276,8 +289,6 @@ private:
     SDL_GPUBuffer* part_alive_buf_ = nullptr;   // 2 * 131,072 * 4B = 1 MB compacted alive mist & drop IDs
     SDL_GPUBuffer* part_ind_buf_ = nullptr;     // 2 * SDL_GPUIndirectDrawCommand (32 B) for mist & drop indirect draw
     SDL_GPUTransferBuffer* part_ind_tb_ = nullptr; // 32 B pre-filled reset transfer buffer ({6,0,0,0, 6,0,0,0})
-    SDL_GPUTextureFormat hdr_rgb_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-    SDL_GPUTextureFormat dn_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     SDL_GPUTexture* spray_accum_ = nullptr;   // soft mist OIT RGBA16F (capped <= 1280x720 at 4K; droplets stay full 4K!)
     SDL_GPUTexture* spray_reveal_ = nullptr;  // soft mist OIT RGBA8 exact transmittance T = prod(1 - alpha)
     int spray_w_ = 0, spray_h_ = 0;
