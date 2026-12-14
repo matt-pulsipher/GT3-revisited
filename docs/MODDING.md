@@ -1122,7 +1122,7 @@ place = 1              ; your place on the grid, 1 = pole, or last (default: las
 
 [race4]
 course = rome
-time_limit = 120       ; minutes, up to 255: the race runs until the time is over; its laps are not used
+time_limit = 120       ; minutes, up to 1440 (GT3 cuts it to 255, with a warning): the race runs until the time is over; its laps are not used
 
 [race3]
 course = smallova
@@ -1178,7 +1178,9 @@ opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
 - `tires = dirt` is the record's dirt-tire rule (+0x1D2), on any course: GT3's
   entry check refuses a car without dirt tires, and its tires can't be changed
   on the race's setting page. Races
-  on dirt courses ask for dirt tires anyway, as the disc's rally races do.
+  on dirt courses ask for dirt tires anyway, as the disc's rally races do;
+  `tires = any` doesn't lift that in GT3 (the file keeps `any`, which other
+  games may read differently from no `tires` key).
 - The keys other games' records hold and GT3's don't: `tires = standard`,
   `sports` or `snow`, `years` (`1970-1979`, `-1979`, `1990-`), `min_power` (PS),
   `max_weight` (kg), `max_length` (mm) and `country` (`japan`, `usa`, `uk`,

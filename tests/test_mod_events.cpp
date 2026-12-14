@@ -951,6 +951,21 @@ TEST(mod_event_parse_limits) {
     const std::optional<data::ModEventDef> one = data::parse_mod_event("[entry]\nyears = 1985\n[race1]\ncourse = x\n", "t", &error);
     CHECK(from && from->limits.year_from == 1990 && from->limits.year_to == 0 && one && one->limits.year_from == 1985 && one->limits.year_to == 1985);
 
+    // The tire rule's three states: no key (-1), `any` (0) and a rule; each written back as it was read.
+    const std::optional<data::ModEventDef> no_key = data::parse_mod_event("[race1]\ncourse = x\n", "t", &error);
+    const std::optional<data::ModEventDef> any = data::parse_mod_event("[entry]\ntires = Any\n[race1]\ncourse = x\n", "t", &error);
+    CHECK(no_key && no_key->limits.tires == -1 && !no_key->limits.any_entry());
+    CHECK(any && any->limits.tires == 0 && !any->limits.any_entry());
+    if (no_key && any) {
+        const std::string no_key_text = data::format_mod_event(*no_key), any_text = data::format_mod_event(*any);
+        CHECK(no_key_text.find("tires") == std::string::npos && any_text.find("tires = any") != std::string::npos);
+        const std::optional<data::ModEventDef> no_key2 = data::parse_mod_event(no_key_text, "t", &error),
+                                               any2 = data::parse_mod_event(any_text, "t", &error);
+        CHECK(no_key2 && no_key2->limits.tires == -1 && any2 && any2->limits.tires == 0);
+    }
+    CHECK(bad && bad->limits.tires == -1); // an unknown rule: as no key
+    CHECK(data::mod_event_limits_summary(any ? any->limits : data::ModEventLimits{}).empty());
+
     // What GT3's records hold: dirt tires and up to 255 minutes.
     warnings.clear();
     data::ModEventLimits all = d->limits;

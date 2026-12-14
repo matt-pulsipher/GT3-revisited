@@ -279,7 +279,10 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
     // The limits (ModEventLimits): a value it does not take is left out with a warning.
     {
         ModEventLimits& l = d.limits;
-        l.tires = keyword(get("entry", "tires"), kModEventTires, "tire rule", "[entry] tires", warnings);
+        // No key, or a value it does not take: -1; `any`: 0.
+        const std::string tires = get("entry", "tires");
+        l.tires = keyword(tires, kModEventTires, "tire rule", "[entry] tires", warnings);
+        if (l.tires == 0 && to_lower(tires) != kModEventTires[0]) l.tires = -1;
         l.country = keyword(get("entry", "country"), kModEventCountries, "country", "[entry] country", warnings);
         l.min_power = number("entry", "min_power", 10, 2550, 10);
         l.max_weight = number("entry", "max_weight", 10, 2550, 10);
@@ -402,7 +405,7 @@ std::string format_mod_event(const ModEventDef& d) {
         ini.set("entry", "allowed", a);
     }
     const ModEventLimits& l = d.limits;
-    if (l.tires > 0 && l.tires < int(std::size(kModEventTires))) ini.set("entry", "tires", kModEventTires[l.tires]);
+    if (l.tires >= 0 && l.tires < int(std::size(kModEventTires))) ini.set("entry", "tires", kModEventTires[l.tires]);
     if (l.year_from || l.year_to)
         ini.set("entry", "years", (l.year_from ? std::to_string(l.year_from) : std::string()) + "-" + (l.year_to ? std::to_string(l.year_to) : std::string()));
     if (l.min_power) ini.set("entry", "min_power", std::to_string(l.min_power));

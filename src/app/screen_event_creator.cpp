@@ -1292,7 +1292,7 @@ private:
         // GT3's one tire rule: dirt tires, which a race on a dirt course asks for anyway.
         rows.push_back(value_row("Tires", ed_.limits.tires == data::kModEventTireDirt ? "Dirt" : "Any",
                                  "Dirt: only a car with dirt tires enters, as on the dirt courses",
-                                 [this](int) { ed_.limits.tires = ed_.limits.tires == data::kModEventTireDirt ? 0 : data::kModEventTireDirt, dirty_ = true; },
+                                 [this](int) { ed_.limits.tires = ed_.limits.tires == data::kModEventTireDirt ? -1 : data::kModEventTireDirt, dirty_ = true; },
                                  kLeftX, y));
         rows.push_back(action_row("Cars allowed",
                                   ed_.allowed.empty() ? "Any" : std::to_string(ed_.allowed.size()) + (ed_.allowed.size() == 1 ? " car" : " cars"),
