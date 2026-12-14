@@ -1,6 +1,7 @@
 #include "platform/music_folder.h"
 
 #include "platform/android_activity.h"
+#include "platform/file_window.h"
 #include "platform/ios_files.h"
 #include "platform/windowless.h"
 
@@ -28,16 +29,6 @@ void answer(const std::shared_ptr<Pick>& pick, FolderAnswer a) {
 }
 #endif
 
-#if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS)
-void SDLCALL on_folder(void* user, const char* const* files, int) {
-    auto* slot = static_cast<std::shared_ptr<Pick>*>(user);
-    FolderAnswer a;
-    if (files && files[0]) a = {FolderAnswer::Picked, files[0]};
-    else if (!files) a.kind = FolderAnswer::Failed;
-    answer(*slot, std::move(a));
-    delete slot;
-}
-#endif
 
 #if defined(SDL_PLATFORM_ANDROID)
 // GT3Activity.takeFolderPick: null until answered, then "P<path>", "T<tree URI>" (a save
@@ -92,8 +83,14 @@ bool start_folder_pick(SDL_Window* window, const std::string& start, FolderUse u
         return false;
 #else
     (void)use;
-    SDL_ShowOpenFolderDialog(on_folder, new std::shared_ptr<Pick>(pick), window, start.empty() ? nullptr : start.c_str(),
-                             false);
+    FileWindowRequest request;
+    request.kind = FileWindowRequest::Kind::OpenFolder, request.start = start;
+    show_file_window(window, request, nullptr, 0, [pick](std::string path, std::string error) {
+        FolderAnswer a;
+        if (!path.empty()) a = {FolderAnswer::Picked, std::move(path)};
+        else if (!error.empty()) a.kind = FolderAnswer::Failed;
+        answer(pick, std::move(a));
+    });
 #endif
     g_pick = std::move(pick);
     return true;

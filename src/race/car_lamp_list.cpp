@@ -169,23 +169,60 @@ int parse_lamps_key(ModLamps& out, std::string_view key, std::string_view value,
                     i += n;
                     if (v[0] <= 0 || (n == 2 && v[1] <= 0)) return fail("scale: above 0");
                     s.scale = std::array<float, 2>{v[0], n == 2 ? v[1] : v[0]};
-                } else if (f == "power" || f == "fade" || f == "spoiler") {
+                } else if (f == "ring") {
+                    const size_t n = i + 1 < w.size() && number(w[i + 1]) && (i + 2 >= w.size() || !number(w[i + 2])) ? 2 : 1;
+                    if (auto e = nums(w, i, n, 32, v)) return fail(*e);
+                    i += n;
+                    if (v[0] <= 0 || v[0] > 2) return fail("ring: a radius above 0, at most 2 (metres)");
+                    if (n == 2 && (v[1] < 3 || v[1] > 32 || v[1] != std::floor(v[1]))) return fail("ring: 3 to 32 segments");
+                    s.ring = std::pair<float, int>{v[0], n == 2 ? int(v[1]) : 12};
+                } else if (f == "power" || f == "fade" || f == "spoiler" || f == "glow") {
                     if (auto e = nums(w, i, 1, 32, v)) return fail(*e);
                     ++i;
                     if (v[0] < 0 || v[0] != std::floor(v[0])) return fail(f + ": a whole number");
                     if (f == "power") s.power = int(v[0]);
                     else if (v[0] > 1) return fail(f + ": 0 or 1");
-                    else (f == "fade" ? s.fade : s.spoiler) = v[0] != 0;
+                    else (f == "fade" ? s.fade : f == "spoiler" ? s.spoiler : s.glow) = v[0] != 0;
                 } else if (f == "flash") {
                     if (auto e = nums(w, i, 2, 60, v)) return fail(*e);
                     i += 2;
                     if (v[0] < 0 || v[0] > 2 || v[0] != std::floor(v[0])) return fail("flash: pattern 0, 1 or 2");
                     s.flash = std::pair<int, float>{int(v[0]), v[1]};
                 } else {
-                    return fail("unknown '" + f + "' (faces, across, scale, test, color, power, fade, flash, spoiler)");
+                    return fail("unknown '" + f + "' (faces, across, scale, test, color, power, fade, flash, spoiler, ring, glow)");
                 }
             }
         }
+    // Rings: each lamp of one as its segments, bars along the ring square to its way.
+    for (size_t k = 0; k < lamps.size();) {
+        if (!lamps[k].ring) {
+            ++k;
+            continue;
+        }
+        const LampSpec c = lamps[k];
+        if (!c.faces) return fail("ring: needs faces (the way the ring looks)");
+        const auto [r, n] = *c.ring;
+        const Vec3 f = unit({(*c.faces)[0], (*c.faces)[1], (*c.faces)[2]});
+        Vec3 u = cross({0, 1, 0}, f); // across the ring, level where it can be
+        u = length(u) > 1e-3f ? unit(u) : Vec3{1, 0, 0};
+        const Vec3 up = cross(f, u);
+        std::vector<LampSpec> seg;
+        for (int j = 0; j < n; ++j) {
+            const float t = 6.2831853f * float(j) / float(n);
+            const Vec3 radial = u * std::cos(t) + up * std::sin(t), along = up * std::cos(t) - u * std::sin(t);
+            LampSpec s = c;
+            s.ring.reset();
+            const Vec3 p = Vec3{c.pos[0], c.pos[1], c.pos[2]} + radial * r;
+            s.pos = {p.x, p.y, p.z};
+            const float wide = c.across ? length(Vec3{(*c.across)[0], (*c.across)[1], (*c.across)[2]}) : 1.0f;
+            s.across = std::array<float, 3>{along.x * wide, along.y * wide, along.z * wide};
+            if (c.test) s.test = std::array<float, 3>{(*c.test)[0] + p.x - c.pos[0], (*c.test)[1] + p.y - c.pos[1], (*c.test)[2] + p.z - c.pos[2]};
+            seg.push_back(s);
+        }
+        lamps.erase(lamps.begin() + std::ptrdiff_t(k));
+        lamps.insert(lamps.begin() + std::ptrdiff_t(k), seg.begin(), seg.end());
+        k += seg.size();
+    }
     if (lamps.size() > 32) return fail("at most 32 lamps");
     out.lists[size_t(list)] = std::move(lamps);
     return 1;
@@ -233,6 +270,7 @@ LampDefs resolve_lamps(const ModLamps& lamps, const LampDefs& donor, float groun
             else if (!t) r.fade = true;
             if (s.flash) d.flash = s.flash->first, d.flash_phase = s.flash->second;
             if (s.spoiler) d.spoiler = *s.spoiler;
+            if (s.glow) r.glow = *s.glow;
             out[l].push_back(d);
         }
     }
@@ -256,6 +294,7 @@ std::string format_lamps(const LampDefs& defs, float ground) {
             out += " color " + text(r.rgb) + " power " + std::to_string(r.exponent) + " fade " + (r.fade ? "1" : "0");
             if (d.flash) out += " flash " + std::to_string(d.flash) + " " + text(d.flash_phase);
             if (d.spoiler) out += " spoiler 1";
+            if (r.glow) out += " glow 1";
         }
         out += "\n";
     }

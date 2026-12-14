@@ -271,6 +271,7 @@ private:
             scene::Model model = (exports_.load ? exports_.load : load_)(app, size_t(index));
             GlbExportOptions o;
             o.lod = options_.lod;
+            o.passes = exports_.passes;
             const Bytes glb = export_glb(model, o);
             const std::string rel = "exports/" + exports_.folder + "/" + file_name(items_[size_t(index)]) +
                                     (o.lod > 0 ? "_lod" + std::to_string(o.lod) : "") + ".glb";
@@ -319,7 +320,7 @@ private:
             if (debug_zoom_) camera_.distance *= *debug_zoom_;
             update_stats();
             if (app.gpu()) {
-                model_ = std::make_unique<render::GpuModel>(*app.gpu(), model);
+                model_ = std::make_unique<render::GpuModel>(*app.gpu(), model, false, true);
                 scene::Model grid = render::make_ground_grid(model.bounds_min, model.bounds_max);
                 grid_ = std::make_unique<render::GpuModel>(*app.gpu(), grid);
             }

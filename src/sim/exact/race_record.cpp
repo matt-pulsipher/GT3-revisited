@@ -5,6 +5,7 @@
 #include "sim/exact/car_fields.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace gt3r::sim::exact {
@@ -417,6 +418,7 @@ RaceSetup RaceRecord::setup(const ProgramData& d, const data::CarDatabase& db, s
     s.effects = effects;
     s.info = info, s.conductor = conductor, s.course_addr = course_addr, s.road_addr = road_addr;
     s.made_grid = made_grid;
+    s.section = section, s.section_start = section_start, s.section_finish = section_finish;
     s.recorders = recorders, s.ghost_car = ghost_car, s.external_ghost = external_ghost;
     s.sparks = sparks;
     return s;
@@ -443,6 +445,7 @@ RaceRecord RaceRecord::of(const RaceSetup& s, std::string course_label) {
     r.effects = s.effects;
     r.info = s.info, r.conductor = s.conductor, r.course_addr = s.course_addr, r.road_addr = s.road_addr;
     r.made_grid = s.made_grid;
+    r.section = s.section, r.section_start = s.section_start, r.section_finish = s.section_finish;
     r.entries = s.entries;
     r.pads.assign(s.entries.size(), {});
     r.recorders = s.recorders, r.ghost_car = s.ghost_car, r.external_ghost = s.external_ghost;
@@ -552,6 +555,8 @@ Bytes RaceRecord::serialize() const {
         for (const SparkPoint& p : e) w.put<u32>(p.x.bits), w.put<u32>(p.y.bits), w.put<u32>(p.z.bits);
     }
     w.put<u8>(u8(made_grid));
+    w.put<u8>(section ? 1 : 0);
+    if (section) w.put<u32>(std::bit_cast<u32>(section_start)), w.put<u32>(std::bit_cast<u32>(section_finish));
     w.put<u64>(final_hash);
     return std::move(w.out);
 }
@@ -671,6 +676,12 @@ RaceRecord RaceRecord::parse(ByteSpan data) {
         const u8 made = rd.get<u8>();
         if (made > u8(version >= 8 ? MadeGrid::On : MadeGrid::V080)) throw FormatError("race record: unknown made grid");
         r.made_grid = MadeGrid(made);
+    }
+    if (version >= 10 && rd.get<u8>() != 0) {
+        r.section = true;
+        r.section_start = std::bit_cast<float>(rd.get<u32>()), r.section_finish = std::bit_cast<float>(rd.get<u32>());
+        if (!(r.section_start >= 0 && r.section_start <= 1 && r.section_finish >= 0 && r.section_finish <= 1))
+            throw FormatError("race record: bad section");
     }
     r.final_hash = rd.get<u64>();
     if (!rd.at_end()) throw FormatError("race record: bytes past the end");

@@ -9,6 +9,11 @@
 set(GT3R_PACKAGING_DIR ${CMAKE_SOURCE_DIR}/packaging)
 
 if(TARGET gt3r AND IOS)
+  set_target_properties(gt3r PROPERTIES
+    MACOSX_BUNDLE_INFO_PLIST ${GT3R_PACKAGING_DIR}/Info-iOS.plist.in
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
+endif()
+if(TARGET gt3r AND IOS AND CMAKE_GENERATOR STREQUAL "Xcode")
   # An asset catalog with the single 1024 px icon (Xcode makes every size from it). It is a
   # directory source, so it is written at configure time; Xcode's actool compiles it.
   set(_xcassets ${CMAKE_BINARY_DIR}/gt3r-ios.xcassets)
@@ -20,10 +25,9 @@ if(TARGET gt3r AND IOS)
     " \"info\": {\"author\": \"xcode\", \"version\": 1}}\n")
   target_sources(gt3r PRIVATE ${_xcassets})
   set_source_files_properties(${_xcassets} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  set_target_properties(gt3r PROPERTIES
-    MACOSX_BUNDLE_INFO_PLIST ${GT3R_PACKAGING_DIR}/Info-iOS.plist.in
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon)
+  set_target_properties(gt3r PROPERTIES XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon)
+elseif(TARGET gt3r AND IOS)
+  # (another generator: the CI compile check, no icon)
 elseif(TARGET gt3r AND APPLE)
   # .icns generated from packaging/icon.png with the macOS tools.
   set(_iconset ${CMAKE_BINARY_DIR}/gt3r.iconset)
@@ -108,6 +112,10 @@ elseif(WIN32)
 else()
   include(GNUInstallDirs)
   install(TARGETS gt3r ${_tools} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  if(GT3R_OPENXR_LOADER) # VR builds (cmake/Dependencies.cmake): bin/gt3r's run path is ../lib
+    install(FILES ${GT3R_OPENXR_LOADER} DESTINATION lib RENAME libopenxr_loader.so.1)
+    install(FILES ${CMAKE_SOURCE_DIR}/third_party/openxr/LICENSE DESTINATION lib RENAME LICENSE-OpenXR.txt)
+  endif()
   install(FILES ${GT3R_PACKAGING_DIR}/gt3r.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
   install(FILES ${GT3R_PACKAGING_DIR}/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/1024x1024/apps
           RENAME gt3r.png)

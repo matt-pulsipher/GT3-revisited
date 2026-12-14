@@ -13,6 +13,7 @@
 // database tables, which makes the car work everywhere a disc car does.
 
 #include "game/data/car_database.h"
+#include "formats/model/gltf.h"
 #include "race/car_lamp_list.h"
 
 #include <array>
@@ -88,6 +89,8 @@ struct ModCarDef {
     float model_lower_mm = 0; // [model] lower_mm: move the body down (negative = up)
     std::string wheel; // [model] wheel: a rim from the disc (wheel/<label>) instead of the donor's
     race::ModLamps lamps; // [lamps]: a body of its own's lamp glows (race/car_lamp_list.h)
+    // [material.<name>] a body of its own's lighting and reflections, per material by name (GlbMaterialSettings)
+    std::vector<GlbMaterialSettings> materials;
     // [paints] name = #RRGGBB, in menu order
     std::vector<std::pair<std::string, std::array<float, 3>>> paints;
 
@@ -159,6 +162,12 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
 // kept in db.mod_car_errors().
 void load_mod_car_files(CarDatabase& db, const std::vector<std::string>& files, const std::string& mod = {},
                         const text::JisTable* jis = nullptr);
+
+// After every mod's cars and makers are in (CarDatabase::load): a donor car whose `[car] maker`
+// names no maker of the disc and no mod's maker keeps its donor's maker (its numbers are the
+// donor's already; the name becomes the donor's too), with a warning (mod_car_dealer.h
+// not_a_maker_warning) in db.mod_car_warnings().
+void settle_mod_car_makers(CarDatabase& db);
 
 // Loads a maker definition (mods/<id>/makers/<id>.ini, docs/MODDING.md):
 //   [maker] name, region, description, icon, background, logo

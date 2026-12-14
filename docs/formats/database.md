@@ -153,7 +153,8 @@ and copies/scales fields. Two multipliers start at 1000 (‰, the
 | 0x00 | u64 | car label, e.g. `r34_gtr_v_99` |
 | 0x08 | 26 × u64 | default (stock) parts, in this order: brake, brake controller, steer, chassis, lightweight, racing modify (body), engine, port polish, engine balance, displacement, computer, NA tune, turbo, drivetrain, flywheel, clutch, propeller shaft, LSD, gear, suspension, intercooler, muffler, front tire, rear tire, ASCC, TCSC (0 = none) |
 | 0xD8 | u64 | always 0 (wheel slot? [guess]) |
-| 0xE0 | u16, u16 | maker id (two copies; e.g. Audi 3, Mazda 20) |
+| 0xE0 | u16 | maker id, the program's makers' list (e.g. Audi 3, Mazda 20); a tuner's cars have their maker's (Spoon's and Mugen's HONDA 13, NISMO's NISSAN 25) [data] |
+| 0xE2 | u16 | brand id, the program's brands' list, numbered on its own (Spoon 39, NISMO 27, NISSAN 28, HONDA 13); the program reads it for the brand's name key (`spoon`, `nismo`) [spec+data] |
 | 0xE4 | u16 | name → paramunistr (`"SKYLINE GT-R V・spec(R34,J)"`), shown in US English, FR, GR, IT, SP |
 | 0xE6 | u16 | second name string (mostly blank) |
 | 0xE8 | u16 | label → paramstr |
@@ -165,7 +166,7 @@ and copies/scales fields. Two multipliers start at 1000 (‰, the
 | 0xF6 | u8 | 1 on the F1 cars, else 0 [data] |
 | 0xF7 | u8 | region byte: the languages the car is offered in (0 all, 1 / 2 only / not British English, 3 / 4 only / not US, 5 / 6 only / not the European languages, 7 / 8 only / not Japanese) |
 | 0x100, 0x102 | u16, u16 | British English name and second string → paramunistr [spec] |
-| 0x104 | u16 | maker name → paramunistr (`"NISSAN"`) |
+| 0x104 | u16 | maker name → paramunistr (`"NISSAN"`); the brand's for a tuner's cars (`"NISMO"`, `"Spoon"`) |
 
 The car model file is not in this record: it is the `model` field of the
 car's body record (table 5), e.g. R34 → `ni0137`. 240 of the 288 models in
@@ -309,12 +310,12 @@ Other fields (front / rear pairs) [spec]:
 | 0x1B5 | u8 | cars in the race including the player (6 races, 2 rally, 1 tests) [spec] |
 | 0x1C4 / 0x1C8 / 0x1CC | u8 min, u8 s, u16 ms | license **gold / silver / bronze** target times [spec] |
 | 0x1D0 | u16 | always 0 |
-| 0x1D2 | u8 | special requirement: 9 = dirt tyres required [spec] |
+| 0x1D2 | u8 | special requirement: 9 = dirt tyres required [spec]; the entry check's only tire rule (gt_mode §8.3). On the US, PAL and NTSC-J discs the 24 rally races on dirt courses (surface 2) have 9 and every other record 0, the 6 rally races on surface-1 courses included [data] |
 | 0x1D3 | u8 | trophy / result-screen class: arcade 1–4, GT 5 beginner, 6 amateur, 7 professional and endurance, 8 rally [spec] |
 | 0x1D4 | 6 × u16 | prize for places 1st–6th in units of 100 Cr (×100 again in Japanese, region notes) [spec; Sunday Cup stores 10/9/8/7/6/5 → 1,000 Cr for 1st, the retail payout; Seattle 100 Miles 1500 → 150,000 Cr] |
 | 0x1E0 | u8 | 4 on professional / endurance / long amateur events [unknown] |
 | 0x1E2 | u16 | championship bonus, units of 100 Cr [spec] |
-| 0x1E4 | u8 | time limit in minutes (the 2-hour endurance races) [spec] |
+| 0x1E4 | u8 | time limit in minutes (the 2-hour endurance races) [spec]: `Erome2h_n_0001` and `Etrialmt2h_n_0001` 120, both with 0 laps at +0x199; every other record 0, on the US, PAL and NTSC-J discs [data] |
 | 0x1E5 | u8 | league: 1 beginner, 2 amateur, 3 professional, 0 other [spec] |
 | 0x1E6 | s16 | flying-start distance: metres before the start line (license tests, negative) [spec; race workstream] |
 | 0x1E8 | u64 | race mode label (`RACE_MODE_SINGLE`, ...) [data] |

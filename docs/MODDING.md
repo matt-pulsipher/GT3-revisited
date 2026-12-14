@@ -240,12 +240,21 @@ levels: one node per level). Blender (File > Import > glTF 2.0) and most 3D prog
 
 The file has glTF's axes (+Y up, the model facing +Z, metres), every texture embedded as PNG,
 the vertex colours (course scenery is lit by them: its materials are unlit,
-`KHR_materials_unlit`), and a node per mesh (a car's body, each wheel and tyre). Reflection
-passes and the passes drawn over other surfaces are left out. Material names follow the car
-model loader's (see "Car models"), so an exported body, edited and saved as `.glb` without its
-wheel and tyre nodes, can come back as a mod car's own body. Each material also carries the
-game's own draw state as custom properties (`gt3r`: its flags, alpha reference, lighting,
-reflection pass...), and the game reads them back; docs/formats/gltf.md lists them.
+`KHR_materials_unlit`), and a node per mesh (a car's body, each wheel and tyre).
+
+A car is exported whole, as the game draws it, and loads back as a mod car's body exactly as
+it was: the same surfaces, textures, lighting and reflections. It stands on the ground, as the
+game's menus show it: the glTF's origin is on the ground, which is where a mod car's body
+starts (see "Car models"). Every pass is kept: the `env_` materials are the car's reflection
+passes, copies of the surfaces they shine on, each with the car's own reflection weights, and
+the other passes drawn over surfaces (such as the windows' depth passes) are kept too. The
+wheel and tyre nodes are marked as the car's wheels, and a mod car's body leaves them out: the
+car draws its own wheels (see "Adding wheels"), so you don't need to delete them. Material names follow
+the car model loader's, so an exported body, edited, can come back as a mod car's own body. If
+you change the body's shape, change or delete the `env_` surfaces with it: a file without them
+gets the reflection passes the game makes for `paint`, `glass` and `chrome` materials instead.
+Each material also carries the game's own draw state as custom properties (`gt3r`: its flags,
+alpha reference, lighting, reflection pass...), and the game reads them back; docs/formats/gltf.md lists them.
 
 From the command line: `gt3tool model <iso> <vol-path> <outdir> --gltf` (cars, wheels, prize
 models) writes `<outdir>/<name>.glb`, a single binary glTF file with its textures inside, the
@@ -385,7 +394,7 @@ car bought in GT Mode finds its cloned upgrade parts in the tune shop.
 [car]
 label = tesla_model_y_perf_26  ; unique id: a-z, 0-9, _
 name = Model Y Performance     ; the race results show it alone, without the maker
-maker = TESLA                  ; matches an existing maker's name when there is one
+maker = TESLA                  ; a maker or tuner of the disc (NISSAN, NISMO, Spoon...), or a mod's (makers/*.ini)
 year = 2026
 price = 57490                  ; credits
 category = production          ; production | race | rally
@@ -494,6 +503,11 @@ Where the car is sold:
 
 - If a disc dealer already sells cars from that maker (FORD, CHEVROLET...), the
   car joins that dealer's page.
+- A tuner's name (NISMO, Spoon, MUGEN, Mine's, Tom's: the maker name of
+  the disc's own cars of that tuner) makes the car that tuner's, as the disc's
+  own tuner cars are: the tuner's name in the menus, its maker's place on the
+  dealer map. No dealer sells a tuner's cars, so the car joins its maker's
+  dealer (NISSAN's for NISMO, HONDA's for Spoon) and the Mods screen says so.
 - Otherwise a mod can add the maker in `mods/<id>/makers/<maker>.ini`. It gets a
   dealer on its region's page, after the disc's own dealers:
 
@@ -506,6 +520,12 @@ icon = images/tesla_icon.png             ; 51x27 strip button
 background = images/tesla_background.png ; 640x448 backdrop
 logo = images/tesla_logo.png             ; 475x190 logo (transparent; default: the name)
 ```
+
+A `maker` that neither the disc nor any enabled mod's `makers/*.ini` knows (a
+typo, or a maker whose mod is off) leaves the car its donor's maker: it is sold
+at the donor's dealer, and the Mods screen says so under the car. Names match
+without regard to case, spaces, dashes, dots and underscores. An exported car
+(`records`) keeps its own maker instead (see "Exporting cars").
 
 These pages are the disc's own pages, extended in memory as the menus load
 (`src/game/gt_mode_mods.cpp`, through `menu::flow::MenuPatches`). New entries
@@ -638,10 +658,15 @@ recognised by name:
 |---|---|
 | `paint`, `body` | car paint: takes the chosen paint colour, reflective |
 | `glass`, `window` | glass, reflective; alpha blended when its alpha is under 1 |
-| `chrome`, `metal` | its base colour, shiny and reflective |
+| `chrome`, `metal` | its base colour, reflective |
 | `brake`, `tail` | rear lamps, lit while braking |
 | `head`, `lamp`, `light` | lamps, self-lit |
 | anything else | lit with its base colour (trim, grille, tyres...) |
+
+Colours are glTF's: base colour factors, vertex colours and emissive factors
+are linear, as Blender writes them, and the game shows them as your 3D program
+does (a paint picked as `#9B1B24` in Blender shows as `#9B1B24`). PNG textures
+are shown as they are.
 
 A material whose alpha mode is **Blend** is drawn see-through; one whose alpha
 mode is **Mask** (Blender: "Alpha Clip") is cut out where its texture's alpha
@@ -652,6 +677,48 @@ and glass. Wheels, tyres, the ground shadow and camera points still come from
 the donor's car file; the shadow is stretched to the car's size. The lamp glows
 (the flares round the lamps at night and on the brake lamps) are the donor's
 too, unless the car file places them:
+
+#### Material settings
+
+A car of the game's own sets its lighting and reflection per material: how
+much of the light it takes, how bright and tight its highlight is, and how
+strongly its reflection pass shows. A glTF body gets those values from each
+material's name (the table above) or, in a file the game exported, from the
+material's own `gt3r` properties. A `[material.<name>]` section sets them
+for every material whose name contains `<name>` (ignoring case; when several
+sections match, the longest name wins):
+
+```ini
+[material.paint]       ; every material named ...paint...
+specular = 2           ; the highlight's strength (one number, or red green blue)
+shininess = 16         ; the highlight's tightness: under 6, under 12, or 12 and up
+reflection = 1         ; the reflection pass's weight, 0 to 1 (0: none)
+
+[material.trim]
+reflection = 0.4       ; any material can reflect: this one gets a pass of its own
+```
+
+| Key | What it sets | Without a section |
+|---|---|---|
+| `ambient` | the base colour's share of the ambient light | 1 |
+| `diffuse` | the base colour's share of the lights | 1 |
+| `specular` | the highlight's strength | 0 (no highlight) |
+| `emission` | a glow of its own | 1 for lamps (brake lamps: while braking), else 0 |
+| `shininess` | the highlight's tightness | 0 |
+| `reflection` | the reflection pass's weight, 0 to 1; 0 removes the pass | 1 for paint and glass, 0.6 for chrome and metal, else 0 |
+| `reflection_c0`, `reflection_c1` | the pass's weight across the surface: c0 + c1 × min(cos, 0) of the angle between the eye and the surface, so a negative `reflection_c1` makes glancing angles reflect more | 1, 0.8 |
+
+Colors take one number or three (red, green, blue). GT3 draws only three
+highlight shapes, so `shininess` is a choice of three: under 6, 6 to 12, and
+12 or more. The values without a section are what the game's own cars most
+often have for each kind of surface (measured over all of the disc's cars and
+their paints): paint, glass, chrome and the rest of the body take the whole
+ambient and diffuse light with no highlight; painted bodies and windows reflect
+at full weight, chrome wheels at 0.6. Many of the disc's paints add a
+highlight: solid ones a `specular` of 1 with a `shininess` under 12, metallic
+ones a `diffuse` of 0.5, a `specular` of 1.5 to 2 and a `shininess` of 16.
+Keys left out keep the values the material's name gives it. On a file that carries its own reflection
+passes (the `env_` materials of an exported car), `[material.env]` sets them.
 
 #### Levels of detail (LODs)
 
@@ -721,6 +788,21 @@ brake = 0.62 0.86 -2.08, -0.62 0.86 -2.08, 0 1.10 -1.90 scale 2.7 0.25 color 1 0
 | `power n` | how narrow its beam is, 0 to 32: 0 the same from every side, 16 a headlamp's, 4 a tail lamp's |
 | `fade 0` / `fade 1` | a brake lamp lit only while the brake is down (0), or fading in and out with it (1) |
 | `flash n phase`, `spoiler 0` / `spoiler 1` | Gran Turismo 4 Revisited: a flashing lamp's pattern (1, 2) and phase in seconds; a lamp on the stock spoiler. Read here and ignored |
+| `ring r [n]` | a ring of `n` bars (3 to 32, 12 if left out) of radius `r` metres around the point, square to `faces` (which a ring needs), each bar along the ring: a headlamp's halo ring, a round tail lamp. The lamp's other fields are each bar's (`scale 0.4 0.1` for thin ones); its `test` point moves with each bar. The bars count against the list's 32 lamps |
+| `glow 0` / `glow 1` | a `tail` lamp drawn with a glow, as head and brake lamps are, not only the faint halo the original draws for tail lamps: side markers, LED running lights. Give it `faces` and a `power`. Round lamps only (`scale` as wide as high): a bar, as a ring's bars, has its halo only, as head and brake bars do |
+
+For example, a round LED ring around each headlamp and amber side markers lit with the lights:
+
+```ini
+head = 0.62 0.62 2.07 faces 0 0 1 ring 0.09 16 scale 0.35 0.08 test 0.62 0.62 2.11 color 1 1 1 power 8, -0.62 0.62 2.07 faces 0 0 1 ring 0.09 16 scale 0.35 0.08 test -0.62 0.62 2.11 color 1 1 1 power 8
+tail = 0.62 0.86 -2.08, -0.62 0.86 -2.08, 0.91 0.55 1.70 faces 1 0 0 test 0.94 0.55 1.70 color 1 0.45 0 power 2 glow 1, -0.91 0.55 1.70 faces -1 0 0 test -0.94 0.55 1.70 color 1 0.45 0 power 2 glow 1
+brake = 0.62 0.86 -2.08, -0.62 0.86 -2.08   ; written: left out, it would take the markers too
+```
+
+`ring` is a shorthand: the bars are lamps of the kind the disc's cars have, so a
+ring could be written into an original game's car file too. `glow` is not: the
+original games draw a tail lamp's halo only. (There, a side marker can go in
+`head`, whose lamps glow, lit with the lights.)
 
 A lamp that sets `faces`, `color` and `power` needs nothing from the donor (its
 other fields: as wide as high, scale 1, tested at its point, fading).
@@ -935,13 +1017,15 @@ with entry rules, prize money and a prize car.
   license it needs, the **car rules**, the **prizes** (per place, the champion's
   bonus, a prize car in a color of your choice or a random one) and the **opponents**.
 - **Car rules** are GT3's own: the car type (race and rally cars, tuned cars,
-  stock road cars), the drivetrain, the engine (NA or turbo) and the cars
+  stock road cars), the drivetrain, the engine (NA or turbo), the **tires**
+  (any, or dirt: only a car with dirt tires enters) and the cars
   allowed. The cars allowed are a list, as the disc's one-make and era series
   have: add cars one at a time, or set the online lobby's filters (class C, B,
   A, S or rally, a power limit, mod cars or not) and **Generate list** from the
   cars that pass as the dealers sell them. The page lists the disc's cars that
   may enter.
-- Each **race** has its course, laps and **skill**: how its opponents drive,
+- Each **race** has its course, its length (**laps**, a **time limit**, or point
+  to point) and **skill**: how its opponents drive,
   the league's own races' driving or the arcade's Easy, Normal, Hard or
   Professional. As in GT3, one skill drives the whole field of a race. A race
   draws its opponents from a pool of up to 32 cars, as GT3's races do: as many
@@ -1016,6 +1100,7 @@ drivetrain = ff        ; any, ff, fr, 4wd, mr, rr
 aspiration = any       ; any, na, turbo
 cars = any             ; any, race, tuned, stock
 allowed = vitz_euro_00, demio_glx_00   ; optional: only these cars may enter
+tires = dirt           ; optional: any, dirt (only cars with dirt tires enter)
 
 [field]               ; the pool of every race without its own, and of a championship
 opponents = vitz_euro_00:30, sun_e_demio_glx_00, tune:hot_mira:206   ; car:colour id (none: drawn at the start)
@@ -1034,6 +1119,16 @@ tire_wear = on         ; league, off, on (default: league, the base race's)
 catch_up = off         ; league, off, on (default: league, the base race's)
 grid = listed          ; drawn, listed (default: drawn, as GT3)
 place = 1              ; your place on the grid, 1 = pole, or last (default: last, as GT3)
+
+[race4]
+course = rome
+time_limit = 120       ; minutes, up to 1440 (GT3 cuts it to 255, with a warning): the race runs until the time is over; its laps are not used
+
+[race3]
+course = smallova
+section = true         ; a point-to-point race in place of laps (default: false)
+section_start = 0.25   ; where it starts, a fraction of the lap from the start line (0 to 1)
+section_finish = 0.8   ; where it finishes; below the start, the race runs over the start line
 
 [race2]
 course = midfield
@@ -1066,6 +1161,35 @@ opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
   information, prize pages, results and championship points. A race's `skill` copies the driving percentages of the
   arcade race of that difficulty (Easy `AEST0001` .. Professional `APST0001`, on
   dirt `A?AD0001`) into the race; `league` keeps the base race's.
+- `section` makes a race point to point: the grid lines up two by two along
+  the racing line behind `section_start`, the clock runs from the green light,
+  and each car finishes when it reaches `section_finish`, once (its `laps` are
+  not used; the race shows as 1 lap). The start line it may cross on the way
+  counts no lap. Points are fractions of the lap from the start line, and the
+  creator shows them in km and on the course's map (a tap there places
+  them). The race's mini-map marks the start (green) and finish (chequered). Single races of GT Mode and the arcade only; a
+  start and finish at the same point race laps. A course without a racing
+  line starts on its own grid.
+- `time_limit` is the record's time limit (+0x1E4, minutes), as the disc's two
+  2-hour endurance races have: the race has no laps, runs until the time is
+  over, and each car finishes at its next crossing of the line.
+  GT3's records hold up to 255 minutes; a longer time is cut to 255. A
+  point-to-point race runs once and takes no time limit.
+- `tires = dirt` is the record's dirt-tire rule (+0x1D2), on any course: GT3's
+  entry check refuses a car without dirt tires, and its tires can't be changed
+  on the race's setting page. Races
+  on dirt courses ask for dirt tires anyway, as the disc's rally races do;
+  `tires = any` doesn't lift that in GT3 (the file keeps `any`, which other
+  games may read differently from no `tires` key).
+- The keys other games' records hold and GT3's don't: `tires = standard`,
+  `sports` or `snow`, `years` (`1970-1979`, `-1979`, `1990-`), `min_power` (PS),
+  `max_weight` (kg), `max_length` (mm) and `country` (`japan`, `usa`, `uk`,
+  `italy`, `france`, `germany`, `europe`). The file keeps them, so an event
+  made for such a game still loads, but GT3 runs the race without them; GT3's
+  entry check has no such rule (gt_mode §8.3). The Mods screen lists each of
+  the mod's events with its races, or why it isn't in the game, and under it
+  what of its file GT3 leaves out or changes ("[entry] min_power: this game has
+  no power limit").
 - `start` and `tire_wear` copy the disc's own races' bytes: `rolling` an
   endurance race's start (the field sets off at 80 km/h and you take the wheel
   after 5 seconds), `standing` a series race's; `on` an endurance race's tire
@@ -1305,7 +1429,7 @@ tune playing (the log says why).
 | Paint colours (`liveries/*.ini`) | Works now: new colours for any car, computed from its own paints, shown online and kept in replays (see "Paint colours") |
 | Liveries (`liveries/<name>/`) | Works now: pictures painted over a disc or mod car on a template of it (New livery on the Mods screen), any size, shown at every distance and sent to the players you race online (see "Liveries") |
 | Wheels (`wheels/*.ini`) | Works now: new rims as glTF models or the disc's rims reshaped (depth, dish, lip), sold at the wheel shop by its makers or new ones, worn by mod cars and shared online (see "Adding wheels") |
-| GT Mode events (`events/*.ini`) | Works now: your own series and championships on the disc's courses, with entry rules, prizes, prize cars (with the roulette), starts, tire wear and points, listed on a league page; made with the Event creator or by hand (see "Adding events") |
+| GT Mode events (`events/*.ini`) | Works now: your own series and championships on the disc's courses, with entry rules, prizes, prize cars (with the roulette), starts, time limits, tire wear and points, listed on a league page; made with the Event creator or by hand (see "Adding events") |
 | Course edits | Works now: a course exported to `.glb`, edited and turned back into a course file of the game's own format with `gt3tool course-import`, warning where it passes the PS2's limits, its larger pictures as a texture pack (see "Exporting models") |
 | New courses (`courses/*.ini`) | Works now: a course file of your own listed next to the disc's courses (see "Adding courses") |
 | Any other file | Overrides are loaded wherever the game reads the file (menus, models, courses, sounds, databases, movies) |

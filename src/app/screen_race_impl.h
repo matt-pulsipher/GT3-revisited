@@ -447,7 +447,6 @@ private:
     // The Analyzer's REPLAY: the logger display (Hud::draw_logger) over track A's car, and on Gran Turismo 3 track B's.
     void draw_logger_display(App& app, Ui& ui);
     float logger_pedals_[2][2] = {{-1, -1}, {-1, -1}}; // each track's car's throttle / brake a frame ago
-    float sun_visibility(const render::Vec3& eye, float fovy, float rect_h);
     bool split_horizontal(App& app) const;
     static sim::Vec3 cam_right(const CameraRig& c);
     static sim::Vec3 cam_forward(const CameraRig& c);
@@ -472,8 +471,15 @@ private:
     };
     GlowCars glow_cars(bool player, bool second, int hidden_opponent) const;
     bool has_glows() const { return lamps_.count() > 0 || car_lamps_.active(); }
+    // Whether a view needs its cars for the ray tests: the glows', the sun's.
+    bool needs_glow_cars() const { return has_glows() || sun_.params().enabled; }
+    // The ray tests' histories (OcclusionHistory): the flat views' (player 1, player 2) and the VR eyes'.
+    OcclusionHistory occlusion_[2], vr_occlusion_[2];
     // The glows' ray test: the course's scenery and the bodies of `cars`.
     bool glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const;
+    // How much of the sun a view sees (SunParams::visibility): the course and the bodies of `cars`
+    // hide it, smoothed over the view's `hist` (begun this frame).
+    float sun_visibility(const render::Vec3& eye, float fovy, const GlowCars& cars, OcclusionHistory& hist) const;
     static sim::Vec3 to_sim(const render::Vec3& v) { return {v.x, v.y, v.z}; }
     FieldLap field_lap2() const { return field_ && field_->has_second() ? field_->second_laps() : FieldLap{}; }
 
@@ -1395,6 +1401,9 @@ private:
     bool race_no_rubber_band_ = false;
     bool race_grid_by_power_ = false; // GameRequest::grid_by_power
     bool race_listed_grid_ = false;   // GameRequest::listed_grid
+    // A mod event race's point-to-point section (data::ModEventRace::section; fractions of the lap), single races only.
+    bool race_section_ = false;
+    float race_section_start_ = 0, race_section_finish_ = 0;
     int race_chosen_laps_ = 0, race_player_slot_ = -1;
     bool race_big_field_ = false; // GameRequest::big_field
     // A field of ours (Quick race's custom race, a mod event: data::kModEventPrefix), as big as the player or the mod made it, up

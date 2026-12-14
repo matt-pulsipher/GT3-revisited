@@ -29,7 +29,7 @@ option(GT3R_SDL_SHARED "Build the fetched SDL3 as a shared library" OFF)
 # VR headsets (docs/dev/VR.md): SDL_GPU's OpenXR support arrives with SDL 3.6, so these
 # builds take SDL from its development branch at a pinned commit (the Quest APK's
 # android/fetch-sdl.sh --xr fetches the same one); every other build stays on 3.4.
-option(GT3R_XR "OpenXR mode for VR headsets (Meta Quest, PC VR); needs SDL 3.6 with SDL_GPU OpenXR" OFF)
+option(GT3R_XR "OpenXR mode for VR headsets (Meta Quest, PC VR, Linux headsets); needs SDL 3.6 with SDL_GPU OpenXR" OFF)
 set(GT3R_SDL_TAG release-3.4.22)
 set(GT3R_SDL_SHALLOW TRUE)
 if(GT3R_XR)
@@ -97,6 +97,31 @@ if(GT3R_XR)
     file(ARCHIVE_EXTRACT INPUT ${_openxr}/loader.zip DESTINATION ${_openxr}
          PATTERNS native/x64/release/bin/openxr_loader.dll)
     set(GT3R_OPENXR_LOADER ${_openxr}/native/x64/release/bin/openxr_loader.dll)
+  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Linux (the Steam Frame, PC VR on Linux): the same loader built from Khronos's source, as
+    # libopenxr_loader.so.1 (the name SDL opens) in the package's lib/, which the game's run path
+    # names ($ORIGIN/../lib, CMakeLists.txt). Distributions' own loaders are often older than the
+    # headers SDL builds with.
+    include(ExternalProject)
+    set(_openxr_build ${CMAKE_BINARY_DIR}/_deps/openxr_loader-build)
+    set(_openxr_timestamp)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+      set(_openxr_timestamp DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    endif()
+    ExternalProject_Add(openxr_loader_build
+      URL https://github.com/KhronosGroup/OpenXR-SDK/archive/refs/tags/release-1.1.65.tar.gz
+      URL_HASH SHA256=27aa797baf680c5f836b6138e78e59e2f72d6becfef6d4587ed9a57756d6d3b3
+      ${_openxr_timestamp}
+      SOURCE_DIR ${CMAKE_BINARY_DIR}/_deps/openxr_loader-src
+      BINARY_DIR ${_openxr_build}
+      CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                 -DBUILD_TESTS=OFF -DBUILD_API_LAYERS=OFF -DBUILD_CONFORMANCE_TESTS=OFF -DDYNAMIC_LOADER=ON
+                 -DBUILD_WITH_WAYLAND_HEADERS=OFF -DBUILD_WITH_XCB_HEADERS=OFF
+      BUILD_COMMAND ${CMAKE_COMMAND} --build ${_openxr_build} --config Release --target openxr_loader
+      INSTALL_COMMAND ""
+      BUILD_BYPRODUCTS ${_openxr_build}/src/loader/libopenxr_loader.so.1.1.65)
+    set(GT3R_OPENXR_LOADER ${_openxr_build}/src/loader/libopenxr_loader.so.1.1.65)
+    set(GT3R_OPENXR_LOADER_DIR ${_openxr_build}/src/loader)
   endif()
 endif()
 

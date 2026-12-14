@@ -263,7 +263,14 @@ struct RaceFlowInputs {
     // and the end countdown 50 steps a second; under PAL's rules a new record must beat the old one and the licence's stop
     // speed is 1.5 km/h.
     Behaviour behaviour;
+    // Ours (RaceSetup::section): a point-to-point section of `section_length` metres from `section_start` (metres along the
+    // lap). The start line only counts laps (no lap, sector or split events, no end); each car finishes where its distance
+    // from the start (laps and progress) passes the finish (section_finish_car).
+    bool section = false;
+    F section_start, section_length;
 };
+// The race distance of car c in a section race: its whole laps (less the lap base) and its progress, from the lap's line.
+F section_distance(const Car& c, F lap);
 // The HUD messages' display steps from the program's table (0x1DE018's); in NTSC-U behaviour on a PAL disc at 60 steps a second.
 // 16 and 17 the later builds' (PodMessages; 0 where the program has none).
 std::array<u32, 18> hud_messages(const ProgramData& d);

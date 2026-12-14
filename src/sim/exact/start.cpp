@@ -403,7 +403,7 @@ bool road_across(const StartRace& race, F dist, u8 road, Across& o) {
 bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
     const std::vector<CourseQuery::Slot>& grid = race.course->grid();
     const int n = int(grid.size());
-    if (race.ai->resolve(6) == -1 || n == 0 || slot < n) return false;
+    if (race.ai->resolve(6) == -1 || n == 0 || (slot < n && !race.section)) return false;
     const F lap = race.course->lap_length(), two = F::raw(0x40000000);
     struct Place {
         F dist, lat, share; // race distance; across from the line; across the road, 0 its left reach .. 1 its right
@@ -448,7 +448,7 @@ bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z,
     if (step < F::raw(0x40C00000)) step = F::raw(0x40C00000); // (6 .. 8 m)
     if (F::raw(0x41000000) < step) step = F::raw(0x41000000);
     // The lane: the place the made one copies, a row ahead, against the two lanes' middle.
-    const int e = slot - n;
+    const int e = race.section ? slot : slot - n; // (a section: every place made, from its start back)
     const Place& last = places[size_t(n - 1)];
     F centre = last.share, offset = k0; // (the middle's share of the road; metres from it)
     if (n >= 2) {
@@ -456,8 +456,12 @@ bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z,
         centre = (last.share + other.share) * kHalf;
         offset = ((e % 2 ? last.lat - other.lat : other.lat - last.lat)) * kHalf;
     }
-    const F dist = last.dist - int_to_f(e + 1) * step;
-    if (dist < -(lap - F::raw(0x41F00000))) return false; // (30 m short of a lap behind)
+    F dist = last.dist - int_to_f(e + 1) * step;
+    if (race.section) { // behind the section's start (on the lap, past its half: behind the line)
+        dist = race.section_start - int_to_f(e + 1) * step;
+        if (dist < k0) dist = dist + lap;
+        if (lap * kHalf < dist) dist = dist - lap;
+    } else if (dist < -(lap - F::raw(0x41F00000))) return false; // (30 m short of a lap behind)
     Across o;
     if (!road_across(race, dist, road, o)) return false;
     const F fx = -ee::sin(o.h), fy = ee::cos(o.h), sx = ee::cos(o.h), sy = ee::sin(o.h);
@@ -804,6 +808,8 @@ void setup(Car& c, Record& img, Spec& spec, const StartRace& race, const StartEn
         } else if (c.sector != last) c.laps = 1;
         else c.sector = 0, c.laps = 0;
     }
+    // Ours: a section's grid behind its start, on this lap (lap 1) or, past the start's progress, behind the line (lap 0).
+    if (race.section && !behind) c.sector = 0, c.lap_base = 0, c.laps = race.section_start < c.f3e4 ? 0 : 1;
     c.x530 = 0;
     c.best_lap = 0x157529FF; // 0x1EC4B0
     c.race_hold = 0, c.hold = 0, c.finished = 0, c.x51c = 0, c.x51d = 0;
@@ -846,6 +852,13 @@ void setup(Car& c, Record& img, Spec& spec, const StartRace& race, const StartEn
 }
 
 } // namespace
+
+bool racing_line_point(const StartRace& race, F dist, F& x, F& y) {
+    if (race.ai->resolve(6) == -1) return false;
+    s32 seg = -1;
+    F z, h;
+    return line_position(race, 6, dist, seg, x, y, z, h);
+}
 
 F nose_progress(const Car& c, const CourseQuery& q) {
     const F f = c.p.body_front;
@@ -1092,7 +1105,7 @@ Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* 
     // Our bigger fields: a slot past the table made along the main line (made_grid_slot; none there: a table slot, cars
     // side by side).
     const int table = int(race.course->grid().size());
-    const bool made = race.made_grid != MadeGrid::Off && e.grid_slot >= table;
+    const bool made = race.section || (race.made_grid != MadeGrid::Off && e.grid_slot >= table);
     if (u32(e.grid_slot) >= (made ? kMaxCars : kGt3Cars)) throw std::runtime_error("race start: a grid slot outside the grid");
     const int slot = made && table > 0 ? e.grid_slot % table : e.grid_slot;
     const CourseQuery::Slot s = race.course->slot(slot, race.road);
@@ -1101,7 +1114,7 @@ Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* 
     if (made) {
         s32 seg = -1;
         F mx, my, mz, mh;
-        const auto place = race.made_grid == MadeGrid::V080 ? v080_made_grid_slot : made_grid_slot;
+        const auto place = race.made_grid == MadeGrid::V080 && !race.section ? v080_made_grid_slot : made_grid_slot;
         if (place(race, e.grid_slot, seg, mx, my, mz, mh)) x = mx, y = my, z = mz, heading = mh;
     }
     // Virtual 25.

@@ -32,8 +32,9 @@ surfaces' colors (about a fifth of Trial Mountain's triangles), and the course r
   a position (x, y, z) is written (−x, y, −z), and a node matrix M as R M R with
   R = diag(−1, 1, −1). Reading back turns them again (exactly: only signs change).
 - Each mesh is a node, named as the mesh, with its transform as the node's matrix. Node
-  extras `gt3r`: `lod` (when not 0) and `node` (the GTM1 node a course's visibility lists name,
-  when it has one). With every level of detail exported, each level's nodes sit under a node
+  extras `gt3r`: `lod` (when not 0), `node` (the GTM1 node a course's visibility lists name,
+  when it has one) and `carWheel` (true on a car's wheel and tyre meshes, `wheel_*`: a mod
+  car's body leaves those nodes out, as the car draws its own wheels). With every level of detail exported, each level's nodes sit under a node
   "LOD n".
 - POSITION, TEXCOORD_0 and COLOR_0 for every vertex of the mesh; NORMAL as the model holds
   them (a vertex without a normal is (0, 0, 0); a mesh with none has no NORMAL). Every
@@ -120,8 +121,13 @@ A material without `gt3r` extras (a model made in a 3D program, or saved without
 properties) loads with glTF's meaning: BLEND blended without depth writes, MASK cut out at
 `alphaCutoff` (0.5 when absent), `doubleSided`, `KHR_materials_unlit`. load_glb (mod cars,
 wheels, course scenery) also gives car materials their lighting by name, as docs/MODDING.md
-"Car models" lists, and makes reflection passes for paint, glass and metal unless the file
-has environment passes of its own.
+"Car models" lists (the values the disc's own cars most often have for each kind of surface:
+formats/model/gltf.h GlbRoleLooks), and makes reflection passes for paint, glass and metal unless
+the file has environment passes of its own. As GT3's, a pass reflects as much as the surface under
+it is opaque: it binds the surface's texture and keeps its vertex alpha, and over a MASK material
+it leaves out the texels under the cutoff. The colours of such a material (base colour factor,
+COLOR_0, emissive factor) are glTF's linear ones and load sRGB-encoded, the colours a 3D program
+shows; a file the game exported keeps its colours' bytes as they are.
 
 ## Courses
 

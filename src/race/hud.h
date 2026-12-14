@@ -99,6 +99,9 @@ struct HudData {
     // Mini-map: world x/z of the player and of the other cars.
     float player_x = 0, player_z = 0;
     std::vector<std::pair<float, float>> others;
+    // Ours: a point-to-point section's start and finish (world x, z) on the mini-map (issue 707).
+    bool section = false;
+    float section_start_x = 0, section_start_z = 0, section_finish_x = 0, section_finish_z = 0;
     bool split = false;      // 2P half (racemode 7 layout)
     double finish_t = -1;    // seconds since this player finished (FINISH / PLAYER n WIN! for 4 s)
     int winner_player = 0;   // 2P: 1/2 = this half's player won
@@ -317,5 +320,19 @@ private:
     bool measuring_ = false;
     std::vector<SDL_FRect> measured_;
 };
+
+// A course map (course file slot 33, "GTCM") decoded: its image (RGBA8, row-major) and the transform from the world's (x, z)
+// to its pixels: p = scale * rot(x - ox, z - oz) from the image's centre (Hud::set_course_map draws it so; the Event creator
+// shows it too). False when it is not one.
+struct CourseMapImage {
+    u32 w = 0, h = 0;
+    std::vector<u32> rgba;
+    float ox = 0, oz = 0, scale = 1, rot = 0; // rot in radians
+    // The pixel of world point (x, z), from the image's top left.
+    void to_pixel(float x, float z, float& px, float& py) const;
+    // The world point (x, z) of a pixel.
+    void to_world(float px, float py, float& x, float& z) const;
+};
+bool decode_course_map(ByteSpan gtcm, CourseMapImage& out);
 
 } // namespace gt3r::race

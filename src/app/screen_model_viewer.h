@@ -35,6 +35,7 @@ using ModelLoader = std::function<scene::Model(App& app, size_t index)>;
 struct ModelExport {
     std::string folder;  // under exports/; empty: the title's
     ModelLoader load;    // the model to save (e.g. without the viewer's guide lines); null: `load`'s
+    bool passes = false;  // every pass (GlbExportOptions::passes): cars, so a body loads back as it is drawn
 };
 
 std::unique_ptr<Screen> make_model_viewer(std::string title, std::vector<std::string> items, ModelLoader load,

@@ -1118,6 +1118,14 @@ float ray_triangle(const float* o, const float* d, const std::array<std::array<f
     return (b[0] * q[0] + b[1] * q[1] + b[2] * q[2]) / det;
 }
 
+// Whether a matrix mirrors what it places (a negative determinant: a draw scaled by -1 on an axis, as some cars draw
+// their right side's parts from the left's). Its triangles are then written in the other order, so that they face as
+// modelled: else they would be culled from the side they are seen from.
+bool mirrors(const Matrix& m) {
+    const float det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+    return det < 0;
+}
+
 // v' = v M (row vectors) for the position, M's rotation part for the (renormalised) normal.
 void place_vertex(const Matrix& m, scene::Vertex& v) {
     float p[3], n[3];
@@ -1720,10 +1728,11 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                     opt.recipes->push_back({d, u32(&pk - g.chunks[d.chunk].packets.data())});
                 }
                 u32 strip_start = base;
+                const bool mirrored = d.has_matrix && mirrors(d.matrix);
                 for (u32 len : dp.strips) {
                     for (u32 i = 0; i + 2 < len; ++i) {
                         u32 a = strip_start + i, b = strip_start + i + 1, c = strip_start + i + 2;
-                        if (i & 1) std::swap(a, b);
+                        if (((i & 1) != 0) != mirrored) std::swap(a, b);
                         auto degenerate = [&](const std::vector<scene::Vertex>& vs) {
                             const float* pa = vs[a].pos;
                             const float* pb = vs[b].pos;
@@ -2244,7 +2253,8 @@ void append_part(scene::Mesh& mesh, const P& p, float w, const Matrix& m, bool h
         if (has_matrix) place_vertex(m, v);
         mesh.vertices.push_back(v);
     }
-    for (u32 i : p.indices) mesh.indices.push_back(base + i);
+    const bool flip = has_matrix && mirrors(m);
+    for (size_t k = 0; k < p.indices.size(); ++k) mesh.indices.push_back(base + p.indices[flip && k % 3 != 0 ? k + (k % 3 == 1 ? 1 : -1) : k]);
     for (scene::Primitive q : p.primitives) {
         q.first_index += first;
         mesh.primitives.push_back(q);

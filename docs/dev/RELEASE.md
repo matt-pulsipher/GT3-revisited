@@ -32,7 +32,7 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
 7. **Publish.** The tag's CI run drafts the GitHub Release (packages,
    one stable-named file per platform, `SHA256SUMS`, attestations). Check that every platform's
    stable asset is there (`gt3r-windows-x64.zip`, `gt3r-windows-x64-vr.zip`,
-   `gt3r-macos-arm64.zip`, `gt3r-linux-x86_64.tar.gz`, `gt3r-android.apk`,
+   `gt3r-macos-arm64.zip`, `gt3r-linux-x86_64.tar.gz`, `gt3r-linux-arm64-vr.AppImage`, `gt3r-android.apk`,
    `gt3r-quest.apk`; no APKs without the Android key), check the notes (GitHub's generated ones,
    with a warning in the run, when RELEASE_NOTES.md has no section for the version), check that the draft's tag is `vx.y.z`, publish.
 8. **Announce on the relay.** Online play between versions is only safe when nothing
@@ -57,10 +57,11 @@ packages `master` for testers, as the prerelease **nightly**
   (about 15 minutes); the later ones do nothing, unless it failed, when they try again. A run
   still going after 75 minutes is stuck: the next start cancels it and builds instead. The
   package jobs stop after 60 minutes.
-- **Which commit.** The newest `master` commit whose push run of the workflow passed (its
-  tests ran there; the nightly run builds packages only) by 08:00 UTC that day, whenever the
-  run starts, so nightly.YYYYMMDD is master as of 08:00 UTC that day (a manual run: master as
-  of its start). A day when the nightly already holds that commit builds nothing.
+- **Which commit.** `master`'s newest commit as of 08:00 UTC that day, whether or not its
+  push run has passed (the nightly run builds packages only; its tests run in the push run),
+  whenever the run starts, so nightly.YYYYMMDD is master as of 08:00 UTC that day (a manual run: master as
+  of its start). A nightly is made whenever something merged since the last one; a day when
+  the nightly already holds that commit builds nothing.
 - **Failures.** A failed nightly opens the issue "Nightly build failed" (or comments on it);
   the next nightly made closes it.
 - **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged,

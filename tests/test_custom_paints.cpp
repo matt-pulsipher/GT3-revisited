@@ -525,10 +525,11 @@ Bytes livery_glb(const std::vector<u32>& px = glb_picture()) {
     std::memcpy(bin.data() + 68, png.data(), png.size());
     while (bin.size() % 4) bin.push_back(0);
     const std::string attr = R"({"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":)";
+    // (the trim's base colour shows as 1, 0.5, 0.5: glTF's colours are linear)
     std::string js = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[)" +
                      attr + "0}," + attr + "1}," + attr + "2}" +
                      R"(]}],"materials":[{"name":"car_paint","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},)"
-                     R"({"name":"trim","pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0.5,1],"baseColorTexture":{"index":0}}},)"
+                     R"({"name":"trim","pbrMetallicRoughness":{"baseColorFactor":[1,0.214041,0.214041,1],"baseColorTexture":{"index":0}}},)"
                      R"({"name":"roof paint","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]}}],)"
                      R"("textures":[{"source":0}],"images":[{"name":"skin main","mimeType":"image/png","bufferView":3}],"buffers":[{"byteLength":)" +
                      std::to_string(bin.size()) + R"(}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"

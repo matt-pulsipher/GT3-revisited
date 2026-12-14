@@ -40,7 +40,7 @@ std::string format_float(float v) {
 // Placement keys (TouchConfig::placements) of each layout's controls, in config.ini order.
 constexpr const char* kDriveKeys[] = {"drive.gas",     "drive.brake", "drive.up",     "drive.down",  "drive.handbrake",
                                       "drive.reverse", "drive.pause", "drive.camera", "drive.steer", "drive.music",
-                                      "drive.extra",   "drive.ghost", "drive.line"};
+                                      "drive.extra",   "drive.ghost", "drive.line",   "drive.look"};
 constexpr const char* kMenuKeys[] = {"menu.dpad", "menu.buttons", "menu.l1", "menu.r1", "menu.select", "menu.start"};
 
 std::string_view layout_prefix(TouchLayout layout) {
@@ -384,7 +384,7 @@ void TouchControls::build_layout() {
         rev.no_slide = true;
         add(rev, "drive.reverse");
 
-        // The top row: pause in the middle, the camera right of it, the song buttons left of it. Each
+        // The top row: pause in the middle, the camera and look back right of it, the song buttons left of it. Each
         // button's touch area is a full gap clear of its neighbor's, so a tap at the camera's or a song
         // button's near edge never pauses the race.
         const float sr = 15 * s, step = 2 * sr * kHitScale + kGap;
@@ -397,6 +397,17 @@ void TouchControls::build_layout() {
             w.kind = Widget::Kind::Action;
             w.action = act;
             add(w, "drive.music");
+        }
+        // Ours: look back (L1, held: the race pad's, race/controls.h look_back_held) right of the camera, or where its touch
+        // area would meet shift down's (the largest control sizes), left of the song buttons' places.
+        {
+            float look_x = cx_mid + 2 * step;
+            const float hr = sr * kHitScale;
+            for (const Widget& o : widgets_)
+                if (o.shape == Widget::Shape::Circle && o.kind != Widget::Kind::Steering &&
+                    std::hypot(o.x - look_x, o.y - (mT + sr)) <= hr + o.w * kHitScale + kGap / 2)
+                    look_x = cx_mid - 3 * step;
+            add(button(look_x, mT + sr, sr, PadButton::L1, "REAR"), "drive.look");
         }
         // Ours: the app's extra button (set_extra_button): above shift down as reverse is above shift up, else left
         // of shift down, else beside the brake pedal: the first of those whose touch area is clear of every

@@ -352,7 +352,8 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
         double t = track_->last_lap_time();
         lap_times_.push_back(t);
         LOG_INFO("Race: lap %zu %s %.3f s", lap_times_.size(), car_.label.c_str(), t);
-        if (!replaying_) recorder_.lap(t, lap_begin_tick_, tick_index);
+        // (A point-to-point section's run is no lap: its replay keeps no best lap for the course's records.)
+        if (!replaying_ && !race_section_) recorder_.lap(t, lap_begin_tick_, tick_index);
         if (!replaying_ && !demo_ && !backdrop_) logger_.finish_lap(t);
         // Free runs (presentation §G11): a lap strictly under the session's best lap (its recording under 36,000 ticks)
         // is the best lap; the run that drove it is the one SAVE GHOST writes (the lap's ghost is the race's own: the free

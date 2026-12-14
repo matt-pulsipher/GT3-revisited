@@ -22,6 +22,7 @@
 
 #include "base/bytes.h"
 #include "formats/course/visibility.h"
+#include "race/occlusion_history.h"
 #include "render/math3d.h"
 #include "render/screen_batch.h"
 
@@ -115,18 +116,20 @@ public:
     // Adds the glows over `rect` to `b`, which the view draws before its grade (presentation
     // §L6). `blocked(from, to)`: true if the segment is occluded. `proj`: the view's projection,
     // in whose depth the halos are placed for the view's depth test, as GT3's GS tests
-    // them (null: each halo tested with one ray at its centre). `skip_stars`: the halos only, without the
-    // stars (or their stand-in sprites).
+    // them (null: each halo tested with one ray at its centre). `hist`: the view's
+    // OcclusionHistory (begun this frame), which smooths the glows' occlusion over its cycle
+    // (null: this frame's grid alone). `skip_stars`: the halos only, without the stars (or their
+    // stand-in sprites).
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
              const render::Frustum& fr, const Blocked& blocked, const render::Mat4* proj = nullptr,
-             bool skip_stars = false) const;
+             OcclusionHistory* hist = nullptr, bool skip_stars = false) const;
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
              float fovy, const Blocked& blocked) const {
         add(b, rect, view, eye, render::Frustum::symmetric(fovy, rect.w / rect.h), blocked);
     }
     // Draws them with the 2D renderer (VR eyes, which have no grade).
     void draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-              const render::Frustum& fr, const Blocked& blocked) const;
+              const render::Frustum& fr, const Blocked& blocked, OcclusionHistory* hist = nullptr) const;
 
 private:
     std::vector<std::vector<Lamp>> lists_; // GTFX lists, one per slot 1 node
@@ -158,6 +161,7 @@ struct CarLampRecord {
     std::array<float, 3> rgb{};
     int exponent = 0;
     bool fade = false; // brake list: scaled by k/4
+    bool glow = false; // tail list: drawn with the glow too, not the halo only (a mod car's [lamps] `glow 1`; never on the disc)
 };
 struct CarLampSet {
     std::vector<CarLampRecord> head, tail, brake;
@@ -182,13 +186,14 @@ public:
     // As LampGlows::add / draw.
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
              const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
-             const render::Mat4* proj = nullptr) const;
+             const render::Mat4* proj = nullptr, OcclusionHistory* hist = nullptr) const;
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
              float fovy, const std::vector<Car>& cars, const Blocked& blocked) const {
         add(b, rect, view, eye, render::Frustum::symmetric(fovy, rect.w / rect.h), cars, blocked);
     }
     void draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-              const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked) const;
+              const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
+              OcclusionHistory* hist = nullptr) const;
     // A bar lamp's halo matrix (Flare::add_mesh's columns) for the view-space x and y (ex, ey) of
     // its x axis, its sizes a and b and the halo size.
     static std::array<float, 4> bar_halo(float ex, float ey, float a, float b, float halo);

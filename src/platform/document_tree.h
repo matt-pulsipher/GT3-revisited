@@ -41,6 +41,9 @@ struct DocumentInfo {
 std::string document_uri(const std::string& path);
 std::optional<DocumentInfo> document_info(const std::string& path);
 std::vector<HostDirEntry> document_entries(const std::string& dir);
+// The files under `dir`, down to `depth` folders below it, each named by its path below `dir`
+// ("a/b.png"), each folder's in the order of its names: one listing per folder, in one call.
+std::vector<HostDirEntry> document_files(const std::string& dir, int depth);
 // Creates the file (empty) or folder, and the folders above it; the URI of what is there now
 // ("" when it cannot be made). A file that is already there is kept as it is.
 std::string document_create(const std::string& path, bool dir);

@@ -10,11 +10,12 @@ the other discs run the changed area's tests, picked by a name filter, not whole
 
 | Change | Run | Time |
 |---|---|---|
-| Every change | the whole unit suite with no disc and with US 1.10; the program-code check (`tools/check_program_code.py`) | about 1 min per suite; the check seconds |
+| Every change | the whole unit suite with no disc and with US 1.10; the program-code check (`tools/check_program_code.py`) | with `-j auto`, about 15 s with no disc and 5 min with US 1.10 (most of it one test, `gltf_course_round_trip_disc`; 13 min in one process); the check seconds |
 | Beyond that, the changed area | its tests (a `gt3r_tests` name filter) on PAL and NTSC-J, and on a Concept disc where the area applies (opening discs, the program locator, the menu flow: `GT3R_DISC_CONCEPT=... gt3r_tests concept_disc`) | seconds to a minute |
 | Physics or race code (`sim/`, the race flow, collisions, the AI) | also the diff harness on US 1.10, and `race_tick_exact` on PAL and NTSC-J | about 20 min for the US harness (`race_tick_exact` about 11) |
 
-The filter is a substring of the test names (`ok` / `FAIL` lines; `grep -h 'TEST(' tests/*.cpp` lists them). A change
+The filter is a substring of the test names (`ok` / `FAIL` lines; `gt3r_tests --list` lists them), and a run takes
+several (a test runs when its name holds any of them). A change
 to the GT Mode dealer menu, for example, runs on the other discs as (`$PAL`, `$JP`: see Commands):
 
 ```bash
@@ -50,13 +51,13 @@ D=<folder with the disc images>
 US="$D/gt3-us-1.10.iso"; US100="$D/gt3-us-1.00.iso"
 PAL="$D/gt3-pal.iso"; JP="$D/gt3-ntsc-j.iso"
 
-# Whole unit suites, all at once (every change: the first two; the full matrix: all four); each ends with
-# "N failure(s), M skipped"
-./build/gt3r_tests > none.log &
-GT3R_DISC="$US" ./build/gt3r_tests > us.log &
-GT3R_DISC="$PAL" ./build/gt3r_tests > pal.log &
-GT3R_DISC="$JP" ./build/gt3r_tests > jp.log &
-wait; tail -n 1 none.log us.log pal.log jp.log
+# Whole unit suites (every change: the first two; the full matrix: all four), each in parallel (-j auto: a process per
+# processor); each ends with "N failure(s), M skipped"
+./build/gt3r_tests -j auto > none.log
+GT3R_DISC="$US" ./build/gt3r_tests -j auto > us.log
+GT3R_DISC="$PAL" ./build/gt3r_tests -j auto > pal.log
+GT3R_DISC="$JP" ./build/gt3r_tests -j auto > jp.log
+tail -n 1 none.log us.log pal.log jp.log
 
 # US 1.00: it opens as the NTSC-U release (the byte comparison with 1.10 is the one-off above)
 GT3R_DISC="$US100" ./build/gt3r_tests disc_identity

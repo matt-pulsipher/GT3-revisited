@@ -116,18 +116,19 @@ std::vector<Sequence> sequences(Rng& rng) {
         for (int k = 0; k < 3000; ++k) {
             ex::RawPad f;
             for (u8& b : f) b = u8(rng.u32_());
+            f[3] = 0; // (+0x03 is ours, the clutch pedal, coded as bit 0x200; GT3's pad read never sets it)
             s.frames.push_back(f);
         }
         out.push_back(std::move(s));
     }
-    { // the largest changes (classes past the 3-bit field), long holds, the third and sixth bytes
+    { // the largest changes (classes past the 3-bit field), long holds, the halfword at +0x06 (+0x03 stays 0: ours, the clutch pedal)
         Sequence s{"extremes", {}};
         ex::RawPad f{};
         for (int k = 0; k < 3000; ++k) {
             const int p = k % 300;
             if (p == 0) set16(f, 4, 0x1000), set16(f, 8, 0xFFFF);
             if (p == 1) set16(f, 4, 0xF000), set16(f, 8, 0), set16(f, 0xA, 0x8000);
-            if (p == 2) set16(f, 6, u32(rng.u32_())), f[3] = u8(rng.u32_()), set16(f, 0xC, 0x7FFF), set16(f, 0xE, 0x8001);
+            if (p == 2) set16(f, 6, u32(rng.u32_())), set16(f, 0xC, 0x7FFF), set16(f, 0xE, 0x8001);
             if (p == 150) set16(f, 4, u32(rng.range(-0x8000, 0x7FFF)));
             s.frames.push_back(f);
         }

@@ -127,6 +127,18 @@ int course_field_size(const Vfs& vfs, const std::string& course) {
     }
 }
 
+float course_lap_length(const Vfs& vfs, const std::string& course) {
+    std::optional<Bytes> f = vfs.read(course_file_path(vfs, course));
+    if (!f) return 0;
+    try {
+        const course::CourseFile cf = course::CourseFile::parse(*f);
+        return course::Road::parse(cf.section(*f, course::kSlotRoad)).length;
+    } catch (const std::exception& e) {
+        LOG_WARN("%s's lap length: %s", course.c_str(), e.what());
+        return 0;
+    }
+}
+
 void picker_sound(App& app, const char* name) {
     static menu::flow::MenuSounds* sounds = nullptr; // kept for the app's life (like the menus' own)
     static bool tried = false;

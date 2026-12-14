@@ -122,6 +122,11 @@ struct PipelineKey {
     // The alpha alone, the glass's coverage again after the frame alpha's passes (View3D, in a picture over a
     // transparent clear): 1 set to 0, 2 the source alpha laid over it (As + Ad x (1 - As)).
     u8 cover_alpha = 0;
+    // Off-screen particles (DrawOptions::offscreen_particles), one sample with a depth target: 1 the scene's depth alone
+    // (no colour target), 2 the particles' colour (from black), 3 their transmittance (from white: the colour times
+    // 1 - the source alpha; additive draws are left out); 4 a full-screen quad multiplying the target by its colour
+    // (with resample, the view's own sample count: the composite's transmittance).
+    u8 offscreen = 0;
     auto operator<=>(const PipelineKey&) const = default;
     u64 pack() const {
         return (u64(blend) & 7ull) | ((u64(cull) & 3ull) << 3) | (u64(depth_write) << 5) | (u64(lines) << 6) |
@@ -130,12 +135,13 @@ struct PipelineKey {
                (u64(resample) << 16) | (u64(plain) << 17) | (u64(gs_filter) << 18) | (u64(depth_only) << 19) |
                (u64(depth_reset) << 20) | (u64(depth_bias) << 21) | (u64(accum) << 22) | (u64(hdr) << 23) |
                (u64(half_samples) << 24) | (u64(prepass) << 25) | ((u64(stencil) & 7ull) << 26) |
-               (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31);
+               (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31) |
+               ((u64(offscreen) & 7ull) << 33);
     }
 };
 // pack() keeps every field, in the values each takes (blend and stencil up to 5, cull, alpha and cover_alpha up to
-// 2): one added to the key needs its bits there too.
-static_assert(sizeof(PipelineKey) == 26, "PipelineKey has a new field: give it bits in pack()");
+// 2, offscreen up to 4): one added to the key needs its bits there too.
+static_assert(sizeof(PipelineKey) == 27, "PipelineKey has a new field: give it bits in pack()");
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -444,10 +450,15 @@ private:
         bool compressed;
     };
     u32 stage(const void* data, u32 size);
+    void flush_if_full(size_t incoming);
+    // Flush staged uploads before a single transfer buffer grows unboundedly (e.g. multi-2K/4K
+    // mod car textures), while still batching normal models into one submit.
+    static constexpr size_t kFlushBytes = 32u << 20;
+    bool flush_failed_ = false; // a flush_if_full() submit failed: the next submit() reports it
     SDL_GPUDevice* device_;
     BlockFormat compressed_ = BlockFormat::None;
     std::vector<Pending> pending_;
-    // Every upload's data, copied into a single transfer buffer at submit(): SDL's Vulkan
+    // Staged upload data copied into a single transfer buffer per submit(): SDL's Vulkan
     // backend gives each transfer buffer its own device memory allocation.
     std::vector<u8> staging_;
 };

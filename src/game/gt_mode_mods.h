@@ -7,10 +7,38 @@
 #include "game/data/car_database.h"
 #include "menu/flow/menu_set.h"
 
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gt3r::game {
+
+// The disc's car dealers (gt_mode.mbl's "cd/" pages) and where a mod car of a disc maker's name is
+// sold (data/mod_car_dealer.h): the dealer of its brand (Car::brand_id: the page holding most of
+// the disc's cars of that brand), else its maker's (Car::maker_id) with a warning (no dealer sells
+// NISMO's or Spoon's cars: NISSAN's and HONDA's sell them), else none with a warning. A car whose
+// maker's name no car of the disc has (a mod maker's: its own dealer; an exported car's maker a mod
+// has yet to add) is sold nowhere here. (A donor car naming an unknown maker has the donor's by
+// now: data::settle_mod_car_makers.)
+class DiscDealers {
+public:
+    DiscDealers(const data::CarDatabase& db, const menu::MblFile& flow);
+    struct Place {
+        std::string page;    // "cd/cd_jpn_honda"; empty: no dealer sells it
+        std::string warning; // for the Mods page (UTF-8)
+    };
+    Place place(const data::Car& car) const;
+
+private:
+    const data::CarDatabase& db_;
+    std::map<u16, std::map<std::string, int>> brand_pages_, maker_pages_; // id -> page -> the disc's cars on it
+    std::map<u16, std::map<std::string, int>> maker_names_;               // maker id -> the disc's names for it
+};
+
+// The Mods page's warnings about where the mods' cars for sale are sold: (car label, warning).
+std::vector<std::pair<std::string, std::string>> mod_car_dealer_warnings(const data::CarDatabase& db,
+                                                                         const menu::MblFile& flow);
 
 void install_mod_menu_patches(); // (gt_mode_menu/install.cpp)
 void forget_mod_menu_plan();     // (gt_mode_menu/common.cpp: an updated mod can keep its file names)

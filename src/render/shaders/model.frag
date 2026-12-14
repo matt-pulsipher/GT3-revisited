@@ -86,6 +86,7 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     // on the HDR target's lamp billboards (w 3), 1 / the bulb's pass count instead.
     // w: the HDR target (cinema tier1): 0 off; 1 unclamped color with emissive car lamps; 2 an
     // additive car glow; 3 a streetlamp bulb or sun billboard.
+    // The RESAMPLE variant: y, w the off-screen particles' outlines (dof_sample).
     vec4 picture;
 } u;
 
@@ -235,7 +236,9 @@ vec3 gt3_grade(vec3 c) {
 // clamp to its edge), at the weight tint.a. flat_color.z = 1 (View3D::spin_resolve): u_sphere is a
 // mask, black where the taps count; each tap weighs by its coverage (1 - the mask), and the result
 // by the pixel's own (none: left as it is). flat_color.w > 0 (the glow): each tap less it, held to 0;
-// the mean times tint.rgb.
+// the mean times tint.rgb. picture.x > 0 (the off-screen particles' composite, View3D::encode_osp_composite): u_sphere is
+// a guide (the particles' transmittance) read first at the four diagonal taps; where those differ by less than picture.x
+// (no edge), the plain bilinear sample at the middle instead, and the taps are not read.
 vec4 dof_sample() {
     vec2 uv = v_uv * u.view_row0.xy + u.view_row0.zw;
     vec2 n = max(u.grade.xy, vec2(1.0));
@@ -243,6 +246,27 @@ vec4 dof_sample() {
     // a tent reaching nothing at -flat_color.xy taps out; else equally (a box mean).
     vec2 s = u.flat_color.xy;
     bool masked = u.flat_color.z > 0.5;
+    // picture.w = 1 (View3D's off-screen particles' outlines): the gradients of their opacity (u_sphere, the
+    // transmittance) and of u_tex's brightness (their colour, in the quad adding it), the larger, from 4 bilinear taps a
+    // texel out diagonally each (a smoothed Sobel filter), per texel of a step; flagged from picture.y, in full from twice
+    // it. The taps' blur weighted by the flag over the plain sample, which alone is read where it is 0.
+    float flag = 0.0;
+    if (!masked && u.picture.w > 0.5) {
+        vec2 lo_c = u.view_row1.xy, hi_c = u.view_row1.zw, d = u.grade.zw;
+        vec3 third = vec3(1.0 / 3.0);
+        float a = dot(texture(u_sphere, clamp(uv + vec2(-d.x, -d.y), lo_c, hi_c)).rgb, third);
+        float b = dot(texture(u_sphere, clamp(uv + vec2(d.x, -d.y), lo_c, hi_c)).rgb, third);
+        float c = dot(texture(u_sphere, clamp(uv + vec2(-d.x, d.y), lo_c, hi_c)).rgb, third);
+        float e = dot(texture(u_sphere, clamp(uv + vec2(d.x, d.y), lo_c, hi_c)).rgb, third);
+        float g = 0.5 * length(vec2(b + e - a - c, c + e - a - b));
+        a = dot(texture(u_tex, clamp(uv + vec2(-d.x, -d.y), lo_c, hi_c)).rgb, third);
+        b = dot(texture(u_tex, clamp(uv + vec2(d.x, -d.y), lo_c, hi_c)).rgb, third);
+        c = dot(texture(u_tex, clamp(uv + vec2(-d.x, d.y), lo_c, hi_c)).rgb, third);
+        e = dot(texture(u_tex, clamp(uv + vec2(d.x, d.y), lo_c, hi_c)).rgb, third);
+        g = max(g, 0.5 * length(vec2(b + e - a - c, c + e - a - b)));
+        flag = smoothstep(u.picture.y, 2.0 * u.picture.y, g);
+        if (flag < 1.0 / 64.0) return vec4(texture(u_tex, clamp(uv, lo_c, hi_c)).rgb * u.tint.rgb, u.tint.a);
+    }
     vec3 sum = vec3(0.0);
     float total = 0.0;
     for (float j = 0.0; j < n.y; j += 1.0)
@@ -258,11 +282,14 @@ vec4 dof_sample() {
             sum += w * c;
             total += w;
         }
+    if (!masked && flag > 0.0)
+        return vec4(mix(texture(u_tex, clamp(uv, u.view_row1.xy, u.view_row1.zw)).rgb, sum / total, flag) * u.tint.rgb, u.tint.a);
     if (!masked) return vec4(sum / total * u.tint.rgb, u.tint.a);
     float own = 1.0 - texture(u_sphere, clamp(uv, u.view_row1.xy, u.view_row1.zw)).r;
     if (own <= 0.0 || total <= 0.0) return vec4(0.0);
     return vec4(sum / total * u.tint.rgb, u.tint.a * own);
 }
+
 #endif
 
 float fog_amount() {
@@ -490,12 +517,15 @@ void spin_copy_samples() {
 }
 #endif
 
-// DrawItem::fade: a pixel is drawn when its 4 x 4 ordered-dither threshold lies below the share.
+// DrawItem::fade: a pixel is drawn when its 4 x 4 ordered-dither threshold lies below the share; with
+// DrawItem::fade_leaving (the share negative here) when it lies at or above 1 - the share, the pixels the
+// other share leaves, so a node fading out and one fading in at the same time cover every pixel between them.
 const float kDither[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 bool faded_out() {
-    if (u.wheel_blur.z <= 0.0) return false;
+    if (u.wheel_blur.z == 0.0) return false;
     ivec2 p = ivec2(gl_FragCoord.xy) & 3;
-    return (kDither[p.y * 4 + p.x] + 0.5) / 16.0 >= u.wheel_blur.z;
+    float t = (kDither[p.y * 4 + p.x] + 0.5) / 16.0;
+    return u.wheel_blur.z > 0.0 ? t >= u.wheel_blur.z : t < 1.0 + u.wheel_blur.z;
 }
 
 void main() {

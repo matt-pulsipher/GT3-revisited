@@ -333,6 +333,8 @@ public:
         rs.db = &db;
         rs.course = course_;
         rs.made_grid = made ? ex::MadeGrid::On : ex::MadeGrid::Off;
+        rs.section = opts_.section && opts_.kind == ex::Conductor::SinglePlayer;
+        rs.section_start = opts_.section_start, rs.section_finish = opts_.section_finish;
         static const std::vector<u8> kNoEvent(0x200, 0);
         rs.event = ev && ev->bytes.size() >= 0x1F4 ? ev->bytes : ByteSpan(kNoEvent.data(), kNoEvent.size());
         ex::RaceConfig own_rules{};
@@ -679,7 +681,7 @@ public:
         std::vector<Before> before(cars_.size());
         for (size_t i = 0; i < cars_.size(); ++i) {
             const ex::Car& c = race_->cars()[i];
-            before[i] = {s16(c.laps - c.lap_base), c.sector, c.finished, c.x530};
+            before[i] = {shown_laps(c), c.sector, c.finished, c.x530};
             cars_[i].prev = cars_[i].state;
         }
         if (failed_) return;
@@ -757,7 +759,7 @@ public:
             if (k < 0 || size_t(k) >= cars_.size() || k == ghost_car_) continue;
             const ex::Car& c = race_->cars()[size_t(k)];
             const Before& b = before[size_t(k)];
-            const s16 laps = s16(c.laps - c.lap_base);
+            const s16 laps = shown_laps(c);
             if (laps > b.laps && b.laps >= 1 && !b.finished) {
                 LapCrossing x;
                 x.line = true;
@@ -1142,10 +1144,13 @@ private:
     }
     const CarView& opp(int i) const { return cars_.at(size_t(opp0_ + i)); }
     int id_of(int k) const { return k == 0 ? -1 : k == 1 && humans_ > 1 ? -2 : k == ghost_car_ ? -3 : k - opp0_; }
-    int lap_count(int k) const {
-        const ex::Car& c = race_->cars()[size_t(k)];
-        return std::max(0, int(c.laps) - int(c.lap_base));
+    // Car c's laps as the screen counts them: its laps less the lap base. A point-to-point section (ours) runs one lap: its
+    // start line crossings count for the ranking only (lap 1 until the car finishes, 2 after).
+    s16 shown_laps(const ex::Car& c) const {
+        if (race_->flow_inputs().section) return s16(c.finished != 0 ? 2 : 1);
+        return s16(c.laps - c.lap_base);
     }
+    int lap_count(int k) const { return std::max(0, int(shown_laps(race_->cars()[size_t(k)]))); }
     int completed(int k) const { return std::max(0, lap_count(k) - 1); }
     // Car k's laps: the lap clock since its last line crossing (lap 1: since GO), its own best (car + 0x16C4) and its race
     // entry's best and lap sum (entry + 0x11F0, + 0x220).
@@ -1168,6 +1173,7 @@ private:
     }
     double distance(int k) const {
         const ex::Car& c = race_->cars()[size_t(k)];
+        if (race_->flow_inputs().section) return double(ex::section_distance(c, course_->query->lap_length()).host());
         return double(completed(k)) * double(course_->query->lap_length().host()) + double(c.f3e4.host());
     }
     int sectors() const { return course_->query->sectors(); }

@@ -33,6 +33,7 @@
 namespace gt3r {
 class Vfs;
 class Volume;
+struct GlbMaterialSettings;
 }
 namespace gt3r::race {
 struct ModLamps;
@@ -252,8 +253,9 @@ struct Car {
     // descriptors): the same as above in every language but Japanese, where they are the
     // record's +0xE4 / +0xE6 names in Latin letters.
     std::string latin_name, latin_name_alt;
-    std::string maker; // e.g. "NISSAN"
-    u16 maker_id = 0;
+    std::string maker; // +0x104, e.g. "NISSAN"; a tuner's cars have the tuner's name ("NISMO", "Spoon")
+    u16 maker_id = 0;  // +0xE0: the program's makers' list (the dealer map's maker: NISMO's cars are NISSAN's)
+    u16 brand_id = 0;  // +0xE2: the program's brands' list, a number of its own (NISMO 27, NISSAN 28 on NTSC-U)
     u16 year = 0;
     u32 price = 0; // +0xEC, in the disc's money units (the game shows x100 in Japanese: game::GtMode::car_price)
     u8 flags = 0;  // +0xF0: bit 0 not for sale at the dealer, 1 cannot be sold / traded, 2 wheels cannot be changed
@@ -331,6 +333,8 @@ struct ModCar {
     std::optional<DriverSide> driver_side; // the side its file gives (CarDatabase::driver_side)
     float model_lower = 0; // metres to move a glTF body down from its own ground line
     std::shared_ptr<const race::ModLamps> lamps; // [lamps]: a body of its own's lamp glows (race/car_lamp_list.h)
+    // [material.<name>]: a body of its own's lighting and reflections per material (formats/model/gltf.h)
+    std::shared_ptr<const std::vector<GlbMaterialSettings>> materials;
     std::vector<std::pair<std::string, std::array<float, 3>>> paints;
     // GT Mode dealer: sold at its maker's dealer (a disc dealer, or a mod maker's) for its
     // price. Pictures are host paths of PNGs the mod bundles (empty = none): the full-screen
@@ -482,8 +486,9 @@ public:
     // Problems found while loading mod cars (one line each, naming the file).
     const std::vector<std::string>& mod_car_errors() const { return mod_car_errors_; }
     void add_mod_car_error(std::string e) { mod_car_errors_.push_back(std::move(e)); }
-    // Things a loaded mod car shows differently than its author may expect (one line each, naming the file): textures
-    // of its body the game draws white (gltf.h glb_image_warnings).
+    // Things a mod car or event shows differently than its author may expect (one line each, naming the file): textures
+    // of a car's body the game draws white (gltf.h glb_image_warnings); what an event leaves out or changes
+    // (mod_events.h load_mod_event_files).
     const std::vector<std::string>& mod_car_warnings() const { return mod_car_warnings_; }
     void add_mod_car_warning(std::string w) { mod_car_warnings_.push_back(std::move(w)); }
 

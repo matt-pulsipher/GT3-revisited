@@ -68,6 +68,37 @@ TEST(car_lamp_list_parse) {
     CHECK(parse_lamps_key(m, "brake_scale", "0", &e) == -1);
 }
 
+TEST(car_lamp_list_ring) {
+    ModLamps m;
+    std::string e;
+    // a ring of 8 facing forward (+Z), 0.1 m across, about a headlamp at (0.6, 0.6, 2); a second lamp after it
+    CHECK(parse_lamps_key(m, "head", "0.6 0.6 2 faces 0 0 1 ring 0.1 8 scale 0.4 0.1 test 0.6 0.6 2.05 color 1 1 1 power 8, -0.6 0.6 2", &e) == 1);
+    CHECK(m.lists[0]->size() == 9);
+    float far = 0;
+    for (size_t j = 0; j < 8; ++j) {
+        const LampSpec& s = (*m.lists[0])[j];
+        const render::Vec3 r{s.pos[0] - 0.6f, s.pos[1] - 0.6f, s.pos[2] - 2};
+        CHECK(near(render::length(r), 0.1f) && near(r.z, 0)); // on the ring, square to its way
+        const render::Vec3 a{(*s.across)[0], (*s.across)[1], (*s.across)[2]};
+        CHECK(near(render::dot(a, r), 0) && near(render::length(a), 1)); // each bar along the ring
+        CHECK(s.test && near((*s.test)[2] - s.pos[2], 0.05f) && near((*s.test)[0], s.pos[0]));
+        CHECK(!s.ring && s.scale && near((*s.scale)[1], 0.1f) && s.power == 8);
+        far = std::max(far, s.pos[1]);
+    }
+    CHECK(near(far, 0.7f)); // its top at the radius
+    CHECK(near((*m.lists[0])[8].pos[0], -0.6f));
+    // 12 segments if not given; the segments count against the 32
+    CHECK(parse_lamps_key(m, "tail", "0 1 -2 faces 0 0 -1 ring 0.05", &e) == 1 && m.lists[1]->size() == 12);
+    CHECK(parse_lamps_key(m, "tail", "0 1 -2 faces 0 0 -1 ring 0.05 20, 1 1 -2 faces 0 0 -1 ring 0.05 20", &e) == -1);
+    CHECK(parse_lamps_key(m, "tail", "0 1 -2 ring 0.05", &e) == -1 && e.find("faces") != std::string::npos);
+    CHECK(parse_lamps_key(m, "tail", "0 1 -2 faces 0 0 -1 ring 0.05 2", &e) == -1);
+    CHECK(parse_lamps_key(m, "tail", "0 1 -2 faces 0 0 -1 ring 0", &e) == -1);
+    // glow: a tail lamp drawn with the glow; read, kept by resolve_lamps
+    CHECK(parse_lamps_key(m, "tail", "0.9 0.6 1.5 faces 1 0 0 color 1 0.5 0 power 2 glow 1", &e) == 1 && *(*m.lists[1])[0].glow);
+    const LampDefs r = resolve_lamps(m, donor(), 0);
+    CHECK(r[1].size() == 1 && r[1][0].rec.glow && r[0].size() == 9 && !r[0][0].rec.glow);
+}
+
 TEST(car_lamp_list_resolve) {
     const LampDefs d = donor();
     ModLamps m;
@@ -106,6 +137,7 @@ TEST(car_lamp_list_round_trip) {
     d[0][1].flash = 2, d[0][1].flash_phase = 0.35f;
     d[0][0].spoiler = true;
     d[2][0].rec.a = 2.7f, d[2][0].rec.b = 0.25f;
+    d[1][0].rec.glow = true;
     for (float ground : {0.0f, 0.13f}) {
         const std::string text = format_lamps(d, ground);
         ModLamps m;
@@ -124,7 +156,7 @@ TEST(car_lamp_list_round_trip) {
                 const CarLampRecord &a = r[l][i].rec, &b = d[l][i].rec;
                 const float tol = ground == 0 ? 0.0f : 1e-6f; // (the drop added and taken away again)
                 CHECK(near(a.pos, b.pos, tol) && near(a.test, b.test, tol) && near(a.view_axis, b.view_axis, 0) && near(a.xaxis, b.xaxis, 0));
-                CHECK(a.a == b.a && a.b == b.b && a.rgb == b.rgb && a.exponent == b.exponent && a.fade == b.fade);
+                CHECK(a.a == b.a && a.b == b.b && a.rgb == b.rgb && a.exponent == b.exponent && a.fade == b.fade && a.glow == b.glow);
                 CHECK(r[l][i].flash == d[l][i].flash && r[l][i].flash_phase == d[l][i].flash_phase && r[l][i].spoiler == d[l][i].spoiler);
             }
         }

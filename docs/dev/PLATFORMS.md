@@ -162,8 +162,10 @@ names inside it (`content://<authority>/tree/<id>/saves/eu/GAME.sav`,
 `platform/document_tree.h`). The host file functions (`base/file.h`: read, write, list, make,
 remove, rename, copy, exists, modification time) take those paths on Android and call
 `DocumentTree` (Java) through `GT3Activity`'s `doc*` methods, which finds each name's document
-among its folder's children (exact name first, else ignoring case) and remembers the ids, checked
-before each use because a sync app changes the folder too. SDL then reads and writes the
+among its folder's children (exact name first, else ignoring case) and remembers the ids folder
+by folder (a listing replaces only its own folder's), checked before each use because a sync app
+changes the folder too. A whole folder tree (a PCSX2 texture pack's pictures) is listed in one
+call, `docWalk`: one provider query per folder, with no check per folder. SDL then reads and writes the
 document's own `content://` URI. Writing a save keeps the write-then-rename of other platforms:
 the `.tmp` file is written, the old file deleted and the `.tmp` renamed (`renameDocument` does not
 replace); a provider that renames nothing gets a copy and a delete. Every file is created as
@@ -208,7 +210,7 @@ qualifier ([Rendering](RENDERING.md)).
 ### iOS
 
 CMake's own iOS support with the Xcode generator (needed: it signs the app and compiles its
-icon catalog); no Xcode project is kept in the repository. SDL is always built from source
+icon catalog; another generator, such as CI's Ninja check, builds it unsigned and without the icon); no Xcode project is kept in the repository. SDL is always built from source
 (an installed one is a macOS build), and the MSL shaders are the ones macOS uses. iOS 16 or
 later, iPhone and iPad, landscape. The tools and tests are not built, as on Android.
 
@@ -296,12 +298,20 @@ GT3R_SHOT_FRAME=120 GT3R_ONLINE="host" ./build/gt3r.app/Contents/MacOS/gt3r disc
 
 `.github/workflows/build.yml`:
 
-- **desktop** (ubuntu-24.04, windows-2022, macos-15): configure, build
-  `gt3r gt3tool gt3r_tests`, run ctest (tests that need a disc skip).
+- **changes**: on a pull request, whether it changes anything but documentation (Markdown files, `docs/`); one that
+  doesn't runs none of the jobs below.
+- **desktop** (ubuntu-24.04, windows-2022, macos-15): configure with Ninja (Windows: in the MSVC environment,
+  `tools/ci/msvc-env.ps1`), build `gt3r gt3tool gt3r_tests`, run ctest (`gt3r_tests -j auto`; tests that need a disc
+  skip).
 - **android**: JDK 21, installs NDK 27.0.12077973 + CMake 3.22.1 with
-  sdkmanager, fetches SDL, `assembleDebug`, uploads the APK.
-- **ios** (macos-15, or the self-hosted Xcode image on trusted runs): configures with the Xcode generator and builds the app for devices,
-  unsigned (no artifact: an unsigned app installs nowhere).
+  sdkmanager, fetches SDL, `assembleDebug` (a pull request's: `-Pabis=arm64-v8a`), uploads the APK.
+- **ios** (macos-15, or the self-hosted Xcode image on trusted runs): configures with Ninja and builds the app for
+  devices, unsigned (no artifact: an unsigned app installs nowhere); master's push runs also configure and build it with
+  the Xcode generator.
+
+The three compile through ccache (`-DCMAKE_<LANG>_COMPILER_LAUNCHER=ccache`, Gradle's `-PcompilerLauncher=ccache`),
+its files kept by `actions/cache` per job and platform: master's push runs save them, every run restores master's
+newest. Windows' ccache is the official build (`tools/ci/windows-ccache.ps1`).
 
 Validated locally with `actionlint`. GitHub Actions runs it on every push and
 pull request; `v*` tags also run the package jobs and `release` (below).
@@ -347,7 +357,8 @@ Verified locally: the macOS package (self-contained: `otool -L` shows only
 system frameworks; the bundle launches, `plutil -lint` OK); the Linux tarball
 and the Windows zip from a MinGW cross build in Docker (see below for what
 they contain). Released packages are the CI jobs' (the Windows zip there is
-MSVC-built); an AppImage is not made.
+MSVC-built). The Linux arm64 package is an AppImage (`tools/release/appimage.sh`, CI's
+`linux-arm64-vr` row; [VR](VR.md#building)).
 
 ## Windows / MSVC review
 

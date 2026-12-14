@@ -37,7 +37,9 @@ def plate_png(text="GT3R"):
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0)) +
             chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
 
-# --- materials: base colours as the game should show them (it uses them as given) ----
+# --- materials: base colours as the game should show them ----------------------------
+# (glTF holds linear colours, as Blender writes them; the game shows their sRGB encoding:
+# linear() turns the colours below, as shown, into the file's)
 # name: (rgba, metallic, roughness, doubleSided)
 MATS = {
     'body_paint':           ((0.62, 0.07, 0.09, 1), 0.0, 0.3, True),   # default; [paints] override it
@@ -55,6 +57,9 @@ MATS = {
     'dashboard':            ((0.06, 0.06, 0.07, 1), 0.0, 0.7, False),
     'interior_leather_red': ((0.42, 0.07, 0.06, 1), 0.0, 0.6, True),
 }
+
+def linear(c):
+    return round(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4, 6)
 
 d = open(src, 'rb').read()
 o = 12; doc = None; binc = b''
@@ -91,7 +96,8 @@ for m in doc['materials']:
     if name not in MATS: raise SystemExit('unknown material ' + name)
     rgba, metal, rough, ds = MATS[name]
     tex = m.get('pbrMetallicRoughness', {}).get('baseColorTexture')
-    new = {'name': name, 'pbrMetallicRoughness': {'baseColorFactor': list(rgba), 'metallicFactor': metal, 'roughnessFactor': rough}}
+    new = {'name': name, 'pbrMetallicRoughness': {'baseColorFactor': [linear(c) for c in rgba[:3]] + [rgba[3]],
+                                                  'metallicFactor': metal, 'roughnessFactor': rough}}
     if name == 'plate':
         if tex is None: raise SystemExit('plate lost its texture')
         new['pbrMetallicRoughness']['baseColorTexture'] = {'index': tex['index']}

@@ -945,6 +945,32 @@ void hud_message(Car& c, const RaceFlowInputs& in, u8 m) {
     c.x51c = m;
 }
 
+F section_distance(const Car& c, F lap) { return ee::int_to_f(s32(c.laps) - s32(c.lap_base) - 1) * lap + c.f3e4; }
+
+namespace {
+// Ours (RaceFlowInputs::section): car i's distance went from `before` to its distance now; over the finish, its run ends
+// there as the base conductor ends a race's last lap (0x1EFB70): its time from the green light (F +0x530 is 0 at the
+// start) as the lap's, event 5, the AI drives it on, and car 0's finish starts the race's end countdown. Its lap count goes
+// one up, so the ranking (more laps ahead) puts it ahead of the cars still racing, and its finish time (F +0x530) orders the
+// finished cars.
+void section_finish_car(std::span<Car> cars, int i, F before, F lap, const RaceFlowInputs& in, RaceFlow& flow,
+                        std::vector<RaceEvent>& events, const RaceFlowHooks& hooks) {
+    Car& c = cars[size_t(i)];
+    if (c.finished != 0 || c.lap_base != 0) return;
+    const F now = section_distance(c, lap), finish = in.section_start + in.section_length;
+    if (!(before < finish) || now < finish || lap * kHalf < now - before) return;
+    const F frac = (finish - before) / (now - before);
+    const s32 v = ee::to_int(frac * clock_units(in));
+    const u32 t = (flow.clock + u32(v)) / 3, run = t - c.x530;
+    lap_time(cars, i, 1, run, c.course_out, in, flow, events);
+    events.push_back(race_event(5, i, 2));
+    finish_car(c, i, 3, hooks);
+    if (i == 0) end_countdown(in, flow);
+    clear_course_out(c);
+    c.laps = s16(u16(c.laps) + 1), c.x530 = t;
+}
+} // namespace
+
 int line_crossings(std::span<Car> cars, std::span<const s32> order, int i, F old, const RaceFlowInputs& in, RaceFlow& flow,
                    std::vector<RaceEvent>& events, const RaceFlowHooks& hooks) {
     Car& c = cars[size_t(i)];
@@ -957,6 +983,7 @@ int line_crossings(std::span<Car> cars, std::span<const s32> order, int i, F old
             return 1;
         }
         if (c.lap_base != 0 || c.laps == 0 || c.finished != 0) return 0;
+        if (in.section) return 0; // (ours: a section has no sector, logger or split lines)
         // A sector line (virtual 34): virtuals 15 (unless virtual 5) and 16, then the next sector.
         const F line = sector_line(in.kind, in.config[1], in.machine_sectors, *in.course, c.sector);
         if (old < line && line <= now) {
@@ -999,6 +1026,10 @@ int line_crossings(std::span<Car> cars, std::span<const s32> order, int i, F old
         return 0;
     }
     if (c.finished != 0) return 0;
+    if (in.section) { // ours: a section's start line only counts the lap (its finish is section_finish_car's)
+        c.laps = s16(u16(c.laps) + 1), c.sector = 0;
+        return 0;
+    }
     const F rest = lap - old;
     const s32 laps = c.laps;
     const u8 sector = c.sector;
@@ -1031,7 +1062,10 @@ void race_flow_car(std::span<Car> cars, std::span<const s32> order, int i, bool 
     const F old = c.f3e4;
     c.f3e4 = race_progress(c, in.kind, *in.course);
     if (in.start_count > 0) return;
-    if (line_crossings(cars, order, i, old, in, flow, events, hooks) == 1) { // wrong way
+    const F lap = in.course->lap_length(), before = in.section ? section_distance(c, lap) - c.f3e4 + old : kZero;
+    const int crossed = line_crossings(cars, order, i, old, in, flow, events, hooks);
+    if (in.section) section_finish_car(cars, i, before, lap, in, flow, events, hooks);
+    if (crossed == 1) { // wrong way
         F s = c.speed * c.speed;
         s = s + c.lat_speed * c.lat_speed;
         c.x535 = u8(c.x535 | 1);

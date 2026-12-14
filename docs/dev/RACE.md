@@ -485,7 +485,10 @@ SDL's trigger rumble does nothing there.
   > 64): GT3 draws the puffs over black into a half-resolution buffer (the frame's depth copied
   in), without the ground-line split, and adds that buffer to the frame (Cd + Cs, nearest), so
   the spray never darkens; we add the puffs straight to the frame (`TyreSmoke` additive: the same
-  where puffs do not overlap; at full resolution).
+  where puffs do not overlap; at full resolution). A game built on this engine that draws the puffs straight into every view
+  passes the course's blend instead (`TyreSmoke::LoadOptions::blend`, Env0 +0x918): 0x48 adds them weighted by their alpha
+  (Cs x As + Cd), anything else blends them normally, through the ground-line split either way and whatever the divisors
+  (GT3's courses all hold 0x44 there, presentation §Q3).
   Texture alpha: `Tex1::decode` / `GsMemory::decode_rgba` already map the GS alpha 0..0x80 to
   0..255, so race code must not double it again (the smoke, BLBd billboards, glare sprite and
   HUD map art did, which made every puff's texel alpha up to 2x: opaque cores).
@@ -2539,7 +2542,9 @@ filling the options each frame:
   at the right edge right after the start, the elevated highway beyond the right-hand wall):
   the scenery and its billboards fade a node in over 0.6 s when it joins the view's list and out
   when it leaves (`race::SceneryFade`, one per view in `RaceScreen::scenery_fades_`; drawn
-  dithered, `DrawItem::fade`), so a settled view shows exactly the list. The first frame and a
+  dithered, `DrawItem::fade`; a leaving node on the dither's other end, `DrawItem::fade_leaving`, so
+  a list that swaps a far model of a building for a near one cross-fades them with every pixel of it
+  drawn), so a settled view shows exactly the list. The first frame and a
   camera cut (the eye moving 20 m in a frame) switch at once; the reflection map and the wet
   road switch at once too. Measured on Route 11's first 50 s (every frame against every node
   drawn): frame-to-frame jumps over 0.1 of a level in the mean difference, 5 with instant

@@ -21,6 +21,7 @@
 #include "app/app.h"
 #include "base/log.h"
 #include "menu/flow/save_page.h"
+#include "platform/file_window.h"
 #include "platform/ios_files.h"
 #include "platform/windowless.h"
 #include "platform/mac_dialog.h"
@@ -66,10 +67,6 @@ void answer(std::uintptr_t ticket, std::string path) {
     if (ticket == g_ticket) g_answer = std::move(path);
 }
 
-void SDLCALL on_dialog(void* ticket, const char* const* files, int) {
-    if (!files) LOG_WARN("file dialog: %s", SDL_GetError()); // (taken as a cancel)
-    answer(reinterpret_cast<std::uintptr_t>(ticket), files && files[0] ? std::string(files[0]) : std::string());
-}
 
 // macOS: while the dialog's sheet is up the game's window has no keyboard focus, and SDL drops
 // a pad's presses without it. They are let through until the dialog ends, so the page's
@@ -118,13 +115,15 @@ void install_save_dialogs(App& app) {
         const bool cameras = kind == menu::flow::FileDialogs::Kind::OpenCameras;
         const bool picture = kind == menu::flow::FileDialogs::Kind::OpenPicture;
         const bool open = kind == menu::flow::FileDialogs::Kind::OpenSave || cameras || picture;
-        g_native = true;
-        pad_during_dialog(*input, true);
+        const bool game_browser = platform::game_file_browser_first(); // (a page of the game's: no system window)
+        g_native = !game_browser;
+        if (!game_browser) pad_during_dialog(*input, true);
         const SDL_DialogFileFilter* filters = cameras ? kCameraFilters : picture ? kPictureFilters : kOpenFilters;
         const int nfilters = cameras   ? int(SDL_arraysize(kCameraFilters))
                              : picture ? int(SDL_arraysize(kPictureFilters))
                                        : int(SDL_arraysize(kOpenFilters));
 #if defined(SDL_PLATFORM_MACOS)
+        if (!game_browser) {
         // Our own sheet (platform/mac_dialog.h: SDL's left the game without keyboard focus).
         // An export starts in the last export's folder, else Documents (a bare name would
         // start in the working directory: "/" for an app opened from the Finder).
@@ -133,6 +132,7 @@ void install_save_dialogs(App& app) {
             if (const char* docs = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS)) folder = docs;
         if (platform::show_file_sheet(window, !open, folder, name, [ticket](std::string path) { answer(ticket, std::move(path)); }))
             return;
+        }
 #endif
 #if defined(SDL_PLATFORM_IOS)
         if (open && platform::show_document_picker(window, filters, nfilters,
@@ -147,11 +147,20 @@ void install_save_dialogs(App& app) {
 #else
         (void)data_dir;
 #endif
-        void* user = reinterpret_cast<void*>(ticket);
-        if (open) // (no file types for an export: the page chose the format and the name's extension)
-            SDL_ShowOpenFileDialog(on_dialog, user, window, filters, nfilters, nullptr, false);
-        else
-            SDL_ShowSaveFileDialog(on_dialog, user, window, nullptr, 0, name.c_str());
+        // SDL's window, or the game's own browser (platform/file_window.h). No file types for an export: the page chose the
+        // format and the name's extension.
+        platform::FileWindowRequest request;
+        request.kind = open ? platform::FileWindowRequest::Kind::OpenFile : platform::FileWindowRequest::Kind::SaveFile;
+        if (open) request.extensions = platform::filter_extensions(filters, nfilters);
+        else {
+            request.name = name;
+            std::lock_guard<std::mutex> lock(g_mutex);
+            request.browse_start = g_export_dir; // (the game's browser only: SDL's window gets the name alone, as before)
+        }
+        platform::show_file_window(window, request, open ? filters : nullptr, open ? nfilters : 0, [ticket](std::string path, std::string error) {
+            if (!error.empty()) LOG_WARN("file dialog: %s", error.c_str()); // (taken as a cancel)
+            answer(ticket, std::move(path));
+        });
     };
     d.poll = [window, input]() -> std::optional<std::string> {
         std::optional<std::string> a;
