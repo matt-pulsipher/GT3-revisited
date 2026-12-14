@@ -7,12 +7,15 @@
 #include "render/gpu_model.h"
 #include "render/guard_band.h"
 #include "render/math3d.h"
+#include "render/shaders/generated/model_frag.h"
+#include "render/shaders/generated/model_frag_plain.h"
 #include "render/test_models.h"
 #include "render/view3d.h"
 #include "test_framework.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 using namespace gt3r;
 using namespace gt3r::render;
@@ -804,4 +807,54 @@ TEST(render_item_depth_scale) {
     CHECK(std::abs(render::item_far(it, o) - 1e7f) < 1e3f);
     o.far_clip = 0;
     CHECK(render::item_far(it, o) == 0);
+}
+
+TEST(render_region_uv_border_and_anisotropy) {
+    // Packed guardrail texture (512 x 512, band v in [0, 128/512], u repeats): the top edge lies on
+    // the texture border (v = 0, clamped by the sampler) and needs no inset; the interior bottom
+    // edge (v = 0.25) is inset by half a texel of the sampled mip level plus half the anisotropic
+    // tap spread along the major axis only.
+    const float size[2] = {512, 512};
+    const float rail[4] = {0.0f, 0.0f, 0.0f, 0.25f};
+    // Grazing view along u: dx = (12, 1.5) texels, dy = (0, 8.1) texels -> major/taps = 8.1 -> level = 16.
+    const float dx[2] = {12.0f / 512.0f, 1.5f / 512.0f};
+    const float dy[2] = {0.0f, 8.1f / 512.0f};
+    const float top[2] = {0.5f, 0.0f}, bot[2] = {0.5f, 0.25f};
+    for (float aniso : {1.0f, 4.0f, 16.0f}) {
+        const auto ct = render::region_uv(top, rail, size, dx, dy, aniso);
+        const auto cb = render::region_uv(bot, rail, size, dx, dy, aniso);
+        CHECK(near(ct[0], 0.5f) && near(ct[1], 0.0f)); // border edge never inset
+        CHECK(near(cb[0], 0.5f) && cb[1] < 0.25f && cb[1] >= 0.0f);
+    }
+    // Fractional tap ratio (major = 6, minor = 4 -> taps = 1.5, ceil(taps) = 2): spread uses
+    // (1 - 1 / ceil(taps)) = 0.5 so EXT_texture_filter_anisotropic's 2 taps never cross the seam.
+    const float fdx[2] = {6.0f / 512.0f, 0.0f}, fdy[2] = {0.0f, 4.0f / 512.0f};
+    const float billboard[4] = {0.0f, 0.0f, 0.75f, 0.0f};
+    const float br[2] = {0.75f, 0.5f}, bl[2] = {0.0f, 0.5f};
+    // level = 4 (0.5 * 4 = 2.0 texels) + 0.5 * 0.5 * 6 = 1.5 texels -> 3.5 texels inset on right, 0 on left.
+    CHECK(near(render::region_uv(bl, billboard, size, fdx, fdy, 4.0f)[0], 0.0f));
+    CHECK(near(render::region_uv(br, billboard, size, fdx, fdy, 4.0f)[0], (384.0f - 3.5f) / 512.0f));
+    // Extreme distance on a border-touching band collapses toward the border (0.0), not mid (0.125).
+    const float far_dx[2] = {200.0f / 512.0f, 0.0f}, far_dy[2] = {0.0f, 200.0f / 512.0f};
+    CHECK(near(render::region_uv(top, rail, size, far_dx, far_dy, 1.0f)[1], 0.0f));
+    CHECK(near(render::region_uv(bot, rail, size, far_dx, far_dy, 1.0f)[1], 0.0f));
+    // Bottom-border band [0.75, 1.0] keeps v = 1.0 unclamped and insets only the interior edge 0.75.
+    const float bot_band[4] = {0.0f, 0.75f, 0.0f, 1.0f};
+    const float hi[2] = {0.5f, 1.0f}, lo[2] = {0.5f, 0.75f};
+    CHECK(near(render::region_uv(hi, bot_band, size, dx, dy, 4.0f)[1], 1.0f));
+    CHECK(render::region_uv(lo, bot_band, size, dx, dy, 4.0f)[1] > 0.75f);
+    // Fully interior band [0.25, 0.50] collapses to mid (0.375) when insets meet.
+    const float inner[4] = {0.0f, 0.25f, 0.0f, 0.50f};
+    const float i0[2] = {0.5f, 0.25f}, i1[2] = {0.5f, 0.50f};
+    CHECK(near(render::region_uv(i0, inner, size, far_dx, far_dy, 1.0f)[1], 0.375f));
+    CHECK(near(render::region_uv(i1, inner, size, far_dx, far_dy, 1.0f)[1], 0.375f));
+    // no_mips (max_anisotropy = 0): base level half-texel on interior edge only.
+    CHECK(near(render::region_uv(top, rail, size, dx, dy, 0.0f)[1], 0.0f));
+    CHECK(near(render::region_uv(bot, rail, size, dx, dy, 0.0f)[1], (128.0f - 0.5f) / 512.0f));
+    // Generated shaders keep the unclamped derivatives across region_uv (textureGrad / gradient2d)
+    // so clamped edge pixels do not collapse dFdy to zero and drop to mip 0.
+    CHECK(std::strstr(render::shaders::model_frag_plain_gles, "textureGrad(") != nullptr);
+    CHECK(std::strstr(render::shaders::model_frag_gles, "textureGrad(") != nullptr);
+    CHECK(std::strstr(render::shaders::model_frag_plain_msl, "gradient2d(") != nullptr);
+    CHECK(std::strstr(render::shaders::model_frag_msl, "gradient2d(") != nullptr);
 }

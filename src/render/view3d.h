@@ -283,6 +283,11 @@ std::array<u8, 3> sheen_vertex_bytes(const scene::Material& m, const Vec3& light
 // The GS's bilinear filter on one channel of an 8-bit image (DrawItem::gs_bilinear): model.frag's
 // gs_bilinear on the CPU (tests). `u`, `v` in texels (texel centres at + 0.5), clamped addressing.
 u8 gs_bilinear_texel(const u8* px, int w, int h, float u, float v);
+// Packed-texture UV clamping (scene::Primitive::uv_region): model.frag's region_uv on the CPU
+// (tests). `region` is (min u, min v, max u, max v), `tex_size` in texels, `duv_dx`/`duv_dy` in
+// normalised UV per pixel, `max_anisotropy` = u.picture.z (0: base level only, 1: isotropic).
+std::array<float, 2> region_uv(const float uv[2], const float region[4], const float tex_size[2],
+                               const float duv_dx[2], const float duv_dy[2], float max_anisotropy);
 // A modelled rim's turned copies (DrawItem::spin_turn) share out the picture's samples: a pixel's
 // samples hold that many copies, and `cells` (1..16, a power of two) cells of a 4 x 4 ordered
 // pattern of pixels the rest, cells x samples copies in all. spin_copy_at is the copy drawing sample
