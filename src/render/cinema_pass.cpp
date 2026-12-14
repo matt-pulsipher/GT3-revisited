@@ -1130,7 +1130,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                 SDL_GPUBufferBinding vb{item.model->vertex_buffer(), 0};
                 SDL_GPUBufferBinding ib{item.model->index_buffer(), 0};
                 SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-                SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                SDL_BindGPUIndexBuffer(pass, &ib, item.model->index_element_size());
                 bound_model = item.model;
             }
             const float aref = (prim.flags & scene::kAlphaTest) ? (prim.alpha_ref >= 0.0f ? prim.alpha_ref : opt.alpha_ref)
@@ -1376,7 +1376,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                     SDL_GPUBufferBinding vb{item.model->vertex_buffer(), 0};
                     SDL_GPUBufferBinding ib{item.model->index_buffer(), 0};
                     SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-                    SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                    SDL_BindGPUIndexBuffer(pass, &ib, item.model->index_element_size());
                     bound_model = item.model;
                 }
                 if (!pushed_vert) {
@@ -1544,7 +1544,7 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
                     SDL_GPUBufferBinding vb{item.model->vertex_buffer(), 0};
                     SDL_GPUBufferBinding ib{item.model->index_buffer(), 0};
                     SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-                    SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                    SDL_BindGPUIndexBuffer(pass, &ib, item.model->index_element_size());
                     bound_model = item.model;
                 }
                 SDL_GPUGraphicsPipeline* want_pipe =
@@ -2034,7 +2034,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 SDL_GPUBufferBinding vb{item.model->vertex_buffer(), 0};
                 SDL_GPUBufferBinding ib{item.model->index_buffer(), 0};
                 SDL_BindGPUVertexBuffers(vp_pass, 0, &vb, 1);
-                SDL_BindGPUIndexBuffer(vp_pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+                SDL_BindGPUIndexBuffer(vp_pass, &ib, item.model->index_element_size());
                 const auto& textures = item.model->textures();
                 for (const auto& mesh : item.model->meshes()) {
                     const Mat4 world = item.transform * mesh.transform;
