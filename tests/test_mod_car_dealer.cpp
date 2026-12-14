@@ -20,7 +20,8 @@ using namespace gt3r::test;
 
 TEST(mod_car_dealer_choice) {
     CHECK(data::maker_match_key(" Tommy kaira ") == data::maker_match_key("TommyKaira"));
-    CHECK(data::maker_match_key("Mine's") == "mine's" && data::maker_match_key("Mercedes-Benz") == "mercedesbenz");
+    CHECK(data::maker_match_key("Mine's") == "mines" && data::maker_match_key("MINES") == data::maker_match_key("Mine's") &&
+          data::maker_match_key("Tom's") == data::maker_match_key("toms") && data::maker_match_key("Mercedes-Benz") == "mercedesbenz");
     CHECK(!data::usual_ids({}));
     // The most common numbers; a tie goes to the first seen.
     const std::optional<data::MakerIds> u = data::usual_ids({{25, 27, -1}, {25, 28, -1}, {25, 27, -1}});
