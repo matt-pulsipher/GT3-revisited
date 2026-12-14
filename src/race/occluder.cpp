@@ -1,5 +1,7 @@
 #include "race/occluder.h"
 
+#include "render/view3d.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -63,12 +65,15 @@ void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod, const std::v
         };
         for (const scene::Primitive& pr : m.primitives) {
             if (pr.flags & (scene::kAdditive | scene::kNoDepthWrite)) continue; // glows, sheen passes
-            // A cut-out: the renderer's alpha test (View3D: the primitive's threshold, else 0.02 blended,
-            // 0.5 opaque) on the texel alpha x the vertex alpha.
+            // A cut-out: the renderer's alpha test (View3D: the primitive's threshold, else DrawOptions'
+            // blend_alpha_ref blended, alpha_ref opaque) on the texel alpha x the vertex alpha.
             const AlphaMap* map = nullptr;
             if ((pr.flags & scene::kAlphaTest) && textures && pr.texture >= 0 && size_t(pr.texture) < textures->size())
                 map = alpha_map((*textures)[size_t(pr.texture)]);
-            const float ref = pr.alpha_ref >= 0 ? pr.alpha_ref : (pr.flags & scene::kAlphaBlend) ? 0.02f : 0.5f;
+            static const render::DrawOptions kDefaults;
+            const float ref = pr.alpha_ref >= 0 ? pr.alpha_ref
+                              : (pr.flags & scene::kAlphaBlend) ? kDefaults.blend_alpha_ref
+                                                                : kDefaults.alpha_ref;
             for (u32 i = pr.first_index; i + 2 < pr.first_index + pr.index_count && i + 2 < m.indices.size(); i += 3) {
                 u32 a = m.indices[i], b = m.indices[i + 1], c = m.indices[i + 2];
                 if (a >= m.vertices.size() || b >= m.vertices.size() || c >= m.vertices.size()) continue;
