@@ -730,11 +730,12 @@ private:
     int osp_w_ = 0, osp_h_ = 0, osp_div_ = 0;
     int osp_pass_ = 0; // encode's off-screen pass (PipelineKey::offscreen 1-3), 0 the view's own
     bool osp_ready_ = false;
+    bool osp_rest_ = false; // encode's late pass in the view after the off-screen particles: what they leave out
     static int offscreen_division(const DrawOptions& o);
     bool ensure_osp(int div);
     void release_osp();
     bool encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                                    const std::vector<DrawItem>& items, const DrawOptions& opt);
+                                    const std::vector<DrawItem>& items, const DrawOptions& opt, bool cycle);
     void encode_osp_composite(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass);
     bool ensure_dof_texture(DofLevel& l, int w, int h);
     SDL_GPUTexture* dof_ = nullptr;

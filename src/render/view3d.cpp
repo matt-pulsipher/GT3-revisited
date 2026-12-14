@@ -617,7 +617,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     osp_ready_ = false;
     if (const int div = offscreen_division(opt);
         div > 0 && opt.offscreen_far != 0 && std::any_of(items.begin(), items.end(), [](const DrawItem& i) { return i.late; }))
-        osp_ready_ = ensure_quad() && ensure_osp(div) && encode_offscreen_particles(cmd, view, proj, eye, items, opt);
+        osp_ready_ = ensure_quad() && ensure_osp(div) && encode_offscreen_particles(cmd, view, proj, eye, items, opt, cycle);
     // So are the pieces of the triangles GT3 clips at the guard band.
     guard_on_ = opt.guard_near > 0 && upload_clipped(cmd, view, proj, eye, items, opt);
     if (has_depth_reset(items)) ensure_quad();
@@ -1326,7 +1326,7 @@ bool View3D::ensure_osp(int div) {
 // that depth. The view then shows scene x transmittance + colour (encode_osp_composite): what drawing them back to
 // front over it gives, for the alpha-blended and the additive draws alike.
 bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                                        const std::vector<DrawItem>& items, const DrawOptions& opt) {
+                                        const std::vector<DrawItem>& items, const DrawOptions& opt, bool cycle) {
     const float lw = float(used_w_) / float(osp_div_), lh = float(used_h_) / float(osp_div_);
     const SDL_GPUViewport vp{0, 0, lw, lh, 0, 1};
     const SDL_Rect sc{0, 0, std::min(osp_w_, int(std::ceil(lw))), std::min(osp_h_, int(std::ceil(lh)))};
@@ -1345,6 +1345,11 @@ bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& v
         dt.store_op = k < 3 ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
         dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
         if (k == 1) ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_DONT_CARE; // (no colour written)
+        // Each target is wholly cleared (or, the colour of the depth pass, unused) before it is drawn into, so each
+        // frame takes a fresh one, as the view's other targets do: the colour in the depth pass (the colour pass then
+        // draws into that one), the transmittance in its own pass, the depth in the depth pass.
+        ct.cycle = cycle && k != 2;
+        dt.cycle = cycle && k == 1;
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
         if (!pass) return false;
         SDL_SetGPUViewport(pass, &vp);
@@ -1389,8 +1394,11 @@ void View3D::encode_after_scene(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     SDL_SetGPUScissor(pass, &sc);
     // The late items (the tyre smoke), with the scene's depth; their counts add to the scene's.
     const DrawStats early = stats_;
-    if (osp_ready_) encode_osp_composite(cmd, pass); // (drawn off screen before the scene: encode_offscreen_particles)
-    else encode(cmd, pass, view, proj, eye, items, o, Items::Late);
+    // Drawn off screen before the scene (encode_offscreen_particles), then the passes the off-screen ones leave out,
+    // straight into the view (osp_rest_).
+    if (osp_ready_) encode_osp_composite(cmd, pass), osp_rest_ = true;
+    encode(cmd, pass, view, proj, eye, items, o, Items::Late);
+    osp_rest_ = false;
     stats_.meshes_drawn += early.meshes_drawn, stats_.meshes_culled += early.meshes_culled;
     stats_.draw_calls += early.draw_calls, stats_.triangles += early.triangles;
     if (up.ok && o.overlay && !o.overlay->empty()) encode_screen(cmd, pass, *o.overlay, up.overlay, false);
@@ -2170,11 +2178,14 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         // The off-screen particles' passes (encode_offscreen_particles): the scene's depth from every pass that writes it,
         // blended or not (the car glass writes its depth as the view's own pass does: what lies behind it stays hidden),
         // then the particles' colour and transmittance, tested against it. One sample, no frame alpha, stencil or coverage.
+        // The late items' colour passes taken off screen: those alpha-blended or added; the view's own late pass
+        // (osp_rest_) draws the rest.
+        const bool own_pass = spin_mask || key.spin_copy || key.alpha == AlphaWrite::Only || half == 2 || half == 4 || half >= 6;
+        const bool off_screen = !own_pass && (key.blend == BlendMode::Alpha || key.blend == BlendMode::Additive);
+        if (osp_rest_ && off_screen) return;
         if (osp_pass_) {
-            if (spin_mask || key.spin_copy || key.alpha == AlphaWrite::Only || half == 2 || half == 4 || half >= 6) return;
-            if (osp_pass_ == 1 ? !key.depth_write
-                               : (key.blend != BlendMode::Alpha && key.blend != BlendMode::Additive) ||
-                                     (osp_pass_ == 3 && key.blend == BlendMode::Additive))
+            if (own_pass) return;
+            if (osp_pass_ == 1 ? !key.depth_write : !off_screen || (osp_pass_ == 3 && key.blend == BlendMode::Additive))
                 return;
             key.alpha = AlphaWrite::Keep, key.stencil = 0, key.cover = false, key.cover_alpha = 0;
             key.coverage = key.transmission = key.half_samples = false;
