@@ -16,6 +16,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace gt3r::race {
@@ -33,8 +34,15 @@ struct SmokeView {
 
 class TyreSmoke {
 public:
+    struct LoadOptions {
+        // The course's puff blend (Env0 +0x918), for a game that draws the puffs straight into every view without the
+        // reduced buffer of +0x914 / +0x91C: 0x48 adds them weighted by their alpha (ALPHA 0x48: Cs x As + Cd); any other
+        // value blends them normally (ALPHA 0x44). Either way through the ground-line split, in the mirror too. Unset: GT3's
+        // way, the divisors' buffer added to the frame where they are over 1, else the normal blend.
+        std::optional<s32> blend;
+    };
     // `env0` = course slot 32, `tex` = course slot 26 (Tex1). False when the course has none.
-    bool load(render::GpuContext& ctx, ByteSpan env0, ByteSpan tex);
+    bool load(render::GpuContext& ctx, ByteSpan env0, ByteSpan tex, const LoadOptions& options = {});
     bool loaded() const { return gpu_ != nullptr; }
     void clear();
     // One wheel, one 1/60 s tick: `surface_index` = sim::surface_index of the wheel,
@@ -83,7 +91,8 @@ private:
     float rand01();
     std::array<Class, 6> classes_{};
     float shade_floor_ = 0.42f;
-    bool additive_ = false; // GT3's reduced smoke buffer (Env0 +0x914 / +0x91C): added to the frame
+    bool additive_ = false; // added to the frame: GT3's reduced smoke buffer (Env0 +0x914 / +0x91C), or LoadOptions::blend 0x48
+    bool whole_ = false;    // every puff whole, without the ground-line split: GT3's reduced smoke buffer
     std::vector<Puff> puffs_ = std::vector<Puff>(256);
     static constexpr size_t kVerts = 10; // per puff: two polygon fans of 5 (above / below the ground line)
     std::vector<scene::Vertex> verts_;
