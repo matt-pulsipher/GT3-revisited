@@ -30,6 +30,7 @@
 #include "platform/render_scale.h"
 #include "platform/mac_layer.h"
 #include "platform/windowless.h"
+#include "race/cinema_scene.h"
 #include "race/course_ahead.h"
 #include "race/custom_paints.h"
 #include "race/exact_setup.h"
@@ -295,6 +296,7 @@ bool App::init(int argc, char** argv) {
         renderer_ = gpu_->renderer2d();
         // ~65 ms each on Mali, up to ~190 ms on a desktop driver without its shader cache: not mid-race
         gpu_->warm_pipelines();
+        prepare_rendering_passes();
         // macOS switches a fullscreen window between direct-to-display and composited now and
         // then, and each switch stalls presentation for up to half a second (measured: 0 frames
         // over 40 ms per minute composited vs up to 13 direct). GT3R_DIRECT=1 for comparisons.
@@ -889,6 +891,10 @@ void App::set_dialog_result(std::string path) {
     SDL_LockMutex(dialog_mutex_);
     dialog_result_ = std::move(path);
     SDL_UnlockMutex(dialog_mutex_);
+}
+
+void App::prepare_rendering_passes() {
+    if (gpu_ && race::RenderingPasses::load(config_).any()) gpu_->prepare_cinema();
 }
 
 void App::save_config() {

@@ -197,6 +197,10 @@ public:
     void pop() { ++pops_; }
     void quit() { quit_ = true; }
     void save_config();
+    // The GPU builds the optional lighting and spray passes' pipelines in the background when the config uses them
+    // ([video] lighting_shading, tire_spray: race/cinema_scene.h), so a race does not wait for them: at startup and as
+    // those settings change.
+    void prepare_rendering_passes();
 
     Disc* disc() { return disc_.get(); }
     Vfs* vfs() { return vfs_.get(); }
