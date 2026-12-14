@@ -117,9 +117,9 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
     if (side_sign < 0.0f) c.left_load += load_factor;
     else c.right_load += load_factor;
 
-    const float min_ch = std::min({k.rgb[0], k.rgb[1], k.rgb[2]});
-    const float max_ch = std::max({k.rgb[0], k.rgb[1], k.rgb[2]});
-    const bool is_snow = (cls >= 1 && cls <= 4) && (min_ch > 0.60f && (max_ch - min_ch) < 0.20f);
+    // Snow: a white class (every channel above 0.95 on the snow courses); dirt classes are darker or tinted, even the
+    // pale ones (0.80 0.79 0.78, 0.90 0.85 0.73).
+    const bool is_snow = (cls >= 1 && cls <= 4) && std::min({k.rgb[0], k.rgb[1], k.rgb[2]}) > 0.95f;
     const bool is_dirt = (cls >= 1 && cls <= 4) && !is_snow;
     const float surf_kind = is_wet ? 0.0f : (is_snow ? 1.0f : (is_dirt ? 2.0f : 3.0f));
     const float shade = shade_floor_ + (1.0f - shade_floor_) * std::clamp(road_light, 0.0f, 1.0f);

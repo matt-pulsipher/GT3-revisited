@@ -184,6 +184,11 @@ struct CarLook {
     // Showroom rims ([video] showroom_wheels): blurred by turned copies and their filter mask (ours). Off: the modelled rim
     // drawn once, unturned (the ghost car: its screen-door share (DrawItem::fade) and the copies' MSAA samples don't mix).
     bool spin_copies = true;
+    // The optional lighting's shadow maps (render/cinema_pass.h) stand in for the shadow the car throws: without it
+    // (node 1), the shade under the car (node 6) at 0.85. `headlamp_pool`: false, without the headlamps' light painted
+    // on the road (node 5; the lighting's beams light the road instead).
+    bool cast_shadow = true;
+    bool headlamp_pool = true;
 };
 
 // A car's build among the ones made with it.
@@ -206,8 +211,9 @@ public:
               ByteSpan showroom_wheel = {}, std::function<std::optional<Bytes>()> stand_in_rim = {},
               std::function<std::optional<Bytes>()> other_tyre = {}, const CarBuild& build = {});
 
-    // Car draw items for the (interpolated) state. The LOD is level()'s, or 0 with look.nearest.
-    void add_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s, const sim::VehicleSetup& setup,
+    // Car draw items for the (interpolated) state. The LOD is level()'s, or 0 with look.nearest. Returns where the
+    // body's and wheels' items start, after the shadows'.
+    size_t add_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s, const sim::VehicleSetup& setup,
                    const render::Vec3& eye, const CarLook& look = {}) const;
     // One race step of the car on `slot` (CarLook::slot; its drawing 0): the CLUT animations of its callback textures,
     // as RacePS2Base's frame plays them (the callback's id 10, 0x220EE0 and 0x220D38 on Tokyo-Geneva Europe): a new value
