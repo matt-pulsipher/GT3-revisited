@@ -211,6 +211,7 @@ bool CarDatabase::load(const Reader& read, std::optional<std::string> suffix_opt
                 load_mod_car_files(*this, cars, mod, jp);
                 if (!evs.empty()) events.emplace_back(mod, std::move(evs));
             }
+            settle_mod_car_makers(*this); // (a later mod's makers/*.ini may name a car's maker)
             for (const auto& [mod, files] : events) load_mod_event_files(*this, files, mod);
         }
     } catch (const std::exception& e) {
@@ -457,6 +458,7 @@ void CarDatabase::decode() {
         c.label = label(rd64(r, 0));
         for (size_t i = 0; i < c.parts.size(); ++i) c.parts[i] = rd64(r, 8 + i * 8);
         c.maker_id = rd16(r, 0xE0);
+        c.brand_id = rd16(r, 0xE2);
         c.name = pu(r, names.name);
         c.name_alt = pu(r, names.second);
         c.latin_name = language_ == Language::JP ? pu(r, 0xE4) : c.name;

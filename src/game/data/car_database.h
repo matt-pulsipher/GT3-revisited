@@ -253,8 +253,9 @@ struct Car {
     // descriptors): the same as above in every language but Japanese, where they are the
     // record's +0xE4 / +0xE6 names in Latin letters.
     std::string latin_name, latin_name_alt;
-    std::string maker; // e.g. "NISSAN"
-    u16 maker_id = 0;
+    std::string maker; // +0x104, e.g. "NISSAN"; a tuner's cars have the tuner's name ("NISMO", "Spoon")
+    u16 maker_id = 0;  // +0xE0: the program's makers' list (the dealer map's maker: NISMO's cars are NISSAN's)
+    u16 brand_id = 0;  // +0xE2: the program's brands' list, a number of its own (NISMO 27, NISSAN 28 on NTSC-U)
     u16 year = 0;
     u32 price = 0; // +0xEC, in the disc's money units (the game shows x100 in Japanese: game::GtMode::car_price)
     u8 flags = 0;  // +0xF0: bit 0 not for sale at the dealer, 1 cannot be sold / traded, 2 wheels cannot be changed

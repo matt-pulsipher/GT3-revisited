@@ -864,3 +864,59 @@ TEST(mod_event_disc_roulette_points) {
     gt.record_race("Xmy_events_two_0001", 0);
     CHECK(gt.record_race("Xmy_events_two_0002", 0).new_cars.empty());
 }
+
+// A car pack and an event pack: a mod car not for sale (`[dealer] for_sale = no`) is at no dealer, and an event of
+// another mod names it as its prize car; winning the event gives the car.
+TEST(mod_event_disc_prize_car_of_another_mod) {
+    Disc* disc = any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    const std::vector<std::string> cars = disc_cars(*disc);
+    if (cars.empty()) SKIP("no GT Mode races on this disc"); // (GT Concept)
+    auto vfs = std::make_shared<Vfs>(&disc->volume());
+    const std::filesystem::path root = temp_dir("mod_event_prize_car");
+    const std::filesystem::path car_ini = root / "car_pack" / "cars" / "earned.ini", event_ini = root / "event_pack" / "events" / "earn.ini";
+    CHECK(write_text(car_ini, "[car]\nlabel = test_earned_car\nname = Earned Car\ndonor = " + cars[0] +
+                                  "\nprice = 50000\n[dealer]\nfor_sale = no\n"));
+    {
+        // (One prize car: the car pack's.)
+        std::string text = with_cars(kOneRace, cars);
+        const size_t at = text.find("prize_cars = ");
+        text.replace(at, text.find('\n', at) - at, "prize_cars = test_earned_car");
+        CHECK(write_text(event_ini, text));
+    }
+    const std::string list = "car_pack\t" + car_ini.generic_string() + "\nevent_pack\t" + event_ini.generic_string() + "\n";
+    menu::flow::FileReader read = [vfs, list](const std::string& p) -> std::optional<Bytes> {
+        if (p == Vfs::kModCarsList) return Bytes(list.begin(), list.end());
+        return vfs->read(p);
+    };
+    game::install_mod_menu_patches();
+    game::forget_mod_menu_plan();
+    auto data = std::make_shared<game::GtData>();
+    CHECK(data->load(read));
+    CHECK(data->db.car("test_earned_car") != nullptr);
+    for (const std::string& e : data->db.mod_car_errors()) std::printf("    %s\n", e.c_str());
+    // At no dealer.
+    std::optional<Bytes> mb = read("menu/gt_mode.mbl");
+    CHECK(mb.has_value());
+    if (mb) {
+        menu::MblFile flow = menu::MblFile::parse(*mb);
+        menu::flow::menu_patches().flow("gt_mode", read, flow);
+        bool at_dealer = false;
+        for (const menu::MblPage& pg : flow.pages)
+            for (const menu::MblItem& it : pg.items) at_dealer = at_dealer || it.name == "test_earned_car";
+        CHECK(!at_dealer);
+    }
+    // The event's prize (one car: the series' set, given once every race is won): the car; winning gives it.
+    std::string event;
+    for (const data::Event& e : data->db.events())
+        if (e.label.rfind("Xevent_pack_earn_", 0) == 0 && e.label.size() > 4 && e.label.compare(e.label.size() - 4, 4, "0000") != 0) event = e.label;
+    std::printf("  the event's race: %s\n", event.c_str());
+    const game::PrizeSet* prize = data->prize_set("Xevent_pack_earn_0000");
+    CHECK(prize && prize->cars.size() == 1 && prize->cars[0].car == "test_earned_car");
+    game::GtMode gt(data);
+    const game::Award a = gt.record_race(event, 0);
+    CHECK(a.new_cars.size() == 1);
+    if (!a.new_cars.empty()) CHECK(gt.state().garage[size_t(a.new_cars[0])].car == "test_earned_car");
+    game::forget_mod_menu_plan();
+    std::filesystem::remove_all(root);
+}

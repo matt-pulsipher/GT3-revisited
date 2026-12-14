@@ -1,4 +1,5 @@
 #include "game/data/mod_cars.h"
+#include "game/data/mod_car_dealer.h"
 #include "game/data/weight_class.h"
 
 #include "base/config.h"
@@ -583,6 +584,17 @@ std::optional<CarRecordFile> parse_car_records(ByteSpan d, std::string* error) {
 
 namespace {
 
+// The maker and brand numbers (+0xE0, +0xE2) most of the disc's own cars named `maker` (+0x104, game text: "NISMO",
+// "Spoon", "TOYOTA") have (mod_car_dealer.h); none when no car of the disc has that maker's name.
+std::optional<MakerIds> disc_maker_ids(const CarDatabase& db, const std::string& maker) {
+    const std::string want = maker_match_key(maker);
+    if (want.empty()) return std::nullopt;
+    std::vector<MakerIds> of;
+    for (const Car& c : db.cars())
+        if (!db.mod_car(c.label) && maker_match_key(c.maker) == want) of.push_back({c.maker_id, c.brand_id, -1});
+    return usual_ids(of);
+}
+
 // A car exported from a disc (ModCarDef::records): its own records go in as they are; the shared records they refer to
 // (steering, aids, tyre sizes and compounds) are the disc's when this disc holds the same record, else added under a
 // label of the car's own. The names, maker, price and the mod's extras come from the definition, as for any mod car.
@@ -674,17 +686,15 @@ bool add_exported_car(CarDatabase& db, const ModCarDef& def, std::string* error,
     for (int slot : {3, 5, 6, 13, 18})
         if (!stock(slot)) return fail(def.records + ": no stock chassis, body, engine, drivetrain and gearbox of its own");
 
-    // The car record: its maker by name when this disc has it, the names in every language.
-    std::string maker = game(def.maker);
-    u16 maker_id = 0xFFFF;
-    for (const Car& c : db.cars())
-        if (!db.mod_car(c.label) && to_lower(c.maker) == to_lower(maker)) {
-            maker_id = c.maker_id;
-            break;
-        }
-    if (maker_id == 0xFFFF) maker_id = 0; // (no dealer of its maker here: listed with the makerless cars)
-    put16(car, 0xE0, maker_id);
-    put16(car, 0xE2, maker_id);
+    // The car record: its maker and brand by name when this disc has cars of that name, the names in every language. The
+    // record's own numbers stay when the file names its own maker (an exported NISMO car keeps NISMO's brand), names none,
+    // or names one the disc has no cars of.
+    std::string own_maker;
+    for (const CarRecordFile::Text& t : car_rec->texts)
+        if (t.offset == 0x104 && t.kind == CarRecordFile::Text::Unistring) own_maker = t.text;
+    std::string maker = def.maker.empty() ? own_maker : game(def.maker);
+    if (maker_match_key(maker) != maker_match_key(own_maker))
+        if (const std::optional<MakerIds> ids = disc_maker_ids(db, maker)) put16(car, 0xE0, u16(ids->maker)), put16(car, 0xE2, u16(ids->brand));
     const u16 name = db.add_unistring(game(def.name)), second = db.add_unistring(" ");
     for (size_t o : {0xE4, 0xF2, 0x100}) put16(car, o, name);
     for (size_t o : {0xE6, 0xF4, 0x102}) put16(car, o, second);
@@ -1064,15 +1074,14 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
     Bytes car(donor->bytes.begin(), donor->bytes.end());
     put64(car, 0, car_code);
     for (size_t i = 0; i < parts.size(); ++i) put64(car, 8 + i * 8, parts[i]);
-    u16 maker_id = donor->maker_id;
+    // Its maker and brand (+0xE0, +0xE2): those of the disc's cars of the maker's name (`maker = NISMO`: NISSAN's maker
+    // and NISMO's brand), else the donor's.
     std::string maker = def.maker.empty() ? donor->maker : game(def.maker); // ("Citroën" finds the disc's)
-    for (const Car& c : db.cars())
-        if (!db.mod_car(c.label) && to_lower(c.maker) == to_lower(maker)) {
-            maker_id = c.maker_id;
-            break;
-        }
-    put16(car, 0xE0, maker_id);
-    put16(car, 0xE2, maker_id);
+    MakerIds ids{donor->maker_id, donor->brand_id, -1};
+    if (maker_match_key(maker) != maker_match_key(donor->maker))
+        if (const std::optional<MakerIds> named = disc_maker_ids(db, maker)) ids = *named;
+    put16(car, 0xE0, u16(ids.maker));
+    put16(car, 0xE2, u16(ids.brand));
     // Each language's name and second name (car_name_fields). The second ("SUZUKI SPORTS
     // LIMITED(J)" after "ALTO WORKS") is blank, as on most disc cars: the results and records
     // show the two together.
@@ -1211,6 +1220,30 @@ void load_mod_car_files(CarDatabase& db, const std::vector<std::string>& files, 
         any = true;
     }
     if (any) db.rebuild();
+}
+
+void settle_mod_car_makers(CarDatabase& db) {
+    auto disc_name = [&](const std::string& key) {
+        for (const Car& c : db.cars())
+            if (!db.mod_car(c.label) && maker_match_key(c.maker) == key) return true;
+        return false;
+    };
+    bool changed = false;
+    for (const ModCar& m : db.mod_cars()) {
+        const Car* c = db.car(m.label);
+        const Car* donor = m.donor.empty() ? nullptr : db.car(m.donor);
+        if (!c || !donor) continue; // (an exported car keeps its own maker)
+        const std::string key = maker_match_key(c->maker);
+        bool known = key.empty() || disc_name(key);
+        for (const ModMaker& mk : db.mod_makers()) known = known || maker_match_key(mk.name) == key;
+        if (known) continue;
+        db.add_mod_car_warning(m.file + ": " + not_a_maker_warning(text::game_text_to_utf8(c->maker, nullptr)));
+        Bytes car(c->bytes.begin(), c->bytes.end());
+        put16(car, 0x104, db.add_unistring(donor->maker));
+        db.put_record(TableId::Car, std::move(car));
+        changed = true;
+    }
+    if (changed) db.rebuild();
 }
 
 void load_mod_maker_file(CarDatabase& db, const std::string& file, const std::string& mod, const text::JisTable* jis) {
