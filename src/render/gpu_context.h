@@ -30,6 +30,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace gt3r::render {
@@ -98,6 +99,8 @@ struct PipelineKey {
     bool depth_bias = false;
     // The colour target is GpuContext::accum_format() (View3D's accumulation pass).
     bool accum = false;
+    // The colour target is RGBA16F linear/extended HDR (View3D forward HDR pass for Cinema Tier 3).
+    bool hdr = false;
     // Half of each pixel's samples (DrawItem::half_samples): model.frag's HALF_SAMPLES variant.
     bool half_samples = false;
     // With depth_only: an item's depth pre-pass (DrawItem::depth_prepass), through no_color.frag
@@ -118,6 +121,15 @@ struct PipelineKey {
     // transparent clear): 1 set to 0, 2 the source alpha laid over it (As + Ad x (1 - As)).
     u8 cover_alpha = 0;
     auto operator<=>(const PipelineKey&) const = default;
+    u64 pack() const {
+        return (u64(blend) & 7ull) | ((u64(cull) & 3ull) << 3) | (u64(depth_write) << 5) | (u64(lines) << 6) |
+               (u64(coverage) << 7) | (u64(transmission) << 8) | ((u64(alpha) & 3ull) << 9) | (u64(single) << 11) |
+               (u64(clipped) << 12) | (u64(spin_copy) << 13) | (u64(spin_mask) << 14) | (u64(fx) << 15) |
+               (u64(resample) << 16) | (u64(plain) << 17) | (u64(gs_filter) << 18) | (u64(depth_only) << 19) |
+               (u64(depth_reset) << 20) | (u64(depth_bias) << 21) | (u64(accum) << 22) | (u64(hdr) << 23) |
+               (u64(half_samples) << 24) | (u64(prepass) << 25) | ((u64(stencil) & 7ull) << 26) |
+               (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31);
+    }
 };
 
 struct GpuOptions {
@@ -185,6 +197,8 @@ public:
     // the device renders to and blends them, else the colour format (the mean then rounds to 8
     // bits at every picture).
     SDL_GPUTextureFormat accum_format() const { return accum_format_; }
+    static constexpr SDL_GPUTextureFormat kHdrFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    bool hdr_supported() const;
     // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
     // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
     // (check_block_format) the first time the setting is on. Not supported: none left.
@@ -226,6 +240,7 @@ public:
     SDL_GPUShader* create_shader(const ShaderCode& code, bool vertex, Uint32 samplers, Uint32 uniform_buffers);
 
     SDL_GPUGraphicsPipeline* pipeline(const PipelineKey& key);
+    u64 pipeline_generation() const { return pipelines_gen_.load(std::memory_order_acquire); }
     // Creates the pipelines races and menus draw with on a background thread, ahead of their
     // first use: one takes ~65 ms on a Galaxy A15 (Mali), a stutter the first time each blend /
     // cull / write combination appears in a session. Not on OpenGL ES (its objects belong to
@@ -318,8 +333,9 @@ private:
     bool texture_compression_ = false, compression_checked_ = false;
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
     bool msaa_supported(SDL_GPUSampleCount c) const; // both the color and the depth target
-    std::map<PipelineKey, SDL_GPUGraphicsPipeline*> pipelines_;
+    std::unordered_map<u64, SDL_GPUGraphicsPipeline*> pipelines_;
     std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' thread adds to it)
+    std::atomic<u64> pipelines_gen_{1};
     std::thread warm_thread_;
     std::atomic<bool> warm_stop_{false};
     bool warm_ = false; // warm_pipelines was asked for (again after an MSAA change)

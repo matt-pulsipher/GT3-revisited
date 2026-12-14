@@ -1,0 +1,355 @@
+#version 450
+// GPU-Resident Particle Fluid Advection (262,144 particles stepped in parallel!)
+// Couples every droplet & mist mote directly to the 3D Navier-Stokes velocity grid with:
+//   - Unconditionally stable quadratic + linear Stokes aerodynamic drag
+//   - Size-dependent gravity & settling
+//   - Sub-voxel curl micro-turbulence (prevents grid quantization)
+//   - Solid car-body deflection (chasing cars physically part and sweep the leader's spray!)
+//   - Wet tarmac bounce for heavy drops & ground-effect horizontal skim for mist
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct GpuParticle {
+    vec4 pos_age;   // xyz = world position, w = age (< 0 = dead)
+    vec4 vel_life;  // xyz = world velocity (m/s), w = lifetime (s)
+    vec4 col_alpha; // rgb = linear scatter albedo, w = base peak alpha
+    vec4 phys;      // x = base_radius_m, y = fluid_drag_coeff, z = ground_y, w = kind
+};
+
+layout(set = 0, binding = 0) uniform sampler3D u_vel_grid; // 3D Navier-Stokes divergence-free velocity (REPEAT sampler)
+layout(set = 1, binding = 0, std430) buffer ParticleBuf {
+    GpuParticle particles[];
+};
+layout(set = 1, binding = 1, std430) writeonly buffer AliveIdsBuf {
+    uint alive_ids[]; // [0..MAX_PARTICLES-1] = mist IDs, [MAX_PARTICLES..2*MAX_PARTICLES-1] = drop IDs
+};
+layout(set = 1, binding = 2, std430) buffer IndirectBuf {
+    uint ind_cmd[8]; // [0..3]: mist SDL_GPUIndirectDrawCommand, [4..7]: drop SDL_GPUIndirectDrawCommand
+};
+
+shared uint s_mist_cnt;
+shared uint s_drop_cnt;
+shared uint s_mist_base;
+shared uint s_drop_base;
+
+const uint MAX_PARTICLES = 131072u;
+const ivec3 GRID_N = ivec3(128, 24, 128);
+const int MAX_CARS = 8;
+const int MAX_WHEELS = 32;
+
+layout(set = 2, binding = 0) uniform FluidSimUBO {
+    ivec4 org;
+    ivec4 prev_org;
+    vec4 cell_dt;
+    vec4 counts; // x = car_count, y = wheel_count, z = spawn_cursor, w = spawn_count
+
+    vec4 car_pos_spd[MAX_CARS];
+    vec4 car_vel_int[MAX_CARS];
+    vec4 car_right_hx[MAX_CARS];
+    vec4 car_up_hy[MAX_CARS];
+    vec4 car_fwd_hz[MAX_CARS];
+    vec4 car_meta[MAX_CARS];
+
+    vec4 w_pos_rad[MAX_WHEELS];
+    vec4 w_prev_spd[MAX_WHEELS];
+    vec4 w_vel_slip[MAX_WHEELS];
+    vec4 w_fwd_int[MAX_WHEELS];
+    vec4 w_right_load[MAX_WHEELS];
+    vec4 w_col_kind[MAX_WHEELS];
+    vec4 w_extra[MAX_WHEELS];
+} u;
+
+vec3 sample_fluid(vec3 world_pos, out float in_grid) {
+    vec3 bmin = (vec3(u.org.xyz) + vec3(1.5)) * u.cell_dt.xyz;
+    vec3 bmax = (vec3(u.org.xyz + GRID_N) - vec3(1.5)) * u.cell_dt.xyz;
+    if (any(lessThan(world_pos, bmin)) || any(greaterThan(world_pos, bmax))) {
+        in_grid = 0.0;
+        return vec3(0.0);
+    }
+    in_grid = 1.0;
+    vec3 inv_extent = 1.0 / (vec3(GRID_N) * u.cell_dt.xyz);
+    return texture(u_vel_grid, world_pos * inv_extent).xyz;
+}
+
+// Multi-scale divergence-free 3D turbulent eddy field (large billow + fine curl)
+vec3 turbulent_eddy(vec3 p, float t) {
+    // Large ~2.5 m swirling wake eddies (breaks the wake out of its lane!)
+    vec3 q1 = p * 0.75 + vec3(t * 0.9, -t * 0.6, t * 0.8);
+    vec3 e1 = vec3(
+        sin(q1.y + cos(q1.z * 1.25)),
+        sin(q1.z + cos(q1.x * 1.25)) * 0.55,
+        sin(q1.x + cos(q1.y * 1.25))
+    );
+    // Fine ~0.8 m sub-voxel turbulent wisps
+    vec3 q2 = p * 2.2 + vec3(-t * 1.7, t * 1.2, -t * 1.5);
+    vec3 e2 = vec3(
+        sin(q2.y + cos(q2.z * 1.35)),
+        sin(q2.z + cos(q2.x * 1.35)) * 0.60,
+        sin(q2.x + cos(q2.y * 1.35))
+    );
+    return e1 * 0.70 + e2 * 0.38;
+}
+
+uint pcg_step(uint v) {
+    uint s = v * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+// Per-particle stochastic turbulent impulse (models real chaotic air-resistance scatter & eddy dispersion!)
+vec3 particle_jitter(uint idx, uint frame) {
+    uint h1 = pcg_step(idx ^ (frame * 1664525u));
+    uint h2 = pcg_step(h1);
+    uint h3 = pcg_step(h2);
+    return vec3(
+        float(h1 >> 8u) * (2.0 / 16777216.0) - 1.0,
+        (float(h2 >> 8u) * (2.0 / 16777216.0) - 1.0) * 0.55,
+        float(h3 >> 8u) * (2.0 / 16777216.0) - 1.0
+    );
+}
+
+void main() {
+    uint lid = gl_LocalInvocationIndex;
+    if (lid == 0u) {
+        s_mist_cnt = 0u;
+        s_drop_cnt = 0u;
+    }
+    barrier();
+
+    uint idx = gl_GlobalInvocationID.x;
+    bool emit_mist = false;
+    bool emit_drop = false;
+    uint local_slot = 0u;
+
+    if (idx < MAX_PARTICLES) {
+        GpuParticle p = particles[idx];
+        if (u.prev_org.w != 0) {
+            particles[idx].pos_age = vec4(0.0, 0.0, 0.0, -1.0);
+            particles[idx].vel_life = vec4(0.0, 0.0, 0.0, 1.0);
+        } else if (p.pos_age.w >= 0.0) {
+            bool just_spawned = (p.phys.w >= 256.0);
+            if (just_spawned) {
+                p.phys.w -= 256.0;
+                particles[idx].phys.w = p.phys.w;
+                float kind = mod(p.phys.w, 16.0);
+                bool is_mist = (kind == 2.0 || kind == 4.0 || kind == 6.0 || kind == 7.0);
+                if (is_mist) {
+                    emit_mist = true;
+                    local_slot = atomicAdd(s_mist_cnt, 1u);
+                } else {
+                    emit_drop = true;
+                    local_slot = atomicAdd(s_drop_cnt, 1u);
+                }
+            } else {
+                float dt = clamp(u.cell_dt.w, 0.001, 0.04);
+                float age = p.pos_age.w + dt;
+                float life = p.vel_life.w;
+                if (age >= life) {
+                    p.pos_age.w = -1.0;
+                    particles[idx] = p;
+                } else {
+
+    vec3 pos = p.pos_age.xyz;
+    vec3 vel = p.vel_life.xyz;
+    float drag_c = p.phys.y;
+    float ground_y = p.phys.z;
+    int owner_car = int(floor(p.phys.w / 16.0) + 0.5);
+    float kind = mod(p.phys.w, 16.0);
+    float t_sec = float(u.org.w) * 0.01667;
+
+    // 1. Sample real 3D Navier-Stokes velocity field at particle's exact 3D world position!
+    float in_grid = 0.0;
+    vec3 u_fluid = sample_fluid(pos, in_grid);
+    if (in_grid < 0.5) {
+        // Outside solver box: gentle ambient track crosswind
+        u_fluid = vec3(1.15 + 0.55 * sin(t_sec * 0.37), 0.0, 0.75 + 0.45 * cos(t_sec * 0.29));
+    }
+
+    // 2. Gravity & realistic physical terminal settling speed by particle regime!
+    //    Water is 1000x denser than air: heavy drops arc down at ~7-9 m/s and splash on the road,
+    //    medium drops rain down at ~4.5 m/s, and even fine wet mist visibly settles back toward the tarmac
+    //    once the car's rear-diffuser upwash passes!
+    bool is_mist = (kind == 2.0 || kind == 4.0 || kind == 6.0 || kind == 7.0);
+    float grav = 9.81;
+    float v_settle = 0.0; // downward settling speed added to target air for suspended aerosols
+    float vert_drag_scale = 1.0;
+    if (kind == 0.0 || kind == 5.0) {
+        grav = 9.81;           // heavy wet drops & gravel clods: clean 1g ballistic arc back to tarmac!
+        vert_drag_scale = 0.28;
+    } else if (kind == 1.0) {
+        grav = 9.81;           // medium water spray: clean 1g arc with ~4.5 m/s fall
+        vert_drag_scale = 0.42;
+    } else if (kind == 3.0) {
+        grav = 8.5;            // snow chunks arc briskly up above roofline and rain cleanly back to the snowpack
+        vert_drag_scale = 0.36;
+    } else if (kind == 2.0) {
+        // Fine wet rooster-tail mist: rises cleanly past rear wing in diffuser wake (~1.2-2.2 m), billows wide, then settles onto tarmac!
+        grav = 0.55;
+        v_settle = mix(0.02, 0.92, smoothstep(0.24, 1.20, age));
+    } else if (kind == 4.0) {
+        // Billowing rally snow powder: rises dynamically into ragged roof-clearing peaks (~1.2-3.2 m), then settles back!
+        grav = 0.22;
+        v_settle = mix(-0.24, 0.45, smoothstep(0.32, 1.45, age));
+    } else if (kind == 6.0) {
+        // Fine talcum rally dust: billows up cleanly behind the car, hangs in thick visibility-cutting clouds, settles very slowly!
+        grav = 0.16;
+        v_settle = mix(-0.35, 0.18, smoothstep(0.25, 1.60, age));
+    } else {
+        grav = -0.35;          // warm dry tire smoke is slightly buoyant
+        v_settle = -0.25;
+    }
+
+    // 3. Multi-scale turbulent eddy advection + age-ramped wake breakdown (breaks spray cleanly out of its lane!)
+    vec3 v_rel_raw = vel - u_fluid;
+    float shear_spd = length(v_rel_raw);
+    float wake_turb = clamp(length(u_fluid) * 0.26 + shear_spd * 0.14, 0.55, 4.5);
+    float spread_ramp = smoothstep(0.06, 0.42, age);
+    vec3 eddy = turbulent_eddy(pos, t_sec) * (wake_turb * (0.35 + 0.85 * spread_ramp));
+    // Keep vertical eddy small for ballistic drops/gravel; let wet mist & snow powder billow into organic ragged wakes!
+    eddy.y *= (kind == 4.0) ? 0.56 : ((kind == 2.0) ? 0.44 : (is_mist ? 0.30 : 0.16));
+
+    // Per-particle stochastic aerodynamic buffeting (wider vertical/horizontal spread on snow & wet mist!)
+    vec3 stoch = particle_jitter(idx, uint(u.org.w));
+    stoch.y *= (kind == 4.0) ? 0.48 : ((kind == 2.0) ? 0.36 : (is_mist ? 0.26 : (kind == 3.0 ? 0.28 : 0.14)));
+    float buffet_amp = is_mist
+                           ? (1.5 + 2.6 * spread_ramp + 0.20 * shear_spd)
+                           : (0.7 + 0.22 * shear_spd);
+    vec3 target_air = u_fluid + eddy + stoch * buffet_amp;
+    target_air.y -= v_settle;
+
+    // 4. Anisotropic Stokes/quadratic drag:
+    //    - Horizontal (xz): strong air resistance decelerates forward momentum & billows spray wide!
+    //    - Vertical (y): realistic terminal fall velocity so heavy/medium drops visibly arc down & hit the tarmac!
+    vec3 v_rel = vel - target_air;
+    float rel_spd = length(v_rel);
+    float quad_k = is_mist ? 0.24 : 0.32;
+    float eff_drag_h = drag_c * (1.0 + quad_k * rel_spd);
+    float eff_drag_v = is_mist ? eff_drag_h : clamp(drag_c * vert_drag_scale * (1.0 + 0.12 * abs(v_rel.y)), 0.35, 2.2);
+
+    vel.xz = mix(target_air.xz, vel.xz, exp(-eff_drag_h * dt));
+    vel.y = mix(target_air.y, vel.y, exp(-eff_drag_v * dt)) - grav * dt;
+
+    // Advance position
+    pos += vel * dt;
+
+    // 5. Solid car-body deflection for CHASING cars ONLY (skip own car so tire spray originates right at the treads!)
+    int n_cars = int(u.counts.x + 0.5);
+    for (int c = 0; c < n_cars; ++c) {
+        if (c == owner_car) continue;
+        vec3 cp = u.car_pos_spd[c].xyz;
+        vec3 rel = pos - cp;
+        if (dot(rel, rel) > 14.0) continue;
+
+        vec3 cr = u.car_right_hx[c].xyz;
+        vec3 cu = u.car_up_hy[c].xyz;
+        vec3 cf = u.car_fwd_hz[c].xyz;
+        float hx = u.car_right_hx[c].w * 0.90;
+        float hy = u.car_up_hy[c].w;
+        float hz = u.car_fwd_hz[c].w;
+
+        float rx = dot(rel, cr);
+        float ry = dot(rel, cu);
+        float rz = dot(rel, cf);
+        if (abs(rx) < hx && ry > -hy + 0.18 && ry < hy && abs(rz) < hz) {
+            // Push out along shallowest axis (hood upward or fenders outward) & impart slipstream flow
+            float dx = hx - abs(rx);
+            float dy = hy - abs(ry);
+            float dz = hz - abs(rz);
+            vec3 cvel = u.car_vel_int[c].xyz;
+            if (dy <= dx && dy <= dz && ry > -0.1) {
+                pos += cu * (dy + 0.04);
+                vel = mix(vel, cvel * 0.65 + cu * (2.5 + 0.10 * u.car_pos_spd[c].w), 0.70);
+            } else if (dx <= dz) {
+                float sx = (rx >= 0.0) ? 1.0 : -1.0;
+                pos += cr * (sx * (dx + 0.04));
+                vel = mix(vel, cvel * 0.55 + cr * (sx * (2.8 + 0.12 * u.car_pos_spd[c].w)), 0.70);
+            } else {
+                float sz = (rz >= 0.0) ? 1.0 : -1.0;
+                pos += cf * (sz * (dz + 0.04));
+                vel = mix(vel, cvel * 0.80 + cu * 2.0, 0.70);
+            }
+        }
+    }
+
+    // 6. Sloped road-height tracking (#2) + smooth wet-tarmac droplet impact splash/skim (#3)!
+    //    Project local sloped road plane from the nearest active car so particles follow hills & crests cleanly!
+    float best_d2 = 24.0 * 24.0;
+    float track_gy = ground_y;
+    bool has_slope = false;
+    for (int c = 0; c < n_cars; ++c) {
+        vec2 dh = pos.xz - u.car_pos_spd[c].xz;
+        float d2 = dot(dh, dh);
+        if (d2 < best_d2) {
+            // Only adopt this car's road plane if its elevation is reasonably close (avoids snapping across switchbacks!)
+            vec3 nu = u.car_up_hy[c].xyz;
+            float slope_dy = clamp(-(nu.x * dh.x + nu.z * dh.y) / max(nu.y, 0.55), -3.5, 3.5);
+            float cand_gy = u.car_meta[c].x + slope_dy;
+            if (abs(cand_gy - ground_y) < 3.2) {
+                best_d2 = d2;
+                track_gy = cand_gy;
+                has_slope = true;
+            }
+        }
+    }
+    if (has_slope) {
+        ground_y = mix(ground_y, track_gy, clamp(dt * 8.0, 0.0, 0.5));
+        p.phys.z = ground_y;
+    }
+
+    if (pos.y < ground_y + 0.025) {
+        if (!is_mist) {
+            if (abs(vel.y) > 0.95 && age < life * 0.72) {
+                // First impact: physical rebound + slight lateral splash scatter on the wet/gravel surface!
+                pos.y = ground_y + 0.03;
+                vel.y = abs(vel.y) * ((kind == 5.0) ? 0.28 : 0.20);
+                vel.xz = vel.xz * 0.62 + stoch.xz * 0.85;
+            } else if (age < life - 0.12) {
+                // Final impact (#3): instead of abruptly popping out, flatten into a brief ~0.11 s surface splash-skim
+                // that expands slightly and fades smoothly into the wet tarmac film!
+                pos.y = ground_y + 0.022;
+                vel.y = 0.0;
+                vel.xz *= 0.42;
+                age = life - 0.11;
+                p.phys.x = min(p.phys.x * 1.45, 0.030);
+                p.col_alpha.w *= 0.65;
+            } else {
+                pos.y = ground_y + 0.020;
+                vel.y = 0.0;
+                vel.xz *= exp(-8.0 * dt);
+            }
+        } else {
+            pos.y = ground_y + 0.03;
+            vel.y = max(vel.y, 0.0);
+            vel.xz *= exp(-1.2 * dt); // gentle ground friction as settled mist skims across the track
+        }
+    }
+
+    p.pos_age = vec4(pos, age);
+    p.vel_life = vec4(vel, life);
+    particles[idx] = p;
+
+    if (is_mist) {
+        emit_mist = true;
+        local_slot = atomicAdd(s_mist_cnt, 1u);
+    } else {
+        emit_drop = true;
+        local_slot = atomicAdd(s_drop_cnt, 1u);
+    }
+                }
+            }
+        }
+    }
+
+    barrier();
+    if (lid == 0u) {
+        if (s_mist_cnt > 0u) s_mist_base = atomicAdd(ind_cmd[1], s_mist_cnt);
+        if (s_drop_cnt > 0u) s_drop_base = atomicAdd(ind_cmd[5], s_drop_cnt);
+    }
+    barrier();
+
+    if (emit_mist) {
+        alive_ids[s_mist_base + local_slot] = idx;
+    } else if (emit_drop) {
+        alive_ids[MAX_PARTICLES + s_drop_base + local_slot] = idx;
+    }
+}

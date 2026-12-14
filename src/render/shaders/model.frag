@@ -375,8 +375,9 @@ void shade() {
             float m = max(length(e + vec3(0.0, 0.0, 1.0)), 1e-4);
             env = texture(u_sphere, vec2(0.5 + 0.5 * e.x / m, 0.5 - 0.5 * e.y / m)).rgb;
         }
-        vec3 rgb = gs_color(gs_texel(env) * min(v_color.rgb * w, vec3(255.0 / 128.0)) * u.params.z);
-        if (u.fog_color.w > 0.0) rgb = gs_fog(rgb, vec3(0.0), fog_amount());
+        vec3 env_raw = gs_texel(env) * min(v_color.rgb * w, vec3(255.0 / 128.0)) * u.params.z;
+        vec3 rgb = u.picture.w > 0.5 ? max(env_raw, vec3(0.0)) : gs_color(env_raw);
+        if (u.fog_color.w > 0.0) rgb = u.picture.w > 0.5 ? rgb * (1.0 - fog_amount()) : gs_fog(rgb, vec3(0.0), fog_amount());
         o_color = vec4(rgb, ad * u.tint.a);
         return;
     }
@@ -387,8 +388,9 @@ void shade() {
         // Road sheen: the texel modulated by its VU program's lit colour (model.vert), fogged
         // to black (the node program sets the fog colour to 0 for this pass); added weighted by
         // the frame-buffer alpha (Cs * Ad + Cd) or, without one, by its own alpha.
-        c.rgb = gs_color(gs_texel(t.rgb) * v_lit);
-        if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, vec3(0.0), fog_amount());
+        vec3 sheen_raw = gs_texel(t.rgb) * v_lit;
+        c.rgb = u.picture.w > 0.5 ? max(sheen_raw, vec3(0.0)) : gs_color(sheen_raw);
+        if (u.fog_color.w > 0.0) c.rgb = u.picture.w > 0.5 ? c.rgb * (1.0 - fog_amount()) : gs_fog(c.rgb, vec3(0.0), fog_amount());
         o_color = c;
         return;
     }
@@ -422,8 +424,38 @@ void shade() {
         }
     }
 #endif
-    c.rgb = gs_color(c.rgb);
-    if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
+    if (u.picture.w > 0.5) {
+        // True RGBA16F Forward HDR pass: unclamped radiance + real 3D-shaped emissive car lamps!
+        c.rgb = max(c.rgb, vec3(0.0));
+        float em_str = (u.mat_ambient.w > 0.5) ? max(max(u.mat_emission.r, u.mat_emission.g), u.mat_emission.b) : 0.0;
+        if (em_str > 0.15) {
+            vec3 n_em = normalize(v_normal);
+            if (!gl_FrontFacing) n_em = -n_em;
+            vec3 to_cam = normalize(u.camera_pos.xyz - v_world);
+            float facing = max(dot(n_em, to_cam), 0.0);
+            vec3 lens = max(t.rgb * u.mat_emission.rgb, vec3(0.0));
+            float is_red = clamp((lens.r - max(lens.g, lens.b)) * 3.0, 0.0, 1.0);
+            // Headlights: intense parabolic beam lobe straight down the optical axis, crisp reflector off-axis
+            // Taillights / brake lights: rich wide-angle ruby HDR glow preserving exact 3D wraparound shape!
+            float hdr_mul = mix(2.5 + 24.0 * pow(facing, 1.8), 2.2 + 6.5 * pow(facing, 0.8), is_red);
+            float inv_scale = 1.0 / max(1.0 + u.picture.x, 1.0);
+            c.rgb += pow(lens, vec3(1.5)) * (hdr_mul * inv_scale);
+        } else if (u.picture.w > 2.5) {
+            // Screen-space streetlamp / sun glow billboards: preserve warm bulb shape and softly lift ONLY the hot inner core
+            // (normalized by pass count in u.picture.z so close-up multi-pass streetlamps never explode into giant sunballs!)
+            float mx = max(max(c.r, c.g), c.b);
+            float core = smoothstep(0.50, 1.0, mx);
+            float inv_passes = u.picture.z > 0.01 ? u.picture.z : 1.0;
+            c.rgb *= (1.0 + 1.55 * core * core * inv_passes);
+        } else if (u.picture.w > 1.5) {
+            // Small additive car glow meshes (glowing brake rotors, exhaust flames)
+            c.rgb *= 6.5;
+        }
+        if (u.fog_color.w > 0.0) c.rgb = mix(c.rgb, u.fog_color.rgb, fog_amount());
+    } else {
+        c.rgb = gs_color(c.rgb);
+        if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
+    }
     o_color = c * u.tint;
     if (u.grade2.w > 0.5) o_color.a = 1.0;
 }

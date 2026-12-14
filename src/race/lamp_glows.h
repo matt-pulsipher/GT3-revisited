@@ -102,13 +102,22 @@ public:
     void load(SDL_Renderer* r, render::GpuContext* gpu, ByteSpan gtfx, ByteSpan env0, ByteSpan vls0, ByteSpan flare);
     size_t count() const { return count_; }
     void tick(double seconds) { time_ += seconds; }
+    // Enumerates all parsed course lamp world positions, colors, and intensities (for dynamic Cinema lighting).
+    struct WorldLamp {
+        render::Vec3 pos;
+        std::array<float, 3> rgb{};
+        float intensity = 0;
+        float max_dist = 0;
+    };
+    void collect_world_lamps(std::vector<WorldLamp>& out) const;
     using Blocked = std::function<bool(const render::Vec3&, const render::Vec3&)>;
     // Adds the glows over `rect` to `b`, which the view draws before its grade (presentation
     // §L6). `blocked(from, to)`: true if the segment is occluded. `proj`: the view's projection,
     // in whose depth the halos are placed for the view's depth test, as GT3's GS tests
     // them (null: each halo tested with one ray at its centre).
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-             const render::Frustum& fr, const Blocked& blocked, const render::Mat4* proj = nullptr) const;
+             const render::Frustum& fr, const Blocked& blocked, const render::Mat4* proj = nullptr,
+             bool skip_stars = false) const;
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
              float fovy, const Blocked& blocked) const {
         add(b, rect, view, eye, render::Frustum::symmetric(fovy, rect.w / rect.h), blocked);
