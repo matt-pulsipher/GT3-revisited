@@ -1,6 +1,7 @@
 #include "app/app.h"
 #include "net/join_link.h"
 #include "base/hitch.h"
+#include "base/profiler.h"
 #include "app/button_prompts.h"
 #include "app/online_lobby.h"
 #include "app/screen_registry.h"
@@ -46,6 +47,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <optional>
 
 namespace gt3r {
 
@@ -124,6 +126,14 @@ bool App::init(int argc, char** argv) {
         size_t eq = kv.find('=');
         if (eq != std::string::npos && eq > 0)
             SDL_SetEnvironmentVariable(SDL_GetEnvironment(), kv.substr(0, eq).c_str(), kv.substr(eq + 1).c_str(), true);
+    }
+    {
+        Profiler& prof = global_profiler();
+        prof.bind_current_thread();
+        if (const char* e = SDL_getenv("GT3R_PROFILE"); e && *e && std::strcmp(e, "0") != 0) {
+            prof.set_enabled(true);
+            profile_report_on_exit_ = true;
+        }
     }
     // Scripted runs without a window (platform/windowless.h; desktop, not VR): decided before SDL starts.
 #if !GT3R_XR
@@ -946,6 +956,7 @@ SDL_AppResult App::iterate() {
         }
     }
 #endif
+    global_profiler().begin_frame();
     Uint64 now = SDL_GetTicksNS();
     double frame_s = double(now - last_ticks_) / 1e9;
 #if GT3R_XR
@@ -1025,8 +1036,11 @@ SDL_AppResult App::iterate() {
     else menu_.update(PadState{}, dt);
 
     Uint64 h_u0 = SDL_GetTicksNS();
-    if (modal) updates().dialog_update(*this);
-    else if (top) top->update(*this, dt);
+    {
+        PROFILE_SCOPE("Update", "Update");
+        if (modal) updates().dialog_update(*this);
+        else if (top) top->update(*this, dt);
+    }
     Uint64 h_u1 = SDL_GetTicksNS();
     apply_screen_changes();
     if (screens_.empty()) quit_ = true;
@@ -1046,12 +1060,13 @@ SDL_AppResult App::iterate() {
     const Screen* shown = screens_.empty() ? nullptr : screens_.back().get(); // (after this frame's changes)
     layout_ui(shown && shown->adaptive_ui(), shown && shown->follows_aspect());
     Ui::set_prompts(button_prompts(*input_, touch_.controls().visible(), touch_ui_)); // "{Cross}" in our hints
+    Uint64 h_r0 = SDL_GetTicksNS();
+    std::optional<ProfileScope> render_scope;
+    render_scope.emplace("Render", "Render");
     begin_gamma_frame();
     ui_->clear();
-    Uint64 h_r0 = SDL_GetTicksNS();
     if (!screens_.empty()) screens_.back()->render(*this, *ui_);
     updates().dialog_render(*ui_);
-    Uint64 h_r1 = SDL_GetTicksNS();
     touch_.set_safe_area(safe_area_window());
     touch_.render(*ui_);
     draw_fps(shown && shown->adaptive_ui());
@@ -1110,10 +1125,15 @@ SDL_AppResult App::iterate() {
         save_screenshot(dir + "/gt3r-" + std::to_string(SDL_GetTicks()) + ".png");
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)
+    Uint64 h_r1 = SDL_GetTicksNS();
+    render_scope.reset(); // Render: the whole CPU-side composition interval, through gamma/screenshot work
     const Uint64 present_start = SDL_GetTicksNS();
-    if (windowless_) wait_for_gpu(); // nothing shown: the frame's GPU work finished instead
-    else SDL_RenderPresent(renderer_);
-    if (gpu_) gpu_->frame_presented();
+    {
+        PROFILE_SCOPE("Present", "Present");
+        if (windowless_) wait_for_gpu(); // nothing shown: the frame's GPU work finished instead
+        else SDL_RenderPresent(renderer_);
+        if (gpu_) gpu_->frame_presented();
+    }
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
     // A lost GPU (Vulkan's VK_ERROR_DEVICE_LOST, which SDL only reports in its error text) never
     // comes back, and the frames that never finish grow the memory by hundreds of MB a second
@@ -1147,6 +1167,7 @@ SDL_AppResult App::iterate() {
 #if GT3R_XR
     if (xr_) xr_->end_frame();
 #endif
+    global_profiler().end_frame();
     {
         static const double thr = [] { const char* e = SDL_getenv("GT3R_HITCH"); return e ? std::atof(e) : 0.0; }();
         const Uint64 h_prev_end = hitch_prev_end_;
@@ -1731,6 +1752,8 @@ bool App::screen_presence(PresenceText& t) {
 
 void App::shutdown() {
     flight_recorder::record("app", "shutdown");
+    if (profile_report_on_exit_ && global_profiler().frame_count() > 0)
+        LOG_INFO("\n%s", global_profiler().format_report().c_str());
     music_.cancel(); // a folder scan's thread reads files through SDL
     discord_status().shutdown(); // clears the Discord status
     remember_race_scale();

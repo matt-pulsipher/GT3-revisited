@@ -384,6 +384,7 @@ private:
     void pace_frame(); // sleeps until the next frame's time
     Uint64 pace_ns_ = 0, pace_next_ = 0; // a frame's time with --pace (0: unpaced), the next frame's start
     Uint64 hitch_prev_end_ = 0; // GT3R_HITCH: the previous frame's end (after the pace's sleep)
+    bool profile_report_on_exit_ = false; // GT3R_PROFILE=1: log the frame profiler's report on shutdown
     int frame_ = 0;
     // 3D resolution: [video] render_scale (or --render-scale) and the dynamic scale under it.
     float configured_scale_ = 1;

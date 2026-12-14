@@ -110,6 +110,10 @@ is drawn as with a window and read back instead of presented, so the pictures ar
   is then the same picture on every run, with a window or without. Movies follow the real clock and may land a
   frame either way.
 - `GT3R_HITCH`'s `present` column is the wait for the GPU in a windowless run.
+- `GT3R_PROFILE=1` logs the hierarchical frame profiler's update/render/present report when the
+  run exits. `Render` is the whole CPU-side frame-composition interval: screen composition,
+  overlays, screenshot/readback work and gamma completion, but not GPU execution, presentation
+  or pacing/sleep. It is a coarse attribution anchor, not a low-level renderer breakdown.
 - A run ends as it always has (`--shot`, `quit=`), or with SIGTERM / Ctrl+C.
 
 ## Running suites in parallel
