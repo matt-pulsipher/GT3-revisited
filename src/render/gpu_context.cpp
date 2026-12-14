@@ -1,4 +1,5 @@
 #include "render/gpu_context.h"
+#include "render/cinema_pass.h"
 #include "base/texel_hash.h"
 
 #include "base/log.h"
@@ -245,6 +246,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 
 GpuContext::~GpuContext() {
     if (device_) {
+        stop_cinema();
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
         release_samplers();
@@ -506,6 +508,41 @@ bool GpuContext::msaa_supported(SDL_GPUSampleCount c) const {
            SDL_GPUTextureSupportsSampleCount(device_, depth_format_, c);
 }
 
+bool GpuContext::hdr_supported() const {
+    if (gles_ || !device_) return false;
+    const SDL_GPUTextureUsageFlags u = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if (!SDL_GPUTextureSupportsFormat(device_, kHdrFormat, SDL_GPU_TEXTURETYPE_2D, u)) return false;
+    if (samples_ != SDL_GPU_SAMPLECOUNT_1 && !SDL_GPUTextureSupportsSampleCount(device_, kHdrFormat, samples_))
+        return false;
+    return true;
+}
+
+bool GpuContext::cinema_supported() const {
+    return !gles_ && device_ &&
+           (SDL_GetGPUShaderFormats(device_) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)) != 0;
+}
+
+void GpuContext::prepare_cinema() {
+    if (cinema_ || !cinema_supported()) return;
+    cinema_ = std::make_unique<CinemaPipelines>();
+    cinema_stop_ = false;
+    cinema_thread_ = std::thread([this] {
+        const u64 t0 = SDL_GetTicksNS();
+        if (cinema_->build(*this, cinema_stop_)) {
+            cinema_ready_.store(true, std::memory_order_release);
+            LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+        }
+    });
+}
+
+void GpuContext::stop_cinema() {
+    cinema_stop_ = true;
+    if (cinema_thread_.joinable()) cinema_thread_.join();
+    cinema_ready_ = false;
+    if (cinema_) cinema_->release(device_);
+    cinema_.reset();
+}
+
 std::vector<int> GpuContext::msaa_levels() const {
     std::vector<int> levels{1};
     for (SDL_GPUSampleCount c : {SDL_GPU_SAMPLECOUNT_2, SDL_GPU_SAMPLECOUNT_4, SDL_GPU_SAMPLECOUNT_8})
@@ -541,6 +578,7 @@ void GpuContext::release_pipelines() {
     std::lock_guard lock(pipelines_mutex_);
     for (auto& [key, p] : pipelines_) SDL_ReleaseGPUGraphicsPipeline(device_, p);
     pipelines_.clear();
+    pipelines_gen_.fetch_add(1, std::memory_order_release);
 }
 
 namespace {
@@ -730,20 +768,22 @@ void GpuContext::warm_pipelines() {
 }
 
 bool GpuContext::build_pipeline(const PipelineKey& key) {
+    const u64 packed = key.pack();
     {
         std::lock_guard lock(pipelines_mutex_);
-        if (pipelines_.count(key)) return false;
+        if (pipelines_.count(packed)) return false;
     }
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     std::lock_guard lock(pipelines_mutex_);
-    if (!pipelines_.emplace(key, p).second && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // built meanwhile
+    if (!pipelines_.emplace(packed, p).second && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // built meanwhile
     return true;
 }
 
 SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
+    const u64 packed = key.pack();
     {
         std::lock_guard lock(pipelines_mutex_);
-        auto it = pipelines_.find(key);
+        auto it = pipelines_.find(packed);
         if (it != pipelines_.end()) return it->second;
     }
     // Not warmed: built here, on the render thread, which stalls the frame (~200 ms per
@@ -760,7 +800,7 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
              int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission), int(key.stencil), int(key.cover),
              int(key.cover_alpha), int(key.alpha_fill));
     std::lock_guard lock(pipelines_mutex_);
-    auto [it, added] = pipelines_.emplace(key, p); // failures too, so we don't retry every frame
+    auto [it, added] = pipelines_.emplace(packed, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
     return it->second;
 }
@@ -784,7 +824,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     if (key.clipped) attrs[12] = {12, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, u32(offsetof(ClipVertex, b))};
 
     SDL_GPUColorTargetDescription color{};
-    color.format = key.accum ? accum_format_ : kColorFormat;
+    color.format = key.hdr ? kHdrFormat : (key.accum ? accum_format_ : kColorFormat);
     SDL_GPUColorTargetBlendState& b = color.blend_state;
     // Never write alpha: the target is cleared to opaque and must stay opaque, otherwise
     // translucent texels (e.g. car paint layers, alpha-tested foliage) leak into the

@@ -13,8 +13,10 @@
 
 #include "platform/render_scale.h"
 #include "render/camera.h"
+#include "render/cinema_pass.h"
 #include "render/gpu_context.h"
 #include "render/gpu_model.h"
+#include "render/guard_band.h"
 #include "render/screen_batch.h"
 
 #include <algorithm>
@@ -241,6 +243,8 @@ struct DrawOptions {
     // not written back to be shown, no last picture is kept and nothing goes to the 2D renderer
     // (a later Add of the frame, not quiet, shows the mean).
     bool accumulate_quiet = false;
+    // The optional rendering passes (render/cinema_pass.h), all off by default.
+    CinemaOptions cinema;
 };
 
 // The grade pass's arithmetic on one 8-bit pixel: model.frag's gt3_grade on the CPU (tests).
@@ -481,6 +485,12 @@ struct DrawItem {
     // samples, 1 the even ones, 2 the odd ones (model.frag's HALF_SAMPLES variant), depth test and writes kept: the
     // ghost car, as GT3's every other row (presentation §G11). 0: off.
     u8 half_samples = 0;
+    // The item's transform the frame before, for the optional passes' motion vectors (motion blur). Unset: the same
+    // as `transform`.
+    std::optional<Mat4> prev_transform = std::nullopt;
+    // What the optional passes take the item for: 0 the course, 1 a car's body, 2 a car's shadow caster only (not
+    // drawn), 3 a car's other parts, 4 smoke, dust and spray.
+    u8 cinema_class = 0;
 };
 
 // GT3's far plane (DrawOptions::far_clip) as an item's depth from the eye: 1 / (modelview_scale x
@@ -518,6 +528,11 @@ public:
     // own depth) and returns it for sampling (DrawItem::texture); null on failure.
     SDL_GPUTexture* render_offscreen(int slot, int w, int h, const Mat4& view, const Mat4& proj, const Vec3& eye,
                                      const std::vector<DrawItem>& items, const DrawOptions& options);
+
+    // After begin_batch, render_env_cube and render_offscreen record into one command buffer, submitted with the next
+    // draw's (or by flush_batch).
+    void begin_batch() { batch_ = true; }
+    void flush_batch();
 
     // Physical size of the last picture (the part of the target drawn), for stats overlays.
     int pixel_width() const { return used_w_; }
@@ -575,7 +590,7 @@ private:
     // picture's copy) at 50 % (with haze_low_valid_ its field-sized copy displaced, plus this
     // picture's finer detail at each pixel), else each draw's texture times its vertex colour.
     void encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const ScreenBatch& b, u32 first_index,
-                       bool frame);
+                       bool frame, bool single = false);
     // The late items and the overlay at the end of a pass (the scene's, or the haze's).
     void encode_after_scene(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
                             const Vec3& eye, const std::vector<DrawItem>& items, const DrawOptions& o,
@@ -589,7 +604,69 @@ private:
     struct ClipRange {
         u32 first = 0, count = 0;
     };
-    std::map<std::tuple<const DrawItem*, const GpuModel::MeshInfo*, size_t>, ClipRange> clipped_;
+    struct ClipKey {
+        const DrawItem* item;
+        const GpuModel::MeshInfo* mesh;
+        size_t prim;
+        bool operator==(const ClipKey&) const = default;
+    };
+    struct ClipKeyHash {
+        size_t operator()(const ClipKey& k) const noexcept {
+            size_t h = reinterpret_cast<uintptr_t>(k.item) * 0x9e3779b97f4a7c15ull;
+            h ^= reinterpret_cast<uintptr_t>(k.mesh) * 0xbf58476d1ce4e5b9ull;
+            h ^= k.prim * 0x94d049bb133111ebull;
+            return h ^ (h >> 32);
+        }
+    };
+    std::unordered_map<ClipKey, ClipRange, ClipKeyHash> clipped_;
+    std::vector<ClipVertex> clip_corners_;
+    std::vector<u32> clip_tris_;
+    std::vector<ClipPos> clip_pos_;
+    std::vector<u8> clip_outside_;
+    struct Visible {
+        const DrawItem* item;
+        const GpuModel::MeshInfo* mesh;
+        Mat4 world;
+        float dist;
+        float scale = 1.0f;
+        int copies = 0, cells = 0; // a DrawItem::spin_turn item's turned copies (instances)
+        bool prepass = false;      // its opaque passes go into the depth pre-pass (DrawItem::depth_prepass)
+    };
+    std::vector<Visible> vis_;
+    std::vector<std::pair<const Visible*, const scene::Primitive*>> glass_drawn_;
+    struct FastPipeSlot {
+        u64 key = ~0ull;
+        SDL_GPUGraphicsPipeline* pipe = nullptr;
+    };
+    FastPipeSlot fast_pipe_[64]{};
+    std::unordered_map<u64, SDL_GPUGraphicsPipeline*> pipe_cache_;
+    u64 pipe_cache_gen_ = 0;
+    void sync_pipeline_cache() {
+        const u64 gen = ctx_.pipeline_generation();
+        if (gen != pipe_cache_gen_) {
+            pipe_cache_.clear();
+            for (auto& s : fast_pipe_) s.key = ~0ull, s.pipe = nullptr;
+            pipe_cache_gen_ = gen;
+        }
+    }
+    SDL_GPUGraphicsPipeline* get_pipeline(const PipelineKey& k) {
+        const u64 packed = k.pack();
+        FastPipeSlot& slot = fast_pipe_[(packed ^ (packed >> 6) ^ (packed >> 12)) & 63u];
+        if (slot.key == packed) return slot.pipe;
+        auto it = pipe_cache_.find(packed);
+        if (it != pipe_cache_.end()) {
+            slot.key = packed;
+            slot.pipe = it->second;
+            return it->second;
+        }
+        SDL_GPUGraphicsPipeline* p = ctx_.pipeline(k);
+        if (p) {
+            pipe_cache_.emplace(packed, p);
+            slot.key = packed;
+            slot.pipe = p;
+        }
+        return p;
+    }
     bool guard_on_ = false; // this draw's guard-band items are clipped (encode)
     // A vertex and an index buffer refilled every draw, through one transfer buffer (each grown to
     // twice its size when too small).
@@ -663,7 +740,8 @@ private:
     // `mask` (spin_resolve): a picture-sized mask, black where the taps count (white: left out),
     // the result laid over the picture at `alpha` x the pixel's own coverage.
     void encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL_GPUTexture* src, const Resample& r,
-                         float alpha, float depth, bool single, SDL_GPUTexture* mask = nullptr, bool accum = false);
+                         float alpha, float depth, bool single, SDL_GPUTexture* mask = nullptr, bool accum = false,
+                         bool hdr = false);
 
     GpuContext& ctx_;
     // The targets are width_ x height_, sized for the largest 3D scale (GpuContext::render_ceiling);
@@ -676,6 +754,12 @@ private:
     // (Anything that writes color_ calls flush_last first, unless it replaces or invalidates last_.)
     SDL_GPUTexture* msaa_ = nullptr;    // multisampled colour (when MSAA is on)
     SDL_GPUTexture* depth_ = nullptr;
+    // The scene drawn in HDR (GpuContext::kHdrFormat), made when first needed.
+    SDL_GPUTexture* hdr_color_ = nullptr;
+    SDL_GPUTexture* hdr_msaa_ = nullptr;
+    SDL_GPUTexture* hdr_tmp_ = nullptr;
+    bool hdr_active_ = false;
+    bool ensure_hdr();
     SDL_Texture* wrapper_ = nullptr;    // color_ as an SDL_Renderer texture
     // Supersampling past 2x: the picture halved (half_, as half_wrapper_ for the 2D renderer).
     SDL_GPUTexture* half_ = nullptr;
@@ -761,6 +845,9 @@ private:
     Offscreen offscreen_[4];
     Offscreen direct_; // draw_to's multisampled colour and depth (no colour of its own)
     void release_offscreen();
+    SDL_GPUCommandBuffer* pending_cmd_ = nullptr;
+    bool batch_ = false;
+    std::unique_ptr<CinemaPass> cinema_;
     struct Capture {
         int first = 0, count = 0, frame = 0, w = 0, h = 0;
         std::string path;

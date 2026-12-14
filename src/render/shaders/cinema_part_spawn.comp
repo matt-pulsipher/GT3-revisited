@@ -1,0 +1,341 @@
+#version 450
+// The spray's particle emitter (tier4): new particles into a 131,072-slot ring buffer on the GPU, one thread
+// each, from the wheels' state (speed, spin, slip, load, surface). The particle kinds (phys.w):
+//   0, 1 wet: small and medium drops (a side splash at the contact patch and a fan thrown off the tread)
+//   2    wet: mist, more with speed, with high drag so it follows the fluid grid
+//   3, 4 snow: flecks and clods; powder
+//   5, 6 dirt: clods; dust
+//   7    dry: tire smoke
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct GpuParticle {
+    vec4 pos_age;   // xyz = world position, w = age (< 0 = dead)
+    vec4 vel_life;  // xyz = world velocity (m/s), w = lifetime (s)
+    vec4 col_alpha; // rgb = linear scatter albedo, w = base peak alpha
+    vec4 phys;      // x = radius (m), y = drag, z = ground_y, w = kind + 16 * car slot (+ 256: new)
+};
+
+layout(set = 1, binding = 0, std430) buffer ParticleBuf {
+    GpuParticle particles[];
+};
+
+const uint MAX_PARTICLES = 131072u;
+const int MAX_CARS = 8;
+const int MAX_WHEELS = 32;
+
+layout(set = 2, binding = 0) uniform FluidSimUBO {
+    ivec4 org;
+    ivec4 prev_org;
+    vec4 cell_dt;
+    vec4 counts; // x = car_count, y = wheel_count, z = spawn_cursor, w = spawn_count
+
+    vec4 car_pos_spd[MAX_CARS];
+    vec4 car_vel_int[MAX_CARS];
+    vec4 car_right_hx[MAX_CARS];
+    vec4 car_up_hy[MAX_CARS];
+    vec4 car_fwd_hz[MAX_CARS];
+    vec4 car_meta[MAX_CARS];
+
+    vec4 w_pos_rad[MAX_WHEELS];    // xyz = contact, w = tire_radius
+    vec4 w_prev_spd[MAX_WHEELS];   // xyz = prev_contact, w = spin_speed (omega * R)
+    vec4 w_vel_slip[MAX_WHEELS];   // xyz = car_vel, w = slip_speed (+wheelspin, -lockup)
+    vec4 w_fwd_int[MAX_WHEELS];    // xyz = steered wheel fwd, w = eff_intensity
+    vec4 w_right_load[MAX_WHEELS]; // xyz = wheel right, w = load_factor [0.3..1.8]
+    vec4 w_col_kind[MAX_WHEELS];   // rgb = albedo, w = surface kind (0 wet, 1 snow, 2 dirt, 3 smoke) + 16 * car slot
+    vec4 w_extra[MAX_WHEELS];      // x = side_sign (-1/+1), y = is_rear (0/1), z = road_light, w = slip_angle
+} u;
+
+uint pcg(inout uint s) {
+    s = s * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+float rand01(inout uint s) {
+    return float(pcg(s) >> 8u) * (1.0 / 16777216.0);
+}
+
+void main() {
+    uint tid = gl_GlobalInvocationID.x;
+    uint spawn_count = uint(u.counts.w + 0.5);
+    if (tid >= spawn_count) return;
+
+    uint cursor = uint(u.counts.z + 0.5);
+    uint slot = (cursor + tid) % MAX_PARTICLES;
+
+    // On a reset the slot is cleared.
+    if (u.prev_org.w != 0) {
+        particles[slot].pos_age = vec4(0.0, 0.0, 0.0, -1.0);
+        return;
+    }
+
+    int n_wheels = int(u.counts.y + 0.5);
+    if (n_wheels <= 0) return;
+
+    uint rng = tid * 1973u + uint(u.org.w) * 9277u + 0x9E3779B9u;
+    pcg(rng);
+
+    // The wheel, picked in proportion to its spray intensity, load, and rear wheels about twice the front.
+    float total_w = 0.0;
+    for (int i = 0; i < n_wheels; ++i) {
+        float wi = u.w_fwd_int[i].w * (u.w_extra[i].y > 0.5 ? 1.0 : 0.48) * clamp(u.w_right_load[i].w, 0.4, 1.7);
+        total_w += wi;
+    }
+    if (total_w < 1e-4) return;
+
+    float pick = rand01(rng) * total_w;
+    int wi = 0;
+    float acc = 0.0;
+    for (int i = 0; i < n_wheels; ++i) {
+        float wt = u.w_fwd_int[i].w * (u.w_extra[i].y > 0.5 ? 1.0 : 0.48) * clamp(u.w_right_load[i].w, 0.4, 1.7);
+        acc += wt;
+        if (pick <= acc) {
+            wi = i;
+            break;
+        }
+    }
+
+    vec3 contact = u.w_pos_rad[wi].xyz;
+    float tire_r = max(u.w_pos_rad[wi].w, 0.25);
+    vec3 prev_c = u.w_prev_spd[wi].xyz;
+    float spin_spd = u.w_prev_spd[wi].w;
+    vec3 car_vel = u.w_vel_slip[wi].xyz;
+    float slip_spd = u.w_vel_slip[wi].w;
+    vec3 w_fwd = u.w_fwd_int[wi].xyz;
+    float eff_int = u.w_fwd_int[wi].w;
+    vec3 w_right = u.w_right_load[wi].xyz;
+    float load_f = clamp(u.w_right_load[wi].w, 0.4, 1.7);
+    vec3 albedo = u.w_col_kind[wi].rgb;
+    float packed_kind = u.w_col_kind[wi].w;
+    float owner_car = floor(packed_kind / 16.0);
+    float surf_kind = mod(packed_kind, 16.0); // 0 wet, 1 snow, 2 dirt, 3 dry (smoke)
+    float side_s = u.w_extra[wi].x;
+    float is_rear = u.w_extra[wi].y;
+    float slip_ang = u.w_extra[wi].w;
+
+    float car_spd = length(car_vel);
+    float dt = clamp(u.cell_dt.w, 0.001, 0.04);
+
+    // A random point along the contact patch's path this step, so fast cars leave a continuous stream, not pulses.
+    float sub_t = rand01(rng);
+    vec3 base_p = mix(prev_c, contact, sub_t);
+    float age_jitter = (1.0 - sub_t) * dt;
+
+    float u_reg = rand01(rng);
+    float r1 = rand01(rng);
+    float r2 = rand01(rng);
+    float r3 = rand01(rng);
+    float r4 = rand01(rng);
+
+    GpuParticle p;
+    p.phys.z = base_p.y; // ground_y
+
+    if (surf_kind < 0.5) {
+        // Wet road: a standing-water depth that varies along the course (puddle_depth) makes some splashes larger.
+        //   - side splash: a sheet of water flaring out from the contact patch
+        //   - tread fan: drops thrown off the tread, most low, a few high
+        //   - mist: more with speed, rising past the rear wing
+        float weber = smoothstep(8.0, 36.0, max(car_spd, spin_spd));
+        float puddle_wave = 0.5 + 0.5 * sin(base_p.x * 0.11 + base_p.z * 0.09) * cos(base_p.z * 0.15 - base_p.x * 0.07);
+        float puddle_depth = mix(0.68, 1.52, puddle_wave * puddle_wave);
+        float slip_excite = 1.0 + clamp(abs(slip_ang) * 2.0 + max(slip_spd, 0.0) * 0.06, 0.0, 0.65);
+        float wet_energy = puddle_depth * slip_excite;
+
+        float mist_prob = mix(0.28, 0.66, weber);
+        float bow_prob = mix(0.32, 0.15, weber) * clamp(puddle_depth, 0.85, 1.25);
+        float rear_h = (is_rear > 0.5) ? 1.0 : 0.48;
+        float r_tail_v = mix(r4, r4 * r4 * r4, 0.40);
+        float r_tail_w = (r3 - 0.5) * (1.0 + 1.35 * r1 * r1);
+
+        if (u_reg < bow_prob) {
+            // Side splash.
+            float lat_ang = mix(0.28, 0.78, r1);
+            float out_s = side_s * (0.65 + 0.75 * r2) + (r3 - 0.5) * 0.45;
+            float v_splash = (1.8 + 0.20 * car_spd) * (0.45 + 0.75 * r4) * sqrt(load_f) * wet_energy;
+            vec3 pos = base_p + w_fwd * ((r1 - 0.40) * 0.22) + w_right * (side_s * (0.05 + 0.07 * r2)) + vec3(0.0, 0.02 + 0.05 * r3, 0.0);
+            float vy = clamp((0.65 + 2.20 * r_tail_v) * rear_h * (0.55 + 0.65 * weber) * wet_energy, 0.30, is_rear > 0.5 ? 3.8 : 2.3);
+            vec3 vel = car_vel * (0.44 + 0.28 * r1) +
+                       w_right * (out_s * sin(lat_ang) * v_splash) -
+                       w_fwd * (cos(lat_ang) * v_splash * 0.32) +
+                       vec3(0.0, vy, 0.0);
+            p.pos_age = vec4(pos, age_jitter);
+            p.vel_life = vec4(vel, 0.55 + 0.48 * r2);
+            p.col_alpha = vec4(albedo * (0.94 + 0.10 * r3), (0.18 + 0.14 * r1) * clamp(puddle_depth, 0.85, 1.30));
+            p.phys = vec4(0.0045 + 0.0075 * r4 * r4, 1.35 + 0.85 * r3, base_p.y, 0.0);
+        } else if (u_reg < 1.0 - mist_prob) {
+            // Tread fan.
+            float max_th = (is_rear > 0.5) ? 0.72 : 0.38;
+            float theta = mix(0.10, max_th, r1 * r1);
+            vec3 arc_off = -w_fwd * (sin(theta) * tire_r * 1.12) + vec3(0.0, (1.0 - cos(theta)) * tire_r * 0.95, 0.0);
+            float rim_eff = spin_spd * (0.52 + 0.32 * r2);
+            float vy_launch = clamp((sin(theta) * rim_eff * (is_rear > 0.5 ? 0.44 : 0.26) + 1.45 * r_tail_v) * wet_energy,
+                                    0.40, is_rear > 0.5 ? 5.6 : 2.4);
+            vec3 vel = car_vel * (0.72 + 0.20 * r2) -
+                       w_fwd * (cos(theta) * rim_eff * 0.74 + max(slip_spd, 0.0) * (0.22 + 0.26 * r2)) +
+                       w_right * (r_tail_w * (1.8 + 0.09 * car_spd) * wet_energy + side_s * (is_rear > 0.5 ? 0.55 : 0.95) * r4 * wet_energy - slip_ang * 3.8) +
+                       vec3(0.0, vy_launch, 0.0);
+            vec3 pos = base_p + arc_off + w_right * ((r3 - 0.5) * 0.26);
+
+            bool is_med = (r4 > 0.44);
+            p.pos_age = vec4(pos, age_jitter);
+            p.vel_life = vec4(vel, is_med ? (0.70 + 0.50 * r2) : (0.60 + 0.45 * r2));
+            p.col_alpha = vec4(albedo * (0.92 + 0.12 * r1), is_med ? (0.10 + 0.08 * r3) : (0.17 + 0.14 * r3));
+            p.phys = vec4(is_med ? (0.011 + 0.017 * r1) : (0.0040 + 0.0065 * r1 * r1),
+                          is_med ? (2.3 + 1.2 * r3) : (1.4 + 0.85 * r3),
+                          base_p.y,
+                          is_med ? 1.0 : 0.0);
+        } else {
+            // Mist.
+            bool is_rooster = (is_rear > 0.5) && (r4 > 0.52);
+            float max_th = (is_rear > 0.5) ? 0.82 : 0.44;
+            float theta = mix(0.12, max_th, r1);
+            vec3 arc_off = -w_fwd * (sin(theta) * tire_r * 1.18 + 0.18 * r2) +
+                           vec3(0.0, 0.05 + (1.0 - cos(theta)) * tire_r * (is_rear > 0.5 ? 1.08 : 0.58), 0.0);
+            vec3 pos = base_p + arc_off + w_right * (r_tail_w * (is_rooster ? 0.48 : 0.34) + side_s * (is_rear > 0.5 ? 0.02 : 0.05));
+            float vy_mist = clamp((0.65 + (is_rooster ? 2.85 : 1.75) * r_tail_v) * rear_h * (0.38 + 0.85 * weber) * wet_energy,
+                                  0.35, is_rooster ? 3.8 : 2.3);
+            vec3 vel = car_vel * (0.16 + 0.24 * r2) +
+                       w_right * (r_tail_w * (3.4 + 0.12 * car_spd) * wet_energy + side_s * (is_rear > 0.5 ? 0.75 : 1.25) * (0.45 + 0.85 * weber) * wet_energy - slip_ang * 4.5) +
+                       vec3(0.0, vy_mist, 0.0);
+            float life = (is_rooster ? (1.15 + 1.15 * r2) : (0.80 + 0.85 * r2)) * (0.58 + 0.68 * weber);
+            float rad = (is_rooster ? (0.13 + 0.15 * r1) : (0.085 + 0.115 * r1)) * (0.78 + 0.45 * weber);
+            float alpha = (is_rooster ? (0.024 + 0.022 * r4) : (0.022 + 0.022 * r4)) * eff_int * (0.35 + 0.85 * weber) * sqrt(load_f) * clamp(puddle_depth, 0.82, 1.28);
+            p.pos_age = vec4(pos, age_jitter);
+            p.vel_life = vec4(vel, life);
+            p.col_alpha = vec4(albedo, alpha);
+            p.phys = vec4(rad, is_rooster ? (4.4 + 2.6 * r3) : (5.4 + 3.0 * r3), base_p.y, 2.0);
+        }
+    } else if (surf_kind < 1.5) {
+        // Snow:
+        //   flecks (26%): fine, fanned wide and high, most in drifts and wheelspin
+        //   clods (8%):   few and heavy, arcing out of the wheel well
+        //   powder (32%): a dense plume close behind the contact patch
+        //   cloud (34%):  powder spread wide and high, modest on a straight, tall in drifts
+        float rear_h = (is_rear > 0.5) ? 1.0 : 0.58;
+        // More in drifts (slip angle), wheelspin and hard cornering, and where the snow is deeper along the course.
+        float patch_gust = 0.68 + 0.62 * (0.5 + 0.5 * sin(base_p.x * 0.14 + base_p.z * 0.11) * cos(base_p.z * 0.19 - base_p.x * 0.08));
+        float drift_excite = clamp(abs(slip_ang) * 3.4 + max(slip_spd, 0.0) * 0.10 + max(load_f - 0.95, 0.0) * 0.95, 0.0, 1.65);
+        float sit_scale = (0.75 + 0.85 * drift_excite) * patch_gust;
+
+        bool is_sed0 = (u_reg < 0.26);                       // flecks
+        bool is_sed1 = (u_reg >= 0.26 && u_reg < 0.34);      // clods
+        bool is_flake = (is_sed0 || is_sed1);
+        bool is_turb_plume = (!is_flake && u_reg > 0.66);    // cloud
+
+        // Most particles stay in the core; a few go much higher and wider.
+        float r_tail_v = mix(r4, r4 * r4 * r4, 0.45);
+        float r_tail_w = (r3 - 0.5) * (1.0 + 1.6 * r1 * r1);
+        float max_th = (is_rear > 0.5) ? (is_sed0 ? 0.92 : (is_sed1 ? 0.64 : 0.84)) : (is_sed0 ? 0.62 : 0.46);
+        float theta = mix(0.10, max_th, is_sed1 ? (r1 * r1) : r1);
+        vec3 arc_off = -w_fwd * (sin(theta) * tire_r * 1.16 + (is_flake ? 0.12 : 0.24) * r2) +
+                       vec3(0.0, 0.04 + (1.0 - cos(theta)) * tire_r * (is_sed1 ? 0.92 : 1.15), 0.0);
+        vec3 pos = base_p + arc_off + w_right * (r_tail_w * (is_turb_plume ? 0.68 : 0.42) + side_s * (is_rear > 0.5 ? 0.04 : 0.10));
+        float rim_eff = spin_spd * (is_sed0 ? (0.62 + 0.45 * r2) : (is_sed1 ? (0.48 + 0.32 * r2) : (0.30 + 0.22 * r2)));
+
+        float vy_launch;
+        if (is_sed0) {
+            // Flecks: 0.55 to 8.6 m/s upward.
+            vy_launch = clamp((sin(theta) * rim_eff * (is_rear > 0.5 ? 0.55 : 0.38) + (0.6 + 4.2 * r_tail_v)) * sit_scale,
+                              0.55, is_rear > 0.5 ? 8.6 : 4.6);
+        } else if (is_sed1) {
+            // Clods.
+            vy_launch = clamp((sin(theta) * rim_eff * (is_rear > 0.5 ? 0.42 : 0.25) + (0.5 + 2.2 * r4)) * sit_scale,
+                              0.50, is_rear > 0.5 ? 5.6 : 2.8);
+        } else if (is_turb_plume) {
+            // Cloud: 0.5 to 4.9 m/s upward.
+            vy_launch = clamp((0.65 + 3.6 * r_tail_v) * rear_h * clamp(car_spd / 20.0, 0.45, 1.45) * sit_scale,
+                              0.50, 4.9);
+        } else {
+            // Powder.
+            vy_launch = clamp((0.45 + 1.65 * r4) * rear_h * clamp(car_spd / 24.0, 0.40, 1.30),
+                              0.35, 2.4);
+        }
+
+        float lat_spread = is_sed0 ? (4.5 + 0.16 * car_spd) : (is_turb_plume ? (4.8 + 0.15 * car_spd) : (2.6 + 0.08 * car_spd));
+        float out_kick = (is_sed0 ? (1.1 + 2.4 * r4) : (is_turb_plume ? (1.1 + 2.1 * r4) : (0.55 + 1.15 * r4))) * sit_scale;
+        vec3 vel = car_vel * (is_flake ? (0.42 + 0.28 * r2) : (0.12 + 0.22 * r2)) -
+                   w_fwd * (cos(theta) * rim_eff * (is_flake ? 0.68 : 0.38) + max(slip_spd, 0.0) * 0.30) +
+                   w_right * (r_tail_w * lat_spread * sit_scale + side_s * out_kick - slip_ang * (is_turb_plume || is_sed0 ? 9.5 : 5.5)) +
+                   vec3(0.0, vy_launch, 0.0);
+        p.pos_age = vec4(pos, age_jitter);
+        if (is_sed0) {
+            // Flecks: small and crisp.
+            p.vel_life = vec4(vel, 0.55 + 0.70 * r2);
+            p.col_alpha = vec4(vec3(0.97, 0.98, 1.0), 0.38 + 0.32 * r1);
+            p.phys = vec4(0.004 + 0.008 * r4 * r4, 1.85 + 1.40 * r3, base_p.y, 3.0);
+        } else if (is_sed1) {
+            // Clods: sizes skewed so that a few are much larger.
+            p.vel_life = vec4(vel, 0.60 + 0.55 * r2);
+            p.col_alpha = vec4(vec3(0.95, 0.97, 1.0), 0.52 + 0.28 * r1);
+            p.phys = vec4(0.014 + 0.024 * r4 * r4 * r4, 0.85 + 0.65 * r3, base_p.y, 3.0);
+        } else if (!is_turb_plume) {
+            // Powder.
+            p.vel_life = vec4(vel, 1.25 + 1.05 * r2);
+            p.col_alpha = vec4(vec3(0.95, 0.97, 1.0), (0.032 + 0.026 * r4) * eff_int * sqrt(load_f));
+            p.phys = vec4(0.13 + 0.16 * r1, 4.9 + 2.6 * r3, base_p.y, 4.0);
+        } else {
+            // Cloud.
+            p.vel_life = vec4(vel, 1.80 + 1.60 * r2);
+            p.col_alpha = vec4(vec3(0.96, 0.98, 1.0), (0.030 + 0.028 * r4) * eff_int * sqrt(load_f));
+            p.phys = vec4(0.20 + 0.24 * r1, 3.8 + 2.2 * r3, base_p.y, 4.0);
+        }
+    } else if (surf_kind < 2.5) {
+        // Dirt and gravel:
+        //   clods (22%): pebbles arcing off the tires and falling back
+        //   dust: dense and swirling, close behind the tires
+        //   veil (28% of the rear wheels'): fine dust that rises and lingers (2.25 to 3.95 s), hiding the cars behind
+        float rear_h = (is_rear > 0.5) ? 1.0 : 0.48;
+        bool is_clod = (u_reg < 0.22);
+        // The veil comes from the rear wheels only, so it hides the cars behind, not the front of this one.
+        bool is_veil = (is_rear > 0.5) && (u_reg > 0.72);
+        float max_th = (is_rear > 0.5) ? (is_clod ? 0.54 : 0.72) : 0.34;
+        float theta = mix(0.10, max_th, is_clod ? (r1 * r1) : r1);
+        vec3 arc_off = -w_fwd * (sin(theta) * tire_r * 1.15 + (is_clod ? 0.10 : 0.22) * r2) +
+                       vec3(0.0, 0.03 + (1.0 - cos(theta)) * tire_r * (is_clod ? 0.88 : 1.05), 0.0);
+        vec3 pos = base_p + arc_off + w_right * ((r3 - 0.5) * (is_veil ? 0.50 : 0.34) + side_s * (is_rear > 0.5 ? 0.02 : 0.06));
+        float rim_eff = spin_spd * (is_clod ? (0.48 + 0.28 * r2) : (0.28 + 0.20 * r2));
+        float vy_launch = is_clod
+                              ? clamp(sin(theta) * rim_eff * (is_rear > 0.5 ? 0.34 : 0.20) + 0.35 * r4, 0.30, is_rear > 0.5 ? 3.55 : 1.5)
+                              : clamp((0.65 + 1.85 * r4) * rear_h * clamp(car_spd / 26.0, 0.35, 1.35), 0.35, is_veil ? 2.9 : 2.3);
+        vec3 vel = car_vel * (is_clod ? (0.55 + 0.25 * r2) : (0.14 + 0.20 * r2)) -
+                   w_fwd * (cos(theta) * rim_eff * (is_clod ? 0.72 : 0.38) + max(slip_spd, 0.0) * 0.25) +
+                   w_right * ((r3 - 0.5) * (is_veil ? (3.2 + 0.09 * car_spd) : (2.3 + 0.07 * car_spd)) +
+                              side_s * (is_veil ? (0.75 + 1.35 * r4) : (0.42 + 0.95 * r4)) - slip_ang * 4.2) +
+                   vec3(0.0, vy_launch, 0.0);
+        p.pos_age = vec4(pos, age_jitter);
+        if (is_clod) {
+            p.vel_life = vec4(vel, 0.55 + 0.42 * r2);
+            p.col_alpha = vec4(albedo * 0.65, 0.36 + 0.24 * r1);
+            p.phys = vec4(0.007 + 0.011 * r4 * r4, 0.75 + 0.55 * r3, base_p.y, 5.0); // kind 5: clod
+        } else if (!is_veil) {
+            p.vel_life = vec4(vel, 1.50 + 1.25 * r2);
+            p.col_alpha = vec4(albedo, (0.038 + 0.032 * r4) * eff_int * sqrt(load_f));
+            p.phys = vec4(0.11 + 0.14 * r1, 5.4 + 2.8 * r3, base_p.y, 6.0); // kind 6: dust
+        } else {
+            // Veil.
+            p.vel_life = vec4(vel, 2.25 + 1.70 * r2);
+            p.col_alpha = vec4(albedo * (0.94 + 0.12 * r3), (0.042 + 0.034 * r4) * eff_int * sqrt(load_f));
+            p.phys = vec4(0.18 + 0.16 * r1, 4.6 + 2.4 * r3, base_p.y, 6.0);
+        }
+    } else {
+        // Dry: tire smoke (skids, burnouts).
+        vec3 pos = base_p - w_fwd * (0.12 + 0.25 * r1) + w_right * ((r2 - 0.5) * 0.30) + vec3(0.0, 0.05 + 0.18 * r3, 0.0);
+        vec3 vel = car_vel * 0.18 + w_right * ((r3 - 0.5) * 1.6) + vec3(0.0, 0.55 + 1.10 * r4, 0.0);
+        p.pos_age = vec4(pos, age_jitter);
+        p.vel_life = vec4(vel, 0.90 + 1.10 * r2);
+        p.col_alpha = vec4(albedo, (0.024 + 0.022 * r4) * eff_int);
+        p.phys = vec4(0.09 + 0.11 * r1, 5.5 + 2.5 * r3, base_p.y, 7.0); // kind 7: smoke
+    }
+
+    // The new particle moved on by its age within the step (age_jitter, 0..dt), so particles spawned once a step
+    // form a continuous stream instead of bands.
+    float spawn_grav = (p.phys.w == 0.0 || p.phys.w == 5.0) ? 9.81 : ((p.phys.w == 1.0) ? 6.2 : 0.8);
+    p.pos_age.xyz += p.vel_life.xyz * age_jitter;
+    p.pos_age.y = max(p.pos_age.y - 0.5 * spawn_grav * age_jitter * age_jitter, p.phys.z + 0.02);
+    p.vel_life.y -= spawn_grav * age_jitter;
+    // + 16 * the car's slot, + 256 for new: cinema_part_step lists it without stepping it again this frame.
+    p.phys.w += 16.0 * owner_car + 256.0;
+
+    particles[slot] = p;
+}
