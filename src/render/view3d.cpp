@@ -469,6 +469,7 @@ void View3D::release_target() {
     last_pending_ = false;
     accum_count_ = 0;
     width_ = height_ = 0;
+    release_osp();
 }
 
 bool View3D::ensure_target(SDL_Renderer* renderer, int w, int h) {
@@ -611,6 +612,12 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     // The screen draws of the passes after the scene (presentation §L6), uploaded first.
     const ScreenUpload screen = upload_screen(cmd, opt, pw, ph);
+    // The off-screen particles' passes (DrawOptions::offscreen_particles), before the scene's: laid over it where the
+    // late items go (encode_after_scene).
+    osp_ready_ = false;
+    if (const int div = offscreen_division(opt);
+        div > 0 && opt.offscreen_far != 0 && std::any_of(items.begin(), items.end(), [](const DrawItem& i) { return i.late; }))
+        osp_ready_ = ensure_quad() && ensure_osp(div) && encode_offscreen_particles(cmd, view, proj, eye, items, opt, cycle);
     // So are the pieces of the triangles GT3 clips at the guard band.
     guard_on_ = opt.guard_near > 0 && upload_clipped(cmd, view, proj, eye, items, opt);
     if (has_depth_reset(items)) ensure_quad();
@@ -1264,6 +1271,120 @@ void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, c
     }
 }
 
+// --- Off-screen particles (DrawOptions::offscreen_particles) ---------------------------------------------------
+
+int View3D::offscreen_division(const DrawOptions& o) {
+    int d = o.offscreen_particles;
+    if (d < 0) {
+        static const int env = [] {
+            const char* v = SDL_getenv("GT3R_OFFSCREEN_PARTICLES");
+            return v ? std::atoi(v) : 0;
+        }();
+        d = env;
+    }
+    return d == 1 || d == 2 || d == 4 ? d : 0;
+}
+
+void View3D::release_osp() {
+    for (SDL_GPUTexture** t : {&osp_color_, &osp_through_, &osp_depth_}) {
+        if (*t) SDL_ReleaseGPUTexture(ctx_.device(), *t);
+        *t = nullptr;
+    }
+    osp_w_ = osp_h_ = osp_div_ = 0;
+}
+
+bool View3D::ensure_osp(int div) {
+    if (ctx_.gles() || width_ <= 0 || height_ <= 0) return false;
+    const int w = std::max(1, (width_ + div - 1) / div), h = std::max(1, (height_ + div - 1) / div);
+    if (osp_color_ && osp_w_ == w && osp_h_ == h) return true;
+    release_osp();
+    SDL_GPUDevice* dev = ctx_.device();
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.width = u32(w), ti.height = u32(h);
+    ti.layer_count_or_depth = 1, ti.num_levels = 1;
+    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    ti.format = GpuContext::kColorFormat;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    osp_color_ = SDL_CreateGPUTexture(dev, &ti);
+    osp_through_ = SDL_CreateGPUTexture(dev, &ti);
+    ti.format = ctx_.depth_format();
+    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    osp_depth_ = SDL_CreateGPUTexture(dev, &ti);
+    if (!osp_color_ || !osp_through_ || !osp_depth_) {
+        LOG_WARN("Off-screen particle targets %dx%d failed: %s", w, h, SDL_GetError());
+        release_osp();
+        return false;
+    }
+    osp_w_ = w, osp_h_ = h, osp_div_ = div;
+    LOG_INFO("Off-screen particles: %dx%d (1/%d of %dx%d)", w, h, div, width_, height_);
+    return true;
+}
+
+// Three one-sample passes at 1 / osp_div_ of the view: the scene's depth (the items before the late ones, each pass
+// that writes depth), the late items' colour over black and their transmittance over white, both tested against
+// that depth. The view then shows scene x transmittance + colour (encode_osp_composite): what drawing them back to
+// front over it gives, for the alpha-blended and the additive draws alike.
+bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                                        const std::vector<DrawItem>& items, const DrawOptions& opt, bool cycle) {
+    const float lw = float(used_w_) / float(osp_div_), lh = float(used_h_) / float(osp_div_);
+    const SDL_GPUViewport vp{0, 0, lw, lh, 0, 1};
+    const SDL_Rect sc{0, 0, std::min(osp_w_, int(std::ceil(lw))), std::min(osp_h_, int(std::ceil(lh)))};
+    const DrawStats kept = stats_;
+    for (int k = 1; k <= 3; ++k) {
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = k == 3 ? osp_through_ : osp_color_;
+        const float c = k == 3 ? 1.0f : 0.0f;
+        ct.clear_color = {c, c, c, 1};
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPUDepthStencilTargetInfo dt{};
+        dt.texture = osp_depth_;
+        dt.clear_depth = kFarDepth;
+        dt.load_op = k == 1 ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+        dt.store_op = k < 3 ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+        dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+        if (k == 1) ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_DONT_CARE; // (no colour written)
+        // Each target is wholly cleared (or, the colour of the depth pass, unused) before it is drawn into, so each
+        // frame takes a fresh one, as the view's other targets do: the colour in the depth pass (the colour pass then
+        // draws into that one), the transmittance in its own pass, the depth in the depth pass.
+        ct.cycle = cycle && k != 2;
+        dt.cycle = cycle && k == 1;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+        if (!pass) return false;
+        SDL_SetGPUViewport(pass, &vp);
+        SDL_SetGPUScissor(pass, &sc);
+        osp_pass_ = k;
+        encode(cmd, pass, view, proj, eye, items, opt, k == 1 ? Items::Early : Items::Late);
+        osp_pass_ = 0;
+        SDL_EndGPURenderPass(pass);
+    }
+    stats_ = kept;
+    return true;
+}
+
+// The off-screen particles over the view (in its pass, where the late items go): the view times their
+// transmittance, then their colour added, each stretched from 1 / osp_div_ of the size. Where an object cuts them, a
+// step of a fifth or more per texel in their opacity or brightness (model.frag's dof_sample: 4 bilinear taps a texel out
+// diagonally, a smoothed Sobel filter; their own borders fade more gently), a tent of 5 x 5 taps a texel apart (1, 2/3,
+// 1/3) blurs the blocks of the smaller depth's test into each other; bilinear elsewhere.
+void View3D::encode_osp_composite(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass) {
+    const float W = float(osp_w_), H = float(osp_h_);
+    const float lw = float(used_w_) / float(osp_div_), lh = float(used_h_) / float(osp_div_);
+    Resample r;
+    r.scale[0] = lw / W, r.scale[1] = lh / H;
+    r.clamp[0] = 0.5f / W, r.clamp[1] = 0.5f / H;
+    r.clamp[2] = (lw - 0.5f) / W, r.clamp[3] = (lh - 0.5f) / H;
+    r.guide = osp_through_, r.edges = 0.2f;
+    r.taps[0] = r.taps[1] = 5;
+    r.step[0] = 1.0f / W, r.step[1] = 1.0f / H;
+    r.sigma[0] = r.sigma[1] = -3.0f;
+    r.multiply = true;
+    encode_resample(cmd, pass, osp_through_, r, 1.0f, 1.0f, false);
+    r.multiply = false, r.additive = true;
+    encode_resample(cmd, pass, osp_color_, r, 1.0f, 1.0f, false);
+}
+
 void View3D::encode_after_scene(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
                                 const Vec3& eye, const std::vector<DrawItem>& items, const DrawOptions& o,
                                 const ScreenUpload& up) {
@@ -1273,7 +1394,11 @@ void View3D::encode_after_scene(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     SDL_SetGPUScissor(pass, &sc);
     // The late items (the tyre smoke), with the scene's depth; their counts add to the scene's.
     const DrawStats early = stats_;
+    // Drawn off screen before the scene (encode_offscreen_particles), then the passes the off-screen ones leave out,
+    // straight into the view (osp_rest_).
+    if (osp_ready_) encode_osp_composite(cmd, pass), osp_rest_ = true;
     encode(cmd, pass, view, proj, eye, items, o, Items::Late);
+    osp_rest_ = false;
     stats_.meshes_drawn += early.meshes_drawn, stats_.meshes_culled += early.meshes_culled;
     stats_.draw_calls += early.draw_calls, stats_.triangles += early.triangles;
     if (up.ok && o.overlay && !o.overlay->empty()) encode_screen(cmd, pass, *o.overlay, up.overlay, false);
@@ -1367,6 +1492,7 @@ void View3D::encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
     PipelineKey key;
     key.accum = accum;
     key.blend = r.additive ? BlendMode::Additive : alpha >= 1.0f && !mask ? BlendMode::Opaque : BlendMode::Alpha;
+    if (r.multiply) key.blend = BlendMode::Opaque, key.offscreen = 4;
     key.cull = CullMode::None;
     key.depth_write = false;
     key.single = single;
@@ -1387,10 +1513,11 @@ void View3D::encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
     SDL_PushGPUVertexUniformData(cmd, 1, &off, sizeof(off));
     SDL_GPUTextureSamplerBinding sbs[3] = {{src, ctx_.sampler(true, true, true)},
                                            {placeholder_cube(), ctx_.sampler(true, true)},
-                                           {mask ? mask : ctx_.white_texture(), ctx_.sampler(true, true, true)}};
+                                           {mask ? mask : r.guide ? r.guide : ctx_.white_texture(), ctx_.sampler(true, true, true)}};
     SDL_BindGPUFragmentSamplers(pass, 0, sbs, 3);
     FragmentUniforms fu{};
     fu.params[0] = -1, fu.params[1] = 1, fu.params[3] = 6;
+    if (r.edges > 0 && !mask) fu.picture[3] = 1, fu.picture[1] = r.edges; // (model.frag's dof_sample)
     fu.flat_color[2] = mask ? 1.0f : 0.0f;
     fu.flat_color[3] = r.threshold;
     fu.tint[0] = r.gain[0], fu.tint[1] = r.gain[1], fu.tint[2] = r.gain[2], fu.tint[3] = alpha;
@@ -1771,6 +1898,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         // The rims' mask shapes go into their mask alone, and the mask has nothing else.
         if (which == Items::SpinMask ? !item.spin_mask_shape || item.late || !ctx_.spin_copies() : item.spin_mask_shape)
             continue;
+        // DrawItem::offscreen_depth: into the off-screen particles' depth alone, or never into it.
+        if (item.offscreen_depth == (osp_pass_ == 1 ? 2 : 1)) continue;
         if (reaches_past_far(item, opt, view, eye)) {
             stats_.meshes_culled += int(model->meshes().size());
             continue;
@@ -1798,6 +1927,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 ++stats_.meshes_culled;
                 return;
             }
+            // The off-screen particles' depth: only what may lie in front of them (DrawOptions::offscreen_far). Kept
+            // whatever their distance: the backdrop, the depth resets and the models drawn at another depth scale.
+            if (osp_pass_ == 1 && opt.offscreen_far >= 0 && !item.background && !item.depth_reset && clip_scale(item) == 1.0f &&
+                m.dist - m.radius > opt.offscreen_far)
+                return;
             ++stats_.meshes_drawn;
             if (item.spin_turn == 0 || !ctx_.spin_copies()) {
                 vis.push_back({&item, &mesh, m.world, m.dist});
@@ -1858,7 +1992,14 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     SDL_GPUGraphicsPipeline* bound = nullptr;
     u8 stencil_ref = 1; // (as set at the pass's start)
     bool covered = false; // a pass set the stencil's cover bit (PipelineKey::cover)
-    auto bind = [&](const PipelineKey& key) {
+    auto bind = [&](const PipelineKey& in) {
+        // The off-screen particles' passes take only their own one-sample pipelines (draw_prim_one): of the rest,
+        // the depth reset after the backdrop in the depth pass, nothing else (the frame alpha's quads).
+        PipelineKey key = in;
+        if (osp_pass_ && !key.offscreen) {
+            if (osp_pass_ != 1 || !key.depth_reset) return false;
+            key.offscreen = 1;
+        }
         SDL_GPUGraphicsPipeline* p = ctx_.pipeline(key);
         if (p && p != bound) flush(), SDL_BindGPUGraphicsPipeline(pass, p);
         if (p) bound = p;
@@ -2033,6 +2174,24 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             const CullMode cull = key.cull;
             key = PipelineKey{};
             key.cull = cull, key.depth_write = true, key.depth_only = key.prepass = true;
+        }
+        // The off-screen particles' passes (encode_offscreen_particles): the scene's depth from every pass that writes it,
+        // blended or not (the car glass writes its depth as the view's own pass does: what lies behind it stays hidden),
+        // then the particles' colour and transmittance, tested against it. One sample, no frame alpha, stencil or coverage.
+        // The late items' colour passes taken off screen: those alpha-blended or added; the view's own late pass
+        // (osp_rest_) draws the rest.
+        const bool own_pass = spin_mask || key.spin_copy || key.alpha == AlphaWrite::Only || half == 2 || half == 4 || half >= 6;
+        const bool off_screen = !own_pass && (key.blend == BlendMode::Alpha || key.blend == BlendMode::Additive);
+        if (osp_rest_ && off_screen) return;
+        if (osp_pass_) {
+            if (own_pass) return;
+            if (osp_pass_ == 1 ? !key.depth_write : !off_screen || (osp_pass_ == 3 && key.blend == BlendMode::Additive))
+                return;
+            key.alpha = AlphaWrite::Keep, key.stencil = 0, key.cover = false, key.cover_alpha = 0;
+            key.coverage = key.transmission = key.half_samples = false;
+            if (osp_pass_ > 1) key.depth_write = false;
+            if (osp_pass_ == 1) key.blend = BlendMode::Opaque; // (no colour written: one pipeline whatever the blend)
+            key.offscreen = u8(osp_pass_);
         }
         if (!bind(key)) return;
         use_mesh(v, false);

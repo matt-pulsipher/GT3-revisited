@@ -117,6 +117,11 @@ struct PipelineKey {
     // The alpha alone, the glass's coverage again after the frame alpha's passes (View3D, in a picture over a
     // transparent clear): 1 set to 0, 2 the source alpha laid over it (As + Ad x (1 - As)).
     u8 cover_alpha = 0;
+    // Off-screen particles (DrawOptions::offscreen_particles), one sample with a depth target: 1 the scene's depth alone
+    // (no colour target), 2 the particles' colour (from black), 3 their transmittance (from white: the colour times
+    // 1 - the source alpha; additive draws are left out); 4 a full-screen quad multiplying the target by its colour
+    // (with resample, the view's own sample count: the composite's transmittance).
+    u8 offscreen = 0;
     auto operator<=>(const PipelineKey&) const = default;
 };
 

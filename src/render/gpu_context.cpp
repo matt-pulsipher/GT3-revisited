@@ -887,7 +887,20 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
         b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
         b.color_write_mask = SDL_GPU_COLORCOMPONENT_A;
     }
-    if (key.depth_only) b.color_write_mask = 0;
+    if (key.offscreen == 3) { // the transmittance: the colour times 1 - the source alpha (from white)
+        b.enable_blend = true;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    } else if (key.offscreen == 4) { // the target times the quad's colour
+        b.enable_blend = true;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
+        b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    }
+    if (key.depth_only || key.offscreen == 1) b.color_write_mask = 0; // (the off-screen particles' depth: no colour)
     if (key.spin_mask) { // black where the copies cover, whatever their colour
         b.enable_blend = true;
         b.src_color_blendfactor = b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
@@ -944,7 +957,8 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
         // 1 cm above it (A-4's preview box, issue 429) and faces other models draw over it later.
         info.rasterizer_state.depth_bias_slope_factor = 1.0f / 16.0f;
     }
-    info.multisample_state.sample_count = key.single ? SDL_GPU_SAMPLECOUNT_1 : samples_;
+    const bool one_sample_depth = key.offscreen >= 1 && key.offscreen <= 3; // (the off-screen particles' passes)
+    info.multisample_state.sample_count = key.single || one_sample_depth ? SDL_GPU_SAMPLECOUNT_1 : samples_;
     info.depth_stencil_state.enable_depth_test = !key.single;
     info.depth_stencil_state.enable_depth_write = (key.depth_write || key.depth_reset) && !key.spin_mask;
     // GT3's depth test, for every pass with or without depth writes: GEQUAL on a reversed depth
@@ -956,7 +970,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     info.target_info.num_color_targets = 1;
     // (The reference: 1, or with cover 2 where the full bit is cleared or untouched and 3 where it is set; stencil 4's 2,
     // 5's 0.)
-    if ((key.stencil || key.cover) && stencil_ && !key.single) {
+    if ((key.stencil || key.cover) && stencil_ && !key.single && !one_sample_depth) {
         SDL_GPUStencilOpState& s = info.depth_stencil_state.front_stencil_state;
         s.fail_op = s.depth_fail_op = SDL_GPU_STENCILOP_KEEP;
         s.pass_op = key.stencil >= 4 ? SDL_GPU_STENCILOP_KEEP

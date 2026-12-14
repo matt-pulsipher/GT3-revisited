@@ -62,6 +62,9 @@ public:
     void add_items(std::vector<render::DrawItem>& items, const render::Vec3& eye, const render::Vec3& cam_right,
                    const render::Vec3& cam_up, const View& view = {}, bool mirror = false);
     size_t live() const;
+    // The farthest any live puff reaches from `eye` (its quad's corners lie size x sqrt 2 from its middle); 0 with none
+    // (DrawOptions::offscreen_far).
+    float farthest(const render::Vec3& eye) const;
 
 private:
     struct Class {
