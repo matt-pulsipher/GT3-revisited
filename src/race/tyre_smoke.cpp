@@ -37,7 +37,7 @@ float TyreSmoke::rand01() {
     return float(rng_ >> 8) / 16777216.0f;
 }
 
-bool TyreSmoke::load(render::GpuContext& ctx, ByteSpan e, ByteSpan tex) {
+bool TyreSmoke::load(render::GpuContext& ctx, ByteSpan e, ByteSpan tex, const LoadOptions& options) {
     gpu_.reset();
     gpu_blend_.reset();
     clear();
@@ -59,7 +59,8 @@ bool TyreSmoke::load(render::GpuContext& ctx, ByteSpan e, ByteSpan tex) {
         s32 v = s32(rd32(e, o));
         return v <= 0 || v > 64 ? 1 : v;
     };
-    additive_ = divisor(0x914) != 1 || divisor(0x91C) != 1;
+    whole_ = !options.blend && (divisor(0x914) != 1 || divisor(0x91C) != 1);
+    additive_ = options.blend ? *options.blend == 0x48 : whole_;
     scene::Model m;
     m.name = "tyre_smoke";
     try {
@@ -103,7 +104,7 @@ bool TyreSmoke::load(render::GpuContext& ctx, ByteSpan e, ByteSpan tex) {
     m.compute_bounds();
     verts_ = m.meshes[0].vertices;
     gpu_ = std::make_unique<render::GpuModel>(ctx, m);
-    if (additive_) { // the mirror draws the puffs straight into its picture with ALPHA 0x44 (Env0 +0x918)
+    if (whole_) { // the mirror draws the puffs straight into its picture with ALPHA 0x44 (Env0 +0x918)
         m.meshes[0].primitives[0].flags =
             scene::kAlphaBlend | scene::kUnlit | scene::kNoDepthWrite | scene::kDoubleSided;
         gpu_blend_ = std::make_unique<render::GpuModel>(ctx, m);
@@ -215,7 +216,7 @@ void TyreSmoke::add_items(std::vector<render::DrawItem>& items, const render::Ve
         bool crosses = false, above = false, below = false;
         for (const V& c : quad) (c.pos.y >= g ? above : below) = true;
         crosses = above && below;
-        if (p.size > 3.0f || !crosses || additive_ || mirror) {
+        if (p.size > 3.0f || !crosses || whole_ || mirror) {
             put(0, {quad[0], quad[1], quad[2], quad[3]});
             put(1, {});
             continue;
