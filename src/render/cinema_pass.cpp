@@ -229,14 +229,32 @@ struct SprayFragUBO {
     float proj_info[4];
 };
 
-SDL_GPUComputePipeline* make_compute_pipe(SDL_GPUDevice* dev, const unsigned char* spv, size_t spv_size,
+// The device's form of a generated shader: SPIR-V (Vulkan) or MSL (Metal; spirv-cross names its entry
+// point main0). False when the device takes neither.
+template <class Info>
+bool pick_code(SDL_GPUDevice* dev, const ShaderCode& code, Info& ci) {
+    const SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(dev);
+    if (formats & SDL_GPU_SHADERFORMAT_SPIRV) {
+        ci.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        ci.code = code.spv;
+        ci.code_size = code.spv_size;
+        ci.entrypoint = "main";
+    } else if ((formats & SDL_GPU_SHADERFORMAT_MSL) && code.msl[0]) {
+        ci.format = SDL_GPU_SHADERFORMAT_MSL;
+        ci.code = reinterpret_cast<const Uint8*>(code.msl);
+        ci.code_size = std::strlen(code.msl);
+        ci.entrypoint = "main0";
+    } else {
+        return false;
+    }
+    return true;
+}
+
+SDL_GPUComputePipeline* make_compute_pipe(SDL_GPUDevice* dev, const ShaderCode& code,
                                           Uint32 samplers, Uint32 ro_tex, Uint32 ro_buf, Uint32 rw_tex,
                                           Uint32 rw_buf, Uint32 ubos, Uint32 tx, Uint32 ty, Uint32 tz) {
     SDL_GPUComputePipelineCreateInfo ci{};
-    ci.code = spv;
-    ci.code_size = spv_size;
-    ci.entrypoint = "main";
-    ci.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    if (!pick_code(dev, code, ci)) return nullptr;
     ci.num_samplers = samplers;
     ci.num_readonly_storage_textures = ro_tex;
     ci.num_readonly_storage_buffers = ro_buf;
@@ -249,13 +267,10 @@ SDL_GPUComputePipeline* make_compute_pipe(SDL_GPUDevice* dev, const unsigned cha
     return SDL_CreateGPUComputePipeline(dev, &ci);
 }
 
-SDL_GPUShader* make_vertex_ssbo_shader(SDL_GPUDevice* dev, const unsigned char* spv, size_t spv_size,
+SDL_GPUShader* make_vertex_ssbo_shader(SDL_GPUDevice* dev, const ShaderCode& code,
                                        Uint32 samplers, Uint32 storage_bufs, Uint32 ubos) {
     SDL_GPUShaderCreateInfo ci{};
-    ci.code = spv;
-    ci.code_size = spv_size;
-    ci.entrypoint = "main";
-    ci.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    if (!pick_code(dev, code, ci)) return nullptr;
     ci.stage = SDL_GPU_SHADERSTAGE_VERTEX;
     ci.num_samplers = samplers;
     ci.num_storage_buffers = storage_bufs;
@@ -458,7 +473,7 @@ bool CinemaPass::ensure_pipelines() {
     fs_ssgi_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_ssgi_frag), false, 4, 1);
     fs_gtao_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_gtao_frag), false, 2, 1);
     fs_veil_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_veil_frag), false, 2, 1);
-    vs_spray_ = make_vertex_ssbo_shader(dev, shaders::cinema_spray_vert_spv, sizeof(shaders::cinema_spray_vert_spv), 0, 2, 1);
+    vs_spray_ = make_vertex_ssbo_shader(dev, GT3R_SHADER_CODE(cinema_spray_vert), 0, 2, 1);
     fs_spray_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_spray_frag), false, 1, 1);
     fs_spray_drop_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_spray_drop_frag), false, 1, 1);
     fs_spray_comp_ = ctx_.create_shader(GT3R_SHADER_CODE(cinema_spray_comp_frag), false, 2, 1);
@@ -721,16 +736,16 @@ bool CinemaPass::ensure_pipelines() {
     }
 
     // 8 Compute pipelines for the 3D Navier-Stokes solver + 262,144 GPU particle simulation
-    pipe_fluid_advect_ = make_compute_pipe(dev, shaders::cinema_fluid_advect_comp_spv, sizeof(shaders::cinema_fluid_advect_comp_spv), 1, 0, 0, 1, 0, 1, 8, 8, 8);
-    pipe_fluid_curl_ = make_compute_pipe(dev, shaders::cinema_fluid_curl_comp_spv, sizeof(shaders::cinema_fluid_curl_comp_spv), 0, 1, 0, 1, 0, 1, 8, 8, 8);
-    pipe_fluid_vort_ = make_compute_pipe(dev, shaders::cinema_fluid_vort_comp_spv, sizeof(shaders::cinema_fluid_vort_comp_spv), 0, 2, 0, 1, 0, 1, 8, 8, 8);
-    pipe_fluid_div_ = make_compute_pipe(dev, shaders::cinema_fluid_div_comp_spv, sizeof(shaders::cinema_fluid_div_comp_spv), 0, 1, 0, 1, 0, 1, 8, 8, 8);
-    pipe_fluid_jacobi_ = make_compute_pipe(dev, shaders::cinema_fluid_jacobi_comp_spv, sizeof(shaders::cinema_fluid_jacobi_comp_spv), 0, 3, 0, 1, 0, 1, 8, 8, 8);
-    pipe_fluid_project_ = make_compute_pipe(dev, shaders::cinema_fluid_project_comp_spv, sizeof(shaders::cinema_fluid_project_comp_spv), 0, 2, 0, 1, 0, 1, 8, 8, 8);
-    pipe_part_spawn_ = make_compute_pipe(dev, shaders::cinema_part_spawn_comp_spv, sizeof(shaders::cinema_part_spawn_comp_spv), 0, 0, 0, 0, 1, 1, 256, 1, 1);
-    pipe_part_step_ = make_compute_pipe(dev, shaders::cinema_part_step_comp_spv, sizeof(shaders::cinema_part_step_comp_spv), 1, 0, 0, 0, 3, 1, 256, 1, 1);
-    pipe_autoexp_ = make_compute_pipe(dev, shaders::cinema_autoexp_comp_spv, sizeof(shaders::cinema_autoexp_comp_spv), 1, 0, 0, 1, 0, 1, 16, 16, 1);
-    pipe_light_cull_ = make_compute_pipe(dev, shaders::cinema_light_cull_comp_spv, sizeof(shaders::cinema_light_cull_comp_spv), 1, 0, 0, 1, 0, 1, 16, 16, 1);
+    pipe_fluid_advect_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_advect_comp), 1, 0, 0, 1, 0, 1, 8, 8, 8);
+    pipe_fluid_curl_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_curl_comp), 0, 1, 0, 1, 0, 1, 8, 8, 8);
+    pipe_fluid_vort_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_vort_comp), 0, 2, 0, 1, 0, 1, 8, 8, 8);
+    pipe_fluid_div_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_div_comp), 0, 1, 0, 1, 0, 1, 8, 8, 8);
+    pipe_fluid_jacobi_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_jacobi_comp), 0, 3, 0, 1, 0, 1, 8, 8, 8);
+    pipe_fluid_project_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_project_comp), 0, 2, 0, 1, 0, 1, 8, 8, 8);
+    pipe_part_spawn_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_part_spawn_comp), 0, 0, 0, 0, 1, 1, 256, 1, 1);
+    pipe_part_step_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_part_step_comp), 1, 0, 0, 0, 3, 1, 256, 1, 1);
+    pipe_autoexp_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_autoexp_comp), 1, 0, 0, 1, 0, 1, 16, 16, 1);
+    pipe_light_cull_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_light_cull_comp), 1, 0, 0, 1, 0, 1, 16, 16, 1);
 
     // 3D Toroidal fluid grid textures (128x24x128) + 262,144-particle GPU SSBO (16 MB)
     {

@@ -515,6 +515,11 @@ bool GpuContext::hdr_supported() const {
     return true;
 }
 
+bool GpuContext::cinema_supported() const {
+    return !gles_ && device_ &&
+           (SDL_GetGPUShaderFormats(device_) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)) != 0;
+}
+
 std::vector<int> GpuContext::msaa_levels() const {
     std::vector<int> levels{1};
     for (SDL_GPUSampleCount c : {SDL_GPU_SAMPLECOUNT_2, SDL_GPU_SAMPLECOUNT_4, SDL_GPU_SAMPLECOUNT_8})

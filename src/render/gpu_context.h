@@ -199,6 +199,9 @@ public:
     SDL_GPUTextureFormat accum_format() const { return accum_format_; }
     static constexpr SDL_GPUTextureFormat kHdrFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     bool hdr_supported() const;
+    // The optional lighting, post-processing and spray passes (render/cinema_pass.h) can run: a device that takes
+    // SPIR-V (Vulkan) or MSL (Metal) shaders, not OpenGL ES.
+    bool cinema_supported() const;
     // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
     // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
     // (check_block_format) the first time the setting is on. Not supported: none left.
