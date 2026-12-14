@@ -1195,6 +1195,9 @@ void RaceScreen::reset_run_state() {
     step_.reset();
     camera_.snap(vehicle_->state());
     paused_ = false;
+    scrub_.reset();
+    scrub_hold_t_ = 0.0;
+    scrub_hold_dir_ = 0;
     if (!replaying_) best_lap_in_run_ = false;
     lap_ticks_ = 0;
     lap_begin_tick_ = 0;

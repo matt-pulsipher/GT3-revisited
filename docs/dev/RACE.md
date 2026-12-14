@@ -25,6 +25,7 @@ Code: `src/race/` (engine side) and `src/app/screen_race*.cpp` (the screen; see
 | `race/machine_test.h/.cpp` | Machine tests: the test from the event, its timing points and goal (`MachineTest`) |
 | `race/lap_events.h/.cpp` | The event display (the pop-ups' queue and timing), race gaps (`PassingOrder`), time trials' best lap and split times (`BestLapSplits`) |
 | `race/replay.h/.cpp` | Replay format, recorder, player, save/list in `<save folder>/replays/` |
+| `race/replay_scrub.h/.cpp` | Ours: periodic deterministic keyframe snapshot cache (`KeyframeStore`) and replay scrubbing / speed transport state (`ReplayTransport`) |
 | `sim/exact/race_record.h/.cpp` | A race on the exact core as a replay keeps it (`RaceRecord`: setup, every car's frames, the game's changes, the end hash), `RacePlayback`, `race_hash` |
 | `race/exact_demo.h/.cpp` | The disc's demo runs as race records (`demo_record`: the race GT3's replay playback builds from the save) |
 | `sim/exact/sparks.h/.cpp`, `race/sparks.h/.cpp` | The race's sparks: the particles in GT3's arithmetic, stepped by `ExactRace::step` (`Sparks`); their draw (`SparkDraw`; see "Sparks") |
@@ -1187,7 +1188,18 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
   memory-card file page (slots, confirm, "working"); ours is deliberately native storage
   (`race/replay_library.*`, app backend `game/replay_theater.*`). The replay plays once
   (`GameRequest` mode `theater_replay`; Start = the replay pause with REPLAY OPTIONS, EXIT or
-  its end; Select there opens our list: Resume replay, Restart replay, Camera, Photo mode, Exit to theater) and the theater page comes back with focus on its first item (as the original).
+  its end; Select there opens our list: Resume replay, Restart replay, Camera, Timeline scrubber, Photo mode, Exit to theater) and the theater page comes back with focus on its first item (as the original).
+- **Timeline scrubbing and playback speed (ours)**: during any normal replay (post-race, quick menu
+  REPLAY, Replay Theater; not attract demos, menu backdrops, demonstrations, the Analyzer or video
+  exports), `ExactField` caches periodic deterministic `ExactRace` + `RacePlayback` keyframe
+  snapshots every 300 ticks (5 s, always retaining frame 0 and doubling stride above 120 keyframes to
+  bound memory). `exact_seek` jumps bit-exact to any frame by restoring the nearest keyframe at or
+  before the target and stepping forward (`race_hash` stays bit-for-bit identical through arbitrary
+  seeks). Controls (using buttons GT3's replay pad leaves unused): `Select` toggles the bottom
+  timeline bar (which also accepts mouse/touch clicks, drags and scroll wheel, and marks the best
+  lap and cached keyframes); `L2`/`R2` jump ±5 s while playing or step ±1 frame while scrub-paused
+  (`L1`/`R1` jump ±5 s while scrub-paused); `Square` toggles scrub-pause (`R3` opens Photo mode on
+  that exact frame); `Triangle` cycles playback speed (`1x`, `2x`, `4x`, `0.25x`, `0.5x`).
 - **Demonstration**: the disc's demonstration runs (`demo/<event>`, 48 licence tests then 10
   arcade time trials, the original's order, names and info) on the same page; one plays as its
   licence test / time trial driven by the demo's inputs, TV cameras (the REPLAY OPTIONS view

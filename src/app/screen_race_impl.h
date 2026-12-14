@@ -54,6 +54,7 @@
 #include "race/race_panels.h"
 #include "race/sun_glare.h"
 #include "race/replay_post.h"
+#include "race/replay_scrub.h"
 #include "race/sun_disc.h"
 #include "race/results.h"
 #include "race/pause_menu.h"
@@ -836,6 +837,10 @@ private:
     // The followed car and its battle partner (presentation §G3): the pad (Up / Down, Cross; view
     // mode 1's cut buttons), TARGET, then the camera's aim (screen_race_replay.cpp).
     void replay_pad(const MenuInput& m);
+    bool scrub_allowed() const;
+    void seek_replay(App& app, u32 target_tick);
+    void update_replay_scrub(App& app, const MenuInput& m, double dt);
+    void render_replay_scrub(Ui& ui);
     void begin_replay_focus();
     void update_replay_focus(double dt);
     void step_replay_focus();
@@ -1278,6 +1283,16 @@ private:
     render::Mat4 photo_shear_;               // the photo render's lens shear (race::PhotoLens), identity else
     bool photo_fast_ = false;         // L3's faster move
     bool photo_triangle_rolled_ = false; // Triangle held this time rolled (so its release is no back)
+    // Replay timeline scrubbing (ours, race/replay_scrub.h).
+    race::ReplayTransport scrub_;
+    PointerInput scrub_pointer_;
+    struct ScrubBarRect {
+        float x = 0, y = 0, w = 0, h = 0;
+        float track_x = 0, track_y = 0, track_w = 0, track_h = 0;
+        float play_x = 0, play_w = 0, speed_x = 0, speed_w = 0;
+    } scrub_bar_;
+    double scrub_hold_t_ = 0.0;
+    int scrub_hold_dir_ = 0;
     std::optional<float> photo_focus_; // the focus set at the crosshair (m)
     static constexpr double kFocusHold = 0.5;      // s Square / the crosshair is held before it focuses
     static constexpr int kFocusFlashes = 3;        // the focus point's red flashes once focused

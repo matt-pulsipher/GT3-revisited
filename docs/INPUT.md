@@ -463,6 +463,22 @@ cut to a new shot instead (presentation §G3). On a quick menu's main page,
 Triangle or Square leave at once as its EXIT, except in championships
 (presentation §C2).
 
+Ours, in normal replays (post-race replays, quick menu REPLAY and Replay Theater;
+not attract demos, backdrops, demonstrations or the Analyzer): **timeline
+scrubbing and playback speed** use the buttons GT3's replay pad leaves unused:
+
+- **Select**: pin or hide the bottom timeline bar (also in the replay pause's
+  Select list as **Timeline scrubber**). While visible, click or drag along the
+  bar with a mouse, touch or VR pointer to seek (auto-pauses while dragging and
+  restores playback on release), scroll the wheel to step, or tap the play and
+  speed badges.
+- **L2 / R2**: jump −5 s / +5 s while playing, or step −1 / +1 frame while
+  scrub-paused (hold to repeat).
+- **L1 / R1**: jump −5 s / +5 s while scrub-paused.
+- **Square**: toggle scrub-pause without opening the pause menu (**R3** while
+  scrub-paused opens Photo mode on that exact frame).
+- **Triangle**: cycle playback speed (`1x` → `2x` → `4x` → `0.25x` → `0.5x` → `1x`).
+
 ### Clutch pedal
 
 Ours: GT3 works the clutch for the driver (physics §2.4). Bind **Clutch** (Settings →

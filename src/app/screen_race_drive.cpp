@@ -681,10 +681,26 @@ void RaceScreen::update_drive(App& app, double dt) {
     // with it on).
     bool own_race_pad = !app.input().race_uses_menu_pad(0);
     if (replaying_ || demo_replay() || race_preview_) {
+        const bool can_scrub = scrub_allowed();
+        if (can_scrub) {
+            update_replay_scrub(app, m, dt);
+            if (scrub_.paused() && photo_allowed() && m.pressed(PadButton::R3)) {
+                paused_ = true;
+                open_photo(app);
+                return;
+            }
+        }
         // Replays and the Preview: GT3's replay pad (screen_race_replay.cpp, presentation §G3).
-        replay_pad(m);
+        if (!can_scrub || !scrub_.paused() || view_settings().mode != 1) replay_pad(m);
         camera_.set_look_back(false);
         camera_.set_look(0, 0);
+        if (can_scrub && scrub_.paused()) {
+            // Frozen frame while scrubbing: keep camera switches/aim responsive without advancing sim ticks.
+            director_.set_view_mode(view_settings().mode);
+            update_race_camera(pad, dt);
+            update_shot_filter();
+            return;
+        }
     } else {
         app.note_driving(); // (mouse steering: the cursor kept in view and in the window)
         if (rpressed(PadButton::R1)) next_view(camera_, 0);
@@ -702,7 +718,9 @@ void RaceScreen::update_drive(App& app, double dt) {
     if (last_counter_) frame_ms_ = double(now - last_counter_) * 1000.0 / double(SDL_GetPerformanceFrequency());
     last_counter_ = now;
 
-    int n = step_.advance(dt);
+    const double sim_dt = scrub_allowed() ? dt * scrub_.speed() : dt;
+    const int max_ticks = scrub_allowed() && scrub_.speed() > 1.0 ? std::max(8, int(std::ceil(8.0 * scrub_.speed()))) : 8;
+    int n = step_.advance(sim_dt, max_ticks);
     if (online_) n = online_ticks(n);
     Uint64 h_t0 = SDL_GetTicksNS();
     for (int i = 0; i < n; ++i) tick(app, pad), record_photo_history();
@@ -797,9 +815,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     // The replay director's view mode (presentation §G2): REPLAY OPTIONS', or the attract
     // demo's pick; mode 1 cuts on its own timer.
     director_.set_view_mode(view_settings().mode);
-    if (replaying_ || attract_) update_replay_focus(dt); // the followed car (TARGET), the pad's views and cuts
-    update_camera_manager(dt);                           // the music's cut requests, view mode 1's cuts
-    update_race_camera(pad, dt);
+    const double cam_dt = scrub_allowed() ? sim_dt : dt;
+    if (replaying_ || attract_) update_replay_focus(cam_dt); // the followed car (TARGET), the pad's views and cuts
+    update_camera_manager(cam_dt);                           // the music's cut requests, view mode 1's cuts
+    update_race_camera(pad, cam_dt);
     if (director_.take_aim_cut()) aim_left_ = aim_total_ = 0; // a new shot ends the aim's move (presentation §G4e)
     update_shot_filter();
     if (const float d = director_.take_dissolve(); d > 0) start_dissolve(d); // a course record's own

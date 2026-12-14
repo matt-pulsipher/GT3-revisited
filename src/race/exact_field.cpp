@@ -9,6 +9,7 @@
 #include "race/interp.h"
 #include "race/exact_setup.h"
 #include "race/net_race.h"
+#include "race/replay_scrub.h"
 #include "sim/exact/hybrid.h"
 #include "sim/exact/pad_read.h"
 #include "sim/exact/race.h"
@@ -590,6 +591,8 @@ public:
             car_labels.push_back(l);
         }
         finish_build(db, rs, car_labels, n_opp, r.entries[0].grid_slot);
+        keyframes_.reset();
+        if (!analysis_) capture_keyframe(); // frame 0: always available for instant backward seeks
         LOG_INFO("Race (exact): playing a recorded race of %u frames", r.frames);
         return true;
     }
@@ -816,6 +819,7 @@ public:
                 pod_notes_.push_back({id_of(e.car), false});
             }
         }
+        if (play_ && !analysis_ && !jumped_ && keyframes_.should_capture(playback_.frame())) capture_keyframe();
     }
 
     // --- RaceField ---
@@ -1073,6 +1077,59 @@ public:
         jumped_ = true; // (the replay's own end no longer checks the race)
         return true;
     }
+    u32 playback_frame() const { return play_ ? playback_.frame() : 0; }
+    u32 playback_frames() const { return play_ ? play_->frames : 0; }
+    std::vector<u32> keyframe_ticks() const { return keyframes_.frames(); }
+    void configure_keyframes(u32 stride, size_t max_entries) { keyframes_.configure(stride, max_entries); }
+    bool seek_to(u32 target) {
+        if (!play_ || analysis_ || !race_) return false;
+        target = std::min(target, play_->frames);
+        const u32 cur = playback_.frame();
+        if (target == cur) return true;
+        const auto* kf = keyframes_.at_or_before(target);
+        if (target < cur || (kf && kf->frame > cur)) {
+            if (!kf) return false;
+            restore_keyframe(kf->state);
+        }
+        while (playback_.frame() < target && !failed_) {
+            const u32 next_frame = playback_.frame() + 1;
+            const bool last = next_frame == target;
+            const bool need_kf = keyframes_.should_capture(next_frame);
+            const s16 car0_laps_before = shown_laps(race_->cars()[0]);
+            const u32 car0_x530_before = race_->cars()[0].x530;
+            const u8 car0_fin_before = race_->cars()[0].finished;
+            if (last || need_kf) {
+                for (size_t i = 0; i < cars_.size(); ++i)
+                    exact_state(race_->cars()[i], cars_[i].setup, cars_[i].prev, &race_->inputs().later.moods);
+            }
+            for (ex::PadFrame& f : frames_) f = {};
+            const std::span<const ex::PadFrame> p = playback_.next(*race_);
+            std::copy(p.begin(), p.end(), frames_.begin());
+            if (race_->flow_inputs().logger)
+                for (int i = 0; i < race_->size(); ++i) race_->set_logger_input(i, playback_.frame(), false);
+            try {
+                race_->step(frames_);
+            } catch (const std::exception& e) {
+                LOG_ERROR("Race (exact): seek step stopped: %s", e.what());
+                failed_ = true;
+                break;
+            }
+            stepped_ = true;
+            for (size_t i = 0; i < cars_.size(); ++i) {
+                const ex::Car& c = race_->cars()[i];
+                if (c.finished && cars_[i].finish < 0) cars_[i].finish = double(c.x530) / 1000.0;
+            }
+            const ex::Car& c0 = race_->cars()[0];
+            const s16 car0_laps = shown_laps(c0);
+            lap_done_ = car0_laps > car0_laps_before && car0_laps_before >= 1 && !car0_fin_before;
+            if (lap_done_) last_lap_s_ = double((long long)c0.x530 - (long long)car0_x530_before) / 1000.0;
+            if (need_kf) capture_keyframe();
+        }
+        refresh_views_from_race();
+        play_end_.reset();
+        if (playback_.done() && !jumped_) play_end_ = ex::race_hash(*race_) == play_->final_hash;
+        return !failed_;
+    }
     // A hit of car i that is not one of the collision step's (kind 2: the course's rigid bodies, the game's pylons): the
     // conductor's virtual 41 before the next step, recorded.
     void report_hit(int i, int kind) {
@@ -1215,11 +1272,74 @@ private:
     double last_lap_s_ = -1;
     double step_ms_ = 0;
     long long steps_ = 0;
+    struct PlaybackSnapshot {
+        ex::ExactRace race;
+        ex::RacePlayback playback;
+        bool stepped = false;
+        bool lap_done = false;
+        double last_lap_s = -1;
+        std::vector<double> finish;
+        std::vector<sim::VehicleState> prev;
+    };
+    void capture_keyframe() {
+        if (!race_ || !play_) return;
+        PlaybackSnapshot s{*race_, playback_, stepped_, lap_done_, last_lap_s_, {}, {}};
+        // Clear the transient nested_pads_ lambda that captures &playback_ before storing the copy.
+        s.race.set_nested_pads({});
+        s.finish.reserve(cars_.size());
+        s.prev.reserve(cars_.size());
+        for (const CarView& v : cars_) {
+            s.finish.push_back(v.finish);
+            s.prev.push_back(v.prev);
+        }
+        keyframes_.put(playback_.frame(), std::move(s));
+    }
+    void restore_keyframe(const PlaybackSnapshot& s) {
+        *race_ = s.race;
+        race_->set_nested_pads({});
+        playback_ = s.playback;
+        stepped_ = s.stepped;
+        lap_done_ = s.lap_done;
+        last_lap_s_ = s.last_lap_s;
+        failed_ = false;
+        play_end_.reset();
+        crossings_.clear();
+        pit_entries_.clear();
+        pod_notes_.clear();
+        contacts_ = 0;
+        for (size_t i = 0; i < cars_.size(); ++i) {
+            cars_[i].finish = i < s.finish.size() ? s.finish[i] : -1.0;
+            if (i < s.prev.size()) cars_[i].prev = s.prev[i];
+        }
+        refresh_views_from_race();
+    }
+    void refresh_views_from_race() {
+        for (CarView& v : cars_) v.wall = v.car = 0;
+        contacts_ = 0;
+        for (const ex::CollisionHit& h : race_->hits()) {
+            if (h.car < 0 || size_t(h.car) >= cars_.size()) continue;
+            CarView& v = cars_[size_t(h.car)];
+            if (h.kind == 0) v.wall += h.strength.host();
+            else v.car = std::max(v.car, h.strength.host() * 15000.0f), ++contacts_;
+        }
+        for (size_t i = 0; i < cars_.size(); ++i) {
+            CarView& v = cars_[i];
+            const ex::Car& c = race_->cars()[i];
+            exact_state(c, v.setup, v.state, &race_->inputs().later.moods);
+            exact_telemetry(c, wear_on_, v.wall, v.tel);
+            v.impact = std::max(v.wall, v.car) * c.p.inv_mass.host();
+        }
+        crossings_.clear();
+        pit_entries_.clear();
+        pod_notes_.clear();
+    }
+
     std::shared_ptr<ex::RaceRecord> rec_;         // the live race's record
     std::shared_ptr<const ex::RaceRecord> closed_; // the record as it was closed (close_recording), else none
     std::shared_ptr<const ex::RaceRecord> play_;  // the record a replay plays
     ex::RacePlayback playback_;
     std::optional<bool> play_end_;
+    KeyframeStore<PlaybackSnapshot> keyframes_;
 };
 
 bool ExactLaps::lap_completed() const { return f_.lap_done(); }
@@ -1398,6 +1518,30 @@ bool exact_car_display(const RaceField& f, int car, float alpha, CarDisplay& out
 std::optional<bool> exact_playback_matches(const RaceField& f) {
     const auto* e = dynamic_cast<const ExactField*>(&f);
     return e ? e->playback_matches() : std::nullopt;
+}
+
+bool exact_seek(RaceField& f, u32 target_frame) {
+    auto* e = dynamic_cast<ExactField*>(&f);
+    return e && e->seek_to(target_frame);
+}
+
+u32 exact_playback_frame(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? e->playback_frame() : 0;
+}
+
+u32 exact_playback_frames(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? e->playback_frames() : 0;
+}
+
+std::vector<u32> exact_keyframe_ticks(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? e->keyframe_ticks() : std::vector<u32>{};
+}
+
+void exact_configure_keyframes(RaceField& f, u32 stride, size_t max_entries) {
+    if (auto* e = dynamic_cast<ExactField*>(&f)) e->configure_keyframes(stride, max_entries);
 }
 
 bool exact_solo_kind(sim::exact::Conductor k) {

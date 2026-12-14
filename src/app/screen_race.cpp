@@ -204,6 +204,9 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
     if (stage_ == Stage::Select) xr_list_.event(e);
     if (quick_ || paused_) menu_pointer_.event(e); // (none while driving)
     else menu_pointer_.clear();
+    if (stage_ == Stage::Drive && !quick_ && !paused_ && scrub_allowed() && scrub_.bar_visible())
+        scrub_pointer_.event(e);
+    else scrub_pointer_.clear();
     // Mobile: going to the background pauses the race, like the console.
     if (e.type == SDL_EVENT_DID_ENTER_BACKGROUND && stage_ == Stage::Drive && !paused_) open_pause(app);
     // Ours, computers: another window in front (race::focus_loss). Only while the player drives (replays,

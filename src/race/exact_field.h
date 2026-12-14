@@ -73,6 +73,13 @@ bool exact_exit_finish(RaceField& f, bool top_speed_test);
 // Whether a field playing a record has played all its frames and ended on the recorded race (its hash); nullopt while it
 // plays, for a live field or another field.
 std::optional<bool> exact_playback_matches(const RaceField& f);
+// Replay scrubbing on a field playing a record: seeks bit-exact to `target_frame` (0 .. exact_playback_frames)
+// using periodic deterministic keyframe snapshots and forward stepping. False for a live, Analyzer or other field.
+bool exact_seek(RaceField& f, u32 target_frame);
+u32 exact_playback_frame(const RaceField& f);
+u32 exact_playback_frames(const RaceField& f);
+std::vector<u32> exact_keyframe_ticks(const RaceField& f);
+void exact_configure_keyframes(RaceField& f, u32 stride, size_t max_entries);
 // The race's ghost car (a car flagged a ghost, F +0x3EA: ExactFieldOptions::ghost, the free run's), its state between the
 // last two steps at `alpha` and its geometry; false when the race has none or it is not drawn now (0x1E0668's draw mode: not
 // while the computer drives it, the flying start's run-up).
