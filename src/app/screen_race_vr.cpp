@@ -88,10 +88,9 @@ void RaceScreen::render_vr_eyes(App& app, Ui& ui, const render::DrawOptions& o) 
         if (!cabin && car_fade < 1) items_[i].alpha = std::min(items_[i].alpha, car_fade); // (translucent)
     }
     const float fovy = std::atan(e0.tan_up) - std::atan(e0.tan_down);
-    const float sun_v = sun_visibility(head_pos, fovy, float(e0.height));
     // The glows of the cars as the flat view has them: on board, not the own car's (its body here is
-    // seen from inside, so it hides nothing either).
-    const GlowCars glow = has_glows() ? glow_cars(!camera_.hides_car(), true, -1) : GlowCars{};
+    // seen from inside, so it hides nothing either); the sun's too.
+    const GlowCars glow = needs_glow_cars() ? glow_cars(!camera_.hides_car(), true, -1) : GlowCars{};
     auto occl = [&](const render::Vec3& a, const render::Vec3& b) { return glow_blocked(glow, a, b); };
     // The sky domes centred on each eye, not on the head between them: they are small (Route
     // 11's is 33-51 m), so a shared centre put the sky at that distance in stereo, nearer than
@@ -127,9 +126,11 @@ void RaceScreen::render_vr_eyes(App& app, Ui& ui, const render::DrawOptions& o) 
             vr_views_[i]->draw(r, full, view, proj, eye, items_, eo);
         }
         remove_wet_road(wet_items); // (the wet road's frame items belong to this eye only)
-        sun_.draw(r, full, view, fr, sun_v);
-        lamps_.draw(r, full, view, eye, fr, occl);
-        if (car_lamps_.active()) car_lamps_.draw(r, full, view, eye, fr, glow.lamps, occl);
+        OcclusionHistory& hist = vr_occlusion_[i];
+        hist.begin(eye, view);
+        sun_.draw(r, full, view, fr, sun_visibility(eye, fovy, glow, hist));
+        lamps_.draw(r, full, view, eye, fr, occl, &hist);
+        if (car_lamps_.active()) car_lamps_.draw(r, full, view, eye, fr, glow.lamps, occl, &hist);
         if (exit_transition_ > kExitHold) { // the race -> menu fade-out, over the whole view (presentation §C1)
             const SDL_FColor w = menu::flow::ScreenTransition::delay_fadeout_cover(exit_transition_);
             SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);

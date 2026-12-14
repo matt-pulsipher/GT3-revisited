@@ -447,7 +447,6 @@ private:
     // The Analyzer's REPLAY: the logger display (Hud::draw_logger) over track A's car, and on Gran Turismo 3 track B's.
     void draw_logger_display(App& app, Ui& ui);
     float logger_pedals_[2][2] = {{-1, -1}, {-1, -1}}; // each track's car's throttle / brake a frame ago
-    float sun_visibility(const render::Vec3& eye, float fovy, float rect_h);
     bool split_horizontal(App& app) const;
     static sim::Vec3 cam_right(const CameraRig& c);
     static sim::Vec3 cam_forward(const CameraRig& c);
@@ -472,8 +471,15 @@ private:
     };
     GlowCars glow_cars(bool player, bool second, int hidden_opponent) const;
     bool has_glows() const { return lamps_.count() > 0 || car_lamps_.active(); }
+    // Whether a view needs its cars for the ray tests: the glows', the sun's.
+    bool needs_glow_cars() const { return has_glows() || sun_.params().enabled; }
+    // The ray tests' histories (OcclusionHistory): the flat views' (player 1, player 2) and the VR eyes'.
+    OcclusionHistory occlusion_[2], vr_occlusion_[2];
     // The glows' ray test: the course's scenery and the bodies of `cars`.
     bool glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const;
+    // How much of the sun a view sees (SunParams::visibility): the course and the bodies of `cars`
+    // hide it, smoothed over the view's `hist` (begun this frame).
+    float sun_visibility(const render::Vec3& eye, float fovy, const GlowCars& cars, OcclusionHistory& hist) const;
     static sim::Vec3 to_sim(const render::Vec3& v) { return {v.x, v.y, v.z}; }
     FieldLap field_lap2() const { return field_ && field_->has_second() ? field_->second_laps() : FieldLap{}; }
 
