@@ -1,6 +1,7 @@
 #include "render/gpu_context.h"
 #include "base/texel_hash.h"
 
+#include "base/flight_recorder.h"
 #include "base/log.h"
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
@@ -527,6 +528,7 @@ void GpuContext::set_msaa(int samples) {
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
         samples_ = want;
+        flight_recorder::record("gpu", "msaa %dx", 1 << int(samples_));
         if (warm_) warm_pipelines(); // the sample count is part of every pipeline
     }
 }

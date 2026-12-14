@@ -1,10 +1,12 @@
 #include "platform/crash_handlers.h"
 
+#include "base/flight_recorder.h"
 #include "base/log_file.h"
 
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_platform.h>
 
+#include <atomic>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -34,6 +36,12 @@ namespace {
 // --- uncaught C++ errors -------------------------------------------------------
 
 std::terminate_handler g_old_terminate = nullptr;
+std::atomic<bool> g_dumped_flight{false};
+
+void dump_flight_once() noexcept {
+    if (g_dumped_flight.exchange(true, std::memory_order_acq_rel)) return;
+    flight_recorder::dump_crash(log_file::crash_append);
+}
 
 [[noreturn]] void on_terminate() {
     std::string what = "Closed by an uncaught error";
@@ -50,6 +58,7 @@ std::terminate_handler g_old_terminate = nullptr;
         what += " (std::terminate with no error)";
     }
     log_file::crash_note(log_file::redact(what).c_str());
+    dump_flight_once();
     if (g_old_terminate) g_old_terminate();
     std::abort();
 }
@@ -109,11 +118,15 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* info) {
             std::snprintf(line, sizeof(line), "Crashed: 0x%08lX %s at %s", r->ExceptionCode,
                           exception_name(r->ExceptionCode), where);
         log_file::crash_note(line);
+        dump_flight_once();
     }
     return g_old_filter ? g_old_filter(info) : EXCEPTION_CONTINUE_SEARCH; // Windows Error Reporting next
 }
 
-void on_abort(int) { log_file::crash_note("Closed by abort()"); }
+void on_abort(int) {
+    log_file::crash_note("Closed by abort()");
+    dump_flight_once();
+}
 
 #else
 
@@ -196,6 +209,7 @@ void on_signal(int sig, siginfo_t* info, void*) {
         }
     }
 #endif
+    dump_flight_once();
     // The handler from before (Android's tombstones) or the default: the process ends as it
     // would have.
     for (size_t i = 0; i < sizeof(kSignals) / sizeof(kSignals[0]); ++i)
@@ -211,6 +225,7 @@ void install_crash_handlers() {
     static bool done = false;
     if (done) return;
     done = true;
+    (void)flight_recorder::global(); // construct before any signal handler can run
     g_old_terminate = std::set_terminate(on_terminate);
 #ifdef SDL_PLATFORM_WINDOWS
     g_old_filter = SetUnhandledExceptionFilter(on_exception);
