@@ -1,15 +1,16 @@
 #version 450
-// Half-Res Physically-Based Car Shadow Evaluation (Focus Pack CSM0 + Distant Pack CSM1).
-// Outputs RGBA8 (R = sun_vis, G = contact_strength, B = per-car baked tree-shade sun factor, A = 1.0)
-// to be smoothed by a depth- and normal-aware separable bilateral blur (eliminates grazing-angle jaggedness!).
+// The cars' shadows at half resolution (tier3), from two cascades centered on the followed car (or a point ahead
+// of the camera): csm0 the near one (radius 32 m), csm1 the far one (100 m). Writes RGBA8: r the sun's visibility,
+// g the contact strength (near the blocker), b the cars' shade from the course, a 1. cinema_bilateral then blurs
+// it by depth and normal, which keeps grazing angles from looking jagged.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_shadow;
 
-layout(set = 2, binding = 0) uniform sampler2D u_dn;    // full-res view normal (xyz) + linear depth (w)
-layout(set = 2, binding = 1) uniform sampler2D u_vm;    // full-res velocity.xy + roughness + mat_class
-layout(set = 2, binding = 2) uniform sampler2D u_depth; // full-res exact 32-bit reversed-Z depth (D32_FLOAT, nearest)
-layout(set = 2, binding = 3) uniform sampler2D u_csm0;  // 1536x1536 Focus Pack Cars (r=32m)
-layout(set = 2, binding = 4) uniform sampler2D u_csm1;  // 1024x1024 Distant Pack Cars (r=100m)
+layout(set = 2, binding = 0) uniform sampler2D u_dn;    // half-res view normal (xyz), linear depth (w)
+layout(set = 2, binding = 1) uniform sampler2D u_vm;    // full-res velocity (xy), roughness, material class
+layout(set = 2, binding = 2) uniform sampler2D u_depth; // half-res linear depth (R32F, nearest)
+layout(set = 2, binding = 3) uniform sampler2D u_csm0;  // 1536x1536, the near cascade (r = 32 m)
+layout(set = 2, binding = 4) uniform sampler2D u_csm1;  // 1024x1024, the far cascade (r = 100 m)
 
 layout(set = 3, binding = 0) uniform ShadowEvalUBO {
     mat4 inv_view;
@@ -18,14 +19,14 @@ layout(set = 3, binding = 0) uniform ShadowEvalUBO {
     vec4 csm_inv_z;     // x: inv_z0, y: inv_z1, z: sun_softness, w: car_shade_count
     vec4 proj_info;     // x: tan_half_fov_x, y: tan_half_fov_y, z: proj[2][2], w: proj[2][3]
     vec4 sun_dir_world; // xyz: dir toward sun, w: wet_road
-    vec4 car_shade[6];  // xyz: car world position, w: GT4 CarLight::shadow (0=deep tree shade, 1=open sun)
+    vec4 car_shade[6];  // xyz: a car's position (world), w: its shade from the course (0 deep shade, 1 open sun)
 } u;
 
 float linearize_depth(vec2 uv) {
     return texture(u_depth, uv).r;
 }
 
-// Hardware 2x2 textureGather bilinear PCF: 4 sub-texel comparisons per tap!
+// Bilinear PCF: one textureGather, 4 comparisons per tap.
 float sample_csm_pcf(int c, vec2 uv, float z_cmp, float res, float inv_res) {
     vec2 suv = clamp(uv, vec2(0.001), vec2(0.999));
     vec2 st = suv * res - 0.5;
@@ -40,7 +41,7 @@ float ign(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
-// Evaluates Focus Pack (c==0) or Distant Pack (c==1) car shadow with wide height-scaled PCSS.
+// One cascade's shadow (c 0 or 1), with PCSS: the penumbra widens with the distance to the blocker.
 float eval_cascade(int c, vec3 world_pos, vec3 world_n, vec3 sun_w, float rot_ang, float sun_softness,
                    bool is_car, out float edge_fade, out float blocker_dist_m) {
     edge_fade = 0.0;
@@ -53,8 +54,8 @@ float eval_cascade(int c, vec3 world_pos, vec3 world_n, vec3 sun_w, float rot_an
     float inv_zr  = (c == 0) ? u.csm_inv_z.x : u.csm_inv_z.y;
     float res     = 1.0 / max(inv_res, 1e-6);
 
-    // Road/asphalt (!is_car) is never drawn into csm0/csm1 -> constant 1.5 cm offset keeps contact
-    // 100% identical across both cascades with ZERO detachment or pop-in!
+    // Only cars are drawn into the maps, so off the cars a constant 1.5 cm offset serves both cascades alike: the
+    // shadow neither detaches nor pops between them.
     float n_bias = is_car ? (texel_m * (1.85 + 2.20 * slope)) : 0.015;
     vec4 lp = u.csm_vp[c] * vec4(world_pos + world_n * n_bias, 1.0);
     float box_d = max(abs(lp.x), abs(lp.y));
@@ -71,8 +72,8 @@ float eval_cascade(int c, vec3 world_pos, vec3 world_n, vec3 sun_w, float rot_an
     float z_cmp = z_ref - depth_bias;
     const float kGolden = 2.39996323;
 
-    // Wide blocker search (36 cm * sun_softness) accurately captures high roofs & rear wings so their
-    // penumbra naturally widens and melts away thin rear-wing blades / sharp edges at flat angles!
+    // A wide blocker search (0.32 m x sun_softness) finds high roofs and rear wings, so their penumbra widens
+    // and thin wing blades soften at flat angles.
     int n_search = (c == 0) ? 8 : 5;
     float search_m = 0.32 * sun_softness;
     float search_r = max((search_m / max(texel_m, 1e-4)), 2.0) * inv_res;
@@ -95,7 +96,7 @@ float eval_cascade(int c, vec3 world_pos, vec3 world_n, vec3 sun_w, float rot_an
     float dist_m = max(z_ref - avg_blocker, 0.0) / max(inv_zr, 1e-5);
     blocker_dist_m = dist_m;
 
-    // Generous physical PCSS penumbra paired with rich core depth -> BOTH substantial AND velvety soft!
+    // The penumbra: 3 cm, plus 0.2 x sun_softness per meter to the blocker, at most 0.34 m x sun_softness.
     float pen_m = clamp(0.030 + dist_m * (0.20 * sun_softness), 0.030, 0.34 * sun_softness);
     float pcf_r = max((pen_m / max(texel_m, 1e-4)), 1.0) * inv_res;
 
@@ -136,10 +137,8 @@ void main() {
     vec3 world_pos = (u.inv_view * vec4(view_pos, 1.0)).xyz;
     bool is_car = (vm.w >= 0.65);
 
-    // Conservative 3D shadow-ray bounding-cylinder cull against all active cars in the race:
-    // CSM0/CSM1 contain ONLY car geometry, so any surface point whose ray toward sun_w misses
-    // every car's conservative 4.2 m bounding sphere (up to 22 m along sun_w) is guaranteed lit!
-    // Skips all 36 PCSS taps on ~90% of screen pixels with 100% pixel-identical shadows.
+    // The maps hold only cars, so a point whose ray toward the sun passes no car within 4.2 m (up to 22 m along
+    // the ray) is lit: the cascades' taps are skipped there, on most of the screen.
     int n_cars = int(u.csm_inv_z.w + 0.5);
     if (n_cars > 0) {
         bool near_any_car = false;
@@ -150,7 +149,7 @@ void main() {
             float t = dot(v, sun_w);
             if (t > -3.8 && t < 22.0) {
                 float perp2 = dot(v, v) - t * t;
-                if (perp2 < 17.64) { // 4.2 m radius squared (encloses car + wing + PCSS penumbra)
+                if (perp2 < 17.64) { // 4.2 m squared: the car, its wing and the penumbra
                     near_any_car = true;
                     break;
                 }
@@ -177,8 +176,8 @@ void main() {
         bdist = mix(bdist1, bdist0, e0);
     }
 
-    // Distance-weighted per-car baked tree-shade modulation (GT4 CarLight::shadow):
-    // smoothly fades directional sun shadows when a car drives into Nürburgring tree shade!
+    // The cars' shade from the course, weighted by distance: a car's shadow fades as it drives into the shade of
+    // trees.
     float sun_atten = 1.0;
     if (n_cars > 0) {
         float w_acc = 0.0;

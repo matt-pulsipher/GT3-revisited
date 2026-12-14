@@ -1,6 +1,6 @@
 #version 450
-// Full-Res Ballistic Physical Droplet / Gravel Clod / Snowflake Fragment Pass!
-// Tiny 1-3 px crisp streaks alpha-blended directly onto full-res HDR scene (zero overdraw cost, razor sharp at 4K!).
+// The spray's drops, gravel and snowflakes (tier4): small streaks a few pixels long, alpha-blended onto the
+// full-size HDR scene, so they stay sharp.
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in vec4 v_radiance; // rgb = lit HDR radiance, a = particle alpha
@@ -8,7 +8,7 @@ layout(location = 2) in vec4 v_meta;     // x = ndc_z (reversed-Z), y = soft_dep
 
 layout(location = 0) out vec4 o_color;
 
-layout(set = 2, binding = 0) uniform sampler2D u_depth; // full-res reversed-Z D32_FLOAT
+layout(set = 2, binding = 0) uniform sampler2D u_depth; // full-res reversed-Z depth (D32_FLOAT)
 
 layout(set = 3, binding = 0) uniform SprayFragUBO {
     vec4 inv_res;   // xy = 1 / (w, h), z = near_plane, w = 0

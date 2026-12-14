@@ -232,7 +232,7 @@ struct DrawOptions {
     // not written back to be shown, no last picture is kept and nothing goes to the 2D renderer
     // (a later Add of the frame, not quiet, shows the mean).
     bool accumulate_quiet = false;
-    // Cinema Replay real-time post-processing stack (Tier 1 HDR bloom/AgX, Tier 2 GTAO/motion blur/bokeh DoF, Tier 3 SSR).
+    // The optional rendering passes (render/cinema_pass.h), all off by default.
     CinemaOptions cinema;
 };
 
@@ -466,9 +466,11 @@ struct DrawItem {
     // samples, 1 the even ones, 2 the odd ones (model.frag's HALF_SAMPLES variant), depth test and writes kept: the
     // ghost car, as GT3's every other row (presentation §G11). 0: off.
     u8 half_samples = 0;
-    // Previous-frame world transform for exact per-pixel Cinema Replay motion blur (unset = static, same as `transform`).
+    // The item's transform the frame before, for the optional passes' motion vectors (motion blur). Unset: the same
+    // as `transform`.
     std::optional<Mat4> prev_transform = std::nullopt;
-    // Cinema Replay material class (0 = course/scenery, 1 = car body/wheels).
+    // What the optional passes take the item for: 0 the course, 1 a car's body, 2 a car's shadow caster only (not
+    // drawn), 3 a car's other parts, 4 smoke, dust and spray.
     u8 cinema_class = 0;
 };
 
@@ -508,7 +510,8 @@ public:
     SDL_GPUTexture* render_offscreen(int slot, int w, int h, const Mat4& view, const Mat4& proj, const Vec3& eye,
                                      const std::vector<DrawItem>& items, const DrawOptions& options);
 
-    // Batch render_env_cube / render_offscreen passes into View3D::draw's single GPU command buffer submission.
+    // After begin_batch, render_env_cube and render_offscreen record into one command buffer, submitted with the next
+    // draw's (or by flush_batch).
     void begin_batch() { batch_ = true; }
     void flush_batch();
 
@@ -607,8 +610,8 @@ private:
         Mat4 world;
         float dist;
         float scale = 1.0f;
-        int copies = 0, cells = 0;
-        bool prepass = false;
+        int copies = 0, cells = 0; // a DrawItem::spin_turn item's turned copies (instances)
+        bool prepass = false;      // its opaque passes go into the depth pre-pass (DrawItem::depth_prepass)
     };
     std::vector<Visible> vis_;
     std::vector<std::pair<const Visible*, const scene::Primitive*>> glass_drawn_;
@@ -727,7 +730,7 @@ private:
     // (Anything that writes color_ calls flush_last first, unless it replaces or invalidates last_.)
     SDL_GPUTexture* msaa_ = nullptr;    // multisampled colour (when MSAA is on)
     SDL_GPUTexture* depth_ = nullptr;
-    // Native RGBA16F forward HDR targets (lazy-allocated when Cinema Tier 3 is active)
+    // The scene drawn in HDR (GpuContext::kHdrFormat), made when first needed.
     SDL_GPUTexture* hdr_color_ = nullptr;
     SDL_GPUTexture* hdr_msaa_ = nullptr;
     SDL_GPUTexture* hdr_tmp_ = nullptr;

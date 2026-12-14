@@ -360,7 +360,7 @@ float max_scale(const Mat4& m) {
     return std::fabs(ms - 1.0f) < 1e-4f ? 1.0f : std::sqrt(ms);
 }
 
-// Standard Vulkan 0..1 orthographic projection (z_view = -zn -> 0.0, z_view = -zf -> 1.0)
+// An orthographic projection to depth 0..1: z_view = -zn -> 0, z_view = -zf -> 1.
 Mat4 ortho_01(float l, float r, float b, float t, float zn, float zf) {
     Mat4 m;
     m.m.fill(0.0f);
@@ -515,8 +515,9 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
                   : kHdr;
     const SDL_GPUTextureFormat kHdrRgb = hdr_rgb_fmt_;
 
-    // 1. 3-MRT Aux G-Buffer pipelines (dn=R10G10B10A2_UNORM, vm=RGBA16F, alb=RGBA8 + reversed-Z depth)
-    //    Opaque variant enables full hardware Early-Z / Hi-Z (no discard!); alpha variant handles foliage & own-car clip.
+    // The aux G-buffer pipelines: three targets (normal dn_fmt_, velocity and material RGBA16F, albedo
+    // RGBA8) and reversed-Z depth. The opaque variant has no discard, so early depth testing stays on; the
+    // alpha variant handles alpha-tested foliage and the own car's clip.
     auto make_aux_pipe = [&](SDL_GPUCullMode cull, SDL_GPUShader* fs) {
         SDL_GPUVertexBufferDescription vb{};
         vb.slot = 0;
@@ -557,7 +558,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_aux_opaque_none_ = make_aux_pipe(SDL_GPU_CULLMODE_NONE, fs_aux_opaque_);
     pipe_aux_opaque_front_ = make_aux_pipe(SDL_GPU_CULLMODE_FRONT, fs_aux_opaque_);
 
-    // 1B. Lightweight additive 3D car HDR emissive pipeline (headlights, taillights, brake rotors, exhaust flames)
+    // The cars' emissive pipeline: additive HDR light from emissive car materials, depth-tested against aux_depth_.
     {
         SDL_GPUVertexBufferDescription vb{};
         vb.slot = 0;
@@ -597,7 +598,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pipe_emissive_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
 
-    // 2. Cascaded Shadow Map depth-only pipelines (D32_FLOAT, standard 0..1 depth, slope bias)
+    // The shadow cascades' depth-only pipelines (D32_FLOAT, forward 0..1 depth, slope-scaled bias).
     auto make_csm_pipe = [&](SDL_GPUCullMode cull) {
         SDL_GPUVertexBufferDescription vb{};
         vb.slot = 0;
@@ -632,7 +633,8 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_csm_back_ = make_csm_pipe(SDL_GPU_CULLMODE_BACK);
     pipe_csm_none_ = make_csm_pipe(SDL_GPU_CULLMODE_NONE);
 
-    // 2B. Smoke / dust / spray translucent AO veil pipeline (blends ao_blur_ toward 1.0 in front of opaque scenery)
+    // The veil pipeline: translucent smoke, dust and spray blend ao_blur_ toward 1 (no occlusion) where they
+    // cover opaque scenery.
     {
         SDL_GPUVertexBufferDescription vb{};
         vb.slot = 0;
@@ -667,11 +669,12 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pipe_veil_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
 
-    // 2C. Tier 3: Real 3D Toroidal Navier-Stokes Fluid Grid (128x24x128) + 262,144 GPU Particle SSBO + Weighted OIT!
+    // tier4 (volumetric spray): the spray particles' pipelines.
     {
-        // 2-MRT Weighted Blended OIT particle render pipeline (vertex-pull from GPU SSBO; zero vertex buffers!)
+        // Weighted blended OIT for the mist: two targets; the vertex shader reads the particles from the
+        // storage buffer (no vertex buffers).
         SDL_GPUColorTargetDescription cts[2]{};
-        // Attachment 0: RGBA16F additive weighted HDR radiance + weight
+        // Target 0 (RGBA16F): weighted HDR radiance (rgb) and weight (a), summed
         cts[0].format = kHdr;
         cts[0].blend_state.enable_blend = true;
         cts[0].blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
@@ -680,7 +683,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         cts[0].blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         cts[0].blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         cts[0].blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        // Attachment 1: RGBA8 exact Beer-Lambert transmittance T = prod(1 - alpha)
+        // Target 1 (RGBA8): transmittance T = prod(1 - alpha)
         cts[1].format = kCol;
         cts[1].blend_state.enable_blend = true;
         cts[1].blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
@@ -701,7 +704,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pipe_spray_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
     {
-        // Full-res crisp ballistic droplets/gravel/snowflakes pipeline (tiny 1-3 px streaks directly onto HDR!)
+        // Droplets, gravel and snowflakes: small streaks alpha-blended straight onto the full-resolution HDR target.
         SDL_GPUColorTargetDescription ct{};
         ct.format = kHdrRgb;
         ct.blend_state.enable_blend = true;
@@ -722,7 +725,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pipe_spray_drops_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
     {
-        // Direct hardware-blend OIT composite onto cur_hdr: dst.rgb = src.rgb * 1 + dst.rgb * src.a (where src.a = T)
+        // The OIT composite onto cur_hdr by blending: dst.rgb = src.rgb + dst.rgb * src.a, where src.a = T.
         SDL_GPUColorTargetDescription ct{};
         ct.format = kHdrRgb;
         ct.blend_state.enable_blend = true;
@@ -742,7 +745,8 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pipe_spray_comp_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
 
-    // 8 Compute pipelines for the 3D Navier-Stokes solver + 262,144 GPU particle simulation
+    // Compute pipelines: the Navier-Stokes solver on the 3D fluid grid, the particle spawn and step, auto
+    // exposure and light culling.
     pipe_fluid_advect_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_advect_comp), 1, 0, 0, 1, 0, 1, 8, 8, 8);
     pipe_fluid_curl_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_curl_comp), 0, 1, 0, 1, 0, 1, 8, 8, 8);
     pipe_fluid_vort_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_fluid_vort_comp), 0, 2, 0, 1, 0, 1, 8, 8, 8);
@@ -755,7 +759,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_light_cull_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_light_cull_comp), 1, 0, 0, 1, 0, 1, 16, 16, 1);
     if (stop) return fail("pipeline");
 
-    // 3. Fullscreen HDR & Post-Processing pipelines
+    // Full-screen HDR and post-processing pipelines.
     {
         SDL_GPUColorTargetDescription cts[3]{};
         cts[0].format = kHdr;
@@ -779,7 +783,8 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_bilat_hdr_ = make_quad_pipe(dev, vs_quad_, fs_bilat_, kHdrRgb);
     pipe_dof_ = make_quad_pipe(dev, vs_quad_, fs_dof_, kHdr);
     {
-        // Hardware alpha-blend Pass 2 of DoF directly onto cur_hdr (eliminates 4K read+write ping-pong & skips in-focus px!)
+        // Depth of field's composite: alpha-blended onto cur_hdr, so in-focus pixels (alpha 0) keep the scene and
+        // no full-resolution copy is needed.
         SDL_GPUColorTargetDescription ct{};
         ct.format = kHdrRgb;
         ct.blend_state.enable_blend = true;
@@ -802,7 +807,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_mblur_tile_ = make_quad_pipe(dev, vs_quad_, fs_mblur_tile_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT);
     pipe_mblur_ = make_quad_pipe(dev, vs_quad_, fs_mblur_, kHdrRgb);
     pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
-    pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb, false); // energy-conserving mix!
+    pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb, false); // no blend: the shader mixes the mips
     pipe_composite_ = make_quad_pipe(dev, vs_quad_, fs_composite_, kCol);
 
     if (stop || !pipe_aux_back_ || !pipe_aux_none_ || !pipe_aux_front_ || !pipe_aux_opaque_back_ || !pipe_aux_opaque_none_ ||
@@ -826,7 +831,7 @@ bool CinemaPass::ensure_pipelines() {
     constexpr SDL_GPUTextureFormat kHdr = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     constexpr SDL_GPUTextureFormat kCol = GpuContext::kColorFormat;
 
-    // 3D Toroidal fluid grid textures (128x24x128) + 262,144-particle GPU SSBO (16 MB)
+    // The fluid grid's 3D textures (kFluidNx x kFluidNy x kFluidNz, wrapping) and the particle buffers.
     {
         const SDL_GPUTextureUsageFlags u3d = SDL_GPU_TEXTUREUSAGE_SAMPLER |
                                              SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
@@ -863,12 +868,12 @@ bool CinemaPass::ensure_pipelines() {
         pbi.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
                     SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
                     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-        pbi.size = kMaxGpuParticles * 64u; // 8 MB GPU-resident particle SSBO
+        pbi.size = kMaxGpuParticles * 64u; // 64 bytes a particle: 8 MiB
         part_buf_ = SDL_CreateGPUBuffer(dev, &pbi);
 
         SDL_GPUBufferCreateInfo abi{};
         abi.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-        abi.size = kMaxGpuParticles * 2u * sizeof(uint32_t); // compacted alive mist + drop IDs
+        abi.size = kMaxGpuParticles * 2u * sizeof(uint32_t); // the live mist and drop indices, compacted
         part_alive_buf_ = SDL_CreateGPUBuffer(dev, &abi);
 
         SDL_GPUBufferCreateInfo ibi{};
@@ -890,7 +895,7 @@ bool CinemaPass::ensure_pipelines() {
         }
     }
 
-    // 4. Static dummy textures + persistent 1x1 auto-exposure state + exact nearest clamp sampler
+    // Placeholder textures, the 1x1 auto-exposure state kept between frames, and a nearest clamped sampler.
     const SDL_GPUTextureUsageFlags rt = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     const SDL_GPUTextureUsageFlags ae_usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
                                               SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
@@ -989,7 +994,8 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
                                    SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE, ltw, lth);
     }
     if (need_fluid) {
-        // Soft mist/dust OIT capped <= 1280x720 (mist puffs are 30-80px soft clouds -> 2.25x 4K ROP win; droplets stay native 4K!)
+        // The mist and dust OIT targets: half resolution, at most 720 lines tall (the puffs are soft); the
+        // droplets draw at full resolution.
         const float sc = (hh > 720) ? (720.0f / float(hh)) : 1.0f;
         spray_w_ = std::max(int(std::lround(float(hw) * sc)), 1);
         spray_h_ = std::max(int(std::lround(float(hh) * sc)), 1);
@@ -1032,7 +1038,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
     SDL_GPUDepthStencilTargetInfo dt{};
     dt.texture = aux_depth_;
     dt.load_op = SDL_GPU_LOADOP_CLEAR;
-    dt.store_op = SDL_GPU_STOREOP_STORE; // stored exact D32_FLOAT depth eliminates FP16 quantization moire everywhere!
+    dt.store_op = SDL_GPU_STOREOP_STORE; // later passes read the full D32 depth
     dt.clear_depth = 0.0f; // reversed-Z
     dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
@@ -1112,7 +1118,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                                       !(prim.flags & (scene::kAdditive | scene::kAlphaOnly | scene::kMultiplyDest | scene::kDepthOnly));
             if (prim.flags & (scene::kAlphaBlend | scene::kAdditive | scene::kNoDepthWrite | scene::kAlphaOnly |
                               scene::kMultiplyDest | scene::kDepthOnly)) {
-                // Only track scenery (cinema_class == 0) has alpha-tested foliage cutouts; cars NEVER do!
+                // Alpha-tested cutouts (foliage) are drawn for track scenery (cinema_class 0) only, not cars.
                 const bool is_foliage = (item.cinema_class == 0) && (prim.flags & scene::kAlphaTest) &&
                                         !(prim.flags & scene::kNoDepthWrite);
                 if (!is_car_glass && !is_foliage) continue;
@@ -1167,18 +1173,18 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             float use_frame_alpha_gloss = 0.0f;
             if (is_car_vis) {
                 if (is_car_glass) {
-                    mat_class = 2.0f; // car glass: crisp exterior occluder, dark tinted
+                    mat_class = 2.0f; // car glass: a smooth, dark tinted occluder seen from outside
                     roughness = 0.06f;
                     metal_or_wet = 0.0f;
                 } else if (prim.flags & scene::kFullAlphaAll) {
-                    // GT4 PS2 hardware (TEST.DATE / DATM=0) skips reflections where frame alpha == 0x80 (1.0):
-                    // kFullAlphaAll primitives are matte non-reflective diffusers, plastic trim, tires, and lamp housings!
-                    mat_class = 0.85f; // is_car=true (receives scenery-on-car shadows), is_car_paint=false (matte!)
+                    // The reflection pass skips pixels whose frame alpha is 0x80 (GS TEST.DATE, DATM = 0), so
+                    // kFullAlphaAll primitives never reflect: diffusers, plastic trim, tires, lamp housings.
+                    mat_class = 0.85f; // car, not paint: takes the scenery's shadows, matte
                     roughness = 0.84f;
                     metal_or_wet = 0.0f;
                 } else if (prim.flags & scene::kFrameAlpha) {
-                    // GT4 painted car bodies store per-pixel clearcoat reflectivity in tex.a * v_color.a
-                    // (0 < alpha < 0x80 = glossy paint; alpha == 0 or alpha == 0x80 = matte trim/plates/vents!)
+                    // Painted bodies keep the clearcoat's reflectivity per pixel in tex.a * v_color.a
+                    // (0 < alpha < 0x80: glossy paint; 0 or 0x80: matte trim, plates, vents).
                     mat_class = 1.0f;
                     roughness = 0.22f;
                     metal_or_wet = 0.85f;
@@ -1188,7 +1194,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     roughness = 0.22f;
                     metal_or_wet = 0.80f;
                 } else {
-                    mat_class = 0.85f; // matte plastic diffusers / tires / interior trim (never glossy chrome!)
+                    mat_class = 0.85f; // matte plastic, diffusers, tires, interior trim
                     roughness = 0.84f;
                     metal_or_wet = 0.0f;
                 }
@@ -1224,8 +1230,8 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             fu.inv_res[2] = 0.0f;
             fu.inv_res[3] = 0.0f;
             if (is_car_vis && prim.material.valid && !(prim.flags & scene::kUnlit)) {
-                // Normalize diffuse tint by its max channel so neutral grey material diffuse (e.g. 0.5, 0.5, 0.5)
-                // preserves full paint texture albedo while Pat0-tinted diffuse (e.g. 0.9, 0.1, 0.1) still tints cleanly!
+                // The diffuse tint divided by its largest channel: a gray diffuse (0.5, 0.5, 0.5) keeps the
+                // texture's full albedo, and a paint color's diffuse (0.9, 0.1, 0.1) still tints it.
                 const float dmax = std::max({prim.material.diffuse[0], prim.material.diffuse[1], prim.material.diffuse[2]});
                 if (dmax > 0.02f) {
                     fu.mat_diff[0] = std::clamp(prim.material.diffuse[0] / dmax, 0.0f, 1.0f);
@@ -1255,8 +1261,8 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
         }
     };
 
-    // Draw cars FIRST (front-to-back Early-Z occluders) and track scenery SECOND so hardware Early-Z/Hi-Z
-    // skips 25-40% of full-4K course shading hidden behind the racing pack!
+    // Cars first, then the track scenery: the cars' depth lets early depth testing skip the scenery hidden
+    // behind them.
     for (int phase = 0; phase < 2; ++phase) {
         for (const DrawItem& item : items) {
             if (!item.model || !item.model->valid() || item.background || item.helper || item.late ||
@@ -1353,9 +1359,9 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
             bool pushed_vert = false;
             for (const scene::Primitive& prim : mesh.primitives) {
                 if (prim.index_count == 0) continue;
-                // Car reflection/clearcoat passes use kEnvironmentMap or env_kind != 0 (and/or kDestAlphaAdd): NEVER treat them as emissive!
+                // Reflection and clearcoat passes (kEnvironmentMap, kDestAlphaAdd or env_kind != 0) are not emissive.
                 if ((prim.flags & (scene::kEnvironmentMap | scene::kDestAlphaAdd | scene::kGlass)) || prim.env_kind != 0) continue;
-                // Additive car glows (glowing brake rotors, exhaust flames) live on accessory items (cinema_class == 3), never painted bodies!
+                // Additive glows (brake rotors, exhaust flames) come from accessory items (cinema_class 3), not bodies.
                 const bool is_add = (item.cinema_class == 3) && (prim.flags & scene::kAdditive) != 0;
                 float er = 0.0f, eg = 0.0f, eb = 0.0f;
                 if (!is_add && prim.material.valid && !(prim.flags & scene::kUnlit)) {
@@ -1378,8 +1384,8 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                     vu.mvp = vp * world;
                     vu.model = world;
                     vu.normal_mat = normal_matrix_3x3(world);
-                    // Pack car world-space forward direction (-Z column of item.transform) into column 3 of normal_mat
-                    // so cinema_emissive.frag can distinguish forward headlights from side/roof backlit race number panels!
+                    // Column 3 of normal_mat carries the car's forward direction (world, item.transform's -Z), so
+                    // cinema_emissive.frag can tell forward headlights from lit number panels on the sides and roof.
                     const Vec3 cfwd = normalize(Vec3{-item.transform.at(0, 2), -item.transform.at(1, 2), -item.transform.at(2, 2)});
                     vu.normal_mat.m[12] = cfwd.x;
                     vu.normal_mat.m[13] = cfwd.y;
@@ -1440,9 +1446,10 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
     const CinemaOptions& ci = opt.cinema;
     const bool use_focus = ci.has_focus_pos && length(ci.focus_pos - eye) < 240.0f;
 
-    // 2 specialized dynamic car shadow maps (no scenery CSM -> zero Vls0 tree-zone popping + locked 120 Hz!):
-    //   [0] Dynamic Cars Focus Pack (r=32m, 1536, 4.17 cm texels) — 64 m diameter covers the racing pack!
-    //   [1] Dynamic Cars Distant Pack (r=100m, 1024, 19.5 cm texels) — seamless constant-road-bias handoff!
+    // Two shadow maps for the cars (the scenery casts none here), centered on the focus car or a point ahead of
+    // the camera:
+    //   [0] near: radius 32 m, 1536 texels (4.17 cm each)
+    //   [1] far: radius 100 m, 1024 texels (19.5 cm each)
     constexpr float kRad[2] = {32.0f, 100.0f};
     constexpr float kBack[2] = {75.0f, 140.0f};
     constexpr float kZFar[2] = {150.0f, 280.0f};
@@ -1458,7 +1465,7 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
         const float zn = 1.0f;
         const float zf = kZFar[c];
 
-        // Texel-snapped orthographic light view prevents shadow edge swimming as camera/car moves!
+        // The light's view snaps to whole texels, so shadow edges do not swim as the camera moves.
         const Mat4 raw_lv = look_at(center + sun_dir * kBack[c], center, up);
         const float texel_world = (2.0f * radius) / float(res);
         const Vec3 origin_ls = raw_lv.transform_point(Vec3{0.0f, 0.0f, 0.0f});
@@ -1638,7 +1645,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     const bool use_prev_vp = has_prev_ && !ci.camera_cut && !eye_jump;
     const bool do_mblur = ci.tier2 && ci.motion_blur && use_prev_vp;
 
-    // Tier 1 solo AND Tier 3 (for real forward-HDR 3D lamps) both use the Fraunhofer diffraction bloom pyramid!
+    // The bloom mips serve tier1's bloom and tier3 (lights, materials, shadows, SSGI), whose lamps glow through them.
     const bool need_bloom_chain = do_bloom || do_tier3;
     if (!ensure_targets(pw, ph, need_aux, do_shadows, do_ao, do_dof, do_mblur, do_tier3, do_tier4, need_bloom_chain)) return;
 
@@ -1646,7 +1653,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     SDL_GPUSampler* cube_samp = ctx_.sampler(true, true, false);
     const int hw = std::max(pw / 2, 1), hh = std::max(ph / 2, 1);
 
-    // Initialize static dummy black & cubemap textures once
+    // The placeholder black texture and cube map, cleared once.
     if (!dummies_valid_) {
         SDL_GPUColorTargetInfo ct{};
         ct.texture = dummy_black_;
@@ -1668,11 +1675,11 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         dummies_valid_ = true;
     }
 
-    // 1. Sample src_color directly with exact active-rect UV scaling (eliminates 4K 66 MB full-frame copy!)
+    // The passes sample src_color in place, scaled to its active rectangle (src_uv_scale), with no copy.
     (void)src_is_hdr;
     SDL_GPUTexture* scene_src = src_color;
 
-    // 2. 3-MRT Aux G-Buffer (view normals + depth + screen velocity + roughness/class + albedo + stored reversed-Z depth)
+    // The aux G-buffer: view normals, screen velocity, roughness and material class, albedo, reversed-Z depth.
     const float mblur_dt_clamped = std::clamp(ci.frame_dt, 1.0f / 240.0f, 1.0f / 24.0f);
     const float mblur_base_shutter = std::clamp((1.0f / 120.0f) / mblur_dt_clamped, 0.25f, 1.8f);
     const float mblur_shutter_scale = ci.on_board ? (mblur_base_shutter * 0.65f) : mblur_base_shutter;
@@ -1683,8 +1690,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     if (need_aux) {
         encode_aux(cmd, view, proj, eye, items, opt, use_prev_vp, prev_vp_);
 
-        // 2B. Single-pass Half-Res G-Buffer & Pre-Decoded Velocity Prep (hw x hh, 3 MRTs: half_dn_, half_depth_, half_vel_)
-        //     Feeds all 6 bilateral passes, GTAO, Shadow Eval, SSGI, Tiled Light Cull, TileMax, and MBlur from L2 cache!
+        // The half-resolution G-buffer in one pass: half_dn_, half_depth_ and the decoded velocity half_vel_. The
+        // bilateral blurs, GTAO, shadow evaluation, SSGI, light culling and motion blur read these.
         if (pipe_half_prep_ && half_dn_ && half_depth_ && half_vel_) {
             SDL_GPUColorTargetInfo hcts[3]{};
             hcts[0].texture = half_dn_;
@@ -1722,8 +1729,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     prev_eye_ = eye;
     has_prev_ = true;
 
-    // Normalize sun direction (prefer GT4's authored Env0 shadow angle for CSM so dynamic tree/car shadows align
-    // directly on top of GT4's baked terrain shadows instead of offsetting beside them!)
+    // The sun's direction: the course's shadow direction when it has one (ci.shadow_dir), so the car shadows fall
+    // the same way as the shadows baked into the course; else the light direction.
     Vec3 sun_w = ci.has_shadow_dir && length(ci.shadow_dir) > 1e-4f
                      ? normalize(ci.shadow_dir)
                      : (length(opt.light_dir) > 1e-4f ? normalize(opt.light_dir) : Vec3{0.4f, 0.8f, 0.4f});
@@ -1733,7 +1740,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                view.at(2, 0) * sun_w.x + view.at(2, 1) * sun_w.y + view.at(2, 2) * sun_w.z};
     sun_v = length(sun_v) > 1e-4f ? normalize(sun_v) : Vec3{0.0f, 0.5f, -0.866f};
 
-    // 3. 2 Dynamic Car Shadow Maps (Focus Pack 1536 + Distant Pack 1024, texel-snapped!)
+    // The two car shadow maps (encode_csm).
     Mat4 csm_vp[kCsmCount] = {Mat4::identity(), Mat4::identity()};
     float csm_texel[kCsmCount] = {0.04f, 0.19f};
     float csm_inv_z[kCsmCount] = {1.0f / 149.0f, 1.0f / 279.0f};
@@ -1789,8 +1796,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         SDL_EndGPURenderPass(p);
     };
 
-    // 3b. Half-Res Car Shadow Evaluation + 9x9 Depth/Normal-Aware Separable Bilateral Blur!
-    //     Feathers grazing-angle (5°-12°) road shadows cleanly in screen space while stopping crisply at car bodies.
+    // The car shadows evaluated at half resolution, then a separable depth- and normal-aware bilateral blur:
+    // soft edges on the road that stop at the car bodies.
     SDL_GPUTexture* shadow_tex = ctx_.white_texture();
     if (do_shadows && sh_raw_ && sh_tmp_ && sh_blur_) {
         SDL_GPUColorTargetInfo ct{};
@@ -1838,7 +1845,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         shadow_tex = sh_blur_;
     }
 
-    // 3c. 32x32 Tiled Dynamic Light Culling Compute Pass (48 lights -> RG32_UINT tile bitmask in <0.02 ms!)
+    // Light culling: per 32x32-pixel tile, a bitmask (RG32_UINT) of the up to kMaxLights (48) lights that reach it.
     SDL_GPUTexture* light_mask_b = dummy_u32_;
     if (do_dyn_lights && light_mask_ && pipe_light_cull_ && half_depth_) {
         const Uint32 ltw = Uint32(std::max((pw + 31) / 32, 1));
@@ -1872,7 +1879,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         light_mask_b = light_mask_;
     }
 
-    // 4. Deferred Linear HDR PBR Lighting Pass -> writes clean linear RGBA16F into `hdr_a_`!
+    // The deferred lighting pass: linear HDR into hdr_a_.
     {
         SDL_GPUColorTargetInfo ct{};
         ct.texture = hdr_a_;
@@ -1968,12 +1975,12 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         SDL_EndGPURenderPass(p);
     }
 
-    // 4B. Lightweight 3D HDR Emissive Pass (car headlights, taillights, brake rotors, exhaust flames) onto hdr_a_!
+    // The cars' emissive light (lamps, brake rotors, exhaust flames), added to hdr_a_.
     if (do_tier3) {
         encode_emissive(cmd, hdr_a_, view, proj, eye, items, opt);
     }
 
-    // 6. Tier 2A: Zero-Moire Half-res GTAO (exact 32-bit D32_FLOAT depth!) + resolution-scaled 2-pass bilateral blur
+    // tier2's ambient occlusion: half-resolution GTAO, then a two-pass bilateral blur scaled to the resolution.
     SDL_GPUTexture* ao_tex = ctx_.white_texture();
     if (do_ao) {
         SDL_GPUColorTargetInfo ct{};
@@ -2002,7 +2009,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         run_bilat(pipe_bilat_ao_, ao_raw_, ao_tmp_, bilat_scale, 0.0f, 0.08f, 8.0f);
         run_bilat(pipe_bilat_ao_, ao_tmp_, ao_blur_, 0.0f, bilat_scale, 0.08f, 8.0f);
 
-        // Smoothly attenuate hidden-background GTAO wherever thick dust / smoke / water spray veils cover scenery!
+        // Dust, smoke and spray fade the occlusion of the scenery they cover.
         bool has_veil = false;
         for (const DrawItem& item : items) {
             if (item.cinema_class == 4 && item.model && item.model->valid()) {
@@ -2060,7 +2067,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         ao_tex = ao_blur_;
     }
 
-    // 7. Tier 3: Half-res Screen-Space Global Illumination (SSGI, L2-resident half_hdr_ + half_dn_ + half_depth_!)
+    // tier3's SSGI: screen-space indirect light at half resolution from half_hdr_, half_dn_ and half_depth_.
     SDL_GPUTexture* gi_tex = dummy_black_;
     if (do_ssgi) {
         SDL_GPUTexture* ssgi_hdr = hdr_a_;
@@ -2113,10 +2120,10 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     SDL_GPUTexture* alt_hdr = hdr_b_;
     auto swap_hdr = [&] { std::swap(cur_hdr, alt_hdr); };
 
-    // 7B. F9 (Tier 4): Real 3D Toroidal Navier-Stokes GPU Fluid Grid (128x24x128) + 131,072 GPU-Resident Particles!
-    //     - Moving cars act as solid 3D obstacles + diffuser/wingtip vortex generators in an incompressible fluid grid!
-    //     - 131,072 GPU particles (heavy bow-wave/tread drops + Weber-atomized fluid motes) advected directly by the grid!
-    //     - Split into half-res 2-MRT Weighted Blended OIT mist + full-res crisp ballistic droplets/gravel/snowflakes!
+    // tier4 (volumetric spray): an incompressible Navier-Stokes fluid on a wrapping 3D grid (kFluidNx x kFluidNy x
+    // kFluidNz) around the cars, which act as solid obstacles and stir the air. Up to kMaxGpuParticles (131,072)
+    // particles, spray drops and fine mist, move with the grid's velocity. The mist draws at half resolution with
+    // weighted blended OIT; the drops, gravel and snowflakes draw at full resolution.
     SDL_GPUTexture* spray_T_tex = ctx_.white_texture();
     const bool do_fluid_spray = do_tier4 && ci.fluid &&
                                 pipe_fluid_advect_ && pipe_fluid_curl_ && pipe_fluid_vort_ && pipe_fluid_div_ &&
@@ -2128,10 +2135,10 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         constexpr float kDy = 0.32f;
         constexpr float kDz = 0.50f;
 
-        // Focus point anchors the 64 m x 7.68 m x 64 m toroidal 3D fluid volume around the active pack!
+        // The grid (64 m x 7.68 m x 64 m) is centered on the focus car.
         Vec3 anchor = ff.has_focus ? ff.focus_pos : (ci.has_focus_pos ? ci.focus_pos : eye);
         const int new_ox = int(std::floor(anchor.x / kDx)) - kFluidNx / 2;
-        // Anchor floor ~1.6 m below anchor car so road lies around layer 5 and plumes have ~6 m headroom above!
+        // The grid's floor is 1.6 m below the focus car: the road lies near layer 5, with about 6 m above it.
         const int new_oy = int(std::floor((anchor.y - 1.60f) / kDy));
         const int new_oz = int(std::floor(anchor.z / kDz)) - kFluidNz / 2;
 
@@ -2144,21 +2151,21 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             const int dmx = std::abs(new_ox - fluid_org_[0]);
             const int dmy = std::abs(new_oy - fluid_org_[1]);
             const int dmz = std::abs(new_oz - fluid_org_[2]);
-            // Large teleport/track reload -> clean reset
+            // A move of more than half the grid resets it.
             if (dmx > kFluidNx / 2 || dmy > kFluidNy / 2 || dmz > kFluidNz / 2) do_reset = true;
         }
 
         const float sim_dt = (ff.sim_dt > 0.0f) ? std::clamp(ff.sim_dt, 1.0f / 240.0f, 1.0f / 25.0f) : 0.0f;
         const bool step_sim = do_reset || (sim_dt > 1e-5f);
 
-        // Compute total wheel activity to size GPU spawn burst smoothly across 60Hz/120Hz!
+        // The wheels' total activity sets how many particles spawn this step.
         float total_w_act = 0.0f;
         const int n_wheels = std::clamp(ff.wheel_count, 0, kMaxFluidWheels);
         for (int i = 0; i < n_wheels; ++i) {
             total_w_act += ff.wheels[i].intensity * (ff.wheels[i].is_rear > 0.5f ? 1.0f : 0.48f);
         }
-        // Dry-track / idle early-out: when no wheels have emitted spray/dust/smoke within the max particle lifetime
-        // (4.2 s), skip ALL 16 fluid compute dispatches + 262k particle draws + OIT composite (0.00 ms on dry tracks!).
+        // When no wheel has thrown spray, dust or smoke for 4.2 s, the simulation, the particle draws and the
+        // composite are all skipped.
         if (total_w_act > 0.01f) {
             fluid_active_timer_ = 4.2f;
         } else if (fluid_active_timer_ > 0.0f && sim_dt > 1e-5f) {
@@ -2173,7 +2180,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         fluid_org_[1] = new_oy;
         fluid_org_[2] = new_oz;
         fluid_initialized_ = true;
-        // Scale spawn rate so 131k pool stays lush for both 2-car rally stages and 6-car wet packs without 4K overdraw!
+        // The spawn rate per wheel is higher with one or two cars (rally stages) than with a full field, so the
+        // pool of kMaxGpuParticles covers both; at most 4096 spawn a step.
         uint32_t spawn_count = 0;
         if (!do_reset && sim_dt > 1e-5f && total_w_act > 0.01f) {
             const float per_wheel_rate = (ff.car_count <= 2) ? 16500.0f : 10500.0f;
@@ -2278,7 +2286,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             constexpr Uint32 gy = kFluidNy / 8;
             constexpr Uint32 gz = kFluidNz / 8;
 
-            // Pass 1: RK2 Semi-Lagrangian Velocity Advection + Car Obstacles + Diffuser/Tire Forcing (vel_a -> vel_b)
+            // Advection (semi-Lagrangian, RK2) with the cars as obstacles and the forces from their bodies and tires
+            // (vel_a -> vel_b).
             {
                 SDL_GPUStorageTextureReadWriteBinding rw{fluid_vel_b_, 0, 0, false, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
@@ -2290,7 +2299,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 SDL_EndGPUComputePass(cp);
             }
 
-            // Pass 2: 3D Curl / Vorticity (vel_b -> curl)
+            // Curl (vel_b -> curl).
             {
                 SDL_GPUStorageTextureReadWriteBinding rw{fluid_curl_, 0, 0, false, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
@@ -2302,7 +2311,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 SDL_EndGPUComputePass(cp);
             }
 
-            // Pass 3: Vorticity Confinement (vel_b, curl -> vel_a)
+            // Vorticity confinement (vel_b, curl -> vel_a).
             {
                 SDL_GPUStorageTextureReadWriteBinding rw{fluid_vel_a_, 0, 0, false, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
@@ -2314,7 +2323,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 SDL_EndGPUComputePass(cp);
             }
 
-            // Pass 4: Divergence (vel_a -> div)
+            // Divergence (vel_a -> div).
             {
                 SDL_GPUStorageTextureReadWriteBinding rw{fluid_div_, 0, 0, false, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
@@ -2326,11 +2335,11 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 SDL_EndGPUComputePass(cp);
             }
 
-            // Pass 5: 6 Anisotropic 3D Poisson Pressure Jacobi Iterations (pres_a <-> pres_b)
+            // Pressure: Jacobi iterations of the Poisson equation on the anisotropic cells (pres_a <-> pres_b).
             constexpr int kJacobiIters = 6;
             for (int it = 0; it < kJacobiIters; ++it) {
                 FluidPassUBO jpu = pu;
-                if (do_reset && it == 0) jpu.cell_dt[3] = -1.0f; // cleanly zero pressure field on reset
+                if (do_reset && it == 0) jpu.cell_dt[3] = -1.0f; // a reset starts the pressure at zero
                 SDL_GPUStorageTextureReadWriteBinding rw{fluid_pres_b_, 0, 0, false, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
                 SDL_BindGPUComputePipeline(cp, pipe_fluid_jacobi_);
@@ -2342,7 +2351,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 std::swap(fluid_pres_a_, fluid_pres_b_);
             }
 
-            // Pass 6: Incompressible Projection (vel_a, pres_a -> vel_b, then swap so vel_a holds divergence-free velocity!)
+            // Projection (vel_a, pres_a -> vel_b), then the swap leaves the divergence-free velocity in vel_a.
             {
                 SDL_GPUStorageTextureReadWriteBinding rw{fluid_vel_b_, 0, 0, false, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
@@ -2355,7 +2364,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 std::swap(fluid_vel_a_, fluid_vel_b_);
             }
 
-            // Pass 7A: Spawn fresh GPU particles FIRST (marked with +256 just-spawned flag so Pass 7B compacts cleanly!)
+            // Spawn new particles first; each carries a just-spawned flag (+256 in phys.w), so the step pass lists it
+            // without moving it this frame.
             if (spawn_count > 0 && !do_reset) {
                 SDL_GPUStorageBufferReadWriteBinding rwb{part_buf_, false, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, nullptr, 0, &rwb, 1);
@@ -2366,7 +2376,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 part_cursor_ = (part_cursor_ + spawn_count) % kMaxGpuParticles;
             }
 
-            // Reset 32-byte indirect draw counts ({6, 0, 0, 0, 6, 0, 0, 0}) before compaction
+            // Reset the two indirect draws ({6, 0, 0, 0} each: mist, drops) before the step pass counts them.
             if (part_ind_tb_ && part_ind_buf_) {
                 SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
                 SDL_GPUTransferBufferLocation src{part_ind_tb_, 0};
@@ -2375,7 +2385,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 SDL_EndGPUCopyPass(cp);
             }
 
-            // Pass 7B: Advect all alive GPU particles + workgroup-batched stream compaction into mist/drop indirect lists!
+            // Step every live particle through the grid's velocity and compact the live ones into the mist and drop
+            // lists for the indirect draws.
             {
                 SDL_GPUStorageBufferReadWriteBinding rwbs[3]{
                     {part_buf_, false, 0, 0, 0},
@@ -2392,7 +2403,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             }
         }
 
-        // Shared lighting UBO for both Pass 9A (Half-Res Mist/Dust OIT) and Pass 9C (Full-Res Crisp Droplets/Gravel!)
+        // The lighting uniforms shared by the mist pass and the drop pass.
         SprayRenderUBO ru{};
         ru.view_proj = cur_vp;
         ru.cam_right[0] = view.at(0, 0);
@@ -2442,7 +2453,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         }
         ru.sun_dir[3] = float(nl);
 
-        // Pass 9A: Half-Res (hw x hh) 2-MRT Weighted Blended OIT for Soft Mist / Dust / Snow / Smoke (4x 4K ROP speedup!)
+        // The mist, dust, snow and smoke: weighted blended OIT into spray_accum_ and spray_reveal_.
         {
             SDL_GPUColorTargetInfo cts[2]{};
             cts[0].texture = spray_accum_;
@@ -2466,7 +2477,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
             ru.cam_right[3] = 1.0f / float(spray_w_);
             ru.cam_up[3] = 1.0f / float(spray_h_);
-            ru.sky_color[3] = 0.0f; // pass_mode = 0 (soft mist/dust/snow/smoke only)
+            ru.sky_color[3] = 0.0f; // pass mode 0: mist, dust, snow and smoke
             SDL_PushGPUVertexUniformData(cmd, 0, &ru, sizeof(ru));
 
             SprayFragUBO fu{};
@@ -2475,16 +2486,16 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             fu.inv_res[2] = 0.1f;
             fu.proj_info[0] = p22;
             fu.proj_info[1] = p23;
-            fu.proj_info[2] = 1.0f; // hdepth_b is already linearized half-res L2-resident R32F depth!
+            fu.proj_info[2] = 1.0f; // hdepth_b holds linear depth already
             SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
 
             SDL_DrawGPUPrimitivesIndirect(p, part_ind_buf_, 0, 1);
             SDL_EndGPURenderPass(p);
         }
 
-        // Pass 9B + 9C fused into ONE render pass onto cur_hdr (load_op = LOAD, zero 4K ping-pong, zero cur_hdr read!):
-        //   9B: Hardware-blended OIT composite of half-res mist/dust (discards 80%+ empty pixels!)
-        //   9C: Full-res crisp ballistic water droplets / gravel / snowflakes directly on top!
+        // One render pass onto cur_hdr, blended in place:
+        //   the OIT composite of the half-resolution mist and dust (empty pixels are discarded), then
+        //   the full-resolution water drops, gravel and snowflakes on top.
         {
             SDL_GPUColorTargetInfo ct{};
             ct.texture = cur_hdr;
@@ -2494,7 +2505,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
             set_vp(p, pw, ph);
 
-            // 9B: Hardware-blended OIT mist composite
+            // The OIT composite of the mist.
             SDL_BindGPUGraphicsPipeline(p, pipe_spray_comp_);
             SDL_GPUTextureSamplerBinding tbs[2]{{spray_accum_, lin_clamp}, {spray_reveal_, lin_clamp}};
             SDL_BindGPUFragmentSamplers(p, 0, tbs, 2);
@@ -2502,7 +2513,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_PushGPUFragmentUniformData(cmd, 0, comp_p, sizeof(comp_p));
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
 
-            // 9C: Crisp ballistic droplets/gravel/snowflakes directly in the same render pass!
+            // The drops, gravel and snowflakes, in the same render pass.
             if (pipe_spray_drops_) {
                 SDL_BindGPUGraphicsPipeline(p, pipe_spray_drops_);
                 SDL_GPUBuffer* vbufs[2] = {part_buf_, part_alive_buf_};
@@ -2512,7 +2523,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
                 ru.cam_right[3] = 1.0f / float(pw);
                 ru.cam_up[3] = 1.0f / float(ph);
-                ru.sky_color[3] = 1.0f; // pass_mode = 1 (crisp ballistic drops/gravel/snowflakes only)
+                ru.sky_color[3] = 1.0f; // pass mode 1: drops, gravel and snowflakes
                 SDL_PushGPUVertexUniformData(cmd, 0, &ru, sizeof(ru));
 
                 SprayFragUBO fu{};
@@ -2531,8 +2542,9 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         } // end if (fluid_active_timer_ > 0.0f)
     }
 
-    // 8. Circular Bokeh DoF: Zero-Moire 5-Pass Half-Res Signed-CoC Optical Bokeh DoF
-    //    Pass 0 (prefilter + CoC) -> Pass 3/4 (separable near-CoC dilation BlurCoC1/2) -> Pass 1 (bokeh + CA) -> Pass 2 (tent up)
+    // tier2's depth of field: five passes at half resolution with a signed circle of confusion (CoC), each a mode of
+    // cinema_dof.frag (size_info.w): 0 prefilter and CoC, 3 and 4 the near CoC's separable dilation, 1 the bokeh
+    // gather with a slight color fringe, 2 the composite onto cur_hdr.
     if (do_dof && dof_src_ && dof_coc_tmp_ && dof_coc_ && dof_out_ && pipe_dof_coc_) {
         const float dof_focal_mm = opt.dof.on ? opt.dof.focal_mm : 36.0f;
         const float dof_fnum = opt.dof.on ? opt.dof.f_number : ci.auto_dof_fnumber;
@@ -2558,7 +2570,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         u.depth_proj[2] = 0.0f;
         u.depth_proj[3] = 0.0f;
 
-        // Pass 0: Half-res 2x2 anti-aliased prefilter + signed CoC pack -> dof_src_
+        // Mode 0: the 2x2 prefilter and the signed CoC -> dof_src_
         {
             SDL_GPUColorTargetInfo ct{};
             ct.texture = dof_src_;
@@ -2577,7 +2589,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_EndGPURenderPass(p);
         }
 
-        // Pass 3: Horizontal separable near-field CoC dilation -> dof_coc_tmp_
+        // Mode 3: the near CoC dilated horizontally -> dof_coc_tmp_
         {
             SDL_GPUColorTargetInfo ct{};
             ct.texture = dof_coc_tmp_;
@@ -2596,7 +2608,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_EndGPURenderPass(p);
         }
 
-        // Pass 4: Vertical separable near-field CoC dilation -> dof_coc_
+        // Mode 4: the near CoC dilated vertically -> dof_coc_
         {
             SDL_GPUColorTargetInfo ct{};
             ct.texture = dof_coc_;
@@ -2615,7 +2627,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_EndGPURenderPass(p);
         }
 
-        // Pass 1: Half-res 20-32 tap circular bokeh gather + subtle optical chromatic fringe -> dof_out_
+        // Mode 1: the circular bokeh gather (16 or 24 taps) with a slight color fringe -> dof_out_
         {
             SDL_GPUColorTargetInfo ct{};
             ct.texture = dof_out_;
@@ -2634,7 +2646,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_EndGPURenderPass(p);
         }
 
-        // Pass 2: Exact 4-tap bilinear tent bokeh composite hardware-blended directly onto cur_hdr (zero 4K ping-pong!)
+        // Mode 2: a 3x3 tent upsample (4 bilinear taps), alpha-blended onto cur_hdr
         {
             SDL_GPUColorTargetInfo ct{};
             ct.texture = cur_hdr;
@@ -2654,8 +2666,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         }
     }
 
-    // 9. Tile-Based Motion Blur: 1/16-Res Separable TileMaxH -> TileMaxV -> NeighborMaxVel + Adaptive Gather
-    //    Uses tighter shutter profile when driving onboard vs. full cinematic replay shutter!
+    // tier2's motion blur: the largest velocity per 16x16 tile (horizontal, then vertical), the largest among each
+    // tile's neighbors, then the gather. On-board cameras use a shorter shutter than replay cameras.
     if (do_mblur && mblur_tile_h_ && mblur_tile_ && mblur_neigh_ && pipe_mblur_tile_) {
         const int tw = std::max((pw + 15) / 16, 1);
         const int th = std::max((ph + 15) / 16, 1);
@@ -2722,8 +2734,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         swap_hdr();
     }
 
-    // 10. Fraunhofer Diffraction Progressive Bloom Pyramid (7 mips, log-domain firefly clamp + per-mip RGB dispersion)
-    //     Longer red wavelengths diffract wider (outer mips warm-weighted) while inner mips stay tight and neutral-crisp!
+    // Bloom: up to kBloomMips (7) downsampled mips (stopping at about 18 lines), fireflies compressed in the log
+    // domain, then upsampled with a color weight per mip: the inner mips lean blue, the outer ones red.
     SDL_GPUTexture* bloom_tex = dummy_black_;
     int active_mips = 1;
     if (need_bloom_chain) {
@@ -2746,11 +2758,11 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             BloomDownUBO u{};
             u.texel[0] = 1.0f / float(sw);
             u.texel[1] = 1.0f / float(sh);
-            u.texel[2] = 1.0f; // cur_hdr is always linear RGBA16F
-            u.texel[3] = do_tier3 ? 1.0f : 0.0f; // Tier 3: energy-preserving HDR downsample (no Karis headlight crushing!)
+            u.texel[2] = 1.0f; // cur_hdr is linear HDR
+            u.texel[3] = do_tier3 ? 1.0f : 0.0f; // tier3: no Karis average, so lamps keep their energy
             u.params[0] = float(i);
-            // Tier 3: at night keep neon signs/streetlamps/windows blooming (0.88+); in daylight stay strictly above
-            // sunlit car paint & sky (1.45+, knee 0.25 -> onset 1.20) so only true HDR lamps and crisp sun glints bloom!
+            // The threshold. tier3: at night 0.88, so signs, street lamps and windows bloom; by day 1.45 (knee 0.25,
+            // onset 1.20), above sunlit paint and sky, so only lamps and sun glints bloom.
             u.params[1] = do_tier3 ? (ci.night_course ? 0.88f : 1.45f) : (ci.night_course ? 0.78f : 0.96f);
             u.params[2] = do_tier3 ? (ci.night_course ? 0.30f : 0.25f) : 0.22f;
             u.params[3] = do_tier3 ? (ci.night_course ? 0.65f : 0.0f) : (ci.night_course ? 1.8f : 0.45f);
@@ -2760,7 +2772,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         }
 
         if (active_mips > 1) {
-            // Day/night scatter tightness: tight subtle photographic PSF in bright daylight, richer veil at night
+            // The scatter: tighter by day, wider at night.
             const float hdr_scatter = ci.night_course ? 0.86f : 0.68f;
             for (int i = active_mips - 1; i >= 1; --i) {
                 SDL_GPUTexture* lo_tex = (i == active_mips - 1) ? bloom_[i] : bloom_up_[i];
@@ -2776,7 +2788,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 SDL_GPUTextureSamplerBinding tbs[2]{{lo_tex, lin_clamp}, {hi_tex, lin_clamp}};
                 SDL_BindGPUFragmentSamplers(p, 0, tbs, 2);
 
-                // Per-mip Fraunhofer RGB wavelength dispersion (blue tighter on inner mips, red wider on outer mips)
+                // The color weight per mip: blue on the inner mips, red on the outer ones.
                 float wr = 1.0f, wg = 1.0f, wb = 1.0f;
                 if (i <= 1) {
                     wr = 0.94f, wg = 1.00f, wb = 1.06f;
@@ -2805,9 +2817,9 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         }
     }
 
-    // 10B. Dual-Stage Physiological Auto-Exposure
-    //      Single 16x16 compute workgroup (<0.005 ms, zero CPU readback): blends center-weighted HDR photometry with
-    //      course global sky/sun reference EV so night stays dark and day stays sunlit while tunnels adapt smoothly!
+    // Auto exposure: one 16x16 compute workgroup, no readback to the CPU. It blends the center-weighted metering of
+    // the scene with a reference EV from the course's sun, ambient and sky light, so night stays dark and day stays
+    // bright while tunnels adapt.
     SDL_GPUTexture* autoexp_bind = ctx_.white_texture();
     const bool do_autoexp = do_tonemap && ci.auto_exposure && pipe_autoexp_ && autoexp_tex_;
     if (do_autoexp) {
@@ -2834,7 +2846,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         autoexp_bind = autoexp_tex_;
     }
 
-    // 11. Final Linear HDR -> Perceptual Rec.2020/ICtCp Tone Mapping Display Composite into `dst_color`!
+    // The composite into dst_color: AO, SSGI, bloom and spray applied, then tone mapping (Rec.2020 and ICtCp).
     {
         SDL_GPUColorTargetInfo ct{};
         ct.texture = dst_color;
@@ -2848,7 +2860,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                                             {bloom_tex, lin_clamp}, {spray_T_tex, lin_clamp}, {autoexp_bind, nearest_clamp_}};
         SDL_BindGPUFragmentSamplers(p, 0, tbs, 6);
 
-        // Preserve GT4's authored per-course/per-view post_grade exposure when View3D bypassed 8-bit post_grade for RGBA16F HDR!
+        // With an HDR source View3D skips post_grade, so its exposure (the grade of mid gray) is applied here.
         float hdr_exposure = 1.00f;
         if (src_is_hdr && opt.post_grade.on) {
             const auto mid = post_grade_pixel(opt.post_grade, 128, 128, 128);
@@ -2860,7 +2872,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         CompositeUBO u{};
         u.weights[0] = do_ao ? 1.0f : 0.0f;
         u.weights[1] = do_ssgi ? 0.55f : 0.0f;
-        // Resolution-invariant physical Fraunhofer glare energy (subtle photographic PSF in daylight, richer at night)
+        // The bloom's weight, divided by the mip count so it does not change with the resolution; stronger at night.
         const float mip_norm = 1.0f / float(std::max(active_mips, 1));
         const float tier3_bloom_gain = ci.night_course ? (do_bloom ? 1.15f : 0.90f) : (do_bloom ? 0.65f : 0.45f);
         u.weights[2] = do_tier3 ? (tier3_bloom_gain * mip_norm) : (do_bloom ? (ci.night_course ? 0.26f : 0.18f) : 0.0f);

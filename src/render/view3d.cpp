@@ -109,7 +109,7 @@ void frustum_planes(const Mat4& vp, float planes[6][4]) {
     }
 }
 
-// Fast identity check for common course/car transforms.
+// `a` is the identity (as most items' and meshes' transforms are): place() then skips the products.
 inline bool mat4_is_id(const Mat4& a) {
     return a.m[0] == 1.0f && a.m[5] == 1.0f && a.m[10] == 1.0f && a.m[15] == 1.0f &&
            a.m[1] == 0.0f && a.m[2] == 0.0f && a.m[3] == 0.0f && a.m[4] == 0.0f &&
@@ -117,6 +117,7 @@ inline bool mat4_is_id(const Mat4& a) {
            a.m[11] == 0.0f && a.m[12] == 0.0f && a.m[13] == 0.0f && a.m[14] == 0.0f;
 }
 
+// The sphere lies wholly beyond one of the planes (frustum_planes).
 inline bool sphere_outside_frustum(const float planes[6][4], const Vec3& c, float r) {
     const float nr = -(r + 1e-3f);
     for (int k = 0; k < 6; ++k) {
@@ -684,8 +685,10 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // So are the pieces of the triangles GT3 clips at the guard band.
     guard_on_ = opt.guard_near > 0 && upload_clipped(cmd, view, proj, eye, items, opt);
     if (has_depth_reset(items)) ensure_quad();
-    // Fast RGBA8 4x MSAA forward pass for Cinema F8: CinemaPass handles linear HDR lighting + dedicated 3D additive
-    // HDR emissive pass (headlights/taillights/flames/rotors) against aux_depth_, saving 397 MB VRAM & ~0.8-1.1 ms GPU!
+    // With tier3 (lights, materials, shadows, SSGI) the scene is drawn into the usual 8-bit targets, and CinemaPass
+    // lights it in linear HDR and adds the cars' lamps, flames and brake rotors in its own emissive pass. The view's
+    // grade, lenses, glow and depth of field are left out then; the vignette, the dissolve and the trail go over
+    // CinemaPass's picture (hdr_overlay_post). The scene's own HDR targets (hdr_pass, ensure_hdr) are not drawn into.
     const bool cinema_hdr = opt.cinema.tier3 && !opt.transmission && !opt.repeated;
     const bool hdr_pass = false;
     const bool vignette = screen.ok && opt.vignette && !opt.vignette->empty();
@@ -722,6 +725,13 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     const bool glow = !cinema_hdr && opt.glow.on && opt.glow.gain > 0 && opt.glow.samples > 0 && opt.glow.radius > 0 && ensure_quad() &&
                       ensure_dof_texture(glow_, std::max(1, int(float(pw) * glow_k) / 2), std::max(1, int(float(ph) * glow_k) / 4));
     const bool after_pass = lenses || dof || glow;
+    // A glow alone (multisampled, without the lenses or the depth of field) keeps no multisampled picture between the
+    // passes: the scene's samples are resolved into the lenses' copy (free then), the glow's picture is taken from it,
+    // and the second pass lays it back over every sample before the glow and what follows it. Its depth is kept only
+    // when something after the scene tests against it (the late items, the overlay, the rims' mask); with nothing after
+    // the scene the glow is added to the resolved picture alone, one sample and no depth. Storing and loading the
+    // samples cost more than the glow's own work on tile GPUs; the picture is the same but where a pixel's samples
+    // saturate apart.
     const bool reseed = glow && active_msaa && !lenses && !dof && ensure_post(&haze_src_);
     // The spinning rims' mask is drawn over the finished scene's depth (spin_resolve).
     const bool spin_mask = spin_mask_wanted(items);
@@ -895,8 +905,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         SDL_EndGPURenderPass(pass);
     }
     if (opt.cinema.any()) {
-        // Kick off main 3D scene GPU execution immediately so GPU rasterizes in parallel
-        // while CPU encodes CinemaPass (encode_aux, encode_csm, and post-process passes)!
+        // The scene's commands are submitted first: the GPU draws them while CinemaPass's passes are recorded.
         SDL_SubmitGPUCommandBuffer(cmd);
         cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
         if (!cmd) return;
@@ -905,8 +914,8 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
                         items, opt, cycle);
     }
     if (hdr_overlay_post) {
-        // Composite vignette / dissolve / trail directly onto color_ in a single-sample pass (LOAD):
-        // eliminates full-res color_ -> scene_ copy AND 4x MSAA render+resolve pass!
+        // The vignette, the frozen picture and the last one over CinemaPass's picture (color_), in one single-sample
+        // pass (the trail left out under tier2's motion blur, as in the post passes).
         SDL_GPUColorTargetInfo pt{};
         pt.texture = color_;
         pt.load_op = SDL_GPU_LOADOP_LOAD;
@@ -1236,7 +1245,8 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             if (end < first || end > g->vertices.size()) return;
             const Mat4 mvp = view_proj * m.world;
             clip.resize(end - first);
-            outside.assign(end - first, 0xFF); // 0xFF: not transformed yet; bit 6 = outside guard band, bits 0..5 = screen_flags
+            outside.assign(end - first, 0xFF); // 0xFF: not transformed yet; else 0x40 outside the guard band, with bits
+                                               // 0-5 the planes the vertex is beyond (+x, -x, +y, -y, far, near)
             const float m00 = mvp.m[0], m01 = mvp.m[4], m02 = mvp.m[8],  m03 = mvp.m[12];
             const float m10 = mvp.m[1], m11 = mvp.m[5], m12 = mvp.m[9],  m13 = mvp.m[13];
             const float m30 = mvp.m[3], m31 = mvp.m[7], m32 = mvp.m[11], m33 = mvp.m[15];
@@ -1287,8 +1297,8 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     if (a0 >= clip_sz || a1 >= clip_sz || a2 >= clip_sz) continue;
                     vertex(a0), vertex(a1), vertex(a2);
                     const u8 o0 = outside[a0], o1 = outside[a1], o2 = outside[a2];
-                    if (((o0 | o1 | o2) & 0x40) == 0) continue; // all 3 inside guard band
-                    if ((o0 & o1 & o2 & 0x3F) != 0) continue;   // all 3 outside the same screen frustum plane (culled)
+                    if (((o0 | o1 | o2) & 0x40) == 0) continue; // (all inside the guard band: drawn whole)
+                    if ((o0 & o1 & o2 & 0x3F) != 0) continue;   // (all beyond one plane: not seen)
                     // Clipped in the order of their positions (clip_order), the same for every pass
                     // that lists this triangle; the stored order is a rotation of it (even) or not.
                     const float* const pos[3] = {g->vertices[first + abc[0]].pos, g->vertices[first + abc[1]].pos,
@@ -1370,8 +1380,8 @@ void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, c
         fu.params[0] = -1; // no alpha test
         fu.params[1] = 1;  // unlit: texture x vertex colour
         if (hdr_active_ && !frame) {
-            fu.picture[2] = 1.0f / std::max(1.0f, float(d.passes)); // normalize multi-pass additive lamp billboards
-            fu.picture[3] = 3.0f; // streetlamp bulbs / sun disc -> gentle core-only RGBA16F HDR lift!
+            fu.picture[2] = 1.0f / std::max(1.0f, float(d.passes)); // (a lamp drawn in several passes keeps its size)
+            fu.picture[3] = 3.0f; // the HDR target: lamp bulbs and the sun's disc brightened at their cores
         }
         for (float& t : fu.tint) t = 1;
         if (frame) {
@@ -2079,7 +2089,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     // Per-vertex lighting off until a primitive needs it (slot 1 of the vertex uniforms).
     sync_pipeline_cache();
     const Vec3 opt_light_dir = normalize(opt.light_dir);
-    // Precompute default light rows once per encode() instead of 48 float multiplies per primitive!
+    // The lights' directions (and the fills' on flags), once per encode: items without lights of their own take them.
     float def_light_dir[4] = {opt_light_dir.x, opt_light_dir.y, opt_light_dir.z, 0.0f};
     float def_fill_dir[3][4]{};
     for (int k = 0; k < 3; ++k) {
@@ -2345,8 +2355,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         for (int i = 0; i < 4; ++i) fu.uv_region[i] = region ? p.uv_region[i] : 0.0f;
         // region_uv's sampler: its anisotropic taps at most (1: none), 0 when it reads the base level only.
         fu.picture[2] = base_only ? 0.0f : float(ctx_.sampler_anisotropy());
-        // True RGBA16F forward HDR flag: 1 = unclamped + 3D emissive car lamps, 2 = additive car glows (brake rotors, exhaust flames)
-        // (Course streetlamp bulbs & sun disc are already handled via encode_screen with picture[3] = 2.0f!)
+        // The HDR target (hdr_active_): 1 the color unclamped and emissive car lamps lifted above 1, 2 also the cars'
+        // additive glows (brake rotors, exhaust flames) brightened. (encode_screen's lamp bulbs and sun disc: 3.)
         fu.picture[3] = hdr_active_
                             ? ((key.blend == BlendMode::Additive && (v.item->cinema_class == 1 || v.item->cinema_class == 3) && !reflection) ? 2.0f : 1.0f)
                             : 0.0f;
@@ -2446,7 +2456,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     // blend writes its source alpha 0x80): a car's reflection adds in full over what its windows show of
     // the course. Here: before the first scene::kFrameAlpha pass, the alpha 1 and the stencil's full bit set.
     bool alpha_filled = false;
-    auto& glass_drawn = glass_drawn_;
+    auto& glass_drawn = glass_drawn_; // (draw_prim_one's halves 7 and 8)
     glass_drawn.clear();
     // The alpha 1 over the viewport, the colour untouched, with PipelineKey::stencil `stencil` (2: the full bit set;
     // 4: only where the cover bit is set).

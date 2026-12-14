@@ -1,15 +1,15 @@
 #version 450
-// Tier 2A (Upgraded): Zero-Moire Half-Res Ground-Truth Ambient Occlusion (GTAO) using exact 32-bit D32_FLOAT Depth!
-// Eliminates 100% of FP16 depth-quantization staircase moire on curved car bodies and hillsides at 1440p/3K/4K,
-// uses isotropic 2D PCG integer hash (zero IGN diagonal stripes), and halves depth-fetch memory bandwidth.
+// Ambient occlusion (tier2): GTAO at half resolution, 3 directions of 3 steps each way. The depth is 32-bit (FP16
+// depth shows stair-step moire on car bodies and hillsides); the jitter is an integer hash, which leaves no
+// diagonal stripes.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_ao;
 
 layout(set = 2, binding = 0) uniform sampler2D u_dn;    // view normal (xyz)
-layout(set = 2, binding = 1) uniform sampler2D u_depth; // exact 32-bit reversed-Z hardware depth (D32_FLOAT, nearest)
+layout(set = 2, binding = 1) uniform sampler2D u_depth; // half-res linear depth (R32F, nearest)
 
 layout(set = 3, binding = 0) uniform GtaoUniforms {
-    vec4 proj_info; // x: 1/proj[0][0] (tanHalfFovX), y: 1/proj[1][1] (tanHalfFovY), z: radius_m, w: strength
+    vec4 proj_info; // x: 1/proj[0][0] (tan of half the FOV in x), y: 1/proj[1][1] (in y), z: radius (m), w: strength
     vec4 size_info; // x: inv_w, y: inv_h, z: proj[2][2], w: proj[2][3]
 } u;
 
@@ -22,7 +22,7 @@ vec3 reconstruct_view_pos(vec2 uv_norm, float depth) {
     return vec3(ndc.x * u.proj_info.x * depth, ndc.y * u.proj_info.y * depth, -depth);
 }
 
-// Isotropic 2D integer PCG hash (ZERO diagonal stripes or moire frequencies!)
+// An integer (PCG) hash of the pixel: no diagonal stripes or moire.
 float hash21(vec2 p) {
     uvec2 q = uvec2(ivec2(p)) * uvec2(1597334673u, 3812015801u);
     uint n = (q.x ^ q.y) * 1597334673u;
@@ -79,7 +79,7 @@ void main() {
                 float dist = sqrt(dist2);
                 float falloff = clamp(1.0 - dist / (radius_m * 1.25), 0.0, 1.0);
                 falloff *= falloff;
-                // Gentle 0.10 slope bias eliminates any curved-body self-occlusion while keeping crisp tire/crevice contact AO
+                // A 0.10 slope bias: curved bodies do not occlude themselves, tires and crevices still do.
                 float nd = dot(N, diff / dist) - 0.10;
                 if (nd > 0.0) {
                     max_h = max(max_h, nd * falloff);
@@ -90,7 +90,7 @@ void main() {
     }
 
     occ = occ / float(kDirs * 2);
-    // Keep close-range car/curb/wall contact AO punchy while smoothly fading out distant 2D crowd/scenery cutouts
+    // Faded out from 45 m to 145 m, away from the flat crowd and scenery cutouts in the distance.
     float dist_fade = 1.0 - smoothstep(45.0, 145.0, depth);
     float ao = clamp(1.0 - occ * u.proj_info.w * dist_fade, 0.30, 1.0);
     o_ao = vec4(ao, ao, ao, 1.0);

@@ -1,6 +1,6 @@
 #version 450
-// Lightweight 3D HDR Car Emissive Pass (headlights, taillights, brake lights, glowing rotors, exhaust flames).
-// Drawn additively onto hdr_a_ with hardware depth test (GEQUAL) against aux_depth_ — replaces 265 MB RGBA16F 4x MSAA!
+// The cars' emissive light (headlights, taillights, brake lights, brake rotors, exhaust flames), added to hdr_a_
+// with a depth test (GEQUAL) against aux_depth_.
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
@@ -20,14 +20,14 @@ layout(location = 4) out float v_fwd_dot;
 
 void main() {
     vec4 clip = u.mvp * vec4(a_pos, 1.0);
-    // Tiny bias toward camera in reversed-Z so emissive lenses cleanly pass GEQUAL against aux_depth_
+    // A small bias toward the camera (reversed Z) so the lenses pass GEQUAL against their own depth in aux_depth_.
     clip.z += 2.5e-5 * clip.w;
     gl_Position = clip;
     v_world = (u.model * vec4(a_pos, 1.0)).xyz;
     v_normal = mat3(u.normal_mat) * a_normal;
     v_uv = a_uv;
     v_color = a_color;
-    // Car world-space forward direction packed into column 3 of normal_mat (0 = unknown/fallback to full headlight)
+    // The car's world-space forward direction, in column 3 of normal_mat (0: unknown, every lens a headlight).
     vec3 car_fwd = u.normal_mat[3].xyz;
     float fwd_len = length(car_fwd);
     float nlen = length(v_normal);

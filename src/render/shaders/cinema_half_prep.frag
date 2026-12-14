@@ -1,8 +1,9 @@
 #version 450
-// Single-pass Half-Res G-Buffer & Pre-Decoded Velocity Prep (hw x hh, 3 MRTs):
-//   o_dn    (RGBA16F): view_normal.xyz + linear_depth.w (feeds all 6 bilateral blurs + GTAO/SSGI/Shadow)
-//   o_depth (R32F):    exact 32-bit linearized depth (zero FP16 moire, 4x L2 footprint reduction!)
-//   o_vel   (RG16F):   2x2 max-magnitude pre-decoded & car-capped screen velocity (exact TileMax + fast MBlur!)
+// The half-resolution G-buffer (hw x hh) in one pass, three targets:
+//   o_dn    (RGBA16F): xyz the view normal, w the linear depth (the bilateral blurs, GTAO, SSGI, shadows)
+//   o_depth (R32F):    the linear depth, 32-bit (FP16 would show moire)
+//   o_vel   (RG16F):   the largest velocity of the 2x2 pixels, scaled by the shutter and capped (lower on cars),
+//                      for motion blur
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_dn;
 layout(location = 1) out float o_depth;
@@ -13,8 +14,8 @@ layout(set = 2, binding = 1) uniform sampler2D u_vm;    // full-res aux_vm_ (RGB
 layout(set = 2, binding = 2) uniform sampler2D u_depth; // full-res aux_depth_ (D32F, nearest)
 
 layout(set = 3, binding = 0) uniform HalfPrepUBO {
-    vec4 proj_info; // x: proj[2][2], y: proj[2][3], z: shutter_scale, w: max_blur_uv
-    vec4 params;    // x: car_cap, y: full_w, z: full_h, w: do_vel (1 or 0)
+    vec4 proj_info; // x: proj[2][2], y: proj[2][3], z: shutter scale, w: largest blur (UV)
+    vec4 params;    // x: largest blur on cars (UV), y: full_w, z: full_h, w: 1 = write o_vel
 } u;
 
 float linearize_raw(float z) {

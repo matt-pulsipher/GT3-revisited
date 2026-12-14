@@ -1,5 +1,5 @@
 #version 450
-// 3D Toroidal Navier-Stokes Fluid Grid — Pass 4: Velocity Divergence (for Pressure Projection)
+// The spray's fluid grid (tier4), pass 4 of 6: the velocity's divergence, for the pressure projection.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
@@ -40,7 +40,7 @@ void main() {
     vec4 vzp = imageLoad(u_vel, wrap_coord(g + ivec3(0, 0, 1)));
     vec4 vzm = imageLoad(u_vel, wrap_coord(g - ivec3(0, 0, 1)));
 
-    // Solid cells already store car_vel / road_vel -> their normal flux naturally drives bow-wave & rear suction!
+    // Solid cells hold the car's velocity, so the flux through them pushes air ahead of a car and draws it behind.
     vec3 inv2h = 0.5 / u.cell_dt.xyz;
     float div = (vxp.x - vxm.x) * inv2h.x +
                 (vyp.y - vym.y) * inv2h.y +

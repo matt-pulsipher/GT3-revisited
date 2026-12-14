@@ -1,5 +1,5 @@
 #version 450
-// Fullscreen triangle for Cinema Replay post-processing passes (UV (0,0) top-left .. (1,1) bottom-right).
+// A full-screen triangle for the cinema passes (UV (0,0) top left .. (1,1) bottom right).
 layout(location = 0) out vec2 v_uv;
 
 void main() {

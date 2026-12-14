@@ -82,7 +82,10 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     // max u, max v); an axis with max <= min: none (region_uv).
     vec4 uv_region;
     // DrawOptions::picture_scale: the colour c leaves as c + c x picture.x - picture.y (0, 0: as it is).
-    // z: the sampler's anisotropic taps at most (1: none; 0: the base level only), for region_uv.
+    // z: the sampler's anisotropic taps at most (1: none; 0: the base level only), for region_uv;
+    // on the HDR target's lamp billboards (w 3), 1 / the bulb's pass count instead.
+    // w: the HDR target (cinema tier1): 0 off; 1 unclamped color with emissive car lamps; 2 an
+    // additive car glow; 3 a streetlamp bulb or sun billboard.
     vec4 picture;
 } u;
 
@@ -425,7 +428,7 @@ void shade() {
     }
 #endif
     if (u.picture.w > 0.5) {
-        // True RGBA16F Forward HDR pass: unclamped radiance + real 3D-shaped emissive car lamps!
+        // The RGBA16F HDR target: the color unclamped, emissive car lamps lifted above 1.
         c.rgb = max(c.rgb, vec3(0.0));
         float em_str = (u.mat_ambient.w > 0.5) ? max(max(u.mat_emission.r, u.mat_emission.g), u.mat_emission.b) : 0.0;
         if (em_str > 0.15) {
@@ -435,20 +438,20 @@ void shade() {
             float facing = max(dot(n_em, to_cam), 0.0);
             vec3 lens = max(t.rgb * u.mat_emission.rgb, vec3(0.0));
             float is_red = clamp((lens.r - max(lens.g, lens.b)) * 3.0, 0.0, 1.0);
-            // Headlights: intense parabolic beam lobe straight down the optical axis, crisp reflector off-axis
-            // Taillights / brake lights: rich wide-angle ruby HDR glow preserving exact 3D wraparound shape!
+            // Headlights (white lenses): a narrow lobe around the surface normal, brightest head-on.
+            // Tail and brake lights (red lenses): a wider, dimmer lobe. Divided by 1 + u.picture.x.
             float hdr_mul = mix(2.5 + 24.0 * pow(facing, 1.8), 2.2 + 6.5 * pow(facing, 0.8), is_red);
             float inv_scale = 1.0 / max(1.0 + u.picture.x, 1.0);
             c.rgb += pow(lens, vec3(1.5)) * (hdr_mul * inv_scale);
         } else if (u.picture.w > 2.5) {
-            // Screen-space streetlamp / sun glow billboards: preserve warm bulb shape and softly lift ONLY the hot inner core
-            // (normalized by pass count in u.picture.z so close-up multi-pass streetlamps never explode into giant sunballs!)
+            // Streetlamp bulb and sun billboards: only the bright core (above 0.5) is lifted, scaled by
+            // 1 / the pass count (u.picture.z) so a bulb drawn in several additive passes stays its size.
             float mx = max(max(c.r, c.g), c.b);
             float core = smoothstep(0.50, 1.0, mx);
             float inv_passes = u.picture.z > 0.01 ? u.picture.z : 1.0;
             c.rgb *= (1.0 + 1.55 * core * core * inv_passes);
         } else if (u.picture.w > 1.5) {
-            // Small additive car glow meshes (glowing brake rotors, exhaust flames)
+            // Additive car glows (brake rotors, exhaust flames).
             c.rgb *= 6.5;
         }
         if (u.fog_color.w > 0.0) c.rgb = mix(c.rgb, u.fog_color.rgb, fog_amount());

@@ -1,5 +1,5 @@
 #version 450
-// Stage 2: Cascaded Shadow Map (CSM) depth-only vertex shader (light-space orthographic projection).
+// The cars' shadow maps (tier3), depth only: the sun's orthographic projection.
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;

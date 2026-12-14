@@ -1,5 +1,5 @@
 #version 450
-// Depth- and normal-aware separable 9-tap bilateral blur (shared by GTAO and SSR).
+// A separable 7-tap bilateral blur weighted by depth and normal (the shadow mask, GTAO and SSGI).
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_out;
 
@@ -8,7 +8,7 @@ layout(set = 2, binding = 1) uniform sampler2D u_dn; // full-res view normal (xy
 
 layout(set = 3, binding = 0) uniform BilateralUniforms {
     vec4 dir_step;  // xy: step in u_src UV space, zw: uv_scale for u_dn (pw/W, ph/H)
-    vec4 params;    // x: depth_sigma_rel (e.g. 0.08), y: normal_power (e.g. 8.0), z: src_max_u, w: src_max_v
+    vec4 params;    // x: depth sigma relative to depth, y: normal power, z: src_max_u, w: src_max_v
 } u;
 
 void main() {

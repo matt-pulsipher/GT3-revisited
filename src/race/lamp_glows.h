@@ -102,7 +102,8 @@ public:
     void load(SDL_Renderer* r, render::GpuContext* gpu, ByteSpan gtfx, ByteSpan env0, ByteSpan vls0, ByteSpan flare);
     size_t count() const { return count_; }
     void tick(double seconds) { time_ += seconds; }
-    // Enumerates all parsed course lamp world positions, colors, and intensities (for dynamic Cinema lighting).
+    // Every course lamp whose type has a positive intensity: its position, color, intensity and range (the
+    // lights of CinemaOptions' tier3).
     struct WorldLamp {
         render::Vec3 pos;
         std::array<float, 3> rgb{};
@@ -114,7 +115,8 @@ public:
     // Adds the glows over `rect` to `b`, which the view draws before its grade (presentation
     // §L6). `blocked(from, to)`: true if the segment is occluded. `proj`: the view's projection,
     // in whose depth the halos are placed for the view's depth test, as GT3's GS tests
-    // them (null: each halo tested with one ray at its centre).
+    // them (null: each halo tested with one ray at its centre). `skip_stars`: the halos only, without the
+    // stars (or their stand-in sprites).
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
              const render::Frustum& fr, const Blocked& blocked, const render::Mat4* proj = nullptr,
              bool skip_stars = false) const;

@@ -2,10 +2,11 @@
 #ifdef AUX_OPAQUE
 layout(early_fragment_tests) in;
 #endif
-// Cinema Replay 3-MRT Aux G-Buffer fragment shader:
-//   o_dn  (R10G10B10A2_UNORM): view-space unit normal * 0.5 + 0.5
-//   o_vm  (RGBA16F): screen-space velocity in UV space (xy) + roughness (z) + mat_class (w: 0=scenery, 0.5=road, 1=car_paint, 2=car_glass)
-//   o_alb (RGBA8):   surface texture albedo (rgb) + metallic/clearcoat mask (a)
+// The aux G-buffer, three targets:
+//   o_dn  (R10G10B10A2_UNORM): the view-space unit normal * 0.5 + 0.5
+//   o_vm  (RGBA16F): xy the screen-space velocity in UV units, z roughness, w the material class (0 scenery,
+//         0.5 road, 0.85 car matte parts, 1 car paint, 2 car glass)
+//   o_alb (RGBA8): rgb the texture's albedo, a the metallic or clearcoat mask
 layout(location = 0) in vec3 v_view_pos;
 layout(location = 1) in vec3 v_view_normal;
 layout(location = 2) in vec2 v_uv;
@@ -16,10 +17,10 @@ layout(location = 5) in float v_color_a;
 layout(set = 2, binding = 0) uniform sampler2D u_tex;
 
 layout(set = 3, binding = 0) uniform AuxFragUniforms {
-    vec4 params;   // x: alpha_ref (<=0 off), y: roughness, z: mat_class (0=track, 1=car_paint, 2=car_glass), w: has_prev_vp
-    vec4 view_up;  // xyz: world +Y in view space, w: metallic_or_wet (for car: clearcoat/metal; for track: 1=wet, 0=dry)
+    vec4 params;   // x: alpha reference (<= 0: off), y: roughness, z: material class (as o_vm.w), w: 1 = has prev_mvp
+    vec4 view_up;  // xyz: world +Y in view space; w: on cars the clearcoat/metal mask, on scenery 1 = wet road
     vec4 inv_res;  // xy: 1/w, 1/h; zw: 0
-    vec4 mat_diff; // rgb: material diffuse tint (Pat0 car paint color!), w: 1 = use tex.a*v_color_a per-pixel clearcoat mask
+    vec4 mat_diff; // rgb: diffuse tint (the car's paint); w: 1 = clearcoat mask from tex.a * v_color_a
 } u;
 
 layout(location = 0) out vec4 o_dn;
@@ -53,7 +54,7 @@ void main() {
 
     float lin_depth = max(-v_view_pos.z, 0.01);
 
-    // Exact per-pixel screen-space velocity from undivided projective-invariant v_prev_clip (zero fragment mat4!)
+    // The velocity per pixel, from the undivided previous clip position (no matrix in the fragment shader).
     vec2 vel = vec2(0.0);
     if (u.params.w > 0.5 && v_prev_clip.w > 0.05) {
         vec2 cur_uv = gl_FragCoord.xy * u.inv_res.xy;
@@ -66,13 +67,13 @@ void main() {
     float roughness = u.params.y;
     float metal_mask = u.view_up.w;
 
-    // On GT4 car bodies with kFrameAlpha, per-pixel clearcoat reflectivity is authored in tex.a * v_color_a.
-    // PS2 TEST.DATE (DATM=0) skips reflections where alpha == 0x80 (1.0) AND alpha == 0 produces zero reflection:
-    // so both low alpha (< 0.10) AND full 0x80 alpha (> 0.98) are matte plastic/diffuser/vents/plates!
+    // Car bodies with kFrameAlpha keep their reflectivity per pixel in tex.a * v_color_a. The GS's TEST.DATE
+    // (DATM 0) skips the reflection where the frame alpha is 0x80 (1.0), and alpha 0 reflects nothing, so both
+    // (below 0.10 or above 0.98) are matte: plastic, diffusers, vents, plates.
     if (mat_class > 0.75 && mat_class < 1.5 && u.mat_diff.w > 0.5) {
         float gloss = clamp(tex.a * v_color_a, 0.0, 1.0);
         if (gloss < 0.10 || gloss > 0.98) {
-            mat_class = 0.85; // car matte plastic / diffuser / vent / license plate (is_car=true, glossy paint=false!)
+            mat_class = 0.85; // a car's matte part
             roughness = 0.84;
             metal_mask = 0.0;
         } else {
@@ -81,7 +82,7 @@ void main() {
         }
     }
 
-    // Identify flat asphalt road surfaces on track meshes (mat_class == 0 -> 0.5) so only tarmac gets micro-grain normals!
+    // Flat, gray, not green scenery is road (class 0.5): only it gets the road's grain normals.
     if (mat_class < 0.25 && u.params.z < 0.25) {
         float up = dot(n, normalize(u.view_up.xyz));
         float flat_road = smoothstep(0.91, 0.985, up);
@@ -99,7 +100,7 @@ void main() {
     }
 
     vec3 surf_alb = clamp(tex.rgb * u.mat_diff.rgb, vec3(0.0), vec3(1.0));
-    // Pack unit view normal into R10G10B10A2_UNORM (4 B/px vs 8 B/px RGBA16F — half the G-buffer bandwidth!)
+    // R10G10B10A2_UNORM: 4 bytes a pixel, half of RGBA16F.
     o_dn = vec4(n * 0.5 + 0.5, 1.0);
     o_vm = vec4(vel, roughness, mat_class);
     o_alb = vec4(surf_alb, clamp(metal_mask, 0.0, 1.0));

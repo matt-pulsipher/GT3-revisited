@@ -1,21 +1,21 @@
 #version 450
-// Tile-Based NeighborMax Adaptive 8-16 Tap Motorsport Motion Blur
-//   - Replaces fixed 4-corner silhouette probes with exact 1/16-res separable TileMaxH -> TileMaxV -> NeighborMaxVel
-//   - Jittered tile lookup eliminates tile-edge seams; hero car bodies remain razor-crisp (TileBasedPassCar rule)
-//   - Separate onboard (driving) vs. trackside replay shutter caps
+// Motion blur (tier2): 6 to 12 taps along the largest velocity around the pixel (cinema_mblur_tile's neighbor max
+// of 16x16 tiles), weighted by depth so near and far objects blur over each other correctly.
+//   - The tile lookup is jittered, so tile edges leave no seams. Cars blur far less than what they pass.
+//   - On-board cameras use a shorter shutter and a lower cap than replay cameras.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
 layout(set = 2, binding = 0) uniform sampler2D u_color;      // linear HDR scene color (RGBA16F)
-layout(set = 2, binding = 1) uniform sampler2D u_depth;      // full-res exact 32-bit reversed-Z depth (center pixel)
-layout(set = 2, binding = 2) uniform sampler2D u_vm;         // full-res screen velocity + mat_class (center pixel)
-layout(set = 2, binding = 3) uniform sampler2D u_neigh;      // 1/16-res NeighborMax dominant tile velocity (RG16F, nearest)
-layout(set = 2, binding = 4) uniform sampler2D u_half_depth; // half-res L2-resident R32F linear depth (gather taps)
-layout(set = 2, binding = 5) uniform sampler2D u_half_vel;   // half-res L2-resident RG16F pre-decoded vel (gather taps)
+layout(set = 2, binding = 1) uniform sampler2D u_depth;      // full-res reversed-Z depth (center pixel)
+layout(set = 2, binding = 2) uniform sampler2D u_vm;         // full-res velocity, material class (center pixel)
+layout(set = 2, binding = 3) uniform sampler2D u_neigh;      // 1/16-res neighbor-max velocity (RG16F, nearest)
+layout(set = 2, binding = 4) uniform sampler2D u_half_depth; // half-res R32F linear depth (the taps)
+layout(set = 2, binding = 5) uniform sampler2D u_half_vel;   // half-res RG16F decoded velocity (the taps)
 
 layout(set = 3, binding = 0) uniform MblurUniforms {
-    vec4 params;     // x: shutter_scale (dt-normalized), y: max_blur_uv, z: active (1=on), w: inv_w
-    vec4 size_info;  // x: inv_h, y: car_cap, z: proj[2][2], w: proj[2][3]
+    vec4 params;     // x: shutter scale (for the frame time), y: largest blur (UV), z: 1 = on, w: inv_w
+    vec4 size_info;  // x: inv_h, y: largest blur on cars (UV), z: proj[2][2], w: proj[2][3]
     vec4 tile_info;  // x: 1/tw, y: 1/th, z: 0, w: 0
 } u;
 
@@ -36,8 +36,8 @@ float hash21(vec2 p) {
 vec2 decode_vel(vec4 vm, float max_blur) {
     vec2 v = vm.xy * u.params.x;
     bool is_car = (vm.w >= 0.65);
-    // Motorsport panning photography rule: keep moving hero car bodies & liveries razor-crisp
-    // while walls, asphalt, trees, and grandstands carry full dramatic shutter speed blur!
+    // As a camera panning with the cars: car bodies and liveries stay sharp (0.24 of their velocity, capped
+    // lower), walls, road, trees and grandstands get the full blur.
     if (is_car) {
         v *= 0.24;
         float vl = length(v);
@@ -64,7 +64,7 @@ void main() {
     vec2 dom_vel = c_vel;
     float dom_len2 = dot(c_vel, c_vel);
 
-    // Exact 1/16-res NeighborMaxVel silhouette dilation on non-car pixels (jittered lookup prevents tile seams!)
+    // Off the cars: the largest velocity among the neighboring tiles, so a moving edge blurs past its silhouette.
     if (!c_is_car) {
         vec2 tj = vec2(hash21(gl_FragCoord.xy + vec2(17.0, 31.0)),
                        hash21(gl_FragCoord.xy + vec2(53.0, 11.0))) - 0.5;
@@ -87,7 +87,7 @@ void main() {
     float c_len = length(c_vel);
     float cd = linearize_depth(v_uv);
 
-    // Adaptive stratified tap count: 6 taps for subtle motion, up to 12 taps for fast panning/wheels
+    // 6 taps for slight motion, up to 12 for fast pans and wheels.
     int n_taps = clamp(int(ceil((dom_len / px_step) * 0.55)), 6, 12);
     float jitter = hash21(gl_FragCoord.xy);
     float ramp = max((dom_len / float(n_taps)) * 1.75, px_step * 2.5);

@@ -1,6 +1,6 @@
 #version 450
-// 3D Toroidal Navier-Stokes Fluid Grid — Pass 5: Anisotropic 3D Poisson Pressure Jacobi Iteration
-// Enforces Neumann zero-normal-gradient boundary conditions on solid car & road voxels!
+// The spray's fluid grid (tier4), pass 5 of 6: one Jacobi iteration of the pressure's Poisson equation on the
+// grid's unequal cells, with zero pressure gradient (Neumann) into solid cells (cars, ground).
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
@@ -13,7 +13,7 @@ const ivec3 GRID_N = ivec3(128, 24, 128);
 
 layout(set = 2, binding = 0) uniform FluidPassUBO {
     ivec4 org;
-    vec4 cell_dt; // xyz = cell size (0.50, 0.32, 0.50), w = dt (or clear flag if < 0)
+    vec4 cell_dt; // xyz = cell size (0.50, 0.32, 0.50), w = dt (< 0: clear)
 } u;
 
 ivec3 wrap_coord(ivec3 g) {
@@ -27,7 +27,7 @@ void main() {
     ivec3 g = u.org.xyz + lid;
     ivec3 tex = wrap_coord(g);
 
-    // Outer boundary: Dirichlet p = 0 (open atmosphere!)
+    // The outer cells: p = 0 (Dirichlet, open air).
     if (u.cell_dt.w < 0.0 ||
         lid.x == 0 || lid.x == GRID_N.x - 1 ||
         lid.y == 0 || lid.y == GRID_N.y - 1 ||
@@ -52,7 +52,7 @@ void main() {
     ivec3 tzp = wrap_coord(g + ivec3(0, 0, 1));
     ivec3 tzm = wrap_coord(g - ivec3(0, 0, 1));
 
-    // Neumann BC on solid neighbors: substitute pc so dP/dn = 0 at car bodies & road!
+    // A solid neighbor takes this cell's pressure, so dP/dn = 0 at cars and the ground.
     float pxp = (imageLoad(u_vel, txp).w > 0.5) ? pc : imageLoad(u_pres_in, txp).r;
     float pxm = (imageLoad(u_vel, txm).w > 0.5) ? pc : imageLoad(u_pres_in, txm).r;
     float pyp = (imageLoad(u_vel, typ).w > 0.5) ? pc : imageLoad(u_pres_in, typ).r;

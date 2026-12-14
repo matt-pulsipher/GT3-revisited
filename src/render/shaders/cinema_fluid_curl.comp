@@ -1,5 +1,5 @@
 #version 450
-// 3D Toroidal Navier-Stokes Fluid Grid — Pass 2: 3D Vorticity (Curl) Computation
+// The spray's fluid grid (tier4), pass 2 of 6: the vorticity (curl of the velocity).
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 

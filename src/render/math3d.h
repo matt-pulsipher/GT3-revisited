@@ -91,8 +91,8 @@ Mat4 look_at(const Vec3& eye, const Vec3& target, const Vec3& up);
 Mat4 inverse(const Mat4& a);
 Mat4 transpose(const Mat4& a);
 
-// Exact inverse-transpose of the upper-left 3x3 of an affine matrix (cofactor(A) / det(A)).
-// Matches mat3(transpose(inverse(a))) without 4x4 Gauss-Jordan pivoting.
+// The inverse transpose of the upper-left 3x3 of an affine matrix (its cofactors over its determinant), as
+// mat3(transpose(inverse(a))), in a 4x4 without translation. Identity when the 3x3 is singular.
 inline Mat4 normal_matrix_3x3(const Mat4& a) {
     const float a00 = a.m[0], a10 = a.m[1], a20 = a.m[2];
     const float a01 = a.m[4], a11 = a.m[5], a21 = a.m[6];
@@ -117,7 +117,8 @@ inline Mat4 normal_matrix_3x3(const Mat4& a) {
     return r;
 }
 
-// Exact inverse of a 3D affine matrix (bottom row [0, 0, 0, 1]).
+// The inverse of an affine matrix (bottom row 0, 0, 0, 1), without inverse()'s general 4x4 elimination. Identity
+// when its 3x3 is singular.
 inline Mat4 affine_inverse(const Mat4& a) {
     const float a00 = a.m[0], a10 = a.m[1], a20 = a.m[2];
     const float a01 = a.m[4], a11 = a.m[5], a21 = a.m[6];

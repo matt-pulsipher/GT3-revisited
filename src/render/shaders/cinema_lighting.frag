@@ -1,20 +1,20 @@
 #version 450
-// Stages 1 + 2 + 3: Unified Deferred Linear HDR (RGBA16F) PBR Lighting Engine
-//   - Exact 32-bit D32_FLOAT world-position reconstruction (ZERO FP16 stair-stepping!)
-//   - Bilateral-denoised half-res Car Shadow buffer (Focus Pack CSM0 + Distant Pack CSM1),
-//     upsampled with 4-tap depth/normal-aware bilateral weights -> silky smooth even at 5° grazing track angles,
-//     with per-car GT4 baked tree-shade modulation and ZERO scenery-zone popping!
+// Tier3's deferred lighting on the linear HDR scene (RGBA16F): the world position from the 32-bit depth (FP16
+// depth would stair-step), grain normals on the road, the cars' shadows, sun specular on car paint, glass and road
+// with environment reflections, and up to 48 point and spot lights culled per tile.
+// The shadows come from cinema_shadow_eval at half resolution (two cascades, blurred), upsampled here with depth
+// and normal weights, and faded by each car's shade from the course.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_hdr;
 
-layout(set = 2, binding = 0) uniform sampler2D u_scene;  // GT4 resolved 3D color (RGBA16F HDR or RGBA8)
-layout(set = 2, binding = 1) uniform sampler2D u_dn;     // full-res packed view normal (R10G10B10A2_UNORM: n*0.5+0.5)
-layout(set = 2, binding = 2) uniform sampler2D u_vm;     // velocity (xy) + roughness (z) + mat_class (w)
-layout(set = 2, binding = 3) uniform sampler2D u_alb;    // surface albedo (rgb) + metallic/asphalt mask (a)
-layout(set = 2, binding = 4) uniform sampler2D u_shadow; // Bilateral-smoothed half-res Car Shadow (sun_vis, contact, sun_atten)
-layout(set = 2, binding = 5) uniform samplerCube u_env;  // GT4 live per-frame environment cubemap
-layout(set = 2, binding = 6) uniform sampler2D u_depth;       // Exact 32-bit reversed-Z depth (D32_FLOAT, nearest)
-layout(set = 2, binding = 7) uniform usampler2D u_light_mask; // 32x32 tiled 48-light bitmask (RG32_UINT, nearest)
+layout(set = 2, binding = 0) uniform sampler2D u_scene;  // the scene's color (RGBA16F HDR or RGBA8)
+layout(set = 2, binding = 1) uniform sampler2D u_dn;     // full-res view normal (R10G10B10A2_UNORM: n*0.5+0.5)
+layout(set = 2, binding = 2) uniform sampler2D u_vm;     // velocity (xy), roughness (z), material class (w)
+layout(set = 2, binding = 3) uniform sampler2D u_alb;    // albedo (rgb), metallic or road mask (a)
+layout(set = 2, binding = 4) uniform sampler2D u_shadow; // half-res blurred car shadows (sun_vis, contact, sun_atten)
+layout(set = 2, binding = 5) uniform samplerCube u_env;  // the environment cube map, rendered each frame
+layout(set = 2, binding = 6) uniform sampler2D u_depth;       // reversed-Z depth (D32_FLOAT, nearest)
+layout(set = 2, binding = 7) uniform usampler2D u_light_mask; // lights per 32x32 tile, a bit mask (RG32_UINT)
 
 const int kMaxLights = 48;
 
@@ -32,7 +32,7 @@ layout(set = 3, binding = 0) uniform LightingUBO {
     vec4 light_pos[kMaxLights]; // xyz: world pos, w: range (m)
     vec4 light_dir[kMaxLights]; // xyz: world spot aim dir, w: cos_outer (<= -1.5 = point light)
     vec4 light_col[kMaxLights]; // rgb: linear HDR color*intensity, w: cos_inner
-    vec4 car_occ[6];            // xyz: car body world center, w: occluder radius (m) for car-to-car headlight occlusion
+    vec4 car_occ[6];            // xyz: a car's center (world), w: its radius (m), for headlights blocked by cars
     vec4 src_uv_scale;          // xy: pw/cap_w, ph/cap_h, zw: max clamped UV ((pw-0.5)/cap_w, (ph-0.5)/cap_h)
 } u;
 
@@ -48,7 +48,7 @@ float linearize_depth(vec2 uv) {
     return u.proj[3][2] / max(z + u.proj[2][2], 1e-7);
 }
 
-// Isotropic 2D integer PCG hash (ZERO IGN diagonal stripes!)
+// An integer (PCG) hash of the pixel: no diagonal stripes.
 float hash21_pcg(vec2 p) {
     uvec2 q = uvec2(ivec2(p)) * uvec2(1597334673u, 3812015801u);
     uint n = (q.x ^ q.y) * 1597334673u;
@@ -57,7 +57,7 @@ float hash21_pcg(vec2 p) {
     return float(n & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
-// Fast 2D hash & value noise for procedural world-space asphalt micro-grain normals & roughness
+// Hash and value noise for the road's grain normals and roughness, in world space.
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -75,7 +75,7 @@ float vnoise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// Analytical 2D value-noise gradient (1/3 the ALU of finite differences, identical derivative!)
+// The value noise's gradient, analytically (cheaper than finite differences).
 vec2 vnoise_grad(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
@@ -89,7 +89,7 @@ vec2 vnoise_grad(vec2 p) {
     return vec2((b - a) + k * u.y, (c - a) + k * u.x) * du;
 }
 
-// GGX / Trowbridge-Reitz microfacet specular BRDF (supports finite area-light solid-angle widening)
+// GGX (Trowbridge-Reitz) specular, with the roughness widened for lights of finite size.
 float d_ggx_alpha(float ndh, float a) {
     float a2 = max(a * a, 1e-5);
     float d = (ndh * ndh) * (a2 - 1.0) + 1.0;
@@ -120,8 +120,8 @@ vec3 cook_torrance_spec_area(vec3 N, vec3 V, vec3 L, float rough, vec3 f0, float
     vec3 H = normalize(V + L);
     float ndh = max(dot(N, H), 0.0);
     float vdh = max(dot(V, H), 0.0);
-    // Finite sphere/disc area-light roughness widening (Karis 2013):
-    // widens GGX alpha by lamp angular radius (R / 2d) so close headlights reflect as glossy discs, not aliasing points!
+    // Alpha widened by the light's angular radius (R / 2d), so a close headlight reflects as a disc, not an
+    // aliasing point.
     float a = rough * rough;
     float a_area = (light_radius > 0.0) ? clamp(a + light_radius / max(2.0 * dist, 0.35), a, 1.0) : a;
     float D = d_ggx_alpha(ndh, a_area);
@@ -135,8 +135,8 @@ vec3 cook_torrance_spec(vec3 N, vec3 V, vec3 L, float rough, vec3 f0) {
     return cook_torrance_spec_area(N, V, L, rough, f0, 0.0, 1.0, unused_F);
 }
 
-// 4-tap depth- and normal-aware bilateral upsample from half-res smoothed shadow buffer to full-res!
-// Stops crisply at car/bumper/tire silhouettes while keeping grazing-angle road shadows buttery smooth.
+// The half-res shadows upsampled with 4 taps weighted by depth and normal: the shadow stops at the edges of cars
+// and tires and stays smooth on the road at grazing angles.
 vec3 sample_shadow_upsample(vec2 uv, float cd, vec3 cn) {
     vec2 hstep = u.sh_info.xy;
     vec2 st = uv / max(hstep, vec2(1e-5)) - 0.5;
@@ -164,15 +164,16 @@ vec3 sample_shadow_upsample(vec2 uv, float cd, vec3 cn) {
 
 void main() {
     vec4 base_raw = texture(u_scene, min(v_uv * u.src_uv_scale.xy, u.src_uv_scale.zw));
-    // Undo GS floor(c*255)/255 half-LSB downward bias on non-zero RGBA8 pixels so midtones match unclamped HDR exactly!
+    // Half a step added back to non-zero RGBA8 pixels (the 8-bit target rounds down), so mid tones match the HDR
+    // target.
     vec3 base_adj = base_raw.rgb + step(vec3(0.002), base_raw.rgb) * (0.5 / 255.0);
     vec3 base_lin = srgb_to_lin(clamp(base_adj, vec3(0.0), vec3(1.0))) + max(base_raw.rgb - vec3(1.0), vec3(0.0));
     vec4 dn = texture(u_dn, v_uv);
     vec4 vm = texture(u_vm, v_uv);
     vec4 alb_tex = texture(u_alb, v_uv);
 
-    // Smooth HDR highlight core expansion ONLY for night-track 8-bit scenery/sky streetlamps & neon signs
-    // (mat_class < 0.25). Never boost cars (already handled by true 3D cinema_emissive) or road surfaces!
+    // At night, the bright cores of streetlamps and neon signs in the scenery and sky (class < 0.25) lifted above 1.
+    // Not cars (cinema_emissive lights their lamps) and not the road.
     if (u.flags.x > 0.5 && u.sun_dir_world.w > 0.5 && vm.w < 0.25) {
         float mx = max(max(base_raw.r, base_raw.g), base_raw.b);
         if (mx > 0.68) {
@@ -192,7 +193,7 @@ void main() {
 
     vec3 hdr = base_lin;
 
-    // Sky pixels (depth >= 3500)
+    // Sky pixels (depth >= 3500): by day, the sun's glow around it.
     if (depth <= 0.05 || depth >= 3500.0) {
         if (u.flags.w > 0.5 && u.sun_dir_world.w < 0.5) {
             float sun_dot = max(dot(view_ray, sun_v), 0.0);
@@ -218,7 +219,7 @@ void main() {
     bool is_car_glass = (mat_class >= 1.5);
     bool is_car       = (mat_class >= 0.65);
 
-    // 1. Procedural World-Space Isotropic Asphalt Micro-Grain Normals & Roughness (Stage 1)
+    // 1. The road's grain: normals and roughness from world-space noise, faded out by 140 m.
     if (u.flags.x > 0.5 && is_road && depth < 140.0) {
         float dist_fade = 1.0 - smoothstep(35.0, 140.0, depth);
         const mat2 rot1 = mat2( 0.80, -0.60,  0.60,  0.80);
@@ -234,10 +235,8 @@ void main() {
         rough = clamp(rough + (macro - 0.5) * 0.14 * dist_fade, 0.20, 0.86);
     }
 
-    // 2. Stage 2: Physically Shaded, Bilateral-Smoothed Car Shadows (Silky even at 5° flat track angles!)
-    //    - Evaluated at half-res + 9x9 depth/normal-aware separable bilateral blur + 4-tap bilateral upsample
-    //    - Modulated smoothly by GT4's per-car baked tree-shade factor (no fake sun shadows inside tree shade!)
-    //    - Zero scenery-CSM popping (GT4's smooth baked course lightmap shades cars cleanly under trees/bridges)
+    // 2. The cars' shadows. A car in the course's shade (under trees or a roof) casts almost none: the course's own
+    //    lighting already shades it there. The shadow is lit by the sky, cooler than the sun.
     float sun_vis = 1.0;
     if (u.flags.y > 0.5 && u.proj_info.w > 0.01 && depth < 320.0) {
         float ndl_sun = dot(N_world, sun_w);
@@ -248,7 +247,7 @@ void main() {
             float sun_atten = sh.b;
 
             float raw_sh = smoothstep(0.01, 0.92, 1.0 - sun_vis);
-            // Smoothly extinguish directional sun shadows inside complete tunnel / heavy roof shade (GT4 undercar AO stays planted)
+            // In full shade (tunnels, roofs) the sun's shadow fades to 0.08.
             float tree_fade = mix(0.08, 1.0, smoothstep(0.05, 0.85, sun_atten));
             float in_shadow = raw_sh * smoothstep(0.02, 0.20, ndl_sun) * tree_fade;
 
@@ -266,8 +265,8 @@ void main() {
                 vec3 sky_chroma = hemi_light / hemi_l;
                 vec3 cool_shift = mix(vec3(1.0), clamp(sky_chroma / max(sun_chroma, vec3(0.55)), vec3(0.72), vec3(1.24)), 0.52);
 
-                // Linear-calibrated shadow depth (gamma 2.2) so cast shadow core matches GT4 Original's rich
-                // sRGB substance while maintaining a wide, velvety cool sky-lit penumbra!
+                // How dark the shadow is, in linear light, so its core matches the course's own shadows; the
+                // rest is the sky's light.
                 float direct_share = clamp(u.proj_info.w, 0.56, 0.82);
                 float indirect_gain = (1.0 - direct_share) * mix(0.34, 0.78, sky_open);
 
@@ -282,24 +281,23 @@ void main() {
         }
     }
 
-    // 3. Stage 1: Energy-Conserving Dual-Layer Clearcoat + Live env_cube IBL
-    //    GT4's forward pass already shades base diffuse + environment reflections; keep deferred sun specular
-    //    physically bounded (finite solar disc + macro surface roughness floor, achromatic dielectric clearcoat)
-    //    so bright sunlit liveries (e.g. lime-green / silver LMP wings) get crisp photographic highlights, never neon glow!
+    // 3. The sun's specular and environment reflections. The scene already holds the diffuse light and the
+    //    game's own reflections, so this adds only a bounded highlight (a sun disc of finite size, a roughness
+    //    floor, a colorless clearcoat): bright liveries get a crisp glint, not a glow.
     if (u.flags.x > 0.5) {
         float ndv = clamp(dot(N_world, V_world), 0.0, 1.0);
         if (is_car_paint) {
             float coat_w = clamp(alb_tex.a, 0.18, 1.0);
-            // Finite solar disc angular radius (~0.0047 rad) + deferred curvature roughness floor (0.11) prevents
-            // 1000-nit delta-spike explosions on flat car roofs/wings while preserving tight crisp sun glints.
+            // The sun as a disc (radius 0.014) and a roughness floor of 0.11: no extreme spikes on flat roofs and
+            // wings, the glint stays tight.
             vec3 F_coat_sun;
             vec3 spec_coat = cook_torrance_spec_area(N_world, V_world, sun_w, 0.11, vec3(0.042), 0.014, 1.0, F_coat_sun) * coat_w;
             vec3 under_sun = vec3(1.0) - F_coat_sun * coat_w;
-            // Subtle metallic flake sheen beneath dielectric clearcoat (low chromatic F0 so painted panels stay paint, not LEDs)
+            // A faint metallic sheen under the clearcoat (F0 only 30% toward the albedo, so the paint stays paint).
             vec3 f0_paint = mix(vec3(0.04), albedo, 0.30);
             vec3 spec_base = cook_torrance_spec(N_world, V_world, sun_w, max(rough, 0.34), f0_paint);
             vec3 sun_spec = (under_sun * spec_base * 0.22 + spec_coat * 0.55) * u.sun_color.rgb * (u.proj_info.z * sun_vis);
-            // Soft energy ceiling on deferred sun glint (prevents raw GGX peak from flooding optical glare)
+            // The glint rolls off above 1.8, so a GGX peak does not flood the bloom.
             float s_lum = dot(sun_spec, vec3(0.2126, 0.7152, 0.0722));
             if (s_lum > 1.8) {
                 sun_spec *= (1.8 + 1.4 * log2(1.0 + (s_lum - 1.8) * 0.35)) / max(s_lum, 1e-5);
@@ -309,7 +307,7 @@ void main() {
             if (u.sun_color.w > 0.5) {
                 vec3 R = reflect(-V_world, N_world);
                 vec3 env_col = srgb_to_lin(texture(u_env, R).rgb);
-                // Night: lift 8-bit neon/streetlamp reflections in cubemap; Day: keep sky reflections natural & restrained.
+                // Bright texels in the cube lifted: strongly at night (neon, streetlamps), a little by day.
                 float env_lum = max(max(env_col.r, env_col.g), env_col.b);
                 float lift_k = (u.sun_dir_world.w > 0.5) ? 2.6 : 0.65;
                 float hdr_lift = 1.0 + lift_k * pow(smoothstep(0.72, 1.0, env_lum), 2.2);
@@ -331,11 +329,11 @@ void main() {
         }
     }
 
-    // 4. Stage 3: Up to 48 Real-Time Dynamic 3D Point & Spot Lights
-    //    - Dual-layer energy-conserving automotive clearcoat + colored metallic basecoat
-    //    - Finite area-light headlight/lamp radius widening (glossy twin circular headlight discs on car ahead!)
-    //    - Decoupled near-field specular vs. road diffuse attenuation + asymmetric low-beam vertical cut-off
-    //    - Car-to-car bounding-sphere occlusion stops trailing headlights bleeding through intermediate cars!
+    // 4. Up to 48 point and spot lights (those in this pixel's tile):
+    //    - car paint: clearcoat over a colored metallic base
+    //    - lamps of finite size, so headlights reflect on the car ahead as discs
+    //    - diffuse and specular attenuated apart near the light; a low-beam cut-off above the headlight's axis
+    //    - headlights blocked by the cars between the light and the surface
     int n_lights = int(u.sky_color.w + 0.5);
     int n_cars_occ = int(u.sh_info.z + 0.5);
     if (u.flags.z > 0.5 && n_lights > 0) {
@@ -372,7 +370,7 @@ void main() {
             float cos_outer = u.light_dir[i].w;
             bool is_headlight = (cos_outer > 0.4);
 
-            // Decouple road diffuse near-padding (prevents 2-4m dry asphalt whiteout) from crisp near-field car specular!
+            // The diffuse is padded near the light (the road 2-4 m ahead does not wash out); the specular less.
             float near_pad_diff = is_headlight ? 3.2 : 1.5;
             float att_diff = (win * win) / (d2 + near_pad_diff);
             float att_spec = is_headlight ? min((win * win) / (d2 + 0.55), 2.2) : att_diff;
@@ -383,7 +381,7 @@ void main() {
                 float cos_ang = dot(-L, bdir);
                 float spot = smoothstep(cos_outer, u.light_col[i].w, cos_ang);
                 if (spot <= 0.001) continue;
-                // Asymmetric low-beam headlight vertical cut-off: bright on road/diffuser/bumper, sharply cut above hood line!
+                // Low beam: lit below the headlight's axis, cut off above it.
                 if (is_headlight) {
                     float up_excess = (-L.y) - bdir.y;
                     spot *= (1.0 - smoothstep(0.08, 0.34, up_excess));
@@ -392,14 +390,14 @@ void main() {
                 spot_mult = spot;
             }
 
-            // Car-to-car bounding-sphere occlusion for directional headlights (stops Car C shining through Car B onto Car A!)
+            // A headlight blocked by another car (its bounding sphere) between the light and the surface.
             float occ = 1.0;
             if (is_headlight && n_cars_occ > 0 && d > 3.2) {
                 for (int c = 0; c < 6; ++c) {
                     if (c >= n_cars_occ) break;
                     vec3 oc = u.car_occ[c].xyz - world_pos;
                     float t = dot(oc, L);
-                    // Strictly between receiver and emitter -> never self-occludes emitting or receiving car!
+                    // Only between them, 1.35 m from each end, so neither the lit car nor the lighting one blocks.
                     if (t > 1.35 && t < d - 1.35) {
                         float perp2 = dot(oc, oc) - t * t;
                         float r_out = u.car_occ[c].w;
@@ -416,7 +414,7 @@ void main() {
             float m = spot_mult * occ;
             vec3 rad_diff = u.light_col[i].rgb * (att_diff * m);
             vec3 rad_spec = u.light_col[i].rgb * (att_spec * m);
-            // Physical lamp emitting radius (m): headlights 0.14m, brake/tail 0.10m, overhead streetlamps 0.28m
+            // The lamp's radius (m): headlights 0.14, other spots 0.10, point lights (streetlamps) 0.28.
             float light_r = is_headlight ? 0.14 : ((cos_outer > -1.5) ? 0.10 : 0.28);
 
             vec3 diff = diff_albedo * (ndl / kPi);
@@ -437,7 +435,7 @@ void main() {
                 vec3 s_road = cook_torrance_spec_area(N_world, V_world, L, rough, vec3(0.035), light_r, d, unused_F);
                 dyn_acc += (diff + s_road * road_spec_w) * rad_diff;
             } else {
-                // Matte plastic diffusers, barriers, walls, tires
+                // Matte: car trim, tires, barriers, walls.
                 vec3 s_matte = cook_torrance_spec(N_world, V_world, L, max(rough, 0.65), vec3(0.025));
                 dyn_acc += (diff + s_matte * 0.22) * rad_diff;
             }

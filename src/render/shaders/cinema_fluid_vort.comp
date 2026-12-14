@@ -1,5 +1,5 @@
 #version 450
-// 3D Toroidal Navier-Stokes Fluid Grid — Pass 3: Vorticity Confinement (keeps swirling eddies crisp & boiling!)
+// The spray's fluid grid (tier4), pass 3 of 6: vorticity confinement, which keeps the eddies from smoothing out.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
@@ -48,10 +48,10 @@ void main() {
     if (eta_len > 1e-4) {
         vec3 N = eta / eta_len;
         vec3 omega = imageLoad(u_curl, tex).xyz;
-        // Strength tuned for energetic boiling turbulent eddies & wake roll-up without energy blow-up
+        // Strong enough for lively eddies and wake roll-up, not so strong that the energy grows without bound.
         const float eps = 2.35;
         vec3 f_vc = eps * u.cell_dt.x * cross(N, omega);
-        // Clamp confinement impulse per step for unconditional stability
+        // The force is capped per step, for stability.
         float flen = length(f_vc);
         if (flen > 42.0) f_vc *= (42.0 / flen);
         vel += f_vc * clamp(u.cell_dt.w, 0.001, 0.04);

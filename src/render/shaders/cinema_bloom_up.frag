@@ -1,6 +1,6 @@
 #version 450
-// Progressive Optical Bloom Upsample: 9-Tap B-Spline Tent Upsample with per-mip Fraunhofer wavelength dispersion (weight_r/g/b).
-// Longer red wavelengths diffract wider (outer mips carry warmer fringe) while inner mips stay tight and neutral-crisp.
+// Bloom upsample: a 9-tap tent over the coarser mip, weighted per channel per mip (rgb_weight) so the outer mips
+// spread warmer and the inner ones stay neutral.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
@@ -8,8 +8,8 @@ layout(set = 2, binding = 0) uniform sampler2D u_lower;  // coarser mip (9-tap t
 layout(set = 2, binding = 1) uniform sampler2D u_higher; // finer mip at this resolution
 
 layout(set = 3, binding = 0) uniform BloomUpUniforms {
-    vec4 texel;      // xy: 1/lower_w, 1/lower_h; z: scatter weight; w: 1 = additive HDR pyramid (F8), 0 = convex mix (F6 solo)
-    vec4 rgb_weight; // xyz: per-mip Fraunhofer wavelength dispersion weight (R, G, B); w: unused
+    vec4 texel;      // xy: 1/lower_w, 1/lower_h; z: scatter weight; w: 1 = added (tier3), 0 = mixed
+    vec4 rgb_weight; // xyz: this mip's weight per channel; w: unused
 } u;
 
 void main() {
@@ -29,10 +29,10 @@ void main() {
     vec3 hi = texture(u_higher, v_uv).rgb;
     vec3 disp = u.rgb_weight.rgb;
     if (u.texel.w > 0.5) {
-        // Additive Fraunhofer multi-band diffraction pyramid
+        // Tier3: the coarser mips added.
         o_color = vec4(hi + up * (disp * u.texel.z), 1.0);
     } else {
-        // F6 solo convex blend with subtle wavelength dispersion
+        // Without tier3: mixed in.
         o_color = vec4(mix(hi, up * disp, u.texel.z), 1.0);
     }
 }

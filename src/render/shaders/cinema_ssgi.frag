@@ -1,12 +1,13 @@
 #version 450
-// Stage 4A (Upgraded): Half-Res Screen-Space Global Illumination (SSGI) using exact 32-bit D32_FLOAT Depth & PCG Hash.
+// Tier3's SSGI: indirect light from the lit scene at half resolution, 4 directions of 3 steps each, from the
+// 32-bit linear depth, jittered by an integer (PCG) hash.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_gi;
 
-layout(set = 2, binding = 0) uniform sampler2D u_hdr;   // lit linear HDR scene (RGBA16F)
+layout(set = 2, binding = 0) uniform sampler2D u_hdr;   // the lit linear HDR scene at half resolution (RGBA16F)
 layout(set = 2, binding = 1) uniform sampler2D u_dn;    // view normal (xyz)
 layout(set = 2, binding = 2) uniform sampler2D u_alb;   // surface albedo (rgb)
-layout(set = 2, binding = 3) uniform sampler2D u_depth; // exact 32-bit reversed-Z depth (D32_FLOAT, nearest)
+layout(set = 2, binding = 3) uniform sampler2D u_depth; // half-res linear depth (R32F, nearest)
 
 layout(set = 3, binding = 0) uniform SsgiUBO {
     vec4 proj_info; // x: tan_x, y: tan_y, z: radius_m (5.0), w: strength (0.45)

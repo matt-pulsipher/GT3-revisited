@@ -101,7 +101,7 @@ struct PipelineKey {
     bool depth_bias = false;
     // The colour target is GpuContext::accum_format() (View3D's accumulation pass).
     bool accum = false;
-    // The colour target is RGBA16F linear/extended HDR (View3D forward HDR pass for Cinema Tier 3).
+    // The color target is kHdrFormat (RGBA16F, linear, past 1.0): View3D's HDR scene targets.
     bool hdr = false;
     // Half of each pixel's samples (DrawItem::half_samples): model.frag's HALF_SAMPLES variant.
     bool half_samples = false;

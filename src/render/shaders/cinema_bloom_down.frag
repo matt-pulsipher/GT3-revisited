@@ -1,13 +1,14 @@
 #version 450
-// Progressive Optical Bloom Downsample: 13-tap downsample with log-domain firefly compression & Karis option.
+// Bloom downsample: a 13-tap downsample; the first pass also thresholds, compresses fireflies in the log domain
+// and, without tier3, weights its taps by a Karis average.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
 layout(set = 2, binding = 0) uniform sampler2D u_src;
 
 layout(set = 3, binding = 0) uniform BloomDownUniforms {
-    vec4 texel;  // xy: src texel size (1/src_w, 1/src_h), z: is_hdr_input (1 = linear HDR), w: preserve_hdr_energy (1 = F8 HDR, no Karis crush!)
-    vec4 params; // x: pass_index (0 = prefilter pass), y: threshold, z: knee, w: ldr_hdr_boost
+    vec4 texel;  // xy: src texel size (1/src_w, 1/src_h), z: 1 = linear HDR input, w: 1 = no Karis average (tier3)
+    vec4 params; // x: pass index (0: the prefilter pass), y: threshold, z: knee, w: lift for bright lights below 1
 } u;
 
 vec3 srgb_to_lin(vec3 c) {
@@ -19,12 +20,11 @@ vec3 prefilter(vec3 col) {
     vec3 hdr = lin;
     if (u.params.w > 0.001) {
         float lum = max(max(lin.r, lin.g), lin.b);
-        // Only lift bright 0.76..1.05 scene lights (neon signs/streetlamps/windows); true HDR lamps (>1.1) already have real radiance!
+        // Lifts lights a little below 1 (neon signs, streetlamps, windows); HDR lamps above 1.1 are left alone.
         float extra = smoothstep(0.76, 1.0, min(lum, 1.0)) * (1.0 - smoothstep(1.1, 2.2, lum));
         hdr = lin * (1.0 + u.params.w * extra * extra);
     }
-    // Log-domain outlier dampener:
-    // preserves hue and linear glare up to 6.0 while smoothly rolling off extreme specular spikes so car panels never halo like neon
+    // Luminance above 6 rolls off logarithmically, hue kept, so specular spikes on car panels do not halo.
     float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
     if (luma > 6.0) {
         float comp = 6.0 + 4.5 * log2(1.0 + (luma - 6.0) * 0.16);
@@ -53,8 +53,8 @@ void main() {
     vec2 uv = v_uv;
     vec2 t = u.texel.xy;
 
-    // Pass 0 (4K -> 1080p, 75% of total bloom pixels): 5 overlapping hardware bilinear 2x2 boxes cover the
-    // full 4x4 Jimenez footprint with 2.6x fewer fetches & prefilter evaluations!
+    // Pass 0 (from the full-size scene): 5 bilinear taps cover the 4x4 footprint with fewer fetches and
+    // prefilter evaluations than 13.
     if (u.params.x < 0.5) {
         vec3 g0 = sample_src(uv);
         vec3 g1 = sample_src(uv + vec2(-1.0, -1.0) * t);

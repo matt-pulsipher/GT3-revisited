@@ -1,15 +1,17 @@
 #version 450
-// Zero-Moire 5-Pass Half-Res Signed-CoC Optical Bokeh DoF
-//   pass_mode == 0: Half-res 2x2 anti-aliased prefilter + signed CoC pack -> dof_src_ (RGBA16F)
-//   pass_mode == 3: Horizontal separable near-field CoC dilation -> dof_coc_tmp_ (R16F)
-//   pass_mode == 4: Vertical separable near-field CoC dilation -> dof_coc_ (R16F)
-//   pass_mode == 1: Half-res 20-32 tap PCG-hashed two-layer circular bokeh gather + subtle optical chromatic fringe -> dof_out_
-//   pass_mode == 2: Full-res 9-tap tent bokeh reconstruction over razor-sharp native full-res in-focus pixels
+// Depth of field (tier2), at half resolution with a signed circle of confusion (negative: nearer than the focus).
+// In the order the passes run:
+//   pass_mode 0: the 2x2 prefilter, color and signed CoC -> dof_src_ (RGBA16F)
+//   pass_mode 3: the near CoC dilated horizontally -> dof_coc_tmp_ (R16F)
+//   pass_mode 4: and vertically -> dof_coc_ (R16F)
+//   pass_mode 1: the bokeh gather, 16 or 24 hashed taps in two layers (near and far), a slight color fringe on
+//                bright out-of-focus taps -> dof_out_
+//   pass_mode 2: a 3x3 tent of dof_out_ blended over the full-size scene; pixels in focus are left as they are
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
 layout(set = 2, binding = 0) uniform sampler2D u_color; // full-res linear HDR scene color (RGBA16F)
-layout(set = 2, binding = 1) uniform sampler2D u_depth; // full-res exact 32-bit reversed-Z depth (D32_FLOAT, nearest)
+layout(set = 2, binding = 1) uniform sampler2D u_depth; // full-res reversed-Z depth (D32_FLOAT, nearest)
 layout(set = 2, binding = 2) uniform sampler2D u_dof;   // half-res prefiltered (pass 1/3) or gathered bokeh (pass 2)
 layout(set = 2, binding = 3) uniform sampler2D u_coc;   // half-res dilated near-field CoC (pass 4/1/2, R16F)
 
@@ -47,7 +49,7 @@ float hash21(vec2 p) {
 void main() {
     float mode = u.size_info.w;
 
-    // PASS 0: Half-res prefilter (1 hardware bilinear fetch of cur_hdr + hardware textureGather for exact 2x2 CoC!)
+    // Pass 0: one bilinear fetch of the color, a textureGather of the 2x2 depths for their CoCs.
     if (mode < 0.5) {
         vec3 avg_c = min(texture(u_color, v_uv).rgb, vec3(32.0));
         vec4 gz = textureGather(u_depth, clamp(v_uv, vec2(0.0005), vec2(0.9995)), 0);
@@ -67,7 +69,7 @@ void main() {
         return;
     }
 
-    // PASS 3: Horizontal separable near-field CoC dilation + soft Gaussian envelope
+    // Pass 3: the near CoC dilated horizontally, with a soft Gaussian envelope.
     if (mode > 2.5 && mode < 3.5) {
         float step_x = (u.lens.z * u.size_info.x) / 4.0;
         float max_near = 0.0;
@@ -89,7 +91,7 @@ void main() {
         return;
     }
 
-    // PASS 4: Vertical separable near-field CoC dilation + soft Gaussian envelope
+    // Pass 4: and vertically.
     if (mode > 3.5) {
         float step_y = u.lens.z / 4.0;
         float max_near = 0.0;
@@ -111,15 +113,15 @@ void main() {
         return;
     }
 
-    // PASS 2: Exact 4-tap bilinear tent bokeh composite hardware-blended directly onto cur_hdr (zero 4K ping-pong!)
+    // Pass 2: blended straight onto the full-size HDR scene (no copy of it).
     if (mode > 1.5) {
         if (u.size_info.y < 0.5) discard;
-        // Fast early-out for in-focus pixels: check full-res CoC + dilated near-field CoC BEFORE 4-tap gather!
+        // In focus (the full-size CoC and the dilated near CoC both small): nothing to blend.
         float full_coc = abs(signed_coc(linearize_depth(v_uv)));
         float near_dil = texture(u_coc, v_uv).r;
         if (full_coc <= 0.0007 && near_dil <= 0.0005) discard;
 
-        // Exact 3x3 tent filter [1 2 1; 2 4 2; 1 2 1]/16 via 4 bilinear taps at (+/-0.5, +/-0.5) half-res texels!
+        // The 3x3 tent [1 2 1; 2 4 2; 1 2 1] / 16 as 4 bilinear taps at (+/-0.5, +/-0.5) half-res texels.
         vec2 h = u.texel.zw * 0.5;
         vec4 b = (texture(u_dof, clamp(v_uv + vec2(-h.x, -h.y), vec2(0.001), vec2(0.999))) +
                   texture(u_dof, clamp(v_uv + vec2( h.x, -h.y), vec2(0.001), vec2(0.999))) +
@@ -132,12 +134,12 @@ void main() {
         return;
     }
 
-    // PASS 1: Half-res 20-32 tap isotropic PCG-hashed two-layer circular bokeh gather + subtle optical chromatic fringe
+    // Pass 1: the bokeh gather.
     vec4 center = texture(u_dof, v_uv);
     float c_scoc = center.a;
     float c_abs = abs(c_scoc);
 
-    // Exact separable-dilated near-field CoC (replaces coarse 8-tap radial probe — zero blind spots!)
+    // The largest near CoC around this pixel (passes 3 and 4).
     float max_near_coc = max(-c_scoc, texture(u_coc, v_uv).r);
 
     float gather_coc = max(c_abs, max_near_coc);
@@ -151,7 +153,7 @@ void main() {
     const float kGolden = 2.39996323;
     int n_taps = (gather_coc > u.lens.z * 0.45) ? 24 : 16;
 
-    // Subtle telephoto optical axial/lateral bokeh chromatic aberration
+    // A slight chromatic aberration, growing with the CoC.
     float ca_amt = smoothstep(0.0025, u.lens.z, gather_coc) * 0.032;
 
     vec3 bg_acc = (c_scoc >= 0.0) ? center.rgb : vec3(0.0);
@@ -173,7 +175,7 @@ void main() {
         float tap_dist = r * gather_coc;
 
         float lum = max(max(sc.r, sc.g), sc.b);
-        // Apply subtle chromatic bokeh edge dispersion on bright out-of-focus specular discs (lights, chrome glints)
+        // On the edges of bright discs (lights, chrome glints): red and blue taken a little farther out and in.
         if (ca_amt > 0.004 && lum > 1.15 && r > 0.48) {
             float cr = texture(u_dof, clamp(v_uv + off * (1.0 + ca_amt), vec2(0.001), vec2(0.999))).r;
             float cb = texture(u_dof, clamp(v_uv + off * (1.0 - ca_amt), vec2(0.001), vec2(0.999))).b;

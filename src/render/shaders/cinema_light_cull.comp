@@ -1,7 +1,7 @@
 #version 450
-// 32x32 Tiled Dynamic Light Culling Compute Shader (48 lights -> uvec2 bitmask per tile in <0.02 ms!).
-// Workgroup 16x16 covers 16x16 half-res pixels = exact 32x32 full-res screen tile!
-// Conservative view-space tile AABB vs. light sphere test -> 100.00% pixel-identical to brute-force loop!
+// Light culling for tier3's lights: for each 32x32-pixel tile of the screen, a 64-bit mask (uvec2) of the 48 lights
+// that may reach it. A 16x16 workgroup covers one tile at half resolution. Each light's sphere is tested against
+// the tile's view-space box, widened a little, so no light that reaches a pixel is left out.
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform sampler2D u_half_depth; // hw x hh R32F linear depth
@@ -47,13 +47,13 @@ void main() {
     if (s_min_z <= s_max_z && int(lid) < n_lights) {
         float min_z = uintBitsToFloat(s_min_z);
         float max_z = uintBitsToFloat(s_max_z);
-        // Conservative depth margin for half-res vs full-res edge pixels
+        // A depth margin for full-res pixels the half-res depth misses at edges.
         min_z = max(0.05, min_z * 0.96 - 0.15);
         max_z = max_z * 1.04 + 0.15;
 
         float pw = u.tile_info.y;
         float ph = u.tile_info.z;
-        // Tile NDC bounds (expand by 1 pixel margin for safety)
+        // The tile's bounds, one pixel wider on each side.
         float u0 = clamp((float(gl_WorkGroupID.x * 32u) - 1.0) / pw, 0.0, 1.0);
         float u1 = clamp((float((gl_WorkGroupID.x + 1u) * 32u) + 1.0) / pw, 0.0, 1.0);
         float v0 = clamp((float(gl_WorkGroupID.y * 32u) - 1.0) / ph, 0.0, 1.0);
@@ -61,7 +61,7 @@ void main() {
 
         float nx0 = u0 * 2.0 - 1.0;
         float nx1 = u1 * 2.0 - 1.0;
-        // View Y is flipped relative to UV v (v=0 -> ndc_y=+1, v=1 -> ndc_y=-1)
+        // NDC y runs opposite to v (v 0: y +1, v 1: y -1).
         float ny0 = 1.0 - v1 * 2.0;
         float ny1 = 1.0 - v0 * 2.0;
 

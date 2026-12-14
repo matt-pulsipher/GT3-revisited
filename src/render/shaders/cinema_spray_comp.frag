@@ -1,17 +1,17 @@
 #version 450
-// Energy-Conserving Full-Res Weighted Blended OIT Composite for 131,072 GPU Fluid Particles.
-// Directly hardware-blends onto cur_hdr (src_color = ONE, dst_color = SRC_ALPHA, src_alpha = ZERO, dst_alpha = ONE):
-//   dst.rgb = (avg_rad * opacity) * 1.0 + dst.rgb * T
-// Eliminates full-res 4K cur_hdr read + alt_hdr ping-pong and discards transparent pixels!
+// The spray's weighted blended OIT composite (tier4), blended onto the full-size HDR scene in place
+// (src_color ONE, dst_color SRC_ALPHA, src_alpha ZERO, dst_alpha ONE):
+//   dst.rgb = avg_rad * opacity + dst.rgb * T
+// Pixels with no spray are discarded.
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
-layout(set = 2, binding = 0) uniform sampler2D u_accum;  // half-res RGBA16F weighted particle radiance + weight
-layout(set = 2, binding = 1) uniform sampler2D u_reveal; // half-res RGBA8 exact transmittance T = prod(1 - alpha)
+layout(set = 2, binding = 0) uniform sampler2D u_accum;  // RGBA16F weighted radiance and weight
+layout(set = 2, binding = 1) uniform sampler2D u_reveal; // RGBA8 transmittance T = prod(1 - alpha)
 
 layout(set = 3, binding = 0) uniform SprayCompUBO {
-    vec4 params; // x = active (1/0), yzw = unused
+    vec4 params; // x = 1: on, yzw = unused
 } u;
 
 void main() {

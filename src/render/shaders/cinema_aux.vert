@@ -1,6 +1,7 @@
 #version 450
-// Cinema Replay Aux G-Buffer vertex shader: outputs view-space position/normal + prev world position + vertex alpha
-// (per-pixel velocity is projected in the fragment shader so large road quads crossing prev_w = 0 NEVER seam!).
+// The aux G-buffer's vertex shader: the view-space position and normal, the previous frame's clip position and the
+// vertex alpha. The fragment shader divides the previous clip position per pixel, so a large road quad that crosses
+// prev w = 0 shows no seam in its velocity.
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
@@ -8,10 +9,10 @@ layout(location = 3) in vec4 a_color;
 
 layout(set = 1, binding = 0) uniform AuxVertUniforms {
     mat4 cur_mvp;
-    mat4 prev_mvp;   // prev_vp * prev_world (projective-invariant: exact even across near-plane clipping!)
+    mat4 prev_mvp;   // prev_vp * prev_world
     mat4 mv;
     mat4 normal_mv;  // upper 3x3: view-space normal matrix
-    vec4 params;     // x: far_clip (0=none), y: near_clip (e.g. 0.85 on player's own car in roof cam), z: mat_class, w: 0
+    vec4 params;     // x: far clip (0: none), y: near clip (0.85 on the player's own car), z: 1 on cars, w: 0
 } u;
 
 layout(location = 0) out vec3 v_view_pos;

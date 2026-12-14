@@ -1,8 +1,8 @@
 #version 450
-// GPU-Resident 262,144-Particle Fluid Renderer — Fragment Pass with Full-Res Soft Depth + Weighted Blended OIT!
-//   Attachment 0 (RGBA16F, blend ONE / ONE):                o_accum  = vec4(radiance * w_alpha, w_alpha)
-//   Attachment 1 (RGBA8,   blend ZERO / ONE_MINUS_SRC_ALPHA): o_reveal = vec4(alpha) -> exact T = prod(1 - alpha)
-// Zero sorting artifacts, zero popping, exact Beer-Lambert energy conservation!
+// The spray's mist, dust, snow powder and smoke (tier4): soft particles into weighted blended OIT targets at half
+// resolution or less, with no sorting:
+//   target 0 (RGBA16F, blend ONE / ONE):                  o_accum  = vec4(radiance * w_alpha, w_alpha)
+//   target 1 (RGBA8,   blend ZERO / ONE_MINUS_SRC_ALPHA): o_reveal = vec4(alpha), so T = prod(1 - alpha)
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) in vec4 v_radiance; // rgb = lit HDR radiance, a = particle alpha
@@ -11,14 +11,14 @@ layout(location = 2) in vec4 v_meta;     // x = ndc_z (reversed-Z), y = soft_dep
 layout(location = 0) out vec4 o_accum;
 layout(location = 1) out vec4 o_reveal;
 
-layout(set = 2, binding = 0) uniform sampler2D u_depth; // full-res reversed-Z D32_FLOAT
+layout(set = 2, binding = 0) uniform sampler2D u_depth; // half-res linear depth (proj_info.z 1) or reversed-Z
 
 layout(set = 3, binding = 0) uniform SprayFragUBO {
     vec4 inv_res;   // xy = 1 / (w, h), z = near_plane (m), w = 0
-    vec4 proj_info; // x = proj[2][2], y = proj[3][2] (for exact linear depth from reversed-Z), zw = 0
+    vec4 proj_info; // x = proj[2][2], y = proj[3][2], z = 1: u_depth is linear, w = 0
 } u;
 
-// Exact linear eye-space depth from reversed-Z NDC depth (matching GT4's View3D projection!)
+// The linear eye-space depth from a reversed-Z NDC depth (View3D's projection).
 float linear_depth(float z_ndc) {
     if (z_ndc <= 1e-7) return 10000.0;
     return u.proj_info.y / max(z_ndc + u.proj_info.x, 1e-7);
@@ -28,7 +28,7 @@ void main() {
     float r2 = dot(v_uv, v_uv);
     if (r2 >= 1.0) discard;
 
-    // Depth occlusion + smooth soft-particle contact feathering (L2-resident linear half-depth for mist, exact D32F for droplets)
+    // Hidden behind the scene, and faded where it nears the scene's surface (soft particles).
     vec2 screen_uv = gl_FragCoord.xy * u.inv_res.xy;
     float part_z = v_meta.x;
     float d_part = linear_depth(part_z);
@@ -38,7 +38,7 @@ void main() {
         if (d_part > d_scene + 0.06) discard;
     } else {
         float scene_z = texture(u_depth, screen_uv).r;
-        // Reversed-Z: larger z is CLOSER to camera! If particle is behind opaque geometry, discard!
+        // Reversed Z: larger z is nearer; behind the scene, discarded.
         if (part_z < scene_z - 1e-6) discard;
         d_scene = linear_depth(scene_z);
     }
@@ -51,11 +51,11 @@ void main() {
     float shape = 1.0;
     float cloud_shade = 1.0;
     if (!is_mist) {
-        // Crisp glossy elliptical water droplet / velocity streak with sharp bright core!
+        // A drop or streak with a bright core.
         float e = exp(-r2 * 4.2);
         shape = smoothstep(1.0, 0.0, r2) * (0.45 + 0.55 * e);
     } else {
-        // Fast organic billowy cauliflower cloud texture + subtle top-lit 3D self-shading (zero atan()!)
+        // A billowing puff, its shape varied per particle, lit a little brighter on top.
         float ph = v_meta.w * 6.283185;
         vec2 sc = vec2(cos(ph), sin(ph));
         vec2 p2 = v_uv * 2.4 + sc * 1.7;
@@ -65,10 +65,10 @@ void main() {
         float d = clamp(r2 * wisp, 0.0, 1.0);
         float w = 1.0 - d;
         float base_k = w * w * w;
-        // Stronger billowy sculpting on rally dust (kind 6) and snow powder (kind 4)
+        // More billow on dust (kind 6) and snow powder (kind 4).
         float tex_amt = (kind == 6.0 || kind == 4.0) ? 0.55 : 0.22;
         shape = base_k * mix(1.0, 0.55 + 0.90 * billow, tex_amt);
-        // Sculpted 3D cloud volume lighting: sunlit top/billow crests vs shadowed underside (lighter on multiple-scattering snow!)
+        // Lit tops and crests, darker undersides; less contrast on snow.
         float hemi = clamp(v_uv.y * 0.5 + 0.5, 0.0, 1.0);
         cloud_shade = (kind == 6.0)
                           ? (0.76 + 0.34 * hemi + 0.16 * (billow - 0.5))
@@ -80,7 +80,7 @@ void main() {
     float a = clamp(v_radiance.a * shape * soft_fade, 0.0, 0.85);
     if (a < 0.001) discard;
 
-    // Safe FP16-bounded Weighted Blended OIT weight (prevents RGBA16F overflow even with thousands of stacked dust motes!)
+    // The OIT weight, bounded so thousands of stacked puffs do not overflow RGBA16F.
     float depth_w = clamp(1.0 / (0.65 + 0.04 * d_part), 0.15, 1.55);
     float w_a = a * depth_w * (is_mist ? 1.0 : 2.0);
 

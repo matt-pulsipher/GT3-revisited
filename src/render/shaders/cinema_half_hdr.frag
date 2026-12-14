@@ -1,5 +1,5 @@
 #version 450
-// Fast 1-tap hardware-bilinear half-res HDR downsample (feeds both SSGI and DoF Pass 0, 4x L2 cache win!)
+// The HDR scene at half resolution in one bilinear tap, capped at 32, for SSGI.
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_hdr;
 

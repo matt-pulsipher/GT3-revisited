@@ -1,18 +1,16 @@
 #version 450
-// Dual-Stage Physiological Auto-Exposure
-//   - Single 16x16 compute workgroup (< 0.005 ms, zero CPU readback)
-//   - Multi-reference photometry: blends center-weighted HDR framebuffer log-luminance with course sky/sun reference
-//     so night tracks remain authentically dark and bright daylight remains sunlit, while tunnels/underpasses/forest
-//     shade adapt smoothly.
-//   - Dual adaptation: slow asymmetric long-term receptor adaptation (tau_light=16s, tau_dark=40s) bounds fast
-//     short-term pupil/neural gain (tau_light=0.55s, tau_dark=1.35s, +/-1.25 EV).
+// Auto exposure for the tone mapping (tier1): one 16x16 workgroup meters the HDR scene and keeps its state in a
+// 1x1 image that cinema_composite reads, with no read back to the CPU. The metered log luminance is mixed with the
+// course's reference EV (from its sun, ambient and sky colors), so night courses stay dark and day courses bright
+// while tunnels and shade adapt. A slow adaptation (16 s brightening, 40 s darkening) bounds a fast one (0.45 s
+// brightening, 0.85 s darkening, within 1.5 EV of the slow one).
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform sampler2D u_hdr;
-layout(set = 1, binding = 0, rgba32f) uniform image2D u_state; // 1x1 persistent: (long_ev, short_ev, gain, initialized)
+layout(set = 1, binding = 0, rgba32f) uniform image2D u_state; // 1x1, kept: (long_ev, short_ev, gain, initialized)
 
 layout(set = 2, binding = 0) uniform AutoExpUniforms {
-    vec4 params; // x: dt (seconds), y: ref_ev (course global sky/sun photometric EV), z: reset (1=snap), w: night_flag (1=night)
+    vec4 params; // x: dt (seconds), y: the course's reference EV, z: 1 = reset, w: 1 = night course
 } u;
 
 shared float s_log[256];
@@ -22,7 +20,7 @@ void main() {
     uint tid = gl_LocalInvocationIndex;
     vec2 uv = (vec2(gl_LocalInvocationID.xy) + vec2(0.5)) / 16.0;
 
-    // Motorsport center-weighted metering (focus on road & cars ahead, down-weight extreme sky/HUD corners)
+    // Center-weighted metering: the road and cars ahead count most, the sky and the corners least.
     vec2 d = (uv - vec2(0.5, 0.56)) * vec2(1.4, 1.7);
     float w = exp(-dot(d, d) * 1.15);
 
@@ -35,7 +33,7 @@ void main() {
     barrier();
 
     if (tid == 0u) {
-        // First pass: weighted mean EV
+        // The weighted mean EV.
         float sum_ev = 0.0;
         float sum_w = 0.0;
         for (uint i = 0u; i < 256u; ++i) {
@@ -44,7 +42,7 @@ void main() {
         }
         float mean_ev = sum_ev / max(sum_w, 1e-5);
 
-        // Second pass: outlier rejection (reject extreme sun/headlight hotspots > +3.2 EV or black borders < -4.0 EV)
+        // Again without the outliers: over 3.2 EV above the mean (sun, headlights) or 4 EV below it (black borders).
         float trim_ev = 0.0;
         float trim_w = 0.0;
         for (uint i = 0u; i < 256u; ++i) {
@@ -56,7 +54,7 @@ void main() {
         }
         float fb_ev = (trim_w > 1e-4) ? (trim_ev / trim_w) : mean_ev;
 
-        // Multi-reference photometry: mix view-local framebuffer EV with course global sky/sun reference
+        // The target: 35% of the way from the metered EV to the course's reference.
         float ref_ev = u.params.y;
         float target_ev = mix(fb_ev, ref_ev, 0.35);
 
@@ -71,12 +69,12 @@ void main() {
                 short_ev = st.y;
                 float dt = clamp(u.params.x, 1.0 / 240.0, 0.1);
 
-                // Long-term receptor sensitivity adaptation (light-adapts faster than dark-adapts)
+                // Slow adaptation, held within -2.2..+1.4 EV of the reference.
                 float tau_long = (target_ev > long_ev) ? 16.0 : 40.0;
                 float a_long = 1.0 - exp(-dt / tau_long);
                 long_ev = clamp(mix(long_ev, target_ev, a_long), ref_ev - 2.2, ref_ev + 1.4);
 
-                // Short-term pupil + neural gain adaptation, bounded by long-term receptor state (+/- 1.5 EV)
+                // Fast adaptation, held within 1.5 EV of the slow one.
                 float clamped_target = clamp(target_ev, long_ev - 1.5, long_ev + 1.5);
                 float tau_short = (clamped_target > short_ev) ? 0.45 : 0.85;
                 float a_short = 1.0 - exp(-dt / tau_short);
@@ -84,11 +82,8 @@ void main() {
             }
         }
 
-        // Physiological exposure compensation relative to course reference:
-        //   - Well-exposed open track -> delta ~ 0 -> gain ~ 1.00 (faithful to GT4's authored look)
-        //   - Dark tunnel / heavy shade -> short_ev drops below ref_ev -> smooth pupil lift up to +0.75 EV (~1.68x)
-        //   - Blinding sun exit -> short_ev rises above ref_ev -> gentle compression down to -0.35 EV (~0.78x)
-        //   - Night courses: gentler lift cap (+0.25 EV) so night stays authentically dark
+        // The gain, from the fast EV against the reference: about 1 on an evenly lit open track, up to +0.75 EV
+        // (1.68x) in a tunnel or deep shade (+0.25 EV on night courses), down to -0.35 EV (0.78x) in bright sun.
         float max_lift = (u.params.w > 0.5) ? 0.25 : 0.75;
         float delta_ev = clamp((ref_ev - short_ev) * 0.58, -0.35, max_lift);
         float gain = exp2(delta_ev);

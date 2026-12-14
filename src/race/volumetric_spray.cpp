@@ -107,12 +107,12 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
 
     float eff_int = (k.opacity >= 0.01f) ? std::clamp(intensity, 0.0f, 1.0f) : 0.0f;
     if (is_wet && k.opacity >= 0.01f && car_spd > 4.5f) {
-        // Real speed-coupled wet water pickup (slow hairpins still emit clean bow-wave splash!)
+        // On a wet road the tires pick up water with speed alone, from 4.5 m/s (rear wheels more than front).
         const float spd_f = std::clamp((car_spd - 4.5f) / 42.0f, 0.0f, 1.0f);
         eff_int = std::max(eff_int, spd_f * (is_rear ? 1.0f : 0.62f));
     }
 
-    // Suspension compression (+travel) -> realistic vertical load modulation during cornering/braking/acceleration!
+    // The wheel's load from its suspension travel (more when compressed); the car's sides' sums give its load_bias.
     const float load_factor = std::clamp(1.0f + susp_travel * 4.5f, 0.45f, 1.65f);
     if (side_sign < 0.0f) c.left_load += load_factor;
     else c.right_load += load_factor;
@@ -152,7 +152,7 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
     auto s2l = [](float c) { return std::pow(std::clamp(c, 0.0f, 1.0f), 2.2f); };
     const float lin_shade = std::clamp(s2l(shade), 0.30f, 1.0f);
     if (is_wet) {
-        // Keep wet spray neutral silver-overcast matching Tsukuba Wet's approved look
+        // Wet spray stays a light, nearly neutral gray whatever the course's color.
         ws.data.rgb[0] = s2l(std::clamp(k.rgb[0] * 0.35f + 0.60f, 0.78f, 0.96f)) * lin_shade;
         ws.data.rgb[1] = s2l(std::clamp(k.rgb[1] * 0.35f + 0.61f, 0.80f, 0.97f)) * lin_shade;
         ws.data.rgb[2] = s2l(std::clamp(k.rgb[2] * 0.35f + 0.63f, 0.83f, 1.00f)) * lin_shade;
@@ -161,7 +161,7 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
         ws.data.rgb[1] = s2l(std::clamp(k.rgb[1] * 0.40f + 0.59f, 0.92f, 1.00f)) * (0.72f + 0.28f * lin_shade);
         ws.data.rgb[2] = s2l(std::clamp(k.rgb[2] * 0.40f + 0.60f, 0.94f, 1.00f)) * (0.72f + 0.28f * lin_shade);
     } else if (is_dirt) {
-        // Convert GT4's authored sRGB dirt/dust color cleanly to linear HDR (preserves warm ochre/terracotta hue!)
+        // Dirt and dust keep the course's color, made linear.
         for (int j = 0; j < 3; ++j) ws.data.rgb[j] = s2l(k.rgb[j]) * lin_shade;
     } else {
         for (int j = 0; j < 3; ++j) ws.data.rgb[j] = s2l(std::clamp(k.rgb[j] * 0.88f + 0.12f, 0.55f, 0.96f)) * lin_shade;

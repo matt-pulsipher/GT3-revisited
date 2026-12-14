@@ -1,10 +1,9 @@
 #pragma once
 
-// Cinema Tier 3 Fluid-Grid & GPU-Particle Spray Telemetry Collector:
-//   Parses GT4's Env0 surface spray palette and packages moving car OBB obstacles + real WheelState telemetry
-//   (spin_rate, slip_speed, slip_angle, steer, suspension load, tire_radius, sub-tick wheel path) into a compact
-//   CinemaFluidFrame for the GPU 3D Toroidal Navier-Stokes Fluid Solver + 262,144 GPU Particle Engine!
-// Zero CPU particle loops; Original mode keeps GT4's untouched TyreSmoke intact for live F8 A/B comparison.
+// The volumetric spray's input (CinemaOptions::tier4): the course's spray colors and opacities per surface class,
+// from its Env0, and each physics tick the cars as moving boxes and their wheels (contact and its path since the last
+// tick, spin, slip, slip angle, suspension travel, tire radius, surface), gathered into the CinemaFluidFrame that
+// CinemaPass's fluid grid and GPU particles take. The particles live on the GPU only.
 
 #include "base/bytes.h"
 #include "render/cinema_pass.h"
@@ -23,25 +22,25 @@ public:
     bool loaded() const { return loaded_; }
     void clear();
 
-    // Call once per physics tick before set_car() / set_wheel().
+    // Once per physics tick, before set_car() and set_wheel().
     void begin_step();
 
-    // Records a car's moving OBB solid obstacle + aero wake frame.
+    // A car's box (an obstacle the fluid flows around) and its velocity, which drives its wake.
     void set_car(size_t car_idx, const render::Vec3& center, const render::Vec3& velocity,
                  const render::Vec3& right, const render::Vec3& up, const render::Vec3& forward,
                  const render::Vec3& half_extents, float ground_y);
 
-    // Records a wheel's real contact, spin, slip, steer, and suspension load for fluid tire-jet & GPU particle spawning.
+    // A wheel's contact, spin, slip and suspension travel, from which the grid's tire jets and the particles start.
     void set_wheel(size_t car_idx, int wheel_idx, const render::Vec3& contact, const render::Vec3& car_vel,
                    const render::Vec3& wheel_fwd, const render::Vec3& wheel_right, float tire_radius,
                    float spin_speed, float slip_speed, float slip_angle, float susp_travel,
                    int surface_index, float intensity, float road_light);
 
-    // Advances accumulated simulation time (consumed on next build_frame() so GPU fluid ticks lock to physics!).
+    // Adds `dt` to the time the next build_frame() hands over (at most 0.04 s), so the fluid steps with the physics.
     void end_step(double dt);
 
-    // Builds the compact CinemaFluidFrame for the 8 nearest active cars around `focus_pos`.
-    // Consumes pending physics dt (0 when paused or on an intermediate 120Hz display frame).
+    // The CinemaFluidFrame of the CinemaFluidFrame::kMaxCars active cars nearest `focus_pos`. Its sim_dt is the time
+    // end_step added since the last call: 0 when paused or on a display frame without a physics tick.
     void build_frame(const render::Vec3& focus_pos, bool has_focus, render::CinemaFluidFrame& out);
 
 private:
