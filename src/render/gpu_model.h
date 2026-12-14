@@ -88,6 +88,27 @@ public:
         u32 width = 0, height = 0;
     };
 
+    // A model made ready for the GPU off its thread (prepare): its buffers' contents and its textures' levels, so that
+    // GpuModel(ctx, Prepared) only creates and fills the GPU's buffers and textures (a showroom car's mip levels, made
+    // on the thread that draws, held a phone's frame for tens of ms).
+    struct Prepared {
+        std::vector<scene::Vertex> vertices;
+        std::vector<u32> indices; // (none when index16)
+        std::vector<u16> indices16;
+        bool index16 = false;
+        std::vector<MeshInfo> meshes;
+        std::vector<scene::Texture> textures; // the model's (the texels shared)
+        std::vector<PreparedTexture> levels;  // parallel to `textures`; width 0: one not uploaded
+    };
+    // Any thread: of `ctx` only its settings are read (compressed_format()). `wireframe`: as the constructor's.
+    static Prepared prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe = false);
+    // `in_steps`: nothing sent yet; step() sends it a piece at a time (the buffers, then a texture a step: creating a
+    // texture costs a submit of its own on Vulkan, a millisecond or more on a phone), and the model is drawn only once
+    // step() has said it is done. Otherwise it is all sent here.
+    GpuModel(GpuContext& ctx, Prepared prepared, bool in_steps = false);
+    // One piece of an `in_steps` model's upload; true once it is all sent (and for any other model).
+    bool step();
+
     const std::vector<MeshInfo>& meshes() const { return meshes_; }
     // The meshes of GTM1 node `node` (MeshInfo::node) as indices into meshes(), in model order
     // (DrawItem::nodes); empty when it has none.
@@ -147,6 +168,9 @@ private:
     // While the upload is left for DeferredUploads::run(): gone with the model, so a model destroyed before
     // run() is skipped.
     std::shared_ptr<char> pending_;
+    // An `in_steps` upload under way.
+    struct Steps;
+    std::unique_ptr<Steps> steps_;
 };
 
 } // namespace gt3r::render
