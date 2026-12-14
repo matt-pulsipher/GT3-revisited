@@ -310,12 +310,12 @@ Other fields (front / rear pairs) [spec]:
 | 0x1B5 | u8 | cars in the race including the player (6 races, 2 rally, 1 tests) [spec] |
 | 0x1C4 / 0x1C8 / 0x1CC | u8 min, u8 s, u16 ms | license **gold / silver / bronze** target times [spec] |
 | 0x1D0 | u16 | always 0 |
-| 0x1D2 | u8 | special requirement: 9 = dirt tyres required [spec] |
+| 0x1D2 | u8 | special requirement: 9 = dirt tyres required [spec]; the entry check's only tire rule (gt_mode §8.3). On the US, PAL and NTSC-J discs the 24 rally races on dirt courses (surface 2) have 9 and every other record 0, the 6 rally races on surface-1 courses included [data] |
 | 0x1D3 | u8 | trophy / result-screen class: arcade 1–4, GT 5 beginner, 6 amateur, 7 professional and endurance, 8 rally [spec] |
 | 0x1D4 | 6 × u16 | prize for places 1st–6th in units of 100 Cr (×100 again in Japanese, region notes) [spec; Sunday Cup stores 10/9/8/7/6/5 → 1,000 Cr for 1st, the retail payout; Seattle 100 Miles 1500 → 150,000 Cr] |
 | 0x1E0 | u8 | 4 on professional / endurance / long amateur events [unknown] |
 | 0x1E2 | u16 | championship bonus, units of 100 Cr [spec] |
-| 0x1E4 | u8 | time limit in minutes (the 2-hour endurance races) [spec] |
+| 0x1E4 | u8 | time limit in minutes (the 2-hour endurance races) [spec]: `Erome2h_n_0001` and `Etrialmt2h_n_0001` 120, both with 0 laps at +0x199; every other record 0, on the US, PAL and NTSC-J discs [data] |
 | 0x1E5 | u8 | league: 1 beginner, 2 amateur, 3 professional, 0 other [spec] |
 | 0x1E6 | s16 | flying-start distance: metres before the start line (license tests, negative) [spec; race workstream] |
 | 0x1E8 | u64 | race mode label (`RACE_MODE_SINGLE`, ...) [data] |

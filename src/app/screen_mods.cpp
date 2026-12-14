@@ -763,6 +763,7 @@ private:
         count(mod.cars.size(), " car", " cars");
         count(mod.makers.size(), " maker", " makers");
         count(mod.wheels.size(), " wheel", " wheels");
+        count(mod.events.size(), " event", " events");
         count(mod.texture_count(), " texture", " textures");
         count(mod.liveries.size(), " paint or livery", " paints and liveries");
         line((what.empty() ? std::string("Nothing to load") : what) + "   priority " + std::to_string(mod.priority) +
@@ -780,7 +781,52 @@ private:
             y += 5;
             render_wheels(app, ui, mod, x, w, y, bottom);
         }
+        if (!mod.events.empty()) {
+            y += 5;
+            render_events(app, ui, mod, x, w, y, bottom);
+        }
         ui.button(lay_.remove, "Remove", false, pressed(Target::Remove));
+    }
+
+    // The mod's GT Mode events (mods/<id>/events/*.ini): each with its races, or why it is not in the game, and under it what
+    // of its file this game leaves out or changes.
+    void render_events(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y, float bottom) {
+        if (!cars_loaded_) {
+            cars_loaded_ = true;
+            db_ok_ = db_.load(*app.vfs());
+        }
+        if (y + Ui::kChar > bottom) return;
+        ui.text(x, y, mod.active() ? "Events" : "Events (the mod is off)", colors::kText);
+        y += 12;
+        for (const std::string& file : mod.events) {
+            if (y + Ui::kChar > bottom) break;
+            const std::string base = file.substr(file.find_last_of('/') + 1);
+            std::string err;
+            for (const std::string& e : db_.mod_car_errors())
+                if (e.rfind(file + ": ", 0) == 0) err = e.substr(file.size() + 2);
+            const data::ModEvent* ev = nullptr;
+            for (const data::ModEvent& e : db_.mod_events())
+                if (e.def.file == file) ev = &e;
+            std::string text = base;
+            Color c = colors::kDim;
+            if (db_ok_ && ev) {
+                const size_t n = ev->races.size();
+                text = ev->def.title + ": " + (ev->def.championship ? "championship, " : "") + std::to_string(n) + (n == 1 ? " race" : " races");
+                c = colors::kGood;
+            } else if (db_ok_ && !err.empty()) {
+                text = base + ": " + err, c = colors::kBad;
+            } else if (db_ok_ && mod.active()) {
+                text = base + ": replaced by another mod";
+            }
+            ui.text(x + 8, y, Ui::clip(text, w - 8), c);
+            y += 11;
+            if (db_ok_)
+                for (const std::string& wn : db_.mod_car_warnings()) {
+                    if (wn.rfind(file + ": ", 0) != 0 || y + Ui::kChar > bottom) continue;
+                    ui.text(x + 16, y, Ui::clip(wn.substr(file.size() + 2), w - 16), colors::kAccent);
+                    y += 11;
+                }
+        }
     }
 
     // The mod's cars (mods/<id>/cars/*.ini): what loaded, and why the others did not. The

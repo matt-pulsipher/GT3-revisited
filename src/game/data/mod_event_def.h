@@ -67,6 +67,30 @@ struct ModEventRace {
     int place = 0;
 };
 
+// The entry limits and time limits a file sets, as the files write them, for every game that reads this format
+// (docs/MODDING.md "Adding events"). A game writes the ones its race records hold (mod_event_limits_held) and
+// leaves the rest out with a warning; GT3's records hold the dirt-tire rule and a time limit of up to 255 minutes.
+//   [entry] tires = any | standard | sports | dirt | snow
+//                                                     (0 any tires, 1 standard tires, 2 standard or sports, 3 dirt, 4 snow;
+//                                                      no key: -1, the game's own rule for the course)
+//           years = 1970-1979 | -1979 | 1990-       (the model years allowed; 0 = open)
+//           min_power = <PS>                          (in steps of 10)
+//           max_weight = <kg>                         (in steps of 10)
+//           max_length = <mm>                         (in steps of 100)
+//           country = japan | usa | uk | italy | france | germany | europe  (1 .. 7)
+//   [raceN] time_limit = <minutes>                    (the race runs until the time is over; its laps are not used)
+struct ModEventLimits {
+    int tires = -1; // -1: no key; 0: `tires = any`, written back as such (a game may give the two different meanings)
+    int year_from = 0, year_to = 0, min_power = 0, max_weight = 0, max_length = 0, country = 0;
+    std::vector<int> time_limits; // by race, minutes (0 or missing: the race runs its laps)
+    int time_limit(size_t race) const { return race < time_limits.size() ? time_limits[race] : 0; }
+    bool any_entry() const { return tires > 0 || year_from || year_to || min_power || max_weight || max_length || country; }
+};
+constexpr int kModEventMaxTimeLimit = 1440; // minutes a file may set (a 24-hour race)
+constexpr int kModEventTireDirt = 3;        // ModEventLimits::tires
+extern const char* const kModEventTires[5];     // "any", "standard", "sports", "dirt", "snow"
+extern const char* const kModEventCountries[8]; // "any", "japan", "usa", "uk", "italy", "france", "germany", "europe"
+
 // A prize car: a car label and its paint (a carcolor id, -1 = a random paint).
 struct ModEventPrize {
     std::string car;
@@ -108,6 +132,8 @@ struct ModEventDef {
     int aspiration = 0; // 0 any, 1 NA, 2 turbo
     int car_class = 0;  // 0 any, 1 race or rally cars, 2 tuned cars, 3 stock production cars
     std::vector<std::string> allowed; // only these cars (car labels); empty = any
+    // [entry] tires .. country and each [raceN] time_limit, as the file sets them (ModEventLimits).
+    ModEventLimits limits;
 
     // [field] the opponents of every race without its own lineup, and of a championship
     std::vector<ModEventCar> field;

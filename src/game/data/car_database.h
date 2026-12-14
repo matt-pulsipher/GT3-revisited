@@ -486,8 +486,9 @@ public:
     // Problems found while loading mod cars (one line each, naming the file).
     const std::vector<std::string>& mod_car_errors() const { return mod_car_errors_; }
     void add_mod_car_error(std::string e) { mod_car_errors_.push_back(std::move(e)); }
-    // Things a loaded mod car shows differently than its author may expect (one line each, naming the file): textures
-    // of its body the game draws white (gltf.h glb_image_warnings).
+    // Things a mod car or event shows differently than its author may expect (one line each, naming the file): textures
+    // of a car's body the game draws white (gltf.h glb_image_warnings); what an event leaves out or changes
+    // (mod_events.h load_mod_event_files).
     const std::vector<std::string>& mod_car_warnings() const { return mod_car_warnings_; }
     void add_mod_car_warning(std::string w) { mod_car_warnings_.push_back(std::move(w)); }
 
