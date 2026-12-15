@@ -246,6 +246,8 @@ public:
     SDL_GPUTextureFormat accum_format() const { return accum_format_; }
     static constexpr SDL_GPUTextureFormat kHdrFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     bool hdr_supported() const;
+    // Fused post-grade fragment shader for SDL_GPURenderState (View3D::present).
+    SDL_GPUShader* present_grade_shader() const { return fs_present_grade_; }
     // The optional lighting, post-processing and spray passes (render/cinema_pass.h) can run: a device that takes
     // SPIR-V (Vulkan) or MSL (Metal) shaders, not OpenGL ES.
     bool cinema_supported() const;
@@ -338,6 +340,8 @@ private:
     enum class Stage : u8 {
         Vertex,
         ClippedVertex,
+        FastVertex,
+        DepthVertex,
         Fragment,
         PlainFragment,
         OpaqueFragment,
@@ -355,6 +359,7 @@ private:
         NoColorFragment,
         AlphaFillFragment,
         AlphaZeroFragment,
+        PresentGradeFragment,
         HalfFragment
     };
     SDL_GPUShader* make_shader(Stage stage);
@@ -386,6 +391,8 @@ private:
     SDL_Renderer* renderer_ = nullptr;
     SDL_GPUShader* vs_ = nullptr;
     SDL_GPUShader* vs_clipped_ = nullptr;
+    SDL_GPUShader* vs_fast_ = nullptr;            // model.vert with FAST_VERT (no v_normal / v_world)
+    SDL_GPUShader* vs_depth_ = nullptr;           // model.vert with DEPTH_ONLY (gl_Position only, 0 varyings)
     SDL_GPUShader* fs_ = nullptr;
     SDL_GPUShader* fs_plain_ = nullptr;       // model.frag's PLAIN variant (PipelineKey::plain)
     SDL_GPUShader* fs_opaque_ = nullptr;      // ... with NO_DISCARD (PipelineKey::no_discard: Early-Z / LRZ)
@@ -401,6 +408,7 @@ private:
     SDL_GPUShader* fs_no_color_ = nullptr;        // PipelineKey::depth_reset / prepass / opaque depth_only
     SDL_GPUShader* fs_alpha_fill_ = nullptr;      // PipelineKey::alpha_fill (alpha 1 only)
     SDL_GPUShader* fs_alpha_zero_ = nullptr;      // PipelineKey::alpha_zero (alpha 0 only)
+    SDL_GPUShader* fs_present_grade_ = nullptr;   // fused post_grade shader for SDL_GPURenderState
     // model.vert's and model.frag's SPIN_COPIES variants (null: spin_turn items drawn plain)
     SDL_GPUShader *vs_copy_ = nullptr, *fs_copy_ = nullptr;
     SDL_GPUShader* fs_half_ = nullptr; // model.frag's HALF_SAMPLES variant (PipelineKey::half_samples)

@@ -121,6 +121,12 @@ public:
     void flush();
 
     const std::vector<MeshInfo>& meshes() const { return meshes_; }
+    // Conservatively pads a mesh's and its primitives' bounding spheres (e.g. morph-target animations).
+    void expand_bounds(size_t mesh_index, float pad) {
+        if (pad <= 0.0f || mesh_index >= meshes_.size()) return;
+        meshes_[mesh_index].radius += pad;
+        for (auto& s : meshes_[mesh_index].primitive_spheres) s.radius += pad;
+    }
     // The meshes of GTM1 node `node` (MeshInfo::node) as indices into meshes(), in model order
     // (DrawItem::nodes); empty when it has none.
     struct MeshRange {
@@ -139,6 +145,8 @@ public:
     SDL_GPUIndexElementSize index_element_size() const {
         return index16_ ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT;
     }
+    // True when 32-bit GPU indices already include each mesh's vertex_offset (enables cross-mesh draw merging).
+    bool index_baked() const { return index_baked_; }
 
 private:
     // The constructor's GPU part (deferred on a thread with a DeferredUploads installed).
@@ -168,6 +176,9 @@ private:
     u32 vertex_capacity_ = 0, index_capacity_ = 0; // update_geometry's buffers (bytes)
     size_t vertex_count_ = 0;
     bool index16_ = false; // indices_ holds u16 (when every mesh's local vertex count <= 65535)
+    bool index_baked_ = false; // 32-bit GPU index buffer has mesh.vertex_offset baked in (draw vertex_offset = 0)
+    std::vector<scene::Vertex> scratch_verts_; // reused across update_geometry() calls
+    std::vector<u32> scratch_indices_;
     // The updates' transfer buffer, kept between them (mapped with cycling: one an upload still
     // reads is set aside, so after a few frames none is created). A new one per update allocated
     // device memory every frame, ~7% of a Hiby R4's frame on Trial Mountain.

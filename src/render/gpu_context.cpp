@@ -26,7 +26,10 @@
 #include "render/shaders/generated/model_frag_resample.h"
 #include "render/shaders/generated/model_vert.h"
 #include "render/shaders/generated/model_vert_copy.h"
+#include "render/shaders/generated/model_vert_depth.h"
+#include "render/shaders/generated/model_vert_fast.h"
 #include "render/shaders/generated/no_color_frag.h"
+#include "render/shaders/generated/present_grade_frag.h"
 #include "render/shaders/generated/texture_check_frag.h"
 #include "scene/model.h"
 
@@ -201,6 +204,8 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 
     vs_ = make_shader(Stage::Vertex);
     vs_clipped_ = make_shader(Stage::ClippedVertex);
+    vs_fast_ = make_shader(Stage::FastVertex);
+    vs_depth_ = make_shader(Stage::DepthVertex);
     fs_ = make_shader(Stage::Fragment);
     fs_plain_ = make_shader(Stage::PlainFragment);
     fs_opaque_ = make_shader(Stage::OpaqueFragment);
@@ -216,9 +221,10 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     fs_no_color_ = make_shader(Stage::NoColorFragment);
     fs_alpha_fill_ = make_shader(Stage::AlphaFillFragment);
     fs_alpha_zero_ = make_shader(Stage::AlphaZeroFragment);
-    if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_fast_plain_ || !fs_fast_opaque_ ||
-        !fs_fast_uvr_ || !fs_fast_uvr_opaque_ || !fs_post_ || !fs_env_ || !fs_filter_ || !fs_resample_ || !fs_fx_ ||
-        !fs_no_color_ || !fs_alpha_fill_ || !fs_alpha_zero_)
+    fs_present_grade_ = make_shader(Stage::PresentGradeFragment);
+    if (!vs_ || !vs_clipped_ || !vs_fast_ || !vs_depth_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_fast_plain_ ||
+        !fs_fast_opaque_ || !fs_fast_uvr_ || !fs_fast_uvr_opaque_ || !fs_post_ || !fs_env_ || !fs_filter_ ||
+        !fs_resample_ || !fs_fx_ || !fs_no_color_ || !fs_alpha_fill_ || !fs_alpha_zero_ || !fs_present_grade_)
         return false;
     vs_copy_ = make_shader(Stage::CopyVertex);
     fs_copy_ = make_shader(Stage::CopyFragment);
@@ -275,6 +281,8 @@ GpuContext::~GpuContext() {
         for (auto& [t, shared] : shared_textures_) SDL_ReleaseGPUTexture(device_, t);
         if (vs_) SDL_ReleaseGPUShader(device_, vs_);
         if (vs_clipped_) SDL_ReleaseGPUShader(device_, vs_clipped_);
+        if (vs_fast_) SDL_ReleaseGPUShader(device_, vs_fast_);
+        if (vs_depth_) SDL_ReleaseGPUShader(device_, vs_depth_);
         if (vs_copy_) SDL_ReleaseGPUShader(device_, vs_copy_);
         if (fs_copy_) SDL_ReleaseGPUShader(device_, fs_copy_);
         if (fs_half_) SDL_ReleaseGPUShader(device_, fs_half_);
@@ -293,6 +301,7 @@ GpuContext::~GpuContext() {
         if (fs_no_color_) SDL_ReleaseGPUShader(device_, fs_no_color_);
         if (fs_alpha_fill_) SDL_ReleaseGPUShader(device_, fs_alpha_fill_);
         if (fs_alpha_zero_) SDL_ReleaseGPUShader(device_, fs_alpha_zero_);
+        if (fs_present_grade_) SDL_ReleaseGPUShader(device_, fs_present_grade_);
     }
     if (renderer_) SDL_DestroyRenderer(renderer_); // releases the window claim
     if (device_) SDL_DestroyGPUDevice(device_);
@@ -302,6 +311,8 @@ SDL_GPUShader* GpuContext::make_shader(Stage stage) {
     // Each stage's generated shader (render/shaders/generated), in Stage order.
     static const ShaderCode kCode[] = {GT3R_SHADER_CODE(model_vert),
                                        GT3R_SHADER_CODE(model_clip_vert),
+                                       GT3R_SHADER_CODE(model_vert_fast),
+                                       GT3R_SHADER_CODE(model_vert_depth),
                                        GT3R_SHADER_CODE(model_frag),
                                        GT3R_SHADER_CODE(model_frag_plain),
                                        GT3R_SHADER_CODE(model_frag_opaque),
@@ -319,13 +330,19 @@ SDL_GPUShader* GpuContext::make_shader(Stage stage) {
                                        GT3R_SHADER_CODE(no_color_frag),
                                        GT3R_SHADER_CODE(alpha_fill_frag),
                                        GT3R_SHADER_CODE(alpha_zero_frag),
+                                       GT3R_SHADER_CODE(present_grade_frag),
                                        GT3R_SHADER_CODE(model_frag_half)};
     if (stage == Stage::NoColorFragment || stage == Stage::AlphaFillFragment || stage == Stage::AlphaZeroFragment)
         return create_shader(kCode[size_t(stage)], false, 0, 0);
+    if (stage == Stage::DepthVertex)
+        return create_shader(kCode[size_t(stage)], true, 0, 1);
     if (stage == Stage::FastPlainFragment || stage == Stage::FastOpaqueFragment || stage == Stage::FastUvrFragment ||
         stage == Stage::FastUvrOpaqueFragment)
         return create_shader(kCode[size_t(stage)], false, 1, 1);
-    const bool vertex = stage == Stage::Vertex || stage == Stage::ClippedVertex || stage == Stage::CopyVertex;
+    if (stage == Stage::PresentGradeFragment)
+        return create_shader(kCode[size_t(stage)], false, 2, 1);
+    const bool vertex = stage == Stage::Vertex || stage == Stage::ClippedVertex || stage == Stage::FastVertex ||
+                        stage == Stage::CopyVertex;
     // Vertex: transforms, GT3 per-vertex lighting. Fragment: the texture, the environment cube,
     // the sphere map.
     return create_shader(kCode[size_t(stage)], vertex, vertex ? 0 : 3, vertex ? 2 : 1);
@@ -1140,7 +1157,17 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     }
 
     SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = key.clipped ? vs_clipped_ : key.spin_copy ? vs_copy_ : vs_;
+    const bool depth_vs = !key.clipped && !key.spin_copy &&
+                          (key.depth_reset || key.prepass || key.alpha_fill || key.alpha_zero ||
+                           (key.depth_only && key.no_discard));
+    const bool fast_vs = !key.clipped && !key.spin_copy && !depth_vs && !key.post && !key.env_refl &&
+                         !key.resample && !key.half_samples && !key.fx && !key.gs_filter &&
+                         key.plain && key.fast_plain;
+    info.vertex_shader = key.clipped     ? vs_clipped_
+                         : key.spin_copy ? vs_copy_
+                         : depth_vs      ? vs_depth_
+                         : fast_vs       ? vs_fast_
+                                         : vs_;
     info.fragment_shader = key.depth_reset || key.prepass || (key.depth_only && key.no_discard) ? fs_no_color_
                            : key.alpha_fill                                                     ? fs_alpha_fill_
                            : key.alpha_zero                                                     ? fs_alpha_zero_
@@ -1161,7 +1188,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     info.vertex_input_state.vertex_buffer_descriptions = &vb;
     info.vertex_input_state.num_vertex_buffers = 1;
     info.vertex_input_state.vertex_attributes = attrs;
-    info.vertex_input_state.num_vertex_attributes = key.clipped ? 13 : 4;
+    info.vertex_input_state.num_vertex_attributes = key.clipped ? 13 : depth_vs ? 1 : 4;
     info.primitive_type = key.lines ? SDL_GPU_PRIMITIVETYPE_LINELIST : SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     info.rasterizer_state.cull_mode = key.lines || key.cull == CullMode::None ? SDL_GPU_CULLMODE_NONE

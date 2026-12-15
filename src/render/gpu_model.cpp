@@ -197,6 +197,13 @@ GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& mod
         p.indices16.resize(p.indices.size());
         for (size_t i = 0; i < p.indices.size(); ++i) p.indices16[i] = u16(p.indices[i]);
         p.indices = {};
+    } else if (!p.indices.empty()) {
+        for (size_t mi = 0; mi < p.meshes.size(); ++mi) {
+            const u32 start = p.meshes[mi].index_offset;
+            const u32 end = mi + 1 < p.meshes.size() ? p.meshes[mi + 1].index_offset : u32(p.indices.size());
+            const u32 vo = u32(p.meshes[mi].vertex_offset);
+            for (u32 j = start; j < end; ++j) p.indices[j] += vo;
+        }
     }
     p.textures = model.textures;
     p.levels.resize(model.textures.size());
@@ -226,6 +233,7 @@ GpuModel::GpuModel(GpuContext& ctx, Prepared p, bool in_steps) : ctx_(&ctx), dev
     index_nodes();
     vertex_count_ = p.vertices.size();
     index16_ = p.index16;
+    index_baked_ = !p.index16 && !p.indices.empty();
     for (size_t k = 0; k < p.textures.size(); ++k) {
         const scene::Texture& t = p.textures[k];
         TextureInfo ti;
@@ -287,7 +295,15 @@ void GpuModel::upload(const std::vector<scene::Vertex>& vertices, const std::vec
             for (size_t i = 0; i < indices.size(); ++i) idx16[i] = u16(indices[i]);
             indices_ = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, idx16.data(), u32(idx16.size() * sizeof(u16)));
         } else {
-            indices_ = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, indices.data(), u32(indices.size() * sizeof(u32)));
+            std::vector<u32> baked(indices);
+            for (size_t mi = 0; mi < meshes_.size(); ++mi) {
+                const u32 start = meshes_[mi].index_offset;
+                const u32 end = mi + 1 < meshes_.size() ? meshes_[mi + 1].index_offset : u32(baked.size());
+                const u32 vo = u32(meshes_[mi].vertex_offset);
+                for (u32 j = start; j < end; ++j) baked[j] += vo;
+            }
+            indices_ = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, baked.data(), u32(baked.size() * sizeof(u32)));
+            index_baked_ = indices_ != nullptr;
         }
     }
     for (size_t k = 0; k < textures.size(); ++k) {
@@ -379,24 +395,26 @@ GpuModel::GpuModel(GpuContext& ctx, const GpuModel& textures)
     : ctx_(&ctx), device_(ctx.device()), texture_source_(&textures) {}
 
 bool GpuModel::update_geometry(const std::vector<scene::Mesh>& meshes) {
-    std::vector<scene::Vertex> vertices;
-    std::vector<u32> indices;
+    scratch_verts_.clear();
+    scratch_indices_.clear();
     meshes_.clear();
-    assemble(meshes, textures().size(), false, vertices, indices, meshes_);
+    index_baked_ = false;
+    assemble(meshes, textures().size(), false, scratch_verts_, scratch_indices_, meshes_);
     index_nodes();
-    vertex_count_ = vertices.size();
-    const u32 vsize = u32(vertices.size() * sizeof(scene::Vertex)), isize = u32(indices.size() * sizeof(u32));
+    vertex_count_ = scratch_verts_.size();
+    const u32 vsize = u32(scratch_verts_.size() * sizeof(scene::Vertex));
+    const u32 isize = u32(scratch_indices_.size() * sizeof(u32));
     if (vsize == 0 || isize == 0) return true; // nothing drawn (meshes_ is empty too)
     bool vok = true, iok = true;
     ensure_buffer(device_, SDL_GPU_BUFFERUSAGE_VERTEX, vertices_, vertex_capacity_, vsize, vok);
     // The index buffer only when its contents change (the animated nodes' usually don't).
     if (ensure_buffer(device_, SDL_GPU_BUFFERUSAGE_INDEX, indices_, index_capacity_, isize, iok))
         uploaded_indices_.clear();
-    Upload uploads[2] = {{vertices_, vertices.data(), vsize}, {indices_, indices.data(), isize}};
-    const bool same_indices = indices == uploaded_indices_;
+    Upload uploads[2] = {{vertices_, scratch_verts_.data(), vsize}, {indices_, scratch_indices_.data(), isize}};
+    const bool same_indices = scratch_indices_ == uploaded_indices_;
     bool ok = vok && iok && stage(uploads, same_indices ? 1 : 2);
-    if (ok && keep_) geometry_ = {std::move(vertices), indices};
-    if (ok && !same_indices) uploaded_indices_ = std::move(indices);
+    if (ok && keep_) geometry_ = {scratch_verts_, scratch_indices_};
+    if (ok && !same_indices) uploaded_indices_ = scratch_indices_;
     if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {};
     return ok;
 }

@@ -36,6 +36,8 @@ OUT = HERE / "generated"
 # _copy shaders draw the modelled rims' turned copies (DrawItem::spin_turn; OpenGL ES 3.0 has no
 # sample masks); model_frag_half draws into half of each pixel's samples (DrawItem::half_samples, the ghost car).
 SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert", ["CLIPPED"], []),
+           ("model_vert_fast", "model.vert", ["FAST_VERT"], []),
+           ("model_vert_depth", "model.vert", ["DEPTH_ONLY"], []),
            ("model_frag", "model.frag", [], []), ("model_frag_plain", "model.frag", ["PLAIN"], []),
            ("model_frag_opaque", "model.frag", ["PLAIN", "NO_DISCARD"], []),
            ("model_frag_fast", "model.frag", ["FAST"], []),
@@ -54,6 +56,7 @@ SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert
            ("alpha_fill_frag", "alpha_fill.frag", [], []),
            ("alpha_zero_frag", "alpha_zero.frag", [], []),
            ("present_vert", "present.vert", [], []), ("present_frag", "present.frag", [], []),
+           ("present_grade_frag", "present_grade.frag", [], []),
            ("gamma_vert", "gamma.vert", [], []), ("gamma_frag", "gamma.frag", [], []),
            ("texture_check_frag", "texture_check.frag", [], [])]
 # The optional lighting, post-processing and spray passes (render/cinema_pass.*): (name, source, definitions).

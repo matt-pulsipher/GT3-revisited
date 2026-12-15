@@ -518,6 +518,7 @@ View3D::~View3D() {
     clip_.release(ctx_.device());
     release_cube();
     release_offscreen();
+    release_grade_state();
     if (placeholder_cube_) SDL_ReleaseGPUTexture(ctx_.device(), placeholder_cube_);
     if (grade_table_) SDL_ReleaseGPUTexture(ctx_.device(), grade_table_);
 }
@@ -695,7 +696,8 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         if (accum_count_ > 0 && accum_w_ == pw && accum_h_ == ph) {
             flush_last(cmd); // (show_accumulated overwrites color_)
             if (show_accumulated(cmd, pw, ph)) {
-                present(renderer, rect, opt, cmd, pw, ph, out_w, out_h, cycle);
+                color_ungraded_ = false;
+                present(renderer, rect, opt, cmd, pw, ph, out_w, out_h, cycle, false);
                 return;
             }
         }
@@ -731,7 +733,14 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     const bool cinema_hdr = opt.cinema.tier3 && !opt.transmission && !opt.repeated;
     const bool hdr_pass = false;
     const bool vignette = screen.ok && opt.vignette && !opt.vignette->empty();
-    const bool post = !cinema_hdr && (post_wanted(opt) || vignette) && ensure_post(&scene_);
+    const bool want_grade_only = !cinema_hdr && opt.post_grade.on && !vignette &&
+                                 !(opt.dissolve > 0 && snap_valid_) && !(opt.trail > 0 && last_valid_);
+    const bool fused_grade = want_grade_only && !ctx_.gles() && !opt.cinema.any() &&
+                             opt.accumulate == DrawOptions::Accumulate::Off && !opt.keep_last &&
+                             !opt.transmission && opt.clear[3] >= 1.0f && opt.composite_alpha >= 1.0f &&
+                             opt.fixed_width <= 0 && capture_.count == 0 &&
+                             ensure_grade_state(renderer, cmd, opt.post_grade);
+    const bool post = !cinema_hdr && !fused_grade && (post_wanted(opt) || vignette) && ensure_post(&scene_);
     const bool hdr_overlay_post = cinema_hdr && (vignette || (opt.dissolve > 0 && snap_valid_) ||
                                                  (opt.trail > 0 && last_valid_ && !(opt.cinema.tier2 && opt.cinema.motion_blur)));
     // The depth of field reads the picture and its depth, then writes the post passes' picture
@@ -986,11 +995,13 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         last_pending_ = false;
         last_valid_ = false;
     }
-    present(renderer, rect, opt, cmd, pw, ph, out_w, out_h, cycle);
+    color_ungraded_ = fused_grade;
+    if (fused_grade) color_grade_ = opt.post_grade;
+    present(renderer, rect, opt, cmd, pw, ph, out_w, out_h, cycle, fused_grade);
 }
 
 void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOptions& opt, SDL_GPUCommandBuffer* cmd,
-                     int pw, int ph, float out_w, float out_h, bool cycle) {
+                     int pw, int ph, float out_w, float out_h, bool cycle, bool fused_grade) {
     if (capture_.count > 0) capture_frame(cmd);
     // Supersampled past twice the on-screen size: halved first by a linear blit (each pixel the
     // mean of 2 x 2), so the 2D renderer's linear scaling, which reads 2 x 2 texels per pixel,
@@ -1038,8 +1049,72 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
     // bottom edges (unused, the clear colour) into the last pixels: stop half a texel short.
     const float inset = opt.nearest ? 0.0f : 0.5f;
     const SDL_FRect src{0, 0, float(sw) - (sw < tw ? inset : 0.0f), float(sh) - (sh < th ? inset : 0.0f)};
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    if (fused_grade && grade_state_) SDL_SetGPURenderState(renderer, grade_state_);
+#else
+    (void)fused_grade;
+#endif
     SDL_RenderTexture(renderer, shown, &src, &rect);
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    if (fused_grade && grade_state_) SDL_SetGPURenderState(renderer, nullptr);
+#endif
     SDL_SetTextureAlphaModFloat(shown, 1.0f);
+}
+
+void View3D::release_grade_state() {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    if (grade_state_) SDL_DestroyGPURenderState(grade_state_);
+    grade_state_ = nullptr;
+#endif
+    grade_state_renderer_ = nullptr;
+    grade_state_table_ = nullptr;
+}
+
+bool View3D::ensure_grade_state(SDL_Renderer* renderer, SDL_GPUCommandBuffer* cmd, const DrawOptions::PostGrade& g) {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_GPUShader* fs = ctx_.present_grade_shader();
+    if (!fs || !renderer) return false;
+    SDL_GPUTexture* table = g.own_table ? grade_table_texture(cmd, g) : nullptr;
+    SDL_GPUTexture* bound_table = table ? table : ctx_.white_texture();
+    if (!grade_state_ || grade_state_renderer_ != renderer || grade_state_table_ != bound_table) {
+        release_grade_state();
+        SDL_GPUTextureSamplerBinding tb{bound_table, ctx_.sampler(true, true, true)};
+        SDL_GPURenderStateCreateInfo si{};
+        si.fragment_shader = fs;
+        si.num_sampler_bindings = 1;
+        si.sampler_bindings = &tb;
+        grade_state_ = SDL_CreateGPURenderState(renderer, &si);
+        if (!grade_state_) return false;
+        grade_state_renderer_ = renderer;
+        grade_state_table_ = bound_table;
+    }
+    struct PresentGradeUniforms {
+        float grade[4];
+        float levels[4];
+        float diag[4];
+        float off[4];
+    } pgu{};
+    const float d = g.white - g.black;
+    pgu.grade[0] = std::clamp(g.curve[0], 0.0f, 1.0f);
+    pgu.grade[1] = std::clamp(g.curve[1], 0.0f, 1.0f);
+    pgu.grade[2] = std::clamp(g.curve[2], 0.0f, 1.0f);
+    pgu.grade[3] = d == 0.0f ? 0.0f : 1.0f / d;
+    pgu.levels[0] = g.black;
+    pgu.levels[1] = table ? 2.0f : 1.0f;
+    const float sp = std::min(128.0f * g.saturation, 255.0f);
+    const float m = std::max(128.0f - sp, 0.0f);
+    const float w[3] = {0.30f, 0.59f, 0.11f};
+    for (int i = 0; i < 3; ++i) {
+        pgu.off[i] = std::floor(m * w[i]);
+        pgu.diag[i] = std::floor(std::clamp(sp + m * w[i], 0.0f, 255.0f));
+    }
+    return SDL_SetGPURenderStateFragmentUniforms(grade_state_, 0, &pgu, sizeof(pgu));
+#else
+    (void)renderer;
+    (void)cmd;
+    (void)g;
+    return false;
+#endif
 }
 
 bool View3D::post_wanted(const DrawOptions& o) const {
@@ -2168,7 +2243,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             }
             ++stats_.meshes_drawn;
             vis.push_back({&item, pp.mesh, pp.world, pp.dist, pp.scale, 0, 0, false,
-                           no_clip_ok(item, pp.center, pp.radius)});
+                           no_clip_ok(item, pp.center, pp.radius), mat4_is_id(pp.world)});
         }
     } else
     for (const DrawItem& item : items) {
@@ -2217,6 +2292,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 vis.push_back({&item, &mesh, m.world, m.dist, m.scale});
                 vis.back().prepass = prepass_ok(item, m);
                 vis.back().no_clip = no_clip_ok(item, m.center, m.radius);
+                vis.back().is_id = mat4_is_id(m.world);
                 return;
             }
             // A spinning modelled rim: copies turned about the item's x axis, as many as its size on
@@ -2351,6 +2427,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     bool pushed_lines = false;
     VertexUniforms pushed_vu{};
     bool vu_pushed = false;
+    bool vu_last_id = false;
+    float vu_last_near = -1.0f, vu_last_far = -1.0f;
     Mat4 cached_world{};
     Mat4 cached_nm{};
     bool cached_world_valid = false;
@@ -2365,7 +2443,14 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             bound_model = model;
         }
         if (pushed == &v && pushed_lines == lines) return;
-        const bool is_id = mat4_is_id(v.world);
+        const bool is_id = v.is_id;
+        const float near_g = (guard_on_ && v.item->guard_band && !lines) ? opt.guard_near / clip_scale(*v.item) : 0.0f;
+        const float far_c = !lines ? item_far(*v.item, opt) : 0.0f;
+        if (is_id && !lines && v.copies == 0 && vu_pushed && vu_last_id && vu_last_near == near_g && vu_last_far == far_c) {
+            pushed = &v;
+            pushed_lines = false;
+            return;
+        }
         Mat4 mvp = is_id ? (lines ? line_view_proj : view_proj) : ((lines ? line_view_proj : view_proj) * v.world);
         Mat4 nm;
         if (is_id) {
@@ -2390,14 +2475,16 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             vu.spin_pivot[0] = o.x, vu.spin_pivot[1] = o.y, vu.spin_pivot[2] = o.z;
         }
         // GT3's near plane in the item's eye space (the backdrop's modelview scale: s x the depth).
-        if (guard_on_ && v.item->guard_band && !lines)
-            vu.fog[3] = opt.guard_near / clip_scale(*v.item);
-        if (!lines) vu.far_clip[0] = item_far(*v.item, opt); // (GT3's far plane)
+        vu.fog[3] = near_g;
+        vu.far_clip[0] = far_c; // (GT3's far plane)
         if (!vu_pushed || std::memcmp(&vu, &pushed_vu, sizeof(vu)) != 0) {
             flush();
             SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
             pushed_vu = vu, vu_pushed = true;
         }
+        vu_last_id = is_id && !lines && v.copies == 0;
+        vu_last_near = near_g;
+        vu_last_far = far_c;
         pushed = &v;
         pushed_lines = lines;
     };
@@ -2552,7 +2639,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                     prim_no_clip = true;
                 } else if (clip_scale(*v.item) == 1.0f) {
                     const GpuModel::MeshInfo::Sphere& ps = v.mesh->primitive_spheres[pi];
-                    const Vec3 c = v.world.transform_point(ps.center);
+                    const Vec3 c = v.is_id ? ps.center : v.world.transform_point(ps.center);
                     const float w = view_proj.at(3, 0) * c.x + view_proj.at(3, 1) * c.y +
                                     view_proj.at(3, 2) * c.z + view_proj.at(3, 3);
                     if (w + ps.radius * v.scale < far) prim_no_clip = true;
@@ -2615,13 +2702,14 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         // Zero-sampler, zero-UBO fast path (no_color_frag / alpha_zero_frag): skips all uniform/sampler work.
         if (key.alpha_zero || key.prepass || (key.depth_only && key.no_discard)) {
             const u32 first = v.mesh->index_offset + p.first_index;
+            const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
             const u32 instances = u32(std::max(v.copies, 1));
             if (pending.count > 0 && pending.first + pending.count == first &&
-                pending.vertex_offset == v.mesh->vertex_offset && pending.instances == instances)
+                pending.vertex_offset == voff && pending.instances == instances)
                 pending.count += p.index_count;
             else {
                 flush();
-                pending = {first, p.index_count, v.mesh->vertex_offset, instances};
+                pending = {first, p.index_count, voff, instances};
             }
             stats_.triangles += p.index_count / 3 * instances;
             return;
@@ -2741,13 +2829,14 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             }
             push_fast_fragment(ffu, key.fast_uvr);
             const u32 first = v.mesh->index_offset + p.first_index;
+            const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
             const u32 instances = u32(std::max(v.copies, 1));
             if (pending.count > 0 && pending.first + pending.count == first &&
-                pending.vertex_offset == v.mesh->vertex_offset && pending.instances == instances)
+                pending.vertex_offset == voff && pending.instances == instances)
                 pending.count += p.index_count;
             else {
                 flush();
-                pending = {first, p.index_count, v.mesh->vertex_offset, instances};
+                pending = {first, p.index_count, voff, instances};
             }
             stats_.triangles += p.index_count / 3 * instances;
             if (!guard || clipped_.empty()) return;
@@ -2985,13 +3074,14 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         push_fragment(fu);
         const u32 first = v.mesh->index_offset + p.first_index;
+        const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
         const u32 instances = u32(std::max(v.copies, 1));
         if (pending.count > 0 && pending.first + pending.count == first &&
-            pending.vertex_offset == v.mesh->vertex_offset && pending.instances == instances)
+            pending.vertex_offset == voff && pending.instances == instances)
             pending.count += p.index_count;
         else {
             flush();
-            pending = {first, p.index_count, v.mesh->vertex_offset, instances};
+            pending = {first, p.index_count, voff, instances};
         }
         stats_.triangles += p.index_count / 3 * instances;
         // The triangles GT3 clips at the guard band: their pieces (upload_clipped), in place of the
@@ -3040,6 +3130,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
         pushed = nullptr; // (the next mesh pushes its own)
         vu_pushed = false;
+        vu_last_id = false;
         SDL_DrawGPUIndexedPrimitives(pass, 6, 1, 0, 0, 0);
         ++stats_.draw_calls;
     };
@@ -3048,7 +3139,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             const size_t pi = size_t(&p - v.mesh->primitives.data());
             if (pi < v.mesh->primitive_spheres.size()) {
                 const GpuModel::MeshInfo::Sphere& ps = v.mesh->primitive_spheres[pi];
-                const Vec3 c = v.world.transform_point(ps.center);
+                const Vec3 c = v.is_id ? ps.center : v.world.transform_point(ps.center);
                 const float r = ps.radius * v.scale;
                 if (opt.frustum_cull && v.mesh->primitives.size() > 1 && sphere_outside_frustum(planes, c, r)) return;
                 if (guard_on_ && v.item->guard_band) {
@@ -3125,6 +3216,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
         pushed = nullptr; // (the next mesh pushes its own)
         vu_pushed = false;
+        vu_last_id = false;
         SDL_DrawGPUIndexedPrimitives(pass, 6, 1, 0, 0, 0);
         ++stats_.draw_calls;
     };
@@ -3212,8 +3304,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             fu.fog_color[3] = 0;
             fu.wheel_blur[2] = 0; // (no fade)
             push_fragment(fu);
-            SDL_DrawGPUIndexedPrimitives(pass, v.mesh->line_count, 1, v.mesh->index_offset + v.mesh->line_first,
-                                         v.mesh->vertex_offset, 0);
+            const s32 voff = v.item->model->index_baked() ? 0 : v.mesh->vertex_offset;
+            SDL_DrawGPUIndexedPrimitives(pass, v.mesh->line_count, 1, v.mesh->index_offset + v.mesh->line_first, voff, 0);
             ++stats_.draw_calls;
         }
 }
@@ -3279,7 +3371,14 @@ bool View3D::read_picture(std::vector<u32>& rgba, int& w, int& h) {
                 rgba.resize(size_t(pw) * ph);
                 std::memcpy(rgba.data(), p, rgba.size() * 4);
                 SDL_UnmapGPUTransferBuffer(dev, tb);
-                for (u32& c : rgba) c |= 0xFF000000u; // texel alpha is reflectivity
+                for (u32& c : rgba) {
+                    if (color_ungraded_) {
+                        const auto g = post_grade_pixel(color_grade_, u8(c & 0xFFu), u8((c >> 8) & 0xFFu), u8((c >> 16) & 0xFFu));
+                        c = u32(g[0]) | (u32(g[1]) << 8) | (u32(g[2]) << 16) | 0xFF000000u;
+                    } else {
+                        c |= 0xFF000000u; // texel alpha is reflectivity
+                    }
+                }
                 w = int(pw), h = int(ph);
                 ok = true;
             }
