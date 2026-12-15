@@ -1210,8 +1210,12 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
   - Sound: a seek stops the car sounds; they stay off while the replay is paused, seeking or not at 1x, and start
     again from the replay's state when it plays at 1x. The music plays on.
   - The timeline (`app/replay_timeline.*`) shows only while the replay is paused, dragged or seeking, and for 1.5 s
-    after a jump or a change of speed; at another speed than 1x a small speed tag stays at the foot of the screen.
-    Controls: docs/INPUT.md "Replays".
+    after a jump or a change of speed: a thin line low on the screen with the time and total above it ("Paused",
+    "Seeking N%", the speed when not 1x), with a faint backing behind the text only. The pad's prompts show above it
+    from the first step, jump, speed change, drag or wheel and fade out 3 s after the last; pausing hides them. On a
+    touch screen a tap on the line opens a row of buttons, which closes 4 s after the last tap. A game gives the
+    line's greatest width (`ReplayTimelineView::width`) to keep its own marks clear. At another speed than 1x a small
+    speed tag stays at the foot of the screen. Controls: docs/INPUT.md "Replays".
 - **Demonstration**: the disc's demonstration runs (`demo/<event>`, 48 licence tests then 10
   arcade time trials, the original's order, names and info) on the same page; one plays as its
   licence test / time trial driven by the demo's inputs, TV cameras (the REPLAY OPTIONS view

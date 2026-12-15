@@ -812,6 +812,7 @@ bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
     const u32 total = exact_playback_frames(*f);
     if (keyframes_.empty() && exact_playback_frame(*f) == 0) capture_replay_keyframe(); // frame 0, before the first step
     scrub_.tick_ui(dt);
+    timeline_.tick(float(dt));
 
     // The pad: Square pause / play, Triangle the speed, L2 / R2 a frame while paused (else 5 s), L1 / R1 5 s while paused.
     race::ReplayScrubPad p;
@@ -820,6 +821,7 @@ bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
     p.back = m.held(PadButton::L2), p.fwd = m.held(PadButton::R2);
     p.back_pressed = m.pressed(PadButton::L2), p.fwd_pressed = m.pressed(PadButton::R2);
     p.jump_back = m.pressed(PadButton::L1), p.jump_fwd = m.pressed(PadButton::R1);
+    const bool paused_before = scrub_.paused();
     // Screenshots: the scrub= preset's actions at their display frames.
     if (!preset_.scrub.empty()) {
         ++scrub_frames_;
@@ -835,14 +837,15 @@ bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
             else if (act == "play") scrub_.set_paused(false);
             else if (act == "speed") scrub_.cycle_speed();
             else if (act == "touch") scrub_touch_ = true;
-            else if (act.rfind("seek", 0) == 0) request_seek(u32(std::atoi(act.c_str() + 4)));
+            else if (act == "open") timeline_.open_buttons();
+            else if (act.rfind("seek", 0) == 0) request_seek(u32(std::atoi(act.c_str() + 4))), timeline_.poke();
         }
     }
-    const bool paused_before = scrub_.paused();
     const race::ReplayScrubAction a = scrub_controls_.update(p, scrub_.paused(), dt);
     const u32 base = seek_.active() ? seek_.target() : exact_playback_frame(*f);
     if (a.toggle_pause) scrub_.toggle_pause();
-    if (a.cycle_speed) scrub_.cycle_speed();
+    if (a.cycle_speed) scrub_.cycle_speed(), timeline_.poke();
+    if (a.seek != 0) timeline_.poke();
     if (a.seek != 0) {
         scrub_.reveal();
         request_seek(race::ReplayTransport::relative_target(base, a.seek, total));
@@ -856,7 +859,7 @@ bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
             float frac = 0;
             const u32 at = seek_.active() ? seek_.target() : exact_playback_frame(*f);
             if (pa.kind == K::Click) {
-                switch (timeline_.hit(pa.x, pa.y, &frac)) {
+                switch (timeline_.tap(pa.x, pa.y, &frac)) {
                 case H::Track: request_seek(race::ReplayTransport::fraction_to_tick(frac, total)); break;
                 case H::Play: scrub_.toggle_pause(); break;
                 case H::Speed: scrub_.cycle_speed(); break;
@@ -868,11 +871,13 @@ bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
                 }
             } else if (pa.kind == K::Drag && (scrub_.dragging() || timeline_.hit(pa.sx, pa.sy) == H::Track)) {
                 scrub_.begin_drag();
+                timeline_.poke();
                 request_seek(race::ReplayTransport::fraction_to_tick(timeline_.fraction_at(pa.x), total));
             } else if (pa.kind == K::DragEnd && scrub_.dragging()) {
                 scrub_.end_drag();
             } else if (pa.kind == K::Wheel && timeline_.hit(pa.x, pa.y) != H::None) {
                 const s64 step = scrub_.paused() ? 1 : 60;
+                timeline_.poke();
                 request_seek(race::ReplayTransport::relative_target(at, pa.wheel > 0 ? step : -step, total));
             }
         }
@@ -913,7 +918,7 @@ bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
         default: break;
         }
     }
-    if (scrub_.paused() && !paused_before) scrub_quiet(app);
+    if (scrub_.paused() && !paused_before) scrub_quiet(app), timeline_.close(); // (held still: the line alone)
     if (!scrub_.paused() && !seek_.active() && scrub_.normal_speed()) scrub_muted_ = false; // (the sounds play again)
     else scrub_quiet(app);
     return scrub_.paused() || seek_.active();
