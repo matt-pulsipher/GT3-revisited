@@ -7,12 +7,15 @@
 #include "render/gpu_model.h"
 #include "render/guard_band.h"
 #include "render/math3d.h"
+#include "render/shaders/generated/model_frag.h"
+#include "render/shaders/generated/model_frag_plain.h"
 #include "render/test_models.h"
 #include "render/view3d.h"
 #include "test_framework.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 using namespace gt3r;
 using namespace gt3r::render;
@@ -55,6 +58,49 @@ TEST(render_half_size_averages_each_block) {
     const u32 col[4] = {0x00000000u, 0x000000FFu, 0x00000010u, 0x00000030u};
     h = half_size(col, 1, 4);
     CHECK(h.size() == 2 && h[0] == 0x00000080u && h[1] == 0x00000020u);
+}
+
+TEST(render_prepared_model_levels_and_indices) {
+    // GpuModel::prepare off the drawing thread: 16-bit indices when every mesh fits, each texture's mip levels made
+    // ahead (level 0 the picture's own texels), compressed blocks for every level of a large opaque picture, and
+    // nothing for a texture without texels.
+    scene::Model m;
+    scene::Mesh mesh;
+    mesh.vertices.resize(3);
+    mesh.indices = {0, 1, 2};
+    mesh.primitives.push_back({0, 3, 0});
+    m.meshes.push_back(mesh);
+    scene::Texture small;
+    small.width = 32, small.height = 16;
+    std::vector<u32> texels(32 * 16);
+    for (size_t i = 0; i < texels.size(); ++i) texels[i] = 0xFF000000u | u32(i * 2654435761u >> 8);
+    small.rgba = texels;
+    scene::Texture big;
+    big.width = big.height = 512;
+    big.rgba = scene::Texels(size_t(512) * 512, 0xFF336699u);
+    scene::Texture empty; // no texels
+    empty.width = empty.height = 8;
+    m.textures = {small, big, empty};
+
+    GpuModel::Prepared p = GpuModel::prepare(BlockFormat::BC7, m);
+    CHECK(p.index16 && p.indices.empty() && p.indices16 == std::vector<u16>({0, 1, 2}));
+    CHECK(p.vertices.size() == 3 && p.meshes.size() == 1 && p.textures.size() == 3 && p.levels.size() == 3);
+    const PreparedTexture& a = p.levels[0];
+    CHECK(a.width == 32 && a.height == 16 && !a.compressed && a.made_for == BlockFormat::BC7);
+    CHECK(a.texels.size() + 1 == mip_levels(32, 16) && a.blocks.empty());
+    CHECK(a.texels[0] == half_size(texels.data(), 32, 16));
+    CHECK(a.texels.back().size() == 1);
+    const PreparedTexture& b = p.levels[1];
+    CHECK(b.compressed && b.blocks.size() == mip_levels(512, 512) && b.texels.empty());
+    CHECK(b.blocks[0].size() == size_t(512 / 4) * (512 / 4) * 16);
+    CHECK(p.levels[2].width == 0);
+
+    // Without a block format nothing is compressed; a mesh past 65535 vertices takes 32-bit indices.
+    m.meshes[0].vertices.resize(70000);
+    m.meshes[0].indices = {0, 1, 69999};
+    p = GpuModel::prepare(BlockFormat::None, m);
+    CHECK(!p.index16 && p.indices16.empty() && p.indices == std::vector<u32>({0, 1, 69999}));
+    CHECK(!p.levels[1].compressed && p.levels[1].texels.size() + 1 == mip_levels(512, 512));
 }
 
 TEST(render_pending_gpu_work_waits_past_a_limit_until_a_frame) {
@@ -804,4 +850,70 @@ TEST(render_item_depth_scale) {
     CHECK(std::abs(render::item_far(it, o) - 1e7f) < 1e3f);
     o.far_clip = 0;
     CHECK(render::item_far(it, o) == 0);
+}
+
+TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
+    render::PipelineKey a, b, c;
+    a.plain = true;
+    b.plain = true, b.no_discard = true;
+    c.plain = true, c.no_discard = true, c.offscreen = 5;
+    CHECK(a.pack() != b.pack());
+    CHECK(b.pack() != c.pack());
+    CHECK(a.pack() != c.pack());
+    // Offscreen 5 stays distinct from offscreen 1..4.
+    for (u8 o = 0; o < 5; ++o) {
+        render::PipelineKey k = b;
+        k.offscreen = o;
+        CHECK(k.pack() != c.pack());
+    }
+}
+
+TEST(render_region_uv_border_and_anisotropy) {
+    // Packed guardrail texture (512 x 512, band v in [0, 128/512], u repeats): the top edge lies on
+    // the texture border (v = 0, clamped by the sampler) and needs no inset; the interior bottom
+    // edge (v = 0.25) is inset by half a texel of the sampled mip level plus half the anisotropic
+    // tap spread along the major axis only.
+    const float size[2] = {512, 512};
+    const float rail[4] = {0.0f, 0.0f, 0.0f, 0.25f};
+    // Grazing view along u: dx = (12, 1.5) texels, dy = (0, 8.1) texels -> major/taps = 8.1 -> level = 16.
+    const float dx[2] = {12.0f / 512.0f, 1.5f / 512.0f};
+    const float dy[2] = {0.0f, 8.1f / 512.0f};
+    const float top[2] = {0.5f, 0.0f}, bot[2] = {0.5f, 0.25f};
+    for (float aniso : {1.0f, 4.0f, 16.0f}) {
+        const auto ct = render::region_uv(top, rail, size, dx, dy, aniso);
+        const auto cb = render::region_uv(bot, rail, size, dx, dy, aniso);
+        CHECK(near(ct[0], 0.5f) && near(ct[1], 0.0f)); // border edge never inset
+        CHECK(near(cb[0], 0.5f) && cb[1] < 0.25f && cb[1] >= 0.0f);
+    }
+    // Fractional tap ratio (major = 6, minor = 4 -> taps = 1.5, ceil(taps) = 2): spread uses
+    // (1 - 1 / ceil(taps)) = 0.5 so EXT_texture_filter_anisotropic's 2 taps never cross the seam.
+    const float fdx[2] = {6.0f / 512.0f, 0.0f}, fdy[2] = {0.0f, 4.0f / 512.0f};
+    const float billboard[4] = {0.0f, 0.0f, 0.75f, 0.0f};
+    const float br[2] = {0.75f, 0.5f}, bl[2] = {0.0f, 0.5f};
+    // level = 4 (0.5 * 4 = 2.0 texels) + 0.5 * 0.5 * 6 = 1.5 texels -> 3.5 texels inset on right, 0 on left.
+    CHECK(near(render::region_uv(bl, billboard, size, fdx, fdy, 4.0f)[0], 0.0f));
+    CHECK(near(render::region_uv(br, billboard, size, fdx, fdy, 4.0f)[0], (384.0f - 3.5f) / 512.0f));
+    // Extreme distance on a border-touching band collapses toward the border (0.0), not mid (0.125).
+    const float far_dx[2] = {200.0f / 512.0f, 0.0f}, far_dy[2] = {0.0f, 200.0f / 512.0f};
+    CHECK(near(render::region_uv(top, rail, size, far_dx, far_dy, 1.0f)[1], 0.0f));
+    CHECK(near(render::region_uv(bot, rail, size, far_dx, far_dy, 1.0f)[1], 0.0f));
+    // Bottom-border band [0.75, 1.0] keeps v = 1.0 unclamped and insets only the interior edge 0.75.
+    const float bot_band[4] = {0.0f, 0.75f, 0.0f, 1.0f};
+    const float hi[2] = {0.5f, 1.0f}, lo[2] = {0.5f, 0.75f};
+    CHECK(near(render::region_uv(hi, bot_band, size, dx, dy, 4.0f)[1], 1.0f));
+    CHECK(render::region_uv(lo, bot_band, size, dx, dy, 4.0f)[1] > 0.75f);
+    // Fully interior band [0.25, 0.50] collapses to mid (0.375) when insets meet.
+    const float inner[4] = {0.0f, 0.25f, 0.0f, 0.50f};
+    const float i0[2] = {0.5f, 0.25f}, i1[2] = {0.5f, 0.50f};
+    CHECK(near(render::region_uv(i0, inner, size, far_dx, far_dy, 1.0f)[1], 0.375f));
+    CHECK(near(render::region_uv(i1, inner, size, far_dx, far_dy, 1.0f)[1], 0.375f));
+    // no_mips (max_anisotropy = 0): base level half-texel on interior edge only.
+    CHECK(near(render::region_uv(top, rail, size, dx, dy, 0.0f)[1], 0.0f));
+    CHECK(near(render::region_uv(bot, rail, size, dx, dy, 0.0f)[1], (128.0f - 0.5f) / 512.0f));
+    // Generated shaders keep the unclamped derivatives across region_uv (textureGrad / gradient2d)
+    // so clamped edge pixels do not collapse dFdy to zero and drop to mip 0.
+    CHECK(std::strstr(render::shaders::model_frag_plain_gles, "textureGrad(") != nullptr);
+    CHECK(std::strstr(render::shaders::model_frag_gles, "textureGrad(") != nullptr);
+    CHECK(std::strstr(render::shaders::model_frag_plain_msl, "gradient2d(") != nullptr);
+    CHECK(std::strstr(render::shaders::model_frag_msl, "gradient2d(") != nullptr);
 }

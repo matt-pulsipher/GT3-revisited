@@ -67,6 +67,7 @@ bool RaceScreen::update_env_cube(bool p2) {
         o.quantize_rgb5 = true;
         for (int i = 0; i < 3; ++i) o.clear[i] = 0;
     }
+    view->begin_batch();
     return view->render_env_cube(pos, env_items_, o, 128) != nullptr;
 }
 
@@ -1012,6 +1013,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
 #if GT3R_XR
     if (vr_stereo(app, split)) { // both eyes; the HUD and menus below go onto the panel in front
         if (update_env_cube()) o.env_cube = view_->env_cube(), o.env_gt3_lookup = env_gt3_scene_;
+        view_->flush_batch();
         render_vr_eyes(app, ui, o);
         frame_rect_ = rect = {0, 0, W, H};
     } else

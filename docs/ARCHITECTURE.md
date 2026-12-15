@@ -63,7 +63,7 @@ runs, one more thread reads the course file and builds its scene (`race/course_a
 
 | Module | Responsibility |
 |---|---|
-| `base/` | logging, files, INI, zlib, SHA-256, the original's random generator, PS2 float helpers |
+| `base/` | logging, crash flight recorder, files, INI, zlib, SHA-256, the original's random generator, PS2 float helpers |
 | `disc/` | ISO9660, disc identification, `CORE.GT3`, `GT3.VOL` |
 | `vfs/` | mods layered over `GT3.VOL` |
 | `formats/` | decoders: textures, music, sound banks, models, courses, menus, text, databases, movies, PS2 saves |

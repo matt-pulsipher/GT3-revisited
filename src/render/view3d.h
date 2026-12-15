@@ -298,6 +298,11 @@ std::array<u8, 3> sheen_vertex_bytes(const scene::Material& m, const Vec3& light
 // The GS's bilinear filter on one channel of an 8-bit image (DrawItem::gs_bilinear): model.frag's
 // gs_bilinear on the CPU (tests). `u`, `v` in texels (texel centres at + 0.5), clamped addressing.
 u8 gs_bilinear_texel(const u8* px, int w, int h, float u, float v);
+// Packed-texture UV clamping (scene::Primitive::uv_region): model.frag's region_uv on the CPU
+// (tests). `region` is (min u, min v, max u, max v), `tex_size` in texels, `duv_dx`/`duv_dy` in
+// normalised UV per pixel, `max_anisotropy` = u.picture.z (0: base level only, 1: isotropic).
+std::array<float, 2> region_uv(const float uv[2], const float region[4], const float tex_size[2],
+                               const float duv_dx[2], const float duv_dy[2], float max_anisotropy);
 // A modelled rim's turned copies (DrawItem::spin_turn) share out the picture's samples: a pixel's
 // samples hold that many copies, and `cells` (1..16, a power of two) cells of a 4 x 4 ordered
 // pattern of pixels the rest, cells x samples copies in all. spin_copy_at is the copy drawing sample
@@ -512,10 +517,19 @@ public:
              options);
     }
 
-    // Renders straight into `target` (`w` x `h`, the context's colour format: a VR eye's canvas),
-    // the multisampled picture resolved into it; no composite pass. False on failure.
+    // Renders straight into `target` (`w` x `h`, the context's colour format: a VR eye's canvas, a menu icon or stage
+    // target), the multisampled picture resolved into it (or 1-sample directly when `one_sample` is set); no composite
+    // pass. Records into `batch_cmd` when given, else acquires and submits a command buffer. False on failure.
     bool draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                 const std::vector<DrawItem>& items, const DrawOptions& options);
+                 const std::vector<DrawItem>& items, const DrawOptions& options,
+                 SDL_GPUCommandBuffer* batch_cmd = nullptr, bool one_sample = false);
+
+    // Separable Gaussian blur: when `sw != dw || sh != dh`, box-downsamples `src` (`sw` x `sh`) into `dst` (`dw` x `dh`)
+    // first so every source pixel is covered, then runs horizontal (`-> tmp`) and vertical (`-> dst`) `taps`-wide Gaussian
+    // passes with spread `sigma` (in taps). Single-sample targets, no depth. Records into `batch_cmd` when given, else
+    // acquires and submits a command buffer.
+    bool blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, SDL_GPUTexture* dst, int dw, int dh,
+                 int taps, float sigma, SDL_GPUCommandBuffer* batch_cmd = nullptr);
 
     // Renders `items` into a cube map (six 90-degree views from `pos`, `size` pixels per face)
     // for the car reflection passes (DrawOptions::env_cube). `faces` = bit mask of the faces to
@@ -577,8 +591,6 @@ private:
     // (DrawItem::spin_mask_shape), as their filter's mask (PipelineKey::spin_mask, for spin_resolve).
     // The other passes leave the shapes out.
     enum class Items : u8 { All, Early, Late, SpinMask };
-    void encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                const std::vector<DrawItem>& items, const DrawOptions& options, Items which = Items::All);
     // --- The passes after the scene (presentation §L6): DrawOptions::haze, late items, overlay,
     // vignette. Screen geometry for the frame goes up in one copy pass; each batch's first index.
     struct ScreenUpload {
@@ -631,7 +643,20 @@ private:
         float scale = 1.0f;
         int copies = 0, cells = 0; // a DrawItem::spin_turn item's turned copies (instances)
         bool prepass = false;      // its opaque passes go into the depth pre-pass (DrawItem::depth_prepass)
+        bool no_clip = false;      // wholly inside the guard band and before GT3's far plane (PipelineKey::no_discard)
     };
+    struct PrePlaced {
+        const DrawItem* item;
+        const GpuModel::MeshInfo* mesh;
+        Mat4 world;
+        Vec3 center;
+        float radius = 0, dist = 0, scale = 1.0f;
+    };
+    std::vector<PrePlaced> cube_placed_;
+    bool one_sample_pass_ = false; // a 1-sample pass in a multisampled view (PipelineKey::offscreen 5)
+    void encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                const std::vector<DrawItem>& items, const DrawOptions& options, Items which = Items::All,
+                const std::vector<PrePlaced>* preplaced = nullptr);
     std::vector<Visible> vis_;
     std::vector<std::pair<const Visible*, const scene::Primitive*>> glass_drawn_;
     struct FastPipeSlot {
@@ -735,6 +760,9 @@ private:
         // brightness reach this per texel, in full from twice it; the plain sample elsewhere (model.frag's dof_sample).
         float edges = 0;
         SDL_GPUTexture* guide = nullptr;
+        // 1: the result decoded from the sRGB curve to linear light; 2: linear light encoded with it (the running mean's
+        // pictures in and out, View3D::add_accumulated / show_accumulated); 0: as it is.
+        int transfer = 0;
     };
     // `accum`: into the accumulation target (PipelineKey::accum).
     // `mask` (spin_resolve): a picture-sized mask, black where the taps count (white: left out),
@@ -780,6 +808,10 @@ private:
     // accum_w_ x accum_h_ in the corner of a target-sized texture.
     SDL_GPUTexture* accum_ = nullptr;
     int accum_count_ = 0, accum_w_ = 0, accum_h_ = 0;
+    // The mean is kept in linear light (its pictures decoded as they join it, encoded as it is shown): averaged as light
+    // adds up, so a moving bright edge keeps its brightness. Only in a float target: 8 bits of linear light band in the
+    // shadows.
+    bool accum_linear() const { return ctx_.accum_format() == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; }
     bool ensure_accum();
     bool add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool show = true); // (show: the mean into color_)
     bool show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
@@ -825,15 +857,9 @@ private:
     SDL_GPUTexture* dof_ = nullptr;
     void release_dof_levels();
     DrawStats stats_;
-    SDL_GPUTexture* cube_ = nullptr;      // environment cube (6 layers)
-    // Multisampled colour, shared by the six faces (each cleared): every face resolves into the
-    // 2D cube_resolve_ and is copied into its cube_ layer from there. (Resolving straight into a
-    // cube layer needed a target per face - SDL 3.4's Vulkan framebuffer cache ignores
-    // resolve_layer - and flickered on an Adreno 650.)
-    SDL_GPUTexture* cube_msaa_ = nullptr;
-    SDL_GPUTexture* cube_resolve_ = nullptr;
+    SDL_GPUTexture* cube_ = nullptr;      // environment cube (6 layers, 1-sample)
     SDL_GPUTexture* cube_depth_ = nullptr;
-    int cube_size_ = 0, cube_samples_ = 0;
+    int cube_size_ = 0;
     SDL_GPUTexture* placeholder_cube_ = nullptr; // 1x1 grey, bound when no cube is given
     SDL_GPUTexture* grade_table_ = nullptr;      // PostGrade::table, 256 x 1
     std::array<std::array<u8, 3>, 256> grade_table_bytes_{};
