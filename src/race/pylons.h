@@ -96,6 +96,10 @@ public:
 
     size_t count() const { return bodies_.size(); }
     const std::vector<Body>& bodies() const { return bodies_; }
+    // The bodies as bodies() gave them earlier (a replay's keyframe put back); the same count, else nothing changes.
+    void set_bodies(const std::vector<Body>& b) {
+        if (b.size() == bodies_.size()) bodies_ = b;
+    }
     const std::vector<Record>& records() const { return records_; }
     const std::vector<Type>& types() const { return types_; }
     static constexpr size_t kPool = 100;

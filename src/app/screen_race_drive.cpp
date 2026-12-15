@@ -414,7 +414,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
         rumble_.update(s, vehicle_->telemetry(), ev, in, dt);
     }
     {
-        if (se_on()) update_tyre_sounds(app, s);
+        if (se_on() && !seeking_) update_tyre_sounds(app, s);
         step_car_looks(float(dt));
         // Force feedback is sent once per frame: keep the strongest hits of the frame's steps.
         ffb_wall_ = std::max(ffb_wall_, std::fabs(vehicle_->wall_impulse()));
@@ -440,7 +440,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     const bool runup = flying_runup();
     if (flying_runup_ && !runup && !replaying_ && !demo_ && !attract_ && !backdrop_) flying_start_signal(app);
     flying_runup_ = runup;
-    ambience_.tick(app.audio().voices(), h.hit ? (h.surface >> 8) : 0);
+    if (!seeking_) ambience_.tick(app.audio().voices(), h.hit ? (h.surface >> 8) : 0);
     // (No respawns, as in GT3: a car stays where it is.)
 }
 
@@ -682,20 +682,21 @@ void RaceScreen::update_drive(App& app, double dt) {
     bool own_race_pad = !app.input().race_uses_menu_pad(0);
     if (replaying_ || demo_replay() || race_preview_) {
         const bool can_scrub = scrub_allowed();
-        if (can_scrub) {
-            update_replay_scrub(app, m, dt);
-            if (scrub_.paused() && photo_allowed() && m.pressed(PadButton::R3)) {
-                paused_ = true;
-                open_photo(app);
-                return;
-            }
-        }
-        // Replays and the Preview: GT3's replay pad (screen_race_replay.cpp, presentation §G3).
-        if (!can_scrub || !scrub_.paused() || view_settings().mode != 1) replay_pad(m);
+        const bool held = can_scrub && update_replay_scrub(app, m, dt);
+        if (photo_) return; // (R3 on a paused replay: Photo mode)
+        // Replays and the Preview: GT3's replay pad (screen_race_replay.cpp, presentation §G3); while scrubbing, view mode
+        // 1's L1 / R1 cuts are the scrub's jumps.
+        if (!held || view_settings().mode != 1) replay_pad(m);
         camera_.set_look_back(false);
         camera_.set_look(0, 0);
-        if (can_scrub && scrub_.paused()) {
-            // Frozen frame while scrubbing: keep camera switches/aim responsive without advancing sim ticks.
+        if (held) {
+            // The replay held (paused, or a seek running): the camera's switches and aim still answer.
+            render_state_ = vehicle_->state();
+            if (field_ && field_->has_second()) render_state2_ = field_->second_state();
+            if (seek_.active()) { // (the frames a seek passes through: the camera on them, not trailing behind)
+                camera_.snap(render_state_);
+                if (field_ && field_->has_second()) camera2_.snap(render_state2_);
+            }
             director_.set_view_mode(view_settings().mode);
             update_race_camera(pad, dt);
             update_shot_filter();
@@ -723,7 +724,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     int n = step_.advance(sim_dt, max_ticks);
     if (online_) n = online_ticks(n);
     Uint64 h_t0 = SDL_GetTicksNS();
-    for (int i = 0; i < n; ++i) tick(app, pad), record_photo_history();
+    for (int i = 0; i < n; ++i) {
+        tick(app, pad), record_photo_history();
+        if (keyframes_.should_capture(replay_frame()) && scrub_possible() && !export_) capture_replay_keyframe();
+    }
     hitch::ticks = n, hitch::ticks_ms = double(SDL_GetTicksNS() - h_t0) / 1e6;
     hitch::smoke = int(smoke_.live()), hitch::x = render_state_.position.x, hitch::z = render_state_.position.z;
     hitch::race_t = float(race_time_);
@@ -826,8 +830,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     // (A car the computer drives sends nothing, physics §1.2; nor an online race while its window is away, focus_quiet_.)
     bool feel = rumble_on_ && !replaying_ && !demo_ && !race_preview_ && !focus_quiet_;
     app.input().set_rumble(0, feel ? rumble_.rumble(app.input().gt3_rumble(0), app.input().dualsense(0)) : PadRumble{});
-    update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
-    update_course_ambience(app);
+    if (!scrub_muted_) {
+        update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
+        update_course_ambience(app);
+    }
     // Controller force feedback (triggers, wheels) while someone is driving.
     if (!replaying_ && !demo_ && !race_preview_ && !focus_quiet_) {
         if (!finished_ && (rumble_on_ || wheel_force_on_))

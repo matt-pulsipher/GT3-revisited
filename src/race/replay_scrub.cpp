@@ -7,7 +7,6 @@
 namespace gt3r::race {
 
 void ReplayTransport::reset() {
-    bar_pinned_ = false;
     paused_ = false;
     dragging_ = false;
     paused_before_drag_ = false;
@@ -17,30 +16,18 @@ void ReplayTransport::reset() {
 
 std::string ReplayTransport::speed_label() const {
     const double s = speed();
-    if (s == 1.0) return "1x";
-    if (s == 2.0) return "2x";
-    if (s == 4.0) return "4x";
+    if (s == 0.25) return "1/4x";
+    if (s == 0.5) return "1/2x";
     char buf[16];
-    std::snprintf(buf, sizeof(buf), "%.2gx", s);
+    std::snprintf(buf, sizeof(buf), "%gx", s);
     return buf;
-}
-
-void ReplayTransport::toggle_bar() {
-    bar_pinned_ = !bar_pinned_;
-    bar_timer_ = 0.0;
 }
 
 void ReplayTransport::reveal(double seconds) { bar_timer_ = std::max(bar_timer_, seconds); }
 
-void ReplayTransport::toggle_pause() {
-    paused_ = !paused_;
-    reveal();
-}
+void ReplayTransport::toggle_pause() { paused_ = !paused_; }
 
-void ReplayTransport::set_paused(bool paused) {
-    paused_ = paused;
-    if (paused_) reveal();
-}
+void ReplayTransport::set_paused(bool paused) { paused_ = paused; }
 
 void ReplayTransport::cycle_speed() {
     speed_index_ = (speed_index_ + 1) % kSpeeds.size();
@@ -49,8 +36,7 @@ void ReplayTransport::cycle_speed() {
 
 void ReplayTransport::step_speed(int delta) {
     const int n = int(kSpeeds.size());
-    const int next = std::clamp(int(speed_index_) + delta, 0, n - 1);
-    speed_index_ = size_t(next);
+    speed_index_ = size_t(std::clamp(int(speed_index_) + delta, 0, n - 1));
     reveal();
 }
 
@@ -59,7 +45,6 @@ void ReplayTransport::begin_drag() {
     dragging_ = true;
     paused_before_drag_ = paused_;
     paused_ = true;
-    reveal();
 }
 
 void ReplayTransport::end_drag() {
@@ -100,6 +85,32 @@ std::string ReplayTransport::format_time(u32 tick, double hz) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%lld:%02lld.%lld", mins, s, d);
     return buf;
+}
+
+ReplayScrubAction ReplayScrubControls::update(const ReplayScrubPad& pad, bool paused, double dt) {
+    ReplayScrubAction a;
+    a.toggle_pause = pad.pause;
+    a.cycle_speed = pad.speed;
+    const int pressed = pad.fwd_pressed ? 1 : pad.back_pressed ? -1 : 0;
+    const int held = pad.fwd ? 1 : pad.back ? -1 : 0;
+    int dir = 0;
+    if (pressed != 0) {
+        dir = pressed;
+        hold_dir_ = pressed;
+        hold_t_ = kRepeatDelay;
+    } else if (held != 0 && held == hold_dir_) {
+        hold_t_ -= dt;
+        if (hold_t_ <= 0.0) {
+            dir = held;
+            hold_t_ = paused ? kRepeatPaused : kRepeatPlaying;
+        }
+    } else {
+        reset();
+    }
+    if (dir != 0) a.seek = paused ? s64(dir) : s64(dir) * s64(ReplayTransport::kJumpTicks);
+    else if (paused && (pad.jump_fwd || pad.jump_back))
+        a.seek = (pad.jump_fwd ? 1 : -1) * s64(ReplayTransport::kJumpTicks);
+    return a;
 }
 
 } // namespace gt3r::race

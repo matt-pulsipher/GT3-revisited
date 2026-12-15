@@ -698,52 +698,97 @@ void RaceScreen::apply_depth_of_field(render::DrawOptions& o) const {
     }
 }
 
-// Replay scrubbing: allowed on normal replays (live post-race, quick menu REPLAY, Replay Theater;
-// 1P and 2P), never on attract demos, menu backdrops, demonstrations, the Analyzer or exports.
-bool RaceScreen::scrub_allowed() const {
-    if (!replaying_ || attract_ || backdrop_ || demo_ || race_preview_ || logger_mode_ || export_ || export_setup_ ||
-        photo_ || editor_)
-        return false;
+// Replay scrubbing: normal replays (live post-race, quick menu REPLAY, Replay Theater; one and two players), never attract
+// demos, menu backdrops, demonstrations, the Preview, the Analyzer or an online race. Only these keep keyframes.
+bool RaceScreen::scrub_possible() const {
+    if (!replaying_ || attract_ || backdrop_ || demo_ || race_preview_ || logger_mode_ || online_) return false;
     const RaceField* f = exact_field();
     return f && exact_playback_frames(*f) > 0;
 }
 
-// Jumps bit-exact to `target_tick` using ExactField's cached keyframes and syncs camera, HUD
-// inputs, transient effects and animations so the landed frame renders cleanly even while paused.
-void RaceScreen::seek_replay(App& app, u32 target_tick) {
-    RaceField* f = exact_field();
+// ... and its controls work now (not while exporting a video, in Photo mode or the camera editor).
+bool RaceScreen::scrub_allowed() const { return scrub_possible() && !export_ && !export_setup_ && !photo_ && !editor_; }
+
+u32 RaceScreen::replay_frame() const {
+    const RaceField* f = exact_field();
+    return f ? exact_playback_frame(*f) : 0;
+}
+
+// Everything tick() carries from one race step to the next on this screen, as a keyframe keeps it: the replay's inputs,
+// the clocks, the lap timer and lap bookkeeping, the event display, the finish, the pylons, the brake lamps' history.
+#define GT3R_SCRUB_STATE(X)                                                                                                  \
+    X(player_) X(last_in_) X(last_in2_) X(prev_) X(title_clock_) X(mark_timer_) X(replay_run_ended_)                        \
+    X(replay_license_posted_) X(tt_hold_) X(race_time_) X(lap_begin_tick_) X(lap_ticks_) X(was_started_) X(odometer_m_)    \
+    X(opp_trip_m_) X(lap_times_) X(tt_failed_) X(hud_top_kmh_) X(machine_) X(machine_marks_) X(machine_time_)              \
+    X(demo_logged_) X(finished_) X(finish_position_) X(finished2_) X(finish_position2_) X(p1_won_) X(p2_won_)             \
+    X(event_display_) X(lap_lists_) X(passing_) X(best_splits_) X(pending_info_) X(event_icon_car_) X(session_best_ms_)    \
+    X(brake_lamps_) X(pylon_hit_) X(last_count_) X(flying_runup_) X(solo_result_done_) X(car_dirt_)             \
+    X(replay_finish_) X(practice_pole_car_)
+
+struct RaceScreen::ScrubState {
+#define GT3R_SCRUB_MEMBER(m) decltype(RaceScreen::m) m;
+    GT3R_SCRUB_STATE(GT3R_SCRUB_MEMBER)
+#undef GT3R_SCRUB_MEMBER
+    std::shared_ptr<const race::RaceTrack::LapState> lap;
+    std::vector<race::Pylons::Body> pylons;
+};
+
+void RaceScreen::capture_replay_keyframe() {
+    const RaceField* f = exact_field();
     if (!f) return;
-    const u32 total = exact_playback_frames(*f);
-    target_tick = std::min(target_tick, total);
-    if (!exact_seek(*f, target_tick)) return;
+    const u32 frame = exact_playback_frame(*f);
+    ReplayKeyframe k;
+    k.field = exact_snapshot(*f);
+    if (!k.field) return;
+    auto s = std::make_shared<ScrubState>();
+#define GT3R_SCRUB_SAVE(m) s->m = m;
+    GT3R_SCRUB_STATE(GT3R_SCRUB_SAVE)
+#undef GT3R_SCRUB_SAVE
+    s->lap = track_->lap_state();
+    s->pylons = pylons_.bodies();
+    k.screen = std::move(s);
+    const size_t bytes = exact_snapshot_bytes(*k.field) + sizeof(ScrubState);
+    const u32 stride_before = keyframes_.stride();
+    keyframes_.put(frame, std::move(k), bytes);
+    if (keyframes_.size() == 1 || keyframes_.size() % 20 == 0 || keyframes_.stride() != stride_before)
+        LOG_INFO("Replay: keyframe at step %u, %.2f MiB; %zu keyframes, %.1f MiB in all (every %u steps, at most %.0f MiB)",
+                 frame, double(bytes) / 1048576.0, keyframes_.size(), double(keyframes_.bytes()) / 1048576.0,
+                 keyframes_.stride(), double(keyframes_.max_bytes()) / 1048576.0);
+}
 
-    player_.seek(target_tick);
-    if (target_tick > 0 && target_tick - 1 < replay_.inputs.size()) {
-        last_in_ = replay_.inputs[size_t(target_tick - 1)];
-        if (two_player_ && target_tick - 1 < replay_.inputs2.size()) last_in2_ = replay_.inputs2[size_t(target_tick - 1)];
-    } else {
-        last_in_ = {};
-        last_in2_ = {};
-    }
-
-    step_.reset();
-    prev_ = render_state_ = vehicle_->state();
-    if (field_ && field_->has_second()) render_state2_ = field_->second_state();
-    race_time_ = field_ ? field_->race_time() : (solo_field_ ? solo_field_->race_time() : double(target_tick) / replay_.tick_hz);
-    tt_hold_ = solo_field_ ? std::max(0.0, -solo_field_->race_time()) : 0.0;
-    finished_ = field_ ? field_->player_finish() >= 0 : false;
-    finished2_ = field_ && field_->has_second() ? field_->second_finish() >= 0 : false;
-    replay_run_ended_ = false;
+void RaceScreen::restore_replay_keyframe(App& app, const ReplayKeyframe& k) {
+    (void)app;
+    RaceField* f = exact_field();
+    if (!f || !k.field || !k.screen || !exact_restore(*f, *k.field)) return;
+    const ScrubState& s = *k.screen;
+#define GT3R_SCRUB_LOAD(m) m = s.m;
+    GT3R_SCRUB_STATE(GT3R_SCRUB_LOAD)
+#undef GT3R_SCRUB_LOAD
+    if (s.lap) track_->set_lap_state(*s.lap);
+    pylons_.set_bodies(s.pylons);
     smoke_.clear();
-    brake_lamps_.clear();
-    photo_history_.clear();
-    reset_lap_events();
-    // Re-sync course animations to the target tick so animated banners/lights match the jump.
+    // The course's animations at the keyframe's time (the steps after it move them on as a replay does).
     const float hold_s = float(field_ ? std::max(0.0, -field_->race_time()) : tt_hold_);
     restart_course_animations(hold_s);
-    if (target_tick > 0 && replay_.tick_hz > 0) animate_course(float(double(target_tick) / replay_.tick_hz));
-    record_photo_history();
+    if (const u32 t = exact_playback_frame(*f); t > 0 && replay_.tick_hz > 0) animate_course(float(double(t) / replay_.tick_hz));
+}
 
+#undef GT3R_SCRUB_STATE
+
+void RaceScreen::request_seek(u32 target_tick) {
+    const RaceField* f = exact_field();
+    if (!f) return;
+    seek_.request(std::min(target_tick, exact_playback_frames(*f)));
+}
+
+// A seek has reached its frame: the views, the camera and the effects start from it.
+void RaceScreen::land_seek(App& app) {
+    step_.reset();
+    render_state_ = vehicle_->state();
+    if (field_ && field_->has_second()) render_state2_ = field_->second_state();
+    smoke_.clear();
+    photo_history_.clear();
+    record_photo_history();
     camera_.snap(render_state_);
     if (field_ && field_->has_second()) camera2_.snap(render_state2_);
     if (camera_.mode() == CameraMode::Tv) {
@@ -751,162 +796,159 @@ void RaceScreen::seek_replay(App& app, u32 target_tick) {
         last_shot_ = -2;
     }
     update_race_camera(PadState{}, 0.0);
-    if (scrub_.paused()) silence(app);
+    scrub_quiet(app); // (the sounds start again from the new frame once the replay plays on)
 }
 
-void RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
+// The car sounds stop while the replay is paused, seeking or plays at another speed (the music plays on).
+void RaceScreen::scrub_quiet(App& app) {
+    if (scrub_muted_) return;
+    silence(app);
+    scrub_muted_ = true;
+}
+
+bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
     RaceField* f = exact_field();
-    if (!f) return;
+    if (!f) return false;
     const u32 total = exact_playback_frames(*f);
-    const u32 cur = exact_playback_frame(*f);
+    if (keyframes_.empty() && exact_playback_frame(*f) == 0) capture_replay_keyframe(); // frame 0, before the first step
     scrub_.tick_ui(dt);
 
-    if (m.pressed(PadButton::Select)) scrub_.toggle_bar();
-    if (m.pressed(PadButton::Square)) {
-        scrub_.toggle_pause();
-        if (scrub_.paused()) silence(app);
+    // The pad: Square pause / play, Triangle the speed, L2 / R2 a frame while paused (else 5 s), L1 / R1 5 s while paused.
+    race::ReplayScrubPad p;
+    p.pause = m.pressed(PadButton::Square);
+    p.speed = m.pressed(PadButton::Triangle);
+    p.back = m.held(PadButton::L2), p.fwd = m.held(PadButton::R2);
+    p.back_pressed = m.pressed(PadButton::L2), p.fwd_pressed = m.pressed(PadButton::R2);
+    p.jump_back = m.pressed(PadButton::L1), p.jump_fwd = m.pressed(PadButton::R1);
+    // Screenshots: the scrub= preset's actions at their display frames.
+    if (!preset_.scrub.empty()) {
+        ++scrub_frames_;
+        size_t i = 0;
+        while (i < preset_.scrub.size()) {
+            const size_t j = std::min(preset_.scrub.find('/', i), preset_.scrub.size());
+            const std::string item = preset_.scrub.substr(i, j - i);
+            i = j + 1;
+            const size_t c = item.find(':');
+            if (c == std::string::npos || std::atoi(item.c_str()) != scrub_frames_) continue;
+            const std::string act = item.substr(c + 1);
+            if (act == "pause") scrub_.set_paused(true);
+            else if (act == "play") scrub_.set_paused(false);
+            else if (act == "speed") scrub_.cycle_speed();
+            else if (act == "touch") scrub_touch_ = true;
+            else if (act.rfind("seek", 0) == 0) request_seek(u32(std::atoi(act.c_str() + 4)));
+        }
     }
-    if (m.pressed(PadButton::Triangle)) scrub_.cycle_speed();
+    const bool paused_before = scrub_.paused();
+    const race::ReplayScrubAction a = scrub_controls_.update(p, scrub_.paused(), dt);
+    const u32 base = seek_.active() ? seek_.target() : exact_playback_frame(*f);
+    if (a.toggle_pause) scrub_.toggle_pause();
+    if (a.cycle_speed) scrub_.cycle_speed();
+    if (a.seek != 0) {
+        scrub_.reveal();
+        request_seek(race::ReplayTransport::relative_target(base, a.seek, total));
+    }
 
-    // Pointer scrubbing on the timeline bar (mouse, touch, VR pointer).
-    if (scrub_.bar_visible() && scrub_bar_.track_w > 0) {
-        auto on_track = [&](float x, float y) {
-            return x >= scrub_bar_.track_x - 8 && x <= scrub_bar_.track_x + scrub_bar_.track_w + 8 &&
-                   y >= scrub_bar_.track_y - 10 && y <= scrub_bar_.track_y + scrub_bar_.track_h + 10;
-        };
-        auto tick_at = [&](float x) {
-            return race::ReplayTransport::fraction_to_tick((x - scrub_bar_.track_x) / scrub_bar_.track_w, total);
-        };
+    // A pointer on the timeline (mouse, touch, the VR pointer).
+    if (timeline_.shown()) {
         using K = PointerInput::Action::Kind;
-        for (const PointerInput::Action& a : scrub_pointer_.take()) {
-            if (a.kind == K::Click) {
-                if (on_track(a.x, a.y)) {
-                    scrub_.reveal();
-                    seek_replay(app, tick_at(a.x));
-                } else if (a.y >= scrub_bar_.y && a.y <= scrub_bar_.y + scrub_bar_.h) {
-                    if (a.x >= scrub_bar_.play_x && a.x <= scrub_bar_.play_x + scrub_bar_.play_w) {
-                        scrub_.toggle_pause();
-                        if (scrub_.paused()) silence(app);
-                    } else if (a.x >= scrub_bar_.speed_x && a.x <= scrub_bar_.speed_x + scrub_bar_.speed_w) {
-                        scrub_.cycle_speed();
-                    }
+        using H = ReplayTimeline::Hit;
+        for (const PointerInput::Action& pa : scrub_pointer_.take()) {
+            float frac = 0;
+            const u32 at = seek_.active() ? seek_.target() : exact_playback_frame(*f);
+            if (pa.kind == K::Click) {
+                switch (timeline_.hit(pa.x, pa.y, &frac)) {
+                case H::Track: request_seek(race::ReplayTransport::fraction_to_tick(frac, total)); break;
+                case H::Play: scrub_.toggle_pause(); break;
+                case H::Speed: scrub_.cycle_speed(); break;
+                case H::BackJump: request_seek(race::ReplayTransport::relative_target(at, -s64(race::ReplayTransport::kJumpTicks), total)); break;
+                case H::FwdJump: request_seek(race::ReplayTransport::relative_target(at, race::ReplayTransport::kJumpTicks, total)); break;
+                case H::BackFrame: scrub_.set_paused(true), request_seek(race::ReplayTransport::relative_target(at, -1, total)); break;
+                case H::FwdFrame: scrub_.set_paused(true), request_seek(race::ReplayTransport::relative_target(at, 1, total)); break;
+                default: break;
                 }
-            } else if (a.kind == K::Drag && (scrub_.dragging() || on_track(a.sx, a.sy))) {
-                if (!scrub_.dragging()) {
-                    scrub_.begin_drag();
-                    silence(app);
-                }
-                seek_replay(app, tick_at(a.x));
-            } else if (a.kind == K::DragEnd && scrub_.dragging()) {
+            } else if (pa.kind == K::Drag && (scrub_.dragging() || timeline_.hit(pa.sx, pa.sy) == H::Track)) {
+                scrub_.begin_drag();
+                request_seek(race::ReplayTransport::fraction_to_tick(timeline_.fraction_at(pa.x), total));
+            } else if (pa.kind == K::DragEnd && scrub_.dragging()) {
                 scrub_.end_drag();
-            } else if (a.kind == K::Wheel && a.y >= scrub_bar_.y - 8 && a.y <= scrub_bar_.y + scrub_bar_.h + 8) {
+            } else if (pa.kind == K::Wheel && timeline_.hit(pa.x, pa.y) != H::None) {
                 const s64 step = scrub_.paused() ? 1 : 60;
-                const s64 delta = a.wheel > 0 ? step : -step;
-                scrub_.reveal();
-                seek_replay(app, race::ReplayTransport::relative_target(exact_playback_frame(*f), delta, total));
+                request_seek(race::ReplayTransport::relative_target(at, pa.wheel > 0 ? step : -step, total));
             }
         }
     } else {
         scrub_pointer_.clear();
     }
 
-    // Pad seeking:
-    // - Playing: L2 / R2 jump -5 s / +5 s (with repeat when held).
-    // - Scrub-paused: L2 / R2 step -1 / +1 frame (repeat when held), L1 / R1 jump -5 s / +5 s.
-    const int lr2_press = m.pressed(PadButton::R2) ? 1 : m.pressed(PadButton::L2) ? -1 : 0;
-    const int lr2_held = m.held(PadButton::R2) ? 1 : m.held(PadButton::L2) ? -1 : 0;
-    int step_dir = 0;
-    if (lr2_press != 0) {
-        step_dir = lr2_press;
-        scrub_hold_dir_ = lr2_press;
-        scrub_hold_t_ = 0.35; // initial repeat delay
-    } else if (lr2_held != 0 && lr2_held == scrub_hold_dir_) {
-        scrub_hold_t_ -= dt;
-        if (scrub_hold_t_ <= 0.0) {
-            step_dir = lr2_held;
-            scrub_hold_t_ = scrub_.paused() ? 0.05 : 0.25;
-        }
-    } else {
-        scrub_hold_dir_ = 0;
-        scrub_hold_t_ = 0.0;
+    // R3 while paused: Photo mode on this frame.
+    if (scrub_.paused() && !seek_.active() && photo_allowed() && m.pressed(PadButton::R3)) {
+        paused_ = true;
+        open_photo(app);
+        return true;
     }
 
-    if (step_dir != 0) {
-        const s64 delta = scrub_.paused() ? s64(step_dir) : s64(step_dir) * s64(race::ReplayTransport::kJumpTicks);
-        scrub_.reveal();
-        seek_replay(app, race::ReplayTransport::relative_target(cur, delta, total));
-    } else if (scrub_.paused()) {
-        const int jump = m.pressed(PadButton::R1) ? 1 : m.pressed(PadButton::L1) ? -1 : 0;
-        if (jump != 0) {
-            scrub_.reveal();
-            seek_replay(app, race::ReplayTransport::relative_target(cur, s64(jump) * s64(race::ReplayTransport::kJumpTicks), total));
+    if (seek_.active()) {
+        struct Host {
+            RaceScreen& s;
+            App& app;
+            u32 frame() const { return s.replay_frame(); }
+            u32 restore_for(u32 target) {
+                const auto* e = s.keyframes_.at_or_before(target);
+                if (e && (target < frame() || e->frame > frame())) s.restore_replay_keyframe(app, e->state);
+                return frame();
+            }
+            bool step() {
+                const u32 before = frame();
+                s.seeking_ = true;
+                s.tick(app, PadState{});
+                s.seeking_ = false;
+                if (s.keyframes_.should_capture(frame())) s.capture_replay_keyframe();
+                return frame() > before;
+            }
+        } host{*this, app};
+        scrub_quiet(app);
+        switch (seek_.run(host)) {
+        case race::ReplaySeek::Result::Landed:
+        case race::ReplaySeek::Result::Failed: land_seek(app); break;
+        default: break;
         }
     }
+    if (scrub_.paused() && !paused_before) scrub_quiet(app);
+    if (!scrub_.paused() && !seek_.active() && scrub_.normal_speed()) scrub_muted_ = false; // (the sounds play again)
+    else scrub_quiet(app);
+    return scrub_.paused() || seek_.active();
 }
 
 void RaceScreen::render_replay_scrub(Ui& ui) {
-    scrub_bar_ = {};
     const RaceField* f = exact_field();
-    if (!f) return;
+    if (!f || !scrub_allowed() || quick_) return timeline_.forget();
     const u32 total = exact_playback_frames(*f);
-    if (total == 0) return;
-    const u32 cur = std::min(exact_playback_frame(*f), total);
-    const double hz = replay_.tick_hz > 0 ? replay_.tick_hz : sim::kDefaultTickHz;
-
-    const float W = ui.width(), H = ui.height();
-    const float pw = std::min(W - 24.0f, 420.0f);
-    const float ph = 42.0f;
-    const float px = std::floor((W - pw) / 2.0f);
-    const float py = std::floor(H - ph - 10.0f);
-
-    ui.fill_round(px, py, pw, ph, 6, Color{12, 14, 20, 215});
-    ui.frame_round(px, py, pw, ph, 6, 1, Color{255, 255, 255, 42});
-
-    // Top row: [PLAY/PAUSED]  [speed]  ...  MM:SS.d / MM:SS.d
-    const std::string state_lbl = scrub_.paused() ? "PAUSED" : "PLAY";
-    const std::string speed_lbl = scrub_.speed_label();
-    const std::string time_lbl =
-        race::ReplayTransport::format_time(cur, hz) + " / " + race::ReplayTransport::format_time(total, hz);
-    const float top_y = py + 5.0f;
-    const float play_x = px + 10.0f;
-    const float play_w = std::ceil(Ui::text_width(state_lbl)) + 8.0f;
-    ui.text(play_x, top_y, state_lbl, scrub_.paused() ? colors::kAccent : colors::kText);
-
-    const float speed_x = play_x + play_w + 4.0f;
-    const float speed_w = std::ceil(Ui::text_width(speed_lbl)) + 8.0f;
-    ui.text(speed_x, top_y, speed_lbl, scrub_.speed() != 1.0 ? colors::kAccent : colors::kDim);
-    ui.text_right(px + pw - 10.0f, top_y, time_lbl, colors::kText);
-
-    // Middle row: timeline track + best-lap span + cached keyframe ticks + progress + playhead knob.
-    const float tx = px + 12.0f, tw = pw - 24.0f, ty = py + 19.0f, th = 5.0f;
-    ui.fill_round(tx, ty, tw, th, 2, Color{255, 255, 255, 38});
-
-    if (replay_.best_lap > 0 && replay_.best_lap_end > replay_.best_lap_begin && replay_.best_lap_end <= total) {
-        const float bx0 = tx + tw * (float(replay_.best_lap_begin) / float(total));
-        const float bx1 = tx + tw * (float(replay_.best_lap_end) / float(total));
-        ui.fill(bx0, ty, std::max(1.0f, bx1 - bx0), th, Color{100, 210, 150, 90});
+    if (total == 0) return timeline_.forget();
+    if (!scrub_.bar_visible() && !seek_.active()) {
+        timeline_.forget();
+        if (!scrub_.normal_speed()) timeline_.draw_speed(ui, scrub_.speed_label());
+        return;
     }
-
-    const float frac = float(cur) / float(total);
-    ui.fill_round(tx, ty, std::max(0.0f, tw * frac), th, 2, colors::kAccent);
-
-    for (u32 kf : exact_keyframe_ticks(*f)) {
-        if (kf == 0 || kf >= total) continue;
-        const float kx = std::floor(tx + tw * (float(kf) / float(total)));
-        ui.fill(kx, ty + th + 1.0f, 1.0f, 2.0f, Color{255, 255, 255, 60});
+    ReplayTimelineView v;
+    v.frame = std::min(exact_playback_frame(*f), total);
+    v.frames = total;
+    v.hz = replay_.tick_hz > 0 ? replay_.tick_hz : sim::kDefaultTickHz;
+    v.paused = scrub_.paused();
+    if (!scrub_.normal_speed()) v.speed = scrub_.speed_label();
+    v.seeking = seek_.active();
+    v.seek_target = seek_.target();
+    v.seek_progress = seek_.progress(v.frame);
+    v.hint = scrub_.paused() ? (photo_allowed() ? "{L2}{R2} Step a frame   {L1}{R1} Jump 5 s   {Square} Play   {Triangle} Speed   {R3} Photo"
+                                                : "{L2}{R2} Step a frame   {L1}{R1} Jump 5 s   {Square} Play   {Triangle} Speed")
+                             : "{L2}{R2} Jump 5 s   {Square} Pause   {Triangle} Speed";
+    if (scrub_touch_) { // (screenshots: the touch layout)
+        const UiRect safe = ui.safe();
+        ui.set_layout(ui.width(), ui.height(), safe, true);
+        timeline_.draw(ui, v);
+        ui.set_layout(ui.width(), ui.height(), safe, false);
+        return;
     }
-
-    const float knob_x = std::floor(tx + tw * frac) - 3.0f;
-    ui.fill_round(knob_x, ty - 2.0f, 6.0f, th + 4.0f, 2, Color{245, 248, 255, 240});
-
-    // Bottom row: compact prompt hints.
-    const std::string hint = scrub_.paused()
-                                 ? (photo_allowed() ? "{L2}/{R2} +/-1f   {L1}/{R1} +/-5s   {Square} play   {R3} photo   {Select} hide"
-                                                    : "{L2}/{R2} +/-1f   {L1}/{R1} +/-5s   {Square} play   {Select} hide")
-                                 : "{L2}/{R2} +/-5s   {Square} pause   {Triangle} speed   {Select} hide";
-    ui.text_center_in(px + 6.0f, pw - 12.0f, py + 29.0f, Ui::elide(Ui::expand_prompts(hint), pw - 12.0f), colors::kDim);
-
-    scrub_bar_ = {px, py, pw, ph, tx, ty, tw, th, play_x - 4.0f, play_w + 4.0f, speed_x - 4.0f, speed_w + 4.0f};
+    timeline_.draw(ui, v);
 }
 
 } // namespace gt3r::race_screen

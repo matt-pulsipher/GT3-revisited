@@ -463,21 +463,21 @@ cut to a new shot instead (presentation §G3). On a quick menu's main page,
 Triangle or Square leave at once as its EXIT, except in championships
 (presentation §C2).
 
-Ours, in normal replays (post-race replays, quick menu REPLAY and Replay Theater;
-not attract demos, backdrops, demonstrations or the Analyzer): **timeline
-scrubbing and playback speed** use the buttons GT3's replay pad leaves unused:
+In replays (post-race replays, quick menu REPLAY and Replay Theater; not attract demos,
+menu backdrops, demonstrations or the Analyzer), these buttons, which the replay pad above
+leaves free, pause, step and change the speed:
 
-- **Select**: pin or hide the bottom timeline bar (also in the replay pause's
-  Select list as **Timeline scrubber**). While visible, click or drag along the
-  bar with a mouse, touch or VR pointer to seek (auto-pauses while dragging and
-  restores playback on release), scroll the wheel to step, or tap the play and
-  speed badges.
-- **L2 / R2**: jump −5 s / +5 s while playing, or step −1 / +1 frame while
-  scrub-paused (hold to repeat).
-- **L1 / R1**: jump −5 s / +5 s while scrub-paused.
-- **Square**: toggle scrub-pause without opening the pause menu (**R3** while
-  scrub-paused opens Photo mode on that exact frame).
-- **Triangle**: cycle playback speed (`1x` → `2x` → `4x` → `0.25x` → `0.5x` → `1x`).
+- **Square**: pause or play. A small timeline at the foot of the screen shows while the
+  replay is paused (the time, the total and the speed when it is not 1x).
+- **L2 / R2**: while paused, one frame back / on (hold to repeat); while playing, 5 s back / on.
+- **L1 / R1**: while paused, 5 s back / on.
+- **Triangle**: the next speed (1x, 2x, 4x, 1/4x, 1/2x). The car sounds stay off at any speed
+  but 1x.
+- **R3** while paused: Photo mode on that frame.
+- The replay pause's Select list has **Step through replay**: the replay paused with its timeline.
+- A mouse, a finger or the VR pointer on the timeline: click or drag along it to move there
+  (the replay holds while it is dragged), the wheel steps a frame (a second while playing). On a
+  touch screen the timeline has buttons: -5 s, -1 frame, Play / Pause, +1 frame, +5 s and the speed.
 
 ### Clutch pedal
 

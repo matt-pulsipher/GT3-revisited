@@ -1,9 +1,10 @@
-// Replay keyframe snapshots and scrubbing (race/replay_scrub.h, exact_seek):
-// keyframe capture/lookup/thinning, deterministic seek equivalence, transport state machine,
-// and (with GT3R_DISC) bit-exact race_hash verification across backward and forward seeks.
+// Replay scrubbing (race/replay_scrub.h, exact_snapshot / exact_restore): the keyframe store, the seek
+// spread over frames, the transport and pad controls, and (with GT3R_DISC) seeks backward and forward
+// on a recorded race that land on the same race (race_hash) and the same laps as playing it through.
 
 #include "test_framework.h"
 
+#include "base/log.h"
 #include "disc/core_image.h"
 #include "disc/volume.h"
 #include "game/data/car_database.h"
@@ -14,6 +15,7 @@
 #include "sim/exact/race_record.h"
 #include "vfs/vfs.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -76,6 +78,22 @@ TEST(replay_keyframes_power_of_two_thinning) {
         if (i > 0) CHECK(frames[i] > frames[i - 1]);
     }
     CHECK(store.at_or_before(0) && store.at_or_before(0)->frame == 0);
+}
+
+TEST(replay_keyframes_byte_cap) {
+    KeyframeStore<u32> store(10, 1000, 5000);
+    for (u32 f = 0; f <= 400; f += 10)
+        if (store.should_capture(f)) store.put(f, f, 1000);
+    CHECK(store.bytes() <= 5000);
+    CHECK(store.size() <= 5);
+    CHECK(store.at_or_before(0) && store.at_or_before(0)->frame == 0);
+    size_t sum = 0;
+    for (const auto& e : store.entries()) sum += e.bytes;
+    CHECK(sum == store.bytes());
+    store.put(store.entries().back().frame, 7, 10); // (replacing an entry counts its new size)
+    sum = 0;
+    for (const auto& e : store.entries()) sum += e.bytes;
+    CHECK(sum == store.bytes());
 }
 
 TEST(replay_keyframes_reconfigure) {
@@ -154,37 +172,34 @@ TEST(replay_transport_controls_and_math) {
     CHECK(!tr.bar_visible());
     CHECK(!tr.paused());
     CHECK(!tr.dragging());
-    CHECK(tr.speed() == 1.0);
+    CHECK(tr.speed() == 1.0 && tr.normal_speed());
     CHECK(tr.speed_label() == "1x");
 
-    // Speed cycling: 1x -> 2x -> 4x -> 0.25x -> 0.5x -> 1x.
+    // Speed: 1x -> 2x -> 4x -> 1/4x -> 1/2x -> 1x; a change shows the timeline for a moment.
     tr.cycle_speed();
-    CHECK(tr.speed() == 2.0 && tr.speed_label() == "2x" && tr.bar_visible());
+    CHECK(tr.speed() == 2.0 && tr.speed_label() == "2x" && tr.bar_visible() && !tr.normal_speed());
     tr.cycle_speed();
     CHECK(tr.speed() == 4.0 && tr.speed_label() == "4x");
     tr.cycle_speed();
-    CHECK(tr.speed() == 0.25 && tr.speed_label() == "0.25x");
+    CHECK(tr.speed() == 0.25 && tr.speed_label() == "1/4x");
     tr.cycle_speed();
-    CHECK(tr.speed() == 0.5 && tr.speed_label() == "0.5x");
+    CHECK(tr.speed() == 0.5 && tr.speed_label() == "1/2x");
     tr.cycle_speed();
     CHECK(tr.speed() == 1.0 && tr.speed_label() == "1x");
-
-    // Auto-hide timer fades the unpinned bar after kAutoHideSeconds.
     tr.tick_ui(1.0);
     CHECK(tr.bar_visible());
-    tr.tick_ui(3.0);
-    CHECK(!tr.bar_visible());
+    tr.tick_ui(1.0);
+    CHECK(!tr.bar_visible()); // (plain playback: no timeline)
 
-    // Pinning keeps bar visible regardless of timer; toggling again hides it.
-    tr.toggle_bar();
-    CHECK(tr.bar_pinned() && tr.bar_visible());
-    tr.tick_ui(10.0);
+    // Paused: the timeline shows for as long as the pause.
+    tr.toggle_pause();
+    CHECK(tr.paused() && tr.bar_visible());
+    tr.tick_ui(60.0);
     CHECK(tr.bar_visible());
-    tr.toggle_bar();
-    CHECK(!tr.bar_pinned() && !tr.bar_visible());
+    tr.toggle_pause();
+    CHECK(!tr.paused() && !tr.bar_visible());
 
-    // Dragging pauses while dragging and restores playing state on release.
-    CHECK(!tr.paused());
+    // Dragging holds the replay and restores playing on release.
     tr.begin_drag();
     CHECK(tr.dragging() && tr.paused() && tr.bar_visible());
     tr.end_drag();
@@ -192,7 +207,6 @@ TEST(replay_transport_controls_and_math) {
 
     // Dragging while already paused stays paused after release.
     tr.toggle_pause();
-    CHECK(tr.paused());
     tr.begin_drag();
     CHECK(tr.dragging() && tr.paused());
     tr.end_drag();
@@ -211,6 +225,102 @@ TEST(replay_transport_controls_and_math) {
     CHECK(ReplayTransport::format_time(4344, 60.0) == "1:12.4");
     CHECK(ReplayTransport::format_time(36300, 60.0) == "10:05.0");
 }
+
+TEST(replay_scrub_controls_repeat) {
+    ReplayScrubControls c;
+    ReplayScrubPad p;
+    // Playing: a press of forward jumps 5 s; held, it repeats after the delay, then every kRepeatPlaying.
+    p.fwd = p.fwd_pressed = true;
+    CHECK(c.update(p, false, 0.016).seek == s64(ReplayTransport::kJumpTicks));
+    p.fwd_pressed = false;
+    CHECK(c.update(p, false, 0.2).seek == 0);
+    CHECK(c.update(p, false, 0.2).seek == s64(ReplayTransport::kJumpTicks));
+    CHECK(c.update(p, false, 0.1).seek == 0);
+    CHECK(c.update(p, false, 0.2).seek == s64(ReplayTransport::kJumpTicks));
+    // Paused: back steps a frame; L1 / R1's jumps only while paused.
+    p = {};
+    p.back = p.back_pressed = true;
+    CHECK(c.update(p, true, 0.016).seek == -1);
+    p = {};
+    p.jump_fwd = true;
+    CHECK(c.update(p, true, 0.016).seek == s64(ReplayTransport::kJumpTicks));
+    CHECK(c.update(p, false, 0.016).seek == 0);
+    p = {};
+    p.pause = p.speed = true;
+    const ReplayScrubAction a = c.update(p, false, 0.016);
+    CHECK(a.toggle_pause && a.cycle_speed && a.seek == 0);
+}
+
+TEST(replay_seek_spread_over_frames) {
+    // A replay of a counter with keyframes every 100 steps; each step costs time, so a long seek takes several runs.
+    struct Host {
+        u32 at = 0, restores = 0, steps = 0;
+        KeyframeStore<u32> keys{100, 64};
+        u32 frame() const { return at; }
+        u32 restore_for(u32 target) {
+            const auto* k = keys.at_or_before(target);
+            if (k && (target < at || k->frame > at)) at = k->state, ++restores;
+            return at;
+        }
+        bool step() {
+            ++at, ++steps;
+            if (keys.should_capture(at)) keys.put(at, at);
+            const auto t0 = std::chrono::steady_clock::now();
+            while (std::chrono::steady_clock::now() - t0 < std::chrono::microseconds(50)) {
+            }
+            return true;
+        }
+    } h;
+    h.keys.put(0, 0);
+    ReplaySeek seek;
+    CHECK(seek.run(h) == ReplaySeek::Result::Idle);
+    seek.request(2000);
+    int runs = 0;
+    ReplaySeek::Result r = ReplaySeek::Result::Working;
+    while (r == ReplaySeek::Result::Working && runs < 10000) r = seek.run(h, 0.002), ++runs;
+    CHECK(r == ReplaySeek::Result::Landed && h.at == 2000 && runs > 1 && !seek.active());
+    // Backward: from the keyframe at or before it, at most a stride of steps.
+    h.steps = 0;
+    seek.request(1234);
+    CHECK(seek.run(h, 1.0) == ReplaySeek::Result::Landed);
+    CHECK(h.at == 1234 && h.steps == 34 && h.restores == 1);
+    // A newer target replaces the one in flight: the replay goes on from where it is when that is closer.
+    seek.request(1290);
+    CHECK(seek.run(h, 0.0) == ReplaySeek::Result::Working); // (one step)
+    CHECK(h.at == 1235 && seek.progress(h.at) > 0.0f && seek.progress(h.at) < 1.0f);
+    seek.request(1260);
+    CHECK(seek.run(h, 1.0) == ReplaySeek::Result::Landed && h.at == 1260 && h.restores == 1);
+    CHECK(seek.progress(1260) == 1.0f);
+}
+
+namespace {
+// The screen's per-step lap bookkeeping for the player's car, as the race screen keeps it (screen_race_drive.cpp tick()).
+struct Laps {
+    std::vector<double> times;
+    bool was_started = false;
+    u32 lap_ticks = 0;
+    void step(RaceTrack& t, RaceField& f) {
+        const bool done = t.lap_update(f.player().state().position, std::max(f.race_time(), 0.0));
+        const bool started = t.lap_started();
+        if (started && !was_started) lap_ticks = 0;
+        was_started = started;
+        if (started) ++lap_ticks;
+        if (done) times.push_back(t.last_lap_time()), lap_ticks = 1;
+    }
+};
+struct Look {
+    u64 hash = 0;
+    int camera_lap = 0;
+    std::vector<double> times;
+    double last = -1, best = -1;
+    u32 lap_ticks = 0;
+    bool operator==(const Look&) const = default;
+};
+Look look(const RaceField& f, const RaceTrack& t, const Laps& l) {
+    return {ex::race_hash(*exact_race_of(f)), lap_counter(t.lap_started(), t.laps_completed()), l.times, t.last_lap_time(),
+            t.best_lap_time(), l.lap_ticks};
+}
+} // namespace
 
 TEST(replay_exact_seek_disc) {
     Disc* disc = test::test_disc();
@@ -234,56 +344,121 @@ TEST(replay_exact_seek_disc) {
     if (!cbytes) return;
 
     Vfs vfs(&disc->volume());
-    std::unique_ptr<RaceTrack> track = make_track(vfs, *cbytes, ev->course);
-
     FieldConfig cfg;
     cfg.event = ev->label;
-    cfg.max_opponents = 2;
+    cfg.max_opponents = 3;
     ExactFieldOptions o;
     o.data = prog;
     o.course_file = std::make_shared<const Bytes>(*cbytes);
     o.course = ev->course;
     o.kind = ex::Conductor::SinglePlayer;
-    o.laps = 1;
+    o.config = 3; // (the computer drives the player's car: laps are done)
+    o.laps = 2;
     o.player.car = {ev->entries.empty() ? std::string("r34_gtr_v_99") : ev->entries[0]};
     cfg.exact = o;
 
+    // The race, recorded until the player's car has done its laps.
+    std::unique_ptr<RaceTrack> live_track = make_track(vfs, *cbytes, ev->course);
     std::string err;
-    std::unique_ptr<RaceField> live = RaceField::create(*track, db, cfg, &err);
+    std::unique_ptr<RaceField> live = RaceField::create(*live_track, db, cfg, &err);
     CHECK(live != nullptr);
     if (!live) return;
+    for (int k = 0; k < 20000 && live->player_finish() < 0; ++k) live->player().step({}, 1.0 / live->tick_hz());
+    CHECK(live->player_finish() >= 0);
+    for (int k = 0; k < 120; ++k) live->player().step({}, 1.0 / live->tick_hz());
 
-    // Record 900 ticks (15 s) and collect reference race_hash at every tick.
-    constexpr u32 kSteps = 900;
-    std::vector<u64> ref_hash(kSteps + 1);
-    ref_hash[0] = ex::race_hash(*exact_race_of(*live));
-    sim::ControlInputs in;
-    in.throttle = 1.0f;
-    for (u32 k = 1; k <= kSteps; ++k) {
-        in.steer = (k / 120) % 2 == 0 ? 0.1f : -0.1f;
-        live->player().step(in, 1.0 / live->tick_hz());
-        ref_hash[k] = ex::race_hash(*exact_race_of(*live));
-    }
-
-    // Build playback field from the recording with stride 180 (3 s).
+    // Its replay played through: what every step leaves.
     FieldConfig pcfg = cfg;
     pcfg.exact.playback = exact_recording(*live);
-    std::unique_ptr<RaceField> play = RaceField::create(*track, db, pcfg, &err);
+    auto make_play = [&](std::unique_ptr<RaceTrack>& t) {
+        t = make_track(vfs, *cbytes, ev->course);
+        std::unique_ptr<RaceField> f = RaceField::create(*t, db, pcfg, &err);
+        if (f) t->set_lap_source(exact_lap_source(*f));
+        return f;
+    };
+    std::unique_ptr<RaceTrack> ref_track;
+    std::unique_ptr<RaceField> ref = make_play(ref_track);
+    CHECK(ref != nullptr);
+    if (!ref) return;
+    const u32 total = exact_playback_frames(*ref);
+    CHECK(total > 1000);
+    Laps ref_laps;
+    std::vector<Look> want(size_t(total) + 1);
+    want[0] = look(*ref, *ref_track, ref_laps);
+    for (u32 t = 1; t <= total; ++t) {
+        ref->player().step({}, 1.0 / ref->tick_hz());
+        ref_laps.step(*ref_track, *ref);
+        want[t] = look(*ref, *ref_track, ref_laps);
+    }
+    CHECK(want[total].times.size() >= 2);
+    CHECK(exact_playback_matches(*ref).value_or(false));
+
+    // The replay again, scrubbed as the screen scrubs it: keyframes of the race, the lap timer and the lap list.
+    std::unique_ptr<RaceTrack> track;
+    std::unique_ptr<RaceField> play = make_play(track);
     CHECK(play != nullptr);
     if (!play) return;
-    exact_configure_keyframes(*play, 180, 16);
+    struct Key {
+        std::shared_ptr<const ExactFieldSnapshot> field;
+        std::shared_ptr<const RaceTrack::LapState> lap;
+        Laps laps;
+    };
+    struct Host {
+        RaceField& f;
+        RaceTrack& t;
+        Laps laps;
+        KeyframeStore<Key> keys{240, 64};
+        size_t bytes = 0;
+        u32 frame() const { return exact_playback_frame(f); }
+        void capture() {
+            Key k{exact_snapshot(f), t.lap_state(), laps};
+            bytes = exact_snapshot_bytes(*k.field);
+            keys.put(frame(), std::move(k), bytes);
+        }
+        u32 restore_for(u32 target) {
+            const auto* e = keys.at_or_before(target);
+            if (e && (target < frame() || e->frame > frame())) {
+                exact_restore(f, *e->state.field);
+                t.set_lap_state(*e->state.lap);
+                laps = e->state.laps;
+            }
+            return frame();
+        }
+        bool step() {
+            const u32 before = frame();
+            f.player().step({}, 1.0 / f.tick_hz());
+            laps.step(t, f);
+            if (keys.should_capture(frame())) capture();
+            return frame() > before;
+        }
+    } h{*play, *track, {}};
+    CHECK(exact_snapshot(*live) == nullptr); // (a live race keeps none)
+    h.capture();
+    CHECK(h.bytes > sizeof(ex::ExactRace));
+    LOG_INFO("replay_exact_seek_disc: %u steps, a keyframe %.2f MiB", total, double(h.bytes) / 1048576.0);
 
-    CHECK(exact_playback_frames(*play) == kSteps);
-    CHECK(exact_playback_frame(*play) == 0);
-
-    // Seek forward, backward, to keyframes, mid-intervals, tick 0, and end; hash must match bit-for-bit.
-    const u32 targets[] = {750, 540, 321, 0, 180, 179, 899, 412, 900, 12, 900};
-    for (u32 t : targets) {
-        CHECK(exact_seek(*play, t));
-        CHECK(exact_playback_frame(*play) == t);
-        CHECK(ex::race_hash(*exact_race_of(*play)) == ref_hash[t]);
-    }
-    // Even after arbitrary backward/forward scrubbing, reaching the end still matches final_hash bit-for-bit.
-    const std::optional<bool> matched = exact_playback_matches(*play);
-    CHECK(matched.has_value() && *matched);
+    ReplaySeek seek;
+    auto seek_to = [&](u32 target) {
+        seek.request(target);
+        ReplaySeek::Result r;
+        do r = seek.run(h, 0.004);
+        while (r == ReplaySeek::Result::Working);
+        CHECK(r == ReplaySeek::Result::Landed);
+        CHECK(h.frame() == target);
+        const Look got = look(*play, *track, h.laps);
+        CHECK(got == want[target]);
+        if (!(got == want[target]))
+            LOG_INFO("  at %u: hash %d camera lap %d/%d laps %zu/%zu", target, int(got.hash == want[target].hash), got.camera_lap,
+                     want[target].camera_lap, got.times.size(), want[target].times.size());
+    };
+    // Forward across both laps' ends in one seek, back before the first, forward again, to the frames around a keyframe and
+    // the ends.
+    const u32 lap1_end = [&] {
+        for (u32 t = 1; t <= total; ++t)
+            if (want[t].times.size() == 1) return t;
+        return total / 2;
+    }();
+    for (u32 t : {total - 10, lap1_end - 5, 3u, lap1_end + 1, lap1_end, total / 3, 240u, 239u, total, 0u, total / 2, total})
+        seek_to(std::min(t, total));
+    CHECK(exact_playback_matches(*play).value_or(false));
 }

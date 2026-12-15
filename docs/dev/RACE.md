@@ -25,7 +25,7 @@ Code: `src/race/` (engine side) and `src/app/screen_race*.cpp` (the screen; see
 | `race/machine_test.h/.cpp` | Machine tests: the test from the event, its timing points and goal (`MachineTest`) |
 | `race/lap_events.h/.cpp` | The event display (the pop-ups' queue and timing), race gaps (`PassingOrder`), time trials' best lap and split times (`BestLapSplits`) |
 | `race/replay.h/.cpp` | Replay format, recorder, player, save/list in `<save folder>/replays/` |
-| `race/replay_scrub.h/.cpp` | Ours: periodic deterministic keyframe snapshot cache (`KeyframeStore`) and replay scrubbing / speed transport state (`ReplayTransport`) |
+| `race/replay_scrub.h/.cpp` | Replay scrubbing, for any game on the engine: the keyframe store (`KeyframeStore`), a seek spread over frames (`ReplaySeek`), pause / speed / timeline visibility (`ReplayTransport`), the pad's scrub buttons (`ReplayScrubControls`); `app/replay_timeline.*` draws the timeline |
 | `sim/exact/race_record.h/.cpp` | A race on the exact core as a replay keeps it (`RaceRecord`: setup, every car's frames, the game's changes, the end hash), `RacePlayback`, `race_hash` |
 | `race/exact_demo.h/.cpp` | The disc's demo runs as race records (`demo_record`: the race GT3's replay playback builds from the save) |
 | `sim/exact/sparks.h/.cpp`, `race/sparks.h/.cpp` | The race's sparks: the particles in GT3's arithmetic, stepped by `ExactRace::step` (`Sparks`); their draw (`SparkDraw`; see "Sparks") |
@@ -1191,18 +1191,27 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
   memory-card file page (slots, confirm, "working"); ours is deliberately native storage
   (`race/replay_library.*`, app backend `game/replay_theater.*`). The replay plays once
   (`GameRequest` mode `theater_replay`; Start = the replay pause with REPLAY OPTIONS, EXIT or
-  its end; Select there opens our list: Resume replay, Restart replay, Camera, Timeline scrubber, Photo mode, Exit to theater) and the theater page comes back with focus on its first item (as the original).
-- **Timeline scrubbing and playback speed (ours)**: during any normal replay (post-race, quick menu
-  REPLAY, Replay Theater; not attract demos, menu backdrops, demonstrations, the Analyzer or video
-  exports), `ExactField` caches periodic deterministic `ExactRace` + `RacePlayback` keyframe
-  snapshots every 300 ticks (5 s, always retaining frame 0 and doubling stride above 120 keyframes to
-  bound memory). `exact_seek` jumps bit-exact to any frame by restoring the nearest keyframe at or
-  before the target and stepping forward (`race_hash` stays bit-for-bit identical through arbitrary
-  seeks). Controls (using buttons GT3's replay pad leaves unused): `Select` toggles the bottom
-  timeline bar (which also accepts mouse/touch clicks, drags and scroll wheel, and marks the best
-  lap and cached keyframes); `L2`/`R2` jump ±5 s while playing or step ±1 frame while scrub-paused
-  (`L1`/`R1` jump ±5 s while scrub-paused); `Square` toggles scrub-pause (`R3` opens Photo mode on
-  that exact frame); `Triangle` cycles playback speed (`1x`, `2x`, `4x`, `0.25x`, `0.5x`).
+  its end; Select there opens our list: Resume replay, Restart replay, Camera, Step through replay, Photo mode, Exit to theater) and the theater page comes back with focus on its first item (as the original).
+- **Timeline scrubbing and playback speed**: a replay (post-race, quick menu REPLAY, Replay Theater; one or two
+  players) can be paused, stepped a frame at a time, moved 5 s back or on, dragged along its timeline and played at
+  1/4x, 1/2x, 2x or 4x. Attract demos, menu backdrops, demonstrations, the Preview, the Analyzer and online races
+  have none of it and keep no keyframes.
+  - Keyframes (`screen_race_replay.cpp`): every 300 steps (5 s) and at step 0, the race as the exact core holds it
+    (`exact_snapshot`: the race object with its cars, flow, random registers, sparks and collision bodies, the
+    playback's place in its record, the field's car views) and everything `tick()` carries from step to step on the
+    screen (the replay's inputs, the clocks, the lap timer, the lap list and lap events, the finish, the pylons, the
+    brake lamps' history). Past 120 keyframes or 192 MiB (64 MiB on phones) the store doubles its stride and drops
+    the keyframes off it; step 0 stays. A keyframe of a four-car race is about 0.12 MiB; the log gives each keyframe's
+    size and the store's total.
+  - A seek puts back the latest keyframe at or before its target when that is closer than playing on, then runs
+    `tick()` (its sounds off) up to the target, 8 ms of it each display frame; the timeline shows how far it has come.
+    A newer target replaces the one in flight. The race lands bit for bit where an uninterrupted replay is
+    (`race_hash`), with the same laps, lap times and camera lap (test `replay_exact_seek_disc`).
+  - Sound: a seek stops the car sounds; they stay off while the replay is paused, seeking or not at 1x, and start
+    again from the replay's state when it plays at 1x. The music plays on.
+  - The timeline (`app/replay_timeline.*`) shows only while the replay is paused, dragged or seeking, and for 1.5 s
+    after a jump or a change of speed; at another speed than 1x a small speed tag stays at the foot of the screen.
+    Controls: docs/INPUT.md "Replays".
 - **Demonstration**: the disc's demonstration runs (`demo/<event>`, 48 licence tests then 10
   arcade time trials, the original's order, names and info) on the same page; one plays as its
   licence test / time trial driven by the demo's inputs, TV cameras (the REPLAY OPTIONS view
