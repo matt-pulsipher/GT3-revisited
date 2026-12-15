@@ -155,6 +155,45 @@ half of the texture. `gt3tool video-fields` writes the rebuilt pictures.
 CORE.GT3's own movie table carries the same distinction as a
 per-movie flag (pss.md).
 
+**Layout survey.** `gt3tool video-survey <iso>` measures every movie of a disc
+(`LayoutSurvey`, `src/video/field_layout.*`): the seam votes above, *twin halves*
+(the rows h/2 apart differ less than half as much as rows h/4 apart: the two
+halves are one picture's two fields, which also finds letterboxed field-split
+frames whose seam rows are black), *combed* frames (the worst of the frame's
+4x4 tiles has a weave ratio above 1.1: odd lines differ from their even
+neighbours more than the even lines from each other) and the stream's picture
+flags. A movie is field-split when more than half its frames show a seam or
+twin halves, woven when at least a tenth are combed, else progressive. Every
+stream has `progressive_sequence` 1 and `progressive_frame` set on all
+pictures, so the flags say nothing about the layout.
+
+| Disc | Movies | Field-split | Progressive | Woven | Frame rates |
+|---|---|---|---|---|---|
+| GT3 US | 51 | 48 | `ending_long_full`, `ending_short_full`, `menu_bg2` | none | 30.00 (39), 29.97 (12) |
+| GT3 Japan | 51 | 48 | the same three | none | 30.00 |
+| GT3 PAL | 49 | 46 | the same three | none | 25 |
+| Concept 2001 Tokyo, Seoul | 24 | 19 | `opening`, `car_gtc`, `status_gtc`, `ending_long_full`, `ending_short_full` | none | 29.97 (20), 30.00 (4) |
+| Concept Tokyo-Geneva | 24 | 18 | `opening`, `opening_GTCJP`, `car_gtc`, `status_gtc`, `ending_long_full` | `ending_GTC` | 25 (22), 29.97 and 30.00 (one each) |
+
+The detector agrees with the measured layout on every movie but Geneva's
+`ending_GTC` (5,708 frames): 682 of its frames are combed, the first at frame
+33, in an overlay layer laid over progressive footage; the detector finds no
+seam and shows it whole, with that combing. The Concept discs' `tvcm_GTCJP*`
+commercials and `opening_GT3UK` are field-split.
+
+**Caller's layout and rate.** `MoviePlayer::set_field_layout()` takes the
+layout from the caller instead of the detector: `Stacked` (the halves are the
+fields), `Woven` (the fields are the frame's even and odd lines: each frame is
+taken apart into stacked halves with `unweave_fields()`, the first field the
+even lines, then deinterlaced as a field-split frame) or `Progressive`;
+`Auto`, the default, is the detector. A woven movie's frame may hold one
+progressive picture, both fields of one moment; for these `deinterlace_fields()`
+keeps the frame's own other line where it lies within 8 levels of the field's lines
+above and below it (it does not comb), and fills from the neighbouring fields
+only where it does, so still and progressive pictures stay whole.
+`set_frame_rate(fps)` shows frame k at k / fps seconds instead of at its
+timestamp, for a caller whose game shows a movie at a rate of its own.
+
 When another movie starts, or a loop starts its next pass, the layout is
 decided again from the new movie's pictures, but the picture left in the
 texture stays until the new movie's first one replaces it: meanwhile

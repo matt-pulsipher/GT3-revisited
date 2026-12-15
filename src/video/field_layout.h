@@ -17,7 +17,8 @@ namespace gt3r::video {
 // seam ratio > 3; the rest are busy or flat frames), 3 progressive
 // (ending_long_full, ending_short_full, menu_bg2; <= 1.6% above 3). Concept
 // discs: the openings (opening.pss, opening_GTCJP.pss) and car_gtc /
-// status_gtc are progressive (<= 2.3% above 3); the rest are field-split.
+// status_gtc are progressive (<= 2.3% above 3); the rest are field-split but
+// Tokyo-Geneva's ending_GTC, woven in part (docs/dev/MOVIES.md, the layout survey).
 
 // Discontinuity at the half-height seam: the mean difference of the rows
 // across it divided by the mean difference of the neighbouring row pairs.
@@ -93,8 +94,8 @@ enum class FieldLayout {
 // weave measures, and the step between the timestamps of consecutive pictures.
 class LayoutSurvey {
 public:
-    // A whole frame whose rows alternate more than this (weave_ratio) is combed: two fields of a
-    // moving picture woven together.
+    // A frame with a part (one of its 4 x 4 tiles) whose rows alternate more than this
+    // (weave_ratio) is combed: two fields of a moving picture woven together.
     static constexpr double kWeaveThreshold = 1.1;
     // Halves this much more alike than rows a quarter of the frame apart (halves_ratio) are twins:
     // a field-split frame's two fields.
