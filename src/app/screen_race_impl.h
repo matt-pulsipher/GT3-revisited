@@ -56,6 +56,7 @@
 #include "race/sun_glare.h"
 #include "race/replay_post.h"
 #include "race/replay_scrub.h"
+#include "app/replay_scrubber.h"
 #include "app/replay_timeline.h"
 #include "race/sun_disc.h"
 #include "race/results.h"
@@ -1335,12 +1336,9 @@ private:
     render::Mat4 photo_shear_;               // the photo render's lens shear (race::PhotoLens), identity else
     bool photo_fast_ = false;         // L3's faster move
     bool photo_triangle_rolled_ = false; // Triangle held this time rolled (so its release is no back)
-    // Replay scrubbing (race/replay_scrub.h, app/replay_timeline.h).
-    race::ReplayTransport scrub_;
-    race::ReplayScrubControls scrub_controls_;
-    race::ReplaySeek seek_;
+    // Replay scrubbing (app/replay_scrubber.h: the transport, the scrub controls, the seek, the timeline; race/replay_scrub.h).
+    ReplayScrubber scrubber_;
     race::KeyframeStore<ReplayKeyframe> keyframes_;
-    ReplayTimeline timeline_;
     PointerInput scrub_pointer_;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
     static constexpr size_t kReplayKeyframeBytes = size_t(64) << 20; // the keyframes' memory at most (phones)
@@ -1348,8 +1346,6 @@ private:
     static constexpr size_t kReplayKeyframeBytes = size_t(192) << 20; // the keyframes' memory at most
 #endif
     bool seeking_ = false;     // tick() runs a seek's steps (no sounds)
-    int scrub_frames_ = 0;      // (the scrub= preset's display frames)
-    bool scrub_touch_ = false;  // (the scrub= preset's touch layout)
     bool scrub_muted_ = false; // the car sounds were stopped for the scrubbing (paused, seeking, not 1x)
     std::optional<float> photo_focus_; // the focus set at the crosshair (m)
     static constexpr double kFocusHold = 0.5;      // s Square / the crosshair is held before it focuses

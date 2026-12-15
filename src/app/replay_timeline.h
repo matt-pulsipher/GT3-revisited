@@ -5,13 +5,13 @@
 // Game independent: each game gives the numbers and its button prompts, and reads back what a
 // pointer hit.
 //
-//   {L2}{R2} Step a frame   {L1}{R1} Jump 5 s         (only for a while after a scrub control)
+//   {L2}{R2} Step a frame   {L1} -10 s  {R1} +5 s     (only for a while after a scrub control)
 //   Paused  Speed 1/4x                       0:42.3 / 3:05.0
 //   ━━━━━━━━━━━━━━━━━━━━●──────────────────────────────────────
 //
 // Nothing but the line and its text has a background (a faint one behind the text). The prompts
 // show from the first scrub control (a step, a jump, the speed, a drag) and fade out kHintSeconds
-// after the last. On a touch screen a tap on the line opens a row of buttons instead (-5 s,
+// after the last. On a touch screen a tap on the line opens a row of buttons instead (-10 s,
 // -1 frame, Play, +1 frame, +5 s, the speed), which closes kButtonSeconds after the last tap.
 
 #include "app/ui.h"
@@ -31,6 +31,8 @@ struct ReplayTimelineView {
     float seek_progress = 0;   // 0 .. 1
     std::string hint;          // the pad's prompts (Ui::expand_prompts tokens), shown without a touch screen
     float width = 360.0f;      // the line's width at most (UI units; a game's own marks beside it stay clear)
+    bool short_labels = false; // a touch screen's buttons "-1 f", "+1 f" and the speed alone ("1x"), for a narrow line
+    std::string back_jump = "-10 s", fwd_jump = "+5 s"; // the jump buttons' labels (ReplayTransport's jumps)
 };
 
 class ReplayTimeline {

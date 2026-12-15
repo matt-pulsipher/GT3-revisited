@@ -210,7 +210,7 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
     if (stage_ == Stage::Select) xr_list_.event(e);
     if (quick_ || paused_) menu_pointer_.event(e); // (none while driving)
     else menu_pointer_.clear();
-    if (stage_ == Stage::Drive && !quick_ && !paused_ && scrub_allowed() && timeline_.shown())
+    if (stage_ == Stage::Drive && !quick_ && !paused_ && scrub_allowed() && scrubber_.timeline().shown())
         scrub_pointer_.event(e);
     else scrub_pointer_.clear();
     // Mobile: going to the background pauses the race, like the console.

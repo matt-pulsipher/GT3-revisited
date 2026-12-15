@@ -693,7 +693,7 @@ void RaceScreen::update_drive(App& app, double dt) {
             // The replay held (paused, or a seek running): the camera's switches and aim still answer.
             render_state_ = vehicle_->state();
             if (field_ && field_->has_second()) render_state2_ = field_->second_state();
-            if (seek_.active()) { // (the frames a seek passes through: the camera on them, not trailing behind)
+            if (scrubber_.seek().active()) { // (the frames a seek passes through: the camera on them, not trailing behind)
                 camera_.snap(render_state_);
                 if (field_ && field_->has_second()) camera2_.snap(render_state2_);
             }
@@ -719,8 +719,8 @@ void RaceScreen::update_drive(App& app, double dt) {
     if (last_counter_) frame_ms_ = double(now - last_counter_) * 1000.0 / double(SDL_GetPerformanceFrequency());
     last_counter_ = now;
 
-    const double sim_dt = scrub_allowed() ? dt * scrub_.speed() : dt;
-    const int max_ticks = scrub_allowed() && scrub_.speed() > 1.0 ? std::max(8, int(std::ceil(8.0 * scrub_.speed()))) : 8;
+    const double sim_dt = scrub_allowed() ? dt * scrubber_.transport().speed() : dt;
+    const int max_ticks = scrub_allowed() && scrubber_.transport().speed() > 1.0 ? std::max(8, int(std::ceil(8.0 * scrubber_.transport().speed()))) : 8;
     int n = step_.advance(sim_dt, max_ticks);
     if (online_) n = online_ticks(n);
     Uint64 h_t0 = SDL_GetTicksNS();

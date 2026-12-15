@@ -231,20 +231,28 @@ TEST(replay_scrub_controls_repeat) {
     ReplayScrubPad p;
     // Playing: a press of forward jumps 5 s; held, it repeats after the delay, then every kRepeatPlaying.
     p.fwd = p.fwd_pressed = true;
-    CHECK(c.update(p, false, 0.016).seek == s64(ReplayTransport::kJumpTicks));
+    CHECK(c.update(p, false, 0.016).seek == s64(ReplayTransport::kFwdJumpTicks));
     p.fwd_pressed = false;
     CHECK(c.update(p, false, 0.2).seek == 0);
-    CHECK(c.update(p, false, 0.2).seek == s64(ReplayTransport::kJumpTicks));
+    CHECK(c.update(p, false, 0.2).seek == s64(ReplayTransport::kFwdJumpTicks));
     CHECK(c.update(p, false, 0.1).seek == 0);
-    CHECK(c.update(p, false, 0.2).seek == s64(ReplayTransport::kJumpTicks));
-    // Paused: back steps a frame; L1 / R1's jumps only while paused.
+    CHECK(c.update(p, false, 0.2).seek == s64(ReplayTransport::kFwdJumpTicks));
+    // Playing, back: a jump of 10 s.
+    p = {};
+    p.back = p.back_pressed = true;
+    CHECK(c.update(p, false, 0.016).seek == -s64(ReplayTransport::kBackJumpTicks));
+    // Paused: back steps a frame; L1 / R1's jumps (back 10 s, on 5 s) only while paused.
     p = {};
     p.back = p.back_pressed = true;
     CHECK(c.update(p, true, 0.016).seek == -1);
     p = {};
     p.jump_fwd = true;
-    CHECK(c.update(p, true, 0.016).seek == s64(ReplayTransport::kJumpTicks));
+    CHECK(c.update(p, true, 0.016).seek == s64(ReplayTransport::kFwdJumpTicks));
     CHECK(c.update(p, false, 0.016).seek == 0);
+    p = {};
+    p.jump_back = true;
+    CHECK(c.update(p, true, 0.016).seek == -s64(ReplayTransport::kBackJumpTicks));
+    CHECK(ReplayTransport::kBackJumpTicks == 600 && ReplayTransport::kFwdJumpTicks == 300);
     p = {};
     p.pause = p.speed = true;
     const ReplayScrubAction a = c.update(p, false, 0.016);
@@ -291,6 +299,73 @@ TEST(replay_seek_spread_over_frames) {
     seek.request(1260);
     CHECK(seek.run(h, 1.0) == ReplaySeek::Result::Landed && h.at == 1260 && h.restores == 1);
     CHECK(seek.progress(1260) == 1.0f);
+}
+
+TEST(replay_keyframe_seek_host) {
+    // A game whose replay is a counter, its state the counter, every step kept in a log; keyframes every 100 steps.
+    struct Game {
+        u32 at = 0, restores = 0, restarts = 0, steps = 0;
+        bool restore_works = true;
+        KeyframeStore<u32>* keys = nullptr;
+        u32 frame() const { return at; }
+        bool step() {
+            if (at >= 5000) return false;
+            ++at, ++steps;
+            return true;
+        }
+        void capture() { keys->put(at, at); }
+        bool restore(const u32& s) {
+            if (!restore_works) return false;
+            at = s, ++restores;
+            return true;
+        }
+        void restart() { at = 0, ++restarts; }
+    } g;
+    KeyframeStore<u32> keys(100, 64);
+    g.keys = &keys;
+    KeyframeSeekHost<u32, Game> host{g, keys};
+    // No keyframe: going back starts the replay again; stepping keeps a keyframe wherever one is due.
+    g.at = 250;
+    ReplaySeek seek;
+    seek.request(120);
+    CHECK(seek.run(host, 1.0) == ReplaySeek::Result::Landed);
+    CHECK(g.at == 120 && g.restarts == 1 && g.steps == 120 && keys.has_frame(100) && !keys.has_frame(0));
+    keys.put(0, 0);
+    seek.request(2050);
+    CHECK(seek.run(host, 1.0) == ReplaySeek::Result::Landed && g.at == 2050 && keys.has_frame(2000));
+    // Back a frame: from the keyframe at or before it, at most a stride of steps.
+    g.steps = 0;
+    seek.request(2049);
+    CHECK(seek.run(host, 1.0) == ReplaySeek::Result::Landed && g.at == 2049 && g.restores == 1 && g.steps == 49);
+    // Forward past a keyframe ahead: from it, not from where the replay is.
+    g.steps = 0;
+    seek.request(1990), seek.run(host, 1.0);
+    g.steps = 0;
+    seek.request(2010);
+    CHECK(seek.run(host, 1.0) == ReplaySeek::Result::Landed && g.at == 2010 && g.steps == 10 && g.restores == 3);
+    // A keyframe that cannot be put back: back from the start.
+    g.restore_works = false;
+    seek.request(300);
+    CHECK(seek.run(host, 1.0) == ReplaySeek::Result::Landed && g.at == 300 && g.restarts == 2);
+    // The replay's end: the seek fails where it stopped.
+    g.restore_works = true;
+    seek.request(6000);
+    CHECK(seek.run(host, 1.0) == ReplaySeek::Result::Failed && g.at == 5000 && !seek.active());
+}
+
+TEST(replay_seek_progress_shown_after_a_moment) {
+    ReplaySeek seek;
+    const auto now = std::chrono::steady_clock::now();
+    CHECK(!seek.show_progress(now) && seek.seconds(now) == 0.0);
+    seek.request(100);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(!seek.show_progress(t0));
+    CHECK(seek.show_progress(t0 + std::chrono::milliseconds(400)));
+    // A newer target keeps the clock (a drag across the line).
+    seek.request(200);
+    CHECK(seek.show_progress(t0 + std::chrono::milliseconds(400)));
+    seek.cancel();
+    CHECK(!seek.show_progress(t0 + std::chrono::milliseconds(400)));
 }
 
 namespace {

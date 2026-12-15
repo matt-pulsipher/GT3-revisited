@@ -107,9 +107,9 @@ ReplayScrubAction ReplayScrubControls::update(const ReplayScrubPad& pad, bool pa
     } else {
         reset();
     }
-    if (dir != 0) a.seek = paused ? s64(dir) : s64(dir) * s64(ReplayTransport::kJumpTicks);
+    if (dir != 0) a.seek = paused ? s64(dir) : dir > 0 ? s64(ReplayTransport::kFwdJumpTicks) : -s64(ReplayTransport::kBackJumpTicks);
     else if (paused && (pad.jump_fwd || pad.jump_back))
-        a.seek = (pad.jump_fwd ? 1 : -1) * s64(ReplayTransport::kJumpTicks);
+        a.seek = pad.jump_fwd ? s64(ReplayTransport::kFwdJumpTicks) : -s64(ReplayTransport::kBackJumpTicks);
     return a;
 }
 
