@@ -739,6 +739,13 @@ std::vector<PipelineKey> warm_keys() {
             k.depth_bias = true;
             keys.push_back(k);
         }
+        // The cars' opaque passes writing the frame alpha set or clear its full bit in the stencil (PipelineKey::stencil).
+        for (u8 s : {u8(1), u8(2)}) {
+            PipelineKey k;
+            k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = AlphaWrite::Write, k.stencil = s;
+            k.plain = k.no_discard = true;
+            keys.push_back(k);
+        }
         PipelineKey cov;
         cov.blend = BlendMode::Opaque, cov.depth_write = true, cov.cull = c, cov.coverage = true;
         cov.plain = cov.no_discard = true;
@@ -788,6 +795,11 @@ void GpuContext::warm_pipelines() {
                     keys.push_back(o);
                     o.depth_bias = true;
                     keys.push_back(o);
+                    o.depth_bias = false, o.alpha = AlphaWrite::Write; // (the cars': PipelineKey::stencil as above)
+                    for (u8 s : {u8(1), u8(2)}) {
+                        o.stencil = s;
+                        keys.push_back(o);
+                    }
                 }
                 PipelineKey a;
                 a.blend = BlendMode::Alpha, a.cull = c, a.depth_write = dw, a.plain = true, a.offscreen = 5;
@@ -822,6 +834,7 @@ void GpuContext::warm_pipelines() {
         for (const PipelineKey& k : keys) {
             if (warm_stop_) return;
             if (k.spin_copy && !spin_copies()) continue;
+            if (k.stencil && !stencil_) continue; // (the same pipeline as without)
             made += build_pipeline(k);
         }
         LOG_INFO("3D pipelines warmed: %d in %.0f ms", made, double(SDL_GetTicksNS() - t0) / 1e6);
@@ -1059,8 +1072,8 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
         // 1 cm above it (A-4's preview box, issue 429) and faces other models draw over it later.
         info.rasterizer_state.depth_bias_slope_factor = 1.0f / 16.0f;
     }
-    const bool one_sample_depth = (key.offscreen >= 1 && key.offscreen <= 3) || key.offscreen == 5;
-    info.multisample_state.sample_count = key.single || one_sample_depth ? SDL_GPU_SAMPLECOUNT_1 : samples_;
+    const bool particles = key.offscreen >= 1 && key.offscreen <= 3; // (the off-screen particles' passes: no stencil)
+    info.multisample_state.sample_count = key.single || particles || key.offscreen == 5 ? SDL_GPU_SAMPLECOUNT_1 : samples_;
     info.depth_stencil_state.enable_depth_test = !key.single;
     info.depth_stencil_state.enable_depth_write = (key.depth_write || key.depth_reset) && !key.spin_mask;
     // GT3's depth test, for every pass with or without depth writes: GEQUAL on a reversed depth
@@ -1072,7 +1085,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     info.target_info.num_color_targets = 1;
     // (The reference: 1, or with cover 2 where the full bit is cleared or untouched and 3 where it is set; stencil 4's 2,
     // 5's 0.)
-    if ((key.stencil || key.cover) && stencil_ && !key.single && !one_sample_depth) {
+    if ((key.stencil || key.cover) && stencil_ && !key.single && !particles) {
         SDL_GPUStencilOpState& s = info.depth_stencil_state.front_stencil_state;
         s.fail_op = s.depth_fail_op = SDL_GPU_STENCILOP_KEEP;
         s.pass_op = key.stencil >= 4 ? SDL_GPU_STENCILOP_KEEP

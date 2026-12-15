@@ -648,7 +648,7 @@ private:
         float radius = 0, dist = 0, scale = 1.0f;
     };
     std::vector<PrePlaced> cube_placed_;
-    bool one_sample_pass_ = false; // render pass targets are 1-sample with depth (PipelineKey::offscreen == 5 when MSAA > 1)
+    bool one_sample_pass_ = false; // a 1-sample pass in a multisampled view (PipelineKey::offscreen 5)
     void encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj, const Vec3& eye,
                 const std::vector<DrawItem>& items, const DrawOptions& options, Items which = Items::All,
                 const std::vector<PrePlaced>* preplaced = nullptr);

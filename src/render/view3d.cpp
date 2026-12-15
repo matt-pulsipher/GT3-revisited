@@ -1969,18 +1969,17 @@ bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, con
     dt.clear_depth = kFarDepth;
     dt.load_op = SDL_GPU_LOADOP_CLEAR;
     dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
-    const bool strip_stencil = one_sample && ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
-    dt.stencil_load_op = !strip_stencil && ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE;
-    dt.stencil_store_op = !strip_stencil && ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
+    dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
+    dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
     dt.cycle = true;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     const SDL_GPUViewport vp{0, 0, float(w), float(h), 0, 1};
     const SDL_Rect sc_rect{0, 0, w, h};
     SDL_SetGPUViewport(pass, &vp);
     SDL_SetGPUScissor(pass, &sc_rect);
-    if (!strip_stencil && ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
+    if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     frame_alpha_written_ = false;
-    one_sample_pass_ = strip_stencil;
+    one_sample_pass_ = one_sample && ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
     encode(cmd, pass, view, proj, eye, items, opt, Items::Early);
     const DrawStats early = stats_;
     encode(cmd, pass, view, proj, eye, items, opt, Items::Late);
@@ -2246,13 +2245,9 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             if (osp_pass_ != 1 || !key.depth_reset) return false;
             key.offscreen = 1;
         }
-        if (one_sample_pass_ && !key.single && !key.offscreen) {
-            key.offscreen = 5;
-            key.stencil = 0;
-            key.cover = false;
-            key.cover_alpha = 0;
-            key.half_samples = false;
-        }
+        // A one-sample pass in a multisampled view (one_sample_pass_): its own pipelines, the frame alpha's stencil
+        // kept; no sample masks.
+        if (one_sample_pass_ && !key.single && !key.offscreen) key.offscreen = 5, key.half_samples = false;
         if (hdr_active_) key.hdr = true;
         const u64 packed = key.pack();
         if (has_bound_key && packed == bound_key_packed) return true; // (bound, its stencil reference set)
@@ -2777,16 +2772,16 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         // (Not in a picture over a transparent clear: its alpha is the coverage, scene::kFrameAlpha passes leave it. Not at
         // the depth pre-pass (half 5), which comes before the last of the course's passes: they write their alpha first.)
-        if (!alpha_filled && !one_sample_pass_ && half != 5 && ctx_.stencil() && (p.flags & scene::kFrameAlpha) && !spin_mask &&
+        if (!alpha_filled && half != 5 && ctx_.stencil() && (p.flags & scene::kFrameAlpha) && !spin_mask &&
             opt.clear[3] >= 1.0f && !opt.transmission)
             alpha_filled = true, alpha_quad(2);
         draw_prim_one(v, p, half);
-        if (!one_sample_pass_ && (half == 0 || half == 2) && (p.flags & scene::kFrameAlpha) && (p.flags & scene::kAlphaBlend) &&
+        if ((half == 0 || half == 2) && (p.flags & scene::kFrameAlpha) && (p.flags & scene::kAlphaBlend) &&
             !(p.flags & (scene::kAdditive | scene::kAlphaOnly | scene::kDepthOnly)) && ctx_.stencil() && opt.clear[3] < 1.0f &&
             !opt.transmission && !spin_mask)
             glass_drawn.push_back({&v, &p});
         constexpr u32 kSome = scene::kFrameAlpha | scene::kFullAlphaSome;
-        if (!one_sample_pass_ && (half == 0 || half == 1) && ctx_.stencil() && (p.flags & (kSome | scene::kFullAlphaAll)) == kSome)
+        if ((half == 0 || half == 1) && ctx_.stencil() && (p.flags & (kSome | scene::kFullAlphaAll)) == kSome)
             draw_prim_one(v, p, 6);
     };
     // (Depth-only passes too: they follow the blended passes before them in model order.)
@@ -3281,8 +3276,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
     // face only - cycling undefines the whole cube. A partial refresh keeps the other faces.
     bool cycle = (faces & 0x3Fu) == 0x3Fu;
     bool first = true;
-    const bool strip_stencil = ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
-    one_sample_pass_ = strip_stencil;
+    one_sample_pass_ = ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
     for (int f = 0; f < 6; ++f) {
         if (!(faces & (1u << f))) continue;
         SDL_GPUColorTargetInfo ct{};
@@ -3297,12 +3291,12 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         dt.clear_depth = kFarDepth;
         dt.load_op = SDL_GPU_LOADOP_CLEAR;
         dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
-        dt.stencil_load_op = !strip_stencil && ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE;
-        dt.stencil_store_op = !strip_stencil && ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
+        dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
+        dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
         dt.cycle = first;
         cycle = first = false;
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
-        if (!strip_stencil && ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
+        if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
         encode(cmd, pass, look_at(pos, pos + kDir[f], kUp[f]), proj, pos, items, o, Items::All, &cube_placed_);
         SDL_EndGPURenderPass(pass);
     }

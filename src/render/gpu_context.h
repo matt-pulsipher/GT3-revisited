@@ -126,7 +126,8 @@ struct PipelineKey {
     // (no colour target), 2 the particles' colour (from black), 3 their transmittance (from white: the colour times
     // 1 - the source alpha; additive draws are left out); 4 a full-screen quad multiplying the target by its colour
     // (with resample, the view's own sample count: the composite's transmittance); 5 a general 1-sample pass with a
-    // depth target (reflection cubemap faces, half-resolution menu backdrop and stage shadow).
+    // depth target in a multisampled view (the reflection cube's faces, View3D::draw_to's one_sample pictures): every
+    // other field as in the view's own pass, the stencil included, but no half_samples.
     u8 offscreen = 0;
     // With plain: the primitive cannot discard (no alpha test, no fade, inside the guard band and far plane). Uses
     // model.frag's PLAIN + NO_DISCARD variant so tile GPUs keep hardware Early-Z and LRZ depth updates on.
