@@ -1,6 +1,6 @@
 #pragma once
 
-// How the cars' reflections are weighted, a setting of each game ([video] car_reflection_weight). The reflection passes add
+// How the cars' reflections are weighted, a setting of each game ([video] car_reflection_method). The reflection passes add
 // the environment weighted by the frame alpha the passes under them wrote (ALPHA 0x58, Cs * Ad + Cd):
 //   - per pixel: the renderer keeps that alpha as the frame buffer does (gtm1::Options::frame_alpha_reflection), the full
 //     0x80 in a stencil bit. It needs a depth buffer with a stencil (GpuOptions::stencil, render::GpuContext::stencil());

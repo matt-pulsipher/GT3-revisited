@@ -143,7 +143,7 @@ public:
     // full-detail models and textures while the frame rate holds (render/detail_plan.h); every car's at any distance.
     // Read when a race starts.
     render::CarDetail car_detail() const;
-    // [video] car_reflection_weight = auto | pixel | triangle (default auto): the cars' reflections weighted per pixel or
+    // [video] car_reflection_method = auto | pixel | triangle (default auto): the cars' reflections weighted per pixel or
     // per triangle (render/car_reflections.h). The GPU context gets a stencil at the start where it asks for per pixel.
     render::CarReflections car_reflections() const;
     // The cars are built with their reflections per pixel (CarModelOptions::frame_alpha_reflection): the setting asks for

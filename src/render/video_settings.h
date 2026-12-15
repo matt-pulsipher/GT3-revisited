@@ -22,7 +22,7 @@ std::string describe_video_settings(const IniDocument& config, bool mobile);
 // [video] car_detail as the game reads it: the value, else the earlier key full_car_detail (on: full, off: original), else
 // default_car_detail.
 CarDetail car_detail_setting(const IniDocument& config, bool mobile);
-// [video] car_reflection_weight = auto | pixel | triangle (default auto; an unknown word: auto): how the cars' reflections
+// [video] car_reflection_method = auto | pixel | triangle (default auto; an unknown word: auto): how the cars' reflections
 // are weighted (render/car_reflections.h).
 CarReflections car_reflections_setting(const IniDocument& config);
 // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.

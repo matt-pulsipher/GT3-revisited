@@ -10,14 +10,14 @@ TEST(video_settings_described_at_defaults) {
     const IniDocument none;
     CHECK(render::describe_video_settings(none, false) ==
           "fullscreen off, vsync on, limit_60fps off, msaa 4, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution off, "
-          "aspect 16:9, gamma 1.00, car_detail full, generate_mod_lods off, showroom_wheels on, sharp_menu_models on, car_reflections on, car_reflection_weight auto, "
+          "aspect 16:9, gamma 1.00, car_detail full, generate_mod_lods off, showroom_wheels on, sharp_menu_models on, car_reflections on, car_reflection_method auto, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field high, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off");
     // A phone's or tablet's defaults: always full screen, 2x MSAA, dynamic resolution, GT3's own
     // car models and wheels far off, no depth of field.
     CHECK(render::describe_video_settings(none, true) ==
           "fullscreen on, vsync on, limit_60fps off, msaa 2, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution on, "
-          "aspect 16:9, gamma 1.00, car_detail high, generate_mod_lods off, showroom_wheels off, sharp_menu_models on, car_reflections on, car_reflection_weight auto, "
+          "aspect 16:9, gamma 1.00, car_detail high, generate_mod_lods off, showroom_wheels off, sharp_menu_models on, car_reflections on, car_reflection_method auto, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field off, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off");
 }
@@ -39,7 +39,7 @@ TEST(video_settings_described_as_read) {
                                              "showroom_wheels = off\n"
                                              "sharp_menu_models = off\n"
                                              "car_reflections = off\n"
-                                             "car_reflection_weight = Triangle\n"
+                                             "car_reflection_method = Triangle\n"
                                              "car_shadows = off\n"
                                              "heat_haze = on\n"
                                              "replay_vignette = off\n"
@@ -54,7 +54,7 @@ TEST(video_settings_described_as_read) {
                                              "dynamic_start = 0.85\n");
     CHECK(render::describe_video_settings(c, false) ==
           "fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, texture_compression on, render_scale 0.75, dynamic_resolution on, "
-          "aspect fill, gamma 1.20, car_detail high, generate_mod_lods on, showroom_wheels off, sharp_menu_models off, car_reflections off, car_reflection_weight triangle, "
+          "aspect fill, gamma 1.20, car_detail high, generate_mod_lods on, showroom_wheels off, sharp_menu_models off, car_reflections off, car_reflection_method triangle, "
           "car_shadows off, heat_haze on, replay_vignette off, replay_trail off, depth_of_field standard, super_sampled_ps2 4k, "
           "original_res on, original_filter bilinear, gpu gles, gpu_debug on");
     // Values the game reads as another: an unknown depth of field is high, a 3D resolution past
@@ -100,14 +100,14 @@ TEST(video_settings_generate_mod_lods) {
     CHECK(!render::generate_mod_lods_setting(IniDocument::parse("[video]\ngenerate_mod_lods = off\n")));
 }
 
-// [video] car_reflection_weight (render/car_reflections.h): per pixel where a computer's GPU has a stencil, else per triangle.
+// [video] car_reflection_method (render/car_reflections.h): per pixel where a computer's GPU has a stencil, else per triangle.
 TEST(video_settings_car_reflections) {
     using render::CarReflections;
     using render::ReflectionsNow;
     CHECK(render::car_reflections_setting(IniDocument()) == CarReflections::Automatic);
-    CHECK(render::car_reflections_setting(IniDocument::parse("[video]\ncar_reflection_weight = PIXEL \n")) == CarReflections::PerPixel);
-    CHECK(render::car_reflections_setting(IniDocument::parse("[video]\ncar_reflection_weight = triangle\n")) == CarReflections::PerTriangle);
-    CHECK(render::car_reflections_setting(IniDocument::parse("[video]\ncar_reflection_weight = shiny\n")) == CarReflections::Automatic);
+    CHECK(render::car_reflections_setting(IniDocument::parse("[video]\ncar_reflection_method = PIXEL \n")) == CarReflections::PerPixel);
+    CHECK(render::car_reflections_setting(IniDocument::parse("[video]\ncar_reflection_method = triangle\n")) == CarReflections::PerTriangle);
+    CHECK(render::car_reflections_setting(IniDocument::parse("[video]\ncar_reflection_method = shiny\n")) == CarReflections::Automatic);
     for (CarReflections r : {CarReflections::Automatic, CarReflections::PerPixel, CarReflections::PerTriangle})
         CHECK(render::parse_car_reflections(render::car_reflections_word(r)) == r);
     // The stencil is asked for on a computer, and on a phone only for per pixel.

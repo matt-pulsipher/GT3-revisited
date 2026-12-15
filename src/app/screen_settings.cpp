@@ -773,7 +773,7 @@ private:
         rims.enabled = scale.enabled;
         if (!rims.enabled) rims.desc = msaa.desc;
 
-        // [video] car_reflection_weight = auto | pixel | triangle (App::car_reflections; render/car_reflections.h)
+        // [video] car_reflection_method = auto | pixel | triangle (App::car_reflections; render/car_reflections.h)
         {
             const bool mobile = platform::is_mobile();
             const bool stencil = app.gpu() && app.gpu()->stencil(), supported = app.gpu() && app.gpu()->stencil_supported();
@@ -785,7 +785,7 @@ private:
                 desc += " Now " + note + ".";
             Row& refl = choice("Car reflections", desc, render::car_reflections_choices(mobile, stencil, supported), int(now),
                                [a](int i) {
-                                   a->config().set("video", "car_reflection_weight",
+                                   a->config().set("video", "car_reflection_method",
                                                    render::car_reflections_word(render::CarReflections(i)));
                                    a->save_config();
                                });

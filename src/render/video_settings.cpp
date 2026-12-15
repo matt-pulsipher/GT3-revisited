@@ -18,7 +18,7 @@ CarDetail car_detail_setting(const IniDocument& config, bool mobile) {
 }
 
 CarReflections car_reflections_setting(const IniDocument& config) {
-    return parse_car_reflections(config.get("video", "car_reflection_weight").value_or("auto")).value_or(CarReflections::Automatic);
+    return parse_car_reflections(config.get("video", "car_reflection_method").value_or("auto")).value_or(CarReflections::Automatic);
 }
 
 bool texture_compression_setting(const IniDocument& config) {
@@ -47,7 +47,7 @@ std::string describe_video_settings(const IniDocument& config, bool mobile) {
     char b[768];
     std::snprintf(b, sizeof b,
                   "fullscreen %s, vsync %s, limit_60fps %s, msaa %d, anisotropy %d, texture_compression %s, render_scale %s, dynamic_resolution %s, "
-                  "aspect %s, gamma %s, car_detail %s, generate_mod_lods %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, car_reflection_weight %s, "
+                  "aspect %s, gamma %s, car_detail %s, generate_mod_lods %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, car_reflection_method %s, "
                   "car_shadows %s, heat_haze %s, replay_vignette %s, replay_trail %s, depth_of_field %s, super_sampled_ps2 %s, "
                   "original_res %s, original_filter %s, gpu %s, gpu_debug %s",
                   on(mobile || low("fullscreen", "off") == "on"), on(raw("vsync", "1") != "0"), on(low("limit_60fps", "off") == "on"),
