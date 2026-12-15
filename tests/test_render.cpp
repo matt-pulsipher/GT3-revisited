@@ -805,3 +805,19 @@ TEST(render_item_depth_scale) {
     o.far_clip = 0;
     CHECK(render::item_far(it, o) == 0);
 }
+
+TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
+    render::PipelineKey a, b, c;
+    a.plain = true;
+    b.plain = true, b.no_discard = true;
+    c.plain = true, c.no_discard = true, c.offscreen = 5;
+    CHECK(a.pack() != b.pack());
+    CHECK(b.pack() != c.pack());
+    CHECK(a.pack() != c.pack());
+    // Offscreen 5 stays distinct from offscreen 1..4.
+    for (u8 o = 0; o < 5; ++o) {
+        render::PipelineKey k = b;
+        k.offscreen = o;
+        CHECK(k.pack() != c.pack());
+    }
+}

@@ -12,6 +12,7 @@
 #include "render/shaders/generated/model_frag_filter.h"
 #include "render/shaders/generated/model_frag_fx.h"
 #include "render/shaders/generated/model_frag_half.h"
+#include "render/shaders/generated/model_frag_opaque.h"
 #include "render/shaders/generated/model_frag_plain.h"
 #include "render/shaders/generated/model_frag_resample.h"
 #include "render/shaders/generated/model_vert.h"
@@ -193,11 +194,13 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     vs_clipped_ = make_shader(Stage::ClippedVertex);
     fs_ = make_shader(Stage::Fragment);
     fs_plain_ = make_shader(Stage::PlainFragment);
+    fs_opaque_ = make_shader(Stage::OpaqueFragment);
     fs_filter_ = make_shader(Stage::FilterFragment);
     fs_resample_ = make_shader(Stage::ResampleFragment);
     fs_fx_ = make_shader(Stage::FxFragment);
     fs_no_color_ = make_shader(Stage::NoColorFragment);
-    if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_filter_ || !fs_resample_ || !fs_fx_ || !fs_no_color_)
+    if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_filter_ || !fs_resample_ || !fs_fx_ ||
+        !fs_no_color_)
         return false;
     vs_copy_ = make_shader(Stage::CopyVertex);
     fs_copy_ = make_shader(Stage::CopyFragment);
@@ -259,6 +262,7 @@ GpuContext::~GpuContext() {
         if (fs_half_) SDL_ReleaseGPUShader(device_, fs_half_);
         if (fs_) SDL_ReleaseGPUShader(device_, fs_);
         if (fs_plain_) SDL_ReleaseGPUShader(device_, fs_plain_);
+        if (fs_opaque_) SDL_ReleaseGPUShader(device_, fs_opaque_);
         if (fs_filter_) SDL_ReleaseGPUShader(device_, fs_filter_);
         if (fs_resample_) SDL_ReleaseGPUShader(device_, fs_resample_);
         if (fs_fx_) SDL_ReleaseGPUShader(device_, fs_fx_);
@@ -270,12 +274,12 @@ GpuContext::~GpuContext() {
 
 SDL_GPUShader* GpuContext::make_shader(Stage stage) {
     // Each stage's generated shader (render/shaders/generated), in Stage order.
-    static const ShaderCode kCode[] = {GT3R_SHADER_CODE(model_vert),       GT3R_SHADER_CODE(model_clip_vert),
-                                       GT3R_SHADER_CODE(model_frag),       GT3R_SHADER_CODE(model_frag_plain),
-                                       GT3R_SHADER_CODE(model_frag_filter), GT3R_SHADER_CODE(model_frag_resample),
-                                       GT3R_SHADER_CODE(model_frag_fx),    GT3R_SHADER_CODE(model_vert_copy),
-                                       GT3R_SHADER_CODE(model_frag_copy),  GT3R_SHADER_CODE(no_color_frag),
-                                       GT3R_SHADER_CODE(model_frag_half)};
+    static const ShaderCode kCode[] = {GT3R_SHADER_CODE(model_vert),        GT3R_SHADER_CODE(model_clip_vert),
+                                       GT3R_SHADER_CODE(model_frag),        GT3R_SHADER_CODE(model_frag_plain),
+                                       GT3R_SHADER_CODE(model_frag_opaque), GT3R_SHADER_CODE(model_frag_filter),
+                                       GT3R_SHADER_CODE(model_frag_resample), GT3R_SHADER_CODE(model_frag_fx),
+                                       GT3R_SHADER_CODE(model_vert_copy),   GT3R_SHADER_CODE(model_frag_copy),
+                                       GT3R_SHADER_CODE(no_color_frag),     GT3R_SHADER_CODE(model_frag_half)};
     if (stage == Stage::NoColorFragment) return create_shader(kCode[size_t(stage)], false, 0, 0);
     const bool vertex = stage == Stage::Vertex || stage == Stage::ClippedVertex || stage == Stage::CopyVertex;
     // Vertex: transforms, GT3 per-vertex lighting. Fragment: the texture, the environment cube,
@@ -725,6 +729,23 @@ std::vector<PipelineKey> warm_keys() {
             k.single = one_sample, k.resample = true;
             keys.push_back(k);
         }
+    // Opaque plain draws without discard (PipelineKey::no_discard): keeps Early-Z and Adreno LRZ on.
+    for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
+        for (AlphaWrite a : {AlphaWrite::Keep, AlphaWrite::Write}) {
+            PipelineKey k;
+            k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = a;
+            k.plain = k.no_discard = true;
+            keys.push_back(k);
+            k.depth_bias = true;
+            keys.push_back(k);
+        }
+        PipelineKey cov;
+        cov.blend = BlendMode::Opaque, cov.depth_write = true, cov.cull = c, cov.coverage = true;
+        cov.plain = cov.no_discard = true;
+        keys.push_back(cov);
+        cov.transmission = true;
+        keys.push_back(cov);
+    }
     return keys;
 }
 
@@ -753,6 +774,46 @@ void GpuContext::warm_pipelines() {
                 k.blend = p.blend, k.depth_write = p.depth_write, k.cull = c, k.half_samples = true;
                 keys.push_back(k);
             }
+    }
+    // Single-sample offscreen passes with depth (PipelineKey::offscreen == 5): the reflection cubemap faces and
+    // half-resolution menu passes when MSAA is enabled.
+    if (samples_ != SDL_GPU_SAMPLECOUNT_1) {
+        for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
+            for (bool dw : {true, false}) {
+                PipelineKey o;
+                o.blend = BlendMode::Opaque, o.cull = c, o.depth_write = dw, o.plain = true, o.offscreen = 5;
+                keys.push_back(o);
+                if (dw) {
+                    o.no_discard = true;
+                    keys.push_back(o);
+                    o.depth_bias = true;
+                    keys.push_back(o);
+                }
+                PipelineKey a;
+                a.blend = BlendMode::Alpha, a.cull = c, a.depth_write = dw, a.plain = true, a.offscreen = 5;
+                keys.push_back(a);
+            }
+            PipelineKey add;
+            add.blend = BlendMode::Additive, add.cull = c, add.depth_write = false, add.plain = true, add.offscreen = 5;
+            keys.push_back(add);
+            add.plain = false;
+            keys.push_back(add);
+            PipelineKey refl;
+            refl.blend = BlendMode::DestAlphaAdd, refl.cull = c, refl.depth_write = false, refl.plain = false, refl.offscreen = 5;
+            keys.push_back(refl);
+            PipelineKey dep;
+            dep.blend = BlendMode::Opaque, dep.cull = c, dep.depth_write = true, dep.depth_only = true, dep.offscreen = 5;
+            keys.push_back(dep);
+            PipelineKey cov_a;
+            cov_a.blend = BlendMode::Alpha, cov_a.cull = c, cov_a.depth_write = false, cov_a.coverage = true, cov_a.plain = true, cov_a.offscreen = 5;
+            keys.push_back(cov_a);
+            PipelineKey cov_dep = dep;
+            cov_dep.coverage = true;
+            keys.push_back(cov_dep);
+        }
+        PipelineKey dr;
+        dr.cull = CullMode::None, dr.depth_write = false, dr.depth_reset = true, dr.offscreen = 5;
+        keys.push_back(dr);
     }
     LOG_INFO("3D pipelines to warm: %zu (%zu for the ghost's half samples)", keys.size(), keys.size() - before);
     warm_thread_ = std::thread([this, keys = std::move(keys)] {
@@ -791,14 +852,14 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     const u64 t0 = SDL_GetTicksNS();
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
-             "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, gs filter %d, resample %d, "
-             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d, transmission %d, stencil %d, cover %d, "
-             "cover alpha %d, alpha fill %d",
+             "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, no discard %d, "
+             "gs filter %d, resample %d, single %d, clipped %d, depth bias %d, half samples %d, prepass %d, "
+             "transmission %d, stencil %d, cover %d, cover alpha %d, alpha fill %d, offscreen %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
-             int(key.fx), int(key.plain), int(key.gs_filter), int(key.resample), int(key.single), int(key.clipped),
-             int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission), int(key.stencil), int(key.cover),
-             int(key.cover_alpha), int(key.alpha_fill));
+             int(key.fx), int(key.plain), int(key.no_discard), int(key.gs_filter), int(key.resample), int(key.single),
+             int(key.clipped), int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission),
+             int(key.stencil), int(key.cover), int(key.cover_alpha), int(key.alpha_fill), int(key.offscreen));
     std::lock_guard lock(pipelines_mutex_);
     auto [it, added] = pipelines_.emplace(packed, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
@@ -962,6 +1023,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                            : key.half_samples ? fs_half_
                            : key.fx        ? fs_fx_
                            : key.gs_filter ? fs_filter_
+                           : key.plain && key.no_discard ? fs_opaque_
                            : key.plain     ? fs_plain_
                                            : fs_;
     info.vertex_input_state.vertex_buffer_descriptions = &vb;
@@ -997,7 +1059,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
         // 1 cm above it (A-4's preview box, issue 429) and faces other models draw over it later.
         info.rasterizer_state.depth_bias_slope_factor = 1.0f / 16.0f;
     }
-    const bool one_sample_depth = key.offscreen >= 1 && key.offscreen <= 3; // (the off-screen particles' passes)
+    const bool one_sample_depth = (key.offscreen >= 1 && key.offscreen <= 3) || key.offscreen == 5;
     info.multisample_state.sample_count = key.single || one_sample_depth ? SDL_GPU_SAMPLECOUNT_1 : samples_;
     info.depth_stencil_state.enable_depth_test = !key.single;
     info.depth_stencil_state.enable_depth_write = (key.depth_write || key.depth_reset) && !key.spin_mask;
