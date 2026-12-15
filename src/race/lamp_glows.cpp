@@ -269,6 +269,19 @@ void LampGlows::load(SDL_Renderer* r, render::GpuContext* gpu, ByteSpan g, ByteS
              vis_.empty() ? "absent" : "on", flare_.empty() ? "missing" : "loaded");
 }
 
+void LampGlows::collect_world_lamps(std::vector<WorldLamp>& out) const {
+    out.clear();
+    if (lists_.empty()) return;
+    out.reserve(count_);
+    for (const std::vector<Lamp>& list : lists_) {
+        for (const Lamp& l : list) {
+            const LampType& ty = types_[size_t(l.type) & 7u];
+            if (ty.intensity <= 0.0f) continue;
+            out.push_back({l.pos, ty.rgb, ty.intensity, ty.max_dist});
+        }
+    }
+}
+
 void LampGlows::draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
                      const render::Frustum& fr, const Blocked& blocked, OcclusionHistory* hist) const {
     render::ScreenBatch b;
@@ -279,7 +292,7 @@ void LampGlows::draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4&
 
 void LampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
                     const render::Frustum& fr, const Blocked& blocked, const render::Mat4* proj,
-                    OcclusionHistory* hist) const {
+                    OcclusionHistory* hist, bool skip_stars) const {
     if (lists_.empty() || (flare_.empty() && !glow_.valid())) return;
     // The lamps the original keeps this frame: the lists of the nodes visible from the
     // camera, in that order (every list without visibility data), at most 100 that pass the
@@ -331,7 +344,7 @@ void LampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render:
         float att = 1.0f / (ty.att_q * z * z + ty.att_l * z + ty.att_c);
         if (ty.blink > 0) att *= 0.5f + 0.5f * float(std::sin(2 * 3.14159265 * (time_ / ty.blink + l.phase)));
         const float zp = z - 0.5f; // pulled 0.5 m towards the camera along the view ray
-        if (facing && zp > 0) {
+        if (!skip_stars && facing && zp > 0) {
             float vis = box_visibility(k.px, k.py, z, rect, fr, view, eye, blocked, hist, &l);
             const float c = ty.intensity * att * D;
             if (vis > 0 && !flare_.empty()) {

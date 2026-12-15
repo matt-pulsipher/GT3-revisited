@@ -1,0 +1,93 @@
+#version 450
+// Auto exposure for the tone mapping (tier1): one 16x16 workgroup meters the HDR scene and keeps its state in a
+// 1x1 image that cinema_composite reads, with no read back to the CPU. The metered log luminance is mixed with the
+// course's reference EV (from its sun, ambient and sky colors), so night courses stay dark and day courses bright
+// while tunnels and shade adapt. A slow adaptation (16 s brightening, 40 s darkening) bounds a fast one (0.45 s
+// brightening, 0.85 s darkening, within 1.5 EV of the slow one).
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D u_hdr;
+layout(set = 1, binding = 0, rgba32f) uniform image2D u_state; // 1x1, kept: (long_ev, short_ev, gain, initialized)
+
+layout(set = 2, binding = 0) uniform AutoExpUniforms {
+    vec4 params; // x: dt (seconds), y: the course's reference EV, z: 1 = reset, w: 1 = night course
+} u;
+
+shared float s_log[256];
+shared float s_wt[256];
+
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    vec2 uv = (vec2(gl_LocalInvocationID.xy) + vec2(0.5)) / 16.0;
+
+    // Center-weighted metering: the road and cars ahead count most, the sky and the corners least.
+    vec2 d = (uv - vec2(0.5, 0.56)) * vec2(1.4, 1.7);
+    float w = exp(-dot(d, d) * 1.15);
+
+    vec3 rgb = max(texture(u_hdr, uv).rgb, vec3(0.0));
+    float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    float ev = log2(max(lum, 1e-4));
+
+    s_log[tid] = ev;
+    s_wt[tid] = w;
+    barrier();
+
+    if (tid == 0u) {
+        // The weighted mean EV.
+        float sum_ev = 0.0;
+        float sum_w = 0.0;
+        for (uint i = 0u; i < 256u; ++i) {
+            sum_ev += s_log[i] * s_wt[i];
+            sum_w += s_wt[i];
+        }
+        float mean_ev = sum_ev / max(sum_w, 1e-5);
+
+        // Again without the outliers: over 3.2 EV above the mean (sun, headlights) or 4 EV below it (black borders).
+        float trim_ev = 0.0;
+        float trim_w = 0.0;
+        for (uint i = 0u; i < 256u; ++i) {
+            float e = s_log[i];
+            if (e > mean_ev - 4.0 && e < mean_ev + 3.2) {
+                trim_ev += e * s_wt[i];
+                trim_w += s_wt[i];
+            }
+        }
+        float fb_ev = (trim_w > 1e-4) ? (trim_ev / trim_w) : mean_ev;
+
+        // The target: 35% of the way from the metered EV to the course's reference.
+        float ref_ev = u.params.y;
+        float target_ev = mix(fb_ev, ref_ev, 0.35);
+
+        float long_ev = ref_ev;
+        float short_ev = clamp(target_ev, ref_ev - 1.25, ref_ev + 1.25);
+        float inited = 1.0;
+
+        if (u.params.z <= 0.5) {
+            vec4 st = imageLoad(u_state, ivec2(0, 0));
+            if (st.w >= 0.5) {
+                long_ev = st.x;
+                short_ev = st.y;
+                float dt = clamp(u.params.x, 1.0 / 240.0, 0.1);
+
+                // Slow adaptation, held within -2.2..+1.4 EV of the reference.
+                float tau_long = (target_ev > long_ev) ? 16.0 : 40.0;
+                float a_long = 1.0 - exp(-dt / tau_long);
+                long_ev = clamp(mix(long_ev, target_ev, a_long), ref_ev - 2.2, ref_ev + 1.4);
+
+                // Fast adaptation, held within 1.5 EV of the slow one.
+                float clamped_target = clamp(target_ev, long_ev - 1.5, long_ev + 1.5);
+                float tau_short = (clamped_target > short_ev) ? 0.45 : 0.85;
+                float a_short = 1.0 - exp(-dt / tau_short);
+                short_ev = clamp(mix(short_ev, clamped_target, a_short), long_ev - 1.5, long_ev + 1.5);
+            }
+        }
+
+        // The gain, from the fast EV against the reference: about 1 on an evenly lit open track, up to +0.75 EV
+        // (1.68x) in a tunnel or deep shade (+0.25 EV on night courses), down to -0.35 EV (0.78x) in bright sun.
+        float max_lift = (u.params.w > 0.5) ? 0.25 : 0.75;
+        float delta_ev = clamp((ref_ev - short_ev) * 0.58, -0.35, max_lift);
+        float gain = exp2(delta_ev);
+
+        imageStore(u_state, ivec2(0, 0), vec4(long_ev, short_ev, gain, inited));
+    }
+}

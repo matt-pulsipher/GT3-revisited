@@ -82,7 +82,11 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     // max u, max v); an axis with max <= min: none (region_uv).
     vec4 uv_region;
     // DrawOptions::picture_scale: the colour c leaves as c + c x picture.x - picture.y (0, 0: as it is).
-    // z: the sampler's anisotropic taps at most (1: none; 0: the base level only), for region_uv.
+    // z: the sampler's anisotropic taps at most (1: none; 0: the base level only), for region_uv;
+    // on the HDR target's lamp billboards (w 3), 1 / the bulb's pass count instead.
+    // w: the HDR target (cinema tier1): 0 off; 1 unclamped color with emissive car lamps; 2 an
+    // additive car glow; 3 a streetlamp bulb or sun billboard.
+    // The RESAMPLE variant: y, w the off-screen particles' outlines (dof_sample).
     vec4 picture;
 } u;
 
@@ -232,7 +236,9 @@ vec3 gt3_grade(vec3 c) {
 // clamp to its edge), at the weight tint.a. flat_color.z = 1 (View3D::spin_resolve): u_sphere is a
 // mask, black where the taps count; each tap weighs by its coverage (1 - the mask), and the result
 // by the pixel's own (none: left as it is). flat_color.w > 0 (the glow): each tap less it, held to 0;
-// the mean times tint.rgb.
+// the mean times tint.rgb. picture.x > 0 (the off-screen particles' composite, View3D::encode_osp_composite): u_sphere is
+// a guide (the particles' transmittance) read first at the four diagonal taps; where those differ by less than picture.x
+// (no edge), the plain bilinear sample at the middle instead, and the taps are not read.
 vec4 dof_sample() {
     vec2 uv = v_uv * u.view_row0.xy + u.view_row0.zw;
     vec2 n = max(u.grade.xy, vec2(1.0));
@@ -240,6 +246,27 @@ vec4 dof_sample() {
     // a tent reaching nothing at -flat_color.xy taps out; else equally (a box mean).
     vec2 s = u.flat_color.xy;
     bool masked = u.flat_color.z > 0.5;
+    // picture.w = 1 (View3D's off-screen particles' outlines): the gradients of their opacity (u_sphere, the
+    // transmittance) and of u_tex's brightness (their colour, in the quad adding it), the larger, from 4 bilinear taps a
+    // texel out diagonally each (a smoothed Sobel filter), per texel of a step; flagged from picture.y, in full from twice
+    // it. The taps' blur weighted by the flag over the plain sample, which alone is read where it is 0.
+    float flag = 0.0;
+    if (!masked && u.picture.w > 0.5) {
+        vec2 lo_c = u.view_row1.xy, hi_c = u.view_row1.zw, d = u.grade.zw;
+        vec3 third = vec3(1.0 / 3.0);
+        float a = dot(texture(u_sphere, clamp(uv + vec2(-d.x, -d.y), lo_c, hi_c)).rgb, third);
+        float b = dot(texture(u_sphere, clamp(uv + vec2(d.x, -d.y), lo_c, hi_c)).rgb, third);
+        float c = dot(texture(u_sphere, clamp(uv + vec2(-d.x, d.y), lo_c, hi_c)).rgb, third);
+        float e = dot(texture(u_sphere, clamp(uv + vec2(d.x, d.y), lo_c, hi_c)).rgb, third);
+        float g = 0.5 * length(vec2(b + e - a - c, c + e - a - b));
+        a = dot(texture(u_tex, clamp(uv + vec2(-d.x, -d.y), lo_c, hi_c)).rgb, third);
+        b = dot(texture(u_tex, clamp(uv + vec2(d.x, -d.y), lo_c, hi_c)).rgb, third);
+        c = dot(texture(u_tex, clamp(uv + vec2(-d.x, d.y), lo_c, hi_c)).rgb, third);
+        e = dot(texture(u_tex, clamp(uv + vec2(d.x, d.y), lo_c, hi_c)).rgb, third);
+        g = max(g, 0.5 * length(vec2(b + e - a - c, c + e - a - b)));
+        flag = smoothstep(u.picture.y, 2.0 * u.picture.y, g);
+        if (flag < 1.0 / 64.0) return vec4(texture(u_tex, clamp(uv, lo_c, hi_c)).rgb * u.tint.rgb, u.tint.a);
+    }
     vec3 sum = vec3(0.0);
     float total = 0.0;
     for (float j = 0.0; j < n.y; j += 1.0)
@@ -255,11 +282,14 @@ vec4 dof_sample() {
             sum += w * c;
             total += w;
         }
+    if (!masked && flag > 0.0)
+        return vec4(mix(texture(u_tex, clamp(uv, u.view_row1.xy, u.view_row1.zw)).rgb, sum / total, flag) * u.tint.rgb, u.tint.a);
     if (!masked) return vec4(sum / total * u.tint.rgb, u.tint.a);
     float own = 1.0 - texture(u_sphere, clamp(uv, u.view_row1.xy, u.view_row1.zw)).r;
     if (own <= 0.0 || total <= 0.0) return vec4(0.0);
     return vec4(sum / total * u.tint.rgb, u.tint.a * own);
 }
+
 #endif
 
 float fog_amount() {
@@ -375,8 +405,9 @@ void shade() {
             float m = max(length(e + vec3(0.0, 0.0, 1.0)), 1e-4);
             env = texture(u_sphere, vec2(0.5 + 0.5 * e.x / m, 0.5 - 0.5 * e.y / m)).rgb;
         }
-        vec3 rgb = gs_color(gs_texel(env) * min(v_color.rgb * w, vec3(255.0 / 128.0)) * u.params.z);
-        if (u.fog_color.w > 0.0) rgb = gs_fog(rgb, vec3(0.0), fog_amount());
+        vec3 env_raw = gs_texel(env) * min(v_color.rgb * w, vec3(255.0 / 128.0)) * u.params.z;
+        vec3 rgb = u.picture.w > 0.5 ? max(env_raw, vec3(0.0)) : gs_color(env_raw);
+        if (u.fog_color.w > 0.0) rgb = u.picture.w > 0.5 ? rgb * (1.0 - fog_amount()) : gs_fog(rgb, vec3(0.0), fog_amount());
         o_color = vec4(rgb, ad * u.tint.a);
         return;
     }
@@ -387,8 +418,9 @@ void shade() {
         // Road sheen: the texel modulated by its VU program's lit colour (model.vert), fogged
         // to black (the node program sets the fog colour to 0 for this pass); added weighted by
         // the frame-buffer alpha (Cs * Ad + Cd) or, without one, by its own alpha.
-        c.rgb = gs_color(gs_texel(t.rgb) * v_lit);
-        if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, vec3(0.0), fog_amount());
+        vec3 sheen_raw = gs_texel(t.rgb) * v_lit;
+        c.rgb = u.picture.w > 0.5 ? max(sheen_raw, vec3(0.0)) : gs_color(sheen_raw);
+        if (u.fog_color.w > 0.0) c.rgb = u.picture.w > 0.5 ? c.rgb * (1.0 - fog_amount()) : gs_fog(c.rgb, vec3(0.0), fog_amount());
         o_color = c;
         return;
     }
@@ -422,8 +454,38 @@ void shade() {
         }
     }
 #endif
-    c.rgb = gs_color(c.rgb);
-    if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
+    if (u.picture.w > 0.5) {
+        // The RGBA16F HDR target: the color unclamped, emissive car lamps lifted above 1.
+        c.rgb = max(c.rgb, vec3(0.0));
+        float em_str = (u.mat_ambient.w > 0.5) ? max(max(u.mat_emission.r, u.mat_emission.g), u.mat_emission.b) : 0.0;
+        if (em_str > 0.15) {
+            vec3 n_em = normalize(v_normal);
+            if (!gl_FrontFacing) n_em = -n_em;
+            vec3 to_cam = normalize(u.camera_pos.xyz - v_world);
+            float facing = max(dot(n_em, to_cam), 0.0);
+            vec3 lens = max(t.rgb * u.mat_emission.rgb, vec3(0.0));
+            float is_red = clamp((lens.r - max(lens.g, lens.b)) * 3.0, 0.0, 1.0);
+            // Headlights (white lenses): a narrow lobe around the surface normal, brightest head-on.
+            // Tail and brake lights (red lenses): a wider, dimmer lobe. Divided by 1 + u.picture.x.
+            float hdr_mul = mix(2.5 + 24.0 * pow(facing, 1.8), 2.2 + 6.5 * pow(facing, 0.8), is_red);
+            float inv_scale = 1.0 / max(1.0 + u.picture.x, 1.0);
+            c.rgb += pow(lens, vec3(1.5)) * (hdr_mul * inv_scale);
+        } else if (u.picture.w > 2.5) {
+            // Streetlamp bulb and sun billboards: only the bright core (above 0.5) is lifted, scaled by
+            // 1 / the pass count (u.picture.z) so a bulb drawn in several additive passes stays its size.
+            float mx = max(max(c.r, c.g), c.b);
+            float core = smoothstep(0.50, 1.0, mx);
+            float inv_passes = u.picture.z > 0.01 ? u.picture.z : 1.0;
+            c.rgb *= (1.0 + 1.55 * core * core * inv_passes);
+        } else if (u.picture.w > 1.5) {
+            // Additive car glows (brake rotors, exhaust flames).
+            c.rgb *= 6.5;
+        }
+        if (u.fog_color.w > 0.0) c.rgb = mix(c.rgb, u.fog_color.rgb, fog_amount());
+    } else {
+        c.rgb = gs_color(c.rgb);
+        if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
+    }
     o_color = c * u.tint;
     if (u.grade2.w > 0.5) o_color.a = 1.0;
 }

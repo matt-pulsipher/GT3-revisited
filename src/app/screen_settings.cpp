@@ -29,6 +29,7 @@
 #include "platform/recent_discs.h"
 #include "platform/render_scale.h"
 #include "platform/user_files.h"
+#include "race/cinema_scene.h"
 #include "race/exact_setup.h"
 #include "sim/exact/program_data.h"
 
@@ -827,6 +828,37 @@ private:
         focus.enabled = scale.enabled;
         if (!focus.enabled) focus.desc = msaa.desc;
 
+        // [video] lighting_shading = original | hdr | full, tire_spray = original | volumetric (race/cinema_scene.h):
+        // the optional passes, which need Vulkan or Metal. Their pipelines are built in the background as one is
+        // switched on (App::prepare_rendering_passes); a race started before they are ready shows GT3's picture until then.
+        const bool passes_run = app.gpu() && app.gpu()->cinema_supported();
+        static const char* const kLighting[] = {"original", "hdr", "full"};
+        const race::RenderingPasses passes = race::RenderingPasses::load(cfg);
+        const bool passes_on = scale.enabled && passes_run;
+        const std::string passes_off = !scale.enabled ? msaa.desc : "Needs Vulkan or Metal (not OpenGL ES).";
+        Row& lighting = choice("Lighting & shading",
+                               "Original: GT3's own lighting. HDR & bloom: a wider range of brightness, with bright "
+                               "lights and the sky glowing softly. Full: also shaded paint and road, headlamps and "
+                               "street lamps that light what is around them, soft car shadows and motion blur. For "
+                               "fast graphics hardware.",
+                               {"Original", "HDR & bloom", "Full"}, int(passes.lighting), [a](int i) {
+                                   a->config().set("video", "lighting_shading", kLighting[i]);
+                                   a->save_config();
+                                   a->prepare_rendering_passes();
+                               });
+        lighting.enabled = passes_on;
+        if (!passes_on) lighting.desc = passes_off;
+        Row& spray = choice("Tire spray & dust",
+                            "Original: GT3's own puffs. Volumetric: spray, dust and snow thrown up by the tires and "
+                            "swirling in the cars' wake. For fast graphics hardware.",
+                            {"Original", "Volumetric"}, passes.volumetric_spray ? 1 : 0, [a](int i) {
+                                a->config().set("video", "tire_spray", i == 1 ? "volumetric" : "original");
+                                a->save_config();
+                                a->prepare_rendering_passes();
+                            });
+        spray.enabled = passes_on;
+        if (!passes_on) spray.desc = passes_off;
+
         // [video] gpu = auto | gles | gles_driver | 0 (App::init)
         const std::string gpu_cfg = to_lower(cfg.get("video", "gpu").value_or("auto"));
         const bool gpu_off = gpu_cfg == "0" || gpu_cfg == "off";
@@ -1059,6 +1091,15 @@ private:
                               apply(n);
                           });
         (void)res;
+        if (!platform::is_mobile())
+            toggle("Window view centered",
+                   "The computer's window shows a race from the left eye. On: centered where your head looks. Off: "
+                   "the eye's whole picture, whose middle points a little to the left.",
+                   s.window_crop, [apply, s](bool v) {
+                       xr::Settings n = s;
+                       n.window_crop = v;
+                       apply(n);
+                   });
         action("Recenter view",
                "Puts the seat and the screen where you are looking now. F9 does it too, and so do the inputs you "
                "give it in Controls.",

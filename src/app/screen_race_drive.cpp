@@ -912,30 +912,63 @@ void RaceScreen::update_pylons(double dt) {
     }
 }
 
-// Tyre smoke / dust: every car's wheels emit each tick (their smoke emission, physics §8.3b), then the puffs move.
+// Tyre smoke / dust: every car's wheels emit each tick (their smoke emission, physics §8.3b), then the puffs move. With
+// the volumetric spray (passes_frame_.spray) the same wheels, and the cars as boxes the air flows around, are its input
+// (race/volumetric_spray.h); the puffs still move but are not drawn.
 void RaceScreen::update_smoke(double dt) {
     if (!smoke_.loaded()) return;
+    const bool spray = passes_frame_.spray && vol_spray_.loaded();
+    if (spray && !vol_spray_active_) vol_spray_.clear();
+    vol_spray_active_ = spray;
+    if (spray) vol_spray_.begin_step();
     const track::Track* rt = track_ ? track_->runtime() : nullptr;
-    auto car = [&](const sim::VehicleState& st, const sim::VehicleTelemetry* tp) {
+    auto car = [&](const sim::VehicleState& st, const sim::VehicleSetup& su, const sim::VehicleTelemetry* tp, size_t slot) {
         if (!tp) return;
         const sim::VehicleTelemetry& t = *tp;
+        // The car's axes (the car frame: +X right, +Y up, nose -Z).
+        const render::Mat4 frame = car_matrix(st);
+        const render::Vec3 right{frame.at(0, 0), frame.at(1, 0), frame.at(2, 0)}, up{frame.at(0, 1), frame.at(1, 1), frame.at(2, 1)};
+        const render::Vec3 fwd{-frame.at(0, 2), -frame.at(1, 2), -frame.at(2, 2)};
+        const render::Vec3 vel{st.velocity.x, st.velocity.y, st.velocity.z};
+        float ground = 0;
+        int grounded = 0;
         for (size_t i = 0; i < 4; ++i) {
             const sim::WheelState& w = st.wheels[i];
-            if (!w.grounded || t.smoke_emit[i] <= 0.001f) continue; // the wheel's smoke emission (physics §8.3b)
+            if (!w.grounded) continue;
             float sun = 1;
-            if (rt) {
+            if (rt && (spray || t.smoke_emit[i] > 0.001f)) {
                 RoadShade rs = road_shade(rt->road(), w.contact.x, w.contact.z, w.contact.y + 1.0f);
                 if (rs.hit) sun = rs.a;
             }
-            smoke_.emit({w.contact.x, w.contact.y, w.contact.z}, sim::surface_index(w.surface), t.smoke_emit[i], sun,
-                        (i & 1) != 0);
+            if (t.smoke_emit[i] > 0.001f) // the wheel's smoke emission (physics §8.3b)
+                smoke_.emit({w.contact.x, w.contact.y, w.contact.z}, sim::surface_index(w.surface), t.smoke_emit[i], sun,
+                            (i & 1) != 0);
+            if (!spray) continue;
+            const render::Vec3 contact{w.contact.x, w.contact.y, w.contact.z};
+            ground += contact.y, ++grounded;
+            const float radius = su.wheels[i].radius;
+            const float c = std::cos(w.steer_angle), sn = std::sin(w.steer_angle); // (+: steered right)
+            const render::Vec3 wfwd = fwd * c + right * sn, wright = right * c - fwd * sn;
+            const float hub = render::dot(vel, wfwd);
+            vol_spray_.set_wheel(slot, int(i), contact, vel, wfwd, wright, radius, std::fabs(w.angular_velocity) * radius,
+                                 w.slip_ratio * std::max(std::fabs(hub), 1.0f), w.slip_angle, w.suspension,
+                                 sim::surface_index(w.surface), std::max(t.smoke_emit[i], 0.0f), sun);
         }
+        if (!spray) return;
+        // The car's box: as wide as its wheels, as long as its body (the extents from the centre of gravity), 1.3 m high.
+        float half_w = 0;
+        for (const sim::VehicleSetup::Wheel& w : su.wheels) half_w = std::max(half_w, std::fabs(w.rest_center.x) + 0.5f * w.width);
+        const render::Vec3 half{half_w, 0.65f, 0.5f * (su.cog_front_extent + su.cog_rear_extent)};
+        const render::Vec3 centre = frame.transform_point({0, 0.65f, su.cog_offset.z + 0.5f * (su.cog_rear_extent - su.cog_front_extent)});
+        vol_spray_.set_car(slot, centre, vel, right, up, fwd, half, grounded ? ground / float(grounded) : st.position.y);
     };
-    if (vehicle_) car(vehicle_->state(), vehicle_->telemetry());
-    if (field_ && field_->has_second()) car(field_->second_state(), field_->second_telemetry());
+    if (vehicle_) car(vehicle_->state(), vehicle_->setup(), vehicle_->telemetry(), 0);
+    if (field_ && field_->has_second()) car(field_->second_state(), field_->second_setup(), field_->second_telemetry(), 1);
     if (const RaceField* f = exact_field())
-        for (int i = 0; i < f->opponents(); ++i) car(f->opponent_state(i), f->opponent_telemetry(i));
+        for (int i = 0; i < f->opponents(); ++i)
+            car(f->opponent_state(i), f->opponent_setup(i), f->opponent_telemetry(i), 2 + size_t(i));
     smoke_.update(dt);
+    if (spray) vol_spray_.end_step(dt);
 }
 
 } // namespace gt3r::race_screen

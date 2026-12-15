@@ -20,7 +20,8 @@
 namespace gt3r::data {
 
 // A name as `[car] maker` and the game's makers and brands are compared: lower case, without
-// spaces, dashes, dots and underscores ("Tommy kaira" = "TommyKaira", "Mine's" = "mine's").
+// spaces, dashes, dots, underscores and apostrophes ("Tommy kaira" = "TommyKaira", "Mine's" = "mines": a game
+// whose key for a name is written without its apostrophe still matches).
 std::string maker_match_key(std::string_view name);
 
 // A car's maker, brand and country numbers (-1: the game has no such number).

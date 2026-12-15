@@ -61,6 +61,14 @@ inline SDL_FRect fit_picture(int w, int h, float tw, float th, bool cover) {
     return {(tw - float(w) * k) / 2, (th - float(h) * k) / 2, float(w) * k, float(h) * k};
 }
 
+// The eye's picture on a tw x th target so that the target is filled by the widest view about
+// the head's forward direction that the picture holds, with that direction at the target's
+// center ([vr] window_crop). An eye's lens is off center (it sees further to its own side than
+// toward the nose), so the picture's own middle looks toward that side. The eye's pose and the
+// head's are of the same frame; when the head's direction is not in the picture, the picture's
+// middle at the target's center (fit_picture, cover).
+SDL_FRect fit_eye_centered(const Eye& eye, const Pose& head, float tw, float th);
+
 // [vr] seat_side: where the player sits across the car in the in-car views. Car: the seat the car
 // driven has its own driver in (race::find_driver_seat, data::CarDatabase::driver_side).
 enum class SeatSide : u8 { Center, Left, Right, Car };
@@ -89,6 +97,7 @@ struct Settings {
     }
     int refresh_hz = 90;      // refresh = 72 | 80 | 90 | 120 (what the headset offers)
     float eye_scale = 1.0f;   // resolution = 0.7 .. 1.3 of the headset's recommended size
+    bool window_crop = true;  // window_crop = on: the desktop window's eye view centered where the head looks
     static Settings load(const IniDocument& cfg);
     void save(IniDocument& cfg) const;
 };
