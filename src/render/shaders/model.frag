@@ -418,20 +418,13 @@ void shade() {
         return;
     }
 #endif // PLAIN
-    vec4 t;
+    // (Only the model's own textures carry a region: never the GS filter's items or the spin blurs,
+    // which sample a texture of their own or around the wheel.)
 #ifdef GS_FILTER
-    if (any(greaterThan(u.uv_region.zw, u.uv_region.xy))) {
-        vec2 duv_dx = dFdx(v_uv), duv_dy = dFdy(v_uv);
-        t = gs_bilinear(region_uv(v_uv, duv_dx, duv_dy));
-    } else {
-        t = gs_bilinear(v_uv);
-    }
+    vec4 t = wheel_texture(v_uv);
 #else
-    bool reg = any(greaterThan(u.uv_region.zw, u.uv_region.xy));
-#ifdef FX
-    reg = reg && u.output_mode.z < 0.5;
-#endif
-    if (reg) {
+    vec4 t;
+    if (any(greaterThan(u.uv_region.zw, u.uv_region.xy))) {
         vec2 duv_dx = dFdx(v_uv), duv_dy = dFdy(v_uv);
         t = textureGrad(u_tex, region_uv(v_uv, duv_dx, duv_dy), duv_dx, duv_dy);
     } else {
