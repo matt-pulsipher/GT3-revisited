@@ -283,7 +283,7 @@ private:
     // The clock in whole ms at a time (floor(units / 3)).
     static long long clock_ms(double t);
 
-    const Track& track_;
+    const Track* track_; // (a pointer: a timer can be copied and assigned, its state put back)
     int sector_count_;
     std::vector<float> sector_ends_;
     float distance_ = 0;

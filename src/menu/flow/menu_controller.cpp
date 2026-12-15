@@ -1,5 +1,6 @@
 #include "menu/flow/menu_controller.h"
 
+#include "base/flight_recorder.h"
 #include "base/log.h"
 
 #include <algorithm>
@@ -248,6 +249,8 @@ bool MenuController::open(std::string_view page, std::string_view from) {
 }
 
 void MenuController::build(const std::string& name, const std::string& from, bool popup) {
+    // A recent event before the page loads, so a crash while it does names it.
+    flight_recorder::record("page", "%s/%s%s", set_.name().c_str(), name.c_str(), popup ? " (popup)" : "");
     Level lv;
     lv.name = name;
     lv.page = set_.page(name);
@@ -648,6 +651,7 @@ void MenuController::cancel(bool via_ok) {
         // Close the popup; the page below keeps its focus.
         if (!via_ok) sound("return");
         levels_.pop_back();
+        flight_recorder::record("page", "%s/%s (popup closed)", set_.name().c_str(), top().name.c_str());
         return;
     }
     Level& lv = top();

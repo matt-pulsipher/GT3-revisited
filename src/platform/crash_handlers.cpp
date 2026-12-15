@@ -264,7 +264,7 @@ void install_crash_handlers() {
 
 void log_recent_events() {
     if (g_dumped_flight.exchange(true, std::memory_order_acq_rel)) return;
-    flight_recorder::global().dump_crash([](const char* line, void*) { LOG_ERROR("%s", line); });
+    flight_recorder::dump_crash([](const char* line) { LOG_ERROR("%s", line); });
 }
 
 void crash_test(const char* kind) {

@@ -1318,7 +1318,10 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     else if (export_setup_) render_export_setup(ui);
     else if (photo_) render_photo(ui);
     else if (paused_) render_pause(ui);
-    else if (song_shown_ > 0) draw_song(ui, false);
+    else {
+        if (song_shown_ > 0) draw_song(ui, false);
+        render_replay_scrub(ui);
+    }
     if (editor_) editor_->draw(ui, editor_scene());
 }
 

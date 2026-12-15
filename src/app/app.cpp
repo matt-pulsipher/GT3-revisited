@@ -11,6 +11,7 @@
 #include "base/frame_clock.h"
 #include "base/log.h"
 #include "base/log_file.h"
+#include "base/screen_stack.h"
 #include "platform/crash_handlers.h"
 #include "disc/region.h"
 #include "gt3r_version.h"
@@ -922,13 +923,7 @@ void App::save_config() {
 }
 
 void App::apply_screen_changes() {
-    const bool popped = pops_ > 0 && !screens_.empty();
-    for (; pops_ > 0 && !screens_.empty(); --pops_) screens_.pop_back();
-    pops_ = 0;
-    const size_t pushed = pending_.size();
-    for (auto& s : pending_) screens_.push_back(std::move(s));
-    pending_.clear();
-    if (popped || pushed > 0) flight_recorder::record("screen", "stack -> %zu", screens_.size());
+    gt3r::apply_screen_changes(screens_, pending_, pops_); // (each change a recent event)
 }
 
 SDL_AppResult App::iterate() {
@@ -1145,7 +1140,6 @@ SDL_AppResult App::iterate() {
         }
         if (s != gpu_->render_scale()) {
             LOG_INFO("Dynamic resolution: %d%%", int(std::lround(s * 100)));
-            flight_recorder::record("gpu", "scale %d%%", int(std::lround(s * 100)));
             if (s > gpu_->render_scale()) detail_.resolution_went_up();
             gpu_->set_render_scale(s);
         }

@@ -18,22 +18,17 @@ std::string ordinal(int n) {
 
 } // namespace
 
-bool RaceScreen::presence(App&, PresenceText& t) {
-    if (backdrop_) return false; // a menu's background: the menu says
-    const text::JisTable* jis = hud_.fonts().jis();
-    const std::string course = course_name_.empty() ? "" : text::game_text_for_ui(course_name_, jis);
-    const std::string car = car_.name.empty() ? "" : text::game_text_for_ui(car_.name, jis);
+std::string RaceScreen::run_label(bool* watching) const {
     const std::string& mode = launch_.request.mode;
     const bool gt = from_menu_ && mode.rfind("go_", 0) == 0;
-
+    bool watched = false;
     std::string kind;
-    bool watching = false;
     if (online_) kind = "Online battle";
-    else if (attract_ && !race_preview_) return false; // the title demo: the title menu says
-    else if (race_preview_) kind = "GT Mode preview", watching = true;
-    else if (logger_mode_) kind = "Analyzer", watching = true;
-    else if (theater_ || replaying_) kind = "Watching a replay", watching = true;
-    else if (demo_) kind = "Watching a demonstration", watching = true;
+    else if (attract_ && !race_preview_) return {}; // the title demo
+    else if (race_preview_) kind = "GT Mode preview", watched = true;
+    else if (logger_mode_) kind = "Analyzer", watched = true;
+    else if (theater_ || replaying_) kind = "Watching a replay", watched = true;
+    else if (demo_) kind = "Watching a demonstration", watched = true;
     else if (!license_event_.empty()) kind = "License test " + license_title(license_event_);
     else if (two_player_) kind = "2P battle";
     else if (mode == "go_machine_test") kind = "Machine test";
@@ -46,6 +41,18 @@ bool RaceScreen::presence(App&, PresenceText& t) {
     else if (mode == "time_trial") kind = "Time trial";
     else if (mode == "single_race") kind = "Arcade race";
     else kind = from_menu_ ? "Arcade" : "Time trial";
+    if (watching) *watching = watched;
+    return kind;
+}
+
+bool RaceScreen::presence(App&, PresenceText& t) {
+    if (backdrop_) return false; // a menu's background: the menu says
+    const text::JisTable* jis = hud_.fonts().jis();
+    const std::string course = course_name_.empty() ? "" : text::game_text_for_ui(course_name_, jis);
+    const std::string car = car_.name.empty() ? "" : text::game_text_for_ui(car_.name, jis);
+    bool watching = false;
+    const std::string kind = run_label(&watching);
+    if (kind.empty()) return false; // the title demo: the title menu says
     t.details = course.empty() ? kind : kind + " · " + course;
 
     std::string state = car;

@@ -6,7 +6,7 @@
 // - a crash: Windows' exception code and the module and offset it happened at; elsewhere the
 //   signal and, on macOS and Linux, a backtrace of module + offset lines;
 // - abort().
-// Each of these is followed by the recent events (base/flight_recorder.h).
+// Each of these is followed by the render scale and the recent events (base/flight_recorder.h).
 // The system's own handling carries on afterwards: Windows Error Reporting, Android's
 // tombstones, macOS's crash reports.
 

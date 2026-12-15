@@ -21,6 +21,7 @@
 
 #include "app/screen_race_impl.h"
 #include "game/data/mod_event_def.h"
+#include "base/flight_recorder.h"
 #include "base/frame_clock.h"
 #include "game/gt_catalog.h"
 #include "game/language_rules.h"
@@ -129,6 +130,11 @@ void RaceScreen::update(App& app, double dt) {
         begin(app);
         return;
     }
+    // The run's end (a finish, a licence result, a failed run), once a run: a recent event.
+    if (finished_ && !end_recorded_ && !replaying_) {
+        end_recorded_ = true;
+        flight_recorder::record("race", "end, place %d", finish_position_);
+    }
     if (launch_failed_) { // the message, then back to the menus with any button or a tap
         if (launch_failed_tap_) {
             app.pop();
@@ -204,6 +210,9 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
     if (stage_ == Stage::Select) xr_list_.event(e);
     if (quick_ || paused_) menu_pointer_.event(e); // (none while driving)
     else menu_pointer_.clear();
+    if (stage_ == Stage::Drive && !quick_ && !paused_ && scrub_allowed() && timeline_.shown())
+        scrub_pointer_.event(e);
+    else scrub_pointer_.clear();
     // Mobile: going to the background pauses the race, like the console.
     if (e.type == SDL_EVENT_DID_ENTER_BACKGROUND && stage_ == Stage::Drive && !paused_) open_pause(app);
     // Ours, computers: another window in front (race::focus_loss). Only while the player drives (replays,

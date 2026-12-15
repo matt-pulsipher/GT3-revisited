@@ -73,6 +73,15 @@ bool exact_exit_finish(RaceField& f, bool top_speed_test);
 // Whether a field playing a record has played all its frames and ended on the recorded race (its hash); nullopt while it
 // plays, for a live field or another field.
 std::optional<bool> exact_playback_matches(const RaceField& f);
+// Replay scrubbing on a field playing a record: its place in the record (0 .. exact_playback_frames), and the race with its
+// playback as it is now (a snapshot: nullptr for a live field, the Analyzer's or another field), put back by exact_restore
+// (false for another field). A restored race steps on bit for bit as it did from there.
+struct ExactFieldSnapshot;
+u32 exact_playback_frame(const RaceField& f);
+u32 exact_playback_frames(const RaceField& f);
+std::shared_ptr<const ExactFieldSnapshot> exact_snapshot(const RaceField& f);
+size_t exact_snapshot_bytes(const ExactFieldSnapshot& s); // its memory (bytes)
+bool exact_restore(RaceField& f, const ExactFieldSnapshot& s);
 // The race's ghost car (a car flagged a ghost, F +0x3EA: ExactFieldOptions::ghost, the free run's), its state between the
 // last two steps at `alpha` and its geometry; false when the race has none or it is not drawn now (0x1E0668's draw mode: not
 // while the computer drives it, the flying start's run-up).

@@ -1073,6 +1073,12 @@ public:
         jumped_ = true; // (the replay's own end no longer checks the race)
         return true;
     }
+    u32 playback_frame() const { return play_ ? playback_.frame() : 0; }
+    u32 playback_frames() const { return play_ ? play_->frames : 0; }
+    // Replay scrubbing (exact_snapshot / exact_restore): the race and its playback as they are now, and back.
+    bool can_snapshot() const { return play_ && !analysis_ && race_ && !jumped_; }
+    std::shared_ptr<const ExactFieldSnapshot> snapshot() const;
+    bool restore(const ExactFieldSnapshot& s);
     // A hit of car i that is not one of the collision step's (kind 2: the course's rigid bodies, the game's pylons): the
     // conductor's virtual 41 before the next step, recorded.
     void report_hit(int i, int kind) {
@@ -1215,12 +1221,31 @@ private:
     double last_lap_s_ = -1;
     double step_ms_ = 0;
     long long steps_ = 0;
+    void refresh_views_from_race() {
+        for (CarView& v : cars_) v.wall = v.car = 0;
+        contacts_ = 0;
+        for (const ex::CollisionHit& h : race_->hits()) {
+            if (h.car < 0 || size_t(h.car) >= cars_.size()) continue;
+            CarView& v = cars_[size_t(h.car)];
+            if (h.kind == 0) v.wall += h.strength.host();
+            else v.car = std::max(v.car, h.strength.host() * 15000.0f), ++contacts_;
+        }
+        for (size_t i = 0; i < cars_.size(); ++i) {
+            CarView& v = cars_[i];
+            const ex::Car& c = race_->cars()[i];
+            exact_state(c, v.setup, v.state, &race_->inputs().later.moods);
+            exact_telemetry(c, wear_on_, v.wall, v.tel);
+            v.impact = std::max(v.wall, v.car) * c.p.inv_mass.host();
+        }
+    }
+
     std::shared_ptr<ex::RaceRecord> rec_;         // the live race's record
     std::shared_ptr<const ex::RaceRecord> closed_; // the record as it was closed (close_recording), else none
     std::shared_ptr<const ex::RaceRecord> play_;  // the record a replay plays
     ex::RacePlayback playback_;
     std::optional<bool> play_end_;
 };
+
 
 bool ExactLaps::lap_completed() const { return f_.lap_done(); }
 int ExactLaps::laps_completed() const { return f_.player_laps(); }
@@ -1259,6 +1284,47 @@ float ExactPlayer::car_impulse() const { return f_.car(car_).car; }
 float ExactPlayer::last_impact() const { return f_.car(car_).impact; }
 
 } // namespace
+
+// A replay's race at a frame: the race object (cars, flow, RNGs, sparks, collision bodies), the playback's place in its
+// record and the field's own per-step state.
+struct ExactFieldSnapshot {
+    ex::ExactRace race;
+    ex::RacePlayback playback;
+    bool stepped = false, lap_done = false, failed = false;
+    double last_lap_s = -1;
+    std::optional<bool> play_end;
+    std::vector<ExactField::CarView> cars; // each car's view (state, previous state, telemetry, finish)
+    size_t bytes = 0;
+};
+
+std::shared_ptr<const ExactFieldSnapshot> ExactField::snapshot() const {
+    if (!can_snapshot()) return nullptr;
+    auto s = std::make_shared<ExactFieldSnapshot>(ExactFieldSnapshot{*race_, playback_, stepped_, lap_done_, failed_, last_lap_s_,
+                                                                     play_end_, cars_, 0});
+    s->race.set_nested_pads({}); // (the playback's hook into the live race; restore sets it again)
+    s->bytes = sizeof(ExactFieldSnapshot) + s->race.heap_bytes() + sizeof(ex::RacePlayback) +
+               s->cars.capacity() * sizeof(ExactField::CarView);
+    return s;
+}
+
+bool ExactField::restore(const ExactFieldSnapshot& s) {
+    if (!play_ || analysis_ || !race_) return false;
+    *race_ = s.race;
+    playback_ = s.playback;
+    race_->set_nested_pads({}); // (the next frame's playback sets it)
+    stepped_ = s.stepped;
+    lap_done_ = s.lap_done;
+    failed_ = s.failed;
+    last_lap_s_ = s.last_lap_s;
+    play_end_ = s.play_end;
+    for (size_t i = 0; i < cars_.size() && i < s.cars.size(); ++i) cars_[i] = s.cars[i];
+    crossings_.clear();
+    pit_entries_.clear();
+    pod_notes_.clear();
+    refresh_views_from_race();
+    for (size_t i = 0; i < cars_.size() && i < s.cars.size(); ++i) cars_[i].prev = s.cars[i].prev;
+    return true;
+}
 
 std::unique_ptr<RaceField> make_exact_field(const RaceTrack&, const data::CarDatabase& db, const FieldConfig& cfg,
                                             std::string* error) {
@@ -1398,6 +1464,28 @@ bool exact_car_display(const RaceField& f, int car, float alpha, CarDisplay& out
 std::optional<bool> exact_playback_matches(const RaceField& f) {
     const auto* e = dynamic_cast<const ExactField*>(&f);
     return e ? e->playback_matches() : std::nullopt;
+}
+
+u32 exact_playback_frame(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? e->playback_frame() : 0;
+}
+
+u32 exact_playback_frames(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? e->playback_frames() : 0;
+}
+
+std::shared_ptr<const ExactFieldSnapshot> exact_snapshot(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? e->snapshot() : nullptr;
+}
+
+size_t exact_snapshot_bytes(const ExactFieldSnapshot& s) { return s.bytes; }
+
+bool exact_restore(RaceField& f, const ExactFieldSnapshot& s) {
+    auto* e = dynamic_cast<ExactField*>(&f);
+    return e && e->restore(s);
 }
 
 bool exact_solo_kind(sim::exact::Conductor k) {

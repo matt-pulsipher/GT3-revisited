@@ -192,6 +192,32 @@ std::string FlightRecorder::format_all() const {
 
 namespace flight_recorder {
 
+namespace {
+
+std::atomic<int> g_render_scale{-1}; // -1: never set
+std::atomic<int> g_render_ceiling{0};
+
+} // namespace
+
+void set_render_scale(int percent) noexcept { g_render_scale.store(percent, std::memory_order_relaxed); }
+void set_render_ceiling(int percent) noexcept { g_render_ceiling.store(percent, std::memory_order_relaxed); }
+
+bool render_scale_line(char* out, size_t cap) noexcept {
+    const int scale = g_render_scale.load(std::memory_order_relaxed), ceiling = g_render_ceiling.load(std::memory_order_relaxed);
+    if (scale < 0 || !out || cap == 0) return false;
+    out[0] = '\0';
+    LineBuf lb{out, cap, 0};
+    lb.str("Render scale: ");
+    lb.uint_pad(u64(scale), 1, ' ');
+    lb.ch('%');
+    if (ceiling > 0) {
+        lb.str(" (dynamic, up to ");
+        lb.uint_pad(u64(ceiling), 1, ' ');
+        lb.str("%)");
+    }
+    return true;
+}
+
 FlightRecorder& global() noexcept {
     static FlightRecorder instance;
     return instance;
@@ -206,6 +232,8 @@ void record(const char* tag, const char* fmt, ...) {
 
 size_t dump_crash(void (*emit)(const char* line)) noexcept {
     if (!emit) return 0;
+    static char scale_line[64]; // (static: see FlightRecorder::dump_crash)
+    if (render_scale_line(scale_line, sizeof(scale_line))) emit(scale_line);
     return global().dump_crash(
         [](const char* line, void* ctx) { (*static_cast<void (**)(const char*)>(ctx))(line); }, &emit);
 }
