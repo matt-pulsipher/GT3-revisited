@@ -1,0 +1,51 @@
+#version 450
+// The spray's fluid grid (tier4), pass 2 of 6: the vorticity (curl of the velocity).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image3D u_vel;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image3D u_curl;
+
+const ivec3 GRID_N = ivec3(128, 24, 128);
+
+layout(set = 2, binding = 0) uniform FluidPassUBO {
+    ivec4 org;
+    vec4 cell_dt; // xyz = cell size (0.50, 0.32, 0.50), w = dt
+} u;
+
+ivec3 wrap_coord(ivec3 g) {
+    return ivec3(int(uint(g.x) & 127u), int(uint(g.y + 1572864) % 24u), int(uint(g.z) & 127u));
+}
+
+void main() {
+    ivec3 lid = ivec3(gl_GlobalInvocationID.xyz);
+    if (any(greaterThanEqual(lid, GRID_N))) return;
+
+    ivec3 g = u.org.xyz + lid;
+    ivec3 tex = wrap_coord(g);
+
+    if (lid.x == 0 || lid.x == GRID_N.x - 1 ||
+        lid.y == 0 || lid.y == GRID_N.y - 1 ||
+        lid.z == 0 || lid.z == GRID_N.z - 1) {
+        imageStore(u_curl, tex, vec4(0.0));
+        return;
+    }
+
+    vec3 vxp = imageLoad(u_vel, wrap_coord(g + ivec3(1, 0, 0))).xyz;
+    vec3 vxm = imageLoad(u_vel, wrap_coord(g - ivec3(1, 0, 0))).xyz;
+    vec3 vyp = imageLoad(u_vel, wrap_coord(g + ivec3(0, 1, 0))).xyz;
+    vec3 vym = imageLoad(u_vel, wrap_coord(g - ivec3(0, 1, 0))).xyz;
+    vec3 vzp = imageLoad(u_vel, wrap_coord(g + ivec3(0, 0, 1))).xyz;
+    vec3 vzm = imageLoad(u_vel, wrap_coord(g - ivec3(0, 0, 1))).xyz;
+
+    vec3 inv2h = 0.5 / u.cell_dt.xyz;
+    float dw_dy = (vyp.z - vym.z) * inv2h.y;
+    float dv_dz = (vzp.y - vzm.y) * inv2h.z;
+    float du_dz = (vzp.x - vzm.x) * inv2h.z;
+    float dw_dx = (vxp.z - vxm.z) * inv2h.x;
+    float dv_dx = (vxp.y - vxm.y) * inv2h.x;
+    float du_dy = (vyp.x - vym.x) * inv2h.y;
+
+    vec3 omega = vec3(dw_dy - dv_dz, du_dz - dw_dx, dv_dx - du_dy);
+    imageStore(u_curl, tex, vec4(omega, length(omega)));
+}

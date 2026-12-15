@@ -65,23 +65,28 @@ float clip_depth(const render::Mat4& proj, float z) {
 
 // The original's occlusion test for a lamp glow: a depth test of a 10 x 10 pixel box (of the
 // PS2's 448-line frame) around the screen point (px, py) at depth z - 0.2 m, worth 2 x the
-// passing fraction, capped at 1. Here a 3 x 3 grid of rays to that depth against `blocked`.
+// passing fraction, capped at 1. Here a 3 x 3 grid of rays to that depth against `blocked`, one
+// in each third of the box; with `hist` shifted inside its cells each frame and the fraction
+// the light `key`'s mean over the cycle (OcclusionHistory), else at the cells' centres.
 float box_visibility(float px, float py, float z, const SDL_FRect& rect, const render::Frustum& fr,
-                     const render::Mat4& view, const render::Vec3& eye, const Blocked& blocked) {
+                     const render::Mat4& view, const render::Vec3& eye, const Blocked& blocked,
+                     OcclusionHistory* hist, const void* key) {
     float zt = z - 0.2f;
     if (zt <= 0) return 1; // tested at the near plane: everything is behind it
+    const std::array<float, 2> sh = hist ? hist->shift() : std::array<float, 2>{0, 0};
     const render::Vec3 ax{view.at(0, 0), view.at(0, 1), view.at(0, 2)}, ay{view.at(1, 0), view.at(1, 1), view.at(1, 2)},
         az{view.at(2, 0), view.at(2, 1), view.at(2, 2)};
     const float step = 10.0f / 3.0f * rect.h / 448.0f;
     int open = 0;
     for (int gy = -1; gy <= 1; ++gy)
         for (int gx = -1; gx <= 1; ++gx) {
-            float sx = px + float(gx) * step, sy = py + float(gy) * step;
+            float sx = px + (float(gx) + sh[0]) * step, sy = py + (float(gy) + sh[1]) * step;
             float rx = fr.left + (sx - rect.x) / rect.w * (fr.right - fr.left);
             float ry = fr.up - (sy - rect.y) / rect.h * (fr.up - fr.down);
             open += blocked(eye, eye + ax * (rx * zt) + ay * (ry * zt) - az * zt) ? 0 : 1;
         }
-    return std::min(1.0f, 2.0f * float(open) / 9.0f);
+    const float f = hist ? hist->add(key, float(open) / 9.0f) : float(open) / 9.0f;
+    return std::min(1.0f, 2.0f * f);
 }
 
 // d^n for the directional factors, as the original: n = 0 gives 1, n <= 1 gives d itself.
@@ -264,16 +269,30 @@ void LampGlows::load(SDL_Renderer* r, render::GpuContext* gpu, ByteSpan g, ByteS
              vis_.empty() ? "absent" : "on", flare_.empty() ? "missing" : "loaded");
 }
 
+void LampGlows::collect_world_lamps(std::vector<WorldLamp>& out) const {
+    out.clear();
+    if (lists_.empty()) return;
+    out.reserve(count_);
+    for (const std::vector<Lamp>& list : lists_) {
+        for (const Lamp& l : list) {
+            const LampType& ty = types_[size_t(l.type) & 7u];
+            if (ty.intensity <= 0.0f) continue;
+            out.push_back({l.pos, ty.rgb, ty.intensity, ty.max_dist});
+        }
+    }
+}
+
 void LampGlows::draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-                     const render::Frustum& fr, const Blocked& blocked) const {
+                     const render::Frustum& fr, const Blocked& blocked, OcclusionHistory* hist) const {
     render::ScreenBatch b;
     b.rect = rect;
-    add(b, rect, view, eye, fr, blocked);
+    add(b, rect, view, eye, fr, blocked, nullptr, hist);
     render::submit_2d(r, b);
 }
 
 void LampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-                    const render::Frustum& fr, const Blocked& blocked, const render::Mat4* proj) const {
+                    const render::Frustum& fr, const Blocked& blocked, const render::Mat4* proj,
+                    OcclusionHistory* hist, bool skip_stars) const {
     if (lists_.empty() || (flare_.empty() && !glow_.valid())) return;
     // The lamps the original keeps this frame: the lists of the nodes visible from the
     // camera, in that order (every list without visibility data), at most 100 that pass the
@@ -325,8 +344,8 @@ void LampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render:
         float att = 1.0f / (ty.att_q * z * z + ty.att_l * z + ty.att_c);
         if (ty.blink > 0) att *= 0.5f + 0.5f * float(std::sin(2 * 3.14159265 * (time_ / ty.blink + l.phase)));
         const float zp = z - 0.5f; // pulled 0.5 m towards the camera along the view ray
-        if (facing && zp > 0) {
-            float vis = box_visibility(k.px, k.py, z, rect, fr, view, eye, blocked);
+        if (!skip_stars && facing && zp > 0) {
+            float vis = box_visibility(k.px, k.py, z, rect, fr, view, eye, blocked, hist, &l);
             const float c = ty.intensity * att * D;
             if (vis > 0 && !flare_.empty()) {
                 const float f = zp / z;
@@ -404,16 +423,17 @@ std::array<float, 4> CarLampGlows::bar_halo(float ex, float ey, float a, float b
 }
 
 void CarLampGlows::draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-                        const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked) const {
+                        const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
+                        OcclusionHistory* hist) const {
     render::ScreenBatch b;
     b.rect = rect;
-    add(b, rect, view, eye, fr, cars, blocked);
+    add(b, rect, view, eye, fr, cars, blocked, nullptr, hist);
     render::submit_2d(r, b);
 }
 
 void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
                        const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
-                       const render::Mat4* proj) const {
+                       const render::Mat4* proj, OcclusionHistory* hist) const {
     if (!active_) return;
     const LampType& ty = type_;
     auto c8 = [](float v) { return float(u8(std::clamp(v, 0.0f, 1.0f) * 255.0f)) / 255.0f; };
@@ -465,7 +485,7 @@ void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const rend
         float px = fr.screen_x(gv.x, z, rect.x, rect.w), py = fr.screen_y(gv.y, z, rect.y, rect.h);
         float per_m = fr.per_metre(zp, rect.h);
         if (D >= 0) {
-            float vis = box_visibility(tpx, tpy, tz, rect, fr, view, eye, blocked);
+            float vis = box_visibility(tpx, tpy, tz, rect, fr, view, eye, blocked, hist, &l);
             float k = D * I;
             if (vis > 0 && k > 0 && !flare_.empty()) {
                 flare_.add(b, fr, rect, gv.x * f, gv.y * f, zp, ty.glow * l.a, {col[0] * k, col[1] * k, col[2] * k}, vis);

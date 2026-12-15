@@ -1,5 +1,7 @@
 #include "race/occluder.h"
 
+#include "render/view3d.h"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -37,7 +39,22 @@ struct Box {
 
 } // namespace
 
-void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod) {
+void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod, const std::vector<scene::Texture>* textures) {
+    // A texture's alpha map, made once for each set of texels.
+    auto alpha_map = [&](const scene::Texture& tex) -> const AlphaMap* {
+        if (tex.width == 0 || tex.height == 0 || tex.rgba.size() < size_t(tex.width) * tex.height) return nullptr;
+        const void* key = tex.rgba.data();
+        for (const auto& [k, map] : map_of_)
+            if (k == key) return map;
+        auto map = std::make_unique<AlphaMap>();
+        map->w = tex.width, map->h = tex.height, map->clamp_u = tex.clamp_u, map->clamp_v = tex.clamp_v;
+        map->a.resize(size_t(tex.width) * tex.height);
+        const u32* px = tex.rgba.data();
+        for (size_t i = 0; i < map->a.size(); ++i) map->a[i] = u8(px[i] >> 24); // RGBA8, memory order R, G, B, A
+        map_of_.emplace_back(key, map.get());
+        maps_.push_back(std::move(map));
+        return maps_.back().get();
+    };
     for (const scene::Mesh& m : meshes) {
         if (m.lod != lod) continue;
         const auto& t = m.transform; // column-major
@@ -48,11 +65,33 @@ void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod) {
         };
         for (const scene::Primitive& pr : m.primitives) {
             if (pr.flags & (scene::kAdditive | scene::kNoDepthWrite)) continue; // glows, sheen passes
+            // A cut-out: the renderer's alpha test (View3D: the primitive's threshold, else DrawOptions'
+            // blend_alpha_ref blended, alpha_ref opaque) on the texel alpha x the vertex alpha.
+            const AlphaMap* map = nullptr;
+            if ((pr.flags & scene::kAlphaTest) && textures && pr.texture >= 0 && size_t(pr.texture) < textures->size())
+                map = alpha_map((*textures)[size_t(pr.texture)]);
+            static const render::DrawOptions kDefaults;
+            const float ref = pr.alpha_ref >= 0 ? pr.alpha_ref
+                              : (pr.flags & scene::kAlphaBlend) ? kDefaults.blend_alpha_ref
+                                                                : kDefaults.alpha_ref;
             for (u32 i = pr.first_index; i + 2 < pr.first_index + pr.index_count && i + 2 < m.indices.size(); i += 3) {
                 u32 a = m.indices[i], b = m.indices[i + 1], c = m.indices[i + 2];
                 if (a >= m.vertices.size() || b >= m.vertices.size() || c >= m.vertices.size()) continue;
-                Vec3 pa = xf(m.vertices[a]), pb = xf(m.vertices[b]), pc = xf(m.vertices[c]);
-                tris_.push_back({pa, pb - pa, pc - pa});
+                const scene::Vertex &va = m.vertices[a], &vb = m.vertices[b], &vc = m.vertices[c];
+                Vec3 pa = xf(va), pb = xf(vb), pc = xf(vc);
+                u32 cut = kSolid;
+                if (map) {
+                    auto alpha = [](const scene::Vertex& v) { return float(v.color >> 24) / 255.0f; };
+                    Cut k;
+                    k.uv[0] = va.uv[0], k.uv[1] = va.uv[1];
+                    k.du1[0] = vb.uv[0] - va.uv[0], k.du1[1] = vb.uv[1] - va.uv[1];
+                    k.du2[0] = vc.uv[0] - va.uv[0], k.du2[1] = vc.uv[1] - va.uv[1];
+                    k.va = alpha(va), k.dva1 = alpha(vb) - k.va, k.dva2 = alpha(vc) - k.va;
+                    k.ref = ref, k.map = map;
+                    cut = u32(cuts_.size());
+                    cuts_.push_back(k);
+                }
+                tris_.push_back({pa, pb - pa, pc - pa, cut});
             }
         }
     }
@@ -195,12 +234,28 @@ bool Occluder::blocked(const Vec3& o, const Vec3& d, float max_dist) const {
                 float v = dot(d, qv) * inv;
                 if (v < 0 || u + v > 1) continue;
                 float dist = dot(t.e2, qv) * inv;
-                if (dist > 0.05f && dist < max_dist) return true;
+                if (dist > 0.05f && dist < max_dist && solid_at(t, u, v)) return true; // (a gap: on to the next)
             }
         }
         if (top == 0) return false;
         at = stack[--top];
     }
+}
+
+bool Occluder::solid_at(const Tri& t, float u, float v) const {
+    if (t.cut == kSolid) return true;
+    const Cut& k = cuts_[t.cut];
+    const AlphaMap& m = *k.map;
+    // The texel the GS would sample there, nearest (the map's own size: no mip level).
+    auto texel = [](float s, u32 n, bool clamp) {
+        const float x = std::floor(s * float(n));
+        const long long i = (long long)x, nn = (long long)n;
+        return u32(clamp ? std::clamp(i, 0ll, nn - 1) : ((i % nn) + nn) % nn);
+    };
+    const float s = k.uv[0] + k.du1[0] * u + k.du2[0] * v, r = k.uv[1] + k.du1[1] * u + k.du2[1] * v;
+    const float a = float(m.a[size_t(texel(r, m.h, m.clamp_v)) * m.w + texel(s, m.w, m.clamp_u)]) / 255.0f *
+                    (k.va + k.dva1 * u + k.dva2 * v);
+    return a > k.ref;
 }
 
 float Occluder::nearest(const Vec3& o, const Vec3& d, float max_dist) const {

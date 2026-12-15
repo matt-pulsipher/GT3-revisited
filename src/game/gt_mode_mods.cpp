@@ -21,7 +21,9 @@
 #include "base/file.h"
 #include "base/log.h"
 #include "formats/png_reader.h"
+#include "formats/text/charset.h"
 #include "game/data/car_database.h"
+#include "game/data/mod_car_dealer.h"
 #include "menu/flow/menu_set.h"
 #include "game/gt_mode_mods.h"
 #include "game/language_rules.h"
@@ -168,6 +170,69 @@ Page* layout_page(MenuScene& scene, const std::string& name) {
 
 } // namespace mod_menu
 
+// --- the disc's dealers ------------------------------------------------------------------------
+
+namespace {
+
+template <class K> std::string most_votes(const std::map<K, std::map<std::string, int>>& votes, K key) {
+    const auto it = votes.find(key);
+    if (it == votes.end() || it->second.empty()) return {};
+    return std::max_element(it->second.begin(), it->second.end(), [](const auto& a, const auto& b) { return a.second < b.second; })
+        ->first;
+}
+
+} // namespace
+
+DiscDealers::DiscDealers(const data::CarDatabase& db, const menu::MblFile& flow) : db_(db) {
+    for (const menu::MblPage& pg : flow.pages) {
+        if (!mod_menu::starts(pg.name, "cd/")) continue;
+        for (const menu::MblItem& it : pg.items) {
+            if (it.action != "set_car_code") continue;
+            std::string label = it.name;
+            if (!db.car(label) && !label.empty() && label[0] == '_') label.erase(0, 1);
+            const data::Car* c = db.car(label);
+            if (!c || db.mod_car(label)) continue;
+            ++brand_pages_[c->brand_id][pg.name], ++maker_pages_[c->maker_id][pg.name];
+            ++maker_names_[c->maker_id][c->maker];
+        }
+    }
+}
+
+DiscDealers::Place DiscDealers::place(const data::Car& car) const {
+    const std::string name = text::game_text_to_utf8(car.maker, nullptr);
+    // A maker's name no car of the disc has: no dealer until a mod adds the maker.
+    bool disc_name = false;
+    for (const data::Car& c : db_.cars())
+        disc_name = disc_name || (!db_.mod_car(c.label) && data::maker_match_key(c.maker) == data::maker_match_key(car.maker));
+    if (!disc_name) return {{}, data::no_dealer_warning(name)};
+    const std::string maker_name = text::game_text_to_utf8(most_votes(maker_names_, car.maker_id), nullptr);
+    const data::DealerChoice choice = data::choose_dealer(
+        {std::to_string(car.brand_id), name}, {std::to_string(car.maker_id), maker_name},
+        [&](data::DealerShelf shelf, const std::string& key) {
+            const u16 id = u16(std::stoi(key));
+            if (shelf == data::DealerShelf::Brand) return brand_pages_.count(id) > 0;
+            if (shelf == data::DealerShelf::Maker) return maker_pages_.count(id) > 0;
+            return false; // (GT3's dealers have no other lists)
+        });
+    if (choice.shelf == data::DealerShelf::Brand) return {most_votes(brand_pages_, car.brand_id), choice.warning};
+    if (choice.shelf == data::DealerShelf::Maker) return {most_votes(maker_pages_, car.maker_id), choice.warning};
+    return {{}, choice.warning};
+}
+
+std::vector<std::pair<std::string, std::string>> mod_car_dealer_warnings(const data::CarDatabase& db, const menu::MblFile& flow) {
+    std::vector<std::pair<std::string, std::string>> out;
+    const DiscDealers disc(db, flow);
+    for (const data::ModCar& m : db.mod_cars()) {
+        const data::Car* c = m.for_sale ? db.car(m.label) : nullptr;
+        if (!c) continue;
+        bool mod_maker = false; // (its own dealer: patch_gt_flow)
+        for (const data::ModMaker& mk : db.mod_makers()) mod_maker = mod_maker || data::maker_match_key(mk.name) == data::maker_match_key(c->maker);
+        if (mod_maker) continue;
+        if (DiscDealers::Place p = disc.place(*c); !p.warning.empty()) out.push_back({m.label, std::move(p.warning)});
+    }
+    return out;
+}
+
 namespace {
 
 using namespace mod_menu;
@@ -180,24 +245,7 @@ void patch_gt_flow(const menu::flow::FileReader& read, MblFile& mbl) {
     Plan& p = plan();
     p.dealers.clear();
     p.regions.clear();
-    // Maker -> disc dealer page (the page holding most of that maker's cars).
-    std::map<std::string, std::map<std::string, int>> votes;
-    for (const MblPage& pg : mbl.pages) {
-        if (!starts(pg.name, "cd/")) continue;
-        for (const MblItem& it : pg.items) {
-            if (it.action != "set_car_code") continue;
-            std::string label = it.name;
-            if (!db->car(label) && !label.empty() && label[0] == '_') label.erase(0, 1);
-            if (const data::Car* c = db->car(label); c && !db->mod_car(label)) ++votes[lower(c->maker)][pg.name];
-        }
-    }
-    auto disc_dealer = [&](const std::string& maker) -> std::string {
-        auto it = votes.find(lower(maker));
-        if (it == votes.end()) return {};
-        return std::max_element(it->second.begin(), it->second.end(),
-                                [](const auto& a, const auto& b) { return a.second < b.second; })
-            ->first;
-    };
+    const DiscDealers disc(*db, mbl);
     auto dealer_for = [&](const std::string& page) -> DealerAdd& {
         for (DealerAdd& d : p.dealers)
             if (d.page == page) return d;
@@ -210,7 +258,7 @@ void patch_gt_flow(const menu::flow::FileReader& read, MblFile& mbl) {
         if (!c) continue;
         const data::ModMaker* maker = nullptr;
         for (const data::ModMaker& mk : db->mod_makers())
-            if (lower(mk.name) == lower(c->maker)) maker = &mk;
+            if (data::maker_match_key(mk.name) == data::maker_match_key(c->maker)) maker = &mk;
         if (maker) {
             const char* rg = region_page(maker->region);
             if (!rg) continue;
@@ -223,11 +271,11 @@ void patch_gt_flow(const menu::flow::FileReader& read, MblFile& mbl) {
             d.cars.push_back(&m);
             auto& list = p.regions[region];
             if (std::find(list.begin(), list.end(), maker) == list.end()) list.push_back(maker);
-        } else if (std::string page = disc_dealer(c->maker); !page.empty()) {
-            dealer_for(page).cars.push_back(&m);
+        } else if (const DiscDealers::Place place = disc.place(*c); !place.page.empty()) {
+            dealer_for(place.page).cars.push_back(&m);
+            if (!place.warning.empty()) LOG_INFO("mod menus: %s: %s", m.label.c_str(), place.warning.c_str());
         } else {
-            LOG_WARN("mod menus: %s (%s): no dealer sells this maker; add a makers/*.ini to the mod", m.label.c_str(),
-                     c->maker.c_str());
+            LOG_WARN("mod menus: %s: %s", m.label.c_str(), place.warning.c_str());
         }
     }
     // New makers: an item on the region page, a dealer page and a showroom page.

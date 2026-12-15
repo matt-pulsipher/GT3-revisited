@@ -77,4 +77,49 @@ TEST(xr_settings_car_windows) {
     }
 }
 
+// The window's crop (window_crop, on by default): the head's forward direction at the window's
+// center, the widest view about it of the window's shape that the eye's picture holds.
+TEST(xr_settings_window_crop) {
+    CHECK(xr::Settings::load(IniDocument::parse("")).window_crop);
+    CHECK(!xr::Settings::load(IniDocument::parse("[vr]\nwindow_crop = off\n")).window_crop);
+    xr::Settings s;
+    s.window_crop = false;
+    IniDocument out;
+    s.save(out);
+    CHECK(!xr::Settings::load(out).window_crop);
+
+    // A left eye that sees 57 degrees to its left and 46.5 to its right, 50 up and down: the head
+    // looks straight through it.
+    xr::Eye eye;
+    eye.width = 1000, eye.height = 1000;
+    eye.tan_left = -std::tan(57 * 3.14159265f / 180), eye.tan_right = std::tan(46.5f * 3.14159265f / 180);
+    eye.tan_down = -std::tan(50 * 3.14159265f / 180), eye.tan_up = std::tan(50 * 3.14159265f / 180);
+    const xr::Pose ahead;
+    const float tw = 1600, th = 900;
+    const SDL_FRect r = xr::fit_eye_centered(eye, ahead, tw, th);
+    // Ahead lies right of the picture's middle; it lands on the window's center.
+    const float u = -eye.tan_left / (eye.tan_right - eye.tan_left);
+    CHECK(u > 0.55f);
+    CHECK(std::fabs(r.x + u * r.w - tw / 2) < 0.5f && std::fabs(r.y + 0.5f * r.h - th / 2) < 0.5f);
+    // The nearer edge (the right) meets the window's right edge; nothing past the picture shows.
+    CHECK(std::fabs(r.x + r.w - tw) < 0.5f && r.x <= 0 && r.y <= 0 && r.y + r.h >= th - 0.5f);
+    // Uncropped (fit_picture, cover), the picture's middle is at the center.
+    const SDL_FRect whole = xr::fit_picture(eye.width, eye.height, tw, th, true);
+    CHECK(std::fabs(whole.x + whole.w / 2 - tw / 2) < 0.5f);
+
+    // A screen angled 10 degrees outward (the eye turned left about y): ahead lies further right.
+    xr::Eye canted = eye;
+    canted.pose.qw = std::cos(5 * 3.14159265f / 180), canted.pose.qy = std::sin(5 * 3.14159265f / 180);
+    const SDL_FRect c = xr::fit_eye_centered(canted, ahead, tw, th);
+    const float tx = std::tan(10 * 3.14159265f / 180); // ahead, 10 degrees right of the eye's axis
+    const float uc = (tx - eye.tan_left) / (eye.tan_right - eye.tan_left);
+    CHECK(uc > u && std::fabs(c.x + uc * c.w - tw / 2) < 0.5f);
+
+    // The head turned away from the picture: the whole picture, as without the crop.
+    xr::Pose back;
+    back.qw = 0, back.qy = 1;
+    const SDL_FRect b = xr::fit_eye_centered(eye, back, tw, th);
+    CHECK(b.x == whole.x && b.w == whole.w && b.y == whole.y && b.h == whole.h);
+}
+
 #endif // GT3R_XR

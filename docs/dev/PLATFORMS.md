@@ -162,8 +162,10 @@ names inside it (`content://<authority>/tree/<id>/saves/eu/GAME.sav`,
 `platform/document_tree.h`). The host file functions (`base/file.h`: read, write, list, make,
 remove, rename, copy, exists, modification time) take those paths on Android and call
 `DocumentTree` (Java) through `GT3Activity`'s `doc*` methods, which finds each name's document
-among its folder's children (exact name first, else ignoring case) and remembers the ids, checked
-before each use because a sync app changes the folder too. SDL then reads and writes the
+among its folder's children (exact name first, else ignoring case) and remembers the ids folder
+by folder (a listing replaces only its own folder's), checked before each use because a sync app
+changes the folder too. A whole folder tree (a PCSX2 texture pack's pictures) is listed in one
+call, `docWalk`: one provider query per folder, with no check per folder. SDL then reads and writes the
 document's own `content://` URI. Writing a save keeps the write-then-rename of other platforms:
 the `.tmp` file is written, the old file deleted and the `.tmp` renamed (`renameDocument` does not
 replace); a provider that renames nothing gets a copy and a delete. Every file is created as

@@ -892,7 +892,10 @@ private:
         float ry = 146;
         for (size_t k = 0; k < ed_.races.size(); ++k) {
             const data::ModEventRace& r = ed_.races[k];
-            const std::string laps = r.section ? section_text(app, r) : std::to_string(r.laps) + (r.laps == 1 ? " lap" : " laps");
+            const int minutes = ed_.limits.time_limit(k);
+            const std::string laps = r.section ? section_text(app, r)
+                                     : minutes ? data::mod_event_time_limit_name(minutes)
+                                               : std::to_string(r.laps) + (r.laps == 1 ? " lap" : " laps");
             const bool own = !ed_.championship && !r.opponents.empty();
             rows.push_back(action_row("Race " + std::to_string(k + 1), course_name(r.course) + ", " + laps + (own ? ", own cars" : ""),
                                       "{Cross}: its course, laps and opponents", [this, &app, k] { open_race(app, int(k)); }, kRightX, ry,
@@ -922,19 +925,40 @@ private:
             r.course = courses_[size_t((i + (h < 0 ? -1 : 1) + n) % n)].label;
             course_changed(app);
         };
-        // Laps round the course, or a point-to-point section of it (issue 707): from a start to a finish, once.
-        rows.push_back(value_row("Race", r.section ? "Point to point" : "Laps",
-                                 "Laps: round the course from its grid. Point to point: from a start of your choosing to a finish, once",
-                                 [this, &r](int) {
-                                     r.section = !r.section;
+        // Laps round the course, a time limit (GT3's records hold up to 255 minutes: the race runs until the time is over, as
+        // the disc's 2-hour endurance races), or a point-to-point section of it (issue 707): from a start to a finish, once.
+        const size_t k_race = size_t(race_);
+        const int minutes = r.section ? 0 : ed_.limits.time_limit(k_race);
+        auto set_minutes = [this, k_race](int m) {
+            std::vector<int>& t = ed_.limits.time_limits;
+            if (t.size() <= k_race) t.resize(k_race + 1, 0);
+            t[k_race] = m;
+        };
+        rows.push_back(value_row("Race", r.section ? "Point to point" : minutes ? "Time limit" : "Laps",
+                                 "Laps: round the course from its grid. Time limit: until the time is over. Point to point: from a start of your choosing to a finish, once",
+                                 [this, &r, minutes, set_minutes](int h) {
+                                     const int mode = (r.section ? 2 : minutes ? 1 : 0) + (h < 0 ? 2 : 1);
+                                     r.section = mode % 3 == 2;
+                                     set_minutes(mode % 3 == 1 ? 30 : 0);
                                      if (r.section && r.section_start == r.section_finish) r.section_start = 0, r.section_finish = 0.5f;
                                      dirty_ = true;
                                  }, x, y, w));
-        if (!r.section)
+        if (minutes) {
+            std::vector<int> times = data::mod_event_time_limit_choices(data::kGt3LimitsHeld.max_time_limit, minutes);
+            times.erase(times.begin()); // (none: the Race row's Laps)
+            rows.push_back(value_row("Time limit", data::mod_event_time_limit_name(minutes),
+                                     "{Left/Right}: the time; the race then ends as the leader next crosses the line",
+                                     [this, times, minutes, set_minutes](int h) {
+                                         const int n = int(times.size());
+                                         const int i = int(std::find(times.begin(), times.end(), minutes) - times.begin());
+                                         set_minutes(times[size_t((i + (h < 0 ? -1 : 1) + n) % n)]), dirty_ = true;
+                                     }, x, y, w));
+        }
+        if (!r.section && !minutes)
             rows.push_back(value_row("Laps", std::to_string(r.laps), "{Left/Right}: laps ({L1}/{R1}: 10 at a time)", [this, &r](int h) {
                 r.laps = (r.laps - 1 + h + kMaxLaps * 10) % kMaxLaps + 1, dirty_ = true;
             }, x, y, w));
-        else {
+        else if (r.section) {
             // In steps of 0.5% of the lap (L1/R1: 5%), round the lap; start and finish never the same point.
             auto move = [this](float& at, float other, int h) {
                 int k = int(std::lround(at * 200)) + h;
@@ -1215,6 +1239,7 @@ private:
         if (ed_.car_class) add(kTypes[ed_.car_class]);
         if (ed_.drivetrain) add(kDrives[ed_.drivetrain]);
         if (ed_.aspiration) add(kAspirations[ed_.aspiration]);
+        for (const std::string& t : data::mod_event_limits_summary(data::mod_event_limits_held(ed_.limits, data::kGt3LimitsHeld, nullptr))) add(t);
         if (!ed_.allowed.empty()) add(std::to_string(ed_.allowed.size()) + (ed_.allowed.size() == 1 ? " car" : " cars"));
         return out.empty() ? "Any car" : out;
     }
@@ -1232,7 +1257,7 @@ private:
         r.drive = ed_.drivetrain, r.aspiration = ed_.aspiration;
         if (ed_.car_class == 1) r.category = 2;
         if (ed_.car_class == 3) r.category = 1;
-        r.dirt_course = dirt_event();
+        r.dirt_course = dirt_event() || ed_.limits.tires == data::kModEventTireDirt;
         if (filters) r.allow_mods = filter_mods_, r.car_class = filter_class_, r.max_ps = filter_ps_;
         return r;
     }
@@ -1264,6 +1289,11 @@ private:
         rows.push_back(value_row("Drivetrain", kDrives[ed_.drivetrain], "The car's drivetrain", cycle(ed_.drivetrain, 5), kLeftX, y));
         rows.push_back(value_row("Engine", kAspirations[ed_.aspiration], "NA engines, or turbocharged ones", cycle(ed_.aspiration, 2),
                                  kLeftX, y));
+        // GT3's one tire rule: dirt tires, which a race on a dirt course asks for anyway.
+        rows.push_back(value_row("Tires", ed_.limits.tires == data::kModEventTireDirt ? "Dirt" : "Any",
+                                 "Dirt: only a car with dirt tires enters, as on the dirt courses",
+                                 [this](int) { ed_.limits.tires = ed_.limits.tires == data::kModEventTireDirt ? -1 : data::kModEventTireDirt, dirty_ = true; },
+                                 kLeftX, y));
         rows.push_back(action_row("Cars allowed",
                                   ed_.allowed.empty() ? "Any" : std::to_string(ed_.allowed.size()) + (ed_.allowed.size() == 1 ? " car" : " cars"),
                                   "{Cross}: the list of the cars that may enter (by class, power, or one by one)",
@@ -1271,6 +1301,8 @@ private:
         y += 6;
         rows.push_back(action_row("Any car", "", "Clears every rule above", [this] {
             ed_.car_class = ed_.drivetrain = ed_.aspiration = 0;
+            std::vector<int> times = std::move(ed_.limits.time_limits);
+            ed_.limits = {}, ed_.limits.time_limits = std::move(times);
             ed_.allowed.clear();
             dirty_ = true;
         }, kLeftX, y));
@@ -1538,6 +1570,7 @@ private:
             return;
         }
         ed_.races.erase(ed_.races.begin() + race_);
+        if (size_t(race_) < ed_.limits.time_limits.size()) ed_.limits.time_limits.erase(ed_.limits.time_limits.begin() + race_);
         dirty_ = true;
         leave_sub(true);
         picker_sound(app, "ok");

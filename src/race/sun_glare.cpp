@@ -78,6 +78,25 @@ render::Vec3 SunParams::direction() const {
     return {std::sin(a) * std::cos(e), -std::sin(e), std::cos(a) * std::cos(e)};
 }
 
+float SunParams::visibility(const render::Vec3& eye, float fovy,
+                            const std::function<bool(const render::Vec3&, const render::Vec3&)>& blocked,
+                            OcclusionHistory* hist) const {
+    if (!enabled) return 1.0f;
+    const render::Vec3 d = direction();
+    // A third of the box (N of 448 lines over the vertical field of view) a cell.
+    const float step = std::max(1.0f, test_box) * fovy / 448.0f / 3.0f;
+    const render::Vec3 r = normalize(cross(d, {0, 1, 0})), u = cross(r, d);
+    const std::array<float, 2> sh = hist ? hist->shift() : std::array<float, 2>{0, 0};
+    int open = 0;
+    for (int i = -1; i <= 1; ++i)
+        for (int j = -1; j <= 1; ++j) {
+            const render::Vec3 dir = normalize(d + r * ((float(i) + sh[0]) * step) + u * ((float(j) + sh[1]) * step));
+            open += blocked(eye, eye + dir * 6000.0f) ? 0 : 1;
+        }
+    const float f = float(open) / 9.0f;
+    return hist ? hist->add(this, f) : f;
+}
+
 SunParams SunParams::from_env0(ByteSpan b) {
     SunParams p;
     if (b.size() < 0x9EC || b[0] != 'E' || b[1] != 'n' || b[2] != 'v' || b[3] != '0') return p;

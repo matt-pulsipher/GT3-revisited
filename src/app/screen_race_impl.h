@@ -27,6 +27,7 @@
 #include "game/gt_save.h"
 #include "sim/engine_condition.h"
 #include "game/data/car_database.h"
+#include "race/cinema_scene.h"
 #include "race/backend.h"
 #include "race/camera_rig.h"
 #include "race/controls.h"
@@ -76,6 +77,7 @@
 #include "race/leaves.h"
 #include "race/sparks.h"
 #include "race/tyre_smoke.h"
+#include "race/volumetric_spray.h"
 #include "race/wet_road.h"
 #include "race/road_shade.h"
 #include "race/replay.h"
@@ -447,7 +449,6 @@ private:
     // The Analyzer's REPLAY: the logger display (Hud::draw_logger) over track A's car, and on Gran Turismo 3 track B's.
     void draw_logger_display(App& app, Ui& ui);
     float logger_pedals_[2][2] = {{-1, -1}, {-1, -1}}; // each track's car's throttle / brake a frame ago
-    float sun_visibility(const render::Vec3& eye, float fovy, float rect_h);
     bool split_horizontal(App& app) const;
     static sim::Vec3 cam_right(const CameraRig& c);
     static sim::Vec3 cam_forward(const CameraRig& c);
@@ -472,8 +473,15 @@ private:
     };
     GlowCars glow_cars(bool player, bool second, int hidden_opponent) const;
     bool has_glows() const { return lamps_.count() > 0 || car_lamps_.active(); }
+    // Whether a view needs its cars for the ray tests: the glows', the sun's.
+    bool needs_glow_cars() const { return has_glows() || sun_.params().enabled; }
+    // The ray tests' histories (OcclusionHistory): the flat views' (player 1, player 2) and the VR eyes'.
+    OcclusionHistory occlusion_[2], vr_occlusion_[2];
     // The glows' ray test: the course's scenery and the bodies of `cars`.
     bool glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const;
+    // How much of the sun a view sees (SunParams::visibility): the course and the bodies of `cars`
+    // hide it, smoothed over the view's `hist` (begun this frame).
+    float sun_visibility(const render::Vec3& eye, float fovy, const GlowCars& cars, OcclusionHistory& hist) const;
     static sim::Vec3 to_sim(const render::Vec3& v) { return {v.x, v.y, v.z}; }
     FieldLap field_lap2() const { return field_ && field_->has_second() ? field_->second_laps() : FieldLap{}; }
 
@@ -1144,6 +1152,35 @@ private:
     bool heat_haze_ = false; // [video] heat_haze = on (default off): replays' heat haze lenses
     bool vignette_ = true;   // [video] replay_vignette = off (default on): no replay vignette
     bool trail_ = true;      // [video] replay_trail = off (default on): no trail in replay view mode 1
+    // The optional rendering passes (race/cinema_scene.h): the player's settings for them, read as the race starts.
+    // passes_frame_: what the main view draws with this frame (decided before its items, which it changes); none until
+    // the GPU has their pipelines (App::prepare_rendering_passes), and none in a split screen, a headset or a picture
+    // made of several renders (photo mode's shutter, the video export, Super Sampled PS2).
+    race::RenderingPasses passes_;
+    struct PassesFrame {
+        bool on = false;    // any tier
+        bool cars = false;  // the cars' items marked for the passes (tiers 2 to 4)
+        bool shadow_maps = false; // the car shadow maps stand in for the cars' thrown shadows
+        bool full = false;  // tiers 2 and 3 (lights, materials, shadows, ambient occlusion, motion blur)
+        bool spray = false; // tier4: the volumetric spray in place of the tyre smoke puffs
+        bool night = false; // race::night_course
+    } passes_frame_;
+    std::vector<render::Mat4> prev_body_; // each car's body frame when last drawn, by slot (CarLook::slot)
+    std::vector<u64> prev_body_frame_;    // ... and the frame it was (frame_serial_; 0: none)
+    VolumetricSpray vol_spray_;           // tier4's input, stepped with the tyre smoke (update_smoke)
+    bool vol_spray_active_ = false;
+    render::CinemaFluidFrame fluid_frame_;
+    std::vector<render::CinemaLight> cinema_lights_; // tier3's lights this frame
+    std::vector<LampGlows::WorldLamp> world_lamps_;  // the course's lamps (collected on first use)
+    bool world_lamps_ready_ = false;
+    std::vector<std::pair<float, size_t>> near_lamps_;
+    // Decides passes_frame_ for the main view (render_drive), and after its items fills `o.cinema`.
+    void decide_passes(App& app, bool flat_view);
+    // `focus`: the followed car's position (the shadow maps' and the spray grid's centre). `own_car`: the player's car
+    // drawn; `hidden_opponent`: the opponent the camera rides (-1: none).
+    void apply_passes(render::DrawOptions& o, const render::Vec3& focus, bool on_board, bool own_car, int hidden_opponent);
+    // A car's items [first, end) on `slot` for the passes (race::mark_car_items), with its body frame the frame before.
+    void mark_car(size_t slot, size_t first, size_t end, const render::Mat4& body);
     LampGlows lamps_;
     // The passes between the 3D scene and the grade, and the replay vignette (presentation §L6):
     // the heat haze lenses (stepped every 60 Hz tick), and this frame's batches for View3D.
