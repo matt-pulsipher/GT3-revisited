@@ -13,6 +13,7 @@
 #include "platform/recent_discs.h"
 #include "race/custom_music.h"
 #include "race/interp.h"
+#include "render/car_reflections.h"
 #include "render/detail_budget.h"
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
@@ -142,6 +143,12 @@ public:
     // full-detail models and textures while the frame rate holds (render/detail_plan.h); every car's at any distance.
     // Read when a race starts.
     render::CarDetail car_detail() const;
+    // [video] car_reflection_weight = auto | pixel | triangle (default auto): the cars' reflections weighted per pixel or
+    // per triangle (render/car_reflections.h). The GPU context gets a stencil at the start where it asks for per pixel.
+    render::CarReflections car_reflections() const;
+    // The cars are built with their reflections per pixel (CarModelOptions::frame_alpha_reflection): the setting asks for
+    // it and the GPU context has a stencil. Read as cars load (a race's as it starts, the menus' as each is shown).
+    bool per_pixel_reflections() const;
     // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
     bool texture_compression() const;
     void set_texture_compression(bool on);

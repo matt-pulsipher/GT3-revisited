@@ -411,6 +411,7 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan car_file, const std::stri
     opt.cache = &cache;
     opt.body_mod = body_mod;
     opt.generate_mod_lods = build.generate_mod_lods;
+    opt.frame_alpha_reflection = build.frame_alpha_reflection;
     opt.wheel_override = wheel_file;
     opt.showroom_car = showroom_car;
     opt.showroom_wheel = showroom_wheel;

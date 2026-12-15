@@ -46,6 +46,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     shadows_on_ = app.config().get("video", "car_shadows").value_or("on") != "off";
     car_detail_ = app.car_detail();
     showroom_wheels_ = app.showroom_wheels();
+    per_pixel_reflections_ = app.per_pixel_reflections();
     heat_haze_ = to_lower(app.config().get("video", "heat_haze").value_or("off")) == "on";
     vignette_ = to_lower(app.config().get("video", "replay_vignette").value_or("on")) != "off";
     trail_ = to_lower(app.config().get("video", "replay_trail").value_or("on")) != "off";
@@ -837,7 +838,7 @@ bool RaceScreen::build_vehicle(App& app) {
                                                                    sh2.car_span(), sh2.wheel_span(), sh2.stand_in, sh2.tyre,
                                                                    race::CarBuild{&shared_builds_, false,
                                                                                   app.generate_mod_lods() &&
-                                                                                      car_detail_ != render::CarDetail::Full});
+                                                                                      car_detail_ != render::CarDetail::Full, per_pixel_reflections_});
                         if (brake_parts_) car2_visual_->set_brake_parts(*brake_parts_);
                     }
                     if (car2_visual_) kept_second_.keep({{key, car2_visual_}}, custom, pack);
@@ -924,7 +925,7 @@ void RaceScreen::build_player_visual(App& app, const std::string& model, ByteSpa
                                               wheel_file ? ByteSpan(*wheel_file) : ByteSpan{}, body_mod,
                                               showroom.car_span(), showroom.wheel_span(), showroom.stand_in, showroom.tyre,
                                               race::CarBuild{&shared_builds_, true,
-                                                             app.generate_mod_lods() && car_detail_ != render::CarDetail::Full});
+                                                             app.generate_mod_lods() && car_detail_ != render::CarDetail::Full, per_pixel_reflections_});
     if (brake_parts_) car_visual_->set_brake_parts(*brake_parts_);
     camera_car_.reset();
     camera2_car_.reset();
@@ -1103,7 +1104,7 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
                                                    in_turn(sh.tyre),
                                                    race::CarBuild{&shared_builds_, false,
                                                                   app.generate_mod_lods() &&
-                                                                      car_detail_ != render::CarDetail::Full});
+                                                                      car_detail_ != render::CarDetail::Full, per_pixel_reflections_});
         } catch (const std::exception& e) {
             LOG_WARN("Race: opponent model %s: %s", o.model.c_str(), e.what());
         } catch (...) { // (parallel_for's work must not throw)
