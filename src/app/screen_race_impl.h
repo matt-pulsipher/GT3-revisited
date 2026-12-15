@@ -257,6 +257,9 @@ public:
     void render(App& app, Ui& ui) override;
     bool clickable(float x, float y) const override { return editor_ && editor_->clickable(x, y); }
     bool presence(App& app, PresenceText& t) override; // screen_race_presence.cpp
+    // The kind of run for the Discord status and the recent events ("GT Mode race", "License test B-1", "Watching a
+    // replay"); empty for the title demo. `watching`: a run only watched. (screen_race_presence.cpp)
+    std::string run_label(bool* watching = nullptr) const;
 
 private:
     // ===== Types =====
@@ -1530,6 +1533,7 @@ private:
     EventStart tt_start_;    // time trial / licence event start (flying start when initial speed > 0)
     double time_limit_ = 0;  // time-limited race (s), 0 = laps
     bool finished_ = false;
+    bool end_recorded_ = false; // the run's end is a recent event (base/flight_recorder.h) once
     int finish_position_ = 0;
     std::unique_ptr<CourseScene> course_scene_;
     // The course's animations (CourseScene: CLUT animations and moving nodes; the wet road's and

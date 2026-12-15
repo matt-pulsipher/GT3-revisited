@@ -324,6 +324,10 @@ void RaceScreen::start(App& app, const Replay* replay) {
     if (!results_loaded_) results_loaded_ = results_.load(*app.vfs(), app.renderer(), lang_) || true;
     stage_ = Stage::Drive;
     // (No ghost to start with: a visit's first comes from its runs or LOAD GHOST, as the original.)
+    if (!attract_ || race_preview_)
+        flight_recorder::record("race", "load %s: %s / %s", replay ? "Watching a replay" : run_label().c_str(),
+                                size_t(course_sel_) < courses_.size() ? courses_[size_t(course_sel_)].label.c_str() : "?",
+                                car_.label.c_str());
     if (replay) start_playback(*replay);
     else restart(true);
     if (!vehicle_) return; // (no race could be built: error_)
@@ -528,6 +532,7 @@ void RaceScreen::restart(bool built) {
     // leave that opponent hidden in the in-car view and draw the player's car around the eye.
     replay_focus_ = replay_partner_ = onboard_partner_ = -1;
     run_recorded_ = false;
+    end_recorded_ = false;
     retry_locked_ = false; // every run starts with RETRY available (presentation §E3)
     pod_intro_posted_ = false;
     result_latch_.reset(); // a new live run
