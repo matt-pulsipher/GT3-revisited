@@ -5,6 +5,7 @@
 
 #include "app/online_pickers.h"
 #include "app/screen_race_impl.h"
+#include "base/flight_recorder.h"
 #include "race/course_ahead.h"
 
 #include "base/game_random.h"
@@ -549,6 +550,8 @@ void RaceScreen::restart(bool built) {
     recorder_.begin(courses_[size_t(course_sel_)].label, cars_[size_t(car_sel_)].label,
                     controls_.config().automatic, preset_.paint, p, 1.0 / step_.step(), race_event_,
                     field_ ? field_->labels() : std::vector<std::string>{});
+    flight_recorder::record("race", "start %s / %s (%d cars)", courses_[size_t(course_sel_)].label.c_str(),
+                            cars_[size_t(car_sel_)].label.c_str(), field_ ? field_->opponents() + 1 : 1);
     recorder_.set_engine_condition(run_condition_);
     if (two_player_ && field_ && field_->has_second()) recorder_.set_second_car(preset_.car2.empty() ? car_.label : preset_.car2);
     recorder_.set_start_speed(v0);

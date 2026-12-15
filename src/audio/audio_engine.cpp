@@ -2,6 +2,7 @@
 
 #include "audio/music_file.h"
 #include "base/config.h"
+#include "base/flight_recorder.h"
 #include "base/log.h"
 #include "vfs/vfs.h"
 
@@ -170,6 +171,7 @@ bool AudioEngine::use_device(SDL_AudioDeviceID phys) {
     const char* name = SDL_GetAudioDeviceName(phys);
     LOG_INFO("Audio output: %s%s", phys == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK ? "system default, " : "",
              name ? name : "?");
+    flight_recorder::record("audio", "output %s", name ? name : "default");
     return true;
 }
 
