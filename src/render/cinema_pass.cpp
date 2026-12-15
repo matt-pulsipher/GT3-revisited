@@ -82,6 +82,7 @@ struct EmissiveFragUBO {
     float cam_pos[4];
     float emission[4];
     float params[4];
+    float cull_info[4]; // x: cull (0=none, +1=back, -1=front), y: textured (0/1), z: alpha_blend (0/1)
 };
 
 struct ShadowVertUBO {
@@ -1235,8 +1236,11 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                 const Vec3 pc = world_id ? ps.center : world.transform_point(ps.center);
                 if (sphere_outside(planes, pc, ps.radius * mesh_scale)) continue;
             }
+            const bool is_emissive_lamp = prim.material.valid && !(prim.flags & scene::kUnlit) &&
+                                          (std::max({prim.material.emission[0], prim.material.emission[1], prim.material.emission[2],
+                                                     prim.material.lamp_emission[0], prim.material.lamp_emission[1], prim.material.lamp_emission[2]}) > 0.45f);
             const bool is_car_glass = allow_car_glass &&
-                                      (prim.flags & (scene::kAlphaBlend | scene::kGlass)) &&
+                                      ((prim.flags & scene::kGlass) || ((prim.flags & scene::kAlphaBlend) && !is_emissive_lamp)) &&
                                       !(prim.flags & (scene::kAdditive | scene::kAlphaOnly | scene::kMultiplyDest | scene::kDepthOnly));
             if (prim.flags & (scene::kAlphaBlend | scene::kAdditive | scene::kNoDepthWrite | scene::kAlphaOnly |
                               scene::kMultiplyDest | scene::kDepthOnly)) {
@@ -1486,8 +1490,11 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
             bool pushed_vert = false;
             for (const scene::Primitive& prim : mesh.primitives) {
                 if (prim.index_count == 0) continue;
-                // Reflection and clearcoat passes (kEnvironmentMap, kDestAlphaAdd or env_kind != 0) are not emissive.
-                if ((prim.flags & (scene::kEnvironmentMap | scene::kDestAlphaAdd | scene::kGlass)) || prim.env_kind != 0) continue;
+                // Reflection, clearcoat, depth-only, alpha-only, and multiply passes are not emissive.
+                if ((prim.flags & (scene::kEnvironmentMap | scene::kDestAlphaAdd | scene::kGlass |
+                                   scene::kDepthOnly | scene::kAlphaOnly | scene::kMultiplyDest)) ||
+                    prim.env_kind != 0)
+                    continue;
                 // Additive glows (brake rotors, exhaust flames) come from accessory items (cinema_class 3), not bodies.
                 const bool is_add = (item.cinema_class == 3) && (prim.flags & scene::kAdditive) != 0;
                 float er = 0.0f, eg = 0.0f, eb = 0.0f;
@@ -1496,7 +1503,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                     eg = prim.material.emission[1] + prim.material.lamp_emission[1] * item.lamp;
                     eb = prim.material.emission[2] + prim.material.lamp_emission[2] * item.lamp;
                 }
-                if (!is_add && std::max({er, eg, eb}) <= 0.45f) continue;
+                if (!is_add && std::max({er, eg, eb}) <= 0.25f) continue;
 
                 begin_if_needed();
                 if (item.model != bound_model) {
@@ -1550,7 +1557,12 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                 fu.params[0] = item.tint;
                 fu.params[1] = item.alpha;
                 fu.params[2] = inv_scale;
-                fu.params[3] = textured ? 1.0f : 0.0f;
+                fu.params[3] = 0.0f;
+                const bool dbl = (prim.flags & scene::kDoubleSided) && !item.single_sided;
+                fu.cull_info[0] = dbl ? 0.0f : (opt.mirrored ? -1.0f : 1.0f);
+                fu.cull_info[1] = textured ? 1.0f : 0.0f;
+                fu.cull_info[2] = (prim.flags & scene::kAlphaBlend) ? 1.0f : 0.0f;
+                fu.cull_info[3] = 0.0f;
                 SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
                 SDL_DrawGPUIndexedPrimitives(pass, prim.index_count, 1, mesh.index_offset + prim.first_index, mesh.vertex_offset, 0);
             }
