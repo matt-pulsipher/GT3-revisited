@@ -361,6 +361,32 @@ u8 gs_bilinear_texel(const u8* px, int w, int h, float u, float v) {
     return u8(lerp(lerp(at(x, y), at(x + 1, y), fu), lerp(at(x, y + 1), at(x + 1, y + 1), fu), fv));
 }
 
+std::array<float, 2> region_uv(const float uv[2], const float region[4], const float tex_size[2],
+                               const float duv_dx[2], const float duv_dy[2], float max_anisotropy) {
+    const bool on[2] = {region[2] > region[0], region[3] > region[1]};
+    if (!on[0] && !on[1]) return {uv[0], uv[1]};
+    const float dx[2] = {duv_dx[0] * tex_size[0], duv_dx[1] * tex_size[1]};
+    const float dy[2] = {duv_dy[0] * tex_size[0], duv_dy[1] * tex_size[1]};
+    const float lx = std::hypot(dx[0], dx[1]), ly = std::hypot(dy[0], dy[1]);
+    const float major = std::max(lx, ly), minor = std::min(lx, ly);
+    const float taps = std::clamp(major / std::max(minor, 1e-6f), 1.0f, std::max(max_anisotropy, 1.0f));
+    const float level = max_anisotropy < 0.5f ? 1.0f : std::exp2(std::ceil(std::log2(std::max(major / taps, 1.0f))));
+    const float spread = taps > 1.0f ? 1.0f - 1.0f / std::ceil(taps) : 0.0f;
+    const float* dom = lx >= ly ? dx : dy;
+    std::array<float, 2> out{uv[0], uv[1]};
+    for (int k = 0; k < 2; ++k) {
+        if (!on[k]) continue;
+        const float along = std::fabs(dom[k]) * spread;
+        const float inset = (0.5f * level + 0.5f * along) / tex_size[k];
+        const bool lo_in = region[k] > 0.0f, hi_in = region[k + 2] < 1.0f;
+        const float mid = 0.5f * (region[k] + region[k + 2]);
+        const float lo = lo_in ? std::min(region[k] + inset, hi_in ? mid : region[k + 2]) : region[k];
+        const float hi = hi_in ? std::max(region[k + 2] - inset, lo_in ? mid : region[k]) : region[k + 2];
+        out[size_t(k)] = std::clamp(uv[k], lo, hi);
+    }
+    return out;
+}
+
 int spin_copy_at(int x, int y, int sample, int cells) {
     static constexpr int kCells[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
     return kCells[(y & 3) * 4 + (x & 3)] * cells / 16 + cells * sample;

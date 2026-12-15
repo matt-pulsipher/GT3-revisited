@@ -92,27 +92,33 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
 } u;
 
 // The texture coordinates kept inside the primitive's region of its texture (u.uv_region), in from
-// its edges by as far as the filter reaches along each axis: filtering never takes in a picture
-// packed beside it. A region narrower than that: its middle. The filter: half a texel of the mip
-// level it reads, which anisotropic filtering (u.picture.z taps at most) picks by the footprint's
-// minor axis, its taps spread along the major one (that axis's extent only: the rails' long
-// footprint along u at a grazing view took their whole height in v to its middle row, a dark band).
-// The level: from major / taps with taps the unrounded ratio (capped at u.picture.z), i.e. from
-// max(minor, major / u.picture.z) as the Vulkan spec picks it. The rounded-up count that
-// EXT_texture_filter_anisotropic describes gives a finer level, so this is the coarser of the two.
-vec2 region_uv(vec2 uv) {
+// interior edges by as far as the filter reaches along each axis: filtering never takes in a
+// picture packed beside it. An edge on the texture's own border (0 or 1) needs no inset (the
+// sampler clamps there); a region narrower than its interior insets collapses toward the border
+// edge (or its middle when both edges are interior). The filter: half a texel of the mip level it
+// reads, which anisotropic filtering (u.picture.z taps at most) picks by max(minor, major /
+// u.picture.z) as the Vulkan spec picks it, plus half the tap spread (1 - 1 / ceil(taps)) along
+// the major axis only. The caller samples with the unclamped derivatives (textureGrad) so clamping
+// near an edge does not zero the gradient and drop to the base mip level.
+vec2 region_uv(vec2 uv, vec2 duv_dx, vec2 duv_dy) {
     vec4 r = u.uv_region;
     bvec2 on = greaterThan(r.zw, r.xy);
-    if (!any(on)) return uv;
     vec2 size = vec2(textureSize(u_tex, 0));
-    vec2 dx = dFdx(uv) * size, dy = dFdy(uv) * size;
+    vec2 dx = duv_dx * size, dy = duv_dy * size;
     float lx = length(dx), ly = length(dy);
     float major = max(lx, ly), minor = min(lx, ly);
     float taps = clamp(major / max(minor, 1e-6), 1.0, max(u.picture.z, 1.0));
     float level = u.picture.z < 0.5 ? 1.0 : exp2(ceil(log2(max(major / taps, 1.0))));
-    vec2 along = taps > 1.0 ? abs(lx >= ly ? dx : dy) : vec2(0.0);
-    vec2 inset = (0.5 * level + 0.5 * along) / size, mid = 0.5 * (r.xy + r.zw);
-    vec2 c = clamp(uv, min(r.xy + inset, mid), max(r.zw - inset, mid));
+    vec2 along = taps > 1.0 ? abs(lx >= ly ? dx : dy) * (1.0 - 1.0 / ceil(taps)) : vec2(0.0);
+    vec2 inset = (0.5 * level + 0.5 * along) / size;
+    bvec2 lo_in = greaterThan(r.xy, vec2(0.0));
+    bvec2 hi_in = lessThan(r.zw, vec2(1.0));
+    vec2 mid = 0.5 * (r.xy + r.zw);
+    vec2 lo = vec2(lo_in.x ? min(r.x + inset.x, hi_in.x ? mid.x : r.z) : r.x,
+                   lo_in.y ? min(r.y + inset.y, hi_in.y ? mid.y : r.w) : r.y);
+    vec2 hi = vec2(hi_in.x ? max(r.z - inset.x, lo_in.x ? mid.x : r.x) : r.z,
+                   hi_in.y ? max(r.w - inset.y, lo_in.y ? mid.y : r.y) : r.w);
+    vec2 c = clamp(uv, lo, hi);
     return vec2(on.x ? c.x : uv.x, on.y ? c.y : uv.y);
 }
 
@@ -413,7 +419,19 @@ void shade() {
         return;
     }
 #endif // PLAIN
-    vec4 t = wheel_texture(region_uv(v_uv));
+    // (Only the model's own textures carry a region: never the GS filter's items or the spin blurs,
+    // which sample a texture of their own or around the wheel.)
+#ifdef GS_FILTER
+    vec4 t = wheel_texture(v_uv);
+#else
+    vec4 t;
+    if (any(greaterThan(u.uv_region.zw, u.uv_region.xy))) {
+        vec2 duv_dx = dFdx(v_uv), duv_dy = dFdy(v_uv);
+        t = textureGrad(u_tex, region_uv(v_uv, duv_dx, duv_dy), duv_dx, duv_dy);
+    } else {
+        t = wheel_texture(v_uv);
+    }
+#endif
     vec4 c = vec4(gs_texel(t.rgb), t.a) * v_color;
     if (u.params.w > 1.5) {
         // Road sheen: the texel modulated by its VU program's lit colour (model.vert), fogged
