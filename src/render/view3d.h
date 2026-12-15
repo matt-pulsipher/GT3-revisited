@@ -663,6 +663,14 @@ private:
                 const std::vector<PrePlaced>* preplaced = nullptr);
     std::vector<Visible> vis_;
     std::vector<std::pair<const Visible*, const scene::Primitive*>> glass_drawn_;
+    struct SortPrim {
+        u64 key = 0;
+        u32 vis_i = 0;
+        u16 prim_i = 0;
+        u8 half = 0;
+    };
+    std::vector<SortPrim> opaque_sort_;
+    std::vector<SortPrim> opaque_order_;
     struct FastPipeSlot {
         u64 key = ~0ull;
         SDL_GPUGraphicsPipeline* pipe = nullptr;
@@ -853,6 +861,7 @@ private:
     int osp_pass_ = 0; // encode's off-screen pass (PipelineKey::offscreen 1-3), 0 the view's own
     bool osp_ready_ = false;
     bool osp_rest_ = false; // encode's late pass in the view after the off-screen particles: what they leave out
+    SDL_Rect osp_scissor_{0, 0, 0, 0}; // conservative screen-space scissor of active late particles
     static int offscreen_division(const DrawOptions& o);
     bool ensure_osp(int div);
     void release_osp();

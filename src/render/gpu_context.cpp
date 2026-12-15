@@ -909,33 +909,67 @@ void GpuContext::warm_pipelines() {
                 keys.push_back(k);
             }
     }
+    // Off-screen particle depth-only no_discard pipelines (osp_pass_ == 1).
+    for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
+        PipelineKey k;
+        k.blend = BlendMode::Opaque, k.cull = c, k.depth_write = true, k.depth_only = true, k.no_discard = true, k.offscreen = 1;
+        keys.push_back(k);
+        k.depth_bias = true;
+        keys.push_back(k);
+    }
+    // WetRoad stencil pipelines (alpha_zero clear, mask, gs_filter composite).
+    {
+        PipelineKey az;
+        az.cull = CullMode::None, az.depth_write = false, az.alpha = AlphaWrite::Only, az.alpha_zero = true, az.stencil = 1;
+        keys.push_back(az);
+        az.stencil = 0;
+        keys.push_back(az);
+        for (BlendMode b : {BlendMode::DestAlphaAdd, BlendMode::DestAlphaLerp}) {
+            for (u8 st : {u8(0), u8(6)}) {
+                PipelineKey gs;
+                gs.blend = b, gs.cull = CullMode::None, gs.depth_write = false, gs.plain = true, gs.gs_filter = true, gs.stencil = st;
+                keys.push_back(gs);
+            }
+        }
+    }
     // Single-sample offscreen passes with depth (PipelineKey::offscreen == 5): the reflection cubemap faces and
     // half-resolution menu passes when MSAA is enabled.
     if (samples_ != SDL_GPU_SAMPLECOUNT_1) {
         for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
             for (bool dw : {true, false}) {
-                PipelineKey o;
-                o.blend = BlendMode::Opaque, o.cull = c, o.depth_write = dw, o.plain = true, o.offscreen = 5;
-                keys.push_back(o);
-                if (dw) {
-                    o.no_discard = true;
+                for (int mode = 0; mode < 3; ++mode) {
+                    const bool fp = mode >= 1, fu = mode == 2;
+                    PipelineKey o;
+                    o.blend = BlendMode::Opaque, o.cull = c, o.depth_write = dw, o.plain = true, o.fast_plain = fp, o.fast_uvr = fu, o.offscreen = 5;
                     keys.push_back(o);
-                    o.depth_bias = true;
-                    keys.push_back(o);
-                    o.depth_bias = false, o.alpha = AlphaWrite::Write; // (the cars': PipelineKey::stencil as above)
-                    for (u8 s : {u8(1), u8(2)}) {
-                        o.stencil = s;
+                    if (dw) {
+                        o.no_discard = true;
                         keys.push_back(o);
+                        o.depth_bias = true;
+                        keys.push_back(o);
+                        if (!fp) {
+                            o.depth_bias = false, o.alpha = AlphaWrite::Write;
+                            for (u8 s : {u8(1), u8(2)}) {
+                                o.stencil = s;
+                                keys.push_back(o);
+                            }
+                        }
                     }
+                    PipelineKey a;
+                    a.blend = BlendMode::Alpha, a.cull = c, a.depth_write = dw, a.plain = true, a.fast_plain = fp, a.fast_uvr = fu, a.offscreen = 5;
+                    keys.push_back(a);
+                    a.no_discard = true;
+                    keys.push_back(a);
                 }
-                PipelineKey a;
-                a.blend = BlendMode::Alpha, a.cull = c, a.depth_write = dw, a.plain = true, a.offscreen = 5;
-                keys.push_back(a);
             }
             PipelineKey add;
             add.blend = BlendMode::Additive, add.cull = c, add.depth_write = false, add.plain = true, add.offscreen = 5;
             keys.push_back(add);
-            add.plain = false;
+            add.fast_plain = true;
+            keys.push_back(add);
+            add.no_discard = true;
+            keys.push_back(add);
+            add.plain = add.fast_plain = add.no_discard = false;
             keys.push_back(add);
             PipelineKey refl;
             refl.blend = BlendMode::DestAlphaAdd, refl.cull = c, refl.depth_write = false, refl.plain = false, refl.offscreen = 5;
@@ -943,11 +977,13 @@ void GpuContext::warm_pipelines() {
             PipelineKey dep;
             dep.blend = BlendMode::Opaque, dep.cull = c, dep.depth_write = true, dep.depth_only = true, dep.offscreen = 5;
             keys.push_back(dep);
+            dep.no_discard = true;
+            keys.push_back(dep);
             PipelineKey cov_a;
             cov_a.blend = BlendMode::Alpha, cov_a.cull = c, cov_a.depth_write = false, cov_a.coverage = true, cov_a.plain = true, cov_a.offscreen = 5;
             keys.push_back(cov_a);
             PipelineKey cov_dep = dep;
-            cov_dep.coverage = true;
+            cov_dep.coverage = true, cov_dep.no_discard = false;
             keys.push_back(cov_dep);
         }
         PipelineKey dr;

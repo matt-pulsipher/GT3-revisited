@@ -80,12 +80,14 @@ public:
         };
         std::vector<Sphere> primitive_spheres; // parallel to `primitives`
         std::vector<u8> primitive_min_alpha;   // parallel to `primitives`: minimum vertex alpha byte (0..255)
+        std::vector<u8> primitive_tex_min_alpha; // parallel to `primitives`: minimum texel alpha in uv_region (empty: use TextureInfo::min_alpha)
     };
     struct TextureInfo {
         SDL_GPUTexture* texture = nullptr;
         bool clamp_u = false, clamp_v = false;
         bool no_mips = false;    // scene::Texture::no_mips
         bool compressed = false; // made in GpuContext::compressed_format()
+        bool dynamic = false;    // modified via update_textures() (CLUT animation)
         u32 width = 0, height = 0;
         u8 min_alpha = 0;        // minimum texel alpha byte (0..255; 255 when fully opaque)
     };
@@ -121,6 +123,10 @@ public:
     void flush();
 
     const std::vector<MeshInfo>& meshes() const { return meshes_; }
+    MeshInfo* mutable_mesh(size_t mesh_index) { return mesh_index < meshes_.size() ? &meshes_[mesh_index] : nullptr; }
+    // Replaces geometry from already-flattened buffers and precomputed MeshInfos (skips assemble() and sqrt() bounds).
+    bool update_geometry_raw(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices,
+                             std::vector<MeshInfo>&& meshes);
     // Conservatively pads a mesh's and its primitives' bounding spheres (e.g. morph-target animations).
     void expand_bounds(size_t mesh_index, float pad) {
         if (pad <= 0.0f || mesh_index >= meshes_.size()) return;

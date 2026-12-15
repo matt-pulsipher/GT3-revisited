@@ -1580,9 +1580,73 @@ bool View3D::ensure_osp(int div) {
 // front over it gives, for the alpha-blended and the additive draws alike.
 bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
                                         const std::vector<DrawItem>& items, const DrawOptions& opt, bool cycle) {
+    // Compute conservative screen-space scissor of visible late items (expanded for the 5x5 tent composite).
+    float min_x = 2.0f, max_x = -2.0f, min_y = 2.0f, max_y = -2.0f;
+    bool any_vis = false, full_rect = false;
+    for (const DrawItem& item : items) {
+        if (!item.late || !item.model || !item.model->valid() || item.cinema_class == 2 || item.spin_mask_shape) continue;
+        const int lod = item_lod(item, opt);
+        for_each_mesh(item, [&](size_t mi) {
+            if (full_rect) return;
+            const GpuModel::MeshInfo& mesh = item.model->meshes()[mi];
+            if (lod >= 0 && mesh.lod != lod) return;
+            const Placed m = place(item, mesh, eye);
+            const Vec3 ec = view.transform_point(m.center);
+            const float r = m.radius * 1.05f;
+            if (ec.z - r > 0.0f) return; // wholly behind camera
+            if (ec.z + r >= -0.05f) {
+                any_vis = full_rect = true;
+                return;
+            }
+            for (int sx : {-1, 1})
+                for (int sy : {-1, 1})
+                    for (int sz : {-1, 1}) {
+                        const float x = ec.x + sx * r, y = ec.y + sy * r, z = ec.z + sz * r;
+                        const float cw = proj.at(3, 0) * x + proj.at(3, 1) * y + proj.at(3, 2) * z + proj.at(3, 3);
+                        if (cw <= 1e-4f) {
+                            any_vis = full_rect = true;
+                            return;
+                        }
+                        const float cx = (proj.at(0, 0) * x + proj.at(0, 1) * y + proj.at(0, 2) * z + proj.at(0, 3)) / cw;
+                        const float cy = (proj.at(1, 0) * x + proj.at(1, 1) * y + proj.at(1, 2) * z + proj.at(1, 3)) / cw;
+                        min_x = std::min(min_x, cx), max_x = std::max(max_x, cx);
+                        min_y = std::min(min_y, cy), max_y = std::max(max_y, cy);
+                        any_vis = true;
+                    }
+        });
+        if (full_rect) break;
+    }
+    if (!any_vis) {
+        osp_scissor_ = {0, 0, 0, 0};
+        return false;
+    }
+    if (full_rect) {
+        osp_scissor_ = {0, 0, used_w_, used_h_};
+    } else {
+        const int pad = 5 * osp_div_ + 4;
+        const int x0 = std::clamp(int(std::floor((min_x * 0.5f + 0.5f) * float(used_w_))) - pad, 0, used_w_);
+        const int x1 = std::clamp(int(std::ceil((max_x * 0.5f + 0.5f) * float(used_w_))) + pad, 0, used_w_);
+        const int y0 = std::clamp(int(std::floor((0.5f - max_y * 0.5f) * float(used_h_))) - pad, 0, used_h_);
+        const int y1 = std::clamp(int(std::ceil((0.5f - min_y * 0.5f) * float(used_h_))) + pad, 0, used_h_);
+        if (x1 <= x0 || y1 <= y0) {
+            osp_scissor_ = {0, 0, 0, 0};
+            return false;
+        }
+        osp_scissor_ = {x0, y0, x1 - x0, y1 - y0};
+    }
     const float lw = float(used_w_) / float(osp_div_), lh = float(used_h_) / float(osp_div_);
     const SDL_GPUViewport vp{0, 0, lw, lh, 0, 1};
-    const SDL_Rect sc{0, 0, std::min(osp_w_, int(std::ceil(lw))), std::min(osp_h_, int(std::ceil(lh)))};
+    const int max_lw = std::min(osp_w_, int(std::ceil(lw)));
+    const int max_lh = std::min(osp_h_, int(std::ceil(lh)));
+    const int lx0 = std::clamp(osp_scissor_.x / osp_div_ - 4, 0, max_lw);
+    const int ly0 = std::clamp(osp_scissor_.y / osp_div_ - 4, 0, max_lh);
+    const int lx1 = std::clamp((osp_scissor_.x + osp_scissor_.w + osp_div_ - 1) / osp_div_ + 4, lx0, max_lw);
+    const int ly1 = std::clamp((osp_scissor_.y + osp_scissor_.h + osp_div_ - 1) / osp_div_ + 4, ly0, max_lh);
+    const SDL_Rect sc{lx0, ly0, lx1 - lx0, ly1 - ly0};
+    if (sc.w <= 0 || sc.h <= 0) {
+        osp_scissor_ = {0, 0, 0, 0};
+        return false;
+    }
     const DrawStats kept = stats_;
     for (int k = 1; k <= 3; ++k) {
         SDL_GPUColorTargetInfo ct{};
@@ -1632,10 +1696,13 @@ void View3D::encode_osp_composite(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
     r.taps[0] = r.taps[1] = 5;
     r.step[0] = 1.0f / W, r.step[1] = 1.0f / H;
     r.sigma[0] = r.sigma[1] = -3.0f;
+    if (osp_scissor_.w > 0 && osp_scissor_.h > 0) SDL_SetGPUScissor(pass, &osp_scissor_);
     r.multiply = true;
     encode_resample(cmd, pass, osp_through_, r, 1.0f, 1.0f, false);
     r.multiply = false, r.additive = true;
     encode_resample(cmd, pass, osp_color_, r, 1.0f, 1.0f, false);
+    const SDL_Rect full_sc{0, 0, used_w_, used_h_};
+    SDL_SetGPUScissor(pass, &full_sc);
 }
 
 void View3D::encode_after_scene(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
@@ -2657,15 +2724,28 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         if (alpha_test_active && v.item->alpha >= 1.0f && !v.item->wheel_blur && !v.item->texture && !vertex_env_p &&
             half != 6) {
             const float aref = p.alpha_ref >= 0 ? p.alpha_ref : blended_p ? opt.blend_alpha_ref : opt.alpha_ref;
-            const u8 tex_min = (p.texture >= 0 && model->textures()[size_t(p.texture)].texture)
-                                   ? model->textures()[size_t(p.texture)].min_alpha
-                                   : u8(255);
+            u8 tex_min = 255;
+            if (p.texture >= 0) {
+                const GpuModel::TextureInfo& ti = model->textures()[size_t(p.texture)];
+                if (ti.texture)
+                    tex_min = (!ti.dynamic && pi < v.mesh->primitive_tex_min_alpha.size())
+                                  ? v.mesh->primitive_tex_min_alpha[pi]
+                                  : ti.min_alpha;
+            }
             const u8 vert_min = pi < v.mesh->primitive_min_alpha.size() ? v.mesh->primitive_min_alpha[pi] : u8(0);
             const float min_a = (float(tex_min) * float(vert_min)) * (1.0f / 65025.0f);
             if (min_a > aref + 0.004f) {
                 if (half == 2) return; // kAlphaFailBlend failing pass can never draw a pixel
                 alpha_test_active = false;
             }
+        }
+        // Off-screen particle depth pass (osp_pass_ == 1): non-discard draws use depth_only + no_discard
+        // (vs_depth_ + fs_no_color_, zero samplers, zero fragment UBOs).
+        if (osp_pass_ == 1 && !key.clipped && !key.spin_copy && !key.half_samples &&
+            prim_no_clip && v.item->fade >= 1.0f && !alpha_test_active && half == 0) {
+            key.depth_only = true;
+            key.no_discard = true;
+            key.plain = key.fast_plain = key.fast_uvr = key.fx = key.gs_filter = false;
         }
         if (key.depth_only && !key.prepass && !key.clipped && !key.spin_copy && !key.half_samples &&
             prim_no_clip && v.item->fade >= 1.0f && !alpha_test_active && half == 0)
@@ -3259,6 +3339,115 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 else draw_prim(v, p);
             }
             continue;
+        }
+        // State-sort depth-writing opaque primitives across multi-mesh in_order scenery runs:
+        // draws all no_discard opaque solids first (maximizing Early-Z/LRZ), grouped by
+        // (model, pipeline, texture, lighting), then discard opaques grouped the same way,
+        // then coplanar overlays / non-depth-writing / split passes in exact original order.
+        if (v.item->in_order && i == run && !spin_mask && opt.wire == WireMode::Off) {
+            size_t run_end = i;
+            while (run_end + 1 < vis.size() && same_run(run_end + 1)) ++run_end;
+            if (run_end > run) {
+                auto& sorted = opaque_sort_;
+                auto& ordered = opaque_order_;
+                sorted.clear();
+                ordered.clear();
+                const GpuModel* models[8]{};
+                int nmodels = 0;
+                auto model_rank = [&](const GpuModel* m) -> u64 {
+                    for (int r = 0; r < nmodels; ++r)
+                        if (models[r] == m) return u64(r);
+                    if (nmodels < 8) {
+                        models[nmodels] = m;
+                        return u64(nmodels++);
+                    }
+                    return 7;
+                };
+                constexpr u32 kUnsortable = scene::kNoDepthWrite | scene::kCoplanarOverlay | scene::kDestAlphaTest |
+                                            scene::kGlass | scene::kAlphaOnly | scene::kDepthOnly | scene::kFrameAlpha;
+                for (size_t k = run; k <= run_end; ++k) {
+                    const Visible& vk = vis[k];
+                    if (vk.item->background || vk.item->alpha < 1.0f || model_order(vk)) continue;
+                    const GpuModel* mdl = vk.item->model;
+                    const u64 mr = model_rank(mdl);
+                    const bool item_sortable = !vk.item->wheel_blur && !vk.item->gs_bilinear && !vk.item->half_samples &&
+                                               vk.copies == 0 && vk.item->fade >= 1.0f && !vk.item->wet_stencil &&
+                                               !vk.item->texture;
+                    const bool guard = guard_on_ && vk.item->guard_band;
+                    const float far_w = guard ? item_far(*vk.item, opt) : 0.0f;
+                    const auto& prims = vk.mesh->primitives;
+                    for (size_t pi = 0; pi < prims.size(); ++pi) {
+                        const scene::Primitive& p = prims[pi];
+                        if (prim_blended(p)) {
+                            if (split(p)) ordered.push_back({0, u32(k), u16(pi), 1});
+                            else if (hole_split(p)) ordered.push_back({0, u32(k), u16(pi), 3});
+                            continue;
+                        }
+                        if (!vk.item->helper && vk.copies == 0 && pi < vk.mesh->primitive_spheres.size()) {
+                            const GpuModel::MeshInfo::Sphere& ps = vk.mesh->primitive_spheres[pi];
+                            const Vec3 c = vk.is_id ? ps.center : vk.world.transform_point(ps.center);
+                            const float r = ps.radius * vk.scale;
+                            if (opt.frustum_cull && prims.size() > 1 && sphere_outside_frustum(planes, c, r)) continue;
+                            if (far_w > 0 && eye_depth(view, c) - r > far_w) continue;
+                        }
+                        if (!item_sortable || (p.flags & kUnsortable)) {
+                            ordered.push_back({0, u32(k), u16(pi), 0});
+                            continue;
+                        }
+                        bool p_no_clip = vk.no_clip;
+                        if (!p_no_clip && guard && !vk.item->late && mdl->geometry()) {
+                            if (clipped_.empty() || clipped_.find({vk.item, vk.mesh, pi}) == clipped_.end())
+                                p_no_clip = true;
+                        }
+                        bool atest = (p.flags & scene::kAlphaTest) != 0;
+                        if (atest) {
+                            const float aref = p.alpha_ref >= 0 ? p.alpha_ref : opt.alpha_ref;
+                            u8 tmin = 255;
+                            if (p.texture >= 0) {
+                                const GpuModel::TextureInfo& ti = mdl->textures()[size_t(p.texture)];
+                                if (ti.texture)
+                                    tmin = (!ti.dynamic && pi < vk.mesh->primitive_tex_min_alpha.size())
+                                               ? vk.mesh->primitive_tex_min_alpha[pi]
+                                               : ti.min_alpha;
+                            }
+                            const u8 vmin = pi < vk.mesh->primitive_min_alpha.size() ? vk.mesh->primitive_min_alpha[pi] : u8(0);
+                            if ((float(tmin) * float(vmin)) * (1.0f / 65025.0f) > aref + 0.004f) atest = false;
+                        }
+                        const u64 disc_bit = (p_no_clip && !atest) ? 0ull : 1ull;
+                        const CullMode cm = opt.cull ? *opt.cull
+                                            : (p.flags & scene::kDoubleSided) && !vk.item->single_sided ? CullMode::None
+                                                                                                         : CullMode::Back;
+                        const u64 cull_bits = u64(cm);
+                        u64 sk;
+                        if (osp_pass_ == 1 && disc_bit == 0) {
+                            // Depth-only no_discard pass: zero samplers, zero UBOs — group by model & cull only.
+                            sk = (mr << 59) | (cull_bits << 57);
+                        } else {
+                            const u64 aw_bit = (vk.item->frame_alpha && !(p.flags & scene::kKeepAlpha)) ? 1ull : 0ull;
+                            const u64 uvr_bit = (p.texture >= 0 && (p.uv_region[2] > p.uv_region[0] || p.uv_region[3] > p.uv_region[1])) ? 1ull : 0ull;
+                            const u64 lit_bit = (p.flags & scene::kUnlit) ? 0ull : (p.material.valid ? 1ull : 2ull);
+                            const u64 c2x_bit = (p.flags & scene::kVertexColor2x) ? 1ull : 0ull;
+                            const u64 fog_bit = p.fog_own ? 1ull : 0ull;
+                            const u64 tex_bits = u64(u16(p.texture + 1));
+                            const u64 world_bit = vk.is_id ? 0ull : 1ull;
+                            sk = (disc_bit << 63) | (mr << 59) | (world_bit << 58) | (cull_bits << 56) |
+                                 (aw_bit << 55) | (uvr_bit << 54) | (lit_bit << 52) | (c2x_bit << 51) |
+                                 (fog_bit << 50) | (tex_bits << 34) | u64(k & 0xFFFFu);
+                        }
+                        sorted.push_back({sk, u32(k), u16(pi), 0});
+                    }
+                }
+                std::sort(sorted.begin(), sorted.end(), [](const SortPrim& a, const SortPrim& b) {
+                    if (a.key != b.key) return a.key < b.key;
+                    return a.vis_i != b.vis_i ? a.vis_i < b.vis_i : a.prim_i < b.prim_i;
+                });
+                for (const SortPrim& s : sorted) draw_prim_one(vis[s.vis_i], vis[s.vis_i].mesh->primitives[s.prim_i], 0);
+                for (const SortPrim& s : ordered) draw_prim(vis[s.vis_i], vis[s.vis_i].mesh->primitives[s.prim_i], s.half);
+                for (size_t k = run; k <= run_end; ++k) draw_blended(vis[k]);
+                if (vis[run_end].item->depth_reset) reset_depth();
+                i = run_end;
+                continue;
+            }
         }
         for (const scene::Primitive& p : v.mesh->primitives) {
             if (v.item->alpha < 1.0f) continue;
