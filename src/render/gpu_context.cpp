@@ -503,11 +503,13 @@ void GpuContext::set_anisotropy(int level) {
 void GpuContext::set_render_scale(float s) {
     const float was = render_scale_;
     render_scale_ = std::isfinite(s) ? std::clamp(s, 0.5f, platform::kMaxRenderScale) : 1.0f;
+    flight_recorder::set_render_scale(int(std::lround(render_scale_ * 100)));
     if (render_scale_ != was) flight_recorder::record("gpu", "scale %d%%", int(std::lround(render_scale_ * 100)));
 }
 
 void GpuContext::set_render_ceiling(float s) {
     render_ceiling_ = std::isfinite(s) ? std::clamp(s, 0.0f, platform::kMaxRenderScale) : 0.0f;
+    flight_recorder::set_render_ceiling(int(std::lround(render_ceiling_ * 100)));
 }
 
 bool GpuContext::msaa_supported(SDL_GPUSampleCount c) const {

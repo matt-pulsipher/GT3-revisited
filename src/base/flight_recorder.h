@@ -4,8 +4,9 @@
 // (screen changes, by the screens' class names: base/screen_stack.h; disc open and close; a
 // race's load with its kind, course and car, its start and end; replay starts; the 3D view's
 // render scale, MSAA, the audio output; a lost GPU; the app going to the background and coming
-// back), which a crash handler writes to the log as "Recent events:". Nothing is recorded per
-// frame.
+// back; the game menus' pages), which a crash handler writes to the log as "Recent events:".
+// Nothing is recorded per frame. Every event is kept, repeats included. Before the list the dump
+// writes the 3D view's render scale at that moment ("Render scale: 85% (dynamic, up to 100%)").
 //
 // Writers take a small atomic spin lock and allocate nothing. The crash dump takes no lock,
 // allocates nothing, uses no stdio and keeps its working memory out of the stack (a stack
@@ -101,7 +102,18 @@ void record(const char* tag, const char* fmt, ...)
 #endif
     ;
 
-// Async-signal-safe dump of global() through a plain function pointer (log_file::crash_append).
+// The 3D view's render scale now and, with dynamic resolution, the most it goes up to (0: a
+// fixed scale), in percent, for the dump's "Render scale:" line (render::GpuContext sets them).
+// Plain atomic values: no allocation, no lock.
+void set_render_scale(int percent) noexcept;
+void set_render_ceiling(int percent) noexcept;
+
+// The "Render scale:" line into `out` (cap bytes); false (and nothing written) before any scale
+// was set. Async-signal-safe.
+bool render_scale_line(char* out, size_t cap) noexcept;
+
+// Async-signal-safe dump of global() through a plain function pointer (log_file::crash_append):
+// the "Render scale:" line, then the recent events.
 size_t dump_crash(void (*emit)(const char* line)) noexcept;
 
 std::string format_all();

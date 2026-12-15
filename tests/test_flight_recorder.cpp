@@ -146,3 +146,18 @@ TEST(flight_recorder_dump_while_dumping_emits_nothing) {
     CHECK(ctx.formatted.find("] two") != std::string::npos);
     CHECK(fr.dump_crash([](const char*, void*) {}) == 2); // free again afterwards
 }
+
+TEST(flight_recorder_render_scale_line) {
+    char line[64];
+    flight_recorder::set_render_scale(85);
+    flight_recorder::set_render_ceiling(100);
+    CHECK(flight_recorder::render_scale_line(line, sizeof(line)));
+    CHECK(std::string(line) == "Render scale: 85% (dynamic, up to 100%)");
+    flight_recorder::set_render_scale(100);
+    flight_recorder::set_render_ceiling(0);
+    CHECK(flight_recorder::render_scale_line(line, sizeof(line)));
+    CHECK(std::string(line) == "Render scale: 100%");
+    char small[16];
+    CHECK(flight_recorder::render_scale_line(small, sizeof(small)));
+    CHECK(std::string(small) == "Render scale: 1"); // cut to the buffer, still ended
+}
