@@ -1091,6 +1091,7 @@ bool View3D::add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool sho
     r.scale[0] = float(pw) / W, r.scale[1] = float(ph) / H;
     r.clamp[0] = 0.5f / W, r.clamp[1] = 0.5f / H;
     r.clamp[2] = (float(pw) - 0.5f) / W, r.clamp[3] = (float(ph) - 0.5f) / H;
+    r.transfer = accum_linear() ? 1 : 0;
     const SDL_GPUViewport vp{0, 0, float(pw), float(ph), 0, 1};
     const SDL_Rect sc{0, 0, pw, ph};
     SDL_GPUColorTargetInfo at{};
@@ -1114,6 +1115,7 @@ bool View3D::show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph) {
     r.scale[0] = float(pw) / W, r.scale[1] = float(ph) / H;
     r.clamp[0] = 0.5f / W, r.clamp[1] = 0.5f / H;
     r.clamp[2] = (float(pw) - 0.5f) / W, r.clamp[3] = (float(ph) - 0.5f) / H;
+    r.transfer = accum_linear() ? 2 : 0;
     const SDL_GPUViewport vp{0, 0, float(pw), float(ph), 0, 1};
     const SDL_Rect sc{0, 0, pw, ph};
     SDL_GPUColorTargetInfo ct{};
@@ -1684,7 +1686,7 @@ void View3D::encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
                                            {mask ? mask : r.guide ? r.guide : ctx_.white_texture(), ctx_.sampler(true, true, true)}};
     SDL_BindGPUFragmentSamplers(pass, 0, sbs, 3);
     FragmentUniforms fu{};
-    fu.params[0] = -1, fu.params[1] = 1, fu.params[3] = 6;
+    fu.params[0] = -1, fu.params[1] = 1, fu.params[2] = float(r.transfer), fu.params[3] = 6;
     if (r.edges > 0 && !mask) fu.picture[3] = 1, fu.picture[1] = r.edges; // (model.frag's dof_sample)
     fu.flat_color[2] = mask ? 1.0f : 0.0f;
     fu.flat_color[3] = r.threshold;

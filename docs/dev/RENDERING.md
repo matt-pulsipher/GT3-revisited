@@ -68,10 +68,13 @@ renderer then composites the view as an ordinary texture
 - Photo mode's motion blur (ours; RACE.md "Pause"): `DrawOptions::accumulate` = Add lays the
   finished picture over a running mean at 1 / k (the k-th since `View3D::reset_accumulation`;
   `encode_resample` into a target-sized texture of `GpuContext::accum_format`: RGBA16F where the
-  device renders to it, the colour format otherwise, and on OpenGL ES only with
+  device renders to it, the color format otherwise, and on OpenGL ES only with
   `EXT_color_buffer_half_float` or `EXT_color_buffer_float`), then copies the mean into the
   picture that is shown. Show copies the kept mean again without drawing the scene (a new size
   starts a new mean). The mean is never cycled; its passes are single-sample, without depth.
+  In an RGBA16F target the mean is kept in linear light: each picture is decoded from the sRGB
+  curve as it joins and the mean encoded again as it is shown (`View3D::accum_linear`); an 8-bit
+  target averages the encoded values.
 
 **SDL version:** this needs SDL ≥ 3.4 (`SDL_CreateGPURenderer`, wrapping GPU
 textures). The code compiles against 3.2 (guarded by

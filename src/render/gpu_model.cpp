@@ -167,6 +167,96 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
     if (keep_) geometry_ = {std::move(vertices), std::move(indices)};
 }
 
+GpuModel::Prepared GpuModel::prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe) {
+    return prepare(ctx.compressed_format(), model, wireframe);
+}
+
+GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& model, bool wireframe) {
+    Prepared p;
+    assemble(model.meshes, model.textures.size(), wireframe, p.vertices, p.indices, p.meshes);
+    bool fits16 = !p.indices.empty();
+    for (const scene::Mesh& m : model.meshes)
+        if (m.vertices.size() > 65535) fits16 = false;
+    p.index16 = fits16;
+    if (fits16) {
+        p.indices16.resize(p.indices.size());
+        for (size_t i = 0; i < p.indices.size(); ++i) p.indices16[i] = u16(p.indices[i]);
+        p.indices = {};
+    }
+    p.textures = model.textures;
+    p.levels.resize(model.textures.size());
+    for (size_t k = 0; k < model.textures.size(); ++k) {
+        const scene::Texture& t = model.textures[k];
+        if (!t.width || !t.height || t.rgba.size() < size_t(t.width) * t.height) continue;
+        const std::array<u64, 2> hash = t.rgba.size() == size_t(t.width) * t.height ? t.rgba.hash() : texel_hash(t.rgba.data(), size_t(t.width) * t.height);
+        p.levels[k] = prepare_texture(format, t.width, t.height, t.rgba.data(), hash, !t.no_mips && !t.nearest);
+    }
+    return p;
+}
+
+constexpr size_t kStepCopyBytes = 256 * 1024;
+
+struct GpuModel::Steps {
+    Prepared p;
+    Uploader up;
+    bool buffers = false; // sent
+    size_t next = 0;      // the next texture
+};
+
+GpuModel::GpuModel(GpuContext& ctx, Prepared p, bool in_steps) : ctx_(&ctx), device_(ctx.device()) {
+    meshes_ = std::move(p.meshes);
+    index_nodes();
+    vertex_count_ = p.vertices.size();
+    index16_ = p.index16;
+    for (const scene::Texture& t : p.textures) {
+        TextureInfo ti;
+        ti.clamp_u = t.clamp_u;
+        ti.clamp_v = t.clamp_v;
+        ti.no_mips = t.no_mips;
+        textures_.push_back(ti);
+    }
+    steps_ = std::make_unique<Steps>(Steps{std::move(p), Uploader(device_, ctx_->compressed_format())});
+    if (!in_steps)
+        while (!step()) {
+        }
+}
+
+bool GpuModel::step() {
+    if (!steps_) return true;
+    Steps& s = *steps_;
+    Prepared& p = s.p;
+    if (!s.buffers) {
+        s.buffers = true;
+        if (!p.vertices.empty() && (p.index16 ? !p.indices16.empty() : !p.indices.empty())) {
+            vertices_ = s.up.buffer(SDL_GPU_BUFFERUSAGE_VERTEX, p.vertices.data(), u32(p.vertices.size() * sizeof(scene::Vertex)));
+            indices_ = p.index16 ? s.up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, p.indices16.data(), u32(p.indices16.size() * sizeof(u16)))
+                                 : s.up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, p.indices.data(), u32(p.indices.size() * sizeof(u32)));
+        }
+        return false;
+    }
+    if (s.next < p.textures.size()) {
+        const size_t k = s.next++;
+        const scene::Texture& t = p.textures[k]; // (const: its texels read where they are)
+        TextureInfo& ti = textures_[k];
+        if (k < p.levels.size() && p.levels[k].width) {
+            ti.texture = ctx_->acquire_prepared(s.up, p.levels[k], t.rgba.data(), !t.no_mips && !t.nearest, &ti.compressed);
+            ti.width = t.width, ti.height = t.height;
+        }
+        if (!ti.texture) LOG_WARN("Texture '%s' (%ux%u) not uploaded", t.name.c_str(), t.width, t.height);
+        // The copies sent a quarter MB at a time (a model's at once was several MB, some ms to stage and submit; a submit
+        // a texture, a millisecond or so each on a phone).
+        if (s.up.staged_bytes() >= kStepCopyBytes && !s.up.submit()) LOG_WARN("Model upload failed: %s", SDL_GetError());
+        return false;
+    }
+    if (!s.up.submit()) LOG_WARN("Model upload failed: %s", SDL_GetError());
+    steps_.reset();
+    return true;
+}
+
+void GpuModel::flush() {
+    if (steps_ && steps_->up.staged_bytes() && !steps_->up.submit()) LOG_WARN("Model upload failed: %s", SDL_GetError());
+}
+
 void GpuModel::upload(const std::vector<scene::Vertex>& vertices, const std::vector<u32>& indices,
                       const std::vector<scene::Texture>& textures) {
     Uploader up(device_, ctx_->compressed_format());
@@ -304,6 +394,7 @@ void GpuModel::index_nodes() {
 }
 
 GpuModel::~GpuModel() {
+    flush(); // (the textures it has made may be shared already)
     if (staging_) SDL_ReleaseGPUTransferBuffer(device_, staging_);
     if (vertices_) SDL_ReleaseGPUBuffer(device_, vertices_);
     if (indices_) SDL_ReleaseGPUBuffer(device_, indices_);
