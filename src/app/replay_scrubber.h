@@ -5,11 +5,9 @@
 // Game independent: each game maps its pad (ReplayScrubPad), names its buttons in the prompts (ReplayScrubPrompts), owns
 // what pausing means and gives the seek's host (KeyframeSeekHost over its keyframes, or its own).
 //
-// Options a game sets:
-// - quiet_seeks: a seek's progress shows only once it has run a moment (ReplaySeek::show_progress); until then the line's
-//   playhead stands at the seek's target, so a seek that lands within a frame or two never flashes it.
-// - hold_picture: the picture held while a seek runs (the last one before it, frozen: picture_held, take_freeze), not the
-//   frames the seek passes through.
+// A seek's progress shows only once it has run a moment (ReplaySeek::show_progress); until then the line's playhead stands
+// at the seek's target, so a seek that lands within a frame or two never flashes it. While a seek runs the picture is held:
+// the last one before it, frozen (picture_held, take_freeze), not the frames the seek passes through.
 
 #include "app/replay_timeline.h"
 #include "app/ui.h"
@@ -33,8 +31,6 @@ struct ReplayScrubPrompts {
 class ReplayScrubber {
 public:
     struct Options {
-        bool quiet_seeks = false;
-        bool hold_picture = false;
         bool short_labels = false; // ReplayTimelineView::short_labels
     };
     void set_options(const Options& o) { options_ = o; }
@@ -67,9 +63,9 @@ public:
     race::ReplaySeek::Result run(Host& host, double budget_s = race::ReplaySeek::kDefaultBudget) {
         return seek_.run(host, budget_s);
     }
-    // hold_picture: the picture is held (frozen) now; take_freeze is true once, at the frame a seek starts (that frame's draw
+    // The picture is held (frozen) now; take_freeze is true once, at the first frame drawn while a seek runs (that frame's draw
     // keeps the last picture to hold).
-    bool picture_held() const { return options_.hold_picture && seek_.active(); }
+    bool picture_held() const { return seek_.active(); }
     bool take_freeze();
 
     // The line as it stands: the replay at `shown` of `total` frames at `hz`, and the pad's prompts for its state.

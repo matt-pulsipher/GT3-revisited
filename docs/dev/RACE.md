@@ -1219,11 +1219,10 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
   - Shared by the games (`app/replay_scrubber.*`): the transport, the pad's scrub controls (a jump back is 10 s, a jump
     on 5 s: `ReplayTransport::kBackJumpTicks`, `kFwdJumpTicks`), the pointer on the timeline and its buttons, the
     prompts' line from each game's button names, the `scrub=` preset and the seek in flight. Each game maps its pad,
-    owns pausing and gives its keyframes. Two options a game may set: `quiet_seeks` (a seek's progress shows only once
-    it has run 0.25 s, the playhead at the target until then, so seeks that land within a frame or two never flash
-    it) and `hold_picture` (the last picture before a seek held while it runs, through the dissolve's frozen picture,
-    instead of the frames it passes through). GT3 sets neither: its line shows a seek at once and its picture follows
-    the seek's frames, the camera snapped onto them.
+    owns pausing and gives its keyframes. A seek's progress shows only once it has run 0.25 s (the playhead at the
+    target until then, so seeks that land within a frame or two never flash it), and the last picture before a seek
+    is held while it runs (the dissolve's frozen picture at full weight: `picture_held`, `take_freeze`) instead of the
+    frames it passes through.
 - **Demonstration**: the disc's demonstration runs (`demo/<event>`, 48 licence tests then 10
   arcade time trials, the original's order, names and info) on the same page; one plays as its
   licence test / time trial driven by the demo's inputs, TV cameras (the REPLAY OPTIONS view

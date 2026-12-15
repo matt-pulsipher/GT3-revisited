@@ -126,7 +126,7 @@ ReplayTimelineView ReplayScrubber::view(u32 shown, u32 total, double hz, const R
     v.paused = transport_.paused();
     if (!transport_.normal_speed()) v.speed = transport_.speed_label();
     v.seek_target = seek_.target();
-    if (seek_.active() && options_.quiet_seeks && !seek_.show_progress()) v.frame = std::min(seek_.target(), total); // (where it lands)
+    if (seek_.active() && !seek_.show_progress()) v.frame = std::min(seek_.target(), total); // (where it lands)
     else {
         v.seeking = seek_.active();
         v.seek_progress = seek_.progress(v.frame);

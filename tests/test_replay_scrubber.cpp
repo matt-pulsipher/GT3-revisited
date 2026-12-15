@@ -65,16 +65,13 @@ TEST(replay_scrubber_prompts) {
 TEST(replay_scrubber_quiet_seek) {
     ReplayScrubber s;
     ReplayScrubPrompts p;
-    // Without quiet_seeks the line shows a seek at once.
+    // No seek: nothing held.
+    CHECK(!s.picture_held() && !s.take_freeze());
+    // The playhead at the target and no progress until the seek has run a moment; the picture held, frozen once.
+    s.set_options({true});
     s.request(500, 1000);
     ReplayTimelineView v = s.view(100, 1000, 60.0, p);
-    CHECK(v.seeking && v.frame == 100 && v.seek_target == 500);
-    CHECK(!s.picture_held() && !s.take_freeze());
-    // With them: the playhead at the target and no progress until the seek has run a moment; the picture held, frozen once.
-    s.set_options({true, true, true});
-    s.seek().cancel();
-    s.request(500, 1000);
-    v = s.view(100, 1000, 60.0, p);
+    CHECK(v.seek_target == 500);
     CHECK(!v.seeking && v.frame == 500 && v.short_labels);
     CHECK(s.picture_held() && s.take_freeze() && !s.take_freeze());
     std::this_thread::sleep_for(std::chrono::duration<double>(race::ReplaySeek::kShowAfter + 0.05));
