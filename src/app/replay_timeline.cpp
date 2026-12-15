@@ -20,8 +20,8 @@ void ReplayTimeline::draw(Ui& ui, const ReplayTimelineView& v) {
     const UiRect& safe = ui.safe();
     const float pad = 10.0f;
     const float pw = std::floor(std::min(safe.w - 16.0f, touch_ ? 520.0f : 380.0f));
-    const float track_row = touch_ ? 28.0f : 14.0f; // (a finger's room on a touch screen)
-    const float bottom_row = touch_ ? 34.0f : 12.0f;
+    const float track_row = touch_ ? 32.0f : 14.0f; // (a finger's room on a touch screen: about 6 mm on a phone)
+    const float bottom_row = touch_ ? 40.0f : 12.0f; // (buttons about 7.5 mm tall on a phone)
     const float ph = 6.0f + Ui::kChar + 4.0f + track_row + 4.0f + bottom_row + 6.0f;
     const float px = std::floor(safe.x + (safe.w - pw) / 2.0f);
     const float py = std::floor(safe.bottom() - ph - 8.0f);
