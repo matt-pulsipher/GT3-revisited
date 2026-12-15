@@ -87,8 +87,13 @@ namespace {
 // rebuilt (frame parity `parity`: its row k is frame line 2k + parity), `m1`/`p1` the fields
 // just before and after it (the other parity), `m2`/`p2` the ones two fields away (the same
 // parity). Writes 2 * rows frame lines to `out`.
+// `keep_still_weave`: a missing line's sample of the frame's own other field (p1 for the first
+// field, m1 for the second) is kept where it lies within kWeaveTolerance of the field's lines
+// around it (no combing), as a progressive picture's lines do.
+constexpr int kWeaveTolerance = 8;
+
 void deinterlace_plane(const u8* m2, const u8* m1, const u8* f0, const u8* p1, const u8* p2, int w, int rows,
-                       int parity, u8* out) {
+                       int parity, bool keep_still_weave, u8* out) {
     auto row = [&](const u8* field, int k) { return field + size_t(std::clamp(k, 0, rows - 1)) * size_t(w); };
     for (int r = 0; r < 2 * rows; ++r) {
         u8* o = out + size_t(r) * size_t(w);
@@ -117,21 +122,28 @@ void deinterlace_plane(const u8* m2, const u8* m1, const u8* f0, const u8* p1, c
             const int lo = std::min({d - e, d - c, std::max(b - c, f - e)});
             if (!edge) diff = std::max({diff, lo, -hi});
             const int spatial = (c + e) >> 1;
+            if (keep_still_weave && !edge) {
+                const int own = parity == 0 ? P1[x] : M1[x];
+                if (own >= std::min(c, e) - kWeaveTolerance && own <= std::max(c, e) + kWeaveTolerance) {
+                    o[x] = u8(own);
+                    continue;
+                }
+            }
             o[x] = u8(std::clamp(spatial, d - diff, d + diff));
         }
     }
 }
 
 void deinterlace_planes(const std::vector<u8>& prev, const std::vector<u8>& cur, const std::vector<u8>& next,
-                        int w, int h, std::vector<u8>& out) {
+                        int w, int h, bool keep, std::vector<u8>& out) {
     const int rows = h / 2;
     const size_t half = size_t(rows) * size_t(w);
     out.resize(size_t(2 * h) * size_t(w));
     const u8 *pt = prev.data(), *pb = prev.data() + half, *ct = cur.data(), *cb = cur.data() + half,
              *nt = next.data(), *nb = next.data() + half;
     // Fields in time order: prev top, prev bottom, cur top, cur bottom, next top, next bottom.
-    deinterlace_plane(pt, pb, ct, cb, nt, w, rows, 0, out.data());
-    deinterlace_plane(pb, ct, cb, nt, nb, w, rows, 1, out.data() + size_t(h) * size_t(w));
+    deinterlace_plane(pt, pb, ct, cb, nt, w, rows, 0, keep, out.data());
+    deinterlace_plane(pb, ct, cb, nt, nb, w, rows, 1, keep, out.data() + size_t(h) * size_t(w));
 }
 
 } // namespace
@@ -212,13 +224,13 @@ bool can_deinterlace(const Frame& f) {
            f.u.size() == size_t(f.chroma_width()) * size_t(f.chroma_height()) && f.v.size() == f.u.size();
 }
 
-void deinterlace_fields(const Frame& prev, const Frame& cur, const Frame& next, Frame& out) {
+void deinterlace_fields(const Frame& prev, const Frame& cur, const Frame& next, Frame& out, bool keep_still_weave) {
     auto same = [&](const Frame& o) { return o.width == cur.width && o.height == cur.height && can_deinterlace(o); };
     const Frame& p = same(prev) ? prev : cur;
     const Frame& n = same(next) ? next : cur;
-    deinterlace_planes(p.y, cur.y, n.y, cur.width, cur.height, out.y);
-    deinterlace_planes(p.u, cur.u, n.u, cur.chroma_width(), cur.chroma_height(), out.u);
-    deinterlace_planes(p.v, cur.v, n.v, cur.chroma_width(), cur.chroma_height(), out.v);
+    deinterlace_planes(p.y, cur.y, n.y, cur.width, cur.height, keep_still_weave, out.y);
+    deinterlace_planes(p.u, cur.u, n.u, cur.chroma_width(), cur.chroma_height(), keep_still_weave, out.u);
+    deinterlace_planes(p.v, cur.v, n.v, cur.chroma_width(), cur.chroma_height(), keep_still_weave, out.v);
     out.width = cur.width;
     out.height = cur.height * 2;
     out.pts = cur.pts;

@@ -70,7 +70,14 @@ private:
 // frames around it (pass `cur` itself at the ends of a movie). `out` gets
 // the two pictures stacked: rows [0, H) the first field's, [H, 2H) the
 // second's, each the full frame size (chroma likewise).
-void deinterlace_fields(const Frame& prev, const Frame& cur, const Frame& next, Frame& out);
+//
+// `keep_still_weave`, for woven movies (unweave_fields): a woven frame may hold a progressive
+// picture, both fields of one moment, which an interlaced TV shows whole. A missing line keeps
+// the frame's own other field where that does not comb with the field's lines above and below
+// it, so such pictures stay whole and sharp (30 a second) while combing parts, fields of a moving
+// picture, are rebuilt as above (60 a second).
+void deinterlace_fields(const Frame& prev, const Frame& cur, const Frame& next, Frame& out,
+                        bool keep_still_weave = false);
 bool can_deinterlace(const Frame& f);
 
 

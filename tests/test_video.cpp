@@ -1486,6 +1486,35 @@ TEST(video_unweave_fields) {
         CHECK(out.y[size_t(h + y + 1) * w + 9] == 220 && out.y[size_t(h + y + 1) * w + 4] == 20);
     }
 
+    // The same, keeping the frame's own weave where it does not comb: the still part as before,
+    // the combing bar still taken apart.
+    deinterlace_fields(pa, pb, pc, out, true);
+    for (int y = h / 2 + 2; y < h - 1; y += 2) {
+        CHECK(out.y[size_t(y + 1) * w + 4] != 20 || out.y[size_t(y) * w + 4] == 220);
+        CHECK(out.y[size_t(y) * w + 4] == 220 && out.y[size_t(h + y + 1) * w + 9] == 220);
+    }
+    // A progressive picture in a woven movie (both fields one moment) that moves from frame to
+    // frame: kept whole and sharp for both fields; without the option its moving lines are
+    // rebuilt from the field's own (softer).
+    auto ramp = [&](int shift) {
+        return make_frame(w, h, [=](int x, int y) { return 16 + y * y / 2 + 4 * ((x + shift) % 16); },
+                          [](int x, int y) { return 60 + 9 * y + x % 3; });
+    };
+    const Frame r0 = ramp(0), r1 = ramp(5), r2 = ramp(10);
+    Frame q0, q1, q2;
+    unweave_fields(r0, q0);
+    unweave_fields(r1, q1);
+    unweave_fields(r2, q2);
+    deinterlace_fields(q0, q1, q2, out, true);
+    int whole_off = 0, soft_off = 0;
+    for (int field = 0; field < 2; ++field)
+        for (int y = 1; y < h - 1; ++y)
+            for (int x = 0; x < w; ++x) whole_off += std::abs(out.y[size_t(field * h + y) * w + x] - r1.y[size_t(y) * w + x]) > 8;
+    deinterlace_fields(q0, q1, q2, out);
+    for (int y = 1; y < h - 1; ++y)
+        for (int x = 0; x < w; ++x) soft_off += out.y[size_t(y) * w + x] != r1.y[size_t(y) * w + x];
+    CHECK(whole_off == 0 && soft_off > 0);
+
     Frame odd = make_frame(w, 30, [](int, int) { return 0; }, [](int, int) { return 0; }), copy;
     unweave_fields(odd, copy);
     CHECK(copy.y == odd.y && copy.height == 30); // fields of an odd number of chroma lines: as it is

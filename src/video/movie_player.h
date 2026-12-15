@@ -85,7 +85,8 @@ public:
     void set_audio_device(SDL_AudioDeviceID device) { device_ = device; }
     // How the movies' frames hold their pictures (field_layout.h), from the next start. Auto (the
     // default) finds it from the first pictures; a Woven movie's fields are separated and shown one
-    // after the other like a field-split movie's.
+    // after the other like a field-split movie's, its frames that hold a progressive picture
+    // whole (deinterlace_fields' keep_still_weave).
     void set_field_layout(FieldLayout layout) { layout_mode_ = layout; }
     // Pictures per second, from the next start: frame k is shown at k / fps seconds instead of at
     // its timestamp. 0 (the default): the timestamps.

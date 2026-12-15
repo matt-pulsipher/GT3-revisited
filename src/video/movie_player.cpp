@@ -194,7 +194,8 @@ Frame MoviePlayer::take_free() {
 
 void MoviePlayer::emit(const Frame& prev, const Frame& cur, const Frame& next, u64 t0) {
     Frame out = take_free();
-    if (field_split_ && can_deinterlace(cur)) deinterlace_fields(prev.width > 0 ? prev : cur, cur, next, out);
+    if (field_split_ && can_deinterlace(cur))
+        deinterlace_fields(prev.width > 0 ? prev : cur, cur, next, out, layout_mode_ == FieldLayout::Woven);
     else out = cur;
     double ms = double(SDL_GetTicksNS() - t0) / 1e6;
     double t = frame_time(out);
