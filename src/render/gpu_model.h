@@ -102,12 +102,20 @@ public:
     };
     // Any thread: of `ctx` only its settings are read (compressed_format()). `wireframe`: as the constructor's.
     static Prepared prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe = false);
-    // `in_steps`: nothing sent yet; step() sends it a piece at a time (the buffers, then a texture a step: creating a
-    // texture costs a submit of its own on Vulkan, a millisecond or more on a phone), and the model is drawn only once
-    // step() has said it is done. Otherwise it is all sent here.
+    // The same for textures made in block format `format` (GpuContext::compressed_format()).
+    static Prepared prepare(BlockFormat format, const scene::Model& model, bool wireframe = false);
+    // On the thread that draws: the buffers and textures are made and filled here (or by step()) even with a
+    // DeferredUploads installed. `in_steps`: nothing sent yet; step() sends it a piece at a time (the buffers, then a
+    // texture a step: creating a texture costs a submit of its own on Vulkan, a millisecond or more on a phone), and the
+    // model is drawn only once step() has said it is done. Otherwise it is all sent here.
     GpuModel(GpuContext& ctx, Prepared prepared, bool in_steps = false);
-    // One piece of an `in_steps` model's upload; true once it is all sent (and for any other model).
+    // One piece of an `in_steps` model's upload; true once it is all sent (and for any other model). The copies of the
+    // pieces are submitted a quarter MB at a time: the caller flush()es after its last step() of a frame.
     bool step();
+    // Submits the copies an `in_steps` upload has staged so far. A texture is shared from the step that creates it
+    // (GpuContext::acquire_prepared), so another model may draw it this frame: its texels must be on their way first.
+    // Destroying a model part way through its upload flushes it too.
+    void flush();
 
     const std::vector<MeshInfo>& meshes() const { return meshes_; }
     // The meshes of GTM1 node `node` (MeshInfo::node) as indices into meshes(), in model order

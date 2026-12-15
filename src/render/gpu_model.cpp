@@ -168,6 +168,10 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
 }
 
 GpuModel::Prepared GpuModel::prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe) {
+    return prepare(ctx.compressed_format(), model, wireframe);
+}
+
+GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& model, bool wireframe) {
     Prepared p;
     assemble(model.meshes, model.textures.size(), wireframe, p.vertices, p.indices, p.meshes);
     bool fits16 = !p.indices.empty();
@@ -181,7 +185,6 @@ GpuModel::Prepared GpuModel::prepare(const GpuContext& ctx, const scene::Model& 
     }
     p.textures = model.textures;
     p.levels.resize(model.textures.size());
-    const BlockFormat format = ctx.compressed_format();
     for (size_t k = 0; k < model.textures.size(); ++k) {
         const scene::Texture& t = model.textures[k];
         if (!t.width || !t.height || t.rgba.size() < size_t(t.width) * t.height) continue;
@@ -248,6 +251,10 @@ bool GpuModel::step() {
     if (!s.up.submit()) LOG_WARN("Model upload failed: %s", SDL_GetError());
     steps_.reset();
     return true;
+}
+
+void GpuModel::flush() {
+    if (steps_ && steps_->up.staged_bytes() && !steps_->up.submit()) LOG_WARN("Model upload failed: %s", SDL_GetError());
 }
 
 void GpuModel::upload(const std::vector<scene::Vertex>& vertices, const std::vector<u32>& indices,
@@ -387,6 +394,7 @@ void GpuModel::index_nodes() {
 }
 
 GpuModel::~GpuModel() {
+    flush(); // (the textures it has made may be shared already)
     if (staging_) SDL_ReleaseGPUTransferBuffer(device_, staging_);
     if (vertices_) SDL_ReleaseGPUBuffer(device_, vertices_);
     if (indices_) SDL_ReleaseGPUBuffer(device_, indices_);

@@ -57,6 +57,49 @@ TEST(render_half_size_averages_each_block) {
     CHECK(h.size() == 2 && h[0] == 0x00000080u && h[1] == 0x00000020u);
 }
 
+TEST(render_prepared_model_levels_and_indices) {
+    // GpuModel::prepare off the drawing thread: 16-bit indices when every mesh fits, each texture's mip levels made
+    // ahead (level 0 the picture's own texels), compressed blocks for every level of a large opaque picture, and
+    // nothing for a texture without texels.
+    scene::Model m;
+    scene::Mesh mesh;
+    mesh.vertices.resize(3);
+    mesh.indices = {0, 1, 2};
+    mesh.primitives.push_back({0, 3, 0});
+    m.meshes.push_back(mesh);
+    scene::Texture small;
+    small.width = 32, small.height = 16;
+    std::vector<u32> texels(32 * 16);
+    for (size_t i = 0; i < texels.size(); ++i) texels[i] = 0xFF000000u | u32(i * 2654435761u >> 8);
+    small.rgba = texels;
+    scene::Texture big;
+    big.width = big.height = 512;
+    big.rgba = scene::Texels(size_t(512) * 512, 0xFF336699u);
+    scene::Texture empty; // no texels
+    empty.width = empty.height = 8;
+    m.textures = {small, big, empty};
+
+    GpuModel::Prepared p = GpuModel::prepare(BlockFormat::BC7, m);
+    CHECK(p.index16 && p.indices.empty() && p.indices16 == std::vector<u16>({0, 1, 2}));
+    CHECK(p.vertices.size() == 3 && p.meshes.size() == 1 && p.textures.size() == 3 && p.levels.size() == 3);
+    const PreparedTexture& a = p.levels[0];
+    CHECK(a.width == 32 && a.height == 16 && !a.compressed && a.made_for == BlockFormat::BC7);
+    CHECK(a.texels.size() + 1 == mip_levels(32, 16) && a.blocks.empty());
+    CHECK(a.texels[0] == half_size(texels.data(), 32, 16));
+    CHECK(a.texels.back().size() == 1);
+    const PreparedTexture& b = p.levels[1];
+    CHECK(b.compressed && b.blocks.size() == mip_levels(512, 512) && b.texels.empty());
+    CHECK(b.blocks[0].size() == size_t(512 / 4) * (512 / 4) * 16);
+    CHECK(p.levels[2].width == 0);
+
+    // Without a block format nothing is compressed; a mesh past 65535 vertices takes 32-bit indices.
+    m.meshes[0].vertices.resize(70000);
+    m.meshes[0].indices = {0, 1, 69999};
+    p = GpuModel::prepare(BlockFormat::None, m);
+    CHECK(!p.index16 && p.indices16.empty() && p.indices == std::vector<u32>({0, 1, 69999}));
+    CHECK(!p.levels[1].compressed && p.levels[1].texels.size() + 1 == mip_levels(512, 512));
+}
+
 TEST(render_pending_gpu_work_waits_past_a_limit_until_a_frame) {
     PendingGpuWork w;
     for (u32 i = 1; i < PendingGpuWork::kMaxSubmits; ++i) CHECK(!w.add(1, 1024));
