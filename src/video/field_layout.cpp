@@ -25,6 +25,27 @@ double seam_ratio(const Frame& f) {
     return seam / std::max(around, 0.5);
 }
 
+double weave_ratio(const Frame& f, int y0, int y1) {
+    y0 = std::max(y0, 0);
+    y1 = std::min(y1, f.height);
+    if (y1 - y0 < 4 || f.y.empty()) return 0.0;
+    double near = 0, far = 0;
+    for (int y = y0; y + 2 < y1; ++y) {
+        const u8* a = &f.y[size_t(y) * f.width];
+        const u8* b = a + f.width;
+        const u8* c = b + f.width;
+        for (int x = 0; x < f.width; ++x) {
+            near += std::abs(int(a[x]) - int(b[x]));
+            far += std::abs(int(a[x]) - int(c[x]));
+        }
+    }
+    const double n = double(y1 - y0 - 2) * f.width;
+    near /= n;
+    far /= n;
+    if (near < 0.5 && far < 0.5) return 0.0;
+    return near / std::max(far, 0.25);
+}
+
 void FieldLayoutDetector::add(const Frame& f) {
     if (decided()) return;
     double r = seam_ratio(f);
@@ -91,6 +112,67 @@ void deinterlace_planes(const std::vector<u8>& prev, const std::vector<u8>& cur,
 }
 
 } // namespace
+
+void LayoutSurvey::add(const Frame& f) {
+    ++frames_;
+    if (f.pts >= 0) {
+        if (last_pts_ >= 0) ++steps_[f.pts - last_pts_];
+        last_pts_ = f.pts;
+    }
+    const double seam = seam_ratio(f);
+    const double weave = weave_ratio(f, 0, f.height);
+    if (seam == 0.0 && weave == 0.0) {
+        ++flat_;
+        return;
+    }
+    if (seam > FieldLayoutDetector::kSeamThreshold) ++seam_;
+    if (weave > kWeaveThreshold) ++combed_;
+    const double halves = std::max(weave_ratio(f, 0, f.height / 2), weave_ratio(f, f.height / 2, f.height));
+    if (halves > kWeaveThreshold) ++combed_halves_;
+}
+
+s64 LayoutSurvey::pts_step() const {
+    s64 best = 0;
+    u32 count = 0;
+    for (const auto& [step, n] : steps_)
+        if (n > count) best = step, count = n;
+    return best;
+}
+
+FieldLayout LayoutSurvey::layout() const {
+    const u32 n = measured();
+    if (n == 0) return FieldLayout::Auto;
+    if (seam_ * 2 > n) return FieldLayout::Stacked;
+    if (combed_ * 10 >= n) return FieldLayout::Woven;
+    return FieldLayout::Progressive;
+}
+
+namespace {
+void unweave_plane(const std::vector<u8>& in, int w, int h, std::vector<u8>& out) {
+    const size_t row = size_t(w), half = size_t(h / 2) * row;
+    out.resize(size_t(h) * row);
+    for (int k = 0; k < h / 2; ++k) {
+        std::memcpy(out.data() + size_t(k) * row, in.data() + size_t(2 * k) * row, row);
+        std::memcpy(out.data() + half + size_t(k) * row, in.data() + size_t(2 * k + 1) * row, row);
+    }
+}
+} // namespace
+
+void unweave_fields(const Frame& in, Frame& out) {
+    if (!can_deinterlace(in)) {
+        out = in;
+        return;
+    }
+    unweave_plane(in.y, in.width, in.height, out.y);
+    unweave_plane(in.u, in.chroma_width(), in.chroma_height(), out.u);
+    unweave_plane(in.v, in.chroma_width(), in.chroma_height(), out.v);
+    out.width = in.width;
+    out.height = in.height;
+    out.pts = in.pts;
+    out.type = in.type;
+    out.index = in.index;
+    out.fields_stacked = false;
+}
 
 bool can_deinterlace(const Frame& f) {
     return f.width > 0 && f.height >= 8 && f.height % 4 == 0 && f.y.size() == size_t(f.width) * size_t(f.height) &&

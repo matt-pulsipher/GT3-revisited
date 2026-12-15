@@ -2,6 +2,8 @@
 
 #include "video/mpeg2_decoder.h"
 
+#include <map>
+
 namespace gt3r::video {
 
 // Most GT3 movies are "field-split": each 640x448 MPEG frame holds the two
@@ -25,6 +27,13 @@ namespace gt3r::video {
 // openings) is skipped over: the smallest of the jumps row h/2-1 -> h/2,
 // h/2-1 -> h/2+1 and h/2-2 -> h/2 is used. Returns 0 for flat rows.
 double seam_ratio(const Frame& f);
+
+// How much the lines of rows [y0, y1) alternate: the mean difference of neighbouring rows
+// divided by that of rows two apart. A frame woven from two fields of a moving picture has its
+// neighbouring rows from different moments, so they differ more than the rows of one field
+// (ratio above 1, combing); in a progressive picture, or a still one, neighbouring rows are the
+// closer (below 1). Returns 0 for flat rows.
+double weave_ratio(const Frame& f, int y0, int y1);
 
 // Decides once per movie: majority of the first kVotes non-flat frames, by
 // seam_ratio() > kSeamThreshold. Until then, the majority so far.
@@ -56,5 +65,45 @@ private:
 // second's, each the full frame size (chroma likewise).
 void deinterlace_fields(const Frame& prev, const Frame& cur, const Frame& next, Frame& out);
 bool can_deinterlace(const Frame& f);
+
+
+// How a movie's frames hold its picture.
+enum class FieldLayout {
+    Auto,        // found from the pictures (FieldLayoutDetector): field-split or progressive
+    Stacked,     // field-split: the first field in the top half, the second in the bottom half
+    Woven,       // the two fields interleaved: the first on the even lines, the second on the odd
+    Progressive, // whole pictures, shown as they are
+};
+
+// What a movie's pictures show of its layout (gt3tool video-survey): every frame's seam and
+// weave measures, and the step between the timestamps of consecutive pictures.
+class LayoutSurvey {
+public:
+    // A whole frame whose rows alternate more than this (weave_ratio) is combed: two fields of a
+    // moving picture woven together.
+    static constexpr double kWeaveThreshold = 1.1;
+
+    void add(const Frame& f);
+    u32 frames() const { return frames_; }
+    u32 measured() const { return frames_ - flat_; } // non-flat frames
+    u32 seam_votes() const { return seam_; }         // seam_ratio above FieldLayoutDetector::kSeamThreshold
+    u32 combed() const { return combed_; }            // weave_ratio of the whole frame above kWeaveThreshold
+    u32 combed_halves() const { return combed_halves_; } // the same inside each half (a field-split frame's fields)
+    s64 pts_step() const;                             // the most common step (90 kHz), 0 without timestamps
+    // Field-split when most frames have a seam; else woven when at least a tenth are combed (a
+    // woven movie's still scenes are not); else progressive.
+    FieldLayout layout() const;
+
+private:
+    u32 frames_ = 0, flat_ = 0, seam_ = 0, combed_ = 0, combed_halves_ = 0;
+    s64 last_pts_ = -1;
+    std::map<s64, u32> steps_;
+};
+
+// A woven frame (first field on the even lines, second on the odd ones) as a field-split one,
+// for deinterlace_fields(). Luma and chroma lines alike: a 4:2:0 frame's chroma line k goes with
+// its luma lines 2k and 2k + 1, so a field's chroma comes from every other chroma line too.
+// A frame can_deinterlace() refuses is copied as it is.
+void unweave_fields(const Frame& in, Frame& out);
 
 } // namespace gt3r::video
