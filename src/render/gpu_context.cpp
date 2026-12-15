@@ -501,7 +501,9 @@ void GpuContext::set_anisotropy(int level) {
 }
 
 void GpuContext::set_render_scale(float s) {
+    const float was = render_scale_;
     render_scale_ = std::isfinite(s) ? std::clamp(s, 0.5f, platform::kMaxRenderScale) : 1.0f;
+    if (render_scale_ != was) flight_recorder::record("gpu", "scale %d%%", int(std::lround(render_scale_ * 100)));
 }
 
 void GpuContext::set_render_ceiling(float s) {

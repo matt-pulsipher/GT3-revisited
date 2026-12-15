@@ -1,9 +1,11 @@
 #pragma once
 
 // Crash flight recorder: a fixed-size ring buffer of the last kCapacity high-level events
-// (screen changes, disc open and close, race and replay starts, GPU scale and MSAA changes,
-// audio output switches, the app going to the background and coming back), which a crash
-// handler writes to the log as "Recent events:".
+// (screen changes, by the screens' class names: base/screen_stack.h; disc open and close; a
+// race's load with its kind, course and car, its start and end; replay starts; the 3D view's
+// render scale, MSAA, the audio output; a lost GPU; the app going to the background and coming
+// back), which a crash handler writes to the log as "Recent events:". Nothing is recorded per
+// frame.
 //
 // Writers take a small atomic spin lock and allocate nothing. The crash dump takes no lock,
 // allocates nothing, uses no stdio and keeps its working memory out of the stack (a stack

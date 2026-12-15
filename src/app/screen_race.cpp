@@ -21,6 +21,7 @@
 
 #include "app/screen_race_impl.h"
 #include "game/data/mod_event_def.h"
+#include "base/flight_recorder.h"
 #include "base/frame_clock.h"
 #include "game/gt_catalog.h"
 #include "game/language_rules.h"
@@ -128,6 +129,11 @@ void RaceScreen::update(App& app, double dt) {
         begin_pending_ = false;
         begin(app);
         return;
+    }
+    // The run's end (a finish, a licence result, a failed run), once a run: a recent event.
+    if (finished_ && !end_recorded_ && !replaying_) {
+        end_recorded_ = true;
+        flight_recorder::record("race", "end, place %d", finish_position_);
     }
     if (launch_failed_) { // the message, then back to the menus with any button or a tap
         if (launch_failed_tap_) {
