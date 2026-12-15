@@ -93,6 +93,12 @@ struct FragmentUniforms {
     float uv_region[4];   // scene::Primitive::uv_region (the model's textures; zero: none)
     float picture[4];     // DrawOptions::picture_scale: the colour c leaves as c + c x - y (0, 0: as it is)
 };
+struct FastFragmentUniforms {
+    float params[4];    // x: alpha ref (<0 off, >=2 inverted), y: unlit, z: guard_band
+    float fog_color[4]; // rgb: fog colour, w: fog enabled
+    float picture[4];   // xy: picture scale, z: sampler anisotropy (FAST_UVR)
+    float uv_region[4]; // FAST_UVR only (first 48 bytes pushed for FAST, all 64 for FAST_UVR)
+};
 
 // Frustum planes of `vp` (clip depth 0..w, far..near): w+x, w-x, w+y, w-y, z, w-z, normalised.
 void frustum_planes(const Mat4& vp, float planes[6][4]) {
@@ -1325,6 +1331,7 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     if (far_w > 0 && eye_depth(view, c) - r > far_w) continue;
                 }
                 const u32 tri_first = u32(tris.size());
+                bool had_outside = false;
                 const size_t base = size_t(mesh.index_offset) + p.first_index;
                 const u32 clip_sz = u32(clip.size());
                 for (u32 t = 0; t + 2 < p.index_count && base + t + 2 < g->indices.size(); t += 3) {
@@ -1335,6 +1342,7 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     const u8 o0 = outside[a0], o1 = outside[a1], o2 = outside[a2];
                     if (((o0 | o1 | o2) & 0x40) == 0) continue; // (all inside the guard band: drawn whole)
                     if ((o0 & o1 & o2 & 0x3F) != 0) continue;   // (all beyond one plane: not seen)
+                    had_outside = true;
                     // Clipped in the order of their positions (clip_order), the same for every pass
                     // that lists this triangle; the stored order is a rotation of it (even) or not.
                     const float* const pos[3] = {g->vertices[first + abc[0]].pos, g->vertices[first + abc[1]].pos,
@@ -1368,7 +1376,8 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                         tris.insert(tris.end(), {at + u32(i), at + u32(i) + j, at + u32(i) + 3 - j});
                     }
                 }
-                if (tris.size() > tri_first) clipped_[{&item, &mesh, pi}] = {tri_first, u32(tris.size()) - tri_first};
+                if (had_outside || tris.size() > tri_first)
+                    clipped_[{&item, &mesh, pi}] = {tri_first, u32(tris.size()) - tri_first};
             }
         });
     }
@@ -2293,16 +2302,23 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         return true;
     };
     SDL_GPUTextureSamplerBinding bound_sbs[3]{};
-    bool sbs_bound = false;
+    int sbs_bound_count = 0; // 0 = unbound, 1 = 1-sampler fast pipeline, 3 = 3-sampler pipeline
     auto bind_samplers = [&](const SDL_GPUTextureSamplerBinding (&sbs)[3]) {
-        bool same = sbs_bound;
+        bool same = sbs_bound_count == 3;
         for (int i = 0; i < 3 && same; ++i)
             same = sbs[i].texture == bound_sbs[i].texture && sbs[i].sampler == bound_sbs[i].sampler;
         if (same) return;
         flush();
         SDL_BindGPUFragmentSamplers(pass, 0, sbs, 3);
         std::copy(std::begin(sbs), std::end(sbs), bound_sbs);
-        sbs_bound = true;
+        sbs_bound_count = 3;
+    };
+    auto bind_sampler0 = [&](const SDL_GPUTextureSamplerBinding& sb) {
+        if (sbs_bound_count == 1 && sb.texture == bound_sbs[0].texture && sb.sampler == bound_sbs[0].sampler) return;
+        flush();
+        SDL_BindGPUFragmentSamplers(pass, 0, &sb, 1);
+        bound_sbs[0] = sb;
+        sbs_bound_count = 1;
     };
     VertexLighting pushed_vl{};
     bool vl_pushed = false;
@@ -2313,16 +2329,31 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         pushed_vl = vl, vl_pushed = true;
     };
     FragmentUniforms pushed_fu{};
-    bool fu_pushed = false;
+    FastFragmentUniforms pushed_ffu{};
+    int fu_kind = 0; // 0 = none, 1 = fast48, 2 = fast64, 3 = full
     auto push_fragment = [&](const FragmentUniforms& u) {
-        if (fu_pushed && std::memcmp(&u, &pushed_fu, sizeof(u)) == 0) return;
+        if (fu_kind == 3 && std::memcmp(&u, &pushed_fu, sizeof(u)) == 0) return;
         flush();
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
-        pushed_fu = u, fu_pushed = true;
+        pushed_fu = u, fu_kind = 3;
+    };
+    auto push_fast_fragment = [&](const FastFragmentUniforms& u, bool with_uvr) {
+        const int kind = with_uvr ? 2 : 1;
+        const size_t sz = with_uvr ? 64 : 48;
+        if (fu_kind == kind && std::memcmp(&u, &pushed_ffu, sz) == 0) return;
+        flush();
+        SDL_PushGPUFragmentUniformData(cmd, 0, &u, u32(sz));
+        std::memcpy(&pushed_ffu, &u, sz);
+        fu_kind = kind;
     };
     const GpuModel* bound_model = nullptr;
     const Visible* pushed = nullptr;
     bool pushed_lines = false;
+    VertexUniforms pushed_vu{};
+    bool vu_pushed = false;
+    Mat4 cached_world{};
+    Mat4 cached_nm{};
+    bool cached_world_valid = false;
     auto use_mesh = [&](const Visible& v, bool lines) {
         const GpuModel* model = v.item->model;
         if (model != bound_model) {
@@ -2334,8 +2365,17 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             bound_model = model;
         }
         if (pushed == &v && pushed_lines == lines) return;
-        Mat4 mvp = (lines ? line_view_proj : view_proj) * v.world;
-        Mat4 nm = normal_matrix_3x3(v.world);
+        const bool is_id = mat4_is_id(v.world);
+        Mat4 mvp = is_id ? (lines ? line_view_proj : view_proj) : ((lines ? line_view_proj : view_proj) * v.world);
+        Mat4 nm;
+        if (is_id) {
+            nm = Mat4::identity();
+        } else if (cached_world_valid && std::memcmp(v.world.m.data(), cached_world.m.data(), sizeof(v.world.m)) == 0) {
+            nm = cached_nm;
+        } else {
+            nm = normal_matrix_3x3(v.world);
+            cached_world = v.world, cached_nm = nm, cached_world_valid = true;
+        }
         VertexUniforms vu{};
         std::copy(mvp.m.begin(), mvp.m.end(), vu.mvp);
         std::copy(v.world.m.begin(), v.world.m.end(), vu.model);
@@ -2353,8 +2393,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         if (guard_on_ && v.item->guard_band && !lines)
             vu.fog[3] = opt.guard_near / clip_scale(*v.item);
         if (!lines) vu.far_clip[0] = item_far(*v.item, opt); // (GT3's far plane)
-        flush();
-        SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
+        if (!vu_pushed || std::memcmp(&vu, &pushed_vu, sizeof(vu)) != 0) {
+            flush();
+            SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
+            pushed_vu = vu, vu_pushed = true;
+        }
         pushed = &v;
         pushed_lines = lines;
     };
@@ -2485,30 +2528,80 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             if (osp_pass_ == 1) key.blend = BlendMode::Opaque; // (no colour written: one pipeline whatever the blend)
             key.offscreen = u8(osp_pass_);
         }
+        // WetRoad stencil masking (1: alpha-zero clear + clear bit 0, 2: mask sets bit 0, 3: composite tests bit 0 == 1).
+        if (v.item->wet_stencil && !osp_pass_ && !spin_mask && !opt.transmission && opt.clear[3] >= 1.0f) {
+            if (v.item->wet_stencil == 1 && key.alpha == AlphaWrite::Only) key.alpha_zero = true;
+            if (ctx_.stencil())
+                key.stencil = v.item->wet_stencil == 1 ? 1 : v.item->wet_stencil == 2 ? 2 : 6;
+        }
         // HDR draws use the full model.frag so PLAIN stays free of the HDR lamp-glow path (and dead varyings).
         if (hdr_active_ && !key.gs_filter) key.plain = false;
+        const size_t pi = size_t(&p - v.mesh->primitives.data());
+        const bool guard = guard_on_ && v.item->guard_band;
+        // Per-primitive clip check: if the mesh touched the guard band, upload_clipped already marked
+        // every primitive with any visible vertex outside the guard band in `clipped_`.
+        auto clip_it = clipped_.end();
+        bool prim_no_clip = v.no_clip;
+        if (!prim_no_clip && !key.clipped) {
+            if (guard && !v.item->late && v.item->model->geometry()) {
+                if (!clipped_.empty()) clip_it = clipped_.find({v.item, v.mesh, pi});
+                if (clip_it == clipped_.end()) prim_no_clip = true;
+            } else if (!guard && pi < v.mesh->primitive_spheres.size()) {
+                const float far = item_far(*v.item, opt);
+                if (far <= 0) {
+                    prim_no_clip = true;
+                } else if (clip_scale(*v.item) == 1.0f) {
+                    const GpuModel::MeshInfo::Sphere& ps = v.mesh->primitive_spheres[pi];
+                    const Vec3 c = v.world.transform_point(ps.center);
+                    const float w = view_proj.at(3, 0) * c.x + view_proj.at(3, 1) * c.y +
+                                    view_proj.at(3, 2) * c.z + view_proj.at(3, 3);
+                    if (w + ps.radius * v.scale < far) prim_no_clip = true;
+                }
+            }
+        }
+        const GpuModel* model = v.item->model;
+        const bool textured_p =
+            v.item->texture || (p.texture >= 0 && model->textures()[size_t(p.texture)].texture != nullptr);
+        const bool blended_p = key.blend != BlendMode::Opaque;
+        const bool vertex_env_p = v.item->sphere_map && (p.flags & scene::kEnvironmentMap) && textured_p && p.env_kind != 0;
+        // Opaque-texture alpha-test elision: when min_tex_alpha * min_vert_alpha is guaranteed above
+        // alpha_ref, the alpha test can never fail (restores Early-Z/LRZ and skips dead half==2 draws).
+        bool alpha_test_active = (p.flags & scene::kAlphaTest) != 0;
+        if (alpha_test_active && v.item->alpha >= 1.0f && !v.item->wheel_blur && !v.item->texture && !vertex_env_p &&
+            half != 6) {
+            const float aref = p.alpha_ref >= 0 ? p.alpha_ref : blended_p ? opt.blend_alpha_ref : opt.alpha_ref;
+            const u8 tex_min = (p.texture >= 0 && model->textures()[size_t(p.texture)].texture)
+                                   ? model->textures()[size_t(p.texture)].min_alpha
+                                   : u8(255);
+            const u8 vert_min = pi < v.mesh->primitive_min_alpha.size() ? v.mesh->primitive_min_alpha[pi] : u8(0);
+            const float min_a = (float(tex_min) * float(vert_min)) * (1.0f / 65025.0f);
+            if (min_a > aref + 0.004f) {
+                if (half == 2) return; // kAlphaFailBlend failing pass can never draw a pixel
+                alpha_test_active = false;
+            }
+        }
+        if (key.depth_only && !key.prepass && !key.clipped && !key.spin_copy && !key.half_samples &&
+            prim_no_clip && v.item->fade >= 1.0f && !alpha_test_active && half == 0)
+            key.no_discard = true;
         if (key.plain && !key.clipped && !key.fx && !key.gs_filter && !key.spin_copy && !key.half_samples &&
             !key.depth_only && !key.depth_reset && !hdr_active_ && key.alpha != AlphaWrite::Only && !key.alpha_fill &&
-            v.no_clip && v.item->fade >= 1.0f && !(p.flags & scene::kAlphaTest) && half == 0)
+            !key.alpha_zero && prim_no_clip && v.item->fade >= 1.0f && !alpha_test_active && half <= 1)
             key.no_discard = true;
         if (!key.depth_only && !key.depth_reset && !key.spin_copy && !key.half_samples && !key.fx && !key.gs_filter &&
-            !hdr_active_ && !key.alpha_fill) {
-            const bool textured_p =
-                v.item->texture || (p.texture >= 0 && v.item->model->textures()[size_t(p.texture)].texture != nullptr);
+            !hdr_active_ && !key.alpha_fill && !key.alpha_zero) {
             if (key.plain) {
-                const bool guard = guard_on_ && v.item->guard_band;
                 const bool has_uv_region = textured_p && !v.item->texture && !v.item->wheel_blur &&
                                            (p.uv_region[2] > p.uv_region[0] || p.uv_region[3] > p.uv_region[1]);
                 const bool is_sheen = p.material.valid && p.material.specular_local && !(p.flags & scene::kUnlit);
-                const bool blended_p = key.blend != BlendMode::Opaque;
                 const bool full_cut = (p.flags & (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll)) ==
                                           (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll) &&
                                       key.alpha == AlphaWrite::Write && !blended_p;
                 const bool force_a1 = ((opt.clear[3] < 1.0f && !cover_fa) || full_cut) && !blended_p;
                 const bool tint_id = v.item->alpha == 1.0f && v.item->tint == 1.0f;
-                if (guard && !has_uv_region && !is_sheen && !force_a1 && tint_id && !opt.quantize_rgb5 &&
-                    v.item->fade >= 1.0f && half <= 2)
+                if (!is_sheen && !force_a1 && tint_id && !opt.quantize_rgb5 && v.item->fade >= 1.0f && half <= 2) {
                     key.fast_plain = true;
+                    key.fast_uvr = has_uv_region;
+                }
             } else {
                 const bool env_add = (p.flags & scene::kAdditive) && (p.flags & scene::kEnvironmentMap);
                 const bool reflection = env_add && ((p.flags & scene::kUnlit) || !textured_p);
@@ -2519,7 +2612,20 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         if (!bind(key)) return;
         use_mesh(v, false);
-        const GpuModel* model = v.item->model;
+        // Zero-sampler, zero-UBO fast path (no_color_frag / alpha_zero_frag): skips all uniform/sampler work.
+        if (key.alpha_zero || key.prepass || (key.depth_only && key.no_discard)) {
+            const u32 first = v.mesh->index_offset + p.first_index;
+            const u32 instances = u32(std::max(v.copies, 1));
+            if (pending.count > 0 && pending.first + pending.count == first &&
+                pending.vertex_offset == v.mesh->vertex_offset && pending.instances == instances)
+                pending.count += p.index_count;
+            else {
+                flush();
+                pending = {first, p.index_count, v.mesh->vertex_offset, instances};
+            }
+            stats_.triangles += p.index_count / 3 * instances;
+            return;
+        }
         SDL_GPUTextureSamplerBinding sb{ctx_.white_texture(), ctx_.sampler(false, false)};
         bool textured = false;
         bool base_only = false; // (sampled without mips: GpuModel::TextureInfo::no_mips)
@@ -2534,6 +2640,134 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             textured = t.texture != nullptr;
             base_only = t.no_mips;
         }
+        // Hot fast_plain / fast_uvr path: 1 sampler + 48/64-byte UBO, skipping the 528-byte FragmentUniforms fill.
+        if (key.fast_plain) {
+            bind_sampler0(sb);
+            const bool unlit_p = (p.flags & scene::kUnlit) != 0;
+            const bool vertex_lit = p.material.valid && !unlit_p && !vertex_env_p;
+            const bool color_2x = (p.flags & scene::kVertexColor2x) != 0;
+            if (vertex_lit || vertex_env_p || color_2x || vl_on) {
+                VertexLighting vl{};
+                vl.vertex_color[0] = color_2x ? 1.0f : 0.0f;
+                if (vertex_env_p) {
+                    const float s = v.item->modelview_scale;
+                    for (int i = 0; i < 3; ++i) vl.eye_dir[i] = s * s * fu.camera_pos[i];
+                    vl.eye_dir[3] = p.env_kind == 3 ? 4.0f : 3.0f;
+                    for (int i = 0; i < 3; ++i) vl.env_c0[i] = p.env_c0[i], vl.env_c1[i] = p.env_c1[i];
+                    vl.env_c0[3] = p.env_alpha[0], vl.env_c1[3] = p.env_alpha[1];
+                    if (p.env_kind == 2) {
+                        for (int r = 0; r < 3; ++r)
+                            for (int i = 0; i < 3; ++i) vl.env_rows[r][i] = s * rview.at(r, i);
+                    } else {
+                        Vec3 d = p.env_point ? Vec3{p.env_point_pos[0] - fu.camera_pos[0], p.env_point_pos[1] - fu.camera_pos[1],
+                                                    p.env_point_pos[2] - fu.camera_pos[2]}
+                                             : Vec3{-rview.at(2, 0), -rview.at(2, 1), -rview.at(2, 2)};
+                        const float g = d.x + d.y + d.z > 0 ? 0.0f : 4.0f;
+                        const float phi = 0.78539816f * (g + 1.0f), c = std::cos(phi), sn = std::sin(phi);
+                        const float rows[3][3] = {{c, 0, -sn}, {0, 1, 0}, {sn, 0, c}};
+                        for (int r = 0; r < 3; ++r)
+                            for (int i = 0; i < 3; ++i) vl.env_rows[r][i] = rows[r][i];
+                        vl.env_pano[0] = 0.875f - (g + 1.0f) / 8.0f;
+                        vl.env_pano[1] = opt.panorama[0] / 6.0f;
+                        vl.env_pano[2] = 0.5f + opt.panorama[1];
+                    }
+                } else if (vertex_lit) {
+                    const scene::Material& mt = p.material;
+                    for (int i = 0; i < 3; ++i) vl.eye_dir[i] = rview.at(2, i);
+                    vl.eye_dir[3] = 1.0f;
+                    if (const ItemLights* il = v.item->lights) {
+                        for (int k = 0; k < 4; ++k) {
+                            const bool on = k < il->count;
+                            for (int i = 0; i < 3; ++i) {
+                                vl.light_dir[k][i] = on ? il->dir[k][i] : 0.0f;
+                                vl.light_diffuse[k][i] = on ? il->diffuse[k][i] * v.item->light_scale[1] : 0.0f;
+                                vl.light_specular[k][i] = on ? il->specular[k][i] * v.item->light_scale[2] : 0.0f;
+                            }
+                            if (k == 0 && !on) vl.light_dir[0][1] = 1.0f;
+                            vl.light_dir[k][3] = k == 0 ? 1.0f : (on ? 1.0f : 0.0f);
+                        }
+                        for (int i = 0; i < 3; ++i) vl.light_ambient[i] = il->ambient[i] * v.item->light_scale[0];
+                    } else {
+                        const float ls0 = v.item->light_scale[0], ls1 = v.item->light_scale[1], ls2 = v.item->light_scale[2];
+                        for (int i = 0; i < 3; ++i) {
+                            vl.light_ambient[i] = opt.light_ambient[i] * ls0;
+                            vl.light_dir[0][i] = def_light_dir[i];
+                            vl.light_diffuse[0][i] = opt.light_diffuse[i] * ls1;
+                            vl.light_specular[0][i] = opt.light_specular[i] * ls2;
+                        }
+                        vl.light_dir[0][3] = 1.0f;
+                        for (int k = 0; k < 3; ++k) {
+                            for (int i = 0; i < 3; ++i) {
+                                vl.light_dir[k + 1][i] = def_fill_dir[k][i];
+                                vl.light_diffuse[k + 1][i] = opt.fill_diffuse[k][i] * ls1;
+                                vl.light_specular[k + 1][i] = opt.fill_specular[k][i] * ls2;
+                            }
+                            vl.light_dir[k + 1][3] = def_fill_dir[k][3];
+                        }
+                    }
+                    for (int i = 0; i < 3; ++i) {
+                        vl.mat_ambient[i] = mt.ambient[i], vl.mat_diffuse[i] = mt.diffuse[i];
+                        vl.mat_specular[i] = mt.specular[i], vl.mat_emission[i] = mt.emission[i] + mt.lamp_emission[i] * v.item->lamp;
+                    }
+                    vl.mat_ambient[3] = 1.0f;
+                    vl.mat_diffuse[3] = mt.scale;
+                    vl.mat_emission[3] = textured ? 1.0f : 128.0f / 255.0f;
+                    const bool spec = mt.specular[0] > 0 || mt.specular[1] > 0 || mt.specular[2] > 0;
+                    vl.mat_specular[3] = !spec ? 0.0f : mt.shininess < 6 ? 4.0f : mt.shininess < 12 ? 8.0f : 16.0f;
+                }
+                push_lighting(vl);
+                vl_on = vertex_lit || vertex_env_p || color_2x;
+            }
+            FastFragmentUniforms ffu{};
+            ffu.params[0] = !alpha_test_active ? -1.0f
+                            : p.alpha_ref >= 0 ? p.alpha_ref
+                            : blended_p        ? opt.blend_alpha_ref
+                                               : opt.alpha_ref;
+            if (half == 2 && ffu.params[0] >= 0) ffu.params[0] += 2.0f;
+            ffu.params[1] = (unlit_p || vertex_env_p) ? 1.0f : 0.0f;
+            ffu.params[2] = guard ? 1.0f : 0.0f;
+            const bool fog_on = opt.fog && !background && !v.item->helper && !v.item->no_fog;
+            ffu.fog_color[3] = fog_on ? 1.0f : 0.0f;
+            if (fog_on)
+                for (int i = 0; i < 3; ++i) ffu.fog_color[i] = p.fog_own ? p.fog_rgb[i] : opt.fog_color[i];
+            const bool multiplied = !v.item->late && !spin_mask;
+            const int fix = opt.picture_scale != 1.0f && multiplied ? picture_fix(opt.picture_scale) : 128;
+            const int pre = multiplied ? std::clamp(v.item->pre_fix, 0, 255) : 128;
+            const bool adds = key.blend == BlendMode::Additive || key.blend == BlendMode::DestAlphaAdd;
+            picture_coefficients(pre, fix, adds, ffu.picture[0], ffu.picture[1]);
+            if (key.fast_uvr) {
+                ffu.picture[2] = base_only ? 0.0f : float(ctx_.sampler_anisotropy());
+                for (int i = 0; i < 4; ++i) ffu.uv_region[i] = p.uv_region[i];
+            }
+            push_fast_fragment(ffu, key.fast_uvr);
+            const u32 first = v.mesh->index_offset + p.first_index;
+            const u32 instances = u32(std::max(v.copies, 1));
+            if (pending.count > 0 && pending.first + pending.count == first &&
+                pending.vertex_offset == v.mesh->vertex_offset && pending.instances == instances)
+                pending.count += p.index_count;
+            else {
+                flush();
+                pending = {first, p.index_count, v.mesh->vertex_offset, instances};
+            }
+            stats_.triangles += p.index_count / 3 * instances;
+            if (!guard || clipped_.empty()) return;
+            const auto it = clip_it != clipped_.end() ? clip_it : clipped_.find({v.item, v.mesh, pi});
+            if (it == clipped_.end() || it->second.count == 0) return;
+            PipelineKey clip_key = key;
+            clip_key.clipped = true;
+            clip_key.no_discard = false;
+            clip_key.env_refl = false;
+            if (!bind(clip_key)) return;
+            flush();
+            SDL_GPUBufferBinding vb{clip_.vb, 0};
+            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            SDL_GPUBufferBinding ib{clip_.ib, 0};
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            bound_model = nullptr;
+            SDL_DrawGPUIndexedPrimitives(pass, it->second.count, 1, it->second.first, 0, 0);
+            ++stats_.draw_calls;
+            return;
+        }
         SDL_GPUTextureSamplerBinding sbs[3] = {sb, {env_tex, ctx_.sampler(true, true)}, sphere_sb};
         bind_samplers(sbs);
         bool blended_prim = key.blend != BlendMode::Opaque;
@@ -2545,10 +2779,10 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                                   (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll) &&
                               key.alpha == AlphaWrite::Write && !blended_prim;
         fu.grade2[3] = (((opt.clear[3] < 1.0f && !cover_fa) || full_cut) && !blended_prim) ? 1.0f : 0.0f;
-        fu.params[0] = !(p.flags & scene::kAlphaTest) ? -1.0f
-                       : p.alpha_ref >= 0                ? p.alpha_ref
-                       : blended_prim                    ? opt.blend_alpha_ref
-                                                         : opt.alpha_ref;
+        fu.params[0] = !alpha_test_active ? -1.0f
+                       : p.alpha_ref >= 0 ? p.alpha_ref
+                       : blended_prim     ? opt.blend_alpha_ref
+                                          : opt.alpha_ref;
         if (textured && v.item->wheel_blur && v.item->wheel_blur_alpha_ref >= 0 && (p.flags & scene::kAlphaTest) &&
             p.alpha_ref < 0)
             fu.params[0] = v.item->wheel_blur_alpha_ref;
@@ -2667,7 +2901,6 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         fu.tint[3] = std::max(v.item->alpha, 0.0f); // > 1 (blended items): the blend clamps
         fu.tint[0] = fu.tint[1] = fu.tint[2] = v.item->tint;
-        const bool guard = guard_on_ && v.item->guard_band;
         fu.output[1] = guard ? 1.0f : 0.0f; // model.vert sends the colour times w
         fu.output[2] = v.item->texture && v.item->gs_bilinear ? 1.0f : 0.0f;
         fu.output[3] = (p.flags & scene::kDestAlphaTest) && key.stencil != 3 ? 1.0f : 0.0f;
@@ -2806,17 +3039,22 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         std::copy(id.m.begin(), id.m.end(), vu.normal_mat);
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
         pushed = nullptr; // (the next mesh pushes its own)
+        vu_pushed = false;
         SDL_DrawGPUIndexedPrimitives(pass, 6, 1, 0, 0, 0);
         ++stats_.draw_calls;
     };
     auto draw_prim = [&](const Visible& v, const scene::Primitive& p, int half = 0) {
-        if (opt.frustum_cull && !v.item->background && !v.item->helper && v.copies == 0 &&
-            v.mesh->primitives.size() > 1) {
+        if (!v.item->background && !v.item->helper && v.copies == 0 && !v.mesh->primitive_spheres.empty()) {
             const size_t pi = size_t(&p - v.mesh->primitives.data());
             if (pi < v.mesh->primitive_spheres.size()) {
                 const GpuModel::MeshInfo::Sphere& ps = v.mesh->primitive_spheres[pi];
                 const Vec3 c = v.world.transform_point(ps.center);
-                if (sphere_outside_frustum(planes, c, ps.radius * v.scale)) return;
+                const float r = ps.radius * v.scale;
+                if (opt.frustum_cull && v.mesh->primitives.size() > 1 && sphere_outside_frustum(planes, c, r)) return;
+                if (guard_on_ && v.item->guard_band) {
+                    const float far_w = item_far(*v.item, opt);
+                    if (far_w > 0 && eye_depth(view, c) - r > far_w) return;
+                }
             }
         }
         // (Not in a picture over a transparent clear: its alpha is the coverage, scene::kFrameAlpha passes leave it. Not at
@@ -2886,6 +3124,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         std::copy(id.m.begin(), id.m.end(), vu.normal_mat);
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
         pushed = nullptr; // (the next mesh pushes its own)
+        vu_pushed = false;
         SDL_DrawGPUIndexedPrimitives(pass, 6, 1, 0, 0, 0);
         ++stats_.draw_calls;
     };

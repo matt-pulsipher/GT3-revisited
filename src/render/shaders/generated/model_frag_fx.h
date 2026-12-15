@@ -3017,7 +3017,7 @@ inline constexpr char model_frag_fx_msl[] =
     "\n"
     "using namespace metal;\n"
     "\n"
-    "template<typename T, size_t Num>\n"
+    "template<typename T, uint Num>\n"
     "struct spvUnsafeArray\n"
     "{\n"
     "    T elements[Num ? Num : 1];\n"

@@ -866,16 +866,21 @@ TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
         k.offscreen = o;
         CHECK(k.pack() != c.pack());
     }
-    // Specialized shader bits (post, env_refl, fast_plain) stay distinct from each other and from base keys.
-    render::PipelineKey p, e, f, fo;
+    // Specialized shader bits (post, env_refl, fast_plain, fast_uvr, alpha_zero, stencil 6) stay distinct.
+    render::PipelineKey p, e, f, fo, fu, fuo, az, st6;
     p.post = true;
     e.env_refl = true;
     f.plain = true, f.fast_plain = true;
     fo.plain = true, fo.fast_plain = true, fo.no_discard = true;
+    fu.plain = true, fu.fast_plain = true, fu.fast_uvr = true;
+    fuo.plain = true, fuo.fast_plain = true, fuo.fast_uvr = true, fuo.no_discard = true;
+    az.alpha_zero = true;
+    st6.stencil = 6;
     CHECK(p.pack() != a.pack() && p.pack() != e.pack() && p.pack() != f.pack() && p.pack() != fo.pack());
     CHECK(e.pack() != a.pack() && e.pack() != f.pack() && e.pack() != fo.pack());
-    CHECK(f.pack() != a.pack() && f.pack() != b.pack() && f.pack() != fo.pack());
-    CHECK(fo.pack() != a.pack() && fo.pack() != b.pack());
+    CHECK(f.pack() != a.pack() && f.pack() != b.pack() && f.pack() != fo.pack() && f.pack() != fu.pack());
+    CHECK(fo.pack() != a.pack() && fo.pack() != b.pack() && fo.pack() != fuo.pack());
+    CHECK(fu.pack() != fuo.pack() && az.pack() != a.pack() && st6.pack() != a.pack());
 }
 
 TEST(render_region_uv_border_and_anisotropy) {

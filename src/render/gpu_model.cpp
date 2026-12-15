@@ -80,13 +80,16 @@ void assemble(const std::vector<scene::Mesh>& meshes, size_t texture_count, bool
             GpuModel::MeshInfo::Sphere sp;
             sp.center = {(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
             float r2 = 0;
+            u8 min_a = 255;
             for (u32 i = 0; i < q.index_count; ++i) {
-                const float* v = m.vertices[idx[i]].pos;
-                const Vec3 d = Vec3{v[0], v[1], v[2]} - sp.center;
+                const scene::Vertex& vtx = m.vertices[idx[i]];
+                const Vec3 d = Vec3{vtx.pos[0], vtx.pos[1], vtx.pos[2]} - sp.center;
                 r2 = std::max(r2, dot(d, d));
+                min_a = std::min(min_a, u8(vtx.color >> 24));
             }
             sp.radius = std::sqrt(r2);
             info.primitive_spheres.push_back(sp);
+            info.primitive_min_alpha.push_back(min_a);
         }
         // Unique edges for the wireframe view.
         info.line_first = u32(indices.size()) - info.index_offset;
@@ -130,6 +133,18 @@ bool ensure_buffer(SDL_GPUDevice* device, SDL_GPUBufferUsageFlags usage, SDL_GPU
     capacity = buffer ? bi.size : 0;
     ok = buffer != nullptr;
     return true;
+}
+
+u8 texture_min_alpha(const u32* rgba, size_t count) {
+    u8 m = 255;
+    for (size_t i = 0; i < count; ++i) {
+        const u8 a = u8(rgba[i] >> 24);
+        if (a < m) {
+            m = a;
+            if (m == 0) break;
+        }
+    }
+    return m;
 }
 
 } // namespace
@@ -185,10 +200,13 @@ GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& mod
     }
     p.textures = model.textures;
     p.levels.resize(model.textures.size());
+    p.min_alphas.assign(model.textures.size(), 255);
     for (size_t k = 0; k < model.textures.size(); ++k) {
         const scene::Texture& t = model.textures[k];
         if (!t.width || !t.height || t.rgba.size() < size_t(t.width) * t.height) continue;
-        const std::array<u64, 2> hash = t.rgba.size() == size_t(t.width) * t.height ? t.rgba.hash() : texel_hash(t.rgba.data(), size_t(t.width) * t.height);
+        const size_t n = size_t(t.width) * t.height;
+        p.min_alphas[k] = texture_min_alpha(t.rgba.data(), n);
+        const std::array<u64, 2> hash = t.rgba.size() == n ? t.rgba.hash() : texel_hash(t.rgba.data(), n);
         p.levels[k] = prepare_texture(format, t.width, t.height, t.rgba.data(), hash, !t.no_mips && !t.nearest);
     }
     return p;
@@ -208,11 +226,13 @@ GpuModel::GpuModel(GpuContext& ctx, Prepared p, bool in_steps) : ctx_(&ctx), dev
     index_nodes();
     vertex_count_ = p.vertices.size();
     index16_ = p.index16;
-    for (const scene::Texture& t : p.textures) {
+    for (size_t k = 0; k < p.textures.size(); ++k) {
+        const scene::Texture& t = p.textures[k];
         TextureInfo ti;
         ti.clamp_u = t.clamp_u;
         ti.clamp_v = t.clamp_v;
         ti.no_mips = t.no_mips;
+        ti.min_alpha = k < p.min_alphas.size() ? p.min_alphas[k] : u8(0);
         textures_.push_back(ti);
     }
     steps_ = std::make_unique<Steps>(Steps{std::move(p), Uploader(device_, ctx_->compressed_format())});
@@ -273,9 +293,11 @@ void GpuModel::upload(const std::vector<scene::Vertex>& vertices, const std::vec
     for (size_t k = 0; k < textures.size(); ++k) {
         const scene::Texture& t = textures[k];
         if (t.width && t.height && t.rgba.size() >= size_t(t.width) * t.height) {
+            const size_t n = size_t(t.width) * t.height;
+            textures_[k].min_alpha = texture_min_alpha(t.rgba.data(), n);
             // (texels that are exactly the picture: their hash, made once for every model sharing them)
-            const std::array<u64, 2> hash = t.rgba.size() == size_t(t.width) * t.height ? t.rgba.hash()
-                                                                                       : texel_hash(t.rgba.data(), size_t(t.width) * t.height);
+            const std::array<u64, 2> hash = t.rgba.size() == n ? t.rgba.hash()
+                                                               : texel_hash(t.rgba.data(), n);
             const bool want_compress = !t.no_mips && !t.nearest;
             textures_[k].texture = ctx_->acquire_texture(up, t.width, t.height, t.rgba.data(), &hash, want_compress,
                                                          &textures_[k].compressed);
@@ -340,10 +362,12 @@ bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
         }
         if (!t->compressed && ctx_->take_texture(t->texture)) {
             up.update_rgba(t->texture, t->width, t->height, u.rgba->data(), true, true);
+            t->min_alpha = texture_min_alpha(u.rgba->data(), u.rgba->size());
         } else if (SDL_GPUTexture* own = up.texture_rgba(t->width, t->height, u.rgba->data(), true)) {
             ctx_->release_texture(t->texture); // other models keep drawing the shared texels
             t->texture = own;
             t->compressed = false;
+            t->min_alpha = texture_min_alpha(u.rgba->data(), u.rgba->size());
         } else {
             ok = false;
         }
@@ -399,6 +423,18 @@ GpuModel::~GpuModel() {
     if (vertices_) SDL_ReleaseGPUBuffer(device_, vertices_);
     if (indices_) SDL_ReleaseGPUBuffer(device_, indices_);
     for (TextureInfo& t : textures_) ctx_->release_texture(t.texture);
+}
+
+u8 texture_min_alpha(const u32* rgba, size_t count) {
+    u8 m = 255;
+    for (size_t i = 0; i < count; ++i) {
+        const u8 a = u8(rgba[i] >> 24);
+        if (a < m) {
+            m = a;
+            if (m == 0) break;
+        }
+    }
+    return m;
 }
 
 } // namespace gt3r::render

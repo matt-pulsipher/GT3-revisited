@@ -7,6 +7,7 @@
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
 #include "render/shaders/generated/alpha_fill_frag.h"
+#include "render/shaders/generated/alpha_zero_frag.h"
 #include "render/shaders/generated/gamma_vert.h"
 #include "render/shaders/generated/model_clip_vert.h"
 #include "render/shaders/generated/model_frag.h"
@@ -14,6 +15,8 @@
 #include "render/shaders/generated/model_frag_env.h"
 #include "render/shaders/generated/model_frag_fast.h"
 #include "render/shaders/generated/model_frag_fast_opaque.h"
+#include "render/shaders/generated/model_frag_fast_uvr.h"
+#include "render/shaders/generated/model_frag_fast_uvr_opaque.h"
 #include "render/shaders/generated/model_frag_filter.h"
 #include "render/shaders/generated/model_frag_fx.h"
 #include "render/shaders/generated/model_frag_half.h"
@@ -203,6 +206,8 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     fs_opaque_ = make_shader(Stage::OpaqueFragment);
     fs_fast_plain_ = make_shader(Stage::FastPlainFragment);
     fs_fast_opaque_ = make_shader(Stage::FastOpaqueFragment);
+    fs_fast_uvr_ = make_shader(Stage::FastUvrFragment);
+    fs_fast_uvr_opaque_ = make_shader(Stage::FastUvrOpaqueFragment);
     fs_post_ = make_shader(Stage::PostFragment);
     fs_env_ = make_shader(Stage::EnvReflFragment);
     fs_filter_ = make_shader(Stage::FilterFragment);
@@ -210,8 +215,10 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     fs_fx_ = make_shader(Stage::FxFragment);
     fs_no_color_ = make_shader(Stage::NoColorFragment);
     fs_alpha_fill_ = make_shader(Stage::AlphaFillFragment);
+    fs_alpha_zero_ = make_shader(Stage::AlphaZeroFragment);
     if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_fast_plain_ || !fs_fast_opaque_ ||
-        !fs_post_ || !fs_env_ || !fs_filter_ || !fs_resample_ || !fs_fx_ || !fs_no_color_ || !fs_alpha_fill_)
+        !fs_fast_uvr_ || !fs_fast_uvr_opaque_ || !fs_post_ || !fs_env_ || !fs_filter_ || !fs_resample_ || !fs_fx_ ||
+        !fs_no_color_ || !fs_alpha_fill_ || !fs_alpha_zero_)
         return false;
     vs_copy_ = make_shader(Stage::CopyVertex);
     fs_copy_ = make_shader(Stage::CopyFragment);
@@ -276,6 +283,8 @@ GpuContext::~GpuContext() {
         if (fs_opaque_) SDL_ReleaseGPUShader(device_, fs_opaque_);
         if (fs_fast_plain_) SDL_ReleaseGPUShader(device_, fs_fast_plain_);
         if (fs_fast_opaque_) SDL_ReleaseGPUShader(device_, fs_fast_opaque_);
+        if (fs_fast_uvr_) SDL_ReleaseGPUShader(device_, fs_fast_uvr_);
+        if (fs_fast_uvr_opaque_) SDL_ReleaseGPUShader(device_, fs_fast_uvr_opaque_);
         if (fs_post_) SDL_ReleaseGPUShader(device_, fs_post_);
         if (fs_env_) SDL_ReleaseGPUShader(device_, fs_env_);
         if (fs_filter_) SDL_ReleaseGPUShader(device_, fs_filter_);
@@ -283,6 +292,7 @@ GpuContext::~GpuContext() {
         if (fs_fx_) SDL_ReleaseGPUShader(device_, fs_fx_);
         if (fs_no_color_) SDL_ReleaseGPUShader(device_, fs_no_color_);
         if (fs_alpha_fill_) SDL_ReleaseGPUShader(device_, fs_alpha_fill_);
+        if (fs_alpha_zero_) SDL_ReleaseGPUShader(device_, fs_alpha_zero_);
     }
     if (renderer_) SDL_DestroyRenderer(renderer_); // releases the window claim
     if (device_) SDL_DestroyGPUDevice(device_);
@@ -297,6 +307,8 @@ SDL_GPUShader* GpuContext::make_shader(Stage stage) {
                                        GT3R_SHADER_CODE(model_frag_opaque),
                                        GT3R_SHADER_CODE(model_frag_fast),
                                        GT3R_SHADER_CODE(model_frag_fast_opaque),
+                                       GT3R_SHADER_CODE(model_frag_fast_uvr),
+                                       GT3R_SHADER_CODE(model_frag_fast_uvr_opaque),
                                        GT3R_SHADER_CODE(model_frag_post),
                                        GT3R_SHADER_CODE(model_frag_env),
                                        GT3R_SHADER_CODE(model_frag_filter),
@@ -306,9 +318,13 @@ SDL_GPUShader* GpuContext::make_shader(Stage stage) {
                                        GT3R_SHADER_CODE(model_frag_copy),
                                        GT3R_SHADER_CODE(no_color_frag),
                                        GT3R_SHADER_CODE(alpha_fill_frag),
+                                       GT3R_SHADER_CODE(alpha_zero_frag),
                                        GT3R_SHADER_CODE(model_frag_half)};
-    if (stage == Stage::NoColorFragment || stage == Stage::AlphaFillFragment)
+    if (stage == Stage::NoColorFragment || stage == Stage::AlphaFillFragment || stage == Stage::AlphaZeroFragment)
         return create_shader(kCode[size_t(stage)], false, 0, 0);
+    if (stage == Stage::FastPlainFragment || stage == Stage::FastOpaqueFragment || stage == Stage::FastUvrFragment ||
+        stage == Stage::FastUvrOpaqueFragment)
+        return create_shader(kCode[size_t(stage)], false, 1, 1);
     const bool vertex = stage == Stage::Vertex || stage == Stage::ClippedVertex || stage == Stage::CopyVertex;
     // Vertex: transforms, GT3 per-vertex lighting. Fragment: the texture, the environment cube,
     // the sphere map.
@@ -713,7 +729,16 @@ std::vector<PipelineKey> warm_keys() {
     wet.coverage = false;
     for (BlendMode b : {BlendMode::DestAlphaLerp, BlendMode::DestAlphaAdd}) {
         wet.blend = b;
+        wet.stencil = 0;
         keys.push_back(wet);
+        wet.stencil = 6;
+        keys.push_back(wet);
+    }
+    // Wet-road frame-alpha clear quad (alpha_zero_frag).
+    for (u8 st : {u8(0), u8(1)}) {
+        PipelineKey k;
+        k.cull = CullMode::None, k.depth_write = false, k.alpha = AlphaWrite::Only, k.alpha_zero = true, k.stencil = st;
+        keys.push_back(k);
     }
     // The showroom rims' turned copies (DrawItem::spin_turn): their opaque and blended passes.
     for (bool picture : {false, true})
@@ -783,9 +808,10 @@ std::vector<PipelineKey> warm_keys() {
             k.single = one_sample, k.resample = true;
             keys.push_back(k);
         }
-    // Plain draws without discard (PipelineKey::no_discard) and hot-path fast_plain draws.
+    // Plain draws without discard (PipelineKey::no_discard) and hot-path fast_plain / fast_uvr draws.
     for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
-        for (bool fp : {false, true}) {
+        for (int mode = 0; mode < 3; ++mode) { // 0: plain, 1: fast_plain, 2: fast_plain + fast_uvr
+            const bool fp = mode >= 1, fu = mode == 2;
             for (AlphaWrite a : {AlphaWrite::Keep, AlphaWrite::Write}) {
                 for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha, BlendMode::Additive, BlendMode::DestAlphaAdd}) {
                     for (bool dw : {true, false}) {
@@ -793,7 +819,7 @@ std::vector<PipelineKey> warm_keys() {
                         if (dw && (b == BlendMode::Additive || b == BlendMode::DestAlphaAdd)) continue;
                         PipelineKey k;
                         k.blend = b, k.depth_write = dw, k.cull = c, k.alpha = a;
-                        k.plain = true, k.fast_plain = fp, k.no_discard = true;
+                        k.plain = true, k.fast_plain = fp, k.fast_uvr = fu, k.no_discard = true;
                         keys.push_back(k);
                         if (fp) {
                             k.no_discard = false;
@@ -802,6 +828,15 @@ std::vector<PipelineKey> warm_keys() {
                             keys.push_back(k);
                             k.no_discard = true;
                             keys.push_back(k);
+                            if (c != CullMode::Front && (b == BlendMode::Opaque || b == BlendMode::Alpha)) {
+                                PipelineKey cl = k;
+                                cl.no_discard = false, cl.depth_bias = false, cl.clipped = true;
+                                keys.push_back(cl);
+                                if (b == BlendMode::Opaque && dw) {
+                                    cl.depth_bias = true;
+                                    keys.push_back(cl);
+                                }
+                            }
                         } else if (b == BlendMode::Opaque && dw) {
                             k.depth_bias = true;
                             keys.push_back(k);
@@ -813,7 +848,7 @@ std::vector<PipelineKey> warm_keys() {
             for (u8 s : {u8(1), u8(2)}) {
                 PipelineKey k;
                 k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = AlphaWrite::Write, k.stencil = s;
-                k.plain = true, k.fast_plain = fp, k.no_discard = true;
+                k.plain = true, k.fast_plain = fp, k.fast_uvr = fu, k.no_discard = true;
                 keys.push_back(k);
                 if (fp) {
                     k.no_discard = false;
@@ -1106,20 +1141,23 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
 
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = key.clipped ? vs_clipped_ : key.spin_copy ? vs_copy_ : vs_;
-    info.fragment_shader = key.depth_reset || key.prepass ? fs_no_color_
-                           : key.alpha_fill               ? fs_alpha_fill_
-                           : key.post                     ? fs_post_
-                           : key.env_refl                 ? fs_env_
-                           : key.spin_copy                ? fs_copy_
-                           : key.resample                 ? fs_resample_
-                           : key.half_samples             ? fs_half_
-                           : key.fx                       ? fs_fx_
-                           : key.gs_filter                ? fs_filter_
-                           : key.plain && key.fast_plain && key.no_discard ? fs_fast_opaque_
-                           : key.plain && key.fast_plain  ? fs_fast_plain_
-                           : key.plain && key.no_discard  ? fs_opaque_
-                           : key.plain                    ? fs_plain_
-                                                          : fs_;
+    info.fragment_shader = key.depth_reset || key.prepass || (key.depth_only && key.no_discard) ? fs_no_color_
+                           : key.alpha_fill                                                     ? fs_alpha_fill_
+                           : key.alpha_zero                                                     ? fs_alpha_zero_
+                           : key.post                                                           ? fs_post_
+                           : key.env_refl                                                       ? fs_env_
+                           : key.spin_copy                                                      ? fs_copy_
+                           : key.resample                                                       ? fs_resample_
+                           : key.half_samples                                                   ? fs_half_
+                           : key.fx                                                             ? fs_fx_
+                           : key.gs_filter                                                      ? fs_filter_
+                           : key.plain && key.fast_plain && key.fast_uvr && key.no_discard      ? fs_fast_uvr_opaque_
+                           : key.plain && key.fast_plain && key.fast_uvr                        ? fs_fast_uvr_
+                           : key.plain && key.fast_plain && key.no_discard                      ? fs_fast_opaque_
+                           : key.plain && key.fast_plain                                        ? fs_fast_plain_
+                           : key.plain && key.no_discard                                        ? fs_opaque_
+                           : key.plain                                                          ? fs_plain_
+                                                                                                : fs_;
     info.vertex_input_state.vertex_buffer_descriptions = &vb;
     info.vertex_input_state.num_vertex_buffers = 1;
     info.vertex_input_state.vertex_attributes = attrs;
@@ -1174,7 +1212,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
         s.compare_op = key.stencil == 3 ? SDL_GPU_COMPAREOP_NOT_EQUAL
                        : key.stencil >= 4 ? SDL_GPU_COMPAREOP_EQUAL : SDL_GPU_COMPAREOP_ALWAYS;
         info.depth_stencil_state.back_stencil_state = s;
-        info.depth_stencil_state.compare_mask = key.stencil >= 4 ? 2 : 1;
+        info.depth_stencil_state.compare_mask = (key.stencil == 4 || key.stencil == 5) ? 2 : 1;
         info.depth_stencil_state.write_mask = key.stencil >= 4 ? 0 : key.cover ? (key.stencil ? 3 : 2) : 1;
         info.depth_stencil_state.enable_stencil_test = true;
     }

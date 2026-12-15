@@ -111,6 +111,7 @@ struct PipelineKey {
     // The frame alpha's full-0x80 bit (1) in the stencil (scene::kFrameAlpha, GpuContext::stencil()): 0 untouched,
     // 1 cleared where the draw passes, 2 set, 3 drawn only where clear (GS TEST.DATE with DATM 0) and set there.
     // (View3D sets the reference: 1, or with `cover` 2 or 3, so that one write sets both bits.)
+    // 6: drawn only where bit 0 is set, stencil untouched (WetRoad's masked composite quad).
     u8 stencil = 0;
     // The frame alpha set over the whole viewport (View3D, before the first scene::kFrameAlpha pass): the depth
     // test always passes, nothing else is written.
@@ -136,9 +137,13 @@ struct PipelineKey {
     bool post = false;
     // A car reflection pass (params.w == 3, non-HDR, non-fade, GT3 fog): model.frag's ENV_REFL variant.
     bool env_refl = false;
-    // With plain: the hot path without uv_region, fade, sheen, tint, forced alpha, 5-bit quantization or HDR
-    // (guard-band linear vertex colour): model.frag's PLAIN + FAST variant.
+    // With plain: the hot path without uv_region, fade, sheen, tint, forced alpha, 5-bit quantization or HDR:
+    // model.frag's FAST variant (1 sampler, 48-byte FastFragmentUniforms).
     bool fast_plain = false;
+    // With plain + fast_plain: same lean fast path with region_uv (FAST + FAST_UVR, 64-byte UBO).
+    bool fast_uvr = false;
+    // Constant alpha 0 write (WetRoad's frame-alpha clear quad): alpha_zero_frag (0 samplers, 0 UBOs).
+    bool alpha_zero = false;
     auto operator<=>(const PipelineKey&) const = default;
     u64 pack() const {
         return (u64(blend) & 7ull) | ((u64(cull) & 3ull) << 3) | (u64(depth_write) << 5) | (u64(lines) << 6) |
@@ -149,12 +154,12 @@ struct PipelineKey {
                (u64(half_samples) << 24) | (u64(prepass) << 25) | ((u64(stencil) & 7ull) << 26) |
                (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31) |
                ((u64(offscreen) & 7ull) << 33) | (u64(no_discard) << 36) | (u64(post) << 37) |
-               (u64(env_refl) << 38) | (u64(fast_plain) << 39);
+               (u64(env_refl) << 38) | (u64(fast_plain) << 39) | (u64(fast_uvr) << 40) | (u64(alpha_zero) << 41);
     }
 };
-// pack() keeps every field, in the values each takes (blend and stencil up to 5, cull, alpha and cover_alpha up to
+// pack() keeps every field, in the values each takes (blend up to 5, stencil up to 6, cull, alpha and cover_alpha up to
 // 2, offscreen up to 5): one added to the key needs its bits there too.
-static_assert(sizeof(PipelineKey) == 31, "PipelineKey has a new field: give it bits in pack()");
+static_assert(sizeof(PipelineKey) == 33, "PipelineKey has a new field: give it bits in pack()");
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -338,6 +343,8 @@ private:
         OpaqueFragment,
         FastPlainFragment,
         FastOpaqueFragment,
+        FastUvrFragment,
+        FastUvrOpaqueFragment,
         PostFragment,
         EnvReflFragment,
         FilterFragment,
@@ -347,6 +354,7 @@ private:
         CopyFragment,
         NoColorFragment,
         AlphaFillFragment,
+        AlphaZeroFragment,
         HalfFragment
     };
     SDL_GPUShader* make_shader(Stage stage);
@@ -381,15 +389,18 @@ private:
     SDL_GPUShader* fs_ = nullptr;
     SDL_GPUShader* fs_plain_ = nullptr;       // model.frag's PLAIN variant (PipelineKey::plain)
     SDL_GPUShader* fs_opaque_ = nullptr;      // ... with NO_DISCARD (PipelineKey::no_discard: Early-Z / LRZ)
-    SDL_GPUShader* fs_fast_plain_ = nullptr;  // ... with FAST (PipelineKey::fast_plain)
-    SDL_GPUShader* fs_fast_opaque_ = nullptr; // ... with FAST and NO_DISCARD
-    SDL_GPUShader* fs_post_ = nullptr;        // model.frag's POST variant (PipelineKey::post)
-    SDL_GPUShader* fs_env_ = nullptr;         // model.frag's ENV_REFL variant (PipelineKey::env_refl)
-    SDL_GPUShader* fs_filter_ = nullptr;      // ... with GS_FILTER (PipelineKey::gs_filter)
-    SDL_GPUShader* fs_resample_ = nullptr;    // model.frag's RESAMPLE variant (PipelineKey::resample)
-    SDL_GPUShader* fs_fx_ = nullptr;          // model.frag's FX variant (PipelineKey::fx)
-    SDL_GPUShader* fs_no_color_ = nullptr;    // PipelineKey::depth_reset / prepass
-    SDL_GPUShader* fs_alpha_fill_ = nullptr;  // PipelineKey::alpha_fill (alpha 1 only)
+    SDL_GPUShader* fs_fast_plain_ = nullptr;      // ... with FAST (PipelineKey::fast_plain)
+    SDL_GPUShader* fs_fast_opaque_ = nullptr;     // ... with FAST and NO_DISCARD
+    SDL_GPUShader* fs_fast_uvr_ = nullptr;        // ... with FAST and FAST_UVR (PipelineKey::fast_uvr)
+    SDL_GPUShader* fs_fast_uvr_opaque_ = nullptr; // ... with FAST, FAST_UVR and NO_DISCARD
+    SDL_GPUShader* fs_post_ = nullptr;            // model.frag's POST variant (PipelineKey::post)
+    SDL_GPUShader* fs_env_ = nullptr;             // model.frag's ENV_REFL variant (PipelineKey::env_refl)
+    SDL_GPUShader* fs_filter_ = nullptr;          // ... with GS_FILTER (PipelineKey::gs_filter)
+    SDL_GPUShader* fs_resample_ = nullptr;        // model.frag's RESAMPLE variant (PipelineKey::resample)
+    SDL_GPUShader* fs_fx_ = nullptr;              // model.frag's FX variant (PipelineKey::fx)
+    SDL_GPUShader* fs_no_color_ = nullptr;        // PipelineKey::depth_reset / prepass / opaque depth_only
+    SDL_GPUShader* fs_alpha_fill_ = nullptr;      // PipelineKey::alpha_fill (alpha 1 only)
+    SDL_GPUShader* fs_alpha_zero_ = nullptr;      // PipelineKey::alpha_zero (alpha 0 only)
     // model.vert's and model.frag's SPIN_COPIES variants (null: spin_turn items drawn plain)
     SDL_GPUShader *vs_copy_ = nullptr, *fs_copy_ = nullptr;
     SDL_GPUShader* fs_half_ = nullptr; // model.frag's HALF_SAMPLES variant (PipelineKey::half_samples)

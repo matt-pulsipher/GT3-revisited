@@ -79,6 +79,7 @@ public:
             float radius = 0;
         };
         std::vector<Sphere> primitive_spheres; // parallel to `primitives`
+        std::vector<u8> primitive_min_alpha;   // parallel to `primitives`: minimum vertex alpha byte (0..255)
     };
     struct TextureInfo {
         SDL_GPUTexture* texture = nullptr;
@@ -86,6 +87,7 @@ public:
         bool no_mips = false;    // scene::Texture::no_mips
         bool compressed = false; // made in GpuContext::compressed_format()
         u32 width = 0, height = 0;
+        u8 min_alpha = 0;        // minimum texel alpha byte (0..255; 255 when fully opaque)
     };
 
     // A model made ready for the GPU off its thread (prepare): its buffers' contents and its textures' levels, so that
@@ -99,6 +101,7 @@ public:
         std::vector<MeshInfo> meshes;
         std::vector<scene::Texture> textures; // the model's (the texels shared)
         std::vector<PreparedTexture> levels;  // parallel to `textures`; width 0: one not uploaded
+        std::vector<u8> min_alphas;           // parallel to `textures`: minimum texel alpha byte
     };
     // Any thread: of `ctx` only its settings are read (compressed_format()). `wireframe`: as the constructor's.
     static Prepared prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe = false);

@@ -282,6 +282,45 @@ WetRoad::FrameQuads& WetRoad::frame_quads(const render::Frustum& fr) {
     return *q;
 }
 
+bool WetRoad::mask_visible(const render::Mat4& view, const render::Mat4& proj, const render::Vec3& eye) const {
+    if (!reflection_) return false;
+    if (!mask_ || !mask_->valid()) return true;
+    const std::vector<u16>* nodes = mask_vis_.visible(eye.x, eye.y, eye.z);
+    if (nodes && nodes->empty()) return false;
+    const render::Mat4 vp = proj * view;
+    float planes[6][4];
+    for (int i = 0; i < 4; ++i) {
+        const float r0 = vp.at(0, i), r1 = vp.at(1, i), r2 = vp.at(2, i), r3 = vp.at(3, i);
+        planes[0][i] = r3 + r0, planes[1][i] = r3 - r0, planes[2][i] = r3 + r1;
+        planes[3][i] = r3 - r1, planes[4][i] = r2, planes[5][i] = r3 - r2;
+    }
+    for (int k = 0; k < 6; ++k) {
+        const float l = std::sqrt(planes[k][0] * planes[k][0] + planes[k][1] * planes[k][1] + planes[k][2] * planes[k][2]);
+        if (l > 0)
+            for (int i = 0; i < 4; ++i) planes[k][i] /= l;
+    }
+    auto in_frustum = [&](const render::GpuModel::MeshInfo& m) {
+        const render::Vec3 c = m.transform.transform_point(m.center);
+        const float sx = render::length({m.transform.at(0, 0), m.transform.at(1, 0), m.transform.at(2, 0)});
+        const float sy = render::length({m.transform.at(0, 1), m.transform.at(1, 1), m.transform.at(2, 1)});
+        const float sz = render::length({m.transform.at(0, 2), m.transform.at(1, 2), m.transform.at(2, 2)});
+        const float r = m.radius * std::max({sx, sy, sz});
+        for (int k = 0; k < 6; ++k)
+            if (planes[k][0] * c.x + planes[k][1] * c.y + planes[k][2] * c.z + planes[k][3] < -r) return false;
+        return true;
+    };
+    const auto& meshes = mask_->meshes();
+    if (!nodes) {
+        for (const auto& m : meshes)
+            if (in_frustum(m)) return true;
+        return false;
+    }
+    for (u16 n : *nodes)
+        for (u32 mi : mask_->node_meshes(n))
+            if (mi < meshes.size() && in_frustum(meshes[mi])) return true;
+    return false;
+}
+
 void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render::Mat4& view, const render::Frustum& fr,
                               SDL_GPUTexture* buffer) {
     if (!reflection_ || !buffer || !ctx_) return;
@@ -291,9 +330,11 @@ void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render
     if (mask_) { // (without slot 13 the frame alpha the scenery left is the weight)
         render::DrawItem clr{q.clear.get(), cam, 0};
         clr.in_order = clr.frame_alpha = true;
+        clr.wet_stencil = 1;
         items.push_back(clr);
         render::DrawItem mk{mask_.get(), {}, 0};
         mk.in_order = mk.frame_alpha = mk.guard_band = true;
+        mk.wet_stencil = 2;
         mk.nodes = mask_vis_.visible(cam.at(0, 3), cam.at(1, 3), cam.at(2, 3)); // (the camera's position)
         items.push_back(mk);
     }
@@ -304,6 +345,7 @@ void WetRoad::add_frame_items(std::vector<render::DrawItem>& items, const render
     comp.wheel_steps = {float(p_.width), float(p_.height), 0, 0};
     comp.no_fog = true;
     comp.dest_alpha_blend = p_.mode == 0x54 ? 1 : 2;
+    if (mask_) comp.wet_stencil = 3;
     items.push_back(comp);
 }
 

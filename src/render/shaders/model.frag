@@ -2,6 +2,78 @@
 // Model fragment shader. SDL_GPU binding rules for SPIR-V fragment shaders:
 // sampled textures in set 2, uniform buffers in set 3.
 
+#ifdef FAST
+layout(location = 1) in vec2 v_uv;
+layout(location = 2) in vec4 v_color_in;
+layout(location = 4) in vec3 v_lit_w;
+layout(location = 5) in vec2 v_fog_w;
+
+layout(set = 2, binding = 0) uniform sampler2D u_tex;
+
+layout(set = 3, binding = 0) uniform FastFragmentUniforms {
+    vec4 params;    // x: alpha test ref (<0 = off, >= 2: inverted, ref + 2), y: unlit, z: guard_band
+    vec4 fog_color; // rgb: fog colour, w: 1 = fog enabled
+    vec4 picture;   // xy: picture scale, z: sampler anisotropy (FAST_UVR)
+#ifdef FAST_UVR
+    vec4 uv_region; // min u, min v, max u, max v
+#endif
+} u;
+
+layout(location = 0) out vec4 o_color;
+
+#ifdef FAST_UVR
+vec2 region_uv_fast(vec2 uv, vec2 duv_dx, vec2 duv_dy) {
+    vec4 r = u.uv_region;
+    bvec2 on = greaterThan(r.zw, r.xy);
+    vec2 size = vec2(textureSize(u_tex, 0));
+    vec2 dx = duv_dx * size, dy = duv_dy * size;
+    float lx = length(dx), ly = length(dy);
+    float major = max(lx, ly), minor = min(lx, ly);
+    float taps = clamp(major / max(minor, 1e-6), 1.0, max(u.picture.z, 1.0));
+    float level = u.picture.z < 0.5 ? 1.0 : exp2(ceil(log2(max(major / taps, 1.0))));
+    vec2 along = taps > 1.0 ? abs(lx >= ly ? dx : dy) * (1.0 - 1.0 / ceil(taps)) : vec2(0.0);
+    vec2 inset = (0.5 * level + 0.5 * along) / size;
+    bvec2 lo_in = greaterThan(r.xy, vec2(0.0));
+    bvec2 hi_in = lessThan(r.zw, vec2(1.0));
+    vec2 mid = 0.5 * (r.xy + r.zw);
+    vec2 lo = vec2(lo_in.x ? min(r.x + inset.x, hi_in.x ? mid.x : r.z) : r.x,
+                   lo_in.y ? min(r.y + inset.y, hi_in.y ? mid.y : r.w) : r.y);
+    vec2 hi = vec2(hi_in.x ? max(r.z - inset.x, lo_in.x ? mid.x : r.x) : r.z,
+                   hi_in.y ? max(r.w - inset.y, lo_in.y ? mid.y : r.y) : r.w);
+    vec2 c = clamp(uv, lo, hi);
+    return vec2(on.x ? c.x : uv.x, on.y ? c.y : uv.y);
+}
+#endif
+
+void main() {
+#ifndef NO_DISCARD
+    if (v_fog_w.y > 0.0) discard;
+#endif
+    float inv_w = gl_FragCoord.w;
+    vec4 vc = u.params.z > 0.5 ? v_color_in * inv_w : v_color_in;
+#ifdef FAST_UVR
+    vec2 duv_dx = dFdx(v_uv), duv_dy = dFdy(v_uv);
+    vec4 t = textureGrad(u_tex, region_uv_fast(v_uv, duv_dx, duv_dy), duv_dx, duv_dy);
+#else
+    vec4 t = texture(u_tex, v_uv);
+#endif
+    float a = t.a * vc.a;
+#ifndef NO_DISCARD
+    if (u.params.x >= 0.0 && (u.params.x < 2.0 ? a <= u.params.x : a > u.params.x - 2.0)) discard;
+#endif
+    vec3 c = floor(t.rgb * 255.0 + 0.05) * vc.rgb;
+    if (u.params.y < 0.5) c *= (v_lit_w * inv_w);
+    c = min(floor(c + 1e-3), 255.0);
+    if (u.fog_color.w > 0.0) {
+        vec3 f = u.fog_color.rgb * 255.0;
+        c = floor(f + (c - f) * ((255.0 / 256.0) * (1.0 - v_fog_w.x * inv_w)) + 1e-3);
+    }
+    vec3 rgb = c * (1.0 / 255.0);
+    rgb = rgb + rgb * u.picture.x - u.picture.y;
+    o_color = vec4(rgb, a);
+}
+#else
+
 layout(location = 0) in vec3 v_normal;
 layout(location = 1) in vec2 v_uv;
 layout(location = 2) in vec4 v_color_in;
@@ -584,30 +656,22 @@ void main() {
     vec3 c = texture(u_tex, v_uv).rgb;
     if (u.grade2.z > 0.5) c = gt3_grade(c);
     o_color = vec4(c, u.tint.a);
-#elif defined(FAST)
-    // Hot plain path (PipelineKey::fast_plain): guard-band screen-space vertex colour, no
-    // uv_region, no fade, no sheen, no tint, no forced alpha, no 5-bit quantization, no HDR.
-    // Reads only params, fog_color and picture.xy, with fused 0..255 GS arithmetic.
-#ifndef NO_DISCARD
-    if (v_fog_w.y > 0.0) discard;
-#endif
+#elif defined(GS_FILTER)
+    // Wet-road blur and composite (DrawItem::gs_bilinear, PipelineKey::gs_filter):
+    // unlit, no uv_region, no sheen, no fade, no alpha test, no guard-band discard.
     float inv_w = gl_FragCoord.w;
-    vec4 vc = v_color_in * inv_w;
-    vec4 t = texture(u_tex, v_uv);
-    float a = t.a * vc.a;
-#ifndef NO_DISCARD
-    if (u.params.x >= 0.0 && (u.params.x < 2.0 ? a <= u.params.x : a > u.params.x - 2.0)) discard;
-#endif
-    vec3 c = floor(t.rgb * 255.0 + 0.05) * vc.rgb;
-    if (u.params.y < 0.5) c *= (v_lit_w * inv_w);
-    c = min(floor(c + 1e-3), 255.0);
+    vec4 vc = u.output_mode.y > 0.5 ? v_color_in * inv_w : v_color_in;
+    vec4 t = gs_bilinear(v_uv);
+    vec3 rgb = gs_texel(t.rgb) * vc.rgb;
+    if (u.picture.w > 0.5) rgb = max(rgb, vec3(0.0));
+    else rgb = gs_color(rgb);
     if (u.fog_color.w > 0.0) {
-        vec3 f = u.fog_color.rgb * 255.0;
-        c = floor(f + (c - f) * ((255.0 / 256.0) * (1.0 - v_fog_w.x * inv_w)) + 1e-3);
+        if (u.picture.w > 0.5) rgb = mix(rgb, u.fog_color.rgb, v_fog_w.x * inv_w);
+        else rgb = gs_fog(rgb, u.fog_color.rgb, v_fog_w.x * inv_w);
     }
-    vec3 rgb = c * (1.0 / 255.0);
+    rgb = rgb * u.tint.rgb;
     rgb = rgb + rgb * u.picture.x - u.picture.y;
-    o_color = vec4(rgb, a);
+    o_color = vec4(rgb, t.a * vc.a * u.tint.a);
 #elif defined(ENV_REFL)
     // Dedicated car reflection pass (PipelineKey::env_refl, params.w == 3, non-HDR, non-fade,
     // GT3 fog): identical math to shade()'s params.w > 2.5 branch without the rest of model.frag.
@@ -629,9 +693,13 @@ void main() {
     if (u.env_ground.w > 1.5 && u.env_ground.w < 2.5) {
         vec3 x = u.view_row0.xyz, y = u.view_row1.xyz, z = cross(x, y);
         vec3 e = vec3(dot(x, r), dot(y, r), dot(z, r));
-        float th = acos(clamp(e.z, -1.0, 1.0)), ph = atan(e.y, e.x);
-        float th2 = 2.0 * asin(0.9 * sin(0.5 * th));
-        vec3 d = vec3(sin(th2) * cos(ph), sin(th2) * sin(ph), cos(th2));
+        // Exact algebraic equivalent of th = acos(e.z), th2 = 2 * asin(0.9 * sin(0.5 * th)),
+        // ph = atan(e.y, e.x), d = (sin(th2) * cos(ph), sin(th2) * sin(ph), cos(th2)).
+        float s2 = 0.405 * (1.0 - clamp(e.z, -1.0, 1.0));
+        float sin_th2 = 2.0 * sqrt(max(s2 * (1.0 - s2), 0.0));
+        float r_xy = length(e.xy);
+        vec2 d_xy = r_xy > 1e-6 ? e.xy * (sin_th2 / r_xy) : vec2(sin_th2, 0.0);
+        vec3 d = vec3(d_xy, 1.0 - 2.0 * s2);
         d = vec3(d.x, 0.966 * d.y + 0.259 * d.z, -0.259 * d.y + 0.966 * d.z);
         r = x * d.x + y * d.y + z * d.z;
     }
@@ -668,3 +736,4 @@ void main() {
     if (u.output_mode.x > 0.5) o_color.rgb = floor(clamp(o_color.rgb, 0.0, 1.0) * (255.0 / 8.0) + 1e-4) * (8.0 / 255.0);
 #endif
 }
+#endif
