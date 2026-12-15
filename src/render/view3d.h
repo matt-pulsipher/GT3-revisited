@@ -735,6 +735,9 @@ private:
         // brightness reach this per texel, in full from twice it; the plain sample elsewhere (model.frag's dof_sample).
         float edges = 0;
         SDL_GPUTexture* guide = nullptr;
+        // 1: the result decoded from the sRGB curve to linear light; 2: linear light encoded with it (the running mean's
+        // pictures in and out, View3D::add_accumulated / show_accumulated); 0: as it is.
+        int transfer = 0;
     };
     // `accum`: into the accumulation target (PipelineKey::accum).
     // `mask` (spin_resolve): a picture-sized mask, black where the taps count (white: left out),
@@ -780,6 +783,10 @@ private:
     // accum_w_ x accum_h_ in the corner of a target-sized texture.
     SDL_GPUTexture* accum_ = nullptr;
     int accum_count_ = 0, accum_w_ = 0, accum_h_ = 0;
+    // The mean is kept in linear light (its pictures decoded as they join it, encoded as it is shown): averaged as light
+    // adds up, so a moving bright edge keeps its brightness. Only in a float target: 8 bits of linear light band in the
+    // shadows.
+    bool accum_linear() const { return ctx_.accum_format() == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; }
     bool ensure_accum();
     bool add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool show = true); // (show: the mean into color_)
     bool show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
