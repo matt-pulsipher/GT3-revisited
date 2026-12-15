@@ -192,7 +192,16 @@ Japan-only marks (`(J)`) add nothing to them.
 **The desktop's window.** `xr::Session::mirror_to` claims the window for the GPU
 device, separately from the offscreen 2D renderer, and `end_frame` draws into it in
 the same command buffer: the screen letterboxed, or in a stereo frame the left eye
-filling the window, cropped, with the HUD panel over it. The swapchain texture is
+filling the window, cropped, with the HUD panel over it. An eye's lens is off center: it
+sees further to its own side than toward the nose (a Valve Index's left eye about 57
+degrees left and 46.5 right), so the middle of its picture looks about 14 degrees toward
+that side. With `window_crop` on (the default), `xr::fit_eye_centered` puts the head's
+forward direction at the window's center instead and shows the widest view about it, of
+the window's shape, that the eye's picture holds: from the eye's field of view and pose
+every frame, so a headset with angled screens is centered too. The view is zoomed in by
+the difference (up to about a fifth narrower on an Index). Near things such as the dashboard still
+sit half the distance between the eyes to the side, since the picture is the left
+eye's. The swapchain texture is
 acquired without waiting, in mailbox mode when the driver has it, so the window
 drops frames rather than holding the headset to the desktop's refresh. It is asked
 for on every frame, even one the headset isn't showing and even when it comes back empty
@@ -303,6 +312,7 @@ the rates the headset offers (`XR_FB_display_refresh_rate`, 90 Hz default).
 | `seat_offset` | `0.36` | metres from the car's centre line to a left or right seat (0.1..0.6) |
 | `refresh` | `90` | Hz (nearest offered; where the headset offers a choice to games: PC runtimes set it themselves) |
 | `resolution` | `1.0` | eye size x the recommended size (0.5..1.5); restart |
+| `window_crop` | `on` | desktops: the window's view of a stereo race centered where the head looks (Settings > VR > Window view centered); `off`: the left eye's whole picture |
 
 ## Testing
 

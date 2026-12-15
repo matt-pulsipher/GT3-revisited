@@ -97,6 +97,7 @@ Settings Settings::load(const IniDocument& cfg) {
     if (auto v = number(cfg, "seat_offset")) s.seat_offset = clampf(*v, 0.1f, 0.6f);
     if (auto v = number(cfg, "refresh")) s.refresh_hz = int(clampf(*v, 60, 144));
     if (auto v = number(cfg, "resolution")) s.eye_scale = clampf(*v, 0.5f, 1.5f);
+    s.window_crop = flag(cfg, "window_crop", s.window_crop);
     return s;
 }
 
@@ -120,6 +121,32 @@ void Settings::save(IniDocument& cfg) const {
     cfg.set("vr", "seat_offset", fmt(seat_offset));
     cfg.set("vr", "refresh", std::to_string(refresh_hz));
     cfg.set("vr", "resolution", fmt(eye_scale));
+    cfg.set("vr", "window_crop", window_crop ? "on" : "off");
+}
+
+SDL_FRect fit_eye_centered(const Eye& eye, const Pose& head, float tw, float th) {
+    const SDL_FRect whole = fit_picture(eye.width, eye.height, tw, th, true);
+    if (eye.width <= 0 || eye.height <= 0 || tw <= 0 || th <= 0) return whole;
+    // The head's forward direction (-z) in the eye's own frame: conj(eye) * head, applied to -z.
+    const float aw = eye.pose.qw, ax = -eye.pose.qx, ay = -eye.pose.qy, az = -eye.pose.qz;
+    const float bw = head.qw, bx = head.qx, by = head.qy, bz = head.qz;
+    const float w = aw * bw - ax * bx - ay * by - az * bz, x = aw * bx + ax * bw + ay * bz - az * by,
+                y = aw * by - ax * bz + ay * bw + az * bx, z = aw * bz + ax * by - ay * bx + az * bw;
+    // A unit quaternion's third column, negated.
+    const float fx = -2 * (x * z + w * y), fy = -2 * (y * z - w * x), fz = -(1 - 2 * (x * x + y * y));
+    if (!(fz < -1e-3f)) return whole; // (sideways or behind: not in the picture)
+    const float tx = fx / -fz, ty = fy / -fz;
+    if (!(tx > eye.tan_left && tx < eye.tan_right && ty > eye.tan_down && ty < eye.tan_up)) return whole;
+    // That direction in the picture's pixels (y down), and the largest rectangle of the target's
+    // shape about it that stays inside the picture.
+    const float pw = float(eye.width), ph = float(eye.height);
+    const float cx = (tx - eye.tan_left) / (eye.tan_right - eye.tan_left) * pw;
+    const float cy = (eye.tan_up - ty) / (eye.tan_up - eye.tan_down) * ph;
+    float hw = std::min(cx, pw - cx), hh = std::min(cy, ph - cy);
+    if (hw * th > hh * tw) hw = hh * tw / th;
+    if (hw < 1) return whole;
+    const float k = tw / (2 * hw);
+    return {tw / 2 - cx * k, th / 2 - cy * k, pw * k, ph * k};
 }
 
 // ---------------------------------------------------------------------------
@@ -441,7 +468,7 @@ void Session::Impl::release_mirror() {
 }
 
 void Session::Impl::draw_mirror(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* canvas, int canvas_w, int canvas_h,
-                                SDL_GPUTexture* eye, int eye_w, int eye_h) {
+                                SDL_GPUTexture* eye, const Eye& view, bool centered) {
     SDL_GPUTexture* target = nullptr;
     Uint32 w = 0, h = 0;
     // Every frame, whatever it shows: with a window claimed, SDL recycles finished GPU work only
@@ -467,7 +494,9 @@ void Session::Impl::draw_mirror(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* canva
     };
     const SDL_FRect shown = fit_picture(canvas_w, canvas_h, float(w), float(h), false);
     if (eye) {
-        draw(mirror_opaque, eye, fit_picture(eye_w, eye_h, float(w), float(h), true), false);
+        const SDL_FRect r = centered ? fit_eye_centered(view, head, float(w), float(h))
+                                     : fit_picture(view.width, view.height, float(w), float(h), true);
+        draw(mirror_opaque, eye, r, false);
         draw(mirror_panel, canvas, shown, true);
     } else {
         draw(mirror_opaque, canvas, shown, false);
@@ -785,7 +814,7 @@ void Session::end_frame() {
     auto mirror = [&](SDL_GPUCommandBuffer* cmd) {
         if (x.mirror)
             x.draw_mirror(cmd, gpu_texture(canvas_), canvas_w_, canvas_h_, stereo ? gpu_texture(eyes_[0].canvas) : nullptr,
-                          eyes_[0].width, eyes_[0].height);
+                          eyes_[0], settings_.window_crop);
     };
 
     XrCompositionLayerProjectionView pv[2] = {
