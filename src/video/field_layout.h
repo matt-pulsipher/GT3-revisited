@@ -32,8 +32,15 @@ double seam_ratio(const Frame& f);
 // divided by that of rows two apart. A frame woven from two fields of a moving picture has its
 // neighbouring rows from different moments, so they differ more than the rows of one field
 // (ratio above 1, combing); in a progressive picture, or a still one, neighbouring rows are the
-// closer (below 1). Returns 0 for flat rows.
-double weave_ratio(const Frame& f, int y0, int y1);
+// closer (below 1). Columns [x0, x1) (all by default). Returns 0 for flat rows.
+double weave_ratio(const Frame& f, int y0, int y1, int x0 = 0, int x1 = -1);
+
+// How alike the frame's halves are: the mean difference of row k and row k + h/2 (h the height),
+// divided by that of row k and row k + h/4. A field-split frame's halves are one picture's two
+// fields, so rows h/2 apart show the same place, while rows h/4 apart show different parts of the
+// picture (far below 1), even where black bars around the middle hide the seam (seam_ratio); in a
+// progressive picture both pairs are different parts of it (about 1). Returns 0 for flat rows.
+double halves_ratio(const Frame& f);
 
 // Decides once per movie: majority of the first kVotes non-flat frames, by
 // seam_ratio() > kSeamThreshold. Until then, the majority so far.
@@ -82,20 +89,26 @@ public:
     // A whole frame whose rows alternate more than this (weave_ratio) is combed: two fields of a
     // moving picture woven together.
     static constexpr double kWeaveThreshold = 1.1;
+    // Halves this much more alike than rows a quarter of the frame apart (halves_ratio) are twins:
+    // a field-split frame's two fields.
+    static constexpr double kTwinThreshold = 0.5;
 
     void add(const Frame& f);
     u32 frames() const { return frames_; }
     u32 measured() const { return frames_ - flat_; } // non-flat frames
     u32 seam_votes() const { return seam_; }         // seam_ratio above FieldLayoutDetector::kSeamThreshold
-    u32 combed() const { return combed_; }            // weave_ratio of the whole frame above kWeaveThreshold
-    u32 combed_halves() const { return combed_halves_; } // the same inside each half (a field-split frame's fields)
+    u32 combed() const { return combed_; }            // weave_ratio above kWeaveThreshold in one of 4 x 4 tiles
+    u32 twin_halves() const { return twins_; }       // halves_ratio below kTwinThreshold
+    u32 stacked() const { return stacked_; }          // either of the two
+    s64 first_combed() const { return first_combed_; } // the first combed frame's index, -1: none
     s64 pts_step() const;                             // the most common step (90 kHz), 0 without timestamps
-    // Field-split when most frames have a seam; else woven when at least a tenth are combed (a
+    // Field-split when most frames have a seam or twin halves; else woven when at least a tenth are combed (a
     // woven movie's still scenes are not); else progressive.
     FieldLayout layout() const;
 
 private:
-    u32 frames_ = 0, flat_ = 0, seam_ = 0, combed_ = 0, combed_halves_ = 0;
+    u32 frames_ = 0, flat_ = 0, seam_ = 0, combed_ = 0, twins_ = 0, stacked_ = 0;
+    s64 first_combed_ = -1;
     s64 last_pts_ = -1;
     std::map<s64, u32> steps_;
 };

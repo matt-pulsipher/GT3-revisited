@@ -25,25 +25,48 @@ double seam_ratio(const Frame& f) {
     return seam / std::max(around, 0.5);
 }
 
-double weave_ratio(const Frame& f, int y0, int y1) {
+double weave_ratio(const Frame& f, int y0, int y1, int x0, int x1) {
     y0 = std::max(y0, 0);
     y1 = std::min(y1, f.height);
-    if (y1 - y0 < 4 || f.y.empty()) return 0.0;
+    x0 = std::max(x0, 0);
+    x1 = x1 < 0 ? f.width : std::min(x1, f.width);
+    if (y1 - y0 < 4 || x1 <= x0 || f.y.empty()) return 0.0;
     double near = 0, far = 0;
     for (int y = y0; y + 2 < y1; ++y) {
         const u8* a = &f.y[size_t(y) * f.width];
         const u8* b = a + f.width;
         const u8* c = b + f.width;
-        for (int x = 0; x < f.width; ++x) {
+        for (int x = x0; x < x1; ++x) {
             near += std::abs(int(a[x]) - int(b[x]));
             far += std::abs(int(a[x]) - int(c[x]));
         }
     }
-    const double n = double(y1 - y0 - 2) * f.width;
+    const double n = double(y1 - y0 - 2) * (x1 - x0);
     near /= n;
     far /= n;
     if (near < 0.5 && far < 0.5) return 0.0;
     return near / std::max(far, 0.25);
+}
+
+double halves_ratio(const Frame& f) {
+    const int h = f.height / 2;
+    if (h < 4 || f.y.empty()) return 0.0;
+    double across = 0, within = 0;
+    const int q = h / 2;
+    for (int k = 0; k < h; ++k) {
+        const u8* a = &f.y[size_t(k) * f.width];
+        const u8* b = &f.y[size_t(k + q) * f.width];
+        const u8* c = &f.y[size_t(h + k) * f.width];
+        for (int x = 0; x < f.width; ++x) {
+            across += std::abs(int(a[x]) - int(c[x]));
+            within += std::abs(int(a[x]) - int(b[x]));
+        }
+    }
+    const double n = double(h) * f.width;
+    across /= n;
+    within /= n;
+    if (within < 0.5 && across < 0.5) return 0.0;
+    return across / std::max(within, 0.25);
 }
 
 void FieldLayoutDetector::add(const Frame& f) {
@@ -120,15 +143,25 @@ void LayoutSurvey::add(const Frame& f) {
         last_pts_ = f.pts;
     }
     const double seam = seam_ratio(f);
-    const double weave = weave_ratio(f, 0, f.height);
+    // Combing: the frame in 4 x 4 tiles, the most combed one (one moving part of a still page).
+    double weave = 0;
+    for (int ty = 0; ty < 4; ++ty)
+        for (int tx = 0; tx < 4; ++tx)
+            weave = std::max(weave, weave_ratio(f, f.height * ty / 4, f.height * (ty + 1) / 4, f.width * tx / 4,
+                                                f.width * (tx + 1) / 4));
     if (seam == 0.0 && weave == 0.0) {
         ++flat_;
         return;
     }
-    if (seam > FieldLayoutDetector::kSeamThreshold) ++seam_;
-    if (weave > kWeaveThreshold) ++combed_;
-    const double halves = std::max(weave_ratio(f, 0, f.height / 2), weave_ratio(f, f.height / 2, f.height));
-    if (halves > kWeaveThreshold) ++combed_halves_;
+    const bool split = seam > FieldLayoutDetector::kSeamThreshold;
+    if (split) ++seam_;
+    if (weave > kWeaveThreshold) {
+        if (combed_++ == 0) first_combed_ = frames_ - 1;
+    }
+    const double twins = halves_ratio(f);
+    const bool twin = twins > 0.0 && twins < kTwinThreshold;
+    if (twin) ++twins_;
+    if (split || twin) ++stacked_;
 }
 
 s64 LayoutSurvey::pts_step() const {
@@ -142,7 +175,7 @@ s64 LayoutSurvey::pts_step() const {
 FieldLayout LayoutSurvey::layout() const {
     const u32 n = measured();
     if (n == 0) return FieldLayout::Auto;
-    if (seam_ * 2 > n) return FieldLayout::Stacked;
+    if (stacked_ * 2 > n) return FieldLayout::Stacked;
     if (combed_ * 10 >= n) return FieldLayout::Woven;
     return FieldLayout::Progressive;
 }

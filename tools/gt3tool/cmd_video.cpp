@@ -306,7 +306,7 @@ int cmd_video_survey(Disc& disc, const Args& a) {
             static const char* const kLayouts[] = {"flat", "field-split", "woven", "progressive"};
             const u64 pics = std::max<u64>(1, st.pictures);
             std::printf("%-32s %dx%d %5.2f fps step %lld %5u frames (I%u P%u B%u) err %llu skip %llu%s audio %.1fs  "
-                        "detector %s (seam %u/%u, flat %u)  combed %u (halves %u)  prog_seq %d prog_frame %llu%% "
+                        "detector %s (seam %u/%u, flat %u)  combed %u (first %lld) twins %u stacked %u  prog_seq %d prog_frame %llu%% "
                         "tff %llu%% field_pred %llu%%  measured %s  %.2fs = %.0f fps\n",
                         e.path.c_str(), info.width, info.height, info.frame_rate, (long long)survey.pts_step(), n,
                         types['I'], types['P'], types['B'], (unsigned long long)st.slice_errors,
@@ -314,7 +314,7 @@ int cmd_video_survey(Disc& disc, const Args& a) {
                         info.has_audio ? (audio_frames ? double(audio_frames) / info.audio_rate : info.audio_seconds)
                                        : 0.0,
                         layout.field_split() ? "field-split" : "progressive", survey.seam_votes(), survey.measured(),
-                        survey.frames() - survey.measured(), survey.combed(), survey.combed_halves(),
+                        survey.frames() - survey.measured(), survey.combed(), (long long)survey.first_combed(), survey.twin_halves(), survey.stacked(),
                         int(movie->decoder().sequence().progressive),
                         (unsigned long long)(st.progressive_frames * 100 / pics),
                         (unsigned long long)(st.top_field_first * 100 / pics),

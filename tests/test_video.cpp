@@ -1520,6 +1520,17 @@ TEST(video_weave_ratio) {
         for (int x = 0; x < w; ++x) halves.y[size_t(y) * w + x] = progressive.y[size_t(y - h / 2) * w + x];
     split.add(halves);
     CHECK(split.layout() == FieldLayout::Stacked);
+
+    // A letterboxed field-split frame: each field has black bars at its top and bottom, so the
+    // rows around the middle are black and seam_ratio sees no seam; its halves are still twins.
+    Frame boxed = split_fields(make_frame(w, h, [](int x, int y) { return y < 4 || y >= h - 4 ? 16 : 30 + 5 * y + (x & 7); },
+                                          [](int, int) { return 128; }));
+    CHECK(seam_ratio(boxed) < FieldLayoutDetector::kSeamThreshold);
+    CHECK(halves_ratio(boxed) > 0.0 && halves_ratio(boxed) < LayoutSurvey::kTwinThreshold);
+    CHECK(halves_ratio(progressive) > 0.8);
+    LayoutSurvey letterbox;
+    letterbox.add(boxed);
+    CHECK(letterbox.twin_halves() == 1 && letterbox.layout() == FieldLayout::Stacked);
 }
 
 TEST(video_disc_course_ipic) {
