@@ -38,6 +38,10 @@ OUT = HERE / "generated"
 SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert", ["CLIPPED"], []),
            ("model_frag", "model.frag", [], []), ("model_frag_plain", "model.frag", ["PLAIN"], []),
            ("model_frag_opaque", "model.frag", ["PLAIN", "NO_DISCARD"], []),
+           ("model_frag_fast", "model.frag", ["PLAIN", "FAST"], []),
+           ("model_frag_fast_opaque", "model.frag", ["PLAIN", "FAST", "NO_DISCARD"], []),
+           ("model_frag_post", "model.frag", ["POST"], []),
+           ("model_frag_env", "model.frag", ["ENV_REFL"], []),
            ("model_frag_filter", "model.frag", ["PLAIN", "GS_FILTER"], []),
            ("model_frag_resample", "model.frag", ["RESAMPLE"], []),
            ("model_frag_fx", "model.frag", ["FX"], []),
@@ -45,6 +49,7 @@ SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert
            ("model_frag_copy", "model.frag", ["SPIN_COPIES", "FX"], ["NO_SAMPLE_MASK"]),
            ("model_frag_half", "model.frag", ["HALF_SAMPLES", "FX"], ["NO_SAMPLE_MASK"]),
            ("no_color_frag", "no_color.frag", [], []),
+           ("alpha_fill_frag", "alpha_fill.frag", [], []),
            ("present_vert", "present.vert", [], []), ("present_frag", "present.frag", [], []),
            ("gamma_vert", "gamma.vert", [], []), ("gamma_frag", "gamma.frag", [], []),
            ("texture_check_frag", "texture_check.frag", [], [])]

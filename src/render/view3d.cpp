@@ -911,7 +911,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         // The passes' quads cover the whole picture, so every sample of a multisampled target gets the same
         // colour: without a vignette (a shape with edges) they draw straight into the one-sample picture,
         // with no resolve and no depth.
-        const bool single = msaa_ && !vignette;
+        const bool single = !vignette;
         SDL_GPUColorTargetInfo pt{};
         pt.load_op = SDL_GPU_LOADOP_DONT_CARE;
         if (msaa_ && !single) {
@@ -1174,6 +1174,7 @@ void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL
     key.cull = CullMode::None;
     key.depth_write = false;
     key.single = single;
+    key.post = true;
     SDL_GPUGraphicsPipeline* p = get_pipeline(key);
     if (!p) return;
     SDL_BindGPUGraphicsPipeline(pass, p);
@@ -2484,11 +2485,38 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             if (osp_pass_ == 1) key.blend = BlendMode::Opaque; // (no colour written: one pipeline whatever the blend)
             key.offscreen = u8(osp_pass_);
         }
+        // HDR draws use the full model.frag so PLAIN stays free of the HDR lamp-glow path (and dead varyings).
+        if (hdr_active_ && !key.gs_filter) key.plain = false;
         if (key.plain && !key.clipped && !key.fx && !key.gs_filter && !key.spin_copy && !key.half_samples &&
-            !key.depth_only && !key.depth_reset && !hdr_active_ && key.blend == BlendMode::Opaque &&
-            key.depth_write && key.alpha != AlphaWrite::Only && !key.alpha_fill && v.no_clip &&
-            v.item->fade >= 1.0f && !(p.flags & scene::kAlphaTest) && half == 0)
+            !key.depth_only && !key.depth_reset && !hdr_active_ && key.alpha != AlphaWrite::Only && !key.alpha_fill &&
+            v.no_clip && v.item->fade >= 1.0f && !(p.flags & scene::kAlphaTest) && half == 0)
             key.no_discard = true;
+        if (!key.depth_only && !key.depth_reset && !key.spin_copy && !key.half_samples && !key.fx && !key.gs_filter &&
+            !hdr_active_ && !key.alpha_fill) {
+            const bool textured_p =
+                v.item->texture || (p.texture >= 0 && v.item->model->textures()[size_t(p.texture)].texture != nullptr);
+            if (key.plain) {
+                const bool guard = guard_on_ && v.item->guard_band;
+                const bool has_uv_region = textured_p && !v.item->texture && !v.item->wheel_blur &&
+                                           (p.uv_region[2] > p.uv_region[0] || p.uv_region[3] > p.uv_region[1]);
+                const bool is_sheen = p.material.valid && p.material.specular_local && !(p.flags & scene::kUnlit);
+                const bool blended_p = key.blend != BlendMode::Opaque;
+                const bool full_cut = (p.flags & (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll)) ==
+                                          (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll) &&
+                                      key.alpha == AlphaWrite::Write && !blended_p;
+                const bool force_a1 = ((opt.clear[3] < 1.0f && !cover_fa) || full_cut) && !blended_p;
+                const bool tint_id = v.item->alpha == 1.0f && v.item->tint == 1.0f;
+                if (guard && !has_uv_region && !is_sheen && !force_a1 && tint_id && !opt.quantize_rgb5 &&
+                    v.item->fade >= 1.0f && half <= 2)
+                    key.fast_plain = true;
+            } else {
+                const bool env_add = (p.flags & scene::kAdditive) && (p.flags & scene::kEnvironmentMap);
+                const bool reflection = env_add && ((p.flags & scene::kUnlit) || !textured_p);
+                if (reflection && v.item->fade >= 1.0f && !opt.quantize_rgb5 && (!opt.fog || opt.fog_gt3) &&
+                    half != 6 && !key.clipped)
+                    key.env_refl = true;
+            }
+        }
         if (!bind(key)) return;
         use_mesh(v, false);
         const GpuModel* model = v.item->model;
@@ -2740,6 +2768,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         if (it == clipped_.end() || it->second.count == 0) return;
         PipelineKey clip_key = key;
         clip_key.clipped = true;
+        clip_key.no_discard = false;
+        clip_key.env_refl = false;
         if (!bind(clip_key)) return;
         flush();
         SDL_GPUBufferBinding vb{clip_.vb, 0};
@@ -2776,15 +2806,6 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         std::copy(id.m.begin(), id.m.end(), vu.normal_mat);
         SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
         pushed = nullptr; // (the next mesh pushes its own)
-        const SDL_GPUTextureSamplerBinding sbs[3] = {{ctx_.white_texture(), ctx_.sampler(true, true)},
-                                                     {placeholder_cube(), ctx_.sampler(true, true)},
-                                                     {ctx_.white_texture(), ctx_.sampler(true, true, true)}};
-        bind_samplers(sbs);
-        FragmentUniforms fu{};
-        fu.params[0] = -1, fu.params[1] = 1, fu.params[3] = 1; // flat_color as it is
-        fu.flat_color[3] = 1;
-        fu.light_dir[1] = 1;
-        push_fragment(fu);
         SDL_DrawGPUIndexedPrimitives(pass, 6, 1, 0, 0, 0);
         ++stats_.draw_calls;
     };

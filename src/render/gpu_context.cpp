@@ -6,15 +6,20 @@
 #include "base/log.h"
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
+#include "render/shaders/generated/alpha_fill_frag.h"
 #include "render/shaders/generated/gamma_vert.h"
 #include "render/shaders/generated/model_clip_vert.h"
 #include "render/shaders/generated/model_frag.h"
 #include "render/shaders/generated/model_frag_copy.h"
+#include "render/shaders/generated/model_frag_env.h"
+#include "render/shaders/generated/model_frag_fast.h"
+#include "render/shaders/generated/model_frag_fast_opaque.h"
 #include "render/shaders/generated/model_frag_filter.h"
 #include "render/shaders/generated/model_frag_fx.h"
 #include "render/shaders/generated/model_frag_half.h"
 #include "render/shaders/generated/model_frag_opaque.h"
 #include "render/shaders/generated/model_frag_plain.h"
+#include "render/shaders/generated/model_frag_post.h"
 #include "render/shaders/generated/model_frag_resample.h"
 #include "render/shaders/generated/model_vert.h"
 #include "render/shaders/generated/model_vert_copy.h"
@@ -196,12 +201,17 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     fs_ = make_shader(Stage::Fragment);
     fs_plain_ = make_shader(Stage::PlainFragment);
     fs_opaque_ = make_shader(Stage::OpaqueFragment);
+    fs_fast_plain_ = make_shader(Stage::FastPlainFragment);
+    fs_fast_opaque_ = make_shader(Stage::FastOpaqueFragment);
+    fs_post_ = make_shader(Stage::PostFragment);
+    fs_env_ = make_shader(Stage::EnvReflFragment);
     fs_filter_ = make_shader(Stage::FilterFragment);
     fs_resample_ = make_shader(Stage::ResampleFragment);
     fs_fx_ = make_shader(Stage::FxFragment);
     fs_no_color_ = make_shader(Stage::NoColorFragment);
-    if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_filter_ || !fs_resample_ || !fs_fx_ ||
-        !fs_no_color_)
+    fs_alpha_fill_ = make_shader(Stage::AlphaFillFragment);
+    if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_fast_plain_ || !fs_fast_opaque_ ||
+        !fs_post_ || !fs_env_ || !fs_filter_ || !fs_resample_ || !fs_fx_ || !fs_no_color_ || !fs_alpha_fill_)
         return false;
     vs_copy_ = make_shader(Stage::CopyVertex);
     fs_copy_ = make_shader(Stage::CopyFragment);
@@ -264,10 +274,15 @@ GpuContext::~GpuContext() {
         if (fs_) SDL_ReleaseGPUShader(device_, fs_);
         if (fs_plain_) SDL_ReleaseGPUShader(device_, fs_plain_);
         if (fs_opaque_) SDL_ReleaseGPUShader(device_, fs_opaque_);
+        if (fs_fast_plain_) SDL_ReleaseGPUShader(device_, fs_fast_plain_);
+        if (fs_fast_opaque_) SDL_ReleaseGPUShader(device_, fs_fast_opaque_);
+        if (fs_post_) SDL_ReleaseGPUShader(device_, fs_post_);
+        if (fs_env_) SDL_ReleaseGPUShader(device_, fs_env_);
         if (fs_filter_) SDL_ReleaseGPUShader(device_, fs_filter_);
         if (fs_resample_) SDL_ReleaseGPUShader(device_, fs_resample_);
         if (fs_fx_) SDL_ReleaseGPUShader(device_, fs_fx_);
         if (fs_no_color_) SDL_ReleaseGPUShader(device_, fs_no_color_);
+        if (fs_alpha_fill_) SDL_ReleaseGPUShader(device_, fs_alpha_fill_);
     }
     if (renderer_) SDL_DestroyRenderer(renderer_); // releases the window claim
     if (device_) SDL_DestroyGPUDevice(device_);
@@ -275,13 +290,25 @@ GpuContext::~GpuContext() {
 
 SDL_GPUShader* GpuContext::make_shader(Stage stage) {
     // Each stage's generated shader (render/shaders/generated), in Stage order.
-    static const ShaderCode kCode[] = {GT3R_SHADER_CODE(model_vert),        GT3R_SHADER_CODE(model_clip_vert),
-                                       GT3R_SHADER_CODE(model_frag),        GT3R_SHADER_CODE(model_frag_plain),
-                                       GT3R_SHADER_CODE(model_frag_opaque), GT3R_SHADER_CODE(model_frag_filter),
-                                       GT3R_SHADER_CODE(model_frag_resample), GT3R_SHADER_CODE(model_frag_fx),
-                                       GT3R_SHADER_CODE(model_vert_copy),   GT3R_SHADER_CODE(model_frag_copy),
-                                       GT3R_SHADER_CODE(no_color_frag),     GT3R_SHADER_CODE(model_frag_half)};
-    if (stage == Stage::NoColorFragment) return create_shader(kCode[size_t(stage)], false, 0, 0);
+    static const ShaderCode kCode[] = {GT3R_SHADER_CODE(model_vert),
+                                       GT3R_SHADER_CODE(model_clip_vert),
+                                       GT3R_SHADER_CODE(model_frag),
+                                       GT3R_SHADER_CODE(model_frag_plain),
+                                       GT3R_SHADER_CODE(model_frag_opaque),
+                                       GT3R_SHADER_CODE(model_frag_fast),
+                                       GT3R_SHADER_CODE(model_frag_fast_opaque),
+                                       GT3R_SHADER_CODE(model_frag_post),
+                                       GT3R_SHADER_CODE(model_frag_env),
+                                       GT3R_SHADER_CODE(model_frag_filter),
+                                       GT3R_SHADER_CODE(model_frag_resample),
+                                       GT3R_SHADER_CODE(model_frag_fx),
+                                       GT3R_SHADER_CODE(model_vert_copy),
+                                       GT3R_SHADER_CODE(model_frag_copy),
+                                       GT3R_SHADER_CODE(no_color_frag),
+                                       GT3R_SHADER_CODE(alpha_fill_frag),
+                                       GT3R_SHADER_CODE(model_frag_half)};
+    if (stage == Stage::NoColorFragment || stage == Stage::AlphaFillFragment)
+        return create_shader(kCode[size_t(stage)], false, 0, 0);
     const bool vertex = stage == Stage::Vertex || stage == Stage::ClippedVertex || stage == Stage::CopyVertex;
     // Vertex: transforms, GT3 per-vertex lighting. Fragment: the texture, the environment cube,
     // the sphere map.
@@ -720,11 +747,32 @@ std::vector<PipelineKey> warm_keys() {
     PipelineKey reset;
     reset.cull = CullMode::None, reset.depth_write = false, reset.depth_reset = true;
     keys.push_back(reset);
-    // The post passes' full-screen quads drawn straight into the one-sample picture (View3D::draw, no vignette).
-    for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
+    // The post passes' full-screen quads (View3D::encode_post, PipelineKey::post).
+    for (bool one_sample : {true, false})
+        for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
+            PipelineKey k;
+            k.blend = b, k.cull = CullMode::None, k.depth_write = false, k.single = one_sample, k.post = true;
+            keys.push_back(k);
+        }
+    // Frame-alpha fill quads (View3D::alpha_quad, PipelineKey::alpha_fill).
+    for (u8 st : {u8(2), u8(4)}) {
         PipelineKey k;
-        k.blend = b, k.cull = CullMode::None, k.depth_write = false, k.single = true;
+        k.cull = CullMode::None, k.depth_write = false, k.alpha = AlphaWrite::Only, k.alpha_fill = true, k.stencil = st;
         keys.push_back(k);
+    }
+    // Car reflection passes (PipelineKey::env_refl).
+    for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
+        for (u8 st : {u8(0), u8(2), u8(3)}) {
+            PipelineKey k;
+            k.blend = BlendMode::DestAlphaAdd, k.cull = c, k.depth_write = false, k.env_refl = true, k.stencil = st;
+            if (st) k.alpha = AlphaWrite::Write;
+            keys.push_back(k);
+            k.alpha = AlphaWrite::Keep;
+            if (st) keys.push_back(k);
+        }
+        PipelineKey add;
+        add.blend = BlendMode::Additive, add.cull = c, add.depth_write = false, add.env_refl = true;
+        keys.push_back(add);
     }
     // The replay depth of field's downsampled pictures and layers (View3D::encode_dof), and the
     // spin copies' filter (View3D::spin_resolve).
@@ -735,22 +783,43 @@ std::vector<PipelineKey> warm_keys() {
             k.single = one_sample, k.resample = true;
             keys.push_back(k);
         }
-    // Opaque plain draws without discard (PipelineKey::no_discard): keeps Early-Z and Adreno LRZ on.
+    // Plain draws without discard (PipelineKey::no_discard) and hot-path fast_plain draws.
     for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
-        for (AlphaWrite a : {AlphaWrite::Keep, AlphaWrite::Write}) {
-            PipelineKey k;
-            k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = a;
-            k.plain = k.no_discard = true;
-            keys.push_back(k);
-            k.depth_bias = true;
-            keys.push_back(k);
-        }
-        // The cars' opaque passes writing the frame alpha set or clear its full bit in the stencil (PipelineKey::stencil).
-        for (u8 s : {u8(1), u8(2)}) {
-            PipelineKey k;
-            k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = AlphaWrite::Write, k.stencil = s;
-            k.plain = k.no_discard = true;
-            keys.push_back(k);
+        for (bool fp : {false, true}) {
+            for (AlphaWrite a : {AlphaWrite::Keep, AlphaWrite::Write}) {
+                for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha, BlendMode::Additive, BlendMode::DestAlphaAdd}) {
+                    for (bool dw : {true, false}) {
+                        if (!dw && b == BlendMode::Opaque && a == AlphaWrite::Write) continue;
+                        if (dw && (b == BlendMode::Additive || b == BlendMode::DestAlphaAdd)) continue;
+                        PipelineKey k;
+                        k.blend = b, k.depth_write = dw, k.cull = c, k.alpha = a;
+                        k.plain = true, k.fast_plain = fp, k.no_discard = true;
+                        keys.push_back(k);
+                        if (fp) {
+                            k.no_discard = false;
+                            keys.push_back(k);
+                            k.depth_bias = true;
+                            keys.push_back(k);
+                            k.no_discard = true;
+                            keys.push_back(k);
+                        } else if (b == BlendMode::Opaque && dw) {
+                            k.depth_bias = true;
+                            keys.push_back(k);
+                        }
+                    }
+                }
+            }
+            // The cars' opaque passes writing the frame alpha set or clear its full bit in the stencil.
+            for (u8 s : {u8(1), u8(2)}) {
+                PipelineKey k;
+                k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = AlphaWrite::Write, k.stencil = s;
+                k.plain = true, k.fast_plain = fp, k.no_discard = true;
+                keys.push_back(k);
+                if (fp) {
+                    k.no_discard = false;
+                    keys.push_back(k);
+                }
+            }
         }
         PipelineKey cov;
         cov.blend = BlendMode::Opaque, cov.depth_write = true, cov.cull = c, cov.coverage = true;
@@ -871,12 +940,13 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     const u64 t0 = SDL_GetTicksNS();
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
-             "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, no discard %d, "
-             "gs filter %d, resample %d, single %d, clipped %d, depth bias %d, half samples %d, prepass %d, "
-             "transmission %d, stencil %d, cover %d, cover alpha %d, alpha fill %d, offscreen %d",
+             "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, fast plain %d, "
+             "no discard %d, post %d, env refl %d, gs filter %d, resample %d, single %d, clipped %d, depth bias %d, "
+             "half samples %d, prepass %d, transmission %d, stencil %d, cover %d, cover alpha %d, alpha fill %d, offscreen %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
-             int(key.fx), int(key.plain), int(key.no_discard), int(key.gs_filter), int(key.resample), int(key.single),
+             int(key.fx), int(key.plain), int(key.fast_plain), int(key.no_discard), int(key.post), int(key.env_refl),
+             int(key.gs_filter), int(key.resample), int(key.single),
              int(key.clipped), int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission),
              int(key.stencil), int(key.cover), int(key.cover_alpha), int(key.alpha_fill), int(key.offscreen));
     std::lock_guard lock(pipelines_mutex_);
@@ -1037,14 +1107,19 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = key.clipped ? vs_clipped_ : key.spin_copy ? vs_copy_ : vs_;
     info.fragment_shader = key.depth_reset || key.prepass ? fs_no_color_
-                           : key.spin_copy ? fs_copy_
-                           : key.resample  ? fs_resample_
-                           : key.half_samples ? fs_half_
-                           : key.fx        ? fs_fx_
-                           : key.gs_filter ? fs_filter_
-                           : key.plain && key.no_discard ? fs_opaque_
-                           : key.plain     ? fs_plain_
-                                           : fs_;
+                           : key.alpha_fill               ? fs_alpha_fill_
+                           : key.post                     ? fs_post_
+                           : key.env_refl                 ? fs_env_
+                           : key.spin_copy                ? fs_copy_
+                           : key.resample                 ? fs_resample_
+                           : key.half_samples             ? fs_half_
+                           : key.fx                       ? fs_fx_
+                           : key.gs_filter                ? fs_filter_
+                           : key.plain && key.fast_plain && key.no_discard ? fs_fast_opaque_
+                           : key.plain && key.fast_plain  ? fs_fast_plain_
+                           : key.plain && key.no_discard  ? fs_opaque_
+                           : key.plain                    ? fs_plain_
+                                                          : fs_;
     info.vertex_input_state.vertex_buffer_descriptions = &vb;
     info.vertex_input_state.num_vertex_buffers = 1;
     info.vertex_input_state.vertex_attributes = attrs;

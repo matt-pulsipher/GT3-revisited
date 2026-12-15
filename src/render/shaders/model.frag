@@ -478,6 +478,11 @@ void shade() {
 #ifdef NO_DISCARD
     c.rgb = gs_color(c.rgb);
     if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
+#elif defined(PLAIN)
+    // Non-HDR plain draws: View3D clears PipelineKey::plain when hdr_active_ is on, so the
+    // HDR lamp-glow path stays out of PLAIN (keeping v_normal and v_world dead there).
+    c.rgb = gs_color(c.rgb);
+    if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
 #else
     if (u.picture.w > 0.5) {
         // The RGBA16F HDR target: the color unclamped, emissive car lamps lifted above 1.
@@ -573,6 +578,75 @@ void main() {
 #ifdef RESAMPLE
     o_color = dof_sample();
     if (u.params.z > 0.5) o_color.rgb = u.params.z < 1.5 ? srgb_to_linear(o_color.rgb) : linear_to_srgb(o_color.rgb);
+#elif defined(POST)
+    // The post pass (View3D::encode_post, PipelineKey::post): the finished picture graded by
+    // gt3_grade at tint.a, without model.frag's scene shading code.
+    vec3 c = texture(u_tex, v_uv).rgb;
+    if (u.grade2.z > 0.5) c = gt3_grade(c);
+    o_color = vec4(c, u.tint.a);
+#elif defined(FAST)
+    // Hot plain path (PipelineKey::fast_plain): guard-band screen-space vertex colour, no
+    // uv_region, no fade, no sheen, no tint, no forced alpha, no 5-bit quantization, no HDR.
+    // Reads only params, fog_color and picture.xy, with fused 0..255 GS arithmetic.
+#ifndef NO_DISCARD
+    if (v_fog_w.y > 0.0) discard;
+#endif
+    float inv_w = gl_FragCoord.w;
+    vec4 vc = v_color_in * inv_w;
+    vec4 t = texture(u_tex, v_uv);
+    float a = t.a * vc.a;
+#ifndef NO_DISCARD
+    if (u.params.x >= 0.0 && (u.params.x < 2.0 ? a <= u.params.x : a > u.params.x - 2.0)) discard;
+#endif
+    vec3 c = floor(t.rgb * 255.0 + 0.05) * vc.rgb;
+    if (u.params.y < 0.5) c *= (v_lit_w * inv_w);
+    c = min(floor(c + 1e-3), 255.0);
+    if (u.fog_color.w > 0.0) {
+        vec3 f = u.fog_color.rgb * 255.0;
+        c = floor(f + (c - f) * ((255.0 / 256.0) * (1.0 - v_fog_w.x * inv_w)) + 1e-3);
+    }
+    vec3 rgb = c * (1.0 / 255.0);
+    rgb = rgb + rgb * u.picture.x - u.picture.y;
+    o_color = vec4(rgb, a);
+#elif defined(ENV_REFL)
+    // Dedicated car reflection pass (PipelineKey::env_refl, params.w == 3, non-HDR, non-fade,
+    // GT3 fog): identical math to shade()'s params.w > 2.5 branch without the rest of model.frag.
+    if (v_fog_w.y > 0.0) discard;
+    float inv_w = gl_FragCoord.w;
+    v_color = u.output_mode.y > 0.5 ? v_color_in * inv_w : v_color_in;
+    v_fog = v_fog_w.x * inv_w;
+    float ta = texture(u_tex, v_uv).a;
+    float under_ref = u.params.x >= 2.0 ? u.params.x - 2.0 : u.params.x;
+    if (under_ref >= 0.0 && ta <= under_ref) ta = u.env_c1.w;
+    else if (u.params.x >= 2.0) discard;
+    float ad = v_color.a * ta;
+    if (u.output_mode.w > 0.5 && ad > 254.0 / 255.0) discard;
+    vec3 n = normalize(v_normal);
+    if (!gl_FrontFacing) n = -n;
+    vec3 view = normalize(v_world - u.camera_pos.xyz);
+    vec3 w = env_weight(view, n);
+    vec3 r = reflect(view, n);
+    if (u.env_ground.w > 1.5 && u.env_ground.w < 2.5) {
+        vec3 x = u.view_row0.xyz, y = u.view_row1.xyz, z = cross(x, y);
+        vec3 e = vec3(dot(x, r), dot(y, r), dot(z, r));
+        float th = acos(clamp(e.z, -1.0, 1.0)), ph = atan(e.y, e.x);
+        float th2 = 2.0 * asin(0.9 * sin(0.5 * th));
+        vec3 d = vec3(sin(th2) * cos(ph), sin(th2) * sin(ph), cos(th2));
+        d = vec3(d.x, 0.966 * d.y + 0.259 * d.z, -0.259 * d.y + 0.966 * d.z);
+        r = x * d.x + y * d.y + z * d.z;
+    }
+    vec3 env = u.env_ground.w > 0.5 ? texture(u_env, r).rgb : env_color(r);
+    if (u.env_ground.w > 2.5) {
+        vec3 x = u.view_row0.xyz, y = u.view_row1.xyz;
+        vec3 e = vec3(dot(x, r), dot(y, r), dot(cross(x, y), r));
+        float m = max(length(e + vec3(0.0, 0.0, 1.0)), 1e-4);
+        env = texture(u_sphere, vec2(0.5 + 0.5 * e.x / m, 0.5 - 0.5 * e.y / m)).rgb;
+    }
+    vec3 env_raw = gs_texel(env) * min(v_color.rgb * w, vec3(255.0 / 128.0)) * u.params.z;
+    vec3 rgb = gs_color(env_raw);
+    if (u.fog_color.w > 0.0) rgb = gs_fog(rgb, vec3(0.0), v_fog);
+    rgb = rgb + rgb * u.picture.x - u.picture.y;
+    o_color = vec4(rgb, ad * u.tint.a);
 #else
 #ifdef SPIN_COPIES
     spin_copy_samples();

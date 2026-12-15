@@ -866,6 +866,16 @@ TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
         k.offscreen = o;
         CHECK(k.pack() != c.pack());
     }
+    // Specialized shader bits (post, env_refl, fast_plain) stay distinct from each other and from base keys.
+    render::PipelineKey p, e, f, fo;
+    p.post = true;
+    e.env_refl = true;
+    f.plain = true, f.fast_plain = true;
+    fo.plain = true, fo.fast_plain = true, fo.no_discard = true;
+    CHECK(p.pack() != a.pack() && p.pack() != e.pack() && p.pack() != f.pack() && p.pack() != fo.pack());
+    CHECK(e.pack() != a.pack() && e.pack() != f.pack() && e.pack() != fo.pack());
+    CHECK(f.pack() != a.pack() && f.pack() != b.pack() && f.pack() != fo.pack());
+    CHECK(fo.pack() != a.pack() && fo.pack() != b.pack());
 }
 
 TEST(render_region_uv_border_and_anisotropy) {
