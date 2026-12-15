@@ -2,6 +2,7 @@
 
 #include "base/log.h"
 #include "render/deferred_uploads.h"
+#include "render/rt_bvh.h"
 
 #include <algorithm>
 #include <cmath>
@@ -151,6 +152,9 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
         ti.clamp_v = t.clamp_v;
         ti.no_mips = t.no_mips;
         textures_.push_back(ti);
+    }
+    if (ctx.cinema_supported()) {
+        rt_source_ = build_rt_source(model);
     }
     if (DeferredUploads* d = DeferredUploads::current()) { // (uploaded later, by run() on the GPU's thread)
         if (keep_) geometry_ = {vertices, indices};
@@ -391,6 +395,17 @@ void GpuModel::index_nodes() {
     std::vector<u32> next(node_start_.begin(), node_start_.end() - 1);
     for (size_t i = 0; i < meshes_.size(); ++i)
         if (meshes_[i].node >= 0) node_meshes_[next[size_t(meshes_[i].node)]++] = u32(i);
+}
+
+const RtModelBlas* GpuModel::rt_blas() const {
+    if (!rt_blas_built_) {
+        rt_blas_built_ = true;
+        if (rt_source_) {
+            rt_blas_ = build_rt_blas(*rt_source_);
+            rt_source_.reset();
+        }
+    }
+    return rt_blas_.get();
 }
 
 GpuModel::~GpuModel() {

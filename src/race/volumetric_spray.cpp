@@ -129,6 +129,9 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
         c.dominant_kind = surf_kind;
     }
 
+    // Volumetric 3D spray is strictly for wet rain spray, snow plumes, and dirt/gravel dust — never dry
+    // tarmac tire smoke (which otherwise curls into sparse dotted twin wake vortices behind cars).
+    if (surf_kind > 2.5f) return;
     if (eff_int <= 0.015f || car_spd <= 2.5f) return;
 
     WheelSlot& ws = c.wheels[size_t(wheel_idx)];

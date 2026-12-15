@@ -868,6 +868,19 @@ private:
                                });
         lighting.enabled = passes_on;
         if (!passes_on) lighting.desc = passes_off;
+        static const char* const kRayTracing[] = {"off", "shadows", "standard", "full"};
+        Row& rt = choice("Ray tracing",
+                         "Off: rasterized shadows and reflections. Shadows only: ray-traced sun and headlight shadows. "
+                         "Standard: adds ray-traced reflections on car paint, glass and wet roads. Full: full-resolution "
+                         "shadows and reflections plus 1-bounce global illumination and contact occlusion.",
+                         {"Off", "Shadows only", "Standard", "Full"}, int(passes.ray_tracing), [a](int i) {
+                             a->config().set("video", "ray_tracing", kRayTracing[i]);
+                             a->save_config();
+                             a->prepare_rendering_passes();
+                         });
+        rt.enabled = passes_on && passes.full();
+        if (!passes_on) rt.desc = passes_off;
+        else if (!passes.full()) rt.desc = "Needs Lighting & shading set to Full.";
         Row& spray = choice("Tire spray & dust",
                             "Original: GT3's own puffs. Volumetric: spray, dust and snow thrown up by the tires and "
                             "swirling in the cars' wake. For fast graphics hardware.",
