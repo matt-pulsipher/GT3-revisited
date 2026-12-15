@@ -28,6 +28,13 @@ const char kOptions[] = R"(Usage: gt3r [disc.iso|disc.chd] [options]
   gt3r://join/<code>     the same, as a link (?server=<relay> joins through that relay server)
   --browse <vol path>    open the asset browser on a file in GT3.VOL
   --shot <out.png>       save frame 30 (GT3R_SHOT_FRAME) as a PNG and quit
+  --benchmark <replay>   deterministic replay benchmark; needs --benchmark-out <file>
+  --benchmark-out <file> benchmark result JSON path (input is locked during the run)
+  --benchmark-warmup <n> playback frames excluded first (default 120)
+  --benchmark-settings <canonical|inherit>
+                         benchmark workload settings (default canonical)
+  --benchmark-music <fixed|off|inherit>
+                         benchmark replay music (default fixed disc song)
   --visible              show the window in a scripted run (--shot, the GT3R_* scripts)
   --headless             no window, sound or input from the player, in any run
   --pace <n>|display|off windowless runs: n frames a second (default 60), the display's rate, or unpaced

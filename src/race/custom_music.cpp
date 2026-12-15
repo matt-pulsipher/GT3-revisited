@@ -276,7 +276,7 @@ const CustomSong* MusicLibrary::find_path(const std::string& path) const {
 }
 
 void MusicLibrary::save_playlist() const {
-    if (playlist_file_.empty()) return;
+    if (playlist_file_.empty() || !persistent_writes_) return;
     const std::string text = playlist_.to_text() + "\n";
     if (!write_host_file(playlist_file_, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size())))
         LOG_WARN("Could not save %s", playlist_file_.c_str());
@@ -419,7 +419,7 @@ void MusicLibrary::read_song_list() {
 
 void MusicLibrary::save_song_list() {
     // Only songs of a folder that was read: a folder that is gone keeps the list as it was.
-    if (song_list_file_.empty() || !info_.found) return;
+    if (song_list_file_.empty() || !info_.found || !persistent_writes_) return;
     const std::string text = song_list_text(folder_, songs_, disc_key_, disc_lufs_);
     if (!write_host_file(song_list_file_, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size())))
         LOG_WARN("Could not save %s", song_list_file_.c_str());

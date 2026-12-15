@@ -39,7 +39,7 @@ std::atomic<bool> g_windowless{false};
 
 bool scripted_run(const std::vector<std::string>& args, const Getenv& env) {
     for (size_t i = 0; i + 1 < args.size(); ++i)
-        if (args[i] == "--shot") return true;
+        if (args[i] == "--shot" || args[i] == "--benchmark") return true;
     for (size_t i = 0; i < kScriptVariableCount && env; ++i)
         if (const char* v = env(kScriptVariables[i]); v && *v) return true;
     return false;

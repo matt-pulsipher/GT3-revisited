@@ -153,6 +153,9 @@ public:
     // The race playlist: `stored` is its saved text ([options] music_playlist); without
     // a valid one, a new list of every race song on the disc (shuffle on).
     void load_playlist(AudioEngine& audio, Vfs& vfs, const std::optional<std::string>& stored);
+    // Benchmark playback: one song only, without synchronizing the stored playlist back to
+    // every race song on the disc. The playlist is in memory and never persisted.
+    void load_fixed_playlist(AudioEngine& audio, Vfs& vfs, u64 song_id);
     const RacePlaylist& playlist() const { return playlist_; }
     // The playlist's text after a race song was taken (to be saved), once; else nothing.
     std::optional<std::string> take_playlist_change();

@@ -103,6 +103,24 @@ if(NOT GT3R_VERSION_SUFFIX STREQUAL "" AND NOT GT3R_VERSION_SUFFIX MATCHES "^-[A
   message(FATAL_ERROR "GT3R_VERSION_SUFFIX must look like -dev (got '${GT3R_VERSION_SUFFIX}')")
 endif()
 set(GT3R_VERSION "${PROJECT_VERSION}${GT3R_VERSION_SUFFIX}")
+# Benchmark results identify the exact source state when this is a git build. Tarball or
+# exported-source builds simply carry an empty commit; absence of git must never fail configure.
+set(GT3R_GIT_COMMIT "")
+set(GT3R_GIT_DIRTY 0)
+find_package(Git QUIET)
+if(Git_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+  execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
+                  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                  OUTPUT_VARIABLE GT3R_GIT_COMMIT
+                  ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+  execute_process(COMMAND ${GIT_EXECUTABLE} status --porcelain --untracked-files=no
+                  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                  OUTPUT_VARIABLE GT3R_GIT_STATUS
+                  ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(NOT GT3R_GIT_STATUS STREQUAL "")
+    set(GT3R_GIT_DIRTY 1)
+  endif()
+endif()
 configure_file(${CMAKE_SOURCE_DIR}/cmake/gt3r_version.h.in ${CMAKE_BINARY_DIR}/generated/gt3r_version.h @ONLY)
 target_include_directories(gt3r_engine PUBLIC ${CMAKE_BINARY_DIR}/generated)
 
