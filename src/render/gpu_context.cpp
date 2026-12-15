@@ -879,6 +879,30 @@ std::vector<PipelineKey> warm_keys() {
         keys.push_back(cov);
         cov.transmission = true;
         keys.push_back(cov);
+        // Menu / car-icon fast_plain with coverage or cover bit (avoids mid-race icon compile).
+        for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
+            for (bool dw : {true, false}) {
+                PipelineKey mc;
+                mc.blend = b, mc.depth_write = dw, mc.cull = c, mc.coverage = true, mc.plain = true, mc.fast_plain = true, mc.no_discard = true;
+                keys.push_back(mc);
+                mc.no_discard = false;
+                keys.push_back(mc);
+                if (b == BlendMode::Alpha) {
+                    mc.cover = true;
+                    keys.push_back(mc);
+                    mc.no_discard = true;
+                    keys.push_back(mc);
+                }
+            }
+        }
+        for (u8 s : {u8(1), u8(2)}) {
+            PipelineKey mc;
+            mc.blend = BlendMode::Opaque, mc.depth_write = true, mc.cull = c, mc.alpha = AlphaWrite::Write;
+            mc.stencil = s, mc.cover = true, mc.plain = true, mc.fast_plain = true, mc.no_discard = true;
+            keys.push_back(mc);
+            mc.no_discard = false;
+            keys.push_back(mc);
+        }
     }
     return keys;
 }
@@ -942,9 +966,9 @@ void GpuContext::warm_pipelines() {
                     PipelineKey o;
                     o.blend = BlendMode::Opaque, o.cull = c, o.depth_write = dw, o.plain = true, o.fast_plain = fp, o.fast_uvr = fu, o.offscreen = 5;
                     keys.push_back(o);
+                    o.no_discard = true;
+                    keys.push_back(o);
                     if (dw) {
-                        o.no_discard = true;
-                        keys.push_back(o);
                         o.depth_bias = true;
                         keys.push_back(o);
                         if (!fp) {

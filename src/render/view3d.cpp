@@ -95,9 +95,10 @@ struct FragmentUniforms {
 };
 struct FastFragmentUniforms {
     float params[4];    // x: alpha ref (<0 off, >=2 inverted), y: unlit, z: guard_band
-    float fog_color[4]; // rgb: fog colour, w: fog enabled
-    float picture[4];   // xy: picture scale, z: sampler anisotropy (FAST_UVR)
-    float uv_region[4]; // FAST_UVR only (first 48 bytes pushed for FAST, all 64 for FAST_UVR)
+    float fog_color[4]; // rgb: fog colour * 255, w: fog enabled
+    float picture[4];   // x: (1 + picture_x) / 255, y: picture_y, z: sampler anisotropy (FAST_UVR)
+    float uv_region[4]; // FAST_UVR only
+    float tex_size[4];  // FAST_UVR only: xy size in texels, zw 1 / size (first 48B for FAST, 80B for FAST_UVR)
 };
 
 // Frustum planes of `vp` (clip depth 0..w, far..near): w+x, w-x, w+y, w-y, z, w-z, normalised.
@@ -2482,7 +2483,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     };
     auto push_fast_fragment = [&](const FastFragmentUniforms& u, bool with_uvr) {
         const int kind = with_uvr ? 2 : 1;
-        const size_t sz = with_uvr ? 64 : 48;
+        const size_t sz = with_uvr ? 80 : 48;
         if (fu_kind == kind && std::memcmp(&u, &pushed_ffu, sz) == 0) return;
         flush();
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, u32(sz));
@@ -2576,7 +2577,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     // its fragments: those set the stencil's full bit, nothing else (draw_prim). In a picture over a transparent
     // clear, a glass's (blended as coverage): its cover bit. 7 and 8: a glass's coverage again at the end
     // (PipelineKey::cover_alpha), where nothing covers the picture.
-    auto draw_prim_one = [&](const Visible& v, const scene::Primitive& p, int half) {
+    auto draw_prim_one = [&](const Visible& v, const scene::Primitive& p, int half, u8 pre_flags = 0) {
         if (v.item->hide_glass && (p.flags & scene::kGlass)) return;
         // The mask: what covers the picture (not the depth-only, alpha-only or added passes).
         if (spin_mask && (p.flags & (scene::kDepthOnly | scene::kAlphaOnly | scene::kAdditive | scene::kMultiplyDest)))
@@ -2695,8 +2696,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         // Per-primitive clip check: if the mesh touched the guard band, upload_clipped already marked
         // every primitive with any visible vertex outside the guard band in `clipped_`.
         auto clip_it = clipped_.end();
-        bool prim_no_clip = v.no_clip;
-        if (!prim_no_clip && !key.clipped) {
+        bool prim_no_clip = (pre_flags & 1u) ? ((pre_flags & 2u) != 0) : v.no_clip;
+        if (!(pre_flags & 1u) && !prim_no_clip && !key.clipped) {
             if (guard && !v.item->late && v.item->model->geometry()) {
                 if (!clipped_.empty()) clip_it = clipped_.find({v.item, v.mesh, pi});
                 if (clip_it == clipped_.end()) prim_no_clip = true;
@@ -2720,8 +2721,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         const bool vertex_env_p = v.item->sphere_map && (p.flags & scene::kEnvironmentMap) && textured_p && p.env_kind != 0;
         // Opaque-texture alpha-test elision: when min_tex_alpha * min_vert_alpha is guaranteed above
         // alpha_ref, the alpha test can never fail (restores Early-Z/LRZ and skips dead half==2 draws).
-        bool alpha_test_active = (p.flags & scene::kAlphaTest) != 0;
-        if (alpha_test_active && v.item->alpha >= 1.0f && !v.item->wheel_blur && !v.item->texture && !vertex_env_p &&
+        bool alpha_test_active = (pre_flags & 1u) ? ((pre_flags & 4u) != 0) : ((p.flags & scene::kAlphaTest) != 0);
+        if (!(pre_flags & 1u) && alpha_test_active && v.item->alpha >= 1.0f && !v.item->wheel_blur && !v.item->texture && !vertex_env_p &&
             half != 6) {
             const float aref = p.alpha_ref >= 0 ? p.alpha_ref : blended_p ? opt.blend_alpha_ref : opt.alpha_ref;
             u8 tex_min = 255;
@@ -2797,14 +2798,17 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         SDL_GPUTextureSamplerBinding sb{ctx_.white_texture(), ctx_.sampler(false, false)};
         bool textured = false;
         bool base_only = false; // (sampled without mips: GpuModel::TextureInfo::no_mips)
+        u32 tex_w = 1, tex_h = 1;
         if (v.item->texture) {
             sb = {v.item->texture, ctx_.sampler(true, true)};
             textured = true;
         } else if (p.texture >= 0) {
             const GpuModel::TextureInfo& t = model->textures()[size_t(p.texture)];
-            if (t.texture)
+            if (t.texture) {
                 sb = {t.texture, ctx_.sampler(t.clamp_u || (p.flags & scene::kClampU), t.clamp_v || (p.flags & scene::kClampV),
                                               t.no_mips)};
+                tex_w = std::max(t.width, 1u), tex_h = std::max(t.height, 1u);
+            }
             textured = t.texture != nullptr;
             base_only = t.no_mips;
         }
@@ -2897,15 +2901,21 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             const bool fog_on = opt.fog && !background && !v.item->helper && !v.item->no_fog;
             ffu.fog_color[3] = fog_on ? 1.0f : 0.0f;
             if (fog_on)
-                for (int i = 0; i < 3; ++i) ffu.fog_color[i] = p.fog_own ? p.fog_rgb[i] : opt.fog_color[i];
+                for (int i = 0; i < 3; ++i) ffu.fog_color[i] = (p.fog_own ? p.fog_rgb[i] : opt.fog_color[i]) * 255.0f;
             const bool multiplied = !v.item->late && !spin_mask;
             const int fix = opt.picture_scale != 1.0f && multiplied ? picture_fix(opt.picture_scale) : 128;
             const int pre = multiplied ? std::clamp(v.item->pre_fix, 0, 255) : 128;
             const bool adds = key.blend == BlendMode::Additive || key.blend == BlendMode::DestAlphaAdd;
-            picture_coefficients(pre, fix, adds, ffu.picture[0], ffu.picture[1]);
+            float pic_x = 0.0f, pic_y = 0.0f;
+            picture_coefficients(pre, fix, adds, pic_x, pic_y);
+            ffu.picture[0] = (1.0f + pic_x) * (1.0f / 255.0f);
+            ffu.picture[1] = pic_y;
             if (key.fast_uvr) {
                 ffu.picture[2] = base_only ? 0.0f : float(ctx_.sampler_anisotropy());
                 for (int i = 0; i < 4; ++i) ffu.uv_region[i] = p.uv_region[i];
+                const float fw = float(tex_w), fh = float(tex_h);
+                ffu.tex_size[0] = fw, ffu.tex_size[1] = fh;
+                ffu.tex_size[2] = 1.0f / fw, ffu.tex_size[3] = 1.0f / fh;
             }
             push_fast_fragment(ffu, key.fast_uvr);
             const u32 first = v.mesh->index_offset + p.first_index;
@@ -3434,14 +3444,15 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                                  (aw_bit << 55) | (uvr_bit << 54) | (lit_bit << 52) | (c2x_bit << 51) |
                                  (fog_bit << 50) | (tex_bits << 34) | u64(k & 0xFFFFu);
                         }
-                        sorted.push_back({sk, u32(k), u16(pi), 0});
+                        const u8 pf = u8(1u | (p_no_clip ? 2u : 0u) | (atest ? 4u : 0u));
+                        sorted.push_back({sk, u32(k), u16(pi), 0, pf});
                     }
                 }
                 std::sort(sorted.begin(), sorted.end(), [](const SortPrim& a, const SortPrim& b) {
                     if (a.key != b.key) return a.key < b.key;
                     return a.vis_i != b.vis_i ? a.vis_i < b.vis_i : a.prim_i < b.prim_i;
                 });
-                for (const SortPrim& s : sorted) draw_prim_one(vis[s.vis_i], vis[s.vis_i].mesh->primitives[s.prim_i], 0);
+                for (const SortPrim& s : sorted) draw_prim_one(vis[s.vis_i], vis[s.vis_i].mesh->primitives[s.prim_i], 0, s.flags);
                 for (const SortPrim& s : ordered) draw_prim(vis[s.vis_i], vis[s.vis_i].mesh->primitives[s.prim_i], s.half);
                 for (size_t k = run; k <= run_end; ++k) draw_blended(vis[k]);
                 if (vis[run_end].item->depth_reset) reset_depth();

@@ -12,10 +12,11 @@ layout(set = 2, binding = 0) uniform sampler2D u_tex;
 
 layout(set = 3, binding = 0) uniform FastFragmentUniforms {
     vec4 params;    // x: alpha test ref (<0 = off, >= 2: inverted, ref + 2), y: unlit, z: guard_band
-    vec4 fog_color; // rgb: fog colour, w: 1 = fog enabled
-    vec4 picture;   // xy: picture scale, z: sampler anisotropy (FAST_UVR)
+    vec4 fog_color; // rgb: fog colour * 255, w: 1 = fog enabled
+    vec4 picture;   // x: (1 + picture_x) / 255, y: picture_y, z: sampler anisotropy (FAST_UVR)
 #ifdef FAST_UVR
     vec4 uv_region; // min u, min v, max u, max v
+    vec4 tex_size;  // xy: texture size in texels, zw: 1 / texture size
 #endif
 } u;
 
@@ -25,14 +26,14 @@ layout(location = 0) out vec4 o_color;
 vec2 region_uv_fast(vec2 uv, vec2 duv_dx, vec2 duv_dy) {
     vec4 r = u.uv_region;
     bvec2 on = greaterThan(r.zw, r.xy);
-    vec2 size = vec2(textureSize(u_tex, 0));
+    vec2 size = u.tex_size.xy;
     vec2 dx = duv_dx * size, dy = duv_dy * size;
     float lx = length(dx), ly = length(dy);
     float major = max(lx, ly), minor = min(lx, ly);
     float taps = clamp(major / max(minor, 1e-6), 1.0, max(u.picture.z, 1.0));
     float level = u.picture.z < 0.5 ? 1.0 : exp2(ceil(log2(max(major / taps, 1.0))));
     vec2 along = taps > 1.0 ? abs(lx >= ly ? dx : dy) * (1.0 - 1.0 / ceil(taps)) : vec2(0.0);
-    vec2 inset = (0.5 * level + 0.5 * along) / size;
+    vec2 inset = (0.5 * level + 0.5 * along) * u.tex_size.zw;
     bvec2 lo_in = greaterThan(r.xy, vec2(0.0));
     bvec2 hi_in = lessThan(r.zw, vec2(1.0));
     vec2 mid = 0.5 * (r.xy + r.zw);
@@ -65,11 +66,10 @@ void main() {
     if (u.params.y < 0.5) c *= (v_lit_w * inv_w);
     c = min(floor(c + 1e-3), 255.0);
     if (u.fog_color.w > 0.0) {
-        vec3 f = u.fog_color.rgb * 255.0;
+        vec3 f = u.fog_color.rgb;
         c = floor(f + (c - f) * ((255.0 / 256.0) * (1.0 - v_fog_w.x * inv_w)) + 1e-3);
     }
-    vec3 rgb = c * (1.0 / 255.0);
-    rgb = rgb + rgb * u.picture.x - u.picture.y;
+    vec3 rgb = c * u.picture.x - u.picture.y;
     o_color = vec4(rgb, a);
 }
 #else

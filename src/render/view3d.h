@@ -668,6 +668,7 @@ private:
         u32 vis_i = 0;
         u16 prim_i = 0;
         u8 half = 0;
+        u8 flags = 0; // bit 0: pre_known, bit 1: pre_no_clip, bit 2: pre_atest
     };
     std::vector<SortPrim> opaque_sort_;
     std::vector<SortPrim> opaque_order_;
