@@ -167,7 +167,7 @@ void RaceScreen::pause_more_choose(App& app) {
         next_view(camera_, 0);
     } else if (it == "Step through replay") {
         paused_ = false;
-        scrub_.set_paused(true);
+        scrubber_.transport().set_paused(true);
     } else if (it == "Photo mode") {
         open_photo(app);
     } else if (it == "Video export") {

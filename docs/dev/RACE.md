@@ -1193,7 +1193,7 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
   (`GameRequest` mode `theater_replay`; Start = the replay pause with REPLAY OPTIONS, EXIT or
   its end; Select there opens our list: Resume replay, Restart replay, Camera, Step through replay, Photo mode, Exit to theater) and the theater page comes back with focus on its first item (as the original).
 - **Timeline scrubbing and playback speed**: a replay (post-race, quick menu REPLAY, Replay Theater; one or two
-  players) can be paused, stepped a frame at a time, moved 5 s back or on, dragged along its timeline and played at
+  players) can be paused, stepped a frame at a time, moved 10 s back or 5 s on, dragged along its timeline and played at
   1/4x, 1/2x, 2x or 4x. Attract demos, menu backdrops, demonstrations, the Preview, the Analyzer and online races
   have none of it and keep no keyframes.
   - Keyframes (`screen_race_replay.cpp`): every 300 steps (5 s) and at step 0, the race as the exact core holds it
@@ -1204,8 +1204,8 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
     the keyframes off it; step 0 stays. A keyframe of a four-car race is about 0.12 MiB; the log gives each keyframe's
     size and the store's total.
   - A seek puts back the latest keyframe at or before its target when that is closer than playing on, then runs
-    `tick()` (its sounds off) up to the target, 8 ms of it each display frame; the timeline shows how far it has come.
-    A newer target replaces the one in flight. The race lands bit for bit where an uninterrupted replay is
+    `tick()` (its sounds off) up to the target, 8 ms of it each display frame, keeping a keyframe wherever one is due
+    (`race::KeyframeSeekHost`); the timeline shows how far it has come. A newer target replaces the one in flight. The race lands bit for bit where an uninterrupted replay is
     (`race_hash`), with the same laps, lap times and camera lap (test `replay_exact_seek_disc`).
   - Sound: a seek stops the car sounds; they stay off while the replay is paused, seeking or not at 1x, and start
     again from the replay's state when it plays at 1x. The music plays on.
@@ -1216,6 +1216,14 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
     touch screen a tap on the line opens a row of buttons, which closes 4 s after the last tap. A game gives the
     line's greatest width (`ReplayTimelineView::width`) to keep its own marks clear. At another speed than 1x a small
     speed tag stays at the foot of the screen. Controls: docs/INPUT.md "Replays".
+  - Shared by the games (`app/replay_scrubber.*`): the transport, the pad's scrub controls (a jump back is 10 s, a jump
+    on 5 s: `ReplayTransport::kBackJumpTicks`, `kFwdJumpTicks`), the pointer on the timeline and its buttons, the
+    prompts' line from each game's button names, the `scrub=` preset and the seek in flight. Each game maps its pad,
+    owns pausing and gives its keyframes. Two options a game may set: `quiet_seeks` (a seek's progress shows only once
+    it has run 0.25 s, the playhead at the target until then, so seeks that land within a frame or two never flash
+    it) and `hold_picture` (the last picture before a seek held while it runs, through the dissolve's frozen picture,
+    instead of the frames it passes through). GT3 sets neither: its line shows a seek at once and its picture follows
+    the seek's frames, the camera snapped onto them.
 - **Demonstration**: the disc's demonstration runs (`demo/<event>`, 48 licence tests then 10
   arcade time trials, the original's order, names and info) on the same page; one plays as its
   licence test / time trial driven by the demo's inputs, TV cameras (the REPLAY OPTIONS view

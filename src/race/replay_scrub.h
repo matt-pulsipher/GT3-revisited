@@ -6,6 +6,9 @@
 // - ReplaySeek: a seek spread over display frames. It restores the nearest keyframe when that is
 //   closer than stepping on, then steps forward within a time budget each frame; a newer target
 //   replaces the one in flight.
+// - KeyframeSeekHost: ReplaySeek's host over a game's KeyframeStore: the latest keyframe at or before
+//   the target put back (else the replay from its start, going back), then the game's steps, a
+//   keyframe kept wherever one is due.
 // - ReplayTransport: pause, playback speed, the timeline's visibility and the seek arithmetic.
 // - ReplayScrubControls: the pad's scrub buttons turned into transport actions (held buttons repeat).
 // A game supplies the snapshot of its race (simulation and screen state), the restore and the step.
@@ -147,6 +150,7 @@ public:
 
     // A seek to `target`, replacing any seek in flight.
     void request(u32 target) {
+        if (!active_) began_ = std::chrono::steady_clock::now();
         target_ = target;
         active_ = true;
         planned_ = false;
@@ -161,6 +165,15 @@ public:
     }
     // Steps of the seek in flight still to run (0 before it is planned).
     u32 remaining(u32 frame) const { return active_ && planned_ && target_ > frame ? target_ - frame : 0; }
+    // How long seeks have run one after another (a newer target replacing one in flight keeps the clock).
+    double seconds(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const {
+        return active_ ? std::chrono::duration<double>(now - began_).count() : 0.0;
+    }
+    // A seek's progress is worth showing once it has run kShowAfter (most land within a frame or two: no flash of it).
+    static constexpr double kShowAfter = 0.25;
+    bool show_progress(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const {
+        return active_ && seconds(now) >= kShowAfter;
+    }
 
     // This display frame's share of the seek: at least one step, then steps until `budget_s` seconds have passed.
     template <typename Host>
@@ -188,6 +201,35 @@ public:
 private:
     u32 target_ = 0, from_ = 0;
     bool active_ = false, planned_ = false;
+    std::chrono::steady_clock::time_point began_{};
+};
+
+// ReplaySeek's host over a game's keyframes. The game gives:
+//   u32 frame() const        the frame the replay is on
+//   bool step()              one replay step, unheard (false: the replay cannot go on)
+//   void capture()           a keyframe of the frame the replay is on put in the store
+//   bool restore(const State&) the replay put back as a keyframe holds it (false: it could not be)
+//   void restart()           the replay from its first frame (going back with no keyframe to start from)
+// A seek puts back the latest keyframe at or before its target when that is nearer than stepping on from
+// the frame shown (always going back), and keeps a keyframe at each frame one is due as it steps.
+template <typename State, typename Game>
+struct KeyframeSeekHost {
+    Game& game;
+    KeyframeStore<State>& keys;
+    u32 frame() const { return game.frame(); }
+    u32 restore_for(u32 target) {
+        const u32 at = game.frame();
+        const auto* e = keys.at_or_before(target);
+        if (e && (target < at || e->frame > at) && game.restore(e->state)) return game.frame();
+        if (target < at) game.restart();
+        return game.frame();
+    }
+    bool step() {
+        const u32 before = game.frame();
+        if (!game.step()) return false;
+        if (keys.should_capture(game.frame())) game.capture();
+        return game.frame() > before;
+    }
 };
 
 // Replay playback controls: speed, pause and the timeline's visibility. The timeline shows while the
@@ -197,7 +239,8 @@ class ReplayTransport {
 public:
     static constexpr std::array<double, 5> kSpeeds{0.25, 0.5, 1.0, 2.0, 4.0};
     static constexpr size_t kNormalSpeedIndex = 2; // 1x
-    static constexpr u32 kJumpTicks = 300;         // 5 s at 60 Hz
+    static constexpr u32 kBackJumpTicks = 600;     // a jump back: 10 s at 60 Hz (room to step or play on to the moment wanted)
+    static constexpr u32 kFwdJumpTicks = 300;      // a jump on: 5 s
     static constexpr double kRevealSeconds = 1.5;  // after a jump or a change of speed
 
     void reset();
@@ -242,7 +285,7 @@ struct ReplayScrubPad {
     bool speed = false;            // pressed: next speed
     bool back = false, fwd = false; // held: step back / forward (a frame while paused, else a jump)
     bool back_pressed = false, fwd_pressed = false;
-    bool jump_back = false, jump_fwd = false; // pressed: jump 5 s while paused
+    bool jump_back = false, jump_fwd = false; // pressed: jump back 10 s / on 5 s while paused
 };
 
 // What the scrub buttons asked for this frame.

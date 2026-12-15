@@ -1206,13 +1206,10 @@ void RaceScreen::reset_run_state() {
     step_.reset();
     camera_.snap(vehicle_->state());
     paused_ = false;
-    scrub_.reset();
-    scrub_controls_.reset();
-    seek_.cancel();
+    scrubber_.reset();
     keyframes_.reset(race::KeyframeStore<ReplayKeyframe>::kDefaultStride, race::KeyframeStore<ReplayKeyframe>::kDefaultMaxEntries,
                      kReplayKeyframeBytes);
     scrub_muted_ = seeking_ = false;
-    scrub_frames_ = 0;
     if (!replaying_) best_lap_in_run_ = false;
     lap_ticks_ = 0;
     lap_begin_tick_ = 0;
