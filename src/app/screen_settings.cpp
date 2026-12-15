@@ -783,7 +783,7 @@ private:
                                "Automatic: per pixel on computers, per triangle on phones and tablets. Cars take it as they load.";
             if (const std::string note = render::car_reflections_note(now, mobile, stencil, supported); !note.empty())
                 desc += " Now " + note + ".";
-            Row& refl = choice("Car reflections", desc, render::car_reflections_choices(mobile, stencil, supported), int(now),
+            Row& refl = choice("Car reflection method", desc, render::car_reflections_choices(mobile, stencil, supported), int(now),
                                [a](int i) {
                                    a->config().set("video", "car_reflection_method",
                                                    render::car_reflections_word(render::CarReflections(i)));
