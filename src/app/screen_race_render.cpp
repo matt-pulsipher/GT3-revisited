@@ -67,6 +67,7 @@ bool RaceScreen::update_env_cube(bool p2) {
         o.quantize_rgb5 = true;
         for (int i = 0; i < 3; ++i) o.clear[i] = 0;
     }
+    view->begin_batch();
     return view->render_env_cube(pos, env_items_, o, 128) != nullptr;
 }
 
@@ -409,13 +410,22 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     player_items_[0] = player_items_[1] = items_.size();
     plan_detail(eye, player, second, view);
     const auto nearest = [this](size_t slot) { return all_nearest_ || detail_plan_.nearest(slot); };
+    // The main view with the optional passes (passes_frame_): its cars marked for them, their thrown shadows and
+    // headlamp pools left to the shadow maps and lights.
+    const bool passes = view == ItemsView::Main && passes_frame_.cars;
+    const auto pass_look = [&](CarLook& look) {
+        look.cast_shadow = !(passes && passes_frame_.shadow_maps);
+        look.headlamp_pool = !(passes && passes_frame_.full);
+    };
     if (player) {
         CarLook look = car_look(render_state_, true, 0);
         look.lamp = brake_lamps_.factor(0); look.brake_now = brake_lamps_.now(0);
         look.nearest = nearest(0);
         set_car_lod(look, 0, view, seat);
-        car_visual_->add_items(items_, render_state_, vehicle_->setup(), eye, look);
+        pass_look(look);
+        const size_t body = car_visual_->add_items(items_, render_state_, vehicle_->setup(), eye, look);
         player_items_[1] = items_.size();
+        if (passes) mark_car(0, body, items_.size(), car_visual_->body_matrix(render_state_, vehicle_->setup()));
         detail_plan_.add_items(0, player_items_[0], player_items_[1]);
     }
     if (second && field_ && field_->has_second()) {
@@ -424,9 +434,11 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
         look.lamp = brake_lamps_.factor(1); look.brake_now = brake_lamps_.now(1);
         look.nearest = nearest(1);
         set_car_lod(look, 1, view, seat);
+        pass_look(look);
         const size_t first = items_.size();
-        v2->add_items(items_, render_state2_, field_->second_setup(), eye, look);
+        const size_t body = v2->add_items(items_, render_state2_, field_->second_setup(), eye, look);
         detail_plan_.add_items(1, first, items_.size());
+        if (passes) mark_car(1, body, items_.size(), v2->body_matrix(render_state2_, field_->second_setup()));
     }
     if (const RaceField* f = exact_field()) // (the opponents on the course: a race's, a free practice's)
         for (int i = 0; i < f->opponents() && size_t(i) < opp_visuals_.size(); ++i)
@@ -437,9 +449,12 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                 look.lamp = brake_lamps_.factor(2 + size_t(i)); look.brake_now = brake_lamps_.now(2 + size_t(i));
                 look.nearest = nearest(2 + size_t(i));
                 set_car_lod(look, 2 + size_t(i), view, seat);
+                pass_look(look);
                 size_t first = items_.size();
-                opp_visuals_[size_t(i)]->add_items(items_, os, f->opponent_setup(i), eye, look);
+                const size_t body = opp_visuals_[size_t(i)]->add_items(items_, os, f->opponent_setup(i), eye, look);
                 detail_plan_.add_items(2 + size_t(i), first, items_.size());
+                if (passes)
+                    mark_car(2 + size_t(i), body, items_.size(), opp_visuals_[size_t(i)]->body_matrix(os, f->opponent_setup(i)));
                 if (f->opponent_ghost(i)) // online: a ghosted remote car (no contact)
                     for (size_t k = first; k < items_.size(); ++k) items_[k].alpha = 0.5f;
             }
@@ -499,11 +514,16 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                     light.dir = e.light_dir, light.ambient = e.light_ambient, light.diffuse = e.light_diffuse;
                 leaves_.add_items(items_, r->sparks(), frame_alpha(), spark_view_, light);
             }
-    if (smoke_.loaded()) {
+    // (The main view with the volumetric spray: none, the spray in their place.)
+    const bool main_passes = view == ItemsView::Main && passes_frame_.on;
+    if (smoke_.loaded() && !(main_passes && passes_frame_.spray)) {
         render::Vec3 r = render::normalize(cam_r);
         // Camera-facing about the vertical: up is world up made orthogonal to the camera's right.
         render::Vec3 up = render::normalize(render::Vec3{0, 1, 0} - r * r.y);
+        const size_t first = items_.size();
         smoke_.add_items(items_, eye, r, up, smoke_v, mirror);
+        if (main_passes)
+            for (size_t k = first; k < items_.size(); ++k) items_[k].cinema_class = 4; // (smoke, dust and spray)
     }
 }
 
@@ -735,26 +755,9 @@ HudData RaceScreen::hud_data(int player) {
     return d;
 }
 
-// Sun visibility: the original depth-tests an N x N pixel box around the projected sun
-// (N = Env0 +0x9E8, at 448 lines); we cast a 3 x 3 grid of rays through that box against
-// the course's opaque triangles and use the fraction that gets through.
-float RaceScreen::sun_visibility(const render::Vec3& eye, float fovy, float rect_h) {
-    const SunParams& sp = sun_.params();
-    if (!sp.enabled || !course_scene_ || course_scene_->occluder().empty()) return 1.0f;
-    (void)rect_h;
-    render::Vec3 d = sp.direction();
-    // Angular size of the box: N of 448 lines over the vertical field of view.
-    float half = std::max(1.0f, sp.test_box) * 0.5f * fovy / 448.0f;
-    render::Vec3 up{0, 1, 0};
-    render::Vec3 r = normalize(cross(d, up)), u = cross(r, d);
-    int open = 0, n = 0;
-    for (int i = -1; i <= 1; ++i)
-        for (int j = -1; j <= 1; ++j) {
-            render::Vec3 dir = normalize(d + r * (float(i) * half) + u * (float(j) * half));
-            ++n;
-            open += course_scene_->occluder().blocked(eye, dir, 6000.0f) ? 0 : 1;
-        }
-    return float(open) / float(n);
+float RaceScreen::sun_visibility(const render::Vec3& eye, float fovy, const GlowCars& cars, OcclusionHistory& hist) const {
+    return sun_.params().visibility(eye, fovy, [&](const render::Vec3& a, const render::Vec3& b) { return glow_blocked(cars, a, b); },
+                                    &hist);
 }
 
 // `[race] split = auto|horizontal|vertical` (auto = vertical on our 16:9 screen, like GT3's
@@ -833,6 +836,7 @@ render::DrawOptions RaceScreen::draw_options() const {
 void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect, const CameraRig& cam,
                                    float sun_visibility, bool second, bool split, const GlowCars* glow) {
     if (!second) ++view_frame_;
+    OcclusionHistory& hist = occlusion_[second ? 1 : 0]; // (begun by the caller, for the sun)
     render::ScreenBatch& ob = second ? overlay2_batch_ : overlay_batch_;
     ob.clear();
     ob.rect = rect;
@@ -842,8 +846,12 @@ void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect
         auto occl = [&](const render::Vec3& a, const render::Vec3& b) { return glow_blocked(*glow, a, b); };
         // The halos in the view's depth: its depth test hides them behind the scenery and the cars.
         const render::Mat4 proj = cam.projection(rect.w / rect.h);
-        lamps_.add(ob, rect, cam.view(), eye, cam.frustum(rect.w / rect.h), occl, &proj);
-        if (car_lamps_.active()) car_lamps_.add(ob, rect, cam.view(), eye, cam.frustum(rect.w / rect.h), glow->lamps, occl, &proj);
+        // With Full lighting (the main view) the cars' lamps glow from their own shapes in the passes, and the course's
+        // lamps keep their halos without their stars.
+        const bool lit = !second && !split && passes_frame_.full;
+        lamps_.add(ob, rect, cam.view(), eye, cam.frustum(rect.w / rect.h), occl, &proj, &hist, lit);
+        if (car_lamps_.active() && !lit)
+            car_lamps_.add(ob, rect, cam.view(), eye, cam.frustum(rect.w / rect.h), glow->lamps, occl, &proj, &hist);
     }
     o.overlay = &ob;
     if (second || split) return; // the 2P halves: no haze, no vignette
@@ -1005,6 +1013,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
 #if GT3R_XR
     if (vr_stereo(app, split)) { // both eyes; the HUD and menus below go onto the panel in front
         if (update_env_cube()) o.env_cube = view_->env_cube(), o.env_gt3_lookup = env_gt3_scene_;
+        view_->flush_batch();
         render_vr_eyes(app, ui, o);
         frame_rect_ = rect = {0, 0, W, H};
     } else
@@ -1057,6 +1066,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
                        split ? rect.h / H : 1.0f};
     wheel_view_ = &wv;
     spark_pass_ = !split, spark_view_ = camera_.view(); // (the split-screen halves draw none)
+    decide_passes(app, !split && !photo_add && !ss && !export_);
     collect_items(eye, cam_right(camera_), own_car, true,
                   smoke_view(camera_, rect.w / rect.h * CameraRig::kPixelAspect, camera_.fovy()), split ? ItemsView::Split : ItemsView::Main);
     if (own_car && followed_player && car_fade < 1) // (drawn translucent)
@@ -1080,10 +1090,16 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     if (!split) apply_depth_of_field(ov);
     // The passes between the scene and the grade (the glare and lamp glows inside the picture, the
     // heat haze) and the vignette (presentation §L6).
-    const float sun_v = sun_visibility(eye, camera_.fovy(), rect.h);
+    const GlowCars glow = needs_glow_cars() ? glow_cars(own_car, true, hidden) : GlowCars{};
+    occlusion_[0].begin(eye, camera_.view());
+    const float sun_v = sun_visibility(eye, camera_.fovy(), glow, occlusion_[0]);
     if (debug_ && sun_.params().enabled && (++sun_log_ % 60) == 0) LOG_INFO("sun visibility %.2f", sun_v);
-    const GlowCars glow = has_glows() ? glow_cars(own_car, true, hidden) : GlowCars{};
     add_screen_passes(ov, rect, camera_, sun_v, false, split, &glow);
+    {
+        const sim::VehicleState& followed = followed_player ? render_state_ : opponent_view_state(replay_focus_);
+        const render::Vec3 focus{followed.position.x, followed.position.y + 0.6f, followed.position.z};
+        apply_passes(ov, focus, camera_.hides_car() || mount_in, own_car, hidden);
+    }
     ov.guard_near = camera_.gt3_near();
     ov.accumulate = photo.mode;
     ov.accumulate_quiet = ss && photo_add && !ss_->last; // (Super Sampled PS2: only its last render shows the mean)
@@ -1119,7 +1135,11 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         render::DrawOptions o_p2 = o;
         if (update_env_cube(true)) o_p2.env_cube = view2_->env_cube(), o_p2.env_gt3_lookup = env_gt3_scene_;
         render::DrawOptions o2 = o_p2;
-        add_screen_passes(o2, rect2, camera2_, sun_visibility(eye2, camera2_.fovy(), rect2.h), true, true, nullptr);
+        // (No glows in player 2's half; its cars still hide the sun: player 1's, and player 2's
+        // own unless its camera is on board.)
+        const GlowCars cars2 = sun_.params().enabled ? glow_cars(true, !camera2_.hides_car(), -1) : GlowCars{};
+        occlusion_[1].begin(eye2, camera2_.view());
+        add_screen_passes(o2, rect2, camera2_, sun_visibility(eye2, camera2_.fovy(), cars2, occlusion_[1]), true, true, nullptr);
         o2.guard_near = camera2_.gt3_near();
         view2_->draw(ui.renderer(), rect2, camera2_.view(), camera2_.projection(rect2.w / rect2.h), eye2, items_, o2);
         if (horizontal && !replaying_ && camera2_.shows_mirror())
@@ -1337,6 +1357,81 @@ size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& vie
 
 // The cars a view draws, for the glow passes: their lamps (GT3 visits each car's lamps from its car
 // pass, so only the drawn cars': not the camera's own car on board) and their bodies.
+void RaceScreen::decide_passes(App& app, bool flat_view) {
+    PassesFrame& p = passes_frame_;
+    p = {};
+    if (!passes_.any() || !flat_view || !app.gpu()) return;
+    app.gpu()->prepare_cinema(); // (started at startup or in the settings; here when neither did)
+    if (!app.gpu()->cinema_ready()) return;
+    p.on = true;
+    p.full = passes_.full();
+    p.spray = passes_.volumetric_spray && vol_spray_.loaded();
+    p.cars = p.full || p.spray;
+    // GT3's courses at night: the cars' lamps lit (Env0), or the course's point lights.
+    const SunParams& e = sun_.params();
+    p.night = race::night_course(lamps_.count(), car_lamps_.active() || point_lights_.active(), e.enabled,
+                                 e.light_diffuse.data(), e.light_ambient.data());
+    p.shadow_maps = p.full && !p.night && shadows_on_ && shadow_params().enabled;
+}
+
+void RaceScreen::mark_car(size_t slot, size_t first, size_t end, const render::Mat4& body) {
+    if (prev_body_.size() <= slot) prev_body_.resize(slot + 1), prev_body_frame_.resize(slot + 1, 0);
+    // (The frame before only: a car out of sight since has no motion to show.)
+    const bool prev = prev_body_frame_[slot] != 0 && prev_body_frame_[slot] + 1 == frame_serial_;
+    race::mark_car_items(items_, first, end, body, prev ? &prev_body_[slot] : nullptr);
+    prev_body_[slot] = body, prev_body_frame_[slot] = frame_serial_;
+}
+
+void RaceScreen::apply_passes(render::DrawOptions& o, const render::Vec3& focus, bool on_board, bool own_car,
+                              int hidden_opponent) {
+    o.cinema = {};
+    const PassesFrame& p = passes_frame_;
+    if (!p.on) return;
+    render::CinemaOptions& c = o.cinema;
+    passes_.apply(c);
+    c.tier4 = p.spray;
+    c.night_course = p.night;
+    c.on_board = on_board;
+    // The replays' depth of field (apply_depth_of_field) drawn by the passes' bokeh one with Full.
+    c.bokeh_dof = p.full && o.dof.on;
+    if (p.shadow_maps) c.shadow_dir = race::sun_from_shadow_shear(shadow_params().shear), c.has_shadow_dir = true;
+    c.focus_pos = focus, c.has_focus_pos = true;
+    // The frame's time (the motion blur's shutter, the auto exposure's pace): a 60 Hz frame when none passed.
+    c.frame_dt = frame_dt_ > 0 ? std::clamp(float(frame_dt_), 1.0f / 240.0f, 0.1f) : 1.0f / 60.0f;
+    if (p.full && c.dyn_lights) {
+        cinema_lights_.clear();
+        auto car = [&](const CarVisual* v, const sim::VehicleState& s, const sim::VehicleSetup& su, size_t slot, bool hidden) {
+            if (!v) return;
+            race::CarLights l;
+            l.lamps = &v->lamps();
+            l.body = v->body_matrix(s, su);
+            l.forward = render::Vec3{-l.body.at(0, 2), -l.body.at(1, 2), -l.body.at(2, 2)};
+            l.up = render::Vec3{l.body.at(0, 1), l.body.at(1, 1), l.body.at(2, 1)};
+            float half_w = 0;
+            for (const sim::VehicleSetup::Wheel& w : su.wheels) half_w = std::max(half_w, std::fabs(w.rest_center.x) + 0.5f * w.width);
+            l.bounds_min = {-half_w, 0.0f, su.cog_offset.z - su.cog_front_extent};
+            l.bounds_max = {half_w, 1.3f, su.cog_offset.z + su.cog_rear_extent};
+            l.lamps_on = car_lamps_.active();
+            l.braking = brake_lamps_.now(slot);
+            l.body_hidden = hidden;
+            race::add_car_lights(cinema_lights_, l, p.night, false);
+        };
+        if (vehicle_) car(car_visual_.get(), render_state_, vehicle_->setup(), 0, !own_car);
+        if (field_ && field_->has_second())
+            car(car2_visual_ ? car2_visual_.get() : car_visual_.get(), render_state2_, field_->second_setup(), 1, false);
+        if (const RaceField* f = exact_field())
+            for (int i = 0; i < f->opponents() && size_t(i) < opp_visuals_.size(); ++i)
+                car(opp_visuals_[size_t(i)].get(), opponent_view_state(i), f->opponent_setup(i), 2 + size_t(i), i == hidden_opponent);
+        if (!world_lamps_ready_) lamps_.collect_world_lamps(world_lamps_), world_lamps_ready_ = true;
+        race::add_course_lights(cinema_lights_, world_lamps_, focus, near_lamps_);
+        c.lights = &cinema_lights_;
+    }
+    if (p.spray) {
+        vol_spray_.build_frame(focus, true, fluid_frame_);
+        c.fluid = &fluid_frame_;
+    }
+}
+
 RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_opponent) const {
     GlowCars out;
     auto add = [&](const CarVisual* v, const sim::VehicleState& s, const sim::VehicleSetup& su, size_t idx) {

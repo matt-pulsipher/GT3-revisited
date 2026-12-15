@@ -4,6 +4,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "base/flight_recorder.h"
 #include "base/frame_clock.h"
 
 #include "sim/exact/race_record.h"
@@ -141,6 +142,8 @@ void RaceScreen::start_playback(const Replay& r) {
     restart_director();
     LOG_INFO("Replay: %s / %s, %u ticks (%.1f s)", replay_.course.c_str(), replay_.car.c_str(), replay_.ticks(),
              replay_.duration());
+    flight_recorder::record("replay", "start %s / %s (%u ticks)", replay_.course.c_str(), replay_.car.c_str(),
+                            replay_.ticks());
 }
 
 void RaceScreen::stop_playback() {

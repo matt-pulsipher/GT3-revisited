@@ -1,6 +1,8 @@
 #include "render/gpu_context.h"
+#include "render/cinema_pass.h"
 #include "base/texel_hash.h"
 
+#include "base/flight_recorder.h"
 #include "base/log.h"
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
@@ -11,6 +13,7 @@
 #include "render/shaders/generated/model_frag_filter.h"
 #include "render/shaders/generated/model_frag_fx.h"
 #include "render/shaders/generated/model_frag_half.h"
+#include "render/shaders/generated/model_frag_opaque.h"
 #include "render/shaders/generated/model_frag_plain.h"
 #include "render/shaders/generated/model_frag_resample.h"
 #include "render/shaders/generated/model_vert.h"
@@ -192,11 +195,13 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     vs_clipped_ = make_shader(Stage::ClippedVertex);
     fs_ = make_shader(Stage::Fragment);
     fs_plain_ = make_shader(Stage::PlainFragment);
+    fs_opaque_ = make_shader(Stage::OpaqueFragment);
     fs_filter_ = make_shader(Stage::FilterFragment);
     fs_resample_ = make_shader(Stage::ResampleFragment);
     fs_fx_ = make_shader(Stage::FxFragment);
     fs_no_color_ = make_shader(Stage::NoColorFragment);
-    if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_filter_ || !fs_resample_ || !fs_fx_ || !fs_no_color_)
+    if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_filter_ || !fs_resample_ || !fs_fx_ ||
+        !fs_no_color_)
         return false;
     vs_copy_ = make_shader(Stage::CopyVertex);
     fs_copy_ = make_shader(Stage::CopyFragment);
@@ -245,6 +250,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 
 GpuContext::~GpuContext() {
     if (device_) {
+        stop_cinema();
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
         release_samplers();
@@ -257,6 +263,7 @@ GpuContext::~GpuContext() {
         if (fs_half_) SDL_ReleaseGPUShader(device_, fs_half_);
         if (fs_) SDL_ReleaseGPUShader(device_, fs_);
         if (fs_plain_) SDL_ReleaseGPUShader(device_, fs_plain_);
+        if (fs_opaque_) SDL_ReleaseGPUShader(device_, fs_opaque_);
         if (fs_filter_) SDL_ReleaseGPUShader(device_, fs_filter_);
         if (fs_resample_) SDL_ReleaseGPUShader(device_, fs_resample_);
         if (fs_fx_) SDL_ReleaseGPUShader(device_, fs_fx_);
@@ -268,12 +275,12 @@ GpuContext::~GpuContext() {
 
 SDL_GPUShader* GpuContext::make_shader(Stage stage) {
     // Each stage's generated shader (render/shaders/generated), in Stage order.
-    static const ShaderCode kCode[] = {GT3R_SHADER_CODE(model_vert),       GT3R_SHADER_CODE(model_clip_vert),
-                                       GT3R_SHADER_CODE(model_frag),       GT3R_SHADER_CODE(model_frag_plain),
-                                       GT3R_SHADER_CODE(model_frag_filter), GT3R_SHADER_CODE(model_frag_resample),
-                                       GT3R_SHADER_CODE(model_frag_fx),    GT3R_SHADER_CODE(model_vert_copy),
-                                       GT3R_SHADER_CODE(model_frag_copy),  GT3R_SHADER_CODE(no_color_frag),
-                                       GT3R_SHADER_CODE(model_frag_half)};
+    static const ShaderCode kCode[] = {GT3R_SHADER_CODE(model_vert),        GT3R_SHADER_CODE(model_clip_vert),
+                                       GT3R_SHADER_CODE(model_frag),        GT3R_SHADER_CODE(model_frag_plain),
+                                       GT3R_SHADER_CODE(model_frag_opaque), GT3R_SHADER_CODE(model_frag_filter),
+                                       GT3R_SHADER_CODE(model_frag_resample), GT3R_SHADER_CODE(model_frag_fx),
+                                       GT3R_SHADER_CODE(model_vert_copy),   GT3R_SHADER_CODE(model_frag_copy),
+                                       GT3R_SHADER_CODE(no_color_frag),     GT3R_SHADER_CODE(model_frag_half)};
     if (stage == Stage::NoColorFragment) return create_shader(kCode[size_t(stage)], false, 0, 0);
     const bool vertex = stage == Stage::Vertex || stage == Stage::ClippedVertex || stage == Stage::CopyVertex;
     // Vertex: transforms, GT3 per-vertex lighting. Fragment: the texture, the environment cube,
@@ -506,6 +513,41 @@ bool GpuContext::msaa_supported(SDL_GPUSampleCount c) const {
            SDL_GPUTextureSupportsSampleCount(device_, depth_format_, c);
 }
 
+bool GpuContext::hdr_supported() const {
+    if (gles_ || !device_) return false;
+    const SDL_GPUTextureUsageFlags u = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if (!SDL_GPUTextureSupportsFormat(device_, kHdrFormat, SDL_GPU_TEXTURETYPE_2D, u)) return false;
+    if (samples_ != SDL_GPU_SAMPLECOUNT_1 && !SDL_GPUTextureSupportsSampleCount(device_, kHdrFormat, samples_))
+        return false;
+    return true;
+}
+
+bool GpuContext::cinema_supported() const {
+    return !gles_ && device_ &&
+           (SDL_GetGPUShaderFormats(device_) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)) != 0;
+}
+
+void GpuContext::prepare_cinema() {
+    if (cinema_ || !cinema_supported()) return;
+    cinema_ = std::make_unique<CinemaPipelines>();
+    cinema_stop_ = false;
+    cinema_thread_ = std::thread([this] {
+        const u64 t0 = SDL_GetTicksNS();
+        if (cinema_->build(*this, cinema_stop_)) {
+            cinema_ready_.store(true, std::memory_order_release);
+            LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+        }
+    });
+}
+
+void GpuContext::stop_cinema() {
+    cinema_stop_ = true;
+    if (cinema_thread_.joinable()) cinema_thread_.join();
+    cinema_ready_ = false;
+    if (cinema_) cinema_->release(device_);
+    cinema_.reset();
+}
+
 std::vector<int> GpuContext::msaa_levels() const {
     std::vector<int> levels{1};
     for (SDL_GPUSampleCount c : {SDL_GPU_SAMPLECOUNT_2, SDL_GPU_SAMPLECOUNT_4, SDL_GPU_SAMPLECOUNT_8})
@@ -527,6 +569,7 @@ void GpuContext::set_msaa(int samples) {
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
         samples_ = want;
+        flight_recorder::record("gpu", "msaa %dx", 1 << int(samples_));
         if (warm_) warm_pipelines(); // the sample count is part of every pipeline
     }
 }
@@ -541,6 +584,7 @@ void GpuContext::release_pipelines() {
     std::lock_guard lock(pipelines_mutex_);
     for (auto& [key, p] : pipelines_) SDL_ReleaseGPUGraphicsPipeline(device_, p);
     pipelines_.clear();
+    pipelines_gen_.fetch_add(1, std::memory_order_release);
 }
 
 namespace {
@@ -687,6 +731,30 @@ std::vector<PipelineKey> warm_keys() {
             k.single = one_sample, k.resample = true;
             keys.push_back(k);
         }
+    // Opaque plain draws without discard (PipelineKey::no_discard): keeps Early-Z and Adreno LRZ on.
+    for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
+        for (AlphaWrite a : {AlphaWrite::Keep, AlphaWrite::Write}) {
+            PipelineKey k;
+            k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = a;
+            k.plain = k.no_discard = true;
+            keys.push_back(k);
+            k.depth_bias = true;
+            keys.push_back(k);
+        }
+        // The cars' opaque passes writing the frame alpha set or clear its full bit in the stencil (PipelineKey::stencil).
+        for (u8 s : {u8(1), u8(2)}) {
+            PipelineKey k;
+            k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = AlphaWrite::Write, k.stencil = s;
+            k.plain = k.no_discard = true;
+            keys.push_back(k);
+        }
+        PipelineKey cov;
+        cov.blend = BlendMode::Opaque, cov.depth_write = true, cov.cull = c, cov.coverage = true;
+        cov.plain = cov.no_discard = true;
+        keys.push_back(cov);
+        cov.transmission = true;
+        keys.push_back(cov);
+    }
     return keys;
 }
 
@@ -716,6 +784,51 @@ void GpuContext::warm_pipelines() {
                 keys.push_back(k);
             }
     }
+    // Single-sample offscreen passes with depth (PipelineKey::offscreen == 5): the reflection cubemap faces and
+    // half-resolution menu passes when MSAA is enabled.
+    if (samples_ != SDL_GPU_SAMPLECOUNT_1) {
+        for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
+            for (bool dw : {true, false}) {
+                PipelineKey o;
+                o.blend = BlendMode::Opaque, o.cull = c, o.depth_write = dw, o.plain = true, o.offscreen = 5;
+                keys.push_back(o);
+                if (dw) {
+                    o.no_discard = true;
+                    keys.push_back(o);
+                    o.depth_bias = true;
+                    keys.push_back(o);
+                    o.depth_bias = false, o.alpha = AlphaWrite::Write; // (the cars': PipelineKey::stencil as above)
+                    for (u8 s : {u8(1), u8(2)}) {
+                        o.stencil = s;
+                        keys.push_back(o);
+                    }
+                }
+                PipelineKey a;
+                a.blend = BlendMode::Alpha, a.cull = c, a.depth_write = dw, a.plain = true, a.offscreen = 5;
+                keys.push_back(a);
+            }
+            PipelineKey add;
+            add.blend = BlendMode::Additive, add.cull = c, add.depth_write = false, add.plain = true, add.offscreen = 5;
+            keys.push_back(add);
+            add.plain = false;
+            keys.push_back(add);
+            PipelineKey refl;
+            refl.blend = BlendMode::DestAlphaAdd, refl.cull = c, refl.depth_write = false, refl.plain = false, refl.offscreen = 5;
+            keys.push_back(refl);
+            PipelineKey dep;
+            dep.blend = BlendMode::Opaque, dep.cull = c, dep.depth_write = true, dep.depth_only = true, dep.offscreen = 5;
+            keys.push_back(dep);
+            PipelineKey cov_a;
+            cov_a.blend = BlendMode::Alpha, cov_a.cull = c, cov_a.depth_write = false, cov_a.coverage = true, cov_a.plain = true, cov_a.offscreen = 5;
+            keys.push_back(cov_a);
+            PipelineKey cov_dep = dep;
+            cov_dep.coverage = true;
+            keys.push_back(cov_dep);
+        }
+        PipelineKey dr;
+        dr.cull = CullMode::None, dr.depth_write = false, dr.depth_reset = true, dr.offscreen = 5;
+        keys.push_back(dr);
+    }
     LOG_INFO("3D pipelines to warm: %zu (%zu for the ghost's half samples)", keys.size(), keys.size() - before);
     warm_thread_ = std::thread([this, keys = std::move(keys)] {
         const u64 t0 = SDL_GetTicksNS();
@@ -723,6 +836,7 @@ void GpuContext::warm_pipelines() {
         for (const PipelineKey& k : keys) {
             if (warm_stop_) return;
             if (k.spin_copy && !spin_copies()) continue;
+            if (k.stencil && !stencil_) continue; // (the same pipeline as without)
             made += build_pipeline(k);
         }
         LOG_INFO("3D pipelines warmed: %d in %.0f ms", made, double(SDL_GetTicksNS() - t0) / 1e6);
@@ -730,20 +844,22 @@ void GpuContext::warm_pipelines() {
 }
 
 bool GpuContext::build_pipeline(const PipelineKey& key) {
+    const u64 packed = key.pack();
     {
         std::lock_guard lock(pipelines_mutex_);
-        if (pipelines_.count(key)) return false;
+        if (pipelines_.count(packed)) return false;
     }
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     std::lock_guard lock(pipelines_mutex_);
-    if (!pipelines_.emplace(key, p).second && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // built meanwhile
+    if (!pipelines_.emplace(packed, p).second && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // built meanwhile
     return true;
 }
 
 SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
+    const u64 packed = key.pack();
     {
         std::lock_guard lock(pipelines_mutex_);
-        auto it = pipelines_.find(key);
+        auto it = pipelines_.find(packed);
         if (it != pipelines_.end()) return it->second;
     }
     // Not warmed: built here, on the render thread, which stalls the frame (~200 ms per
@@ -751,16 +867,16 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     const u64 t0 = SDL_GetTicksNS();
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
-             "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, gs filter %d, resample %d, "
-             "single %d, clipped %d, depth bias %d, half samples %d, prepass %d, transmission %d, stencil %d, cover %d, "
-             "cover alpha %d, alpha fill %d",
+             "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, no discard %d, "
+             "gs filter %d, resample %d, single %d, clipped %d, depth bias %d, half samples %d, prepass %d, "
+             "transmission %d, stencil %d, cover %d, cover alpha %d, alpha fill %d, offscreen %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
-             int(key.fx), int(key.plain), int(key.gs_filter), int(key.resample), int(key.single), int(key.clipped),
-             int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission), int(key.stencil), int(key.cover),
-             int(key.cover_alpha), int(key.alpha_fill));
+             int(key.fx), int(key.plain), int(key.no_discard), int(key.gs_filter), int(key.resample), int(key.single),
+             int(key.clipped), int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission),
+             int(key.stencil), int(key.cover), int(key.cover_alpha), int(key.alpha_fill), int(key.offscreen));
     std::lock_guard lock(pipelines_mutex_);
-    auto [it, added] = pipelines_.emplace(key, p); // failures too, so we don't retry every frame
+    auto [it, added] = pipelines_.emplace(packed, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
     return it->second;
 }
@@ -784,7 +900,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     if (key.clipped) attrs[12] = {12, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, u32(offsetof(ClipVertex, b))};
 
     SDL_GPUColorTargetDescription color{};
-    color.format = key.accum ? accum_format_ : kColorFormat;
+    color.format = key.hdr ? kHdrFormat : (key.accum ? accum_format_ : kColorFormat);
     SDL_GPUColorTargetBlendState& b = color.blend_state;
     // Never write alpha: the target is cleared to opaque and must stay opaque, otherwise
     // translucent texels (e.g. car paint layers, alpha-tested foliage) leak into the
@@ -887,7 +1003,20 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
         b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
         b.color_write_mask = SDL_GPU_COLORCOMPONENT_A;
     }
-    if (key.depth_only) b.color_write_mask = 0;
+    if (key.offscreen == 3) { // the transmittance: the colour times 1 - the source alpha (from white)
+        b.enable_blend = true;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    } else if (key.offscreen == 4) { // the target times the quad's colour
+        b.enable_blend = true;
+        b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_COLOR;
+        b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    }
+    if (key.depth_only || key.offscreen == 1) b.color_write_mask = 0; // (the off-screen particles' depth: no colour)
     if (key.spin_mask) { // black where the copies cover, whatever their colour
         b.enable_blend = true;
         b.src_color_blendfactor = b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
@@ -909,6 +1038,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                            : key.half_samples ? fs_half_
                            : key.fx        ? fs_fx_
                            : key.gs_filter ? fs_filter_
+                           : key.plain && key.no_discard ? fs_opaque_
                            : key.plain     ? fs_plain_
                                            : fs_;
     info.vertex_input_state.vertex_buffer_descriptions = &vb;
@@ -944,7 +1074,8 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
         // 1 cm above it (A-4's preview box, issue 429) and faces other models draw over it later.
         info.rasterizer_state.depth_bias_slope_factor = 1.0f / 16.0f;
     }
-    info.multisample_state.sample_count = key.single ? SDL_GPU_SAMPLECOUNT_1 : samples_;
+    const bool particles = key.offscreen >= 1 && key.offscreen <= 3; // (the off-screen particles' passes: no stencil)
+    info.multisample_state.sample_count = key.single || particles || key.offscreen == 5 ? SDL_GPU_SAMPLECOUNT_1 : samples_;
     info.depth_stencil_state.enable_depth_test = !key.single;
     info.depth_stencil_state.enable_depth_write = (key.depth_write || key.depth_reset) && !key.spin_mask;
     // GT3's depth test, for every pass with or without depth writes: GEQUAL on a reversed depth
@@ -956,7 +1087,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     info.target_info.num_color_targets = 1;
     // (The reference: 1, or with cover 2 where the full bit is cleared or untouched and 3 where it is set; stencil 4's 2,
     // 5's 0.)
-    if ((key.stencil || key.cover) && stencil_ && !key.single) {
+    if ((key.stencil || key.cover) && stencil_ && !key.single && !particles) {
         SDL_GPUStencilOpState& s = info.depth_stencil_state.front_stencil_state;
         s.fail_op = s.depth_fail_op = SDL_GPU_STENCILOP_KEEP;
         s.pass_op = key.stencil >= 4 ? SDL_GPU_STENCILOP_KEEP
@@ -1007,6 +1138,52 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
         shared_textures_[t] = {key, 1};
     }
     return t;
+}
+
+SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture& p, const u32* rgba, bool compress, bool* out_compressed) {
+    if (p.made_for != up.block_format()) return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed);
+    if (p.width == 0 || p.height == 0) return nullptr;
+    if (out_compressed) *out_compressed = p.compressed;
+    TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed};
+    if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
+        ++shared_textures_[it->second].holders;
+        return it->second;
+    }
+    SDL_GPUTexture* t = up.texture_prepared(p, rgba, out_compressed);
+    if (t) {
+        textures_by_key_[key] = t;
+        shared_textures_[t] = {key, 1};
+    }
+    return t;
+}
+
+PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress) {
+    PreparedTexture p;
+    p.width = w, p.height = h, p.hash = hash, p.made_for = compressed;
+    if (w == 0 || h == 0) return p;
+    p.compressed = Uploader::compresses(compressed, w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
+    const u32 n = mip_levels(w, h);
+    const u32* above = rgba;
+    u32 mw = w, mh = h;
+    if (p.compressed) {
+        p.blocks.resize(n);
+        compress_rgba_blocks(compressed, rgba, w, h, p.blocks[0]);
+        std::vector<u32> level;
+        for (u32 i = 1; i < n; ++i) {
+            level = half_size(above, mw, mh);
+            mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
+            compress_rgba_blocks(compressed, level.data(), mw, mh, p.blocks[i]);
+            above = level.data();
+        }
+        return p;
+    }
+    p.texels.resize(n - 1);
+    for (u32 i = 1; i < n; ++i) {
+        p.texels[i - 1] = half_size(above, mw, mh);
+        mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
+        above = p.texels[i - 1].data();
+    }
+    return p;
 }
 
 void GpuContext::release_texture(SDL_GPUTexture* t) {
@@ -1192,6 +1369,40 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
         return tex;
     }
     update_rgba(tex, w, h, rgba, mipmaps, false);
+    return tex;
+}
+
+SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* rgba, bool* compressed) {
+    if (compressed) *compressed = false;
+    const u32 w = p.width, h = p.height;
+    if (w == 0 || h == 0) return nullptr;
+    const u32 n = mip_levels(w, h);
+    if (p.made_for != compressed_ || (p.compressed ? p.blocks.size() != n : p.texels.size() + 1 != n))
+        return texture_rgba(w, h, rgba, true, p.compressed, compressed); // (not made for this one)
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = p.compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = w;
+    ti.height = h;
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = n;
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
+    if (!tex && p.compressed) {
+        LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
+        return texture_rgba(w, h, rgba, true, false);
+    }
+    if (!tex) return nullptr;
+    note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
+    if (compressed) *compressed = p.compressed;
+    u32 mw = w, mh = h;
+    for (u32 i = 0; i < n; ++i) {
+        const void* data = p.compressed ? static_cast<const void*>(p.blocks[i].data()) : i == 0 ? static_cast<const void*>(rgba) : p.texels[i - 1].data();
+        const u32 bytes = p.compressed ? u32(p.blocks[i].size()) : u32(size_t(mw) * mh * 4);
+        flush_if_full(bytes);
+        pending_.push_back({nullptr, tex, stage(data, bytes), bytes, mw, mh, i, false, p.compressed});
+        mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
+    }
     return tex;
 }
 

@@ -1035,6 +1035,15 @@ TEST(inside_uvs_clamp_their_axis) {
     CHECK((region(within) == std::array<float, 4>{0, 0, 0, 0}));
     CHECK((region(off_edge) == std::array<float, 4>{0, 0, 0, 0}));
     CHECK((region(whole) == std::array<float, 4>{0, 0, 0, 0}));
+    // An edge within a float step of the texture's border is stored exactly on it (0 or 1), where
+    // region_uv never insets: 5e-5 inside the left edge, 5e-5 past or inside the bottom one.
+    scene::Mesh slack;
+    std::swap(mesh, slack);
+    const size_t near_border = prim({{5e-5f, 0}, {0.75f, 0}, {0.75f, 1.00005f}});
+    const size_t near_inside = prim({{5e-5f, 0.5f}, {0.75f, 0.5f}, {0.75f, 0.99995f}}); // lower half
+    gtm1::mark_inside_uvs(mesh, nullptr, &textures);
+    CHECK((region(near_border) == std::array<float, 4>{0, 0, 0.75f, 0}));
+    CHECK((region(near_inside) == std::array<float, 4>{0, 0.5f, 0.75f, 1}));
 }
 
 // Midfield's pines share a repeating texture with other pictures and start their UVs 1.5 texels

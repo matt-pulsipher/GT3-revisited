@@ -109,6 +109,24 @@ void frustum_planes(const Mat4& vp, float planes[6][4]) {
     }
 }
 
+// `a` is the identity (as most items' and meshes' transforms are): place() then skips the products.
+inline bool mat4_is_id(const Mat4& a) {
+    return a.m[0] == 1.0f && a.m[5] == 1.0f && a.m[10] == 1.0f && a.m[15] == 1.0f &&
+           a.m[1] == 0.0f && a.m[2] == 0.0f && a.m[3] == 0.0f && a.m[4] == 0.0f &&
+           a.m[6] == 0.0f && a.m[7] == 0.0f && a.m[8] == 0.0f && a.m[9] == 0.0f &&
+           a.m[11] == 0.0f && a.m[12] == 0.0f && a.m[13] == 0.0f && a.m[14] == 0.0f;
+}
+
+// The sphere lies wholly beyond one of the planes (frustum_planes).
+inline bool sphere_outside_frustum(const float planes[6][4], const Vec3& c, float r) {
+    const float nr = -(r + 1e-3f);
+    for (int k = 0; k < 6; ++k) {
+        const float* p = planes[k];
+        if (p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] < nr) return true;
+    }
+    return false;
+}
+
 // A mesh where an item puts it: its world transform, bounding sphere and distance from the eye.
 struct Placed {
     Mat4 world;
@@ -118,13 +136,21 @@ struct Placed {
 };
 Placed place(const DrawItem& item, const GpuModel::MeshInfo& mesh, const Vec3& eye) {
     Placed m;
-    m.world = item.transform * mesh.transform;
-    m.center = m.world.transform_point(mesh.center);
-    float sc = 0;
-    for (int col = 0; col < 3; ++col)
-        sc = std::max(sc, length(Vec3{m.world.at(0, col), m.world.at(1, col), m.world.at(2, col)}));
-    m.radius = mesh.radius * sc;
-    m.scale = sc;
+    const bool mesh_id = mat4_is_id(mesh.transform);
+    const bool item_id = mat4_is_id(item.transform);
+    m.world = mesh_id ? item.transform : (item_id ? mesh.transform : (item.transform * mesh.transform));
+    m.center = (mesh_id && item_id) ? mesh.center : m.world.transform_point(mesh.center);
+    if (mesh_id && item_id) {
+        m.scale = 1.0f;
+    } else {
+        float sc2 = 0.0f;
+        for (int col = 0; col < 3; ++col) {
+            const float x = m.world.at(0, col), y = m.world.at(1, col), z = m.world.at(2, col);
+            sc2 = std::max(sc2, x * x + y * y + z * z);
+        }
+        m.scale = std::sqrt(sc2);
+    }
+    m.radius = mesh.radius * m.scale;
     m.dist = length(m.center - eye);
     return m;
 }
@@ -335,6 +361,32 @@ u8 gs_bilinear_texel(const u8* px, int w, int h, float u, float v) {
     return u8(lerp(lerp(at(x, y), at(x + 1, y), fu), lerp(at(x, y + 1), at(x + 1, y + 1), fu), fv));
 }
 
+std::array<float, 2> region_uv(const float uv[2], const float region[4], const float tex_size[2],
+                               const float duv_dx[2], const float duv_dy[2], float max_anisotropy) {
+    const bool on[2] = {region[2] > region[0], region[3] > region[1]};
+    if (!on[0] && !on[1]) return {uv[0], uv[1]};
+    const float dx[2] = {duv_dx[0] * tex_size[0], duv_dx[1] * tex_size[1]};
+    const float dy[2] = {duv_dy[0] * tex_size[0], duv_dy[1] * tex_size[1]};
+    const float lx = std::hypot(dx[0], dx[1]), ly = std::hypot(dy[0], dy[1]);
+    const float major = std::max(lx, ly), minor = std::min(lx, ly);
+    const float taps = std::clamp(major / std::max(minor, 1e-6f), 1.0f, std::max(max_anisotropy, 1.0f));
+    const float level = max_anisotropy < 0.5f ? 1.0f : std::exp2(std::ceil(std::log2(std::max(major / taps, 1.0f))));
+    const float spread = taps > 1.0f ? 1.0f - 1.0f / std::ceil(taps) : 0.0f;
+    const float* dom = lx >= ly ? dx : dy;
+    std::array<float, 2> out{uv[0], uv[1]};
+    for (int k = 0; k < 2; ++k) {
+        if (!on[k]) continue;
+        const float along = std::fabs(dom[k]) * spread;
+        const float inset = (0.5f * level + 0.5f * along) / tex_size[k];
+        const bool lo_in = region[k] > 0.0f, hi_in = region[k + 2] < 1.0f;
+        const float mid = 0.5f * (region[k] + region[k + 2]);
+        const float lo = lo_in ? std::min(region[k] + inset, hi_in ? mid : region[k + 2]) : region[k];
+        const float hi = hi_in ? std::max(region[k + 2] - inset, lo_in ? mid : region[k]) : region[k + 2];
+        out[size_t(k)] = std::clamp(uv[k], lo, hi);
+    }
+    return out;
+}
+
 int spin_copy_at(int x, int y, int sample, int cells) {
     static constexpr int kCells[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
     return kCells[(y & 3) * 4 + (x & 3)] * cells / 16 + cells * sample;
@@ -442,7 +494,16 @@ DofBlur dof_level_blur(int level) {
     return b;
 }
 
+void View3D::flush_batch() {
+    batch_ = false;
+    if (pending_cmd_) {
+        SDL_SubmitGPUCommandBuffer(pending_cmd_);
+        pending_cmd_ = nullptr;
+    }
+}
+
 View3D::~View3D() {
+    flush_batch();
     release_dof_levels();
     release_target();
     if (quad_vb_) SDL_ReleaseGPUBuffer(ctx_.device(), quad_vb_);
@@ -461,7 +522,7 @@ void View3D::release_target() {
         *w = nullptr;
     }
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&color_, &msaa_, &depth_, &scene_, &last_, &snap_, &half_, &haze_src_, &dof_, &spin_mask_, &accum_}) {
+    for (SDL_GPUTexture** t : {&color_, &msaa_, &depth_, &hdr_color_, &hdr_msaa_, &hdr_tmp_, &scene_, &last_, &snap_, &half_, &haze_src_, &dof_, &spin_mask_, &accum_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
@@ -469,6 +530,7 @@ void View3D::release_target() {
     last_pending_ = false;
     accum_count_ = 0;
     width_ = height_ = 0;
+    release_osp();
 }
 
 bool View3D::ensure_target(SDL_Renderer* renderer, int w, int h) {
@@ -512,6 +574,29 @@ bool View3D::ensure_target(SDL_Renderer* renderer, int w, int h) {
     return true;
 }
 
+bool View3D::ensure_hdr() {
+    if (hdr_color_ && hdr_tmp_ && (ctx_.sample_count() == SDL_GPU_SAMPLECOUNT_1 || hdr_msaa_)) return true;
+    if (width_ <= 0 || height_ <= 0 || !ctx_.hdr_supported()) return false;
+    SDL_GPUDevice* dev = ctx_.device();
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.width = u32(width_);
+    ti.height = u32(height_);
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    ti.format = GpuContext::kHdrFormat;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    if (!hdr_color_) hdr_color_ = SDL_CreateGPUTexture(dev, &ti);
+    if (!hdr_tmp_) hdr_tmp_ = SDL_CreateGPUTexture(dev, &ti);
+    if (ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1 && !hdr_msaa_) {
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        ti.sample_count = ctx_.sample_count();
+        hdr_msaa_ = SDL_CreateGPUTexture(dev, &ti);
+    }
+    return hdr_color_ && hdr_tmp_ && (ctx_.sample_count() == SDL_GPU_SAMPLECOUNT_1 || hdr_msaa_);
+}
+
 // The supersampled picture at half size (created on first use), for SDL_BlitGPUTexture to halve
 // into and the 2D renderer to composite.
 bool View3D::ensure_half(SDL_Renderer* renderer) {
@@ -543,6 +628,15 @@ bool View3D::ensure_half(SDL_Renderer* renderer) {
 
 void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& view, const Mat4& proj, const Vec3& eye,
                   const std::vector<DrawItem>& items, const DrawOptions& opt) {
+    // The optional passes (opt.cinema) once their pipelines are built (GpuContext::prepare_cinema,
+    // in the background): the picture without them until then.
+    if (opt.cinema.any() && !ctx_.cinema_ready()) {
+        ctx_.prepare_cinema();
+        DrawOptions plain = opt;
+        plain.cinema = {};
+        draw(renderer, rect, view, proj, eye, items, plain);
+        return;
+    }
     // Logical (UI) rectangle -> physical pixels.
     float sx = 1, sy = 1;
     int lw = 0, lh = 0;
@@ -566,6 +660,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     int aw = px(out_w * alloc), ah = px(out_h * alloc);
     if (opt.fixed_width > 0 && opt.fixed_height > 0) aw = pw = opt.fixed_width, ah = ph = opt.fixed_height;
     if (!ensure_target(renderer, std::max(aw, pw), std::max(ah, ph))) {
+        flush_batch();
         // Supersampled targets the GPU could not create (memory, size): smaller from the next frame.
         if (alloc > 1.0f && opt.fixed_width <= 0) {
             scale_cap_ = std::max(1.0f, alloc * 0.75f);
@@ -583,7 +678,9 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     const SDL_GPUViewport used_viewport{0, 0, float(pw), float(ph), 0, 1};
     const SDL_Rect used_rect{0, 0, pw, ph};
 
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
+    batch_ = false;
+    SDL_GPUCommandBuffer* cmd = pending_cmd_ ? pending_cmd_ : SDL_AcquireGPUCommandBuffer(ctx_.device());
+    pending_cmd_ = nullptr;
     if (!cmd) return;
 
     // Photo mode: the mean of the pictures added so far, shown again without drawing the scene.
@@ -610,18 +707,35 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         }
     }
     // The screen draws of the passes after the scene (presentation §L6), uploaded first.
+    sync_pipeline_cache();
     const ScreenUpload screen = upload_screen(cmd, opt, pw, ph);
+    // The off-screen particles' passes (DrawOptions::offscreen_particles), before the scene's: laid over it where the
+    // late items go (encode_after_scene).
+    osp_ready_ = false;
+    if (const int div = offscreen_division(opt);
+        div > 0 && opt.offscreen_far != 0 && std::any_of(items.begin(), items.end(), [](const DrawItem& i) { return i.late; }))
+        osp_ready_ = ensure_quad() && ensure_osp(div) && encode_offscreen_particles(cmd, view, proj, eye, items, opt, cycle);
     // So are the pieces of the triangles GT3 clips at the guard band.
     guard_on_ = opt.guard_near > 0 && upload_clipped(cmd, view, proj, eye, items, opt);
     if (has_depth_reset(items)) ensure_quad();
+    // With tier3 (lights, materials, shadows, SSGI) the scene is drawn into the usual 8-bit targets, and CinemaPass
+    // lights it in linear HDR and adds the cars' lamps, flames and brake rotors in its own emissive pass. The view's
+    // grade, lenses, glow and depth of field are left out then; the vignette, the dissolve and the trail go over
+    // CinemaPass's picture (hdr_overlay_post). The scene's own HDR targets (hdr_pass, ensure_hdr) are not drawn into.
+    const bool cinema_hdr = opt.cinema.tier3 && !opt.transmission && !opt.repeated;
+    const bool hdr_pass = false;
     const bool vignette = screen.ok && opt.vignette && !opt.vignette->empty();
-    const bool post = (post_wanted(opt) || vignette) && ensure_post(&scene_);
+    const bool post = !cinema_hdr && (post_wanted(opt) || vignette) && ensure_post(&scene_);
+    const bool hdr_overlay_post = cinema_hdr && (vignette || (opt.dissolve > 0 && snap_valid_) ||
+                                                 (opt.trail > 0 && last_valid_ && !(opt.cinema.tier2 && opt.cinema.motion_blur)));
     // The depth of field reads the picture and its depth, then writes the post passes' picture
     // (dof_) or, without them, the finished one.
     const float aspect = out_w / std::max(out_h, 1.0f);
-    const bool dof = dof_wanted(opt) && ensure_post(&scene_) && ensure_dof_levels(aspect, pw, ph, opt.dof.pyramid) && ensure_quad() &&
-                     (!post || ensure_post(&dof_));
-    SDL_GPUTexture* scene_target = post || dof ? scene_ : color_;
+    const bool cinema_replaces_dof = (opt.cinema.tier2 && opt.cinema.bokeh_dof) || cinema_hdr;
+    const bool dof = !cinema_replaces_dof && dof_wanted(opt) && ensure_post(&scene_) &&
+                     ensure_dof_levels(aspect, pw, ph, opt.dof.pyramid) && ensure_quad() && (!post || ensure_post(&dof_));
+    SDL_GPUTexture* active_msaa = msaa_;
+    SDL_GPUTexture* scene_target = (post || dof) ? scene_ : color_;
     // The picture after the scene and the depth of field: the passes after them draw into it, the
     // post-process passes start from it.
     SDL_GPUTexture* staged = !dof ? scene_target : post ? dof_ : color_;
@@ -629,7 +743,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // keeps its picture and depth, a copy is taken, and a second pass draws the lenses, the late
     // items and the overlay. Depth-of-field frames get the second pass too (the smoke and the glare
     // come after its composite); other frames end the scene pass with them.
-    const bool lenses = screen.ok && opt.haze && !opt.haze->empty() && ensure_post(&haze_src_);
+    const bool lenses = !cinema_hdr && screen.ok && opt.haze && !opt.haze->empty() && ensure_post(&haze_src_);
     // Above the original's 448 lines the lenses displace the picture at the size of the original's
     // display field and keep this picture's finer detail (presentation §L6): its seams then are no
     // sharper than the original's were, so the lenses show as there, plainly in telephoto shots
@@ -641,7 +755,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // Its picture is half as wide and a quarter as tall as the picture at most 448 lines tall (its
     // points lie radius / samples apart, wider than its texels: finer adds only work).
     const float glow_k = std::min(1.0f, 448.0f / float(std::max(ph, 1)));
-    const bool glow = opt.glow.on && opt.glow.gain > 0 && opt.glow.samples > 0 && opt.glow.radius > 0 && ensure_quad() &&
+    const bool glow = !cinema_hdr && opt.glow.on && opt.glow.gain > 0 && opt.glow.samples > 0 && opt.glow.radius > 0 && ensure_quad() &&
                       ensure_dof_texture(glow_, std::max(1, int(float(pw) * glow_k) / 2), std::max(1, int(float(ph) * glow_k) / 4));
     const bool after_pass = lenses || dof || glow;
     // A glow alone (multisampled, without the lenses or the depth of field) keeps no multisampled picture between the
@@ -651,19 +765,20 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // the scene the glow is added to the resolved picture alone, one sample and no depth. Storing and loading the
     // samples cost more than the glow's own work on tile GPUs; the picture is the same but where a pixel's samples
     // saturate apart.
-    const bool reseed = glow && msaa_ && !lenses && !dof && ensure_post(&haze_src_);
+    const bool reseed = glow && active_msaa && !lenses && !dof && ensure_post(&haze_src_);
     // The spinning rims' mask is drawn over the finished scene's depth (spin_resolve).
     const bool spin_mask = spin_mask_wanted(items);
     const bool after_depth = !reseed || spin_mask || (screen.ok && opt.overlay && !opt.overlay->empty()) ||
                              std::any_of(items.begin(), items.end(), [](const DrawItem& i) { return i.late; });
     const bool flat = reseed && !after_depth;
 
+    hdr_active_ = hdr_pass;
     SDL_GPUColorTargetInfo ct{};
     ct.clear_color = {opt.clear[0], opt.clear[1], opt.clear[2], opt.clear[3]};
     ct.load_op = SDL_GPU_LOADOP_CLEAR;
-    ct.cycle = cycle && !(opt.repeated && msaa_);
-    if (msaa_) {
-        ct.texture = msaa_;
+    ct.cycle = cycle && !(opt.repeated && active_msaa);
+    if (active_msaa) {
+        ct.texture = active_msaa;
         // (The second pass goes on in it, unless the depth of field composites into it afresh.)
         ct.store_op = (lenses || glow) && !dof && !reseed ? SDL_GPU_STOREOP_RESOLVE_AND_STORE : SDL_GPU_STOREOP_RESOLVE;
         ct.resolve_texture = reseed && !flat ? haze_src_ : scene_target;
@@ -790,6 +905,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         spin_resolve(cmd, staged, pw, ph, cycle, spin_mask && encode_spin_mask(cmd, view, proj, eye, items, opt, pw, ph));
         spin_px_ = 0;
     }
+    hdr_active_ = false;
     if (post) {
         // The finished picture (graded), then the frozen one and the last one over it.
         // The passes' quads cover the whole picture, so every sample of a multisampled target gets the same
@@ -817,8 +933,33 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         if (vignette) encode_screen(cmd, pass, *opt.vignette, screen.vignette, false);
         if (opt.dissolve > 0 && snap_valid_)
             encode_post(cmd, pass, snap_, snap_w_, snap_h_, std::min(opt.dissolve, 1.0f), nullptr, nullptr, single);
-        if (opt.trail > 0 && last_valid_)
+        if (opt.trail > 0 && last_valid_ && !(opt.cinema.tier2 && opt.cinema.motion_blur))
             encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr, nullptr, single);
+        SDL_EndGPURenderPass(pass);
+    }
+    if (opt.cinema.any()) {
+        // The scene's commands are submitted first: the GPU draws them while CinemaPass's passes are recorded.
+        SDL_SubmitGPUCommandBuffer(cmd);
+        cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
+        if (!cmd) return;
+        if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
+        cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_, view, proj, eye,
+                        items, opt, cycle);
+    }
+    if (hdr_overlay_post) {
+        // The vignette, the frozen picture and the last one over CinemaPass's picture (color_), in one single-sample
+        // pass (the trail left out under tier2's motion blur, as in the post passes).
+        SDL_GPUColorTargetInfo pt{};
+        pt.texture = color_;
+        pt.load_op = SDL_GPU_LOADOP_LOAD;
+        pt.store_op = SDL_GPU_STOREOP_STORE;
+        pt.cycle = false;
+        pass = SDL_BeginGPURenderPass(cmd, &pt, 1, nullptr);
+        if (vignette) encode_screen(cmd, pass, *opt.vignette, screen.vignette, false, true);
+        if (opt.dissolve > 0 && snap_valid_)
+            encode_post(cmd, pass, snap_, snap_w_, snap_h_, std::min(opt.dissolve, 1.0f), nullptr, nullptr, true);
+        if (opt.trail > 0 && last_valid_ && !(opt.cinema.tier2 && opt.cinema.motion_blur))
+            encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr, nullptr, true);
         SDL_EndGPURenderPass(pass);
     }
     if (opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet) {
@@ -950,6 +1091,7 @@ bool View3D::add_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph, bool sho
     r.scale[0] = float(pw) / W, r.scale[1] = float(ph) / H;
     r.clamp[0] = 0.5f / W, r.clamp[1] = 0.5f / H;
     r.clamp[2] = (float(pw) - 0.5f) / W, r.clamp[3] = (float(ph) - 0.5f) / H;
+    r.transfer = accum_linear() ? 1 : 0;
     const SDL_GPUViewport vp{0, 0, float(pw), float(ph), 0, 1};
     const SDL_Rect sc{0, 0, pw, ph};
     SDL_GPUColorTargetInfo at{};
@@ -973,6 +1115,7 @@ bool View3D::show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph) {
     r.scale[0] = float(pw) / W, r.scale[1] = float(ph) / H;
     r.clamp[0] = 0.5f / W, r.clamp[1] = 0.5f / H;
     r.clamp[2] = (float(pw) - 0.5f) / W, r.clamp[3] = (float(ph) - 0.5f) / H;
+    r.transfer = accum_linear() ? 2 : 0;
     const SDL_GPUViewport vp{0, 0, float(pw), float(ph), 0, 1};
     const SDL_Rect sc{0, 0, pw, ph};
     SDL_GPUColorTargetInfo ct{};
@@ -1031,7 +1174,7 @@ void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL
     key.cull = CullMode::None;
     key.depth_write = false;
     key.single = single;
-    SDL_GPUGraphicsPipeline* p = ctx_.pipeline(key);
+    SDL_GPUGraphicsPipeline* p = get_pipeline(key);
     if (!p) return;
     SDL_BindGPUGraphicsPipeline(pass, p);
     SDL_GPUBufferBinding vb{quad_vb_, 0}, ib{quad_ib_, 0};
@@ -1109,10 +1252,12 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
     const Mat4 view_proj = proj * view;
     float planes[6][4];
     frustum_planes(view_proj, planes);
-    std::vector<ClipVertex> corners;
-    std::vector<u32> tris;
-    std::vector<ClipPos> clip;
-    std::vector<u8> outside;
+    auto& corners = clip_corners_;
+    auto& tris = clip_tris_;
+    auto& clip = clip_pos_;
+    auto& outside = clip_outside_;
+    corners.clear();
+    tris.clear();
     for (const DrawItem& item : items) {
         const GpuModel* model = item.model;
         const GpuModel::Geometry* g = model ? model->geometry() : nullptr;
@@ -1135,17 +1280,36 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             if (end < first || end > g->vertices.size()) return;
             const Mat4 mvp = view_proj * m.world;
             clip.resize(end - first);
-            outside.assign(end - first, 2); // 2: not transformed yet
+            outside.assign(end - first, 0xFF); // 0xFF: not transformed yet; else 0x40 outside the guard band, with bits
+                                               // 0-5 the planes the vertex is beyond (+x, -x, +y, -y, far, near)
+            const float m00 = mvp.m[0], m01 = mvp.m[4], m02 = mvp.m[8],  m03 = mvp.m[12];
+            const float m10 = mvp.m[1], m11 = mvp.m[5], m12 = mvp.m[9],  m13 = mvp.m[13];
+            const float m30 = mvp.m[3], m31 = mvp.m[7], m32 = mvp.m[11], m33 = mvp.m[15];
+            const float near_guard = near_w * (1.0f + 1e-4f) + 1e-6f;
+            const float far_guard = far_w * (1.0f - 1e-4f);
+            const scene::Vertex* vbase = g->vertices.data() + first;
             auto vertex = [&](u32 k) {
-                if (outside[k] != 2) return;
-                const float* q = g->vertices[first + k].pos;
+                if (outside[k] != 0xFF) return;
+                const float* q = vbase[k].pos;
                 ClipPos& c = clip[k];
-                c.x = mvp.at(0, 0) * q[0] + mvp.at(0, 1) * q[1] + mvp.at(0, 2) * q[2] + mvp.at(0, 3);
-                c.y = mvp.at(1, 0) * q[0] + mvp.at(1, 1) * q[1] + mvp.at(1, 2) * q[2] + mvp.at(1, 3);
-                c.w = mvp.at(3, 0) * q[0] + mvp.at(3, 1) * q[1] + mvp.at(3, 2) * q[2] + mvp.at(3, 3);
-                const float w = 2 * c.w * (1.0f - 1e-4f);
-                outside[k] = c.w < near_w * (1.0f + 1e-4f) + 1e-6f || std::fabs(c.x) > w || std::fabs(c.y) > w ||
-                             (far_w > 0 && c.w > far_w * (1.0f - 1e-4f));
+                const float cx = m00 * q[0] + m01 * q[1] + m02 * q[2] + m03;
+                const float cy = m10 * q[0] + m11 * q[1] + m12 * q[2] + m13;
+                const float cw = m30 * q[0] + m31 * q[1] + m32 * q[2] + m33;
+                c.x = cx, c.y = cy, c.w = cw;
+                const float w2 = 2.0f * cw * (1.0f - 1e-4f);
+                u8 f = (cw < near_guard || std::fabs(cx) > w2 || std::fabs(cy) > w2 || (far_w > 0 && cw > far_guard))
+                           ? 0x40
+                           : 0;
+                if (f) {
+                    const float aw = std::fabs(cw);
+                    if (cx > aw) f |= 0x01;
+                    if (cx < -aw) f |= 0x02;
+                    if (cy > aw) f |= 0x04;
+                    if (cy < -aw) f |= 0x08;
+                    if (cw < near_w) f |= 0x20;
+                    if (far_w > 0 && cw > far_w) f |= 0x10;
+                }
+                outside[k] = f;
             };
             for (size_t pi = 0; pi < mesh.primitives.size(); ++pi) {
                 const scene::Primitive& p = mesh.primitives[pi];
@@ -1155,16 +1319,21 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     const GpuModel::MeshInfo::Sphere& ps = mesh.primitive_spheres[pi];
                     const Vec3 c = m.world.transform_point(ps.center);
                     const float r = ps.radius * m.scale;
+                    if (opt.frustum_cull && sphere_outside_frustum(planes, c, r)) continue;
                     if (inside_guard_band(view_proj, c, r, near_w, far_w)) continue;
                     if (far_w > 0 && eye_depth(view, c) - r > far_w) continue;
                 }
                 const u32 tri_first = u32(tris.size());
                 const size_t base = size_t(mesh.index_offset) + p.first_index;
+                const u32 clip_sz = u32(clip.size());
                 for (u32 t = 0; t + 2 < p.index_count && base + t + 2 < g->indices.size(); t += 3) {
                     const u32* abc = &g->indices[base + t];
-                    if (abc[0] >= clip.size() || abc[1] >= clip.size() || abc[2] >= clip.size()) continue;
-                    vertex(abc[0]), vertex(abc[1]), vertex(abc[2]);
-                    if (!outside[abc[0]] && !outside[abc[1]] && !outside[abc[2]]) continue;
+                    const u32 a0 = abc[0], a1 = abc[1], a2 = abc[2];
+                    if (a0 >= clip_sz || a1 >= clip_sz || a2 >= clip_sz) continue;
+                    vertex(a0), vertex(a1), vertex(a2);
+                    const u8 o0 = outside[a0], o1 = outside[a1], o2 = outside[a2];
+                    if (((o0 | o1 | o2) & 0x40) == 0) continue; // (all inside the guard band: drawn whole)
+                    if ((o0 & o1 & o2 & 0x3F) != 0) continue;   // (all beyond one plane: not seen)
                     // Clipped in the order of their positions (clip_order), the same for every pass
                     // that lists this triangle; the stored order is a rotation of it (even) or not.
                     const float* const pos[3] = {g->vertices[first + abc[0]].pos, g->vertices[first + abc[1]].pos,
@@ -1207,7 +1376,7 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
 }
 
 void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const ScreenBatch& b, u32 first_index,
-                           bool frame) {
+                           bool frame, bool single) {
     if (b.empty() || !screen_.vb || !screen_.ib) return;
     const SDL_GPUViewport vp{0, 0, float(used_w_), float(used_h_), 0, 1};
     const SDL_Rect sc{0, 0, used_w_, used_h_};
@@ -1227,8 +1396,10 @@ void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, c
         key.blend = d.blend;
         key.cull = CullMode::None;
         key.depth_write = false;
+        key.single = single;
         key.fx = frame && haze_low_valid_;
-        SDL_GPUGraphicsPipeline* p = ctx_.pipeline(key);
+        key.hdr = hdr_active_;
+        SDL_GPUGraphicsPipeline* p = get_pipeline(key);
         if (!p || d.count == 0) continue;
         SDL_BindGPUGraphicsPipeline(pass, p);
         SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
@@ -1243,6 +1414,10 @@ void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, c
         fu.light_dir[1] = 1;
         fu.params[0] = -1; // no alpha test
         fu.params[1] = 1;  // unlit: texture x vertex colour
+        if (hdr_active_ && !frame) {
+            fu.picture[2] = 1.0f / std::max(1.0f, float(d.passes)); // (a lamp drawn in several passes keeps its size)
+            fu.picture[3] = 3.0f; // the HDR target: lamp bulbs and the sun's disc brightened at their cores
+        }
         for (float& t : fu.tint) t = 1;
         if (frame) {
             // The post mode: the picture's copy, its alpha ignored; GS ALPHA FIX 64 = 0.5.
@@ -1264,6 +1439,120 @@ void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, c
     }
 }
 
+// --- Off-screen particles (DrawOptions::offscreen_particles) ---------------------------------------------------
+
+int View3D::offscreen_division(const DrawOptions& o) {
+    int d = o.offscreen_particles;
+    if (d < 0) {
+        static const int env = [] {
+            const char* v = SDL_getenv("GT3R_OFFSCREEN_PARTICLES");
+            return v ? std::atoi(v) : 0;
+        }();
+        d = env;
+    }
+    return d == 1 || d == 2 || d == 4 ? d : 0;
+}
+
+void View3D::release_osp() {
+    for (SDL_GPUTexture** t : {&osp_color_, &osp_through_, &osp_depth_}) {
+        if (*t) SDL_ReleaseGPUTexture(ctx_.device(), *t);
+        *t = nullptr;
+    }
+    osp_w_ = osp_h_ = osp_div_ = 0;
+}
+
+bool View3D::ensure_osp(int div) {
+    if (ctx_.gles() || width_ <= 0 || height_ <= 0) return false;
+    const int w = std::max(1, (width_ + div - 1) / div), h = std::max(1, (height_ + div - 1) / div);
+    if (osp_color_ && osp_w_ == w && osp_h_ == h) return true;
+    release_osp();
+    SDL_GPUDevice* dev = ctx_.device();
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.width = u32(w), ti.height = u32(h);
+    ti.layer_count_or_depth = 1, ti.num_levels = 1;
+    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    ti.format = GpuContext::kColorFormat;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    osp_color_ = SDL_CreateGPUTexture(dev, &ti);
+    osp_through_ = SDL_CreateGPUTexture(dev, &ti);
+    ti.format = ctx_.depth_format();
+    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    osp_depth_ = SDL_CreateGPUTexture(dev, &ti);
+    if (!osp_color_ || !osp_through_ || !osp_depth_) {
+        LOG_WARN("Off-screen particle targets %dx%d failed: %s", w, h, SDL_GetError());
+        release_osp();
+        return false;
+    }
+    osp_w_ = w, osp_h_ = h, osp_div_ = div;
+    LOG_INFO("Off-screen particles: %dx%d (1/%d of %dx%d)", w, h, div, width_, height_);
+    return true;
+}
+
+// Three one-sample passes at 1 / osp_div_ of the view: the scene's depth (the items before the late ones, each pass
+// that writes depth), the late items' colour over black and their transmittance over white, both tested against
+// that depth. The view then shows scene x transmittance + colour (encode_osp_composite): what drawing them back to
+// front over it gives, for the alpha-blended and the additive draws alike.
+bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                                        const std::vector<DrawItem>& items, const DrawOptions& opt, bool cycle) {
+    const float lw = float(used_w_) / float(osp_div_), lh = float(used_h_) / float(osp_div_);
+    const SDL_GPUViewport vp{0, 0, lw, lh, 0, 1};
+    const SDL_Rect sc{0, 0, std::min(osp_w_, int(std::ceil(lw))), std::min(osp_h_, int(std::ceil(lh)))};
+    const DrawStats kept = stats_;
+    for (int k = 1; k <= 3; ++k) {
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = k == 3 ? osp_through_ : osp_color_;
+        const float c = k == 3 ? 1.0f : 0.0f;
+        ct.clear_color = {c, c, c, 1};
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPUDepthStencilTargetInfo dt{};
+        dt.texture = osp_depth_;
+        dt.clear_depth = kFarDepth;
+        dt.load_op = k == 1 ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+        dt.store_op = k < 3 ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+        dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+        if (k == 1) ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_DONT_CARE; // (no colour written)
+        // Each target is wholly cleared (or, the colour of the depth pass, unused) before it is drawn into, so each
+        // frame takes a fresh one, as the view's other targets do: the colour in the depth pass (the colour pass then
+        // draws into that one), the transmittance in its own pass, the depth in the depth pass.
+        ct.cycle = cycle && k != 2;
+        dt.cycle = cycle && k == 1;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+        if (!pass) return false;
+        SDL_SetGPUViewport(pass, &vp);
+        SDL_SetGPUScissor(pass, &sc);
+        osp_pass_ = k;
+        encode(cmd, pass, view, proj, eye, items, opt, k == 1 ? Items::Early : Items::Late);
+        osp_pass_ = 0;
+        SDL_EndGPURenderPass(pass);
+    }
+    stats_ = kept;
+    return true;
+}
+
+// The off-screen particles over the view (in its pass, where the late items go): the view times their
+// transmittance, then their colour added, each stretched from 1 / osp_div_ of the size. Where an object cuts them, a
+// step of a fifth or more per texel in their opacity or brightness (model.frag's dof_sample: 4 bilinear taps a texel out
+// diagonally, a smoothed Sobel filter; their own borders fade more gently), a tent of 5 x 5 taps a texel apart (1, 2/3,
+// 1/3) blurs the blocks of the smaller depth's test into each other; bilinear elsewhere.
+void View3D::encode_osp_composite(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass) {
+    const float W = float(osp_w_), H = float(osp_h_);
+    const float lw = float(used_w_) / float(osp_div_), lh = float(used_h_) / float(osp_div_);
+    Resample r;
+    r.scale[0] = lw / W, r.scale[1] = lh / H;
+    r.clamp[0] = 0.5f / W, r.clamp[1] = 0.5f / H;
+    r.clamp[2] = (lw - 0.5f) / W, r.clamp[3] = (lh - 0.5f) / H;
+    r.guide = osp_through_, r.edges = 0.2f;
+    r.taps[0] = r.taps[1] = 5;
+    r.step[0] = 1.0f / W, r.step[1] = 1.0f / H;
+    r.sigma[0] = r.sigma[1] = -3.0f;
+    r.multiply = true;
+    encode_resample(cmd, pass, osp_through_, r, 1.0f, 1.0f, false);
+    r.multiply = false, r.additive = true;
+    encode_resample(cmd, pass, osp_color_, r, 1.0f, 1.0f, false);
+}
+
 void View3D::encode_after_scene(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
                                 const Vec3& eye, const std::vector<DrawItem>& items, const DrawOptions& o,
                                 const ScreenUpload& up) {
@@ -1273,7 +1562,11 @@ void View3D::encode_after_scene(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     SDL_SetGPUScissor(pass, &sc);
     // The late items (the tyre smoke), with the scene's depth; their counts add to the scene's.
     const DrawStats early = stats_;
+    // Drawn off screen before the scene (encode_offscreen_particles), then the passes the off-screen ones leave out,
+    // straight into the view (osp_rest_).
+    if (osp_ready_) encode_osp_composite(cmd, pass), osp_rest_ = true;
     encode(cmd, pass, view, proj, eye, items, o, Items::Late);
+    osp_rest_ = false;
     stats_.meshes_drawn += early.meshes_drawn, stats_.meshes_culled += early.meshes_culled;
     stats_.draw_calls += early.draw_calls, stats_.triangles += early.triangles;
     if (up.ok && o.overlay && !o.overlay->empty()) encode_screen(cmd, pass, *o.overlay, up.overlay, false);
@@ -1363,15 +1656,18 @@ bool View3D::ensure_dof_levels(float aspect, int pw, int ph, bool pyramid) {
 }
 
 void View3D::encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL_GPUTexture* src,
-                             const Resample& r, float alpha, float depth, bool single, SDL_GPUTexture* mask, bool accum) {
+                             const Resample& r, float alpha, float depth, bool single, SDL_GPUTexture* mask, bool accum,
+                             bool hdr) {
     PipelineKey key;
     key.accum = accum;
+    key.hdr = hdr;
     key.blend = r.additive ? BlendMode::Additive : alpha >= 1.0f && !mask ? BlendMode::Opaque : BlendMode::Alpha;
+    if (r.multiply) key.blend = BlendMode::Opaque, key.offscreen = 4;
     key.cull = CullMode::None;
     key.depth_write = false;
     key.single = single;
     key.resample = true;
-    SDL_GPUGraphicsPipeline* p = ctx_.pipeline(key);
+    SDL_GPUGraphicsPipeline* p = get_pipeline(key);
     if (!p) return;
     SDL_BindGPUGraphicsPipeline(pass, p);
     SDL_GPUBufferBinding vb{quad_vb_, 0}, ib{quad_ib_, 0};
@@ -1387,10 +1683,11 @@ void View3D::encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
     SDL_PushGPUVertexUniformData(cmd, 1, &off, sizeof(off));
     SDL_GPUTextureSamplerBinding sbs[3] = {{src, ctx_.sampler(true, true, true)},
                                            {placeholder_cube(), ctx_.sampler(true, true)},
-                                           {mask ? mask : ctx_.white_texture(), ctx_.sampler(true, true, true)}};
+                                           {mask ? mask : r.guide ? r.guide : ctx_.white_texture(), ctx_.sampler(true, true, true)}};
     SDL_BindGPUFragmentSamplers(pass, 0, sbs, 3);
     FragmentUniforms fu{};
-    fu.params[0] = -1, fu.params[1] = 1, fu.params[3] = 6;
+    fu.params[0] = -1, fu.params[1] = 1, fu.params[2] = float(r.transfer), fu.params[3] = 6;
+    if (r.edges > 0 && !mask) fu.picture[3] = 1, fu.picture[1] = r.edges; // (model.frag's dof_sample)
     fu.flat_color[2] = mask ? 1.0f : 0.0f;
     fu.flat_color[3] = r.threshold;
     fu.tint[0] = r.gain[0], fu.tint[1] = r.gain[1], fu.tint[2] = r.gain[2], fu.tint[3] = alpha;
@@ -1418,8 +1715,9 @@ void View3D::spin_resolve(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* picture, in
                           bool masked) {
     const int samples = ctx_.gles() ? 1 : ctx_.msaa(); // (the OpenGL ES variant has no sample masks)
     auto weight_of = [&](const SpinRect& s) { return s.period < 2 ? 0.0f : std::min(s.spread_px / float(samples), 1.0f); };
-    if (!ensure_post(&haze_src_) || !ensure_quad()) return;
-    copy_picture(cmd, picture, haze_src_, pw, ph, cycle);
+    SDL_GPUTexture* copy_tex = hdr_active_ ? hdr_tmp_ : haze_src_;
+    if ((!hdr_active_ && !ensure_post(&haze_src_)) || !copy_tex || !ensure_quad()) return;
+    copy_picture(cmd, picture, copy_tex, pw, ph, cycle);
     SDL_GPUColorTargetInfo t{};
     t.texture = picture;
     t.load_op = SDL_GPU_LOADOP_LOAD;
@@ -1444,7 +1742,7 @@ void View3D::spin_resolve(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* picture, in
         if (weight < 0.02f || x1 <= x0 || y1 <= y0) continue;
         const SDL_Rect sc{x0, y0, x1 - x0, y1 - y0};
         SDL_SetGPUScissor(pass, &sc);
-        encode_resample(cmd, pass, haze_src_, r, weight, 0.0f, true, masked ? spin_mask_ : nullptr);
+        encode_resample(cmd, pass, copy_tex, r, weight, 0.0f, true, masked ? spin_mask_ : nullptr, false, hdr_active_);
     }
     SDL_EndGPURenderPass(pass);
 }
@@ -1489,9 +1787,12 @@ bool View3D::encode_spin_mask(SDL_GPUCommandBuffer* cmd, const Mat4& view, const
     const SDL_Rect sc{0, 0, pw, ph};
     SDL_SetGPUViewport(pass, &vp);
     SDL_SetGPUScissor(pass, &sc);
+    const bool prev_hdr = hdr_active_;
+    hdr_active_ = false;
     const DrawStats kept = stats_; // (the frame's counters stay the scene's)
     encode(cmd, pass, view, proj, eye, items, o, Items::SpinMask);
     stats_ = kept;
+    hdr_active_ = prev_hdr;
     SDL_EndGPURenderPass(pass);
     return true;
 }
@@ -1642,11 +1943,14 @@ void View3D::encode_dof(SDL_GPUCommandBuffer* cmd, const DrawOptions& o, const M
 }
 
 bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                     const std::vector<DrawItem>& items, const DrawOptions& opt) {
+                     const std::vector<DrawItem>& items, const DrawOptions& opt,
+                     SDL_GPUCommandBuffer* batch_cmd, bool one_sample) {
     if (!target || w <= 0 || h <= 0) return false;
     SDL_GPUDevice* dev = ctx_.device();
     Offscreen& o = direct_;
-    if (!o.depth || o.w != w || o.h != h || o.samples != ctx_.msaa()) {
+    const int want_samples = one_sample ? 1 : ctx_.msaa();
+    const SDL_GPUSampleCount sc = one_sample ? SDL_GPU_SAMPLECOUNT_1 : ctx_.sample_count();
+    if (!o.depth || o.w != w || o.h != h || o.samples != want_samples) {
         for (SDL_GPUTexture** t : {&o.msaa, &o.depth}) {
             if (*t) SDL_ReleaseGPUTexture(dev, *t);
             *t = nullptr;
@@ -1656,8 +1960,8 @@ bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, con
         ti.width = u32(w), ti.height = u32(h);
         ti.layer_count_or_depth = 1;
         ti.num_levels = 1;
-        ti.sample_count = ctx_.sample_count();
-        if (ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1) {
+        ti.sample_count = sc;
+        if (sc != SDL_GPU_SAMPLECOUNT_1) {
             ti.format = GpuContext::kColorFormat;
             ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
             o.msaa = SDL_CreateGPUTexture(dev, &ti);
@@ -1665,14 +1969,14 @@ bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, con
         ti.format = ctx_.depth_format();
         ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
         o.depth = SDL_CreateGPUTexture(dev, &ti);
-        o.w = w, o.h = h, o.samples = ctx_.msaa();
-        if (!o.depth || (ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1 && !o.msaa)) {
+        o.w = w, o.h = h, o.samples = want_samples;
+        if (!o.depth || (sc != SDL_GPU_SAMPLECOUNT_1 && !o.msaa)) {
             LOG_WARN("3D target %dx%d: %s", w, h, SDL_GetError());
             return false;
         }
     }
     if (has_depth_reset(items)) ensure_quad();
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUCommandBuffer* cmd = batch_cmd ? batch_cmd : SDL_AcquireGPUCommandBuffer(dev);
     if (!cmd) return false;
     SDL_GPUColorTargetInfo ct{};
     ct.clear_color = {opt.clear[0], opt.clear[1], opt.clear[2], opt.clear[3]};
@@ -1697,19 +2001,85 @@ bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, con
     dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
     dt.cycle = true;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+    const SDL_GPUViewport vp{0, 0, float(w), float(h), 0, 1};
+    const SDL_Rect sc_rect{0, 0, w, h};
+    SDL_SetGPUViewport(pass, &vp);
+    SDL_SetGPUScissor(pass, &sc_rect);
     if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     frame_alpha_written_ = false;
+    one_sample_pass_ = one_sample && ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
     encode(cmd, pass, view, proj, eye, items, opt, Items::Early);
     const DrawStats early = stats_;
     encode(cmd, pass, view, proj, eye, items, opt, Items::Late);
+    one_sample_pass_ = false;
     stats_.meshes_drawn += early.meshes_drawn, stats_.meshes_culled += early.meshes_culled;
     stats_.draw_calls += early.draw_calls, stats_.triangles += early.triangles;
     SDL_EndGPURenderPass(pass);
-    return SDL_SubmitGPUCommandBuffer(cmd);
+    return batch_cmd ? true : SDL_SubmitGPUCommandBuffer(cmd);
+}
+
+bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, SDL_GPUTexture* dst, int dw, int dh,
+                     int taps, float sigma, SDL_GPUCommandBuffer* batch_cmd) {
+    if (!src || !tmp || !dst || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || !ensure_quad()) return false;
+    SDL_GPUCommandBuffer* cmd = batch_cmd ? batch_cmd : SDL_AcquireGPUCommandBuffer(ctx_.device());
+    if (!cmd) return false;
+    const float n = float(std::clamp(taps, 1, 15));
+    const SDL_GPUViewport vp{0, 0, float(dw), float(dh), 0, 1};
+    const SDL_Rect sc{0, 0, dw, dh};
+    SDL_GPUTexture* h_src = src;
+    // When downsampling (e.g. 1080p/4K or 640x480 -> 320x224), run a bilinear box downsample into `dst` first
+    // so every source pixel is covered without skipping rows/columns before the separable blur passes.
+    if (sw != dw || sh != dh) {
+        const int nx = std::clamp(int(std::ceil(float(sw) / float(dw) * 0.5f)), 1, 8);
+        const int ny = std::clamp(int(std::ceil(float(sh) / float(dh) * 0.5f)), 1, 8);
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = dst;
+        ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.cycle = true;
+        SDL_GPURenderPass* gp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_SetGPUViewport(gp, &vp);
+        SDL_SetGPUScissor(gp, &sc);
+        Resample r;
+        r.clamp[0] = 0.5f / float(sw), r.clamp[1] = 0.5f / float(sh);
+        r.clamp[2] = (float(sw) - 0.5f) / float(sw), r.clamp[3] = (float(sh) - 0.5f) / float(sh);
+        r.taps[0] = float(nx), r.taps[1] = float(ny);
+        r.step[0] = 1.0f / float(dw * nx), r.step[1] = 1.0f / float(dh * ny);
+        r.sigma[0] = r.sigma[1] = 0.0f; // box mean
+        encode_resample(cmd, gp, src, r, 1.0f, 0.0f, true);
+        SDL_EndGPURenderPass(gp);
+        h_src = dst;
+    }
+    const float fw = float(dw), fh = float(dh);
+    for (int pass_idx = 0; pass_idx < 2; ++pass_idx) {
+        SDL_GPUTexture* from = pass_idx == 0 ? h_src : tmp;
+        SDL_GPUTexture* to = pass_idx == 0 ? tmp : dst;
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = to;
+        ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.cycle = true;
+        SDL_GPURenderPass* gp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_SetGPUViewport(gp, &vp);
+        SDL_SetGPUScissor(gp, &sc);
+        Resample r;
+        r.clamp[0] = 0.5f / fw, r.clamp[1] = 0.5f / fh;
+        r.clamp[2] = (fw - 0.5f) / fw, r.clamp[3] = (fh - 0.5f) / fh;
+        r.taps[0] = pass_idx == 0 ? n : 1.0f;
+        r.taps[1] = pass_idx == 0 ? 1.0f : n;
+        r.step[0] = pass_idx == 0 ? 1.0f / fw : 0.0f;
+        r.step[1] = pass_idx == 0 ? 0.0f : 1.0f / fh;
+        r.sigma[0] = pass_idx == 0 ? sigma : 0.0f;
+        r.sigma[1] = pass_idx == 0 ? 0.0f : sigma;
+        encode_resample(cmd, gp, from, r, 1.0f, 0.0f, true);
+        SDL_EndGPURenderPass(gp);
+    }
+    return batch_cmd ? true : SDL_SubmitGPUCommandBuffer(cmd);
 }
 
 void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
-                    const Vec3& eye, const std::vector<DrawItem>& items, const DrawOptions& opt, Items which) {
+                    const Vec3& eye, const std::vector<DrawItem>& items, const DrawOptions& opt, Items which,
+                    const std::vector<PrePlaced>* preplaced) {
     const Mat4 view_proj = proj * view;
     // Wireframe lines are pulled slightly towards the camera (to a larger depth) to avoid z-fighting.
     Mat4 line_proj = proj;
@@ -1754,23 +2124,52 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     for (int i = 0; i < 4; ++i) fu.view_row0[i] = rview.at(0, i), fu.view_row1[i] = rview.at(1, i);
 
     // Visibility: one entry per mesh that passes LOD selection and culling.
-    struct Visible {
-        const DrawItem* item;
-        const GpuModel::MeshInfo* mesh;
-        Mat4 world;
-        float dist;
-        int copies = 0, cells = 0; // a DrawItem::spin_turn item's turned copies (instances)
-        bool prepass = false;      // its opaque passes go into the depth pre-pass (DrawItem::depth_prepass)
-    };
-    std::vector<Visible> vis;
+    auto& vis = vis_;
+    vis.clear();
     stats_ = {};
+    auto no_clip_ok = [&](const DrawItem& it, const Vec3& center, float radius) {
+        if (it.background || it.helper) return true;
+        const float far = item_far(it, opt);
+        if (guard_on_ && it.guard_band)
+            return inside_guard_band(view_proj, center, radius, opt.guard_near / clip_scale(it), far);
+        if (far <= 0) return true;
+        if (clip_scale(it) != 1.0f) return false;
+        const float w = view_proj.at(3, 0) * center.x + view_proj.at(3, 1) * center.y +
+                        view_proj.at(3, 2) * center.z + view_proj.at(3, 3);
+        return w + radius < far;
+    };
+    if (preplaced) {
+        const DrawItem* far_item = nullptr;
+        bool far_culled = false;
+        for (const PrePlaced& pp : *preplaced) {
+            const DrawItem& item = *pp.item;
+            if (&item != far_item) {
+                far_item = &item;
+                far_culled = reaches_past_far(item, opt, view, eye);
+            }
+            if (far_culled) {
+                ++stats_.meshes_culled;
+                continue;
+            }
+            const Placed m{pp.world, pp.center, pp.radius, pp.dist, pp.scale};
+            if (culled(item, m, opt, planes, view)) {
+                ++stats_.meshes_culled;
+                continue;
+            }
+            ++stats_.meshes_drawn;
+            vis.push_back({&item, pp.mesh, pp.world, pp.dist, pp.scale, 0, 0, false,
+                           no_clip_ok(item, pp.center, pp.radius)});
+        }
+    } else
     for (const DrawItem& item : items) {
         const GpuModel* model = item.model;
-        if (!model || !model->valid()) continue;
+        if (!model || !model->valid() || item.cinema_class == 2) continue;
         if ((which == Items::Early && item.late) || (which == Items::Late && !item.late)) continue;
         // The rims' mask shapes go into their mask alone, and the mask has nothing else.
         if (which == Items::SpinMask ? !item.spin_mask_shape || item.late || !ctx_.spin_copies() : item.spin_mask_shape)
             continue;
+        // DrawItem::offscreen_depth: into the off-screen particles' depth alone, or never into it.
+        if (item.offscreen_depth == (osp_pass_ == 1 ? 2 : 1)) continue;
         if (reaches_past_far(item, opt, view, eye)) {
             stats_.meshes_culled += int(model->meshes().size());
             continue;
@@ -1798,10 +2197,16 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 ++stats_.meshes_culled;
                 return;
             }
+            // The off-screen particles' depth: only what may lie in front of them (DrawOptions::offscreen_far). Kept
+            // whatever their distance: the backdrop, the depth resets and the models drawn at another depth scale.
+            if (osp_pass_ == 1 && opt.offscreen_far >= 0 && !item.background && !item.depth_reset && clip_scale(item) == 1.0f &&
+                m.dist - m.radius > opt.offscreen_far)
+                return;
             ++stats_.meshes_drawn;
             if (item.spin_turn == 0 || !ctx_.spin_copies()) {
-                vis.push_back({&item, &mesh, m.world, m.dist});
+                vis.push_back({&item, &mesh, m.world, m.dist, m.scale});
                 vis.back().prepass = prepass_ok(item, m);
+                vis.back().no_clip = no_clip_ok(item, m.center, m.radius);
                 return;
             }
             // A spinning modelled rim: copies turned about the item's x axis, as many as its size on
@@ -1822,7 +2227,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                                                   item.spin_copy_least)
                                        : samples;
             const int cells = std::max(n / samples, 1);
-            vis.push_back({&item, &mesh, m.world, m.dist, n, cells});
+            vis.push_back({&item, &mesh, m.world, m.dist, m.scale, n, cells});
             if (spin_px_ > 0 && in_front) { // (the SpinMask pass has no copies: only mask shapes)
                 const Vec3 cc = view_proj.transform_point(c);
                 const float rx = 1.1f * r * sx / (cw - r), ry = 1.1f * r * sy / (cw - r);
@@ -1856,17 +2261,35 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         pending.count = 0;
     };
     SDL_GPUGraphicsPipeline* bound = nullptr;
+    u64 bound_key_packed = 0;
+    bool has_bound_key = false;
     u8 stencil_ref = 1; // (as set at the pass's start)
     bool covered = false; // a pass set the stencil's cover bit (PipelineKey::cover)
-    auto bind = [&](const PipelineKey& key) {
-        SDL_GPUGraphicsPipeline* p = ctx_.pipeline(key);
-        if (p && p != bound) flush(), SDL_BindGPUGraphicsPipeline(pass, p);
-        if (p) bound = p;
+    auto bind = [&](const PipelineKey& in) {
+        // The off-screen particles' passes take only their own one-sample pipelines (draw_prim_one): of the rest,
+        // the depth reset after the backdrop in the depth pass, nothing else (the frame alpha's quads).
+        PipelineKey key = in;
+        if (osp_pass_ && !key.offscreen) {
+            if (osp_pass_ != 1 || !key.depth_reset) return false;
+            key.offscreen = 1;
+        }
+        // A one-sample pass in a multisampled view (one_sample_pass_): its own pipelines, the frame alpha's stencil
+        // kept; no sample masks.
+        if (one_sample_pass_ && !key.single && !key.offscreen) key.offscreen = 5, key.half_samples = false;
+        if (hdr_active_) key.hdr = true;
+        const u64 packed = key.pack();
+        if (has_bound_key && packed == bound_key_packed) return true; // (bound, its stencil reference set)
+        SDL_GPUGraphicsPipeline* p = get_pipeline(key);
+        if (!p) return false; // (not drawn; what is bound stays, under its own key)
+        if (p != bound) flush(), SDL_BindGPUGraphicsPipeline(pass, p);
+        bound = p;
+        bound_key_packed = packed;
+        has_bound_key = true;
         const u8 ref = key.stencil == 4 ? 2 : key.stencil == 5 ? 0 : !key.cover ? 1 : key.stencil == 2 || key.stencil == 3 ? 3 : 2;
-        if (p && ctx_.stencil() && (key.stencil || key.cover) && ref != stencil_ref)
+        if (ctx_.stencil() && (key.stencil || key.cover) && ref != stencil_ref)
             flush(), SDL_SetGPUStencilReference(pass, ref), stencil_ref = ref;
-        covered = covered || (p && key.cover);
-        return p != nullptr;
+        covered = covered || key.cover;
+        return true;
     };
     SDL_GPUTextureSamplerBinding bound_sbs[3]{};
     bool sbs_bound = false;
@@ -1911,7 +2334,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         if (pushed == &v && pushed_lines == lines) return;
         Mat4 mvp = (lines ? line_view_proj : view_proj) * v.world;
-        Mat4 nm = transpose(inverse(v.world));
+        Mat4 nm = normal_matrix_3x3(v.world);
         VertexUniforms vu{};
         std::copy(mvp.m.begin(), mvp.m.end(), vu.mvp);
         std::copy(v.world.m.begin(), v.world.m.end(), vu.model);
@@ -1919,7 +2342,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         for (int i = 0; i < 4; ++i) vu.view_z[i] = view.at(2, i);
         vu.fog[0] = opt.fog_start, vu.fog[1] = opt.fog_max, vu.fog[2] = opt.fog_gt3 ? 1.0f : 0.0f;
         if (v.copies > 0) { // the item's x axis through its origin, in the mesh's frame
-            const Mat4 to_mesh = inverse(v.mesh->transform);
+            const Mat4 to_mesh = affine_inverse(v.mesh->transform);
             const Vec3 o = to_mesh.transform_point({0, 0, 0}), a = normalize(to_mesh.transform_point({1, 0, 0}) - o);
             vu.spin_axis[0] = a.x, vu.spin_axis[1] = a.y, vu.spin_axis[2] = a.z;
             vu.spin_axis[3] = v.item->spin_turn / float(v.copies);
@@ -1939,6 +2362,15 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     // no depth write, in the blended phase). 0 = whole primitive. Car reflections over a
     // cut-out (hole_split) too: 3 = the cut-out's hole, in the opaque phase, 4 = the rest.
     // Per-vertex lighting off until a primitive needs it (slot 1 of the vertex uniforms).
+    sync_pipeline_cache();
+    const Vec3 opt_light_dir = normalize(opt.light_dir);
+    // The lights' directions (and the fills' on flags), once per encode: items without lights of their own take them.
+    float def_light_dir[4] = {opt_light_dir.x, opt_light_dir.y, opt_light_dir.z, 0.0f};
+    float def_fill_dir[3][4]{};
+    for (int k = 0; k < 3; ++k) {
+        for (int i = 0; i < 3; ++i) def_fill_dir[k][i] = opt.fill_dir[k][i];
+        def_fill_dir[k][3] = (k < opt.fill_count) ? 1.0f : 0.0f;
+    }
     push_lighting(VertexLighting{});
     bool vl_on = false;
     const bool spin_mask = which == Items::SpinMask;
@@ -2034,6 +2466,29 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             key = PipelineKey{};
             key.cull = cull, key.depth_write = true, key.depth_only = key.prepass = true;
         }
+        // The off-screen particles' passes (encode_offscreen_particles): the scene's depth from every pass that writes it,
+        // blended or not (the car glass writes its depth as the view's own pass does: what lies behind it stays hidden),
+        // then the particles' colour and transmittance, tested against it. One sample, no frame alpha, stencil or coverage.
+        // The late items' colour passes taken off screen: those alpha-blended or added; the view's own late pass
+        // (osp_rest_) draws the rest.
+        const bool own_pass = spin_mask || key.spin_copy || key.alpha == AlphaWrite::Only || half == 2 || half == 4 || half >= 6;
+        const bool off_screen = !own_pass && (key.blend == BlendMode::Alpha || key.blend == BlendMode::Additive);
+        if (osp_rest_ && off_screen) return;
+        if (osp_pass_) {
+            if (own_pass) return;
+            if (osp_pass_ == 1 ? !key.depth_write : !off_screen || (osp_pass_ == 3 && key.blend == BlendMode::Additive))
+                return;
+            key.alpha = AlphaWrite::Keep, key.stencil = 0, key.cover = false, key.cover_alpha = 0;
+            key.coverage = key.transmission = key.half_samples = false;
+            if (osp_pass_ > 1) key.depth_write = false;
+            if (osp_pass_ == 1) key.blend = BlendMode::Opaque; // (no colour written: one pipeline whatever the blend)
+            key.offscreen = u8(osp_pass_);
+        }
+        if (key.plain && !key.clipped && !key.fx && !key.gs_filter && !key.spin_copy && !key.half_samples &&
+            !key.depth_only && !key.depth_reset && !hdr_active_ && key.blend == BlendMode::Opaque &&
+            key.depth_write && key.alpha != AlphaWrite::Only && !key.alpha_fill && v.no_clip &&
+            v.item->fade >= 1.0f && !(p.flags & scene::kAlphaTest) && half == 0)
+            key.no_discard = true;
         if (!bind(key)) return;
         use_mesh(v, false);
         const GpuModel* model = v.item->model;
@@ -2111,25 +2566,36 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 if (k > 0) dirs[k][3] = on ? 1.0f : 0.0f;
             }
             for (int i = 0; i < 3; ++i) fu.light_ambient[i] = il->ambient[i] * v.item->light_scale[0];
+        } else if (v.item->light_scale[0] == 1.0f && v.item->light_scale[1] == 1.0f && v.item->light_scale[2] == 1.0f) {
+            std::memcpy(fu.light_ambient, opt.light_ambient, 12);
+            std::memcpy(fu.light_diffuse, opt.light_diffuse, 12);
+            std::memcpy(fu.light_specular, opt.light_specular, 12);
+            std::memcpy(fu.light_dir, def_light_dir, 12);
+            std::memcpy(fu.light2_dir, def_fill_dir[0], 16);
+            std::memcpy(fu.light3_dir, def_fill_dir[1], 16);
+            std::memcpy(fu.light4_dir, def_fill_dir[2], 16);
+            std::memcpy(fu.light2_diffuse, opt.fill_diffuse[0], 12);
+            std::memcpy(fu.light3_diffuse, opt.fill_diffuse[1], 12);
+            std::memcpy(fu.light4_diffuse, opt.fill_diffuse[2], 12);
+            std::memcpy(fu.light2_specular, opt.fill_specular[0], 12);
+            std::memcpy(fu.light3_specular, opt.fill_specular[1], 12);
+            std::memcpy(fu.light4_specular, opt.fill_specular[2], 12);
         } else {
             for (int i = 0; i < 3; ++i) {
                 fu.light_ambient[i] = opt.light_ambient[i] * v.item->light_scale[0];
                 fu.light_diffuse[i] = opt.light_diffuse[i] * v.item->light_scale[1];
                 fu.light_specular[i] = opt.light_specular[i] * v.item->light_scale[2];
             }
-            Vec3 ld = normalize(opt.light_dir);
-            fu.light_dir[0] = ld.x, fu.light_dir[1] = ld.y, fu.light_dir[2] = ld.z;
+            std::memcpy(fu.light_dir, def_light_dir, 12);
             float* dirs[3] = {fu.light2_dir, fu.light3_dir, fu.light4_dir};
             float* difs[3] = {fu.light2_diffuse, fu.light3_diffuse, fu.light4_diffuse};
             float* spes[3] = {fu.light2_specular, fu.light3_specular, fu.light4_specular};
             for (int k = 0; k < 3; ++k) {
-                bool on = k < opt.fill_count;
+                std::memcpy(dirs[k], def_fill_dir[k], 16);
                 for (int i = 0; i < 3; ++i) { // GT3 road shade scales every car light
-                    dirs[k][i] = opt.fill_dir[k][i];
                     difs[k][i] = opt.fill_diffuse[k][i] * v.item->light_scale[1];
                     spes[k][i] = opt.fill_specular[k][i] * v.item->light_scale[2];
                 }
-                dirs[k][3] = on ? 1.0f : 0.0f;
             }
         }
         if (reflection && !vertex_env) fu.params[2] *= v.item->reflection_scale;
@@ -2187,6 +2653,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         for (int i = 0; i < 4; ++i) fu.uv_region[i] = region ? p.uv_region[i] : 0.0f;
         // region_uv's sampler: its anisotropic taps at most (1: none), 0 when it reads the base level only.
         fu.picture[2] = base_only ? 0.0f : float(ctx_.sampler_anisotropy());
+        // The HDR target (hdr_active_): 1 the color unclamped and emissive car lamps lifted above 1, 2 also the cars'
+        // additive glows (brake rotors, exhaust flames) brightened. (encode_screen's lamp bulbs and sun disc: 3.)
+        fu.picture[3] = hdr_active_
+                            ? ((key.blend == BlendMode::Additive && (v.item->cinema_class == 1 || v.item->cinema_class == 3) && !reflection) ? 2.0f : 1.0f)
+                            : 0.0f;
         // GT3's lighting runs per vertex (the VU), with the infinite viewer: the lights and
         // material go to the vertex shader. The sheen's program has a local viewer instead:
         // GT3's light model viewer (0, 2, 0) in eye space, 2 m along the camera's up axis.
@@ -2264,7 +2735,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         stats_.triangles += p.index_count / 3 * instances;
         // The triangles GT3 clips at the guard band: their pieces (upload_clipped), in place of the
         // ones the draw above leaves out (model.vert).
-        if (!guard) return;
+        if (!guard || clipped_.empty()) return;
         const auto it = clipped_.find({v.item, v.mesh, size_t(&p - v.mesh->primitives.data())});
         if (it == clipped_.end() || it->second.count == 0) return;
         PipelineKey clip_key = key;
@@ -2283,7 +2754,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     // blend writes its source alpha 0x80): a car's reflection adds in full over what its windows show of
     // the course. Here: before the first scene::kFrameAlpha pass, the alpha 1 and the stencil's full bit set.
     bool alpha_filled = false;
-    std::vector<std::pair<const Visible*, const scene::Primitive*>> glass_drawn; // (draw_prim_one's halves 7 and 8)
+    auto& glass_drawn = glass_drawn_; // (draw_prim_one's halves 7 and 8)
+    glass_drawn.clear();
     // The alpha 1 over the viewport, the colour untouched, with PipelineKey::stencil `stencil` (2: the full bit set;
     // 4: only where the cover bit is set).
     auto alpha_quad = [&](u8 stencil) {
@@ -2317,10 +2789,19 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         ++stats_.draw_calls;
     };
     auto draw_prim = [&](const Visible& v, const scene::Primitive& p, int half = 0) {
+        if (opt.frustum_cull && !v.item->background && !v.item->helper && v.copies == 0 &&
+            v.mesh->primitives.size() > 1) {
+            const size_t pi = size_t(&p - v.mesh->primitives.data());
+            if (pi < v.mesh->primitive_spheres.size()) {
+                const GpuModel::MeshInfo::Sphere& ps = v.mesh->primitive_spheres[pi];
+                const Vec3 c = v.world.transform_point(ps.center);
+                if (sphere_outside_frustum(planes, c, ps.radius * v.scale)) return;
+            }
+        }
         // (Not in a picture over a transparent clear: its alpha is the coverage, scene::kFrameAlpha passes leave it. Not at
         // the depth pre-pass (half 5), which comes before the last of the course's passes: they write their alpha first.)
-        if (!alpha_filled && half != 5 && ctx_.stencil() && (p.flags & scene::kFrameAlpha) && !spin_mask && opt.clear[3] >= 1.0f &&
-            !opt.transmission)
+        if (!alpha_filled && half != 5 && ctx_.stencil() && (p.flags & scene::kFrameAlpha) && !spin_mask &&
+            opt.clear[3] >= 1.0f && !opt.transmission)
             alpha_filled = true, alpha_quad(2);
         draw_prim_one(v, p, half);
         if ((half == 0 || half == 2) && (p.flags & scene::kFrameAlpha) && (p.flags & scene::kAlphaBlend) &&
@@ -2708,7 +3189,8 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
         }
     }
     if (has_depth_reset(items)) ensure_quad();
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUCommandBuffer* cmd = batch_ ? (pending_cmd_ ? pending_cmd_ : (pending_cmd_ = SDL_AcquireGPUCommandBuffer(dev)))
+                                       : SDL_AcquireGPUCommandBuffer(dev);
     if (!cmd) return nullptr;
     SDL_GPUColorTargetInfo ct{};
     ct.clear_color = {opt.clear[0], opt.clear[1], opt.clear[2], opt.clear[3]};
@@ -2738,21 +3220,22 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
     if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     encode(cmd, pass, view, proj, eye, items, opt);
     SDL_EndGPURenderPass(pass);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);
     stats_ = keep;
     return o.color;
 }
 
 void View3D::release_cube() {
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&cube_, &cube_depth_, &cube_resolve_, &cube_msaa_}) {
+    for (SDL_GPUTexture** t : {&cube_, &cube_depth_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
+    cube_size_ = 0;
 }
 
 bool View3D::ensure_cube(int size) {
-    if (cube_ && size == cube_size_ && cube_samples_ == ctx_.msaa()) return true;
+    if (cube_ && size == cube_size_) return true;
     SDL_GPUDevice* dev = ctx_.device();
     release_cube();
     SDL_GPUTextureCreateInfo ti{};
@@ -2764,38 +3247,28 @@ bool View3D::ensure_cube(int size) {
     ti.num_levels = 1;
     ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
     cube_ = SDL_CreateGPUTexture(dev, &ti);
-    // The scene pipelines are built for the context's sample count: render each face at it.
+    // Render each face 1-sample straight into its cube layer (PipelineKey::offscreen == 5 when MSAA > 1):
+    // avoids MSAA resolves and per-face texture copies on tile GPUs.
     ti.type = SDL_GPU_TEXTURETYPE_2D;
     ti.layer_count_or_depth = 1;
-    bool msaa_ok = true;
-    if (ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1) {
-        // A plain 2D target the faces resolve into, copied into the cube's layers after: an MSAA
-        // resolve straight into a cube layer flickered on an Adreno 650 (Galaxy Tab S7). Only a
-        // resolve target and copy source, so no sampler usage.
-        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-        cube_resolve_ = SDL_CreateGPUTexture(dev, &ti);
-        ti.sample_count = ctx_.sample_count();
-        cube_msaa_ = SDL_CreateGPUTexture(dev, &ti);
-        msaa_ok = cube_resolve_ && cube_msaa_;
-    }
     ti.format = ctx_.depth_format();
     ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-    ti.sample_count = ctx_.sample_count();
+    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
     cube_depth_ = SDL_CreateGPUTexture(dev, &ti);
-    if (!cube_ || !cube_depth_ || !msaa_ok) {
+    if (!cube_ || !cube_depth_) {
         LOG_WARN("Environment cube %d creation failed: %s", size, SDL_GetError());
         release_cube();
         return false;
     }
     cube_size_ = size;
-    cube_samples_ = ctx_.msaa();
     return true;
 }
 
 SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawItem>& items, const DrawOptions& opt,
                                         int size, unsigned faces) {
     if (!ensure_cube(size)) return nullptr;
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
+    SDL_GPUCommandBuffer* cmd = batch_ ? (pending_cmd_ ? pending_cmd_ : (pending_cmd_ = SDL_AcquireGPUCommandBuffer(ctx_.device())))
+                                       : SDL_AcquireGPUCommandBuffer(ctx_.device());
     if (!cmd) return nullptr;
     // Standard cube-map face frames (direction, up), as the sampler addresses them: texel row 0
     // of a side face is +Y, of +Y / -Y it is -Z / +Z. SDL_GPU stores a target's top row (NDC +Y)
@@ -2810,34 +3283,37 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
     DrawOptions o = opt;
     o.env_cube = nullptr; // no reflections of reflections
     o.mirrored = !opt.mirrored;
+    // Place and distance-cull every mesh once for all six faces instead of repeating it six times.
+    cube_placed_.clear();
+    for (const DrawItem& item : items) {
+        const GpuModel* model = item.model;
+        if (!model || !model->valid() || item.cinema_class == 2 || item.spin_mask_shape || item.offscreen_depth == 1)
+            continue;
+        const int lod = item_lod(item, o);
+        const float max_dist = item.draw_distance >= 0 ? item.draw_distance : o.draw_distance;
+        for_each_mesh(item, [&](size_t mi) {
+            const GpuModel::MeshInfo& mesh = model->meshes()[mi];
+            if (lod >= 0 && mesh.lod != lod) return;
+            const Placed m = place(item, mesh, pos);
+            if (!item.background && !item.helper && max_dist > 0 && m.dist - m.radius > max_dist) return;
+            cube_placed_.push_back({&item, &mesh, m.world, m.center, m.radius, m.dist, m.scale});
+        });
+    }
     // The previous frame's command buffer may still be sampling the cube: a full refresh cycles
     // it (SDL_GPU: overwriting a texture a pending command references is undefined), at its first
     // face only - cycling undefines the whole cube. A partial refresh keeps the other faces.
     bool cycle = (faces & 0x3Fu) == 0x3Fu;
-    // The MSAA target and the 2D resolve target cycle at the first face drawn only: the previous
-    // frame may still use them, but within this command buffer SDL orders each face's resolve
-    // and copy before the next face's pass, so cycling every face only added backing textures.
     bool first = true;
+    one_sample_pass_ = ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
     for (int f = 0; f < 6; ++f) {
         if (!(faces & (1u << f))) continue;
         SDL_GPUColorTargetInfo ct{};
         ct.clear_color = {opt.clear[0], opt.clear[1], opt.clear[2], 1.0f};
         ct.load_op = SDL_GPU_LOADOP_CLEAR;
-        const bool resolve = cube_msaa_ != nullptr;
-        if (resolve) { // resolved into the plain 2D target, then copied into the cube's layer below
-            ct.texture = cube_msaa_;
-            ct.store_op = SDL_GPU_STOREOP_RESOLVE;
-            ct.resolve_texture = cube_resolve_;
-            ct.cycle = first;
-            ct.cycle_resolve_texture = first;
-        } else {
-            ct.texture = cube_;
-            ct.layer_or_depth_plane = u32(f);
-            ct.store_op = SDL_GPU_STOREOP_STORE;
-            ct.cycle = cycle;
-        }
-        const bool cycle_cube = cycle;
-        cycle = first = false;
+        ct.texture = cube_;
+        ct.layer_or_depth_plane = u32(f);
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.cycle = cycle;
         SDL_GPUDepthStencilTargetInfo dt{};
         dt.texture = cube_depth_;
         dt.clear_depth = kFarDepth;
@@ -2845,22 +3321,15 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
         dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
         dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
-        dt.cycle = true;
+        dt.cycle = first;
+        cycle = first = false;
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
         if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
-        encode(cmd, pass, look_at(pos, pos + kDir[f], kUp[f]), proj, pos, items, o);
+        encode(cmd, pass, look_at(pos, pos + kDir[f], kUp[f]), proj, pos, items, o, Items::All, &cube_placed_);
         SDL_EndGPURenderPass(pass);
-        if (resolve) { // the face into its layer (the cube cycled at the first, as above)
-            SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
-            SDL_GPUTextureLocation src{}, dst{};
-            src.texture = cube_resolve_;
-            dst.texture = cube_;
-            dst.layer = u32(f);
-            SDL_CopyGPUTextureToTexture(cp, &src, &dst, u32(cube_size_), u32(cube_size_), 1, cycle_cube);
-            SDL_EndGPUCopyPass(cp);
-        }
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    one_sample_pass_ = false;
+    if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);
     stats_ = keep;
     return cube_;
 }

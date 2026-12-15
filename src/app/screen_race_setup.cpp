@@ -5,6 +5,7 @@
 
 #include "app/online_pickers.h"
 #include "app/screen_race_impl.h"
+#include "base/flight_recorder.h"
 #include "race/course_ahead.h"
 
 #include "base/game_random.h"
@@ -48,6 +49,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     heat_haze_ = to_lower(app.config().get("video", "heat_haze").value_or("off")) == "on";
     vignette_ = to_lower(app.config().get("video", "replay_vignette").value_or("on")) != "off";
     trail_ = to_lower(app.config().get("video", "replay_trail").value_or("on")) != "off";
+    passes_ = race::RenderingPasses::load(app.config());
     dof_off_ = dof_off_ || app.depth_of_field() == "off";
     dof_pyramid_ = app.depth_of_field() == "standard";
     // Super Sampled PS2, as Select's list last left it (screen_race_ssps2.cpp; off by default):
@@ -224,6 +226,8 @@ void RaceScreen::start(App& app, const Replay* replay) {
             }
             point_lights_.load(cf.section(*course, course::kSlotRoad)); // night lamp list (point-light courses)
             if (app.gpu()) smoke_.load(*app.gpu(), cf.section(*course, 32), cf.section(*course, 26)); // tyre smoke / dust
+            vol_spray_.load(cf.section(*course, 32)); // (the smoke's colors per surface, for the volumetric spray)
+            world_lamps_.clear(), world_lamps_ready_ = false;
             // The sparks' glow and a later build's leaves: pictures of one file (race/particle.img).
             if (app.gpu() && (!sparks_.loaded() || !leaves_.loaded())) {
                 const std::optional<Bytes> particles = app.vfs()->read("race/particle.img");
@@ -546,6 +550,8 @@ void RaceScreen::restart(bool built) {
     recorder_.begin(courses_[size_t(course_sel_)].label, cars_[size_t(car_sel_)].label,
                     controls_.config().automatic, preset_.paint, p, 1.0 / step_.step(), race_event_,
                     field_ ? field_->labels() : std::vector<std::string>{});
+    flight_recorder::record("race", "start %s / %s (%d cars)", courses_[size_t(course_sel_)].label.c_str(),
+                            cars_[size_t(car_sel_)].label.c_str(), field_ ? field_->opponents() + 1 : 1);
     recorder_.set_engine_condition(run_condition_);
     if (two_player_ && field_ && field_->has_second()) recorder_.set_second_car(preset_.car2.empty() ? car_.label : preset_.car2);
     recorder_.set_start_speed(v0);
@@ -1210,6 +1216,8 @@ void RaceScreen::reset_run_state() {
     opp_trip_m_.clear();
     opp_top_kmh_.clear();
     smoke_.clear();
+    vol_spray_.clear();
+    prev_body_frame_.clear();
     // The heat haze lenses as the original's race set-up leaves them (every run, replay and
     // demonstration; presentation §L6).
     haze_.setup(sun_.params());

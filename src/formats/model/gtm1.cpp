@@ -1053,9 +1053,11 @@ int mark_inside_uvs(scene::Mesh& mesh, const std::vector<scene::Vertex>* key1, c
             region |= (lo[k] > kSlack && edge_differs(*t, k, lo[k], false, lo[1 - k], hi[1 - k])) ||
                       (hi[k] < 1.0f - kSlack && edge_differs(*t, k, hi[k], true, lo[1 - k], hi[1 - k]));
         }
+        // An edge within the slack of the texture's border is stored on it, exactly 0 or 1: the
+        // renderer's region_uv insets only edges inside the texture (the sampler clamps at its border).
         for (int k = 0; k < 2 && region; ++k)
             if ((p.flags & (k == 0 ? scene::kClampU : scene::kClampV)) && hi[k] > lo[k] && (lo[k] > kSlack || hi[k] < 1.0f - kSlack))
-                p.uv_region[k] = std::max(lo[k], 0.0f), p.uv_region[k + 2] = std::min(hi[k], 1.0f);
+                p.uv_region[k] = lo[k] > kSlack ? lo[k] : 0.0f, p.uv_region[k + 2] = hi[k] < 1.0f - kSlack ? hi[k] : 1.0f;
         marked += p.flags != before;
     }
     return marked;

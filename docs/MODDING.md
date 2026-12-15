@@ -394,7 +394,7 @@ car bought in GT Mode finds its cloned upgrade parts in the tune shop.
 [car]
 label = tesla_model_y_perf_26  ; unique id: a-z, 0-9, _
 name = Model Y Performance     ; the race results show it alone, without the maker
-maker = TESLA                  ; matches an existing maker's name when there is one
+maker = TESLA                  ; a maker or tuner of the disc (NISSAN, NISMO, Spoon...), or a mod's (makers/*.ini)
 year = 2026
 price = 57490                  ; credits
 category = production          ; production | race | rally
@@ -503,6 +503,11 @@ Where the car is sold:
 
 - If a disc dealer already sells cars from that maker (FORD, CHEVROLET...), the
   car joins that dealer's page.
+- A tuner's name (NISMO, Spoon, MUGEN, Mine's, Tom's: the maker name of
+  the disc's own cars of that tuner) makes the car that tuner's, as the disc's
+  own tuner cars are: the tuner's name in the menus, its maker's place on the
+  dealer map. No dealer sells a tuner's cars, so the car joins its maker's
+  dealer (NISSAN's for NISMO, HONDA's for Spoon) and the Mods screen says so.
 - Otherwise a mod can add the maker in `mods/<id>/makers/<maker>.ini`. It gets a
   dealer on its region's page, after the disc's own dealers:
 
@@ -515,6 +520,12 @@ icon = images/tesla_icon.png             ; 51x27 strip button
 background = images/tesla_background.png ; 640x448 backdrop
 logo = images/tesla_logo.png             ; 475x190 logo (transparent; default: the name)
 ```
+
+A `maker` that neither the disc nor any enabled mod's `makers/*.ini` knows (a
+typo, or a maker whose mod is off) leaves the car its donor's maker: it is sold
+at the donor's dealer, and the Mods screen says so under the car. Names match
+without regard to case, spaces, dashes, dots and underscores. An exported car
+(`records`) keeps its own maker instead (see "Exporting cars").
 
 These pages are the disc's own pages, extended in memory as the menus load
 (`src/game/gt_mode_mods.cpp`, through `menu::flow::MenuPatches`). New entries
@@ -1006,13 +1017,15 @@ with entry rules, prize money and a prize car.
   license it needs, the **car rules**, the **prizes** (per place, the champion's
   bonus, a prize car in a color of your choice or a random one) and the **opponents**.
 - **Car rules** are GT3's own: the car type (race and rally cars, tuned cars,
-  stock road cars), the drivetrain, the engine (NA or turbo) and the cars
+  stock road cars), the drivetrain, the engine (NA or turbo), the **tires**
+  (any, or dirt: only a car with dirt tires enters) and the cars
   allowed. The cars allowed are a list, as the disc's one-make and era series
   have: add cars one at a time, or set the online lobby's filters (class C, B,
   A, S or rally, a power limit, mod cars or not) and **Generate list** from the
   cars that pass as the dealers sell them. The page lists the disc's cars that
   may enter.
-- Each **race** has its course, laps and **skill**: how its opponents drive,
+- Each **race** has its course, its length (**laps**, a **time limit**, or point
+  to point) and **skill**: how its opponents drive,
   the league's own races' driving or the arcade's Easy, Normal, Hard or
   Professional. As in GT3, one skill drives the whole field of a race. A race
   draws its opponents from a pool of up to 32 cars, as GT3's races do: as many
@@ -1087,6 +1100,7 @@ drivetrain = ff        ; any, ff, fr, 4wd, mr, rr
 aspiration = any       ; any, na, turbo
 cars = any             ; any, race, tuned, stock
 allowed = vitz_euro_00, demio_glx_00   ; optional: only these cars may enter
+tires = dirt           ; optional: any, dirt (only cars with dirt tires enter)
 
 [field]               ; the pool of every race without its own, and of a championship
 opponents = vitz_euro_00:30, sun_e_demio_glx_00, tune:hot_mira:206   ; car:colour id (none: drawn at the start)
@@ -1105,6 +1119,10 @@ tire_wear = on         ; league, off, on (default: league, the base race's)
 catch_up = off         ; league, off, on (default: league, the base race's)
 grid = listed          ; drawn, listed (default: drawn, as GT3)
 place = 1              ; your place on the grid, 1 = pole, or last (default: last, as GT3)
+
+[race4]
+course = rome
+time_limit = 120       ; minutes, up to 1440 (GT3 cuts it to 255, with a warning): the race runs until the time is over; its laps are not used
 
 [race3]
 course = smallova
@@ -1152,6 +1170,26 @@ opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
   them). The race's mini-map marks the start (green) and finish (chequered). Single races of GT Mode and the arcade only; a
   start and finish at the same point race laps. A course without a racing
   line starts on its own grid.
+- `time_limit` is the record's time limit (+0x1E4, minutes), as the disc's two
+  2-hour endurance races have: the race has no laps, runs until the time is
+  over, and each car finishes at its next crossing of the line.
+  GT3's records hold up to 255 minutes; a longer time is cut to 255. A
+  point-to-point race runs once and takes no time limit.
+- `tires = dirt` is the record's dirt-tire rule (+0x1D2), on any course: GT3's
+  entry check refuses a car without dirt tires, and its tires can't be changed
+  on the race's setting page. Races
+  on dirt courses ask for dirt tires anyway, as the disc's rally races do;
+  `tires = any` doesn't lift that in GT3 (the file keeps `any`, which other
+  games may read differently from no `tires` key).
+- The keys other games' records hold and GT3's don't: `tires = standard`,
+  `sports` or `snow`, `years` (`1970-1979`, `-1979`, `1990-`), `min_power` (PS),
+  `max_weight` (kg), `max_length` (mm) and `country` (`japan`, `usa`, `uk`,
+  `italy`, `france`, `germany`, `europe`). The file keeps them, so an event
+  made for such a game still loads, but GT3 runs the race without them; GT3's
+  entry check has no such rule (gt_mode §8.3). The Mods screen lists each of
+  the mod's events with its races, or why it isn't in the game, and under it
+  what of its file GT3 leaves out or changes ("[entry] min_power: this game has
+  no power limit").
 - `start` and `tire_wear` copy the disc's own races' bytes: `rolling` an
   endurance race's start (the field sets off at 80 km/h and you take the wheel
   after 5 seconds), `standing` a series race's; `on` an endurance race's tire
@@ -1391,7 +1429,7 @@ tune playing (the log says why).
 | Paint colours (`liveries/*.ini`) | Works now: new colours for any car, computed from its own paints, shown online and kept in replays (see "Paint colours") |
 | Liveries (`liveries/<name>/`) | Works now: pictures painted over a disc or mod car on a template of it (New livery on the Mods screen), any size, shown at every distance and sent to the players you race online (see "Liveries") |
 | Wheels (`wheels/*.ini`) | Works now: new rims as glTF models or the disc's rims reshaped (depth, dish, lip), sold at the wheel shop by its makers or new ones, worn by mod cars and shared online (see "Adding wheels") |
-| GT Mode events (`events/*.ini`) | Works now: your own series and championships on the disc's courses, with entry rules, prizes, prize cars (with the roulette), starts, tire wear and points, listed on a league page; made with the Event creator or by hand (see "Adding events") |
+| GT Mode events (`events/*.ini`) | Works now: your own series and championships on the disc's courses, with entry rules, prizes, prize cars (with the roulette), starts, time limits, tire wear and points, listed on a league page; made with the Event creator or by hand (see "Adding events") |
 | Course edits | Works now: a course exported to `.glb`, edited and turned back into a course file of the game's own format with `gt3tool course-import`, warning where it passes the PS2's limits, its larger pictures as a texture pack (see "Exporting models") |
 | New courses (`courses/*.ini`) | Works now: a course file of your own listed next to the disc's courses (see "Adding courses") |
 | Any other file | Overrides are loaded wherever the game reads the file (menus, models, courses, sounds, databases, movies) |

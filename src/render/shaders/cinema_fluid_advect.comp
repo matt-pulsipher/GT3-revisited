@@ -1,0 +1,244 @@
+#version 450
+// The spray's fluid grid (tier4), pass 1 of 6: semi-Lagrangian (RK2) advection of the velocity, the cars as moving
+// solid obstacles, and the forces of their wakes and tires.
+// The grid: 128 x 24 x 128 cells (64 m x 7.68 m x 64 m), addressed in world space modulo its size, so it follows
+// the focus (the car followed, or the camera) by moving its origin.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler3D u_vel_prev;      // xyz = velocity (m/s), w = solid mask (repeating)
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image3D u_vel_out;
+
+const ivec3 GRID_N = ivec3(128, 24, 128);
+const int MAX_CARS = 8;
+const int MAX_WHEELS = 32;
+
+layout(set = 2, binding = 0) uniform FluidSimUBO {
+    ivec4 org;        // xyz = current integer voxel origin, w = frame_idx
+    ivec4 prev_org;   // xyz = previous integer voxel origin, w = reset_flag (1 = clear)
+    vec4 cell_dt;     // xyz = cell size (0.50, 0.32, 0.50), w = dt
+    vec4 counts;      // x = car_count, y = wheel_count, z = spawn_cursor, w = spawn_count
+
+    // Up to 8 cars: moving solid boxes, and the sources of the wakes behind them
+    vec4 car_pos_spd[MAX_CARS];   // xyz = body world center, w = speed (m/s)
+    vec4 car_vel_int[MAX_CARS];   // xyz = body velocity (m/s), w = wake_intensity [0..1]
+    vec4 car_right_hx[MAX_CARS];  // xyz = right axis, w = half_width (m)
+    vec4 car_up_hy[MAX_CARS];     // xyz = up axis, w = half_height (m)
+    vec4 car_fwd_hz[MAX_CARS];    // xyz = forward axis, w = half_length (m)
+    vec4 car_meta[MAX_CARS];      // x = ground_y, y = surface (0 wet, 1 snow, 2 dirt, 3 smoke), z = load bias (-1..1), w = wake
+
+    // Up to 32 wheels
+    vec4 w_pos_rad[MAX_WHEELS];    // xyz = contact pos, w = tire_radius
+    vec4 w_prev_spd[MAX_WHEELS];   // xyz = prev contact pos, w = spin_speed (omega * R)
+    vec4 w_vel_slip[MAX_WHEELS];   // xyz = car_vel, w = slip_speed (+wheelspin, -lockup)
+    vec4 w_fwd_int[MAX_WHEELS];    // xyz = steered wheel fwd, w = eff_intensity
+    vec4 w_right_load[MAX_WHEELS]; // xyz = wheel right, w = load_factor [0.3..1.8]
+    vec4 w_col_kind[MAX_WHEELS];   // rgb = scatter albedo, w = surface kind (as car_meta.y) + 16 * the car's slot
+    vec4 w_extra[MAX_WHEELS];      // x = side_sign (-1/+1), y = is_rear (0/1), z = road_light, w = slip_angle
+} u;
+
+ivec3 wrap_coord(ivec3 g) {
+    // GLSL's % is undefined for negative operands: g.y is biased by 24 * 65536 and taken unsigned.
+    return ivec3(int(uint(g.x) & 127u), int(uint(g.y + 1572864) % 24u), int(uint(g.z) & 127u));
+}
+
+vec3 sample_prev_vel(vec3 world_pos) {
+    vec3 bmin = (vec3(u.prev_org.xyz) + vec3(1.0)) * u.cell_dt.xyz;
+    vec3 bmax = (vec3(u.prev_org.xyz + GRID_N) - vec3(1.0)) * u.cell_dt.xyz;
+    if (any(lessThan(world_pos, bmin)) || any(greaterThan(world_pos, bmax))) {
+        return vec3(0.0);
+    }
+    vec3 inv_extent = 1.0 / (vec3(GRID_N) * u.cell_dt.xyz);
+    return texture(u_vel_prev, world_pos * inv_extent).xyz;
+}
+
+void main() {
+    ivec3 lid = ivec3(gl_GlobalInvocationID.xyz);
+    if (any(greaterThanEqual(lid, GRID_N))) return;
+
+    ivec3 g = u.org.xyz + lid;
+    ivec3 tex = wrap_coord(g);
+    vec3 W = (vec3(g) + vec3(0.5)) * u.cell_dt.xyz;
+    float dt = clamp(u.cell_dt.w, 0.001, 0.04);
+
+    // The outer cells, and every cell on a reset: still air.
+    bool on_border = (lid.x == 0 || lid.x == GRID_N.x - 1 ||
+                      lid.y == 0 || lid.y == GRID_N.y - 1 ||
+                      lid.z == 0 || lid.z == GRID_N.z - 1);
+    if (u.prev_org.w != 0 || on_border) {
+        imageStore(u_vel_out, tex, vec4(0.0));
+        return;
+    }
+
+    // Cells new to the grid (it moved) start from a gentle crosswind.
+    float t_sec = float(u.org.w) * 0.01667;
+    vec3 ambient_wind = vec3(
+        1.15 + 0.55 * sin(t_sec * 0.37 + W.z * 0.04),
+        0.0,
+        0.75 + 0.45 * cos(t_sec * 0.29 + W.x * 0.04)
+    );
+    bool inside_prev = all(greaterThan(g, u.prev_org.xyz)) &&
+                       all(lessThan(g, u.prev_org.xyz + GRID_N - ivec3(1)));
+    vec3 vel = ambient_wind;
+    if (inside_prev) {
+        // A second-order (RK2) backtrace, which keeps eddies better than a single Euler step.
+        vec3 v0 = texelFetch(u_vel_prev, tex, 0).xyz;
+        vec3 v_mid = sample_prev_vel(W - 0.5 * dt * v0);
+        vel = sample_prev_vel(W - dt * v_mid);
+        // Viscosity: the flow relaxes toward the crosswind.
+        vel = mix(ambient_wind, vel, exp(-0.42 * dt));
+    }
+
+    float solid = 0.0;
+    int n_cars = int(u.counts.x + 0.5);
+
+    // The ground: the plane through the nearest car's ground height along its up axis, so it follows slopes.
+    float nearest_d2 = 1e9;
+    float local_gy = -1e6;
+    for (int c = 0; c < n_cars; ++c) {
+        vec2 dh = W.xz - u.car_pos_spd[c].xz;
+        float d2 = dot(dh, dh);
+        if (d2 < nearest_d2) {
+            nearest_d2 = d2;
+            vec3 nu = u.car_up_hy[c].xyz;
+            // y = y0 - (nx*dx + nz*dz) / ny, within 3.5 m of y0 so it does not run away far from the car.
+            float slope_dy = clamp(-(nu.x * dh.x + nu.z * dh.y) / max(nu.y, 0.55), -3.5, 3.5);
+            local_gy = u.car_meta[c].x + slope_dy;
+        }
+    }
+    if (nearest_d2 < 32.0 * 32.0 && W.y < local_gy) {
+        solid = 1.0;
+        vel = vec3(vel.x * 0.55, max(vel.y, 0.0), vel.z * 0.55);
+    }
+
+    // The cars: solid boxes, then the upwash behind them and a pair of counter-rotating trailing vortices.
+    for (int c = 0; c < n_cars; ++c) {
+        vec3 cp = u.car_pos_spd[c].xyz;
+        vec3 rel = W - cp;
+        if (dot(rel, rel) > 72.0) continue; // > 8.5 m away -> skip OBB math
+
+        vec3 cr = u.car_right_hx[c].xyz;
+        vec3 cu = u.car_up_hy[c].xyz;
+        vec3 cf = u.car_fwd_hz[c].xyz;
+        float hx = u.car_right_hx[c].w;
+        float hy = u.car_up_hy[c].w;
+        float hz = u.car_fwd_hz[c].w;
+
+        float rx = dot(rel, cr);
+        float ry = dot(rel, cu);
+        float rz = dot(rel, cf);
+
+        vec3 cvel = u.car_vel_int[c].xyz;
+        float spd = u.car_pos_spd[c].w;
+        float wake_int = u.car_vel_int[c].w;
+
+        // 1. The solid body: 0.86 of the half width (mirrors out), and 0.22 m clear of the bottom so air passes
+        //    under the car and through the wheel wells.
+        if (abs(rx) < hx * 0.86 && ry > -hy + 0.22 && ry < hy + 0.04 && abs(rz) < hz * 0.96) {
+            solid = 1.0;
+            vel = cvel;
+            continue;
+        }
+
+        // 2. The wake: upwash behind the car, two widening vortices and an oscillating (von Karman) shedding.
+        //    Wet: the upwash lifts the mist past the rear wing with speed, then it settles.
+        //    Snow: a taller lift, more in drifts and hard corners.
+        //    Dirt: a tall, wide dust curtain that hides what is behind it.
+        if (solid < 0.5 && spd > 7.0 && wake_int > 0.01) {
+            bool is_snow_car = (u.car_meta[c].y > 0.5 && u.car_meta[c].y < 1.5);
+            bool is_dirt_car = (u.car_meta[c].y > 1.5 && u.car_meta[c].y < 2.5);
+            float max_behind = is_dirt_car ? 5.20 : (is_snow_car ? 5.60 : 4.80);
+            float max_ry = is_dirt_car ? (hy * 3.10) : (is_snow_car ? (hy * 4.20) : (hy * 2.85));
+            float max_rx = is_dirt_car ? (hx * 3.20) : (is_snow_car ? (hx * 3.80) : (hx * 2.95));
+            float behind = -rz - hz; // > 0 behind rear bumper
+            if (behind > -0.15 && behind < max_behind && abs(rx) < max_rx && ry > -hy - 0.15 && ry < max_ry) {
+                float w_z = smoothstep(-0.15, 0.25, behind) * (1.0 - smoothstep(is_dirt_car ? 1.25 : (is_snow_car ? 1.40 : 1.10), max_behind, behind));
+                float w_y = smoothstep(-hy - 0.15, -hy + 0.20, ry) * (1.0 - smoothstep(is_dirt_car ? (hy * 1.35) : (is_snow_car ? (hy * 1.85) : (hy * 1.25)), max_ry, ry));
+                // The wake widens with the distance behind the bumper.
+                float wake_w = hx * (is_dirt_car ? (1.35 + 0.52 * behind) : (is_snow_car ? (1.40 + 0.62 * behind) : (1.26 + 0.46 * behind)));
+                float w_x = 1.0 - smoothstep(wake_w * 0.70, wake_w * 1.45, abs(rx));
+                float aero_s = pow(clamp((spd - 5.0) / 42.0, 0.0, 1.35), is_dirt_car ? 1.10 : (is_snow_car ? 1.08 : 1.22));
+                float w = w_z * w_y * w_x * aero_s;
+
+                // The air dragged along with the car falls off quickly behind it.
+                float slip_decay = exp(-behind * (is_dirt_car ? 0.55 : (is_snow_car ? 0.54 : 0.62)));
+                float center_mask = exp(-(rx * rx) / max(0.45 * hx * hx, 0.30));
+                float out_sign = (abs(rx) > 0.05) ? sign(rx) : 0.0;
+                float shed_phase = t_sec * (4.5 + 0.14 * spd) + float(c) * 2.31 + behind * 0.9;
+                float karman_lat = sin(shed_phase) * 0.55 + cos(shed_phase * 1.73 + ry * 2.1) * 0.45;
+                float karman_up = cos(shed_phase * 1.37 + rx * 1.8) * 0.50 + sin(shed_phase * 0.71 + behind * 0.6) * 0.35;
+
+                // Snow: hard cornering (the load bias) and a strong wake make the lift taller and wider.
+                float load_bias = u.car_meta[c].z;
+                float snow_corner = is_snow_car ? (1.0 + 0.65 * abs(load_bias) + 0.45 * wake_int) : 1.0;
+
+                // The upward share of the wake: falls off behind the car, slowest for snow and dirt.
+                float up_vs_down = is_dirt_car
+                                       ? mix(0.20, 0.07, smoothstep(1.2, 4.2, behind))
+                                       : (is_snow_car
+                                              ? mix(0.24, 0.06, smoothstep(1.3, 4.5, behind)) * snow_corner
+                                              : mix(0.18, 0.01, smoothstep(1.1, 3.6, behind)));
+                vec3 f_wake = cvel * (0.22 * slip_decay * w * (0.45 + 0.55 * center_mask)) +
+                              cu * (spd * (up_vs_down + (is_dirt_car ? 0.06 : (is_snow_car ? 0.11 * snow_corner : 0.055)) * karman_up) * w * (0.35 + 0.65 * center_mask)) +
+                              cr * (spd * ((is_dirt_car ? 0.19 : (is_snow_car ? 0.24 * snow_corner : 0.17)) * out_sign * smoothstep(0.15, 1.8, behind) + (is_dirt_car ? 0.18 : (is_snow_car ? 0.24 * snow_corner : 0.17)) * karman_lat) * w);
+
+                // The counter-rotating vortex pair (Lamb-Oseen cores).
+                float core_r = (is_dirt_car ? 0.62 : (is_snow_car ? 0.68 : 0.56)) + 0.13 * behind;
+                float cy_v = is_dirt_car ? (0.12 + 0.14 * behind) : (is_snow_car ? (0.16 + 0.18 * behind) : (0.06 + 0.10 * behind));
+                for (int side = -1; side <= 1; side += 2) {
+                    float s = float(side);
+                    float dxv = rx - s * (hx * 0.88 + (is_dirt_car ? 0.32 : (is_snow_car ? 0.36 : 0.28)) * behind);
+                    float dyv = ry - cy_v;
+                    float r2 = dxv * dxv + dyv * dyv + core_r * core_r;
+                    vec2 tang = vec2(s * dyv, -s * dxv) / sqrt(r2);
+                    float swirl_amp = spd * (is_dirt_car ? 0.26 : (is_snow_car ? 0.30 * snow_corner : 0.24)) * aero_s * (1.0 + s * 0.35 * load_bias) * (core_r / sqrt(r2)) * exp(-r2 / (1.45 + 0.55 * behind));
+                    f_wake += (cr * tang.x + cu * (tang.y * (is_dirt_car ? 0.90 : (is_snow_car ? 1.05 : 0.85)))) * (swirl_amp * w_z);
+                }
+
+                vel = mix(vel, f_wake, clamp(dt * 12.0 * w_z, 0.0, 0.55));
+            }
+
+            // 3. Along the lower sides of the car: a gentle flow aft that does not push the spray away from the tires.
+            if (abs(rz) < hz && abs(rx) >= hx * 0.85 && abs(rx) < hx + 0.65 && ry > -hy && ry < -hy * 0.05) {
+                float wf = (1.0 - smoothstep(hx * 0.85, hx + 0.65, abs(rx))) * clamp(spd / 45.0, 0.1, 1.0);
+                float side_s = sign(rx);
+                vec3 side_flow = cvel * 0.22 + cr * (side_s * spd * 0.03) + cu * (spd * 0.02);
+                vel = mix(vel, side_flow, clamp(dt * 7.0 * wf, 0.0, 0.28));
+            }
+        }
+    }
+
+    // 4. The tires: each spinning tire throws a jet of air into the grid.
+    if (solid < 0.5) {
+        int n_wheels = int(u.counts.y + 0.5);
+        for (int wi = 0; wi < n_wheels; ++wi) {
+            float wint = u.w_fwd_int[wi].w;
+            if (wint < 0.02) continue;
+            vec3 wp = u.w_pos_rad[wi].xyz;
+            vec3 wf = u.w_fwd_int[wi].xyz;
+            vec3 wr = u.w_right_load[wi].xyz;
+            // The jet's center: just behind and above the contact patch.
+            vec3 jet_c = wp - wf * 0.32 + vec3(0.0, 0.26, 0.0);
+            vec3 d = W - jet_c;
+            float d2 = dot(d, d);
+            if (d2 < 0.72 * 0.72) {
+                float wj = exp(-d2 / (0.38 * 0.38)) * wint;
+                float spin_spd = u.w_prev_spd[wi].w;
+                float slip_spd = u.w_vel_slip[wi].w;
+                float side_s = u.w_extra[wi].x;
+                float is_rear = u.w_extra[wi].y;
+                vec3 jet_v = u.w_vel_slip[wi].xyz * 0.35 -
+                             wf * (max(slip_spd, 0.0) * 0.45 + spin_spd * 0.10) +
+                             wr * (side_s * spin_spd * (is_rear > 0.5 ? 0.11 : 0.18)) +
+                             vec3(0.0, spin_spd * (is_rear > 0.5 ? 0.24 : 0.15), 0.0);
+                vel = mix(vel, jet_v, clamp(dt * 16.0 * wj, 0.0, 0.55));
+            }
+        }
+    }
+
+    // At most 75 m/s.
+    float vlen = length(vel);
+    if (vlen > 75.0) vel *= (75.0 / vlen);
+
+    imageStore(u_vel_out, tex, vec4(vel, solid));
+}

@@ -68,10 +68,13 @@ renderer then composites the view as an ordinary texture
 - Photo mode's motion blur (ours; RACE.md "Pause"): `DrawOptions::accumulate` = Add lays the
   finished picture over a running mean at 1 / k (the k-th since `View3D::reset_accumulation`;
   `encode_resample` into a target-sized texture of `GpuContext::accum_format`: RGBA16F where the
-  device renders to it, the colour format otherwise, and on OpenGL ES only with
+  device renders to it, the color format otherwise, and on OpenGL ES only with
   `EXT_color_buffer_half_float` or `EXT_color_buffer_float`), then copies the mean into the
   picture that is shown. Show copies the kept mean again without drawing the scene (a new size
   starts a new mean). The mean is never cycled; its passes are single-sample, without depth.
+  In an RGBA16F target the mean is kept in linear light: each picture is decoded from the sRGB
+  curve as it joins and the mean encoded again as it is shown (`View3D::accum_linear`); an 8-bit
+  target averages the encoded values.
 
 **SDL version:** this needs SDL ≥ 3.4 (`SDL_CreateGPURenderer`, wrapping GPU
 textures). The code compiles against 3.2 (guarded by
@@ -292,7 +295,7 @@ There is one shader pair. Per-primitive state comes from
 | `DrawOptions::quantize_rgb5` | every fragment stored at 5 bits per channel (c8 >> 3 << 3): set while the race renders GT3's reflection map (a PSMCT16 frame buffer) into the cube, so the reflection lookup filters between quantised texels as the GS does |
 | `kMultiplyDest` | GS ALPHA 0x89 (Cd·As): destination × fragment alpha (prize cup rims) |
 | `kClampU` / `kClampV` | every UV of the primitive lies inside its texture on that axis (within a float step; `gtm1::mark_inside_uvs`, on every GTM1 model): sampled clamped there, so filtering never takes in the texture's far side (Midfield's pines, the Astra Touring Car's mirrored grille halves) |
-| `Primitive::uv_region` | the primitive stops on a texel edge inside its texture beside different texels (a picture packed beside another: Trial Mountain's GRAN TURISMO billboards end at texel 192 of 256): `region_uv` in `model.frag` keeps the sample inside the UVs' box by the filter's reach along each axis: half a texel of the mip level it reads (with anisotropy, picked from max(minor axis, major axis / taps) as the Vulkan spec does; `no_mips` textures: the base level) plus, with anisotropic taps, half the footprint's major axis along that axis only (`GpuContext::sampler_anisotropy` tells it the taps). Only such primitives carry one, as a fragment uniform: a face ending inside a continuous picture gets none, so draws keep merging |
+| `Primitive::uv_region` | the primitive stops on a texel edge inside its texture beside different texels (a picture packed beside another: Trial Mountain's GRAN TURISMO billboards end at texel 192 of 256): `region_uv` in `model.frag` keeps the sample inside the UVs' box on interior edges (edges on the texture border 0 or 1 get no inset, since the sampler clamps there) by the filter's reach along each axis: half a texel of the mip level it reads (with anisotropy, picked from max(minor axis, major axis / taps) as the Vulkan spec does; `no_mips` textures: the base level) plus, with anisotropic taps, half the tap spread `(1 - 1 / ceil(taps))` along the major axis only (`GpuContext::sampler_anisotropy` tells it the taps). Sampling uses `textureGrad` with the unclamped screen-space derivatives so clamping near an edge does not zero the gradient and drop to the base mip level. Only such primitives carry one, as a fragment uniform: a face ending inside a continuous picture gets none, so draws keep merging |
 | textured `kEnvironmentMap` with `DrawItem::sphere_map` | prize scenes: the model's own sphere map, UVs from the reflected view vector in view space (GT3's reflection kernel), vertex colour × the reflection rows |
 | `DrawItem::frame_alpha` (race course scenery) | the PS2's frame-buffer alpha: every pass writes its fragment alpha unblended (`AlphaWrite::Write`; `kKeepAlpha` = FBMSK 0xFF000000 keeps it), `kAlphaOnly` passes (FBMSK 0x00FFFFFF shadow masks) write only the alpha, and the road sheen is added as Cs·Ad (`BlendMode::DestAlphaAdd`, GS ALPHA 0x58). `kAlphaOnly` primitives of other items are not drawn |
 | `kDestAlphaTest` (car reflection passes) | GS TEST.DATE with DATM 0: drawn only where the frame alpha < 0x80. The fragment is discarded where its weight (texel × vertex alpha) reaches 0x80 (`output_mode.w`); the 0x80 an earlier reflection pass leaves is the decoder's part (it drops the triangles the pass repeats). See docs/formats/car_model.md |
@@ -304,6 +307,17 @@ in SDL_GPU's top-row-first order. OpenGL's usual face table (up -Y for the side
 faces) assumes bottom-up rows; used here it turned every face half a turn, so
 surfaces facing down reflected the sky and those facing up the black below the
 horizon.
+
+The faces are drawn with one sample whatever the MSAA setting, straight into the cube's
+layers (no resolve or copy), and the meshes are placed and distance-culled once for all
+six. `View3D::draw_to` with `one_sample` draws a picture the same way. In a multisampled
+view those passes take their own one-sample pipelines (`PipelineKey::offscreen` 5); the
+frame alpha's stencil works there as in the view's own passes, only `DrawItem::half_samples`
+(sample masks) is left out.
+
+Opaque plain passes that cannot discard (no alpha test, fade or far-plane or guard-band
+clipping: `PipelineKey::no_discard`) use `model.frag`'s `NO_DISCARD` variant, which has no
+`discard` at all, so tile GPUs keep their early depth test for them.
 
 Alpha is otherwise never written to the colour target (write mask RGB): the
 3D view stays opaque when composited and in screenshots. When a
