@@ -94,11 +94,12 @@ void ReplayTimeline::draw(Ui& ui, const ReplayTimelineView& v) {
             bx += bw + gap;
         };
         put(back_jump_, "-5 s", false);
-        put(back_frame_, "-1 frame", false);
+        put(back_frame_, v.short_labels ? "-1 f" : "-1 frame", false);
         put(play_, v.paused ? "Play" : "Pause", true);
-        put(fwd_frame_, "+1 frame", false);
+        put(fwd_frame_, v.short_labels ? "+1 f" : "+1 frame", false);
         put(fwd_jump_, "+5 s", false);
-        put(speed_, v.speed.empty() ? "Speed 1x" : "Speed " + v.speed, false);
+        const std::string speed = v.speed.empty() ? "1x" : v.speed;
+        put(speed_, v.short_labels ? speed : "Speed " + speed, false);
         top = by;
     }
     panel_ = {px, top, pw, track_.bottom() - top};

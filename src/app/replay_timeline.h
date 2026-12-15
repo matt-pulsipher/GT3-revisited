@@ -31,6 +31,7 @@ struct ReplayTimelineView {
     float seek_progress = 0;   // 0 .. 1
     std::string hint;          // the pad's prompts (Ui::expand_prompts tokens), shown without a touch screen
     float width = 360.0f;      // the line's width at most (UI units; a game's own marks beside it stay clear)
+    bool short_labels = false; // a touch screen's buttons "-1 f", "+1 f" and the speed alone ("1x"), for a narrow line
 };
 
 class ReplayTimeline {
