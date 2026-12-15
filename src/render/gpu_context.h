@@ -185,6 +185,21 @@ struct ShaderCode {
             ::gt3r::render::shaders::n##_gles_blocks, ::gt3r::render::shaders::n##_gles_samplers                 \
     }
 
+// A texture made ready for the GPU off its thread (prepare_texture): whether it is block-compressed and its mip levels, so
+// that GpuContext::acquire_prepared only creates the texture and copies them in.
+struct PreparedTexture {
+    u32 width = 0, height = 0;
+    std::array<u64, 2> hash{};                // texel_hash of the width x height texels
+    BlockFormat made_for = BlockFormat::None; // the Uploader's block format they were made for
+    bool compressed = false;                  // `blocks`: every level's; otherwise `texels`: levels 1 .. (level 0: the picture's own)
+    std::vector<std::vector<u8>> blocks;
+    std::vector<std::vector<u32>> texels;
+};
+// What acquire_texture works out for a new texture, on any thread: `rgba` the width x height texels, `compressed` the
+// Uploader's block format (GpuContext::compressed_format()), `compress` acquire_texture's.
+PreparedTexture prepare_texture(BlockFormat compressed, u32 width, u32 height, const u32* rgba, const std::array<u64, 2>& hash,
+                                bool compress);
+
 class GpuContext {
 public:
     // Creates the device, claims the window and creates the 2D renderer on it.
@@ -287,6 +302,10 @@ public:
     SDL_GPUTexture* acquire_texture(Uploader& up, u32 width, u32 height, const u32* rgba,
                                     const std::array<u64, 2>* hash = nullptr, bool compress = false,
                                     bool* out_compressed = nullptr);
+    // acquire_texture of a texture prepare_texture made (`rgba`: its texels; `compress`: as made with). One made for another
+    // block format than `up`'s is made here as acquire_texture makes it.
+    SDL_GPUTexture* acquire_prepared(Uploader& up, const PreparedTexture& prepared, const u32* rgba, bool compress,
+                                     bool* out_compressed = nullptr);
     // Drops a hold from acquire_texture; other textures are released outright.
     void release_texture(SDL_GPUTexture* texture);
     // Before rewriting a texture's texels: takes it out of the sharing when the caller is its
@@ -434,10 +453,17 @@ public:
     // native textures bit-exact uncompressed RGBA8 while compressing 512px-4K mod/HD textures).
     static constexpr u32 kMinCompressDim = 512;
     // A picture whose texels are all opaque (opaque_texels) is the caller's to see to: GpuContext::acquire_texture.
-    bool will_compress(u32 width, u32 height, bool mipmaps, bool compress) const {
-        return compress && compressed_ != BlockFormat::None && mipmaps && width >= kMinCompressDim &&
-               height >= kMinCompressDim && (width & 3u) == 0 && (height & 3u) == 0;
+    bool will_compress(u32 width, u32 height, bool mipmaps, bool compress) const { return compresses(compressed_, width, height, mipmaps, compress); }
+    // The same for an Uploader of block format `format`.
+    static bool compresses(BlockFormat format, u32 width, u32 height, bool mipmaps, bool compress) {
+        return compress && format != BlockFormat::None && mipmaps && width >= kMinCompressDim && height >= kMinCompressDim &&
+               (width & 3u) == 0 && (height & 3u) == 0;
     }
+    BlockFormat block_format() const { return compressed_; }
+    // The bytes staged for the next submit().
+    size_t staged_bytes() const { return staging_.size(); }
+    // A mipmapped texture of the levels prepare_texture made (`rgba`: the picture's texels, level 0 of one not compressed).
+    SDL_GPUTexture* texture_prepared(const PreparedTexture& prepared, const u32* rgba, bool* compressed = nullptr);
     SDL_GPUBuffer* buffer(SDL_GPUBufferUsageFlags usage, const void* data, u32 size);
     // `compress`: in the Uploader's block format, uncompressed where the device cannot make that one; `compressed` tells.
     SDL_GPUTexture* texture_rgba(u32 width, u32 height, const u32* rgba, bool mipmaps, bool compress = false,

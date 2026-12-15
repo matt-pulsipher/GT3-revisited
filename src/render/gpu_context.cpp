@@ -1138,6 +1138,52 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
     return t;
 }
 
+SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture& p, const u32* rgba, bool compress, bool* out_compressed) {
+    if (p.made_for != up.block_format()) return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed);
+    if (p.width == 0 || p.height == 0) return nullptr;
+    if (out_compressed) *out_compressed = p.compressed;
+    TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed};
+    if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
+        ++shared_textures_[it->second].holders;
+        return it->second;
+    }
+    SDL_GPUTexture* t = up.texture_prepared(p, rgba, out_compressed);
+    if (t) {
+        textures_by_key_[key] = t;
+        shared_textures_[t] = {key, 1};
+    }
+    return t;
+}
+
+PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress) {
+    PreparedTexture p;
+    p.width = w, p.height = h, p.hash = hash, p.made_for = compressed;
+    if (w == 0 || h == 0) return p;
+    p.compressed = Uploader::compresses(compressed, w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
+    const u32 n = mip_levels(w, h);
+    const u32* above = rgba;
+    u32 mw = w, mh = h;
+    if (p.compressed) {
+        p.blocks.resize(n);
+        compress_rgba_blocks(compressed, rgba, w, h, p.blocks[0]);
+        std::vector<u32> level;
+        for (u32 i = 1; i < n; ++i) {
+            level = half_size(above, mw, mh);
+            mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
+            compress_rgba_blocks(compressed, level.data(), mw, mh, p.blocks[i]);
+            above = level.data();
+        }
+        return p;
+    }
+    p.texels.resize(n - 1);
+    for (u32 i = 1; i < n; ++i) {
+        p.texels[i - 1] = half_size(above, mw, mh);
+        mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
+        above = p.texels[i - 1].data();
+    }
+    return p;
+}
+
 void GpuContext::release_texture(SDL_GPUTexture* t) {
     if (!t) return;
     auto it = shared_textures_.find(t);
@@ -1321,6 +1367,40 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
         return tex;
     }
     update_rgba(tex, w, h, rgba, mipmaps, false);
+    return tex;
+}
+
+SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* rgba, bool* compressed) {
+    if (compressed) *compressed = false;
+    const u32 w = p.width, h = p.height;
+    if (w == 0 || h == 0) return nullptr;
+    const u32 n = mip_levels(w, h);
+    if (p.made_for != compressed_ || (p.compressed ? p.blocks.size() != n : p.texels.size() + 1 != n))
+        return texture_rgba(w, h, rgba, true, p.compressed, compressed); // (not made for this one)
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = p.compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = w;
+    ti.height = h;
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = n;
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
+    if (!tex && p.compressed) {
+        LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
+        return texture_rgba(w, h, rgba, true, false);
+    }
+    if (!tex) return nullptr;
+    note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
+    if (compressed) *compressed = p.compressed;
+    u32 mw = w, mh = h;
+    for (u32 i = 0; i < n; ++i) {
+        const void* data = p.compressed ? static_cast<const void*>(p.blocks[i].data()) : i == 0 ? static_cast<const void*>(rgba) : p.texels[i - 1].data();
+        const u32 bytes = p.compressed ? u32(p.blocks[i].size()) : u32(size_t(mw) * mh * 4);
+        flush_if_full(bytes);
+        pending_.push_back({nullptr, tex, stage(data, bytes), bytes, mw, mh, i, false, p.compressed});
+        mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
+    }
     return tex;
 }
 

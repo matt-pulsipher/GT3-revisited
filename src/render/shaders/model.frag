@@ -32,7 +32,8 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
                       //    4 = sphere map from the bound texture (prize scenes)
                       //    5 = the post pass (View3D: a picture over the frame, gt3_grade)
                       //    (the depth of field's resampling, View3D::encode_dof: the RESAMPLE
-                      //    variant, dof_sample; "params.w = 6" below)
+                      //    variant, dof_sample; "params.w = 6" below; its z: 1 the result into linear
+                      //    light, 2 out of it, View3D::Resample::transfer)
     vec4 flat_color;  // used when params.w > 0 (wireframe overlay); params.w = 6: xy the taps' Gaussian
                       // spreads; params.w = 5: w = 1 the haze lens at the field's size (view_row0/1)
     vec4 fog_color;   // rgb: fog colour, w: 1 = fog enabled for this draw
@@ -537,9 +538,23 @@ bool faded_out() {
 }
 #endif
 
+#ifdef RESAMPLE
+// The sRGB curve (IEC 61966-2-1), each way: the running mean's pictures into linear light and the mean back (params.z 1
+// and 2, View3D::Resample::transfer).
+vec3 srgb_to_linear(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+vec3 linear_to_srgb(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+#endif
+
 void main() {
 #ifdef RESAMPLE
     o_color = dof_sample();
+    if (u.params.z > 0.5) o_color.rgb = u.params.z < 1.5 ? srgb_to_linear(o_color.rgb) : linear_to_srgb(o_color.rgb);
 #else
 #ifdef SPIN_COPIES
     spin_copy_samples();
