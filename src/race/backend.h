@@ -104,6 +104,12 @@ public:
     virtual std::vector<LapCrossing> lap_crossings() const { return {}; }
     // The course's split points (track distances), as the lap timer uses them.
     virtual std::vector<float> split_points() const { return {}; }
+    // The lap timer as it is now, to be put back (a replay's keyframes: race/replay_scrub.h).
+    struct LapState {
+        virtual ~LapState() = default;
+    };
+    virtual std::shared_ptr<const LapState> lap_state() const { return nullptr; }
+    virtual void set_lap_state(const LapState& s) { (void)s; }
 };
 
 // What the race scene knows about the chosen car; filled from the database.

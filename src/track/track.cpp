@@ -792,17 +792,17 @@ std::vector<float> display_checkpoints(const course::Road& road) {
     return out;
 }
 
-LapTimer::LapTimer(const Track& track, int sector_count) : track_(track), sector_count_(std::max(1, sector_count)) {
-    float L = track_.length();
+LapTimer::LapTimer(const Track& track, int sector_count) : track_(&track), sector_count_(std::max(1, sector_count)) {
+    float L = track_->length();
     for (int i = 1; i <= sector_count_; ++i) sector_ends_.push_back(L * float(i) / float(sector_count_));
-    checkpoints_ = display_checkpoints(track_.road());
+    checkpoints_ = display_checkpoints(track_->road());
     reset();
 }
 
 void LapTimer::set_sector_distances(std::vector<float> ends) {
     if (ends.empty()) return;
     std::sort(ends.begin(), ends.end());
-    ends.back() = track_.length();
+    ends.back() = track_->length();
     sector_ends_ = std::move(ends);
     sector_count_ = int(sector_ends_.size());
 }
@@ -844,8 +844,8 @@ void LapTimer::reset(double time) {
 }
 
 void LapTimer::teleport(const sim::Vec3& position) {
-    float L = track_.length();
-    TrackPosition tp = track_.locate(position);
+    float L = track_->length();
+    TrackPosition tp = track_->locate(position);
     distance_ = tp.distance;
     // Keep the lap count; pick the unwrapped value nearest the old progress.
     double base = std::floor(progress_ / L) * L;
@@ -859,10 +859,10 @@ void LapTimer::teleport(const sim::Vec3& position) {
 
 bool LapTimer::update(const sim::Vec3& position, double time) {
     crossings_.clear();
-    float L = track_.length();
+    float L = track_->length();
     if (L <= 0) return false;
     if (!located_) {
-        TrackPosition tp = track_.locate(position);
+        TrackPosition tp = track_->locate(position);
         distance_ = tp.distance;
         // Cars on the grid sit just behind the line (distance near L).
         progress_ = tp.distance > L * 0.5f ? double(tp.distance) - L : double(tp.distance);
@@ -876,7 +876,7 @@ bool LapTimer::update(const sim::Vec3& position, double time) {
     }
     const double t_prev = prev_time_;
     prev_time_ = time;
-    TrackPosition tp = track_.locate(position, distance_);
+    TrackPosition tp = track_->locate(position, distance_);
     float delta = tp.distance - distance_;
     if (delta > L * 0.5f) delta -= L;
     if (delta < -L * 0.5f) delta += L;
@@ -942,7 +942,7 @@ bool LapTimer::update(const sim::Vec3& position, double time) {
 }
 
 float LapTimer::lap_progress() const {
-    float L = track_.length();
+    float L = track_->length();
     if (L <= 0 || !started_) return 0;
     return float(std::clamp((progress_ - double(laps_) * L) / L, 0.0, 1.0));
 }
