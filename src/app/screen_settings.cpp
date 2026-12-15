@@ -1091,6 +1091,15 @@ private:
                               apply(n);
                           });
         (void)res;
+        if (!platform::is_mobile())
+            toggle("Window view centered",
+                   "The computer's window shows a race from the left eye. On: centered where your head looks. Off: "
+                   "the eye's whole picture, whose middle points a little to the left.",
+                   s.window_crop, [apply, s](bool v) {
+                       xr::Settings n = s;
+                       n.window_crop = v;
+                       apply(n);
+                   });
         action("Recenter view",
                "Puts the seat and the screen where you are looking now. F9 does it too, and so do the inputs you "
                "give it in Controls.",

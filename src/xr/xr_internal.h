@@ -135,8 +135,10 @@ struct Session::Impl {
     SDL_GPUGraphicsPipeline* canvas_pipeline(SDL_GPUTextureFormat target, bool premultiplied);
     SDL_GPUSampler* canvas_sampler(SDL_GPUFilter filter);
     bool make_present_pipeline();
+    // `eye`: the left eye's picture (`view`) under the canvas; `centered`: about the head's forward
+    // direction (fit_eye_centered), else whole across the window.
     void draw_mirror(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* canvas, int canvas_w, int canvas_h, SDL_GPUTexture* eye,
-                     int eye_w, int eye_h);
+                     const Eye& view, bool centered);
     void release_mirror();
     void apply_refresh_rate(int hz);
     // xr_input.cpp
