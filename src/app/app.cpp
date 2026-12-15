@@ -1113,7 +1113,7 @@ SDL_AppResult App::iterate() {
     if (gpu_ && std::strstr(SDL_GetError(), "DEVICE_LOST")) {
         flight_recorder::record("gpu", "device lost");
         LOG_ERROR("GPU device lost: %s", SDL_GetError());
-        if (const std::string trail = flight_recorder::format_all(); !trail.empty()) LOG_ERROR("%s", trail.c_str());
+        platform::log_recent_events();
         if (!windowless_)
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GT3 Revisited",
                                      "The graphics driver stopped responding (GPU device lost), so the game has to close.",

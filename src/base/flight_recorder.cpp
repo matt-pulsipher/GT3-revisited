@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 namespace gt3r {
 
@@ -104,7 +105,7 @@ void FlightRecorder::clear() {
     write_lock_.clear(std::memory_order_release);
 }
 
-size_t FlightRecorder::snapshot_sorted(Entry (&out)[kCapacity]) const noexcept {
+size_t FlightRecorder::snapshot_sorted(Entry* out) const noexcept {
     size_t count = 0;
     for (size_t i = 0; i < kCapacity; ++i) {
         const Slot& s = slots_[i];
@@ -135,9 +136,9 @@ size_t FlightRecorder::snapshot_sorted(Entry (&out)[kCapacity]) const noexcept {
     return count;
 }
 
-void FlightRecorder::format_entry(const Entry& e, char (&buf)[192]) noexcept {
+void FlightRecorder::format_entry(const Entry& e, char* buf) noexcept {
     buf[0] = '\0';
-    LineBuf lb{buf, sizeof(buf), 0};
+    LineBuf lb{buf, kLineSize, 0};
     lb.str("  ");
     lb.uint_pad(e.time_ms / 1000, 6, ' ');
     lb.ch('.');
@@ -150,13 +151,10 @@ void FlightRecorder::format_entry(const Entry& e, char (&buf)[192]) noexcept {
     lb.str(e.text);
 }
 
-size_t FlightRecorder::dump_crash(void (*emit)(const char* line, void* ctx), void* ctx) const noexcept {
-    if (!emit) return 0;
-    Entry entries[kCapacity];
-    const size_t n = snapshot_sorted(entries);
+size_t FlightRecorder::emit_entries(const Entry* entries, size_t n, char* line,
+                                    void (*emit)(const char* line, void* ctx), void* ctx) noexcept {
     if (n == 0) return 0;
     emit("Recent events:", ctx);
-    char line[192];
     for (size_t i = 0; i < n; ++i) {
         format_entry(entries[i], line);
         emit(line, ctx);
@@ -164,12 +162,28 @@ size_t FlightRecorder::dump_crash(void (*emit)(const char* line, void* ctx), voi
     return n;
 }
 
+size_t FlightRecorder::dump_crash(void (*emit)(const char* line, void* ctx), void* ctx) const noexcept {
+    if (!emit) return 0;
+    // Static, not on the stack: a Windows exception filter after a stack overflow runs on what is
+    // left of the crashed thread's stack. Constant-initialized, so no guarded initialization runs.
+    static Entry entries[kCapacity];
+    static char line[kLineSize];
+    static std::atomic_flag busy = ATOMIC_FLAG_INIT;
+    if (busy.test_and_set(std::memory_order_acquire)) return 0;
+    const size_t n = emit_entries(entries, snapshot_sorted(entries), line, emit, ctx);
+    busy.clear(std::memory_order_release);
+    return n;
+}
+
 std::string FlightRecorder::format_all() const {
+    const std::unique_ptr<Entry[]> entries(new Entry[kCapacity]);
+    char line[kLineSize];
     std::string out;
-    dump_crash(
-        [](const char* line, void* ctx) {
+    emit_entries(
+        entries.get(), snapshot_sorted(entries.get()), line,
+        [](const char* l, void* ctx) {
             auto* s = static_cast<std::string*>(ctx);
-            s->append(line);
+            s->append(l);
             s->push_back('\n');
         },
         &out);

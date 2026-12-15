@@ -1,15 +1,16 @@
 #pragma once
 
-// Crash flight recorder: fixed-size, allocation-free ring buffer of the last kCapacity
-// high-level engine events (screen changes, disc open/close, race starts, GPU scale/MSAA
-// changes, audio output switches, Android background/foreground).
+// Crash flight recorder: a fixed-size ring buffer of the last kCapacity high-level events
+// (screen changes, disc open and close, race and replay starts, GPU scale and MSAA changes,
+// audio output switches, the app going to the background and coming back), which a crash
+// handler writes to the log as "Recent events:".
 //
-// Writers serialize against each other with a tiny atomic spin lock (~50 ns, zero heap
-// allocation); the crash-handler reader is completely lock-free, wait-free, allocation-free
-// and stdio-free (reads per-slot sequence counters and skips any single slot that was mid-write
-// when a signal hit), so it is safe inside POSIX signal handlers and Windows SEH.
+// Writers take a small atomic spin lock and allocate nothing. The crash dump takes no lock,
+// allocates nothing, uses no stdio and keeps its working memory out of the stack (a stack
+// overflow can leave only a few KB of stack for the handler); it skips any slot that was part
+// way through a write, so it is safe in a POSIX signal handler and a Windows exception filter.
 //
-// Never record raw host file paths here: logs are meant to be shared publicly (base/log_file.h).
+// Never record a host file path here: players share their logs publicly (base/log_file.h).
 
 #include "base/bytes.h"
 
@@ -43,12 +44,14 @@ public:
     void vrecord(const char* tag, const char* fmt, std::va_list args);
     void record_text(const char* tag, const char* text);
 
-    // Async-signal-safe dump of all consistent entries in chronological order (oldest -> newest).
-    // No locks, no heap allocation, no stdio. Calls `emit` once per formatted line (no trailing '\n').
-    // Returns the number of entries emitted.
+    // Async-signal-safe dump of every complete entry, oldest first: a "Recent events:" line, then
+    // one line per entry, each passed to `emit` without a trailing '\n'. Its working memory is
+    // static and shared by all recorders, so while one dump runs (another thread's crash) a
+    // second one emits nothing and returns 0. Returns the number of entries emitted.
     size_t dump_crash(void (*emit)(const char* line, void* ctx), void* ctx = nullptr) const noexcept;
 
-    // Convenience formatter for non-signal paths (e.g. VK_ERROR_DEVICE_LOST, unit tests).
+    // The same lines, each ending in '\n', for code outside a crash handler; it never collides
+    // with dump_crash.
     std::string format_all() const;
 
     void clear();
@@ -69,9 +72,13 @@ private:
         char text[kMaxText]{};
     };
 
+    static constexpr size_t kLineSize = 192;
+
     u64 elapsed_ms() const noexcept;
-    size_t snapshot_sorted(Entry (&out)[kCapacity]) const noexcept;
-    static void format_entry(const Entry& e, char (&buf)[192]) noexcept;
+    size_t snapshot_sorted(Entry* out) const noexcept;
+    static void format_entry(const Entry& e, char* buf) noexcept;
+    static size_t emit_entries(const Entry* entries, size_t n, char* line, void (*emit)(const char* line, void* ctx),
+                               void* ctx) noexcept;
 
     ClockMsFn clock_ms_;
     u64 start_ms_ = 0;
@@ -92,7 +99,7 @@ void record(const char* tag, const char* fmt, ...)
 #endif
     ;
 
-// Async-signal-safe dump via a plain function pointer (e.g. log_file::crash_append).
+// Async-signal-safe dump of global() through a plain function pointer (log_file::crash_append).
 size_t dump_crash(void (*emit)(const char* line)) noexcept;
 
 std::string format_all();

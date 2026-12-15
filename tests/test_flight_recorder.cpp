@@ -117,3 +117,32 @@ TEST(flight_recorder_concurrent_writers_and_lockfree_reader) {
         &final_lines);
     CHECK(n == FlightRecorder::kCapacity);
 }
+
+TEST(flight_recorder_dump_while_dumping_emits_nothing) {
+    // The crash dump's working memory is shared: a dump that starts while another is running (a
+    // second thread's crash) emits nothing. format_all has its own and still works.
+    struct Ctx {
+        FlightRecorder* fr;
+        size_t lines = 0;
+        size_t nested = 99;
+        std::string formatted;
+    };
+    FlightRecorder fr;
+    fr.record("app", "one");
+    fr.record("app", "two");
+    Ctx ctx{&fr};
+    const size_t n = fr.dump_crash(
+        [](const char*, void* p) {
+            auto* c = static_cast<Ctx*>(p);
+            if (c->lines++ == 0) {
+                c->nested = c->fr->dump_crash([](const char*, void*) {});
+                c->formatted = c->fr->format_all();
+            }
+        },
+        &ctx);
+    CHECK(n == 2);
+    CHECK(ctx.lines == 3);
+    CHECK(ctx.nested == 0);
+    CHECK(ctx.formatted.find("] two") != std::string::npos);
+    CHECK(fr.dump_crash([](const char*, void*) {}) == 2); // free again afterwards
+}
