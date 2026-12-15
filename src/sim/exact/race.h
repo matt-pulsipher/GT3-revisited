@@ -217,6 +217,8 @@ public:
     // The frames of the free run ghost's extra step (the race step once more in its second entry mode, inside a step: the
     // ghost's pad is read again); by default the step's own.
     void set_nested_pads(std::function<void(std::span<PadFrame>)> f) { nested_pads_ = std::move(f); }
+    // The memory a copy of the race holds besides sizeof(ExactRace) (its cars, bodies, events, particles, recorders), bytes.
+    size_t heap_bytes() const;
     // The data logger (race info + 0x70 / + 0x74): its tables recorded or not from the next step (the Analyzer's pass ends:
     // + 0x74 cleared), its tables replaced (a race restarted to replay a pass: the pass's), and the Analyzer's REPLAY jump to
     // entry k (0x1873B8): race info + 0x50 cleared; car 0 and, with a recording on the ghost's device, car 1 back on their

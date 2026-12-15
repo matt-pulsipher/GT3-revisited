@@ -55,6 +55,9 @@
 #include "race/race_panels.h"
 #include "race/sun_glare.h"
 #include "race/replay_post.h"
+#include "race/replay_scrub.h"
+#include "app/replay_scrubber.h"
+#include "app/replay_timeline.h"
 #include "race/sun_disc.h"
 #include "race/results.h"
 #include "race/pause_menu.h"
@@ -150,6 +153,9 @@ struct DebugPreset {
     double pause_at = 0, skip_at = 0; // screenshots: the pause window / a Next song at this race time (s)
     int pod_prompt = 0;               // screenshots: a pod race's stop prompt held on screen (16 or 17: messages 0x10 / 0x11)
     std::string replay; // file to watch ("last" = newest)
+    // Screenshots (scrub=<frame>:<action>/...): replay scrubbing at those display frames of the replay; actions pause,
+    // play, speed (the next speed), seek<step> (a seek to that step), touch (the timeline's touch layout).
+    std::string scrub;
     std::string event;  // race against the event's opponents (e.g. AEAT0001)
     bool two_player = false; // 2P battle (split screen, pad 2)
     bool quick = false;      // after warp: open the post-race quick menu (if finished)
@@ -252,6 +258,9 @@ public:
     void render(App& app, Ui& ui) override;
     bool clickable(float x, float y) const override { return editor_ && editor_->clickable(x, y); }
     bool presence(App& app, PresenceText& t) override; // screen_race_presence.cpp
+    // The kind of run for the Discord status and the recent events ("GT Mode race", "License test B-1", "Watching a
+    // replay"); empty for the title demo. `watching`: a run only watched. (screen_race_presence.cpp)
+    std::string run_label(bool* watching = nullptr) const;
 
 private:
     // ===== Types =====
@@ -838,6 +847,24 @@ private:
     // The followed car and its battle partner (presentation §G3): the pad (Up / Down, Cross; view
     // mode 1's cut buttons), TARGET, then the camera's aim (screen_race_replay.cpp).
     void replay_pad(const MenuInput& m);
+    // Replay scrubbing (screen_race_replay.cpp, race/replay_scrub.h): keyframes hold the race and this screen's per-step
+    // state; a seek puts the nearest back and runs tick() on to its target, a share each display frame.
+    struct ScrubState;
+    struct ReplayKeyframe {
+        std::shared_ptr<const race::ExactFieldSnapshot> field;
+        std::shared_ptr<const ScrubState> screen;
+    };
+    bool scrub_possible() const; // a replay that can be scrubbed (keyframes are kept)
+    bool scrub_allowed() const;  // ... and its controls work now
+    void capture_replay_keyframe();
+    void restore_replay_keyframe(App& app, const ReplayKeyframe& k);
+    u32 replay_frame() const;
+    void request_seek(u32 target_tick);
+    void land_seek(App& app);
+    void scrub_quiet(App& app);
+    // Returns true when the frame belongs to the scrubbing (paused, or a seek running): the race does not advance.
+    bool update_replay_scrub(App& app, const MenuInput& m, double dt);
+    void render_replay_scrub(Ui& ui);
     void begin_replay_focus();
     void update_replay_focus(double dt);
     void step_replay_focus();
@@ -1064,6 +1091,7 @@ private:
     bool licence_view_ = false; // collect_items: the licence menu's box
     bool menu_view_ = false;    // collect_items: the race behind a menu (the licence menu's box too)
     render::CarDetail car_detail_ = render::CarDetail::Original; // [video] car_detail
+    bool per_pixel_reflections_ = false; // [video] car_reflection_method with the GPU's stencil (App::per_pixel_reflections)
     bool all_nearest_ = false;
     render::DetailPlan detail_plan_;
     bool showroom_wheels_ = false; // [video] showroom_wheels (read_showroom)
@@ -1309,6 +1337,17 @@ private:
     render::Mat4 photo_shear_;               // the photo render's lens shear (race::PhotoLens), identity else
     bool photo_fast_ = false;         // L3's faster move
     bool photo_triangle_rolled_ = false; // Triangle held this time rolled (so its release is no back)
+    // Replay scrubbing (app/replay_scrubber.h: the transport, the scrub controls, the seek, the timeline; race/replay_scrub.h).
+    ReplayScrubber scrubber_;
+    race::KeyframeStore<ReplayKeyframe> keyframes_;
+    PointerInput scrub_pointer_;
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    static constexpr size_t kReplayKeyframeBytes = size_t(64) << 20; // the keyframes' memory at most (phones)
+#else
+    static constexpr size_t kReplayKeyframeBytes = size_t(192) << 20; // the keyframes' memory at most
+#endif
+    bool seeking_ = false;     // tick() runs a seek's steps (no sounds)
+    bool scrub_muted_ = false; // the car sounds were stopped for the scrubbing (paused, seeking, not 1x)
     std::optional<float> photo_focus_; // the focus set at the crosshair (m)
     static constexpr double kFocusHold = 0.5;      // s Square / the crosshair is held before it focuses
     static constexpr int kFocusFlashes = 3;        // the focus point's red flashes once focused
@@ -1491,6 +1530,7 @@ private:
     EventStart tt_start_;    // time trial / licence event start (flying start when initial speed > 0)
     double time_limit_ = 0;  // time-limited race (s), 0 = laps
     bool finished_ = false;
+    bool end_recorded_ = false; // the run's end is a recent event (base/flight_recorder.h) once
     int finish_position_ = 0;
     std::unique_ptr<CourseScene> course_scene_;
     // The course's animations (CourseScene: CLUT animations and moving nodes; the wet road's and

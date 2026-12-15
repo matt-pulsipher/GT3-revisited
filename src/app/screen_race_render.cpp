@@ -67,6 +67,7 @@ bool RaceScreen::update_env_cube(bool p2) {
         o.quantize_rgb5 = true;
         for (int i = 0; i < 3; ++i) o.clear[i] = 0;
     }
+    view->begin_batch();
     return view->render_env_cube(pos, env_items_, o, 128) != nullptr;
 }
 
@@ -884,6 +885,8 @@ void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect
 
 void RaceScreen::render_drive(App& app, Ui& ui) {
     app.note_race_scale();
+    // A replay's seek in flight: the picture before it held (frozen at the first frame drawn while it runs) until it lands.
+    const bool picture_held = scrubber_.picture_held(), picture_freeze = scrubber_.take_freeze();
     // Once per frame; photo mode's renders upload their own times' (photo_animate), and its
     // finished photo draws nothing.
     if (!(photo_ && photo_->still())) upload_course_animations();
@@ -1012,6 +1015,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
 #if GT3R_XR
     if (vr_stereo(app, split)) { // both eyes; the HUD and menus below go onto the panel in front
         if (update_env_cube()) o.env_cube = view_->env_cube(), o.env_gt3_lookup = env_gt3_scene_;
+        view_->flush_batch();
         render_vr_eyes(app, ui, o);
         frame_rect_ = rect = {0, 0, W, H};
     } else
@@ -1079,9 +1083,14 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     // trunc(128 x^3) / 128, view mode 1's trail at trunc(128 a) / 128; every picture kept.
     render::DrawOptions ov = o;
     ov.keep_last = true;
-    ov.snapshot = dissolve_.snapshot;
-    dissolve_.snapshot = false;
-    ov.dissolve = dissolve_.weight();
+    if (picture_held) { // (a replay's seek in flight: the picture before it, frozen, over every step it passes through)
+        ov.snapshot = picture_freeze && pass == 0;
+        ov.dissolve = 1.0f;
+    } else {
+        ov.snapshot = dissolve_.snapshot;
+        dissolve_.snapshot = false;
+        ov.dissolve = dissolve_.weight();
+    }
     // (None under Super Sampled PS2: its shutter is the motion blur, and each render would take
     // the last frame's picture in again.)
     ov.trail = trail_ && !ss ? std::floor(128.0f * director_.look().trail_weight()) / 128.0f : 0.0f;
@@ -1139,6 +1148,8 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         occlusion_[1].begin(eye2, camera2_.view());
         add_screen_passes(o2, rect2, camera2_, sun_visibility(eye2, camera2_.fovy(), cars2, occlusion_[1]), true, true, nullptr);
         o2.guard_near = camera2_.gt3_near();
+        o2.keep_last = true; // (held as the first half is while a seek runs)
+        if (picture_held) o2.snapshot = picture_freeze, o2.dissolve = 1.0f;
         view2_->draw(ui.renderer(), rect2, camera2_.view(), camera2_.projection(rect2.w / rect2.h), eye2, items_, o2);
         if (horizontal && !replaying_ && camera2_.shows_mirror())
             draw_mirror(app, ui, rect2, o_p2, true, true);
@@ -1316,7 +1327,10 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     else if (export_setup_) render_export_setup(ui);
     else if (photo_) render_photo(ui);
     else if (paused_) render_pause(ui);
-    else if (song_shown_ > 0) draw_song(ui, false);
+    else {
+        if (song_shown_ > 0) draw_song(ui, false);
+        render_replay_scrub(ui);
+    }
     if (editor_) editor_->draw(ui, editor_scene());
 }
 

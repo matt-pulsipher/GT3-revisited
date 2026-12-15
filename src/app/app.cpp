@@ -7,9 +7,11 @@
 #include "app/presence.h"
 #include "app/updates.h"
 
+#include "base/flight_recorder.h"
 #include "base/frame_clock.h"
 #include "base/log.h"
 #include "base/log_file.h"
+#include "base/screen_stack.h"
 #include "platform/crash_handlers.h"
 #include "disc/region.h"
 #include "gt3r_version.h"
@@ -104,6 +106,7 @@ bool App::init(int argc, char** argv) {
         SDL_CreateDirectory(dir.c_str());
         log_file::open(dir);
     }
+    flight_recorder::record("app", "init %s", GT3R_VERSION);
     if (const char* c = SDL_getenv("GT3R_CRASH_TEST")) platform::crash_test(c); // platform/crash_handlers.h
     // gt3r [disc.iso] [--browse <path in GT3.VOL>] [--screen <name>] [--shot <out.png>]
     // Platforms without a command line (Android) can put one argument per line
@@ -243,6 +246,7 @@ bool App::init(int argc, char** argv) {
     if (auto v = config_.get("video", "msaa")) gpu_opts.msaa = std::atoi(v->c_str());
     if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy = std::atoi(v->c_str());
     gpu_opts.texture_compression = texture_compression();
+    gpu_opts.stencil = render::wants_per_pixel(car_reflections(), platform::is_mobile()); // (the cars' reflections per pixel)
     if (auto v = config_.get("video", "vsync")) gpu_opts.vsync = *v != "0";
     if (windowless_) gpu_opts.vsync = false; // nothing presented: --pace paces the frames
     if (auto v = config_.get("video", "gpu_debug")) gpu_opts.debug = *v == "1";
@@ -529,6 +533,7 @@ std::string App::open_disc(const std::string& path) {
         apply_language();
         measure_disc_music();
         const DiscInfo& info = disc_->info();
+        flight_recorder::record("disc", "open %s (%s)", info.serial.c_str(), region_key(info.region));
         race::seed_replay_dir(save_folder(), info.key, info.region); // its saves: SaveLibrary, on GT Mode's first use
         config_.set("game", "disc", full);
         platform::save_recent_discs(config_, platform::push_recent_disc(recent_discs(), full));
@@ -752,6 +757,12 @@ void App::set_texture_compression(bool on) {
     if (gpu_) gpu_->set_texture_compression(on);
     save_config();
 }
+render::CarReflections App::car_reflections() const { return render::car_reflections_setting(config_); }
+
+bool App::per_pixel_reflections() const {
+    return gpu_ && render::per_pixel_reflections(car_reflections(), platform::is_mobile(), gpu_->stencil());
+}
+
 bool App::generate_mod_lods() const { return render::generate_mod_lods_setting(config_); }
 
 std::string App::depth_of_field() const {
@@ -853,6 +864,7 @@ void App::reset_dynamic_scale() {
 }
 
 void App::close_disc() {
+    if (disc_) flight_recorder::record("disc", "close");
     if (audio_) {
         audio_->stop_music();
         audio_->forget_disc_music(); // the next disc names its music files its own way
@@ -911,10 +923,7 @@ void App::save_config() {
 }
 
 void App::apply_screen_changes() {
-    for (; pops_ > 0 && !screens_.empty(); --pops_) screens_.pop_back();
-    pops_ = 0;
-    for (auto& s : pending_) screens_.push_back(std::move(s));
-    pending_.clear();
+    gt3r::apply_screen_changes(screens_, pending_, pops_); // (each change a recent event)
 }
 
 SDL_AppResult App::iterate() {
@@ -1110,7 +1119,9 @@ SDL_AppResult App::iterate() {
     // comes back, and the frames that never finish grow the memory by hundreds of MB a second
     // until the system kills us: close with a message instead.
     if (gpu_ && std::strstr(SDL_GetError(), "DEVICE_LOST")) {
+        flight_recorder::record("gpu", "device lost");
         LOG_ERROR("GPU device lost: %s", SDL_GetError());
+        platform::log_recent_events();
         if (!windowless_)
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GT3 Revisited",
                                      "The graphics driver stopped responding (GPU device lost), so the game has to close.",
@@ -1221,7 +1232,15 @@ void App::idle_cursor(Uint64 now) {
 SDL_AppResult App::event(const SDL_Event& e) {
     if (e.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     // Android may end a backgrounded app without a quit.
-    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_TERMINATING) remember_race_scale();
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        flight_recorder::record("app", "background");
+        remember_race_scale();
+    } else if (e.type == SDL_EVENT_TERMINATING) {
+        flight_recorder::record("app", "terminating");
+        remember_race_scale();
+    } else if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        flight_recorder::record("app", "foreground");
+    }
     input_->handle_event(e);
     // Back in front on a computer: the controllers' motors as they should be now (a stop sent while away can be lost).
     if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !platform::is_mobile()) input_->window_focus_gained();
@@ -1711,6 +1730,7 @@ bool App::screen_presence(PresenceText& t) {
 }
 
 void App::shutdown() {
+    flight_recorder::record("app", "shutdown");
     music_.cancel(); // a folder scan's thread reads files through SDL
     discord_status().shutdown(); // clears the Discord status
     remember_race_scale();

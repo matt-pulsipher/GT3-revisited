@@ -76,6 +76,14 @@ public:
         return out;
     }
     std::vector<float> split_points() const override { return lap_.checkpoints(); }
+    struct TimerState : LapState {
+        explicit TimerState(const track::LapTimer& t) : timer(t) {}
+        track::LapTimer timer;
+    };
+    std::shared_ptr<const LapState> lap_state() const override { return std::make_shared<TimerState>(lap_); }
+    void set_lap_state(const LapState& s) override {
+        if (const auto* t = dynamic_cast<const TimerState*>(&s)) lap_ = t->timer;
+    }
     const track::Track& track() const { return *t_; }
     const track::Track* runtime() const override { return t_.get(); }
     double race_distance() const override { return src_ ? src_->race_distance() : lap_.race_distance(); }

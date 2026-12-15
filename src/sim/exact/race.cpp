@@ -714,4 +714,13 @@ void ExactRace::close_recordings(bool lap) {
     if (lap) rec_->lap.rec.close(rec_->pool1);
 }
 
+size_t ExactRace::heap_bytes() const {
+    auto vec = [](const auto& v) { return v.capacity() * sizeof(typename std::decay_t<decltype(v)>::value_type); };
+    size_t n = vec(cars_) + vec(bodies_) + vec(events_) + vec(pit_events_) + vec(hits_) + vec(particles_) + vec(hit_) +
+               vec(hit_43c_) + vec(posed_) + vec(car_contacts_) + vec(inputs_) + vec(spark_points_);
+    for (const std::vector<SparkPoint>& p : spark_points_) n += vec(p);
+    if (rec_) n += sizeof(SoloRecorders) + vec(rec_->pool0) + vec(rec_->pool1);
+    return n;
+}
+
 } // namespace gt3r::sim::exact

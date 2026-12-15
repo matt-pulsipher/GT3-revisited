@@ -463,6 +463,25 @@ cut to a new shot instead (presentation §G3). On a quick menu's main page,
 Triangle or Square leave at once as its EXIT, except in championships
 (presentation §C2).
 
+In replays (post-race replays, quick menu REPLAY and Replay Theater; not attract demos,
+menu backdrops, demonstrations or the Analyzer), these buttons, which the replay pad above
+leaves free, pause, step and change the speed:
+
+- **Square**: pause or play. A thin timeline low on the screen shows while the replay is
+  paused (the time, the total and the speed when it is not 1x). The buttons' prompts show
+  above it from the first step, jump or speed change, and fade 3 s after the last.
+- **L2 / R2**: while paused, one frame back / on (hold to repeat); while playing, 10 s back / 5 s on.
+- **L1 / R1**: while paused, 10 s back / 5 s on (the longer jump back leaves room to step or play on to the
+  moment wanted).
+- **Triangle**: the next speed (1x, 2x, 4x, 1/4x, 1/2x). The car sounds stay off at any speed
+  but 1x.
+- **R3** while paused: Photo mode on that frame.
+- The replay pause's Select list has **Step through replay**: the replay paused with its timeline.
+- A mouse, a finger or the VR pointer on the timeline: click or drag along it to move there
+  (the replay holds while it is dragged), the wheel steps a frame (a second while playing). On a
+  touch screen a tap on the timeline opens buttons above it (-10 s, -1 frame, Play / Pause, +1 frame,
+  +5 s and the speed), which close 4 s after the last tap.
+
 ### Clutch pedal
 
 Ours: GT3 works the clutch for the driver (physics §2.4). Bind **Clutch** (Settings →

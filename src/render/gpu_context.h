@@ -125,8 +125,13 @@ struct PipelineKey {
     // Off-screen particles (DrawOptions::offscreen_particles), one sample with a depth target: 1 the scene's depth alone
     // (no colour target), 2 the particles' colour (from black), 3 their transmittance (from white: the colour times
     // 1 - the source alpha; additive draws are left out); 4 a full-screen quad multiplying the target by its colour
-    // (with resample, the view's own sample count: the composite's transmittance).
+    // (with resample, the view's own sample count: the composite's transmittance); 5 a general 1-sample pass with a
+    // depth target in a multisampled view (the reflection cube's faces, View3D::draw_to's one_sample pictures): every
+    // other field as in the view's own pass, the stencil included, but no half_samples.
     u8 offscreen = 0;
+    // With plain: the primitive cannot discard (no alpha test, no fade, inside the guard band and far plane). Uses
+    // model.frag's PLAIN + NO_DISCARD variant so tile GPUs keep hardware Early-Z and LRZ depth updates on.
+    bool no_discard = false;
     auto operator<=>(const PipelineKey&) const = default;
     u64 pack() const {
         return (u64(blend) & 7ull) | ((u64(cull) & 3ull) << 3) | (u64(depth_write) << 5) | (u64(lines) << 6) |
@@ -136,12 +141,12 @@ struct PipelineKey {
                (u64(depth_reset) << 20) | (u64(depth_bias) << 21) | (u64(accum) << 22) | (u64(hdr) << 23) |
                (u64(half_samples) << 24) | (u64(prepass) << 25) | ((u64(stencil) & 7ull) << 26) |
                (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31) |
-               ((u64(offscreen) & 7ull) << 33);
+               ((u64(offscreen) & 7ull) << 33) | (u64(no_discard) << 36);
     }
 };
 // pack() keeps every field, in the values each takes (blend and stencil up to 5, cull, alpha and cover_alpha up to
-// 2, offscreen up to 4): one added to the key needs its bits there too.
-static_assert(sizeof(PipelineKey) == 27, "PipelineKey has a new field: give it bits in pack()");
+// 2, offscreen up to 5): one added to the key needs its bits there too.
+static_assert(sizeof(PipelineKey) == 28, "PipelineKey has a new field: give it bits in pack()");
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -160,7 +165,8 @@ struct GpuOptions {
     // build's SDL: android/sdl-pipeline-cache.patch; other builds' SDL ignores it). Empty: none.
     std::string pipeline_cache;
     // A depth buffer with a stencil, for the car passes on the frame alpha (scene::kFrameAlpha:
-    // their destination-alpha test). Not on OpenGL ES.
+    // their destination-alpha test). Not on OpenGL ES. Asked for only while the cars' reflections
+    // are per pixel (render/car_reflections.h): D24S8 or D32S8 costs more than depth alone.
     bool stencil = false;
 };
 
@@ -179,6 +185,21 @@ struct ShaderCode {
             ::gt3r::render::shaders::n##_msl, ::gt3r::render::shaders::n##_gles,                                 \
             ::gt3r::render::shaders::n##_gles_blocks, ::gt3r::render::shaders::n##_gles_samplers                 \
     }
+
+// A texture made ready for the GPU off its thread (prepare_texture): whether it is block-compressed and its mip levels, so
+// that GpuContext::acquire_prepared only creates the texture and copies them in.
+struct PreparedTexture {
+    u32 width = 0, height = 0;
+    std::array<u64, 2> hash{};                // texel_hash of the width x height texels
+    BlockFormat made_for = BlockFormat::None; // the Uploader's block format they were made for
+    bool compressed = false;                  // `blocks`: every level's; otherwise `texels`: levels 1 .. (level 0: the picture's own)
+    std::vector<std::vector<u8>> blocks;
+    std::vector<std::vector<u32>> texels;
+};
+// What acquire_texture works out for a new texture, on any thread: `rgba` the width x height texels, `compressed` the
+// Uploader's block format (GpuContext::compressed_format()), `compress` acquire_texture's.
+PreparedTexture prepare_texture(BlockFormat compressed, u32 width, u32 height, const u32* rgba, const std::array<u64, 2>& hash,
+                                bool compress);
 
 class GpuContext {
 public:
@@ -204,6 +225,8 @@ public:
     SDL_GPUTextureFormat depth_format() const { return depth_format_; }
     // The depth buffer has a stencil (GpuOptions::stencil, where the device has such a format).
     bool stencil() const { return stencil_; }
+    // The device has a depth format with a stencil, which a context asking for one gets (not on OpenGL ES).
+    bool stencil_supported() const { return stencil_supported_; }
     // Photo mode's running mean of pictures (View3D, DrawOptions::accumulate): half floats where
     // the device renders to and blends them, else the colour format (the mean then rounds to 8
     // bits at every picture).
@@ -282,6 +305,10 @@ public:
     SDL_GPUTexture* acquire_texture(Uploader& up, u32 width, u32 height, const u32* rgba,
                                     const std::array<u64, 2>* hash = nullptr, bool compress = false,
                                     bool* out_compressed = nullptr);
+    // acquire_texture of a texture prepare_texture made (`rgba`: its texels; `compress`: as made with). One made for another
+    // block format than `up`'s is made here as acquire_texture makes it.
+    SDL_GPUTexture* acquire_prepared(Uploader& up, const PreparedTexture& prepared, const u32* rgba, bool compress,
+                                     bool* out_compressed = nullptr);
     // Drops a hold from acquire_texture; other textures are released outright.
     void release_texture(SDL_GPUTexture* texture);
     // Before rewriting a texture's texels: takes it out of the sharing when the caller is its
@@ -300,6 +327,7 @@ private:
         ClippedVertex,
         Fragment,
         PlainFragment,
+        OpaqueFragment,
         FilterFragment,
         ResampleFragment,
         FxFragment,
@@ -339,6 +367,7 @@ private:
     SDL_GPUShader* vs_clipped_ = nullptr;
     SDL_GPUShader* fs_ = nullptr;
     SDL_GPUShader* fs_plain_ = nullptr;    // model.frag's PLAIN variant (PipelineKey::plain)
+    SDL_GPUShader* fs_opaque_ = nullptr;   // ... with NO_DISCARD (PipelineKey::no_discard: Early-Z / LRZ)
     SDL_GPUShader* fs_filter_ = nullptr;   // ... with GS_FILTER (PipelineKey::gs_filter)
     SDL_GPUShader* fs_resample_ = nullptr; // model.frag's RESAMPLE variant (PipelineKey::resample)
     SDL_GPUShader* fs_fx_ = nullptr;       // model.frag's FX variant (PipelineKey::fx)
@@ -349,7 +378,7 @@ private:
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUTexture* white_ = nullptr;
     SDL_GPUTextureFormat depth_format_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-    bool stencil_ = false;
+    bool stencil_ = false, stencil_supported_ = false;
     SDL_GPUTextureFormat accum_format_ = kColorFormat;
     BlockFormat hw_compressed_format_ = BlockFormat::None;
     bool texture_compression_ = false, compression_checked_ = false;
@@ -427,10 +456,17 @@ public:
     // native textures bit-exact uncompressed RGBA8 while compressing 512px-4K mod/HD textures).
     static constexpr u32 kMinCompressDim = 512;
     // A picture whose texels are all opaque (opaque_texels) is the caller's to see to: GpuContext::acquire_texture.
-    bool will_compress(u32 width, u32 height, bool mipmaps, bool compress) const {
-        return compress && compressed_ != BlockFormat::None && mipmaps && width >= kMinCompressDim &&
-               height >= kMinCompressDim && (width & 3u) == 0 && (height & 3u) == 0;
+    bool will_compress(u32 width, u32 height, bool mipmaps, bool compress) const { return compresses(compressed_, width, height, mipmaps, compress); }
+    // The same for an Uploader of block format `format`.
+    static bool compresses(BlockFormat format, u32 width, u32 height, bool mipmaps, bool compress) {
+        return compress && format != BlockFormat::None && mipmaps && width >= kMinCompressDim && height >= kMinCompressDim &&
+               (width & 3u) == 0 && (height & 3u) == 0;
     }
+    BlockFormat block_format() const { return compressed_; }
+    // The bytes staged for the next submit().
+    size_t staged_bytes() const { return staging_.size(); }
+    // A mipmapped texture of the levels prepare_texture made (`rgba`: the picture's texels, level 0 of one not compressed).
+    SDL_GPUTexture* texture_prepared(const PreparedTexture& prepared, const u32* rgba, bool* compressed = nullptr);
     SDL_GPUBuffer* buffer(SDL_GPUBufferUsageFlags usage, const void* data, u32 size);
     // `compress`: in the Uploader's block format, uncompressed where the device cannot make that one; `compressed` tells.
     SDL_GPUTexture* texture_rgba(u32 width, u32 height, const u32* rgba, bool mipmaps, bool compress = false,

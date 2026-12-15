@@ -1,10 +1,13 @@
 #include "platform/crash_handlers.h"
 
+#include "base/flight_recorder.h"
+#include "base/log.h"
 #include "base/log_file.h"
 
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_platform.h>
 
+#include <atomic>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -34,6 +37,14 @@ namespace {
 // --- uncaught C++ errors -------------------------------------------------------
 
 std::terminate_handler g_old_terminate = nullptr;
+// The recent events go into the log once: from the first crash handler, or from
+// log_recent_events before it.
+std::atomic<bool> g_dumped_flight{false};
+
+void dump_flight_once() noexcept {
+    if (g_dumped_flight.exchange(true, std::memory_order_acq_rel)) return;
+    flight_recorder::dump_crash(log_file::crash_append);
+}
 
 [[noreturn]] void on_terminate() {
     std::string what = "Closed by an uncaught error";
@@ -50,6 +61,7 @@ std::terminate_handler g_old_terminate = nullptr;
         what += " (std::terminate with no error)";
     }
     log_file::crash_note(log_file::redact(what).c_str());
+    dump_flight_once();
     if (g_old_terminate) g_old_terminate();
     std::abort();
 }
@@ -82,25 +94,31 @@ void describe_address(const void* addr, char* out, size_t size) {
         std::snprintf(out, size, "%p", addr);
         return;
     }
-    wchar_t wpath[MAX_PATH] = {};
+    static wchar_t wpath[MAX_PATH]; // static: little stack is left after a stack overflow
+    wpath[0] = 0;
     GetModuleFileNameW(mod, wpath, MAX_PATH);
     const wchar_t* base = wpath;
     for (const wchar_t* p = wpath; *p; ++p)
         if (*p == L'\\' || *p == L'/') base = p + 1;
-    char name[MAX_PATH * 3] = {};
+    static char name[MAX_PATH * 3];
+    name[0] = 0;
     WideCharToMultiByte(CP_UTF8, 0, base, -1, name, int(sizeof(name)), nullptr, nullptr);
     std::snprintf(out, size, "%s+0x%llx", name,
                   (unsigned long long)(reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(mod)));
 }
 
+std::atomic<bool> g_exception_noted{false};
+
 LONG WINAPI on_exception(EXCEPTION_POINTERS* info) {
     const EXCEPTION_RECORD* r = info ? info->ExceptionRecord : nullptr;
     // An uncaught C++ error: the C runtime's filter (next) calls std::terminate, whose handler
-    // notes it with its message.
-    if (r && r->ExceptionCode != 0xE06D7363) {
-        char where[MAX_PATH * 3 + 32];
+    // notes it with its message. Only the first crash is noted (log_file::crash_note writes no
+    // second one), which lets the text buffers be static: after a stack overflow this filter runs
+    // on what is left of the crashed thread's stack.
+    if (r && r->ExceptionCode != 0xE06D7363 && !g_exception_noted.exchange(true)) {
+        static char where[MAX_PATH * 3 + 32];
         describe_address(r->ExceptionAddress, where, sizeof(where));
-        char line[MAX_PATH * 3 + 160];
+        static char line[MAX_PATH * 3 + 160];
         if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
             std::snprintf(line, sizeof(line), "Crashed: 0x%08lX %s (%s 0x%llx) at %s", r->ExceptionCode,
                           exception_name(r->ExceptionCode), r->ExceptionInformation[0] == 1 ? "writing" : "reading",
@@ -109,11 +127,15 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* info) {
             std::snprintf(line, sizeof(line), "Crashed: 0x%08lX %s at %s", r->ExceptionCode,
                           exception_name(r->ExceptionCode), where);
         log_file::crash_note(line);
+        dump_flight_once();
     }
     return g_old_filter ? g_old_filter(info) : EXCEPTION_CONTINUE_SEARCH; // Windows Error Reporting next
 }
 
-void on_abort(int) { log_file::crash_note("Closed by abort()"); }
+void on_abort(int) {
+    log_file::crash_note("Closed by abort()");
+    dump_flight_once();
+}
 
 #else
 
@@ -196,6 +218,7 @@ void on_signal(int sig, siginfo_t* info, void*) {
         }
     }
 #endif
+    dump_flight_once();
     // The handler from before (Android's tombstones) or the default: the process ends as it
     // would have.
     for (size_t i = 0; i < sizeof(kSignals) / sizeof(kSignals[0]); ++i)
@@ -211,8 +234,13 @@ void install_crash_handlers() {
     static bool done = false;
     if (done) return;
     done = true;
+    (void)flight_recorder::global(); // construct before any signal handler can run
     g_old_terminate = std::set_terminate(on_terminate);
 #ifdef SDL_PLATFORM_WINDOWS
+    // The main thread keeps 64 KB of stack for the exception filter after a stack overflow, as
+    // the alternate signal stack does elsewhere.
+    ULONG guarantee = 64 * 1024;
+    SetThreadStackGuarantee(&guarantee);
     g_old_filter = SetUnhandledExceptionFilter(on_exception);
     std::signal(SIGABRT, on_abort);
 #else
@@ -232,6 +260,11 @@ void install_crash_handlers() {
         sigaction(kSignals[i], &sa, &g_old[i]);
     }
 #endif
+}
+
+void log_recent_events() {
+    if (g_dumped_flight.exchange(true, std::memory_order_acq_rel)) return;
+    flight_recorder::dump_crash([](const char* line) { LOG_ERROR("%s", line); });
 }
 
 void crash_test(const char* kind) {

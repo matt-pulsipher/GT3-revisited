@@ -196,6 +196,7 @@ struct CarBuild {
     gtm1::SharedBuilds* shared = nullptr; // what the field's cars share (none: this car's own)
     bool driver_seat = true;              // find the body's driver seat (driver_seat(): the player's car's is asked for)
     bool generate_mod_lods = false;       // CarModelOptions::generate_mod_lods
+    bool frame_alpha_reflection = false;  // CarModelOptions::frame_alpha_reflection (render/car_reflections.h)
 };
 
 class CarVisual {

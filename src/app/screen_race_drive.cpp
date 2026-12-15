@@ -414,7 +414,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
         rumble_.update(s, vehicle_->telemetry(), ev, in, dt);
     }
     {
-        if (se_on()) update_tyre_sounds(app, s);
+        if (se_on() && !seeking_) update_tyre_sounds(app, s);
         step_car_looks(float(dt));
         // Force feedback is sent once per frame: keep the strongest hits of the frame's steps.
         ffb_wall_ = std::max(ffb_wall_, std::fabs(vehicle_->wall_impulse()));
@@ -440,7 +440,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     const bool runup = flying_runup();
     if (flying_runup_ && !runup && !replaying_ && !demo_ && !attract_ && !backdrop_) flying_start_signal(app);
     flying_runup_ = runup;
-    ambience_.tick(app.audio().voices(), h.hit ? (h.surface >> 8) : 0);
+    if (!seeking_) ambience_.tick(app.audio().voices(), h.hit ? (h.surface >> 8) : 0);
     // (No respawns, as in GT3: a car stays where it is.)
 }
 
@@ -681,10 +681,27 @@ void RaceScreen::update_drive(App& app, double dt) {
     // with it on).
     bool own_race_pad = !app.input().race_uses_menu_pad(0);
     if (replaying_ || demo_replay() || race_preview_) {
-        // Replays and the Preview: GT3's replay pad (screen_race_replay.cpp, presentation §G3).
-        replay_pad(m);
+        const bool can_scrub = scrub_allowed();
+        const bool held = can_scrub && update_replay_scrub(app, m, dt);
+        if (photo_) return; // (R3 on a paused replay: Photo mode)
+        // Replays and the Preview: GT3's replay pad (screen_race_replay.cpp, presentation §G3); while scrubbing, view mode
+        // 1's L1 / R1 cuts are the scrub's jumps.
+        if (!held || view_settings().mode != 1) replay_pad(m);
         camera_.set_look_back(false);
         camera_.set_look(0, 0);
+        if (held) {
+            // The replay held (paused, or a seek running): the camera's switches and aim still answer.
+            render_state_ = vehicle_->state();
+            if (field_ && field_->has_second()) render_state2_ = field_->second_state();
+            if (scrubber_.seek().active()) { // (the frames a seek passes through: the camera on them, not trailing behind)
+                camera_.snap(render_state_);
+                if (field_ && field_->has_second()) camera2_.snap(render_state2_);
+            }
+            director_.set_view_mode(view_settings().mode);
+            update_race_camera(pad, dt);
+            update_shot_filter();
+            return;
+        }
     } else {
         app.note_driving(); // (mouse steering: the cursor kept in view and in the window)
         if (rpressed(PadButton::R1)) next_view(camera_, 0);
@@ -702,10 +719,15 @@ void RaceScreen::update_drive(App& app, double dt) {
     if (last_counter_) frame_ms_ = double(now - last_counter_) * 1000.0 / double(SDL_GetPerformanceFrequency());
     last_counter_ = now;
 
-    int n = step_.advance(dt);
+    const double sim_dt = scrub_allowed() ? dt * scrubber_.transport().speed() : dt;
+    const int max_ticks = scrub_allowed() && scrubber_.transport().speed() > 1.0 ? std::max(8, int(std::ceil(8.0 * scrubber_.transport().speed()))) : 8;
+    int n = step_.advance(sim_dt, max_ticks);
     if (online_) n = online_ticks(n);
     Uint64 h_t0 = SDL_GetTicksNS();
-    for (int i = 0; i < n; ++i) tick(app, pad), record_photo_history();
+    for (int i = 0; i < n; ++i) {
+        tick(app, pad), record_photo_history();
+        if (keyframes_.should_capture(replay_frame()) && scrub_possible() && !export_) capture_replay_keyframe();
+    }
     hitch::ticks = n, hitch::ticks_ms = double(SDL_GetTicksNS() - h_t0) / 1e6;
     hitch::smoke = int(smoke_.live()), hitch::x = render_state_.position.x, hitch::z = render_state_.position.z;
     hitch::race_t = float(race_time_);
@@ -797,9 +819,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     // The replay director's view mode (presentation §G2): REPLAY OPTIONS', or the attract
     // demo's pick; mode 1 cuts on its own timer.
     director_.set_view_mode(view_settings().mode);
-    if (replaying_ || attract_) update_replay_focus(dt); // the followed car (TARGET), the pad's views and cuts
-    update_camera_manager(dt);                           // the music's cut requests, view mode 1's cuts
-    update_race_camera(pad, dt);
+    const double cam_dt = scrub_allowed() ? sim_dt : dt;
+    if (replaying_ || attract_) update_replay_focus(cam_dt); // the followed car (TARGET), the pad's views and cuts
+    update_camera_manager(cam_dt);                           // the music's cut requests, view mode 1's cuts
+    update_race_camera(pad, cam_dt);
     if (director_.take_aim_cut()) aim_left_ = aim_total_ = 0; // a new shot ends the aim's move (presentation §G4e)
     update_shot_filter();
     if (const float d = director_.take_dissolve(); d > 0) start_dissolve(d); // a course record's own
@@ -807,8 +830,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     // (A car the computer drives sends nothing, physics §1.2; nor an online race while its window is away, focus_quiet_.)
     bool feel = rumble_on_ && !replaying_ && !demo_ && !race_preview_ && !focus_quiet_;
     app.input().set_rumble(0, feel ? rumble_.rumble(app.input().gt3_rumble(0), app.input().dualsense(0)) : PadRumble{});
-    update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
-    update_course_ambience(app);
+    if (!scrub_muted_) {
+        update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
+        update_course_ambience(app);
+    }
     // Controller force feedback (triggers, wheels) while someone is driving.
     if (!replaying_ && !demo_ && !race_preview_ && !focus_quiet_) {
         if (!finished_ && (rumble_on_ || wheel_force_on_))

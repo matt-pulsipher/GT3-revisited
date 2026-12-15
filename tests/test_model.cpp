@@ -203,6 +203,105 @@ TEST(gtm1_car_morph_draws_synthetic) {
     CHECK(m.meshes.size() == 2 && x1(m.meshes[0]) == 1 && none.empty());
 }
 
+// Weighted reflection over a write-masked glass pass (`frame_alpha_reflection == false`, OpenGL ES):
+// a corner grazing an adjoining horizontal reflection panel (like the RX-8 LM's windshield meeting
+// the dashboard) must not turn alternate strip triangles full-alpha, while a genuine parallel
+// reflection shell 5 mm behind still takes full alpha (as on the Celica GT-FOUR's rear glass).
+TEST(gtm1_weighted_reflection_shell_ignores_adjoining_seam) {
+    auto quad_pkt = [](const float pos[4][3], bool env, u8 alpha) {
+        Bytes b;
+        put32(b, 0x6801C0C0); // UNPACK V3-32 num=1 @0xC0 (GIF tag: NLOOP 4, PRE, PRIM 0x7C ABE=1)
+        put32(b, 0x00008004), put32(b, 0x303E4000), put32(b, 0x00001412);
+        put32(b, 0x6804C000); // positions
+        for (int i = 0; i < 4; ++i) putf(b, pos[i][0]), putf(b, pos[i][1]), putf(b, pos[i][2]);
+        put32(b, 0x6202C040); // S-8 num=2 @0x40: 1 strip of 4 verts
+        b.push_back(1), b.push_back(6);
+        pad4(b);
+        put32(b, 0x6E04C080); // V4-8 @0x80: vertex colours
+        for (int i = 0; i < 4; ++i) {
+            const u8 rgb = env ? 0x40 : 0x80;
+            b.push_back(rgb), b.push_back(rgb), b.push_back(rgb), b.push_back(alpha);
+        }
+        if (env) {
+            put32(b, 0x7804C040); // masked V3-32 @0x40: env normals
+            for (int i = 0; i < 4; ++i) putf(b, 0), putf(b, 1), putf(b, 0);
+        }
+        while (b.size() % 16) put32(b, 0);
+        return b;
+    };
+    // 0: horizontal cowl reflection at y=0.74 (z=-0.95..-0.70)
+    const float cowl[4][3] = {{-0.5f, 0.74f, -0.95f}, {0.5f, 0.74f, -0.95f}, {-0.5f, 0.74f, -0.70f}, {0.5f, 0.74f, -0.70f}};
+    // 1/2: sloped windshield meeting the cowl along its lower edge (tri 0 has 2 bottom verts, tri 1 has 2 top verts)
+    const float ws[4][3] = {{-0.4f, 0.96f, -0.45f}, {-0.4f, 0.69f, -0.91f}, {0.4f, 0.69f, -0.91f}, {0.4f, 0.96f, -0.45f}};
+    // 3: outer parallel reflection shell at z=1.50; 4/5: inner glass + reflection 5 mm inside (z=1.495)
+    const float outer[4][3] = {{-0.4f, 0.70f, 1.50f}, {0.4f, 0.70f, 1.50f}, {-0.4f, 1.00f, 1.50f}, {0.4f, 1.00f, 1.50f}};
+    const float inner[4][3] = {{-0.4f, 0.70f, 1.495f}, {0.4f, 0.70f, 1.495f}, {-0.4f, 1.00f, 1.495f}, {0.4f, 1.00f, 1.495f}};
+    const std::vector<std::pair<Bytes, u8>> chunks = {
+        {quad_pkt(cowl, true, 0x80), 2},
+        {quad_pkt(ws, false, 0x6E), 0},
+        {quad_pkt(ws, true, 0x80), 2},
+        {quad_pkt(outer, true, 0x80), 2},
+        {quad_pkt(inner, false, 0x6E), 0},
+        {quad_pkt(inner, true, 0x80), 2},
+    };
+    const Bytes prog = {
+        0x20, 0x58, 0x00, 0x04, 0, // ALPHA 0x58, draw cowl reflection (chunk 0)
+        0x20, 0x44, 0x00, 0x24, 0x00, 0x00, 0x00, 0xFF, 0x04, 1, // FBMSK alpha-masked, draw windshield glass (chunk 1)
+        0x20, 0x58, 0x00, 0x24, 0x00, 0x00, 0x00, 0x00, 0x04, 2, // draw windshield reflection (chunk 2)
+        0x04, 3, // draw outer parallel reflection shell (chunk 3)
+        0x20, 0x44, 0x00, 0x24, 0x00, 0x00, 0x00, 0xFF, 0x04, 4, // FBMSK alpha-masked, draw inner shell glass (chunk 4)
+        0x20, 0x58, 0x00, 0x24, 0x00, 0x00, 0x00, 0x00, 0x04, 5, // draw inner shell reflection (chunk 5)
+        0x00,
+    };
+    Bytes g(0x40, 0);
+    std::memcpy(g.data(), "GTM1", 4);
+    auto set32 = [&](size_t o, u32 v) { for (int i = 0; i < 4; ++i) g[o + i] = u8(v >> (8 * i)); };
+    g[0x10] = 1, g[0x12] = u8(chunks.size());
+    set32(0x20, 0x40);
+    set32(0x24, 0x44);
+    g.resize(0x44 + 4 * chunks.size(), 0);
+    while (g.size() % 16) g.push_back(0);
+    set32(0x40, u32(g.size()));
+    g.insert(g.end(), prog.begin(), prog.end());
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        while (g.size() % 16) g.push_back(0);
+        set32(0x44 + 4 * i, u32(g.size()));
+        Bytes h(0x20, 0);
+        h[8] = chunks[i].second, h[10] = 1, h[12] = 4, h[14] = 2;
+        h[16] = 0x20, h[20] = u8(chunks[i].first.size() / 16);
+        g.insert(g.end(), h.begin(), h.end());
+        g.insert(g.end(), chunks[i].first.begin(), chunks[i].first.end());
+    }
+    gtm1::Options o;
+    o.weighted_reflection = true;
+    o.frame_alpha_reflection = false;
+    const scene::Model m = gtm1::decode_gtm1(g, o);
+    CHECK(m.meshes.size() == 1);
+    const scene::Mesh& mesh = m.meshes[0];
+    int ws_tris = 0, shell_tris = 0;
+    for (const scene::Primitive& p : mesh.primitives) {
+        if (!(p.flags & scene::kEnvironmentMap)) continue;
+        for (u32 i = p.first_index; i + 2 < p.first_index + p.index_count; i += 3) {
+            const float my = (mesh.vertices[mesh.indices[i]].pos[1] + mesh.vertices[mesh.indices[i + 1]].pos[1] +
+                              mesh.vertices[mesh.indices[i + 2]].pos[1]) / 3.0f;
+            const float mz = (mesh.vertices[mesh.indices[i]].pos[2] + mesh.vertices[mesh.indices[i + 1]].pos[2] +
+                              mesh.vertices[mesh.indices[i + 2]].pos[2]) / 3.0f;
+            const u32 a0 = mesh.vertices[mesh.indices[i]].color >> 24;
+            const u32 a1 = mesh.vertices[mesh.indices[i + 1]].color >> 24;
+            const u32 a2 = mesh.vertices[mesh.indices[i + 2]].color >> 24;
+            if (mz < -0.5f && my > 0.75f) { // sloped windshield reflection: uniform glass alpha (219), never 255
+                ++ws_tris;
+                CHECK(a0 == 219 && a1 == 219 && a2 == 219);
+            } else if (mz > 1.49f && mz < 1.498f) { // inner parallel shell: full alpha (255) from outer shell
+                ++shell_tris;
+                CHECK(a0 == 255 && a1 == 255 && a2 == 255);
+            }
+        }
+    }
+    CHECK(ws_tris == 2);
+    CHECK(shell_tris == 2);
+}
+
 TEST(gtm1_animated_nodes_synthetic) {
     Bytes data = make_animated_gtm1();
     gtm1::Gtm1 g = gtm1::Gtm1::parse(data);
@@ -936,6 +1035,15 @@ TEST(inside_uvs_clamp_their_axis) {
     CHECK((region(within) == std::array<float, 4>{0, 0, 0, 0}));
     CHECK((region(off_edge) == std::array<float, 4>{0, 0, 0, 0}));
     CHECK((region(whole) == std::array<float, 4>{0, 0, 0, 0}));
+    // An edge within a float step of the texture's border is stored exactly on it (0 or 1), where
+    // region_uv never insets: 5e-5 inside the left edge, 5e-5 past or inside the bottom one.
+    scene::Mesh slack;
+    std::swap(mesh, slack);
+    const size_t near_border = prim({{5e-5f, 0}, {0.75f, 0}, {0.75f, 1.00005f}});
+    const size_t near_inside = prim({{5e-5f, 0.5f}, {0.75f, 0.5f}, {0.75f, 0.99995f}}); // lower half
+    gtm1::mark_inside_uvs(mesh, nullptr, &textures);
+    CHECK((region(near_border) == std::array<float, 4>{0, 0, 0.75f, 0}));
+    CHECK((region(near_inside) == std::array<float, 4>{0, 0.5f, 0.75f, 1}));
 }
 
 // Midfield's pines share a repeating texture with other pictures and start their UVs 1.5 texels

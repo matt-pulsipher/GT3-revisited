@@ -37,6 +37,7 @@ OUT = HERE / "generated"
 # sample masks); model_frag_half draws into half of each pixel's samples (DrawItem::half_samples, the ghost car).
 SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert", ["CLIPPED"], []),
            ("model_frag", "model.frag", [], []), ("model_frag_plain", "model.frag", ["PLAIN"], []),
+           ("model_frag_opaque", "model.frag", ["PLAIN", "NO_DISCARD"], []),
            ("model_frag_filter", "model.frag", ["PLAIN", "GS_FILTER"], []),
            ("model_frag_resample", "model.frag", ["RESAMPLE"], []),
            ("model_frag_fx", "model.frag", ["FX"], []),

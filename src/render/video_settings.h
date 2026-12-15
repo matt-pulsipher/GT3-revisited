@@ -6,6 +6,7 @@
 // last one.
 
 #include "base/config.h"
+#include "render/car_reflections.h"
 #include "render/detail_budget.h"
 
 #include <string>
@@ -21,6 +22,9 @@ std::string describe_video_settings(const IniDocument& config, bool mobile);
 // [video] car_detail as the game reads it: the value, else the earlier key full_car_detail (on: full, off: original), else
 // default_car_detail.
 CarDetail car_detail_setting(const IniDocument& config, bool mobile);
+// [video] car_reflection_method = auto | pixel | triangle (default auto; an unknown word: auto): how the cars' reflections
+// are weighted (render/car_reflections.h).
+CarReflections car_reflections_setting(const IniDocument& config);
 // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
 bool texture_compression_setting(const IniDocument& config);
 // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.

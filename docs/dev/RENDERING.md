@@ -68,10 +68,13 @@ renderer then composites the view as an ordinary texture
 - Photo mode's motion blur (ours; RACE.md "Pause"): `DrawOptions::accumulate` = Add lays the
   finished picture over a running mean at 1 / k (the k-th since `View3D::reset_accumulation`;
   `encode_resample` into a target-sized texture of `GpuContext::accum_format`: RGBA16F where the
-  device renders to it, the colour format otherwise, and on OpenGL ES only with
+  device renders to it, the color format otherwise, and on OpenGL ES only with
   `EXT_color_buffer_half_float` or `EXT_color_buffer_float`), then copies the mean into the
   picture that is shown. Show copies the kept mean again without drawing the scene (a new size
   starts a new mean). The mean is never cycled; its passes are single-sample, without depth.
+  In an RGBA16F target the mean is kept in linear light: each picture is decoded from the sRGB
+  curve as it joins and the mean encoded again as it is shown (`View3D::accum_linear`); an 8-bit
+  target averages the encoded values.
 
 **SDL version:** this needs SDL ≥ 3.4 (`SDL_CreateGPURenderer`, wrapping GPU
 textures). The code compiles against 3.2 (guarded by
@@ -112,6 +115,7 @@ game with a message.
 | `show_fps` | | off | `on` (Settings → Display → FPS counter): the frames drawn per second, averaged over about half a second, at the top left of the window over everything; on our own screens (`Screen::adaptive_ui`), whose header runs along the top, at the bottom right (`App::draw_fps`). In the safe area on phones, on the virtual screen in VR |
 | `car_detail` | | full (desktop), high (Android, iOS) | Settings → Display → Car detail in races (`App::car_detail`, `render::car_detail_setting`; without it, an earlier `full_car_detail = on` reads as full, `off` as original): `original` the LODs by size on screen (`race::car_lod`); `high` LOD 0 for more cars than GT3's rule gives it while the frame rate holds ([Automatic car detail](#automatic-car-detail)); `full` every car at LOD 0 in every view, the mirrors and the wet road's reflection too. On a Galaxy A15 (Trial Mountain, 6 cars) every car at LOD 0 drew 32% more triangles and 25% more draw calls: +1.4 ms a frame at a fixed 70% scale with `gpusync=1` (+0.7 ms of it CPU) |
 | `showroom_wheels` | | on (desktop), off (Android, iOS) | Settings → Display → Showroom wheels in races: race cars' LOD 0 wheels are the menus' (`menu/cars` rim and 256x128 tyre texture, a fitted wheel's `menu/wheel/<label>`, 30-segment tyres; `CarModelOptions::showroom_car`, `App::showroom_wheels`); a spinning rim is blurred by turned copies of itself (`DrawItem::spin_turn`, [RACE](RACE.md)); off: GT3's race wheels. About 5,200 more triangles a car at LOD 0 (median rim 1,413 triangles against 112), more while the rims spin (a six-car grid at Trial Mountain, 2560x1440: 96K to 400K triangles, about 0.4 ms of GPU and 0.3 ms of CPU a frame on an M4 Pro), and each car reads its `menu/cars` file when the race loads |
+| `car_reflection_method` | | auto | Settings → Display → Car reflection method (`App::car_reflections`, `render::car_reflections_setting`, render/car_reflections.h): how the cars' reflection passes are weighted by the frame alpha the passes under them wrote. `pixel`: per pixel (`CarModelOptions::frame_alpha_reflection`), the full 0x80 in a stencil bit (`PipelineKey::stencil`); the GPU context is created with a depth-stencil format (`GpuOptions::stencil`, D32S8 or D24S8; not on OpenGL ES, where it is drawn per triangle). `triangle`: the decoder's per-triangle estimate (`gtm1::Options::weighted_reflection` alone), no stencil. `auto`: pixel on computers, triangle on phones and tablets. Per pixel cost about 0.1 to 0.5 ms of GPU time a frame on an M1 Max. Cars take it as they load (a race's as it starts, the GT mode menus' cars as they are next shown); the stencil is chosen at the start, so pixel from a start without one shows "after a restart" |
 | `sharp_menu_models` | | on | Settings → Display → Sharp cars and prizes in menus: the menus' 3D models at the screen's resolution over the 640 x 448 art (`menu::MenuCanvas`, `App::menu_model_size`); off: drawn into the page like the art. Phones and tablets keep models with depth of field (license cards, trophies) in the page: their passes at screen resolution take a whole frame |
 | `heat_haze` | | off | `on` (Settings → Display → Heat haze in replays): the replays' heat haze lenses (`race::HeatHaze`, `DrawOptions::haze`; [RACE](RACE.md#passes-after-the-3d-picture)). Off by default: in a sharp picture the lenses, sliding across panning shots and jumping where they wrap, read as jitter rather than GT3's soft shimmer |
 | `replay_vignette` | | on | `off` (Settings → Display → Vignette in replays): no replay vignette (`RaceScreen::add_screen_passes`, `DrawOptions::vignette`; [RACE](RACE.md#passes-after-the-3d-picture)) |
@@ -292,7 +296,7 @@ There is one shader pair. Per-primitive state comes from
 | `DrawOptions::quantize_rgb5` | every fragment stored at 5 bits per channel (c8 >> 3 << 3): set while the race renders GT3's reflection map (a PSMCT16 frame buffer) into the cube, so the reflection lookup filters between quantised texels as the GS does |
 | `kMultiplyDest` | GS ALPHA 0x89 (Cd·As): destination × fragment alpha (prize cup rims) |
 | `kClampU` / `kClampV` | every UV of the primitive lies inside its texture on that axis (within a float step; `gtm1::mark_inside_uvs`, on every GTM1 model): sampled clamped there, so filtering never takes in the texture's far side (Midfield's pines, the Astra Touring Car's mirrored grille halves) |
-| `Primitive::uv_region` | the primitive stops on a texel edge inside its texture beside different texels (a picture packed beside another: Trial Mountain's GRAN TURISMO billboards end at texel 192 of 256): `region_uv` in `model.frag` keeps the sample inside the UVs' box by the filter's reach along each axis: half a texel of the mip level it reads (with anisotropy, picked from max(minor axis, major axis / taps) as the Vulkan spec does; `no_mips` textures: the base level) plus, with anisotropic taps, half the footprint's major axis along that axis only (`GpuContext::sampler_anisotropy` tells it the taps). Only such primitives carry one, as a fragment uniform: a face ending inside a continuous picture gets none, so draws keep merging |
+| `Primitive::uv_region` | the primitive stops on a texel edge inside its texture beside different texels (a picture packed beside another: Trial Mountain's GRAN TURISMO billboards end at texel 192 of 256): `region_uv` in `model.frag` keeps the sample inside the UVs' box on interior edges (edges on the texture border 0 or 1 get no inset, since the sampler clamps there) by the filter's reach along each axis: half a texel of the mip level it reads (with anisotropy, picked from max(minor axis, major axis / taps) as the Vulkan spec does; `no_mips` textures: the base level) plus, with anisotropic taps, half the tap spread `(1 - 1 / ceil(taps))` along the major axis only (`GpuContext::sampler_anisotropy` tells it the taps). Sampling uses `textureGrad` with the unclamped screen-space derivatives so clamping near an edge does not zero the gradient and drop to the base mip level. Only such primitives carry one, as a fragment uniform: a face ending inside a continuous picture gets none, so draws keep merging |
 | textured `kEnvironmentMap` with `DrawItem::sphere_map` | prize scenes: the model's own sphere map, UVs from the reflected view vector in view space (GT3's reflection kernel), vertex colour × the reflection rows |
 | `DrawItem::frame_alpha` (race course scenery) | the PS2's frame-buffer alpha: every pass writes its fragment alpha unblended (`AlphaWrite::Write`; `kKeepAlpha` = FBMSK 0xFF000000 keeps it), `kAlphaOnly` passes (FBMSK 0x00FFFFFF shadow masks) write only the alpha, and the road sheen is added as Cs·Ad (`BlendMode::DestAlphaAdd`, GS ALPHA 0x58). `kAlphaOnly` primitives of other items are not drawn |
 | `kDestAlphaTest` (car reflection passes) | GS TEST.DATE with DATM 0: drawn only where the frame alpha < 0x80. The fragment is discarded where its weight (texel × vertex alpha) reaches 0x80 (`output_mode.w`); the 0x80 an earlier reflection pass leaves is the decoder's part (it drops the triangles the pass repeats). See docs/formats/car_model.md |
@@ -304,6 +308,17 @@ in SDL_GPU's top-row-first order. OpenGL's usual face table (up -Y for the side
 faces) assumes bottom-up rows; used here it turned every face half a turn, so
 surfaces facing down reflected the sky and those facing up the black below the
 horizon.
+
+The faces are drawn with one sample whatever the MSAA setting, straight into the cube's
+layers (no resolve or copy), and the meshes are placed and distance-culled once for all
+six. `View3D::draw_to` with `one_sample` draws a picture the same way. In a multisampled
+view those passes take their own one-sample pipelines (`PipelineKey::offscreen` 5); the
+frame alpha's stencil works there as in the view's own passes, only `DrawItem::half_samples`
+(sample masks) is left out.
+
+Opaque plain passes that cannot discard (no alpha test, fade or far-plane or guard-band
+clipping: `PipelineKey::no_discard`) use `model.frag`'s `NO_DISCARD` variant, which has no
+`discard` at all, so tile GPUs keep their early depth test for them.
 
 Alpha is otherwise never written to the colour target (write mask RGB): the
 3D view stays opaque when composited and in screenshots. When a
