@@ -99,11 +99,12 @@ TEST(flight_recorder_concurrent_writers_and_lockfree_reader) {
     }
 
     size_t dumps = 0;
+    // At least one dump, even when the writers finish before the reader starts.
     std::thread reader([&] {
-        while (!stop.load(std::memory_order_relaxed)) {
+        do {
             fr.dump_crash([](const char* line, void*) { CHECK(line != nullptr && line[0] != '\0'); });
             ++dumps;
-        }
+        } while (!stop.load(std::memory_order_relaxed));
     });
 
     for (std::thread& t : writers) t.join();
