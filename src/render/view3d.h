@@ -519,9 +519,10 @@ public:
                  const std::vector<DrawItem>& items, const DrawOptions& options,
                  SDL_GPUCommandBuffer* batch_cmd = nullptr, bool one_sample = false);
 
-    // Two-pass separable Gaussian blur: `src` (`sw` x `sh`) -> `tmp` (`dw` x `dh`) -> `dst` (`dw` x `dh`),
-    // `taps` across then down with spread `sigma` (in taps). Single-sample targets, no depth. Records into
-    // `batch_cmd` when given, else acquires and submits a command buffer.
+    // Separable Gaussian blur: when `sw != dw || sh != dh`, box-downsamples `src` (`sw` x `sh`) into `dst` (`dw` x `dh`)
+    // first so every source pixel is covered, then runs horizontal (`-> tmp`) and vertical (`-> dst`) `taps`-wide Gaussian
+    // passes with spread `sigma` (in taps). Single-sample targets, no depth. Records into `batch_cmd` when given, else
+    // acquires and submits a command buffer.
     bool blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, SDL_GPUTexture* dst, int dw, int dh,
                  int taps, float sigma, SDL_GPUCommandBuffer* batch_cmd = nullptr);
 

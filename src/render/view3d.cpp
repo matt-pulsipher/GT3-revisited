@@ -1969,17 +1969,18 @@ bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, con
     dt.clear_depth = kFarDepth;
     dt.load_op = SDL_GPU_LOADOP_CLEAR;
     dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
-    dt.stencil_load_op = !one_sample && ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE;
-    dt.stencil_store_op = !one_sample && ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
+    const bool strip_stencil = one_sample && ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
+    dt.stencil_load_op = !strip_stencil && ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE;
+    dt.stencil_store_op = !strip_stencil && ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
     dt.cycle = true;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     const SDL_GPUViewport vp{0, 0, float(w), float(h), 0, 1};
     const SDL_Rect sc_rect{0, 0, w, h};
     SDL_SetGPUViewport(pass, &vp);
     SDL_SetGPUScissor(pass, &sc_rect);
-    if (!one_sample && ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
+    if (!strip_stencil && ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     frame_alpha_written_ = false;
-    one_sample_pass_ = one_sample && ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
+    one_sample_pass_ = strip_stencil;
     encode(cmd, pass, view, proj, eye, items, opt, Items::Early);
     const DrawStats early = stats_;
     encode(cmd, pass, view, proj, eye, items, opt, Items::Late);
@@ -1998,10 +1999,34 @@ bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, S
     const float n = float(std::clamp(taps, 1, 15));
     const SDL_GPUViewport vp{0, 0, float(dw), float(dh), 0, 1};
     const SDL_Rect sc{0, 0, dw, dh};
+    SDL_GPUTexture* h_src = src;
+    // When downsampling (e.g. 1080p/4K or 640x480 -> 320x224), run a bilinear box downsample into `dst` first
+    // so every source pixel is covered without skipping rows/columns before the separable blur passes.
+    if (sw != dw || sh != dh) {
+        const int nx = std::clamp(int(std::ceil(float(sw) / float(dw) * 0.5f)), 1, 8);
+        const int ny = std::clamp(int(std::ceil(float(sh) / float(dh) * 0.5f)), 1, 8);
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = dst;
+        ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.cycle = true;
+        SDL_GPURenderPass* gp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_SetGPUViewport(gp, &vp);
+        SDL_SetGPUScissor(gp, &sc);
+        Resample r;
+        r.clamp[0] = 0.5f / float(sw), r.clamp[1] = 0.5f / float(sh);
+        r.clamp[2] = (float(sw) - 0.5f) / float(sw), r.clamp[3] = (float(sh) - 0.5f) / float(sh);
+        r.taps[0] = float(nx), r.taps[1] = float(ny);
+        r.step[0] = 1.0f / float(dw * nx), r.step[1] = 1.0f / float(dh * ny);
+        r.sigma[0] = r.sigma[1] = 0.0f; // box mean
+        encode_resample(cmd, gp, src, r, 1.0f, 0.0f, true);
+        SDL_EndGPURenderPass(gp);
+        h_src = dst;
+    }
+    const float fw = float(dw), fh = float(dh);
     for (int pass_idx = 0; pass_idx < 2; ++pass_idx) {
-        SDL_GPUTexture* from = pass_idx == 0 ? src : tmp;
+        SDL_GPUTexture* from = pass_idx == 0 ? h_src : tmp;
         SDL_GPUTexture* to = pass_idx == 0 ? tmp : dst;
-        const float fw = float(pass_idx == 0 ? sw : dw), fh = float(pass_idx == 0 ? sh : dh);
         SDL_GPUColorTargetInfo ct{};
         ct.texture = to;
         ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -2015,8 +2040,8 @@ bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, S
         r.clamp[2] = (fw - 0.5f) / fw, r.clamp[3] = (fh - 0.5f) / fh;
         r.taps[0] = pass_idx == 0 ? n : 1.0f;
         r.taps[1] = pass_idx == 0 ? 1.0f : n;
-        r.step[0] = pass_idx == 0 ? 1.0f / float(dw) : 0.0f;
-        r.step[1] = pass_idx == 0 ? 0.0f : 1.0f / float(dh);
+        r.step[0] = pass_idx == 0 ? 1.0f / fw : 0.0f;
+        r.step[1] = pass_idx == 0 ? 0.0f : 1.0f / fh;
         r.sigma[0] = pass_idx == 0 ? sigma : 0.0f;
         r.sigma[1] = pass_idx == 0 ? 0.0f : sigma;
         encode_resample(cmd, gp, from, r, 1.0f, 0.0f, true);
@@ -2087,10 +2112,20 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         return w + radius < far;
     };
     if (preplaced) {
+        const DrawItem* far_item = nullptr;
+        bool far_culled = false;
         for (const PrePlaced& pp : *preplaced) {
             const DrawItem& item = *pp.item;
-            if (!item.background && !item.helper && opt.frustum_cull &&
-                sphere_outside_frustum(planes, pp.center, pp.radius)) {
+            if (&item != far_item) {
+                far_item = &item;
+                far_culled = reaches_past_far(item, opt, view, eye);
+            }
+            if (far_culled) {
+                ++stats_.meshes_culled;
+                continue;
+            }
+            const Placed m{pp.world, pp.center, pp.radius, pp.dist, pp.scale};
+            if (culled(item, m, opt, planes, view)) {
                 ++stats_.meshes_culled;
                 continue;
             }
@@ -3246,7 +3281,8 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
     // face only - cycling undefines the whole cube. A partial refresh keeps the other faces.
     bool cycle = (faces & 0x3Fu) == 0x3Fu;
     bool first = true;
-    one_sample_pass_ = ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
+    const bool strip_stencil = ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
+    one_sample_pass_ = strip_stencil;
     for (int f = 0; f < 6; ++f) {
         if (!(faces & (1u << f))) continue;
         SDL_GPUColorTargetInfo ct{};
@@ -3261,11 +3297,12 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         dt.clear_depth = kFarDepth;
         dt.load_op = SDL_GPU_LOADOP_CLEAR;
         dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
-        dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-        dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+        dt.stencil_load_op = !strip_stencil && ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE;
+        dt.stencil_store_op = !strip_stencil && ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
         dt.cycle = first;
         cycle = first = false;
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+        if (!strip_stencil && ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
         encode(cmd, pass, look_at(pos, pos + kDir[f], kUp[f]), proj, pos, items, o, Items::All, &cube_placed_);
         SDL_EndGPURenderPass(pass);
     }
