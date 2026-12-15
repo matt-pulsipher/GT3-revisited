@@ -308,6 +308,17 @@ faces) assumes bottom-up rows; used here it turned every face half a turn, so
 surfaces facing down reflected the sky and those facing up the black below the
 horizon.
 
+The faces are drawn with one sample whatever the MSAA setting, straight into the cube's
+layers (no resolve or copy), and the meshes are placed and distance-culled once for all
+six. `View3D::draw_to` with `one_sample` draws a picture the same way. In a multisampled
+view those passes take their own one-sample pipelines (`PipelineKey::offscreen` 5); the
+frame alpha's stencil works there as in the view's own passes, only `DrawItem::half_samples`
+(sample masks) is left out.
+
+Opaque plain passes that cannot discard (no alpha test, fade or far-plane or guard-band
+clipping: `PipelineKey::no_discard`) use `model.frag`'s `NO_DISCARD` variant, which has no
+`discard` at all, so tile GPUs keep their early depth test for them.
+
 Alpha is otherwise never written to the colour target (write mask RGB): the
 3D view stays opaque when composited and in screenshots. When a
 `frame_alpha` item wrote it, the view is composited with a colour-only blend

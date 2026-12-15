@@ -443,9 +443,11 @@ void shade() {
         o_color = c;
         return;
     }
+#ifndef NO_DISCARD
     // Alpha test: discard alpha <= x; x >= 2: the inverse (keep only alpha <= x - 2), the
     // second half of a GS AFAIL = RGB_ONLY primitive.
     if (u.params.x >= 0.0 && (u.params.x < 2.0 ? c.a <= u.params.x : c.a > u.params.x - 2.0)) discard;
+#endif
 #ifdef PLAIN
     if (u.params.y < 0.5) c.rgb *= v_lit; // GT3's VU lighting, as below
 #else
@@ -473,6 +475,10 @@ void shade() {
         }
     }
 #endif
+#ifdef NO_DISCARD
+    c.rgb = gs_color(c.rgb);
+    if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
+#else
     if (u.picture.w > 0.5) {
         // The RGBA16F HDR target: the color unclamped, emissive car lamps lifted above 1.
         c.rgb = max(c.rgb, vec3(0.0));
@@ -505,6 +511,7 @@ void shade() {
         c.rgb = gs_color(c.rgb);
         if (u.fog_color.w > 0.0) c.rgb = gs_fog(c.rgb, u.fog_color.rgb, fog_amount());
     }
+#endif
     o_color = c * u.tint;
     if (u.grade2.w > 0.5) o_color.a = 1.0;
 }
@@ -536,6 +543,7 @@ void spin_copy_samples() {
 }
 #endif
 
+#ifndef NO_DISCARD
 // DrawItem::fade: a pixel is drawn when its 4 x 4 ordered-dither threshold lies below the share; with
 // DrawItem::fade_leaving (the share negative here) when it lies at or above 1 - the share, the pixels the
 // other share leaves, so a node fading out and one fading in at the same time cover every pixel between them.
@@ -546,6 +554,7 @@ bool faded_out() {
     float t = (kDither[p.y * 4 + p.x] + 0.5) / 16.0;
     return u.wheel_blur.z > 0.0 ? t >= u.wheel_blur.z : t < 1.0 + u.wheel_blur.z;
 }
+#endif
 
 #ifdef RESAMPLE
 // The sRGB curve (IEC 61966-2-1), each way: the running mean's pictures into linear light and the mean back (params.z 1
@@ -572,7 +581,9 @@ void main() {
     // DrawItem::half_samples: the samples View3D chose (wheel_blur.w), depth test and writes on those alone.
     gl_SampleMask[0] = int(u.wheel_blur.w + 0.5);
 #endif
+#ifndef NO_DISCARD
     if (v_fog_w.y > 0.0 || faded_out()) discard;
+#endif
     v_color = u.output_mode.y > 0.5 ? v_color_in * gl_FragCoord.w : v_color_in;
     v_lit = v_lit_w * gl_FragCoord.w;
     v_fog = v_fog_w.x * gl_FragCoord.w;
