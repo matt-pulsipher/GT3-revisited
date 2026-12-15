@@ -177,9 +177,29 @@ pictures, so the flags say nothing about the layout.
 
 The detector agrees with the measured layout on every movie but Geneva's
 `ending_GTC` (5,708 frames): 682 of its frames are combed, the first at frame
-33, in an overlay layer laid over progressive footage; the detector finds no
-seam and shows it whole, with that combing. The Concept discs' `tvcm_GTCJP*`
-commercials and `opening_GT3UK` are field-split.
+33, in an overlay layer laid over progressive footage, each of whose two line
+sets is a picture of its own (the overlay's shapes stand in different places
+in the two). The Concept discs' `tvcm_GTCJP*` commercials and `opening_GT3UK`
+are field-split.
+
+**Combed frames of a progressive movie.** In a movie the detector finds
+progressive, a combed frame (`frame_combed()`: one of its 4x4 tiles has rows
+that alternate, weave ratio above 1.1, by 2 levels or more from one row to
+the next on average) is taken apart as a woven one (`unweave_fields()`, then
+`deinterlace_fields()` keeping what does not comb, below), and so are the
+frame before it (a passage's first frame may comb too faintly to tell) and
+the 15 frames after the last combed one, so a passage does not change
+treatment from frame to frame where its combing dips. Every other frame is
+shown whole, as it is. The 2-level floor separates the two kinds of frames the
+ratio alone counts as combed: alternation of 0.5 to 1.8 levels in a fade, a
+nearly flat sky or the credits' lettering, the picture's own fine detail
+(every such frame of GT3's and Concept's endings and `menu_bg2`), from the
+woven overlay of `ending_GTC` (2 to 27 levels in 623 of its 682 combed
+frames). Played through the player and compared picture by picture with
+showing every frame whole, the movies of the US, Japanese and PAL GT3 discs
+and the three Concept discs are unchanged but `ending_GTC` (from frame 33)
+and passages of the Concept openings (`opening`, `opening_GTCJP`), whose
+woven parts (a glow, an outline) lose their combing.
 
 **Caller's layout and rate.** `MoviePlayer::set_field_layout()` takes the
 layout from the caller instead of the detector: `Stacked` (the halves are the

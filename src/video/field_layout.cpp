@@ -25,7 +25,8 @@ double seam_ratio(const Frame& f) {
     return seam / std::max(around, 0.5);
 }
 
-double weave_ratio(const Frame& f, int y0, int y1, int x0, int x1) {
+double weave_ratio(const Frame& f, int y0, int y1, int x0, int x1, double* step) {
+    if (step) *step = 0.0;
     y0 = std::max(y0, 0);
     y1 = std::min(y1, f.height);
     x0 = std::max(x0, 0);
@@ -44,6 +45,7 @@ double weave_ratio(const Frame& f, int y0, int y1, int x0, int x1) {
     const double n = double(y1 - y0 - 2) * (x1 - x0);
     near /= n;
     far /= n;
+    if (step) *step = near;
     if (near < 0.5 && far < 0.5) return 0.0;
     return near / std::max(far, 0.25);
 }
@@ -148,6 +150,26 @@ void deinterlace_planes(const std::vector<u8>& prev, const std::vector<u8>& cur,
 
 } // namespace
 
+double frame_weave(const Frame& f) {
+    double weave = 0;
+    for (int ty = 0; ty < 4; ++ty)
+        for (int tx = 0; tx < 4; ++tx)
+            weave = std::max(weave, weave_ratio(f, f.height * ty / 4, f.height * (ty + 1) / 4, f.width * tx / 4,
+                                                f.width * (tx + 1) / 4));
+    return weave;
+}
+
+bool frame_combed(const Frame& f) {
+    for (int ty = 0; ty < 4; ++ty)
+        for (int tx = 0; tx < 4; ++tx) {
+            double step = 0;
+            const double r = weave_ratio(f, f.height * ty / 4, f.height * (ty + 1) / 4, f.width * tx / 4,
+                                         f.width * (tx + 1) / 4, &step);
+            if (r > LayoutSurvey::kWeaveThreshold && step >= kCombStep) return true;
+        }
+    return false;
+}
+
 void LayoutSurvey::add(const Frame& f) {
     ++frames_;
     if (f.pts >= 0) {
@@ -155,12 +177,7 @@ void LayoutSurvey::add(const Frame& f) {
         last_pts_ = f.pts;
     }
     const double seam = seam_ratio(f);
-    // Combing: the frame in 4 x 4 tiles, the most combed one (one moving part of a still page).
-    double weave = 0;
-    for (int ty = 0; ty < 4; ++ty)
-        for (int tx = 0; tx < 4; ++tx)
-            weave = std::max(weave, weave_ratio(f, f.height * ty / 4, f.height * (ty + 1) / 4, f.width * tx / 4,
-                                                f.width * (tx + 1) / 4));
+    const double weave = frame_weave(f);
     if (seam == 0.0 && weave == 0.0) {
         ++flat_;
         return;

@@ -56,6 +56,7 @@ void MoviePlayer::begin(std::unique_ptr<Movie> movie, float volume, double start
     tex_left_split_ = texture_split(); // (still the earlier one's when the last movie put up no picture)
     field_split_ = layout_mode_ == FieldLayout::Stacked || layout_mode_ == FieldLayout::Woven;
     layout_ = FieldLayoutDetector();
+    weave_hold_ = 0;
     ready_.clear();
 
     if (info_.has_audio) {
@@ -194,9 +195,23 @@ Frame MoviePlayer::take_free() {
 
 void MoviePlayer::emit(const Frame& prev, const Frame& cur, const Frame& next, u64 t0) {
     Frame out = take_free();
-    if (field_split_ && can_deinterlace(cur))
+    bool woven_part = false;
+    if (!field_split_ && layout_mode_ == FieldLayout::Auto && can_deinterlace(cur)) {
+        // (The frame before a combed one too: a passage's first frame may comb too faintly to tell.)
+        if (frame_combed(cur) || (&next != &cur && frame_combed(next))) weave_hold_ = kWeaveHold + 1;
+        woven_part = weave_hold_ > 0;
+        if (weave_hold_ > 0) --weave_hold_;
+    }
+    if (field_split_ && can_deinterlace(cur)) {
         deinterlace_fields(prev.width > 0 ? prev : cur, cur, next, out, layout_mode_ == FieldLayout::Woven);
-    else out = cur;
+    } else if (woven_part) {
+        unweave_fields(prev.width > 0 ? prev : cur, weave_tmp_[0]);
+        unweave_fields(cur, weave_tmp_[1]);
+        unweave_fields(next, weave_tmp_[2]);
+        deinterlace_fields(weave_tmp_[0], weave_tmp_[1], weave_tmp_[2], out, true);
+    } else {
+        out = cur;
+    }
     double ms = double(SDL_GetTicksNS() - t0) / 1e6;
     double t = frame_time(out);
     std::lock_guard lock(mutex_);
@@ -258,11 +273,11 @@ void MoviePlayer::picture_rects(const SDL_FRect& display, SDL_FRect& src, SDL_FR
     float w = float(tex_w_), h = float(tex_h_);
     src = {0, 0, w, h};
     dst = display;
-    if (!texture_split() || tex_h_ < 4) return;
-    if (tex_stacked_) { // deinterlaced: a full picture per field, stacked
+    if (tex_stacked_ && tex_h_ >= 4) { // deinterlaced: a full picture per field, stacked
         src = {0, second_field() ? h / 2 : 0, w, h / 2};
         return;
     }
+    if (!texture_split() || tex_h_ < 4) return;
     // Not deinterlaced (field_layout.h's can_deinterlace): the field itself, line-doubled. First field (top half, even frame lines) for the first half of the frame
     // period, then the second field (bottom half, odd lines). Frame line Y of
     // field line k is 2k (+1 for the second field), so mapping frame row
@@ -277,7 +292,7 @@ void MoviePlayer::picture_rects(const SDL_FRect& display, SDL_FRect& src, SDL_FR
 }
 
 bool MoviePlayer::second_field() const {
-    if (!texture_split()) return false;
+    if (!texture_split() && !tex_stacked_) return false;
     // The second field's time, by the same early rule as the frames': with 29.97 fps at 60 Hz a
     // refresh that took a frame up to 2 ms early came 16.67 ms later just before its second
     // field, so for seconds at a time only first fields were shown.

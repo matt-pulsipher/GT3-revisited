@@ -140,6 +140,12 @@ private:
     std::atomic<bool> audio_done_{false};
     std::atomic<bool> field_split_{false};
     FieldLayoutDetector layout_; // worker thread
+    // Auto, a progressive movie: its combed frames (frame_combed), the frame before each and those
+    // up to kWeaveHold after the last one are taken apart as woven frames (unweave_fields,
+    // deinterlace_fields with keep_still_weave); the others are shown whole. Worker thread.
+    static constexpr int kWeaveHold = 15;
+    int weave_hold_ = 0;
+    Frame weave_tmp_[3];
     FieldLayout layout_mode_ = FieldLayout::Auto;
     double rate_override_ = 0;
     double start_seconds_ = 0;

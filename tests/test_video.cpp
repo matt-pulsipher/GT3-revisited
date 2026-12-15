@@ -1258,6 +1258,62 @@ TEST(video_concept_disc_field_layout) {
     }
 }
 
+// A progressive movie's combed frames: Tokyo-Geneva's ending (ending_GTC) lays an overlay of two
+// woven fields over its footage from frame 33; the player shows the frames before it whole and
+// takes that one apart into its two fields. car_gtc combs nowhere and stays whole.
+TEST(video_concept_disc_combed_frames) {
+    const std::vector<std::string> discs = test::concept_discs();
+    if (discs.empty()) SKIP("GT3R_DISC_CONCEPT not set");
+    SDL_Surface* surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    int checked = 0;
+    for (const std::string& path : discs) {
+        std::unique_ptr<Disc> d = Disc::open(path);
+        Volume& vol = d->volume();
+        for (const char* name : {"stream/ending_GTC.pss", "stream/car_gtc.pss"}) {
+            const Volume::Entry* e = vol.find(name);
+            if (!e) continue;
+            const bool ending = std::strcmp(name, "stream/ending_GTC.pss") == 0;
+            MoviePlayer p;
+            u64 now = 1'000'000'000;
+            p.set_time_source([&now] { return now; });
+            p.start(open_disc_movie(vol, *e));
+            const double fps = p.info().frame_rate;
+            const int frames = ending ? 40 : 1 << 20;
+            int whole_before = 0, split_before = 0, split_at = 0, seen_at = 0;
+            for (int k = 0;; ++k) {
+                const double t = 0.0008 + k / 60.0;
+                if (t * fps > frames) break;
+                now = 1'000'000'000 + u64(std::llround(t * 1e9));
+                p.wait_for_frame(2.0);
+                if (!p.update(r) && p.finished()) break;
+                if (!p.texture()) continue;
+                float th = 0;
+                SDL_GetTextureSize(p.texture(), nullptr, &th);
+                const bool split = int(th) == 2 * p.info().height;
+                const long picture = std::lround(p.picture_time() * fps);
+                if (picture < 33 || !ending) (split ? split_before : whole_before) += 1;
+                else if (picture == 33) ++seen_at, split_at += split;
+            }
+            CHECK(!p.field_split());
+            CHECK(whole_before > 0 && split_before == 0);
+            if (ending) CHECK(seen_at > 0 && split_at == seen_at);
+            if (split_before || (ending && split_at != seen_at))
+                std::printf("  %s %s: whole %d, split %d before; at frame 33 split %d of %d\n", path.c_str(), name, whole_before,
+                            split_before, split_at, seen_at);
+            ++checked;
+        }
+    }
+    CHECK(checked > 0);
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+}
+
 TEST(video_disc_all_headers) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -1533,6 +1589,16 @@ TEST(video_weave_ratio) {
     CHECK(weave_ratio(combed, 0, h) > LayoutSurvey::kWeaveThreshold);
     const Frame flat = make_frame(w, h, [](int, int) { return 90; }, [](int, int) { return 128; });
     CHECK(weave_ratio(flat, 0, h) == 0.0);
+
+    // frame_combed: one combed tile is enough; alternation of a few levels (a fade, a flat sky) is not.
+    CHECK(frame_combed(combed) && !frame_combed(progressive) && !frame_combed(flat));
+    const Frame corner = make_frame(
+        w, h, [](int x, int y) { return 30 + 5 * y + (x < w / 4 && y < h / 4 && (y & 1) ? 60 : 0); }, [](int, int) { return 128; });
+    CHECK(weave_ratio(corner, 0, h) < LayoutSurvey::kWeaveThreshold && frame_combed(corner));
+    const Frame faint = make_frame(w, h, [](int x, int y) { return 90 + ((y & 1) ? ((x / 8) & 1) * 3 : 0); }, [](int, int) { return 128; });
+    double step = 0;
+    CHECK(weave_ratio(faint, 0, h, 0, -1, &step) > LayoutSurvey::kWeaveThreshold && step < kCombStep);
+    CHECK(frame_weave(faint) > LayoutSurvey::kWeaveThreshold && !frame_combed(faint));
 
     LayoutSurvey survey;
     for (int i = 0; i < 4; ++i) survey.add(combed);

@@ -18,7 +18,8 @@ namespace gt3r::video {
 // (ending_long_full, ending_short_full, menu_bg2; <= 1.6% above 3). Concept
 // discs: the openings (opening.pss, opening_GTCJP.pss) and car_gtc /
 // status_gtc are progressive (<= 2.3% above 3); the rest are field-split but
-// Tokyo-Geneva's ending_GTC, woven in part (docs/dev/MOVIES.md, the layout survey).
+// Tokyo-Geneva's ending_GTC, woven in part (docs/dev/MOVIES.md, the layout survey;
+// MoviePlayer takes such frames apart).
 
 // Discontinuity at the half-height seam: the mean difference of the rows
 // across it divided by the mean difference of the neighbouring row pairs.
@@ -34,7 +35,8 @@ double seam_ratio(const Frame& f);
 // neighbouring rows from different moments, so they differ more than the rows of one field
 // (ratio above 1, combing); in a progressive picture, or a still one, neighbouring rows are the
 // closer (below 1). Columns [x0, x1) (all by default). Returns 0 for flat rows.
-double weave_ratio(const Frame& f, int y0, int y1, int x0 = 0, int x1 = -1);
+// `step`: where given, the mean difference of adjacent rows itself, in levels.
+double weave_ratio(const Frame& f, int y0, int y1, int x0 = 0, int x1 = -1, double* step = nullptr);
 
 // How alike the frame's halves are: the mean difference of row k and row k + h/2 (h the height),
 // divided by that of row k and row k + h/4. A field-split frame's halves are one picture's two
@@ -84,7 +86,8 @@ bool can_deinterlace(const Frame& f);
 
 // How a movie's frames hold its picture.
 enum class FieldLayout {
-    Auto,        // found from the pictures (FieldLayoutDetector): field-split or progressive
+    Auto,        // found from the pictures (FieldLayoutDetector): field-split or progressive, a
+                 // progressive movie's combed frames taken apart as woven ones (MoviePlayer)
     Stacked,     // field-split: the first field in the top half, the second in the bottom half
     Woven,       // the two fields interleaved: the first on the even lines, the second on the odd
     Progressive, // whole pictures, shown as they are
@@ -120,6 +123,18 @@ private:
     s64 last_pts_ = -1;
     std::map<s64, u32> steps_;
 };
+
+// How combed the frame's most combed part is: the largest weave_ratio of its 4 x 4 tiles (a
+// moving overlay or window in a still picture combs only there).
+double frame_weave(const Frame& f);
+// The frame holds two pictures woven together, in part at least: one of its 4 x 4 tiles has rows
+// that alternate (weave_ratio above LayoutSurvey::kWeaveThreshold) by kCombStep levels or more from
+// one row to the next on average. Fainter alternation, in a fade, a nearly flat sky or fine
+// lettering, is the size of the picture's own detail: in GT3's and Concept's progressive movies
+// such tiles step 0.5 to 1.8 levels, the woven overlay of Tokyo-Geneva's ending mostly 2 to 27
+// (docs/dev/MOVIES.md).
+constexpr double kCombStep = 2.0;
+bool frame_combed(const Frame& f);
 
 // A woven frame (first field on the even lines, second on the odd ones) as a field-split one,
 // for deinterlace_fields(). Luma and chroma lines alike: a 4:2:0 frame's chroma line k goes with

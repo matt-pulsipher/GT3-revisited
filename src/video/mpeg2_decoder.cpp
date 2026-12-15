@@ -412,6 +412,7 @@ struct Mpeg2Decoder::Impl {
         last_out_pts = f.pts;
         f.type = pic.type;
         f.index = out_index++;
+        f.fields_stacked = false; // (a recycled frame may have been a deinterlace_fields() output)
         d.out_.push_back(std::move(f));
         ++d.stats_.output;
     }
