@@ -83,6 +83,16 @@ public:
     // The playback device for the sound (AudioEngine::output_device_id()), from the next
     // start; the default when it can't be opened.
     void set_audio_device(SDL_AudioDeviceID device) { device_ = device; }
+    // How the movies' frames hold their pictures (field_layout.h), from the next start. Auto (the
+    // default) finds it from the first pictures; a Woven movie's fields are separated and shown one
+    // after the other like a field-split movie's, its frames that hold a progressive picture
+    // whole (deinterlace_fields' keep_still_weave).
+    void set_field_layout(FieldLayout layout) { layout_mode_ = layout; }
+    // Pictures per second, from the next start: frame k is shown at k / fps seconds instead of at
+    // its timestamp. 0 (the default): the timestamps.
+    void set_frame_rate(double fps) { rate_override_ = std::max(0.0, fps); }
+    // The rate the pictures are shown at: set_frame_rate()'s, else the stream's.
+    double frame_rate() const { return rate_override_ > 0 ? rate_override_ : info_.frame_rate; }
     // All frames presented and the audio drained.
     bool finished() const;
 
@@ -117,6 +127,8 @@ private:
     // from `cur` (deinterlaced with its neighbours when field-split); `t0` is when its decode began.
     Frame take_free();
     void emit(const Frame& prev, const Frame& cur, const Frame& next, u64 t0);
+    // Seconds from the first picture to `f`'s (set_frame_rate, else its timestamp).
+    double frame_time(const Frame& f) const;
 
     std::unique_ptr<Movie> movie_;
     std::function<std::unique_ptr<Movie>()> loop_open_;
@@ -128,6 +140,14 @@ private:
     std::atomic<bool> audio_done_{false};
     std::atomic<bool> field_split_{false};
     FieldLayoutDetector layout_; // worker thread
+    // Auto, a progressive movie: its combed frames (frame_combed), the frame before each and those
+    // up to kWeaveHold after the last one are taken apart as woven frames (unweave_fields,
+    // deinterlace_fields with keep_still_weave); the others are shown whole. Worker thread.
+    static constexpr int kWeaveHold = 15;
+    int weave_hold_ = 0;
+    Frame weave_tmp_[3];
+    FieldLayout layout_mode_ = FieldLayout::Auto;
+    double rate_override_ = 0;
     double start_seconds_ = 0;
 
     mutable std::mutex mutex_;

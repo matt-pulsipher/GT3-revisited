@@ -54,8 +54,9 @@ void MoviePlayer::begin(std::unique_ptr<Movie> movie, float volume, double start
     audio_done_ = !info_.has_audio;
     audio_frames_put_ = 0;
     tex_left_split_ = texture_split(); // (still the earlier one's when the last movie put up no picture)
-    field_split_ = false;
+    field_split_ = layout_mode_ == FieldLayout::Stacked || layout_mode_ == FieldLayout::Woven;
     layout_ = FieldLayoutDetector();
+    weave_hold_ = 0;
     ready_.clear();
 
     if (info_.has_audio) {
@@ -153,9 +154,15 @@ void MoviePlayer::run() {
                 bool got = movie_->next_frame(f);
                 // Pictures go out one frame behind the decoder: deinterlacing a frame needs the
                 // next one's fields. The last frame goes out once the stream has ended.
-                if (got) {
+                if (got && layout_mode_ == FieldLayout::Auto) {
                     layout_.add(f);
                     field_split_ = layout_.field_split();
+                } else if (got && layout_mode_ == FieldLayout::Woven && can_deinterlace(f)) {
+                    Frame stacked = take_free();
+                    unweave_fields(f, stacked);
+                    std::swap(f, stacked);
+                    std::lock_guard lock(mutex_);
+                    free_.push_back(std::move(stacked));
                 }
                 if (pending.width > 0) emit(prev, pending, got ? f : pending, t0);
                 if (got) {
@@ -188,16 +195,36 @@ Frame MoviePlayer::take_free() {
 
 void MoviePlayer::emit(const Frame& prev, const Frame& cur, const Frame& next, u64 t0) {
     Frame out = take_free();
-    if (field_split_ && can_deinterlace(cur)) deinterlace_fields(prev.width > 0 ? prev : cur, cur, next, out);
-    else out = cur;
+    bool woven_part = false;
+    if (!field_split_ && layout_mode_ == FieldLayout::Auto && can_deinterlace(cur)) {
+        // (The frame before a combed one too: a passage's first frame may comb too faintly to tell.)
+        if (frame_combed(cur) || (&next != &cur && frame_combed(next))) weave_hold_ = kWeaveHold + 1;
+        woven_part = weave_hold_ > 0;
+        if (weave_hold_ > 0) --weave_hold_;
+    }
+    if (field_split_ && can_deinterlace(cur)) {
+        deinterlace_fields(prev.width > 0 ? prev : cur, cur, next, out, layout_mode_ == FieldLayout::Woven);
+    } else if (woven_part) {
+        unweave_fields(prev.width > 0 ? prev : cur, weave_tmp_[0]);
+        unweave_fields(cur, weave_tmp_[1]);
+        unweave_fields(next, weave_tmp_[2]);
+        deinterlace_fields(weave_tmp_[0], weave_tmp_[1], weave_tmp_[2], out, true);
+    } else {
+        out = cur;
+    }
     double ms = double(SDL_GetTicksNS() - t0) / 1e6;
-    double t = info_.start_pts >= 0 ? double(out.pts - info_.start_pts) / 90000.0 : 0.0;
+    double t = frame_time(out);
     std::lock_guard lock(mutex_);
     ++stats_.decoded;
     stats_.decode_ms_avg += (ms - stats_.decode_ms_avg) / double(std::min<u64>(stats_.decoded, 120));
     stats_.decode_ms_max = std::max(stats_.decode_ms_max, ms);
-    if (t + 0.5 / std::max(1.0, info_.frame_rate) < start_seconds_) free_.push_back(std::move(out));
+    if (t + 0.5 / std::max(1.0, frame_rate()) < start_seconds_) free_.push_back(std::move(out));
     else ready_.push_back(std::move(out));
+}
+
+double MoviePlayer::frame_time(const Frame& f) const {
+    if (rate_override_ > 0) return double(f.index) / rate_override_;
+    return info_.start_pts >= 0 ? double(f.pts - info_.start_pts) / 90000.0 : 0.0;
 }
 
 bool MoviePlayer::wait_for_frame(double timeout_seconds) {
@@ -236,7 +263,7 @@ std::string MoviePlayer::summary() const {
                   " back in sync after a stall)";
     }
     std::snprintf(b, sizeof b, "%dx%d %.2f fps%s, %.2f s: %llu frames shown, %llu dropped, %s clock%s", info_.width,
-                  info_.height, info_.frame_rate, field_split_ ? " (2 fields/frame)" : "", clock_,
+                  info_.height, frame_rate(), field_split_ ? " (2 fields/frame)" : "", clock_,
                   (unsigned long long)st.shown, (unsigned long long)st.dropped, st.audio ? "audio" : "wall",
                   av.c_str());
     return b;
@@ -246,11 +273,11 @@ void MoviePlayer::picture_rects(const SDL_FRect& display, SDL_FRect& src, SDL_FR
     float w = float(tex_w_), h = float(tex_h_);
     src = {0, 0, w, h};
     dst = display;
-    if (!texture_split() || tex_h_ < 4) return;
-    if (tex_stacked_) { // deinterlaced: a full picture per field, stacked
+    if (tex_stacked_ && tex_h_ >= 4) { // deinterlaced: a full picture per field, stacked
         src = {0, second_field() ? h / 2 : 0, w, h / 2};
         return;
     }
+    if (!texture_split() || tex_h_ < 4) return;
     // Not deinterlaced (field_layout.h's can_deinterlace): the field itself, line-doubled. First field (top half, even frame lines) for the first half of the frame
     // period, then the second field (bottom half, odd lines). Frame line Y of
     // field line k is 2k (+1 for the second field), so mapping frame row
@@ -265,11 +292,11 @@ void MoviePlayer::picture_rects(const SDL_FRect& display, SDL_FRect& src, SDL_FR
 }
 
 bool MoviePlayer::second_field() const {
-    if (!texture_split()) return false;
+    if (!texture_split() && !tex_stacked_) return false;
     // The second field's time, by the same early rule as the frames': with 29.97 fps at 60 Hz a
     // refresh that took a frame up to 2 ms early came 16.67 ms later just before its second
     // field, so for seconds at a time only first fields were shown.
-    const double period = info_.frame_rate > 0 ? 1.0 / info_.frame_rate : 1.0 / 30.0;
+    const double period = frame_rate() > 0 ? 1.0 / frame_rate() : 1.0 / 30.0;
     return clock_ + kEarly - shown_time_ >= period * 0.5;
 }
 
@@ -342,7 +369,7 @@ bool MoviePlayer::update(SDL_Renderer* renderer) {
         // Present the newest frame that is due; older due frames are dropped.
         while (!ready_.empty()) {
             const Frame& f = ready_.front();
-            double t = info_.start_pts >= 0 ? double(f.pts - info_.start_pts) / 90000.0 : 0.0;
+            double t = frame_time(f);
             bool due = t <= clock_ + kEarly || (stats_.shown == 0 && !have);
             if (!due) break;
             if (have) {

@@ -1007,6 +1007,69 @@ TEST(video_player_cadence_pal_ntsc) {
     }
 }
 
+// The layout and rate a caller sets: a flat movie (the detector casts no vote, so Auto shows it
+// whole) is field-split from its first picture when the caller says its frames are stacked, and
+// its pictures come at the caller's rate, frame k at k / fps, whatever its timestamps say (25 fps
+// here, shown at 29.97). Progressive keeps a movie with a seam whole; Woven unweaves each frame.
+TEST(video_player_layout_and_rate) {
+    const Bytes flat = timed_movie(3, 25.0, 40, true), split = timed_movie(3, 25.0, 4);
+    SDL_Surface* surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    {
+        MoviePlayer p;
+        u64 now = 1'000'000'000;
+        p.set_time_source([&now] { return now; });
+        const double fps = 30000.0 / 1001.0;
+        p.set_field_layout(FieldLayout::Stacked);
+        p.set_frame_rate(fps);
+        p.start(std::make_unique<Movie>(buffer_reader(flat), flat.size()));
+        CHECK(p.field_split());
+        CHECK(std::abs(p.frame_rate() - fps) < 1e-9 && std::abs(p.info().frame_rate - 25.0) < 1e-9);
+        int off = 0, second = 0;
+        for (int k = 0; k < 60; ++k) { // one second at 60 Hz
+            const double t = 0.0008 + k / 60.0;
+            now = 1'000'000'000 + u64(std::llround(t * 1e9));
+            p.wait_for_frame(2.0);
+            p.update(r);
+            const double due = std::floor((t + 0.002) * fps) / fps;
+            off += std::abs(p.picture_time() - due) > 1e-6;
+            second += p.second_field();
+            float th = 0;
+            SDL_GetTextureSize(p.texture(), nullptr, &th);
+            SDL_FRect src, dst;
+            p.picture_rects(SDL_FRect{0, 0, 64, 48}, src, dst);
+            off += src.h * 2 != th;
+        }
+        CHECK(off == 0 && second >= 29 && second <= 31);
+        CHECK(p.stats().dropped == 0);
+
+        p.set_field_layout(FieldLayout::Progressive);
+        p.set_frame_rate(0);
+        p.start(std::make_unique<Movie>(buffer_reader(split), split.size()));
+        CHECK(p.wait_for_frame(2.0));
+        p.update(r);
+        CHECK(!p.field_split() && std::abs(p.frame_rate() - 25.0) < 1e-9);
+        float th = 0;
+        SDL_GetTextureSize(p.texture(), nullptr, &th);
+        CHECK(int(th) == kH);
+
+        p.set_field_layout(FieldLayout::Woven);
+        p.start(std::make_unique<Movie>(buffer_reader(split), split.size()));
+        CHECK(p.field_split());
+        CHECK(p.wait_for_frame(2.0));
+        p.update(r);
+        SDL_GetTextureSize(p.texture(), nullptr, &th);
+        CHECK(int(th) == 2 * kH); // deinterlaced: a picture per field
+    }
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+}
+
 namespace {
 
 struct SteerRun {
@@ -1195,6 +1258,62 @@ TEST(video_concept_disc_field_layout) {
     }
 }
 
+// A progressive movie's combed frames: Tokyo-Geneva's ending (ending_GTC) lays an overlay of two
+// woven fields over its footage from frame 33; the player shows the frames before it whole and
+// takes that one apart into its two fields. car_gtc combs nowhere and stays whole.
+TEST(video_concept_disc_combed_frames) {
+    const std::vector<std::string> discs = test::concept_discs();
+    if (discs.empty()) SKIP("GT3R_DISC_CONCEPT not set");
+    SDL_Surface* surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    int checked = 0;
+    for (const std::string& path : discs) {
+        std::unique_ptr<Disc> d = Disc::open(path);
+        Volume& vol = d->volume();
+        for (const char* name : {"stream/ending_GTC.pss", "stream/car_gtc.pss"}) {
+            const Volume::Entry* e = vol.find(name);
+            if (!e) continue;
+            const bool ending = std::strcmp(name, "stream/ending_GTC.pss") == 0;
+            MoviePlayer p;
+            u64 now = 1'000'000'000;
+            p.set_time_source([&now] { return now; });
+            p.start(open_disc_movie(vol, *e));
+            const double fps = p.info().frame_rate;
+            const int frames = ending ? 40 : 1 << 20;
+            int whole_before = 0, split_before = 0, split_at = 0, seen_at = 0;
+            for (int k = 0;; ++k) {
+                const double t = 0.0008 + k / 60.0;
+                if (t * fps > frames) break;
+                now = 1'000'000'000 + u64(std::llround(t * 1e9));
+                p.wait_for_frame(2.0);
+                if (!p.update(r) && p.finished()) break;
+                if (!p.texture()) continue;
+                float th = 0;
+                SDL_GetTextureSize(p.texture(), nullptr, &th);
+                const bool split = int(th) == 2 * p.info().height;
+                const long picture = std::lround(p.picture_time() * fps);
+                if (picture < 33 || !ending) (split ? split_before : whole_before) += 1;
+                else if (picture == 33) ++seen_at, split_at += split;
+            }
+            CHECK(!p.field_split());
+            CHECK(whole_before > 0 && split_before == 0);
+            if (ending) CHECK(seen_at > 0 && split_at == seen_at);
+            if (split_before || (ending && split_at != seen_at))
+                std::printf("  %s %s: whole %d, split %d before; at frame 33 split %d of %d\n", path.c_str(), name, whole_before,
+                            split_before, split_at, seen_at);
+            ++checked;
+        }
+    }
+    CHECK(checked > 0);
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+}
+
 TEST(video_disc_all_headers) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -1379,6 +1498,134 @@ TEST(video_deinterlace_fields) {
     CHECK(can_deinterlace(f));
     Frame odd = make_frame(w, 30, [](int, int) { return 0; }, [](int, int) { return 0; });
     CHECK(!can_deinterlace(odd)); // fields of an odd number of chroma lines
+}
+
+// A woven frame (two fields of a moving picture interleaved) taken apart into the field-split
+// layout deinterlace_fields() takes: even lines on top, odd lines below, chroma alike. Woven back
+// it is the frame again; the still part of a woven picture comes back whole for both fields, and a
+// bar that moved between the fields is in each field's picture where that field saw it.
+TEST(video_unweave_fields) {
+    const int w = 32, h = 16;
+    // A still upper half (a curved ramp) and a bar in the lower half at `x0` on the even lines and
+    // `x1` on the odd ones.
+    auto woven = [&](int x0, int x1) {
+        return make_frame(w, h,
+                          [=](int x, int y) {
+                              if (y < h / 2) return y * y + (x * 3) % 7;
+                              const int at = (y & 1) ? x1 : x0;
+                              return x >= at && x < at + 4 ? 220 : 20;
+                          },
+                          [](int x, int y) { return 60 + 9 * y + x % 3; });
+    };
+    const Frame a = woven(0, 2), b = woven(4, 6), c = woven(8, 10);
+    Frame pa, pb, pc;
+    unweave_fields(a, pa);
+    unweave_fields(b, pb);
+    unweave_fields(c, pc);
+    const Frame want = split_fields(b);
+    CHECK(pb.width == w && pb.height == h && !pb.fields_stacked);
+    CHECK(pb.y == want.y && pb.u == want.u && pb.v == want.v);
+    CHECK(weave_fields(pb).y == b.y);
+
+    Frame out;
+    deinterlace_fields(pa, pb, pc, out);
+    CHECK(out.fields_stacked && out.height == 2 * h);
+    int still_off = 0;
+    for (int field = 0; field < 2; ++field)
+        for (int y = 0; y < h / 2 - 1; ++y) // (the line above the bars borders on motion)
+            for (int x = 0; x < w; ++x) still_off += out.y[size_t(field * h + y) * w + x] != b.y[size_t(y) * w + x];
+    CHECK(still_off == 0);
+    // Each field's own lines keep the bar where that field saw it: x 4-7 on the even lines (first
+    // field), x 6-9 on the odd lines (second).
+    for (int y = h / 2 + 2; y < h - 1; y += 2) {
+        CHECK(out.y[size_t(y) * w + 4] == 220 && out.y[size_t(y) * w + 9] == 20);
+        CHECK(out.y[size_t(h + y + 1) * w + 9] == 220 && out.y[size_t(h + y + 1) * w + 4] == 20);
+    }
+
+    // The same, keeping the frame's own weave where it does not comb: the still part as before,
+    // the combing bar still taken apart.
+    deinterlace_fields(pa, pb, pc, out, true);
+    for (int y = h / 2 + 2; y < h - 1; y += 2) {
+        CHECK(out.y[size_t(y + 1) * w + 4] != 20 || out.y[size_t(y) * w + 4] == 220);
+        CHECK(out.y[size_t(y) * w + 4] == 220 && out.y[size_t(h + y + 1) * w + 9] == 220);
+    }
+    // A progressive picture in a woven movie (both fields one moment) that moves from frame to
+    // frame: kept whole and sharp for both fields; without the option its moving lines are
+    // rebuilt from the field's own (softer).
+    auto ramp = [&](int shift) {
+        return make_frame(w, h, [=](int x, int y) { return 16 + y * y / 2 + 4 * ((x + shift) % 16); },
+                          [](int x, int y) { return 60 + 9 * y + x % 3; });
+    };
+    const Frame r0 = ramp(0), r1 = ramp(5), r2 = ramp(10);
+    Frame q0, q1, q2;
+    unweave_fields(r0, q0);
+    unweave_fields(r1, q1);
+    unweave_fields(r2, q2);
+    deinterlace_fields(q0, q1, q2, out, true);
+    int whole_off = 0, soft_off = 0;
+    for (int field = 0; field < 2; ++field)
+        for (int y = 1; y < h - 1; ++y)
+            for (int x = 0; x < w; ++x) whole_off += std::abs(out.y[size_t(field * h + y) * w + x] - r1.y[size_t(y) * w + x]) > 8;
+    deinterlace_fields(q0, q1, q2, out);
+    for (int y = 1; y < h - 1; ++y)
+        for (int x = 0; x < w; ++x) soft_off += out.y[size_t(y) * w + x] != r1.y[size_t(y) * w + x];
+    CHECK(whole_off == 0 && soft_off > 0);
+
+    Frame odd = make_frame(w, 30, [](int, int) { return 0; }, [](int, int) { return 0; }), copy;
+    unweave_fields(odd, copy);
+    CHECK(copy.y == odd.y && copy.height == 30); // fields of an odd number of chroma lines: as it is
+}
+
+// weave_ratio: a progressive picture's neighbouring rows are the closer ones; a frame woven from
+// the fields of a moving picture alternates line by line (combing); flat rows say nothing.
+// LayoutSurvey counts the frames by it and by the seam.
+TEST(video_weave_ratio) {
+    const int w = 64, h = 32;
+    const Frame progressive =
+        make_frame(w, h, [](int x, int y) { return 30 + 5 * y + (x & 7); }, [](int, int) { return 128; });
+    CHECK(weave_ratio(progressive, 0, h) < 0.7);
+    const Frame combed = make_frame(
+        w, h, [](int x, int y) { return 30 + 2 * y + ((y & 1) ? ((x / 8) & 1) * 80 : 0); }, [](int, int) { return 128; });
+    CHECK(weave_ratio(combed, 0, h) > LayoutSurvey::kWeaveThreshold);
+    const Frame flat = make_frame(w, h, [](int, int) { return 90; }, [](int, int) { return 128; });
+    CHECK(weave_ratio(flat, 0, h) == 0.0);
+
+    // frame_combed: one combed tile is enough; alternation of a few levels (a fade, a flat sky) is not.
+    CHECK(frame_combed(combed) && !frame_combed(progressive) && !frame_combed(flat));
+    const Frame corner = make_frame(
+        w, h, [](int x, int y) { return 30 + 5 * y + (x < w / 4 && y < h / 4 && (y & 1) ? 60 : 0); }, [](int, int) { return 128; });
+    CHECK(weave_ratio(corner, 0, h) < LayoutSurvey::kWeaveThreshold && frame_combed(corner));
+    const Frame faint = make_frame(w, h, [](int x, int y) { return 90 + ((y & 1) ? ((x / 8) & 1) * 3 : 0); }, [](int, int) { return 128; });
+    double step = 0;
+    CHECK(weave_ratio(faint, 0, h, 0, -1, &step) > LayoutSurvey::kWeaveThreshold && step < kCombStep);
+    CHECK(frame_weave(faint) > LayoutSurvey::kWeaveThreshold && !frame_combed(faint));
+
+    LayoutSurvey survey;
+    for (int i = 0; i < 4; ++i) survey.add(combed);
+    for (int i = 0; i < 6; ++i) survey.add(progressive);
+    survey.add(flat);
+    CHECK(survey.frames() == 11 && survey.measured() == 10 && survey.combed() == 4 && survey.seam_votes() == 0);
+    CHECK(survey.layout() == FieldLayout::Woven);
+    LayoutSurvey whole;
+    whole.add(progressive);
+    CHECK(whole.layout() == FieldLayout::Progressive);
+    LayoutSurvey split;
+    Frame halves = progressive;
+    for (int y = h / 2; y < h; ++y)
+        for (int x = 0; x < w; ++x) halves.y[size_t(y) * w + x] = progressive.y[size_t(y - h / 2) * w + x];
+    split.add(halves);
+    CHECK(split.layout() == FieldLayout::Stacked);
+
+    // A letterboxed field-split frame: each field has black bars at its top and bottom, so the
+    // rows around the middle are black and seam_ratio sees no seam; its halves are still twins.
+    Frame boxed = split_fields(make_frame(w, h, [](int x, int y) { return y < 4 || y >= h - 4 ? 16 : 30 + 5 * y + (x & 7); },
+                                          [](int, int) { return 128; }));
+    CHECK(seam_ratio(boxed) < FieldLayoutDetector::kSeamThreshold);
+    CHECK(halves_ratio(boxed) > 0.0 && halves_ratio(boxed) < LayoutSurvey::kTwinThreshold);
+    CHECK(halves_ratio(progressive) > 0.8);
+    LayoutSurvey letterbox;
+    letterbox.add(boxed);
+    CHECK(letterbox.twin_halves() == 1 && letterbox.layout() == FieldLayout::Stacked);
 }
 
 TEST(video_disc_course_ipic) {

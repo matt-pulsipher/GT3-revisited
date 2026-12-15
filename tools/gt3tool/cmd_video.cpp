@@ -281,17 +281,15 @@ int cmd_video_survey(Disc& disc, const Args& a) {
             Frame f;
             u32 n = 0;
             std::map<char, u32> types;
-            u32 split = 0, flat = 0;
             video::FieldLayoutDetector layout;
+            video::LayoutSurvey survey;
             s64 last_pts = -1;
             bool monotonic = true;
             while (n < max_frames && movie->next_frame(f)) {
                 ++n;
                 ++types[f.type];
                 layout.add(f);
-                double r = video::seam_ratio(f);
-                if (r == 0.0) ++flat;
-                else if (r > video::FieldLayoutDetector::kSeamThreshold) ++split;
+                survey.add(f);
                 if (f.pts <= last_pts) monotonic = false;
                 last_pts = f.pts;
             }
@@ -303,15 +301,24 @@ int cmd_video_survey(Disc& disc, const Args& a) {
             }
             double dt = double(SDL_GetTicksNS() - t0) / 1e9;
             const auto& st = movie->decoder().stats();
-            double video_s = movie->info().frame_rate > 0 ? n / movie->info().frame_rate : 0;
-            std::printf("%-32s %dx%d %5u frames (I%u P%u B%u) slices %llu err %llu skip %llu%s audio %.1fs  "
-                        "%s (seam %u/%u, flat %u)  %.2fs = %.0f fps\n",
-                        e.path.c_str(), movie->info().width, movie->info().height, n, types['I'], types['P'],
-                        types['B'], (unsigned long long)st.slices, (unsigned long long)st.slice_errors,
+            const video::MovieInfo& info = movie->info();
+            double video_s = info.frame_rate > 0 ? n / info.frame_rate : 0;
+            static const char* const kLayouts[] = {"flat", "field-split", "woven", "progressive"};
+            const u64 pics = std::max<u64>(1, st.pictures);
+            std::printf("%-32s %dx%d %5.2f fps step %lld %5u frames (I%u P%u B%u) err %llu skip %llu%s audio %.1fs  "
+                        "detector %s (seam %u/%u, flat %u)  combed %u (first %lld) twins %u stacked %u  prog_seq %d prog_frame %llu%% "
+                        "tff %llu%% field_pred %llu%%  measured %s  %.2fs = %.0f fps\n",
+                        e.path.c_str(), info.width, info.height, info.frame_rate, (long long)survey.pts_step(), n,
+                        types['I'], types['P'], types['B'], (unsigned long long)st.slice_errors,
                         (unsigned long long)st.skipped_pictures, monotonic ? "" : " PTS-NONMONOTONIC",
-                        movie->info().has_audio ? double(audio_frames) / movie->info().audio_rate : 0.0,
-                        layout.field_split() ? "field-split" : "progressive", split,
-                        n - flat, flat, dt,
+                        info.has_audio ? (audio_frames ? double(audio_frames) / info.audio_rate : info.audio_seconds)
+                                       : 0.0,
+                        layout.field_split() ? "field-split" : "progressive", survey.seam_votes(), survey.measured(),
+                        survey.frames() - survey.measured(), survey.combed(), (long long)survey.first_combed(), survey.twin_halves(), survey.stacked(),
+                        int(movie->decoder().sequence().progressive),
+                        (unsigned long long)(st.progressive_frames * 100 / pics),
+                        (unsigned long long)(st.top_field_first * 100 / pics),
+                        (unsigned long long)(st.field_prediction * 100 / pics), kLayouts[int(survey.layout())], dt,
                         dt > 0 ? n / dt : 0.0);
             total_frames += n;
             total_time += dt;

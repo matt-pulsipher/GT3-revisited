@@ -75,6 +75,10 @@ public:
         u64 slice_errors = 0;  // slices abandoned because of bitstream errors
         u64 skipped_pictures = 0; // B pictures without references, unsupported pictures
         u64 output = 0;
+        // Decoded pictures by their picture coding extension's flags: what the encoder says of the
+        // source (a progressive frame, or two fields and which comes first; field prediction and
+        // DCT allowed: frame_pred_frame_dct clear).
+        u64 progressive_frames = 0, top_field_first = 0, repeat_first_field = 0, field_prediction = 0;
     };
     const Stats& stats() const { return stats_; }
 

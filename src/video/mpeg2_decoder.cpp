@@ -121,6 +121,7 @@ struct Mpeg2Decoder::Impl {
     int pic_type = 0;
     int f_code[2][2] = {{1, 1}, {1, 1}};
     int dc_precision = 0, pic_structure = 3;
+    bool top_field_first = false, repeat_first_field = false, progressive_frame = false;
     bool frame_pred_frame_dct = true, concealment = false, q_scale_type = false, intra_vlc = false,
          alternate_scan = false;
     s64 pic_pts = -1;
@@ -313,12 +314,15 @@ struct Mpeg2Decoder::Impl {
             f_code[1][1] = int(br.get(4));
             dc_precision = int(br.get(2));
             pic_structure = int(br.get(2));
-            br.skip(1); // top_field_first
+            top_field_first = br.get1();
             frame_pred_frame_dct = br.get1();
             concealment = br.get1();
             q_scale_type = br.get1();
             intra_vlc = br.get1();
             alternate_scan = br.get1();
+            repeat_first_field = br.get1();
+            br.skip(1); // chroma_420_type
+            progressive_frame = br.get1();
             have_pic_ext = true;
         }
     }
@@ -362,6 +366,10 @@ struct Mpeg2Decoder::Impl {
         in_picture = false;
         if (!started || !decode_this) return;
         ++d.stats_.pictures;
+        d.stats_.progressive_frames += progressive_frame;
+        d.stats_.top_field_first += top_field_first;
+        d.stats_.repeat_first_field += repeat_first_field;
+        d.stats_.field_prediction += !frame_pred_frame_dct;
         if (pic_type == kB) {
             emit(cur);
         } else {
@@ -404,6 +412,7 @@ struct Mpeg2Decoder::Impl {
         last_out_pts = f.pts;
         f.type = pic.type;
         f.index = out_index++;
+        f.fields_stacked = false; // (a recycled frame may have been a deinterlace_fields() output)
         d.out_.push_back(std::move(f));
         ++d.stats_.output;
     }
