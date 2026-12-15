@@ -246,6 +246,7 @@ bool App::init(int argc, char** argv) {
     if (auto v = config_.get("video", "msaa")) gpu_opts.msaa = std::atoi(v->c_str());
     if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy = std::atoi(v->c_str());
     gpu_opts.texture_compression = texture_compression();
+    gpu_opts.stencil = render::wants_per_pixel(car_reflections(), platform::is_mobile()); // (the cars' reflections per pixel)
     if (auto v = config_.get("video", "vsync")) gpu_opts.vsync = *v != "0";
     if (windowless_) gpu_opts.vsync = false; // nothing presented: --pace paces the frames
     if (auto v = config_.get("video", "gpu_debug")) gpu_opts.debug = *v == "1";
@@ -756,6 +757,12 @@ void App::set_texture_compression(bool on) {
     if (gpu_) gpu_->set_texture_compression(on);
     save_config();
 }
+render::CarReflections App::car_reflections() const { return render::car_reflections_setting(config_); }
+
+bool App::per_pixel_reflections() const {
+    return gpu_ && render::per_pixel_reflections(car_reflections(), platform::is_mobile(), gpu_->stencil());
+}
+
 bool App::generate_mod_lods() const { return render::generate_mod_lods_setting(config_); }
 
 std::string App::depth_of_field() const {

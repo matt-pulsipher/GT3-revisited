@@ -1091,6 +1091,7 @@ private:
     bool licence_view_ = false; // collect_items: the licence menu's box
     bool menu_view_ = false;    // collect_items: the race behind a menu (the licence menu's box too)
     render::CarDetail car_detail_ = render::CarDetail::Original; // [video] car_detail
+    bool per_pixel_reflections_ = false; // [video] car_reflection_method with the GPU's stencil (App::per_pixel_reflections)
     bool all_nearest_ = false;
     render::DetailPlan detail_plan_;
     bool showroom_wheels_ = false; // [video] showroom_wheels (read_showroom)

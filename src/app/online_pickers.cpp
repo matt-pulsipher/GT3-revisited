@@ -556,6 +556,7 @@ bool CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase&
                 opt.lod = 0;
                 opt.menu_tyres = true;
                 opt.paint = paint;
+                opt.frame_alpha_reflection = app.per_pixel_reflections();
                 opt.wheel_spec = race::car_setup_from_database(db, car.label).wheels;
                 opt.body_mod = body_mod_for_car(db, car.label, paint, data::CarScene::Menu);
                 std::optional<Bytes> wheel_file;

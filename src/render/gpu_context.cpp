@@ -207,12 +207,12 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     fs_copy_ = make_shader(Stage::CopyFragment);
     if (!gles_) fs_half_ = make_shader(Stage::HalfFragment);
 
-    stencil_ = false;
-    if (options.stencil && !gles_)
+    stencil_ = stencil_supported_ = false;
+    if (!gles_)
         for (SDL_GPUTextureFormat f : {SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT, SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT})
             if (SDL_GPUTextureSupportsFormat(device_, f, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
-                depth_format_ = f;
-                stencil_ = true;
+                stencil_supported_ = true;
+                if (options.stencil) depth_format_ = f, stencil_ = true;
                 break;
             }
     if (!stencil_)

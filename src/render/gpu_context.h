@@ -165,7 +165,8 @@ struct GpuOptions {
     // build's SDL: android/sdl-pipeline-cache.patch; other builds' SDL ignores it). Empty: none.
     std::string pipeline_cache;
     // A depth buffer with a stencil, for the car passes on the frame alpha (scene::kFrameAlpha:
-    // their destination-alpha test). Not on OpenGL ES.
+    // their destination-alpha test). Not on OpenGL ES. Asked for only while the cars' reflections
+    // are per pixel (render/car_reflections.h): D24S8 or D32S8 costs more than depth alone.
     bool stencil = false;
 };
 
@@ -224,6 +225,8 @@ public:
     SDL_GPUTextureFormat depth_format() const { return depth_format_; }
     // The depth buffer has a stencil (GpuOptions::stencil, where the device has such a format).
     bool stencil() const { return stencil_; }
+    // The device has a depth format with a stencil, which a context asking for one gets (not on OpenGL ES).
+    bool stencil_supported() const { return stencil_supported_; }
     // Photo mode's running mean of pictures (View3D, DrawOptions::accumulate): half floats where
     // the device renders to and blends them, else the colour format (the mean then rounds to 8
     // bits at every picture).
@@ -375,7 +378,7 @@ private:
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUTexture* white_ = nullptr;
     SDL_GPUTextureFormat depth_format_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-    bool stencil_ = false;
+    bool stencil_ = false, stencil_supported_ = false;
     SDL_GPUTextureFormat accum_format_ = kColorFormat;
     BlockFormat hw_compressed_format_ = BlockFormat::None;
     bool texture_compression_ = false, compression_checked_ = false;

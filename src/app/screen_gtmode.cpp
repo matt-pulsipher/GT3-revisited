@@ -711,7 +711,8 @@ private:
     // `cap`: the cache size (0 = the platform's; the prize car page needs room for all its
     // candidates in one frame and clears beforehand, draw_car_get).
     const Loaded* car(App& app, const std::string& car, int paint, const std::string& wheel, size_t cap = 0) {
-        std::string key = car + "#" + std::to_string(paint) + "#" + wheel;
+        const bool per_pixel = app.per_pixel_reflections(); // (a changed setting builds the car again)
+        std::string key = car + "#" + std::to_string(paint) + "#" + wheel + (per_pixel ? "#p" : "");
         if (auto it = cars_.find(key); it != cars_.end()) return it->second.model ? &it->second : nullptr;
         // Phones keep fewer of the detailed menu cars (Mali drivers spend ~185 KB per texture).
         if (cars_.size() >= std::max<size_t>(cap, platform::is_mobile() ? 3u : 13u)) cars_.clear();
@@ -731,6 +732,7 @@ private:
             opt.menu_tyres = true;
             opt.floor_shadow = true;
             opt.paint = paint;
+            opt.frame_alpha_reflection = per_pixel;
             race::CarSetup setup = race::car_setup_from_database(s->gt().db(), car);
             opt.wheel_spec = setup.wheels;
             opt.body_mod = body_mod_for_car(s->gt().db(), car, paint, data::CarScene::Menu);
