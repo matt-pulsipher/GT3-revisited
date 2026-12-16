@@ -26,8 +26,10 @@ namespace gt3r::race {
 // tire_spray = original | volumetric (all default off/original).
 // HDR & bloom: tier1. Full: tiers 1 to 3 (with the motion blur). Ray tracing: compute BVH passes on top of Full.
 // Volumetric: tier4.
-// With Full, motion_blur = off | light | full (default light) and temporal_aa = on | off (default on); upscaler and
-// dlss_mode: NVIDIA DLSS in the temporal anti-aliasing's place (render/dlss.h's Setting), which then runs without it.
+// With Full, motion_blur = off | light | full (default light) and temporal_aa = on | off (default on); with the temporal
+// anti-aliasing, upscaling = off | quality | balanced | performance | ultra_performance (default off: upscale_share) and
+// upscaler = temporal | dlss | dlaa (default temporal): the game's own upscaler, or NVIDIA DLSS in its place where it runs
+// (render/dlss.h's Setting; with upscaling off, DLAA), which needs no temporal_aa.
 struct RenderingPasses {
     enum class Lighting { Original, Hdr, Full } lighting = Lighting::Original;
     enum class RayTracing { Off, Shadows, Standard, Full } ray_tracing = RayTracing::Off;
@@ -35,6 +37,7 @@ struct RenderingPasses {
     float motion_blur = 0.4f; // CinemaOptions::motion_blur_amount; 0: none
     bool temporal_aa = true;
     render::dlss::Setting dlss;
+    float upscale = 1.0f; // CinemaOptions::upscale
 
     static RenderingPasses load(const IniDocument& config);
     bool hdr() const { return lighting != Lighting::Original; }
@@ -47,6 +50,9 @@ struct RenderingPasses {
 
 // [video] motion_blur's word as CinemaOptions::motion_blur_amount.
 float motion_blur_amount(const IniDocument& config);
+// [video] upscaling's word as CinemaOptions::upscale: the share of the picture the scene is drawn at, each way (off 1,
+// quality 0.67, balanced 0.58, performance 0.5).
+float upscale_share(const IniDocument& config);
 
 // A night course for the passes: more than 20 lamps, or the night flag with the sun off or a dim light (the
 // luminance of the light's diffuse and ambient colors under 0.35). A course with the night flag that is lit by day

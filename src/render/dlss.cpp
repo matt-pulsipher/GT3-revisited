@@ -70,7 +70,7 @@ bool same_word(std::string_view a, std::string_view b) {
     return true;
 }
 
-constexpr const char* kModeWords[] = {"dlaa", "quality", "balanced", "performance", "ultra_performance"};
+constexpr const char* kModeWords[] = {"off", "quality", "balanced", "performance", "ultra_performance"};
 
 } // namespace
 
@@ -87,11 +87,11 @@ const char* unavailable_tag() {
     return "unavailable";
 }
 
-Setting setting_from_words(std::string_view upscaler, std::string_view mode) {
+Setting setting_from_words(std::string_view upscaler, std::string_view upscaling) {
     Setting s;
     s.on = same_word(upscaler, "dlss") || same_word(upscaler, "dlaa");
     for (int i = 0; i < 5; ++i)
-        if (same_word(mode, kModeWords[i])) s.mode = Mode(i);
+        if (same_word(upscaling, kModeWords[i])) s.mode = Mode(i);
     if (same_word(upscaler, "dlaa")) s.mode = Mode::Dlaa;
     return s;
 }

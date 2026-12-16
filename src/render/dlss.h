@@ -15,19 +15,19 @@
 
 namespace gt3r::render::dlss {
 
-// The DLSS modes ([video] dlss_mode: Setting).
+// The DLSS modes ([video] upscaling: Setting).
 enum class Mode { Dlaa, Quality, Balanced, Performance, UltraPerformance };
 
-// The settings: [video] upscaler = off | temporal | dlss | dlaa (default off; off and temporal: the game's own temporal
-// anti-aliasing and upscaling; dlaa: DLSS at the picture's size) and dlss_mode = dlaa | quality | balanced | performance |
-// ultra_performance (default quality), as the words come (any case).
+// The settings: [video] upscaler = temporal | dlss | dlaa (default temporal, the game's own; dlaa: DLSS at the picture's
+// size) and upscaling = off | quality | balanced | performance | ultra_performance (default off), the size both upscalers
+// draw the scene at (off, with DLSS: DLAA), as the words come (any case).
 struct Setting {
     bool on = false;
-    Mode mode = Mode::Quality;
+    Mode mode = Mode::Dlaa;
     bool operator==(const Setting&) const = default;
 };
-Setting setting_from_words(std::string_view upscaler, std::string_view mode);
-// dlss_mode's word for `mode`.
+Setting setting_from_words(std::string_view upscaler, std::string_view upscaling);
+// upscaling's word for `mode` ("off" for DLAA).
 const char* mode_word(Mode mode);
 
 // Whether the build has DLSS at all (GT3R_DLSS).

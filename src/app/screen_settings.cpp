@@ -900,32 +900,39 @@ private:
                           });
         taa.enabled = blur.enabled;
         if (!taa.enabled) taa.desc = blur.desc;
-        // [video] upscaler and dlss_mode (render/dlss.h): NVIDIA DLSS in the temporal anti-aliasing's place, greyed with
-        // why where it cannot run (another build, no NVIDIA RTX graphics card, its files missing).
-        static const char* const kDlssModes[] = {"dlaa", "quality", "balanced", "performance", "ultra_performance"};
+        // [video] upscaler = temporal | dlss (render/dlss.h): the game's own temporal anti-aliasing and upscaling, or NVIDIA
+        // DLSS in their place, greyed with why where it cannot run (another build, no NVIDIA RTX graphics card, its files
+        // missing). [video] upscaling: the size either draws the scene at (Ultra Performance: DLSS's alone).
         const bool dlss_runs = render::dlss::available();
+        const bool dlss_on = passes.dlss.on && dlss_runs;
         Row& upscaler = choice("Upscaler",
-                               "Built-in: the game's own temporal anti-aliasing. NVIDIA DLSS: NVIDIA's, on its RTX graphics "
-                               "cards, in that one's place. With Lighting & shading at Full.",
+                               "Built-in: the game's own temporal anti-aliasing and upscaling. NVIDIA DLSS: NVIDIA's, on its "
+                               "RTX graphics cards, in their place (with Upscaling off, DLAA: the picture at its own size). "
+                               "With Lighting & shading at Full.",
                                {"Built-in", "NVIDIA DLSS"}, passes.dlss.on ? 1 : 0, [a](int i) {
-                                   a->config().set("video", "upscaler", i ? "dlss" : "off");
+                                   a->config().set("video", "upscaler", i ? "dlss" : "temporal");
                                    a->save_config();
                                });
         upscaler.enabled = blur.enabled && (dlss_runs || passes.dlss.on);
         if (!blur.enabled) upscaler.desc = blur.desc;
         else if (!dlss_runs) upscaler.desc = render::dlss::unavailable_reason();
-        Row& dlss_mode = choice("DLSS mode",
-                                "DLAA: the picture at its own size, anti-aliased by DLSS. Quality, Balanced, Performance and "
-                                "Ultra Performance: drawn smaller, two thirds of the width and height down to a third, and "
-                                "rebuilt by DLSS, for a higher frame rate.",
-                                {"DLAA", "Quality", "Balanced", "Performance", "Ultra Performance"}, int(passes.dlss.mode),
-                                [a](int i) {
-                                    a->config().set("video", "dlss_mode", kDlssModes[i]);
+        static const char* const kUpscaling[] = {"off", "quality", "balanced", "performance", "ultra_performance"};
+        const float up = passes.upscale;
+        int up_index = up >= 0.999f ? 0 : up > 0.62f ? 1 : up > 0.54f ? 2 : 3;
+        if (dlss_on) up_index = int(passes.dlss.mode);
+        std::vector<std::string> up_names = {"Off", "Quality", "Balanced", "Performance"};
+        if (dlss_on) up_names.push_back("Ultra Performance");
+        Row& upscaling = choice("Upscaling",
+                                "Draws the 3D picture smaller and rebuilds it at the screen's size from the pictures before it, "
+                                "for a higher frame rate: Quality draws two thirds of the width and height, Balanced 58%, "
+                                "Performance half, Ultra Performance (NVIDIA DLSS) a third. With Lighting & shading at Full "
+                                "and Temporal anti-aliasing on (or NVIDIA DLSS).",
+                                up_names, up_index, [a](int i) {
+                                    a->config().set("video", "upscaling", kUpscaling[i]);
                                     a->save_config();
                                 });
-        dlss_mode.enabled = upscaler.enabled && dlss_runs && passes.dlss.on;
-        if (!upscaler.enabled || !dlss_runs) dlss_mode.desc = upscaler.desc;
-        else if (!passes.dlss.on) dlss_mode.desc = "Needs the Upscaler set to NVIDIA DLSS.";
+        upscaling.enabled = taa.enabled && (passes.temporal_aa || dlss_on);
+        if (!upscaling.enabled) upscaling.desc = !taa.enabled ? taa.desc : "Needs Temporal anti-aliasing on.";
         Row& spray = choice("Tire spray & dust",
                             "Original: GT3's own puffs. Volumetric: spray, dust and snow thrown up by the tires and "
                             "swirling in the cars' wake. For fast graphics hardware.",

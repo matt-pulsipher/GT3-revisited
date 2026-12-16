@@ -95,10 +95,14 @@ if(NOT SDL3_FOUND)
 endif()
 if(GT3R_DLSS)
   # FETCHCONTENT_SOURCE_DIR_STREAMLINE: an SDK already unpacked (its bin/x64 and include).
+  set(_sl_timestamp)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    set(_sl_timestamp DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  endif()
   FetchContent_Declare(streamline
     URL https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip
     URL_HASH SHA256=32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    ${_sl_timestamp}
     SOURCE_SUBDIR none) # (headers and DLLs only: nothing to build)
   FetchContent_MakeAvailable(streamline)
   set(GT3R_STREAMLINE_INCLUDE_DIR ${streamline_SOURCE_DIR}/include)
