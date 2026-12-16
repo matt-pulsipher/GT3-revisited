@@ -14,15 +14,16 @@
 // on its right half up.
 //
 // The recording (VideoExport): a frame of the video is ticks_per_frame replay ticks (a 60th of a second each: one at 60 fps,
-// two at 30). Its renders each fall at their own time while the shutter is open (the angle's share of the frame, closing at
-// the frame's last tick), in time order, each nudged by its own fraction of a pixel and, where the replay draws its depth of
-// field, through its own point of the lens. The replay steps a tick at a time; after each, the renders whose time falls in
-// that tick are drawn there (the game's cars and camera between the tick before and this one, `t` from -1 to 0), as many an
-// app frame as keep the app frame near kFrameMs, at most kQueued of them waiting on the GPU at once. A render exactly at a
-// tick's end is the next tick's start and is drawn there, unless the tick ends the frame. The renders go into the view's
-// running mean; the last frame's mean stays on screen until the next frame's first render is added (a shutter under 360
-// degrees leaves a frame's first ticks without renders). At the frame's last tick the mean is read back and written. The
-// replay's end ends the frame it falls in (its later renders at the end) and the export. The car's reflection map is built
+// two at 30). Its renders each fall at their own time while the shutter is open (the angle's share of the frame, opening at
+// the frame's start, the moment its time in the video stands for, so the picture keeps with the sound at every angle), in
+// time order, each nudged by its own fraction of a pixel and, where the replay draws its depth of field, through its own
+// point of the lens. The replay steps a tick at a time; after each, the renders whose time falls in that tick are drawn there
+// (the game's cars and camera between the tick before and this one, `t` from -1 to 0), as many an app frame as keep the app
+// frame near kFrameMs, at most kQueued of them waiting on the GPU at once. A render exactly at a tick's end is drawn in that
+// tick, unless it is the frame's start, drawn at the start of the frame's first tick. The renders go into the view's running
+// mean; the last frame's mean stays on screen until the next frame's first render is added (a shutter under 360 degrees
+// leaves a frame's last ticks without renders). At the frame's last tick the mean is read back and written. The replay's end
+// ends the frame it falls in (the renders past it at its last instant) and the export. The car's reflection map is built
 // `reflections` times a frame, each for a group of renders in a row.
 
 #include "app/ui.h"
@@ -152,7 +153,7 @@ public:
     void begin_frame(int batch);
     struct Render {
         render::DrawOptions::Accumulate mode = render::DrawOptions::Accumulate::Off; // Add: a render; Show / Off: the preview
-        race::PhotoSample sample; // its time (t: ticks from the last tick stepped, -1 .. 0), pixel nudge and lens point
+        race::PhotoSample sample; // its time (t: ticks from the end of the tick last stepped, -1 .. 0), pixel nudge and lens point
         int index = 0;            // its place among the frame's renders, in time order
         bool reset_first = false; // the running mean emptied before it (the frame's first)
         bool first_in_tick = false; // the tick's first (the course's animations step once a tick)
@@ -160,7 +161,8 @@ public:
         bool env = false;         // the car's reflection map built for it (else the last one kept)
         float env_t = 0;          // when it is built: the middle of its group of renders (ticks, as `t`, at most 0)
         bool wait_gpu = false;    // after it, wait for the GPU (each render takes fresh copies of the view's targets while
-                                  // the last ones are queued: kQueued at most, so the next reuse the finished ones)
+                                  // the last ones are queued: kQueued at most, across app frames, so the next reuse the
+                                  // finished ones)
         bool ends_frame = false;  // after it, the mean is the frame: read it back and write it (frame_written)
     };
     // This app frame's next render (none: its renders drawn). Once an app frame with nothing to add: the preview, the mean
@@ -173,7 +175,6 @@ public:
 
 private:
     void plan_tick();
-    float shutter_open() const { return -shutter_ticks_; }
     VideoExportSettings s_;
     double tick_hz_ = 60;
     int k_ = 2;
@@ -191,6 +192,7 @@ private:
     bool env_ok_ = false;
     bool preview_drawn_ = false; // the preview shown this app frame
     int batch_ = 1, drawn_ = 0;  // renders this app frame may draw, and has
+    int queued_ = 0;             // renders drawn since the last wait for the GPU (across app frames)
 };
 
 // One recording: the plan (VideoExportPlan), the output and the sound.
@@ -234,6 +236,8 @@ public:
     bool stop_asked(const MenuInput& m, std::span<const PointerInput::Action> pointer) const;
     // Ends it: the MP4 closed (a playable video of the frames so far), or the PNG frames' README written. The message to show.
     std::string finish(bool stopped);
+    // Ends it before any frame (the replay could not be played again): the output closed and removed. The message to show.
+    std::string discard();
     // The progress panel along the bottom (`touch`: it says a tap stops it).
     void render_panel(Ui& ui, bool touch) const;
     // The preview's rectangle in `screen`: the video's shape, as large as fits above the progress panel, in the middle.

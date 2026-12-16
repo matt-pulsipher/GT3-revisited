@@ -90,8 +90,8 @@ void RaceScreen::start_video_export(App& app) {
     music_.stop(app.audio());
     if (song) music_.play_first(*song);
     start_playback(Replay(replay_)); // (from the replay's start)
-    if (!replaying_) {
-        e->run.finish(true);
+    if (!replaying_) { // (it could not be played again: no video)
+        toast(e->run.discard());
         return;
     }
     paused_ = false;

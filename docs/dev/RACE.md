@@ -590,8 +590,8 @@ SDL's trigger rumble does nothing there.
   A replay's list also has Video export (ours, screen_race_export.cpp, on the shared `app/video_export.h`).
   It opens the setup panel first, the replay still paused (`open_export_setup`, `VideoExportSetup`):
   output MP4 or PNG frames, frame rate 30 / 60 fps, size 480p / 720p / 1080p / 4K, aspect 16:9 / 4:3,
-  shutter angle 0, 45, 90, 180, 270 or 360 degrees (0: no motion blur; 360: the whole time from the
-  last frame to this one), samples 8 / 16 / 32 / 64, reflections 4 / 8 / 16 a frame, sound on / off,
+  shutter angle 0, 45, 90, 180, 270 or 360 degrees (0: no motion blur; 360: the whole time from this
+  frame to the next), samples 8 / 16 / 32 / 64, reflections 4 / 8 / 16 a frame, sound on / off,
   music on / off, RECORD and Back (a game with replay cameras to choose adds a Replay camera row at
   the top: GT4 Revisited's Normal / Dive). Under it, with the music on, the pause screen's song panel
   (`draw_song`) with its L1 / R1 (held: they keep skipping; touch: a tap on its left or right half):
@@ -603,23 +603,27 @@ SDL's trigger rumble does nothing there.
   Record plays the replay again from its start (`start_video_export`) at the chosen size
   (DrawOptions' fixed size) with vsync and the frame limit off (`App::set_unpaced`, put back after;
   at the end the frames' picture-sized targets are freed, `View3D::release_picture_targets`). A frame
-  of the video is `ticks_per_frame` ticks (1 at 60 fps, 2 at 30), closing at its last tick; its
-  renders each fall at their own time while the shutter is open (the angle's share of the frame),
+  of the video is `ticks_per_frame` ticks (1 at 60 fps, 2 at 30); its renders each fall at their own
+  time while the shutter is open (the angle's share of the frame, opening at the frame's start, the
+  moment its place in the video stands for, so the picture keeps with the sound at every angle),
   rendered in time order (`race::photo_sample_in_time`). The replay steps a tick at a time, one update
   a tick (the director, smoke and timers follow the ticks, so an export does not depend on how fast it
   renders), once the last tick's renders are drawn (`VideoExport::want_step`); after each tick
   (`VideoExport::stepped`) the renders whose time falls in that tick are drawn there, the cars from
   `race::PhotoHistory` and the replay's camera placed between the tick before's placement and this
   one's (`photo_view_between`; across a cut, `photo_camera_cut`, this one's alone). A render exactly
-  at a tick's end is the next tick's start and is drawn there unless the tick ends the frame. Several
+  at a tick's end is drawn in that tick (that tick's own picture), unless it is the frame's start,
+  drawn at the start of the frame's first tick; the replay's end ends the frame it falls in, the
+  renders past it drawn at its last instant. Several
   of a tick's renders are drawn in one app frame (`VideoExport::begin_frame`: doubled while app frames
   take under 40 ms, halved past 80, from 1 to the samples; a GPU whose present cannot leave vsync no
   longer holds each render to the display's rate), only the app frame's last showing the mean
-  (`accumulate_quiet`), the GPU waited for after every 4 (`VideoExport::kQueued`: each render takes
+  (`accumulate_quiet`), the GPU waited for after every 4, counted across app frames (`VideoExport::kQueued`: each render takes
   fresh copies of the view's targets while the last are queued, so this keeps a phone's memory to a
   few sets). The frame's first render empties the running mean; until then the last frame's mean
-  stays on screen (a shutter under 360 degrees at 30 fps leaves the frame's first tick without
-  renders). The car's reflection map is built `reflections` times a frame (`export_env_cube`), each
+  stays on screen (a shutter under 360 degrees at 30 fps leaves the frame's last tick without
+  renders). A replay that cannot be played again ends the export before its first frame, the
+  output removed, with a notice. The car's reflection map is built `reflections` times a frame (`export_env_cube`), each
   for a group of renders in a row at the middle of the group's stretch of the shutter (at most the
   tick being drawn). Where GT3 draws the replay's depth of field (`replay_dof_on`) each render goes
   through its point of the replay's lens, the post pass's depth of field off meanwhile: Env0's

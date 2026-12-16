@@ -292,21 +292,26 @@ void VideoExportPlan::stepped(bool at_end) {
     plan_tick();
 }
 
-// This tick's renders: from the frame's next, those whose time (from the frame's end, less the ticks still to come after
-// this one) falls in it; at the replay's end every one left, the later ones at the end.
+namespace {
+// The frame's tick (0 .. k - 1) a render at `tau` ticks from the frame's start is drawn in: the one ending at or after it (at
+// the frame's start: its first, at the tick's start).
+int frame_tick_of(float tau) { return tau <= 0 ? 0 : int(std::ceil(tau)) - 1; }
+} // namespace
+
+// This tick's renders: from the frame's next, those whose time (ticks from the frame's start) falls in it, at that time from
+// this tick's end; at the replay's end every one left, the later ones at the end.
 void VideoExportPlan::plan_tick() {
     const int n = s_.samples;
     frame_end_ = sub_ + 1 >= k_ || at_end_;
-    const int behind = frame_end_ ? 0 : k_ - 1 - sub_;
-    const race::PhotoShutter shutter{shutter_open(), 0.0f};
+    const race::PhotoShutter shutter{0.0f, shutter_ticks_};
     tick_first_ = next_;
     tick_t_.clear();
     for (int j = next_; j < n; ++j) {
-        const float t = race::photo_sample(race::photo_sample_in_time(j, n), n, shutter).t + float(behind);
-        // (One at the tick's end exactly, the shutter's opening, is the next tick's start, the same picture: drawn there
-        // unless this tick ends the frame, so a tick does not show a frame's first render alone, sharp.)
-        if (!frame_end_ && t >= 0) break;
-        tick_t_.push_back(std::clamp(t, -1.0f, 0.0f));
+        const float tau = race::photo_sample(race::photo_sample_in_time(j, n), n, shutter).t;
+        // (One at a tick's end exactly is drawn there, that tick's own picture; one at the frame's start, in its first tick.)
+        const int in = frame_tick_of(tau);
+        if (in > sub_ && !at_end_) break;
+        tick_t_.push_back(in > sub_ ? 0.0f : std::clamp(tau - float(sub_ + 1), -1.0f, 0.0f));
     }
     tick_end_ = tick_first_ + int(tick_t_.size());
     step_done_ = tick_t_.empty() && !frame_end_;
@@ -335,23 +340,22 @@ std::optional<VideoExportPlan::Render> VideoExportPlan::next() {
     const int n = s_.samples, j = next_;
     r.mode = A::Add;
     r.index = j;
-    r.sample = race::photo_sample(race::photo_sample_in_time(j, n), n, race::PhotoShutter{shutter_open(), 0.0f});
+    r.sample = race::photo_sample(race::photo_sample_in_time(j, n), n, race::PhotoShutter{0.0f, shutter_ticks_});
     r.sample.t = tick_t_[size_t(j - tick_first_)];
     r.reset_first = fresh_;
     r.first_in_tick = j == tick_first_;
     const bool last_here = j + 1 >= tick_end_ || drawn_ + 1 >= batch_;
     r.quiet = !last_here;
     r.ends_frame = j + 1 >= tick_end_ && frame_end_;
-    r.wait_gpu = (drawn_ + 1) % kQueued == 0 && !last_here;
+    r.wait_gpu = queued_ + 1 >= kQueued; // (counted across app frames: the GPU may still hold the last one's)
     // The reflection map: at the first render of each of the frame's groups, for the middle of the group's stretch of the
-    // shutter (from this tick's end, at most its end).
+    // shutter (from this tick's end, -1 .. 0).
     const int per = std::max(1, n / std::clamp(s_.reflections, 1, n));
     r.env = j % per == 0 || !env_ok_;
     if (r.env) {
         const int groups = (n + per - 1) / per;
-        const int behind = frame_end_ ? 0 : k_ - 1 - sub_;
-        const float mid = shutter_open() - shutter_open() * (float(j / per) + 0.5f) / float(groups) + float(behind);
-        r.env_t = std::clamp(mid, -1.0f, 0.0f);
+        const float mid = shutter_ticks_ * (float(j / per) + 0.5f) / float(groups);
+        r.env_t = std::clamp(mid - float(sub_ + 1), -1.0f, 0.0f);
     }
     return r;
 }
@@ -361,6 +365,7 @@ void VideoExportPlan::rendered(const Render& r, bool env_ok) {
     if (r.reset_first) fresh_ = false;
     if (r.env) env_ok_ = env_ok;
     any_ = true;
+    queued_ = r.wait_gpu ? 0 : queued_ + 1;
     ++drawn_, ++next_;
     if (next_ >= tick_end_ && !frame_end_) step_done_ = true, ++sub_; // (the tick's renders drawn: the next tick)
 }
@@ -503,6 +508,21 @@ std::string VideoExport::finish(bool stopped) {
     std::snprintf(msg, sizeof msg, "%s: %u frames saved%s",
                   failed ? "Video export failed" : stopped ? "Video export stopped" : "Video exported", n, use_mp4_ ? " (MP4)" : "");
     return msg;
+}
+
+std::string VideoExport::discard() {
+    if (use_mp4_) {
+        mp4_.finish();
+        host_remove(path_ + ".mp4");
+    } else {
+        png_.finish();
+        wav_.close();
+        for (const HostDirEntry& f : host_dir_entries(path_)) host_remove(path_ + "/" + f.name);
+        host_remove(path_);
+    }
+    plan_.fail();
+    LOG_INFO("Video export: the replay could not be played again; %s removed", output_path().c_str());
+    return "Video export failed: the replay could not be played";
 }
 
 namespace {

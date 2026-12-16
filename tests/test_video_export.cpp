@@ -73,7 +73,7 @@ struct Plan {
     std::vector<int> per_frame;    // renders in each frame written
     std::vector<int> resets;       // the renders that emptied the mean first
     int previews_shown = 0;        // Show renders (the last frame's mean kept)
-    int max_waiting = 0;           // renders drawn between GPU waits in one app frame
+    int max_waiting = 0;           // renders drawn between GPU waits (across app frames: the GPU still holds the last one's)
     std::vector<bool> env;         // each Add render: its reflection map built
     std::vector<float> env_t;      // ... and when (on the replay's clock)
     int frames = 0;
@@ -87,14 +87,13 @@ Plan run_plan(int fps, int shutter, int samples, int reflections, u64 ticks, int
     VideoExportPlan e;
     e.start(s, 60, ticks);
     u64 tick = 0;
-    int in_frame = 0;
+    int in_frame = 0, since_wait = 0;
     for (int app_frame = 0; app_frame < 100000 && !e.finished() && !e.failed(); ++app_frame) {
         for (int i = 0; i < steps && e.want_step(); ++i) {
             ++tick;
             e.stepped(tick >= ticks);
         }
         e.begin_frame(batch);
-        int since_wait = 0;
         while (const std::optional<VideoExportPlan::Render> r = e.next()) {
             if (r->mode == render::DrawOptions::Accumulate::Add) {
                 CHECK(r->sample.t >= -1.0f && r->sample.t <= 0.0f);
@@ -122,8 +121,8 @@ Plan run_plan(int fps, int shutter, int samples, int reflections, u64 ticks, int
 }
 } // namespace
 
-// Every frame gets all its renders, in time order, each in the tick its time falls in, inside the frame's shutter (closing
-// at the frame's last tick).
+// Every frame gets all its renders, in time order, each in the tick its time falls in, inside the frame's shutter (opening at
+// the frame's start, the time its sound starts at; at the replay's end, no later than that).
 TEST(video_export_plan_frames) {
     for (int fps : {30, 60})
         for (int shutter : {0, 90, 180, 360})
@@ -138,11 +137,9 @@ TEST(video_export_plan_frames) {
                 const float open = float(shutter) / 360.0f * float(k);
                 for (size_t i = 0; i < p.times.size(); ++i) {
                     const int frame = int(i) / samples;
-                    const double end = std::min(double(ticks), double((frame + 1) * k));
-                    if (end == double((frame + 1) * k)) { // (a whole frame: in its shutter)
-                        CHECK(p.times[i] <= end + 1e-6);
-                        CHECK(p.times[i] >= end - open - 1e-6);
-                    }
+                    const double start = double(frame * k), end = std::min(double(ticks), start + double(open));
+                    CHECK(p.times[i] >= start - 1e-6);
+                    CHECK(p.times[i] <= end + 1e-6);
                     if (i % size_t(samples)) CHECK(p.times[i] >= p.times[i - 1] - 1e-6); // (in time order)
                 }
                 // Each frame's first render empties the mean (the last frame's shown until then).
@@ -151,19 +148,45 @@ TEST(video_export_plan_frames) {
             }
 }
 
-// A shutter under 360 degrees at 30 fps: the frame's first tick has no renders, and (stepped a tick an app frame) shows the
-// last frame's mean, the mean emptied only as the next frame's first render is added; a render at a tick's end exactly is
-// drawn in the next tick, never alone in a tick before it.
+// A shutter under 360 degrees at 30 fps: the frame's last tick has no renders, and (stepped a tick an app frame) shows the
+// frame's mean, the mean emptied only as the next frame's first render is added; the frame's renders all in its first tick,
+// none in the tick before the frame (whose end is the frame's start).
 TEST(video_export_plan_empty_ticks) {
     const Plan p = run_plan(30, 180, 16, 4, 20, 16, 1);
     CHECK(p.frames == 10);
     CHECK(int(p.resets.size()) == 10);
     CHECK(p.previews_shown > 0);
-    for (double t : p.times) CHECK(std::fmod(t, 2.0) >= 1.0 - 1e-6 || std::fmod(t, 2.0) < 1e-6); // (the frame's last tick)
+    for (size_t i = 0; i < p.times.size(); ++i) {
+        const double start = double(i / 16 * 2);
+        CHECK(p.times[i] >= start - 1e-6 && p.times[i] <= start + 1.0 + 1e-6); // (the frame's first tick)
+    }
+    // At 0 degrees every render is the frame's start, drawn at its first tick's start.
+    const Plan z = run_plan(30, 0, 8, 4, 6, 8, 1);
+    CHECK(z.frames == 3);
+    for (size_t i = 0; i < z.times.size(); ++i) CHECK(std::fabs(z.times[i] - double(i / 8 * 2)) < 1e-6);
 }
 
-// At most kQueued renders between waits for the GPU; the reflection map built `reflections` times a frame.
+// A replay that is not a whole number of frames: its last frame's renders before the replay's end keep their times, the
+// ones past it at its last instant (30 fps, 360 degrees, 61 ticks: the last frame from tick 60, half its renders past 61).
+TEST(video_export_plan_replay_end) {
+    for (int samples : {16, 64}) {
+        const Plan p = run_plan(30, 360, samples, 4, 61);
+        CHECK(p.finished && p.frames == 31 && p.per_frame.back() == samples);
+        int at_end = 0, before = 0;
+        for (size_t i = size_t(30 * samples); i < p.times.size(); ++i) {
+            CHECK(p.times[i] >= 60.0 - 1e-6 && p.times[i] <= 61.0 + 1e-6);
+            if (p.times[i] >= 61.0 - 1e-6) ++at_end;
+            else if (p.times[i] > 60.0 + 1e-6) ++before;
+        }
+        CHECK(at_end >= samples / 2 - 1 && at_end <= samples / 2 + 1);
+        CHECK(before >= samples / 2 - 2); // (spread across the tick, not gathered at one instant)
+    }
+}
+
+// At most kQueued renders between waits for the GPU, across app frames too; the reflection map built `reflections` times a
+// frame.
 TEST(video_export_plan_gpu_and_reflections) {
+    for (int batch : {1, 3, 5, 7}) CHECK(run_plan(30, 360, 64, 8, 12, batch).max_waiting <= VideoExportPlan::kQueued);
     const Plan p = run_plan(30, 360, 64, 8, 12);
     CHECK(p.max_waiting <= VideoExportPlan::kQueued);
     int built = 0;
