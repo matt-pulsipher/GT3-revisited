@@ -394,6 +394,9 @@ jobs:
           - os: windows-2022
             name: windows-x64-vr
             cmake: -DGT3R_XR=ON
+          # Linux x86_64: gt3r-linux-x86_64.tar.gz once released (the game's Download update uses it),
+          # and the same package as an AppImage, gt3r-x86_64.AppImage (AppImage catalogs refuse
+          # "linux" in an AppImage's name, so it has none).
           - os: ubuntu-22.04 # older glibc: runs on more distributions
             name: linux-x86_64
           # Linux arm64 (docs/dev/VR.md): the Steam Frame and other Linux headsets, and on a screen arm64
@@ -469,9 +472,12 @@ jobs:
       - name: Archive (Linux)
         if: runner.os == 'Linux' && matrix.name != 'linux-arm64-vr'
         run: tar -C dist -czf "$PKG.tar.gz" "$PKG"
-      - name: AppImage (Linux arm64)
-        if: matrix.name == 'linux-arm64-vr'
-        run: APPIMAGE_CACHE="$RUNNER_TEMP/appimage" tools/release/appimage.sh "dist/$PKG" "$PKG.AppImage"
+      - name: AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          out="$PKG.AppImage"
+          if [ "${{ matrix.name }}" = linux-x86_64 ]; then out="${PKG%-linux-x86_64}-x86_64.AppImage"; fi
+          APPIMAGE_CACHE="$RUNNER_TEMP/appimage" tools/release/appimage.sh "dist/$PKG" "$out"
       # Attested where it was built, so the attestation names the runner that built it
       # (GitHub's or self-hosted). Tag runs only: manual runs are not releases.
       - uses: actions/attest-build-provenance@v2
@@ -481,6 +487,7 @@ jobs:
             ${{ env.PKG }}.zip
             ${{ env.PKG }}.tar.gz
             ${{ env.PKG }}.AppImage
+            gt3r-*-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PKG }}
@@ -488,6 +495,7 @@ jobs:
             ${{ env.PKG }}.zip
             ${{ env.PKG }}.tar.gz
             ${{ env.PKG }}.AppImage
+            gt3r-*-x86_64.AppImage
           if-no-files-found: error
 
   package-android:
@@ -686,7 +694,8 @@ jobs:
       # https://github.com/<owner>/<repo>/releases/latest/download/<name>
       # always fetches the newest package (the game's "Download update" uses these; docs/dev/ONLINE.md
       # "Versions and updates"): gt3r-windows-x64.zip, gt3r-macos-arm64.zip, gt3r-linux-x86_64.tar.gz,
-      # gt3r-linux-arm64-vr.AppImage, gt3r-android.apk and gt3r-quest.apk (only when the APKs were built).
+      # gt3r-x86_64.AppImage, gt3r-linux-arm64-vr.AppImage, gt3r-android.apk and gt3r-quest.apk (only when
+      # the APKs were built).
       - name: Stable names
         working-directory: assets
         env:
