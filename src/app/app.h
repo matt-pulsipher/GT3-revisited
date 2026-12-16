@@ -18,6 +18,7 @@
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
+#include "render/video_settings.h"
 #include "vfs/vfs.h"
 #include "xr/xr_session.h"
 
@@ -230,6 +231,8 @@ public:
     int frame() const { return frame_; }
     // Shared SDL_GPU device for 3D views; nullptr when running 2D-only.
     render::GpuContext* gpu() { return gpu_.get(); }
+    // [video] hdr, hdr_peak_nits and hdr_ui_nits as the 3D renderer started with them (render/video_settings.h).
+    const render::HdrSettings& hdr_started() const { return hdr_started_; }
 #if GT3R_XR
     // The VR headset session (docs/dev/VR.md); nullptr without a headset. The 2D renderer then
     // draws into its canvases: screens may draw a stereo frame while driving.
@@ -405,6 +408,7 @@ private:
     void apply_frame_limit();
     // [video] gamma, and its pass while it is not 1 (destroyed before gpu_).
     float gamma_ = 1.0f;
+    render::HdrSettings hdr_started_;
     std::unique_ptr<render::GammaPass> gamma_pass_;
     bool gamma_frame_ = false; // this frame is drawn into gamma_pass_'s target
     void begin_gamma_frame();

@@ -4,6 +4,7 @@
 #include "platform/render_scale.h"
 #include "render/gamma_pass.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +29,20 @@ bool texture_compression_setting(const IniDocument& config) {
 bool generate_mod_lods_setting(const IniDocument& config) {
     return to_lower(config.get("video", "generate_mod_lods").value_or("off")) == "on";
 }
+
+HdrSettings hdr_settings(const IniDocument& config) {
+    HdrSettings s;
+    const std::string mode = to_lower(config.get("video", "hdr").value_or("off"));
+    s.mode = mode == "on" ? 2 : mode == "auto" ? 1 : 0;
+    const auto nits = [&](const char* key) {
+        const float v = float(std::atof(config.get("video", key).value_or("0").c_str()));
+        return v > 0 ? std::clamp(v, 80.0f, 10000.0f) : 0.0f;
+    };
+    s.peak_nits = nits("hdr_peak_nits"), s.ui_nits = nits("hdr_ui_nits");
+    return s;
+}
+
+const char* hdr_mode_word(int mode) { return mode == 2 ? "on" : mode == 1 ? "auto" : "off"; }
 
 std::string describe_video_settings(const IniDocument& config, bool mobile) {
     const auto raw = [&](const char* key, const char* fallback) { return config.get("video", key).value_or(fallback); };

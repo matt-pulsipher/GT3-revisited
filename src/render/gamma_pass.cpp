@@ -114,7 +114,8 @@ bool GammaPass::ensure_targets(int w, int h) {
 }
 
 bool GammaPass::begin(int w, int h) {
-    if (failed_ || w <= 0 || h <= 0) return false;
+    // (An HDR output composes in linear light and the display sets the brightness: no gamma, Settings greys it.)
+    if (failed_ || w <= 0 || h <= 0 || ctx_.hdr_output()) return false;
     if (!create_shaders()) {
         failed_ = true;
         return false;

@@ -496,7 +496,7 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     relp(pipe_gtao_), relp(pipe_veil_), relp(pipe_spray_), relp(pipe_spray_drops_), relp(pipe_spray_comp_), relp(pipe_bilat_ao_), relp(pipe_bilat_hdr_), relp(pipe_bilat_rgba16f_);
     relp(pipe_half_prep_), relp(pipe_half_hdr_);
     relp(pipe_dof_), relp(pipe_dof_comp_), relp(pipe_dof_coc_), relp(pipe_mblur_tile_), relp(pipe_mblur_), relp(pipe_taa_);
-    relp(pipe_bloom_down_), relp(pipe_bloom_up_), relp(pipe_composite_);
+    relp(pipe_bloom_down_), relp(pipe_bloom_up_), relp(pipe_composite_), relp(pipe_composite_hdr_);
     relc(pipe_fluid_advect_), relc(pipe_fluid_curl_), relc(pipe_fluid_vort_);
     relc(pipe_fluid_div_), relc(pipe_fluid_jacobi_), relc(pipe_fluid_project_);
     relc(pipe_part_spawn_), relc(pipe_part_step_), relc(pipe_autoexp_), relc(pipe_light_cull_);
@@ -898,6 +898,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
     pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb, false); // no blend: the shader mixes the mips
     pipe_composite_ = make_quad_pipe(dev, vs_quad_, fs_composite_, kCol);
+    if (ctx.hdr_output() || ctx.hdr_probe() > 1) pipe_composite_hdr_ = make_quad_pipe(dev, vs_quad_, fs_composite_, GpuContext::kHdrFormat);
 
     if (stop || !pipe_aux_back_ || !pipe_aux_none_ || !pipe_aux_front_ || !pipe_aux_opaque_back_ || !pipe_aux_opaque_none_ ||
         !pipe_aux_opaque_front_ || !pipe_emissive_ || !pipe_csm_back_ || !pipe_csm_none_ ||
@@ -1780,12 +1781,12 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
     }
 }
 
-void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color,
+bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color,
                         bool src_is_hdr, int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj,
                         const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x, float jitter_y) {
     const CinemaOptions& ci = opt.cinema;
-    if (!ci.any() || pw <= 0 || ph <= 0) return;
-    if (!ensure_pipelines()) return;
+    if (!ci.any() || pw <= 0 || ph <= 0) return false;
+    if (!ensure_pipelines()) return false;
 
     const bool do_bloom = ci.tier1 && ci.bloom;
     const bool do_tonemap = ci.tier1 && ci.tonemap;
@@ -1815,7 +1816,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
     // The bloom mips serve tier1's bloom and tier3 (lights, materials, shadows, SSGI), whose lamps glow through them.
     const bool need_bloom_chain = do_bloom || do_tier3;
-    if (!ensure_targets(pw, ph, need_aux, need_csm, do_ao, do_dof, do_mblur, do_tier3, do_tier4, need_bloom_chain, rt_mode, do_taa)) return;
+    if (!ensure_targets(pw, ph, need_aux, need_csm, do_ao, do_dof, do_mblur, do_tier3, do_tier4, need_bloom_chain, rt_mode, do_taa)) return false;
 
     SDL_GPUSampler* lin_clamp = ctx_.sampler(true, true, true);
     SDL_GPUSampler* cube_samp = ctx_.sampler(true, true, false);
@@ -3347,6 +3348,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
     // The composite into dst_color: AO, SSGI, bloom and spray applied, then tone mapping (Rec.2020 and ICtCp).
     {
+        const bool hdr_out = out_headroom_ > 0 && pipe_composite_hdr_; // (an HDR output's target: set_output_headroom)
         SDL_GPUColorTargetInfo ct{};
         ct.texture = dst_color;
         ct.load_op = (pw == cap_w && ph == cap_h) ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD;
@@ -3354,7 +3356,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         ct.cycle = cycle && (pw == cap_w && ph == cap_h);
         SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
         set_vp(p, pw, ph);
-        SDL_BindGPUGraphicsPipeline(p, pipe_composite_);
+        SDL_BindGPUGraphicsPipeline(p, hdr_out ? pipe_composite_hdr_ : pipe_composite_);
         SDL_GPUTextureSamplerBinding tbs[6]{{cur_hdr, lin_clamp},   {ao_tex, lin_clamp},     {gi_tex, lin_clamp},
                                             {bloom_tex, lin_clamp}, {spray_T_tex, lin_clamp}, {autoexp_bind, nearest_clamp_}};
         SDL_BindGPUFragmentSamplers(p, 0, tbs, 6);
@@ -3378,12 +3380,13 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         u.weights[3] = do_tonemap ? 1.0f : 0.0f;
         u.params[0] = do_tier3 ? 1.0f : 0.0f;
         u.params[1] = hdr_exposure;
-        u.params[2] = 0.0f;
+        u.params[2] = hdr_out ? std::max(out_headroom_, 1.0001f) : 0.0f;
         u.params[3] = 0.0f;
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
         SDL_EndGPURenderPass(p);
     }
+    return true;
 }
 
 } // namespace gt3r::render

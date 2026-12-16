@@ -535,12 +535,12 @@ View3D::~View3D() {
 }
 
 void View3D::release_target() {
-    for (SDL_Texture** w : {&wrapper_, &half_wrapper_}) {
+    for (SDL_Texture** w : {&wrapper_, &half_wrapper_, &hdr_out_wrapper_}) {
         if (*w) SDL_DestroyTexture(*w);
         *w = nullptr;
     }
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&color_, &msaa_, &depth_, &hdr_color_, &hdr_msaa_, &hdr_tmp_, &scene_, &last_, &snap_, &half_, &haze_src_, &dof_, &spin_mask_, &accum_}) {
+    for (SDL_GPUTexture** t : {&color_, &msaa_, &depth_, &hdr_color_, &hdr_msaa_, &hdr_tmp_, &scene_, &last_, &snap_, &half_, &haze_src_, &dof_, &spin_mask_, &accum_, &hdr_out_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
@@ -617,6 +617,43 @@ bool View3D::ensure_hdr() {
 
 // The supersampled picture at half size (created on first use), for SDL_BlitGPUTexture to halve
 // into and the 2D renderer to composite.
+bool View3D::ensure_hdr_out(SDL_Renderer* renderer) {
+    if (hdr_out_wrapper_) return true;
+    if (width_ <= 0 || height_ <= 0) return false;
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.width = u32(width_), ti.height = u32(height_);
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    ti.format = GpuContext::kHdrFormat;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    hdr_out_ = SDL_CreateGPUTexture(ctx_.device(), &ti);
+    if (!hdr_out_) {
+        LOG_WARN("3D HDR output target %dx%d: %s", width_, height_, SDL_GetError());
+        return false;
+    }
+    // Linear light (scRGB: 1 = SDR white, which the renderer scales to the display's), half floats.
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_RGBA64_FLOAT);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB_LINEAR);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, width_);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, height_);
+    SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, hdr_out_);
+    hdr_out_wrapper_ = SDL_CreateTextureWithProperties(renderer, props);
+    SDL_DestroyProperties(props);
+    if (!hdr_out_wrapper_) {
+        LOG_WARN("3D HDR output target %dx%d for the 2D renderer: %s", width_, height_, SDL_GetError());
+        SDL_ReleaseGPUTexture(ctx_.device(), hdr_out_);
+        hdr_out_ = nullptr;
+        return false;
+    }
+    SDL_SetTextureBlendMode(hdr_out_wrapper_, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(hdr_out_wrapper_, SDL_SCALEMODE_LINEAR);
+    return true;
+}
+
 bool View3D::ensure_half(SDL_Renderer* renderer) {
     if (half_wrapper_) return true;
     if (width_ <= 0 || height_ <= 0) return false;
@@ -670,6 +707,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // targets are sized for the largest scale (render_ceiling), so the dynamic scale only changes
     // how much of them a frame uses.
     const float out_w = rect.w * sx, out_h = rect.h * sy; // on screen
+    hdr_frame_ = false;
     const float limit = opt.repeated ? 1.0f : std::min(scale_cap_, platform::supersample_limit(out_w, out_h));
     const float scale = std::min(ctx_.render_scale(), limit);
     const float alloc = std::clamp(std::max(scale, ctx_.render_ceiling()), 0.5f, limit);
@@ -757,7 +795,8 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     const bool vignette = screen.ok && opt.vignette && !opt.vignette->empty();
     const bool want_grade_only = !cinema_hdr && opt.post_grade.on && !vignette &&
                                  !(opt.dissolve > 0 && snap_valid_) && !(opt.trail > 0 && last_valid_);
-    const bool fused_grade = want_grade_only && !ctx_.gles() && !opt.cinema.any() &&
+    // (Not on an HDR output: the grade's shader writes sRGB, which only our pictures' state decodes.)
+    const bool fused_grade = want_grade_only && !ctx_.gles() && !opt.cinema.any() && !ctx_.hdr_output() &&
                              opt.accumulate == DrawOptions::Accumulate::Off && !opt.keep_last &&
                              !opt.transmission && opt.clear[3] >= 1.0f && opt.composite_alpha >= 1.0f &&
                              opt.fixed_width <= 0 && capture_.count == 0 &&
@@ -980,8 +1019,18 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
         if (!cmd) return;
         if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
-        cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_, view, proj, eye,
-                        items, opt, cycle, jitter_x, jitter_y);
+        // An HDR output: the tone mapping keeps the highlights, into hdr_out_, when the picture goes straight to the
+        // window. What reads or adds to color_ afterwards (the overlays, the mean of several, the kept picture, a
+        // capture, a transmission picture, the halving of a supersampled one) takes the SDR picture as before.
+        const bool hdr_wanted = (ctx_.hdr_output() || ctx_.hdr_probe() > 1) && !hdr_overlay_post && opt.accumulate == DrawOptions::Accumulate::Off &&
+                                !opt.keep_last && capture_.count == 0 && !opt.transmission && opt.fixed_width <= 0 &&
+                                !(float(pw) > 2.0f * out_w + 0.5f || float(ph) > 2.0f * out_h + 0.5f) &&
+                                cinema_->hdr_output_ready() && ensure_hdr_out(renderer);
+        cinema_->set_output_headroom(hdr_wanted ? ctx_.hdr_headroom() : 0.0f);
+        hdr_frame_ = cinema_->encode(cmd, color_, hdr_wanted ? hdr_out_ : color_, cinema_hdr, pw, ph, width_, height_, view,
+                                     proj, eye, items, opt, cycle, jitter_x, jitter_y) &&
+                     hdr_wanted;
+        cinema_->set_output_headroom(0.0f);
     }
     if (hdr_overlay_post) {
         // The vignette, the frozen picture and the last one over CinemaPass's picture (color_), in one single-sample
@@ -1028,9 +1077,9 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
     // Supersampled past twice the on-screen size: halved first by a linear blit (each pixel the
     // mean of 2 x 2), so the 2D renderer's linear scaling, which reads 2 x 2 texels per pixel,
     // still takes in every one (4x: a 4 x 4 box in all).
-    SDL_Texture* shown = wrapper_;
+    SDL_Texture* shown = hdr_frame_ ? hdr_out_wrapper_ : wrapper_;
     int sw = pw, sh = ph, tw = width_, th = height_;
-    if (opt.fixed_width <= 0 && (float(pw) > 2.0f * out_w + 0.5f || float(ph) > 2.0f * out_h + 0.5f) &&
+    if (!hdr_frame_ && opt.fixed_width <= 0 && (float(pw) > 2.0f * out_w + 0.5f || float(ph) > 2.0f * out_h + 0.5f) &&
         ensure_half(renderer)) {
         sw = (pw + 1) / 2, sh = (ph + 1) / 2;
         SDL_GPUBlitInfo bi{};
@@ -1044,6 +1093,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
     }
     submit_draws(cmd);
     if (capture_.count > 0 && capture_.frame == capture_.first + capture_.count) write_capture();
+    if (hdr_frame_ && ctx_.hdr_probe() > 1) dump_hdr_probe(pw, ph);
 
     // Opaque pictures replace what is behind (texel alpha is reflectivity, not coverage);
     // a transparent clear or a partial composite blends over it.
@@ -1076,7 +1126,10 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
 #else
     (void)fused_grade;
 #endif
-    SDL_RenderTexture(renderer, shown, &src, &rect);
+    if (hdr_frame_ || !ctx_.hdr_output())
+        SDL_RenderTexture(renderer, shown, &src, &rect);
+    else
+        render_picture(renderer, shown, &src, &rect); // (an SDR picture on an HDR output)
 #if SDL_VERSION_ATLEAST(3, 4, 0)
     if (fused_grade && grade_state_) SDL_SetGPURenderState(renderer, nullptr);
 #endif
@@ -3592,20 +3645,61 @@ void View3D::capture_frame(SDL_GPUCommandBuffer* cmd) {
     SDL_EndGPUCopyPass(cp);
 }
 
+namespace {
+
+float half_to_float(u16 h) {
+    const u32 sign = u32(h & 0x8000u) << 16, exp = (h >> 10) & 0x1Fu, man = h & 0x3FFu;
+    float f;
+    if (exp == 0) f = std::ldexp(float(man), -24);
+    else if (exp == 31) f = man ? 0.0f : 65504.0f;
+    else f = std::ldexp(float(man | 0x400u), int(exp) - 25);
+    return sign ? -f : f;
+}
+
+// An HDR picture's value (cinema_composite.frag's hdr_display: linear, 1 = SDR white) as the SDR picture's 8 bits: the
+// same below SDR white's 0.444 (the curves' shared part), the SDR curve's shoulder over what the HDR one kept linear
+// above it, so a photo or an export looks as it does with the HDR output off.
+u32 hdr_to_sdr8(float v, float headroom) {
+    v = std::max(v, 0.0f);
+    float c = v;
+    if (v < 1.0f) { // (hdr_display decoded c^(1/2.2) as sRGB: encoded back)
+        const float e = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+        c = std::pow(std::clamp(e, 0.0f, 1.0f), 2.2f);
+    }
+    if (c > 0.444f) {
+        // The scene's light from the HDR curve's linear part (x = 2.5 c up to 0.444 of its peak; above it its shoulder
+        // inverted), then the SDR curve on it.
+        constexpr float kPaper = 2.5f, k = 0.741333333f;
+        const float peak = kPaper * std::max(headroom, 1.0f);
+        float x = kPaper * c;
+        if (x > 0.444f * peak) {
+            const float ka = peak * (0.444f + k), kb = -peak * k * std::exp(0.444f / k), kc = -1.0f / (k * peak);
+            x = std::log(std::max((x - ka) / kb, 1e-6f)) / kc;
+        }
+        const float ka = kPaper * (0.444f + k), kb = -kPaper * k * std::exp(0.444f / k), kc = -1.0f / (k * kPaper);
+        c = x <= 0.444f * kPaper ? x / kPaper : std::min(ka + kb * std::exp(x * kc), kPaper) / kPaper;
+    }
+    return u32(std::lround(std::pow(std::clamp(c, 0.0f, 1.0f), 1.0f / 2.2f) * 255.0f));
+}
+
+} // namespace
+
 bool View3D::read_picture(std::vector<u32>& rgba, int& w, int& h) {
     if (!color_ || used_w_ <= 0 || used_h_ <= 0) return false;
     SDL_GPUDevice* dev = ctx_.device();
     const u32 pw = u32(used_w_), ph = u32(used_h_);
+    // (An HDR output's last picture is hdr_out_'s, half floats: made SDR below.)
+    const bool hdr = hdr_frame_ && hdr_out_;
     SDL_GPUTransferBufferCreateInfo bi{};
     bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-    bi.size = pw * ph * 4;
+    bi.size = pw * ph * (hdr ? 8 : 4);
     SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev, &bi);
     if (!tb) return false;
     bool ok = false;
     if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev)) {
         SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTextureRegion src{};
-        src.texture = color_; // (the picture's corner of the target)
+        src.texture = hdr ? hdr_out_ : color_; // (the picture's corner of the target)
         src.w = pw, src.h = ph, src.d = 1;
         SDL_GPUTextureTransferInfo dst{};
         dst.transfer_buffer = tb;
@@ -3616,7 +3710,15 @@ bool View3D::read_picture(std::vector<u32>& rgba, int& w, int& h) {
             SDL_ReleaseGPUFence(dev, f);
             if (void* p = SDL_MapGPUTransferBuffer(dev, tb, false)) {
                 rgba.resize(size_t(pw) * ph);
-                std::memcpy(rgba.data(), p, rgba.size() * 4);
+                if (hdr) {
+                    const float headroom = ctx_.hdr_headroom();
+                    const u16* px = static_cast<const u16*>(p);
+                    for (size_t i = 0; i < rgba.size(); ++i, px += 4)
+                        rgba[i] = hdr_to_sdr8(half_to_float(px[0]), headroom) | (hdr_to_sdr8(half_to_float(px[1]), headroom) << 8) |
+                                  (hdr_to_sdr8(half_to_float(px[2]), headroom) << 16);
+                } else {
+                    std::memcpy(rgba.data(), p, rgba.size() * 4);
+                }
                 SDL_UnmapGPUTransferBuffer(dev, tb);
                 for (u32& c : rgba) {
                     if (color_ungraded_) {
@@ -3634,6 +3736,41 @@ bool View3D::read_picture(std::vector<u32>& rgba, int& w, int& h) {
     SDL_ReleaseGPUTransferBuffer(dev, tb);
     if (!ok) LOG_WARN("3D picture read back failed: %s", SDL_GetError());
     return ok;
+}
+
+// GpuContext::hdr_probe: this frame's HDR picture to GT3R_HDR_PROBE_DUMP, a test's (each frame, replacing the last):
+// "HDRPROBE <w> <h>\n" then w x h RGBA half floats, linear, 1 = SDR white.
+void View3D::dump_hdr_probe(int pw, int ph) {
+    const char* path = SDL_getenv("GT3R_HDR_PROBE_DUMP");
+    if (!path || !*path || !hdr_out_) return;
+    SDL_GPUDevice* dev = ctx_.device();
+    SDL_GPUTransferBufferCreateInfo bi{};
+    bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    bi.size = u32(pw) * u32(ph) * 8;
+    SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev, &bi);
+    if (!tb) return;
+    if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev)) {
+        SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion src{};
+        src.texture = hdr_out_, src.w = u32(pw), src.h = u32(ph), src.d = 1;
+        SDL_GPUTextureTransferInfo dst{};
+        dst.transfer_buffer = tb;
+        SDL_DownloadFromGPUTexture(cp, &src, &dst);
+        SDL_EndGPUCopyPass(cp);
+        if (SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
+            SDL_WaitForGPUFences(dev, true, &f, 1);
+            SDL_ReleaseGPUFence(dev, f);
+            if (const void* p = SDL_MapGPUTransferBuffer(dev, tb, false)) {
+                if (SDL_IOStream* io = SDL_IOFromFile(path, "wb")) {
+                    SDL_IOprintf(io, "HDRPROBE %d %d\n", pw, ph);
+                    SDL_WriteIO(io, p, bi.size);
+                    SDL_CloseIO(io);
+                }
+                SDL_UnmapGPUTransferBuffer(dev, tb);
+            }
+        }
+    }
+    SDL_ReleaseGPUTransferBuffer(dev, tb);
 }
 
 void View3D::write_capture() {

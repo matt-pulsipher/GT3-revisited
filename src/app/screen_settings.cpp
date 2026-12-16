@@ -584,6 +584,58 @@ private:
             sel_ = expert_row_, follow_sel_ = true, focus_ = 0;
     }
 
+    // HDR output ([video] hdr, hdr_peak_nits, hdr_ui_nits: render/video_settings.h, taken at the start), greyed with the
+    // reason where the display or the renderer offers none.
+    void hdr_rows(App& app) {
+        App* a = &app;
+        const render::GpuContext* gpu = app.gpu();
+        const render::HdrSettings now = render::hdr_settings(app.config());
+        const bool restart = now.mode != app.hdr_started().mode || now.peak_nits != app.hdr_started().peak_nits ||
+                             now.ui_nits != app.hdr_started().ui_nits;
+        Row& r = choice("HDR output",
+                        "Brighter highlights on an HDR display: lights, the sun and its reflections go past the menus' "
+                        "white while the rest of the picture stays as it is. Automatic: when the display's HDR is on. "
+                        "Takes effect after a restart.",
+                        {"Off", "Automatic", "On"}, now.mode, [a](int i) {
+                            a->config().set("video", "hdr", render::hdr_mode_word(i));
+                            a->save_config();
+                        });
+        r.restart = restart;
+        const char* why = !gpu ? "Needs the 3D renderer (turn it on and restart)."
+                          : gpu->gles() ? "Needs the Vulkan renderer."
+                          : !gpu->hdr_output_supported() ? "This display offers no HDR (or its HDR is turned off in the system's display settings)."
+                          : nullptr;
+        if (why) {
+            r.enabled = false, r.desc = why;
+            return;
+        }
+        if (now.mode == 0) return;
+        const float white = gpu->hdr_output() ? gpu->sdr_white() * 80.0f : 0.0f;
+        const float peak = gpu->hdr_output() ? gpu->hdr_headroom() * white : 0.0f;
+        const auto text = [](float n, float reported) {
+            char b[48];
+            if (n > 0) std::snprintf(b, sizeof b, "%d nits", int(std::lround(n)));
+            else if (reported > 0) std::snprintf(b, sizeof b, "The display's (%d nits)", int(std::lround(reported)));
+            else std::snprintf(b, sizeof b, "The display's");
+            return std::string(b);
+        };
+        // (Below 80 nits there is only 0, the display's: a step down from 80 goes there, a step up from 0 to 80.)
+        const auto step = [](float n, float was) { return n <= 1 ? 0.0f : n >= 80 ? n : was >= 80 ? 0.0f : 80.0f; };
+        const auto nits_row = [&](const char* label, const char* desc, const char* key, float v, float hi, float stride, float reported) {
+            Row& s = slider(label, desc, v, 0, hi, stride, text(v, reported), [a, key, v, step](float n) {
+                const float to = step(n, v);
+                if (to > 0) a->config().set("video", key, std::to_string(int(std::lround(to))));
+                else a->config().remove("video", key);
+                a->save_config();
+            });
+            s.restart = restart;
+        };
+        nits_row("HDR peak brightness", "The brightest the highlights go. The display's: what it reports.", "hdr_peak_nits",
+                 now.peak_nits, 4000, 50, peak);
+        nits_row("HDR menu white", "The brightness of the menus' white and of the picture's middle tones. The display's: its "
+                 "SDR content brightness setting.", "hdr_ui_nits", now.ui_nits, 500, 10, white);
+    }
+
     void build_display(App& app) {
         App* a = &app;
         IniDocument& cfg = app.config();
@@ -622,9 +674,14 @@ private:
                 gamma.enabled = false;
                 gamma.desc = "Needs the 3D renderer (turn it on and restart).";
             }
+            if (app.gpu() && app.gpu()->hdr_output()) {
+                gamma.enabled = false;
+                gamma.desc = "Off with HDR output: the display sets the brightness.";
+            }
             if (changed)
                 action("Reset gamma to 1.00", "Back to GT3's colors, unchanged.", "", [a] { a->set_gamma(1.0f); });
         }
+        if (!vr) hdr_rows(app);
 
         bool vsync = cfg.get("video", "vsync").value_or("1") != "0";
         if (vr) // (App::apply_frame_limit)

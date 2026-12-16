@@ -185,9 +185,24 @@ struct GpuOptions {
     // their destination-alpha test). Not on OpenGL ES. Asked for only while the cars' reflections
     // are per pixel (render/car_reflections.h): D24S8 or D32S8 costs more than depth alone.
     bool stencil = false;
+    // HDR output ([video] hdr: render/video_settings.h HdrSettings). Off: the 2D renderer as before. Auto: when the window's
+    // display has HDR on (SDL's window properties; Android: GT4Activity/GT3Activity's report) and the swapchain takes a
+    // linear HDR composition; on: whenever it takes one. The 2D renderer then composes in linear light (scRGB) and the
+    // optional passes' tone mapping keeps the highlights above SDR white (render/cinema_pass.h).
+    int hdr_output = 0; // 0 off, 1 auto, 2 on
+    float hdr_peak_nits = 0; // the display's peak, 0: as the display reports it
+    float hdr_ui_nits = 0;   // SDR white (menus, the picture's 1.0), 0: as the display reports it
 };
 
 class Uploader;
+class GpuContext;
+
+// The renderer property that points at its GpuContext (render_picture).
+inline constexpr const char* kGpuContextProperty = "gt3r.gpu_context";
+// Draws `texture`, one of our wrapped GPU pictures (wrap_texture: sRGB-encoded 8 bits), with SDL's 2D renderer, as
+// SDL_RenderTexture does: decoded to linear light and scaled to SDR white on an HDR output (GpuContext::hdr_output),
+// which takes a texture SDL did not create as linear; as it is otherwise.
+bool render_picture(SDL_Renderer* r, SDL_Texture* texture, const SDL_FRect* src, const SDL_FRect* dst);
 
 // The memory of small uploads made every frame (animated textures), kept from one to the next: a transfer buffer created
 // and freed for each took the CPU longer than the data in it. SDL cycles it while the GPU still reads the last one.
@@ -260,6 +275,24 @@ public:
     SDL_GPUTextureFormat accum_format() const { return accum_format_; }
     static constexpr SDL_GPUTextureFormat kHdrFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     bool hdr_supported() const;
+    // HDR output (GpuOptions::hdr_output): the 2D renderer composes in linear light (scRGB, 1.0 = 80 nits) on an HDR
+    // swapchain. hdr_output_supported: the swapchain takes such a composition on this window (known at start whatever
+    // the setting, for the settings page); display_hdr: the display reports HDR on.
+    bool hdr_output() const { return hdr_output_; }
+    // A test of the HDR picture on any display (GT3R_HDR_PROBE=<headroom>): the 3D views tone-map into their HDR target
+    // with that headroom though the output stays SDR (SDL draws it clipped to SDR white), and View3D writes the target's
+    // values to GT3R_HDR_PROBE_DUMP when it is set. 0 otherwise.
+    float hdr_probe() const { return hdr_probe_; }
+    bool hdr_output_supported() const { return hdr_capable_; }
+    bool display_hdr() const { return display_hdr_; }
+    // With hdr_output: the brightest the picture may go, in multiples of SDR white (the display's peak over its SDR white,
+    // after the [video] overrides; at least 1), for the tone mapping. 1 otherwise.
+    float hdr_headroom() const;
+    // With hdr_output: SDR white in scRGB units, as the 2D renderer scales SDR content (its SDR white point times its
+    // colour scale). 1 otherwise.
+    float sdr_white() const;
+    // With hdr_output: the state SDL's renderer draws our 8-bit pictures with (render_picture); null otherwise.
+    SDL_GPURenderState* srgb_picture_state();
     // Fused post-grade fragment shader for SDL_GPURenderState (View3D::present).
     SDL_GPUShader* present_grade_shader() const { return fs_present_grade_; }
     // The optional lighting, post-processing and spray passes (render/cinema_pass.h) can run: a device that takes
@@ -431,6 +464,13 @@ private:
     SDL_GPUShader* fs_alpha_fill_ = nullptr;      // PipelineKey::alpha_fill (alpha 1 only)
     SDL_GPUShader* fs_alpha_zero_ = nullptr;      // PipelineKey::alpha_zero (alpha 0 only)
     SDL_GPUShader* fs_present_grade_ = nullptr;   // fused post_grade shader for SDL_GPURenderState
+    // HDR output (hdr_output()): what the window and display offered at start, the overrides, and srgb_picture's state.
+    bool hdr_output_ = false, hdr_capable_ = false, display_hdr_ = false;
+    float hdr_peak_nits_ = 0, hdr_ui_nits_ = 0, display_headroom_ = 1.0f, hdr_probe_ = 0;
+    SDL_GPUShader* fs_srgb_picture_ = nullptr;
+    SDL_GPURenderState* srgb_state_ = nullptr;
+    bool srgb_state_failed_ = false;
+    void open_renderer(SDL_Window* window, const GpuOptions& options);
     // model.vert's and model.frag's SPIN_COPIES variants (null: spin_turn items drawn plain)
     SDL_GPUShader *vs_copy_ = nullptr, *fs_copy_ = nullptr;
     SDL_GPUShader* fs_half_ = nullptr; // model.frag's HALF_SAMPLES variant (PipelineKey::half_samples)

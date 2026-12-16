@@ -30,6 +30,17 @@ bool texture_compression_setting(const IniDocument& config);
 // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
 bool generate_mod_lods_setting(const IniDocument& config);
 
+// [video] hdr = off | auto | on (default off; an unknown word: off), the HDR output (GpuContext::hdr_output; taken at
+// start), with hdr_peak_nits and hdr_ui_nits (the display's peak and the menus' white in nits; 0, missing or not a
+// number: as the display reports them; else clamped to 80 .. 10000).
+struct HdrSettings {
+    int mode = 0; // 0 off, 1 auto, 2 on (GpuOptions::hdr_output)
+    float peak_nits = 0, ui_nits = 0;
+};
+HdrSettings hdr_settings(const IniDocument& config);
+// The word for an HdrSettings::mode ("off", "auto", "on").
+const char* hdr_mode_word(int mode);
+
 // The window and the 3D views' share of it: "window 2560x1440 pixels (full screen), 120 Hz, 3D
 // at 100% of it (dynamic)". `hz` 0: the refresh rate is unknown; `render_scale` 0: no 3D
 // renderer ("3D none").

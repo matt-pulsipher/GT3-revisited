@@ -14,7 +14,8 @@ layout(set = 2, binding = 5) uniform sampler2D u_autoexp; // 1x1 auto-exposure s
 
 layout(set = 3, binding = 0) uniform CompositeUniforms {
     vec4 weights; // x: ambient occlusion, y: SSGI, z: bloom, w: tone mapping
-    vec4 params;  // x: 1 = tier3 (HDR lights in the scene), y: exposure (from the course's post grade), z, w: 0
+    vec4 params;  // x: 1 = tier3 (HDR lights in the scene), y: exposure (from the course's post grade), z: > 1 an HDR
+                  // output (GpuContext::hdr_output) with this headroom over SDR white (linear out), else SDR, w: 0
 } u;
 
 vec3 lin_to_srgb(vec3 c) {
@@ -113,6 +114,41 @@ vec3 ictcp_to_rgb2020(vec3 ictcp) {
     ), vec3(0.0));
 }
 
+// The same tone mapping with its shoulder at `peak` (the paper white's multiple: 1 = SDR white): the toe and the linear
+// part, which do not depend on the peak, are the SDR curve's below 0.444 of SDR white; the highlights go on towards the
+// peak and the chroma fade starts at it. Linear Rec.709 out, 1 = SDR white, up to `peak`.
+vec3 tonemap_curve_peak(vec3 x, float peak) {
+    const float k = 0.741333333; // (0.444 - 1) / (0.25 - 1)
+    float ka = peak * (0.444 + k), kb = -peak * k * exp(0.444 / k), kc = -1.0 / (k * peak);
+    vec3 xv = max(x, vec3(0.0));
+    vec3 w_lin = smoothstep(vec3(0.0), vec3(kToneMidPoint), xv);
+    vec3 toe_mapped = kToneMidPoint * pow(max(xv / kToneMidPoint, vec3(0.0)), vec3(kToneToeStrength));
+    vec3 lower = mix(toe_mapped, xv, w_lin);
+    vec3 shoulder = ka + kb * exp(xv * kc);
+    return mix(shoulder, lower, step(xv, vec3(0.444 * peak)));
+}
+
+vec3 tonemap_ictcp_hdr(vec3 hdr_rec709, float headroom) {
+    float peak = kTonePaperWhite * headroom;
+    vec3 fb2020 = max(kRec709ToRec2020 * max(hdr_rec709, vec3(0.0)), vec3(0.0)) * kTonePaperWhite;
+    vec3 ucs = rgb2020_to_ictcp(fb2020);
+    vec3 skewed_rgb = tonemap_curve_peak(fb2020, peak);
+    vec3 skewed_ucs = rgb2020_to_ictcp(skewed_rgb);
+    float target_i = inv_eotf_st2084(vec3(peak)).x;
+    float chroma_scale = 1.0 - smoothstep(0.98, 1.16, ucs.x / target_i);
+    vec3 scaled_rgb = ictcp_to_rgb2020(vec3(skewed_ucs.x, ucs.y * chroma_scale, ucs.z * chroma_scale));
+    vec3 out2020 = min(mix(skewed_rgb, scaled_rgb, 0.6), vec3(peak)) * (1.0 / kTonePaperWhite);
+    return clamp(kRec2020ToRec709 * out2020, vec3(0.0), vec3(headroom));
+}
+
+// An HDR output's value for a tone-mapped one (1 = SDR white): below SDR white what the SDR output shows (it writes
+// c^(1/2.2) and the display decodes it as sRGB), above it the value itself, so the mid tones look as they do in SDR.
+vec3 hdr_display(vec3 c) {
+    vec3 e = pow(clamp(c, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
+    vec3 lo = mix(e / 12.92, pow((e + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), e));
+    return mix(lo, c, step(vec3(1.0), c));
+}
+
 vec3 tonemap_ictcp_sdr(vec3 hdr_rec709) {
     // Convert SDR-normalized Rec.709 (1.0 = paper white) into Rec.2020 physical units (2.5 = 250 nits)
     vec3 fb2020 = max(kRec709ToRec2020 * max(hdr_rec709, vec3(0.0)), vec3(0.0)) * kTonePaperWhite;
@@ -157,6 +193,21 @@ void main() {
     // Bloom, auto exposure and tone mapping.
     float auto_gain = clamp(texelFetch(u_autoexp, ivec2(0, 0), 0).z, 0.72, 1.75);
     float total_exp = u.params.y * auto_gain;
+    if (u.params.z > 1.0) {
+        // An HDR output: as below, with the curves' shoulder at the display's headroom (linear out, 1 = SDR white).
+        if (u.weights.z > 0.001) hdr += texture(u_bloom, v_uv).rgb * u.weights.z;
+        vec3 mapped;
+        if (u.weights.w > 0.001) {
+            mapped = mix(clamp(hdr, vec3(0.0), vec3(1.0)), tonemap_ictcp_hdr(hdr * total_exp, u.params.z), u.weights.w);
+        } else if (u.params.x > 0.5) {
+            float peak = kTonePaperWhite * u.params.z;
+            mapped = min(tonemap_curve_peak(hdr * (total_exp * kTonePaperWhite), peak), vec3(peak)) * (1.0 / kTonePaperWhite);
+        } else {
+            mapped = clamp(hdr, vec3(0.0), vec3(1.0));
+        }
+        o_color = vec4(hdr_display(mapped), 1.0);
+        return;
+    }
     if (u.weights.z > 0.001 || u.weights.w > 0.001) {
         if (u.weights.z > 0.001) {
             // (u_bloom already carries the per-channel mip weights.)

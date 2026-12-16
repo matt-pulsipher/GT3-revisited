@@ -234,6 +234,8 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_bloom_down_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_up_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_composite_ = nullptr;
+    // The composite into an RGBA16F target for an HDR output (GpuContext::hdr_output; null otherwise or when it fails).
+    SDL_GPUGraphicsPipeline* pipe_composite_hdr_ = nullptr;
     SDL_GPUTextureFormat hdr_rgb_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // the HDR targets' (R11G11B10F where it renders)
     SDL_GPUTextureFormat dn_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;      // the normal/depth target's
 };
@@ -250,9 +252,16 @@ public:
     // the tone-mapped result to `dst_color` (pw x ph). `src_is_hdr`: View3D left out its grade (tier3), whose exposure
     // the tone mapping then applies. `jitter_x`, `jitter_y`: how far (clip space, at w 1) the projection the scene was
     // drawn with, `proj`, is shifted for the temporal anti-aliasing.
-    void encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
+    // True when it wrote dst_color (false: not ready yet, or nothing to do).
+    bool encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
                 int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
                 std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x = 0, float jitter_y = 0);
+
+    // An HDR output's headroom (GpuContext::hdr_headroom) for the next encode, whose dst_color is then an RGBA16F
+    // target (GpuContext::kHdrFormat) taking linear light, 1 = SDR white, up to `headroom`; 0 (the default): SDR, the
+    // tone-mapped picture sRGB-encoded in an 8-bit target. hdr_output_ready: the HDR composite can run.
+    void set_output_headroom(float headroom) { out_headroom_ = headroom; }
+    bool hdr_output_ready() const { return pipe_composite_hdr_ != nullptr; }
 
     void reset_history() {
         taa_valid_ = false;
@@ -263,6 +272,7 @@ public:
     }
 
 private:
+    float out_headroom_ = 0; // set_output_headroom
     bool ensure_pipelines();
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
                         bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa);
