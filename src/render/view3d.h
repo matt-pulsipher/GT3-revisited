@@ -540,7 +540,10 @@ public:
 
     // Renders `items` into a cube map (six 90-degree views from `pos`, `size` pixels per face)
     // for the car reflection passes (DrawOptions::env_cube). `faces` = bit mask of the faces to
-    // refresh (+X, -X, +Y, -Y, +Z, -Z). Returns the cube (null on failure).
+    // refresh (+X, -X, +Y, -Y, +Z, -Z). Returns the cube (null on failure). The faces are drawn in
+    // one render pass, side by side in a 2D picture, and copied into the cube's layers: one pass
+    // rather than six on tile GPUs, and no render pass into a cube layer, which some phone drivers
+    // drew wrong (GT3R_ENV_CUBE_FACES=1: a pass a face into the cube's layers, as before).
     SDL_GPUTexture* render_env_cube(const Vec3& pos, const std::vector<DrawItem>& items, const DrawOptions& options,
                                     int size = 128, unsigned faces = 0x3F);
     SDL_GPUTexture* env_cube() const { return cube_; }
@@ -881,7 +884,11 @@ private:
     void release_dof_levels();
     DrawStats stats_;
     SDL_GPUTexture* cube_ = nullptr;      // environment cube (6 layers, 1-sample)
-    SDL_GPUTexture* cube_depth_ = nullptr;
+    SDL_GPUTexture* cube_depth_ = nullptr; // (the faces drawn into the cube's layers: GT3R_ENV_CUBE_FACES)
+    // The six faces drawn in one pass, side by side (3 x 2 faces), then copied into the cube's layers
+    // (render_env_cube).
+    SDL_GPUTexture* cube_atlas_ = nullptr;
+    SDL_GPUTexture* cube_atlas_depth_ = nullptr;
     int cube_size_ = 0;
     SDL_GPUTexture* placeholder_cube_ = nullptr; // 1x1 grey, bound when no cube is given
     SDL_GPUTexture* grade_table_ = nullptr;      // PostGrade::table, 256 x 1

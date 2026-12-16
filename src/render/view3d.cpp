@@ -3833,7 +3833,7 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
 
 void View3D::release_cube() {
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&cube_, &cube_depth_}) {
+    for (SDL_GPUTexture** t : {&cube_, &cube_depth_, &cube_atlas_, &cube_atlas_depth_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
@@ -3853,15 +3853,37 @@ bool View3D::ensure_cube(int size) {
     ti.num_levels = 1;
     ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
     cube_ = SDL_CreateGPUTexture(dev, &ti);
-    // Render each face 1-sample straight into its cube layer (PipelineKey::offscreen == 5 when MSAA > 1):
-    // avoids MSAA resolves and per-face texture copies on tile GPUs.
+    // The faces are drawn 1-sample (PipelineKey::offscreen == 5 when MSAA > 1): no MSAA resolves. Side by side
+    // in one 2D picture, 3 x 2 faces, copied into the cube's layers after (render_env_cube); or, with
+    // GT3R_ENV_CUBE_FACES set, each straight into its layer with a depth of a face's size.
+    static const bool faces_apart = SDL_getenv("GT3R_ENV_CUBE_FACES") != nullptr;
     ti.type = SDL_GPU_TEXTURETYPE_2D;
     ti.layer_count_or_depth = 1;
-    ti.format = ctx_.depth_format();
-    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    cube_depth_ = SDL_CreateGPUTexture(dev, &ti);
-    if (!cube_ || !cube_depth_) {
+    bool made = cube_ != nullptr;
+    if (!faces_apart && made) {
+        ti.width = u32(3 * size), ti.height = u32(2 * size);
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; // (a render target and a copy's source only)
+        cube_atlas_ = SDL_CreateGPUTexture(dev, &ti);
+        ti.format = ctx_.depth_format();
+        ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        cube_atlas_depth_ = SDL_CreateGPUTexture(dev, &ti);
+        if (!cube_atlas_ || !cube_atlas_depth_) {
+            LOG_WARN("Environment cube %d: no picture of its faces (%s); a pass a face", size, SDL_GetError());
+            for (SDL_GPUTexture** t : {&cube_atlas_, &cube_atlas_depth_}) {
+                if (*t) SDL_ReleaseGPUTexture(dev, *t);
+                *t = nullptr;
+            }
+        }
+    }
+    if (!cube_atlas_ && made) {
+        ti.width = ti.height = u32(size);
+        ti.format = ctx_.depth_format();
+        ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        cube_depth_ = SDL_CreateGPUTexture(dev, &ti);
+        made = cube_depth_ != nullptr;
+    }
+    if (!made) {
         LOG_WARN("Environment cube %d creation failed: %s", size, SDL_GetError());
         release_cube();
         return false;
@@ -3911,6 +3933,51 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
     bool cycle = (faces & 0x3Fu) == 0x3Fu;
     bool first = true;
     one_sample_pass_ = ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
+    if (cube_atlas_) {
+        // One pass: face f in the picture's column f % 3, row f / 3, through its own viewport and scissor (the same
+        // pixels as a face's own target), then each face copied into its layer.
+        SDL_GPUColorTargetInfo ct{};
+        ct.clear_color = {opt.clear[0], opt.clear[1], opt.clear[2], 1.0f};
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.texture = cube_atlas_;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.cycle = true; // (the last refresh's copies may still read it)
+        SDL_GPUDepthStencilTargetInfo dt{};
+        dt.texture = cube_atlas_depth_;
+        dt.clear_depth = kFarDepth;
+        dt.load_op = SDL_GPU_LOADOP_CLEAR;
+        dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
+        dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
+        dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
+        dt.cycle = true;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+        for (int f = 0; f < 6; ++f) {
+            if (!(faces & (1u << f))) continue;
+            if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1); // (encode starts from it, as at a pass's start)
+            const SDL_GPUViewport vp{float((f % 3) * size), float((f / 3) * size), float(size), float(size), 0, 1};
+            const SDL_Rect sc{(f % 3) * size, (f / 3) * size, size, size};
+            SDL_SetGPUViewport(pass, &vp);
+            SDL_SetGPUScissor(pass, &sc);
+            encode(cmd, pass, look_at(pos, pos + kDir[f], kUp[f]), proj, pos, items, o, Items::All, &cube_placed_);
+        }
+        SDL_EndGPURenderPass(pass);
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        for (int f = 0; f < 6; ++f) {
+            if (!(faces & (1u << f))) continue;
+            SDL_GPUTextureLocation src{}, dst{};
+            src.texture = cube_atlas_;
+            src.x = u32((f % 3) * size), src.y = u32((f / 3) * size);
+            dst.texture = cube_;
+            dst.layer = u32(f);
+            SDL_CopyGPUTextureToTexture(copy, &src, &dst, u32(size), u32(size), 1, cycle);
+            cycle = false;
+        }
+        SDL_EndGPUCopyPass(copy);
+        one_sample_pass_ = false;
+        if (!batch_) submit_draws(cmd);
+        stats_ = keep;
+        return cube_;
+    }
     for (int f = 0; f < 6; ++f) {
         if (!(faces & (1u << f))) continue;
         SDL_GPUColorTargetInfo ct{};
