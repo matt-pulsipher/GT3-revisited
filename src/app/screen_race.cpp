@@ -148,22 +148,22 @@ void RaceScreen::update(App& app, double dt) {
             }
         return;
     }
-    // A video exporting: the replay waits while each frame is built, then steps exactly its
-    // frame's ticks, one update a tick, each tick's sound captured after it
-    // (screen_race_export.cpp).
+    // A video exporting: the replay steps a tick at a time, one update a tick, once that tick's renders are drawn (while
+    // they are not, it waits), each tick's sound captured after it (screen_race_export.cpp, app/video_export.h).
     bool exported = false;
-    if (export_ && stage_ != Stage::Drive) finish_video_export(app, true); // (the replay left: as a cancel)
+    if (export_ && stage_ != Stage::Drive) finish_video_export(app, true); // (the replay left: as a stop)
     if (export_ && stage_ == Stage::Drive) {
         if (!update_export(app)) return;
         exported = true;
-        const int k = export_->ticks_per_frame;
-        for (int i = 0; i < k && export_ && stage_ == Stage::Drive; ++i) {
+        int ticks = 0;
+        for (; ticks < 8 && export_ && stage_ == Stage::Drive && export_->run.want_step(); ++ticks) {
+            export_->prev = camera_.pose(); // (the renders of the tick run from it to the tick's own placement)
             step_.reset();
             dt = frame_dt_ = export_tick_dt();
             update_drive(app, dt);
-            if (export_) export_tick_sound(app);
+            if (export_) export_->run.stepped(app.audio(), player_.done());
         }
-        frame_dt_ = export_tick_dt() * k; // (the scenery's fades: the frame's ticks, once)
+        frame_dt_ = export_tick_dt() * ticks; // (the scenery's fades: the ticks stepped, once)
     }
     if (exported) {
     } else if (stage_ == Stage::Select) update_select(app);

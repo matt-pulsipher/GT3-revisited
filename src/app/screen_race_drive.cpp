@@ -525,6 +525,12 @@ void RaceScreen::update_drive(App& app, double dt) {
     const MenuInput& m = app.menu();
     if (online_ && !online_update(app, dt)) return;
     if (logger_mode_ && update_logger(app, dt)) return;
+    if (preset_.export_video && replaying_ && !paused_ && !export_ && !export_setup_) { // (tests: export=1)
+        preset_.export_video = false;
+        open_export_setup(app);
+        if (export_setup_) start_video_export(app);
+        return;
+    }
     if (replay_pending_) { // back from the run's presentations: its replay (screen_race_post_run.cpp)
         start_auto_replay(app);
         return;

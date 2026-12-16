@@ -100,6 +100,11 @@ PhotoLens photo_lens(const render::Vec3& eye, const render::Mat4& view, float dx
 constexpr float kReplayDofMatch = 2.0f;
 // The aperture's radius (metres) for those.
 float replay_dof_aperture_radius(float env_focal_mm, float f_number, float proj_y);
+// The replay's blur behind the focus stops at kReplayFarBlurLines lines (render::dof_layers' largest far layer); a lens's
+// grows on to infinity's. With the plane of focus `focus` metres away, that radius narrowed until infinity's circle of
+// confusion is those lines, as the replay shows its background; a shot short of that keeps the full radius.
+constexpr float kReplayFarBlurLines = 8.0f;
+float replay_dof_lens_radius(float env_focal_mm, float f_number, float proj_y, float focus);
 
 // The shutter speeds offered: 1 / these seconds.
 constexpr int kShutterDenominators[] = {1000, 500, 250, 125, 60, 30, 15, 8};
