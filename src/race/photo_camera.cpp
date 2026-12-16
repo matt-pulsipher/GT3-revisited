@@ -199,6 +199,16 @@ float replay_dof_aperture_radius(float env_focal_mm, float f_number, float proj_
     return kReplayDofMatch * f / std::max(f_number, 0.5f) * 0.5f;
 }
 
+float replay_dof_lens_radius(float env_focal_mm, float f_number, float proj_y, float focus) {
+    float r = replay_dof_aperture_radius(env_focal_mm, f_number, proj_y);
+    const float film = 0.001f * env_focal_mm / std::sqrt(1.0f + 1.333f * 1.333f), f = film * 0.5f * proj_y;
+    if (focus > f) {
+        const float far_lines = f * f / (std::max(f_number, 0.5f) * (focus - f)) / (film / 448.0f);
+        if (far_lines > kReplayFarBlurLines) r *= kReplayFarBlurLines / far_lines;
+    }
+    return r;
+}
+
 PhotoLens photo_lens(const render::Vec3& eye, const render::Mat4& view, float dx, float dy, float focus) {
     // The view's first two rows are its right and up axes in the world.
     const render::Vec3 right{view.at(0, 0), view.at(0, 1), view.at(0, 2)}, up{view.at(1, 0), view.at(1, 1), view.at(1, 2)};
