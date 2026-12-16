@@ -2173,10 +2173,12 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 rsu.extra[3] = float(nl_sh);
                 rsu.tlas_roots[0] = rt_scene_->car_tlas_root();
                 rsu.tlas_roots[1] = rt_scene_->shadow_tlas_root();
-                rsu.tlas_roots[2] = 0u;
-                rsu.tlas_roots[3] = 0u;
+                rsu.tlas_roots[2] = rt_frame_;
+                // (cinema_rt_shadow.comp's quads: the lamps' rays for one pixel of four, dispatched over the 2 x 2s)
+                const bool quads = do_taa && !do_shadows && !rt_use_half_in;
+                rsu.tlas_roots[3] = quads ? 1u : 0u;
                 SDL_PushGPUComputeUniformData(cmd, 0, &rsu, sizeof(rsu));
-                SDL_DispatchGPUCompute(cp, gx, gy, 1);
+                SDL_DispatchGPUCompute(cp, quads ? Uint32((rt_w_ + 15) / 16) : gx, quads ? Uint32((rt_h_ + 15) / 16) : gy, 1);
                 SDL_EndGPUComputePass(cp);
             }
             if (do_shadows) {

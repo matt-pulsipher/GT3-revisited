@@ -54,7 +54,8 @@ layout(set = 2, binding = 0) uniform RtShadowUBO {
     vec4 light_pos[kMaxLights]; // xyz: world pos, w: range
     vec4 light_dir[kMaxLights]; // xyz: world aim dir, w: cos_outer
     vec4 light_col[kMaxLights]; // rgb: color, w: cos_inner
-    uvec4 tlas_roots;           // x: car_tlas_root, y: shadow_tlas_root (kInvalidRoot if empty)
+    uvec4 tlas_roots;           // x: car_tlas_root, y: shadow_tlas_root (kInvalidRoot if empty), z: the frame's number,
+                                // w: 1 = the temporal anti-aliasing averages the frames (shared_lamps)
 } u;
 
 vec3 safe_inv(vec3 d) {
@@ -211,8 +212,26 @@ void make_basis(vec3 n, out vec3 t, out vec3 b) {
     b = cross(n, t);
 }
 
-void main() {
-    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+// With the temporal anti-aliasing and no sun (a night course), the lamps' rays are traced for one pixel of each 2 x 2,
+// another each frame, and serve those of the four on its surface (the same kind of material, about its depth and facing
+// its way); a pixel on another surface has its own traced. Over four frames every pixel has had its own rays. One
+// invocation does the four (main): pixels only waiting for another would hold the GPU's lanes as if they traced.
+bool same_surface(ivec2 a, ivec2 b) {
+    float ca = texelFetch(u_vm, a, 0).w, cb = texelFetch(u_vm, b, 0).w;
+    if (abs(ca - cb) > 0.1) return false;
+    float za = u.proj[3][2] / max(texelFetch(u_depth, a, 0).r + u.proj[2][2], 1e-7);
+    float zb = u.proj[3][2] / max(texelFetch(u_depth, b, 0).r + u.proj[2][2], 1e-7);
+    if (abs(za - zb) > 0.02 * min(za, zb)) return false;
+    return dot(texelFetch(u_dn, a, 0).xyz * 2.0 - 1.0, texelFetch(u_dn, b, 0).xyz * 2.0 - 1.0) > 0.96;
+}
+
+uvec2 g_mask; // what trace_pixel stored in o_light_vis
+void store_vis(ivec2 px, uvec2 m) {
+    g_mask = m;
+    imageStore(o_light_vis, px, uvec4(m, 0u, 0u));
+}
+
+void trace_pixel(ivec2 px, bool shared_lamps) {
     ivec2 osz = ivec2(int(u.proj_info.z), int(u.proj_info.w));
     if (px.x >= osz.x || px.y >= osz.y) return;
 
@@ -231,7 +250,7 @@ void main() {
 
     if (depth <= 0.05 || depth >= 320.0) {
         if (u.flags.x > 0.5) imageStore(o_sun_sh, px, vec4(1.0, 0.0, 1.0, 1.0));
-        imageStore(o_light_vis, px, uvec4(0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u));
+        store_vis(px, uvec2(0xFFFFFFFFu));
         return;
     }
 
@@ -246,7 +265,7 @@ void main() {
     }
     // Night-track fast tile exit: skip G-buffer normal/material reads and world reconstruction when no light reaches this tile.
     if (!do_sun && (!do_lights || (lmask.x | lmask.y) == 0u)) {
-        imageStore(o_light_vis, px, uvec4(do_lights ? lmask.x : 0xFFFFFFFFu, do_lights ? lmask.y : 0xFFFFFFFFu, 0u, 0u));
+        store_vis(px, do_lights ? lmask : uvec2(0xFFFFFFFFu));
         return;
     }
 
@@ -351,6 +370,11 @@ void main() {
 
     // 2. Ray-traced headlight, brake-lamp and streetlamp shadows against BOTH cars and course scenery.
     uvec2 vis_mask = uvec2(0xFFFFFFFFu, 0xFFFFFFFFu);
+    if (shared_lamps) {
+        // Another place on the lamp's face each frame: the average is its whole penumbra.
+        h0 = fract(h0 + 0.7548777 * float(u.tlas_roots.z & 255u));
+        h1 = fract(h1 + 0.5698403 * float(u.tlas_roots.z & 255u));
+    }
     if (do_lights) {
         vis_mask = lmask;
         if ((lmask.x | lmask.y) != 0u) {
@@ -381,6 +405,14 @@ void main() {
                     bits &= (bits - 1u);
                     int i = base_i + bit;
                     if (i >= n_lights) break;
+
+                    // Out of the lamp's range: its bit cleared, and cinema_lighting does not look at it.
+                    vec3 to_lamp = u.light_pos[i].xyz - world_pos;
+                    if (dot(to_lamp, to_lamp) >= u.light_pos[i].w * u.light_pos[i].w) {
+                        if (word == 0) vis_mask.x &= ~(1u << uint(bit));
+                        else           vis_mask.y &= ~(1u << uint(bit));
+                        continue;
+                    }
 
                     float cos_outer = u.light_dir[i].w;
                     bool is_spot = (cos_outer > -1.5);
@@ -446,5 +478,24 @@ void main() {
             }
         }
     }
-    imageStore(o_light_vis, px, uvec4(vis_mask.x, vis_mask.y, 0u, 0u));
+    store_vis(px, vis_mask);
+}
+
+void main() {
+    bool quads = u.tlas_roots.w != 0u; // (dispatched over the 2 x 2s)
+    ivec2 osz = ivec2(int(u.proj_info.z), int(u.proj_info.w));
+    const ivec2 kTurn[4] = ivec2[4](ivec2(0, 0), ivec2(1, 1), ivec2(1, 0), ivec2(0, 1));
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy) * (quads ? 2 : 1), first = at;
+    uvec2 mask = uvec2(0u);
+    bool have = false;
+    for (int k = 0; k < (quads ? 4 : 1); ++k) {
+        ivec2 px = quads ? at + kTurn[(u.tlas_roots.z + uint(k)) & 3u] : at;
+        if (px.x >= osz.x || px.y >= osz.y) continue;
+        if (have && same_surface(px, first)) {
+            imageStore(o_light_vis, px, uvec4(mask, 0u, 0u));
+            continue;
+        }
+        trace_pixel(px, quads);
+        if (!have) have = true, first = px, mask = g_mask;
+    }
 }

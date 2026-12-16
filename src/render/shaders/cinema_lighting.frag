@@ -219,6 +219,11 @@ bool gather_rt_light_vis(vec2 uv, float cd, vec3 cn, bool is_car,
     }
 
     uniform_mask = m00;
+    if (!is_car && u.rt_info.w > 0.5) { // at the picture's own size the pixel lies on m00: the other three weigh nothing
+        tap_count = 0;
+        wsum = 1.0;
+        return true;
+    }
     float inv_ds = 1.0 / max(cd * 0.08, 0.10);
     wsum = 0.0;
     if (!is_car) {
@@ -550,6 +555,13 @@ void main() {
         if (do_rt_light_sh) {
             rt_vis_fast = gather_rt_light_vis(v_uv, depth, N_view, is_car,
                                               rt_vis_uniform, rt_vis_masks, rt_vis_w, rt_vis_taps, rt_vis_wsum);
+            // Only the lamps some tap sees (cinema_rt_shadow also clears those that do not reach the pixel).
+            uvec2 seen = rt_vis_uniform;
+            if (!rt_vis_fast) {
+                seen = uvec2(0u);
+                for (int k = 0; k < rt_vis_taps; ++k) seen |= rt_vis_masks[k];
+            }
+            lmask &= seen;
         }
 
         for (int word = 0; word < 2; ++word) {
