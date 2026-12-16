@@ -8,8 +8,9 @@ layout(location = 0) out vec4 o_color;
 
 layout(set = 2, binding = 0) uniform sampler2D u_color;      // linear HDR scene (full resolution, nearest)
 layout(set = 2, binding = 1) uniform sampler2D u_blur;       // the half-resolution blur: rgb, a its share
-layout(set = 2, binding = 2) uniform sampler2D u_half_depth; // half-resolution R32F linear depth
-layout(set = 2, binding = 3) uniform sampler2D u_depth;      // full-resolution reversed-Z depth
+layout(set = 2, binding = 2) uniform sampler2D u_half_depth; // the scene's half-size R32F linear depth (nearest)
+layout(set = 2, binding = 3) uniform sampler2D u_depth;      // the scene's reversed-Z depth (nearest)
+// (The scene may be smaller than the picture, after the temporal upscaling: the depths are read by place.)
 
 layout(set = 3, binding = 0) uniform MblurCompUniforms {
     vec4 proj; // x: proj[2][2], y: proj[2][3], zw: 0
@@ -20,6 +21,7 @@ void main() {
     vec4 c = texelFetch(u_color, p, 0);
     ivec2 hs = textureSize(u_blur, 0);
     vec2 st = (vec2(p) + 0.5) * vec2(hs) / vec2(textureSize(u_color, 0)) - 0.5;
+    vec2 inv_hs = 1.0 / vec2(hs);
     ivec2 b = ivec2(floor(st));
     vec2 f = st - vec2(b);
     ivec2 last = hs - 1;
@@ -31,14 +33,15 @@ void main() {
         o_color = c;
         return;
     }
-    float z = texelFetch(u_depth, p, 0).r;
+    vec2 out_size = vec2(textureSize(u_color, 0));
+    float z = texture(u_depth, (vec2(p) + 0.5) / out_size).r;
     float cd = z <= 1e-7 ? 10000.0 : u.proj.y / max(z + u.proj.x, 1e-7);
     float bw[4] = float[4]((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
     float inv_range = 1.0 / max(0.12 * cd, 0.15); // (a road seen at a grazing angle changes depth fast between texels)
     vec4 acc = vec4(0.0);
     float wsum = 0.0;
     for (int i = 0; i < 4; ++i) {
-        float dd = (texelFetch(u_half_depth, q[i], 0).r - cd) * inv_range;
+        float dd = (texture(u_half_depth, (vec2(q[i]) + 0.5) * inv_hs).r - cd) * inv_range;
         float w = bw[i] * exp(-dd * dd);
         acc += t[i] * w;
         wsum += w;

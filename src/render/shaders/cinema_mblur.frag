@@ -64,17 +64,17 @@ vec2 decode_vel(vec4 vm, float max_blur) {
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
 void main() {
-    // This texel covers full-resolution pixels 2x .. 2x+1: v_uv is the middle of the four, where the bilinear color is
-    // their mean.
-    ivec2 full_last = textureSize(u_vm, 0) - 1;
-    ivec2 p00 = min(ivec2(gl_FragCoord.xy) * 2, full_last);
+    // This texel covers the picture's pixels 2x .. 2x+1: v_uv is the middle of the four, where the bilinear color is
+    // their mean. (The scene's G-buffer may be smaller than the picture, after the temporal upscaling: read by place.)
+    ivec2 vm_size = textureSize(u_vm, 0);
+    ivec2 p00 = clamp(ivec2(v_uv * vec2(vm_size)), ivec2(0), vm_size - 1);
     vec3 center = texture(u_color, v_uv).rgb;
     if (u.params.z < 0.5) {
         o_blur = vec4(center, 0.0);
         return;
     }
     float max_blur = u.params.y;
-    // The car or not by the first of the four pixels; the velocity the largest of the four, decoded (half_vel).
+    // The car or not by the scene's pixel there; the velocity the largest of its 2x2, decoded (half_vel).
     bool c_is_car = texelFetch(u_vm, p00, 0).w >= 0.65;
     vec2 c_vel = texture(u_half_vel, v_uv).xy;
     vec2 dom_vel = c_vel;
