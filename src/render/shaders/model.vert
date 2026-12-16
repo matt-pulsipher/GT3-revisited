@@ -103,6 +103,31 @@ layout(location = 5) out vec2 v_fog_w;
 #ifdef SPIN_COPIES
 layout(location = 6) flat out int v_copy; // the copy (model.frag's spin_copy_samples)
 #endif
+#ifdef GBUF
+// The GBUF variant (View3D::draw writing the lighting passes' G-buffer in its own pass: gbuffer.glsl): the view-space
+// position and normal, the previous frame's clip position and the texture coordinates and vertex alpha as stored, what
+// cinema_aux.vert gives cinema_aux.frag.
+layout(set = 1, binding = 2) uniform GbufVertexUniforms {
+    mat4 mv;        // object -> view
+    mat4 normal_mv; // its normal matrix (upper 3x3)
+    mat4 prev_mvp;  // object -> the previous frame's clip space (without the jitter)
+} g;
+layout(location = 7) out vec3 v_g_view_pos;
+layout(location = 8) out vec3 v_g_view_normal;
+layout(location = 9) out vec4 v_g_prev_clip;
+layout(location = 10) out vec3 v_g_uv_a;
+struct Gbuf {
+    vec3 view_pos, view_normal;
+    vec4 prev_clip;
+};
+Gbuf gbuf_vertex(vec3 pos, vec3 nrm) {
+    Gbuf o;
+    o.view_pos = (g.mv * vec4(pos, 1.0)).xyz;
+    o.view_normal = mat3(g.normal_mv) * nrm;
+    o.prev_clip = g.prev_mvp * vec4(pos, 1.0);
+    return o;
+}
+#endif
 
 // One vertex as GT3's VU program leaves it: the clip position, the colour and the lighting factor.
 struct Vert {
@@ -213,6 +238,13 @@ void main() {
     Vert c = vertex(a_pos2, a_normal2, a_uv2, a_color2);
     vec3 k = a_weights;
     gl_Position = k.x * a.clip + k.y * b.clip + k.z * c.clip;
+#ifdef GBUF
+    Gbuf ga = gbuf_vertex(a_pos0, a_normal0), gb = gbuf_vertex(a_pos1, a_normal1), gc = gbuf_vertex(a_pos2, a_normal2);
+    v_g_view_pos = k.x * ga.view_pos + k.y * gb.view_pos + k.z * gc.view_pos;
+    v_g_view_normal = k.x * ga.view_normal + k.y * gb.view_normal + k.z * gc.view_normal;
+    v_g_prev_clip = k.x * ga.prev_clip + k.y * gb.prev_clip + k.z * gc.prev_clip;
+    v_g_uv_a = vec3(k.x * a_uv0 + k.y * a_uv1 + k.z * a_uv2, k.x * a_color0.a + k.y * a_color1.a + k.z * a_color2.a);
+#endif
     v_world = k.x * a.world + k.y * b.world + k.z * c.world;
     v_normal = k.x * a.normal + k.y * b.normal + k.z * c.normal;
     v_uv = k.x * a.uv + k.y * b.uv + k.z * c.uv;
@@ -237,6 +269,13 @@ void main() {
 #endif
     Vert o = vertex(pos, normal, a_uv, a_color);
     gl_Position = o.clip;
+#ifdef GBUF
+    Gbuf gv = gbuf_vertex(pos, normal);
+    v_g_view_pos = gv.view_pos;
+    v_g_view_normal = gv.view_normal;
+    v_g_prev_clip = gv.prev_clip;
+    v_g_uv_a = vec3(a_uv, a_color.a);
+#endif
 #ifndef FAST_VERT
     v_world = o.world;
     v_normal = o.normal;

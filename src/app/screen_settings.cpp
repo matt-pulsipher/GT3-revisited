@@ -957,6 +957,19 @@ private:
                           });
         taa.enabled = blur.enabled;
         if (!taa.enabled) taa.desc = blur.desc;
+        static const char* const kUpscaling[] = {"off", "quality", "balanced", "performance"};
+        const float up = passes.upscale;
+        Row& upscaling = choice("Upscaling",
+                                "Draws the 3D picture smaller and rebuilds it at the screen's size from the pictures before it, "
+                                "for a higher frame rate: Quality draws two thirds of the width and height, Balanced 58%, "
+                                "Performance half. With Lighting & shading at Full and Temporal anti-aliasing on.",
+                                {"Off", "Quality", "Balanced", "Performance"},
+                                up >= 0.999f ? 0 : up > 0.62f ? 1 : up > 0.54f ? 2 : 3, [a](int i) {
+                                    a->config().set("video", "upscaling", kUpscaling[i]);
+                                    a->save_config();
+                                });
+        upscaling.enabled = taa.enabled && passes.temporal_aa;
+        if (!upscaling.enabled) upscaling.desc = !taa.enabled ? taa.desc : "Needs Temporal anti-aliasing on.";
         Row& spray = choice("Tire spray & dust",
                             "Original: GT3's own puffs. Volumetric: spray, dust and snow thrown up by the tires and "
                             "swirling in the cars' wake. For fast graphics hardware.",

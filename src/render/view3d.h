@@ -540,7 +540,10 @@ public:
 
     // Renders `items` into a cube map (six 90-degree views from `pos`, `size` pixels per face)
     // for the car reflection passes (DrawOptions::env_cube). `faces` = bit mask of the faces to
-    // refresh (+X, -X, +Y, -Y, +Z, -Z). Returns the cube (null on failure).
+    // refresh (+X, -X, +Y, -Y, +Z, -Z). Returns the cube (null on failure). The faces are drawn in
+    // one render pass, side by side in a 2D picture, and copied into the cube's layers: one pass
+    // rather than six on tile GPUs, and no render pass into a cube layer, which some phone drivers
+    // drew wrong (GT3R_ENV_CUBE_FACES=1: a pass a face into the cube's layers, as before).
     SDL_GPUTexture* render_env_cube(const Vec3& pos, const std::vector<DrawItem>& items, const DrawOptions& options,
                                     int size = 128, unsigned faces = 0x3F);
     SDL_GPUTexture* env_cube() const { return cube_; }
@@ -698,7 +701,9 @@ private:
             pipe_cache_gen_ = gen;
         }
     }
-    SDL_GPUGraphicsPipeline* get_pipeline(const PipelineKey& k) {
+    SDL_GPUGraphicsPipeline* get_pipeline(const PipelineKey& key) {
+        PipelineKey k = key;
+        if (gbuf_pass_ && !k.single && !k.gbuf) k.gbuf = 1; // (the scene's pass has the G-buffer's targets: draw)
         const u64 packed = k.pack();
         FastPipeSlot& slot = fast_pipe_[(packed ^ (packed >> 6) ^ (packed >> 12)) & 63u];
         if (slot.key == packed) return slot.pipe;
@@ -806,6 +811,26 @@ private:
     // (Anything that writes color_ calls flush_last first, unless it replaces or invalidates last_.)
     SDL_GPUTexture* msaa_ = nullptr;    // multisampled colour (when MSAA is on)
     SDL_GPUTexture* depth_ = nullptr;
+    bool depth_sampled_ = false; // depth_ is made to be sampled too (the lighting passes read it: draw's G-buffer)
+    // The scene's own pass writes the lighting passes' G-buffer (CinemaPass::begin_scene_gbuffer, PipelineKey::gbuf):
+    // on while that pass is encoded, with what its G-buffer draws need.
+    bool gbuf_pass_ = false;
+    bool gbuf_frame_ = false; // (this frame's scene pass wrote it: its depth is kept after the passes that load it)
+    // The scene pass's depth this frame: depth_, or with the G-buffer and a picture smaller than its target (the dynamic
+    // resolution) gbuf_depth_, of the picture's size (ensure_gbuf_depth).
+    SDL_GPUTexture* pass_depth_ = nullptr;
+    SDL_GPUTexture* gbuf_depth_ = nullptr;
+    int gbuf_depth_w_ = 0, gbuf_depth_h_ = 0;
+    SDL_GPUTexture* ensure_gbuf_depth(int w, int h);
+    bool gbuf_written_ = false; // (encode: a draw of this pass has written the G-buffer)
+    struct GbufFrame {
+        Mat4 prev_vp;
+        bool has_prev = false;
+        float jitter_uv[2] = {};
+        float inv_res[2] = {};
+        Vec3 view_up{0.0f, 1.0f, 0.0f};
+        bool wet_road = false;
+    } gbuf_;
     // The scene drawn in HDR (GpuContext::kHdrFormat), made when first needed.
     SDL_GPUTexture* hdr_color_ = nullptr;
     SDL_GPUTexture* hdr_msaa_ = nullptr;
@@ -887,7 +912,11 @@ private:
     void release_dof_levels();
     DrawStats stats_;
     SDL_GPUTexture* cube_ = nullptr;      // environment cube (6 layers, 1-sample)
-    SDL_GPUTexture* cube_depth_ = nullptr;
+    SDL_GPUTexture* cube_depth_ = nullptr; // (the faces drawn into the cube's layers: GT3R_ENV_CUBE_FACES)
+    // The six faces drawn in one pass, side by side (3 x 2 faces), then copied into the cube's layers
+    // (render_env_cube).
+    SDL_GPUTexture* cube_atlas_ = nullptr;
+    SDL_GPUTexture* cube_atlas_depth_ = nullptr;
     int cube_size_ = 0;
     SDL_GPUTexture* placeholder_cube_ = nullptr; // 1x1 grey, bound when no cube is given
     SDL_GPUTexture* grade_table_ = nullptr;      // PostGrade::table, 256 x 1

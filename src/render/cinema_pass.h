@@ -107,6 +107,10 @@ struct CinemaOptions {
     bool motion_blur = true;
     float motion_blur_amount = 1.0f; // the share of the full shutter and of its longest blur
     bool temporal_aa = false;        // tier3: the frames averaged along the motion vectors (cinema_taa.frag)
+    // With temporal_aa: the share of the picture's width and height the scene is drawn at (1: all of it). View3D draws
+    // the scene, and the passes up to the temporal anti-aliasing, at that size; cinema_taau.frag rebuilds the whole
+    // picture from it and the frames before, and the passes after it run at the picture's own size.
+    float upscale = 1.0f;
     bool bokeh_dof = true;
     bool pbr = true;
     bool shadows = true;
@@ -164,12 +168,14 @@ struct CinemaPipelines {
     SDL_GPUShader* vs_aux_ = nullptr;
     SDL_GPUShader* fs_aux_ = nullptr;
     SDL_GPUShader* fs_aux_opaque_ = nullptr;
+    SDL_GPUShader* fs_aux_glass_ = nullptr; // cinema_aux.frag at outputs 1..3 (GBUF_SHIFT)
     SDL_GPUShader* vs_emissive_ = nullptr;
     SDL_GPUShader* fs_emissive_ = nullptr;
     SDL_GPUShader* vs_shadow_ = nullptr;
     SDL_GPUShader* fs_shadow_ = nullptr;
     SDL_GPUShader* fs_shadow_eval_ = nullptr;
     SDL_GPUShader* fs_lighting_ = nullptr;
+    SDL_GPUShader* fs_lighting_nort_ = nullptr; // (cinema_lighting.frag's NO_RT build)
     SDL_GPUShader* fs_ssgi_ = nullptr;
     SDL_GPUShader* fs_gtao_ = nullptr;
     SDL_GPUShader* fs_veil_ = nullptr;
@@ -182,6 +188,8 @@ struct CinemaPipelines {
     SDL_GPUShader* fs_mblur_tile_ = nullptr;
     SDL_GPUShader* fs_mblur_ = nullptr;
     SDL_GPUShader* fs_taa_ = nullptr;
+    SDL_GPUShader* fs_taau_ = nullptr;
+    SDL_GPUShader* fs_rcas_ = nullptr;
     SDL_GPUShader* fs_bloom_down_ = nullptr;
     SDL_GPUShader* fs_bloom_up_ = nullptr;
     SDL_GPUShader* fs_composite_ = nullptr;
@@ -196,10 +204,18 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_aux_opaque_none_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_aux_opaque_front_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_emissive_ = nullptr;
+    // The scene's own pass writing the G-buffer (CinemaPass::begin_scene_gbuffer): the cars' glass at its end (the
+    // pass's four targets, its picture left as it is, its depth format), and the emissive pass against its depth (null:
+    // pipe_emissive_, the same depth format).
+    SDL_GPUGraphicsPipeline* pipe_gbuf_glass_back_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_gbuf_glass_none_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_gbuf_glass_front_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_emissive_scene_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_csm_back_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_csm_none_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_shadow_eval_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_lighting_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_lighting_nort_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_ssgi_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_gtao_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_veil_ = nullptr;
@@ -231,6 +247,8 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_mblur_tile_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_taa_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_taau_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_rcas_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_down_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_up_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_composite_ = nullptr;
@@ -238,6 +256,26 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_composite_hdr_ = nullptr;
     SDL_GPUTextureFormat hdr_rgb_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // the HDR targets' (R11G11B10F where it renders)
     SDL_GPUTextureFormat dn_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;      // the normal/depth target's
+};
+
+// What the upscaler (CinemaPass::encode_upscale) rebuilds the picture from: the scene drawn smaller (CinemaOptions::upscale),
+// as the passes before it left it. Every texture is the scene's size (in_w x in_h) but half_depth (half of it).
+struct UpscaleInput {
+    SDL_GPUTexture* color = nullptr;      // linear HDR (pre-exposed: exposure 1; R11G11B10F or RGBA16F), the scene drawn jittered
+    SDL_GPUTexture* depth = nullptr;      // D32F, reversed Z (1 near, 0 far; 0 where nothing was drawn: the sky)
+    SDL_GPUTexture* motion = nullptr;     // RGBA16F, xy: a pixel's motion since the last frame in UV units (this frame's
+                                          // position minus the last one's, both without the jitter; +y down); zw: not motion
+    SDL_GPUTexture* half_depth = nullptr; // R32F linear view depth (metres), half the scene's size (the disocclusion test)
+    int in_w = 0, in_h = 0;               // the scene's size
+    int out_w = 0, out_h = 0;             // the picture's
+    float jitter_uv[2] = {};              // the jitter in UV: a point at uv in the still picture lies at uv + jitter_uv in color
+    float jitter_px[2] = {};              // the same in the scene's pixels (+x right, +y down)
+    bool reset = false;                   // a camera cut (or the first frame): no history
+    Mat4 view, proj;                      // this frame's view and projection, the projection without the jitter
+    Mat4 prev_view;                       // the last frame's view
+    Mat4 reproject;                       // this frame's clip space -> the last one's (both without the jitter)
+    float exposure = 1.0f;                // the colour's exposure (the auto exposure runs after the upscaler)
+    float frame_dt = 1.0f / 60.0f;        // the frame's time, seconds
 };
 
 // The shaders and pipelines (the base) are copies of GpuContext::cinema_pipelines(), not owned.
@@ -251,11 +289,36 @@ public:
     // Runs the tiers `opt.cinema` turns on over `src_color` (the picture pw x ph in a cap_w x cap_h target) and writes
     // the tone-mapped result to `dst_color` (pw x ph). `src_is_hdr`: View3D left out its grade (tier3), whose exposure
     // the tone mapping then applies. `jitter_x`, `jitter_y`: how far (clip space, at w 1) the projection the scene was
-    // drawn with, `proj`, is shifted for the temporal anti-aliasing.
+    // drawn with, `proj`, is shifted for the temporal anti-aliasing. `out_w`, `out_h` (> 0, with CinemaOptions::upscale):
+    // the picture's own size, which the passes rebuild from the scene drawn at pw x ph (then, of the picture, the same
+    // share each way).
     // True when it wrote dst_color (false: not ready yet, or nothing to do).
     bool encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
                 int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x = 0, float jitter_y = 0);
+                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x = 0, float jitter_y = 0,
+                int out_w = 0, int out_h = 0);
+
+    // The scene's own pass writes the G-buffer this frame (View3D::draw: PipelineKey::gbuf): its three targets, made here at
+    // pw x ph (the next encode's size), the values each is cleared to, and what that pass's G-buffer draws need as
+    // encode_aux has it (the previous frame's view-projection without the jitter, whether it serves, the jitter and the
+    // picture's size). The next encode then draws no aux pass and reads `scene_depth` (the scene's own, one sample) as the
+    // depth. False (and nothing changed): the pass draws as before, and encode its own aux pass.
+    struct SceneGbuffer {
+        SDL_GPUTexture* targets[3] = {};
+        float clear[3][4] = {};
+        Mat4 prev_vp;
+        bool has_prev = false;
+        float jitter_uv[2] = {};
+        float inv_res[2] = {};
+        Vec3 view_up{0.0f, 1.0f, 0.0f};
+        bool wet_road = false;
+    };
+    bool begin_scene_gbuffer(int pw, int ph, const Mat4& view, const Mat4& proj, const Vec3& eye, const DrawOptions& opt,
+                             float jitter_x, float jitter_y, SDL_GPUTexture* scene_depth, SceneGbuffer& out);
+    // The cars' glass into the G-buffer and the depth, at the end of the scene's own pass `pass` (begin_scene_gbuffer's):
+    // what encode_aux draws of it, the glass a surface the lighting passes see.
+    void encode_scene_glass(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
+                            const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt);
 
     // An HDR output's headroom (GpuContext::hdr_headroom) for the next encode, whose dst_color is then an RGBA16F
     // target (GpuContext::kHdrFormat) taking linear light, 1 = SDR white, up to `headroom`; 0 (the default): SDR, the
@@ -275,13 +338,21 @@ private:
     float out_headroom_ = 0; // set_output_headroom
     bool ensure_pipelines();
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
-                        bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa);
+                        bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa, int out_w, int out_h);
     void release_rt_targets();
+    // The upscaler: the picture rebuilt at in.out_w x in.out_h into `out` (linear HDR, kHdrRgb) from `in` and its own history
+    // (cinema_taau.frag, then cinema_rcas.frag through `spare`, the same size and format; both left undefined otherwise).
+    // False (nothing drawn) when it cannot run. Another upscaler (DLSS) takes the same input and writes `out` instead.
+    bool encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& in, SDL_GPUTexture* out, SDL_GPUTexture* spare);
     void release_targets();
     void release_pipelines();
 
     void encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
                     std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp, const Mat4& prev_vp);
+    // encode_aux's draws into `pass` (all of them, or the cars' glass alone with the scene pass's pipelines).
+    void draw_aux_items(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                        std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp, const Mat4& prev_vp,
+                        bool glass_only);
     void encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_target, const Mat4& view, const Mat4& proj,
                          const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt);
     void encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Vec3& eye, const Vec3& sun_dir,
@@ -298,7 +369,12 @@ private:
     Vec3 prev_eye_;
     // The temporal anti-aliasing: this frame's jitter (UV) and the last two histories in turn.
     float jitter_uv_[2] = {};
-    SDL_GPUTexture* taa_hist_[2] = {};
+    SDL_GPUTexture* taa_hist_[2] = {}; // (the picture's own size)
+    // The rebuilt picture and the one the passes after it write, at the picture's own size (out_w_ x out_h_), when the
+    // scene is drawn smaller (CinemaOptions::upscale).
+    SDL_GPUTexture* hdr_out_[2] = {};
+    SDL_GPUTexture* taa_prev_depth_ = nullptr; // the last frame's half_depth_ (cinema_taau.frag's disocclusion test)
+    int out_w_ = 0, out_h_ = 0;
     int taa_last_ = 0;
     bool taa_valid_ = false;
     bool dummies_valid_ = false;
@@ -354,6 +430,13 @@ private:
     SDL_GPUTexture* aux_vm_ = nullptr;    // RGBA16F: velocity.xy + roughness + mat_class
     SDL_GPUTexture* aux_alb_ = nullptr;   // RGBA8: surface albedo + metallic/road mask
     SDL_GPUTexture* aux_depth_ = nullptr;  // D32F, one sample per pixel, reversed Z
+    // begin_scene_gbuffer's frame: the scene's pass writes the G-buffer, its depth stands for aux_depth_ (scene_depth_);
+    // depth_src_: the depth this encode reads, one or the other.
+    bool scene_gbuf_ = false;
+    SDL_GPUTexture* scene_depth_ = nullptr;
+    SDL_GPUTexture* depth_src_ = nullptr;
+    bool scene_has_prev_ = false;
+    Mat4 scene_prev_vp_;
     SDL_GPUTexture* half_dn_ = nullptr;    // half-res RGBA16F: view_normal.xyz + linear_depth
     SDL_GPUTexture* half_depth_ = nullptr; // half-res R32F: linear depth (16 bits would band)
     SDL_GPUTexture* half_vel_ = nullptr;   // half-res RG16F: each 2x2's longest motion, the cars' capped

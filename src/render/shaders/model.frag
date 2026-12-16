@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 // Model fragment shader. SDL_GPU binding rules for SPIR-V fragment shaders:
 // sampled textures in set 2, uniform buffers in set 3.
 
@@ -43,6 +44,10 @@ layout(set = 3, binding = 0) uniform FastFragmentUniforms {
 } u;
 
 layout(location = 0) out vec4 o_color;
+
+#ifdef GBUF
+#include "gbuffer_out.glsl"
+#endif
 
 #ifdef FAST_UVR
 vec2 region_uv_fast(vec2 uv, vec2 duv_dx, vec2 duv_dy) {
@@ -95,6 +100,9 @@ void main() {
     }
     vec3 rgb = c * u.picture.x - u.picture.y;
     o_color = vec4(rgb, a);
+#ifdef GBUF
+    gbuffer_write();
+#endif
 }
 #else
 
@@ -229,6 +237,10 @@ vec3 env_weight(vec3 view, vec3 n) {
 }
 
 layout(location = 0) out vec4 o_color;
+
+#ifdef GBUF
+#include "gbuffer_out.glsl"
+#endif
 
 #if defined(FX) || defined(GS_FILTER)
 // The texture as the GS filters it (DrawItem::gs_bilinear; wheel_steps.xy its size): the four
@@ -766,6 +778,9 @@ void main() {
     // GT3's reflection map is a PSMCT16 frame buffer: each write keeps c8 >> 3 (read back as
     // c5 << 3).
     if (u.output_mode.x > 0.5) o_color.rgb = floor(clamp(o_color.rgb, 0.0, 1.0) * (255.0 / 8.0) + 1e-4) * (8.0 / 255.0);
+#ifdef GBUF
+    gbuffer_write();
+#endif
 #endif
 }
 #endif

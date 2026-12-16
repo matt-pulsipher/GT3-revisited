@@ -19,6 +19,8 @@ layout(set = 2, binding = 8) uniform usampler2D u_rt_light_vis; // RT per-pixel 
 layout(set = 2, binding = 9) uniform sampler2D u_rt_refl;      // RT glossy/wet reflections (RGBA16F: rgb + confidence)
 
 const int kMaxLights = 48;
+const int kZBins = 64;
+const float kZBinDepth = 4.0; // (cinema_pass.cpp's)
 
 layout(set = 3, binding = 0) uniform LightingUBO {
     mat4 inv_view;
@@ -32,14 +34,25 @@ layout(set = 3, binding = 0) uniform LightingUBO {
     vec4 horizon_color; // rgb: linear ground bounce color, w: sun_softness
     vec4 flags;         // x: enable_pbr, y: enable_shadows, z: enable_dyn_lights, w: enable_atmo
     vec4 light_pos[kMaxLights]; // xyz: world pos, w: range (m)
-    vec4 light_dir[kMaxLights]; // xyz: world spot aim dir, w: cos_outer (<= -1.5 = point light)
+    vec4 light_dir[kMaxLights]; // xyz: world spot aim dir (unit length), w: cos_outer (<= -1.5 = point light)
     vec4 light_col[kMaxLights]; // rgb: linear HDR color*intensity, w: cos_inner
     vec4 car_occ[6];            // xyz: a car's center (world), w: its radius (m), for headlights blocked by cars
     vec4 src_uv_scale;          // xy: pw/cap_w, ph/cap_h, zw: max clamped UV ((pw-0.5)/cap_w, (ph-0.5)/cap_h)
     vec4 rt_info;               // x: rt_mode (0=off,1=shadows,2=std,3=full), y: 1/rt_sh_w, z: 1/rt_sh_h, w: rt_refl_full
+    // The lights each slice of view depth may hold: slice k (kZBinDepth m deep; the last one everything beyond) in
+    // zbins[k / 2].xy (k even) or .zw (k odd), as the tile masks hold them.
+    uvec4 zbins[kZBins / 2];
 } u;
 
 const float kPi = 3.14159265;
+
+// The ray-traced inputs' state. The NO_RT build (ray tracing off) has none: their code and registers go, and the
+// lighting is the same as this build's with rt_info.x 0.
+#ifdef NO_RT
+#define RT_MODE 0.0
+#else
+#define RT_MODE u.rt_info.x
+#endif
 
 vec3 srgb_to_lin(vec3 c) {
     return pow(max(c, vec3(0.0)), vec3(2.2));
@@ -398,7 +411,7 @@ void main() {
 
             float raw_sh = smoothstep(0.01, 0.92, 1.0 - sun_vis);
             // In full shade (tunnels, roofs) the sun's shadow fades to 0.08 on course/road; cars keep full RT self-shadowing.
-            float tree_fade = (u.rt_info.x >= 0.5 && is_car) ? 1.0 : mix(0.08, 1.0, smoothstep(0.05, 0.85, sun_atten));
+            float tree_fade = (RT_MODE >= 0.5 && is_car) ? 1.0 : mix(0.08, 1.0, smoothstep(0.05, 0.85, sun_atten));
             float in_shadow = raw_sh * smoothstep(0.02, 0.20, ndl_sun) * tree_fade;
 
             if (in_shadow > 0.001) {
@@ -431,7 +444,7 @@ void main() {
         }
         // Per-pixel back-face shading terminator on cars when RT is active: deepens surfaces facing away from the sun
         // toward cool sky fill so cars read as sculpted per-pixel geometry instead of flat Gouraud vertex lighting.
-        if (u.rt_info.x >= 0.5 && is_car && !is_car_glass && ndl_sun < 0.25) {
+        if (RT_MODE >= 0.5 && is_car && !is_car_glass && ndl_sun < 0.25) {
             float back_w = smoothstep(0.25, -0.35, ndl_sun) * 0.34;
             vec3 sky_tint = clamp(u.sky_color.rgb * 1.1 + vec3(0.14, 0.18, 0.26), vec3(0.20), vec3(0.90));
             float l_sky = max(dot(sky_tint, vec3(0.2126, 0.7152, 0.0722)), 0.1);
@@ -443,7 +456,7 @@ void main() {
     // 3. The sun's specular and environment/RT reflections. The scene already holds the diffuse light and the
     //    game's own reflections, so this adds only a bounded highlight (a sun disc of finite size, a roughness
     //    floor, a colorless clearcoat): bright liveries get a crisp glint, not a glow.
-    bool do_rt_refl = (u.rt_info.x >= 1.5);
+    bool do_rt_refl = (RT_MODE >= 1.5);
     if (u.flags.x > 0.5) {
         float ndv = clamp(dot(N_world, V_world), 0.0, 1.0);
         if (is_car_paint) {
@@ -533,9 +546,13 @@ void main() {
     //    - headlights blocked by the cars between the light and the surface
     int n_lights = int(u.sky_color.w + 0.5);
     int n_cars_occ = int(u.sh_info.z + 0.5);
-    bool do_rt_light_sh = (u.rt_info.x >= 0.5);
+    bool do_rt_light_sh = (RT_MODE >= 0.5);
     if (u.flags.z > 0.5 && n_lights > 0) {
         uvec2 lmask = texelFetch(u_light_mask, ivec2(gl_FragCoord.xy) >> 5, 0).xy;
+        // Only those whose sphere reaches this pixel's slice of depth (the others are out of its range).
+        int zbin = min(int(depth / kZBinDepth), kZBins - 1);
+        uvec4 zb = u.zbins[zbin >> 1];
+        lmask &= (zbin & 1) == 0 ? zb.xy : zb.zw;
         if ((lmask.x | lmask.y) != 0u) {
         vec3 dyn_diff = vec3(0.0);
         vec3 dyn_spec = vec3(0.0);
@@ -594,7 +611,7 @@ void main() {
 
             float spot_mult = 1.0;
             if (cos_outer > -1.5) {
-                vec3 bdir = normalize(u.light_dir[i].xyz);
+                vec3 bdir = u.light_dir[i].xyz;
                 if (is_headlight && do_rt_light_sh) {
                     float cookie = eval_headlight_cookie(-L, bdir);
                     if (cookie <= 0.002) continue;

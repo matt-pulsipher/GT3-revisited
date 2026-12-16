@@ -9,6 +9,7 @@
 #include "render/shaders/generated/cinema_autoexp_comp.h"
 #include "render/shaders/generated/cinema_aux_frag.h"
 #include "render/shaders/generated/cinema_aux_opaque_frag.h"
+#include "render/shaders/generated/cinema_aux_glass_frag.h"
 #include "render/shaders/generated/cinema_aux_vert.h"
 #include "render/shaders/generated/cinema_bilateral_frag.h"
 #include "render/shaders/generated/cinema_bloom_down_frag.h"
@@ -28,9 +29,12 @@
 #include "render/shaders/generated/cinema_half_prep_frag.h"
 #include "render/shaders/generated/cinema_light_cull_comp.h"
 #include "render/shaders/generated/cinema_lighting_frag.h"
+#include "render/shaders/generated/cinema_lighting_nort_frag.h"
 #include "render/shaders/generated/cinema_mblur_frag.h"
 #include "render/shaders/generated/cinema_mblur_tile_frag.h"
 #include "render/shaders/generated/cinema_taa_frag.h"
+#include "render/shaders/generated/cinema_taau_frag.h"
+#include "render/shaders/generated/cinema_rcas_frag.h"
 #include "render/shaders/generated/cinema_part_spawn_comp.h"
 #include "render/shaders/generated/cinema_part_step_comp.h"
 #include "render/shaders/generated/cinema_quad_vert.h"
@@ -109,6 +113,10 @@ struct HalfPrepUBO {
     float params[4];
 };
 
+// The lighting's slices of depth (LightingUBO::zbins).
+constexpr int kZBins = 64;
+constexpr float kZBinDepth = 4.0f;
+
 struct LightCullUBO {
     Mat4 view;
     float proj_info[4];
@@ -134,6 +142,9 @@ struct LightingUBO {
     float car_occ[6][4];
     float src_uv_scale[4];
     float rt_info[4];
+    // The lights each slice of depth may hold (cinema_lighting.frag's z bins): slice k, kZBinDepth m deep, in the
+    // halves (k & 1) of entry k / 2; the last slice holds everything beyond.
+    u32 zbins[kZBins / 2][4];
 };
 
 constexpr int kMaxRtLights = 16;
@@ -464,7 +475,7 @@ void CinemaPass::release_targets() {
     rel(ao_raw_), rel(ao_tmp_), rel(ao_blur_);
     rel(dof_src_), rel(dof_coc_tmp_), rel(dof_coc_), rel(dof_out_);
     rel(mblur_tile_h_), rel(mblur_tile_), rel(mblur_neigh_);
-    rel(taa_hist_[0]), rel(taa_hist_[1]);
+    rel(taa_hist_[0]), rel(taa_hist_[1]), rel(hdr_out_[0]), rel(hdr_out_[1]), rel(taa_prev_depth_);
     taa_valid_ = false;
     rel(gi_raw_), rel(gi_tmp_), rel(gi_blur_);
     rel(spray_accum_), rel(spray_reveal_);
@@ -491,21 +502,22 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     };
     relp(pipe_aux_back_), relp(pipe_aux_none_), relp(pipe_aux_front_);
     relp(pipe_aux_opaque_back_), relp(pipe_aux_opaque_none_), relp(pipe_aux_opaque_front_), relp(pipe_emissive_);
+    relp(pipe_gbuf_glass_back_), relp(pipe_gbuf_glass_none_), relp(pipe_gbuf_glass_front_), relp(pipe_emissive_scene_);
     relp(pipe_csm_back_), relp(pipe_csm_none_), relp(pipe_shadow_eval_);
-    relp(pipe_lighting_), relp(pipe_ssgi_);
+    relp(pipe_lighting_), relp(pipe_lighting_nort_), relp(pipe_ssgi_);
     relp(pipe_gtao_), relp(pipe_veil_), relp(pipe_spray_), relp(pipe_spray_drops_), relp(pipe_spray_comp_), relp(pipe_bilat_ao_), relp(pipe_bilat_hdr_), relp(pipe_bilat_rgba16f_);
     relp(pipe_half_prep_), relp(pipe_half_hdr_);
-    relp(pipe_dof_), relp(pipe_dof_comp_), relp(pipe_dof_coc_), relp(pipe_mblur_tile_), relp(pipe_mblur_), relp(pipe_taa_);
+    relp(pipe_dof_), relp(pipe_dof_comp_), relp(pipe_dof_coc_), relp(pipe_mblur_tile_), relp(pipe_mblur_), relp(pipe_taa_), relp(pipe_taau_), relp(pipe_rcas_);
     relp(pipe_bloom_down_), relp(pipe_bloom_up_), relp(pipe_composite_), relp(pipe_composite_hdr_);
     relc(pipe_fluid_advect_), relc(pipe_fluid_curl_), relc(pipe_fluid_vort_);
     relc(pipe_fluid_div_), relc(pipe_fluid_jacobi_), relc(pipe_fluid_project_);
     relc(pipe_part_spawn_), relc(pipe_part_step_), relc(pipe_autoexp_), relc(pipe_light_cull_);
     relc(pipe_rt_shadow_), relc(pipe_rt_reflect_), relc(pipe_rt_gi_), relc(pipe_rt_temporal_);
 
-    rels(vs_quad_), rels(vs_aux_), rels(fs_aux_), rels(fs_aux_opaque_), rels(vs_emissive_), rels(fs_emissive_), rels(vs_shadow_), rels(fs_shadow_), rels(fs_shadow_eval_);
-    rels(fs_lighting_), rels(fs_ssgi_), rels(fs_gtao_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
+    rels(vs_quad_), rels(vs_aux_), rels(fs_aux_), rels(fs_aux_opaque_), rels(fs_aux_glass_), rels(vs_emissive_), rels(fs_emissive_), rels(vs_shadow_), rels(fs_shadow_), rels(fs_shadow_eval_);
+    rels(fs_lighting_), rels(fs_lighting_nort_), rels(fs_ssgi_), rels(fs_gtao_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
     rels(fs_half_prep_), rels(fs_half_hdr_);
-    rels(fs_dof_), rels(fs_mblur_tile_), rels(fs_mblur_), rels(fs_taa_);
+    rels(fs_dof_), rels(fs_mblur_tile_), rels(fs_mblur_), rels(fs_taa_), rels(fs_taau_), rels(fs_rcas_);
     rels(fs_bloom_down_), rels(fs_bloom_up_), rels(fs_composite_);
 }
 
@@ -544,12 +556,14 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     vs_aux_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_aux_vert), true, 0, 1);
     fs_aux_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_aux_frag), false, 1, 1);
     fs_aux_opaque_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_aux_opaque_frag), false, 1, 1);
+    fs_aux_glass_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_aux_glass_frag), false, 1, 1);
     vs_emissive_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_emissive_vert), true, 0, 1);
     fs_emissive_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_emissive_frag), false, 1, 1);
     vs_shadow_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_vert), true, 0, 1);
     fs_shadow_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_frag), false, 1, 1);
     fs_shadow_eval_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_shadow_eval_frag), false, 5, 1);
     fs_lighting_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_lighting_frag), false, 10, 1);
+    fs_lighting_nort_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_lighting_nort_frag), false, 10, 1);
     fs_ssgi_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_ssgi_frag), false, 4, 1);
     fs_gtao_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_gtao_frag), false, 2, 1);
     fs_veil_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_veil_frag), false, 2, 1);
@@ -564,15 +578,17 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     fs_mblur_tile_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_tile_frag), false, 1, 1);
     fs_mblur_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_frag), false, 6, 1);
     fs_taa_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taa_frag), false, 4, 1);
+    fs_taau_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taau_frag), false, 5, 1);
+    fs_rcas_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_rcas_frag), false, 1, 1);
     fs_bloom_down_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_down_frag), false, 1, 1);
     fs_bloom_up_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_up_frag), false, 2, 1);
     fs_composite_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_composite_frag), false, 6, 1);
 
-    if (!vs_quad_ || !vs_aux_ || !fs_aux_ || !fs_aux_opaque_ || !vs_emissive_ || !fs_emissive_ ||
+    if (!vs_quad_ || !vs_aux_ || !fs_aux_ || !fs_aux_opaque_ || !fs_aux_glass_ || !vs_emissive_ || !fs_emissive_ ||
         !vs_shadow_ || !fs_shadow_ || !fs_shadow_eval_ ||
-        !fs_lighting_ || !fs_ssgi_ || !fs_gtao_ || !fs_veil_ || !vs_spray_ || !fs_spray_ || !fs_spray_drop_ ||
+        !fs_lighting_ || !fs_lighting_nort_ || !fs_ssgi_ || !fs_gtao_ || !fs_veil_ || !vs_spray_ || !fs_spray_ || !fs_spray_drop_ ||
         !fs_spray_comp_ || !fs_bilat_ || !fs_half_prep_ || !fs_half_hdr_ || !fs_dof_ || !fs_mblur_tile_ ||
-        !fs_mblur_ || !fs_taa_ || !fs_bloom_down_ || !fs_bloom_up_ || !fs_composite_) {
+        !fs_mblur_ || !fs_taa_ || !fs_taau_ || !fs_rcas_ || !fs_bloom_down_ || !fs_bloom_up_ || !fs_composite_) {
         return fail("shader");
     }
     if (stop) return fail("pipeline");
@@ -583,15 +599,15 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     hdr_rgb_fmt_ = SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT, SDL_GPU_TEXTURETYPE_2D, rt_chk)
                        ? SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT
                        : kHdr;
-    dn_fmt_ = SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, SDL_GPU_TEXTURETYPE_2D, rt_chk)
-                  ? SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM
-                  : kHdr;
+    dn_fmt_ = ctx.gbuf_dn_format(); // (R10G10B10A2 where the device renders to it and samples it: the scene pass's too)
     const SDL_GPUTextureFormat kHdrRgb = hdr_rgb_fmt_;
 
     // The aux G-buffer pipelines: three targets (normal dn_fmt_, velocity and material RGBA16F, albedo
     // RGBA8) and reversed-Z depth. The opaque variant has no discard, so early depth testing stays on; the
     // alpha variant handles alpha-tested foliage and the own car's clip.
-    auto make_aux_pipe = [&](SDL_GPUCullMode cull, SDL_GPUShader* fs) {
+    // `scene`: in the scene's own pass instead (begin_scene_gbuffer), the G-buffer at its targets 1..3 after its picture
+    // (left as it is), its depth format.
+    auto make_aux_pipe = [&](SDL_GPUCullMode cull, SDL_GPUShader* fs, bool scene = false) {
         SDL_GPUVertexBufferDescription vb{};
         vb.slot = 0;
         vb.pitch = sizeof(scene::Vertex);
@@ -601,10 +617,16 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, normal))};
         attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, Uint32(offsetof(scene::Vertex, uv))};
         attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, Uint32(offsetof(scene::Vertex, color))};
-        SDL_GPUColorTargetDescription cts[3]{};
+        SDL_GPUColorTargetDescription all[4]{};
+        SDL_GPUColorTargetDescription* cts = scene ? all + 1 : all;
         cts[0].format = dn_fmt_;
-        cts[1].format = kHdr;
-        cts[2].format = kCol;
+        cts[1].format = GpuContext::kGbufVmFormat;
+        cts[2].format = GpuContext::kGbufAlbFormat;
+        if (scene) {
+            all[0].format = GpuContext::kColorFormat;
+            all[0].blend_state.enable_color_write_mask = true;
+            all[0].blend_state.color_write_mask = 0;
+        }
         SDL_GPUGraphicsPipelineCreateInfo pi{};
         pi.vertex_shader = vs_aux_;
         pi.fragment_shader = fs;
@@ -618,10 +640,10 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pi.depth_stencil_state.enable_depth_test = true;
         pi.depth_stencil_state.enable_depth_write = true;
         pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // reversed-Z
-        pi.target_info.color_target_descriptions = cts;
-        pi.target_info.num_color_targets = 3;
+        pi.target_info.color_target_descriptions = all;
+        pi.target_info.num_color_targets = scene ? 4 : 3;
         pi.target_info.has_depth_stencil_target = true;
-        pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        pi.target_info.depth_stencil_format = scene ? ctx.depth_format() : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         return SDL_CreateGPUGraphicsPipeline(dev, &pi);
     };
     pipe_aux_back_ = make_aux_pipe(SDL_GPU_CULLMODE_BACK, fs_aux_);
@@ -630,6 +652,11 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_aux_opaque_back_ = make_aux_pipe(SDL_GPU_CULLMODE_BACK, fs_aux_opaque_);
     pipe_aux_opaque_none_ = make_aux_pipe(SDL_GPU_CULLMODE_NONE, fs_aux_opaque_);
     pipe_aux_opaque_front_ = make_aux_pipe(SDL_GPU_CULLMODE_FRONT, fs_aux_opaque_);
+    if (ctx.gbuffer_shaders() && ctx.depth_sampleable()) {
+        pipe_gbuf_glass_back_ = make_aux_pipe(SDL_GPU_CULLMODE_BACK, fs_aux_glass_, true);
+        pipe_gbuf_glass_none_ = make_aux_pipe(SDL_GPU_CULLMODE_NONE, fs_aux_glass_, true);
+        pipe_gbuf_glass_front_ = make_aux_pipe(SDL_GPU_CULLMODE_FRONT, fs_aux_glass_, true);
+    }
 
     // The cars' emissive pipeline: additive HDR light from emissive car materials, depth-tested against aux_depth_.
     {
@@ -669,6 +696,10 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pi.target_info.has_depth_stencil_target = true;
         pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         pipe_emissive_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+        if (ctx.depth_format() != SDL_GPU_TEXTUREFORMAT_D32_FLOAT && ctx.gbuffer_shaders() && ctx.depth_sampleable()) {
+            pi.target_info.depth_stencil_format = ctx.depth_format(); // (against the scene's own depth: begin_scene_gbuffer)
+            pipe_emissive_scene_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+        }
     }
 
     // The shadow cascades' depth-only pipelines (D32_FLOAT, forward 0..1 depth, slope-scaled bias).
@@ -854,6 +885,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_half_hdr_ = make_quad_pipe(dev, vs_quad_, fs_half_hdr_, kHdrRgb);
     pipe_shadow_eval_ = make_quad_pipe(dev, vs_quad_, fs_shadow_eval_, kCol);
     pipe_lighting_ = make_quad_pipe(dev, vs_quad_, fs_lighting_, kHdrRgb);
+    pipe_lighting_nort_ = make_quad_pipe(dev, vs_quad_, fs_lighting_nort_, kHdrRgb);
     pipe_ssgi_ = make_quad_pipe(dev, vs_quad_, fs_ssgi_, kHdrRgb);
     pipe_gtao_ = make_quad_pipe(dev, vs_quad_, fs_gtao_, kCol);
     pipe_bilat_ao_ = make_quad_pipe(dev, vs_quad_, fs_bilat_, kCol);
@@ -884,6 +916,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_dof_coc_ = make_quad_pipe(dev, vs_quad_, fs_dof_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT);
     pipe_mblur_tile_ = make_quad_pipe(dev, vs_quad_, fs_mblur_tile_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT);
     pipe_mblur_ = make_quad_pipe(dev, vs_quad_, fs_mblur_, kHdrRgb);
+    pipe_rcas_ = make_quad_pipe(dev, vs_quad_, fs_rcas_, kHdrRgb);
     { // two targets: the picture and the history
         SDL_GPUColorTargetDescription cts[2]{};
         cts[0].format = kHdrRgb, cts[1].format = kHdr;
@@ -894,6 +927,8 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pi.target_info.color_target_descriptions = cts;
         pi.target_info.num_color_targets = 2;
         pipe_taa_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+        pi.fragment_shader = fs_taau_;
+        pipe_taau_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
     pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
     pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb, false); // no blend: the shader mixes the mips
@@ -903,9 +938,9 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     if (stop || !pipe_aux_back_ || !pipe_aux_none_ || !pipe_aux_front_ || !pipe_aux_opaque_back_ || !pipe_aux_opaque_none_ ||
         !pipe_aux_opaque_front_ || !pipe_emissive_ || !pipe_csm_back_ || !pipe_csm_none_ ||
         !pipe_half_prep_ || !pipe_half_hdr_ || !pipe_light_cull_ ||
-        !pipe_shadow_eval_ || !pipe_lighting_ || !pipe_ssgi_ || !pipe_gtao_ || !pipe_veil_ || !pipe_spray_ ||
+        !pipe_shadow_eval_ || !pipe_lighting_ || !pipe_lighting_nort_ || !pipe_ssgi_ || !pipe_gtao_ || !pipe_veil_ || !pipe_spray_ ||
         !pipe_spray_drops_ || !pipe_spray_comp_ || !pipe_bilat_ao_ || !pipe_bilat_hdr_ || !pipe_bilat_rgba16f_ || !pipe_dof_ ||
-        !pipe_dof_comp_ || !pipe_dof_coc_ || !pipe_mblur_tile_ || !pipe_mblur_ || !pipe_taa_ || !pipe_bloom_down_ || !pipe_bloom_up_ ||
+        !pipe_dof_comp_ || !pipe_dof_coc_ || !pipe_mblur_tile_ || !pipe_mblur_ || !pipe_taa_ || !pipe_taau_ || !pipe_rcas_ || !pipe_bloom_down_ || !pipe_bloom_up_ ||
         !pipe_composite_ || !pipe_autoexp_ ||
         !pipe_fluid_advect_ || !pipe_fluid_curl_ || !pipe_fluid_vort_ || !pipe_fluid_div_ || !pipe_fluid_jacobi_ ||
         !pipe_fluid_project_ || !pipe_part_spawn_ || !pipe_part_step_ ||
@@ -1018,16 +1053,20 @@ bool CinemaPass::ensure_pipelines() {
 }
 
 bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof,
-                                bool need_mblur, bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa) {
+                                bool need_mblur, bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa,
+                                int out_w, int out_h) {
     SDL_GPUDevice* dev = ctx_.device();
     if (!dev) return false;
-    if (pw != w_ || ph != h_) {
+    if (pw != w_ || ph != h_ || out_w != out_w_ || out_h != out_h_) {
         release_targets();
-        w_ = pw, h_ = ph;
+        w_ = pw, h_ = ph, out_w_ = out_w, out_h_ = out_h;
         has_prev_ = false;
     }
 
     const int hw = std::max(pw / 2, 1), hh = std::max(ph / 2, 1);
+    // The passes after the temporal anti-aliasing (the depth of field, the bloom) at the picture's own size.
+    const bool rebuilt = out_w != pw || out_h != ph;
+    const int ohw = std::max(out_w / 2, 1), ohh = std::max(out_h / 2, 1);
     const SDL_GPUTextureUsageFlags rt = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     constexpr SDL_GPUTextureFormat kHdr = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     const SDL_GPUTextureFormat kHdrRgb = hdr_rgb_fmt_;
@@ -1039,9 +1078,9 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
     if (need_aux) {
         const SDL_GPUTextureUsageFlags du = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         if (!aux_dn_) aux_dn_ = make_tex(dev, dn_fmt_, rt, pw, ph);
-        if (!aux_vm_) aux_vm_ = make_tex(dev, kHdr, rt, pw, ph);
-        if (!aux_alb_) aux_alb_ = make_tex(dev, kCol, rt, pw, ph);
-        if (!aux_depth_) aux_depth_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, du, pw, ph);
+        if (!aux_vm_) aux_vm_ = make_tex(dev, GpuContext::kGbufVmFormat, rt, pw, ph);
+        if (!aux_alb_) aux_alb_ = make_tex(dev, GpuContext::kGbufAlbFormat, rt, pw, ph);
+        if (!aux_depth_ && !scene_gbuf_) aux_depth_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, du, pw, ph);
         if (!half_dn_) half_dn_ = make_tex(dev, kHdr, rt, hw, hh);
         if (!half_depth_) half_depth_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, rt, hw, hh);
         if (!half_vel_) half_vel_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, rt, hw, hh);
@@ -1061,10 +1100,10 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
         if (!ao_blur_) ao_blur_ = make_tex(dev, kCol, rt, hw, hh);
     }
     if (need_dof) {
-        if (!dof_src_) dof_src_ = make_tex(dev, kHdr, rt, hw, hh);
-        if (!dof_coc_tmp_) dof_coc_tmp_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, rt, hw, hh);
-        if (!dof_coc_) dof_coc_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, rt, hw, hh);
-        if (!dof_out_) dof_out_ = make_tex(dev, kHdr, rt, hw, hh);
+        if (!dof_src_) dof_src_ = make_tex(dev, kHdr, rt, ohw, ohh);
+        if (!dof_coc_tmp_) dof_coc_tmp_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, rt, ohw, ohh);
+        if (!dof_coc_) dof_coc_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, rt, ohw, ohh);
+        if (!dof_out_) dof_out_ = make_tex(dev, kHdr, rt, ohw, ohh);
     }
     if (need_mblur) {
         const int tw = std::max((pw + 15) / 16, 1);
@@ -1075,7 +1114,12 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
     }
     if (need_taa) {
         for (SDL_GPUTexture*& t : taa_hist_)
-            if (!t) t = make_tex(dev, kHdr, rt, pw, ph), taa_valid_ = false;
+            if (!t) t = make_tex(dev, kHdr, rt, out_w, out_h), taa_valid_ = false;
+        if (rebuilt) {
+            for (SDL_GPUTexture*& t : hdr_out_)
+                if (!t && !(t = make_tex(dev, kHdrRgb, rt, out_w, out_h))) return false;
+            if (!taa_prev_depth_ && !(taa_prev_depth_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, rt, hw, hh))) return false;
+        }
     } else {
         taa_valid_ = false;
     }
@@ -1100,7 +1144,7 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
         if (!spray_reveal_) spray_reveal_ = make_tex(dev, kCol, rt, spray_w_, spray_h_);
     }
     if (need_bloom) {
-        int bw = hw, bh = hh;
+        int bw = ohw, bh = ohh;
         for (int i = 0; i < kBloomMips; ++i) {
             bloom_w_[i] = bw, bloom_h_[i] = bh;
             if (!bloom_[i]) bloom_[i] = make_tex(dev, kHdrRgb, rt, bw, bh);
@@ -1190,6 +1234,13 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
     dt.cycle = true;
 
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, cts, 3, &dt);
+    draw_aux_items(cmd, pass, view, proj, eye, items, opt, has_prev_vp, prev_vp, false);
+    SDL_EndGPURenderPass(pass);
+}
+
+void CinemaPass::draw_aux_items(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
+                                const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp,
+                                const Mat4& prev_vp, bool glass_only) {
     set_vp(pass, w_, h_);
 
     const Mat4 vp = proj * view;
@@ -1264,6 +1315,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             const bool is_car_glass = allow_car_glass &&
                                       ((prim.flags & scene::kGlass) || ((prim.flags & scene::kAlphaBlend) && !is_emissive_lamp)) &&
                                       !(prim.flags & (scene::kAdditive | scene::kAlphaOnly | scene::kMultiplyDest | scene::kDepthOnly));
+            if (glass_only && !is_car_glass) continue;
             if (prim.flags & (scene::kAlphaBlend | scene::kAdditive | scene::kNoDepthWrite | scene::kAlphaOnly |
                               scene::kMultiplyDest | scene::kDepthOnly)) {
                 // Alpha-tested cutouts (foliage) are drawn for track scenery (cinema_class 0) only, not cars.
@@ -1284,7 +1336,9 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             const float aref = (prim.flags & scene::kAlphaTest) ? (prim.alpha_ref >= 0.0f ? prim.alpha_ref : opt.alpha_ref)
                                                                 : (is_car_glass ? 0.14f : 0.0f);
             const bool use_early_z = (aref <= 0.0f) && !is_own_car && !mesh_near_far_clip;
-            SDL_GPUGraphicsPipeline* want_pipe = use_early_z
+            SDL_GPUGraphicsPipeline* want_pipe = glass_only
+                ? ((prim.flags & scene::kDoubleSided) ? pipe_gbuf_glass_none_ : (opt.mirrored ? pipe_gbuf_glass_front_ : pipe_gbuf_glass_back_))
+                : use_early_z
                 ? ((prim.flags & scene::kDoubleSided) ? pipe_aux_opaque_none_ : (opt.mirrored ? pipe_aux_opaque_front_ : pipe_aux_opaque_back_))
                 : ((prim.flags & scene::kDoubleSided) ? pipe_aux_none_ : (opt.mirrored ? pipe_aux_front_ : pipe_aux_back_));
             if (want_pipe != bound_pipe) {
@@ -1423,7 +1477,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                 item.cinema_class == 4)
                 continue;
             const bool is_car_vis = (item.cinema_class == 1 || item.cinema_class == 3);
-            if ((phase == 0) != is_car_vis) continue;
+            if ((phase == 0) != is_car_vis || (glass_only && phase != 0)) continue;
 
             const Mat4& prev_tf = item.prev_transform ? *item.prev_transform : item.transform;
             ItemCache ic{};
@@ -1454,13 +1508,56 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
     }
     flush();
 
-    SDL_EndGPURenderPass(pass);
+}
+
+bool CinemaPass::begin_scene_gbuffer(int pw, int ph, const Mat4& view, const Mat4& proj, const Vec3& eye, const DrawOptions& opt,
+                                     float jitter_x, float jitter_y, SDL_GPUTexture* scene_depth, SceneGbuffer& out) {
+    scene_gbuf_ = false;
+    if (!scene_depth || pw <= 0 || ph <= 0 || !ensure_pipelines() || !pipe_gbuf_glass_back_ || !pipe_gbuf_glass_none_ ||
+        !pipe_gbuf_glass_front_)
+        return false;
+    SDL_GPUDevice* dev = ctx_.device();
+    if (pw != w_ || ph != h_) { // (as ensure_targets: what encode will find)
+        release_targets();
+        w_ = pw, h_ = ph;
+        has_prev_ = false;
+    }
+    const SDL_GPUTextureUsageFlags rt = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if (!aux_dn_) aux_dn_ = make_tex(dev, dn_fmt_, rt, pw, ph);
+    if (!aux_vm_) aux_vm_ = make_tex(dev, GpuContext::kGbufVmFormat, rt, pw, ph);
+    if (!aux_alb_) aux_alb_ = make_tex(dev, GpuContext::kGbufAlbFormat, rt, pw, ph);
+    if (!aux_dn_ || !aux_vm_ || !aux_alb_) return false;
+    // encode's motion and jitter for this frame, as it works them out (before it moves them on).
+    jitter_uv_[0] = jitter_x * 0.5f, jitter_uv_[1] = -jitter_y * 0.5f;
+    const bool eye_jump = has_prev_ && length(eye - prev_eye_) > 8.0f;
+    scene_has_prev_ = has_prev_ && !opt.cinema.camera_cut && !eye_jump;
+    scene_prev_vp_ = scene_has_prev_ ? prev_vp_ : proj * view;
+    out.targets[0] = aux_dn_, out.targets[1] = aux_vm_, out.targets[2] = aux_alb_;
+    const float clears[3][4] = {{0.5f, 0.5f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.9f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}}; // (encode_aux's)
+    std::memcpy(out.clear, clears, sizeof(clears));
+    out.prev_vp = scene_prev_vp_;
+    out.has_prev = scene_has_prev_;
+    out.jitter_uv[0] = jitter_uv_[0], out.jitter_uv[1] = jitter_uv_[1];
+    out.inv_res[0] = 1.0f / float(pw), out.inv_res[1] = 1.0f / float(ph);
+    out.view_up = normalize(Vec3{view.at(0, 1), view.at(1, 1), view.at(2, 1)});
+    out.wet_road = opt.cinema.wet_road;
+    (void)proj;
+    scene_depth_ = scene_depth;
+    scene_gbuf_ = true;
+    return true;
+}
+
+void CinemaPass::encode_scene_glass(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
+                                    const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt) {
+    if (!scene_gbuf_) return;
+    draw_aux_items(cmd, pass, view, proj, eye, items, opt, scene_has_prev_, scene_prev_vp_, true);
 }
 
 void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_target, const Mat4& view,
                                  const Mat4& proj, const Vec3& eye, std::span<const DrawItem> items,
                                  const DrawOptions& opt) {
-    if (!pipe_emissive_ || !aux_depth_) return;
+    SDL_GPUGraphicsPipeline* const emissive = depth_src_ == scene_depth_ && pipe_emissive_scene_ ? pipe_emissive_scene_ : pipe_emissive_;
+    if (!emissive || !depth_src_) return;
     const Mat4 vp = proj * view;
     float planes[5][4];
     extract_planes(vp, planes);
@@ -1480,7 +1577,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
         ct.store_op = SDL_GPU_STOREOP_STORE;
         ct.cycle = false;
         SDL_GPUDepthStencilTargetInfo dt{};
-        dt.texture = aux_depth_;
+        dt.texture = depth_src_;
         dt.load_op = SDL_GPU_LOADOP_LOAD;
         dt.store_op = SDL_GPU_STOREOP_STORE;
         dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -1488,7 +1585,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
         dt.cycle = false;
         pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
         set_vp(pass, w_, h_);
-        SDL_BindGPUGraphicsPipeline(pass, pipe_emissive_);
+        SDL_BindGPUGraphicsPipeline(pass, emissive);
     };
 
     for (const DrawItem& item : items) {
@@ -1781,11 +1878,74 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
     }
 }
 
+bool CinemaPass::encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& in, SDL_GPUTexture* out, SDL_GPUTexture* spare) {
+    if (!pipe_taau_ || !pipe_rcas_ || !taa_hist_[0] || !taa_hist_[1] || !in.color || !in.depth || !in.motion || !out || !spare)
+        return false;
+    const int ihw = std::max(in.in_w / 2, 1), ihh = std::max(in.in_h / 2, 1);
+    const Mat4 inv_view = inverse(in.view);
+    const int next = 1 - taa_last_;
+    SDL_GPUColorTargetInfo cts[2]{};
+    cts[0].texture = spare, cts[1].texture = taa_hist_[next];
+    for (SDL_GPUColorTargetInfo& ct : cts) ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_STORE;
+    cts[0].cycle = true;
+    SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, cts, 2, nullptr);
+    set_vp(p, in.out_w, in.out_h);
+    SDL_BindGPUGraphicsPipeline(p, pipe_taau_);
+    const SDL_GPUTextureSamplerBinding tbs[5]{{in.color, nearest_clamp_}, {taa_hist_[taa_last_], ctx_.sampler(true, true, true)},
+                                              {in.motion, nearest_clamp_}, {in.depth, nearest_clamp_},
+                                              {taa_prev_depth_ ? taa_prev_depth_ : dummy_black_, nearest_clamp_}};
+    SDL_BindGPUFragmentSamplers(p, 0, tbs, 5);
+    struct {
+        Mat4 reproject;
+        float size[4], params[4], in_size[4], extra[4];
+        Mat4 inv_view, prev_view;
+        float lens[4];
+    } u;
+    u.reproject = in.reproject;
+    u.size[0] = 1.0f / float(in.out_w), u.size[1] = 1.0f / float(in.out_h), u.size[2] = float(in.out_w), u.size[3] = float(in.out_h);
+    u.params[0] = taa_valid_ && !in.reset ? 1.0f : 0.0f, u.params[1] = 0.1f;
+    u.params[2] = in.jitter_uv[0], u.params[3] = in.jitter_uv[1];
+    u.in_size[0] = 1.0f / float(in.in_w), u.in_size[1] = 1.0f / float(in.in_h), u.in_size[2] = float(in.in_w), u.in_size[3] = float(in.in_h);
+    u.extra[0] = float(in.in_w) / float(in.out_w), u.extra[1] = float(in.in_h) / float(in.out_h), u.extra[2] = u.extra[3] = 0.0f;
+    u.inv_view = inv_view, u.prev_view = in.prev_view;
+    u.lens[0] = in.proj.at(2, 2), u.lens[1] = in.proj.at(2, 3);
+    u.lens[2] = in.proj.at(0, 0) != 0.0f ? 1.0f / std::abs(in.proj.at(0, 0)) : 1.0f;
+    u.lens[3] = in.proj.at(1, 1) != 0.0f ? 1.0f / std::abs(in.proj.at(1, 1)) : 1.0f;
+    SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
+    SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(p);
+    taa_last_ = next, taa_valid_ = true;
+    // This frame's half-size linear depth, for the next frame's disocclusion test.
+    if (in.half_depth && taa_prev_depth_) {
+        SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureLocation from{in.half_depth, 0, 0, 0, 0, 0}, to{taa_prev_depth_, 0, 0, 0, 0, 0};
+        SDL_CopyGPUTextureToTexture(cp, &from, &to, Uint32(ihw), Uint32(ihh), 1, true);
+        SDL_EndGPUCopyPass(cp);
+    }
+    // Sharpened at its own size into `out` (cinema_rcas.frag, half the strongest lobe: stronger showed grain on the road).
+    SDL_GPUColorTargetInfo rt{};
+    rt.texture = out, rt.load_op = SDL_GPU_LOADOP_DONT_CARE, rt.store_op = SDL_GPU_STOREOP_STORE, rt.cycle = true;
+    SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &rt, 1, nullptr);
+    set_vp(rp, in.out_w, in.out_h);
+    SDL_BindGPUGraphicsPipeline(rp, pipe_rcas_);
+    const SDL_GPUTextureSamplerBinding rtb{spare, nearest_clamp_};
+    SDL_BindGPUFragmentSamplers(rp, 0, &rtb, 1);
+    const float rcas[4] = {0.5f, 0.0f, 0.0f, 0.0f};
+    SDL_PushGPUFragmentUniformData(cmd, 0, rcas, sizeof(rcas));
+    SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(rp);
+    return true;
+}
+
 bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color,
                         bool src_is_hdr, int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj,
-                        const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x, float jitter_y) {
+                        const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x, float jitter_y,
+                        int out_w, int out_h) {
     const CinemaOptions& ci = opt.cinema;
     if (!ci.any() || pw <= 0 || ph <= 0) return false;
+    // (The scene drawn smaller than the picture only with the temporal anti-aliasing, which rebuilds it: View3D::draw.)
+    if (out_w <= 0 || out_h <= 0 || !(ci.tier3 && ci.temporal_aa)) out_w = pw, out_h = ph;
+    const bool rebuilt = out_w != pw || out_h != ph;
     if (!ensure_pipelines()) return false;
 
     const bool do_bloom = ci.tier1 && ci.bloom;
@@ -1801,6 +1961,9 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     const bool do_ssgi = do_tier3 && ci.ssgi;
     const bool need_aux = ci.needs_aux();
     const int rt_mode = do_tier3 ? std::clamp(ci.rt_mode, 0, 3) : 0;
+    // The scene's own pass wrote the G-buffer (begin_scene_gbuffer, for this size): no aux pass, its depth read instead.
+    const bool scene_gbuf = scene_gbuf_ && need_aux && scene_depth_ && pw == w_ && ph == h_ && aux_dn_ && aux_vm_ && aux_alb_;
+    scene_gbuf_ = scene_gbuf;
     const bool need_csm = do_shadows && (rt_mode == 0);
 
     // The motion vectors and the history are of the view without the jitter.
@@ -1816,11 +1979,18 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
     // The bloom mips serve tier1's bloom and tier3 (lights, materials, shadows, SSGI), whose lamps glow through them.
     const bool need_bloom_chain = do_bloom || do_tier3;
-    if (!ensure_targets(pw, ph, need_aux, need_csm, do_ao, do_dof, do_mblur, do_tier3, do_tier4, need_bloom_chain, rt_mode, do_taa)) return false;
+    if (!ensure_targets(pw, ph, need_aux, need_csm, do_ao, do_dof, do_mblur, do_tier3, do_tier4, need_bloom_chain, rt_mode, do_taa, out_w, out_h)) {
+        scene_gbuf_ = false;
+        return false;
+    }
+    depth_src_ = scene_gbuf ? scene_depth_ : aux_depth_;
+    scene_gbuf_ = false; // (begin_scene_gbuffer's, this frame's alone)
 
     SDL_GPUSampler* lin_clamp = ctx_.sampler(true, true, true);
     SDL_GPUSampler* cube_samp = ctx_.sampler(true, true, false);
-    const int hw = std::max(pw / 2, 1), hh = std::max(ph / 2, 1);
+    int hw = std::max(pw / 2, 1), hh = std::max(ph / 2, 1);
+    // The scene's size (pw x ph and its half, hw x hh, become the picture's after the temporal anti-aliasing).
+    const int ipw = pw, iph = ph, ihw = hw, ihh = hh;
 
     // The placeholder black texture and cube map, cleared once.
     if (!dummies_valid_) {
@@ -1858,7 +2028,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     const float p22_early = proj.at(2, 2);
     const float p23_early = proj.at(2, 3);
     if (need_aux) {
-        encode_aux(cmd, view, proj, eye, items, opt, use_prev_vp, prev_vp_);
+        if (!scene_gbuf) encode_aux(cmd, view, proj, eye, items, opt, use_prev_vp, prev_vp_);
 
         // The half-resolution G-buffer in one pass: half_dn_, half_depth_ and the decoded velocity half_vel_. The
         // bilateral blurs, GTAO, shadow evaluation, SSGI, light culling and motion blur read these.
@@ -1879,7 +2049,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_GPURenderPass* hp = SDL_BeginGPURenderPass(cmd, hcts, 3, nullptr);
             set_vp(hp, hw, hh);
             SDL_BindGPUGraphicsPipeline(hp, pipe_half_prep_);
-            SDL_GPUTextureSamplerBinding htbs[3]{{aux_dn_, nearest_clamp_}, {aux_vm_, nearest_clamp_}, {aux_depth_, nearest_clamp_}};
+            SDL_GPUTextureSamplerBinding htbs[3]{{aux_dn_, nearest_clamp_}, {aux_vm_, nearest_clamp_}, {depth_src_, nearest_clamp_}};
             SDL_BindGPUFragmentSamplers(hp, 0, htbs, 3);
             HalfPrepUBO hpu{};
             hpu.proj_info[0] = p22_early;
@@ -1936,7 +2106,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         ? std::clamp(0.58f + 0.28f * sun_ratio, 0.60f, 0.80f) * (ci.wet_road ? 0.80f : 1.0f)
         : 0.0f;
     const float sun_softness = ci.wet_road ? 1.50f : std::clamp(1.48f - 0.68f * sun_ratio, 0.90f, 1.45f);
-    SDL_GPUTexture* depth_b = aux_depth_ ? aux_depth_ : dummy_black_;
+    SDL_GPUTexture* depth_b = depth_src_ ? depth_src_ : dummy_black_;
     SDL_GPUTexture* hdn_b = half_dn_ ? half_dn_ : (aux_dn_ ? aux_dn_ : ctx_.white_texture());
     SDL_GPUTexture* hdepth_b = half_depth_ ? half_depth_ : dummy_black_;
     SDL_GPUTexture* hvel_b = half_vel_ ? half_vel_ : dummy_black_;
@@ -2292,7 +2462,8 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         ct.cycle = true;
         SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
         set_vp(p, pw, ph);
-        SDL_BindGPUGraphicsPipeline(p, pipe_lighting_);
+        // (Without ray tracing, the lighting's build without its code: fewer registers, the same picture.)
+        SDL_BindGPUGraphicsPipeline(p, rt_active ? pipe_lighting_ : pipe_lighting_nort_);
 
         SDL_GPUTexture* dn_b = aux_dn_ ? aux_dn_ : ctx_.white_texture();
         SDL_GPUTexture* vm_b = aux_vm_ ? aux_vm_ : ctx_.white_texture();
@@ -2366,9 +2537,11 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                 u.light_pos[i][1] = L.pos.y;
                 u.light_pos[i][2] = L.pos.z;
                 u.light_pos[i][3] = L.range;
-                u.light_dir[i][0] = L.dir.x;
-                u.light_dir[i][1] = L.dir.y;
-                u.light_dir[i][2] = L.dir.z;
+                // (unit length here, so the lighting does not normalize it for every pixel)
+                const Vec3 dir = length(L.dir) > 1e-6f ? normalize(L.dir) : Vec3{0.0f, -1.0f, 0.0f};
+                u.light_dir[i][0] = dir.x;
+                u.light_dir[i][1] = dir.y;
+                u.light_dir[i][2] = dir.z;
                 u.light_dir[i][3] = L.cos_outer;
                 u.light_col[i][0] = L.rgb[0];
                 u.light_col[i][1] = L.rgb[1];
@@ -2378,6 +2551,16 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             nl = cnt;
         }
         u.sky_color[3] = float(nl);
+        // Each light in the slices its sphere reaches in depth (a little wider, for float rounding): a pixel looks only
+        // at the lights its own slice holds, so one at the far end of its tile skips those near the camera.
+        for (int i = 0; i < nl; ++i) {
+            const CinemaLight& L = (*ci.lights)[size_t(i)];
+            const float z = -(view.at(2, 0) * L.pos.x + view.at(2, 1) * L.pos.y + view.at(2, 2) * L.pos.z + view.at(2, 3));
+            const auto slice = [](float d) { return std::clamp(int(std::floor(d / kZBinDepth)), 0, kZBins - 1); };
+            if (z + L.range < 0.0f) continue;
+            for (int k = slice(z - L.range - 0.05f), k1 = slice(z + L.range + 0.05f); k <= k1; ++k)
+                u.zbins[k / 2][(k & 1) * 2 + (i >> 5)] |= 1u << (i & 31);
+        }
 
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
@@ -3015,7 +3198,23 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
     // The temporal anti-aliasing, before the depth of field, the motion blur and the bloom, which then read a steady
     // picture. Into the other HDR target and the history not read.
-    if (do_taa && taa_hist_[0] && taa_hist_[1] && aux_vm_ && aux_depth_) {
+    // With the scene drawn smaller (CinemaOptions::upscale) the upscaler (encode_upscale) rebuilds the picture at its own
+    // size into hdr_out_ in its place, and the passes after it go on at that size.
+    if (rebuilt && do_taa && hdr_out_[0] && hdr_out_[1] && aux_vm_ && depth_src_) {
+        UpscaleInput in;
+        in.color = cur_hdr, in.depth = depth_src_, in.motion = aux_vm_, in.half_depth = half_depth_;
+        in.in_w = pw, in.in_h = ph, in.out_w = out_w, in.out_h = out_h;
+        in.jitter_uv[0] = jitter_uv_[0], in.jitter_uv[1] = jitter_uv_[1];
+        in.jitter_px[0] = jitter_uv_[0] * float(pw), in.jitter_px[1] = jitter_uv_[1] * float(ph);
+        in.reset = !use_prev_vp;
+        in.view = view, in.proj = still_proj, in.prev_view = prev_view_for_rt, in.reproject = last_vp * inverse(cur_vp);
+        in.exposure = 1.0f;
+        in.frame_dt = ci.frame_dt;
+        if (encode_upscale(cmd, in, hdr_out_[0], hdr_out_[1])) {
+            cur_hdr = hdr_out_[0], alt_hdr = hdr_out_[1];
+            pw = out_w, ph = out_h, hw = std::max(pw / 2, 1), hh = std::max(ph / 2, 1);
+        }
+    } else if (do_taa && taa_hist_[0] && taa_hist_[1] && aux_vm_ && depth_src_ && !rebuilt) {
         const int next = 1 - taa_last_;
         SDL_GPUColorTargetInfo cts[2]{};
         cts[0].texture = alt_hdr, cts[1].texture = taa_hist_[next];
@@ -3025,7 +3224,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         set_vp(p, pw, ph);
         SDL_BindGPUGraphicsPipeline(p, pipe_taa_);
         const SDL_GPUTextureSamplerBinding tbs[4]{{cur_hdr, nearest_clamp_}, {taa_hist_[taa_last_], lin_clamp},
-                                                  {aux_vm_, nearest_clamp_}, {aux_depth_, nearest_clamp_}};
+                                                  {aux_vm_, nearest_clamp_}, {depth_src_, nearest_clamp_}};
         SDL_BindGPUFragmentSamplers(p, 0, tbs, 4);
         struct {
             Mat4 reproject;
@@ -3169,8 +3368,9 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     // tier2's motion blur: the largest velocity per 16x16 tile (horizontal, then vertical), the largest among each
     // tile's neighbors, then the gather. On-board cameras use a shorter shutter than replay cameras.
     if (do_mblur && mblur_tile_h_ && mblur_tile_ && mblur_neigh_ && pipe_mblur_tile_) {
-        const int tw = std::max((pw + 15) / 16, 1);
-        const int th = std::max((ph + 15) / 16, 1);
+        // (The tiles from the scene's half-size velocities, at the scene's size; the gather at the picture's.)
+        const int tw = std::max((ipw + 15) / 16, 1);
+        const int th = std::max((iph + 15) / 16, 1);
         const float shutter_scale = mblur_shutter_scale;
         const float max_blur_uv = mblur_max_uv;
         const float car_cap_uv = mblur_car_cap_uv;
@@ -3199,8 +3399,8 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
         };
-        run_tile(hvel_b, mblur_tile_h_, hw, hh, tw, hh, 0.0f);
-        run_tile(mblur_tile_h_, mblur_tile_, tw, hh, tw, th, 1.0f);
+        run_tile(hvel_b, mblur_tile_h_, ihw, ihh, tw, ihh, 0.0f);
+        run_tile(mblur_tile_h_, mblur_tile_, tw, ihh, tw, th, 1.0f);
         run_tile(mblur_tile_, mblur_neigh_, tw, th, tw, th, 2.0f);
 
         SDL_GPUColorTargetInfo ct{};
