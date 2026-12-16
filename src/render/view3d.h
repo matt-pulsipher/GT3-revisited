@@ -661,6 +661,8 @@ private:
         float radius = 0, dist = 0, scale = 1.0f;
     };
     std::vector<PrePlaced> cube_placed_;
+    bool submit_draws(SDL_GPUCommandBuffer* cmd);
+    SDL_GPUFence* submit_draws_fence(SDL_GPUCommandBuffer* cmd);
     unsigned jitter_frame_ = 0; // draw's place in the temporal anti-aliasing's round
     bool one_sample_pass_ = false; // a 1-sample pass in a multisampled view (PipelineKey::offscreen 5)
     void encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj, const Vec3& eye,

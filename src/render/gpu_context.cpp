@@ -279,6 +279,7 @@ GpuContext::~GpuContext() {
         release_pipelines();
         release_samplers();
         if (white_) SDL_ReleaseGPUTexture(device_, white_);
+        if (kept_staging_.buffer) SDL_ReleaseGPUTransferBuffer(device_, kept_staging_.buffer);
         for (auto& [t, shared] : shared_textures_) SDL_ReleaseGPUTexture(device_, t);
         if (vs_) SDL_ReleaseGPUShader(device_, vs_);
         if (vs_clipped_) SDL_ReleaseGPUShader(device_, vs_clipped_);
@@ -1542,6 +1543,28 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
 }
 
+void GpuContext::gather_uploads(bool on) {
+    if (!on) flush_uploads();
+    gather_ = on && !gles_;
+}
+
+SDL_GPUCopyPass* GpuContext::upload_pass() {
+    if (!gather_) return nullptr;
+    if (!gather_cmd_) {
+        gather_cmd_ = SDL_AcquireGPUCommandBuffer(device_);
+        if (!gather_cmd_) return nullptr;
+        gather_pass_ = SDL_BeginGPUCopyPass(gather_cmd_);
+    }
+    return gather_pass_;
+}
+
+void GpuContext::flush_uploads() {
+    if (!gather_cmd_) return;
+    SDL_EndGPUCopyPass(gather_pass_);
+    if (SDL_SubmitGPUCommandBuffer(gather_cmd_)) note_gpu_submits(device_, 1);
+    gather_cmd_ = nullptr, gather_pass_ = nullptr;
+}
+
 void GpuContext::frame_presented() { pending_gpu_work().frame_presented(); }
 
 Uploader::Uploader(SDL_GPUDevice* device, BlockFormat compressed) : device_(device), compressed_(compressed) {}
@@ -1750,14 +1773,24 @@ bool Uploader::submit() {
     SDL_GPUTransferBufferCreateInfo ti{};
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     ti.size = u32(staging_.size());
-    SDL_GPUTransferBuffer* t = SDL_CreateGPUTransferBuffer(device_, &ti);
-    void* mapped = t ? SDL_MapGPUTransferBuffer(device_, t, false) : nullptr;
+    const bool keep = kept_ && ti.size <= KeptStaging::kMost;
+    bool in_batch = false;
+    if (keep && kept_->capacity < ti.size) {
+        if (kept_->buffer) SDL_ReleaseGPUTransferBuffer(device_, kept_->buffer);
+        ti.size = std::max(ti.size, 64u << 10);
+        kept_->buffer = SDL_CreateGPUTransferBuffer(device_, &ti);
+        kept_->capacity = kept_->buffer ? ti.size : 0;
+    }
+    SDL_GPUTransferBuffer* t = keep ? kept_->buffer : SDL_CreateGPUTransferBuffer(device_, &ti);
+    void* mapped = t ? SDL_MapGPUTransferBuffer(device_, t, keep) : nullptr;
     bool ok = false;
     if (mapped) {
         std::memcpy(mapped, staging_.data(), staging_.size());
         SDL_UnmapGPUTransferBuffer(device_, t);
-        if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_)) {
-            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUCopyPass* const gathered = keep && ctx_ ? ctx_->upload_pass() : nullptr;
+        SDL_GPUCommandBuffer* const cmd = gathered ? nullptr : SDL_AcquireGPUCommandBuffer(device_);
+        if (gathered || cmd) {
+            SDL_GPUCopyPass* copy = gathered ? gathered : SDL_BeginGPUCopyPass(cmd);
             for (const Pending& p : pending_) {
                 if (p.buffer) {
                     SDL_GPUTransferBufferLocation src{t, p.offset};
@@ -1778,14 +1811,16 @@ bool Uploader::submit() {
                     SDL_UploadToGPUTexture(copy, &src, &dst, p.cycle);
                 }
             }
-            SDL_EndGPUCopyPass(copy);
-            ok = SDL_SubmitGPUCommandBuffer(cmd);
+            if (!gathered) SDL_EndGPUCopyPass(copy);
+            ok = gathered || SDL_SubmitGPUCommandBuffer(cmd);
+            in_batch = gathered != nullptr;
         }
     }
-    if (t) SDL_ReleaseGPUTransferBuffer(device_, t); // deferred until the GPU is done
-    if (ok) note_gpu_submits(device_, 1, staging_.size());
+    if (t && !keep) SDL_ReleaseGPUTransferBuffer(device_, t); // deferred until the GPU is done
+    if (ok && !in_batch) note_gpu_submits(device_, 1, keep ? 0 : staging_.size());
     pending_.clear();
-    staging_ = {};
+    if (keep) staging_.clear();
+    else staging_ = {};
     // An earlier flush of this batch that failed fails the whole batch.
     ok = ok && !flush_failed_;
     flush_failed_ = false;

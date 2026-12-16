@@ -414,15 +414,17 @@ bool GpuModel::stage(const Upload* uploads, int count) {
     for (int i = 0, at = 0; i < count; at += int(aligned(uploads[i].size)), ++i)
         std::memcpy(p + at, uploads[i].data, uploads[i].size);
     SDL_UnmapGPUTransferBuffer(device_, staging_);
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_);
-    if (!cmd) return false;
-    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUCopyPass* const gathered = ctx_ ? ctx_->upload_pass() : nullptr;
+    SDL_GPUCommandBuffer* const cmd = gathered ? nullptr : SDL_AcquireGPUCommandBuffer(device_);
+    if (!gathered && !cmd) return false;
+    SDL_GPUCopyPass* cp = gathered ? gathered : SDL_BeginGPUCopyPass(cmd);
     for (int i = 0, at = 0; i < count; at += int(aligned(uploads[i].size)), ++i) {
         if (!uploads[i].size) continue;
         SDL_GPUTransferBufferLocation src{staging_, u32(at)};
         SDL_GPUBufferRegion dst{uploads[i].buffer, 0, uploads[i].size};
         SDL_UploadToGPUBuffer(cp, &src, &dst, true);
     }
+    if (gathered) return true;
     SDL_EndGPUCopyPass(cp);
     if (!SDL_SubmitGPUCommandBuffer(cmd)) return false;
     note_gpu_submits(device_, 1); // staging_ is this model's own: no new transfer buffer
@@ -438,7 +440,7 @@ bool GpuModel::update_vertices(const std::vector<scene::Vertex>& all) {
 
 bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
     bool ok = true;
-    Uploader up(device_);
+    Uploader up(*ctx_);
     for (const TextureUpdate& u : updates) {
         TextureInfo* t = u.index < textures_.size() ? &textures_[u.index] : nullptr;
         if (!t || !t->texture || !u.rgba || u.rgba->size() != size_t(t->width) * t->height) {

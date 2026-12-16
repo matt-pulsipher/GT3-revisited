@@ -501,10 +501,20 @@ DofBlur dof_level_blur(int level) {
     return b;
 }
 
+// The frame's gathered uploads first: what is submitted next draws with them.
+bool View3D::submit_draws(SDL_GPUCommandBuffer* cmd) {
+    ctx_.flush_uploads();
+    return SDL_SubmitGPUCommandBuffer(cmd);
+}
+SDL_GPUFence* View3D::submit_draws_fence(SDL_GPUCommandBuffer* cmd) {
+    ctx_.flush_uploads();
+    return SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+}
+
 void View3D::flush_batch() {
     batch_ = false;
     if (pending_cmd_) {
-        SDL_SubmitGPUCommandBuffer(pending_cmd_);
+        submit_draws(pending_cmd_);
         pending_cmd_ = nullptr;
     }
 }
@@ -966,7 +976,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (opt.cinema.any()) {
         // The scene's commands are submitted first: the GPU draws them while CinemaPass's passes are recorded.
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submit_draws(cmd);
         cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
         if (!cmd) return;
         if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
@@ -991,7 +1001,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet) {
         add_accumulated(cmd, pw, ph, false); // (into the mean only: the frame's last render shows it)
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submit_draws(cmd);
         return;
     }
     if (opt.accumulate == DrawOptions::Accumulate::Add) add_accumulated(cmd, pw, ph); // (color_ then holds the mean)
@@ -1032,7 +1042,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
         SDL_BlitGPUTexture(cmd, &bi);
         shown = half_wrapper_, tw = half_w_, th = half_h_;
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    submit_draws(cmd);
     if (capture_.count > 0 && capture_.frame == capture_.first + capture_.count) write_capture();
 
     // Opaque pictures replace what is behind (texel alpha is reflectivity, not coverage);
@@ -2179,7 +2189,7 @@ bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, con
     stats_.meshes_drawn += early.meshes_drawn, stats_.meshes_culled += early.meshes_culled;
     stats_.draw_calls += early.draw_calls, stats_.triangles += early.triangles;
     SDL_EndGPURenderPass(pass);
-    return batch_cmd ? true : SDL_SubmitGPUCommandBuffer(cmd);
+    return batch_cmd ? true : submit_draws(cmd);
 }
 
 bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, SDL_GPUTexture* dst, int dw, int dh,
@@ -2238,7 +2248,7 @@ bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, S
         encode_resample(cmd, gp, from, r, 1.0f, 0.0f, true);
         SDL_EndGPURenderPass(gp);
     }
-    return batch_cmd ? true : SDL_SubmitGPUCommandBuffer(cmd);
+    return batch_cmd ? true : submit_draws(cmd);
 }
 
 void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
@@ -3601,7 +3611,7 @@ bool View3D::read_picture(std::vector<u32>& rgba, int& w, int& h) {
         dst.transfer_buffer = tb;
         SDL_DownloadFromGPUTexture(cp, &src, &dst);
         SDL_EndGPUCopyPass(cp);
-        if (SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
+        if (SDL_GPUFence* f = submit_draws_fence(cmd)) {
             SDL_WaitForGPUFences(dev, true, &f, 1);
             SDL_ReleaseGPUFence(dev, f);
             if (void* p = SDL_MapGPUTransferBuffer(dev, tb, false)) {
@@ -3647,7 +3657,7 @@ void View3D::write_capture() {
             dst.transfer_buffer = tb;
             SDL_DownloadFromGPUTexture(cp, &src, &dst);
             SDL_EndGPUCopyPass(cp);
-            SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            SDL_GPUFence* f = submit_draws_fence(cmd);
             if (f) {
                 SDL_WaitForGPUFences(dev, true, &f, 1);
                 SDL_ReleaseGPUFence(dev, f);
@@ -3733,7 +3743,7 @@ SDL_GPUTexture* View3D::placeholder_cube() {
             ct.store_op = SDL_GPU_STOREOP_STORE;
             SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr));
         }
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submit_draws(cmd);
     }
     return placeholder_cube_;
 }
@@ -3816,7 +3826,7 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
     if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     encode(cmd, pass, view, proj, eye, items, opt);
     SDL_EndGPURenderPass(pass);
-    if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);
+    if (!batch_) submit_draws(cmd);
     stats_ = keep;
     return o.color;
 }
@@ -3925,7 +3935,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         SDL_EndGPURenderPass(pass);
     }
     one_sample_pass_ = false;
-    if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);
+    if (!batch_) submit_draws(cmd);
     stats_ = keep;
     return cube_;
 }

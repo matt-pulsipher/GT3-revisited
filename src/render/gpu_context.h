@@ -189,6 +189,16 @@ struct GpuOptions {
 
 class Uploader;
 
+// The memory of small uploads made every frame (animated textures), kept from one to the next: a transfer buffer created
+// and freed for each took the CPU longer than the data in it. SDL cycles it while the GPU still reads the last one.
+struct KeptStaging {
+    std::vector<u8> bytes;
+    SDL_GPUTransferBuffer* buffer = nullptr;
+    u32 capacity = 0;
+    static constexpr u32 kMost = 4u << 20; // (larger uploads take a buffer of their own)
+};
+
+
 // A generated shader (render/shaders/generated/<name>.h, as GT3R_SHADER_CODE(<name>)): SPIR-V,
 // MSL, and GLSL ES with its uniform block and sampler names in slot order.
 struct ShaderCode {
@@ -315,6 +325,14 @@ public:
         return samplers_[(clamp_u ? 1 : 0) | (clamp_v ? 2 : 0) | (no_mips ? 4 : 0)];
     }
     SDL_GPUTexture* white_texture() const { return white_; }
+    KeptStaging& kept_staging() { return kept_staging_; } // (Uploader)
+    // A frame's small uploads (animated textures, moving models) in one command buffer rather than one each: while
+    // gather_uploads is on they are recorded there, and go before whatever View3D submits next (flush_uploads). Every
+    // upload takes new backing memory (cycled), so draws already recorded keep what they were given. Off, or on OpenGL ES:
+    // upload_pass is null and each upload is submitted by itself.
+    void gather_uploads(bool on);
+    SDL_GPUCopyPass* upload_pass();
+    void flush_uploads();
 
     // Mipmapped RGBA8 textures shared by content: identical texels are one GPU texture,
     // counted per holder (GpuModel). GT3 repeats most textures across LOD sets and models (a
@@ -418,6 +436,10 @@ private:
     SDL_GPUShader* fs_half_ = nullptr; // model.frag's HALF_SAMPLES variant (PipelineKey::half_samples)
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUTexture* white_ = nullptr;
+    KeptStaging kept_staging_;
+    bool gather_ = false;
+    SDL_GPUCommandBuffer* gather_cmd_ = nullptr;
+    SDL_GPUCopyPass* gather_pass_ = nullptr;
     SDL_GPUTextureFormat depth_format_ = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     bool stencil_ = false, stencil_supported_ = false;
     SDL_GPUTextureFormat accum_format_ = kColorFormat;
@@ -493,6 +515,17 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes = 0);
 class Uploader {
 public:
     explicit Uploader(SDL_GPUDevice* device, BlockFormat compressed = BlockFormat::None);
+    // For small uploads made every frame: with the context's kept memory, and among its gathered uploads (one such Uploader
+    // at a time, on the thread that draws).
+    explicit Uploader(GpuContext& ctx) : device_(ctx.device()), kept_(&ctx.kept_staging()), ctx_(&ctx) {
+        staging_ = std::move(kept_->bytes);
+        staging_.clear();
+    }
+    ~Uploader() {
+        if (kept_) kept_->bytes = std::move(staging_);
+    }
+    Uploader(Uploader&& o) noexcept = default;
+    Uploader& operator=(Uploader&&) = delete;
     // Minimum texture dimension eligible for automatic GPU block compression (leaves small PS2
     // native textures bit-exact uncompressed RGBA8 while compressing 512px-4K mod/HD textures).
     static constexpr u32 kMinCompressDim = 512;
@@ -534,6 +567,8 @@ private:
     bool flush_failed_ = false; // a flush_if_full() submit failed: the next submit() reports it
     SDL_GPUDevice* device_;
     BlockFormat compressed_ = BlockFormat::None;
+    KeptStaging* kept_ = nullptr;
+    GpuContext* ctx_ = nullptr;
     std::vector<Pending> pending_;
     // Staged upload data copied into a single transfer buffer per submit(): SDL's Vulkan
     // backend gives each transfer buffer its own device memory allocation.
