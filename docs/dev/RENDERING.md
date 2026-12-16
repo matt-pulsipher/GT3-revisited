@@ -6,6 +6,9 @@ get it through our own implementation of the SDL_GPU calls we use on OpenGL ES
 3.0 ([OpenGL ES](#opengl-es)). The 2D UI (`Ui`, `SDL_Renderer`) keeps working
 unchanged on top of it.
 
+The optional passes on top of it (HDR and Full lighting, ray tracing, temporal anti-aliasing and upscaling, volumetric
+spray), their settings and measured costs: [MODERN_RENDERING](MODERN_RENDERING.md).
+
 ## Frame structure
 
 ```
