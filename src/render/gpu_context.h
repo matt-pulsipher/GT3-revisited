@@ -281,6 +281,9 @@ public:
     // created (not OpenGL ES). The G-buffer's normal target's format (R10G10B10A2 where the device renders to it and
     // samples it, else RGBA16F; CinemaPass's too), its velocity's and its albedo's.
     bool gbuffer_shaders() const { return gbuf_vs_[0] != nullptr; }
+    // Whether View3D writes the lighting G-buffer in the scene's own pass (phones and tablets; GT3R_GBUF_MERGED /
+    // GT3R_GBUF_SEPARATE force it): see View3D::draw.
+    static bool gbuffer_merged();
     SDL_GPUTextureFormat gbuf_dn_format() const { return gbuf_dn_format_; }
     // (The G-buffer's formats are these alone: CinemaPass's targets and every pipeline that draws into them take them from
     // here. With the scene's colour that is 160 bits a pixel, past the 128 Arm advises for a tile GPU's pass; the

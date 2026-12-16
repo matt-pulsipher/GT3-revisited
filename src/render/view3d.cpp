@@ -900,9 +900,14 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // of field or post passes), whose picture is the whole target: the G-buffer's targets are CinemaPass's, of the
     // picture's size, the pass's own framebuffer then (Vulkan's is the smallest of its targets). A picture smaller than
     // its target (the dynamic resolution) draws its depth into a texture of its own size: the passes read it whole.
-    const bool gbuf = opt.cinema.any() && opt.cinema.needs_aux() && !after_pass && !post && !dof && !active_msaa &&
+    // Only on phones and tablets: their tile GPUs keep the four targets in tile memory, so overdraw writes them for nothing
+    // and the second geometry pass is saved. On a desktop GPU every overdrawn pixel of GT's passes writes the four targets
+    // to memory: measured on an RTX 2000 Ada at 3840 x 2160, the merged pass took 0.9 to 1.0 ms a frame more than
+    // encode_aux (Route 5 16.2 against 15.3 ms, Tsukuba 13.5 against 12.5 ms). GT3R_GBUF_MERGED=1 / GT3R_GBUF_SEPARATE=1
+    // force either way.
+    const bool gbuf = GpuContext::gbuffer_merged() && opt.cinema.any() && opt.cinema.needs_aux() && !after_pass && !post && !dof && !active_msaa &&
                       scene_target == color_ && depth_sampled_ && !opt.transmission && !opt.repeated && ctx_.cinema_ready() &&
-                      ctx_.gbuffer_shaders() && !SDL_getenv("GT3R_GBUF_SEPARATE");
+                      ctx_.gbuffer_shaders();
     SDL_GPUTexture* gbuf_depth = gbuf ? (pw == width_ && ph == height_ ? depth_ : ensure_gbuf_depth(pw, ph)) : nullptr;
     CinemaPass::SceneGbuffer sg;
     if (gbuf_depth && !cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);

@@ -663,7 +663,7 @@ bool GpuContext::cinema_supported() const {
 }
 
 void GpuContext::prepare_cinema() {
-    if (cinema_supported() && gbuffer_shaders() && !gbuf_warm_) {
+    if (cinema_supported() && gbuffer_shaders() && gbuffer_merged() && !gbuf_warm_) {
         gbuf_warm_ = true; // (the G-buffer pass's pipelines: warm_pipelines builds them too from now on)
         if (warm_) warm_pipelines();
     }
@@ -1655,6 +1655,11 @@ PendingGpuWork& pending_gpu_work() {
 
 void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
+}
+
+bool GpuContext::gbuffer_merged() {
+    static const bool merged = SDL_getenv("GT3R_GBUF_MERGED") ? true : SDL_getenv("GT3R_GBUF_SEPARATE") ? false : platform::is_mobile();
+    return merged;
 }
 
 void GpuContext::gather_uploads(bool on) {
