@@ -502,8 +502,9 @@ bool evaluate(SDL_GPUCommandBuffer* cmd, const Input& in, SDL_GPUTexture* out) {
     c.clipToLensClip = sl_matrix(Mat4::identity());
     c.clipToPrevClip = sl_matrix(in.clip_to_prev_clip);
     c.prevClipToClip = sl_matrix(inverse(in.clip_to_prev_clip));
-    // DLSS's jitter is where the pixel's sample lies from its centre: the opposite of how far the scene moved.
-    c.jitterOffset = sl::float2(-in.jitter_px[0], -in.jitter_px[1]);
+    // DLSS's jitter: how far the scene was moved in its own pixels (the sign found by comparing the four: the others
+    // leave the picture soft one frame and jagged the next).
+    c.jitterOffset = sl::float2(in.jitter_px[0], in.jitter_px[1]);
     // The motion is this frame's position minus the last one's in UV; DLSS's points back to the last frame.
     c.mvecScale = sl::float2(-1.0f, -1.0f);
     c.cameraPinholeOffset = sl::float2(0.0f, 0.0f);
