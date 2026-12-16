@@ -3,12 +3,12 @@ SDL_PROP_GPU_DEVICE_CREATE_GT3R_RAY_QUERY_BOOLEAN ("SDL.gpu.device.create.gt3r.r
 Vulkan 1.2 or later in SDL_GPUVulkanOptions: VK_KHR_acceleration_structure, VK_KHR_ray_query and
 VK_KHR_deferred_host_operations with their features and buffer device addresses, where the chosen
 device has them all; otherwise none, and the device is made as before. SDL_GT3R_GPUVulkanHasRayQuery
-tells (declared by the application). Applied after sdl-gt3r-vulkan-interop.patch (GT3R_VULKAN_EXT,
+tells (declared by the application). It also makes the interop's check that no pass is open look at SDL's pass flags in debug mode only, the only mode SDL keeps them in (out of it they are stale and refused command buffers at random). Applied after sdl-gt3r-vulkan-interop.patch (GT3R_VULKAN_EXT,
 cmake/Dependencies.cmake); the game builds and traces its acceleration structures itself
 (src/render/rt_hw.cpp).
 
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index f5686a4..b991a67 100644
+index 8683880..4a183f5 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
 @@ -82,6 +82,11 @@ typedef struct VulkanExtensions
@@ -33,7 +33,19 @@ index f5686a4..b991a67 100644
      bool supportsColorspace;
      bool supportsPhysicalDeviceProperties2;
      bool supportsPortabilityEnumeration;
-@@ -11590,6 +11598,15 @@ SDL_DECLSPEC void SDLCALL SDL_GT3R_EndGPUVulkanTextureAccess(
+@@ -11466,7 +11474,10 @@ static VulkanCommandBuffer *VULKAN_INTERNAL_InteropCommandBuffer(SDL_GPUCommandB
+     if (!common || !VULKAN_INTERNAL_InteropRenderer(common->device)) {
+         return NULL;
+     }
+-    if (common->render_pass.in_progress || common->compute_pass.in_progress || common->copy_pass.in_progress) {
++    /* GT3R ray query patch: SDL keeps the passes' in_progress flags in debug mode only (SDL_gpu.c), so out of it they
++     * are stale and are not looked at. */
++    if (common->device->debug_mode &&
++        (common->render_pass.in_progress || common->compute_pass.in_progress || common->copy_pass.in_progress)) {
+         SDL_SetError("Vulkan interop inside a pass");
+         return NULL;
+     }
+@@ -11595,6 +11606,15 @@ SDL_DECLSPEC void SDLCALL SDL_GT3R_EndGPUVulkanTextureAccess(
          container->activeTexture);
  }
  
@@ -49,7 +61,7 @@ index f5686a4..b991a67 100644
  // Device instantiation
  
  static inline Uint8 CheckDeviceExtensions(
-@@ -11607,7 +11624,7 @@ static inline Uint8 CheckDeviceExtensions(
+@@ -11612,7 +11632,7 @@ static inline Uint8 CheckDeviceExtensions(
          supports->ext = 1;                   \
      }
          CHECK(KHR_swapchain)
@@ -58,7 +70,7 @@ index f5686a4..b991a67 100644
  #undef CHECK
      }
  
-@@ -11624,7 +11641,10 @@ static inline Uint32 GetDeviceExtensionCount(VulkanExtensions *supports)
+@@ -11629,7 +11649,10 @@ static inline Uint32 GetDeviceExtensionCount(VulkanExtensions *supports)
          supports->KHR_portability_subset +
          supports->MSFT_layered_driver +
          supports->EXT_texture_compression_astc_hdr +
@@ -70,7 +82,7 @@ index f5686a4..b991a67 100644
  }
  
  static inline void CreateDeviceExtensionArray(
-@@ -11643,6 +11663,9 @@ static inline void CreateDeviceExtensionArray(
+@@ -11648,6 +11671,9 @@ static inline void CreateDeviceExtensionArray(
      CHECK(MSFT_layered_driver)
      CHECK(EXT_texture_compression_astc_hdr)
      CHECK(EXT_full_screen_exclusive)
@@ -80,7 +92,7 @@ index f5686a4..b991a67 100644
  #undef CHECK
  }
  
-@@ -12830,6 +12853,38 @@ static Uint8 VULKAN_INTERNAL_DeterminePhysicalDevice(VulkanRenderer *renderer, V
+@@ -12835,6 +12861,38 @@ static Uint8 VULKAN_INTERNAL_DeterminePhysicalDevice(VulkanRenderer *renderer, V
          renderer->physicalDevice,
          &renderer->memoryProperties);
  
@@ -119,7 +131,7 @@ index f5686a4..b991a67 100644
      // EXT_full_screen_exclusive: AMD only (see VULKAN_INTERNAL_CreateSwapchain)
      if (renderer->physicalDeviceProperties.properties.vendorID != 0x1002 ||
          !renderer->supportsSurfaceCapabilities2 ||
-@@ -12931,6 +12986,8 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+@@ -12936,6 +12994,8 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
  
      VkPhysicalDeviceFeatures2 featureList;
      int minor = VK_VERSION_MINOR(features->desiredApiVersion);
@@ -128,7 +140,7 @@ index f5686a4..b991a67 100644
  
      struct {
          VkPhysicalDevice16BitStorageFeatures storage;
-@@ -12986,6 +13043,22 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+@@ -12991,6 +13051,22 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
          }
          deviceCreateInfo.pEnabledFeatures = NULL;
          deviceCreateInfo.pNext = &featureList;
@@ -151,7 +163,7 @@ index f5686a4..b991a67 100644
      } else {
          deviceCreateInfo.pEnabledFeatures = &features->desiredVulkan10DeviceFeatures;
      }
-@@ -13076,6 +13149,7 @@ static bool VULKAN_INTERNAL_PrepareVulkan(
+@@ -13081,6 +13157,7 @@ static bool VULKAN_INTERNAL_PrepareVulkan(
      VULKAN_INTERNAL_AddOptInVulkanOptions(props, renderer, features);
  
      renderer->requireHardwareAcceleration = SDL_GetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_REQUIRE_HARDWARE_ACCELERATION_BOOLEAN, false);

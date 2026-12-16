@@ -6,6 +6,7 @@
 #include <SDL3/SDL_timer.h>
 
 #if GT3R_VULKAN_EXT
+#include <SDL3/SDL_loadso.h>
 #include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
 
@@ -129,12 +130,14 @@ struct Scene::Impl {
     Fn fn;
     VkPhysicalDeviceMemoryProperties memory{};
     VkDeviceSize scratch_align = 256;
+    SDL_SharedObject* loader = nullptr; // (opened only when SDL's video driver hands no entry point over)
     bool ok = false;
     bool warned = false;
     bool logged = false;
     size_t logged_blas = 0;
 
-    // The BLAS pool's triangles (three positions each) and the bottom-level structures by their first triangle.
+    // The BLAS pool's triangles (three positions each) and the bottom-level structures by their sub-BLAS's root node (not
+    // by first triangle: a model's whole BLAS and its first node's start at the same triangle with other counts).
     struct Blas {
         VkAccelerationStructureKHR as = VK_NULL_HANDLE;
         VkDeviceAddress address = 0;
@@ -172,8 +175,24 @@ struct Scene::Impl {
         if (!available() || !SDL_GT3R_GetGPUVulkanDevice(sdl_device, &instance, &phys, &dev, &family, &queue)) return;
         device = static_cast<VkDevice>(dev);
         physical = static_cast<VkPhysicalDevice>(phys);
-        const auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
-        if (!gipa) return;
+        // (SDL's video driver hands its loader's entry point over; without a window, as with --headless, it may not, so
+        // the loader is opened here too: SDL_GPU's device came from the same one.)
+        auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+        if (!gipa) {
+#if defined(_WIN32)
+            const char* loader_name = "vulkan-1.dll";
+#elif defined(__APPLE__)
+            const char* loader_name = "libvulkan.1.dylib";
+#else
+            const char* loader_name = "libvulkan.so.1";
+#endif
+            loader = SDL_LoadObject(loader_name);
+            if (loader) gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_LoadFunction(loader, "vkGetInstanceProcAddr"));
+        }
+        if (!gipa) {
+            LOG_WARN("Ray tracing hardware: no Vulkan loader entry point; the compute traversal traces instead");
+            return;
+        }
         const auto vk_instance = static_cast<VkInstance>(instance);
         const auto gdpa = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(vk_instance, "vkGetDeviceProcAddr"));
         fn.get_memory_properties =
@@ -209,11 +228,14 @@ struct Scene::Impl {
         // (the caller waited for the GPU: CinemaPass's release)
         for (auto& r : retired) r.second();
         retired.clear();
-        drop_pool(false);
-        for (Frame& f : frames) {
-            if (f.tlas) fn.destroy_as(device, f.tlas, nullptr);
-            free(f.instances), free(f.storage), free(f.scratch);
+        if (ok) {
+            drop_pool(false);
+            for (Frame& f : frames) {
+                if (f.tlas) fn.destroy_as(device, f.tlas, nullptr);
+                free(f.instances), free(f.storage), free(f.scratch);
+            }
         }
+        if (loader) SDL_UnloadObject(loader);
     }
 
     int memory_type(uint32_t bits, VkMemoryPropertyFlags want) const {
@@ -309,8 +331,12 @@ struct Scene::Impl {
         return lo != ~0u;
     }
 
-    // Builds the bottom-level structures of `keys` (sub-BLASes: first triangle, count) into cmd.
-    bool build_blas(VkCommandBuffer cmd, const std::vector<std::pair<uint32_t, uint32_t>>& keys) {
+    // A sub-BLAS to build: its root node (the key), first triangle and count.
+    struct Sub {
+        uint32_t node, first, count;
+    };
+    // Builds the bottom-level structures of `keys` into cmd.
+    bool build_blas(VkCommandBuffer cmd, const std::vector<Sub>& keys) {
         const size_t n = keys.size();
         std::vector<VkAccelerationStructureGeometryKHR> geo(n);
         std::vector<VkAccelerationStructureBuildGeometryInfoKHR> info(n);
@@ -327,7 +353,7 @@ struct Scene::Impl {
             t.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
             t.vertexData.deviceAddress = vertices.address + VkDeviceAddress(keys[i].first) * 36u;
             t.vertexStride = 12;
-            t.maxVertex = keys[i].second * 3u - 1u;
+            t.maxVertex = keys[i].count * 3u - 1u;
             t.indexType = VK_INDEX_TYPE_NONE_KHR;
             auto& b = info[i];
             b.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
@@ -337,7 +363,7 @@ struct Scene::Impl {
             b.geometryCount = 1;
             b.pGeometries = &geo[i];
             sizes[i].sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
-            const uint32_t prims = keys[i].second;
+            const uint32_t prims = keys[i].count;
             fn.build_sizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &b, &prims, &sizes[i]);
             storage_at[i] = storage_total;
             storage_total += align_up(sizes[i].accelerationStructureSize, kAsAlign);
@@ -371,7 +397,7 @@ struct Scene::Impl {
             ai.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
             ai.accelerationStructure = made.as;
             made.address = fn.as_address(device, &ai);
-            blas[keys[i].first] = made;
+            blas[keys[i].node] = made;
             info[i].dstAccelerationStructure = made.as;
             info[i].scratchData.deviceAddress = scratch_base + scratch_at[i];
             ranges[i] = &range[i];
@@ -425,10 +451,10 @@ bool Scene::update(SDL_GPUCommandBuffer* cmd, const RtScene& scene) {
     }
 
     // The sub-BLASes this frame's instances reach that are not built yet.
-    std::vector<std::pair<uint32_t, uint32_t>> missing;
+    std::vector<Impl::Sub> missing;
     for (const RtGpuInstance& in : insts) {
-        if (m.blas.count(in.blas_tri_offset)) continue;
-        if (std::any_of(missing.begin(), missing.end(), [&](const auto& k) { return k.first == in.blas_tri_offset; })) continue;
+        if (m.blas.count(in.blas_node_offset)) continue;
+        if (std::any_of(missing.begin(), missing.end(), [&](const Impl::Sub& k) { return k.node == in.blas_node_offset; })) continue;
         uint32_t lo = 0, hi = 0;
         if (!Impl::leaf_range(blas_nodes, in.blas_node_offset, lo, hi) || lo != 0 ||
             size_t(in.blas_tri_offset) + hi > tris.size()) {
@@ -436,11 +462,11 @@ bool Scene::update(SDL_GPUCommandBuffer* cmd, const RtScene& scene) {
             m.warned = true;
             return false;
         }
-        missing.emplace_back(in.blas_tri_offset, hi);
+        missing.push_back({in.blas_node_offset, in.blas_tri_offset, hi});
     }
     if (!missing.empty()) {
         uint64_t tri_total = 0;
-        for (const auto& k : missing) tri_total += k.second;
+        for (const Impl::Sub& k : missing) tri_total += k.count;
         if (!m.logged || m.blas.size() + missing.size() >= m.logged_blas * 2)
             LOG_INFO("Ray tracing hardware: %zu bottom-level structures more (%llu triangles), %zu in all; %zu instances",
                      missing.size(), (unsigned long long)tri_total, m.blas.size() + missing.size(), insts.size());
@@ -540,7 +566,7 @@ bool Scene::update(SDL_GPUCommandBuffer* cmd, const RtScene& scene) {
         vi.instanceShaderBindingTableRecordOffset = 0;
         vi.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
                    ((in.flags & kRtInstHideGlass) ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
-        vi.accelerationStructureReference = m.blas[in.blas_tri_offset].address;
+        vi.accelerationStructureReference = m.blas[in.blas_node_offset].address;
         out[i] = vi;
     }
 
