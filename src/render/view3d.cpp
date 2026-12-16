@@ -2685,7 +2685,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         // WetRoad stencil masking (1: alpha-zero clear + clear bit 0, 2: mask sets bit 0, 3: composite tests bit 0 == 1).
         if (v.item->wet_stencil && !osp_pass_ && !spin_mask && !opt.transmission && opt.clear[3] >= 1.0f) {
-            if (v.item->wet_stencil == 1 && key.alpha == AlphaWrite::Only) key.alpha_zero = true;
+            if (v.item->wet_stencil == 1 && key.alpha == AlphaWrite::Only) key.alpha_zero = true, key.plain = false;
             if (ctx_.stencil())
                 key.stencil = v.item->wet_stencil == 1 ? 1 : v.item->wet_stencil == 2 ? 2 : 6;
         }
@@ -3362,6 +3362,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 auto& ordered = opaque_order_;
                 sorted.clear();
                 ordered.clear();
+                // Opaque state-sorting groups no_discard/pipeline/texture draws to cut mobile driver
+                // encode churn and preserve Adreno LRZ, while desktop keeps original draw order so
+                // distant depth ties stay bit-exact (and desktop RADV avoids sort bookkeeping cost).
+                // Depth-only passes (osp_pass_ == 1) write no color and are always order-independent.
+                const bool do_sort = (osp_pass_ == 1) || platform::is_mobile();
                 const GpuModel* models[8]{};
                 int nmodels = 0;
                 auto model_rank = [&](const GpuModel* m) -> u64 {
@@ -3379,7 +3384,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                     const Visible& vk = vis[k];
                     if (vk.item->background || vk.item->alpha < 1.0f || model_order(vk)) continue;
                     const GpuModel* mdl = vk.item->model;
-                    const u64 mr = model_rank(mdl);
+                    const u64 mr = do_sort ? model_rank(mdl) : 0ull;
                     const bool item_sortable = !vk.item->wheel_blur && !vk.item->gs_bilinear && !vk.item->half_samples &&
                                                vk.copies == 0 && vk.item->fade >= 1.0f && !vk.item->wet_stencil &&
                                                !vk.item->texture;
@@ -3423,35 +3428,39 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                             const u8 vmin = pi < vk.mesh->primitive_min_alpha.size() ? vk.mesh->primitive_min_alpha[pi] : u8(0);
                             if ((float(tmin) * float(vmin)) * (1.0f / 65025.0f) > aref + 0.004f) atest = false;
                         }
-                        const u64 disc_bit = (p_no_clip && !atest) ? 0ull : 1ull;
-                        const CullMode cm = opt.cull ? *opt.cull
-                                            : (p.flags & scene::kDoubleSided) && !vk.item->single_sided ? CullMode::None
-                                                                                                         : CullMode::Back;
-                        const u64 cull_bits = u64(cm);
-                        u64 sk;
-                        if (osp_pass_ == 1 && disc_bit == 0) {
-                            // Depth-only no_discard pass: zero samplers, zero UBOs — group by model & cull only.
-                            sk = (mr << 59) | (cull_bits << 57);
-                        } else {
-                            const u64 aw_bit = (vk.item->frame_alpha && !(p.flags & scene::kKeepAlpha)) ? 1ull : 0ull;
-                            const u64 uvr_bit = (p.texture >= 0 && (p.uv_region[2] > p.uv_region[0] || p.uv_region[3] > p.uv_region[1])) ? 1ull : 0ull;
-                            const u64 lit_bit = (p.flags & scene::kUnlit) ? 0ull : (p.material.valid ? 1ull : 2ull);
-                            const u64 c2x_bit = (p.flags & scene::kVertexColor2x) ? 1ull : 0ull;
-                            const u64 fog_bit = p.fog_own ? 1ull : 0ull;
-                            const u64 tex_bits = u64(u16(p.texture + 1));
-                            const u64 world_bit = vk.is_id ? 0ull : 1ull;
-                            sk = (disc_bit << 63) | (mr << 59) | (world_bit << 58) | (cull_bits << 56) |
-                                 (aw_bit << 55) | (uvr_bit << 54) | (lit_bit << 52) | (c2x_bit << 51) |
-                                 (fog_bit << 50) | (tex_bits << 34) | u64(k & 0xFFFFu);
+                        u64 sk = 0;
+                        if (do_sort) {
+                            const u64 disc_bit = (p_no_clip && !atest) ? 0ull : 1ull;
+                            const CullMode cm = opt.cull ? *opt.cull
+                                                : (p.flags & scene::kDoubleSided) && !vk.item->single_sided ? CullMode::None
+                                                                                                             : CullMode::Back;
+                            const u64 cull_bits = u64(cm);
+                            if (osp_pass_ == 1 && disc_bit == 0) {
+                                // Depth-only no_discard pass: zero samplers, zero UBOs — group by model & cull only.
+                                sk = (mr << 59) | (cull_bits << 57);
+                            } else {
+                                const u64 aw_bit = (vk.item->frame_alpha && !(p.flags & scene::kKeepAlpha)) ? 1ull : 0ull;
+                                const u64 uvr_bit = (p.texture >= 0 && (p.uv_region[2] > p.uv_region[0] || p.uv_region[3] > p.uv_region[1])) ? 1ull : 0ull;
+                                const u64 lit_bit = (p.flags & scene::kUnlit) ? 0ull : (p.material.valid ? 1ull : 2ull);
+                                const u64 c2x_bit = (p.flags & scene::kVertexColor2x) ? 1ull : 0ull;
+                                const u64 fog_bit = p.fog_own ? 1ull : 0ull;
+                                const u64 tex_bits = u64(u16(p.texture + 1));
+                                const u64 world_bit = vk.is_id ? 0ull : 1ull;
+                                sk = (disc_bit << 63) | (mr << 59) | (world_bit << 58) | (cull_bits << 56) |
+                                     (aw_bit << 55) | (uvr_bit << 54) | (lit_bit << 52) | (c2x_bit << 51) |
+                                     (fog_bit << 50) | (tex_bits << 34) | u64(k & 0xFFFFu);
+                            }
                         }
                         const u8 pf = u8(1u | (p_no_clip ? 2u : 0u) | (atest ? 4u : 0u));
                         sorted.push_back({sk, u32(k), u16(pi), 0, pf});
                     }
                 }
-                std::sort(sorted.begin(), sorted.end(), [](const SortPrim& a, const SortPrim& b) {
-                    if (a.key != b.key) return a.key < b.key;
-                    return a.vis_i != b.vis_i ? a.vis_i < b.vis_i : a.prim_i < b.prim_i;
-                });
+                if (do_sort) {
+                    std::sort(sorted.begin(), sorted.end(), [](const SortPrim& a, const SortPrim& b) {
+                        if (a.key != b.key) return a.key < b.key;
+                        return a.vis_i != b.vis_i ? a.vis_i < b.vis_i : a.prim_i < b.prim_i;
+                    });
+                }
                 for (const SortPrim& s : sorted) draw_prim_one(vis[s.vis_i], vis[s.vis_i].mesh->primitives[s.prim_i], 0, s.flags);
                 for (const SortPrim& s : ordered) draw_prim(vis[s.vis_i], vis[s.vis_i].mesh->primitives[s.prim_i], s.half);
                 for (size_t k = run; k <= run_end; ++k) draw_blended(vis[k]);

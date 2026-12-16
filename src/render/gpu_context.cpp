@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <unordered_set>
 #ifdef __ANDROID__
 #include <sys/prctl.h>
 #endif
@@ -778,6 +779,8 @@ std::vector<PipelineKey> warm_keys() {
             PipelineKey k;
             k.cull = c, k.coverage = coverage, k.depth_only = true;
             keys.push_back(k);
+            k.no_discard = true;
+            keys.push_back(k);
         }
     // The cars' depth pre-pass (DrawItem::depth_prepass).
     for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
@@ -827,42 +830,96 @@ std::vector<PipelineKey> warm_keys() {
         }
     // Plain draws without discard (PipelineKey::no_discard) and hot-path fast_plain / fast_uvr draws.
     for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
-        for (int mode = 0; mode < 3; ++mode) { // 0: plain, 1: fast_plain, 2: fast_plain + fast_uvr
-            const bool fp = mode >= 1, fu = mode == 2;
+        // Plain (non-fast_plain) no_discard variants (metallic sheen, tinted/fading, or HDR-excluded draws).
+        for (AlphaWrite a : {AlphaWrite::Keep, AlphaWrite::Write}) {
+            for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha, BlendMode::Additive, BlendMode::DestAlphaAdd}) {
+                if (a == AlphaWrite::Write && (b == BlendMode::Additive || b == BlendMode::DestAlphaAdd)) continue;
+                for (bool dw : {true, false}) {
+                    if (dw && (b == BlendMode::Additive || b == BlendMode::DestAlphaAdd)) continue;
+                    if (!dw && b == BlendMode::Opaque && a == AlphaWrite::Write) continue;
+                    PipelineKey k;
+                    k.blend = b, k.depth_write = dw, k.cull = c, k.alpha = a, k.plain = true, k.no_discard = true;
+                    keys.push_back(k);
+                    if (b == BlendMode::Opaque && dw) {
+                        k.depth_bias = true;
+                        keys.push_back(k);
+                    } else if (b == BlendMode::Alpha && c != CullMode::Front) {
+                        k.depth_bias = true;
+                        keys.push_back(k);
+                    }
+                }
+            }
+        }
+        // Hot-path fast_plain (mode 0) and fast_plain + fast_uvr (mode 1) draws.
+        for (int mode = 0; mode < 2; ++mode) {
+            const bool fu = mode == 1;
             for (AlphaWrite a : {AlphaWrite::Keep, AlphaWrite::Write}) {
-                for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha, BlendMode::Additive, BlendMode::DestAlphaAdd}) {
+                // Opaque (dw=true, plus dw=false Keep for sky/backdrop) and Alpha (dw=true/false).
+                for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
                     for (bool dw : {true, false}) {
                         if (!dw && b == BlendMode::Opaque && a == AlphaWrite::Write) continue;
-                        if (dw && (b == BlendMode::Additive || b == BlendMode::DestAlphaAdd)) continue;
                         PipelineKey k;
                         k.blend = b, k.depth_write = dw, k.cull = c, k.alpha = a;
-                        k.plain = true, k.fast_plain = fp, k.fast_uvr = fu, k.no_discard = true;
+                        k.plain = true, k.fast_plain = true, k.fast_uvr = fu;
                         keys.push_back(k);
-                        if (fp) {
-                            k.no_discard = false;
-                            keys.push_back(k);
-                            k.depth_bias = true;
-                            keys.push_back(k);
-                            k.no_discard = true;
-                            keys.push_back(k);
-                            if (c != CullMode::Front && (b == BlendMode::Opaque || b == BlendMode::Alpha)) {
-                                PipelineKey cl = k;
-                                cl.no_discard = false, cl.depth_bias = false, cl.clipped = true;
+                        k.no_discard = true;
+                        keys.push_back(k);
+                        // Coplanar overlays (depth_bias): Opaque dw=true and Alpha; fast_uvr skips Front cull and Alpha+Write.
+                        if ((b == BlendMode::Alpha || dw) && !(fu && (c == CullMode::Front || (b == BlendMode::Alpha && a == AlphaWrite::Write)))) {
+                            PipelineKey db = k;
+                            db.depth_bias = true;
+                            keys.push_back(db);
+                            db.no_discard = false;
+                            keys.push_back(db);
+                        }
+                        // Guard-band clipped triangles (main views: Back / None cull; always discard-enabled).
+                        if (c != CullMode::Front && (b == BlendMode::Alpha || dw) && !(fu && b == BlendMode::Alpha && a == AlphaWrite::Write)) {
+                            PipelineKey cl = k;
+                            cl.no_discard = false, cl.clipped = true;
+                            keys.push_back(cl);
+                            if (!fu || (b == BlendMode::Opaque && dw)) {
+                                cl.depth_bias = true;
                                 keys.push_back(cl);
-                                if (b == BlendMode::Opaque && dw) {
-                                    cl.depth_bias = true;
-                                    keys.push_back(cl);
-                                }
                             }
-                        } else if (b == BlendMode::Opaque && dw) {
-                            k.depth_bias = true;
-                            keys.push_back(k);
                         }
                     }
                 }
             }
-            // The cars' opaque passes writing the frame alpha set or clear its full bit in the stencil.
-            for (u8 s : {u8(1), u8(2)}) {
+            // Additive particles/glows (never write frame alpha, never depth_write).
+            {
+                PipelineKey add;
+                add.blend = BlendMode::Additive, add.depth_write = false, add.cull = c;
+                add.plain = true, add.fast_plain = true, add.fast_uvr = fu;
+                keys.push_back(add);
+                add.no_discard = true;
+                keys.push_back(add);
+                if (!fu && c != CullMode::Front) {
+                    add.no_discard = false, add.clipped = true;
+                    keys.push_back(add);
+                }
+            }
+            // DestAlphaAdd plain glints (fast_plain only; env reflections use env_refl).
+            if (!fu) {
+                PipelineKey da;
+                da.blend = BlendMode::DestAlphaAdd, da.depth_write = false, da.cull = c;
+                da.plain = true, da.fast_plain = true;
+                keys.push_back(da);
+                da.no_discard = true;
+                keys.push_back(da);
+            }
+            // AlphaWrite::Only passes (car/scenery frame-alpha masks; never no_discard).
+            if (c != CullMode::Front) {
+                PipelineKey ao;
+                ao.blend = BlendMode::Opaque, ao.depth_write = false, ao.cull = c, ao.alpha = AlphaWrite::Only;
+                ao.plain = true, ao.fast_plain = true, ao.fast_uvr = fu;
+                keys.push_back(ao);
+            }
+        }
+        // The cars' opaque passes writing the frame alpha set or clear its full bit in the stencil.
+        for (u8 s : {u8(1), u8(2)}) {
+            for (int mode = 0; mode < 3; ++mode) {
+                const bool fp = mode >= 1, fu = mode == 2;
+                if (fu && c == CullMode::Front) continue;
                 PipelineKey k;
                 k.blend = BlendMode::Opaque, k.depth_write = true, k.cull = c, k.alpha = AlphaWrite::Write, k.stencil = s;
                 k.plain = true, k.fast_plain = fp, k.fast_uvr = fu, k.no_discard = true;
@@ -873,35 +930,39 @@ std::vector<PipelineKey> warm_keys() {
                 }
             }
         }
+        // Coverage / menu car-icon passes (plain no_discard + fast_plain / fast_uvr).
         PipelineKey cov;
         cov.blend = BlendMode::Opaque, cov.depth_write = true, cov.cull = c, cov.coverage = true;
         cov.plain = cov.no_discard = true;
         keys.push_back(cov);
         cov.transmission = true;
         keys.push_back(cov);
-        // Menu / car-icon fast_plain with coverage or cover bit (avoids mid-race icon compile).
-        for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
+        if (c != CullMode::Front) {
             for (bool dw : {true, false}) {
-                PipelineKey mc;
-                mc.blend = b, mc.depth_write = dw, mc.cull = c, mc.coverage = true, mc.plain = true, mc.fast_plain = true, mc.no_discard = true;
-                keys.push_back(mc);
-                mc.no_discard = false;
-                keys.push_back(mc);
-                if (b == BlendMode::Alpha) {
-                    mc.cover = true;
-                    keys.push_back(mc);
-                    mc.no_discard = true;
-                    keys.push_back(mc);
+                PipelineKey ca;
+                ca.blend = BlendMode::Alpha, ca.depth_write = dw, ca.cull = c, ca.coverage = true;
+                ca.plain = ca.no_discard = true;
+                keys.push_back(ca);
+            }
+            for (bool fu : {false, true}) {
+                for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
+                    for (bool dw : {true, false}) {
+                        if (!dw && b == BlendMode::Opaque) continue;
+                        PipelineKey mc;
+                        mc.blend = b, mc.depth_write = dw, mc.cull = c, mc.coverage = true;
+                        mc.plain = true, mc.fast_plain = true, mc.fast_uvr = fu, mc.no_discard = true;
+                        keys.push_back(mc);
+                        mc.no_discard = false;
+                        keys.push_back(mc);
+                        if (!fu && b == BlendMode::Alpha) {
+                            mc.cover = true;
+                            keys.push_back(mc);
+                            mc.no_discard = true;
+                            keys.push_back(mc);
+                        }
+                    }
                 }
             }
-        }
-        for (u8 s : {u8(1), u8(2)}) {
-            PipelineKey mc;
-            mc.blend = BlendMode::Opaque, mc.depth_write = true, mc.cull = c, mc.alpha = AlphaWrite::Write;
-            mc.stencil = s, mc.cover = true, mc.plain = true, mc.fast_plain = true, mc.no_discard = true;
-            keys.push_back(mc);
-            mc.no_discard = false;
-            keys.push_back(mc);
         }
     }
     return keys;
@@ -919,7 +980,6 @@ void GpuContext::warm_pipelines() {
     // dither, in the keys above): the opaque body, its blended passes with and without depth writes (glass, lamps,
     // reflections), the additive glows; culled, double-sided and mirrored (the rear-view mirror). Built on the
     // ghost's first frame otherwise (40-85 ms each on Metal).
-    const size_t before = keys.size();
     if (half_samples()) {
         struct Pass {
             BlendMode blend;
@@ -934,43 +994,29 @@ void GpuContext::warm_pipelines() {
             }
     }
     // Off-screen particle depth-only no_discard pipelines (osp_pass_ == 1).
-    for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
+    for (CullMode c : {CullMode::Back, CullMode::None}) {
         PipelineKey k;
         k.blend = BlendMode::Opaque, k.cull = c, k.depth_write = true, k.depth_only = true, k.no_discard = true, k.offscreen = 1;
         keys.push_back(k);
         k.depth_bias = true;
         keys.push_back(k);
     }
-    // WetRoad stencil pipelines (alpha_zero clear, mask, gs_filter composite).
-    {
-        PipelineKey az;
-        az.cull = CullMode::None, az.depth_write = false, az.alpha = AlphaWrite::Only, az.alpha_zero = true, az.stencil = 1;
-        keys.push_back(az);
-        az.stencil = 0;
-        keys.push_back(az);
-        for (BlendMode b : {BlendMode::DestAlphaAdd, BlendMode::DestAlphaLerp}) {
-            for (u8 st : {u8(0), u8(6)}) {
-                PipelineKey gs;
-                gs.blend = b, gs.cull = CullMode::None, gs.depth_write = false, gs.plain = true, gs.gs_filter = true, gs.stencil = st;
-                keys.push_back(gs);
-            }
-        }
-    }
     // Single-sample offscreen passes with depth (PipelineKey::offscreen == 5): the reflection cubemap faces and
     // half-resolution menu passes when MSAA is enabled.
     if (samples_ != SDL_GPU_SAMPLECOUNT_1) {
         for (CullMode c : {CullMode::Back, CullMode::None, CullMode::Front}) {
-            for (bool dw : {true, false}) {
-                for (int mode = 0; mode < 3; ++mode) {
-                    const bool fp = mode >= 1, fu = mode == 2;
+            for (int mode = 0; mode < 3; ++mode) {
+                const bool fp = mode >= 1, fu = mode == 2;
+                for (bool dw : {true, false}) {
+                    if (!dw && fu) continue;
                     PipelineKey o;
                     o.blend = BlendMode::Opaque, o.cull = c, o.depth_write = dw, o.plain = true, o.fast_plain = fp, o.fast_uvr = fu, o.offscreen = 5;
-                    keys.push_back(o);
+                    if (dw || !fp) keys.push_back(o);
                     o.no_discard = true;
-                    keys.push_back(o);
+                    if (dw || !fu) keys.push_back(o);
                     if (dw) {
                         o.depth_bias = true;
-                        keys.push_back(o);
+                        if (!fu) keys.push_back(o);
                         if (!fp) {
                             o.depth_bias = false, o.alpha = AlphaWrite::Write;
                             for (u8 s : {u8(1), u8(2)}) {
@@ -979,11 +1025,18 @@ void GpuContext::warm_pipelines() {
                             }
                         }
                     }
+                    if (fu && c == CullMode::Front) continue;
                     PipelineKey a;
                     a.blend = BlendMode::Alpha, a.cull = c, a.depth_write = dw, a.plain = true, a.fast_plain = fp, a.fast_uvr = fu, a.offscreen = 5;
                     keys.push_back(a);
                     a.no_discard = true;
                     keys.push_back(a);
+                    if (dw && !fu) {
+                        a.depth_bias = true;
+                        keys.push_back(a);
+                        a.no_discard = false;
+                        keys.push_back(a);
+                    }
                 }
             }
             PipelineKey add;
@@ -1014,14 +1067,24 @@ void GpuContext::warm_pipelines() {
         dr.cull = CullMode::None, dr.depth_write = false, dr.depth_reset = true, dr.offscreen = 5;
         keys.push_back(dr);
     }
-    LOG_INFO("3D pipelines to warm: %zu (%zu for the ghost's half samples)", keys.size(), keys.size() - before);
+    // Filter keys skipped on this device (stencil/spin_copy) and deduplicate before logging and warming.
+    {
+        std::unordered_set<u64> seen;
+        std::vector<PipelineKey> unique;
+        unique.reserve(keys.size());
+        for (const PipelineKey& k : keys) {
+            if (k.spin_copy && !spin_copies()) continue;
+            if (k.stencil && !stencil_) continue;
+            if (seen.insert(k.pack()).second) unique.push_back(k);
+        }
+        keys = std::move(unique);
+    }
+    LOG_INFO("3D pipelines to warm: %zu", keys.size());
     warm_thread_ = std::thread([this, keys = std::move(keys)] {
         const u64 t0 = SDL_GetTicksNS();
         int made = 0;
         for (const PipelineKey& k : keys) {
             if (warm_stop_) return;
-            if (k.spin_copy && !spin_copies()) continue;
-            if (k.stencil && !stencil_) continue; // (the same pipeline as without)
             made += build_pipeline(k);
         }
         LOG_INFO("3D pipelines warmed: %d in %.0f ms", made, double(SDL_GetTicksNS() - t0) / 1e6);
@@ -1052,12 +1115,12 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     const u64 t0 = SDL_GetTicksNS();
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
-             "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, fast plain %d, "
+             "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, fast plain %d, fast uvr %d, "
              "no discard %d, post %d, env refl %d, gs filter %d, resample %d, single %d, clipped %d, depth bias %d, "
              "half samples %d, prepass %d, transmission %d, stencil %d, cover %d, cover alpha %d, alpha fill %d, offscreen %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
-             int(key.fx), int(key.plain), int(key.fast_plain), int(key.no_discard), int(key.post), int(key.env_refl),
+             int(key.fx), int(key.plain), int(key.fast_plain), int(key.fast_uvr), int(key.no_discard), int(key.post), int(key.env_refl),
              int(key.gs_filter), int(key.resample), int(key.single),
              int(key.clipped), int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission),
              int(key.stencil), int(key.cover), int(key.cover_alpha), int(key.alpha_fill), int(key.offscreen));
