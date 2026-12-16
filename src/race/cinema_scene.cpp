@@ -25,6 +25,8 @@ RenderingPasses RenderingPasses::load(const IniDocument& config) {
     p.volumetric_spray = to_lower(config.get("video", "tire_spray").value_or("original")) == "volumetric";
     p.motion_blur = motion_blur_amount(config);
     p.temporal_aa = to_lower(config.get("video", "temporal_aa").value_or("on")) != "off";
+    p.dlss = render::dlss::setting_from_words(config.get("video", "upscaler").value_or("off"),
+                                              config.get("video", "dlss_mode").value_or("quality"));
     return p;
 }
 
@@ -34,7 +36,9 @@ void RenderingPasses::apply(render::CinemaOptions& c) const {
     c.tier4 = volumetric_spray;
     c.motion_blur = full() && motion_blur > 0;
     c.motion_blur_amount = motion_blur;
-    c.temporal_aa = full() && temporal_aa;
+    c.temporal_aa = full() && (temporal_aa || dlss.on);
+    c.dlss = full() && dlss.on;
+    c.dlss_mode = dlss.mode;
     c.rt_mode = rt_mode();
 }
 

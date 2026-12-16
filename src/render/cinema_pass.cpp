@@ -31,6 +31,7 @@
 #include "render/shaders/generated/cinema_mblur_frag.h"
 #include "render/shaders/generated/cinema_mblur_tile_frag.h"
 #include "render/shaders/generated/cinema_taa_frag.h"
+#include "render/shaders/generated/cinema_dlss_mv_frag.h"
 #include "render/shaders/generated/cinema_part_spawn_comp.h"
 #include "render/shaders/generated/cinema_part_step_comp.h"
 #include "render/shaders/generated/cinema_quad_vert.h"
@@ -466,6 +467,9 @@ void CinemaPass::release_targets() {
     rel(mblur_tile_h_), rel(mblur_tile_), rel(mblur_neigh_);
     rel(taa_hist_[0]), rel(taa_hist_[1]);
     taa_valid_ = false;
+    rel(dlss_mv_), rel(dlss_out_);
+    std::fill(dlss_size_, dlss_size_ + 4, 0);
+    dlss_valid_ = false;
     rel(gi_raw_), rel(gi_tmp_), rel(gi_blur_);
     rel(spray_accum_), rel(spray_reveal_);
     rel(sh_raw_), rel(sh_tmp_), rel(sh_blur_);
@@ -495,7 +499,7 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     relp(pipe_lighting_), relp(pipe_ssgi_);
     relp(pipe_gtao_), relp(pipe_veil_), relp(pipe_spray_), relp(pipe_spray_drops_), relp(pipe_spray_comp_), relp(pipe_bilat_ao_), relp(pipe_bilat_hdr_), relp(pipe_bilat_rgba16f_);
     relp(pipe_half_prep_), relp(pipe_half_hdr_);
-    relp(pipe_dof_), relp(pipe_dof_comp_), relp(pipe_dof_coc_), relp(pipe_mblur_tile_), relp(pipe_mblur_), relp(pipe_taa_);
+    relp(pipe_dof_), relp(pipe_dof_comp_), relp(pipe_dof_coc_), relp(pipe_mblur_tile_), relp(pipe_mblur_), relp(pipe_taa_), relp(pipe_dlss_mv_);
     relp(pipe_bloom_down_), relp(pipe_bloom_up_), relp(pipe_composite_);
     relc(pipe_fluid_advect_), relc(pipe_fluid_curl_), relc(pipe_fluid_vort_);
     relc(pipe_fluid_div_), relc(pipe_fluid_jacobi_), relc(pipe_fluid_project_);
@@ -505,7 +509,7 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     rels(vs_quad_), rels(vs_aux_), rels(fs_aux_), rels(fs_aux_opaque_), rels(vs_emissive_), rels(fs_emissive_), rels(vs_shadow_), rels(fs_shadow_), rels(fs_shadow_eval_);
     rels(fs_lighting_), rels(fs_ssgi_), rels(fs_gtao_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
     rels(fs_half_prep_), rels(fs_half_hdr_);
-    rels(fs_dof_), rels(fs_mblur_tile_), rels(fs_mblur_), rels(fs_taa_);
+    rels(fs_dof_), rels(fs_mblur_tile_), rels(fs_mblur_), rels(fs_taa_), rels(fs_dlss_mv_);
     rels(fs_bloom_down_), rels(fs_bloom_up_), rels(fs_composite_);
 }
 
@@ -564,6 +568,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     fs_mblur_tile_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_tile_frag), false, 1, 1);
     fs_mblur_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_frag), false, 6, 1);
     fs_taa_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taa_frag), false, 4, 1);
+    fs_dlss_mv_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_dlss_mv_frag), false, 2, 1);
     fs_bloom_down_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_down_frag), false, 1, 1);
     fs_bloom_up_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_up_frag), false, 2, 1);
     fs_composite_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_composite_frag), false, 6, 1);
@@ -895,6 +900,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pi.target_info.num_color_targets = 2;
         pipe_taa_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
+    if (fs_dlss_mv_) pipe_dlss_mv_ = make_quad_pipe(dev, vs_quad_, fs_dlss_mv_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, false);
     pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
     pipe_bloom_up_ = make_quad_pipe(dev, vs_quad_, fs_bloom_up_, kHdrRgb, false); // no blend: the shader mixes the mips
     pipe_composite_ = make_quad_pipe(dev, vs_quad_, fs_composite_, kCol);
@@ -1014,6 +1020,61 @@ bool CinemaPass::ensure_pipelines() {
     }
     static_cast<CinemaPipelines&>(*this) = *shared;
     return true;
+}
+
+bool CinemaPass::ensure_dlss_targets(int in_w, int in_h, int out_w, int out_h) {
+    SDL_GPUDevice* dev = ctx_.device();
+    const SDL_GPUTextureUsageFlags usage =
+        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    dlss_ok_ = dev && SDL_GPUTextureSupportsFormat(dev, hdr_rgb_fmt_, SDL_GPU_TEXTURETYPE_2D, usage);
+    if (!dlss_ok_) return false;
+    const int size[4] = {in_w, in_h, out_w, out_h};
+    if (!std::equal(size, size + 4, dlss_size_)) {
+        if (dlss_mv_) SDL_ReleaseGPUTexture(dev, dlss_mv_), dlss_mv_ = nullptr;
+        if (dlss_out_) SDL_ReleaseGPUTexture(dev, dlss_out_), dlss_out_ = nullptr;
+        std::copy(size, size + 4, dlss_size_);
+    }
+    const SDL_GPUTextureUsageFlags rt = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if (!dlss_mv_) dlss_mv_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, rt, in_w, in_h), dlss_valid_ = false;
+    if (!dlss_out_) dlss_out_ = make_tex(dev, hdr_rgb_fmt_, usage, out_w, out_h), dlss_valid_ = false;
+    return dlss_mv_ && dlss_out_;
+}
+
+bool CinemaPass::encode_dlss(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, int in_w, int in_h, int out_w, int out_h,
+                             dlss::Mode mode, const Mat4& view, const Mat4& still_proj, const Vec3& eye, const Mat4& reproject,
+                             bool reset) {
+    if (!pipe_dlss_mv_ || !aux_vm_ || !aux_depth_ || !ensure_dlss_targets(in_w, in_h, out_w, out_h)) return false;
+    // The motion DLSS reads: aux_vm_'s, and the camera's own where nothing was drawn (cinema_dlss_mv.frag).
+    SDL_GPUColorTargetInfo ct{};
+    ct.texture = dlss_mv_;
+    ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    ct.store_op = SDL_GPU_STOREOP_STORE;
+    ct.cycle = true;
+    SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+    set_vp(p, in_w, in_h);
+    SDL_BindGPUGraphicsPipeline(p, pipe_dlss_mv_);
+    const SDL_GPUTextureSamplerBinding tbs[2]{{aux_vm_, nearest_clamp_}, {aux_depth_, nearest_clamp_}};
+    SDL_BindGPUFragmentSamplers(p, 0, tbs, 2);
+    struct {
+        Mat4 reproject;
+        float params[4];
+    } u;
+    u.reproject = reproject;
+    u.params[0] = jitter_uv_[0], u.params[1] = jitter_uv_[1], u.params[2] = u.params[3] = 0.0f;
+    SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
+    SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(p);
+
+    dlss::Input in;
+    in.color = color, in.depth = aux_depth_, in.motion = dlss_mv_;
+    in.in_w = in_w, in.in_h = in_h, in.out_w = out_w, in.out_h = out_h;
+    in.jitter_px[0] = jitter_uv_[0] * float(in_w), in.jitter_px[1] = jitter_uv_[1] * float(in_h);
+    in.reset = reset;
+    in.mode = in_w == out_w && in_h == out_h ? dlss::Mode::Dlaa : mode;
+    in.view = view, in.proj = still_proj, in.eye = eye;
+    in.clip_to_prev_clip = reproject;
+    in.fov_y = 2.0f * std::atan(1.0f / std::max(std::abs(still_proj.at(1, 1)), 1e-6f));
+    return dlss::evaluate(cmd, in, dlss_out_);
 }
 
 bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof,
@@ -3012,9 +3073,20 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         } // end if (fluid_active_timer_ > 0.0f)
     }
 
+    // NVIDIA DLSS in the temporal anti-aliasing's place (CinemaOptions::dlss, render/dlss.h), its picture then cur_hdr.
+    // Our own history starts again when DLSS stops (and DLSS's when it starts).
+    bool dlss_done = false;
+    if (do_taa && ci.dlss && dlss::available() && aux_vm_ && aux_depth_ &&
+        encode_dlss(cmd, cur_hdr, pw, ph, pw, ph, ci.dlss_mode, view, still_proj, eye, last_vp * inverse(cur_vp),
+                    !(dlss_valid_ && use_prev_vp))) {
+        alt_hdr = cur_hdr, cur_hdr = dlss_out_;
+        taa_valid_ = false, dlss_done = true;
+    }
+    dlss_valid_ = dlss_done;
+
     // The temporal anti-aliasing, before the depth of field, the motion blur and the bloom, which then read a steady
     // picture. Into the other HDR target and the history not read.
-    if (do_taa && taa_hist_[0] && taa_hist_[1] && aux_vm_ && aux_depth_) {
+    if (!dlss_done && do_taa && taa_hist_[0] && taa_hist_[1] && aux_vm_ && aux_depth_) {
         const int next = 1 - taa_last_;
         SDL_GPUColorTargetInfo cts[2]{};
         cts[0].texture = alt_hdr, cts[1].texture = taa_hist_[next];

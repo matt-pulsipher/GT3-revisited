@@ -9,6 +9,7 @@
 //     spot lights, two car shadow maps with a bilateral blur, screen-space global illumination.
 //   tier4: volumetric spray: a 128x24x128 Navier-Stokes fluid grid that moves up to 131,072 spray particles.
 
+#include "render/dlss.h"
 #include "render/math3d.h"
 
 #include <SDL3/SDL_gpu.h>
@@ -107,6 +108,10 @@ struct CinemaOptions {
     bool motion_blur = true;
     float motion_blur_amount = 1.0f; // the share of the full shutter and of its longest blur
     bool temporal_aa = false;        // tier3: the frames averaged along the motion vectors (cinema_taa.frag)
+    // With temporal_aa: NVIDIA DLSS in its place where it runs (render/dlss.h), in this mode. The scene is drawn at the
+    // picture's size here, so DLSS anti-aliases it (DLAA) whatever the mode; the smaller sizes come with the upscaler.
+    bool dlss = false;
+    dlss::Mode dlss_mode = dlss::Mode::Dlaa;
     bool bokeh_dof = true;
     bool pbr = true;
     bool shadows = true;
@@ -182,6 +187,7 @@ struct CinemaPipelines {
     SDL_GPUShader* fs_mblur_tile_ = nullptr;
     SDL_GPUShader* fs_mblur_ = nullptr;
     SDL_GPUShader* fs_taa_ = nullptr;
+    SDL_GPUShader* fs_dlss_mv_ = nullptr;
     SDL_GPUShader* fs_bloom_down_ = nullptr;
     SDL_GPUShader* fs_bloom_up_ = nullptr;
     SDL_GPUShader* fs_composite_ = nullptr;
@@ -231,6 +237,7 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_mblur_tile_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_taa_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_dlss_mv_ = nullptr; // (none: DLSS does not run)
     SDL_GPUGraphicsPipeline* pipe_bloom_down_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_up_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_composite_ = nullptr;
@@ -267,6 +274,15 @@ private:
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
                         bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa);
     void release_rt_targets();
+    // dlss_mv_ at the scene's size (in_w x in_h) and dlss_out_ at the picture's (out_w x out_h); false (dlss_ok_) when
+    // the HDR format takes no compute writes on this device.
+    bool ensure_dlss_targets(int in_w, int in_h, int out_w, int out_h);
+    // NVIDIA DLSS in the temporal anti-aliasing's place (CinemaOptions::dlss): `color`, the scene drawn at in_w x in_h
+    // with this frame's jitter (jitter_uv_), its depth and motion (aux_depth_, aux_vm_), rebuilt at out_w x out_h into
+    // dlss_out_. `reproject`: this frame's clip space -> the last one's; `reset`: no history. False: nothing drawn.
+    bool encode_dlss(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, int in_w, int in_h, int out_w, int out_h,
+                     dlss::Mode mode, const Mat4& view, const Mat4& still_proj, const Vec3& eye, const Mat4& reproject,
+                     bool reset);
     void release_targets();
     void release_pipelines();
 
@@ -289,6 +305,14 @@ private:
     // The temporal anti-aliasing: this frame's jitter (UV) and the last two histories in turn.
     float jitter_uv_[2] = {};
     SDL_GPUTexture* taa_hist_[2] = {};
+    // NVIDIA DLSS (CinemaOptions::dlss): the motion it reads (RG16F, cinema_dlss_mv.frag) and the picture it writes (the
+    // HDR targets' format, with storage), which then takes alt_hdr's turn. False dlss_ok_: the format cannot be written
+    // by a compute shader here.
+    SDL_GPUTexture* dlss_mv_ = nullptr;
+    SDL_GPUTexture* dlss_out_ = nullptr;
+    int dlss_size_[4] = {}; // their sizes: in_w, in_h, out_w, out_h
+    bool dlss_ok_ = false;
+    bool dlss_valid_ = false; // DLSS's own history follows on from the last frame
     int taa_last_ = 0;
     bool taa_valid_ = false;
     bool dummies_valid_ = false;

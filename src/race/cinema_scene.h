@@ -26,13 +26,15 @@ namespace gt3r::race {
 // tire_spray = original | volumetric (all default off/original).
 // HDR & bloom: tier1. Full: tiers 1 to 3 (with the motion blur). Ray tracing: compute BVH passes on top of Full.
 // Volumetric: tier4.
-// With Full, motion_blur = off | light | full (default light) and temporal_aa = on | off (default on).
+// With Full, motion_blur = off | light | full (default light) and temporal_aa = on | off (default on); upscaler and
+// dlss_mode: NVIDIA DLSS in the temporal anti-aliasing's place (render/dlss.h's Setting), which then runs without it.
 struct RenderingPasses {
     enum class Lighting { Original, Hdr, Full } lighting = Lighting::Original;
     enum class RayTracing { Off, Shadows, Standard, Full } ray_tracing = RayTracing::Off;
     bool volumetric_spray = false;
     float motion_blur = 0.4f; // CinemaOptions::motion_blur_amount; 0: none
     bool temporal_aa = true;
+    render::dlss::Setting dlss;
 
     static RenderingPasses load(const IniDocument& config);
     bool hdr() const { return lighting != Lighting::Original; }

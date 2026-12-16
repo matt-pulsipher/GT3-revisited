@@ -1,5 +1,6 @@
 #include "render/gpu_context.h"
 #include "render/cinema_pass.h"
+#include "render/dlss.h"
 #include "base/texel_hash.h"
 
 #include "base/flight_recorder.h"
@@ -97,9 +98,13 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             SDL_Delay(1000);
         }
     }
+    // NVIDIA DLSS (render/dlss.h, GT3R_DLSS builds): the Vulkan extensions and features it needs asked for too, and the
+    // device made without them when it cannot be made with them (DLSS then stays off).
+    bool dlss_device = false, dlss_asked = false;
     for (bool aniso : {true, false}) {
         if (device_) break;
 #else
+    bool dlss_device = false, dlss_asked = false;
     for (bool aniso : {true, false}) {
 #endif
         SDL_PropertiesID props = SDL_CreateProperties();
@@ -112,7 +117,15 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, aniso);
         if (!options.pipeline_cache.empty())
             SDL_SetStringProperty(props, "SDL.gpu.device.create.vulkan.pipeline_cache_file", options.pipeline_cache.c_str());
+        const bool with_dlss = dlss::prepare_device(props);
+        dlss_asked = dlss_asked || with_dlss;
         device_ = SDL_CreateGPUDeviceWithProperties(props);
+        if (!device_ && with_dlss) {
+            SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
+            device_ = SDL_CreateGPUDeviceWithProperties(props);
+        } else {
+            dlss_device = with_dlss && device_;
+        }
         SDL_DestroyProperties(props);
         if (device_) {
             anisotropy_ = aniso;
@@ -120,6 +133,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             break;
         }
     }
+    if (dlss_asked) dlss::device_created(dlss_device ? device_ : nullptr);
     if (!device_) {
         LOG_WARN("No SDL_GPU device: %s", SDL_GetError());
         return false;
@@ -276,6 +290,7 @@ GpuContext::~GpuContext() {
     if (device_) {
         stop_cinema();
         SDL_WaitForGPUIdle(device_);
+        dlss::shutdown(); // (Streamline's resources, before the device's)
         release_pipelines();
         release_samplers();
         if (white_) SDL_ReleaseGPUTexture(device_, white_);
