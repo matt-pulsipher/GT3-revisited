@@ -13,6 +13,11 @@ float motion_blur_amount(const IniDocument& config) {
     return mb == "off" ? 0.0f : mb == "full" ? 1.0f : 0.4f;
 }
 
+float upscale_share(const IniDocument& config) {
+    const std::string w = to_lower(config.get("video", "upscaling").value_or("off"));
+    return w == "quality" ? 0.67f : w == "balanced" ? 0.58f : w == "performance" ? 0.5f : 1.0f;
+}
+
 RenderingPasses RenderingPasses::load(const IniDocument& config) {
     RenderingPasses p;
     const std::string ls = to_lower(config.get("video", "lighting_shading").value_or("original"));
@@ -25,6 +30,7 @@ RenderingPasses RenderingPasses::load(const IniDocument& config) {
     p.volumetric_spray = to_lower(config.get("video", "tire_spray").value_or("original")) == "volumetric";
     p.motion_blur = motion_blur_amount(config);
     p.temporal_aa = to_lower(config.get("video", "temporal_aa").value_or("on")) != "off";
+    p.upscale = upscale_share(config);
     return p;
 }
 
@@ -35,6 +41,7 @@ void RenderingPasses::apply(render::CinemaOptions& c) const {
     c.motion_blur = full() && motion_blur > 0;
     c.motion_blur_amount = motion_blur;
     c.temporal_aa = full() && temporal_aa;
+    c.upscale = c.temporal_aa ? upscale : 1.0f;
     c.rt_mode = rt_mode();
 }
 

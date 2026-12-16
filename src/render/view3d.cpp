@@ -691,21 +691,42 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // (Halton 2, 3). Not in an accumulation, whose renders move by themselves.
     Mat4 proj = still_proj;
     float jitter_x = 0, jitter_y = 0;
-    if (opt.cinema.tier3 && opt.cinema.temporal_aa && opt.accumulate == DrawOptions::Accumulate::Off && !opt.transmission && !opt.repeated) {
+    const bool jittered =
+        opt.cinema.tier3 && opt.cinema.temporal_aa && opt.accumulate == DrawOptions::Accumulate::Off && !opt.transmission && !opt.repeated;
+    // The temporal upscaling (CinemaOptions::upscale): the scene, and the passes up to the temporal anti-aliasing, drawn at
+    // that share of the picture each way (sw x sh); CinemaPass rebuilds the picture at pw x ph from it and the frames before.
+    // Not at a fixed size (a video's frames, photo mode's renders: accumulated, not jittered) nor on OpenGL ES (no passes).
+    const float share = jittered && opt.fixed_width <= 0 && !ctx_.gles() ? std::clamp(opt.cinema.upscale, 0.25f, 1.0f) : 1.0f;
+    const int out_pw = pw, out_ph = ph;
+    const int sw = share < 0.999f ? px(float(pw) * share) : pw, sh = share < 0.999f ? px(float(ph) * share) : ph;
+    const bool rebuilt = sw != pw || sh != ph;
+    if (jittered && !rebuilt) {
         static constexpr float kPlaces[8][2] = {{0.0f, -0.16667f}, {-0.25f, 0.16667f}, {0.25f, -0.38889f}, {-0.375f, -0.05556f},
                                                 {0.125f, 0.27778f}, {-0.125f, -0.27778f}, {0.375f, 0.05556f}, {-0.4375f, 0.38889f}};
         const float* at = kPlaces[jitter_frame_++ % 8];
         jitter_x = 2.0f * at[0] / float(pw), jitter_y = 2.0f * at[1] / float(ph);
-        for (int c = 0; c < 4; ++c) proj.at(0, c) += jitter_x * still_proj.at(3, c), proj.at(1, c) += jitter_y * still_proj.at(3, c);
+    } else if (jittered) {
+        // Over the scene's pixel, by more places the fewer the scene has (8 / share^2, up to 32: each pixel of the
+        // picture in turn near a sample), Halton 2, 3.
+        const unsigned n = unsigned(std::clamp(std::ceil(8.0f / (share * share)), 8.0f, 32.0f));
+        const unsigned k = jitter_frame_++ % n + 1;
+        const auto halton = [](unsigned i, unsigned base) {
+            float f = 1, r = 0;
+            for (; i; i /= base) f /= float(base), r += f * float(i % base);
+            return r;
+        };
+        jitter_x = 2.0f * (halton(k, 2) - 0.5f) / float(sw), jitter_y = 2.0f * (halton(k, 3) - 0.5f) / float(sh);
     }
+    if (jittered)
+        for (int c = 0; c < 4; ++c) proj.at(0, c) += jitter_x * still_proj.at(3, c), proj.at(1, c) += jitter_y * still_proj.at(3, c);
     // Supersampled targets are not cycled: SDL keeps a cycled target once for every frame in flight
     // (about three copies), and 400% of 3840x2160 with 4x MSAA then needed over 20 GB, spilled out
     // of a 10 GB RTX 3080's memory into system memory and drew a frame a second. Uncycled, SDL
     // orders the frames' uses of each target with barriers (the GPU is the limit at that size).
     const bool cycle = !(alloc > 1.0f && opt.fixed_width <= 0);
     SDL_SetTextureScaleMode(wrapper_, opt.nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
-    const SDL_GPUViewport used_viewport{0, 0, float(pw), float(ph), 0, 1};
-    const SDL_Rect used_rect{0, 0, pw, ph};
+    SDL_GPUViewport used_viewport{0, 0, float(pw), float(ph), 0, 1};
+    SDL_Rect used_rect{0, 0, pw, ph};
 
     batch_ = false;
     SDL_GPUCommandBuffer* cmd = pending_cmd_ ? pending_cmd_ : SDL_AcquireGPUCommandBuffer(ctx_.device());
@@ -739,6 +760,19 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // The screen draws of the passes after the scene (presentation §L6), uploaded first.
     sync_pipeline_cache();
     const ScreenUpload screen = upload_screen(cmd, opt, pw, ph);
+    // (From here to CinemaPass, the scene's size; the screen draws above keep the picture's, which encode_screen maps.)
+    struct LodBias {
+        GpuContext& ctx;
+        ~LodBias() { ctx.set_lod_bias(0.0f); }
+    } lod_bias{ctx_};
+    if (rebuilt) {
+        pw = sw, ph = sh, used_w_ = sw, used_h_ = sh;
+        used_viewport = {0, 0, float(sw), float(sh), 0, 1};
+        used_rect = {0, 0, sw, sh};
+        // The models' mip levels as the picture's pixels would pick them, and one finer (the frames average the jittered
+        // samples, as FSR 2 and DLSS bias), at most two (GpuContext::set_lod_bias).
+        ctx_.set_lod_bias(std::log2(share) - 1.0f);
+    }
     // The off-screen particles' passes (DrawOptions::offscreen_particles), before the scene's: laid over it where the
     // late items go (encode_after_scene).
     osp_ready_ = false;
@@ -981,8 +1015,10 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         if (!cmd) return;
         if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
         cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_, view, proj, eye,
-                        items, opt, cycle, jitter_x, jitter_y);
+                        items, opt, cycle, jitter_x, jitter_y, out_pw, out_ph);
     }
+    if (rebuilt) pw = out_pw, ph = out_ph, used_w_ = pw, used_h_ = ph; // (CinemaPass wrote the picture at its own size)
+    ctx_.set_lod_bias(0.0f);
     if (hdr_overlay_post) {
         // The vignette, the frozen picture and the last one over CinemaPass's picture (color_), in one single-sample
         // pass (the trail left out under tier2's motion blur, as in the post passes).

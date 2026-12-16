@@ -320,8 +320,15 @@ public:
     // cull / write combination appears in a session. Not on OpenGL ES (its objects belong to
     // the context, on the main thread).
     void warm_pipelines();
+    // The models' textures sampled with this many mip levels added (negative: sharper), for a scene drawn smaller than the
+    // picture it is rebuilt into (CinemaOptions::upscale): the picture's pixels then pick the level, not the scene's.
+    // Rounded to quarters (each value one set of samplers, made once); 0 by default. Samplers without mips are left as they are.
+    // (SDL's Metal backend ignores a sampler's mip_lod_bias: on macOS and iOS the textures keep the scene's own levels.)
+    void set_lod_bias(float bias);
     // no_mips: the full-size image only (GS MXL 0), linear, no anisotropy.
     SDL_GPUSampler* sampler(bool clamp_u, bool clamp_v, bool no_mips = false) const {
+        if (lod_bias_ != 0.0f && !no_mips && biased_[(clamp_u ? 1 : 0) | (clamp_v ? 2 : 0)])
+            return biased_[(clamp_u ? 1 : 0) | (clamp_v ? 2 : 0)];
         return samplers_[(clamp_u ? 1 : 0) | (clamp_v ? 2 : 0) | (no_mips ? 4 : 0)];
     }
     SDL_GPUTexture* white_texture() const { return white_; }
@@ -435,6 +442,8 @@ private:
     SDL_GPUShader *vs_copy_ = nullptr, *fs_copy_ = nullptr;
     SDL_GPUShader* fs_half_ = nullptr; // model.frag's HALF_SAMPLES variant (PipelineKey::half_samples)
     SDL_GPUSampler* samplers_[8] = {};
+    SDL_GPUSampler* biased_[4] = {}; // (set_lod_bias: the mipped samplers at biased_lod_)
+    float lod_bias_ = 0.0f, biased_lod_ = 0.0f;
     SDL_GPUTexture* white_ = nullptr;
     KeptStaging kept_staging_;
     bool gather_ = false;
