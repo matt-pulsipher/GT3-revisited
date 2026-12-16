@@ -8,6 +8,8 @@
 #if GT3R_DLSS
 #include <windows.h>
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
 
 // (DLSSOptions keeps a deprecated member, which its constructor sets; the Vulkan helpers leave members to zero.)
@@ -125,7 +127,6 @@ struct Streamline {
     PFun_slIsFeatureSupported* is_supported = nullptr;
     PFun_slGetFeatureRequirements* requirements = nullptr;
     PFun_slGetFeatureVersion* feature_version = nullptr;
-    PFun_slSetVulkanInfo* set_vulkan_info = nullptr;
     PFun_slGetNewFrameToken* frame_token = nullptr;
     PFun_slSetConstants* set_constants = nullptr;
     PFun_slSetTagForFrame* set_tags = nullptr;
@@ -143,13 +144,9 @@ struct State {
     bool warned = false;  // an evaluation failed (logged once)
     std::string reason = "NVIDIA DLSS has not started.";
     std::string version;
-    // The Vulkan options SDL reads when it creates the device (prepare_device's).
-    std::vector<std::string> names;
-    std::vector<const char*> instance_extensions, device_extensions;
-    VkPhysicalDeviceVulkan12Features features12{};
-    VkPhysicalDeviceVulkan13Features features13{};
-    SDL_GPUVulkanOptions options{};
-    bool have_options = false;
+    bool prepared = false;   // prepare_device checked DLSS's requirements
+    SDL_GPUDevice* device = nullptr; // device_created's
+    std::string interposer;  // sl.interposer.dll's full path (SDL's Vulkan library)
     uint32_t frame = 0;
     sl::DLSSMode mode = sl::DLSSMode::eOff;
     int out_w = 0, out_h = 0;
@@ -160,11 +157,17 @@ State& state() {
     return s;
 }
 
+// GT3R_DLSS_LOG=1: Streamline's own information in the log too (its verbose level), for diagnosis.
+bool verbose_log() {
+    const char* v = SDL_getenv("GT3R_DLSS_LOG");
+    return v && *v == '1';
+}
+
 void sl_log(sl::LogType type, const char* msg) {
     std::string text = msg ? msg : "";
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
     if (type == sl::LogType::eError) LOG_WARN("DLSS (Streamline): %s", text.c_str());
-    else if (type == sl::LogType::eWarn) LOG_INFO("DLSS (Streamline): %s", text.c_str());
+    else if (type == sl::LogType::eWarn || verbose_log()) LOG_INFO("DLSS (Streamline): %s", text.c_str());
 }
 
 std::wstring widen(const std::string& s) {
@@ -202,6 +205,7 @@ bool start() {
             return false;
         }
     }
+    s.interposer = dir + "sl.interposer.dll";
     // The full path: never a DLL of that name found elsewhere.
     s.sl.lib = LoadLibraryExW(widen(dir + "sl.interposer.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!s.sl.lib) {
@@ -212,7 +216,7 @@ bool start() {
     Streamline& sl = s.sl;
     if (!find(sl.lib, sl.init, "slInit") || !find(sl.lib, sl.shutdown, "slShutdown") ||
         !find(sl.lib, sl.is_supported, "slIsFeatureSupported") || !find(sl.lib, sl.requirements, "slGetFeatureRequirements") ||
-        !find(sl.lib, sl.feature_version, "slGetFeatureVersion") || !find(sl.lib, sl.set_vulkan_info, "slSetVulkanInfo") ||
+        !find(sl.lib, sl.feature_version, "slGetFeatureVersion") ||
         !find(sl.lib, sl.frame_token, "slGetNewFrameToken") || !find(sl.lib, sl.set_constants, "slSetConstants") ||
         !find(sl.lib, sl.set_tags, "slSetTagForFrame") || !find(sl.lib, sl.evaluate, "slEvaluateFeature") ||
         !find(sl.lib, sl.free_resources, "slFreeResources") || !find(sl.lib, sl.feature_function, "slGetFeatureFunction")) {
@@ -228,16 +232,15 @@ bool start() {
     const sl::Feature features[] = {sl::kFeatureDLSS};
     sl::Preferences pref;
     pref.showConsole = false;
-    pref.logLevel = sl::LogLevel::eDefault;
+    pref.logLevel = verbose_log() ? sl::LogLevel::eVerbose : sl::LogLevel::eDefault;
     pref.pathsToPlugins = paths;
     pref.numPathsToPlugins = 1;
     pref.pathToLogsAndData = nullptr;
     pref.logMessageCallback = sl_log;
-    // The application records Vulkan itself (manual hooking: no interposed vkCreateDevice or command buffers), restores
-    // nothing it needs after an evaluation (SDL binds anew in every pass), and tags its resources for each frame. No
-    // updates downloaded over the air: the DLL next to the game is the one that runs.
-    pref.flags = sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eUseManualHooking |
-                 sl::PreferenceFlags::eUseFrameBasedResourceTagging;
+    // Vulkan comes through Streamline's loader (prepare_device). No command buffer state is tracked (SDL binds anew in
+    // every pass, so nothing needs restoring after an evaluation); the resources are tagged for each frame. No updates
+    // downloaded over the air: the DLL next to the game is the one that runs.
+    pref.flags = sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eUseFrameBasedResourceTagging;
     pref.featuresToLoad = features;
     pref.numFeaturesToLoad = 1;
     pref.engine = sl::EngineType::eCustom;
@@ -260,9 +263,9 @@ bool start() {
 
 bool built() { return true; }
 
-bool prepare_device(SDL_PropertiesID props) {
+bool prepare_device(SDL_PropertiesID) {
     State& s = state();
-    if (!s.have_options) {
+    if (!s.prepared) {
         if (!s.started && !start()) return false;
         sl::FeatureRequirements req;
         const sl::Result r = s.sl.requirements(sl::kFeatureDLSS, req);
@@ -273,35 +276,17 @@ bool prepare_device(SDL_PropertiesID props) {
             LOG_INFO("DLSS: off, no requirements for Vulkan (%d)", int(r));
             return false;
         }
-        if (req.vkNumComputeQueuesRequired || req.vkNumGraphicsQueuesRequired || req.vkNumOpticalFlowQueuesRequired)
-            LOG_INFO("DLSS: Streamline asks for queues of its own (%u compute, %u graphics), which SDL does not make",
-                     req.vkNumComputeQueuesRequired, req.vkNumGraphicsQueuesRequired);
-        s.names.clear();
-        for (uint32_t i = 0; i < req.vkNumInstanceExtensions; ++i) s.names.emplace_back(req.vkInstanceExtensions[i]);
-        const size_t n_instance = s.names.size();
-        for (uint32_t i = 0; i < req.vkNumDeviceExtensions; ++i) s.names.emplace_back(req.vkDeviceExtensions[i]);
-        s.instance_extensions.clear(), s.device_extensions.clear();
-        for (size_t i = 0; i < s.names.size(); ++i)
-            (i < n_instance ? s.instance_extensions : s.device_extensions).push_back(s.names[i].c_str());
-        s.features12 = sl::getVkPhysicalDeviceVulkan12Features(req.vkNumFeatures12, req.vkFeatures12);
-        s.features13 = sl::getVkPhysicalDeviceVulkan13Features(req.vkNumFeatures13, req.vkFeatures13);
-        s.features12.pNext = &s.features13;
-        s.features13.pNext = nullptr;
-        s.options = {};
-        s.options.vulkan_api_version = VK_API_VERSION_1_3;
-        s.options.feature_list = &s.features12;
-        s.options.instance_extension_count = Uint32(s.instance_extensions.size());
-        s.options.instance_extension_names = s.instance_extensions.data();
-        s.options.device_extension_count = Uint32(s.device_extensions.size());
-        s.options.device_extension_names = s.device_extensions.data();
-        s.have_options = true;
         std::string list;
-        for (const std::string& name : s.names) list += (list.empty() ? "" : " ") + name;
-        LOG_INFO("DLSS: Vulkan 1.3 with %zu instance and %zu device extensions (%s), %u + %u features",
-                 s.instance_extensions.size(), s.device_extensions.size(), list.c_str(), req.vkNumFeatures12,
-                 req.vkNumFeatures13);
+        for (uint32_t i = 0; i < req.vkNumInstanceExtensions; ++i) list += std::string(list.empty() ? "" : " ") + req.vkInstanceExtensions[i];
+        for (uint32_t i = 0; i < req.vkNumDeviceExtensions; ++i) list += std::string(list.empty() ? "" : " ") + req.vkDeviceExtensions[i];
+        LOG_INFO("DLSS: Vulkan through Streamline's loader, which adds %s and %u + %u features", list.c_str(),
+                 req.vkNumFeatures12, req.vkNumFeatures13);
+        s.prepared = true;
     }
-    SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &s.options);
+    // SDL loads Vulkan from Streamline's interposer, whose vkGetInstanceProcAddr hands out the driver's functions but for
+    // the few it wraps: the instance and device creation (DLSS's extensions, features and queues added) and the
+    // swapchain's and the presentation's, which Streamline needs to see every frame.
+    SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, s.interposer.c_str());
     return true;
 }
 
@@ -309,8 +294,10 @@ void device_created(SDL_GPUDevice* device) {
     State& s = state();
     if (!s.started) return;
     if (!device) {
+        // (The caller makes the device again from the driver's own loader.)
+        SDL_ResetHint(SDL_HINT_VULKAN_LIBRARY);
         s.reason = "This graphics card's Vulkan driver lacks what NVIDIA DLSS needs.";
-        LOG_INFO("DLSS: off, no Vulkan device with its extensions and features");
+        LOG_INFO("DLSS: off, no Vulkan device through Streamline");
         return;
     }
     void *instance = nullptr, *physical = nullptr, *logical = nullptr, *queue = nullptr;
@@ -320,19 +307,7 @@ void device_created(SDL_GPUDevice* device) {
         LOG_INFO("DLSS: off, not on Vulkan (%s)", SDL_GetError());
         return;
     }
-    sl::VulkanInfo info;
-    info.device = VkDevice(logical);
-    info.instance = VkInstance(instance);
-    info.physicalDevice = VkPhysicalDevice(physical);
-    // SDL makes one queue of the family; Streamline's own (none for DLSS) would start after it.
-    info.graphicsQueueFamily = family, info.graphicsQueueIndex = 1;
-    info.computeQueueFamily = family, info.computeQueueIndex = 1;
-    sl::Result r = s.sl.set_vulkan_info(info);
-    if (r != sl::Result::eOk) {
-        s.reason = "NVIDIA Streamline did not take the Vulkan device (" + std::to_string(int(r)) + ").";
-        LOG_WARN("DLSS: off, slSetVulkanInfo failed (%d)", int(r));
-        return;
-    }
+    sl::Result r;
     sl::AdapterInfo adapter;
     adapter.vkPhysicalDevice = physical;
     r = s.sl.is_supported(sl::kFeatureDLSS, adapter);
@@ -352,9 +327,95 @@ void device_created(SDL_GPUDevice* device) {
     if (s.sl.feature_version(sl::kFeatureDLSS, v) == sl::Result::eOk)
         s.version = "DLSS " + v.versionNGX.toStr() + " (Streamline " + v.versionSL.toStr() + ")";
     s.ready = true;
+    s.device = device;
     s.reason.clear();
     LOG_INFO("DLSS: ready, %s", s.version.c_str());
 }
+
+namespace {
+
+// GT3R_DLSS_TIMING=1: the GPU's time in DLSS (Vulkan timestamps around each evaluation, read a few frames later), its mean
+// logged every 240 frames.
+struct GpuTiming {
+    static constexpr uint32_t kSlots = 8;
+    VkDevice device = VK_NULL_HANDLE;
+    VkQueryPool pool = VK_NULL_HANDLE;
+    PFN_vkCmdResetQueryPool reset = nullptr;
+    PFN_vkCmdWriteTimestamp write = nullptr;
+    PFN_vkGetQueryPoolResults results = nullptr;
+    PFN_vkDestroyQueryPool destroy = nullptr;
+    double period_ms = 0.0;
+    bool written[kSlots] = {};
+    uint32_t slot = 0;
+    double sum = 0.0;
+    int count = 0;
+    bool tried = false;
+};
+
+GpuTiming& timing() {
+    static GpuTiming t;
+    return t;
+}
+
+bool timing_on(SDL_GPUDevice* device) {
+    GpuTiming& g = timing();
+    if (g.pool) return true;
+    if (g.tried) return false;
+    g.tried = true;
+    const char* v = SDL_getenv("GT3R_DLSS_TIMING");
+    if (!v || *v != '1' || !device) return false;
+    void *instance = nullptr, *physical = nullptr, *logical = nullptr;
+    if (!SDL_GT3R_GetGPUVulkanDevice(device, &instance, &physical, &logical, nullptr, nullptr)) return false;
+    const auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+    if (!gipa) return false;
+    const auto gdpa = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(VkInstance(instance), "vkGetDeviceProcAddr"));
+    const auto props = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(gipa(VkInstance(instance), "vkGetPhysicalDeviceProperties"));
+    if (!gdpa || !props) return false;
+    g.device = VkDevice(logical);
+    const auto create = reinterpret_cast<PFN_vkCreateQueryPool>(gdpa(g.device, "vkCreateQueryPool"));
+    g.reset = reinterpret_cast<PFN_vkCmdResetQueryPool>(gdpa(g.device, "vkCmdResetQueryPool"));
+    g.write = reinterpret_cast<PFN_vkCmdWriteTimestamp>(gdpa(g.device, "vkCmdWriteTimestamp"));
+    g.results = reinterpret_cast<PFN_vkGetQueryPoolResults>(gdpa(g.device, "vkGetQueryPoolResults"));
+    g.destroy = reinterpret_cast<PFN_vkDestroyQueryPool>(gdpa(g.device, "vkDestroyQueryPool"));
+    if (!create || !g.reset || !g.write || !g.results || !g.destroy) return false;
+    VkPhysicalDeviceProperties pp{};
+    props(VkPhysicalDevice(physical), &pp);
+    g.period_ms = double(pp.limits.timestampPeriod) * 1e-6;
+    VkQueryPoolCreateInfo qi{};
+    qi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    qi.queryCount = 2 * GpuTiming::kSlots;
+    if (create(g.device, &qi, nullptr, &g.pool) != VK_SUCCESS) g.pool = VK_NULL_HANDLE;
+    if (g.pool) LOG_INFO("DLSS: timing the GPU's evaluations");
+    return g.pool != VK_NULL_HANDLE;
+}
+
+// Before the evaluation: the slot's last result (from kSlots frames ago) taken, the slot reset and its first stamp.
+void timing_begin(VkCommandBuffer cb) {
+    GpuTiming& g = timing();
+    const uint32_t k = g.slot;
+    if (g.written[k]) {
+        uint64_t stamps[2] = {};
+        if (g.results(g.device, g.pool, 2 * k, 2, sizeof(stamps), stamps, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+            g.sum += double(stamps[1] - stamps[0]) * g.period_ms, ++g.count;
+            if (g.count == 240) {
+                LOG_INFO("DLSS: the GPU's time in DLSS, %.2f ms (mean of 240 frames)", g.sum / g.count);
+                g.sum = 0.0, g.count = 0;
+            }
+        }
+    }
+    g.reset(cb, g.pool, 2 * k, 2);
+    g.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g.pool, 2 * k);
+}
+
+void timing_end(VkCommandBuffer cb) {
+    GpuTiming& g = timing();
+    g.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g.pool, 2 * g.slot + 1);
+    g.written[g.slot] = true;
+    g.slot = (g.slot + 1) % GpuTiming::kSlots;
+}
+
+} // namespace
 
 void shutdown() {
     State& s = state();
@@ -362,9 +423,11 @@ void shutdown() {
         if (s.ready) s.sl.free_resources(sl::kFeatureDLSS, sl::ViewportHandle(0));
         s.sl.shutdown();
     }
+    if (GpuTiming& g = timing(); g.pool) g.destroy(g.device, g.pool, nullptr);
+    timing() = {};
     if (s.sl.lib) FreeLibrary(s.sl.lib);
     s.sl = {};
-    s.started = s.ready = s.have_options = false;
+    s.started = s.ready = s.prepared = false;
     s.reason = "NVIDIA DLSS has stopped.";
 }
 
@@ -418,6 +481,11 @@ bool evaluate(SDL_GPUCommandBuffer* cmd, const Input& in, SDL_GPUTexture* out) {
     o.outputWidth = uint32_t(in.out_w), o.outputHeight = uint32_t(in.out_h);
     o.colorBuffersHDR = sl::Boolean::eTrue;
     o.useAutoExposure = sl::Boolean::eTrue; // (the exposure is applied after: DLSS works out its own)
+    // GT3R_DLSS_PRESET=<letter>: one of DLSS's models for every mode, for comparisons (otherwise NVIDIA's choice).
+    if (const char* p = SDL_getenv("GT3R_DLSS_PRESET"); p && *p >= 'A' && *p <= 'O') {
+        const sl::DLSSPreset preset = sl::DLSSPreset(*p - 'A' + 1);
+        o.dlaaPreset = o.qualityPreset = o.balancedPreset = o.performancePreset = o.ultraPerformancePreset = preset;
+    }
     if (s.sl.set_options(viewport, o) != sl::Result::eOk) return false;
     if (o.mode != s.mode || in.out_w != s.out_w || in.out_h != s.out_h) {
         LOG_INFO("DLSS: mode %d, %dx%d -> %dx%d", int(o.mode), in.in_w, in.in_h, in.out_w, in.out_h);
@@ -475,8 +543,11 @@ bool evaluate(SDL_GPUCommandBuffer* cmd, const Input& in, SDL_GPUTexture* out) {
             sl::ResourceTag(&output, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eOnlyValidNow, &out_extent)};
         sl::Result r = s.sl.set_tags(*token, viewport, tags, 4, static_cast<sl::CommandBuffer*>(vk));
         if (r == sl::Result::eOk) {
+            const bool timed = timing_on(s.device);
+            if (timed) timing_begin(VkCommandBuffer(vk));
             const sl::BaseStructure* inputs[] = {&viewport};
             r = s.sl.evaluate(sl::kFeatureDLSS, *token, inputs, 1, static_cast<sl::CommandBuffer*>(vk));
+            if (timed) timing_end(VkCommandBuffer(vk));
         }
         if (r != sl::Result::eOk) {
             ok = false;

@@ -111,13 +111,13 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             SDL_Delay(1000);
         }
     }
-    // NVIDIA DLSS (render/dlss.h, GT3R_DLSS builds): the Vulkan extensions and features it needs asked for too, and the
-    // device made without them when it cannot be made with them (DLSS then stays off).
-    bool dlss_device = false, dlss_asked = false;
+    // NVIDIA DLSS (render/dlss.h, GT3R_DLSS builds): the device made through NVIDIA Streamline's Vulkan loader, which
+    // adds what DLSS needs, and from the driver's own when it cannot be (DLSS then stays off).
+    bool dlss_device = false;
     for (bool aniso : {true, false}) {
         if (device_) break;
 #else
-    bool dlss_device = false, dlss_asked = false;
+    bool dlss_device = false;
     for (bool aniso : {true, false}) {
 #endif
         SDL_PropertiesID props = SDL_CreateProperties();
@@ -131,10 +131,9 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         if (!options.pipeline_cache.empty())
             SDL_SetStringProperty(props, "SDL.gpu.device.create.vulkan.pipeline_cache_file", options.pipeline_cache.c_str());
         const bool with_dlss = dlss::prepare_device(props);
-        dlss_asked = dlss_asked || with_dlss;
         device_ = SDL_CreateGPUDeviceWithProperties(props);
         if (!device_ && with_dlss) {
-            SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
+            dlss::device_created(nullptr); // (back to the driver's own Vulkan loader)
             device_ = SDL_CreateGPUDeviceWithProperties(props);
         } else {
             dlss_device = with_dlss && device_;
@@ -146,7 +145,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             break;
         }
     }
-    if (dlss_asked) dlss::device_created(dlss_device ? device_ : nullptr);
+    if (dlss_device) dlss::device_created(device_);
     if (!device_) {
         LOG_WARN("No SDL_GPU device: %s", SDL_GetError());
         return false;

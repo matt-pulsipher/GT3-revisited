@@ -117,7 +117,9 @@ if(GT3R_DLSS)
   configure_file(${streamline_SOURCE_DIR}/license.txt ${CMAKE_BINARY_DIR}/streamline.license.txt COPYONLY)
   list(APPEND GT3R_DLSS_FILES ${CMAKE_BINARY_DIR}/streamline.license.txt)
   # Only src/render/dlss.cpp sees Streamline (and the definition), so turning DLSS on or off rebuilds that file alone.
-  get_filename_component(_dlss_cpp ${CMAKE_CURRENT_LIST_DIR}/../src/render/dlss.cpp ABSOLUTE)
+  # (Normalized as text: ABSOLUTE would take the folders' case from the disk, and the path would no longer match the
+  # sources' as the games list them.)
+  cmake_path(SET _dlss_cpp NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../src/render/dlss.cpp")
   set_source_files_properties(${_dlss_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_DLSS=1
                               INCLUDE_DIRECTORIES "${GT3R_STREAMLINE_INCLUDE_DIR};${sdl3_SOURCE_DIR}/src/video/khronos")
 endif()
