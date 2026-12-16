@@ -83,6 +83,11 @@ void VolumetricSpray::set_car(size_t car_idx, const render::Vec3& center, const 
     c.data.load_bias = 0.0f;
 }
 
+bool VolumetricSpray::throws_spray(int surface_index) const {
+    const int cls = class_of(surface_index);
+    return loaded_ && cls != 0 && classes_[size_t(cls)].opacity >= 0.01f;
+}
+
 void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec3& contact, const render::Vec3& car_vel,
                                 const render::Vec3& wheel_fwd, const render::Vec3& wheel_right, float tire_radius,
                                 float spin_speed, float slip_speed, float slip_angle, float susp_travel,
@@ -91,7 +96,10 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
     CarSlot& c = cars_[car_idx];
     const int cls = class_of(surface_index);
     const Class& k = classes_[size_t(cls)];
-    const bool is_wet = (cls == 5);
+    // Snow: a white kind (every channel above 0.95 on the snow courses); dirt kinds are darker or tinted, even the
+    // pale ones (0.80 0.79 0.78, 0.90 0.85 0.73). The last kind is water, or snow where the course makes it white.
+    const bool is_snow = cls >= 1 && std::min({k.rgb[0], k.rgb[1], k.rgb[2]}) > 0.95f;
+    const bool is_wet = cls == 5 && !is_snow;
     const bool is_rear = (wheel_idx >= 2);
     const float side_sign = (wheel_idx & 1) ? 1.0f : -1.0f;
     const float car_spd = std::max(render::length(car_vel), spin_speed);
@@ -117,9 +125,6 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
     if (side_sign < 0.0f) c.left_load += load_factor;
     else c.right_load += load_factor;
 
-    // Snow: a white class (every channel above 0.95 on the snow courses); dirt classes are darker or tinted, even the
-    // pale ones (0.80 0.79 0.78, 0.90 0.85 0.73).
-    const bool is_snow = (cls >= 1 && cls <= 4) && std::min({k.rgb[0], k.rgb[1], k.rgb[2]}) > 0.95f;
     const bool is_dirt = (cls >= 1 && cls <= 4) && !is_snow;
     const float surf_kind = is_wet ? 0.0f : (is_snow ? 1.0f : (is_dirt ? 2.0f : 3.0f));
     const float shade = shade_floor_ + (1.0f - shade_floor_) * std::clamp(road_light, 0.0f, 1.0f);
@@ -129,8 +134,7 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
         c.dominant_kind = surf_kind;
     }
 
-    // Volumetric 3D spray is strictly for wet rain spray, snow plumes, and dirt/gravel dust — never dry
-    // tarmac tire smoke (which otherwise curls into sparse dotted twin wake vortices behind cars).
+    // The road's own kind keeps the tire smoke (throws_spray).
     if (surf_kind > 2.5f) return;
     if (eff_int <= 0.015f || car_spd <= 2.5f) return;
 
