@@ -4,6 +4,7 @@
 #include "base/log.h"
 #include "formats/png_writer.h"
 #include "platform/render_scale.h"
+#include "render/frame_gen.h"
 #include "render/guard_band.h"
 
 #include <algorithm>
@@ -1188,6 +1189,9 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
     (void)fused_grade;
 #endif
     SDL_RenderTexture(renderer, shown, &src, &rect);
+    // NVIDIA frame generation (render/frame_gen.h): a race's picture, where DLSS made it, also into the frame without the
+    // interface.
+    if (opt.cinema.dlss && opt.cinema.tier3 && opt.cinema.temporal_aa && !over) frame_gen::draw_scene(renderer, shown, src, rect);
 #if SDL_VERSION_ATLEAST(3, 4, 0)
     if (fused_grade && grade_state_) SDL_SetGPURenderState(renderer, nullptr);
 #endif

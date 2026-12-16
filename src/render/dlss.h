@@ -33,10 +33,10 @@ const char* mode_word(Mode mode);
 // Whether the build has DLSS at all (GT3R_DLSS).
 bool built();
 
-// Device creation (GpuContext::open_sdl_gpu). Before SDL_CreateGPUDeviceWithProperties: loads Streamline from the
-// game's folder and adds the Vulkan extensions and features DLSS needs to `props` (SDL_GPUVulkanOptions, kept here
-// until device_created). False, `props` untouched: no DLSS (a reason is kept). After: the device made with them (null
-// when it failed: the caller tries again without them, and DLSS stays off).
+// Device creation (GpuContext::open_sdl_gpu). Before SDL_CreateGPUDeviceWithProperties: starts Streamline from the
+// game's folder and has SDL load Vulkan through its interposer (SDL_HINT_VULKAN_LIBRARY), which adds what DLSS needs to
+// the instance and the device and sees every presentation. False: no DLSS (a reason is kept). After: the device made
+// that way, or null when it failed: SDL's Vulkan library is then the driver's again, for the caller's next try.
 bool prepare_device(SDL_PropertiesID props);
 void device_created(SDL_GPUDevice* device);
 // Before the device is destroyed: Streamline's own resources and the library.

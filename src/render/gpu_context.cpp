@@ -112,13 +112,13 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             SDL_Delay(1000);
         }
     }
-    // NVIDIA DLSS (render/dlss.h, GT3R_DLSS builds): the Vulkan extensions and features it needs asked for too, and the
-    // device made without them when it cannot be made with them (DLSS then stays off).
-    bool dlss_device = false, dlss_asked = false;
+    // NVIDIA DLSS (render/dlss.h, GT3R_DLSS builds): the device made through NVIDIA Streamline's Vulkan loader, which
+    // adds what DLSS needs, and from the driver's own when it cannot be (DLSS then stays off).
+    bool dlss_device = false;
     for (bool aniso : {true, false}) {
         if (device_) break;
 #else
-    bool dlss_device = false, dlss_asked = false;
+    bool dlss_device = false;
     for (bool aniso : {true, false}) {
 #endif
         SDL_PropertiesID props = SDL_CreateProperties();
@@ -132,7 +132,6 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         if (!options.pipeline_cache.empty())
             SDL_SetStringProperty(props, "SDL.gpu.device.create.vulkan.pipeline_cache_file", options.pipeline_cache.c_str());
         const bool with_dlss = dlss::prepare_device(props);
-        dlss_asked = dlss_asked || with_dlss;
         // Ray queries on the GPU's ray tracing hardware (render/rt_hw.h, GT3R_VULKAN_EXT builds): asked for too, with
         // Vulkan 1.2 when DLSS asks for no version; SDL turns them on only where the device has them.
         const bool with_options = SDL_GetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr) != nullptr;
@@ -140,7 +139,8 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         const bool rt_options = !with_options && SDL_GetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
         device_ = SDL_CreateGPUDeviceWithProperties(props);
         if (!device_ && (with_dlss || rt_options)) {
-            SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
+            if (with_dlss) dlss::device_created(nullptr); // (back to the driver's own Vulkan loader)
+            if (rt_options) SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
             device_ = SDL_CreateGPUDeviceWithProperties(props);
         } else {
             dlss_device = with_dlss && device_;
@@ -152,7 +152,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             break;
         }
     }
-    if (dlss_asked) dlss::device_created(dlss_device ? device_ : nullptr);
+    if (dlss_device) dlss::device_created(device_);
     rt_hw::device_created(device_);
     if (!device_) {
         LOG_WARN("No SDL_GPU device: %s", SDL_GetError());
