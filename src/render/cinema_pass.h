@@ -107,6 +107,10 @@ struct CinemaOptions {
     bool motion_blur = true;
     float motion_blur_amount = 1.0f; // the share of the full shutter and of its longest blur
     bool temporal_aa = false;        // tier3: the frames averaged along the motion vectors (cinema_taa.frag)
+    // With temporal_aa: the share of the picture's width and height the scene is drawn at (1: all of it). View3D draws
+    // the scene, and the passes up to the temporal anti-aliasing, at that size; cinema_taau.frag rebuilds the whole
+    // picture from it and the frames before, and the passes after it run at the picture's own size.
+    float upscale = 1.0f;
     bool bokeh_dof = true;
     bool pbr = true;
     bool shadows = true;
@@ -183,6 +187,8 @@ struct CinemaPipelines {
     SDL_GPUShader* fs_mblur_tile_ = nullptr;
     SDL_GPUShader* fs_mblur_ = nullptr;
     SDL_GPUShader* fs_taa_ = nullptr;
+    SDL_GPUShader* fs_taau_ = nullptr;
+    SDL_GPUShader* fs_rcas_ = nullptr;
     SDL_GPUShader* fs_bloom_down_ = nullptr;
     SDL_GPUShader* fs_bloom_up_ = nullptr;
     SDL_GPUShader* fs_composite_ = nullptr;
@@ -239,11 +245,33 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_mblur_tile_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_taa_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_taau_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_rcas_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_down_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_up_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_composite_ = nullptr;
     SDL_GPUTextureFormat hdr_rgb_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // the HDR targets' (R11G11B10F where it renders)
     SDL_GPUTextureFormat dn_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;      // the normal/depth target's
+};
+
+// What the upscaler (CinemaPass::encode_upscale) rebuilds the picture from: the scene drawn smaller (CinemaOptions::upscale),
+// as the passes before it left it. Every texture is the scene's size (in_w x in_h) but half_depth (half of it).
+struct UpscaleInput {
+    SDL_GPUTexture* color = nullptr;      // linear HDR (pre-exposed: exposure 1; R11G11B10F or RGBA16F), the scene drawn jittered
+    SDL_GPUTexture* depth = nullptr;      // D32F, reversed Z (1 near, 0 far; 0 where nothing was drawn: the sky)
+    SDL_GPUTexture* motion = nullptr;     // RGBA16F, xy: a pixel's motion since the last frame in UV units (this frame's
+                                          // position minus the last one's, both without the jitter; +y down); zw: not motion
+    SDL_GPUTexture* half_depth = nullptr; // R32F linear view depth (metres), half the scene's size (the disocclusion test)
+    int in_w = 0, in_h = 0;               // the scene's size
+    int out_w = 0, out_h = 0;             // the picture's
+    float jitter_uv[2] = {};              // the jitter in UV: a point at uv in the still picture lies at uv + jitter_uv in color
+    float jitter_px[2] = {};              // the same in the scene's pixels (+x right, +y down)
+    bool reset = false;                   // a camera cut (or the first frame): no history
+    Mat4 view, proj;                      // this frame's view and projection, the projection without the jitter
+    Mat4 prev_view;                       // the last frame's view
+    Mat4 reproject;                       // this frame's clip space -> the last one's (both without the jitter)
+    float exposure = 1.0f;                // the colour's exposure (the auto exposure runs after the upscaler)
+    float frame_dt = 1.0f / 60.0f;        // the frame's time, seconds
 };
 
 // The shaders and pipelines (the base) are copies of GpuContext::cinema_pipelines(), not owned.
@@ -257,10 +285,13 @@ public:
     // Runs the tiers `opt.cinema` turns on over `src_color` (the picture pw x ph in a cap_w x cap_h target) and writes
     // the tone-mapped result to `dst_color` (pw x ph). `src_is_hdr`: View3D left out its grade (tier3), whose exposure
     // the tone mapping then applies. `jitter_x`, `jitter_y`: how far (clip space, at w 1) the projection the scene was
-    // drawn with, `proj`, is shifted for the temporal anti-aliasing.
+    // drawn with, `proj`, is shifted for the temporal anti-aliasing. `out_w`, `out_h` (> 0, with CinemaOptions::upscale):
+    // the picture's own size, which the passes rebuild from the scene drawn at pw x ph (then, of the picture, the same
+    // share each way).
     void encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
                 int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x = 0, float jitter_y = 0);
+                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x = 0, float jitter_y = 0,
+                int out_w = 0, int out_h = 0);
 
     // The scene's own pass writes the G-buffer this frame (View3D::draw: PipelineKey::gbuf): its three targets, made here at
     // pw x ph (the next encode's size), the values each is cleared to, and what that pass's G-buffer draws need as
@@ -295,8 +326,12 @@ public:
 private:
     bool ensure_pipelines();
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
-                        bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa);
+                        bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa, int out_w, int out_h);
     void release_rt_targets();
+    // The upscaler: the picture rebuilt at in.out_w x in.out_h into `out` (linear HDR, kHdrRgb) from `in` and its own history
+    // (cinema_taau.frag, then cinema_rcas.frag through `spare`, the same size and format; both left undefined otherwise).
+    // False (nothing drawn) when it cannot run. Another upscaler (DLSS) takes the same input and writes `out` instead.
+    bool encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& in, SDL_GPUTexture* out, SDL_GPUTexture* spare);
     void release_targets();
     void release_pipelines();
 
@@ -322,7 +357,12 @@ private:
     Vec3 prev_eye_;
     // The temporal anti-aliasing: this frame's jitter (UV) and the last two histories in turn.
     float jitter_uv_[2] = {};
-    SDL_GPUTexture* taa_hist_[2] = {};
+    SDL_GPUTexture* taa_hist_[2] = {}; // (the picture's own size)
+    // The rebuilt picture and the one the passes after it write, at the picture's own size (out_w_ x out_h_), when the
+    // scene is drawn smaller (CinemaOptions::upscale).
+    SDL_GPUTexture* hdr_out_[2] = {};
+    SDL_GPUTexture* taa_prev_depth_ = nullptr; // the last frame's half_depth_ (cinema_taau.frag's disocclusion test)
+    int out_w_ = 0, out_h_ = 0;
     int taa_last_ = 0;
     bool taa_valid_ = false;
     bool dummies_valid_ = false;

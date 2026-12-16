@@ -462,6 +462,34 @@ void GpuContext::release_samplers() {
         if (s) SDL_ReleaseGPUSampler(device_, s);
         s = nullptr;
     }
+    for (SDL_GPUSampler*& s : biased_) {
+        if (s) SDL_ReleaseGPUSampler(device_, s);
+        s = nullptr;
+    }
+    lod_bias_ = biased_lod_ = 0.0f;
+}
+
+void GpuContext::set_lod_bias(float bias) {
+    bias = std::round(std::clamp(bias, -2.0f, 0.0f) * 4.0f) / 4.0f;
+    lod_bias_ = bias;
+    if (bias == 0.0f || (bias == biased_lod_ && biased_[0])) return;
+    for (int i = 0; i < 4; ++i) {
+        if (biased_[i]) SDL_ReleaseGPUSampler(device_, biased_[i]); // (the GPU's use of it is SDL's to wait for)
+        const bool aniso = anisotropy_ && aniso_level_ > 1;
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+        si.address_mode_u = (i & 1) ? SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE : SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+        si.address_mode_v = (i & 2) ? SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE : SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+        si.max_lod = 1000.0f;
+        si.mip_lod_bias = bias;
+        si.enable_anisotropy = aniso;
+        si.max_anisotropy = aniso ? float(aniso_level_) : 1.0f;
+        biased_[i] = SDL_CreateGPUSampler(device_, &si);
+    }
+    biased_lod_ = bias;
+    LOG_INFO("Upscaling: the models' textures sampled %.2f mip levels sharper", double(-bias));
 }
 
 bool GpuContext::offers_block_format(BlockFormat format) const {
