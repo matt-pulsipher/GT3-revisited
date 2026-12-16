@@ -1,0 +1,44 @@
+SDL 3.4: a graphics pipeline bound after another of the same resource layout keeps the descriptor sets
+and dynamic offsets bound for that one (they stay valid under Vulkan's pipeline layout compatibility)
+instead of fetching and writing four new sets, and binding the pipeline already bound does nothing. A
+binding or pushed uniform data still asks for new sets, as before. GT3R_VULKAN_EXT builds
+(cmake/Dependencies.cmake). GT3R_SDL_KEEP_SETS=0 turns it off (to compare the two).
+
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 8c67ddc..8683880 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -8273,6 +8273,21 @@ static void VULKAN_BindGraphicsPipeline(
+     VulkanCommandBuffer *vulkanCommandBuffer = (VulkanCommandBuffer *)commandBuffer;
+     VulkanRenderer *renderer = vulkanCommandBuffer->renderer;
+     VulkanGraphicsPipeline *pipeline = (VulkanGraphicsPipeline *)graphicsPipeline;
++    /* GT3R patch: the pipeline bound before it in this render pass. With the same resource layout (the same
++     * VkPipelineLayout), the descriptor sets and dynamic offsets bound for it stay valid for the new pipeline
++     * (Vulkan's pipeline layout compatibility), so they are not fetched and written again; only what changes after
++     * (a binding, pushed uniform data) asks for new ones, as before. The same pipeline is not bound again. */
++    VulkanGraphicsPipeline *previous = vulkanCommandBuffer->currentGraphicsPipeline;
++    static int keepSets = -1; // GT3R_SDL_KEEP_SETS=0: as before the patch (to compare the two)
++    if (keepSets < 0) {
++        const char *keep = SDL_getenv("GT3R_SDL_KEEP_SETS");
++        keepSets = !(keep && keep[0] == '0');
++    }
++    const bool sameLayout = keepSets && previous != NULL && previous->resourceLayout == pipeline->resourceLayout;
++
++    if (keepSets && previous == pipeline) {
++        return;
++    }
+ 
+     renderer->vkCmdBindPipeline(
+         vulkanCommandBuffer->commandBuffer,
+@@ -8298,7 +8313,10 @@ static void VULKAN_BindGraphicsPipeline(
+         }
+     }
+ 
+-    // Mark bindings as needed
++    // Mark bindings as needed (GT3R patch: not with the same layout, above)
++    if (sameLayout) {
++        return;
++    }
+     vulkanCommandBuffer->needNewVertexResourceDescriptorSet = true;
+     vulkanCommandBuffer->needNewFragmentResourceDescriptorSet = true;
+     vulkanCommandBuffer->needNewVertexUniformDescriptorSet = true;
