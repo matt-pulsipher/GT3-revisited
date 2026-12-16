@@ -1259,8 +1259,9 @@ TEST(video_concept_disc_field_layout) {
 }
 
 // A progressive movie's combed frames: Tokyo-Geneva's ending (ending_GTC) lays an overlay of two
-// woven fields over its footage from frame 33; the player shows the frames before it whole and
-// takes that one apart into its two fields. car_gtc combs nowhere and stays whole.
+// woven fields over its footage from frame 33 of the European disc's 25 a second, frame 38 of the
+// Asian discs' 30; the player shows the frames before it whole and takes that one apart into its
+// two fields. car_gtc combs nowhere and stays whole.
 TEST(video_concept_disc_combed_frames) {
     const std::vector<std::string> discs = test::concept_discs();
     if (discs.empty()) SKIP("GT3R_DISC_CONCEPT not set");
@@ -1284,7 +1285,8 @@ TEST(video_concept_disc_combed_frames) {
             p.set_time_source([&now] { return now; });
             p.start(open_disc_movie(vol, *e));
             const double fps = p.info().frame_rate;
-            const int frames = ending ? 40 : 1 << 20;
+            const long overlay = fps < 27 ? 33 : 38; // (the overlay's first frame)
+            const int frames = ending ? int(overlay) + 7 : 1 << 20;
             int whole_before = 0, split_before = 0, split_at = 0, seen_at = 0;
             for (int k = 0;; ++k) {
                 const double t = 0.0008 + k / 60.0;
@@ -1297,15 +1299,15 @@ TEST(video_concept_disc_combed_frames) {
                 SDL_GetTextureSize(p.texture(), nullptr, &th);
                 const bool split = int(th) == 2 * p.info().height;
                 const long picture = std::lround(p.picture_time() * fps);
-                if (picture < 33 || !ending) (split ? split_before : whole_before) += 1;
-                else if (picture == 33) ++seen_at, split_at += split;
+                if (picture < overlay || !ending) (split ? split_before : whole_before) += 1;
+                else if (picture == overlay) ++seen_at, split_at += split;
             }
             CHECK(!p.field_split());
             CHECK(whole_before > 0 && split_before == 0);
             if (ending) CHECK(seen_at > 0 && split_at == seen_at);
             if (split_before || (ending && split_at != seen_at))
-                std::printf("  %s %s: whole %d, split %d before; at frame 33 split %d of %d\n", path.c_str(), name, whole_before,
-                            split_before, split_at, seen_at);
+                std::printf("  %s %s: whole %d, split %d before; at frame %ld split %d of %d\n", path.c_str(), name, whole_before,
+                            split_before, overlay, split_at, seen_at);
             ++checked;
         }
     }
