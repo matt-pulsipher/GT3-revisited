@@ -2418,7 +2418,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             const bool hist_ok = use_prev_vp && rt_gi_hist_valid_;
             run_rt_temporal(rt_ao_raw_, rt_gi_raw_, rt_ao_hist_[rt_read_idx], rt_gi_hist_[rt_read_idx],
                             rt_ao_hist_[rt_write_idx], rt_gi_hist_[rt_write_idx], rt_gi_w_, rt_gi_h_,
-                            false, 0.16f, hist_ok, 1.6f);
+                            false, 0.09f, hist_ok, 1.6f);
             rt_ao_denoise_in = rt_ao_hist_[rt_write_idx];
             rt_gi_denoise_in = rt_gi_hist_[rt_write_idx];
             rt_gi_hist_valid_ = true;

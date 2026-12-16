@@ -213,16 +213,21 @@ void make_basis(vec3 n, out vec3 t, out vec3 b) {
 }
 
 // With the temporal anti-aliasing and no sun (a night course), the lamps' rays are traced for one pixel of each 2 x 2,
-// another each frame, and serve those of the four on its surface (the same kind of material, about its depth and facing
-// its way); a pixel on another surface has its own traced. Over four frames every pixel has had its own rays. One
+// another each frame, and serve those of the four on its surface (the same kind of material, facing its way and within
+// 3 cm of its plane, more far off: a road seen at a grazing angle is one surface whatever its depths); a pixel on another surface has its own traced. Over four frames every pixel has had its own rays. One
 // invocation does the four (main): pixels only waiting for another would hold the GPU's lanes as if they traced.
+vec3 view_at(ivec2 p) {
+    float z = u.proj[3][2] / max(texelFetch(u_depth, p, 0).r + u.proj[2][2], 1e-7);
+    vec2 ndc = vec2((float(p.x) + 0.5) / u.proj_info.z * 2.0 - 1.0, 1.0 - (float(p.y) + 0.5) / u.proj_info.w * 2.0);
+    return vec3(ndc.x * u.proj_info.x * z, ndc.y * u.proj_info.y * z, -z);
+}
 bool same_surface(ivec2 a, ivec2 b) {
     float ca = texelFetch(u_vm, a, 0).w, cb = texelFetch(u_vm, b, 0).w;
     if (abs(ca - cb) > 0.1) return false;
-    float za = u.proj[3][2] / max(texelFetch(u_depth, a, 0).r + u.proj[2][2], 1e-7);
-    float zb = u.proj[3][2] / max(texelFetch(u_depth, b, 0).r + u.proj[2][2], 1e-7);
-    if (abs(za - zb) > 0.02 * min(za, zb)) return false;
-    return dot(texelFetch(u_dn, a, 0).xyz * 2.0 - 1.0, texelFetch(u_dn, b, 0).xyz * 2.0 - 1.0) > 0.96;
+    vec3 na = texelFetch(u_dn, a, 0).xyz * 2.0 - 1.0;
+    if (dot(na, texelFetch(u_dn, b, 0).xyz * 2.0 - 1.0) < 0.96) return false;
+    vec3 pa = view_at(a), pb = view_at(b);
+    return abs(dot(na, pa - pb)) < 0.03 + 0.002 * -pa.z && abs(pa.z - pb.z) < 0.25 * -max(pa.z, pb.z);
 }
 
 uvec2 g_mask; // what trace_pixel stored in o_light_vis
@@ -396,6 +401,8 @@ void trace_pixel(ivec2 px, bool shared_lamps) {
             }
             bool near_car_for_lamp = (n_cars == 0) || (min_car_d2 < 22.0 * 22.0);
             int point_rays = 0;
+            int pair = -1; // the headlamp beside the one traced last, whose ray served both
+            bool pair_blocked = false;
 
             for (int word = 0; word < 2; ++word) {
                 uint bits = (word == 0) ? lmask.x : lmask.y;
@@ -421,6 +428,13 @@ void trace_pixel(ivec2 px, bool shared_lamps) {
                         if (!near_car_for_lamp || point_rays >= 4) continue;
                     }
 
+                    if (i == pair) {
+                        if (pair_blocked) {
+                            if (word == 0) vis_mask.x &= ~(1u << uint(bit));
+                            else           vis_mask.y &= ~(1u << uint(bit));
+                        }
+                        continue;
+                    }
                     vec3 lpos = u.light_pos[i].xyz;
                     float range = u.light_pos[i].w;
                     vec3 to_l = lpos - world_pos;
@@ -452,6 +466,20 @@ void trace_pixel(ivec2 px, bool shared_lamps) {
                         ++point_rays;
                     }
 
+                    // From 6 m a car's two headlamps cast nearly the same shadow: one ray for both, to one then the other
+                    // (by pixel and by frame), and the average is the two shadows'.
+                    bool both = false;
+                    if (shared_lamps && is_headlight && d2 > 36.0 && i + 1 < n_lights && i + 1 < base_i + 32 && u.light_dir[i + 1].w > 0.4) {
+                        vec3 apart = u.light_pos[i + 1].xyz - lpos;
+                        if (dot(apart, apart) < 4.0) {
+                            both = true;
+                            if ((((px.x >> 1) + (px.y >> 1) + int(u.tlas_roots.z >> 2)) & 1) != 0) {
+                                lpos = u.light_pos[i + 1].xyz;
+                                L = normalize(lpos - world_pos);
+                            }
+                        }
+                    }
+
                     // Soft disc jitter on the lamp face for smooth penumbra after bilateral filtering.
                     float lamp_r = is_headlight ? 0.11 : (is_spot ? 0.08 : 0.24);
                     vec3 lt, lb;
@@ -470,7 +498,9 @@ void trace_pixel(ivec2 px, bool shared_lamps) {
                     // brake lamps & static overhead streetlamps trace car-only BVH2 TLAS.
                     uint ray_root = is_headlight ? u.tlas_roots.y : u.tlas_roots.x;
                     float hit_t;
-                    if (trace_shadow(l_orig, to_t / dist_t, 0.025, t_max, ray_root, hit_t)) {
+                    bool blocked = trace_shadow(l_orig, to_t / dist_t, 0.025, t_max, ray_root, hit_t);
+                    if (both) pair = i + 1, pair_blocked = blocked;
+                    if (blocked) {
                         if (word == 0) vis_mask.x &= ~(1u << uint(bit));
                         else           vis_mask.y &= ~(1u << uint(bit));
                     }

@@ -364,20 +364,20 @@ void main() {
     float bias = 0.04 + 0.002 * depth;
     vec3 r_orig = world_pos + N_world * bias;
 
-    const int kRays = 2;
+    const int kRays = 1;
     const float kAoMaxDist = 2.6;
     const float kGiMaxDist = 22.0;
 
     float occ_sum = 0.0;
     vec3 gi_sum = vec3(0.0);
 
-    // 2 antithetic stratified hemisphere rays (opposite azimuth halves + split elevation strata)
+    // One hemisphere ray (kRays 2: opposite azimuth halves and split elevation strata),
     // rotated per frame via R2 quasirandom sequence for clean temporal accumulation.
     float base_u1 = fract(h0 + r2.x);
     float base_u2 = fract(h1 + r2.y);
     for (int r = 0; r < kRays; ++r) {
         float u1 = fract(base_u1 + float(r) * 0.5);
-        float u2 = (float(r) + fract(base_u2 + float(r) * 0.381966)) * 0.5;
+        float u2 = (float(r) + fract(base_u2 + float(r) * 0.381966)) / float(kRays);
         // Cosine-weighted hemisphere sample (PDF = cos(theta)/pi cancels Lambertian BRDF).
         float phi = u1 * 6.2831853;
         float cos_t = sqrt(clamp(1.0 - u2, 0.02, 1.0));
