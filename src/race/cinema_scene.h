@@ -58,6 +58,8 @@ struct CarLights {
     bool lamps_on = false;    // its lamps lit (at night, or the race's lit cars by day)
     bool braking = false;     // the brake lamps lit
     bool body_hidden = false; // the in-car view's own car: its headlamps' beams, nothing behind it
+    bool ray_traced = false;  // ray tracing on: the beams flatter and longer (58 m), lighting the walls ahead, without the fog's
+                              // shafts; off, dipped onto the road ahead (36 m) and lighting the fog
 };
 
 // tier3's lights for a car, while `out` has fewer than `max`: the headlamps' beams (the outermost left and right

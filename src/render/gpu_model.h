@@ -179,7 +179,8 @@ private:
     std::vector<u32> uploaded_indices_; // update_geometry: the index buffer's contents
     bool keep_ = false;
     Geometry geometry_;
-    // Lightweight CPU triangle source for ray tracing (populated on Vulkan/Metal devices; BLAS built lazily).
+    // The triangles a ray tracing tree is built from (kept when the model is loaded with ray tracing on,
+    // GpuContext::ray_tracing; the tree built from them the first time it is asked for, rt_blas).
     mutable std::unique_ptr<RtModelSource> rt_source_;
     mutable std::unique_ptr<RtModelBlas> rt_blas_;
     mutable bool rt_blas_built_ = false;

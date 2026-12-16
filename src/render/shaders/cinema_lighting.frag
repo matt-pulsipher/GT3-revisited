@@ -343,7 +343,9 @@ void main() {
     vec3 V_world = normalize(eye_world - world_pos);
     vec3 N_world = normalize(mat3(u.inv_view) * N_view);
 
-    vec3 albedo = max(srgb_to_lin(alb_tex.rgb), vec3(0.008));
+    // With ray tracing on (rt_info.x >= 0.5) the materials take their ray-traced tuning; off, the pass is as without it.
+    bool rt_on = u.rt_info.x >= 0.5;
+    vec3 albedo = max(srgb_to_lin(alb_tex.rgb), vec3(rt_on ? 0.008 : 0.03));
     bool is_road      = (mat_class > 0.25 && mat_class < 0.65);
     bool is_car_matte = (mat_class >= 0.65 && mat_class < 0.95);
     bool is_car_paint = (mat_class >= 0.95 && mat_class < 1.5);
@@ -468,7 +470,8 @@ void main() {
                 float fres = do_rt_refl ? (0.06 + 0.94 * pow(1.0 - ndv, 3.8))
                                         : (0.03 + 0.97 * pow(1.0 - ndv, 5.0));
                 float rt_boost = do_rt_refl ? 2.45 : 1.0;
-                float env_gain = ((u.sun_dir_world.w > 0.5) ? (0.28 * alb_tex.a + 0.08) : (0.17 * alb_tex.a + 0.04)) * rt_boost;
+                float env_gain = rt_on ? ((u.sun_dir_world.w > 0.5) ? (0.28 * alb_tex.a + 0.08) : (0.17 * alb_tex.a + 0.04)) * rt_boost
+                                       : ((u.sun_dir_world.w > 0.5) ? (0.24 * alb_tex.a + 0.06) : (0.14 * alb_tex.a + 0.03));
                 // Slightly attenuate GT4's baked reflection where RT hits replace it so car paint stays deep, not washed out.
                 if (do_rt_refl && rt_hit_w > 0.01) {
                     hdr *= mix(1.0, 0.72, clamp(rt_hit_w * fres * coat_w * 1.4, 0.0, 0.45));
@@ -476,10 +479,11 @@ void main() {
                 hdr += env_col * fres * env_gain * mix(0.65, 1.0, sun_vis);
             }
         } else if (is_car_glass) {
-            vec3 spec_glass = cook_torrance_spec(N_world, V_world, sun_w, 0.08, vec3(0.04));
-            vec3 g_rad = spec_glass * u.sun_color.rgb * (u.proj_info.z * sun_vis * 0.45);
+            vec3 spec_glass = cook_torrance_spec(N_world, V_world, sun_w, rt_on ? 0.08 : 0.09, vec3(rt_on ? 0.04 : 0.055));
+            vec3 g_rad = spec_glass * u.sun_color.rgb * (u.proj_info.z * sun_vis * (rt_on ? 0.45 : 0.55));
             float g_lum = dot(g_rad, vec3(0.2126, 0.7152, 0.0722));
-            if (g_lum > 1.8) g_rad *= (1.8 + 1.1 * log2(1.0 + (g_lum - 1.8) * 0.35)) / max(g_lum, 1e-5);
+            float g_knee = rt_on ? 1.8 : 2.0;
+            if (g_lum > g_knee) g_rad *= (g_knee + (rt_on ? 1.1 : 1.2) * log2(1.0 + (g_lum - g_knee) * 0.35)) / max(g_lum, 1e-5);
             hdr += g_rad;
             if (do_rt_refl) {
                 vec4 rtr = sample_rt_refl_bilat(v_uv, depth, N_view);
@@ -516,10 +520,11 @@ void main() {
         if ((lmask.x | lmask.y) != 0u) {
         vec3 dyn_diff = vec3(0.0);
         vec3 dyn_spec = vec3(0.0);
-        vec3 diff_albedo = is_car_glass ? vec3(0.04)
+        vec3 diff_albedo = is_car_glass ? vec3(do_rt_light_sh ? 0.04 : 0.03)
                          : is_car_paint ? (albedo * (do_rt_light_sh ? 0.48 : 0.42))
-                                        : mix(albedo, clamp(base_lin * 1.8, vec3(0.015), vec3(0.75)), 0.35);
-        vec3 f0_car_base = mix(vec3(0.04), albedo, 0.65);
+                         : do_rt_light_sh ? mix(albedo, clamp(base_lin * 1.8, vec3(0.015), vec3(0.75)), 0.35)
+                                          : mix(albedo, clamp(base_lin * 1.8, vec3(0.04), vec3(0.85)), 0.35);
+        vec3 f0_car_base = mix(vec3(0.04), albedo, do_rt_light_sh ? 0.65 : 0.72);
         float coat_w = clamp(alb_tex.a, 0.18, 1.0);
         float max_alb = max(max(albedo.r, albedo.g), albedo.b);
 
@@ -643,19 +648,21 @@ void main() {
             vec3 diff = diff_albedo * (ndl_eff / kPi);
             if (is_car_paint) {
                 vec3 F_coat;
-                vec3 s_coat = cook_torrance_spec_area(N_world, V_world, L, 0.065, vec3(0.045), light_r, d, F_coat) * coat_w;
+                vec3 s_coat = cook_torrance_spec_area(N_world, V_world, L, do_rt_light_sh ? 0.065 : 0.055, vec3(0.045), light_r, d, F_coat) * coat_w;
                 vec3 under = vec3(1.0) - F_coat * coat_w;
                 vec3 unused_F;
-                vec3 s_base = cook_torrance_spec_area(N_world, V_world, L, max(rough, 0.30), f0_car_base, light_r, d, unused_F);
+                vec3 s_base = cook_torrance_spec_area(N_world, V_world, L, max(rough, do_rt_light_sh ? 0.30 : 0.28), f0_car_base, light_r, d, unused_F);
                 dyn_diff += under * diff * rad_diff;
-                dyn_spec += (under * s_base * 0.32 + s_coat * 0.45) * rad_spec;
+                dyn_spec += do_rt_light_sh ? (under * s_base * 0.32 + s_coat * 0.45) * rad_spec
+                                           : (under * s_base * 0.85 + s_coat * 1.15) * rad_spec;
             } else if (is_car_glass) {
-                // Tinted automotive glass is a pure dielectric specular reflector — zero diffuse scatter.
+                // With ray tracing: tinted glass as a pure specular reflector, no diffuse scatter.
                 vec3 unused_F;
-                vec3 s_glass = cook_torrance_spec_area(N_world, V_world, L, 0.05, vec3(0.045), light_r, d, unused_F);
-                dyn_spec += s_glass * 0.65 * rad_spec;
+                vec3 s_glass = cook_torrance_spec_area(N_world, V_world, L, 0.05, vec3(do_rt_light_sh ? 0.045 : 0.06), light_r, d, unused_F);
+                if (!do_rt_light_sh) dyn_diff += diff * rad_diff;
+                dyn_spec += s_glass * (do_rt_light_sh ? 0.65 : 1.15) * rad_spec;
             } else if (is_road) {
-                float road_spec_w = u.sun_dir_view.w > 0.5 ? 1.25 : 0.38;
+                float road_spec_w = do_rt_light_sh ? (u.sun_dir_view.w > 0.5 ? 1.25 : 0.38) : (u.sun_dir_view.w > 0.5 ? 1.35 : 0.40);
                 vec3 unused_F;
                 vec3 s_road = cook_torrance_spec_area(N_world, V_world, L, rough, vec3(0.035), light_r, d, unused_F);
                 // Subtle lane-paint retroreflectivity only at mid-to-far range so close tarmac never blooms.
@@ -666,13 +673,13 @@ void main() {
                 dyn_spec += s_road * road_spec_w * rad_diff;
             } else {
                 // Matte: car trim/tires/wheels and trackside concrete barriers, walls, and distance boards.
-                vec3 s_matte = cook_torrance_spec(N_world, V_world, L, max(rough, 0.68), vec3(0.022));
+                vec3 s_matte = cook_torrance_spec(N_world, V_world, L, max(rough, do_rt_light_sh ? 0.68 : 0.65), vec3(do_rt_light_sh ? 0.022 : 0.025));
                 // Subtle distance-sign retroreflectivity only at >= 14 m on non-car surfaces so close walls never wash out.
                 float retro = (!is_car && is_headlight && do_rt_light_sh)
                     ? (pow(max(dot(V_world, L), 0.0), 20.0) * smoothstep(0.35, 0.78, max_alb) * smoothstep(12.0, 24.0, d) * 0.30)
                     : 0.0;
                 dyn_diff += (diff + albedo * retro * ndl_eff) * rad_diff;
-                dyn_spec += s_matte * 0.18 * rad_diff;
+                dyn_spec += s_matte * (do_rt_light_sh ? 0.18 : 0.22) * rad_diff;
             }
             }
         }

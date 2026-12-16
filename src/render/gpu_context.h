@@ -244,6 +244,11 @@ public:
         return cinema_ready_.load(std::memory_order_acquire) ? cinema_.get() : nullptr;
     }
     bool cinema_ready() const { return cinema_pipelines() != nullptr; }
+    // Ray tracing chosen ([video] ray_tracing with Full lighting): the models loaded while it is on keep the triangles
+    // their ray tracing trees are built from (GpuModel::rt_blas); with it off they keep none. Set by the game before it
+    // loads a race's models.
+    void set_ray_tracing(bool on) { ray_tracing_ = on; }
+    bool ray_tracing() const { return ray_tracing_; }
     // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
     // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
     // (check_block_format) the first time the setting is on. Not supported: none left.
@@ -353,6 +358,7 @@ private:
 
     SDL_GPUDevice* device_ = nullptr;
     bool gles_ = false;
+    bool ray_tracing_ = false;
     bool anisotropy_ = true; // the device was created with anisotropic filtering
     int aniso_level_ = 4;    // the samplers' anisotropy (when anisotropy_)
     int aniso_max_ = 16;     // the device's limit (SDL_GPU: 16 wherever it has anisotropy)

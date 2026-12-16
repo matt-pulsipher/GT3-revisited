@@ -153,7 +153,7 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
         ti.no_mips = t.no_mips;
         textures_.push_back(ti);
     }
-    if (ctx.cinema_supported()) {
+    if (ctx.ray_tracing() && ctx.cinema_supported()) {
         rt_source_ = build_rt_source(model);
     }
     if (DeferredUploads* d = DeferredUploads::current()) { // (uploaded later, by run() on the GPU's thread)

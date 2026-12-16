@@ -82,7 +82,7 @@ struct EmissiveFragUBO {
     float cam_pos[4];
     float emission[4];
     float params[4];
-    float cull_info[4]; // x: cull (0=none, +1=back, -1=front), y: textured (0/1), z: alpha_blend (0/1)
+    float cull_info[4]; // x: cull (0=none, +1=back, -1=front), y: textured (0/1), z: alpha_blend (0/1), w: ray tracing on (its calibration)
 };
 
 struct ShadowVertUBO {
@@ -506,8 +506,34 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     rels(fs_bloom_down_), rels(fs_bloom_up_), rels(fs_composite_);
 }
 
+bool CinemaPass::ensure_rt_pipelines() {
+    if (pipe_rt_shadow_ && pipe_rt_reflect_ && pipe_rt_gi_ && pipe_rt_temporal_) return true;
+    if (rt_pipelines_failed_) return false;
+    SDL_GPUDevice* dev = ctx_.device();
+    if (!dev) return false;
+    pipe_rt_shadow_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_shadow_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
+    pipe_rt_reflect_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 4, 0, 4, 1, 0, 1, 8, 8, 1);
+    pipe_rt_gi_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
+    pipe_rt_temporal_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_temporal_comp), 7, 0, 0, 2, 0, 1, 8, 8, 1);
+    if (pipe_rt_shadow_ && pipe_rt_reflect_ && pipe_rt_gi_ && pipe_rt_temporal_) return true;
+    LOG_WARN("Ray tracing: the device could not make its pipelines; drawn without it");
+    release_rt_pipelines();
+    rt_pipelines_failed_ = true;
+    return false;
+}
+
+void CinemaPass::release_rt_pipelines() {
+    SDL_GPUDevice* dev = ctx_.device();
+    auto relc = [dev](SDL_GPUComputePipeline*& p) {
+        if (p && dev) SDL_ReleaseGPUComputePipeline(dev, p);
+        p = nullptr;
+    };
+    relc(pipe_rt_shadow_), relc(pipe_rt_reflect_), relc(pipe_rt_gi_), relc(pipe_rt_temporal_);
+}
+
 void CinemaPass::release_pipelines() {
     SDL_GPUDevice* dev = ctx_.device();
+    release_rt_pipelines(); // (this view's own: the rest are the GpuContext's)
     // The shaders and pipelines are the GpuContext's (GpuContext::cinema_pipelines): only forgotten here.
     static_cast<CinemaPipelines&>(*this) = CinemaPipelines{};
     if (!dev) return;
@@ -826,10 +852,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_part_step_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_part_step_comp), 1, 0, 0, 0, 3, 1, 256, 1, 1);
     pipe_autoexp_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_autoexp_comp), 1, 0, 0, 1, 0, 1, 16, 16, 1);
     pipe_light_cull_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_light_cull_comp), 1, 0, 0, 1, 0, 1, 16, 16, 1);
-    pipe_rt_shadow_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_shadow_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
-    pipe_rt_reflect_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 4, 0, 4, 1, 0, 1, 8, 8, 1);
-    pipe_rt_gi_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
-    pipe_rt_temporal_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_temporal_comp), 7, 0, 0, 2, 0, 1, 8, 8, 1);
+    // (The ray tracing pipelines: made the first time a view traces, CinemaPass::ensure_rt_pipelines.)
     if (stop) return fail("pipeline");
 
     // Full-screen HDR and post-processing pipelines.
@@ -892,8 +915,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         !pipe_dof_comp_ || !pipe_dof_coc_ || !pipe_mblur_tile_ || !pipe_mblur_ || !pipe_bloom_down_ || !pipe_bloom_up_ ||
         !pipe_composite_ || !pipe_autoexp_ ||
         !pipe_fluid_advect_ || !pipe_fluid_curl_ || !pipe_fluid_vort_ || !pipe_fluid_div_ || !pipe_fluid_jacobi_ ||
-        !pipe_fluid_project_ || !pipe_part_spawn_ || !pipe_part_step_ ||
-        !pipe_rt_shadow_ || !pipe_rt_reflect_ || !pipe_rt_gi_ || !pipe_rt_temporal_)
+        !pipe_fluid_project_ || !pipe_part_spawn_ || !pipe_part_step_)
         return fail("pipeline");
     return true;
 }
@@ -1139,6 +1161,8 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
 
 void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
                             std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp, const Mat4& prev_vp) {
+    // With ray tracing on, the car materials take its tuning; off, they are as without it.
+    const bool rt_on = opt.cinema.tier3 && opt.cinema.rt_mode > 0;
     SDL_GPUColorTargetInfo cts[3]{};
     cts[0].texture = aux_dn_;
     cts[0].load_op = SDL_GPU_LOADOP_CLEAR;
@@ -1240,7 +1264,7 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                                           (std::max({prim.material.emission[0], prim.material.emission[1], prim.material.emission[2],
                                                      prim.material.lamp_emission[0], prim.material.lamp_emission[1], prim.material.lamp_emission[2]}) > 0.45f);
             const bool is_car_glass = allow_car_glass &&
-                                      ((prim.flags & scene::kGlass) || ((prim.flags & scene::kAlphaBlend) && !is_emissive_lamp)) &&
+                                      ((prim.flags & scene::kGlass) || ((prim.flags & scene::kAlphaBlend) && !(rt_on && is_emissive_lamp))) &&
                                       !(prim.flags & (scene::kAdditive | scene::kAlphaOnly | scene::kMultiplyDest | scene::kDepthOnly));
             if (prim.flags & (scene::kAlphaBlend | scene::kAdditive | scene::kNoDepthWrite | scene::kAlphaOnly |
                               scene::kMultiplyDest | scene::kDepthOnly)) {
@@ -1357,7 +1381,12 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             fu.inv_res[3] = 0.0f;
             if (is_car_vis && prim.material.valid && !(prim.flags & scene::kUnlit)) {
                 const float dmax = std::max({prim.material.diffuse[0], prim.material.diffuse[1], prim.material.diffuse[2]});
-                if (tex == white || mat_class < 0.95f) {
+                if (!rt_on) {
+                    // The diffuse tint divided by its largest channel: a gray diffuse (0.5, 0.5, 0.5) keeps the
+                    // texture's full albedo, and a paint color's diffuse (0.9, 0.1, 0.1) still tints it.
+                    const float dn = dmax > 0.02f ? dmax : 0.0f;
+                    for (int c = 0; c < 3; ++c) fu.mat_diff[c] = dn > 0.0f ? std::clamp(prim.material.diffuse[c] / dn, 0.0f, 1.0f) : 1.0f;
+                } else if (tex == white || mat_class < 0.95f) {
                     // Untextured & matte car parts (rubber tires, wheel wells, black diffusers, trim):
                     // keep their true dark diffuse instead of normalizing black rubber to white!
                     fu.mat_diff[0] = std::clamp(prim.material.diffuse[0], 0.0f, 1.0f);
@@ -1439,6 +1468,8 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                                  const Mat4& proj, const Vec3& eye, std::span<const DrawItem> items,
                                  const DrawOptions& opt) {
     if (!pipe_emissive_ || !aux_depth_) return;
+    // With ray tracing on, the lamps take its calibration (cinema_emissive.frag); off, they are as without it.
+    const bool rt_on = opt.cinema.tier3 && opt.cinema.rt_mode > 0;
     const Mat4 vp = proj * view;
     float planes[5][4];
     extract_planes(vp, planes);
@@ -1503,7 +1534,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                     eg = prim.material.emission[1] + prim.material.lamp_emission[1] * item.lamp;
                     eb = prim.material.emission[2] + prim.material.lamp_emission[2] * item.lamp;
                 }
-                if (!is_add && std::max({er, eg, eb}) <= 0.25f) continue;
+                if (!is_add && std::max({er, eg, eb}) <= (rt_on ? 0.25f : 0.45f)) continue;
 
                 begin_if_needed();
                 if (item.model != bound_model) {
@@ -1562,7 +1593,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                 fu.cull_info[0] = dbl ? 0.0f : (opt.mirrored ? -1.0f : 1.0f);
                 fu.cull_info[1] = textured ? 1.0f : 0.0f;
                 fu.cull_info[2] = (prim.flags & scene::kAlphaBlend) ? 1.0f : 0.0f;
-                fu.cull_info[3] = 0.0f;
+                fu.cull_info[3] = rt_on ? 1.0f : 0.0f;
                 SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
                 SDL_DrawGPUIndexedPrimitives(pass, prim.index_count, 1, mesh.index_offset + prim.first_index, mesh.vertex_offset, 0);
             }
@@ -1778,7 +1809,14 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     const bool do_dyn_lights = do_tier3 && ci.dyn_lights && ci.lights && !ci.lights->empty();
     const bool do_ssgi = do_tier3 && ci.ssgi;
     const bool need_aux = ci.needs_aux();
-    const int rt_mode = do_tier3 ? std::clamp(ci.rt_mode, 0, 3) : 0;
+    int rt_mode = do_tier3 ? std::clamp(ci.rt_mode, 0, 3) : 0;
+    if (rt_mode > 0 && !ensure_rt_pipelines()) rt_mode = 0;
+    // Ray tracing switched off or to a lower tier: its targets and scene go (made again when it is back).
+    if (rt_mode != last_rt_mode_) {
+        release_rt_targets();
+        if (rt_mode == 0 && rt_scene_) rt_scene_->release(), rt_scene_.reset();
+        last_rt_mode_ = rt_mode;
+    }
     const bool need_csm = do_shadows && (rt_mode == 0);
 
     const Mat4 cur_vp = proj * view;
@@ -2206,7 +2244,10 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     }
 
     // Rasterized CSM car shadows fallback (when RT is off).
-    if (!rt_active && do_shadows && sh_raw_ && sh_tmp_ && sh_blur_) {
+    // The shadow maps' sun shadows only when they were drawn this frame: with ray tracing on but its scene not ready
+    // (its first frames, nothing to trace), the frame goes without sun shadows rather than with old maps.
+    const bool sun_shadows = do_shadows && (rt_active || need_csm);
+    if (!rt_active && need_csm && sh_raw_ && sh_tmp_ && sh_blur_) {
         SDL_GPUColorTargetInfo ct{};
         ct.texture = sh_raw_;
         ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -2322,7 +2363,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         u.horizon_color[2] = s2l(opt.env_ground[2]);
         u.horizon_color[3] = sun_softness;
         u.flags[0] = do_pbr ? 1.0f : 0.0f;
-        u.flags[1] = do_shadows ? 1.0f : 0.0f;
+        u.flags[1] = sun_shadows ? 1.0f : 0.0f;
         u.flags[2] = do_dyn_lights ? 1.0f : 0.0f;
         u.flags[3] = (do_tier3 && ci.atmo) ? 1.0f : 0.0f;
 

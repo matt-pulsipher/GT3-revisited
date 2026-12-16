@@ -1426,6 +1426,7 @@ void RaceScreen::apply_passes(render::DrawOptions& o, const render::Vec3& focus,
             l.lamps_on = car_lamps_.active();
             l.braking = brake_lamps_.now(slot);
             l.body_hidden = hidden;
+            l.ray_traced = c.rt_mode > 0;
             race::add_car_lights(cinema_lights_, l, p.night, false);
         };
         if (vehicle_) car(car_visual_.get(), render_state_, vehicle_->setup(), 0, !own_car);

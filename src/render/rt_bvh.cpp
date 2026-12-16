@@ -19,7 +19,10 @@ std::atomic<uint64_t> g_next_blas_id{1};
 constexpr uint32_t kSahBins = 12;
 constexpr uint32_t kMaxLeafTris = 4;
 constexpr uint32_t kMaxLeafInsts = 1;
-constexpr int kMaxBvhDepth = 48;
+// The deepest a tree is built: the shaders' traversal stacks hold one entry a level (cinema_rt_*.comp: 20 for a model's
+// tree, the smallest of theirs, 12 for the scene's), so no node past them is ever dropped; deeper, a leaf takes the rest.
+constexpr int kMaxBlasDepth = 20;
+constexpr int kMaxTlasDepth = 12;
 
 inline uint8_t to_u8(float x) {
     return uint8_t(std::clamp(std::lround(std::clamp(x, 0.0f, 1.0f) * 255.0f), 0l, 255l));
@@ -72,7 +75,7 @@ struct SahBin {
 
 void build_bvh_recursive(std::vector<RtGpuNode>& nodes, uint32_t base_node, uint32_t node_rel,
                          std::vector<BuildPrim>& prims, uint32_t start, uint32_t end, uint32_t base_prim,
-                         uint32_t max_leaf, float trav_cost, int depth) {
+                         uint32_t max_leaf, float trav_cost, int depth, int max_depth) {
     RtAabb box;
     RtAabb cbox;
     for (uint32_t i = start; i < end; ++i) {
@@ -89,7 +92,7 @@ void build_bvh_recursive(std::vector<RtGpuNode>& nodes, uint32_t base_node, uint
     node.bmax[1] = box.hi.y;
     node.bmax[2] = box.hi.z;
 
-    if (count <= max_leaf || depth >= kMaxBvhDepth) {
+    if (count <= max_leaf || depth >= max_depth) {
         node.left_or_first = start - base_prim;
         node.count = count;
         return;
@@ -189,8 +192,8 @@ void build_bvh_recursive(std::vector<RtGpuNode>& nodes, uint32_t base_node, uint
     nodes[base_node + node_rel].count = 0;
     nodes.resize(left_abs + 2);
 
-    build_bvh_recursive(nodes, base_node, left_rel, prims, start, mid, base_prim, max_leaf, trav_cost, depth + 1);
-    build_bvh_recursive(nodes, base_node, left_rel + 1, prims, mid, end, base_prim, max_leaf, trav_cost, depth + 1);
+    build_bvh_recursive(nodes, base_node, left_rel, prims, start, mid, base_prim, max_leaf, trav_cost, depth + 1, max_depth);
+    build_bvh_recursive(nodes, base_node, left_rel + 1, prims, mid, end, base_prim, max_leaf, trav_cost, depth + 1, max_depth);
 }
 
 RtSubBlas build_sub_blas(const std::vector<RtGpuTri>& src_tris, uint32_t first, uint32_t count,
@@ -217,7 +220,7 @@ RtSubBlas build_sub_blas(const std::vector<RtGpuTri>& src_tris, uint32_t first, 
     sub.tri_offset = uint32_t(out_tris.size());
     out_nodes.emplace_back();
 
-    build_bvh_recursive(out_nodes, sub.node_offset, 0, prims, 0, count, 0, kMaxLeafTris, 0.5f, 0);
+    build_bvh_recursive(out_nodes, sub.node_offset, 0, prims, 0, count, 0, kMaxLeafTris, 0.5f, 0, kMaxBlasDepth);
 
     sub.node_count = uint32_t(out_nodes.size()) - sub.node_offset;
     sub.tri_count = count;
@@ -316,7 +319,7 @@ uint32_t append_sub_tlas(const std::vector<RtGpuInstance>& sub_insts, const std:
     const uint32_t root_idx = uint32_t(out_nodes.size());
     const uint32_t inst_base = uint32_t(out_insts.size());
     out_nodes.emplace_back();
-    build_bvh_recursive(out_nodes, root_idx, 0, prims, 0, n, 0, kMaxLeafInsts, 0.12f, 0);
+    build_bvh_recursive(out_nodes, root_idx, 0, prims, 0, n, 0, kMaxLeafInsts, 0.12f, 0, kMaxTlasDepth);
 
     // Offset leaf primitive indices by `inst_base` so shaders index `tlas_insts[tfirst + ii]` directly.
     for (uint32_t ni = root_idx; ni < uint32_t(out_nodes.size()); ++ni) {
@@ -676,7 +679,7 @@ void build_rt_tlas(std::vector<RtGpuInstance>& instances, const std::vector<RtAa
 
     out_nodes.reserve(n * 2);
     out_nodes.emplace_back();
-    build_bvh_recursive(out_nodes, 0, 0, prims, 0, n, 0, kMaxLeafInsts, 0.12f, 0);
+    build_bvh_recursive(out_nodes, 0, 0, prims, 0, n, 0, kMaxLeafInsts, 0.12f, 0, kMaxTlasDepth);
 
     std::vector<RtGpuInstance> reordered(n);
     for (uint32_t i = 0; i < n; ++i) {

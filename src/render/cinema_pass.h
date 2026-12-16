@@ -261,6 +261,10 @@ private:
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
                         bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode);
     void release_rt_targets();
+    // The ray tracing pipelines, this view's own, made the first time it traces (false: the device cannot make them,
+    // and the view draws without ray tracing from then on).
+    bool ensure_rt_pipelines();
+    void release_rt_pipelines();
     void release_targets();
     void release_pipelines();
 
@@ -366,6 +370,8 @@ private:
 
     // Ray tracing scene and lazy targets (allocated only when rt_mode > 0).
     std::unique_ptr<RtScene> rt_scene_;
+    int last_rt_mode_ = 0;
+    bool rt_pipelines_failed_ = false;
     int rt_w_ = 0, rt_h_ = 0;
     int rt_gi_w_ = 0, rt_gi_h_ = 0;
     uint32_t rt_frame_ = 0;
