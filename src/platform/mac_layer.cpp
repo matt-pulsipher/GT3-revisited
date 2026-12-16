@@ -55,6 +55,20 @@ void run_without_dock_icon() {
     // SDL makes NSApp and has it finish launching inside SDL_Init: the policy is set as it does,
     // before the app checks in with the system as a regular one.
     void* pool = objc_autoreleasePoolPush();
+    // No window restoration: after a run that was ended by force, the system would otherwise ask
+    // whether to reopen its windows, in a window this run never shows, and the run would wait for
+    // the answer. (The registration domain: for this process only, the user's settings untouched.)
+    auto str = [](const char* s) {
+        return reinterpret_cast<id (*)(id, SEL, const char*)>(objc_msgSend)(
+            reinterpret_cast<id>(objc_getClass("NSString")), sel_registerName("stringWithUTF8String:"), s);
+    };
+    id yes = reinterpret_cast<id (*)(id, SEL, BOOL)>(objc_msgSend)(reinterpret_cast<id>(objc_getClass("NSNumber")),
+                                                                    sel_registerName("numberWithBool:"), YES);
+    id no_restore = reinterpret_cast<id (*)(id, SEL, id, id)>(objc_msgSend)(
+        reinterpret_cast<id>(objc_getClass("NSDictionary")), sel_registerName("dictionaryWithObject:forKey:"), yes,
+        str("ApplePersistenceIgnoreState"));
+    id defaults = send(reinterpret_cast<id>(objc_getClass("NSUserDefaults")), "standardUserDefaults");
+    reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend)(defaults, sel_registerName("registerDefaults:"), no_restore);
     id center = send(reinterpret_cast<id>(objc_getClass("NSNotificationCenter")), "defaultCenter");
     id name = reinterpret_cast<id (*)(id, SEL, const char*)>(objc_msgSend)(
         reinterpret_cast<id>(objc_getClass("NSString")), sel_registerName("stringWithUTF8String:"),
