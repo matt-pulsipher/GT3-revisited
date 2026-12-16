@@ -29,6 +29,19 @@
 #include "render/shaders/generated/model_vert_depth.h"
 #include "render/shaders/generated/model_vert_fast.h"
 #include "render/shaders/generated/no_color_frag.h"
+#include "render/shaders/generated/model_vert_gbuf.h"
+#include "render/shaders/generated/model_vert_fast_gbuf.h"
+#include "render/shaders/generated/model_clip_vert_gbuf.h"
+#include "render/shaders/generated/model_vert_copy_gbuf.h"
+#include "render/shaders/generated/model_frag_gbuf.h"
+#include "render/shaders/generated/model_frag_plain_gbuf.h"
+#include "render/shaders/generated/model_frag_opaque_gbuf.h"
+#include "render/shaders/generated/model_frag_fast_gbuf.h"
+#include "render/shaders/generated/model_frag_fast_opaque_gbuf.h"
+#include "render/shaders/generated/model_frag_fast_uvr_gbuf.h"
+#include "render/shaders/generated/model_frag_fast_uvr_opaque_gbuf.h"
+#include "render/shaders/generated/model_frag_fx_gbuf.h"
+#include "render/shaders/generated/model_frag_copy_gbuf.h"
 #include "render/shaders/generated/present_grade_frag.h"
 #include "render/shaders/generated/texture_check_frag.h"
 #include "scene/model.h"
@@ -230,6 +243,24 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     vs_copy_ = make_shader(Stage::CopyVertex);
     fs_copy_ = make_shader(Stage::CopyFragment);
     if (!gles_) fs_half_ = make_shader(Stage::HalfFragment);
+    if (!gles_) {
+        // (vertex: VertexUniforms, VertexLighting, GbufVertexUniforms; fragment: their own and GbufFragUniforms)
+        const ShaderCode vs[4] = {GT3R_SHADER_CODE(model_vert_gbuf), GT3R_SHADER_CODE(model_vert_fast_gbuf),
+                                  GT3R_SHADER_CODE(model_clip_vert_gbuf), GT3R_SHADER_CODE(model_vert_copy_gbuf)};
+        const ShaderCode fs[9] = {GT3R_SHADER_CODE(model_frag_gbuf), GT3R_SHADER_CODE(model_frag_plain_gbuf),
+                                  GT3R_SHADER_CODE(model_frag_opaque_gbuf), GT3R_SHADER_CODE(model_frag_fast_gbuf),
+                                  GT3R_SHADER_CODE(model_frag_fast_opaque_gbuf), GT3R_SHADER_CODE(model_frag_fast_uvr_gbuf),
+                                  GT3R_SHADER_CODE(model_frag_fast_uvr_opaque_gbuf), GT3R_SHADER_CODE(model_frag_fx_gbuf),
+                                  GT3R_SHADER_CODE(model_frag_copy_gbuf)};
+        bool all = true;
+        for (int i = 0; i < 4; ++i) all = (gbuf_vs_[i] = create_shader(vs[i], true, 0, 3)) && all;
+        for (int i = 0; i < 9; ++i) all = (gbuf_fs_[i] = create_shader(fs[i], false, i >= 3 && i <= 6 ? 1 : 3, 2)) && all;
+        if (!all) {
+            LOG_WARN("3D renderer: no G-buffer shader variants; the lighting passes draw the scene again");
+            for (SDL_GPUShader*& s : gbuf_vs_) s = s ? (SDL_ReleaseGPUShader(device_, s), nullptr) : nullptr;
+            for (SDL_GPUShader*& s : gbuf_fs_) s = s ? (SDL_ReleaseGPUShader(device_, s), nullptr) : nullptr;
+        }
+    }
 
     stencil_ = stencil_supported_ = false;
     if (!gles_)
@@ -246,6 +277,12 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
                 depth_format_ = f;
                 break;
             }
+    gbuf_dn_format_ = SDL_GPUTextureSupportsFormat(device_, SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, SDL_GPU_TEXTURETYPE_2D,
+                                                   SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)
+                          ? SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM
+                          : SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    depth_sampleable_ = !gles_ && SDL_GPUTextureSupportsFormat(device_, depth_format_, SDL_GPU_TEXTURETYPE_2D,
+                                                               SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
     if (SDL_GPUTextureSupportsFormat(device_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
                                      SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER))
         accum_format_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -288,6 +325,10 @@ GpuContext::~GpuContext() {
         if (vs_copy_) SDL_ReleaseGPUShader(device_, vs_copy_);
         if (fs_copy_) SDL_ReleaseGPUShader(device_, fs_copy_);
         if (fs_half_) SDL_ReleaseGPUShader(device_, fs_half_);
+        for (SDL_GPUShader* s : gbuf_vs_)
+            if (s) SDL_ReleaseGPUShader(device_, s);
+        for (SDL_GPUShader* s : gbuf_fs_)
+            if (s) SDL_ReleaseGPUShader(device_, s);
         if (fs_) SDL_ReleaseGPUShader(device_, fs_);
         if (fs_plain_) SDL_ReleaseGPUShader(device_, fs_plain_);
         if (fs_opaque_) SDL_ReleaseGPUShader(device_, fs_opaque_);
@@ -594,6 +635,10 @@ bool GpuContext::cinema_supported() const {
 }
 
 void GpuContext::prepare_cinema() {
+    if (cinema_supported() && gbuffer_shaders() && !gbuf_warm_) {
+        gbuf_warm_ = true; // (the G-buffer pass's pipelines: warm_pipelines builds them too from now on)
+        if (warm_) warm_pipelines();
+    }
     if (cinema_ || !cinema_supported()) return;
     cinema_ = std::make_unique<CinemaPipelines>();
     cinema_stop_ = false;
@@ -1068,6 +1113,22 @@ void GpuContext::warm_pipelines() {
         dr.cull = CullMode::None, dr.depth_write = false, dr.depth_reset = true, dr.offscreen = 5;
         keys.push_back(dr);
     }
+    // The lighting passes were asked for (prepare_cinema) and the scene's pass has one sample: that pass draws with the
+    // G-buffer's targets (PipelineKey::gbuf, View3D::draw), every one of its keys with them, the G-buffer's own draws
+    // writing them. (Not the off-screen, the single-sample nor the depth of field's or post passes' keys: other passes.)
+    if (gbuf_warm_ && gbuffer_shaders() && samples_ == SDL_GPU_SAMPLECOUNT_1) {
+        const size_t n = keys.size();
+        for (size_t i = 0; i < n; ++i) {
+            PipelineKey k = keys[i];
+            if (k.single || k.offscreen || k.resample || k.post || k.accum || k.half_samples) continue;
+            k.gbuf = 1;
+            keys.push_back(k);
+            const bool writes = !k.depth_only && !k.depth_reset && !k.prepass && !k.alpha_fill && !k.alpha_zero && !k.env_refl &&
+                                !k.gs_filter && !k.lines && k.alpha != AlphaWrite::Only && !k.cover_alpha &&
+                                (k.blend == BlendMode::Opaque || k.blend == BlendMode::Alpha);
+            if (writes) k.gbuf = 2, keys.push_back(k);
+        }
+    }
     // Filter keys skipped on this device (stencil/spin_copy) and deduplicate before logging and warming.
     {
         std::unordered_set<u64> seen;
@@ -1118,13 +1179,13 @@ SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& key) {
     LOG_INFO("3D pipeline built on first use in %.0f ms: blend %d, cull %d, depth write %d, lines %d, coverage %d, "
              "alpha %d, spin copy %d, spin mask %d, depth only %d, depth reset %d, fx %d, plain %d, fast plain %d, fast uvr %d, "
              "no discard %d, post %d, env refl %d, gs filter %d, resample %d, single %d, clipped %d, depth bias %d, "
-             "half samples %d, prepass %d, transmission %d, stencil %d, cover %d, cover alpha %d, alpha fill %d, offscreen %d",
+             "half samples %d, prepass %d, transmission %d, stencil %d, cover %d, cover alpha %d, alpha fill %d, offscreen %d, gbuf %d",
              double(SDL_GetTicksNS() - t0) / 1e6, int(key.blend), int(key.cull), int(key.depth_write), int(key.lines),
              int(key.coverage), int(key.alpha), int(key.spin_copy), int(key.spin_mask), int(key.depth_only), int(key.depth_reset),
              int(key.fx), int(key.plain), int(key.fast_plain), int(key.fast_uvr), int(key.no_discard), int(key.post), int(key.env_refl),
              int(key.gs_filter), int(key.resample), int(key.single),
              int(key.clipped), int(key.depth_bias), int(key.half_samples), int(key.prepass), int(key.transmission),
-             int(key.stencil), int(key.cover), int(key.cover_alpha), int(key.alpha_fill), int(key.offscreen));
+             int(key.stencil), int(key.cover), int(key.cover_alpha), int(key.alpha_fill), int(key.offscreen), int(key.gbuf));
     std::lock_guard lock(pipelines_mutex_);
     auto [it, added] = pipelines_.emplace(packed, p); // failures too, so we don't retry every frame
     if (!added && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // the warm-up made it meanwhile
@@ -1309,6 +1370,31 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                            : key.plain && key.no_discard                                        ? fs_opaque_
                            : key.plain                                                          ? fs_plain_
                                                                                                 : fs_;
+    // The G-buffer's targets (PipelineKey::gbuf): written with the GBUF variants of the shaders chosen above, where they
+    // have them; left as they are by every other draw of that pass.
+    bool gbuf_write = false;
+    if (key.gbuf == 2 && gbuffer_shaders()) {
+        SDL_GPUShader* const v = info.vertex_shader;
+        SDL_GPUShader* const f = info.fragment_shader;
+        SDL_GPUShader* const gv = v == vs_ ? gbuf_vs_[0] : v == vs_fast_ ? gbuf_vs_[1] : v == vs_clipped_ ? gbuf_vs_[2]
+                                  : v == vs_copy_ ? gbuf_vs_[3] : nullptr;
+        SDL_GPUShader* const gf = f == fs_ ? gbuf_fs_[0] : f == fs_plain_ ? gbuf_fs_[1] : f == fs_opaque_ ? gbuf_fs_[2]
+                                  : f == fs_fast_plain_ ? gbuf_fs_[3] : f == fs_fast_opaque_ ? gbuf_fs_[4]
+                                  : f == fs_fast_uvr_ ? gbuf_fs_[5] : f == fs_fast_uvr_opaque_ ? gbuf_fs_[6]
+                                  : f == fs_fx_ ? gbuf_fs_[7] : f == fs_copy_ ? gbuf_fs_[8] : nullptr;
+        if (gv && gf) info.vertex_shader = gv, info.fragment_shader = gf, gbuf_write = true;
+    }
+    SDL_GPUColorTargetDescription targets[4] = {color};
+    if (key.gbuf) {
+        const SDL_GPUTextureFormat formats[3] = {gbuf_dn_format_, kGbufVmFormat, kGbufAlbFormat};
+        for (int i = 1; i < 4; ++i) {
+            targets[i].format = formats[i - 1];
+            targets[i].blend_state.enable_color_write_mask = true;
+            targets[i].blend_state.color_write_mask =
+                gbuf_write ? SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B | SDL_GPU_COLORCOMPONENT_A
+                           : 0;
+        }
+    }
     info.vertex_input_state.vertex_buffer_descriptions = &vb;
     info.vertex_input_state.num_vertex_buffers = 1;
     info.vertex_input_state.vertex_attributes = attrs;
@@ -1352,8 +1438,8 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     // reflections) pass on equal depth.
     info.depth_stencil_state.compare_op =
         key.depth_reset || key.alpha_fill ? SDL_GPU_COMPAREOP_ALWAYS : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-    info.target_info.color_target_descriptions = &color;
-    info.target_info.num_color_targets = 1;
+    info.target_info.color_target_descriptions = targets;
+    info.target_info.num_color_targets = key.gbuf ? 4 : 1;
     // (The reference: 1, or with cover 2 where the full bit is cleared or untouched and 3 where it is set; stencil 4's 2,
     // 5's 0.)
     if ((key.stencil || key.cover) && stencil_ && !key.single && !particles) {

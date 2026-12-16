@@ -164,6 +164,7 @@ struct CinemaPipelines {
     SDL_GPUShader* vs_aux_ = nullptr;
     SDL_GPUShader* fs_aux_ = nullptr;
     SDL_GPUShader* fs_aux_opaque_ = nullptr;
+    SDL_GPUShader* fs_aux_glass_ = nullptr; // cinema_aux.frag at outputs 1..3 (GBUF_SHIFT)
     SDL_GPUShader* vs_emissive_ = nullptr;
     SDL_GPUShader* fs_emissive_ = nullptr;
     SDL_GPUShader* vs_shadow_ = nullptr;
@@ -196,6 +197,13 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_aux_opaque_none_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_aux_opaque_front_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_emissive_ = nullptr;
+    // The scene's own pass writing the G-buffer (CinemaPass::begin_scene_gbuffer): the cars' glass at its end (the
+    // pass's four targets, its picture left as it is, its depth format), and the emissive pass against its depth (null:
+    // pipe_emissive_, the same depth format).
+    SDL_GPUGraphicsPipeline* pipe_gbuf_glass_back_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_gbuf_glass_none_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_gbuf_glass_front_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_emissive_scene_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_csm_back_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_csm_none_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_shadow_eval_ = nullptr;
@@ -254,6 +262,28 @@ public:
                 int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
                 std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x = 0, float jitter_y = 0);
 
+    // The scene's own pass writes the G-buffer this frame (View3D::draw: PipelineKey::gbuf): its three targets, made here at
+    // pw x ph (the next encode's size), the values each is cleared to, and what that pass's G-buffer draws need as
+    // encode_aux has it (the previous frame's view-projection without the jitter, whether it serves, the jitter and the
+    // picture's size). The next encode then draws no aux pass and reads `scene_depth` (the scene's own, one sample) as the
+    // depth. False (and nothing changed): the pass draws as before, and encode its own aux pass.
+    struct SceneGbuffer {
+        SDL_GPUTexture* targets[3] = {};
+        float clear[3][4] = {};
+        Mat4 prev_vp;
+        bool has_prev = false;
+        float jitter_uv[2] = {};
+        float inv_res[2] = {};
+        Vec3 view_up{0.0f, 1.0f, 0.0f};
+        bool wet_road = false;
+    };
+    bool begin_scene_gbuffer(int pw, int ph, const Mat4& view, const Mat4& proj, const Vec3& eye, const DrawOptions& opt,
+                             float jitter_x, float jitter_y, SDL_GPUTexture* scene_depth, SceneGbuffer& out);
+    // The cars' glass into the G-buffer and the depth, at the end of the scene's own pass `pass` (begin_scene_gbuffer's):
+    // what encode_aux draws of it, the glass a surface the lighting passes see.
+    void encode_scene_glass(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj,
+                            const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt);
+
     void reset_history() {
         taa_valid_ = false;
         has_prev_ = false;
@@ -272,6 +302,10 @@ private:
 
     void encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
                     std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp, const Mat4& prev_vp);
+    // encode_aux's draws into `pass` (all of them, or the cars' glass alone with the scene pass's pipelines).
+    void draw_aux_items(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                        std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp, const Mat4& prev_vp,
+                        bool glass_only);
     void encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_target, const Mat4& view, const Mat4& proj,
                          const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt);
     void encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Vec3& eye, const Vec3& sun_dir,
@@ -344,6 +378,13 @@ private:
     SDL_GPUTexture* aux_vm_ = nullptr;    // RGBA16F: velocity.xy + roughness + mat_class
     SDL_GPUTexture* aux_alb_ = nullptr;   // RGBA8: surface albedo + metallic/road mask
     SDL_GPUTexture* aux_depth_ = nullptr;  // D32F, one sample per pixel, reversed Z
+    // begin_scene_gbuffer's frame: the scene's pass writes the G-buffer, its depth stands for aux_depth_ (scene_depth_);
+    // depth_src_: the depth this encode reads, one or the other.
+    bool scene_gbuf_ = false;
+    SDL_GPUTexture* scene_depth_ = nullptr;
+    SDL_GPUTexture* depth_src_ = nullptr;
+    bool scene_has_prev_ = false;
+    Mat4 scene_prev_vp_;
     SDL_GPUTexture* half_dn_ = nullptr;    // half-res RGBA16F: view_normal.xyz + linear_depth
     SDL_GPUTexture* half_depth_ = nullptr; // half-res R32F: linear depth (16 bits would band)
     SDL_GPUTexture* half_vel_ = nullptr;   // half-res RG16F: each 2x2's longest motion, the cars' capped
