@@ -22,15 +22,19 @@ struct DrawItem;
 
 namespace gt3r::race {
 
-// [video] lighting_shading = original | hdr | full and tire_spray = original | volumetric (both default original).
-// HDR & bloom: tier1. Full: tiers 1 to 3 (with the motion blur). Volumetric: tier4.
+// [video] lighting_shading = original | hdr | full, ray_tracing = off | shadows | standard | full, and
+// tire_spray = original | volumetric (all default off/original).
+// HDR & bloom: tier1. Full: tiers 1 to 3 (with the motion blur). Ray tracing: compute BVH passes on top of Full.
+// Volumetric: tier4.
 struct RenderingPasses {
     enum class Lighting { Original, Hdr, Full } lighting = Lighting::Original;
+    enum class RayTracing { Off, Shadows, Standard, Full } ray_tracing = RayTracing::Off;
     bool volumetric_spray = false;
 
     static RenderingPasses load(const IniDocument& config);
     bool hdr() const { return lighting != Lighting::Original; }
     bool full() const { return lighting == Lighting::Full; }
+    int rt_mode() const { return full() ? int(ray_tracing) : 0; }
     bool any() const { return hdr() || volumetric_spray; }
     // The tiers (and the motion blur) on `c`; its other fields are left as they are.
     void apply(render::CinemaOptions& c) const;
