@@ -175,6 +175,7 @@ struct CinemaPipelines {
     SDL_GPUShader* fs_shadow_ = nullptr;
     SDL_GPUShader* fs_shadow_eval_ = nullptr;
     SDL_GPUShader* fs_lighting_ = nullptr;
+    SDL_GPUShader* fs_lighting_nort_ = nullptr; // (cinema_lighting.frag's NO_RT build)
     SDL_GPUShader* fs_ssgi_ = nullptr;
     SDL_GPUShader* fs_gtao_ = nullptr;
     SDL_GPUShader* fs_veil_ = nullptr;
@@ -214,6 +215,7 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_csm_none_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_shadow_eval_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_lighting_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_lighting_nort_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_ssgi_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_gtao_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_veil_ = nullptr;
