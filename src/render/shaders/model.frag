@@ -2,16 +2,38 @@
 // Model fragment shader. SDL_GPU binding rules for SPIR-V fragment shaders:
 // sampled textures in set 2, uniform buffers in set 3.
 
+layout(set = 2, binding = 0) uniform sampler2D u_tex;
+
+// Alpha-to-coverage's alpha (PipelineKey::alpha_coverage) about the test's threshold `ref`. Where the texture is drawn at
+// its size or larger, a ramp half the alpha's range wide about the threshold (a soft fringe of about half a texel, however
+// enlarged), its foot over half the threshold (a texture's clear texels, a little alpha kept, cover nothing: its polygon
+// unseen). Further off,
+// where a level of the mipmaps spreads a texel over the pixel: with 4 samples or more (`samples`) the alpha's whole range,
+// none at 0, half at the threshold, all at 1 (a distant fence part covered, as thick as the photo mode's); with 2, a ramp
+// a pixel wide 0.1 over the threshold (the pixels whole or empty but along the outline: part covering most pixels
+// shimmered with two samples; the higher threshold a distant fence thinner, its wires' cores).
+float coverage_alpha(float a, float ref, vec2 uv, float samples) {
+    vec2 size = vec2(textureSize(u_tex, 0));
+    vec2 dx = dFdx(uv) * size, dy = dFdy(uv) * size;
+    float level = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8));
+    float r = clamp(ref, 0.01, 0.99), fw = max(fwidth(a), 1e-4);
+    float ramp = max(fw, min(0.5, min(r, 2.0 * (1.0 - r))));
+    float near = clamp((a - r) / ramp + 0.5, 0.0, 1.0);
+    float far = samples > 3.5 ? (a < r ? 0.5 * a / r : 0.5 + 0.5 * (a - r) / (1.0 - r))
+                              : clamp((a - min(r + 0.1, 0.99)) / fw + 0.5, 0.0, 1.0);
+    return mix(near, far, clamp(level, 0.0, 1.0));
+}
+
 #ifdef FAST
 layout(location = 1) in vec2 v_uv;
 layout(location = 2) in vec4 v_color_in;
 layout(location = 4) in vec3 v_lit_w;
 layout(location = 5) in vec2 v_fog_w;
 
-layout(set = 2, binding = 0) uniform sampler2D u_tex;
 
 layout(set = 3, binding = 0) uniform FastFragmentUniforms {
-    vec4 params;    // x: alpha test ref (<0 = off, >= 2: inverted, ref + 2), y: unlit, z: guard_band
+    vec4 params;    // x: alpha test ref (<0 = off, >= 2: inverted, ref + 2, >= 4: alpha-to-coverage, ref + 4), y: unlit, z: guard_band,
+                    // w: with alpha-to-coverage, the view's samples
     vec4 fog_color; // rgb: fog colour * 255, w: 1 = fog enabled
     vec4 picture;   // x: (1 + picture_x) / 255, y: picture_y, z: sampler anisotropy (FAST_UVR)
 #ifdef FAST_UVR
@@ -46,6 +68,7 @@ vec2 region_uv_fast(vec2 uv, vec2 duv_dx, vec2 duv_dy) {
 }
 #endif
 
+
 void main() {
 #ifndef NO_DISCARD
     if (v_fog_w.y > 0.0) discard;
@@ -60,7 +83,8 @@ void main() {
 #endif
     float a = t.a * vc.a;
 #ifndef NO_DISCARD
-    if (u.params.x >= 0.0 && (u.params.x < 2.0 ? a <= u.params.x : a > u.params.x - 2.0)) discard;
+    if (u.params.x >= 4.0) a = coverage_alpha(a, u.params.x - 4.0, v_uv, u.params.w); // (a uniform's branch: its derivatives sound)
+    else if (u.params.x >= 0.0 && (u.params.x < 2.0 ? a <= u.params.x : a > u.params.x - 2.0)) discard;
 #endif
     vec3 c = floor(t.rgb * 255.0 + 0.05) * vc.rgb;
     if (u.params.y < 0.5) c *= (v_lit_w * inv_w);
@@ -91,7 +115,6 @@ layout(location = 6) flat in int v_copy; // the copy (model.vert's instance)
 vec3 v_lit;
 float v_fog;
 
-layout(set = 2, binding = 0) uniform sampler2D u_tex;
 layout(set = 2, binding = 1) uniform samplerCube u_env; // car reflections (env_ground.w = 1: valid)
 layout(set = 2, binding = 2) uniform sampler2D u_sphere; // car reflections, eye-space sphere map (env_ground.w = 3)
 
@@ -162,6 +185,9 @@ layout(set = 3, binding = 0) uniform FragmentUniforms {
     // The RESAMPLE variant: y, w the off-screen particles' outlines (dof_sample).
     vec4 picture;
 } u;
+
+// A pixel the fade's dither drops (main: faded_out()), for shade's alpha-to-coverage.
+bool g_faded = false;
 
 // The texture coordinates kept inside the primitive's region of its texture (u.uv_region), in from
 // interior edges by as far as the filter reaches along each axis: filtering never takes in a
@@ -518,7 +544,12 @@ void shade() {
 #ifndef NO_DISCARD
     // Alpha test: discard alpha <= x; x >= 2: the inverse (keep only alpha <= x - 2), the
     // second half of a GS AFAIL = RGB_ONLY primitive.
-    if (u.params.x >= 0.0 && (u.params.x < 2.0 ? c.a <= u.params.x : c.a > u.params.x - 2.0)) discard;
+    // params.x >= 4: alpha-to-coverage (PipelineKey::alpha_coverage), ref + 4 with 2 samples, ref + 8 with 4 or more; a
+    // pixel the fade's dither drops (g_faded) covers nothing, rather than discarded (the derivatives sound).
+    if (u.params.x >= 4.0) {
+        float samples = u.params.x >= 8.0 ? 4.0 : 2.0;
+        c.a = g_faded ? 0.0 : coverage_alpha(c.a, u.params.x - 2.0 * samples, v_uv, samples);
+    } else if (u.params.x >= 0.0 && (u.params.x < 2.0 ? c.a <= u.params.x : c.a > u.params.x - 2.0)) discard;
 #endif
 #ifdef PLAIN
     if (u.params.y < 0.5) c.rgb *= v_lit; // GT3's VU lighting, as below
@@ -724,7 +755,8 @@ void main() {
     gl_SampleMask[0] = int(u.wheel_blur.w + 0.5);
 #endif
 #ifndef NO_DISCARD
-    if (v_fog_w.y > 0.0 || faded_out()) discard;
+    g_faded = faded_out();
+    if (v_fog_w.y > 0.0 || (g_faded && u.params.x < 4.0)) discard;
 #endif
     v_color = u.output_mode.y > 0.5 ? v_color_in * gl_FragCoord.w : v_color_in;
     v_lit = v_lit_w * gl_FragCoord.w;

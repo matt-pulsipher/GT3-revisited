@@ -2778,6 +2778,19 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                     key.env_refl = true;
             }
         }
+        // Alpha-to-coverage for the item's cut-outs (DrawItem::alpha_coverage): with MSAA, opaque, a whole pass or a split
+        // one's passing half (1: GS AFAIL RGB_ONLY's failing half 2 stays a blend), not an accumulation's render (its
+        // renders smooth the edges themselves). A frame alpha written takes the covered alpha. On the fast path, or the
+        // plain one's slow draws (a node fading in or out of a visibility list, its dither then no coverage, a tint):
+        // the same look either way, no step as a fade ends.
+        const bool slow_plain = key.plain && !key.fast_plain && !key.clipped && !key.fx && !key.gs_filter && !key.spin_copy &&
+                                !key.half_samples && !key.depth_only && !key.depth_reset && !hdr_active_ && !opt.quantize_rgb5 &&
+                                !v.item->wheel_blur && !(opt.clear[3] < 1.0f && !cover_fa) &&
+                                (p.flags & (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll)) !=
+                                    (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll);
+        key.alpha_coverage = v.item->alpha_coverage && (key.fast_plain || slow_plain) && alpha_test_active && !blended_p && half <= 1 &&
+                             key.alpha != AlphaWrite::Only && !key.accum &&
+                             ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
         if (!bind(key)) return;
         use_mesh(v, false);
         // Zero-sampler, zero-UBO fast path (no_color_frag / alpha_zero_frag): skips all uniform/sampler work.
@@ -2896,6 +2909,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                             : blended_p        ? opt.blend_alpha_ref
                                                : opt.alpha_ref;
             if (half == 2 && ffu.params[0] >= 0) ffu.params[0] += 2.0f;
+            if (key.alpha_coverage && ffu.params[0] >= 0) // (model.frag: no discard, the coverage by the alpha and the view's samples)
+                ffu.params[0] += 4.0f, ffu.params[3] = float(1 << int(ctx_.sample_count()));
             ffu.params[1] = (unlit_p || vertex_env_p) ? 1.0f : 0.0f;
             ffu.params[2] = guard ? 1.0f : 0.0f;
             const bool fog_on = opt.fog && !background && !v.item->helper && !v.item->no_fog;
@@ -2967,6 +2982,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             fu.params[0] = v.item->wheel_blur_alpha_ref;
         if (half == 2 && fu.params[0] >= 0) fu.params[0] += 2.0f; // keep only the failing fragments
         if (half == 6) fu.params[0] = std::max(fu.params[0], 254.5f / 255.0f); // only the fragments at full alpha
+        if (key.alpha_coverage && fu.params[0] >= 0 && fu.params[0] < 2) // (model.frag: no discard, ref + 4 / + 8 by the samples)
+            fu.params[0] += ctx_.sample_count() >= SDL_GPU_SAMPLECOUNT_4 ? 8.0f : 4.0f;
         fu.params[1] = (p.flags & scene::kUnlit) ? 1.0f : 0.0f;
         // kAdditive | kEnvironmentMap: car reflection pass when kUnlit is set or nothing is
         // bound (the PS2 binds the env map at run time; a bound texture only supplies the
