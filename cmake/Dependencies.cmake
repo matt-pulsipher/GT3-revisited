@@ -106,9 +106,10 @@ if(GT3R_DLSS)
     SOURCE_SUBDIR none) # (headers and DLLs only: nothing to build)
   FetchContent_MakeAvailable(streamline)
   set(GT3R_STREAMLINE_INCLUDE_DIR ${streamline_SOURCE_DIR}/include)
-  # The loader, its common plugin, the DLSS plugin and NVIDIA's DLSS, with their licenses.
+  # The loader, its common plugin, the DLSS plugin and NVIDIA's DLSS; frame generation's and Reflex's; their licenses.
   set(GT3R_DLSS_FILES)
-  foreach(f sl.interposer.dll sl.common.dll sl.dlss.dll nvngx_dlss.dll nvngx_dlss.license.txt)
+  foreach(f sl.interposer.dll sl.common.dll sl.dlss.dll nvngx_dlss.dll nvngx_dlss.license.txt
+                 sl.dlss_g.dll nvngx_dlssg.dll sl.reflex.dll sl.pcl.dll NvLowLatencyVk.dll reflex.license.txt)
     if(NOT EXISTS ${streamline_SOURCE_DIR}/bin/x64/${f})
       message(FATAL_ERROR "GT3R_DLSS: ${streamline_SOURCE_DIR}/bin/x64/${f} is missing")
     endif()

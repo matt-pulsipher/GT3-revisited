@@ -1,4 +1,5 @@
 #include "render/dlss.h"
+#include "render/frame_gen.h"
 
 #include "base/log.h"
 
@@ -18,6 +19,9 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #include <sl.h>
 #include <sl_dlss.h>
+#include <sl_dlss_g.h>
+#include <sl_pcl.h>
+#include <sl_reflex.h>
 #include <sl_helpers_vk.h>
 #pragma GCC diagnostic pop
 
@@ -38,6 +42,7 @@ void* SDL_GT3R_GetGPUVulkanCommandBuffer(SDL_GPUCommandBuffer* command_buffer);
 bool SDL_GT3R_BeginGPUVulkanTextureAccess(SDL_GPUCommandBuffer* command_buffer, SDL_GPUTexture* texture, bool write,
                                           SDL_GT3R_GPUVulkanImage* image);
 void SDL_GT3R_EndGPUVulkanTextureAccess(SDL_GPUCommandBuffer* command_buffer, SDL_GPUTexture* texture, bool write);
+bool SDL_GT3R_GetGPUVulkanTexture(SDL_GPUDevice* device, SDL_GPUTexture* texture, SDL_GT3R_GPUVulkanImage* image);
 }
 #endif
 
@@ -135,6 +140,13 @@ struct Streamline {
     PFun_slGetFeatureFunction* feature_function = nullptr;
     PFun_slDLSSGetOptimalSettings* optimal_settings = nullptr;
     PFun_slDLSSSetOptions* set_options = nullptr;
+    // Frame generation, Reflex and its latency markers (PC Latency).
+    PFun_slDLSSGSetOptions* fg_set_options = nullptr;
+    PFun_slDLSSGGetState* fg_get_state = nullptr;
+    PFun_slReflexSetOptions* reflex_set_options = nullptr;
+    PFun_slReflexSleep* reflex_sleep = nullptr;
+    PFun_slReflexGetState* reflex_get_state = nullptr;
+    PFun_slPCLSetMarker* pcl_marker = nullptr;
 };
 
 struct State {
@@ -150,6 +162,20 @@ struct State {
     uint32_t frame = 0;
     sl::DLSSMode mode = sl::DLSSMode::eOff;
     int out_w = 0, out_h = 0;
+    // The frame (frame_gen::begin_frame): one token for DLSS, the markers and the presentation.
+    sl::FrameToken* token = nullptr;
+    bool frame_begun = false;
+    uint32_t token_index = 0;
+    uint32_t evaluated = UINT32_MAX; // the token's index DLSS last ran with (its constants and tags set)
+    // Frame generation.
+    bool fg_ready = false, reflex_ready = false, pcl_ready = false;
+    std::string fg_reason = "NVIDIA frame generation needs NVIDIA DLSS.";
+    bool fg_wanted = false, fg_on = false;
+    // The stats' period (frame_gen::stats).
+    uint64_t period_start = 0;
+    uint32_t period_rendered = 0, period_shown = 0, period_fg = 0;
+    frame_gen::Stats last_stats;
+    bool have_stats = false;
 };
 
 State& state() {
@@ -229,7 +255,9 @@ bool start() {
 
     const std::wstring plugins = widen(dir);
     const wchar_t* paths[] = {plugins.c_str()};
-    const sl::Feature features[] = {sl::kFeatureDLSS};
+    // DLSS, and frame generation with Reflex and its markers where their plugins are there (a GPU without them is told
+    // so after the device is made).
+    const sl::Feature features[] = {sl::kFeatureDLSS, sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
     sl::Preferences pref;
     pref.showConsole = false;
     pref.logLevel = verbose_log() ? sl::LogLevel::eVerbose : sl::LogLevel::eDefault;
@@ -242,7 +270,7 @@ bool start() {
     // downloaded over the air: the DLL next to the game is the one that runs.
     pref.flags = sl::PreferenceFlags::eDisableCLStateTracking | sl::PreferenceFlags::eUseFrameBasedResourceTagging;
     pref.featuresToLoad = features;
-    pref.numFeaturesToLoad = 1;
+    pref.numFeaturesToLoad = 4;
     pref.engine = sl::EngineType::eCustom;
     pref.engineVersion = "GT3R";
     pref.projectId = kProjectId;
@@ -330,6 +358,45 @@ void device_created(SDL_GPUDevice* device) {
     s.device = device;
     s.reason.clear();
     LOG_INFO("DLSS: ready, %s", s.version.c_str());
+
+    // Reflex and its markers, then frame generation (GeForce RTX 40 and later), which needs them.
+    if (s.sl.is_supported(sl::kFeatureReflex, adapter) == sl::Result::eOk &&
+        s.sl.feature_function(sl::kFeatureReflex, "slReflexSetOptions", f) == sl::Result::eOk && f) {
+        s.sl.reflex_set_options = reinterpret_cast<PFun_slReflexSetOptions*>(f);
+        if (s.sl.feature_function(sl::kFeatureReflex, "slReflexSleep", f) == sl::Result::eOk && f)
+            s.sl.reflex_sleep = reinterpret_cast<PFun_slReflexSleep*>(f);
+        if (s.sl.feature_function(sl::kFeatureReflex, "slReflexGetState", f) == sl::Result::eOk && f)
+            s.sl.reflex_get_state = reinterpret_cast<PFun_slReflexGetState*>(f);
+        s.reflex_ready = s.sl.reflex_sleep && s.sl.reflex_get_state;
+    }
+    if (s.sl.is_supported(sl::kFeaturePCL, adapter) == sl::Result::eOk &&
+        s.sl.feature_function(sl::kFeaturePCL, "slPCLSetMarker", f) == sl::Result::eOk && f) {
+        s.sl.pcl_marker = reinterpret_cast<PFun_slPCLSetMarker*>(f);
+        s.pcl_ready = true;
+    }
+    r = s.sl.is_supported(sl::kFeatureDLSS_G, adapter);
+    if (r != sl::Result::eOk) {
+        s.fg_reason = r == sl::Result::eErrorOSDisabledHWS
+                          ? "NVIDIA frame generation needs Windows' hardware-accelerated GPU scheduling."
+                      : r == sl::Result::eErrorDriverOutOfDate ? "NVIDIA frame generation needs a newer NVIDIA graphics driver."
+                                                               : "NVIDIA frame generation needs a GeForce RTX 40 series card or later.";
+        LOG_INFO("DLSS: no frame generation on this GPU (%d)", int(r));
+    } else if (!s.reflex_ready || !s.pcl_ready) {
+        s.fg_reason = "NVIDIA frame generation needs NVIDIA Reflex (sl.reflex.dll, sl.pcl.dll, NvLowLatencyVk.dll).";
+        LOG_INFO("DLSS: no frame generation without Reflex");
+    } else if (s.sl.feature_function(sl::kFeatureDLSS_G, "slDLSSGSetOptions", f) == sl::Result::eOk && f) {
+        s.sl.fg_set_options = reinterpret_cast<PFun_slDLSSGSetOptions*>(f);
+        if (s.sl.feature_function(sl::kFeatureDLSS_G, "slDLSSGGetState", f) == sl::Result::eOk && f)
+            s.sl.fg_get_state = reinterpret_cast<PFun_slDLSSGGetState*>(f);
+        s.fg_ready = s.sl.fg_get_state != nullptr;
+        if (s.fg_ready) {
+            s.fg_reason.clear();
+            sl::FeatureVersion g;
+            if (s.sl.feature_version(sl::kFeatureDLSS_G, g) == sl::Result::eOk)
+                LOG_INFO("DLSS: frame generation ready, DLSS-G %s", g.versionNGX.toStr().c_str());
+        }
+    }
+    if (!s.fg_ready && s.fg_reason.empty()) s.fg_reason = "NVIDIA frame generation did not start.";
 }
 
 namespace {
@@ -486,15 +553,23 @@ bool evaluate(SDL_GPUCommandBuffer* cmd, const Input& in, SDL_GPUTexture* out) {
         const sl::DLSSPreset preset = sl::DLSSPreset(*p - 'A' + 1);
         o.dlaaPreset = o.qualityPreset = o.balancedPreset = o.performancePreset = o.ultraPerformancePreset = preset;
     }
-    if (s.sl.set_options(viewport, o) != sl::Result::eOk) return false;
+    if (const sl::Result r = s.sl.set_options(viewport, o); r != sl::Result::eOk) {
+        if (!s.warned) LOG_WARN("DLSS: its options were refused (%d)", int(r));
+        s.warned = true;
+        return false;
+    }
     if (o.mode != s.mode || in.out_w != s.out_w || in.out_h != s.out_h) {
         LOG_INFO("DLSS: mode %d, %dx%d -> %dx%d", int(o.mode), in.in_w, in.in_h, in.out_w, in.out_h);
         s.mode = o.mode, s.out_w = in.out_w, s.out_h = in.out_h;
     }
 
-    sl::FrameToken* token = nullptr;
-    const uint32_t index = s.frame++;
-    if (s.sl.frame_token(token, &index) != sl::Result::eOk || !token) return false;
+    // The frame's token (frame_gen::begin_frame), or one of DLSS's own where the game does not mark its frames.
+    sl::FrameToken* token = s.frame_begun ? s.token : nullptr;
+    uint32_t index = s.token_index;
+    if (!token) {
+        index = s.frame++;
+        if (s.sl.frame_token(token, &index) != sl::Result::eOk || !token) return false;
+    }
 
     sl::Constants c;
     c.cameraViewToClip = sl_matrix(in.proj);
@@ -524,7 +599,14 @@ bool evaluate(SDL_GPUCommandBuffer* cmd, const Input& in, SDL_GPUTexture* out) {
     c.orthographicProjection = sl::Boolean::eFalse;
     c.motionVectorsDilated = sl::Boolean::eFalse;
     c.motionVectorsJittered = sl::Boolean::eFalse;
-    if (s.sl.set_constants(c, *token, viewport) != sl::Result::eOk) return false;
+    if (s.evaluated != index) {
+        if (const sl::Result r = s.sl.set_constants(c, *token, viewport); r != sl::Result::eOk) {
+            if (!s.warned) LOG_WARN("DLSS: the camera was refused (%d)", int(r));
+            s.warned = true;
+            return false;
+        }
+    }
+    s.evaluated = index;
 
     // The textures out of SDL's layouts for the evaluation, and back after it (SDL's barriers both ways).
     SDL_GT3R_GPUVulkanImage im[4];
@@ -563,3 +645,188 @@ bool evaluate(SDL_GPUCommandBuffer* cmd, const Input& in, SDL_GPUTexture* out) {
 #endif
 
 } // namespace gt3r::render::dlss
+
+namespace gt3r::render::frame_gen {
+
+namespace {
+bool g_wanted = false; // the player's choice (set_wanted)
+} // namespace
+
+void set_wanted(bool on) { g_wanted = on; }
+bool wanted() { return g_wanted; }
+
+#if !GT3R_DLSS
+
+bool available() { return false; }
+const char* unavailable_reason() { return "This build of the game has no NVIDIA DLSS."; }
+const char* unavailable_tag() { return "not in this build"; }
+void begin_frame() {}
+void marker(Marker) {}
+void present(SDL_GPUTexture*, SDL_GPUTexture*, int, int, const SDL_Rect*) {}
+bool stats(Stats&) { return false; }
+
+#else
+
+bool available() { return dlss::state().ready && dlss::state().fg_ready; }
+
+const char* unavailable_reason() {
+    const dlss::State& s = dlss::state();
+    if (!s.ready) return s.reason.c_str();
+    return s.fg_ready ? "" : s.fg_reason.c_str();
+}
+
+const char* unavailable_tag() {
+    const dlss::State& s = dlss::state();
+    if (!s.ready) return dlss::unavailable_tag();
+    if (s.fg_ready) return "";
+    if (s.fg_reason.find("RTX 40") != std::string::npos) return "needs an RTX 40 or later";
+    if (s.fg_reason.find("scheduling") != std::string::npos) return "needs GPU scheduling on";
+    if (s.fg_reason.find("driver") != std::string::npos) return "needs a newer driver";
+    if (s.fg_reason.find("Reflex") != std::string::npos) return "Reflex files missing";
+    return "unavailable";
+}
+
+namespace {
+
+sl::PCLMarker pcl(Marker m) {
+    switch (m) {
+    case Marker::SimulationEnd: return sl::PCLMarker::eSimulationEnd;
+    case Marker::RenderSubmitStart: return sl::PCLMarker::eRenderSubmitStart;
+    case Marker::RenderSubmitEnd: return sl::PCLMarker::eRenderSubmitEnd;
+    case Marker::PresentStart: return sl::PCLMarker::ePresentStart;
+    case Marker::PresentEnd: return sl::PCLMarker::ePresentEnd;
+    }
+    return sl::PCLMarker::eSimulationEnd;
+}
+
+// GT3R_DLSS_STATS=1: frame_gen::stats logged each period.
+bool log_stats() {
+    const char* v = SDL_getenv("GT3R_DLSS_STATS");
+    return v && *v == '1';
+}
+
+// After each presentation: the pictures shown (Streamline's count while it generates), and every two seconds the
+// period's rates and Reflex's latency.
+void count_presentation(dlss::State& s) {
+    const uint64_t now = SDL_GetTicksNS();
+    if (!s.period_start) s.period_start = now;
+    ++s.period_rendered;
+    uint32_t shown = 1;
+    if (s.fg_on) {
+        sl::DLSSGState st;
+        if (s.sl.fg_get_state(sl::ViewportHandle(0), st, nullptr) == sl::Result::eOk) {
+            shown = st.numFramesActuallyPresented;
+            if (st.status != sl::DLSSGStatus::eOk) {
+                static uint32_t warned = 0;
+                if (uint32_t(st.status) != warned) LOG_WARN("DLSS: frame generation's status %u", uint32_t(st.status));
+                warned = uint32_t(st.status);
+            }
+        }
+        ++s.period_fg;
+    }
+    s.period_shown += shown;
+    const double seconds = double(now - s.period_start) / 1e9;
+    if (seconds < 2.0) return;
+    frame_gen::Stats st;
+    st.shown_per_second = s.period_shown / seconds;
+    st.rendered_per_second = s.period_rendered / seconds;
+    st.on = s.period_fg * 2 > s.period_rendered;
+    sl::ReflexState rs;
+    double sum = 0;
+    int n = 0;
+    if (s.reflex_ready && s.sl.reflex_get_state(rs) == sl::Result::eOk && rs.latencyReportAvailable)
+        for (const sl::ReflexReport& r : rs.frameReport)
+            if (r.simStartTime && r.gpuRenderEndTime > r.simStartTime) sum += double(r.gpuRenderEndTime - r.simStartTime) / 1e3, ++n;
+    st.latency_ms = n ? sum / n : 0.0;
+    s.last_stats = st, s.have_stats = true;
+    if (log_stats())
+        LOG_INFO("DLSS: %.1f pictures a second shown, %.1f rendered, frame generation %s, latency %.2f ms (Reflex, %d frames)",
+                 st.shown_per_second, st.rendered_per_second, st.on ? "on" : "off", st.latency_ms, n);
+    s.period_start = now, s.period_rendered = s.period_shown = s.period_fg = 0;
+}
+
+void set_frame_gen(dlss::State& s, bool on) {
+    if (on == s.fg_on) return;
+    sl::DLSSGOptions o;
+    o.mode = on ? sl::DLSSGMode::eOn : sl::DLSSGMode::eOff;
+    o.numFramesToGenerate = 1;
+    if (s.sl.fg_set_options(sl::ViewportHandle(0), o) != sl::Result::eOk) {
+        LOG_WARN("DLSS: frame generation would not turn %s", on ? "on" : "off");
+        return;
+    }
+    // Reflex's low latency goes with frame generation (Streamline needs it); its sleep and markers run always.
+    sl::ReflexOptions ro;
+    ro.mode = on ? sl::ReflexMode::eLowLatency : sl::ReflexMode::eOff;
+    s.sl.reflex_set_options(ro);
+    if (!on) {
+        // No inputs left behind for a presentation without them.
+        const sl::Extent none{};
+        const sl::ResourceTag tags[3] = {
+            sl::ResourceTag(nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &none),
+            sl::ResourceTag(nullptr, sl::kBufferTypeUIColorAndAlpha, sl::ResourceLifecycle::eValidUntilPresent, &none),
+            sl::ResourceTag(nullptr, sl::kBufferTypeBackbuffer, sl::ResourceLifecycle::eValidUntilPresent, &none)};
+        if (s.token) s.sl.set_tags(*s.token, sl::ViewportHandle(0), tags, 3, nullptr);
+    }
+    s.fg_on = on;
+    LOG_INFO("DLSS: frame generation %s", on ? "on" : "off");
+}
+
+} // namespace
+
+void begin_frame() {
+    dlss::State& s = dlss::state();
+    s.frame_begun = false;
+    if (!s.ready) return;
+    uint32_t index = s.frame++;
+    if (s.sl.frame_token(s.token, &index) != sl::Result::eOk || !s.token) return;
+    s.token_index = index;
+    s.frame_begun = true;
+    if (s.reflex_ready) s.sl.reflex_sleep(*s.token);
+    if (s.pcl_ready) s.sl.pcl_marker(sl::PCLMarker::eSimulationStart, *s.token);
+}
+
+void marker(Marker m) {
+    dlss::State& s = dlss::state();
+    if (!s.frame_begun) return;
+    if (s.pcl_ready) s.sl.pcl_marker(pcl(m), *s.token);
+    if (m == Marker::PresentEnd) {
+        count_presentation(s);
+        s.frame_begun = false;
+    }
+}
+
+void present(SDL_GPUTexture* hudless, SDL_GPUTexture* ui, int w, int h, const SDL_Rect* scene) {
+    dlss::State& s = dlss::state();
+    if (!s.fg_ready || !s.frame_begun) return;
+    // Generated only from a frame whose race picture DLSS has just made (its depth, motion and camera are this frame's).
+    const bool on = g_wanted && scene && s.evaluated == s.token_index && hudless && ui;
+    if (on != s.fg_on && SDL_getenv("GT3R_DLSS_LOG")) LOG_INFO("DLSS: frame %u: scene %d, DLSS this frame %d", s.token_index, scene ? 1 : 0, s.evaluated == s.token_index ? 1 : 0);
+    set_frame_gen(s, on);
+    if (!on) return;
+    SDL_GT3R_GPUVulkanImage hi, ui_image;
+    if (!SDL_GT3R_GetGPUVulkanTexture(s.device, hudless, &hi) || !SDL_GT3R_GetGPUVulkanTexture(s.device, ui, &ui_image)) return;
+    sl::Resource hr = dlss::sl_resource(hi), ur = dlss::sl_resource(ui_image);
+    const sl::Extent area{uint32_t(scene->y), uint32_t(scene->x), uint32_t(scene->w), uint32_t(scene->h)};
+    (void)w, (void)h;
+    const sl::ResourceTag tags[3] = {
+        sl::ResourceTag(&hr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &area),
+        sl::ResourceTag(&ur, sl::kBufferTypeUIColorAndAlpha, sl::ResourceLifecycle::eValidUntilPresent, &area),
+        sl::ResourceTag(nullptr, sl::kBufferTypeBackbuffer, sl::ResourceLifecycle::eValidUntilPresent, &area)};
+    const sl::Result r = s.sl.set_tags(*s.token, sl::ViewportHandle(0), tags, 3, nullptr);
+    if (r != sl::Result::eOk) {
+        static bool warned = false;
+        if (!warned) LOG_WARN("DLSS: frame generation's inputs were refused (%d)", int(r));
+        warned = true;
+    }
+}
+
+bool stats(Stats& out) {
+    const dlss::State& s = dlss::state();
+    if (!s.have_stats) return false;
+    out = s.last_stats;
+    return true;
+}
+
+#endif
+
+} // namespace gt3r::render::frame_gen

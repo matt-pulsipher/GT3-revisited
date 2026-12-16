@@ -6,13 +6,15 @@ upscaling (`cinema_taa.frag`, `CinemaPass::encode_upscale`), on NVIDIA RTX graph
 build, and a `GT3R_DLSS` build whose player keeps the built-in upscaler, draws the same picture as
 before, bit for bit (see [Checks](#checks)).
 
-DLSS goes through NVIDIA Streamline (MIT), which loads NVIDIA's `nvngx_dlss.dll`.
+DLSS goes through NVIDIA Streamline (MIT), which loads NVIDIA's `nvngx_dlss.dll`. GT4 Revisited also has NVIDIA
+DLSS Frame Generation (DLSS 3) with NVIDIA Reflex ([Frame generation](#frame-generation)).
 
 ## Settings
 
 | `config.ini [video]` | Default | Effect |
 |---|---|---|
 | `upscaler` | `temporal` | `temporal`: the game's own temporal anti-aliasing and upscaling. `dlss`: NVIDIA DLSS in their place where it can run (otherwise the game's own). `dlaa`: DLSS at the picture's own size, whatever `upscaling` says. |
+| `frame_generation` | `off` | `on`: NVIDIA frame generation in races (GT4 Revisited), with the Upscaler at NVIDIA DLSS, on a GeForce RTX 40 series card or later (RTX Ada and later). |
 | `upscaling` | `off` | The size the scene is drawn at, for both upscalers: `quality` (two thirds of the width and height), `balanced` (58%), `performance` (half), `ultra_performance` (a third; DLSS only, the built-in upscaler takes it as `performance`). With DLSS, `off` is DLAA. |
 
 Both need `lighting_shading = full`. DLSS runs whether `temporal_aa` is on or off (it is the
@@ -28,9 +30,13 @@ NVIDIA RTX card, an old driver, or Streamline's or NVIDIA's DLLs missing beside 
   (below).
 - The NVIDIA Streamline SDK (v2.14.16, its release zip, 276 MB, checked by its SHA-256) is fetched at
   configure time; `FETCHCONTENT_SOURCE_DIR_STREAMLINE` points at one already unpacked (its `bin/x64`,
-  `include` and `license.txt`).
+  `include` and `license.txt`). On the development machine it is kept outside the repository, in
+  `C:/projets/gt4-revisited/cache/streamline/sdk` (the zip beside it; `cache/` is in the repository's
+  `.git/info/exclude`).
 - After the build, `sl.interposer.dll`, `sl.common.dll`, `sl.dlss.dll`, `nvngx_dlss.dll` (DLSS
-  310.9.16), `nvngx_dlss.license.txt` and `streamline.license.txt` are copied next to the game. None of
+  310.9.16), and for frame generation `sl.dlss_g.dll`, `nvngx_dlssg.dll`, `sl.reflex.dll`, `sl.pcl.dll`,
+  `NvLowLatencyVk.dll`, with `nvngx_dlss.license.txt`, `reflex.license.txt` and `streamline.license.txt`,
+  are copied next to the game. None of
   NVIDIA's files is kept in this repository; a package that ships DLSS carries them with their licenses.
 - Only `src/render/dlss.cpp` sees Streamline's headers and `GT3R_DLSS` (a source property set in
   `cmake/Dependencies.cmake`); other builds compile its stubs, so turning the option on or off rebuilds
@@ -55,7 +61,11 @@ SDL_GPU command buffer (outside any pass); and for a texture, `SDL_GT3R_BeginGPU
 moves it out of SDL's default layout (sampled: `SHADER_READ_ONLY_OPTIMAL`; written: `GENERAL`) with
 SDL's own barrier and reports its image, view, memory, format, usage and layout, and
 `SDL_GT3R_EndGPUVulkanTextureAccess` brings it back. SDL binds a pipeline and its descriptor sets anew in
-every pass, so nothing needs restoring after DLSS's commands.
+every pass, so nothing needs restoring after DLSS's commands. `SDL_GT3R_GetGPUVulkanTexture` describes a texture
+as it stands between passes, in its default layout, with no barrier (frame generation's inputs, read at
+the presentation). SDL keeps the passes' state only in debug mode, so the functions check that no pass
+is open only there: outside it the caller makes sure (an earlier version checked always and refused
+command buffers whose pass flags were stale).
 
 **Each frame**, `CinemaPass::encode` calls `encode_dlss` instead of `cinema_taa.frag` or
 `encode_upscale`, with the scene drawn at `dlss::render_share` of the picture (`CinemaOptions::upscale`):
@@ -108,6 +118,52 @@ stair steps and some speckle in the tail lights; DLAA is as smooth as the built-
 anti-aliasing at full size. The road, the grass and the signs in motion show no trail. In the rain a few
 stair steps remain on the roof's outline in Quality.
 
+## Frame generation
+
+NVIDIA DLSS Frame Generation (DLSS 3, Streamline's `sl.dlss_g`) makes a picture between two of the game's
+at their presentation, from the two pictures, the scene's depth and motion and the camera; NVIDIA Reflex
+(`sl.reflex`, `sl.pcl`) keeps the latency down and must run with it. GT4 Revisited only, in races, with
+the Upscaler at NVIDIA DLSS (DLSS's tags of the depth and motion serve both).
+
+**The interface is not interpolated.** Streamline needs the picture without the interface (HUD-less)
+and the interface alone. With `frame_generation = on`, `frame_gen::FramePass` (`src/render/frame_gen.h`)
+has the 2D renderer draw the frame into a target of the window's size; View3D, as it draws the race's
+picture, draws it again into a second target (`frame_gen::draw_scene`); at the frame's end
+`shaders/frame_gen_ui.frag` writes the interface's mask: the frame, opaque, wherever it differs from the
+picture without the interface, transparent elsewhere. The two go to Streamline as the HUD-less colour and
+the UI colour and alpha, with the race picture's rectangle as the backbuffer's subrect; the frame is drawn
+onto the window as it was (no pixel differs from a frame without the pass). Every element of the HUD,
+the pause menu and the messages is therefore shown as the game drew it.
+
+**Off outside the races.** A frame whose race picture DLSS has not made (menus, loading pages, replays'
+own screens, a camera without the Full passes) turns frame generation off for its presentation, and
+Reflex's low latency mode with it; Reflex's sleep and markers run every frame.
+
+**Each frame** (`App::iterate`): `frame_gen::begin_frame()` (a Streamline frame token shared by DLSS, the
+markers and the presentation; Reflex's sleep; simulation start), the simulation's end and the rendering's
+start before the frame is drawn, the rendering's end and the presentation's start and end around
+`SDL_RenderPresent`.
+
+**Menu.** Settings > Display > **Frame generation** (Off, On (NVIDIA DLSS)), greyed with the reason
+without a GeForce RTX 40 or later, without Windows' hardware-accelerated GPU scheduling, without Reflex's
+files, or with the Upscaler not at NVIDIA DLSS.
+
+**Checked** (RTX 2000 Ada, driver 621.14): Streamline reports frame generation supported and ready
+(`DLSS: frame generation ready, DLSS-G 310.9.16`), turns it on in a race with status OK and no warning,
+and Reflex measures 7.2 to 8.3 ms from the simulation's start to the end of the GPU's rendering (Tsukuba,
+1280×720, DLSS Quality). The picture without the interface has none of the HUD and the mask has all of it
+and nothing else (`GT3R_FRAME_GEN_SHOW`); the frames the game draws are unchanged.
+
+**Not checked: the generated pictures.** Test runs here have no window on the screen (they must not
+show one or take the focus). Presenting to a window placed off the displays (`GT4R_PRESENT_HIDDEN=1`),
+Streamline presented one picture per frame: no generated picture reached that window, with no error
+or warning. Whether frame generation doubles the pictures shown, and how they look, is to be seen on a
+real display: `frame_generation = on`, then `GT3R_DLSS_STATS=1` logs the pictures shown and rendered a
+second and Reflex's latency every two seconds.
+
+Not done: turning the swapchain over when frame generation goes on or off (NVIDIA's advice, against the
+copy it adds while off), multi-frame generation (RTX 50), and frame generation in GT3 Revisited.
+
 ## Diagnosis
 
 | Environment variable | Effect |
@@ -115,6 +171,9 @@ stair steps remain on the roof's outline in Quality.
 | `GT3R_DLSS_LOG=1` | Streamline's verbose log in the game's log (the extensions it adds, its plugins, NGX). |
 | `GT3R_DLSS_TIMING=1` | The GPU's time in DLSS (Vulkan timestamps around each evaluation), its mean logged every 240 frames. |
 | `GT3R_DLSS_PRESET=<letter>` | One of DLSS's models for every mode (otherwise NVIDIA's choice), for comparisons. |
+| `GT3R_DLSS_STATS=1` | Every two seconds: the pictures shown and rendered a second, whether frame generation ran, Reflex's latency. |
+| `GT3R_FRAME_GEN_SHOW=ui` or `scene` | The interface's mask, or the picture without the interface, shown instead of the frame (frame generation's inputs). |
+| `GT4R_PRESENT_HIDDEN=1` (GT4) | A run without a window presents anyway, to a window placed off every display that cannot be focused. |
 
 The log always says what DLSS did: `DLSS: ready, DLSS 310.9.16 (Streamline 2.14.16)`,
 `DLSS: mode 3, 2560x1440 -> 3840x2160`, or `DLSS: off, ...` with the reason.
@@ -132,14 +191,22 @@ The log always says what DLSS did: `DLSS: ready, DLSS 310.9.16 (Streamline 2.14.
 - Streamline warns that it cannot hook `vkCmdBindPipeline`, `vkCmdBindDescriptorSets` and
   `vkBeginCommandBuffer` (command buffer state tracking, which the game does not need), and, once at the
   first evaluation, that it has not yet seen a presentation.
-- `NvLowLatencyVk.dll` (Reflex) is not shipped yet: Streamline logs that it could not load it.
-- The game has no credits screen: NVIDIA's attribution (the DLSS name and logo on splash screens, in an
-  about box and in the credits) is for the packages that ship DLSS to take care of.
-- Frame generation (DLSS 3, `sl.dlss_g` with Reflex) and Ray Reconstruction (`sl.dlss_d`, in the place
-  of the ray tracing's denoisers) are not done. Loading Vulkan through Streamline's interposer is what
-  frame generation needs (it wraps the swapchain and the presentation); it also needs the picture
-  without the 2D interface (View3D's own target), Reflex's markers each frame and an optical flow queue,
-  which Streamline's device wrapper adds.
+- Ray Reconstruction (`sl.dlss_d`, in the place of the ray tracing's denoisers) is not done.
+
+## What a package that ships DLSS must show
+
+Not in the game yet: a decision for the project's maintainer. NVIDIA's licenses ask a game that ships
+these DLLs for:
+
+- **DLSS** (`nvngx_dlss.license.txt`, NVIDIA RTX SDKs exhibit): attribution of the DLSS SDK, with
+  NVIDIA's marks (the NVIDIA DLSS name and logo, as NVIDIA provides them), **on the splash screens, in the
+  about box if there is one, and in the credits**. NVIDIA may name the game as one that uses DLSS.
+- **Reflex** (`reflex.license.txt`): a reference to NVIDIA Reflex for the features made with it, following
+  the UI guidelines in the Reflex SDK.
+- **Streamline** (MIT): its copyright and license text with the program (`streamline.license.txt`).
+- The license files themselves beside the DLLs (the build copies them), and the DLLs unmodified.
+- Wording such as "NVIDIA DLSS" and "NVIDIA Reflex" in the settings is NVIDIA's naming; NVIDIA's RTX UI
+  guidelines describe the menu's names and order.
 
 ## NVIDIA's license (DLSS SDK, `nvngx_dlss.license.txt`)
 
