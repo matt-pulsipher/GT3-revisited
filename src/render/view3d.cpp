@@ -93,6 +93,20 @@ struct FragmentUniforms {
     float uv_region[4];   // scene::Primitive::uv_region (the model's textures; zero: none)
     float picture[4];     // DrawOptions::picture_scale: the colour c leaves as c + c x - y (0, 0: as it is)
 };
+// model.vert's and model.frag's GBUF uniforms (slot 2 of the vertex shader's, slot 1 of the fragment shader's): the scene's
+// pass writing the lighting passes' G-buffer (gbuffer.glsl, PipelineKey::gbuf 2), what CinemaPass::encode_aux pushes.
+struct GbufVertexUniforms {
+    float mv[16];        // object -> view
+    float normal_mv[16]; // its normal matrix
+    float prev_mvp[16];  // object -> the previous frame's clip space (without the jitter)
+};
+struct GbufFragUniforms {
+    float params[4];   // x the player's own car nearer than this (m): what nothing wrote; y roughness, z the material class,
+                       // w 1 = the previous frame's positions are valid
+    float view_up[4];  // xyz the world's +Y in view space; w the clearcoat / metal mask, or 1 = a wet road
+    float inv_res[4];  // xy 1 / the picture's size; zw the jitter (UV)
+    float mat_diff[4]; // rgb the diffuse tint; w 1 = the clearcoat mask from the texel and vertex alpha
+};
 struct FastFragmentUniforms {
     float params[4];    // x: alpha ref (<0 off, >=2 inverted), y: unlit, z: guard_band
     float fog_color[4]; // rgb: fog colour * 255, w: fog enabled
@@ -534,7 +548,25 @@ View3D::~View3D() {
     if (grade_table_) SDL_ReleaseGPUTexture(ctx_.device(), grade_table_);
 }
 
+SDL_GPUTexture* View3D::ensure_gbuf_depth(int w, int h) {
+    if (gbuf_depth_ && gbuf_depth_w_ == w && gbuf_depth_h_ == h) return gbuf_depth_;
+    if (gbuf_depth_) SDL_ReleaseGPUTexture(ctx_.device(), gbuf_depth_);
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = ctx_.depth_format();
+    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = u32(w), ti.height = u32(h);
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    gbuf_depth_ = SDL_CreateGPUTexture(ctx_.device(), &ti);
+    gbuf_depth_w_ = gbuf_depth_ ? w : 0, gbuf_depth_h_ = gbuf_depth_ ? h : 0;
+    return gbuf_depth_;
+}
+
 void View3D::release_target() {
+    if (gbuf_depth_) SDL_ReleaseGPUTexture(ctx_.device(), gbuf_depth_);
+    gbuf_depth_ = nullptr, gbuf_depth_w_ = gbuf_depth_h_ = 0;
     for (SDL_Texture** w : {&wrapper_, &half_wrapper_}) {
         if (*w) SDL_DestroyTexture(*w);
         *w = nullptr;
@@ -574,6 +606,10 @@ bool View3D::ensure_target(SDL_Renderer* renderer, int w, int h) {
     ti.format = ctx_.depth_format();
     ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     ti.sample_count = ctx_.sample_count();
+    // One sample a pixel: sampled too where it may be, the lighting passes' depth when this view's pass writes their
+    // G-buffer (draw).
+    depth_sampled_ = ctx_.sample_count() == SDL_GPU_SAMPLECOUNT_1 && ctx_.depth_sampleable() && ctx_.gbuffer_shaders();
+    if (depth_sampled_) ti.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
     depth_ = SDL_CreateGPUTexture(dev, &ti);
     if (!color_ || !depth_ || (ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1 && !msaa_)) {
         LOG_WARN("3D target %dx%d creation failed: %s", w, h, SDL_GetError());
@@ -858,15 +894,52 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         ct.texture = scene_target;
         ct.store_op = SDL_GPU_STOREOP_STORE;
     }
+    // The lighting passes' G-buffer (render/cinema_pass.h) drawn in this pass, at targets 1..3 (PipelineKey::gbuf): the
+    // passes then draw the scene no second time (CinemaPass::encode_aux), which on a tile GPU is a whole second geometry
+    // pass with three targets and the depth written out. A pass of one sample, alone (no second pass after it, no depth
+    // of field or post passes), whose picture is the whole target: the G-buffer's targets are CinemaPass's, of the
+    // picture's size, the pass's own framebuffer then (Vulkan's is the smallest of its targets). A picture smaller than
+    // its target (the dynamic resolution) draws its depth into a texture of its own size: the passes read it whole.
+    // Only on phones and tablets: their tile GPUs keep the four targets in tile memory, so overdraw writes them for nothing
+    // and the second geometry pass is saved. On a desktop GPU every overdrawn pixel of GT's passes writes the four targets
+    // to memory: measured on an RTX 2000 Ada at 3840 x 2160, the merged pass took 0.9 to 1.0 ms a frame more than
+    // encode_aux (Route 5 16.2 against 15.3 ms, Tsukuba 13.5 against 12.5 ms). GT3R_GBUF_MERGED=1 / GT3R_GBUF_SEPARATE=1
+    // force either way.
+    const bool gbuf = GpuContext::gbuffer_merged() && opt.cinema.any() && opt.cinema.needs_aux() && !after_pass && !post && !dof && !active_msaa &&
+                      scene_target == color_ && depth_sampled_ && !opt.transmission && !opt.repeated && ctx_.cinema_ready() &&
+                      ctx_.gbuffer_shaders();
+    SDL_GPUTexture* gbuf_depth = gbuf ? (pw == width_ && ph == height_ ? depth_ : ensure_gbuf_depth(pw, ph)) : nullptr;
+    CinemaPass::SceneGbuffer sg;
+    if (gbuf_depth && !cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
+    const bool gbuf_on = gbuf_depth && cinema_->begin_scene_gbuffer(pw, ph, view, proj, eye, opt, jitter_x, jitter_y, gbuf_depth, sg);
+    pass_depth_ = gbuf_on ? gbuf_depth : depth_;
+    SDL_GPUColorTargetInfo cts[4] = {ct};
+    if (gbuf_on) {
+        for (int i = 0; i < 3; ++i) {
+            SDL_GPUColorTargetInfo& g = cts[i + 1];
+            g.texture = sg.targets[i];
+            g.load_op = SDL_GPU_LOADOP_CLEAR;
+            g.store_op = SDL_GPU_STOREOP_STORE;
+            g.clear_color = {sg.clear[i][0], sg.clear[i][1], sg.clear[i][2], sg.clear[i][3]};
+            g.cycle = true;
+        }
+        gbuf_.prev_vp = sg.prev_vp, gbuf_.has_prev = sg.has_prev;
+        gbuf_.jitter_uv[0] = sg.jitter_uv[0], gbuf_.jitter_uv[1] = sg.jitter_uv[1];
+        gbuf_.inv_res[0] = sg.inv_res[0], gbuf_.inv_res[1] = sg.inv_res[1];
+        gbuf_.view_up = sg.view_up, gbuf_.wet_road = sg.wet_road;
+    }
     SDL_GPUDepthStencilTargetInfo dt{};
-    dt.texture = depth_;
+    dt.texture = pass_depth_;
     dt.clear_depth = kFarDepth;
     dt.load_op = SDL_GPU_LOADOP_CLEAR;
-    dt.store_op = (after_pass && after_depth) || spin_mask ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+    dt.store_op = (after_pass && after_depth) || spin_mask || gbuf_on ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
-    dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
+    dt.stencil_store_op = ctx_.stencil() ? ((after_pass && after_depth) || spin_mask ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE)
+                                         : SDL_GPU_STOREOP_DONT_CARE;
     dt.cycle = cycle && !opt.repeated;
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, cts, gbuf_on ? 4 : 1, &dt);
+    gbuf_pass_ = gbuf_frame_ = gbuf_on;
+    gbuf_written_ = false;
     if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     SDL_SetGPUViewport(pass, &used_viewport);
     SDL_SetGPUScissor(pass, &used_rect);
@@ -876,6 +949,8 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     encode(cmd, pass, view, proj, eye, items, opt, Items::Early);
     spin_px_ = 0;
     if (!after_pass) encode_after_scene(cmd, pass, view, proj, eye, items, opt, screen);
+    if (gbuf_on) cinema_->encode_scene_glass(cmd, pass, view, proj, eye, items, opt); // (last: its depth and G-buffer)
+    gbuf_pass_ = false;
     SDL_EndGPURenderPass(pass);
     if (dof) encode_dof(cmd, opt, proj, aspect, staged, cycle);
     if (after_pass) {
@@ -1985,11 +2060,12 @@ bool View3D::encode_spin_mask(SDL_GPUCommandBuffer* cmd, const Mat4& view, const
         ct.store_op = SDL_GPU_STOREOP_STORE;
     }
     SDL_GPUDepthStencilTargetInfo dt{};
-    dt.texture = depth_;
+    dt.texture = pass_depth_;
     dt.load_op = SDL_GPU_LOADOP_LOAD;
-    dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
     dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
-    dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
+    dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    // (the lighting passes read the scene's depth after this when its pass wrote their G-buffer: kept then)
+    dt.store_op = pass_depth_ != depth_ || gbuf_frame_ ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
     if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     if (!pass) return false;
@@ -2613,6 +2689,90 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         pushed = &v;
         pushed_lines = lines;
     };
+    // The lighting passes' G-buffer in this pass (gbuf_pass_, View3D::draw): what CinemaPass::encode_aux would draw of
+    // a primitive, the same values. Not the cars' glass (blended here: CinemaPass::encode_scene_glass at the pass's end).
+    const Visible* gbuf_v = nullptr;
+    GbufFragUniforms gbuf_fu{};
+    bool gbuf_fu_pushed = false;
+    auto gbuf_car = [](const DrawItem& it) { return it.cinema_class == 1 || it.cinema_class == 3; };
+    auto gbuf_own_car = [&](const DrawItem& it) {
+        const Vec3 to{it.transform.at(0, 3) - eye.x, it.transform.at(1, 3) - eye.y, it.transform.at(2, 3) - eye.z};
+        return gbuf_car(it) && dot(to, to) < 2.2f * 2.2f;
+    };
+    auto gbuf_draws = [&](const Visible& v, const scene::Primitive& p, int half, const PipelineKey& key) {
+        const DrawItem& it = *v.item;
+        if (it.background || it.helper || it.late || it.depth_reset || it.spin_mask_shape || it.alpha < 0.99f ||
+            it.cinema_class == 2 || it.cinema_class == 4 || half > 1)
+            return false;
+        if (key.depth_only || key.depth_reset || key.prepass || key.alpha_fill || key.alpha_zero || key.env_refl ||
+            key.gs_filter || key.half_samples || key.resample || key.post || key.lines || key.alpha == AlphaWrite::Only ||
+            key.cover_alpha || (key.blend != BlendMode::Opaque && key.blend != BlendMode::Alpha))
+            return false;
+        const bool car = gbuf_car(it);
+        const bool lamp = p.material.valid && !(p.flags & scene::kUnlit) &&
+                          std::max({p.material.emission[0], p.material.emission[1], p.material.emission[2],
+                                    p.material.lamp_emission[0], p.material.lamp_emission[1], p.material.lamp_emission[2]}) > 0.45f;
+        const bool glass = car && !gbuf_own_car(it) && ((p.flags & scene::kGlass) || ((p.flags & scene::kAlphaBlend) && !lamp)) &&
+                           !(p.flags & (scene::kAdditive | scene::kAlphaOnly | scene::kMultiplyDest | scene::kDepthOnly));
+        if (glass) return false;
+        if (p.flags & (scene::kAlphaBlend | scene::kAdditive | scene::kNoDepthWrite | scene::kAlphaOnly | scene::kMultiplyDest |
+                       scene::kDepthOnly)) {
+            // (encode_aux: alpha-tested cut-outs of the course's scenery alone, foliage)
+            if (!(it.cinema_class == 0 && (p.flags & scene::kAlphaTest) && !(p.flags & scene::kNoDepthWrite))) return false;
+        }
+        return !(it.hide_glass && (p.flags & scene::kGlass));
+    };
+    auto push_gbuf = [&](const Visible& v, const scene::Primitive& p, bool neutral) {
+        const DrawItem& it = *v.item;
+        if (gbuf_v != &v) {
+            GbufVertexUniforms gv{};
+            const Mat4 mv = view * v.world;
+            const Mat4 nm = normal_matrix_3x3(mv);
+            const Mat4 prev_world = it.prev_transform ? *it.prev_transform * v.mesh->transform : v.world;
+            const Mat4 prev = gbuf_.prev_vp * prev_world;
+            std::copy(mv.m.begin(), mv.m.end(), gv.mv);
+            std::copy(nm.m.begin(), nm.m.end(), gv.normal_mv);
+            std::copy(prev.m.begin(), prev.m.end(), gv.prev_mvp);
+            flush();
+            SDL_PushGPUVertexUniformData(cmd, 2, &gv, sizeof(gv));
+            gbuf_v = &v;
+        }
+        // encode_aux's material for the primitive.
+        const bool car = gbuf_car(it);
+        float mat_class = 0.0f, roughness = 0.88f, metal_or_wet = gbuf_.wet_road ? 1.0f : 0.0f, gloss = 0.0f;
+        if (car) {
+            if (p.flags & scene::kFullAlphaAll) {
+                mat_class = 0.85f, roughness = 0.84f, metal_or_wet = 0.0f;
+            } else if (p.flags & scene::kFrameAlpha) {
+                mat_class = 1.0f, roughness = 0.22f, metal_or_wet = 0.85f, gloss = 1.0f;
+            } else if (p.flags & (scene::kTintable | scene::kEnvironmentMap)) {
+                mat_class = 1.0f, roughness = 0.22f, metal_or_wet = 0.80f;
+            } else {
+                mat_class = 0.85f, roughness = 0.84f, metal_or_wet = 0.0f;
+            }
+        }
+        GbufFragUniforms fu{};
+        fu.params[0] = neutral ? 3.0e38f : gbuf_own_car(it) ? 0.85f : 0.0f; // (3e38: nearer than that, the cleared values)
+        fu.params[1] = roughness, fu.params[2] = mat_class, fu.params[3] = gbuf_.has_prev ? 1.0f : 0.0f;
+        fu.view_up[0] = gbuf_.view_up.x, fu.view_up[1] = gbuf_.view_up.y, fu.view_up[2] = gbuf_.view_up.z, fu.view_up[3] = metal_or_wet;
+        fu.inv_res[0] = gbuf_.inv_res[0], fu.inv_res[1] = gbuf_.inv_res[1];
+        fu.inv_res[2] = gbuf_.jitter_uv[0], fu.inv_res[3] = gbuf_.jitter_uv[1];
+        const bool prim_tex = p.texture >= 0 && size_t(p.texture) < it.model->textures().size() &&
+                              it.model->textures()[size_t(p.texture)].texture != nullptr;
+        if (car && p.material.valid && !(p.flags & scene::kUnlit)) {
+            const float dmax = std::max({p.material.diffuse[0], p.material.diffuse[1], p.material.diffuse[2]});
+            const float dnorm = !prim_tex || mat_class < 0.95f ? 1.0f : std::max(dmax, 0.65f);
+            for (int i = 0; i < 3; ++i) fu.mat_diff[i] = std::clamp(p.material.diffuse[i] / dnorm, 0.0f, 1.0f);
+        } else {
+            fu.mat_diff[0] = fu.mat_diff[1] = fu.mat_diff[2] = 1.0f;
+        }
+        fu.mat_diff[3] = gloss;
+        if (!gbuf_fu_pushed || std::memcmp(&fu, &gbuf_fu, sizeof(fu)) != 0) {
+            flush();
+            SDL_PushGPUFragmentUniformData(cmd, 1, &fu, sizeof(fu));
+            gbuf_fu = fu, gbuf_fu_pushed = true;
+        }
+    };
     // half: kAlphaFailBlend primitives are drawn in two halves: 1 = fragments passing the
     // alpha test (with depth write, in the opaque phase), 2 = the failing ones (blended,
     // no depth write, in the blended phase). 0 = whole primitive. Car reflections over a
@@ -2848,8 +3008,21 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         key.alpha_coverage = v.item->alpha_coverage && (key.fast_plain || slow_plain) && alpha_test_active && !blended_p && half <= 1 &&
                              key.alpha != AlphaWrite::Only && !key.accum &&
                              ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
+        // Not in the G-buffer, an opaque draw before any of it (the sky, the backdrop) writes what the targets were cleared
+        // to rather than leave them as they are: the same G-buffer, and an Adreno keeps its depth rejection (LRZ) on, which
+        // it turns off for a draw that writes some targets and not others. The later opaque draws outside the G-buffer
+        // (alpha-only and depth-only passes) already leave the picture's own target partly unwritten.
+        bool neutral = false;
+        if (gbuf_pass_) {
+            if (gbuf_draws(v, p, half, key)) key.gbuf = 2, gbuf_written_ = true;
+            else if (!gbuf_written_ && (v.item->background || v.item->depth_reset) && key.blend == BlendMode::Opaque &&
+                     !key.depth_only && !key.depth_reset && !key.prepass && !key.env_refl && !key.gs_filter && !key.half_samples &&
+                     !key.lines && key.alpha != AlphaWrite::Only)
+                key.gbuf = 2, neutral = true;
+        }
         if (!bind(key)) return;
         use_mesh(v, false);
+        if (key.gbuf == 2) push_gbuf(v, p, neutral);
         // Zero-sampler, zero-UBO fast path (no_color_frag / alpha_zero_frag): skips all uniform/sampler work.
         if (key.alpha_zero || key.prepass || (key.depth_only && key.no_discard)) {
             const u32 first = v.mesh->index_offset + p.first_index;
@@ -3869,7 +4042,7 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
 
 void View3D::release_cube() {
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&cube_, &cube_depth_}) {
+    for (SDL_GPUTexture** t : {&cube_, &cube_depth_, &cube_atlas_, &cube_atlas_depth_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
@@ -3889,15 +4062,37 @@ bool View3D::ensure_cube(int size) {
     ti.num_levels = 1;
     ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
     cube_ = SDL_CreateGPUTexture(dev, &ti);
-    // Render each face 1-sample straight into its cube layer (PipelineKey::offscreen == 5 when MSAA > 1):
-    // avoids MSAA resolves and per-face texture copies on tile GPUs.
+    // The faces are drawn 1-sample (PipelineKey::offscreen == 5 when MSAA > 1): no MSAA resolves. Side by side
+    // in one 2D picture, 3 x 2 faces, copied into the cube's layers after (render_env_cube); or, with
+    // GT3R_ENV_CUBE_FACES set, each straight into its layer with a depth of a face's size.
+    static const bool faces_apart = SDL_getenv("GT3R_ENV_CUBE_FACES") != nullptr;
     ti.type = SDL_GPU_TEXTURETYPE_2D;
     ti.layer_count_or_depth = 1;
-    ti.format = ctx_.depth_format();
-    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    cube_depth_ = SDL_CreateGPUTexture(dev, &ti);
-    if (!cube_ || !cube_depth_) {
+    bool made = cube_ != nullptr;
+    if (!faces_apart && made) {
+        ti.width = u32(3 * size), ti.height = u32(2 * size);
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET; // (a render target and a copy's source only)
+        cube_atlas_ = SDL_CreateGPUTexture(dev, &ti);
+        ti.format = ctx_.depth_format();
+        ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        cube_atlas_depth_ = SDL_CreateGPUTexture(dev, &ti);
+        if (!cube_atlas_ || !cube_atlas_depth_) {
+            LOG_WARN("Environment cube %d: no picture of its faces (%s); a pass a face", size, SDL_GetError());
+            for (SDL_GPUTexture** t : {&cube_atlas_, &cube_atlas_depth_}) {
+                if (*t) SDL_ReleaseGPUTexture(dev, *t);
+                *t = nullptr;
+            }
+        }
+    }
+    if (!cube_atlas_ && made) {
+        ti.width = ti.height = u32(size);
+        ti.format = ctx_.depth_format();
+        ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        cube_depth_ = SDL_CreateGPUTexture(dev, &ti);
+        made = cube_depth_ != nullptr;
+    }
+    if (!made) {
         LOG_WARN("Environment cube %d creation failed: %s", size, SDL_GetError());
         release_cube();
         return false;
@@ -3947,6 +4142,51 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
     bool cycle = (faces & 0x3Fu) == 0x3Fu;
     bool first = true;
     one_sample_pass_ = ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
+    if (cube_atlas_) {
+        // One pass: face f in the picture's column f % 3, row f / 3, through its own viewport and scissor (the same
+        // pixels as a face's own target), then each face copied into its layer.
+        SDL_GPUColorTargetInfo ct{};
+        ct.clear_color = {opt.clear[0], opt.clear[1], opt.clear[2], 1.0f};
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.texture = cube_atlas_;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.cycle = true; // (the last refresh's copies may still read it)
+        SDL_GPUDepthStencilTargetInfo dt{};
+        dt.texture = cube_atlas_depth_;
+        dt.clear_depth = kFarDepth;
+        dt.load_op = SDL_GPU_LOADOP_CLEAR;
+        dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
+        dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
+        dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
+        dt.cycle = true;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+        for (int f = 0; f < 6; ++f) {
+            if (!(faces & (1u << f))) continue;
+            if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1); // (encode starts from it, as at a pass's start)
+            const SDL_GPUViewport vp{float((f % 3) * size), float((f / 3) * size), float(size), float(size), 0, 1};
+            const SDL_Rect sc{(f % 3) * size, (f / 3) * size, size, size};
+            SDL_SetGPUViewport(pass, &vp);
+            SDL_SetGPUScissor(pass, &sc);
+            encode(cmd, pass, look_at(pos, pos + kDir[f], kUp[f]), proj, pos, items, o, Items::All, &cube_placed_);
+        }
+        SDL_EndGPURenderPass(pass);
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        for (int f = 0; f < 6; ++f) {
+            if (!(faces & (1u << f))) continue;
+            SDL_GPUTextureLocation src{}, dst{};
+            src.texture = cube_atlas_;
+            src.x = u32((f % 3) * size), src.y = u32((f / 3) * size);
+            dst.texture = cube_;
+            dst.layer = u32(f);
+            SDL_CopyGPUTextureToTexture(copy, &src, &dst, u32(size), u32(size), 1, cycle);
+            cycle = false;
+        }
+        SDL_EndGPUCopyPass(copy);
+        one_sample_pass_ = false;
+        if (!batch_) submit_draws(cmd);
+        stats_ = keep;
+        return cube_;
+    }
     for (int f = 0; f < 6; ++f) {
         if (!(faces & (1u << f))) continue;
         SDL_GPUColorTargetInfo ct{};

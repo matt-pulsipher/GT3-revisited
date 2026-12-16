@@ -883,6 +883,19 @@ TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
     CHECK(fu.pack() != fuo.pack() && az.pack() != a.pack() && st6.pack() != a.pack());
 }
 
+// The scene's pass with the G-buffer's targets (PipelineKey::gbuf): its draws are pipelines of their own, those that write
+// the G-buffer others again.
+TEST(render_pipeline_key_pack_gbuf) {
+    render::PipelineKey a, b, c;
+    a.plain = a.fast_plain = true;
+    b = a, b.gbuf = 1;
+    c = a, c.gbuf = 2;
+    CHECK(a.pack() != b.pack() && b.pack() != c.pack() && a.pack() != c.pack());
+    render::PipelineKey d = c;
+    d.alpha_coverage = true; // (the bit below it)
+    CHECK(d.pack() != c.pack() && d.pack() != a.pack());
+}
+
 TEST(render_region_uv_border_and_anisotropy) {
     // Packed guardrail texture (512 x 512, band v in [0, 128/512], u repeats): the top edge lies on
     // the texture border (v = 0, clamped by the sampler) and needs no inset; the interior bottom

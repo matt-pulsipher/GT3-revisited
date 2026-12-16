@@ -147,6 +147,10 @@ struct PipelineKey {
     // Alpha-to-coverage (DrawItem::alpha_coverage, with MSAA): the fragment's alpha, from model.frag's coverage_alpha
     // (params.x past 4), the share of the pixel's samples it covers.
     bool alpha_coverage = false;
+    // The scene's own pass writing the lighting passes' G-buffer (View3D::draw, render/cinema_pass.h) at targets 1..3:
+    // 1 the pass has those targets and this draw leaves them as they are; 2 it writes them, with model.vert's and
+    // model.frag's GBUF variants (a draw whose variants have none leaves them as they are).
+    u8 gbuf = 0;
     auto operator<=>(const PipelineKey&) const = default;
     u64 pack() const {
         return (u64(blend) & 7ull) | ((u64(cull) & 3ull) << 3) | (u64(depth_write) << 5) | (u64(lines) << 6) |
@@ -158,12 +162,12 @@ struct PipelineKey {
                (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31) |
                ((u64(offscreen) & 7ull) << 33) | (u64(no_discard) << 36) | (u64(post) << 37) |
                (u64(env_refl) << 38) | (u64(fast_plain) << 39) | (u64(fast_uvr) << 40) | (u64(alpha_zero) << 41) |
-               (u64(alpha_coverage) << 42);
+               (u64(alpha_coverage) << 42) | ((u64(gbuf) & 3ull) << 43);
     }
 };
 // pack() keeps every field, in the values each takes (blend up to 5, stencil up to 6, cull, alpha and cover_alpha up to
 // 2, offscreen up to 5): one added to the key needs its bits there too.
-static_assert(sizeof(PipelineKey) == 34, "PipelineKey has a new field: give it bits in pack()");
+static_assert(sizeof(PipelineKey) == 35, "PipelineKey has a new field: give it bits in pack()");
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -273,6 +277,21 @@ public:
         return cinema_ready_.load(std::memory_order_acquire) ? cinema_.get() : nullptr;
     }
     bool cinema_ready() const { return cinema_pipelines() != nullptr; }
+    // The scene's own pass can write the lighting passes' G-buffer (PipelineKey::gbuf): the GBUF shader variants were
+    // created (not OpenGL ES). The G-buffer's normal target's format (R10G10B10A2 where the device renders to it and
+    // samples it, else RGBA16F; CinemaPass's too), its velocity's and its albedo's.
+    bool gbuffer_shaders() const { return gbuf_vs_[0] != nullptr; }
+    // Whether View3D writes the lighting G-buffer in the scene's own pass (phones and tablets; GT3R_GBUF_MERGED /
+    // GT3R_GBUF_SEPARATE force it): see View3D::draw.
+    static bool gbuffer_merged();
+    SDL_GPUTextureFormat gbuf_dn_format() const { return gbuf_dn_format_; }
+    // (The G-buffer's formats are these alone: CinemaPass's targets and every pipeline that draws into them take them from
+    // here. With the scene's colour that is 160 bits a pixel, past the 128 Arm advises for a tile GPU's pass; the
+    // velocity could go to RG16F with the roughness and the class elsewhere, a change of the lighting passes too.)
+    static constexpr SDL_GPUTextureFormat kGbufVmFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    static constexpr SDL_GPUTextureFormat kGbufAlbFormat = kColorFormat;
+    // The depth format is sampled too, one sample per pixel: the lighting passes read the scene's own depth then.
+    bool depth_sampleable() const { return depth_sampleable_; }
     // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
     // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
     // (check_block_format) the first time the setting is on. Not supported: none left.
@@ -441,6 +460,13 @@ private:
     // model.vert's and model.frag's SPIN_COPIES variants (null: spin_turn items drawn plain)
     SDL_GPUShader *vs_copy_ = nullptr, *fs_copy_ = nullptr;
     SDL_GPUShader* fs_half_ = nullptr; // model.frag's HALF_SAMPLES variant (PipelineKey::half_samples)
+    // The GBUF variants (PipelineKey::gbuf 2): model.vert's plain, FAST_VERT, CLIPPED and SPIN_COPIES; model.frag's
+    // full, PLAIN, PLAIN NO_DISCARD, FAST, FAST NO_DISCARD, FAST FAST_UVR, FAST FAST_UVR NO_DISCARD, FX and SPIN_COPIES.
+    SDL_GPUShader* gbuf_vs_[4] = {};
+    SDL_GPUShader* gbuf_fs_[9] = {};
+    SDL_GPUTextureFormat gbuf_dn_format_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    bool depth_sampleable_ = false;
+    bool gbuf_warm_ = false; // the lighting passes were asked for: warm_pipelines builds the G-buffer pass's keys too
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUSampler* biased_[4] = {}; // (set_lod_bias: the mipped samplers at biased_lod_)
     float lod_bias_ = 0.0f, biased_lod_ = 0.0f;
