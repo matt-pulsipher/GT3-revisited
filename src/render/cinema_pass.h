@@ -186,8 +186,7 @@ struct CinemaPipelines {
     SDL_GPUShader* fs_bilat_ = nullptr;
     SDL_GPUShader* fs_dof_ = nullptr;
     SDL_GPUShader* fs_mblur_tile_ = nullptr;
-    SDL_GPUShader* fs_mblur_ = nullptr;
-    SDL_GPUShader* fs_mblur_half_ = nullptr; // cinema_mblur.frag with MBLUR_HALF
+    SDL_GPUShader* fs_mblur_half_ = nullptr; // cinema_mblur.frag: the gather at half the picture's size
     SDL_GPUShader* fs_mblur_comp_ = nullptr;
     SDL_GPUShader* fs_taa_ = nullptr;
     SDL_GPUShader* fs_taau_ = nullptr;
@@ -247,7 +246,6 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_dof_comp_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_dof_coc_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_tile_ = nullptr;
-    SDL_GPUGraphicsPipeline* pipe_mblur_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_half_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_comp_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_taa_ = nullptr;

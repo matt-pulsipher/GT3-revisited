@@ -31,7 +31,6 @@
 #include "render/shaders/generated/cinema_lighting_frag.h"
 #include "render/shaders/generated/cinema_lighting_nort_frag.h"
 #include "render/shaders/generated/cinema_mblur_comp_frag.h"
-#include "render/shaders/generated/cinema_mblur_frag.h"
 #include "render/shaders/generated/cinema_mblur_half_frag.h"
 #include "render/shaders/generated/cinema_mblur_tile_frag.h"
 #include "render/shaders/generated/cinema_taa_frag.h"
@@ -509,7 +508,7 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     relp(pipe_lighting_), relp(pipe_lighting_nort_), relp(pipe_ssgi_);
     relp(pipe_gtao_), relp(pipe_veil_), relp(pipe_spray_), relp(pipe_spray_drops_), relp(pipe_spray_comp_), relp(pipe_bilat_ao_), relp(pipe_bilat_hdr_), relp(pipe_bilat_rgba16f_);
     relp(pipe_half_prep_), relp(pipe_half_hdr_);
-    relp(pipe_dof_), relp(pipe_dof_comp_), relp(pipe_dof_coc_), relp(pipe_mblur_tile_), relp(pipe_mblur_), relp(pipe_mblur_half_), relp(pipe_mblur_comp_), relp(pipe_taa_), relp(pipe_taau_), relp(pipe_rcas_);
+    relp(pipe_dof_), relp(pipe_dof_comp_), relp(pipe_dof_coc_), relp(pipe_mblur_tile_), relp(pipe_mblur_half_), relp(pipe_mblur_comp_), relp(pipe_taa_), relp(pipe_taau_), relp(pipe_rcas_);
     relp(pipe_bloom_down_), relp(pipe_bloom_up_), relp(pipe_composite_);
     relc(pipe_fluid_advect_), relc(pipe_fluid_curl_), relc(pipe_fluid_vort_);
     relc(pipe_fluid_div_), relc(pipe_fluid_jacobi_), relc(pipe_fluid_project_);
@@ -519,7 +518,7 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     rels(vs_quad_), rels(vs_aux_), rels(fs_aux_), rels(fs_aux_opaque_), rels(fs_aux_glass_), rels(vs_emissive_), rels(fs_emissive_), rels(vs_shadow_), rels(fs_shadow_), rels(fs_shadow_eval_);
     rels(fs_lighting_), rels(fs_lighting_nort_), rels(fs_ssgi_), rels(fs_gtao_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
     rels(fs_half_prep_), rels(fs_half_hdr_);
-    rels(fs_dof_), rels(fs_mblur_tile_), rels(fs_mblur_), rels(fs_mblur_half_), rels(fs_mblur_comp_), rels(fs_taa_), rels(fs_taau_), rels(fs_rcas_);
+    rels(fs_dof_), rels(fs_mblur_tile_), rels(fs_mblur_half_), rels(fs_mblur_comp_), rels(fs_taa_), rels(fs_taau_), rels(fs_rcas_);
     rels(fs_bloom_down_), rels(fs_bloom_up_), rels(fs_composite_);
 }
 
@@ -578,9 +577,8 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     fs_half_hdr_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_half_hdr_frag), false, 1, 0);
     fs_dof_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_dof_frag), false, 4, 1);
     fs_mblur_tile_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_tile_frag), false, 1, 1);
-    fs_mblur_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_frag), false, 6, 1);
     fs_mblur_half_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_half_frag), false, 6, 1);
-    fs_mblur_comp_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_comp_frag), false, 4, 1);
+    fs_mblur_comp_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_comp_frag), false, 3, 1);
     fs_taa_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taa_frag), false, 4, 1);
     fs_taau_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taau_frag), false, 5, 1);
     fs_rcas_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_rcas_frag), false, 1, 1);
@@ -592,7 +590,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         !vs_shadow_ || !fs_shadow_ || !fs_shadow_eval_ ||
         !fs_lighting_ || !fs_lighting_nort_ || !fs_ssgi_ || !fs_gtao_ || !fs_veil_ || !vs_spray_ || !fs_spray_ || !fs_spray_drop_ ||
         !fs_spray_comp_ || !fs_bilat_ || !fs_half_prep_ || !fs_half_hdr_ || !fs_dof_ || !fs_mblur_tile_ ||
-        !fs_mblur_ || !fs_mblur_half_ || !fs_mblur_comp_ || !fs_taa_ || !fs_taau_ || !fs_rcas_ || !fs_bloom_down_ || !fs_bloom_up_ ||
+        !fs_mblur_half_ || !fs_mblur_comp_ || !fs_taa_ || !fs_taau_ || !fs_rcas_ || !fs_bloom_down_ || !fs_bloom_up_ ||
         !fs_composite_) {
         return fail("shader");
     }
@@ -920,9 +918,28 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     }
     pipe_dof_coc_ = make_quad_pipe(dev, vs_quad_, fs_dof_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT);
     pipe_mblur_tile_ = make_quad_pipe(dev, vs_quad_, fs_mblur_tile_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT);
-    pipe_mblur_ = make_quad_pipe(dev, vs_quad_, fs_mblur_, kHdrRgb);
     pipe_mblur_half_ = make_quad_pipe(dev, vs_quad_, fs_mblur_half_, kHdr);
-    pipe_mblur_comp_ = make_quad_pipe(dev, vs_quad_, fs_mblur_comp_, kHdrRgb);
+    {
+        // Motion blur's composite: alpha-blended onto cur_hdr like the depth of field's, so what does not blur is
+        // neither read nor written and no full-resolution copy is needed.
+        SDL_GPUColorTargetDescription ct{};
+        ct.format = kHdrRgb;
+        ct.blend_state.enable_blend = true;
+        ct.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        ct.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        ct.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+        ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        SDL_GPUGraphicsPipelineCreateInfo pi{};
+        pi.vertex_shader = vs_quad_;
+        pi.fragment_shader = fs_mblur_comp_;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pi.target_info.color_target_descriptions = &ct;
+        pi.target_info.num_color_targets = 1;
+        pipe_mblur_comp_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+    }
     pipe_rcas_ = make_quad_pipe(dev, vs_quad_, fs_rcas_, kHdrRgb);
     { // two targets: the picture and the history
         SDL_GPUColorTargetDescription cts[2]{};
@@ -946,7 +963,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         !pipe_half_prep_ || !pipe_half_hdr_ || !pipe_light_cull_ ||
         !pipe_shadow_eval_ || !pipe_lighting_ || !pipe_lighting_nort_ || !pipe_ssgi_ || !pipe_gtao_ || !pipe_veil_ || !pipe_spray_ ||
         !pipe_spray_drops_ || !pipe_spray_comp_ || !pipe_bilat_ao_ || !pipe_bilat_hdr_ || !pipe_bilat_rgba16f_ || !pipe_dof_ ||
-        !pipe_dof_comp_ || !pipe_dof_coc_ || !pipe_mblur_tile_ || !pipe_mblur_ || !pipe_mblur_half_ || !pipe_mblur_comp_ || !pipe_taa_ || !pipe_taau_ ||
+        !pipe_dof_comp_ || !pipe_dof_coc_ || !pipe_mblur_tile_ || !pipe_mblur_half_ || !pipe_mblur_comp_ || !pipe_taa_ || !pipe_taau_ ||
         !pipe_rcas_ || !pipe_bloom_down_ || !pipe_bloom_up_ ||
         !pipe_composite_ || !pipe_autoexp_ ||
         !pipe_fluid_advect_ || !pipe_fluid_curl_ || !pipe_fluid_vort_ || !pipe_fluid_div_ || !pipe_fluid_jacobi_ ||
@@ -3382,7 +3399,6 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         const float shutter_scale = mblur_shutter_scale;
         const float max_blur_uv = mblur_max_uv;
         const float car_cap_uv = mblur_car_cap_uv;
-        static const bool mesure_flou_plein = SDL_getenv("MESURE_FLOU_PLEIN") != nullptr; // TEMPORAIRE : l'ancien chemin
 
         auto run_tile = [&](SDL_GPUTexture* src, SDL_GPUTexture* dst, int sw, int sh, int dw, int dh, float mode) {
             SDL_GPUColorTargetInfo ct{};
@@ -3427,20 +3443,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         const SDL_GPUTextureSamplerBinding gather_tbs[6]{
             {cur_hdr, lin_clamp}, {depth_b, nearest_clamp_}, {aux_vm_, lin_clamp},
             {mblur_neigh_, nearest_clamp_}, {hdepth_b, nearest_clamp_}, {hvel_b, nearest_clamp_}};
-        if (mesure_flou_plein) {
-            SDL_GPUColorTargetInfo ct{};
-            ct.texture = alt_hdr;
-            ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
-            ct.store_op = SDL_GPU_STOREOP_STORE;
-            ct.cycle = true;
-            SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
-            set_vp(p, pw, ph);
-            SDL_BindGPUGraphicsPipeline(p, pipe_mblur_);
-            SDL_BindGPUFragmentSamplers(p, 0, gather_tbs, 6);
-            SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
-            SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
-            SDL_EndGPURenderPass(p);
-        } else {
+        {
             // The gather into the half-resolution blur.
             SDL_GPUColorTargetInfo bt{};
             bt.texture = mblur_half_;
@@ -3454,24 +3457,23 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
-            // Its composite over the picture, into the other HDR target.
+            // Its composite, blended onto the picture.
             SDL_GPUColorTargetInfo ct{};
-            ct.texture = alt_hdr;
-            ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            ct.texture = cur_hdr;
+            ct.load_op = SDL_GPU_LOADOP_LOAD;
             ct.store_op = SDL_GPU_STOREOP_STORE;
-            ct.cycle = true;
+            ct.cycle = false;
             p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
             set_vp(p, pw, ph);
             SDL_BindGPUGraphicsPipeline(p, pipe_mblur_comp_);
-            const SDL_GPUTextureSamplerBinding comp_tbs[4]{
-                {cur_hdr, nearest_clamp_}, {mblur_half_, nearest_clamp_}, {hdepth_b, nearest_clamp_}, {depth_b, nearest_clamp_}};
-            SDL_BindGPUFragmentSamplers(p, 0, comp_tbs, 4);
-            const float cu[4] = {p22, p23, 0.0f, 0.0f};
+            const SDL_GPUTextureSamplerBinding comp_tbs[3]{
+                {mblur_half_, nearest_clamp_}, {hdepth_b, nearest_clamp_}, {depth_b, nearest_clamp_}};
+            SDL_BindGPUFragmentSamplers(p, 0, comp_tbs, 3);
+            const float cu[4] = {p22, p23, float(pw), float(ph)};
             SDL_PushGPUFragmentUniformData(cmd, 0, cu, sizeof(cu));
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
         }
-        swap_hdr();
     }
 
     // Bloom: up to kBloomMips (7) downsampled mips (stopping at about 18 lines), fireflies compressed in the log
