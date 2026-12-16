@@ -694,7 +694,9 @@ private:
             pipe_cache_gen_ = gen;
         }
     }
-    SDL_GPUGraphicsPipeline* get_pipeline(const PipelineKey& k) {
+    SDL_GPUGraphicsPipeline* get_pipeline(const PipelineKey& key) {
+        PipelineKey k = key;
+        if (gbuf_pass_ && !k.single && !k.gbuf) k.gbuf = 1; // (the scene's pass has the G-buffer's targets: draw)
         const u64 packed = k.pack();
         FastPipeSlot& slot = fast_pipe_[(packed ^ (packed >> 6) ^ (packed >> 12)) & 63u];
         if (slot.key == packed) return slot.pipe;
@@ -802,6 +804,26 @@ private:
     // (Anything that writes color_ calls flush_last first, unless it replaces or invalidates last_.)
     SDL_GPUTexture* msaa_ = nullptr;    // multisampled colour (when MSAA is on)
     SDL_GPUTexture* depth_ = nullptr;
+    bool depth_sampled_ = false; // depth_ is made to be sampled too (the lighting passes read it: draw's G-buffer)
+    // The scene's own pass writes the lighting passes' G-buffer (CinemaPass::begin_scene_gbuffer, PipelineKey::gbuf):
+    // on while that pass is encoded, with what its G-buffer draws need.
+    bool gbuf_pass_ = false;
+    bool gbuf_frame_ = false; // (this frame's scene pass wrote it: its depth is kept after the passes that load it)
+    // The scene pass's depth this frame: depth_, or with the G-buffer and a picture smaller than its target (the dynamic
+    // resolution) gbuf_depth_, of the picture's size (ensure_gbuf_depth).
+    SDL_GPUTexture* pass_depth_ = nullptr;
+    SDL_GPUTexture* gbuf_depth_ = nullptr;
+    int gbuf_depth_w_ = 0, gbuf_depth_h_ = 0;
+    SDL_GPUTexture* ensure_gbuf_depth(int w, int h);
+    bool gbuf_written_ = false; // (encode: a draw of this pass has written the G-buffer)
+    struct GbufFrame {
+        Mat4 prev_vp;
+        bool has_prev = false;
+        float jitter_uv[2] = {};
+        float inv_res[2] = {};
+        Vec3 view_up{0.0f, 1.0f, 0.0f};
+        bool wet_road = false;
+    } gbuf_;
     // The scene drawn in HDR (GpuContext::kHdrFormat), made when first needed.
     SDL_GPUTexture* hdr_color_ = nullptr;
     SDL_GPUTexture* hdr_msaa_ = nullptr;
