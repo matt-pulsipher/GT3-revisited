@@ -634,7 +634,7 @@ bool View3D::ensure_half(SDL_Renderer* renderer) {
     return true;
 }
 
-void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& view, const Mat4& proj, const Vec3& eye,
+void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& view, const Mat4& still_proj, const Vec3& eye,
                   const std::vector<DrawItem>& items, const DrawOptions& opt) {
     // The optional passes (opt.cinema) once their pipelines are built (GpuContext::prepare_cinema,
     // in the background): the picture without them until then.
@@ -642,7 +642,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         ctx_.prepare_cinema();
         DrawOptions plain = opt;
         plain.cinema = {};
-        draw(renderer, rect, view, proj, eye, items, plain);
+        draw(renderer, rect, view, still_proj, eye, items, plain);
         return;
     }
     // Logical (UI) rectangle -> physical pixels.
@@ -677,6 +677,17 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         return;
     }
     used_w_ = pw, used_h_ = ph;
+    // The temporal anti-aliasing (CinemaOptions::temporal_aa): each frame a fraction of a pixel aside, over eight places
+    // (Halton 2, 3). Not in an accumulation, whose renders move by themselves.
+    Mat4 proj = still_proj;
+    float jitter_x = 0, jitter_y = 0;
+    if (opt.cinema.tier3 && opt.cinema.temporal_aa && opt.accumulate == DrawOptions::Accumulate::Off && !opt.transmission && !opt.repeated) {
+        static constexpr float kPlaces[8][2] = {{0.0f, -0.16667f}, {-0.25f, 0.16667f}, {0.25f, -0.38889f}, {-0.375f, -0.05556f},
+                                                {0.125f, 0.27778f}, {-0.125f, -0.27778f}, {0.375f, 0.05556f}, {-0.4375f, 0.38889f}};
+        const float* at = kPlaces[jitter_frame_++ % 8];
+        jitter_x = 2.0f * at[0] / float(pw), jitter_y = 2.0f * at[1] / float(ph);
+        for (int c = 0; c < 4; ++c) proj.at(0, c) += jitter_x * still_proj.at(3, c), proj.at(1, c) += jitter_y * still_proj.at(3, c);
+    }
     // Supersampled targets are not cycled: SDL keeps a cycled target once for every frame in flight
     // (about three copies), and 400% of 3840x2160 with 4x MSAA then needed over 20 GB, spilled out
     // of a 10 GB RTX 3080's memory into system memory and drew a frame a second. Uncycled, SDL
@@ -960,7 +971,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         if (!cmd) return;
         if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
         cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_, view, proj, eye,
-                        items, opt, cycle);
+                        items, opt, cycle, jitter_x, jitter_y);
     }
     if (hdr_overlay_post) {
         // The vignette, the frozen picture and the last one over CinemaPass's picture (color_), in one single-sample

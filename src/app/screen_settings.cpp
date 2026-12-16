@@ -881,6 +881,25 @@ private:
         rt.enabled = passes_on && passes.full();
         if (!passes_on) rt.desc = passes_off;
         else if (!passes.full()) rt.desc = "Needs Lighting & shading set to Full.";
+        static const char* const kBlur[] = {"off", "light", "full"};
+        Row& blur = choice("Motion blur",
+                           "How far the road and the scenery blur at speed, with Lighting & shading at Full. Light keeps the "
+                           "road and the trees readable.",
+                           {"Off", "Light", "Full"}, passes.motion_blur <= 0 ? 0 : passes.motion_blur < 1 ? 1 : 2, [a](int i) {
+                               a->config().set("video", "motion_blur", kBlur[i]);
+                               a->save_config();
+                           });
+        blur.enabled = passes_on && passes.full();
+        if (!blur.enabled) blur.desc = !passes_on ? passes_off : "Needs Lighting & shading set to Full.";
+        Row& taa = choice("Temporal anti-aliasing",
+                          "Averages each picture with the ones before it: smooth edges and reflections that do not shimmer, "
+                          "on top of the anti-aliasing above. With Lighting & shading at Full.",
+                          {"Off", "On"}, passes.temporal_aa ? 1 : 0, [a](int i) {
+                              a->config().set("video", "temporal_aa", i ? "on" : "off");
+                              a->save_config();
+                          });
+        taa.enabled = blur.enabled;
+        if (!taa.enabled) taa.desc = blur.desc;
         Row& spray = choice("Tire spray & dust",
                             "Original: GT3's own puffs. Volumetric: spray, dust and snow thrown up by the tires and "
                             "swirling in the cars' wake. For fast graphics hardware.",

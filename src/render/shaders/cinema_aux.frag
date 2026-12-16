@@ -19,7 +19,7 @@ layout(set = 2, binding = 0) uniform sampler2D u_tex;
 layout(set = 3, binding = 0) uniform AuxFragUniforms {
     vec4 params;   // x: alpha reference (<= 0: off), y: roughness, z: material class (as o_vm.w), w: 1 = has prev_mvp
     vec4 view_up;  // xyz: world +Y in view space; w: on cars the clearcoat/metal mask, on scenery 1 = wet road
-    vec4 inv_res;  // xy: 1/w, 1/h; zw: 0
+    vec4 inv_res;  // xy: 1/w, 1/h; zw: the projection's jitter (UV, CinemaOptions::temporal_aa), left out of the velocity
     vec4 mat_diff; // rgb: diffuse tint (the car's paint); w: 1 = clearcoat mask from tex.a * v_color_a
 } u;
 
@@ -57,7 +57,7 @@ void main() {
     // The velocity per pixel, from the undivided previous clip position (no matrix in the fragment shader).
     vec2 vel = vec2(0.0);
     if (u.params.w > 0.5 && v_prev_clip.w > 0.05) {
-        vec2 cur_uv = gl_FragCoord.xy * u.inv_res.xy;
+        vec2 cur_uv = gl_FragCoord.xy * u.inv_res.xy - u.inv_res.zw;
         vec2 prev_ndc = v_prev_clip.xy / v_prev_clip.w;
         vec2 prev_uv = vec2(prev_ndc.x * 0.5 + 0.5, 0.5 - prev_ndc.y * 0.5);
         vel = clamp(cur_uv - prev_uv, vec2(-0.20), vec2(0.20));

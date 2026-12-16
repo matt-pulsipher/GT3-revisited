@@ -105,6 +105,8 @@ struct CinemaOptions {
     bool auto_exposure = true;
     bool gtao = true;
     bool motion_blur = true;
+    float motion_blur_amount = 1.0f; // the share of the full shutter and of its longest blur
+    bool temporal_aa = false;        // tier3: the frames averaged along the motion vectors (cinema_taa.frag)
     bool bokeh_dof = true;
     bool pbr = true;
     bool shadows = true;
@@ -179,6 +181,7 @@ struct CinemaPipelines {
     SDL_GPUShader* fs_dof_ = nullptr;
     SDL_GPUShader* fs_mblur_tile_ = nullptr;
     SDL_GPUShader* fs_mblur_ = nullptr;
+    SDL_GPUShader* fs_taa_ = nullptr;
     SDL_GPUShader* fs_bloom_down_ = nullptr;
     SDL_GPUShader* fs_bloom_up_ = nullptr;
     SDL_GPUShader* fs_composite_ = nullptr;
@@ -227,6 +230,7 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_dof_coc_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_tile_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_taa_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_down_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_up_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_composite_ = nullptr;
@@ -244,12 +248,14 @@ public:
 
     // Runs the tiers `opt.cinema` turns on over `src_color` (the picture pw x ph in a cap_w x cap_h target) and writes
     // the tone-mapped result to `dst_color` (pw x ph). `src_is_hdr`: View3D left out its grade (tier3), whose exposure
-    // the tone mapping then applies.
+    // the tone mapping then applies. `jitter_x`, `jitter_y`: how far (clip space, at w 1) the projection the scene was
+    // drawn with, `proj`, is shifted for the temporal anti-aliasing.
     void encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color, bool src_is_hdr,
                 int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle);
+                std::span<const DrawItem> items, const DrawOptions& opt, bool cycle, float jitter_x = 0, float jitter_y = 0);
 
     void reset_history() {
+        taa_valid_ = false;
         has_prev_ = false;
         autoexp_initialized_ = false;
         rt_refl_hist_valid_ = false;
@@ -259,7 +265,7 @@ public:
 private:
     bool ensure_pipelines();
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
-                        bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode);
+                        bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa);
     void release_rt_targets();
     void release_targets();
     void release_pipelines();
@@ -280,6 +286,11 @@ private:
     Mat4 prev_vp_;
     Mat4 prev_view_;
     Vec3 prev_eye_;
+    // The temporal anti-aliasing: this frame's jitter (UV) and the last two histories in turn.
+    float jitter_uv_[2] = {};
+    SDL_GPUTexture* taa_hist_[2] = {};
+    int taa_last_ = 0;
+    bool taa_valid_ = false;
     bool dummies_valid_ = false;
     bool autoexp_initialized_ = false;
     bool fluid_initialized_ = false;

@@ -267,7 +267,21 @@ bool gather_rt_light_vis(vec2 uv, float cd, vec3 cn, bool is_car,
 
 vec4 sample_rt_refl_bilat(vec2 uv, float cd, vec3 cn) {
     if (u.rt_info.w > 0.5) {
-        return texture(u_rt_refl, uv);
+        // One ray a pixel: where a seam of the body leaves a line of normals turned aside, single pixels catch a street
+        // lamp and stand out as a row of white dots. A pixel is held to what its neighbors show on both sides of it in
+        // every direction, which takes out what is one pixel thin and leaves wider reflections as they are.
+        vec4 v = texture(u_rt_refl, uv);
+        ivec2 px = ivec2(uv / u.rt_info.yz), last = textureSize(u_rt_refl, 0) - 1;
+        const ivec2 kAcross[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(1, -1));
+        const vec3 kLum = vec3(0.2126, 0.7152, 0.0722);
+        float lum = dot(v.rgb, kLum), most = lum;
+        for (int i = 0; i < 4; ++i) {
+            float a = dot(texelFetch(u_rt_refl, clamp(px + kAcross[i], ivec2(0), last), 0).rgb, kLum);
+            float b = dot(texelFetch(u_rt_refl, clamp(px - kAcross[i], ivec2(0), last), 0).rgb, kLum);
+            most = min(most, max(a, b) * 1.25 + 0.02);
+        }
+        if (lum > most) v.rgb *= most / lum;
+        return v;
     }
     vec2 hstep = u.rt_info.yz;
     vec2 st = uv / max(hstep, vec2(1e-5)) - 0.5;
@@ -473,7 +487,11 @@ void main() {
                 if (do_rt_refl && rt_hit_w > 0.01) {
                     hdr *= mix(1.0, 0.72, clamp(rt_hit_w * fres * coat_w * 1.4, 0.0, 0.45));
                 }
-                hdr += env_col * fres * env_gain * mix(0.65, 1.0, sun_vis);
+                vec3 refl = env_col * fres * env_gain * mix(0.65, 1.0, sun_vis);
+                // A lamp overhead mirrored in a pale boot lid or bonnet rolls off too: it shines, the paint under it stays readable.
+                float r_lum = dot(refl, vec3(0.2126, 0.7152, 0.0722));
+                if (r_lum > 0.25) refl *= (0.25 + 0.22 * log2(1.0 + (r_lum - 0.25) * 2.0)) / r_lum;
+                hdr += refl;
             }
         } else if (is_car_glass) {
             vec3 spec_glass = cook_torrance_spec(N_world, V_world, sun_w, 0.08, vec3(0.04));
@@ -691,7 +709,8 @@ void main() {
                 dyn_diff *= min(mapped_add / add_l, 1.0);
             }
             float sp_l = dot(dyn_spec, vec3(0.2126, 0.7152, 0.0722));
-            float sp_knee = is_car ? 0.90 : 0.65;
+            // On cars, less room over paint that is already bright: a lamp's highlight on a white boot lid stays a highlight.
+            float sp_knee = is_car ? clamp(1.0 - base_l, 0.22, 0.90) : 0.65;
             if (sp_l > sp_knee) {
                 dyn_spec *= (sp_knee + 0.45 * log2(1.0 + (sp_l - sp_knee) * 0.65)) / max(sp_l, 1e-5);
             }

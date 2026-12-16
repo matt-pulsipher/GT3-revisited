@@ -15,6 +15,7 @@
 #include "formats/model/gltf_state.h"
 #include "formats/model/gtm1.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>

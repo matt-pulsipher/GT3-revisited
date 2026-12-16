@@ -8,6 +8,11 @@
 
 namespace gt3r::race {
 
+float motion_blur_amount(const IniDocument& config) {
+    const std::string mb = to_lower(config.get("video", "motion_blur").value_or("light"));
+    return mb == "off" ? 0.0f : mb == "full" ? 1.0f : 0.4f;
+}
+
 RenderingPasses RenderingPasses::load(const IniDocument& config) {
     RenderingPasses p;
     const std::string ls = to_lower(config.get("video", "lighting_shading").value_or("original"));
@@ -18,6 +23,8 @@ RenderingPasses RenderingPasses::load(const IniDocument& config) {
                   : rt == "full" ? RayTracing::Full
                                  : RayTracing::Off;
     p.volumetric_spray = to_lower(config.get("video", "tire_spray").value_or("original")) == "volumetric";
+    p.motion_blur = motion_blur_amount(config);
+    p.temporal_aa = to_lower(config.get("video", "temporal_aa").value_or("on")) != "off";
     return p;
 }
 
@@ -25,7 +32,9 @@ void RenderingPasses::apply(render::CinemaOptions& c) const {
     c.tier1 = hdr();
     c.tier2 = c.tier3 = full();
     c.tier4 = volumetric_spray;
-    c.motion_blur = full();
+    c.motion_blur = full() && motion_blur > 0;
+    c.motion_blur_amount = motion_blur;
+    c.temporal_aa = full() && temporal_aa;
     c.rt_mode = rt_mode();
 }
 
@@ -118,10 +127,14 @@ void add_course_lights(std::vector<render::CinemaLight>& out, const std::vector<
         l.range = 28.0f;
         l.cos_outer = -2.0f; // (a point light)
         const float gain = 11.0f * std::clamp(w.intensity, 0.4f, 1.6f);
-        // The lamp's own color, each channel kept above a floor.
-        l.rgb[0] = gain * std::clamp(w.rgb[0], 0.15f, 1.0f);
-        l.rgb[1] = gain * std::clamp(w.rgb[1], 0.12f, 1.0f);
-        l.rgb[2] = gain * std::clamp(w.rgb[2], 0.08f, 1.0f);
+        // The lamp's own color. Its channels go past 1 (a tunnel's sodium lamp is 1.6 0.9 0.4): scaled down together, as
+        // each cut at 1 turned orange into a greenish yellow. A pure yellow (4 4 0.15) takes the orange its halo's
+        // picture gives it on the screen. Then from display to linear values, above a floor.
+        float rgb[3] = {w.rgb[0], w.rgb[1], w.rgb[2]};
+        const float top = std::max({rgb[0], rgb[1], rgb[2], 1.0f});
+        for (float& c : rgb) c /= top;
+        if (rgb[2] < 0.3f * rgb[0]) rgb[1] = std::min(rgb[1], 0.65f * rgb[0]);
+        for (int i = 0; i < 3; ++i) l.rgb[i] = gain * std::pow(std::clamp(rgb[i], 0.12f, 1.0f), 1.5f);
         out.push_back(l);
     }
 }
