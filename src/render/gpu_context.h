@@ -145,6 +145,9 @@ struct PipelineKey {
     bool fast_uvr = false;
     // Constant alpha 0 write (WetRoad's frame-alpha clear quad): alpha_zero_frag (0 samplers, 0 UBOs).
     bool alpha_zero = false;
+    // Alpha-to-coverage (DrawItem::alpha_coverage, with MSAA): the fragment's alpha, from model.frag's coverage_alpha
+    // (params.x past 4), the share of the pixel's samples it covers.
+    bool alpha_coverage = false;
     auto operator<=>(const PipelineKey&) const = default;
     u64 pack() const {
         return (u64(blend) & 7ull) | ((u64(cull) & 3ull) << 3) | (u64(depth_write) << 5) | (u64(lines) << 6) |
@@ -155,12 +158,13 @@ struct PipelineKey {
                (u64(half_samples) << 24) | (u64(prepass) << 25) | ((u64(stencil) & 7ull) << 26) |
                (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31) |
                ((u64(offscreen) & 7ull) << 33) | (u64(no_discard) << 36) | (u64(post) << 37) |
-               (u64(env_refl) << 38) | (u64(fast_plain) << 39) | (u64(fast_uvr) << 40) | (u64(alpha_zero) << 41);
+               (u64(env_refl) << 38) | (u64(fast_plain) << 39) | (u64(fast_uvr) << 40) | (u64(alpha_zero) << 41) |
+               (u64(alpha_coverage) << 42);
     }
 };
 // pack() keeps every field, in the values each takes (blend up to 5, stencil up to 6, cull, alpha and cover_alpha up to
 // 2, offscreen up to 5): one added to the key needs its bits there too.
-static_assert(sizeof(PipelineKey) == 33, "PipelineKey has a new field: give it bits in pack()");
+static_assert(sizeof(PipelineKey) == 34, "PipelineKey has a new field: give it bits in pack()");
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports

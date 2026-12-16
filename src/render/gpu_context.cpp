@@ -1344,6 +1344,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     }
     const bool particles = key.offscreen >= 1 && key.offscreen <= 3; // (the off-screen particles' passes: no stencil)
     info.multisample_state.sample_count = key.single || particles || key.offscreen == 5 ? SDL_GPU_SAMPLECOUNT_1 : samples_;
+    info.multisample_state.enable_alpha_to_coverage = key.alpha_coverage && info.multisample_state.sample_count != SDL_GPU_SAMPLECOUNT_1;
     info.depth_stencil_state.enable_depth_test = !key.single;
     info.depth_stencil_state.enable_depth_write = (key.depth_write || key.depth_reset) && !key.spin_mask;
     // GT3's depth test, for every pass with or without depth writes: GEQUAL on a reversed depth
@@ -1425,6 +1426,49 @@ SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture
     return t;
 }
 
+// Coverage-preserving mipmaps (I. Castano, "Computing alpha mipmaps"): a cut-out's texture, its alpha nothing but 0 and 255
+// (the alpha test's own, scene::Texture "_cut"), keeps in every level the share of its texels that pass the test (alpha
+// 128 and up: View3D's threshold of 0.5). The plain mean of a fence's wires and gaps falls under it a level or two down, and
+// a distant fence went hollow. Other textures (a car's alpha its reflectivity, a blend's) are left as they are.
+struct CutCoverage {
+    bool on = false;
+    size_t pass = 0, count = 0; // level 0's texels that pass, of all
+};
+static CutCoverage cut_coverage(const u32* rgba, size_t n) {
+    CutCoverage c;
+    for (size_t i = 0; i < n; ++i) {
+        const u32 a = rgba[i] >> 24;
+        if (a != 0 && a != 255) return {};
+        c.pass += a == 255;
+    }
+    c.count = n, c.on = c.pass > 0 && c.pass < n;
+    return c;
+}
+constexpr float kCoverageCap = 2.0f;
+// `level` (n texels) scaled in alpha towards level 0's share of its texels reaching 128.
+static void keep_coverage(std::vector<u32>& level, const CutCoverage& c) {
+    if (!c.on || level.empty()) return;
+    const size_t n = level.size(), want = std::max<size_t>(1, size_t(double(c.pass) * double(n) / double(c.count) + 0.5));
+    std::array<size_t, 256> hist{};
+    for (u32 t : level) ++hist[t >> 24];
+    // The lowest alpha `low` with at least `want` texels at or above it (none: the lowest above 0).
+    size_t above = 0;
+    u32 low = 0;
+    for (u32 a = 255; a >= 1; --a) {
+        if (hist[a] == 0) continue;
+        low = a, above += hist[a];
+        if (above >= want) break;
+    }
+    if (low == 0 || low >= 128) return;
+    // Half the way there (in scale, geometrically) and at most twice: at a glancing angle the filter's footprint spreads
+    // across many texels of a level, and the full scale made a distant fence there denser than its wires (kCoverageCap).
+    const float scale = std::min(std::sqrt(128.0f / float(low)), kCoverageCap);
+    for (u32& t : level) {
+        const u32 a = std::min(255u, u32(float(t >> 24) * scale + 0.5f));
+        t = (t & 0x00FFFFFFu) | (a << 24);
+    }
+}
+
 PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress) {
     PreparedTexture p;
     p.width = w, p.height = h, p.hash = hash, p.made_for = compressed;
@@ -1446,10 +1490,14 @@ PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32*
         return p;
     }
     p.texels.resize(n - 1);
+    const CutCoverage cut = cut_coverage(rgba, size_t(w) * h);
+    std::vector<u32> plain; // (the levels' plain means, each from the one above: the scaled ones are not averaged again)
     for (u32 i = 1; i < n; ++i) {
-        p.texels[i - 1] = half_size(above, mw, mh);
+        std::vector<u32> level = half_size(above, mw, mh);
         mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
-        above = p.texels[i - 1].data();
+        if (cut.on) plain = level, keep_coverage(level, cut);
+        p.texels[i - 1] = std::move(level);
+        above = cut.on ? plain.data() : p.texels[i - 1].data();
     }
     return p;
 }
@@ -1679,7 +1727,8 @@ void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, b
     flush_if_full(mipmaps ? base_bytes + base_bytes / 3 : base_bytes);
     pending_.push_back({nullptr, tex, stage(rgba, u32(base_bytes)), u32(base_bytes), w, h, 0, cycle, false});
     if (!mipmaps) return;
-    std::vector<u32> level_a, level_b;
+    std::vector<u32> level_a, level_b, scaled;
+    const CutCoverage cut = cut_coverage(rgba, size_t(w) * h); // (coverage-preserving: prepare_texture's)
     const u32* above = rgba;
     for (u32 i = 1, n = mip_levels(w, h); i < n; ++i) {
         std::vector<u32>& cur = (i & 1u) ? level_a : level_b;
@@ -1687,7 +1736,8 @@ void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, b
         w = std::max(1u, w / 2), h = std::max(1u, h / 2);
         const u32 bytes = u32(size_t(w) * h * 4);
         flush_if_full(bytes);
-        pending_.push_back({nullptr, tex, stage(cur.data(), bytes), bytes, w, h, i, false, false});
+        if (cut.on) scaled = cur, keep_coverage(scaled, cut);
+        pending_.push_back({nullptr, tex, stage(cut.on ? scaled.data() : cur.data(), bytes), bytes, w, h, i, false, false});
         above = cur.data();
     }
 }

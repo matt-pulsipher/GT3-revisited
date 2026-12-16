@@ -499,6 +499,10 @@ struct DrawItem {
     // What the optional passes take the item for: 0 the course, 1 a car's body, 2 a car's shadow caster only (not
     // drawn), 3 a car's other parts, 4 smoke, dust and spray.
     u8 cinema_class = 0;
+    // Its cut-outs (alpha-tested, opaque) by alpha-to-coverage where the view has MSAA (PipelineKey::alpha_coverage): the
+    // edges' samples by the texel's alpha (model.frag's coverage_alpha), not the hard test. The course's scenery; not a
+    // car's (its texels' alpha is their reflectivity).
+    bool alpha_coverage = false;
 };
 
 // GT3's far plane (DrawOptions::far_clip) as an item's depth from the eye: 1 / (modelview_scale x
