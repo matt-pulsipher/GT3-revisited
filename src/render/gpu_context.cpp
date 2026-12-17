@@ -1,6 +1,7 @@
 #include "render/gpu_context.h"
 #include "render/cinema_pass.h"
 #include "render/dlss.h"
+#include "render/rt_hw.h"
 #include "base/texel_hash.h"
 
 #include "base/flight_recorder.h"
@@ -134,9 +135,15 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         if (!options.pipeline_cache.empty())
             SDL_SetStringProperty(props, "SDL.gpu.device.create.vulkan.pipeline_cache_file", options.pipeline_cache.c_str());
         const bool with_dlss = dlss::prepare_device(props);
+        // Ray queries on the GPU's ray tracing hardware (render/rt_hw.h, GT3R_VULKAN_EXT builds): asked for too, with
+        // Vulkan 1.2 when DLSS asks for no version; SDL turns them on only where the device has them.
+        const bool with_options = SDL_GetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr) != nullptr;
+        rt_hw::prepare_device(props);
+        const bool rt_options = !with_options && SDL_GetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
         device_ = SDL_CreateGPUDeviceWithProperties(props);
-        if (!device_ && with_dlss) {
-            dlss::device_created(nullptr); // (back to the driver's own Vulkan loader)
+        if (!device_ && (with_dlss || rt_options)) {
+            if (with_dlss) dlss::device_created(nullptr); // (back to the driver's own Vulkan loader)
+            if (rt_options) SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
             device_ = SDL_CreateGPUDeviceWithProperties(props);
         } else {
             dlss_device = with_dlss && device_;
@@ -149,6 +156,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         }
     }
     if (dlss_device) dlss::device_created(device_);
+    rt_hw::device_created(device_);
     if (!device_) {
         LOG_WARN("No SDL_GPU device: %s", SDL_GetError());
         return false;

@@ -201,6 +201,13 @@ public:
     uint32_t tlas_inst_count() const { return tlas_inst_count_; }
     uint32_t car_tlas_root() const { return car_tlas_root_; }
     uint32_t shadow_tlas_root() const { return shadow_tlas_root_; }
+    // What the buffers hold, for the same scene on the GPU's ray tracing hardware (render/rt_hw.h): the BLAS pool, which
+    // changes when pool_version() does, and this frame's TLAS (its roots: 0 the full one, car and shadow).
+    std::span<const RtGpuNode> blas_nodes() const { return cpu_blas_nodes_; }
+    std::span<const RtGpuTri> blas_tris() const { return cpu_blas_tris_; }
+    std::span<const RtGpuNode> tlas_nodes() const { return cpu_tlas_nodes_; }
+    std::span<const RtGpuInstance> tlas_instances() const { return cpu_insts_; }
+    uint32_t pool_version() const { return pool_version_; }
 
 private:
     struct BlasSlot {
@@ -248,6 +255,7 @@ private:
     uint32_t tlas_inst_count_ = 0;
     uint32_t car_tlas_root_ = ~0u;
     uint32_t shadow_tlas_root_ = ~0u;
+    uint32_t pool_version_ = 0;
 };
 
 } // namespace gt3r::render

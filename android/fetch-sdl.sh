@@ -23,3 +23,12 @@ fi
 if ! git -C third_party/SDL apply --reverse --check ../../sdl-pipeline-cache.patch 2>/dev/null; then
   git -C third_party/SDL apply ../../sdl-pipeline-cache.patch
 fi
+# The Vulkan objects behind SDL's and ray queries on the GPU's ray tracing hardware where it has them (Adreno 7xx and
+# later, Immortalis), for the ray tracing passes (render/rt_hw.h; built in with GT3R_VULKAN_EXT), applied first as on
+# desktops; then a graphics pipeline of the same layout as the one before keeps its descriptor sets: less CPU a draw call,
+# which a phone's or a tablet's throttled CPU feels most (docs/dev/VULKAN_EXTENSIONS.md).
+for p in sdl-gt3r-vulkan-interop.patch sdl-gt3r-descriptors.patch sdl-gt3r-ray-query.patch; do
+  if ! git -C third_party/SDL apply --reverse --check --ignore-whitespace "../../../cmake/patches/$p" 2>/dev/null; then
+    git -C third_party/SDL apply --ignore-whitespace "../../../cmake/patches/$p"
+  fi
+done

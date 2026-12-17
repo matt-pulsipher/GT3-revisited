@@ -1,4 +1,8 @@
 #version 450
+#ifdef RAY_QUERY // (the GPU's ray tracing hardware: rt_query.glsl)
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#endif
 // Ray-traced shadows for CinemaPass (tier3 + rt_mode >= 1):
 //   - o_sun_sh (RGBA8): sun visibility (r), contact darkening (g), course shade attenuation (b), 1.0 (a).
 //     Traces soft sun-disc rays against car BLASes (preserving the course's baked static shadows).
@@ -97,6 +101,7 @@ bool hit_tri(vec3 orig, vec3 dir, float t_min, float t_max, uint tri_i, out floa
 }
 
 // Any-hit shadow ray through a dedicated compact TLAS (root_node = car_tlas_root or shadow_tlas_root) -> BLAS.
+#ifndef RAY_QUERY
 bool trace_shadow(vec3 orig, vec3 dir, float t_min, float t_max, uint root_node, out float out_t) {
     out_t = t_max;
     if (root_node == kInvalidRoot) return false;
@@ -208,6 +213,14 @@ bool trace_shadow(vec3 orig, vec3 dir, float t_min, float t_max, uint root_node,
     }
     return false;
 }
+#else
+#include "rt_query.glsl"
+bool trace_shadow(vec3 orig, vec3 dir, float t_min, float t_max, uint root_node, out float out_t) {
+    out_t = t_max;
+    if (root_node == kInvalidRoot) return false;
+    return rq_any(orig, dir, t_min, t_max, rq_root_mask(root_node), out_t);
+}
+#endif
 
 float ign(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));

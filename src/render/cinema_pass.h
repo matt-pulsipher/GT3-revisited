@@ -22,6 +22,9 @@ namespace gt3r::render {
 
 class GpuContext;
 class RtScene;
+namespace rt_hw {
+class Scene;
+}
 struct DrawItem;
 struct DrawOptions;
 
@@ -243,6 +246,10 @@ struct CinemaPipelines {
     SDL_GPUComputePipeline* pipe_rt_reflect_ = nullptr;
     SDL_GPUComputePipeline* pipe_rt_gi_ = nullptr;
     SDL_GPUComputePipeline* pipe_rt_temporal_ = nullptr;
+    // The RAY_QUERY builds of the three (render/rt_hw.h): made only where the GPU's ray tracing hardware can run.
+    SDL_GPUComputePipeline* pipe_rt_shadow_rq_ = nullptr;
+    SDL_GPUComputePipeline* pipe_rt_reflect_rq_ = nullptr;
+    SDL_GPUComputePipeline* pipe_rt_gi_rq_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_half_prep_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_half_hdr_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bilat_ao_ = nullptr;
@@ -500,6 +507,7 @@ private:
 
     // Ray tracing scene and lazy targets (allocated only when rt_mode > 0).
     std::unique_ptr<RtScene> rt_scene_;
+    std::unique_ptr<rt_hw::Scene> rt_hw_; // its acceleration structures on the GPU's ray tracing hardware
     int rt_w_ = 0, rt_h_ = 0;
     int rt_gi_w_ = 0, rt_gi_h_ = 0;
     uint32_t rt_frame_ = 0;

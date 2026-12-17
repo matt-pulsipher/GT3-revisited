@@ -111,6 +111,12 @@ CINEMA = [("cinema_quad_vert", "cinema_quad.vert", []),
           ("cinema_rt_reflect_comp", "cinema_rt_reflect.comp", []),
           ("cinema_rt_gi_comp", "cinema_rt_gi.comp", []),
           ("cinema_rt_temporal_comp", "cinema_rt_temporal.comp", [])]
+# The ray tracing passes on the GPU's ray tracing hardware (render/rt_hw.h, GT3R_VULKAN_EXT builds on Vulkan devices with
+# ray queries): RAY_QUERY builds of the compute passes, SPIR-V 1.5 for Vulkan 1.2 only (no MSL: Metal keeps the compute
+# traversal).
+RAY_QUERY = [("cinema_rt_shadow_rq_comp", "cinema_rt_shadow.comp", ["RAY_QUERY"]),
+             ("cinema_rt_reflect_rq_comp", "cinema_rt_reflect.comp", ["RAY_QUERY"]),
+             ("cinema_rt_gi_rq_comp", "cinema_rt_gi.comp", ["RAY_QUERY"])]
 
 
 def run(*args):
@@ -239,14 +245,18 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         jobs = [(name, src, defines, es_defines, True) for name, src, defines, es_defines in SHADERS]
         jobs += [(name, src, defines, [], False) for name, src, defines in CINEMA]
+        jobs += [(name, src, defines, [], False) for name, src, defines in RAY_QUERY]
+        ray_query = {name for name, _, _ in RAY_QUERY}
         for name, src, defines, es_defines, with_gles in jobs:
             spv = os.path.join(tmp, name + ".spv")
-            flags = [f"-D{d}" for d in defines]
+            flags = [f"-D{d}" for d in defines] + (["--glsl-version", "460", "--target-env", "vulkan1.2"] if name in ray_query else [])
             run("glslangValidator", "-V", "--quiet", *flags, str(HERE / src), "-o", spv)
-            msl_spv = spv + ".msl"
-            pathlib.Path(msl_spv).write_bytes(metal_bindings(spv, src.rsplit(".", 1)[1]))
-            msl = subprocess.run(["spirv-cross", msl_spv, "--msl", "--msl-version", "20000", "--msl-decoration-binding"],
-                                 check=True, capture_output=True, text=True).stdout
+            msl = ""
+            if name not in ray_query:
+                msl_spv = spv + ".msl"
+                pathlib.Path(msl_spv).write_bytes(metal_bindings(spv, src.rsplit(".", 1)[1]))
+                msl = subprocess.run(["spirv-cross", msl_spv, "--msl", "--msl-version", "20000", "--msl-decoration-binding"],
+                                     check=True, capture_output=True, text=True).stdout
             # (Phone drivers do not make up for an unoptimised module: 28 -> 22 ms a frame on an
             # Adreno 619. The MSL and GLSL ES come from the plain module, as readable as before.)
             opt = spv + ".opt"

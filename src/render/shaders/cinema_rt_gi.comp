@@ -1,4 +1,8 @@
 #version 450
+#ifdef RAY_QUERY // (the GPU's ray tracing hardware: rt_query.glsl)
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#endif
 // Half-resolution 1-bounce Ray-Traced Global Illumination + Ray-Traced Ambient Occlusion (Full tier).
 // Replaces both GTAO and SSGI in one compute pass:
 //   - o_ao (RGBA8):    true geometry-aware contact occlusion (under cars, wheel wells, barriers)
@@ -129,6 +133,7 @@ struct HitInfo {
     uint  tri_idx;
 };
 
+#ifndef RAY_QUERY
 HitInfo trace_closest(vec3 orig, vec3 dir, float t_min, float t_max) {
     HitInfo best;
     best.hit = false;
@@ -263,6 +268,11 @@ HitInfo trace_closest(vec3 orig, vec3 dir, float t_min, float t_max) {
     }
     return best;
 }
+#else
+#define RQ_CLOSEST
+#include "rt_query.glsl"
+HitInfo trace_closest(vec3 orig, vec3 dir, float t_min, float t_max) { return rq_closest(orig, dir, t_min, t_max); }
+#endif
 
 vec3 shade_bounce(HitInfo h, vec3 r_orig, vec3 r_dir) {
     RtInstance inst = tlas_insts[h.inst_idx];

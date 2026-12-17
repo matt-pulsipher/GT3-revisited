@@ -948,6 +948,7 @@ bool RtScene::update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items,
     }
 
     if (pool_dirty || !blas_nodes_buf_ || !blas_tris_buf_) {
+        ++pool_version_;
         slots_.clear();
         cpu_blas_nodes_.clear();
         cpu_blas_tris_.clear();

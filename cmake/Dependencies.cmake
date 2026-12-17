@@ -54,6 +54,15 @@ endif()
 if(GT3R_DLSS)
   set(GT3R_FETCH_SDL ON)
 endif()
+# Changes to SDL's Vulkan device (any platform with Vulkan; SDL built from source with them): a pipeline cache kept in a
+# file between runs (android/sdl-pipeline-cache.patch, the file GpuOptions::pipeline_cache names), the descriptor sets
+# of a graphics pipeline kept for the next one of the same layout (sdl-gt3r-descriptors.patch), and the Vulkan objects
+# behind SDL's (sdl-gt3r-vulkan-interop.patch) for the ray tracing on the GPU's own ray tracing hardware
+# (render/rt_hw.h). Off by default: default builds use the SDL found on the system.
+option(GT3R_VULKAN_EXT "SDL built from source with GT3R's Vulkan changes (pipeline cache, descriptor sets, hardware ray queries)" OFF)
+if(GT3R_VULKAN_EXT)
+  set(GT3R_FETCH_SDL ON)
+endif()
 if(NOT GT3R_FETCH_SDL)
   find_package(SDL3 CONFIG QUIET)
 endif()
@@ -73,8 +82,11 @@ if(NOT SDL3_FOUND)
   if(GT3R_XR)
     set(_sdl_patches sdl-main-vulkan-amd-fullscreen.patch sdl-haptic-infinite.patch sdl-hidapi-reopen.patch)
   endif()
-  if(GT3R_DLSS)
+  if(GT3R_DLSS OR GT3R_VULKAN_EXT)
     list(APPEND _sdl_patches sdl-gt3r-vulkan-interop.patch)
+  endif()
+  if(GT3R_VULKAN_EXT)
+    list(APPEND _sdl_patches ../../android/sdl-pipeline-cache.patch sdl-gt3r-descriptors.patch sdl-gt3r-ray-query.patch)
   endif()
   set(GT3R_SDL_PATCH PATCH_COMMAND)
   foreach(_sdl_patch IN LISTS _sdl_patches) # (a command each: PATCHES' own semicolons wouldn't survive here)
@@ -123,6 +135,19 @@ if(GT3R_DLSS)
   cmake_path(SET _dlss_cpp NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../src/render/dlss.cpp")
   set_source_files_properties(${_dlss_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_DLSS=1
                               INCLUDE_DIRECTORIES "${GT3R_STREAMLINE_INCLUDE_DIR};${sdl3_SOURCE_DIR}/src/video/khronos")
+endif()
+if(GT3R_VULKAN_EXT)
+  # Only src/render/rt_hw.cpp sees the Vulkan headers (SDL's) and the definition, so turning it on or off rebuilds that
+  # file alone.
+  # (As the source lists name it: GT4's lists the engine's files under GT3R_DIR as given, whose letter case CMake keeps,
+  # while the list directory takes the disk's.)
+  if(DEFINED GT3R_DIR)
+    set(_rt_hw_cpp ${GT3R_DIR}/src/render/rt_hw.cpp)
+  else()
+    get_filename_component(_rt_hw_cpp ${CMAKE_CURRENT_LIST_DIR}/../src/render/rt_hw.cpp ABSOLUTE)
+  endif()
+  set_source_files_properties(${_rt_hw_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_VULKAN_EXT=1
+                              INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/src/video/khronos")
 endif()
 if(GT3R_XR)
   # The OpenXR headers SDL builds against (it vendors them; they are not installed).

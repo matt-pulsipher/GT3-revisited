@@ -1,0 +1,161 @@
+SDL 3.4: ray queries on the GPU's ray tracing hardware, when the application asks for them with
+SDL_PROP_GPU_DEVICE_CREATE_GT3R_RAY_QUERY_BOOLEAN ("SDL.gpu.device.create.gt3r.ray_query") and asks for
+Vulkan 1.2 or later in SDL_GPUVulkanOptions: VK_KHR_acceleration_structure, VK_KHR_ray_query and
+VK_KHR_deferred_host_operations with their features and buffer device addresses, where the chosen
+device has them all; otherwise none, and the device is made as before. SDL_GT3R_GPUVulkanHasRayQuery
+tells (declared by the application). Applied after sdl-gt3r-vulkan-interop.patch (GT3R_VULKAN_EXT,
+cmake/Dependencies.cmake); the game builds and traces its acceleration structures itself
+(src/render/rt_hw.cpp).
+
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index af817a5..6b4f9f0 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -82,6 +82,11 @@ typedef struct VulkanExtensions
+     Uint8 EXT_texture_compression_astc_hdr;
+     // Only used to keep AMD's Windows driver out of exclusive fullscreen
+     Uint8 EXT_full_screen_exclusive;
++    // GT3R patch: ray queries on the GPU's ray tracing hardware, when the application asks for them
++    // (SDL_PROP_GPU_DEVICE_CREATE_GT3R_RAY_QUERY_BOOLEAN) and the device has them
++    Uint8 KHR_acceleration_structure;
++    Uint8 KHR_ray_query;
++    Uint8 KHR_deferred_host_operations;
+ } VulkanExtensions;
+ 
+ // Defines
+@@ -1164,6 +1169,9 @@ struct VulkanRenderer
+ 
+     VulkanExtensions supports;
+     bool supportsDebugUtils;
++    // GT3R patch: ray queries asked for (SDL_PROP_GPU_DEVICE_CREATE_GT3R_RAY_QUERY_BOOLEAN) and turned on
++    bool gt3rRayQueryWanted;
++    bool gt3rRayQuery;
+     bool supportsColorspace;
+     bool supportsPhysicalDeviceProperties2;
+     bool supportsPortabilityEnumeration;
+@@ -11644,6 +11652,15 @@ SDL_DECLSPEC void SDLCALL SDL_GT3R_EndGPUVulkanTextureAccess(
+         container->activeTexture);
+ }
+ 
++/* GT3R patch: whether the device was made with ray queries (SDL_PROP_GPU_DEVICE_CREATE_GT3R_RAY_QUERY_BOOLEAN, set to
++ * true before SDL_CreateGPUDeviceWithProperties with Vulkan 1.2 or later in SDL_GPUVulkanOptions): VK_KHR_ray_query,
++ * VK_KHR_acceleration_structure and buffer device addresses on. Declared by the application. */
++SDL_DECLSPEC bool SDLCALL SDL_GT3R_GPUVulkanHasRayQuery(SDL_GPUDevice *device)
++{
++    VulkanRenderer *renderer = VULKAN_INTERNAL_InteropRenderer(device);
++    return renderer && renderer->gt3rRayQuery;
++}
++
+ // Device instantiation
+ 
+ static inline Uint8 CheckDeviceExtensions(
+@@ -11661,7 +11678,7 @@ static inline Uint8 CheckDeviceExtensions(
+         supports->ext = 1;                   \
+     }
+         CHECK(KHR_swapchain)
+-        else CHECK(KHR_maintenance1) else CHECK(KHR_driver_properties) else CHECK(KHR_portability_subset) else CHECK(MSFT_layered_driver) else CHECK(EXT_texture_compression_astc_hdr) else CHECK(EXT_full_screen_exclusive)
++        else CHECK(KHR_maintenance1) else CHECK(KHR_driver_properties) else CHECK(KHR_portability_subset) else CHECK(MSFT_layered_driver) else CHECK(EXT_texture_compression_astc_hdr) else CHECK(EXT_full_screen_exclusive) else CHECK(KHR_acceleration_structure) else CHECK(KHR_ray_query) else CHECK(KHR_deferred_host_operations)
+ #undef CHECK
+     }
+ 
+@@ -11678,7 +11695,10 @@ static inline Uint32 GetDeviceExtensionCount(VulkanExtensions *supports)
+         supports->KHR_portability_subset +
+         supports->MSFT_layered_driver +
+         supports->EXT_texture_compression_astc_hdr +
+-        supports->EXT_full_screen_exclusive);
++        supports->EXT_full_screen_exclusive +
++        supports->KHR_acceleration_structure +
++        supports->KHR_ray_query +
++        supports->KHR_deferred_host_operations);
+ }
+ 
+ static inline void CreateDeviceExtensionArray(
+@@ -11697,6 +11717,9 @@ static inline void CreateDeviceExtensionArray(
+     CHECK(MSFT_layered_driver)
+     CHECK(EXT_texture_compression_astc_hdr)
+     CHECK(EXT_full_screen_exclusive)
++    CHECK(KHR_acceleration_structure)
++    CHECK(KHR_ray_query)
++    CHECK(KHR_deferred_host_operations)
+ #undef CHECK
+ }
+ 
+@@ -12884,6 +12907,38 @@ static Uint8 VULKAN_INTERNAL_DeterminePhysicalDevice(VulkanRenderer *renderer, V
+         renderer->physicalDevice,
+         &renderer->memoryProperties);
+ 
++    /* GT3R patch: the ray query extensions only when asked for, with Vulkan 1.2 or later (the application's
++     * SDL_GPUVulkanOptions) and the features they need: acceleration structures, ray queries and buffer device
++     * addresses. Otherwise none of them is turned on, and the device is made as before. */
++    renderer->gt3rRayQuery = false;
++    if (renderer->gt3rRayQueryWanted && features->usesCustomVulkanOptions &&
++        VK_API_VERSION_MINOR(features->desiredApiVersion) >= 2 &&
++        renderer->supports.KHR_acceleration_structure && renderer->supports.KHR_ray_query &&
++        renderer->supports.KHR_deferred_host_operations && renderer->vkGetPhysicalDeviceFeatures2) {
++        VkPhysicalDeviceRayQueryFeaturesKHR rayQuery;
++        VkPhysicalDeviceAccelerationStructureFeaturesKHR accel;
++        VkPhysicalDeviceVulkan12Features vk12;
++        VkPhysicalDeviceFeatures2 all;
++        SDL_zero(rayQuery);
++        SDL_zero(accel);
++        SDL_zero(vk12);
++        SDL_zero(all);
++        rayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
++        accel.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
++        accel.pNext = &rayQuery;
++        vk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
++        vk12.pNext = &accel;
++        all.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
++        all.pNext = &vk12;
++        renderer->vkGetPhysicalDeviceFeatures2(renderer->physicalDevice, &all);
++        renderer->gt3rRayQuery = rayQuery.rayQuery && accel.accelerationStructure && vk12.bufferDeviceAddress;
++    }
++    if (!renderer->gt3rRayQuery) {
++        renderer->supports.KHR_acceleration_structure = 0;
++        renderer->supports.KHR_ray_query = 0;
++        renderer->supports.KHR_deferred_host_operations = 0;
++    }
++
+     // EXT_full_screen_exclusive: AMD only (see VULKAN_INTERNAL_CreateSwapchain)
+     if (renderer->physicalDeviceProperties.properties.vendorID != 0x1002 ||
+         !renderer->supportsSurfaceCapabilities2 ||
+@@ -12985,6 +13040,8 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+ 
+     VkPhysicalDeviceFeatures2 featureList;
+     int minor = VK_VERSION_MINOR(features->desiredApiVersion);
++    VkPhysicalDeviceRayQueryFeaturesKHR gt3rRayQueryFeatures;
++    VkPhysicalDeviceAccelerationStructureFeaturesKHR gt3rAccelFeatures;
+ 
+     struct {
+         VkPhysicalDevice16BitStorageFeatures storage;
+@@ -13040,6 +13097,22 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+         }
+         deviceCreateInfo.pEnabledFeatures = NULL;
+         deviceCreateInfo.pNext = &featureList;
++        // GT3R patch: the ray query features at the chain's end (gt3rRayQuery needs Vulkan 1.2, so a 1.2 chain).
++        if (renderer->gt3rRayQuery && minor > 1) {
++            VkBaseOutStructure *tail = (VkBaseOutStructure *)&featureList;
++            while (tail->pNext) {
++                tail = tail->pNext;
++            }
++            SDL_zero(gt3rRayQueryFeatures);
++            SDL_zero(gt3rAccelFeatures);
++            gt3rRayQueryFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
++            gt3rRayQueryFeatures.rayQuery = VK_TRUE;
++            gt3rAccelFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
++            gt3rAccelFeatures.accelerationStructure = VK_TRUE;
++            gt3rAccelFeatures.pNext = &gt3rRayQueryFeatures;
++            tail->pNext = (VkBaseOutStructure *)&gt3rAccelFeatures;
++            features->desiredVulkan12DeviceFeatures.bufferDeviceAddress = VK_TRUE;
++        }
+     } else {
+         deviceCreateInfo.pEnabledFeatures = &features->desiredVulkan10DeviceFeatures;
+     }
+@@ -13130,6 +13203,7 @@ static bool VULKAN_INTERNAL_PrepareVulkan(
+     VULKAN_INTERNAL_AddOptInVulkanOptions(props, renderer, features);
+ 
+     renderer->requireHardwareAcceleration = SDL_GetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_REQUIRE_HARDWARE_ACCELERATION_BOOLEAN, false);
++    renderer->gt3rRayQueryWanted = SDL_GetBooleanProperty(props, "SDL.gpu.device.create.gt3r.ray_query", false);
+ 
+     if (!VULKAN_INTERNAL_CreateInstance(renderer, features)) {
+         SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Vulkan: Could not create Vulkan instance");

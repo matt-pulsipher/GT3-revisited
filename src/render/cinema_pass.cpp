@@ -4,6 +4,7 @@
 #include "render/gpu_context.h"
 #include "render/gpu_model.h"
 #include "render/rt_bvh.h"
+#include "render/rt_hw.h"
 #include "render/view3d.h"
 
 #include "render/shaders/generated/cinema_autoexp_comp.h"
@@ -43,6 +44,9 @@
 #include "render/shaders/generated/cinema_rt_gi_comp.h"
 #include "render/shaders/generated/cinema_rt_reflect_comp.h"
 #include "render/shaders/generated/cinema_rt_shadow_comp.h"
+#include "render/shaders/generated/cinema_rt_shadow_rq_comp.h"
+#include "render/shaders/generated/cinema_rt_reflect_rq_comp.h"
+#include "render/shaders/generated/cinema_rt_gi_rq_comp.h"
 #include "render/shaders/generated/cinema_rt_temporal_comp.h"
 #include "render/shaders/generated/cinema_shadow_eval_frag.h"
 #include "render/shaders/generated/cinema_shadow_frag.h"
@@ -518,6 +522,7 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     relc(pipe_fluid_div_), relc(pipe_fluid_jacobi_), relc(pipe_fluid_project_);
     relc(pipe_part_spawn_), relc(pipe_part_step_), relc(pipe_autoexp_), relc(pipe_light_cull_);
     relc(pipe_rt_shadow_), relc(pipe_rt_reflect_), relc(pipe_rt_gi_), relc(pipe_rt_temporal_);
+    relc(pipe_rt_shadow_rq_), relc(pipe_rt_reflect_rq_), relc(pipe_rt_gi_rq_);
 
     rels(vs_quad_), rels(vs_aux_), rels(fs_aux_), rels(fs_aux_opaque_), rels(fs_aux_glass_), rels(vs_emissive_), rels(fs_emissive_), rels(vs_shadow_), rels(fs_shadow_), rels(fs_shadow_eval_);
     rels(fs_lighting_), rels(fs_lighting_nort_), rels(fs_ssgi_), rels(fs_gtao_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
@@ -543,6 +548,7 @@ void CinemaPass::release_pipelines() {
     if (part_ind_buf_) SDL_ReleaseGPUBuffer(dev, part_ind_buf_), part_ind_buf_ = nullptr;
     if (part_ind_tb_) SDL_ReleaseGPUTransferBuffer(dev, part_ind_tb_), part_ind_tb_ = nullptr;
     if (rt_scene_) rt_scene_->release(), rt_scene_.reset();
+    rt_hw_.reset();
     dummies_valid_ = false;
     autoexp_initialized_ = false;
     fluid_initialized_ = false;
@@ -873,6 +879,19 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     pipe_rt_reflect_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 4, 0, 4, 1, 0, 1, 8, 8, 1);
     pipe_rt_gi_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
     pipe_rt_temporal_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_temporal_comp), 7, 0, 0, 2, 0, 1, 8, 8, 1);
+    // On the GPU's ray tracing hardware (render/rt_hw.h): the same bindings and a second uniform slot (rt_query.glsl).
+    // None made, or one failing: the compute traversal traces, as everywhere else.
+    if (rt_hw::available()) {
+        pipe_rt_shadow_rq_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_shadow_rq_comp), 4, 0, 4, 2, 0, 2, 8, 8, 1);
+        pipe_rt_reflect_rq_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_rq_comp), 4, 0, 4, 1, 0, 2, 8, 8, 1);
+        pipe_rt_gi_rq_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_rq_comp), 4, 0, 4, 2, 0, 2, 8, 8, 1);
+        if (!pipe_rt_shadow_rq_ || !pipe_rt_reflect_rq_ || !pipe_rt_gi_rq_) {
+            LOG_WARN("CinemaPass: ray query pipelines failed (%s); the compute traversal traces", SDL_GetError());
+            if (pipe_rt_shadow_rq_) SDL_ReleaseGPUComputePipeline(dev, pipe_rt_shadow_rq_), pipe_rt_shadow_rq_ = nullptr;
+            if (pipe_rt_reflect_rq_) SDL_ReleaseGPUComputePipeline(dev, pipe_rt_reflect_rq_), pipe_rt_reflect_rq_ = nullptr;
+            if (pipe_rt_gi_rq_) SDL_ReleaseGPUComputePipeline(dev, pipe_rt_gi_rq_), pipe_rt_gi_rq_ = nullptr;
+        }
+    }
     if (stop) return fail("pipeline");
 
     // Full-screen HDR and post-processing pipelines.
@@ -2269,6 +2288,12 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
     // Ray-tracing BVH update & compute passes (lazy-allocated; zero work when rt_mode == 0).
     bool rt_active = false;
+    bool rt_hw_on = false; // this frame's rays on the GPU's ray tracing hardware (rt_hw_)
+    // The RT pass's pipeline, with the hardware's uniforms (slot 1) when it traces there.
+    auto bind_rt = [&](SDL_GPUComputePass* cp, SDL_GPUComputePipeline* compute, SDL_GPUComputePipeline* hardware) {
+        SDL_BindGPUComputePipeline(cp, rt_hw_on ? hardware : compute);
+        if (rt_hw_on) SDL_PushGPUComputeUniformData(cmd, 1, &rt_hw_->uniforms(), sizeof(rt_hw::Scene::Uniforms));
+    };
     bool rt_full_res = (rt_mode >= 3);
     SDL_GPUTexture* shadow_tex = ctx_.white_texture();
     SDL_GPUTexture* rt_light_vis_b = dummy_u32_;
@@ -2372,6 +2397,10 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                               std::span<const RtShadowLightCone>(hl_cones, size_t(hl_count)), rt_mode >= 2) &&
             rt_scene_->valid()) {
             rt_active = true;
+            if (pipe_rt_shadow_rq_ && rt_hw::available()) {
+                if (!rt_hw_) rt_hw_ = std::make_unique<rt_hw::Scene>(ctx_.device());
+                rt_hw_on = rt_hw_->update(cmd, *rt_scene_);
+            }
             rt_shadow_w = rt_w_;
             rt_shadow_h = rt_h_;
             const bool rt_use_half_in = (rt_w_ <= hw && rt_h_ <= hh);
@@ -2388,7 +2417,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                     {rt_sh_raw_, 0, 0, true, 0, 0, 0},
                     {rt_light_vis_, 0, 0, true, 0, 0, 0}};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, rws, 2, nullptr, 0);
-                SDL_BindGPUComputePipeline(cp, pipe_rt_shadow_);
+                bind_rt(cp, pipe_rt_shadow_, pipe_rt_shadow_rq_);
                 SDL_GPUTextureSamplerBinding tbs[4]{
                     {rt_dn, nearest_clamp_}, {rt_dp, nearest_clamp_},
                     {aux_vm_ ? aux_vm_ : ctx_.white_texture(), nearest_clamp_}, {light_mask_b, nearest_clamp_}};
@@ -2450,7 +2479,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             if (rt_mode >= 2 && pipe_rt_reflect_ && pipe_bilat_rgba16f_ && rt_refl_raw_ && rt_refl_tmp_ && rt_refl_blur_) {
                 SDL_GPUStorageTextureReadWriteBinding rw{rt_refl_raw_, 0, 0, true, 0, 0, 0};
                 SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
-                SDL_BindGPUComputePipeline(cp, pipe_rt_reflect_);
+                bind_rt(cp, pipe_rt_reflect_, pipe_rt_reflect_rq_);
                 SDL_GPUTextureSamplerBinding tbs[4]{
                     {rt_dn, nearest_clamp_}, {rt_dp, nearest_clamp_},
                     {aux_vm_ ? aux_vm_ : ctx_.white_texture(), nearest_clamp_},
@@ -2670,7 +2699,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             {rt_ao_raw_, 0, 0, true, 0, 0, 0},
             {rt_gi_raw_, 0, 0, true, 0, 0, 0}};
         SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, rws, 2, nullptr, 0);
-        SDL_BindGPUComputePipeline(cp, pipe_rt_gi_);
+        bind_rt(cp, pipe_rt_gi_, pipe_rt_gi_rq_);
         SDL_GPUTextureSamplerBinding tbs[4]{
             {hdn_b, nearest_clamp_}, {hdepth_b, nearest_clamp_},
             {aux_vm_ ? aux_vm_ : ctx_.white_texture(), nearest_clamp_},
