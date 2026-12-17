@@ -247,8 +247,9 @@ struct PreparedTexture {
 };
 // What acquire_texture works out for a new texture, on any thread: `rgba` the width x height texels, `compressed` the
 // Uploader's block format (GpuContext::compressed_format()), `compress` acquire_texture's.
+// `pack`: a texture pack's picture (scene::Texture::pack; block_encodable).
 PreparedTexture prepare_texture(BlockFormat compressed, u32 width, u32 height, const u32* rgba, const std::array<u64, 2>& hash,
-                                bool compress);
+                                bool compress, bool pack = false);
 
 class GpuContext {
 public:
@@ -400,14 +401,14 @@ public:
     // counted per holder (GpuModel). GT3 repeats most textures across LOD sets and models (a
     // race: 3,674 uploads, 839 distinct), and the Galaxy A15's Mali driver spends ~185 KB of
     // memory on every texture object besides its texels. New ones upload with `up`.
-    // `hash` (when known): texel_hash of the width x height texels.
+    // `hash` (when known): texel_hash of the width x height texels. `pack`: a texture pack's picture (block_encodable).
     SDL_GPUTexture* acquire_texture(Uploader& up, u32 width, u32 height, const u32* rgba,
                                     const std::array<u64, 2>* hash = nullptr, bool compress = false,
-                                    bool* out_compressed = nullptr);
-    // acquire_texture of a texture prepare_texture made (`rgba`: its texels; `compress`: as made with). One made for another
-    // block format than `up`'s is made here as acquire_texture makes it.
+                                    bool* out_compressed = nullptr, bool pack = false);
+    // acquire_texture of a texture prepare_texture made (`rgba`: its texels; `compress`, `pack`: as made with). One made for
+    // another block format than `up`'s is made here as acquire_texture makes it.
     SDL_GPUTexture* acquire_prepared(Uploader& up, const PreparedTexture& prepared, const u32* rgba, bool compress,
-                                     bool* out_compressed = nullptr);
+                                     bool* out_compressed = nullptr, bool pack = false);
     // Drops a hold from acquire_texture; other textures are released outright.
     void release_texture(SDL_GPUTexture* texture);
     // Before rewriting a texture's texels: takes it out of the sharing when the caller is its
@@ -611,7 +612,8 @@ public:
     static constexpr u32 kMinAstcDim = 64;
     // The smallest side `format` compresses (GT3R_TEXTURE_MIN_SIDE: another, testing).
     static u32 min_compress_side(BlockFormat format);
-    // A picture whose texels are all opaque (opaque_texels) is the caller's to see to: GpuContext::acquire_texture.
+    // Which pictures may be (block_encodable: opaque ones, a texture pack's in ASTC) is the caller's to see to:
+    // GpuContext::acquire_texture.
     bool will_compress(u32 width, u32 height, bool mipmaps, bool compress) const { return compresses(compressed_, width, height, mipmaps, compress); }
     // The same for an Uploader of block format `format`. A BC format's sides are fours (Direct3D's rule for them, kept);
     // ASTC's need not be sixes (Vulkan and OpenGL ES take partial blocks at the edges).

@@ -1718,9 +1718,9 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
 }
 
 SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>* known,
-                                            bool compress, bool* out_compressed) {
+                                            bool compress, bool* out_compressed, bool pack) {
     if (w == 0 || h == 0) return nullptr;
-    const bool use_comp = up.will_compress(w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
+    const bool use_comp = up.will_compress(w, h, true, compress) && block_encodable(up.block_format(), rgba, size_t(w) * h, pack);
     if (out_compressed) *out_compressed = use_comp;
     // A 128-bit content key over the texels.
     const std::array<u64, 2> hash = known ? *known : texel_hash(rgba, size_t(w) * h);
@@ -1737,8 +1737,9 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
     return t;
 }
 
-SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture& p, const u32* rgba, bool compress, bool* out_compressed) {
-    if (p.made_for != up.block_format()) return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed);
+SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture& p, const u32* rgba, bool compress, bool* out_compressed,
+                                             bool pack) {
+    if (p.made_for != up.block_format()) return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed, pack);
     if (p.width == 0 || p.height == 0) return nullptr;
     if (out_compressed) *out_compressed = p.compressed;
     TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed};
@@ -1822,11 +1823,12 @@ static std::vector<std::vector<u8>> block_levels(BlockFormat format, u32 w, u32 
     return levels;
 }
 
-PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress) {
+PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress,
+                                bool pack) {
     PreparedTexture p;
     p.width = w, p.height = h, p.hash = hash, p.made_for = compressed;
     if (w == 0 || h == 0) return p;
-    p.compressed = Uploader::compresses(compressed, w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
+    p.compressed = Uploader::compresses(compressed, w, h, true, compress) && block_encodable(compressed, rgba, size_t(w) * h, pack);
     const u32 n = mip_levels(w, h);
     const u32* above = rgba;
     u32 mw = w, mh = h;

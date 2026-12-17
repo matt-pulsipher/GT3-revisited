@@ -173,6 +173,10 @@ struct Texture {
     // The game samples it point-filtered (its Tex1 record's TEX1: MMAG NEAREST): no texel's colour
     // spreads into its neighbours there (gtm1 cut-out copies rely on it). Texture pack pictures: false.
     bool nearest = false;
+    // A texture pack's picture (formats/texture_pack.h) in place of the disc's texture. Its alpha was resampled with it
+    // (a PCSX2 picture's widened from the GS's 0x80 too: 250 to 255 where the disc's was 255), so no value of it is
+    // exact: block compression may encode it with its alpha (render::block_encodable).
+    bool pack = false;
     // A livery's coverage of each texel (0..255; gtm1::overlay_livery), null when no livery covers it: the
     // lower-detail models take a livery from the textures that have one (formats/model/livery_transfer.h).
     std::shared_ptr<const std::vector<u8>> livery_cover;

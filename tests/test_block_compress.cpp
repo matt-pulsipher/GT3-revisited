@@ -256,6 +256,15 @@ TEST(block_compress_keeps_opaque_and_clear) {
     const u32 solid[3] = {0xFF000000u, 0xFFFFFFFFu, 0xFF123456u}, cut[3] = {0xFF000000u, 0xFEFFFFFFu, 0xFF123456u};
     CHECK(opaque_texels(solid, 3));
     CHECK(!opaque_texels(cut, 3));
+    // A texture pack's picture with its alpha (resampled: 254 where the disc had 255) goes to ASTC, not to BC7, and not
+    // a cut-out of 0 and 255 only (its mip levels keep its coverage). The disc's own keep the opaque rule.
+    const u32 binary[3] = {0x00000000u, 0xFFFFFFFFu, 0xFF123456u};
+    for (BlockFormat f : {BlockFormat::ASTC_4x4, BlockFormat::ASTC_6x6, BlockFormat::BC7}) {
+        CHECK(block_encodable(f, solid, 3, false) && block_encodable(f, solid, 3, true));
+        CHECK(!block_encodable(f, cut, 3, false));
+        CHECK(block_encodable(f, cut, 3, true) == is_astc(f));
+        CHECK(!block_encodable(f, binary, 3, true));
+    }
 }
 
 TEST(block_compress_gpu_check) {

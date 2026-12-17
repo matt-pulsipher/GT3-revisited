@@ -448,6 +448,12 @@ bool opaque_texels(const u32* rgba, size_t count) {
     return std::all_of(rgba, rgba + count, [](u32 c) { return (c >> 24) == 255; });
 }
 
+bool block_encodable(BlockFormat format, const u32* rgba, size_t count, bool pack) {
+    if (opaque_texels(rgba, count)) return true;
+    if (!pack || !is_astc(format)) return false;
+    return !std::all_of(rgba, rgba + count, [](u32 c) { const u32 a = c >> 24; return a == 0 || a == 255; });
+}
+
 std::vector<u32> check_picture() {
     std::vector<u32> out(size_t(kCheckSide) * kCheckSide);
     for (u32 y = 0; y < kCheckSide; ++y)

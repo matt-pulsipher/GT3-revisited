@@ -53,6 +53,11 @@ const char* block_format_name(BlockFormat fmt); // "BC7", "ASTC 4x4", "ASTC 6x6"
 // Whether every texel is opaque: the pictures worth compressing. Alpha is cut-outs, decal edges and reflectivity, which the
 // renderer compares with exact values; a block holding clear and solid texels keeps neither exact.
 bool opaque_texels(const u32* rgba, size_t count);
+// Whether a picture may be block-compressed in `format` for its alpha: opaque ones in any; a texture pack's (`pack`:
+// scene::Texture::pack, its alpha resampled already) in ASTC too, unless its alpha is all 0 and 255 (a cut-out, whose
+// mip levels keep its coverage: GpuContext's cut_coverage). On Gran Turismo 4's Tsukuba pack (499 pictures) astcenc
+// kept their alpha at 49.2 dB, 0.015% of the texels more than 16 levels off, none more than 32.
+bool block_encodable(BlockFormat format, const u32* rgba, size_t count, bool pack);
 
 // The picture a GPU is tried with before its compressed textures are used (GpuContext::check_block_format): cells of two
 // colors in an irregular pattern, so that every mip level's texels lie between the two and a block drawn from the wrong
