@@ -177,7 +177,12 @@ before another, and none while the forecast falls since the last; hot (0.95, or 
 (under 0.65, light at most) one step up after a minute of it, a minute after the last change. A step up followed within
 90 s by warm or hot was one too many: the next waits twice as long (up to 8 minutes; halved again after 5 calm minutes).
 And by the frame rate, over 3 s of a race's frames (not the menus', not across a load): under 92% of the step's rate, the
-highest rate kept at once, the rates over it not tried for 2 minutes (doubled each time, up to 10). The gap between cool
+highest rate kept at once, the rates over it not tried for 2 minutes (doubled each time, up to 10). At the lowest rate,
+two windows in a row under 95% of it (the dynamic resolution holds frames up to 10% over its target: 55 fps under 60 for
+minutes on a warm 10T) take the next resolution limit, that step not tried again for 2 minutes. The step reached is kept
+in `<user data>/thermal_state.txt` and taken back by a run started within 15 minutes. The step's rate is also voted on
+the window's surface (`ANativeWindow_setFrameRate`, fixed source, always): the 10T on Android 15 kept 120 Hz with the
+window's preferred display mode alone. The gap between cool
 and warm, the holds and the doubling waits keep it from pumping. Without readings (a computer with `thermal = on`) only
 the frame rate moves it, with a try up every minute or more.
 
