@@ -14,6 +14,10 @@
 
 namespace gt3r::render {
 
+struct RtModelSource;
+struct RtModelBlas;
+struct RtBlasBuild;
+
 struct ModelStats {
     size_t meshes = 0, primitives = 0, vertices = 0, triangles = 0, textures = 0;
     int max_lod = 0;
@@ -154,6 +158,12 @@ public:
     // True when 32-bit GPU indices already include each mesh's vertex_offset (enables cross-mesh draw merging).
     bool index_baked() const { return index_baked_; }
 
+    // The model's ray tracing tree: built on a worker thread from the triangles taken when the model loads with
+    // ray tracing chosen (GpuContext::ray_tracing). Null while it is being built (rt_blas_pending), when the model
+    // has no triangles to trace, and when ray tracing was not chosen.
+    const RtModelBlas* rt_blas() const;
+    bool rt_blas_pending() const;
+
 private:
     // The constructor's GPU part (deferred on a thread with a DeferredUploads installed).
     void upload(const std::vector<scene::Vertex>& vertices, const std::vector<u32>& indices,
@@ -193,6 +203,8 @@ private:
     std::vector<u32> uploaded_indices_; // update_geometry: the index buffer's contents
     bool keep_ = false;
     Geometry geometry_;
+    // The ray tracing tree's build (rt_blas), shared with the worker building it.
+    std::shared_ptr<RtBlasBuild> rt_build_;
     // While the upload is left for DeferredUploads::run(): gone with the model, so a model destroyed before
     // run() is skipped.
     std::shared_ptr<char> pending_;

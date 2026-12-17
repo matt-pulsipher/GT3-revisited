@@ -2,6 +2,7 @@
 
 #include "base/log.h"
 #include "render/deferred_uploads.h"
+#include "render/rt_bvh.h"
 
 #include <algorithm>
 #include <cmath>
@@ -210,6 +211,14 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
         ti.clamp_v = t.clamp_v;
         ti.no_mips = t.no_mips;
         textures_.push_back(ti);
+    }
+    if (ctx.ray_tracing() && ctx.cinema_supported()) {
+        std::unique_ptr<RtModelSource> source = build_rt_source(model);
+        if (source && !source->tris.empty()) {
+            rt_build_ = std::make_shared<RtBlasBuild>();
+            rt_build_->source = std::move(source);
+            build_rt_blas_async(rt_build_);
+        }
     }
     if (DeferredUploads* d = DeferredUploads::current()) { // (uploaded later, by run() on the GPU's thread)
         if (keep_) geometry_ = {vertices, indices};
@@ -522,6 +531,14 @@ void GpuModel::index_nodes() {
     std::vector<u32> next(node_start_.begin(), node_start_.end() - 1);
     for (size_t i = 0; i < meshes_.size(); ++i)
         if (meshes_[i].node >= 0) node_meshes_[next[size_t(meshes_[i].node)]++] = u32(i);
+}
+
+const RtModelBlas* GpuModel::rt_blas() const {
+    return rt_build_ && rt_build_->done.load(std::memory_order_acquire) ? rt_build_->blas.get() : nullptr;
+}
+
+bool GpuModel::rt_blas_pending() const {
+    return rt_build_ && !rt_build_->done.load(std::memory_order_acquire);
 }
 
 GpuModel::~GpuModel() {

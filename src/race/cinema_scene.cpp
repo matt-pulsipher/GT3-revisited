@@ -12,6 +12,11 @@ RenderingPasses RenderingPasses::load(const IniDocument& config) {
     RenderingPasses p;
     const std::string ls = to_lower(config.get("video", "lighting_shading").value_or("original"));
     p.lighting = ls == "hdr" ? Lighting::Hdr : ls == "full" ? Lighting::Full : Lighting::Original;
+    const std::string rt = to_lower(config.get("video", "ray_tracing").value_or("off"));
+    p.ray_tracing = rt == "shadows" ? RayTracing::Shadows
+                  : rt == "standard" ? RayTracing::Standard
+                  : rt == "full" ? RayTracing::Full
+                                 : RayTracing::Off;
     p.volumetric_spray = to_lower(config.get("video", "tire_spray").value_or("original")) == "volumetric";
     return p;
 }
@@ -21,6 +26,7 @@ void RenderingPasses::apply(render::CinemaOptions& c) const {
     c.tier2 = c.tier3 = full();
     c.tier4 = volumetric_spray;
     c.motion_blur = full();
+    c.rt_mode = rt_mode();
 }
 
 bool night_course(size_t lamp_count, bool night_flag, bool sun_enabled, const float diffuse[3], const float ambient[3]) {
@@ -40,11 +46,12 @@ render::Vec3 sun_from_shadow_shear(const render::Vec3& shear) {
 void add_car_lights(std::vector<render::CinemaLight>& out, const CarLights& car, bool night, bool wet_road, size_t max) {
     using render::Vec3;
     const Vec3 fwd = render::normalize(car.forward), up = render::normalize(car.up);
-    const Vec3 aim = render::normalize(fwd - up * 0.08f); // (dipped onto the road ahead)
+    const Vec3 aim = render::normalize(fwd - up * (car.ray_traced ? 0.015f : 0.08f)); // (dipped onto the road ahead)
     const CarLampSet empty;
     const CarLampSet& lamps = car.lamps ? *car.lamps : empty;
     if ((night || (wet_road && car.lamps_on)) && out.size() + 2 <= max) {
-        const float gain = night ? 15.0f : 4.5f, range = night ? 36.0f : 16.0f;
+        const float gain = night ? (car.ray_traced ? 16.5f : 15.0f) : 4.5f;
+        const float range = night ? (car.ray_traced ? 58.0f : 36.0f) : 16.0f;
         auto beam = [&](const Vec3& at) {
             render::CinemaLight l;
             l.pos = car.body.transform_point(at) + fwd * 0.18f;
@@ -53,7 +60,7 @@ void add_car_lights(std::vector<render::CinemaLight>& out, const CarLights& car,
             l.cos_outer = 0.64f; // (about 50 degrees)
             l.cos_inner = 0.90f; // (about 26 degrees)
             l.rgb[0] = gain * 1.00f, l.rgb[1] = gain * 0.95f, l.rgb[2] = gain * 0.85f;
-            l.volumetric = true;
+            l.volumetric = !car.ray_traced;
             out.push_back(l);
         };
         if (lamps.head.size() >= 2) {
