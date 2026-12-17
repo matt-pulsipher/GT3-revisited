@@ -6,6 +6,8 @@
 #include "formats/course/road_glb.h"
 #include "formats/model/gltf_export.h"
 #include "formats/model/gtm1.h"
+#include "formats/model/gtm1_writer.h"
+#include "formats/texture_pack.h"
 
 #include <algorithm>
 #include <cmath>
@@ -403,6 +405,28 @@ RoadReflectionModels make_road_reflection(const scene::Model& scenery, const std
     out.mirror.compute_bounds();
     out.mask.compute_bounds();
     return out;
+}
+
+std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::vector<int>& slots,
+                                                       std::array<scene::Model, kSlotCount>* models) {
+    auto wanted = [&](int slot) { return slots.empty() || std::find(slots.begin(), slots.end(), slot) != slots.end(); };
+    std::array<Bytes, kSlotCount> sections;
+    for (auto& [name, data] : glb_blobs(glb)) {
+        if (name.rfind("slot ", 0) != 0) continue;
+        const int slot = std::atoi(name.c_str() + 5);
+        if (slot >= 0 && slot < int(kSlotCount) && wanted(slot)) sections[size_t(slot)] = std::move(data);
+    }
+    if (!sections[kSlotRoad].empty()) sections[kSlotRoad] = gtrw_from_glb(glb, sections[kSlotRoad]);
+    const std::vector<std::string> present = glb_layers(glb);
+    for (const CourseLayer& l : kCourseLayers) {
+        if (!wanted(l.slot) || std::find(present.begin(), present.end(), l.name) == present.end()) continue;
+        GlbNative native;
+        gtm1::MovingParts moving;
+        scene::Model m = load_glb_model(glb, l.name, texture_pack::Pack::kMaxSide, nullptr, &moving, nullptr, &native);
+        sections[size_t(l.slot)] = gtm1::write_gtm1(native_source(m, native.recipes, native.layer, &moving));
+        if (models) (*models)[size_t(l.slot)] = std::move(m);
+    }
+    return sections;
 }
 
 RoadReflectionModels glb_road_reflection(ByteSpan glb) {

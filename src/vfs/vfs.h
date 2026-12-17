@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,7 +20,8 @@ class IniDocument;
 //   mod.ini   [mod] name, version, author, description, priority, discs
 //   files/    files mirroring GT3.VOL paths; each overrides or adds a file
 //   cars/     new car definitions (*.ini, see game/data/mod_cars.h)
-//   courses/  new courses (*.ini: name and surface; the course file itself is in files/courses/US/)
+//   courses/  new courses (*.ini: name and surface; the course file itself is in files/courses/US/, or the INI is a
+//             recipe (formats/course/course_recipe.h) whose course file is served at courses/US/<label>)
 //   events/   GT Mode events (*.ini, see game/data/mod_events.h)
 //   textures/ replacement textures (PNGs named by key, formats/texture_pack.h)
 //   liveries/ custom paint colours (*.ini or <name>/livery.ini, race/custom_paints.h)
@@ -148,6 +150,15 @@ private:
         RimShape shape;
     };
     std::map<std::string, ModRim> rims_;
+    // Mod courses built from a recipe: vol path (courses/US/<label>) -> its INI and its mod's folder. The last one
+    // built is kept (a race reads its course file more than once).
+    struct ModRecipe {
+        std::string ini, root;
+    };
+    std::map<std::string, ModRecipe> recipes_;
+    mutable std::mutex recipe_mutex_;
+    mutable std::string recipe_cached_path_;
+    mutable std::shared_ptr<const Bytes> recipe_cached_;
 };
 
 std::string normalize_vfs_path(std::string_view path);
@@ -166,6 +177,13 @@ bool mod_for_disc(const std::vector<std::string>& discs, std::string_view key, s
 // A course file's path: the one the game reads (RegionData::course_path in the language),
 // else another folder's that has it; "" when none does.
 std::string course_file_path(const Vfs& vfs, std::string_view label);
+// A course file by its label through a reader: the language's folder's (RegionData::course_path), else another
+// folder's; nullopt when none has it.
+std::optional<Bytes> read_course_file(const std::function<std::optional<Bytes>(const std::string&)>& read, std::string_view label);
+// The course file of a mod course recipe (formats/course/course_recipe.h): its INI, its label, its mod's folder
+// `root` (the mod's files: read from there), courses read through `read`. Throws FormatError when it cannot be built.
+Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, const std::string& root,
+                              const std::function<std::optional<Bytes>(const std::string&)>& read);
 // The names of a host folder's immediate children, sorted (none when it is missing).
 std::vector<std::string> list_host_dir(const std::string& dir);
 

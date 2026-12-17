@@ -58,7 +58,7 @@ present offset. Slot 0 is always 0, and slot 1 always starts at 0xC0.
 | 22 | `GTM1` | 304 | Distant backdrop (mountains, skyline) |
 | 23 | `GTM1` | 320 | Small sky dome drawn only into the cars' reflection map (translation removed), before slot 5. In `courses/EU/L_apricot1` its texture set is 0x80 zero bytes: the game loads it as a set without textures and binds none, so the GS keeps an earlier draw's texture. The cars then reflect no sky there (French, German, Italian, Spanish; UK English reads `courses/UK/`, whose dome is textured): we leave the dome out, so the map's black shows |
 | 24 | `GTM1` | 304 | Low-resolution sky dome (±50 m; trialmt: one 128×32 T4 texture vs slot 21's 1024×256 T8). Drawn only by the rear-view mirror, never in the main view |
-| 25 | – | 28 | Small table starting with a u32 1..7 |
+| 25 | – | 28 | 512 KB table starting with a u32 1..7, on the courses with the wet-road reflection (route5 / route11 families, the wet L_circle test); meaning unknown |
 | 26 | `Tex1` | 316 | Extra texture set: the tyre smoke and dust puffs (four 32×64 frames; `src/race/tyre_smoke.*`) |
 | 27 | `GTM1` | 52 | Licence course line: the driving line drawn on the road (13 `L_` files per region; see "Course line" below) |
 | 28 | `GTRW` | 320 | Road surface, walls, checkpoints, start grid |

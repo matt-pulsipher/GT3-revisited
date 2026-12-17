@@ -277,7 +277,7 @@ struct CarVariant { // tables 31 and 35
 struct Course {
     std::string label; // e.g. "rome", "r_rome" (reverse), "L_rome1" (license section)
     std::string name;  // e.g. "Rome Circuit"
-    u8 surface = 0;    // 0 tarmac, 2 dirt (1 = ? on 6 courses)
+    u8 surface = 0;    // the course category: 0 tarmac, 1 a wet road (wet tyres; the wet Route 5 family), 2 dirt
 };
 
 // A mod's own course (courses/<label>.ini): its name and pictures (PNG paths, "" = none) in the menus.
@@ -474,7 +474,9 @@ public:
     const ModCar* mod_car(const std::string& label) const;
     // A course of a mod's own, from <mod>/courses/<label>.ini ([course] name, surface = tarmac | dirt, pictures): a record
     // in the course table, and its menu art in mod_courses(). Its course file is <label> in the disc's course folder
-    // (the mod's files/courses/US/<label>). A label the disc has is refused. Call rebuild() afterwards.
+    // (the mod's files/courses/US/<label>), or the one its recipe builds (formats/course/course_recipe.h; [conditions]
+    // road = wet makes the course's category the wet road's). A label the disc has is refused. Call rebuild()
+    // afterwards.
     bool load_mod_course_file(const std::string& file, const Reader& read);
     const std::vector<ModCourse>& mod_courses() const { return mod_courses_; }
     bool mod_course(const std::string& label) const;

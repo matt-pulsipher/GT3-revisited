@@ -1011,6 +1011,74 @@ replacement for a disc course in `files/` alone), and so is one starting `L_` (t
 sections' labels, which the course lists leave out). Online battle does not offer these courses: the
 other players may not have them.
 
+### Course recipes
+
+A course's INI file can instead say what its course is made of, and the game builds the course
+file when the mod loads: a mod can be the INI alone.
+
+```ini
+[course]
+name = Trial Mountain (wet)
+base = trialmt          ; the course it starts from: a course's label (its file name: trialmt, r_route5)
+
+[parts]                 ; parts of other courses (a label), or of a file in the mod (a path with a . or /)
+sky = route5
+environment = parts/evening.glb
+
+[conditions]
+road = wet              ; or dry
+like = route5           ; the road reflection's settings of this course
+```
+
+**base** is a course's label, or a file in the mod (a course file, or a course `.glb` from
+`gt3tool course-obj ... glb`). Without `base`, the course starts from the mod's own course
+file at `files/courses/US/<label>`; a recipe with both is refused (keep one). A recipe that
+names only its base gives that course's file byte for byte.
+
+**[parts]** replaces groups of the course's sections ([formats/course.md](formats/course.md)
+"Container") with another course's or file's, in the order given; a section the source lacks is
+then absent. Each part is the sections that only work together:
+
+| Part | Slots | What it is |
+|---|---|---|
+| `scenery` | 1–4, 7, 29 | the scenery model, its visibility lists and its lamp glows (both name the model's nodes) |
+| `reflection_scenery` | 5, 6 | the scenery the cars' reflections show |
+| `road_reflection` | 9, 10, 13, 14, 25 | the wet-road reflection's models (the scenery mirrored below the road, the mask), their visibility lists, slot 25 |
+| `sky` | 21, 23, 24 | the sky dome, the small one the cars reflect, the mirror's |
+| `backdrop` | 22 | the distant mountains or skyline |
+| `smoke` | 26 | the tire smoke and dust pictures |
+| `road` | 27, 28, 31, 33, 34, 36 | the road and everything laid out along it: surfaces, walls, checkpoints, start grid, pylons and cones, the AI lines, the course map, the replay cameras, a license test's driving line |
+| `billboards` | 30 | tree and spectator sprites |
+| `environment` | 32 | fog, lights, sun, lamp colors, color grade, the road reflection's settings |
+| `ambience` | 35 | the course's ambient sound sources |
+| `driver_params` | 37–40 | the AI drivers' settings |
+
+A part from a `.glb` is made from that file as course-import makes it (its road with the road
+layer's surfaces, its models from their layers). Parts from courses of different places race,
+but look as they are: another course's road under this scenery is that road, and its road
+reflection mirrors that course's scenery.
+
+**[conditions]** apply after the parts:
+
+- `road = wet` sets the wet flag of every road triangle; `road = dry` clears it. On a wet
+  triangle the road materials that have a wet kind (tarmac, curbs, materials 7 and 9) take its
+  grip (the tires' wet surfaces), and the tire smoke and sounds are the wet ones; and the race fits every car with wet tires (the course's category,
+  as the wet Route 5's). `surface = dirt` with `road = wet` is refused.
+- `like = <course>` takes that course's road reflection settings (its environment's reflection
+  pass: blend, blur, fog, mirrored cars and lamp streaks). The reflection itself needs its
+  models: a base that has them (the Route 5 and Route 11 families), or the `road_reflection` part.
+  The other courses have none, and `like` alone changes nothing you see there.
+- The rest of a wet course's look (the overcast sky, the light) is the course's `sky` and
+  `environment`: take them from the wet Route 5 as parts.
+
+A recipe that sets neither `surface` nor `road` takes its base course's category (a recipe based
+on the wet Route 5 gets wet tires). Errors (an unknown part, a missing course or file) leave the
+course out, and are in the mod's errors.
+
+`gt3tool course-recipe <iso> <mod>/courses/<label>.ini <out>` writes the course file a recipe
+makes: a course file like the disc's, for `files/courses/US/<label>` (the INI then keeps only
+`name` and `surface`, plus `road = wet` under `[conditions]` for the wet tires).
+
 ## Adding events
 
 GT Mode events of your own: one or more races, each on a course of the disc with
