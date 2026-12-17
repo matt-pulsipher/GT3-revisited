@@ -186,6 +186,9 @@ struct DebugPreset {
     int rcam = -1;           // replays (screenshots): this camera mode instead of the replay cameras (2: in-car)
     float lcursor = -1;      // the Analyzer (screenshots): its cursor at this distance (m); lpanel=1: EXPRESSION open
     float oyaw = 0.6f, opitch = 0.25f, odist = 7.0f;
+    // The device test's scene (hold=1, app/device_test.cpp): after warp= the moment is held, nothing more simulated or
+    // heard, and drawn every frame.
+    bool hold = false;
 };
 
 // The GT3R_RACE debug preset (have = false when the variable is not set).
@@ -250,6 +253,7 @@ public:
 
     void update(App& app, double dt) override;
     void on_event(App& app, const SDL_Event& e) override;
+    void video_settings_changed(App& app) override; // (the device test: car reflections and car detail)
     // Phones: driving touch controls while racing, menu controls otherwise.
     TouchLayout touch_layout() const override;
     TouchSwitches touch_switches() const override; // the ghost's button while the run has a ghost
@@ -1048,6 +1052,8 @@ private:
     const WheelView* wheel_view_ = nullptr;
     mutable std::deque<WheelTrack> wheel_tracks_;
     WheelTrack ghost_wheel_track_;
+    bool held_ = false;           // the device test's scene: DebugPreset::hold
+    sim::VehicleState held_state_; // its moment
     bool env_cube_on_ = true; // [video] car_reflections
     bool shadows_on_ = true;  // [video] car_shadows
     // The cars' models in the view being collected (plan_detail, collect_items): more than the game's by the frame rate, or

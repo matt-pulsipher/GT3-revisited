@@ -522,6 +522,11 @@ void RaceScreen::update_drive(App& app, double dt) {
         update_camera_editor(app, dt);
         return;
     }
+    if (held_) { // the device test's scene: the moment drawn again, nothing simulated
+        render_state_ = held_state_;
+        update_race_camera(PadState{}, dt);
+        return;
+    }
     const MenuInput& m = app.menu();
     if (online_ && !online_update(app, dt)) return;
     if (logger_mode_ && update_logger(app, dt)) return;

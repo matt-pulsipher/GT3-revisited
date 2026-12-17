@@ -41,7 +41,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     lang_ = app.language();
     if (game::GtModeSession* gs = game::gt_mode_session()) imperial_ = gs->gt().data().units.mph;
     imperial_ = speed_unit().value_or(imperial_);
-    env_cube_on_ = app.config().get("video", "car_reflections").value_or("on") != "off";
+    env_cube_on_ = app.car_reflections_on();
     if (SDL_getenv("GT3R_NO_ENV")) env_cube_on_ = false;
     shadows_on_ = app.config().get("video", "car_shadows").value_or("on") != "off";
     car_detail_ = app.car_detail();
@@ -351,7 +351,9 @@ void RaceScreen::start(App& app, const Replay* replay) {
         LOG_INFO("Race debug: pos (%.2f %.2f %.2f) ground %.2f q(%.3f %.3f %.3f %.3f)", s.position.x, s.position.y,
                  s.position.z, h.height, s.orientation.w, s.orientation.x, s.orientation.y, s.orientation.z);
     }
+    const Uint64 warp_t0 = SDL_GetTicksNS();
     if (preset_.warp > 0) warp(app, preset_.warp);
+    const double warp_ms = double(SDL_GetTicksNS() - warp_t0) / 1e6;
     if (preset_.watch && !replaying_) {
         watch_replay();
         apply_replay_presets();
@@ -360,6 +362,13 @@ void RaceScreen::start(App& app, const Replay* replay) {
     if (preset_.save) save_current_replay();
     if (preset_.quick && (finished_ || finished2_)) open_quick_menu(app);
     render_state_ = vehicle_->state();
+    if (preset_.hold && !replaying_) { // the device test's scene: this moment, held (app/device_test.cpp)
+        held_ = true;
+        held_state_ = render_state_;
+        silence(app);
+        const int ticks = int(preset_.warp / step_.step());
+        app.device_test_ready(ticks > 0 ? warp_ms / ticks : 0.0);
+    }
     // Place the camera now: a paused start (screenshots) never runs a drive update. A replay
     // opened here (the theater) takes its first shot now, so the camera gets the followed car's
     // track distance and lap as on every frame (issue 306: the first cut had looked at the

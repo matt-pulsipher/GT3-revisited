@@ -15,6 +15,7 @@
 #include "race/interp.h"
 #include "render/car_reflections.h"
 #include "render/detail_budget.h"
+#include "render/device_test_run.h"
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
@@ -81,6 +82,9 @@ public:
     // The Discord status while this screen is on top (app/presence.h): fills `t` and returns
     // true, or returns false to let the screen below say.
     virtual bool presence(App&, PresenceText&) { return false; }
+    // [video] settings changed while this screen is on top, without a restart (the device test switches them between
+    // its samples): the screen takes again the ones it reads live.
+    virtual void video_settings_changed(App&) {}
 };
 
 class App {
@@ -155,7 +159,9 @@ public:
     // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
     bool generate_mod_lods() const;
     // How much detail the race view's picture may have; null in scripted runs, whose pictures must not depend on the time.
-    render::DetailBudget* detail_budget() { return auto_shot_path_.empty() && !windowless_ ? &detail_ : nullptr; }
+    render::DetailBudget* detail_budget() {
+        return auto_shot_path_.empty() && !windowless_ && !device_testing() ? &detail_ : nullptr;
+    }
     // [video] showroom_wheels = on | off (default on, off on phones and tablets): close cars'
     // rims and tyres as the menus draw them (CarModelOptions::showroom_car); off: GT3's race
     // wheels. Read when a race starts.
@@ -199,6 +205,26 @@ public:
     void remember_race_scale();
     // Applies [video] render_scale (after the setting changed).
     void apply_render_scale();
+
+    // The device test (render/device_test.h, docs/dev/RENDERING.md "Device test"): a copy of the game measures this
+    // device on a held race scene and picks what the Automatic graphics settings mean on it (MSAA, car detail, car
+    // reflections, the 3D resolution's start and dynamic resolution's floor); a setting chosen by hand always wins.
+    // start_device_test: Settings -> Display -> Test this device.
+    void start_device_test();
+    struct DeviceTestStatus {
+        bool running = false, done = false, failed = false;
+        std::string text; // what it is doing, or how it ended
+    };
+    DeviceTestStatus device_test_status() const;
+    // The test's choice for a [video] key on this device; nullopt when the player set the key or there is no result.
+    std::optional<std::string> device_value(const std::string& key) const;
+    // [video] car_reflections = on | off (default on, or the device test's choice): the cars' reflection map.
+    bool car_reflections_on() const;
+    // This process is the test's copy (--device-test <file>).
+    bool device_testing() const { return !device_test_file_.empty(); }
+    // The test's copy: its race scene is held (the race screen, after warping to the moment); `sim_ms` is what one
+    // race step cost the CPU on the way there.
+    void device_test_ready(double sim_ms);
 
     void push(std::unique_ptr<Screen> s) { pending_.push_back(std::move(s)); }
     void pop() { ++pops_; }
@@ -302,6 +328,19 @@ public:
 private:
     void apply_screen_changes();
     void save_screenshot(const std::string& path);
+    // The device test (app/device_test.cpp).
+    std::string device_test_file_;       // the test's copy: its result file
+    int device_test_w_ = 0, device_test_h_ = 0; // the test's copy: the game's window size in pixels
+    std::unique_ptr<render::device_test::Runner> device_runner_;
+    render::device_test::Launcher device_launcher_;
+    render::device_test::FileState device_result_; // the last result, read at start and when a test ends
+    std::string device_text_;            // this GPU and driver, as results name them
+    bool device_test_args(const std::vector<std::string>& args); // the copy's start: true when it is one
+    void device_test_setup();            // the copy: after the GPU and the disc
+    void device_test_frame(double cpu_ms, double gpu_ms);
+    void poll_device_test();             // the game: each frame
+    void load_device_result();
+    void apply_device_result();
     // Sets the renderer's logical presentation and the Ui layout for the frame: the whole
     // window (`adaptive`), the game area (`game`: Screen::follows_aspect) or 640x360.
     void layout_ui(bool adaptive, bool game = false);

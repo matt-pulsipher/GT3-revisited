@@ -117,6 +117,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
     const char* driver = SDL_GetStringProperty(device_props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, nullptr);
     if (!driver) driver = SDL_GetStringProperty(device_props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
     LOG_INFO("3D renderer: GPU %s%s%s", gpu_name, *driver ? ", driver " : "", driver);
+    device_text_ = std::string(SDL_GetGPUDeviceDriver(device_)) + ": " + gpu_name + (*driver ? std::string(", ") + driver : std::string());
     // The 2D renderer claims the window and owns the swapchain (a headset: offscreen, it draws
     // into the session's canvases and the headset sets the pace).
     SDL_Window* target = window;
@@ -150,6 +151,7 @@ bool GpuContext::open_gles(SDL_Window* window, const GpuOptions& options) {
         return false;
     }
     gles_ = true;
+    device_text_ = std::string("gles: ") + gles::description();
     // The samplers get anisotropy only with GL_EXT_texture_filter_anisotropic, at most its limit.
     aniso_max_ = int(gles::max_anisotropy());
     anisotropy_ = aniso_max_ > 1;
@@ -502,7 +504,7 @@ void GpuContext::set_anisotropy(int level) {
 
 void GpuContext::set_render_scale(float s) {
     const float was = render_scale_;
-    render_scale_ = std::isfinite(s) ? std::clamp(s, 0.5f, platform::kMaxRenderScale) : 1.0f;
+    render_scale_ = std::isfinite(s) ? std::clamp(s, platform::kMinRenderScale, platform::kMaxRenderScale) : 1.0f;
     flight_recorder::set_render_scale(int(std::lround(render_scale_ * 100)));
     if (render_scale_ != was) flight_recorder::record("gpu", "scale %d%%", int(std::lround(render_scale_ * 100)));
 }
@@ -569,7 +571,21 @@ void GpuContext::set_msaa(int samples) {
     if (want == SDL_GPU_SAMPLECOUNT_2 && !msaa_supported(want) && msaa_supported(SDL_GPU_SAMPLECOUNT_4))
         want = SDL_GPU_SAMPLECOUNT_4;
     while (want != SDL_GPU_SAMPLECOUNT_1 && !msaa_supported(want)) want = SDL_GPUSampleCount(int(want) - 1);
-    if (want != samples_) {
+    if (want != samples_ && keep_msaa_pipelines_) {
+        stop_warming();
+        bool fresh = false;
+        {
+            std::lock_guard lock(pipelines_mutex_);
+            msaa_pipelines_[int(samples_)] = std::move(pipelines_);
+            pipelines_ = std::move(msaa_pipelines_[int(want)]);
+            msaa_pipelines_.erase(int(want));
+            fresh = pipelines_.empty();
+            pipelines_gen_.fetch_add(1, std::memory_order_release);
+        }
+        samples_ = want;
+        flight_recorder::record("gpu", "msaa %dx", 1 << int(samples_));
+        if (warm_ && fresh) warm_pipelines();
+    } else if (want != samples_) {
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
         samples_ = want;
@@ -588,6 +604,9 @@ void GpuContext::release_pipelines() {
     std::lock_guard lock(pipelines_mutex_);
     for (auto& [key, p] : pipelines_) SDL_ReleaseGPUGraphicsPipeline(device_, p);
     pipelines_.clear();
+    for (auto& [samples, kept] : msaa_pipelines_)
+        for (auto& [key, p] : kept) SDL_ReleaseGPUGraphicsPipeline(device_, p);
+    msaa_pipelines_.clear();
     pipelines_gen_.fetch_add(1, std::memory_order_release);
 }
 

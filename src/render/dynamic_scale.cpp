@@ -8,10 +8,11 @@
 
 namespace gt3r::render {
 
-void DynamicScale::reset(float max_scale, float refresh_hz, float start_scale) {
+void DynamicScale::reset(float max_scale, float refresh_hz, float start_scale, float min_scale) {
     *this = DynamicScale{};
-    max_ = std::clamp(max_scale, kMin, platform::kMaxRenderScale);
-    scale_ = start_scale > 0 ? std::clamp(start_scale, kMin, max_) : max_;
+    min_ = std::clamp(min_scale, platform::kMinRenderScale, kMin);
+    max_ = std::clamp(max_scale, min_, platform::kMaxRenderScale);
+    scale_ = start_scale > 0 ? std::clamp(start_scale, min_, max_) : max_;
     if (refresh_hz > 1) {
         refresh_ms_ = 1000.0 / refresh_hz;
         target_ms_ = std::ceil(1000.0 / 60.0 / refresh_ms_ - 0.05) * refresh_ms_;
@@ -81,16 +82,16 @@ float DynamicScale::frame(double frame_ms, double present_ms) {
         // apart (a smaller step can stay within the same whole refreshes), once in kTrialWindows
         // seconds.
         if (!gpu_bound) {
-            if (cpu_windows_ > 0 || scale_ <= kMin + 1e-4f) return scale_;
+            if (cpu_windows_ > 0 || scale_ <= min_ + 1e-4f) return scale_;
             trial_ = true, trial_avg_ = avg, before_trial_ = scale_;
             const float to = std::floor(scale_ * float(std::sqrt(target_ms_ / avg)) / kStep + 1e-3f) * kStep;
-            scale_ = std::clamp(std::min(to, scale_ - 2 * kStep), kMin, max_);
+            scale_ = std::clamp(std::min(to, scale_ - 2 * kStep), min_, max_);
             return scale_;
         }
         // Fill time goes with the pixel count, the scale squared.
         float to = std::floor(scale_ * float(std::sqrt(target_ms_ / avg)) / kStep + 1e-3f) * kStep;
         const float before = scale_;
-        scale_ = std::clamp(std::min(to, scale_ - kStep), kMin, max_);
+        scale_ = std::clamp(std::min(to, scale_ - kStep), min_, max_);
         if (scale_ != before) settle_ = 1, quick_ = false; // the next second shows the new size
         return scale_;
     }

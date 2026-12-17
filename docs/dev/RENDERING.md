@@ -125,7 +125,7 @@ game with a message.
 | `anisotropy` | | 4 | 1 (off), 2, 4, 8 or 16: the mipmapped samplers' anisotropy (not the `no_mips` ones). A GPU without anisotropic filtering gets none (`GpuContext::anisotropy_supported`; OpenGL ES: without `GL_EXT_texture_filter_anisotropic`), and OpenGL ES caps it at the context's limit (`GpuContext::sampler_anisotropy`) |
 | `texture_compression` | | off | Settings → Display → Texture compression (`App::texture_compression`): `GpuModel` textures of 512 x 512 and up, with mipmaps, sides in fours and every texel opaque, are encoded on the CPU (`render/block_compress.*`) as the first of BC7, ASTC 4x4 and BC3 the device offers and draws right. Offered is not enough: the first time the setting is on, `GpuContext::check_block_format` uploads a picture of known texels as a model's texture is, draws every mip level (`texture_check.frag`), reads it back and compares; a format drawn wrong is passed over for the next, and with none left textures stay uncompressed. The log has each result (`Texture compression: BC7 checked, off by 9 at most`). `GT3R_TEXTURE_FORMAT=BC7`, `ASTC 4x4` or `BC3` allows only that one (testing). Pictures with alpha below 255 stay RGBA8: cut-outs and reflectivity are compared with exact values, which a block of clear and solid texels does not keep |
 | `render_scale` | `--render-scale X` | auto | 0.5..4.0: 3D views render at this fraction of their on-screen pixel size and are scaled (linear) when composited; UI and HUD stay native. `auto` = 1.0 on desktop; on Android/iOS about 900 lines of the 16:9 game area (e.g. 0.63 on a 2560×1600 tablet, 0.70 on a 2856×1280 phone). Above 1 (supersampling) within `platform::supersample_limit`: 16384 pixels a side per view, the largest 2D texture SDL_GPU assumes (400% up to 4096 pixels across, 320% of 5120×2880); no memory cap, and like any 3D resolution it costs frame rate unless dynamic resolution is on. Supersampled targets are not cycled: SDL keeps a cycled target once per frame in flight, and 400% of 3840×2160 with 4x MSAA then took over 20 GB, which SDL's Vulkan backend put in system memory (it only warns, once per device) on a 10 GB RTX 3080: about a frame a second. Uncycled (about 5 GB), the 3080 draws it in 29.9 ms a frame, 10.3 ms with MSAA off; an M4 Pro draws 400% of 2560×1440 at 48–55 fps (42–46 cycled). A picture over twice the on-screen size is halved first by a linear `SDL_BlitGPUTexture` (each pixel a 2×2 mean), so the composite's linear filter misses no texel. A view whose supersampled targets cannot be created steps down to 75% of that size per failed frame, at most to native. See `src/platform/render_scale.*` |
-| `dynamic_resolution` | | on (phones, tablets), off (desktop) | Settings → Display → Dynamic resolution: `render_scale` becomes the ceiling (with `auto`, the screen's full resolution up to 1440 lines of the 16:9 game area, `platform::dynamic_ceiling`; it starts at the fixed `auto` size, or with `auto` where the last race's scale ended, `[video] dynamic_start`, saved when a race ends and when the app goes to the background and cleared when 3D resolution or dynamic resolution change; a manual 3D resolution always starts at its own value) and `render::DynamicScale` lowers the 3D scale in 5% steps (to 0.5) when frames miss the target while waiting on the GPU, and steps back up when they keep it. Target: 60 fps, or the first whole number of refreshes at or above 1/60 s with vsync (45 fps on 90 Hz). Judged each second; the 5 s after a load or pause are skipped. Calm on purpose (each change is a visible twitch, each missed refresh a judder): it steps down when frames keep missing a refresh (3 in a second) or are slow on average, skips the second after a step down, and steps up only after 5 s without a miss; a step up that misses is undone and not retried for 1, then 2, then 3 minutes. Slow frames that do not wait on the GPU in present get a one-second trial at the size that would keep the target were they the GPU's, once a minute: some drivers hold the CPU for the GPU before present (an Adreno 650 under High reflections: 3% of the second in present, 35 fps at 100% and 60 at 50%); faster there, they count as the GPU's for the next minute, else the size is put back. Off for `--shot`, `--render-scale` and VR. A Galaxy A15 on Tokyo R246 (6 cars): 50–75%, 42–49 fps |
+| `dynamic_resolution` | | on (phones, tablets), off (desktop) | Settings → Display → Dynamic resolution: `render_scale` becomes the ceiling (with `auto`, the screen's full resolution up to 1440 lines of the 16:9 game area, `platform::dynamic_ceiling`; it starts at the fixed `auto` size, or with `auto` where the last race's scale ended, `[video] dynamic_start`, saved when a race ends and when the app goes to the background and cleared when 3D resolution or dynamic resolution change; a manual 3D resolution always starts at its own value) and `render::DynamicScale` lowers the 3D scale in 5% steps (to 0.5, or the [device test](#device-test)'s floor down to 0.35) when frames miss the target while waiting on the GPU, and steps back up when they keep it. Target: 60 fps, or the first whole number of refreshes at or above 1/60 s with vsync (45 fps on 90 Hz). Judged each second; the 5 s after a load or pause are skipped. Calm on purpose (each change is a visible twitch, each missed refresh a judder): it steps down when frames keep missing a refresh (3 in a second) or are slow on average, skips the second after a step down, and steps up only after 5 s without a miss; a step up that misses is undone and not retried for 1, then 2, then 3 minutes. Slow frames that do not wait on the GPU in present get a one-second trial at the size that would keep the target were they the GPU's, once a minute: some drivers hold the CPU for the GPU before present (an Adreno 650 under High reflections: 3% of the second in present, 35 fps at 100% and 60 at 50%); faster there, they count as the GPU's for the next minute, else the size is put back. Off for `--shot`, `--render-scale` and VR. A Galaxy A15 on Tokyo R246 (6 cars): 50–75%, 42–49 fps |
 
 ## Shaders
 
@@ -562,6 +562,51 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
 - The one-player race view only (`RaceScreen::plan_detail`). The mirror, a split screen, a headset, Super Sampled PS2, scripted
   runs and the race behind a menu keep the game's LODs. Photo mode and the video export draw every car at LOD 0 on any device
   and setting.
+
+## Device test
+
+Settings → Display → **Test this device** measures the device for a few seconds and picks what the Automatic
+settings mean on it: anti-aliasing (`msaa`), `car_detail`, `car_reflections`, and the 3D resolution's start and
+dynamic resolution's floor. A key the player set in `config.ini` keeps its value; only a missing one takes the test's.
+The engine (`render/device_test.h`, `render/device_test_run.h`, `platform/device_test_process.h`) has the search, the
+timing, the result file and the process; each game has its scene and its list of settings (`app/device_test.cpp`).
+
+- **Its own process.** The game starts a copy of itself with `--device-test <file>` (desktop: this program again,
+  `--headless --pace off --device-test-size <the game's window in pixels>`; Android: `DeviceTestActivity`, declared
+  with `android:process=":devicetest"`, through `GT3Activity.startDeviceTest`). The copy opens the disc, loads the scene,
+  measures, writes `<user data>/device_test.ini` and exits; it keeps its own log (`gt3r-device-test.log`) and never saves
+  `config.ini`. Each frame it waits for the GPU instead of presenting (a phone shows the frames between samples), so the
+  wait is the GPU's time and no display cap hides costs under 16.7 ms. A copy that ends without a result (a driver crash,
+  a lost GPU) or names no new step for 20 s (a hang: the game ends it) has the values of the step it was on written to the
+  file's `[unsafe]` section; they are never used on that GPU again, and the test starts again without them (twice at most).
+  iOS has no second process: there the button is not offered yet.
+- **The scene** is a race held still (`GT3R_RACE ... hold=1`: after `warp=` nothing more is simulated or heard, and the
+  same moment is drawn every frame, so a short sample is steady). GT3's: Route 5 at night with six cars and spray, 16 s
+  after the start in the chase view (`event=ANST0001`), the heaviest course measured on an M1 Max (3.0 ms of GPU against
+  1.9-2.4 for the others; Seattle and Grand Valley cost the CPU most). The race step's cost on the way there (the warp's
+  time a step) is added to every sample's CPU time.
+- **Live changes.** Every mix the search can reach is drawn for 3 frames first, building its pipelines (with
+  `GpuContext::keep_msaa_pipelines`, each MSAA level keeps its pipelines aside while another is in use); then 0.5 s of
+  frames bring the GPU's clocks up. Each sample changes the settings live (`Screen::video_settings_changed`; the 3D view's
+  targets are sized once for the top scale, `GpuContext::set_render_ceiling`), drops 4 frames and keeps up to 30
+  (at least 12, until 0.6 s have passed); a sample is the median CPU and GPU time of its frames.
+- **The search** (`device_test::Search`). A frame costs max(CPU, GPU) + 0.5 ms (handing it to the display, which the
+  test leaves out), against 13 ms: 60 frames a second with room for a phone that grows warm. (1) Every setting at its
+  best at the top scale (desktop: 100%; phones and tablets: dynamic resolution's ceiling): within 13 ms, that is the
+  answer. (2) The same at 70% (half the pixels): the GPU's time split into a fixed part and one that follows the pixels.
+  (3) While the predicted scale for 13 ms is under the preferred one (720 lines of the game area or 70% of the top,
+  whichever is larger), the next lever is pulled and measured on top of the ones before: GT3's are MSAA 2x, car detail
+  High, MSAA off, car reflections off. While the CPU alone misses, only levers that cost the CPU are pulled (a CPU-bound
+  device keeps its resolution and anti-aliasing). (4) The chosen mix is measured at the predicted scale and the scale
+  lowered (twice at most) if it misses. When even every lever at 35% misses, the same choice is made for 30 frames a
+  second (26.7 ms) and the result says so. Dynamic resolution's floor is 60% of the start, between 35% and 50%
+  (`platform::kMinRenderScale`, `DynamicScale::reset`'s `min_scale`); without a test it stays 50%.
+- **The result** is kept with the GPU and driver it was measured on (`GpuContext::device_text`) and the game area's
+  height in the copy's window, so the 3D scale is the same number of lines in a window of another size. With 3D
+  resolution on Auto it is the scale the game starts at (dynamic resolution then adjusts from there; `dynamic_start`
+  is cleared when a test ends). `GT3R_DEVICE_TEST=1` starts the test with the game, `GT3R_DEVICE_TEST_TARGET=<ms>`
+  aims for another frame time (a fast computer then goes through the whole search). On an M1 Max (2560x1440) the copy
+  takes about 2 s: the race loads in 0.4 s and the test samples for 1.4 s.
 
 ## API summary
 

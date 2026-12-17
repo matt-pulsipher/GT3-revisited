@@ -219,6 +219,8 @@ public:
     const char* driver_name() const { return SDL_GetGPUDeviceDriver(device_); }
     // The OpenGL ES device (gpu_gles.h) rather than SDL_GPU's.
     bool gles() const { return gles_; }
+    // The GPU and its driver, as the log's "3D renderer" line names them (the device test's results are kept for it).
+    const std::string& device_text() const { return device_text_; }
 
     // Offscreen 3D formats.
     static constexpr SDL_GPUTextureFormat kColorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -260,8 +262,11 @@ public:
     // The MSAA levels the GPU draws the 3D pass with (1 = off), lowest first.
     std::vector<int> msaa_levels() const;
     // Changes the MSAA level (the nearest the GPU offers: a missing 2x is 4x, others round down);
-    // drops cached pipelines.
+    // drops cached pipelines, unless keep_msaa_pipelines is on.
     void set_msaa(int samples);
+    // The device test (render/device_test.h) switches the MSAA level between samples: each level's pipelines are kept
+    // aside while another is in use, so going back to a level builds nothing again.
+    void keep_msaa_pipelines(bool on) { keep_msaa_pipelines_ = on; }
     // Anisotropic filtering of mipmapped textures: 1 (off), 2, 4, 8 or 16 (1 when the GPU has
     // none). set_anisotropy recreates the samplers.
     bool anisotropy_supported() const { return anisotropy_; }
@@ -385,6 +390,9 @@ private:
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
     bool msaa_supported(SDL_GPUSampleCount c) const; // both the color and the depth target
     std::unordered_map<u64, SDL_GPUGraphicsPipeline*> pipelines_;
+    bool keep_msaa_pipelines_ = false;
+    std::string device_text_;
+    std::unordered_map<int, std::unordered_map<u64, SDL_GPUGraphicsPipeline*>> msaa_pipelines_; // by SDL_GPUSampleCount
     std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' thread adds to it)
     std::atomic<u64> pipelines_gen_{1};
     std::thread warm_thread_;

@@ -27,6 +27,7 @@
 #include "platform/document_tree.h"
 #include "platform/music_folder.h"
 #include "platform/recent_discs.h"
+#include "platform/device_test_process.h"
 #include "platform/render_scale.h"
 #include "platform/user_files.h"
 #include "race/cinema_scene.h"
@@ -644,6 +645,19 @@ private:
                    app.limit_60fps(), [a](bool v) { a->set_limit_60fps(v); });
         toggle("FPS counter", "Show the frames drawn per second in a corner of the screen.", app.show_fps(),
                [a](bool v) { a->set_show_fps(v); });
+
+        // The device test (App::start_device_test, app/device_test.cpp): what the settings below start at on this device.
+        if (!vr && platform::device_test_available()) {
+            const App::DeviceTestStatus st = app.device_test_status();
+            Row& test = action("Test this device",
+                               "Measures this device on a busy race scene for about 10 seconds and picks the anti-aliasing, "
+                               "car detail, car reflections and 3D resolution it holds at 60 fps. Settings you have "
+                               "chosen yourself stay as they are.",
+                               st.running ? "Testing..." : st.done ? "Tested" : st.failed ? "Failed" : "",
+                               [a] { a->start_device_test(); });
+            if (!st.text.empty()) test.desc += " " + st.text + (st.text.back() == '.' ? "" : ".");
+            test.enabled = app.gpu() != nullptr && !st.running;
+        }
 
         // The levels this GPU offers (Mali: off, 4x, 8x), the one in use selected.
         const std::vector<int> levels = app.gpu() ? app.gpu()->msaa_levels() : std::vector<int>{1, 2, 4, 8};

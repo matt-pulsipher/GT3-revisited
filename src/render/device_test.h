@@ -1,0 +1,161 @@
+#pragma once
+
+// The device test (docs/dev/RENDERING.md "Device test"): a short run on one heavy race scene, in a process of its own,
+// that measures this device and picks what each Automatic graphics setting means on it. The engine owns the search, the
+// timing of the samples and the result file; each game owns its scene and its list of settings (a Plan).
+//
+// The search (Search), with a frame's cost taken as the larger of its CPU and GPU times plus a fixed allowance for
+// handing it to the display (the test draws off screen):
+//   1. every setting at its best, at the top 3D scale: within the target, that is the answer;
+//   2. the same at a lower scale (about half the pixels): how much of the GPU's time follows the pixels;
+//   3. the levers, one at a time in the game's order (most expensive for the least visible difference first), each
+//      measured once on top of the ones before, until the 3D scale the model predicts for the target reaches the
+//      preferred scale. While the CPU alone misses the target, only levers that cost CPU time are pulled;
+//   4. the chosen mix at the predicted scale, measured again, and the scale lowered once or twice if it misses.
+// When even every lever at the lowest scale misses 60 frames a second, the same choice is made for 30 (below_60).
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gt3r {
+class IniDocument;
+}
+
+namespace gt3r::render::device_test {
+
+using Values = std::vector<std::pair<std::string, std::string>>; // [video] key = value, in the plan's order
+
+// One step down of one setting: `key` set to `value`. `cpu`: it saves CPU time too (fewer or simpler draws), so it
+// helps where the CPU is the limit; GPU-only levers (anti-aliasing) do not.
+struct Lever {
+    std::string key, value;
+    bool cpu = false;
+};
+
+struct Plan {
+    Values best;                // every setting at its best, the game's order
+    std::vector<Lever> levers;  // in the order they are pulled
+    float top_scale = 1.0f;     // the 3D scale of a full-resolution picture (the dynamic ceiling)
+    float floor_scale = 0.35f;  // the lowest 3D scale the test and dynamic resolution go to
+    float preferred_scale = 0.7f; // levers are pulled until the predicted scale reaches this (or none is left)
+    double target_ms = 13.0;      // 60 frames a second with room for a phone growing warm
+    double slow_target_ms = 26.7; // the same for 30, when 60 cannot be had
+    double allowance_ms = 0.5;    // handing a frame to the display, which the off-screen test leaves out
+};
+
+// One sample: the median CPU and GPU times of its frames (the CPU's including any per-frame cost the scene leaves out,
+// such as a held race's simulation step).
+struct Sample {
+    double cpu_ms = 0, gpu_ms = 0;
+};
+
+// What to measure next.
+struct Step {
+    Values values;
+    float scale = 1;
+    std::string what; // for the log and the progress: "best at 100%", "msaa 2", "check at 85%"
+};
+
+struct Result {
+    Values values;          // each setting's chosen level
+    float scale = 1;        // the 3D scale to start at
+    float floor = 0.5f;     // dynamic resolution's lowest scale
+    bool below_60 = false;  // the target was 30 frames a second
+    bool gpu_bound = true;  // the GPU's time was the larger at the chosen mix
+    double frame_ms = 0;    // the last measured frame cost (with the allowance)
+    int samples = 0;
+};
+
+// The search over a plan. Values in `unsafe` (key, value) are never used: a lever to one is skipped, and a setting
+// whose best value is unsafe starts at its first safe lever.
+class Search {
+public:
+    explicit Search(Plan plan, Values unsafe = {});
+    // The next sample to take; nullopt when the search is over (then result()).
+    std::optional<Step> next() const;
+    void measured(const Sample& s);
+    Result result() const;
+    const Plan& plan() const { return plan_; }
+
+    // A frame's cost from a sample: max(CPU, GPU) + the allowance.
+    double cost(const Sample& s) const;
+
+private:
+    enum class Phase { Top, Low, Levers, Verify, Done };
+    struct Measured {
+        std::vector<bool> applied; // levers in effect
+        Sample low;                // at low_scale_
+    };
+    Values values_for(const std::vector<bool>& applied) const;
+    // The largest scale in [floor, top] at which `m` is predicted to cost at most `target`; negative when none.
+    double predict_scale(const Measured& m, double target) const;
+    void choose(); // after the levers: the mix and the scale to check
+    int next_lever(const Measured& m) const;
+    bool is_unsafe(const std::string& key, const std::string& value) const;
+
+    Plan plan_;
+    Values unsafe_;
+    Phase phase_ = Phase::Top;
+    float low_scale_ = 0.7f;
+    Sample top_;
+    double fixed_ = 0, per_pixel_ = 0; // GPU ms at 3D scale s of the best mix at low_scale_: fixed + per_pixel s^2
+    std::vector<Measured> measured_;
+    std::vector<bool> applied_, skipped_;
+    std::vector<bool> chosen_;
+    float chosen_scale_ = 1;
+    double target_ = 13.0;
+    int verifies_ = 0;
+    Result result_;
+    int samples_ = 0;
+};
+
+// Collects one sample's frames: the first `discard` after a change are dropped (new targets, a pipeline's first use),
+// then `frames` are kept, or fewer when `max_ms` of wall time has passed with at least `min_frames`.
+class Sampler {
+public:
+    void begin(int discard, int frames, int min_frames, double max_ms);
+    // One frame's CPU time and the part spent waiting for the GPU; true when the sample is complete.
+    bool frame(double cpu_ms, double gpu_ms);
+    Sample sample() const;
+
+private:
+    int discard_ = 0, frames_ = 0, min_frames_ = 0;
+    double max_ms_ = 0, elapsed_ = 0;
+    std::vector<double> cpu_, gpu_;
+};
+
+// The result file (<user data>/device_test.ini): written by the test process as it goes (the step it is on, so a test
+// that dies names the values it was trying) and at its end; read by the game.
+struct FileState {
+    enum class Status { None, Running, Done, Failed } status = Status::None;
+    std::string device;      // the GPU and driver the result is for
+    std::string version;     // the game's version that ran it
+    int step = 0;            // the sample being taken (running) or taken (done)
+    std::string step_what;   // its description
+    Values step_values;      // the values it changed from the last sample that finished (running)
+    Values unsafe;           // values that crashed or hung a test
+    std::optional<Result> result;
+    double seconds = 0;      // how long the test took (done)
+    int area_lines = 0;      // the 16:9 game area's height in the test's window: the result's scale is of that
+};
+FileState read_file(const IniDocument& doc);
+void write_file(IniDocument& doc, const FileState& s);
+
+// The values a step changed from another one (a failed step's suspects).
+Values changed_values(const Values& from, const Values& to);
+
+// The test's result for `key` when it applies to this device (same device text), else nullopt.
+std::optional<std::string> result_value(const FileState& s, const std::string& device, const std::string& key);
+// The result's start and floor scales in a window of pw x ph pixels (the same lines of the game area as in the test's
+// window); nullopt when there is no result for this device.
+std::optional<std::pair<float, float>> result_scales(const FileState& s, const std::string& device, int pw, int ph);
+
+// The 3D picture's lines for a scale of a window `pixel_h` tall, and back: results are kept in lines of the 16:9 game
+// area, so a window of another size gets the same detail.
+int scale_to_lines(float scale, int pixel_w, int pixel_h);
+float lines_to_scale(int lines, int pixel_w, int pixel_h);
+
+} // namespace gt3r::render::device_test

@@ -1,0 +1,190 @@
+// The device test, GT3's side (render/device_test.h; docs/dev/RENDERING.md "Device test"): the scene, the settings it
+// may lower and how they change live, the copy of the game that runs it, and the Automatic settings its result sets.
+
+#include "app/app.h"
+#include "app/screen_registry.h"
+
+#include "base/app_identity.h"
+#include "base/log.h"
+#include "platform/render_scale.h"
+#include "render/device_test.h"
+#include "render/video_settings.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+namespace gt3r {
+
+namespace {
+
+namespace dt = render::device_test;
+
+// The scene: a six-car race on the heaviest course measured, the computer driving, held a few seconds after the start
+// with the field ahead in the chase view; no HUD, music or sound.
+constexpr const char* kScene = "event=ANST0001,course=route5,auto=1,warp=16,cam=1,hold=1,hud=0,music=0,ghost=0";
+
+std::string result_path(const std::string& data_dir) { return data_dir + "device_test.ini"; }
+
+// GT3's settings, best first, and the order they come down in: anti-aliasing costs the GPU most for the least
+// difference, then car detail (the game's own LODs: CPU and GPU), then no anti-aliasing, then the cars' reflection map.
+dt::Plan gt3_plan(float top_scale, float preferred_scale) {
+    dt::Plan p;
+    p.best = {{"msaa", "4"}, {"car_detail", "full"}, {"car_reflections", "on"}};
+    p.levers = {{"msaa", "2", false}, {"car_detail", "high", true}, {"msaa", "1", false}, {"car_reflections", "off", true}};
+    p.top_scale = top_scale;
+    p.floor_scale = platform::kMinRenderScale;
+    p.preferred_scale = preferred_scale;
+    return p;
+}
+
+int area_lines(int pw, int ph) { return int(std::lround(std::min(double(ph), pw * 9.0 / 16.0))); }
+
+} // namespace
+
+bool App::device_test_args(const std::vector<std::string>& args) {
+    for (size_t i = 0; i + 1 < args.size(); ++i) {
+        if (args[i] == "--device-test") device_test_file_ = args[i + 1];
+        if (args[i] == "--device-test-size") std::sscanf(args[i + 1].c_str(), "%dx%d", &device_test_w_, &device_test_h_);
+    }
+    if (device_test_file_.empty()) return false;
+    // The scene, unless a run asks for another (GT3R_RACE in the environment, for measuring other courses).
+    if (const char* env = SDL_getenv("GT3R_RACE"); !env || !*env)
+        SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "GT3R_RACE", kScene, true);
+    return true;
+}
+
+void App::device_test_setup() {
+    if (!gpu_) {
+        LOG_WARN("Device test: no 3D renderer");
+        quit_ = true;
+        return;
+    }
+    // The game's window size: the picture's cost depends on it (desktop; a phone's test fills the screen as the game).
+    if (device_test_w_ > 0 && device_test_h_ > 0 && !platform::is_mobile()) {
+        const float d = SDL_GetWindowPixelDensity(window_);
+        SDL_SetWindowSize(window_, int(std::lround(device_test_w_ / std::max(d, 0.1f))),
+                          int(std::lround(device_test_h_ / std::max(d, 0.1f))));
+        SDL_SyncWindow(window_);
+    }
+    gpu_->keep_msaa_pipelines(true);
+    render_scale_arg_ = true; // a fixed 3D scale: the test sets it
+    for (const ScreenEntry& entry : screen_registry())
+        if (std::string_view(entry.id) == "race") push(entry.factory());
+}
+
+void App::device_test_ready(double sim_ms) {
+    if (!device_testing() || device_runner_) return;
+    int pw = 0, ph = 0;
+    SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+    // The top: the screen's full resolution (on phones and tablets up to dynamic resolution's ceiling); the levers are
+    // pulled until the scale reaches 720 lines of the game area or 70% of the top.
+    const float top = platform::is_mobile() ? platform::dynamic_ceiling(pw, ph) : 1.0f;
+    const float preferred = std::min(top, std::max(dt::lines_to_scale(720, pw, ph), 0.7f * top));
+    dt::Values unsafe;
+    if (std::optional<IniDocument> doc = IniDocument::load(device_test_file_)) {
+        const dt::FileState old = dt::read_file(*doc);
+        if (old.device == device_text_) unsafe = old.unsafe;
+    }
+    gpu_->set_render_ceiling(top); // targets sized once for every scale tried
+    dt::Plan plan = gt3_plan(top, preferred);
+    // GT3R_DEVICE_TEST_TARGET=<ms> (testing): another frame time to aim for, the 30 fps one twice it, so a fast
+    // computer goes through the whole search.
+    if (const char* t = SDL_getenv("GT3R_DEVICE_TEST_TARGET"); t && std::atof(t) > 0)
+        plan.target_ms = std::atof(t), plan.slow_target_ms = 2 * plan.target_ms;
+    dt::Search search(std::move(plan), unsafe);
+    device_runner_ = std::make_unique<dt::Runner>(
+        std::move(search), device_test_file_, device_text_, app_identity().version, unsafe, area_lines(pw, ph),
+        [this](const dt::Values& values, float scale) {
+            for (const auto& [k, v] : values) {
+                if (k == "msaa") gpu_->set_msaa(std::atoi(v.c_str()));
+                else config_.set("video", k, v); // (never saved in the test's copy)
+            }
+            gpu_->set_render_scale(scale);
+            if (!screens_.empty()) screens_.back()->video_settings_changed(*this);
+        });
+    // The held race leaves out its simulation: one step a frame at 60 frames a second.
+    device_runner_->set_extra_cpu_ms(sim_ms);
+    LOG_INFO("Device test: scene ready (%dx%d pixels, race step %.2f ms); top %d%%, preferred %d%%", pw, ph, sim_ms,
+             int(std::lround(top * 100)), int(std::lround(preferred * 100)));
+}
+
+void App::device_test_frame(double cpu_ms, double gpu_ms) {
+    if (device_runner_ && device_runner_->frame(cpu_ms, gpu_ms)) quit_ = true;
+}
+
+void App::start_device_test() {
+    if (!disc_ || device_launcher_.state() == dt::Launcher::State::Running) return;
+    std::vector<std::string> args{config_.get("game", "disc").value_or(""), "--headless", "--pace", "off"};
+    int pw = 0, ph = 0;
+    SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+    args.push_back("--device-test-size");
+    args.push_back(std::to_string(pw) + "x" + std::to_string(ph));
+    device_launcher_.start(std::move(args), result_path(data_dir_));
+}
+
+void App::poll_device_test() {
+    using S = dt::Launcher::State;
+    const S before = device_launcher_.state();
+    if (before != S::Running) return;
+    const S now = device_launcher_.poll();
+    if (now == S::Done) {
+        load_device_result();
+        apply_device_result();
+    }
+}
+
+App::DeviceTestStatus App::device_test_status() const {
+    DeviceTestStatus s;
+    using S = dt::Launcher::State;
+    const dt::FileState& f = device_launcher_.state() == S::Idle ? device_result_ : device_launcher_.file_state();
+    switch (device_launcher_.state()) {
+    case S::Running:
+        s.running = true;
+        s.text = f.step > 0 ? "Measuring: " + f.step_what : "Loading the test scene";
+        break;
+    case S::Failed: s.failed = true, s.text = "The test could not finish."; break;
+    case S::Done:
+    case S::Idle:
+        if (f.status == dt::FileState::Status::Done && f.result && f.device == device_text_) {
+            s.done = true;
+            char b[160];
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+            const auto scales = dt::result_scales(f, device_text_, pw, ph);
+            std::snprintf(b, sizeof b, "Tested in %.0f s: 3D at %d%%%s", f.seconds,
+                          scales ? int(std::lround(scales->first * 100)) : 100, f.result->below_60 ? ", below 60 fps" : "");
+            s.text = b;
+        }
+        break;
+    }
+    return s;
+}
+
+void App::load_device_result() {
+    device_result_ = {};
+    if (std::optional<IniDocument> doc = IniDocument::load(result_path(data_dir_))) device_result_ = dt::read_file(*doc);
+}
+
+std::optional<std::string> App::device_value(const std::string& key) const {
+    if (config_.get("video", key)) return std::nullopt; // chosen by hand
+    if (key == "car_detail" && config_.get("video", "full_car_detail")) return std::nullopt;
+    return dt::result_value(device_result_, device_text_, key);
+}
+
+bool App::car_reflections_on() const {
+    if (const auto v = device_value("car_reflections")) return *v != "off";
+    return config_.get("video", "car_reflections").value_or("on") != "off";
+}
+
+// After a test: its choices take effect now (MSAA, the 3D scale; car detail and reflections as the next race starts).
+void App::apply_device_result() {
+    if (!gpu_ || device_testing()) return;
+    if (const auto v = device_value("msaa")) gpu_->set_msaa(std::atoi(v->c_str()));
+    config_.set("video", "dynamic_start", ""), race_scale_ = 0; // the test's start, not the last race's
+    save_config();
+    reset_dynamic_scale();
+    log_display();
+}
+
+} // namespace gt3r
