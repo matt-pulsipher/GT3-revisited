@@ -3,6 +3,7 @@
 #include "formats/json.h"
 #include "formats/course/road_build.h"
 #include "formats/course/road_glb.h"
+#include "formats/course/layout_glb.h"
 #include "formats/model/gltf.h"
 
 #include <algorithm>
@@ -83,125 +84,6 @@ OwnWalls own_walls(const Road& road) {
         i += n;
     }
     return w;
-}
-
-// A mesh's vertices (a point each: two points at one place stay two), its lines as pairs, each point's file vertex.
-struct Lines {
-    std::vector<std::array<float, 3>> pos;
-    std::vector<u32> first; // file vertex
-    std::vector<std::array<u32, 2>> edges;
-};
-Lines mesh_lines(const GlbPlainMesh& m) {
-    Lines out;
-    const size_t n = m.positions.size() / 3;
-    std::vector<u32> id(n);
-    for (size_t i = 0; i < n; ++i) {
-        out.pos.push_back({m.positions[3 * i], m.positions[3 * i + 1], m.positions[3 * i + 2]});
-        out.first.push_back(u32(i));
-        id[i] = u32(i);
-    }
-    std::set<std::array<u32, 2>> seen;
-    for (const GlbPlainPrimitive& p : m.primitives) {
-        if (!p.lines) continue;
-        for (size_t k = 0; k + 1 < p.indices.size(); k += 2) {
-            if (p.indices[k] >= n || p.indices[k + 1] >= n) continue;
-            const u32 a = id[p.indices[k]], b = id[p.indices[k + 1]];
-            if (a == b || !seen.insert({std::min(a, b), std::max(a, b)}).second) continue;
-            out.edges.push_back({a, b});
-        }
-    }
-    return out;
-}
-
-const GlbPlainAttribute* attribute(const GlbPlainMesh& m, const char* name) {
-    for (const GlbPlainAttribute& a : m.attributes)
-        if (a.name == name && a.components == 1) return &a;
-    return nullptr;
-}
-// A vertex's value of an attribute (NaN: none).
-float value(const GlbPlainAttribute* a, u32 v) { return a && v < a->values.size() ? a->values[v] : NAN; }
-// A vertex's index attribute (-1: none or not a whole number).
-long index_of(const GlbPlainAttribute* a, u32 v) {
-    const float f = value(a, v);
-    if (!std::isfinite(f) || f < 0 || f != std::floor(f)) return -1;
-    return long(f);
-}
-
-// The connected pieces of a line mesh, each a chain or a loop in walking order. Throws when a piece branches.
-struct Piece {
-    std::vector<u32> v; // welded ids, in order
-    bool loop = false;
-};
-std::vector<Piece> pieces(const Lines& l, const std::string& what) {
-    std::vector<std::vector<u32>> adj(l.pos.size());
-    for (const auto& e : l.edges) adj[e[0]].push_back(e[1]), adj[e[1]].push_back(e[0]);
-    for (size_t v = 0; v < adj.size(); ++v)
-        if (adj[v].size() > 2) throw FormatError(what + ": a point joins more than two lines (each must be one chain or loop)");
-    std::vector<bool> done(l.pos.size());
-    std::vector<Piece> out;
-    auto walk = [&](u32 start) {
-        Piece p;
-        u32 prev = u32(-1), cur = start;
-        for (;;) {
-            done[cur] = true;
-            p.v.push_back(cur);
-            u32 next = u32(-1);
-            for (u32 n : adj[cur])
-                if (n != prev && !done[n]) {
-                    next = n;
-                    break;
-                }
-            if (next == u32(-1)) {
-                p.loop = p.v.size() > 2 && std::find(adj[cur].begin(), adj[cur].end(), start) != adj[cur].end();
-                break;
-            }
-            prev = cur, cur = next;
-        }
-        out.push_back(std::move(p));
-    };
-    // (chains from their ends first, the lower file vertex first; then loops from their lowest file vertex)
-    std::vector<u32> order(l.pos.size());
-    for (u32 i = 0; i < order.size(); ++i) order[i] = i;
-    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) { return l.first[a] < l.first[b]; });
-    for (u32 v : order)
-        if (!done[v] && adj[v].size() == 1) walk(v);
-    for (u32 v : order)
-        if (!done[v] && adj[v].size() == 2) walk(v);
-    for (u32 v : order)
-        if (!done[v]) walk(v); // (a lone point)
-    return out;
-}
-
-// Turns a loop to start at position `at` of its order, or reverses a chain or loop (a loop keeping its start).
-void start_at(Piece& p, size_t at) { std::rotate(p.v.begin(), p.v.begin() + long(at), p.v.end()); }
-void reverse(Piece& p) {
-    if (p.loop) std::reverse(p.v.begin() + 1, p.v.end());
-    else std::reverse(p.v.begin(), p.v.end());
-}
-
-// The number in a name "<word> <n>" (-1 when it has none).
-long name_number(const std::string& name, const std::string& word) {
-    if (name.size() <= word.size() + 1 || name.compare(0, word.size() + 1, word + " ") != 0) return -1;
-    const std::string rest = name.substr(word.size() + 1);
-    char* end = nullptr;
-    const long n = std::strtol(rest.c_str(), &end, 10);
-    return end != rest.c_str() && (*end == 0 || *end == '.') ? n : -1;
-}
-bool named(const std::string& name, const std::string& word) {
-    return name == word || name.compare(0, word.size() + 1, word + " ") == 0 || name.compare(0, word.size() + 1, word + ".") == 0;
-}
-
-// Meshes named for `word`, numbered ones first in number order, then the rest in name order.
-std::vector<const GlbPlainMesh*> meshes_named(const GlbPlainLayer& l, const std::string& word) {
-    std::vector<const GlbPlainMesh*> out;
-    for (const GlbPlainMesh& m : l.meshes)
-        if (named(m.name, word)) out.push_back(&m);
-    std::stable_sort(out.begin(), out.end(), [&](const GlbPlainMesh* a, const GlbPlainMesh* b) {
-        const long na = name_number(a->name, word), nb = name_number(b->name, word);
-        if ((na < 0) != (nb < 0)) return na >= 0;
-        return na >= 0 ? na < nb : a->name < b->name;
-    });
-    return out;
 }
 
 // --- the AI lines section --------------------------------------------------------------------------------------------
@@ -440,76 +322,25 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
         const OwnWalls own = own_walls(road);
         std::vector<WallPoint> points;
         std::vector<u16> segs;
-        for (const GlbPlainMesh* m : meshes_named(layer, "wall")) {
-            const Lines lines = mesh_lines(*m);
-            const GlbPlainAttribute* ia = fresh ? nullptr : attribute(*m, "_GT3R_WALL_POINT");
-            const GlbPlainAttribute* fa = attribute(*m, "_GT3R_WALL_FLAGS");
-            std::vector<Piece> ps = pieces(lines, "\"" + m->name + "\"");
-            std::vector<std::pair<long, Piece>> keyed;
-            for (Piece& p : ps) {
-                if (p.v.size() < 2) continue; // (a lone point is no wall)
-                // Start and direction: by the points' numbers when they have them, else the road on the left.
-                long lo = -1;
-                size_t at = 0;
-                for (size_t i = 0; i < p.v.size(); ++i) {
-                    const long k = index_of(ia, lines.first[p.v[i]]);
-                    if (k >= 0 && (lo < 0 || k < lo)) lo = k, at = i;
-                }
-                bool decided = false;
-                if (lo >= 0) {
-                    if (p.loop) {
-                        start_at(p, at);
-                        const long nxt = index_of(ia, lines.first[p.v[1]]), prv = index_of(ia, lines.first[p.v.back()]);
-                        if (nxt >= 0 || prv >= 0) {
-                            if (nxt < 0 || (prv >= 0 && prv < nxt)) reverse(p);
-                            decided = true;
-                        }
-                    } else if (at == p.v.size() - 1) {
-                        reverse(p), decided = true;
-                    } else if (at == 0) {
-                        decided = true;
-                    }
-                }
-                if (!decided) {
-                    int vote = 0;
-                    for (size_t i = 0; i < p.v.size(); ++i) {
-                        if (!p.loop && i + 1 == p.v.size()) break;
-                        const auto& a = lines.pos[p.v[i]];
-                        const auto& b = lines.pos[p.v[(i + 1) % p.v.size()]];
-                        const float dx = b[0] - a[0], dz = b[2] - a[2], len = std::hypot(dx, dz);
-                        if (len < 1e-4f) continue;
-                        const float mx = (a[0] + b[0]) / 2, mz = (a[2] + b[2]) / 2, lx = dz / len, lz = -dx / len;
-                        const bool left = road.height_at(mx + lx, mz + lz).has_value(), right = road.height_at(mx - lx, mz - lz).has_value();
-                        vote += int(left) - int(right);
-                    }
-                    // (a wall with road on both sides, an island, keeps the file's order unless the road is clearly on its right)
-                    if (vote < 0 && -vote * 4 > int(p.v.size())) reverse(p);
-                }
-                keyed.push_back({lo < 0 ? long(1) << 40 : lo, std::move(p)});
+        const std::vector<LayoutWall> walls =
+            layout_walls(layer, fresh, [&](float x, float z) { return road.height_at(x, z).has_value(); });
+        for (const LayoutWall& w : walls) {
+            const size_t first = points.size();
+            for (size_t i = 0; i < w.pos.size(); ++i) {
+                WallPoint wp;
+                wp.pos = {w.pos[i][0], w.pos[i][1], w.pos[i][2]};
+                points.push_back(wp);
+                // (a point where it was keeps its segment)
+                const long k = w.number[i];
+                if (k >= 0 && size_t(k) < own.points.size() && own.points[size_t(k)].pos.x == wp.pos.x &&
+                    own.points[size_t(k)].pos.y == wp.pos.y && own.points[size_t(k)].pos.z == wp.pos.z) {
+                    points.back().pos = own.points[size_t(k)].pos; // (its own bits: -0 kept)
+                    segs.push_back(own.segments[size_t(k)]);
+                } else
+                    segs.push_back(nearest_road_segment(road, wp.pos));
             }
-            std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-            for (auto& [key, p] : keyed) {
-                std::vector<u16> flags;
-                const size_t first = points.size();
-                for (u32 v : p.v) {
-                    const u32 fv = lines.first[v];
-                    const float f = value(fa, fv);
-                    flags.push_back(std::isfinite(f) && f >= 0 && f <= 65535 ? u16(f) : 0);
-                    WallPoint wp;
-                    wp.pos = {lines.pos[v][0], lines.pos[v][1], lines.pos[v][2]};
-                    points.push_back(wp);
-                    // (a point where it was keeps its segment)
-                    const long k = index_of(ia, fv);
-                    if (k >= 0 && size_t(k) < own.points.size() && own.points[size_t(k)].pos.x == wp.pos.x &&
-                        own.points[size_t(k)].pos.y == wp.pos.y && own.points[size_t(k)].pos.z == wp.pos.z) {
-                        points.back().pos = own.points[size_t(k)].pos; // (its own bits: -0 kept)
-                        segs.push_back(own.segments[size_t(k)]);
-                    } else
-                        segs.push_back(nearest_road_segment(road, wp.pos));
-                }
-                const std::vector<u32> tags = wall_tags(flags);
-                for (size_t i = 0; i < tags.size(); ++i) points[first + i].tag = tags[i];
-            }
+            const std::vector<u32> tags = wall_tags(w.flags);
+            for (size_t i = 0; i < tags.size(); ++i) points[first + i].tag = tags[i];
         }
         bool same = points.size() == own.points.size() && segs == own.segments;
         for (size_t i = 0; same && i < points.size(); ++i)
@@ -525,26 +356,11 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
     // --- start grid ---
     std::vector<GridSlot> grid;
     {
-        std::vector<std::pair<long, const GlbPlainEmpty*>> places;
-        for (const GlbPlainEmpty& e : layer.empties)
-            if (named(e.name, "grid")) places.push_back({name_number(e.name, "grid"), &e});
-        std::stable_sort(places.begin(), places.end(), [](const auto& a, const auto& b) {
-            if ((a.first < 0) != (b.first < 0)) return a.first >= 0;
-            return a.first < b.first;
-        });
-        for (const auto& [n, e] : places) {
+        for (LayoutPlace& e : layout_places(layer, "grid")) {
+            layout_place_exact(e, fresh);
             GridSlot g;
-            g.pos = {e->position[0], e->position[1], e->position[2]};
-            g.yaw = e->yaw;
-            if (!fresh && !e->extras.empty()) {
-                // (where it was exported: the exact values)
-                const json::Value x = json::Value::parse(e->extras);
-                const GridSlot was{{float(x["x"].number(NAN)), float(x["y"].number(NAN)), float(x["z"].number(NAN))}, float(x["yaw"].number(NAN))};
-                // (a place where it was keeps its exact values; a heading as it was, its exact yaw)
-                if (std::fabs(was.pos.x - g.pos.x) < 1e-3f && std::fabs(was.pos.y - g.pos.y) < 1e-3f && std::fabs(was.pos.z - g.pos.z) < 1e-3f)
-                    g.pos = was.pos;
-                if (std::fabs(std::remainder(double(g.yaw) - was.yaw, kTau)) < 1e-4) g.yaw = was.yaw;
-            }
+            g.pos = {e.pos[0], e.pos[1], e.pos[2]};
+            g.yaw = e.yaw;
             grid.push_back(g);
         }
         bool same = grid.size() == road.grid.size();
@@ -562,93 +378,16 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
             bool ends_known = false;
             float distance = NAN;
         };
-        std::vector<Line> got;
-        for (const GlbPlainMesh* m : meshes_named(layer, "checkpoints")) {
-            const GlbPlainAttribute* ia = fresh ? nullptr : attribute(*m, "_GT3R_CHECKPOINT");
-            const GlbPlainAttribute* ea = attribute(*m, "_GT3R_END");
-            const GlbPlainAttribute* da = attribute(*m, "_GT3R_DISTANCE");
-            const size_t nv = m->positions.size() / 3;
-            for (const GlbPlainPrimitive& p : m->primitives) {
-                if (!p.lines) continue;
-                for (size_t k = 0; k + 1 < p.indices.size(); k += 2) {
-                    u32 u = p.indices[k], v = p.indices[k + 1];
-                    if (u >= nv || v >= nv || u == v) continue;
-                    Line c;
-                    const float eu = value(ea, u), ev = value(ea, v);
-                    if (eu == 1 && ev == 0) std::swap(u, v);
-                    c.ends_known = (eu == 0 && ev == 1) || (eu == 1 && ev == 0);
-                    c.a = {m->positions[3 * u], m->positions[3 * u + 2]}, c.b = {m->positions[3 * v], m->positions[3 * v + 2]};
-                    const long iu = index_of(ia, u), iv = index_of(ia, v);
-                    c.index = iu == iv ? iu : -1;
-                    const float du = value(da, u), dv = value(da, v);
-                    if (bits(du) == bits(dv) && std::isfinite(du)) c.distance = du;
-                    got.push_back(c);
-                }
-            }
-        }
         const bool ring = u8(rd16(gtrw, 0x20)) != 0;
         auto mid = [](const Line& c) { return std::array<float, 2>{(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2}; };
-        // Order: by number; lines without one where they fit (after the checkpoint whose stretch passes nearest);
-        // with none numbered, a chain of nearest middles from the line nearest the pole place, along its heading.
-        std::vector<Line> order;
-        std::vector<Line> loose;
-        bool all_distances = !got.empty();
-        for (const Line& c : got) all_distances = all_distances && c.index < 0 && std::isfinite(c.distance);
-        if (all_distances) {
-            // (none numbered, every one with its distance: in distance order)
-            order = got;
-            std::stable_sort(order.begin(), order.end(), [](const Line& a, const Line& b) { return a.distance < b.distance; });
-        } else {
-            for (Line& c : got) (c.index >= 0 ? order : loose).push_back(c);
-        }
-        std::stable_sort(order.begin(), order.end(), [](const Line& a, const Line& b) { return a.index < b.index; });
-        if (order.empty() && !loose.empty()) {
-            std::array<float, 2> from{0, 0};
-            std::array<float, 2> heading{0, 1};
+        std::array<float, 2> from{0, 0}, heading{0, 1};
+        {
             const std::vector<GridSlot>& g = edit.grid ? *edit.grid : road.grid;
             if (!g.empty()) from = {g[0].pos.x, g[0].pos.z}, heading = {std::sin(g[0].yaw), std::cos(g[0].yaw)};
-            // (the start line: the line nearest the pole place ahead of it)
-            size_t at = 0;
-            float best = INFINITY;
-            for (size_t i = 0; i < loose.size(); ++i) {
-                const auto m = mid(loose[i]);
-                float d = std::hypot(m[0] - from[0], m[1] - from[1]);
-                if ((m[0] - from[0]) * heading[0] + (m[1] - from[1]) * heading[1] <= 0) d += 1e6f;
-                if (d < best) best = d, at = i;
-            }
-            order.push_back(loose[at]);
-            loose.erase(loose.begin() + long(at));
-            bool first_step = true;
-            while (!loose.empty()) {
-                const auto m = mid(order.back());
-                size_t pick = 0;
-                float bd = INFINITY;
-                for (size_t i = 0; i < loose.size(); ++i) {
-                    const auto q = mid(loose[i]);
-                    float d = std::hypot(q[0] - m[0], q[1] - m[1]);
-                    // (the first step goes the way the pole place faces)
-                    if (first_step && (q[0] - m[0]) * heading[0] + (q[1] - m[1]) * heading[1] < 0) d += 1e6f;
-                    if (d < bd) bd = d, pick = i;
-                }
-                order.push_back(loose[pick]);
-                loose.erase(loose.begin() + long(pick));
-                first_step = false;
-            }
         }
-        for (const Line& c : loose) {
-            const auto q = mid(c);
-            size_t after = order.size() - 1;
-            float bd = INFINITY;
-            for (size_t k = 0; k < order.size(); ++k) {
-                if (!ring && k + 1 == order.size()) break;
-                const auto a = mid(order[k]), b = mid(order[(k + 1) % order.size()]);
-                const float ex = b[0] - a[0], ez = b[1] - a[1], l2 = ex * ex + ez * ez;
-                const float t = l2 > 0 ? std::clamp(((q[0] - a[0]) * ex + (q[1] - a[1]) * ez) / l2, 0.0f, 1.0f) : 0;
-                const float d = std::hypot(a[0] + t * ex - q[0], a[1] + t * ez - q[1]);
-                if (d < bd) bd = d, after = k;
-            }
-            order.insert(order.begin() + long(after + 1), c);
-        }
+        std::vector<Line> order;
+        for (const LayoutCheckpointLine& c : layout_checkpoint_order(layout_checkpoint_lines(layer, fresh), ring, from, heading))
+            order.push_back({{c.a[0], c.a[2]}, {c.b[0], c.b[2]}, c.index, c.ends_known, c.distance});
         // Records: a line where it was keeps its record; the others' by the rule, their ends turned so the normal
         // points against the direction of travel.
         const std::vector<Checkpoint>& was = road.checkpoints;
@@ -708,8 +447,8 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
         const AiSection was = ai_section(ai_bytes);
         AiSection s = was;
         std::array<const GlbPlainMesh*, 7> mesh{};
-        for (const GlbPlainMesh* m : meshes_named(layer, "ai line")) {
-            const long n = name_number(m->name, "ai line");
+        for (const GlbPlainMesh* m : layout_meshes_named(layer, "ai line")) {
+            const long n = layout_name_number(m->name, "ai line");
             if (n >= 0 && n < 7 && !mesh[size_t(n)]) mesh[size_t(n)] = m;
         }
         bool any = false;
@@ -718,44 +457,22 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
             std::vector<std::array<s32, 10>> line;
             std::vector<bool> keep_heading;
             if (const GlbPlainMesh* m = mesh[size_t(li)]) {
-                Lines lines = mesh_lines(*m);
-                const GlbPlainAttribute* ia = fresh ? nullptr : attribute(*m, "_GT3R_AI_POINT");
-                const GlbPlainAttribute* ra = attribute(*m, "_GT3R_AI_RADIUS");
-                std::vector<Piece> ps = pieces(lines, "\"" + m->name + "\"");
-                if (ps.size() != 1) throw FormatError("\"" + m->name + "\": an AI line must be one chain of points");
-                Piece& p = ps[0];
-                long lo = -1;
-                size_t at = 0;
-                for (size_t i = 0; i < p.v.size(); ++i) {
-                    const long k = index_of(ia, lines.first[p.v[i]]);
-                    if (k >= 0 && (lo < 0 || k < lo)) lo = k, at = i;
-                }
-                if (lo >= 0) {
-                    if (p.loop) {
-                        start_at(p, at);
-                        const long nxt = p.v.size() > 1 ? index_of(ia, lines.first[p.v[1]]) : -1;
-                        const long prv = index_of(ia, lines.first[p.v.back()]);
-                        if (nxt < 0 ? prv >= 0 : (prv >= 0 && prv < nxt)) reverse(p);
-                    } else if (at + 1 == p.v.size() && p.v.size() > 1) {
-                        reverse(p);
-                    }
-                }
+                const LayoutAiLine p = layout_ai_line(*m, fresh);
                 // Each point: its record where it was (its words), else made: the place, the arc's radius, the segment
                 // under it; the headings made again where the line arriving at a point changed.
                 std::vector<bool> moved, radius_given;
-                for (size_t i = 0; i < p.v.size(); ++i) {
-                    const u32 fv = lines.first[p.v[i]];
-                    const long k = index_of(ia, fv);
+                for (size_t i = 0; i < p.pos.size(); ++i) {
+                    const long k = p.number[i];
                     std::array<s32, 10> r{};
                     bool has = k >= 0 && size_t(k) < old.size();
                     if (has) r = old[size_t(k)];
-                    const float x = lines.pos[p.v[i]][0], z = lines.pos[p.v[i]][2];
+                    const float x = p.pos[i][0], z = p.pos[i][2];
                     bool mv = !has;
                     if (!has || -float(r[1]) / 4096.0f != x || float(r[2]) / 4096.0f != z) { // (== : a 3D program keeps no -0)
                         r[1] = s32(std::lround(-double(x) * 4096.0)), r[2] = s32(std::lround(double(z) * 4096.0));
                         mv = true;
                     }
-                    const float rad = value(ra, fv);
+                    const float rad = p.radius[i];
                     const float had = (r[0] & 1) ? float(r[6]) / 4096.0f : 0.0f;
                     bool given = false;
                     if (std::isfinite(rad) && (!has || rad != had)) {
@@ -791,7 +508,7 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
                     for (size_t i = 0; i < n; ++i) {
                         if (!changed[i] || n < 2) continue;
                         std::optional<s32> near;
-                        if (index_of(ia, lines.first[p.v[i]]) >= 0) near = line[i][9];
+                        if (p.number[i] >= 0) near = line[i][9];
                         const bool first_open = i == 0 && !closed;
                         const size_t pi = i ? i - 1 : n - 1;
                         if (first_open) {
