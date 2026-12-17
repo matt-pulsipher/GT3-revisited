@@ -5,6 +5,7 @@
 #include "base/sha256.h"
 #include "disc/disc.h"
 #include "formats/json.h"
+#include "gt3r_git.h"
 #include "gt3r_version.h"
 #include "platform/render_scale.h"
 #include "render/gpu_context.h"
@@ -107,7 +108,12 @@ json::Value environment_json(bool canonical) {
     return o;
 }
 
-std::string mod_relative(const std::string& root, const std::string& path) {
+// A mod file's path inside its mod, with '/' on every platform, so the manifest's hash is the same
+// on every machine and the result names no folder of the player's own.
+std::string mod_relative(std::string root, std::string path) {
+    std::replace(root.begin(), root.end(), '\\', '/');
+    std::replace(path.begin(), path.end(), '\\', '/');
+    while (!root.empty() && root.back() == '/') root.pop_back();
     return path.rfind(root + "/", 0) == 0 ? path.substr(root.size() + 1) : path;
 }
 
@@ -261,8 +267,20 @@ void BenchmarkSession::fail(std::string error) {
     complete_ = true;
 }
 
-bool BenchmarkSession::write_result(App& app) const {
-    const benchmark::FrameTimingSummary sum = benchmark::summarize_frame_times(samples_, config_.warmup_frames);
+bool BenchmarkSession::check_timeout(std::uint64_t now_ns) {
+    if (!first_frame_ns_) first_frame_ns_ = now_ns;
+    if (complete_ || config_.timeout_s <= 0 || double(now_ns - first_frame_ns_) / 1e9 < config_.timeout_s) return false;
+    char why[64];
+    std::snprintf(why, sizeof why, "benchmark timed out after %.0f s", config_.timeout_s);
+    fail(why);
+    return true;
+}
+
+bool BenchmarkSession::valid() const {
+    return verdict(benchmark::summarize_frame_times(samples_, config_.warmup_frames)).first;
+}
+
+std::pair<bool, std::string> BenchmarkSession::verdict(const benchmark::FrameTimingSummary& sum) const {
     bool valid = false;
     std::string error;
     if (!complete_) {
@@ -289,6 +307,12 @@ bool BenchmarkSession::write_result(App& app) const {
         valid = result.valid;
         error = result.error;
     }
+    return {valid, error};
+}
+
+bool BenchmarkSession::write_result(App& app) const {
+    const benchmark::FrameTimingSummary sum = benchmark::summarize_frame_times(samples_, config_.warmup_frames);
+    const auto [valid, error] = verdict(sum);
 
     const bool input_locked = input_subsystems_disabled_ && input_filter_installed_;
     const bool scale_held = render_scale_seen_ && render_scale_held_;

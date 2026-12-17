@@ -31,6 +31,7 @@ const char kOptions[] = R"(Usage: gt3r [disc.iso|disc.chd] [options]
   --benchmark <replay>   deterministic replay benchmark; needs --benchmark-out <file>
   --benchmark-out <file> benchmark result JSON path (input is locked during the run)
   --benchmark-warmup <n> playback frames excluded first (default 120)
+  --benchmark-timeout <s> seconds before an unfinished benchmark ends as invalid (default 1800; 0: none)
   --benchmark-settings <canonical|inherit>
                          benchmark workload settings (default canonical)
   --benchmark-music <fixed|off|inherit>

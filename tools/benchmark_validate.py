@@ -112,7 +112,7 @@ def main():
         env['GT3R_ORIGINAL_RES'] = '1'
         env['GT3R_DYN_CYCLE'] = '2'
         with open(out / f'{name}.log', 'w') as log:
-            rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=300).returncode
+            rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=1920).returncode
         return rc, load_result(result), result
 
     rc, r, path = run('positive', a.replay)

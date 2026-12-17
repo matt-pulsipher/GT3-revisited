@@ -20,6 +20,7 @@ enum class MusicMode { Fixed, Off, Inherit };
 struct RunConfig {
     std::string replay_path, output_path;
     size_t warmup_frames = 120;
+    double timeout_s = 1800; // wall time from the first frame before the run ends as invalid; 0: none
     bool explicit_pace = false;
     std::string pace = "off";
     bool msaa_override = false, render_scale_override = false;

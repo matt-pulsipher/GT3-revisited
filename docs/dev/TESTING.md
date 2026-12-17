@@ -136,7 +136,9 @@ falls back to a same-named replay in the replay library. One replay tick is
 stepped for each rendered playback frame, so the measured work does not depend
 on how fast the machine draws it. `--benchmark-warmup <n>` leaves the first n
 playback frames out of the statistics (default 120). Unless `--pace` is given
-the run is unpaced.
+the run is unpaced. A run that has not finished `--benchmark-timeout <seconds>` after its
+first frame (default 1800; 0 for no limit) ends with an invalid result. The process exits
+with status 0 for a valid result and nonzero otherwise; the result file is written either way.
 
 Real keyboard, mouse, touch and controller input is filtered for the whole
 benchmark, including a `--visible` benchmark: the visible mode is for observing

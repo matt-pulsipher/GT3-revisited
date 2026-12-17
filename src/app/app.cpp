@@ -386,7 +386,7 @@ bool App::init(int argc, char** argv) {
         else if (a == "--shot" && has_value) auto_shot_path_ = args[++i];
         else if (a == "--screen" && has_value) screen = args[++i];
         else if ((a == "--msaa" || a == "--render-scale" || a == "--env" || a == "--pace" ||
-                  a == "--benchmark" || a == "--benchmark-out" || a == "--benchmark-warmup" ||
+                  a == "--benchmark" || a == "--benchmark-out" || a == "--benchmark-warmup" || a == "--benchmark-timeout" ||
                   a == "--benchmark-settings" || a == "--benchmark-music") &&
                  has_value) ++i;
         else if (a == "--hub") hub = true;
@@ -1103,13 +1103,17 @@ SDL_AppResult App::iterate() {
     const Screen* shown = screens_.empty() ? nullptr : screens_.back().get(); // (after this frame's changes)
     layout_ui(shown && shown->adaptive_ui(), shown && shown->follows_aspect());
     Ui::set_prompts(button_prompts(*input_, touch_.controls().visible(), touch_ui_)); // "{Cross}" in our hints
-    Uint64 h_r0 = SDL_GetTicksNS();
+    // Render (the profiler's and a benchmark's): the whole composition, through gamma and screenshots.
+    // GT3R_HITCH's render column (h_r0..h_r1) is the screen's own drawing only.
+    const Uint64 render_start = SDL_GetTicksNS();
     std::optional<ProfileScope> render_scope;
     render_scope.emplace("Render", "Render");
     begin_gamma_frame();
     ui_->clear();
+    Uint64 h_r0 = SDL_GetTicksNS();
     if (!screens_.empty()) screens_.back()->render(*this, *ui_);
     updates().dialog_render(*ui_);
+    Uint64 h_r1 = SDL_GetTicksNS();
     touch_.set_safe_area(safe_area_window());
     touch_.render(*ui_);
     draw_fps(shown && shown->adaptive_ui());
@@ -1168,8 +1172,8 @@ SDL_AppResult App::iterate() {
         save_screenshot(dir + "/gt3r-" + std::to_string(SDL_GetTicks()) + ".png");
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)
-    Uint64 h_r1 = SDL_GetTicksNS();
-    render_scope.reset(); // Render: the whole CPU-side composition interval, through gamma/screenshot work
+    const Uint64 render_end = SDL_GetTicksNS();
+    render_scope.reset();
     const Uint64 present_start = SDL_GetTicksNS();
     {
         PROFILE_SCOPE("Present", "Present");
@@ -1226,11 +1230,13 @@ SDL_AppResult App::iterate() {
     }
     if (benchmark_) {
         const Uint64 bend = SDL_GetTicksNS();
-        benchmark_->note_frame(now, bend, double(bend - now) / 1e6, double(h_u1 - h_u0) / 1e6, double(h_r1 - h_r0) / 1e6,
+        benchmark_->note_frame(now, bend, double(bend - now) / 1e6, double(h_u1 - h_u0) / 1e6, double(render_end - render_start) / 1e6,
                                present_ms, gpu_ ? gpu_->render_scale() : 0.0f);
+        if (benchmark_->check_timeout(bend)) quit_ = true;
     }
     if (windowless_ && !quit_) pace_frame(); // (not counted in GT3R_HITCH's frame times)
     hitch_prev_end_ = SDL_GetTicksNS();
+    if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 

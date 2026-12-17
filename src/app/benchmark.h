@@ -39,12 +39,18 @@ public:
                     double frame_ms, double update_ms, double render_ms, double present_ms, float render_scale);
     void finish(std::optional<bool> exact_match, unsigned playback_frames, std::optional<u64> record_end_hash);
     void fail(std::string error);
+    // Past --benchmark-timeout since the first frame, unfinished: fails the run. True when it did.
+    bool check_timeout(std::uint64_t now_ns);
+    // Whether the result write_result writes is valid (its "valid").
+    bool valid() const;
 
     // Writes the schema-versioned result through a temporary file renamed over
     // the destination. False when the file cannot be installed.
     bool write_result(App& app) const;
 
 private:
+    std::pair<bool, std::string> verdict(const benchmark::FrameTimingSummary& sum) const;
+
     Config config_;
     benchmark::ReplayFacts replay_;
     benchmark::ReplaySettingsFacts replay_settings_;
@@ -59,6 +65,7 @@ private:
     bool render_scale_seen_ = false, render_scale_held_ = true;
     float render_scale_first_ = 0, render_scale_last_ = 0, render_scale_min_ = 0, render_scale_max_ = 0;
     std::optional<u64> record_end_hash_;
+    std::uint64_t first_frame_ns_ = 0;
 };
 
 } // namespace gt3r

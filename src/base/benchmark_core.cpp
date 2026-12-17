@@ -61,6 +61,17 @@ std::optional<RunConfig> parse_run_config(const std::vector<std::string>& args, 
             } else {
                 bad = true;
             }
+        } else if (a == "--benchmark-timeout") {
+            if (value) {
+                const std::string& s = args[++i];
+                char* end = nullptr;
+                errno = 0;
+                const double n = std::strtod(s.c_str(), &end);
+                if (errno || end == s.c_str() || *end || !(n >= 0)) bad = true;
+                else c.timeout_s = n;
+            } else {
+                bad = true;
+            }
         } else if (a == "--benchmark-settings") {
             if (value) {
                 const std::string& v = args[++i];

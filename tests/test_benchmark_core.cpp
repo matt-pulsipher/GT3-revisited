@@ -46,6 +46,18 @@ TEST(benchmark_core_parse_absent_and_defaults) {
     CHECK(!parse_run_config({"gt3r"}, &error).has_value() && error.empty());
     std::optional<RunConfig> c = parse_run_config({"--benchmark", "in", "--benchmark-out", "out"}, &error);
     CHECK(c.has_value() && c->warmup_frames == 120 && !c->explicit_pace && c->pace == "off");
+    CHECK(c->timeout_s == 1800);
+}
+
+TEST(benchmark_core_parse_timeout) {
+    std::string error;
+    std::optional<RunConfig> c = parse_run_config({"--benchmark", "in", "--benchmark-out", "out", "--benchmark-timeout", "90.5"}, &error);
+    CHECK(c.has_value() && c->timeout_s == 90.5);
+    c = parse_run_config({"--benchmark", "in", "--benchmark-out", "out", "--benchmark-timeout", "0"}, &error);
+    CHECK(c.has_value() && c->timeout_s == 0);
+    for (const char* v : {"-1", "x", "5s", "nan"})
+        CHECK(!parse_run_config({"--benchmark", "in", "--benchmark-out", "out", "--benchmark-timeout", v}, &error).has_value());
+    CHECK(!parse_run_config({"--benchmark", "in", "--benchmark-out", "out", "--benchmark-timeout"}, &error).has_value());
 }
 
 TEST(benchmark_core_parse_rejects_missing_or_option_like_values) {
