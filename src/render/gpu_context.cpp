@@ -256,6 +256,15 @@ void GpuContext::open_renderer(SDL_Window* window, const GpuOptions& options) {
     }
     if (!renderer_) renderer_ = SDL_CreateGPURenderer(device_, window);
     if (!renderer_ || !window) return;
+    // Frames the CPU may run ahead of the display. SDL's 2 make a frame a little over one refresh wait for the next one
+    // on a FIFO-only swapchain (a phone's): 9 ms of work at 120 Hz shows at 60.
+    if (const char* f = SDL_getenv("GT3R_FRAMES_IN_FLIGHT"); f && *f) {
+        const int n = std::clamp(SDL_atoi(f), 1, 3);
+        if (!SDL_SetGPUAllowedFramesInFlight(device_, Uint32(n))) LOG_WARN("Frames in flight: %d refused (%s)", n, SDL_GetError());
+    }
+    LOG_INFO("Present modes: vsync yes, mailbox %s, immediate %s",
+             SDL_WindowSupportsGPUPresentMode(device_, window, SDL_GPU_PRESENTMODE_MAILBOX) ? "yes" : "no",
+             SDL_WindowSupportsGPUPresentMode(device_, window, SDL_GPU_PRESENTMODE_IMMEDIATE) ? "yes" : "no");
     // The window is the renderer's now: what its swapchain takes, for the settings page whatever was asked.
     if (options.hdr_output == 0) {
         linear_ok = SDL_WindowSupportsGPUSwapchainComposition(device_, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR);
