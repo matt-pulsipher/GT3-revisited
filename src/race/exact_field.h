@@ -111,6 +111,15 @@ bool exact_car_display(const RaceField& f, int car, float alpha, CarDisplay& out
 // throttle / brake 0..4096, the handbrake on the third axis, the shift request; with `reverse` the back axis at 4096.
 // (A pad-read step's frame comes back from its recorded inputs: the screen records them from exact_frames_of.)
 sim::exact::PadFrame exact_inputs_frame(const sim::ControlInputs& in, bool reverse);
+// Live exact-race suspend boundary (C2; no pause-menu UX): whether the field is at an eligible completed-tick capture
+// boundary, and installation of an already validated restored race and canonical prefix into a matching live shell.
+bool exact_suspendable(const RaceField& f);
+bool exact_install_suspended_race(RaceField& f, std::unique_ptr<sim::exact::ExactRace> race,
+                                  const sim::exact::RaceRecord& prefix, u32 player_entry_index,
+                                  std::string* error = nullptr);
+// Test/diagnostic re-entrancy probe run inside the field's step boundary. It is for boundary validation only; passing an
+// empty function clears it, and the probe must not step or mutate the field.
+void exact_set_step_probe(RaceField& f, std::function<void(RaceField&)> probe);
 // A hit of `car` the collision step does not see (kind 2: the course's rigid bodies, the screen's pylons; licence tests and
 // time trials fail on it): the conductor's virtual 41 (hit_course_out) before the next step, kept in the record. False for
 // another field.
