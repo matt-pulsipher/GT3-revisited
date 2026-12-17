@@ -11,15 +11,6 @@
 namespace gt3r::sim::exact::suspend {
 namespace {
 
-void put16(Bytes& out, u16 v) {
-    out.push_back(u8(v));
-    out.push_back(u8(v >> 8));
-}
-
-void put32(Bytes& out, u32 v) {
-    for (unsigned k = 0; k < 4; ++k) out.push_back(u8(v >> (8 * k)));
-}
-
 void put64(Bytes& out, u64 v) {
     for (unsigned k = 0; k < 8; ++k) out.push_back(u8(v >> (8 * k)));
 }
@@ -45,16 +36,6 @@ bool ascii_tag(ChunkTag t) {
 }
 
 bool large_chunk(ChunkTag t) { return t == tag("GRCP") || t == tag("GSNP"); }
-
-struct Entry {
-    ChunkTag type{};
-    u16 version = 0;
-    u16 compression = 0;
-    u32 flags = 0;
-    u64 offset = 0, stored = 0, decoded = 0;
-    u32 crc = 0;
-    size_t ordinal = 0;
-};
 
 void require(bool ok, const char* message) {
     if (!ok) throw FormatError(message);
@@ -138,7 +119,7 @@ Bytes write_container(std::span<const WriteChunk> chunks) {
     return out;
 }
 
-Container parse_container(ByteSpan file) {
+std::vector<DirectoryEntry> parse_container_directory(ByteSpan file) {
     require(file.size() >= kHeaderFixedBytes + kTrailerBytes, "suspend file too short");
     require(file.size() <= kMaxContainerBytes, "suspend file too large");
     require(std::memcmp(file.data(), "GT3SUSP1", 8) == 0, "bad suspend magic");
@@ -155,62 +136,81 @@ Container parse_container(ByteSpan file) {
     const ByteSpan directory(file.data() + kHeaderFixedBytes, kDirectoryEntryBytes * count);
     require(crc32_ieee(directory) == get32(file, 32), "bad suspend directory CRC");
 
-    std::vector<Entry> entries;
+    std::vector<DirectoryEntry> entries;
     entries.reserve(count);
     for (size_t k = 0; k < count; ++k) {
         const size_t e = kDirectoryEntryBytes * k;
-        Entry x;
+        DirectoryEntry x;
         std::memcpy(x.type.data(), directory.data() + e, 4);
         x.version = get16(directory, e + 4);
-        x.compression = get16(directory, e + 6);
-        x.flags = get32(directory, e + 8);
-        x.offset = get64(directory, e + 16);
-        x.stored = get64(directory, e + 24);
-        x.decoded = get64(directory, e + 32);
+        const u16 compression = get16(directory, e + 6);
+        const u32 flags = get32(directory, e + 8);
+        x.mandatory = (flags & 1) != 0;
+        x.compressed = compression != 0;
+        x.payload_offset = get64(directory, e + 16);
+        x.stored_bytes = get64(directory, e + 24);
+        x.decoded_bytes = get64(directory, e + 32);
         x.crc = get32(directory, e + 40);
-        x.ordinal = k;
         require(ascii_tag(x.type), "non-ASCII suspend chunk tag");
-        require(x.compression <= 1, "unknown suspend chunk compression");
-        require((x.flags & ~1u) == 0, "unknown suspend chunk flags");
+        require(compression <= 1, "unknown suspend chunk compression");
+        require((flags & ~1u) == 0, "unknown suspend chunk flags");
         require(get32(directory, e + 12) == 0 && get32(directory, e + 44) == 0, "suspend reserved directory field nonzero");
-        require(x.compression != 0 || x.stored == x.decoded, "uncompressed suspend chunk length mismatch");
-        require(x.decoded <= (large_chunk(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
+        require(compression != 0 || x.stored_bytes == x.decoded_bytes, "uncompressed suspend chunk length mismatch");
+        require(x.decoded_bytes <= (large_chunk(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
                 "suspend decoded chunk too large");
-        require(x.offset >= header_bytes, "suspend chunk overlaps header");
-        require(x.stored <= total_bytes, "suspend chunk length wraps");
-        require(x.offset <= total_bytes - kTrailerBytes && x.stored <= total_bytes - kTrailerBytes - x.offset,
+        require(x.payload_offset >= header_bytes, "suspend chunk overlaps header");
+        require(x.stored_bytes <= total_bytes, "suspend chunk length wraps");
+        require(x.payload_offset <= total_bytes - kTrailerBytes &&
+                    x.stored_bytes <= total_bytes - kTrailerBytes - x.payload_offset,
                 "suspend chunk outside payload area");
         entries.push_back(x);
     }
-    std::vector<Entry> sorted = entries;
-    std::sort(sorted.begin(), sorted.end(), [](const Entry& a, const Entry& b) { return a.offset < b.offset; });
+    std::vector<DirectoryEntry> sorted = entries;
+    std::sort(sorted.begin(), sorted.end(), [](const DirectoryEntry& a, const DirectoryEntry& b) {
+        return a.payload_offset < b.payload_offset;
+    });
     for (size_t k = 1; k < sorted.size(); ++k)
-        require(sorted[k].offset >= sorted[k - 1].offset + sorted[k - 1].stored, "suspend chunks overlap");
+        require(sorted[k].payload_offset >= sorted[k - 1].payload_offset + sorted[k - 1].stored_bytes,
+                "suspend chunks overlap");
     for (size_t k = 0; k < count; ++k)
         for (size_t j = k + 1; j < count; ++j)
-            require(!(entries[k].type == entries[j].type && (entries[k].flags & 1) && (entries[j].flags & 1)),
+            require(!(entries[k].type == entries[j].type && entries[k].mandatory && entries[j].mandatory),
                     "duplicate mandatory suspend chunk");
 
     const u64 trailer_at = total_bytes - kTrailerBytes;
     require(get64(file, size_t(trailer_at)) == total_bytes, "bad suspend trailer size");
     require(std::memcmp(file.data() + trailer_at + 8, "GT3SEND1", 8) == 0, "bad suspend trailer magic");
+    return entries;
+}
 
+Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& x) {
+    require(ascii_tag(x.type), "non-ASCII suspend chunk tag");
+    require(x.decoded_bytes <= (large_chunk(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
+            "suspend decoded chunk too large");
+    require(x.compressed || x.stored_bytes == x.decoded_bytes, "uncompressed suspend chunk length mismatch");
+    require(x.payload_offset <= file.size(), "suspend chunk outside file");
+    require(x.stored_bytes <= file.size() - x.payload_offset, "suspend chunk outside file");
+    const ByteSpan stored(file.data() + x.payload_offset, size_t(x.stored_bytes));
+    Bytes decoded = x.compressed ? inflate_zlib(stored, size_t(x.decoded_bytes)) : Bytes(stored.begin(), stored.end());
+    require(decoded.size() == x.decoded_bytes, "suspend decoded size mismatch");
+    require(crc32_ieee(decoded) == x.crc, "suspend chunk CRC mismatch");
+    return decoded;
+}
+
+Container parse_container(ByteSpan file) {
+    const std::vector<DirectoryEntry> entries = parse_container_directory(file);
     Container out;
-    out.chunks.reserve(count);
-    for (const Entry& x : entries) {
-        const ByteSpan stored(file.data() + x.offset, size_t(x.stored));
-        Bytes decoded = x.compression ? inflate_zlib(stored, size_t(x.decoded)) : Bytes(stored.begin(), stored.end());
-        require(decoded.size() == x.decoded, "suspend decoded size mismatch");
-        require(crc32_ieee(decoded) == x.crc, "suspend chunk CRC mismatch");
+    out.chunks.reserve(entries.size());
+    for (const DirectoryEntry& x : entries) {
         ReadChunk c;
         c.type = x.type;
         c.version = x.version;
-        c.mandatory = (x.flags & 1) != 0;
-        c.compressed = x.compression != 0;
-        c.payload_offset = x.offset;
-        c.stored_bytes = x.stored;
+        c.mandatory = x.mandatory;
+        c.compressed = x.compressed;
+        c.payload_offset = x.payload_offset;
+        c.stored_bytes = x.stored_bytes;
         c.crc = x.crc;
-        c.payload = std::move(decoded);
+        c.payload = decode_container_chunk(file, x);
         out.chunks.push_back(std::move(c));
     }
     return out;

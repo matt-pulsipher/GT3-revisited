@@ -53,11 +53,31 @@ struct Container {
     const ReadChunk& require(ChunkTag type) const;
 };
 
+// One validated directory row. Inspecting the directory proves only the container's fixed structure: payload bytes are
+// validated when decode_container_chunk (or parse_container for every chunk) inflates/decodes and CRC-checks them.
+struct DirectoryEntry {
+    ChunkTag type{};
+    u16 version = 0;
+    bool mandatory = false;
+    bool compressed = false;
+    u64 payload_offset = 0;
+    u64 stored_bytes = 0;
+    u64 decoded_bytes = 0;
+    u32 crc = 0;
+};
+
 // zlib's conventional IEEE CRC-32, exposed here so the container and tests use exactly one definition.
 u32 crc32_ieee(ByteSpan bytes);
 
 // Serializes chunks contiguously in the order given. Throws FormatError for structural cap violations.
 Bytes write_container(std::span<const WriteChunk> chunks);
+
+// Validates the fixed container structure and directory rows without decoding chunk payloads. This is a metadata
+// inspection primitive only; it does not prove payload integrity. Throws FormatError on malformed structure.
+std::vector<DirectoryEntry> parse_container_directory(ByteSpan file);
+// Decodes one directory entry's payload from `file`, enforcing decoded length and CRC. The entry must come from
+// parse_container_directory for the same bytes; out-of-range or inconsistent entries are rejected.
+Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& entry);
 
 // Fully validates the transport structure and decodes payload bytes. Unknown optional chunks are retained here after
 // validation; semantic readers decide whether to use or ignore them. Throws FormatError on any malformed input.
