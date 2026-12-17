@@ -292,6 +292,41 @@ public class GT3Activity extends SDLActivity {
      * {left, top, right, bottom, radius}; null when not known yet. Unlike
      * SDL's safe area this leaves out the system-gesture zones.
      */
+    /**
+     * The display's HDR, for native code (platform/display_hdr.cpp): {is HDR (1 or 0), desired peak in nits, HDR / SDR
+     * ratio now}, 0 where Android does not report it; null before Android 7. SDL 3.4 reports none of this on Android.
+     */
+    public float[] displayHdr() {
+        if (Build.VERSION.SDK_INT < 24) return null;
+        android.view.Display d = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+        if (d == null) return null;
+        float[] out = new float[3];
+        android.view.Display.HdrCapabilities caps = d.getHdrCapabilities();
+        if (caps != null) {
+            out[1] = caps.getDesiredMaxLuminance();
+            if (caps.getSupportedHdrTypes().length > 0) out[0] = 1f;
+        }
+        if (Build.VERSION.SDK_INT >= 26) out[0] = d.isHdr() ? 1f : 0f;
+        if (Build.VERSION.SDK_INT >= 34 && d.isHdrSdrRatioAvailable()) out[2] = d.getHdrSdrRatio();
+        return out;
+    }
+
+    /**
+     * The window's colour mode to HDR or back (platform/display_hdr.cpp request_hdr_window), on the UI thread. HDR is
+     * a colour mode from Android 14 on; before it the display takes the swapchain's HDR colour space as it is.
+     */
+    public void requestHdrColorMode(final boolean on) {
+        if (Build.VERSION.SDK_INT < 34) return;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (getWindow() != null)
+                    getWindow().setColorMode(on ? android.content.pm.ActivityInfo.COLOR_MODE_HDR
+                                                : android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT);
+            }
+        });
+    }
+
     public int[] displayInsets() {
         if (Build.VERSION.SDK_INT < 28) return null;
         View decor = getWindow() != null ? getWindow().getDecorView() : null;

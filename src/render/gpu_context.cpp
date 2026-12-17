@@ -4,6 +4,7 @@
 
 #include "base/flight_recorder.h"
 #include "base/log.h"
+#include "platform/display_hdr.h"
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
 #include "render/shaders/generated/alpha_fill_frag.h"
@@ -43,10 +44,12 @@
 #include "render/shaders/generated/model_frag_fx_gbuf.h"
 #include "render/shaders/generated/model_frag_copy_gbuf.h"
 #include "render/shaders/generated/present_grade_frag.h"
+#include "render/shaders/generated/srgb_picture_frag.h"
 #include "render/shaders/generated/texture_check_frag.h"
 #include "scene/model.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -148,7 +151,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
 #if GT3R_XR
     if (xr_) target = nullptr;
 #endif
-    renderer_ = SDL_CreateGPURenderer(device_, target);
+    open_renderer(target, options);
     if (!renderer_) {
         LOG_WARN("SDL_CreateGPURenderer failed: %s", SDL_GetError());
         SDL_DestroyGPUDevice(device_);
@@ -160,6 +163,163 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
     (void)window;
     (void)options;
     return false;
+#endif
+}
+
+#if GT3R_HAVE_GPU_RENDERER
+namespace {
+
+const char* composition_name(SDL_GPUSwapchainComposition c) {
+    switch (c) {
+    case SDL_GPU_SWAPCHAINCOMPOSITION_SDR: return "SDR";
+    case SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR: return "SDR linear";
+    case SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR: return "HDR extended linear (scRGB)";
+    case SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084: return "HDR10 (PQ)";
+    }
+    return "?";
+}
+
+// SDL's renderer on our device for `window`, composing in `colorspace` (null when SDL takes no such output).
+SDL_Renderer* create_renderer(SDL_GPUDevice* device, SDL_Window* window, SDL_Colorspace colorspace) {
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_GPU_DEVICE_POINTER, device);
+    SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
+    SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
+    SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER, colorspace);
+    SDL_Renderer* r = SDL_CreateRendererWithProperties(props);
+    SDL_DestroyProperties(props);
+    return r;
+}
+
+} // namespace
+
+// The 2D renderer on the window, SDR or, with GpuOptions::hdr_output, composing in linear light on an HDR swapchain.
+//
+// SDL 3.4's GPU renderer takes an sRGB output (SDR swapchain) or a linear one (SDL_COLORSPACE_SRGB_LINEAR: scRGB on an
+// R16G16B16A16_FLOAT HDR_EXTENDED_LINEAR swapchain); its HDR10 output is commented out in 3.4.22 (SDL_render_gpu.c
+// GPU_CreateRenderer) and allowed on SDL's main branch, where PQ on 10 bits halves the swapchain's bytes - what a tile
+// GPU wants. HDR10 is asked for first on phones and tablets, so a newer SDL takes it; 3.4.22 refuses it and the linear
+// output is used. SDL 3.4.22 reports a display's HDR (the window's HDR properties) on Windows and macOS, not on Android:
+// there the activity's report is taken (platform/display_hdr.h).
+void GpuContext::open_renderer(SDL_Window* window, const GpuOptions& options) {
+    hdr_peak_nits_ = std::max(options.hdr_peak_nits, 0.0f), hdr_ui_nits_ = std::max(options.hdr_ui_nits, 0.0f);
+    if (const char* probe = SDL_getenv("GT3R_HDR_PROBE")) hdr_probe_ = std::clamp(float(std::atof(probe)), 0.0f, 100.0f);
+    const SDL_PropertiesID wp = window ? SDL_GetWindowProperties(window) : 0;
+    const platform::DisplayHdr android = platform::query_display_hdr();
+    display_hdr_ = window && (SDL_GetBooleanProperty(wp, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false) || android.hdr);
+    display_headroom_ = window ? std::max(SDL_GetFloatProperty(wp, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 1.0f), 1.0f) : 1.0f;
+    // (Android: its HDR / SDR ratio, else the display's peak over BT.2408's 203-nit reference white, as SDR white there is
+    // the display's own brightness, not a number of nits.)
+    if (android.headroom > display_headroom_) display_headroom_ = android.headroom;
+    else if (android.headroom <= 0 && android.peak_nits > 203.0f) display_headroom_ = std::max(display_headroom_, android.peak_nits / 203.0f);
+    bool linear_ok = false, hdr10_ok = false;
+    if (window && options.hdr_output != 0) {
+        // (The renderer claims the window itself: claimed here only to ask, then handed back.)
+        if (SDL_ClaimWindowForGPUDevice(device_, window)) {
+            linear_ok = SDL_WindowSupportsGPUSwapchainComposition(device_, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR);
+            hdr10_ok = SDL_WindowSupportsGPUSwapchainComposition(device_, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084);
+            SDL_ReleaseWindowFromGPUDevice(device_, window);
+        }
+        const bool want = options.hdr_output == 2 || display_hdr_;
+        if (want && hdr10_ok && platform::is_mobile()) {
+            if ((renderer_ = create_renderer(device_, window, SDL_COLORSPACE_HDR10)))
+                hdr_output_ = true;
+            else
+                LOG_INFO("HDR output: SDL's 2D renderer takes no HDR10 output in SDL %d.%d.%d (%s); linear (scRGB) instead",
+                         SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_GetError());
+        }
+        if (!renderer_ && want && linear_ok) {
+            if ((renderer_ = create_renderer(device_, window, SDL_COLORSPACE_SRGB_LINEAR))) hdr_output_ = true;
+            else LOG_WARN("HDR output: no linear 2D renderer (%s); SDR", SDL_GetError());
+        }
+    }
+    if (!renderer_) renderer_ = SDL_CreateGPURenderer(device_, window);
+    if (!renderer_ || !window) return;
+    // The window is the renderer's now: what its swapchain takes, for the settings page whatever was asked.
+    if (options.hdr_output == 0) {
+        linear_ok = SDL_WindowSupportsGPUSwapchainComposition(device_, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR);
+        hdr10_ok = SDL_WindowSupportsGPUSwapchainComposition(device_, window, SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084);
+    }
+    hdr_capable_ = linear_ok;
+    const SDL_PropertiesID rp = SDL_GetRendererProperties(renderer_);
+    const float white = SDL_GetFloatProperty(wp, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1.0f);
+    LOG_INFO("HDR output: %s ([video] hdr %s); display HDR %s (SDL %s, Android %s: %.0f nits peak), SDR white %.2f (%.0f nits), "
+             "headroom %.2f; swapchain HDR scRGB %s, HDR10 %s; the 2D renderer's swapchain %s, format %d, SDR white point %.2f, headroom %.2f",
+             hdr_output_ ? "on" : "off", options.hdr_output == 0 ? "off" : options.hdr_output == 1 ? "auto" : "on",
+             display_hdr_ ? "on" : "off", SDL_GetBooleanProperty(wp, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false) ? "on" : "off",
+             android.hdr ? "on" : android.known ? "off" : "-", double(android.peak_nits), double(white), double(white * 80.0f),
+             double(display_headroom_), linear_ok ? "yes" : "no", hdr10_ok ? "yes" : "no",
+             composition_name(hdr_output_ ? (SDL_GetGPUSwapchainTextureFormat(device_, window) == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM
+                                                  ? SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084
+                                                  : SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR)
+                                            : SDL_GPU_SWAPCHAINCOMPOSITION_SDR),
+             int(SDL_GetGPUSwapchainTextureFormat(device_, window)), double(SDL_GetFloatProperty(rp, SDL_PROP_RENDERER_SDR_WHITE_POINT_FLOAT, 1.0f)),
+             double(SDL_GetFloatProperty(rp, SDL_PROP_RENDERER_HDR_HEADROOM_FLOAT, 1.0f)));
+    if (hdr_output_) {
+        // [video] hdr_ui_nits: SDR white at that luminance (SDL scales SDR content by its colour scale times the display's
+        // SDR white).
+        if (hdr_ui_nits_ > 0 && white > 0) SDL_SetRenderColorScale(renderer_, (hdr_ui_nits_ / 80.0f) / white);
+        platform::request_hdr_window(true);
+    }
+}
+#endif
+
+float GpuContext::sdr_white() const {
+    if (!hdr_output_ || !renderer_) return 1.0f;
+    float scale = 1.0f;
+    SDL_GetRenderColorScale(renderer_, &scale);
+    return SDL_GetFloatProperty(SDL_GetRendererProperties(renderer_), SDL_PROP_RENDERER_SDR_WHITE_POINT_FLOAT, 1.0f) * scale;
+}
+
+float GpuContext::hdr_headroom() const {
+    if (hdr_probe_ > 1 && !hdr_output_) return hdr_probe_;
+    if (!hdr_output_ || !renderer_) return 1.0f;
+    // The display's (the renderer's follows the window as it moves between displays; Android's from the activity), then
+    // the overrides: a peak in nits over SDR white in nits.
+    const float reported = SDL_GetFloatProperty(SDL_GetRendererProperties(renderer_), SDL_PROP_RENDERER_HDR_HEADROOM_FLOAT, 1.0f);
+    float headroom = reported > 1.0f ? reported : display_headroom_;
+    const float white_nits = sdr_white() * 80.0f;
+    if (hdr_peak_nits_ > 0 && white_nits > 0) headroom = hdr_peak_nits_ / white_nits;
+    else if (hdr_ui_nits_ > 0) {
+        // (SDR white moved by the override: the display's peak stays where it is.)
+        const float display_white = SDL_GetFloatProperty(SDL_GetRendererProperties(renderer_), SDL_PROP_RENDERER_SDR_WHITE_POINT_FLOAT, 1.0f) * 80.0f;
+        headroom = headroom * display_white / std::max(white_nits, 1.0f);
+    }
+    return std::clamp(headroom, 1.0f, 100.0f);
+}
+
+SDL_GPURenderState* GpuContext::srgb_picture_state() {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    if (!hdr_output_ || !renderer_ || srgb_state_failed_) return nullptr;
+    if (!srgb_state_) {
+        if (!fs_srgb_picture_) fs_srgb_picture_ = create_shader(GT3R_SHADER_CODE(srgb_picture_frag), false, 1, 1);
+        SDL_GPURenderStateCreateInfo si{};
+        si.fragment_shader = fs_srgb_picture_;
+        srgb_state_ = fs_srgb_picture_ ? SDL_CreateGPURenderState(renderer_, &si) : nullptr;
+        if (!srgb_state_) {
+            LOG_WARN("HDR output: no state for our pictures (%s): they are drawn as they are", SDL_GetError());
+            srgb_state_failed_ = true;
+            return nullptr;
+        }
+    }
+    const float u[4] = {sdr_white(), 0, 0, 0};
+    SDL_SetGPURenderStateFragmentUniforms(srgb_state_, 0, u, sizeof(u));
+    return srgb_state_;
+#else
+    return nullptr;
+#endif
+}
+
+bool render_picture(SDL_Renderer* r, SDL_Texture* texture, const SDL_FRect* src, const SDL_FRect* dst) {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    auto* ctx = static_cast<GpuContext*>(SDL_GetPointerProperty(SDL_GetRendererProperties(r), kGpuContextProperty, nullptr));
+    SDL_GPURenderState* state = ctx ? ctx->srgb_picture_state() : nullptr;
+    if (state) SDL_SetGPURenderState(r, state);
+    const bool ok = SDL_RenderTexture(r, texture, src, dst);
+    if (state) SDL_SetGPURenderState(r, nullptr);
+    return ok;
+#else
+    return SDL_RenderTexture(r, texture, src, dst);
 #endif
 }
 
@@ -215,6 +375,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 #endif
     if (!open) return false;
     if (renderer_ && SDL_GetRenderWindow(renderer_)) SDL_SetRenderVSync(renderer_, options.vsync ? 1 : 0);
+    if (renderer_) SDL_SetPointerProperty(SDL_GetRendererProperties(renderer_), kGpuContextProperty, this); // (render_picture)
 
     vs_ = make_shader(Stage::Vertex);
     vs_clipped_ = make_shader(Stage::ClippedVertex);
@@ -346,6 +507,10 @@ GpuContext::~GpuContext() {
         if (fs_alpha_zero_) SDL_ReleaseGPUShader(device_, fs_alpha_zero_);
         if (fs_present_grade_) SDL_ReleaseGPUShader(device_, fs_present_grade_);
     }
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    if (srgb_state_) SDL_DestroyGPURenderState(srgb_state_);
+#endif
+    if (fs_srgb_picture_) SDL_ReleaseGPUShader(device_, fs_srgb_picture_);
     if (renderer_) SDL_DestroyRenderer(renderer_); // releases the window claim
     if (device_) SDL_DestroyGPUDevice(device_);
 }

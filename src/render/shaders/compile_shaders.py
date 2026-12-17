@@ -57,6 +57,7 @@ SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert
            ("alpha_zero_frag", "alpha_zero.frag", [], []),
            ("present_vert", "present.vert", [], []), ("present_frag", "present.frag", [], []),
            ("present_grade_frag", "present_grade.frag", [], []),
+           ("srgb_picture_frag", "srgb_picture.frag", [], []),
            ("gamma_vert", "gamma.vert", [], []), ("gamma_frag", "gamma.frag", [], []),
            ("texture_check_frag", "texture_check.frag", [], [])]
 # The optional lighting, post-processing and spray passes (render/cinema_pass.*): (name, source, definitions).

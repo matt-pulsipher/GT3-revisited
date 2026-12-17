@@ -590,6 +590,10 @@ private:
     bool ensure_target(SDL_Renderer* renderer, int w, int h);
     void release_target();
     bool ensure_half(SDL_Renderer* renderer);
+    // An HDR output's picture (GpuContext::hdr_output): CinemaPass's tone mapping into hdr_out_ (RGBA16F, linear,
+    // 1 = SDR white), drawn by the 2D renderer as scRGB. False when it cannot be made.
+    bool ensure_hdr_out(SDL_Renderer* renderer);
+    void dump_hdr_probe(int pw, int ph); // (GpuContext::hdr_probe)
     bool ensure_cube(int size);
     void release_cube();
     SDL_GPUTexture* placeholder_cube();
@@ -837,6 +841,8 @@ private:
     // Supersampling past 2x: the picture halved (half_, as half_wrapper_ for the 2D renderer).
     SDL_GPUTexture* half_ = nullptr;
     SDL_Texture* half_wrapper_ = nullptr;
+    SDL_GPUTexture* hdr_out_ = nullptr; // ensure_hdr_out (width_ x height_)
+    SDL_Texture* hdr_out_wrapper_ = nullptr;
     int half_w_ = 0, half_h_ = 0;
     // Supersampled targets that failed (GPU memory) lower this view's most: 75% of the failed
     // size each time, down to native.
@@ -922,6 +928,8 @@ private:
     SDL_Renderer* grade_state_renderer_ = nullptr;
     SDL_GPUTexture* grade_state_table_ = nullptr;
     bool color_ungraded_ = false;
+    int hdr_logged_ = -1; // the last hdr_frame_ logged (-1: none yet)
+    bool hdr_frame_ = false; // this frame's picture is hdr_out_ (an HDR output), not color_
     DrawOptions::PostGrade color_grade_{};
     struct Offscreen {
         SDL_GPUTexture *color = nullptr, *msaa = nullptr, *depth = nullptr;
