@@ -1063,7 +1063,8 @@ then absent. Each part is the sections that only work together:
 | `driver_params` | 37–40 | the AI drivers' settings |
 
 A part from a `.glb` is made from that file as course-import makes it (its road with the road
-layer's surfaces, its models from their layers). Parts from courses of different places race,
+layer's surfaces, its models from their layers; a model of your own, made in a 3D program, as
+"Building a course's layout in Blender" describes). Parts from courses of different places race,
 but look as they are: another course's road under this scenery is that road, and its road
 reflection mirrors that course's scenery.
 
@@ -1116,9 +1117,16 @@ points keep their numbers. A course of your own drivable layout, on another cour
    point's `_GT3R_AI_RADIUS` attribute makes the stretch from it an arc of that radius (metres,
    > 0 turning left); without it the stretch is straight. Headings and road segments are worked
    out for you.
-6. **The rest from a recipe.** Export the file as `.glb` into your mod and name it as the base
-   or as the `road` part of a recipe; the sky, scenery, light and sounds come from a disc
-   course:
+6. **Scenery.** The road layer is what the cars drive on; what you see is the `scenery` layer.
+   Model it as meshes of your own under a new empty named `scenery` (the road's surface where
+   the road is, walls, the ground around), colored by material color or vertex color; delete
+   the exported `scenery` layer. Materials with Backface Culling off (Blender's default) show
+   both faces. Textures are not read yet: a model of your own is drawn flat-colored. Keep the
+   drawn road on the road layer's faces (copy those faces into the scenery), or the cars float
+   above it or sink into it.
+7. **The rest from a recipe.** Export the file as `.glb` into your mod and name it as the
+   `road` and `scenery` parts of a recipe; the sky, backdrop, light and sounds come from a
+   disc course:
 
    ```ini
    [course]
@@ -1126,11 +1134,17 @@ points keep their numbers. A course of your own drivable layout, on another cour
    base = trialmt
    [parts]
    road = ring.glb
+   scenery = ring.glb
    ```
 
-The scenery stays the base course's: the race draws its road, not yours (the road layer is what
-the cars drive on). The course map, the replay cameras, the sector split points and the AI
-drivers' settings stay the base's too ([formats/course.md](formats/course.md) "Layout rules").
+A scenery of your own is drawn whole: the base course's visibility lists (which name its own
+scenery's pieces) and its lamp glows are left out with it. Its draw settings come from the
+scenery it replaces, so it is read through a recipe, on a base whose scenery has a flat-colored
+draw (Trial Mountain has; the Route 5 courses do not: the recipe then says so). Without a
+`scenery` part, the base's scenery stays and the race draws its road, not yours. The sector
+split points move with your lap's length (each at the same share of the lap); the course map,
+the replay cameras and the AI drivers' settings stay the base's ([formats/course.md](formats/course.md)
+"Layout rules"). The cars' reflections still show the base's reflection scenery.
 
 ## Adding events
 

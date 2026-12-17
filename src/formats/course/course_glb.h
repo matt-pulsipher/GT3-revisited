@@ -64,9 +64,17 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
 // The sections of the course file a course .glb holds (`gt3tool course-import`): the sections it carries as they are,
 // the road (slot 28) with the surfaces and light values of its road layer (road_glb.h), and each kCourseLayers layer
 // it has made again from its meshes and native data (course_native.h). `slots`: only these sections (empty: every
-// one); `models`: where the models the layers were made from go, by slot. Throws FormatError on malformed files.
+// one); `models`: where the models the layers were made from go, by slot. A layer without native data (a model made
+// in a 3D program) is made by plain_source (course_native.h) with the draw settings of GTM1 block `plain_like` (a
+// course's scenery), and the sections that name the nodes of the model it replaces (node_list_slots) are left out, so
+// the race draws it whole; without `plain_like` such a layer throws. Throws FormatError on malformed files.
 std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::vector<int>& slots = {},
-                                                       std::array<scene::Model, kSlotCount>* models = nullptr);
+                                                       std::array<scene::Model, kSlotCount>* models = nullptr,
+                                                       ByteSpan plain_like = {});
+
+// The sections naming model `model_slot`'s nodes: its visibility lists (slot 1: 2, 3, 4, 7, and the lamp glows' lists,
+// 29; slot 5: 6; slot 9: 10; slot 13: 14).
+std::vector<int> node_list_slots(int model_slot);
 
 // How strongly a surface of glTF roughness `r` reflects: 1 at 0 (smooth), falling linearly to none at 0.5 and above
 // (rough; Blender's default material is 0.5).

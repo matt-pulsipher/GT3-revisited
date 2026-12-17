@@ -38,4 +38,11 @@ NativeJson native_json(ByteSpan block, const std::vector<gtm1::PacketRecipe>& re
 gtm1::Source native_source(const scene::Model& model, const std::vector<json::Value>& recipes, const json::Value& layer,
                            const gtm1::MovingParts* moving = nullptr);
 
+// The block for a model made in a 3D program, without native data (a layer whose root carries none): a node per mesh,
+// in the model's order, each drawn pre-lit and untextured, its vertices' colors as they are (glTF: COLOR_0 times the
+// material's base color; a double-sided material without backface culling), with the packet settings of block `like`'s first pre-lit untextured packet (chunk kind 0,
+// no texture, vertex colors, no normals or second key frame) and its material records; no texture sets. Throws
+// FormatError when `like` has no such packet or a mesh more triangles than a node can draw.
+gtm1::Source plain_source(const scene::Model& model, ByteSpan like);
+
 } // namespace gt3r::course

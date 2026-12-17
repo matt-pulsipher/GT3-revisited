@@ -167,6 +167,18 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
   (slot 32), the visibility lists, the road surface, the AI lines, the replay cameras, the map.
 - load_glb, by default, reads the nodes outside any layer and the `scenery` layer
   (`GlbOptions::layer` picks another); load_glb_model reads one layer back exactly.
+- **A model of your own**: a layer whose root carries no native data (made in a 3D program,
+  not exported) is made into a model block as a whole (`course::plain_source`): a node per mesh
+  in the file's order, each primitive drawn pre-lit and untextured in its vertices' colors
+  (COLOR_0 times the material's base color), both faces when the material is double-sided.
+  The draw's packet settings and the block's material records are those of a pre-lit
+  untextured draw of the course it goes on (a recipe's scenery so far; Trial Mountain has 35
+  such draws, Route 5 none), so such a layer is read in a course recipe only. The sections that
+  name the replaced model's nodes are left out: for `scenery` the visibility lists (slots 2, 3,
+  4, 7) and the lamp glows (29); for `scenery2` slot 6; for `road_reflection` 10; for
+  `road_reflection_mask` 14. Without its lists the race draws a model whole (every node, in
+  order), as it does on a course file without them. Textures of a model of your own are not read
+  yet.
 
 - A layer's **moving parts** and **color animations** (below) are under its root as well: the
   nodes "moving parts" and "color animations".
@@ -298,7 +310,8 @@ the road layer):
   again along the line middles (seen from above) from the first checkpoint that is where it
   was with its distance (else the first with a distance, else the first at 0), around the ring
   (a lap course) with the lap length its sum; every segment's checkpoint list is then made by
-  the rule of "Road" (the stretches over it with the one before and after).
+  the rule of "Road" (the stretches over it with the one before and after), and the markers
+  (sector splits, data logger marks) keep their share of the lap at the new length.
 - **AI lines.** Mesh `ai line <n>` replaces line n (a missing mesh leaves the line present and
   empty; the main racing line is line 5). Its points run as one chain or loop from the lowest
   numbered point (else the first vertex in the file). A point where it was keeps its record; a

@@ -97,11 +97,12 @@ Bytes build_course_recipe(const IniDocument& ini, const std::string& label, cons
         if (!c) throw FormatError(std::string(what) + ": there is no course '" + value + "'");
         return std::move(*c);
     };
+    // (A .glb's models of its own take their draw settings from the course's scenery so far: plain_like.)
     auto sections_of_source = [&](const Bytes& data, const std::string& value, const std::string& what,
-                                  const std::vector<int>& slots) {
+                                  const std::vector<int>& slots, ByteSpan plain_like = {}) {
         if (has_magic_glb(data)) {
             try {
-                return course_sections_from_glb(data, slots);
+                return course_sections_from_glb(data, slots, nullptr, plain_like);
             } catch (const std::exception& e) {
                 throw FormatError(what + ": " + value + " (" + e.what() + ")");
             }
@@ -135,7 +136,8 @@ Bytes build_course_recipe(const IniDocument& ini, const std::string& label, cons
             }
             if (value.empty()) throw FormatError("[parts] " + key + " is empty");
             const std::string what = "[parts] " + key;
-            const std::array<Bytes, kSlotCount> from = sections_of_source(course_of(value, what.c_str()), value, what, role->slots);
+            const std::array<Bytes, kSlotCount> from =
+                sections_of_source(course_of(value, what.c_str()), value, what, role->slots, sections[kSlotScenery]);
             for (int slot : role->slots) sections[size_t(slot)] = from[size_t(slot)];
         }
 

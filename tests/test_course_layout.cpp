@@ -13,6 +13,8 @@
 #include "formats/course/road_build.h"
 #include "formats/course/road_glb.h"
 #include "formats/course/road_layout.h"
+#include "formats/course/course_model.h"
+#include "formats/course/course_recipe.h"
 #include "formats/model/gltf.h"
 #include "formats/model/gltf_export.h"
 #include "game/data/car_database.h"
@@ -22,12 +24,15 @@
 #include "sim/exact/course_query.h"
 #include "sim/exact/race.h"
 #include "vfs/vfs.h"
+#include "base/file.h"
+#include "scene/model.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <numbers>
 #include <set>
@@ -200,6 +205,68 @@ std::pair<Bytes, Bytes> ring_sections(ByteSpan gtrw, ByteSpan ai, const Bytes& g
     const Bytes road = gtrw_from_glb(glb, gtrw);
     LayoutFromGlb l = layout_from_glb(glb, road, ai);
     return {l.gtrw, l.ai};
+}
+
+Bytes bytes_of(std::string_view s) { return Bytes(s.begin(), s.end()); }
+
+// A course model of the ring as a 3D program makes one (no native data): the road layer's triangles in its colors
+// (tarmac grey, grass green), a grass field around it, and a wall 1 m high along each wall loop, red and white.
+scene::Model ring_scenery(const GlbPlainLayer& road, float cx, float y, float cz, float r, float half) {
+    scene::Model m;
+    m.name = "ring";
+    auto rgba = [](float cr, float cg, float cb) { return u32(cr * 255) | u32(cg * 255) << 8 | u32(cb * 255) << 16 | 0xFFu << 24; };
+    for (const GlbPlainMesh& g : road.meshes) {
+        scene::Mesh mesh;
+        mesh.name = g.name;
+        for (const GlbPlainPrimitive& p : g.primitives) {
+            const std::array<float, 3>& c = road.materials[p.material].color;
+            const u32 base = u32(mesh.vertices.size());
+            for (u32 i : p.indices) {
+                scene::Vertex v;
+                std::copy(g.positions.begin() + 3 * i, g.positions.begin() + 3 * i + 3, v.pos);
+                v.color = rgba(c[0], c[1], c[2]);
+                mesh.vertices.push_back(v);
+            }
+            scene::Primitive prim;
+            prim.flags = scene::kDoubleSided; // (a 3D program's default material: no backface culling)
+            prim.first_index = u32(mesh.indices.size());
+            for (u32 k = 0; k < u32(p.indices.size()); ++k) mesh.indices.push_back(base + k);
+            prim.index_count = u32(p.indices.size());
+            mesh.primitives.push_back(prim);
+        }
+        m.meshes.push_back(std::move(mesh));
+    }
+    auto ring_band = [&](const std::string& name, float r0, float r1, float h0, float h1, int n, bool stripes, u32 color) {
+        scene::Mesh mesh;
+        mesh.name = name;
+        for (int k = 0; k < n; ++k) {
+            const double a0 = 2 * kPi * k / n, a1 = 2 * kPi * (k + 1) / n;
+            const u32 c = stripes && (k & 1) ? rgba(0.9f, 0.9f, 0.9f) : color;
+            const std::array<std::array<float, 3>, 4> q = {{{cx + r0 * float(std::cos(a0)), y + h0, cz + r0 * float(std::sin(a0))},
+                                                            {cx + r1 * float(std::cos(a0)), y + h1, cz + r1 * float(std::sin(a0))},
+                                                            {cx + r0 * float(std::cos(a1)), y + h0, cz + r0 * float(std::sin(a1))},
+                                                            {cx + r1 * float(std::cos(a1)), y + h1, cz + r1 * float(std::sin(a1))}}};
+            const u32 base = u32(mesh.vertices.size());
+            for (const auto& p : q) {
+                scene::Vertex v;
+                std::copy(p.begin(), p.end(), v.pos);
+                v.color = c;
+                mesh.vertices.push_back(v);
+            }
+            for (u32 t : {0u, 1u, 2u, 2u, 1u, 3u}) mesh.indices.push_back(base + t);
+        }
+        mesh.primitives.push_back({});
+        mesh.primitives.back().index_count = u32(mesh.indices.size());
+        mesh.primitives.back().flags = scene::kDoubleSided;
+        m.meshes.push_back(std::move(mesh));
+    };
+    const float in = r - half - 3, out = r + half + 3;
+    ring_band("field inside", 0, in, -0.02f, -0.02f, 72, false, rgba(0.25f, 0.5f, 0.2f));
+    ring_band("field outside", out, out + 300, -0.02f, -0.02f, 72, false, rgba(0.25f, 0.5f, 0.2f));
+    ring_band("wall inside", r - half - 4, r - half - 4, 0, 1, 72, true, rgba(0.8f, 0.1f, 0.1f));
+    ring_band("wall outside", r + half + 4, r + half + 4, 0, 1, 72, true, rgba(0.8f, 0.1f, 0.1f));
+    m.compute_bounds();
+    return m;
 }
 
 } // namespace
@@ -564,8 +631,10 @@ TEST(course_layout_disc_edits) {
 }
 
 TEST(course_layout_disc_new_course) {
-    // A ring road of our own (walls, grid, checkpoints, AI lines) on Trial Mountain's scenery and data: the course file
-    // made from its .glb loads, and CPU cars race it and lap it.
+    // A course of our own as a mod makes it: a ring road (walls, grid, checkpoints, AI lines) with a scenery model of its
+    // own, in a .glb that a recipe names as its road and scenery on Trial Mountain's other data. Built as the game builds
+    // it (the Vfs serving the mod's recipe), it loads, draws the ring where the cars drive it, and every car's laps are
+    // counted from the start line as the race's lap counter shows them.
     Disc* disc = test::test_disc();
     if (!disc || !database() || !program()) SKIP("needs GT3R_DISC (US)");
     const Bytes base = disc_course(disc, "trialmt");
@@ -573,24 +642,102 @@ TEST(course_layout_disc_new_course) {
     const Road trial = Road::parse(file.section(base, kSlotRoad));
     const Vec3 at = trial.grid[0].pos;
     const float R = 80, H = 7;
-    std::vector<std::pair<std::string, Bytes>> owned;
-    const std::array<Bytes, kSlotCount> sections = sections_of(base);
-    for (size_t s = 0; s < kSlotCount; ++s)
-        if (!sections[s].empty()) owned.push_back({"slot " + std::to_string(s), sections[s]});
     std::vector<GlbBlob> blobs;
-    for (const auto& [name, b] : owned) blobs.push_back({name, b});
-    const Bytes glb = export_glb_layers({}, {}, blobs, {ring_road(at.x, at.y, at.z, R, H, 24), ring_layout(at.x, at.y, at.z, R, H, 6)});
-    const std::array<Bytes, kSlotCount> made = course_sections_from_glb(glb);
-    const Bytes course = write_course_file(made);
-    const Road ring = Road::parse(CourseFile::parse(course).section(course, kSlotRoad));
+    const std::array<Bytes, kSlotCount> sections = sections_of(base);
+    std::vector<std::string> names;
+    for (size_t s = 0; s < kSlotCount; ++s)
+        if (!sections[s].empty()) names.push_back("slot " + std::to_string(s));
+    for (size_t s = 0, k = 0; s < kSlotCount; ++s)
+        if (!sections[s].empty()) blobs.push_back({names[k++], sections[s]});
+    const GlbPlainLayer road = ring_road(at.x, at.y, at.z, R, H, 24);
+    const scene::Model scenery = ring_scenery(road, at.x, at.y, at.z, R, H);
+    const Bytes glb = export_glb_layers({GlbLayer{&scenery, "scenery"}}, {}, blobs, {road, ring_layout(at.x, at.y, at.z, R, H, 6)});
+
+    // A model of its own is made on a course's scenery draw settings: refused without one, or on a scenery with no
+    // pre-lit untextured draw (Route 5's).
+    auto refused = [&](ByteSpan like) {
+        try {
+            course_sections_from_glb(glb, {kSlotScenery}, nullptr, like);
+        } catch (const FormatError&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(refused({}));
+    {
+        const Bytes r5 = disc_course(disc, "r_route5");
+        CHECK(refused(CourseFile::parse(r5).section(r5, kSlotScenery)));
+    }
+
+    // The mod: courses/ring.ini and ring.glb, served by the Vfs as the game serves it.
+    const std::filesystem::path mods = test::temp_dir("course_layout_disc_new_course") / "mods", mod = mods / "ring";
+    std::filesystem::create_directories(mod / "courses");
+    CHECK(write_host_file((mod / "ring.glb").generic_string(), glb));
+    CHECK(write_host_file((mod / "courses/ring.ini").generic_string(),
+                          bytes_of("[course]\nname = Ring\nbase = trialmt\n[parts]\nroad = ring.glb\nscenery = ring.glb\n")));
+    auto vfs = std::make_shared<Vfs>(&disc->volume());
+    vfs->scan_mods(mods.generic_string(), nullptr);
+    const std::optional<Bytes> served = vfs->read(course_file_path(*vfs, "ring"));
+    CHECK(served.has_value());
+    if (!served) return;
+    const Bytes& course = *served;
+    const CourseFile made = CourseFile::parse(course);
+    const Road ring = Road::parse(made.section(course, kSlotRoad));
     CHECK(ring.segments.size() == 24 && ring.grid.size() == 6 && ring.walls.size() == 2);
     CHECK(std::fabs(ring.length - float(2 * kPi * R)) < 2);
-    // (the rest of the course file as Trial Mountain's)
-    for (size_t s = 0; s < kSlotCount; ++s)
-        if (s != kSlotRoad && s != kSlotAiLines) CHECK(made[s] == sections[s]);
+    // The rest of the course file as Trial Mountain's, the scenery's node lists left out (it is drawn whole).
+    for (size_t s = 0; s < kSlotCount; ++s) {
+        const std::vector<int> road_slots = course_part_role("road")->slots, scenery_slots = course_part_role("scenery")->slots;
+        if (std::find(road_slots.begin(), road_slots.end(), int(s)) != road_slots.end()) continue;
+        if (s == kSlotScenery) continue;
+        const bool listed = std::find(scenery_slots.begin(), scenery_slots.end(), int(s)) != scenery_slots.end();
+        const ByteSpan now = made.section(course, s), was = file.section(base, s);
+        CHECK(listed ? now.empty() : std::equal(now.begin(), now.end(), was.begin(), was.end()));
+    }
+    // The markers (sector splits) at the same share of the ring's lap as of Trial Mountain's.
+    CHECK(ring.markers.size() == trial.markers.size());
+    for (size_t i = 0; i < ring.markers.size() && i < trial.markers.size(); ++i)
+        CHECK(std::fabs(ring.markers[i].distance / ring.length - trial.markers[i].distance / trial.length) < 1e-5f);
+    // The scenery: the road layer's triangles where the road is, every node drawn without lists.
+    {
+        CourseModelOptions mo;
+        mo.backdrop = mo.sky = mo.course_line = false;
+        const scene::Model drawn = build_course_model(course, mo, "ring");
+        size_t tris = 0, road_tris = 0;
+        for (const scene::Mesh& m : drawn.meshes) tris += m.indices.size() / 3;
+        for (const GlbPlainMesh& m : road.meshes)
+            for (const GlbPlainPrimitive& p : m.primitives) road_tris += p.indices.size() / 3;
+        std::printf("  the ring's scenery: %zu meshes, %zu triangles (road %zu)\n", drawn.meshes.size(), tris, road_tris);
+        CHECK(tris >= road_tris + 3 * 72 * 2); // (the inner field's triangles at its centre are a fan: one each)
+        // A point on the road at each segment: the road's height there and a scenery triangle at that height under it.
+        const CourseQuery q(ring);
+        int lined = 0;
+        for (int s = 0; s < 24; ++s) {
+            const double a = -2 * kPi * (s + 0.5) / 24;
+            const float x = at.x + R * float(std::cos(a)), z = at.z + R * float(std::sin(a));
+            Ground g{};
+            g.x = F(x), g.z = F(z), g.h = F(1e6f), g.seg = -1;
+            q.ground(g);
+            bool found = false;
+            for (const scene::Mesh& m : drawn.meshes)
+                for (size_t t = 0; t + 2 < m.indices.size() && !found; t += 3) {
+                    const float* p[3] = {m.vertices[m.indices[t]].pos, m.vertices[m.indices[t + 1]].pos, m.vertices[m.indices[t + 2]].pos};
+                    const float d = (p[1][0] - p[0][0]) * (p[2][2] - p[0][2]) - (p[2][0] - p[0][0]) * (p[1][2] - p[0][2]);
+                    if (std::fabs(d) < 1e-9f) continue;
+                    const float u = ((x - p[0][0]) * (p[2][2] - p[0][2]) - (p[2][0] - p[0][0]) * (z - p[0][2])) / d;
+                    const float v = ((p[1][0] - p[0][0]) * (z - p[0][2]) - (x - p[0][0]) * (p[1][2] - p[0][2])) / d;
+                    if (u < -1e-4f || v < -1e-4f || u + v > 1 + 1e-4f) continue;
+                    const float h = p[0][1] + u * (p[1][1] - p[0][1]) + v * (p[2][1] - p[0][1]);
+                    found = !g.miss && std::fabs(h - g.height.host()) < 1e-3f;
+                }
+            lined += found;
+        }
+        CHECK(lined == 24);
+    }
 
-    Vfs vfs(&disc->volume());
-    auto track = race::make_track(vfs, course, "trialmt");
+    // The race as the app sets it up: the course file as served, its label, the event's laps (3), the race's AI
+    // driving the player's car.
+    auto track = race::make_track(*vfs, course, "ring");
     CHECK(track != nullptr);
     if (!track) return;
     const data::Event* ev = database()->event("Gsunday_e_0001");
@@ -603,8 +750,8 @@ TEST(course_layout_disc_new_course) {
     race::ExactFieldOptions o;
     o.data = program();
     o.course_file = std::make_shared<const Bytes>(course);
-    o.course = "trialmt";
-    o.laps = 5;
+    o.course = "ring";
+    o.laps = 30;
     o.player.car = {"r34_gtr_v_99"};
     o.config = 3; // (the race's AI drives the player's car too)
     cfg.exact = o;
@@ -613,15 +760,24 @@ TEST(course_layout_disc_new_course) {
     if (!field) std::printf("  %s\n", err.c_str());
     CHECK(field != nullptr);
     if (!field) return;
-    // Two minutes of racing: every car laps.
-    int laps[5] = {};
+    track->set_lap_source(race::exact_lap_source(*field));
+    // On the grid, behind the start line: no car has started a lap.
+    CHECK(!track->lap_started() && track->laps_completed() == 0);
+    for (int i = 0; i < 5; ++i) CHECK(field->opponent_lap_count(i) == 0);
+    // Two minutes of racing: the HUD's counter (the track's lap source) goes up a lap at each line crossing after the
+    // first, and each lap takes as long as a lap of the ring does.
+    int laps[5] = {}, shown = 0;
     for (int f = 0; f < 120 * 60; ++f) {
         field->player().step(sim::ControlInputs{}, 1.0 / 60.0);
         for (int i = 0; i < 5; ++i) laps[i] = std::max(laps[i], field->opponent_lap_count(i));
+        shown = std::max(shown, race::lap_counter(track->lap_started(), track->laps_completed()));
     }
-    const race::RaceField::LapInfo player = field->car_laps(-1);
-    std::printf("  ring of %.0f m: lap counters after two minutes: CPU cars %d %d %d %d %d, the player's car (driven by the AI) %d\n",
-                double(ring.length), laps[0], laps[1], laps[2], laps[3], laps[4], player.laps);
+    const double best = track->best_lap_time(), last = track->last_lap_time();
+    std::printf("  ring of %.0f m: lap counters after two minutes: CPU cars %d %d %d %d %d, the player's car (driven by the AI) %d; "
+                "its laps: best %.3f s, last %.3f s\n",
+                double(ring.length), laps[0], laps[1], laps[2], laps[3], laps[4], shown, best, last);
     for (int i = 0; i < 5; ++i) CHECK(laps[i] >= 3);
-    CHECK(player.laps >= 2);
+    CHECK(shown >= 3);
+    // (a lap of 502 m at the ring's speeds: over 15 s; none counted for the few metres from the grid to the line)
+    CHECK(best > 15 && last > 15);
 }

@@ -279,8 +279,12 @@ every object is made by the rules alone (US 320 files; PAL 319 and NTSC-J 80 the
 | AI point heading | the direction the line arrives in (−atan2 in the section's frame; see "AI lines") | 36.9% exact, 93.9% within 2 of 4096 |
 | AI arc | `_GT3R_AI_RADIUS` → radius word and flags bit 0 | 94.9% (the rest carry other flag bits) |
 
-**What depends on the track distance.** When the checkpoints change, the distances change, and data keyed by them stays as
-the course had it: the markers (+0x20: sector split points and the data logger's marks), the replay cameras (slot 34:
+**What depends on the track distance.** When the checkpoints change, the distances change. The markers (+0x20: sector split
+points and the data logger's marks) move with the lap length, each at the same share of the lap. The race's lap count needs
+them where the course's lap has them: a car placed on the grid past the last sector's start is behind the start line (lap
+0, its first crossing starts lap 1); before it, the car starts on lap 1 and its first crossing counts a lap (a ring of 502 m
+on Trial Mountain's 3,922 m markers counted a 4-second first lap). Data keyed by distance otherwise stays as
+the course had it: the replay cameras (slot 34:
 camera shots per distance range), the AI driver parameter sets (slots 37–40), and the HUD map (slot 33, a picture of the
 course outline with its own scale). The AI lines' own distances are not stored: the race works each point's out from the
 checkpoints at the start. A course of a new shape keeps the base course's of these (a recipe's base): the race runs, and

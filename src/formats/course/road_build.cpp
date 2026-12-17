@@ -445,7 +445,19 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
         put32(out, 0x28, u32(g.size()));
         put32(out, 0x34, seg_at);
     }
-    if (new_checkpoints) putf(out, 0x18, layout->length);
+    if (new_checkpoints) {
+        // The lap length, and the markers (the sector split points and the data logger's marks, by track distance) moved
+        // with it: each at the same share of the lap. (A lap course's grid then stays behind the last sector's start as the
+        // race's lap count needs: before it, a car starts on lap 1 and its first crossing counts a lap.)
+        const float before = rdf(d, 0x18);
+        putf(out, 0x18, layout->length);
+        const u32 nmark = rd16(d, 0x22), mark_off = rd32(d, 0x24);
+        if (before > 0 && layout->length != before && mark_off + 8 * u64(nmark) <= seg_off)
+            for (u32 i = 0; i < nmark; ++i) {
+                const size_t o = mark_off + 8 * size_t(i) + 4;
+                putf(out, o, float(double(rdf(d, o)) * double(layout->length) / double(before)));
+            }
+    }
     out.resize(seg_at + 0x40 * size_t(nseg), 0);
     for (u32 s = 0; s < nseg; ++s) {
         const Segment& g = segs[s];

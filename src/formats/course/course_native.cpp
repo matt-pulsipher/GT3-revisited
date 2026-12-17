@@ -562,4 +562,82 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
     return s;
 }
 
+gtm1::Source plain_source(const scene::Model& model, ByteSpan like) {
+    const gtm1::Source t = gtm1::source_of(gtm1::Gtm1::parse(like));
+    // The template: a pre-lit untextured packet (PRIM.TME: the GIF tag's word 1 bit 19).
+    const gtm1::SourceChunk* chunk = nullptr;
+    const gtm1::SourcePacket* packet = nullptr;
+    for (const gtm1::SourceChunk& c : t.chunks) {
+        if ((c.flags & 0x1F) != 0) continue;
+        for (const gtm1::SourcePacket& p : c.packets)
+            if (!((p.gif[1] >> 19) & 1) && !p.colors.empty() && p.normals.empty() && p.pos1.empty() && p.env_normals.empty() &&
+                (p.mat & 0x1FF) == 0) {
+                chunk = &c, packet = &p;
+                break;
+            }
+        if (packet) break;
+    }
+    if (!packet) throw FormatError("course model without native data: the course it is made on has no pre-lit untextured draw to take");
+    const bool uv = !packet->uv.empty();
+    gtm1::Source s;
+    s.materials = t.materials;
+    for (const scene::Mesh& mesh : model.meshes) {
+        gtm1::SourceNode node;
+        Box box;
+        std::vector<gtm1::SourceOp> prog;
+        prog.push_back(gtm1::SourceOp{0x0A, {}, 0}); // its points and skip below
+        gtm1::Draw state = entry_state();
+        for (const scene::Primitive& p : mesh.primitives) {
+            if (p.index_count < 3) continue;
+            gtm1::Draw want = state;
+            want.cull = !(p.flags & scene::kDoubleSided); // (glTF doubleSided: both faces)
+            std::vector<std::array<u32, 3>> tris;
+            for (u32 i = 0; i + 2 < p.index_count; i += 3)
+                tris.push_back({mesh.indices.at(p.first_index + i), mesh.indices.at(p.first_index + i + 1),
+                                mesh.indices.at(p.first_index + i + 2)});
+            gtm1::SourceChunk c;
+            c.flags = chunk->flags;
+            gtm1::SourcePacket pk;
+            for (const std::vector<u32>& strip : strips_of(tris, mesh.vertices, 64, true)) {
+                if (pk.pos.size() + strip.size() > 64) c.packets.push_back(std::move(pk)), pk = {};
+                pk.mat = packet->mat, pk.gif = packet->gif;
+                pk.strips.push_back(u32(strip.size()));
+                for (u32 vi : strip) {
+                    const scene::Vertex& v = mesh.vertices.at(vi);
+                    pk.pos.push_back({v.pos[0], v.pos[1], v.pos[2]});
+                    box.add(v.pos);
+                    // (a pre-lit untextured packet's colors are the GS's as they are: 0xFF full)
+                    pk.colors.push_back({gs_byte(v.color & 0xFF, true), gs_byte(v.color >> 8 & 0xFF, true),
+                                         gs_byte(v.color >> 16 & 0xFF, true), gs_byte(v.color >> 24, false)});
+                    if (uv) pk.uv.push_back({v.uv[0], v.uv[1]});
+                }
+            }
+            if (!pk.pos.empty()) c.packets.push_back(std::move(pk));
+            if (c.packets.empty()) continue;
+            state_ops(prog, state, want);
+            push_draw(prog, u32(s.chunks.size()));
+            s.chunks.push_back(std::move(c));
+        }
+        if (box.empty()) {
+            node.program = {gtm1::SourceOp{0x00, {}, 0}};
+        } else {
+            Bytes pts(1, 8); // eight points
+            for (int k = 0; k < 8; ++k)
+                for (int j = 0; j < 3; ++j) put_float(pts, (k >> j & 1) ? box.hi[j] : box.lo[j]);
+            prog[0].operands = pts;
+            prog.push_back({0x0B, {}, 0});
+            prog[0].skip_to = prog.size();
+            state_ops(prog, state, entry_state()); // (back to the entry state for the next node)
+            prog.push_back({0x00, {}, 0});
+            node.program = std::move(prog);
+            float r = 0;
+            for (int j = 0; j < 3; ++j) r += (box.hi[j] - box.lo[j]) * (box.hi[j] - box.lo[j]);
+            node.sphere = {(box.lo[0] + box.hi[0]) / 2, (box.lo[1] + box.hi[1]) / 2, (box.lo[2] + box.hi[2]) / 2, std::sqrt(r) / 2};
+        }
+        s.nodes.push_back(std::move(node));
+    }
+    if (s.nodes.empty() || s.nodes.size() > 0xFFFF) throw FormatError("course model without native data: no meshes, or too many");
+    return s;
+}
+
 } // namespace gt3r::course

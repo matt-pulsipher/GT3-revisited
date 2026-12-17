@@ -411,8 +411,18 @@ RoadReflectionModels make_road_reflection(const scene::Model& scenery, const std
     return out;
 }
 
+std::vector<int> node_list_slots(int model_slot) {
+    switch (model_slot) {
+    case kSlotScenery: return {2, 3, 4, 7, 29}; // the view's, the mirror's and the 2P halves' lists; the lamp glows' per node
+    case kSlotScenery2: return {6};
+    case 9: return {10};
+    case 13: return {14};
+    default: return {};
+    }
+}
+
 std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::vector<int>& slots,
-                                                       std::array<scene::Model, kSlotCount>* models) {
+                                                       std::array<scene::Model, kSlotCount>* models, ByteSpan plain_like) {
     auto wanted = [&](int slot) { return slots.empty() || std::find(slots.begin(), slots.end(), slot) != slots.end(); };
     std::array<Bytes, kSlotCount> sections;
     for (auto& [name, data] : glb_blobs(glb)) {
@@ -433,7 +443,15 @@ std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::
         GlbNative native;
         gtm1::MovingParts moving;
         scene::Model m = load_glb_model(glb, l.name, texture_pack::Pack::kMaxSide, nullptr, &moving, nullptr, &native);
-        sections[size_t(l.slot)] = gtm1::write_gtm1(native_source(m, native.recipes, native.layer, &moving));
+        if (native.layer.is_object()) {
+            sections[size_t(l.slot)] = gtm1::write_gtm1(native_source(m, native.recipes, native.layer, &moving));
+        } else {
+            // A model of its own (made in a 3D program): drawn whole, the lists that name another model's nodes left out.
+            if (plain_like.empty())
+                throw FormatError(std::string("layer \"") + l.name + "\" has no native data: a model of your own is made through a course recipe");
+            sections[size_t(l.slot)] = gtm1::write_gtm1(plain_source(m, plain_like));
+            for (int list : node_list_slots(l.slot)) sections[size_t(list)].clear();
+        }
         if (models) (*models)[size_t(l.slot)] = std::move(m);
     }
     return sections;
