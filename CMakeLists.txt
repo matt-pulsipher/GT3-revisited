@@ -193,6 +193,12 @@ if(GT3R_DLSS_FILES)
   add_custom_command(TARGET gt3r POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${GT3R_DLSS_FILES} $<TARGET_FILE_DIR:gt3r>)
 endif()
+# AMD FSR builds (GT3R_FSR, the engine's cmake/Dependencies.cmake): AMD's amd_fidelityfx_vk.dll and its license (MIT)
+# beside gt3r.exe.
+if(GT3R_FSR_FILES)
+  add_custom_command(TARGET gt3r POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${GT3R_FSR_FILES} $<TARGET_FILE_DIR:gt3r>)
+endif()
 
 # UI fonts compiled into the executable, rasterised at runtime with stb_truetype
 # (public domain): Barlow (SIL OFL 1.1, third_party/fonts/barlow) and the button

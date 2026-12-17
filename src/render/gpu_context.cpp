@@ -1,6 +1,7 @@
 #include "render/gpu_context.h"
 #include "render/cinema_pass.h"
 #include "render/dlss.h"
+#include "render/fsr.h"
 #include "render/rt_hw.h"
 #include "base/texel_hash.h"
 
@@ -156,6 +157,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         }
     }
     if (dlss_device) dlss::device_created(device_);
+    fsr::device_created(device_); // (AMD FSR: render/fsr.h, GT3R_FSR builds)
     rt_hw::device_created(device_);
     if (!device_) {
         LOG_WARN("No SDL_GPU device: %s", SDL_GetError());
@@ -496,6 +498,7 @@ GpuContext::~GpuContext() {
         stop_cinema();
         SDL_WaitForGPUIdle(device_);
         dlss::shutdown(); // (Streamline's resources, before the device's)
+        fsr::shutdown();  // (FSR's context, before the device)
         release_pipelines();
         release_samplers();
         if (white_) SDL_ReleaseGPUTexture(device_, white_);

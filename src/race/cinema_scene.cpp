@@ -33,6 +33,8 @@ RenderingPasses RenderingPasses::load(const IniDocument& config) {
     p.upscale = upscale_share(config);
     p.dlss = render::dlss::setting_from_words(config.get("video", "upscaler").value_or("temporal"),
                                               config.get("video", "upscaling").value_or("off"));
+    p.fsr = render::fsr::setting_from_words(config.get("video", "upscaler").value_or("temporal"),
+                                            config.get("video", "upscaling").value_or("off"));
     return p;
 }
 
@@ -42,11 +44,16 @@ void RenderingPasses::apply(render::CinemaOptions& c) const {
     c.tier4 = volumetric_spray;
     c.motion_blur = full() && motion_blur > 0;
     c.motion_blur_amount = motion_blur;
-    c.temporal_aa = full() && (temporal_aa || dlss.on);
+    c.temporal_aa = full() && (temporal_aa || dlss.on || fsr.on);
     c.dlss = full() && dlss.on;
     c.dlss_mode = dlss.mode;
-    // The scene drawn smaller: at DLSS's own share for its mode where it runs, else at the built-in upscaling's.
-    c.upscale = c.dlss && render::dlss::available() ? render::dlss::render_share(dlss.mode) : c.temporal_aa ? upscale : 1.0f;
+    c.fsr = full() && fsr.on;
+    c.fsr_mode = fsr.mode;
+    // The scene drawn smaller: at DLSS's or FSR's own share for its mode where it runs, else at the built-in upscaling's.
+    c.upscale = c.dlss && render::dlss::available()  ? render::dlss::render_share(dlss.mode)
+                : c.fsr && render::fsr::available() ? render::fsr::render_share(fsr.mode)
+                : c.temporal_aa                      ? upscale
+                                                     : 1.0f;
     c.rt_mode = rt_mode();
 }
 

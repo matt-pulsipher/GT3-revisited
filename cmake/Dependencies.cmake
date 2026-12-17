@@ -54,6 +54,18 @@ endif()
 if(GT3R_DLSS)
   set(GT3R_FETCH_SDL ON)
 endif()
+# AMD FidelityFX Super Resolution 3.1 upscaling (Windows, Vulkan), from AMD's FidelityFX SDK 1.1.4 (MIT): its signed
+# amd_fidelityfx_vk.dll, which the game opens at run time through the SDK's C interface (ffx-api), and its headers, fetched
+# at configure time and copied next to the game, never kept in this repository. Like DLSS it records into SDL's own
+# command buffers through the Vulkan interop patch, so SDL is built from source.
+option(GT3R_FSR "AMD FSR 3.1 upscaling (Windows, Vulkan; fetches AMD's FidelityFX SDK)" OFF)
+if(GT3R_FSR AND NOT WIN32)
+  message(WARNING "GT3R_FSR: Windows only; turned off")
+  set(GT3R_FSR OFF)
+endif()
+if(GT3R_FSR)
+  set(GT3R_FETCH_SDL ON)
+endif()
 # Changes to SDL's Vulkan device (any platform with Vulkan; SDL built from source with them): a pipeline cache kept in a
 # file between runs (android/sdl-pipeline-cache.patch, the file GpuOptions::pipeline_cache names), the descriptor sets
 # of a graphics pipeline kept for the next one of the same layout (sdl-gt3r-descriptors.patch), and the Vulkan objects
@@ -82,7 +94,7 @@ if(NOT SDL3_FOUND)
   if(GT3R_XR)
     set(_sdl_patches sdl-main-vulkan-amd-fullscreen.patch sdl-haptic-infinite.patch sdl-hidapi-reopen.patch)
   endif()
-  if(GT3R_DLSS OR GT3R_VULKAN_EXT)
+  if(GT3R_DLSS OR GT3R_FSR OR GT3R_VULKAN_EXT)
     list(APPEND _sdl_patches sdl-gt3r-vulkan-interop.patch)
   endif()
   if(GT3R_VULKAN_EXT)
@@ -139,6 +151,37 @@ if(GT3R_DLSS)
   endif()
   set_source_files_properties(${_dlss_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_DLSS=1
                               INCLUDE_DIRECTORIES "${GT3R_STREAMLINE_INCLUDE_DIR};${sdl3_SOURCE_DIR}/src/video/khronos")
+endif()
+if(GT3R_FSR)
+  # FETCHCONTENT_SOURCE_DIR_FIDELITYFX: the SDK already unpacked (at least its PrebuiltSignedDLL, ffx-api/include and
+  # sdk/LICENSE.txt). The release archive is large (450 MB, mostly the samples' media): keep one unpacked copy.
+  set(_ffx_timestamp)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    set(_ffx_timestamp DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  endif()
+  FetchContent_Declare(fidelityfx
+    URL https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/download/v1.1.4/FidelityFX-SDK-v1.1.4.zip
+    URL_HASH SHA256=0216556bfb0e243cec30004a2a98d38f4e3f7406cb7938e3c1b85c758e95d952
+    ${_ffx_timestamp}
+    SOURCE_SUBDIR none) # (headers and the signed DLL only: nothing to build)
+  FetchContent_MakeAvailable(fidelityfx)
+  set(GT3R_FFX_INCLUDE_DIR ${fidelityfx_SOURCE_DIR}/ffx-api/include)
+  foreach(f PrebuiltSignedDLL/amd_fidelityfx_vk.dll sdk/LICENSE.txt ffx-api/include/ffx_api/ffx_upscale.h)
+    if(NOT EXISTS ${fidelityfx_SOURCE_DIR}/${f})
+      message(FATAL_ERROR "GT3R_FSR: ${fidelityfx_SOURCE_DIR}/${f} is missing")
+    endif()
+  endforeach()
+  configure_file(${fidelityfx_SOURCE_DIR}/sdk/LICENSE.txt ${CMAKE_BINARY_DIR}/amd_fidelityfx.license.txt COPYONLY)
+  set(GT3R_FSR_FILES ${fidelityfx_SOURCE_DIR}/PrebuiltSignedDLL/amd_fidelityfx_vk.dll ${CMAKE_BINARY_DIR}/amd_fidelityfx.license.txt)
+  # Only src/render/fsr.cpp sees the SDK's headers (and the definition), so turning FSR on or off rebuilds that file
+  # alone. (As the source lists name it, as for dlss.cpp above.)
+  if(DEFINED GT3R_DIR)
+    set(_fsr_cpp ${GT3R_DIR}/src/render/fsr.cpp)
+  else()
+    cmake_path(SET _fsr_cpp NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../src/render/fsr.cpp")
+  endif()
+  set_source_files_properties(${_fsr_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_FSR=1
+                              INCLUDE_DIRECTORIES "${GT3R_FFX_INCLUDE_DIR};${sdl3_SOURCE_DIR}/src/video/khronos")
 endif()
 if(GT3R_VULKAN_EXT)
   # Only src/render/rt_hw.cpp sees the Vulkan headers (SDL's) and the definition, so turning it on or off rebuilds that

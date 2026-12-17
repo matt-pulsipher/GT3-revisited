@@ -10,6 +10,7 @@
 //   tier4: volumetric spray: a 128x24x128 Navier-Stokes fluid grid that moves up to 131,072 spray particles.
 
 #include "render/dlss.h"
+#include "render/fsr.h"
 #include "render/math3d.h"
 
 #include <SDL3/SDL_gpu.h>
@@ -119,6 +120,10 @@ struct CinemaOptions {
     // dlss::render_share(dlss_mode) of the picture (upscale; DLAA: all of it).
     bool dlss = false;
     dlss::Mode dlss_mode = dlss::Mode::Dlaa;
+    // With temporal_aa: AMD FSR 3.1 in its place where it runs (render/fsr.h), in this mode, the scene then drawn at
+    // fsr::render_share(fsr_mode) of the picture (upscale; native AA: all of it). (Not with dlss.)
+    bool fsr = false;
+    fsr::Mode fsr_mode = fsr::Mode::NativeAa;
     bool bokeh_dof = true;
     bool pbr = true;
     bool shadows = true;
@@ -369,6 +374,12 @@ private:
     bool encode_dlss(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, int in_w, int in_h, int out_w, int out_h,
                      dlss::Mode mode, const Mat4& view, const Mat4& still_proj, const Vec3& eye, const Mat4& reproject,
                      bool reset);
+    // AMD FSR 3.1 in the same place (CinemaOptions::fsr), from the same input and into the same targets as encode_dlss.
+    bool encode_fsr(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, int in_w, int in_h, int out_w, int out_h,
+                    const Mat4& still_proj, const Mat4& reproject, bool reset, float frame_dt);
+    // The motion DLSS and FSR read, into dlss_mv_ (made with dlss_out_ by ensure_dlss_targets): aux_vm_'s, and the
+    // camera's own where nothing was drawn (cinema_dlss_mv.frag). False: nothing drawn.
+    bool encode_upscaler_motion(SDL_GPUCommandBuffer* cmd, int in_w, int in_h, int out_w, int out_h, const Mat4& reproject);
     // The upscaler: the picture rebuilt at in.out_w x in.out_h into `out` (linear HDR, kHdrRgb) from `in` and its own history
     // (cinema_taau.frag, then cinema_rcas.frag through `spare`, the same size and format; both left undefined otherwise).
     // False (nothing drawn) when it cannot run. Another upscaler (DLSS) takes the same input and writes `out` instead.
@@ -407,6 +418,7 @@ private:
     int dlss_size_[4] = {}; // their sizes: in_w, in_h, out_w, out_h
     bool dlss_ok_ = false;
     bool dlss_valid_ = false; // DLSS's own history follows on from the last frame
+    bool fsr_valid_ = false;  // FSR's own history follows on from the last frame
     // The rebuilt picture and the one the passes after it write, at the picture's own size (out_w_ x out_h_), when the
     // scene is drawn smaller (CinemaOptions::upscale).
     SDL_GPUTexture* hdr_out_[2] = {};
