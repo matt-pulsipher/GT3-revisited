@@ -6,11 +6,16 @@ package org.gt3revisited.gt3r;
  * ends; a driver that crashes or hangs there takes only this process down.
  */
 public class DeviceTestActivity extends GT3Activity {
-    static final String EXTRA_ARGS = "org.gt3revisited.gt3r.DEVICE_TEST_ARGS";
+    public static final String EXTRA_ARGS = "org.gt3revisited.gt3r.DEVICE_TEST_ARGS";
 
     @Override
     protected String[] getArguments() {
-        String[] args = getIntent() != null ? getIntent().getStringArrayExtra(EXTRA_ARGS) : null;
+        return arguments(getIntent());
+    }
+
+    /** The test's arguments in the intent that started it (none: an empty list). */
+    public static String[] arguments(android.content.Intent intent) {
+        String[] args = intent != null ? intent.getStringArrayExtra(EXTRA_ARGS) : null;
         return args != null ? args : new String[0];
     }
 }

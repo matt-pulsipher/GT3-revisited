@@ -76,10 +76,15 @@ public class GT3Activity extends SDLActivity {
     private long deviceTestStarted;
     private boolean deviceTestSeen;
 
+    /** The test's activity: one that runs this game (a game built on this engine names its own). */
+    protected Class<?> deviceTestActivity() {
+        return DeviceTestActivity.class;
+    }
+
     /** Called from native code: starts the test's activity with these arguments. */
     public boolean startDeviceTest(String[] args) {
         try {
-            Intent intent = new Intent(this, DeviceTestActivity.class);
+            Intent intent = new Intent(this, deviceTestActivity());
             intent.putExtra(DeviceTestActivity.EXTRA_ARGS, args);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
             deviceTestStarted = android.os.SystemClock.elapsedRealtime();
