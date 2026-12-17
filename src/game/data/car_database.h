@@ -17,6 +17,7 @@
 // here take as they are.
 
 #include "disc/region.h"
+#include "formats/course/course_weather.h"
 #include "formats/db/gt_db.h"
 #include "game/data/mod_event_def.h"
 
@@ -287,6 +288,7 @@ struct ModCourse {
     std::string logo;    // the course picker's logo
     std::string map;     // the course picker's map
     std::string picture; // the still behind the course picker (4:3)
+    course::CourseWeather weather; // [weather]: drawn and played over the course (race/weather.h), not in its file
 };
 
 struct Regulation {
@@ -480,6 +482,8 @@ public:
     bool load_mod_course_file(const std::string& file, const Reader& read);
     const std::vector<ModCourse>& mod_courses() const { return mod_courses_; }
     bool mod_course(const std::string& label) const;
+    // A mod course's [weather] (none for the disc's courses).
+    course::CourseWeather course_weather(const std::string& label) const;
     // --- mod events (game/data/mod_events.h) ---
     void add_mod_event(ModEvent e);
     const std::vector<ModEvent>& mod_events() const { return mod_events_; }

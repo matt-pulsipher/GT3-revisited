@@ -862,6 +862,23 @@ private:
         focus.enabled = scale.enabled;
         if (!focus.enabled) focus.desc = msaa.desc;
 
+        // [video] weather_effects = auto | full | reduced | off (race/weather.h): mod courses' weather, from the next race
+        {
+            static const char* const kWeather[] = {"auto", "full", "reduced", "off"};
+            Row& weather = choice("Weather effects",
+                                  "Rain, lightning and storm light on mod courses that ask for them. Full: heavy rain as "
+                                  "the course asks. Reduced: fewer raindrops, for phones and tablets. Off: no rain, no "
+                                  "flashes, no thunder, the course's own light. Automatic: full on computers, reduced on "
+                                  "phones and tablets. From the next race.",
+                                  {platform::is_mobile() ? "Automatic (reduced)" : "Automatic (full)", "Full", "Reduced", "Off"},
+                                  int(render::weather_effects_setting(cfg)), [a](int i) {
+                                      a->config().set("video", "weather_effects", kWeather[i]);
+                                      a->save_config();
+                                  });
+            weather.enabled = scale.enabled;
+            if (!weather.enabled) weather.desc = msaa.desc;
+        }
+
         // [video] lighting_shading = original | hdr | full, tire_spray = original | volumetric (race/cinema_scene.h):
         // the optional passes, which need Vulkan or Metal. Their pipelines are built in the background as one is
         // switched on (App::prepare_rendering_passes); a race started before they are ready shows GT3's picture until then.

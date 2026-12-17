@@ -12,14 +12,14 @@ TEST(video_settings_described_at_defaults) {
           "fullscreen off, vsync on, limit_60fps off, msaa 4, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution off, "
           "aspect 16:9, gamma 1.00, car_detail full, generate_mod_lods off, showroom_wheels on, sharp_menu_models on, car_reflections on, car_reflection_method auto, scenery_sort auto, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field high, super_sampled_ps2 off, "
-          "original_res off, original_filter nearest, gpu auto, gpu_debug off, lighting_shading original, tire_spray original");
+          "original_res off, original_filter nearest, gpu auto, gpu_debug off, lighting_shading original, tire_spray original, weather_effects auto");
     // A phone's or tablet's defaults: always full screen, 2x MSAA, dynamic resolution, GT3's own
     // car models and wheels far off, no depth of field.
     CHECK(render::describe_video_settings(none, true) ==
           "fullscreen on, vsync on, limit_60fps off, msaa 2, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution on, "
           "aspect 16:9, gamma 1.00, car_detail high, generate_mod_lods off, showroom_wheels off, sharp_menu_models on, car_reflections on, car_reflection_method auto, scenery_sort auto, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field off, super_sampled_ps2 off, "
-          "original_res off, original_filter nearest, gpu auto, gpu_debug off, lighting_shading original, tire_spray original");
+          "original_res off, original_filter nearest, gpu auto, gpu_debug off, lighting_shading original, tire_spray original, weather_effects auto");
 }
 
 TEST(video_settings_described_as_read) {
@@ -51,13 +51,14 @@ TEST(video_settings_described_as_read) {
                                              "original_filter = bilinear\n"
                                              "gpu = gles\n"
                                              "gpu_debug = 1\n"
+                                             "weather_effects = Reduced\n"
                                              "show_fps = on\n"
                                              "dynamic_start = 0.85\n");
     CHECK(render::describe_video_settings(c, false) ==
           "fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, texture_compression on, render_scale 0.75, dynamic_resolution on, "
           "aspect fill, gamma 1.20, car_detail high, generate_mod_lods on, showroom_wheels off, sharp_menu_models off, car_reflections off, car_reflection_method triangle, scenery_sort off, "
           "car_shadows off, heat_haze on, replay_vignette off, replay_trail off, depth_of_field standard, super_sampled_ps2 4k, "
-          "original_res on, original_filter bilinear, gpu gles, gpu_debug on, lighting_shading original, tire_spray original");
+          "original_res on, original_filter bilinear, gpu gles, gpu_debug on, lighting_shading original, tire_spray original, weather_effects reduced");
     // Values the game reads as another: an unknown depth of field is high, a 3D resolution past
     // the range is clamped, an unknown one is auto; the 3D renderer turned off reads "0".
     const IniDocument odd =

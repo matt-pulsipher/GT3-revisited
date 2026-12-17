@@ -7,6 +7,7 @@
 #include "base/file.h"
 #include "formats/course/course_file.h"
 #include "formats/course/course_recipe.h"
+#include "formats/course/course_weather.h"
 #include "formats/course/road_glb.h"
 #include "game/data/car_database.h"
 #include "track/track.h"
@@ -110,6 +111,10 @@ TEST(course_recipe_small) {
     CHECK(is_course_recipe(IniDocument::parse("[conditions]\nroad = wet\n")) &&
           !is_course_recipe(IniDocument::parse("[course]\nname = Ring\nsurface = dirt\n")));
     CHECK(recipe_value_is_file("parts/sky.glb") && recipe_value_is_file("sky.glb") && !recipe_value_is_file("r_route5"));
+    // [weather] is no part of the course file: a recipe makes the same file with it or without it, and it alone does
+    // not make an INI a recipe.
+    CHECK(build("[course]\nbase = a\n[parts]\nsky = b\n[weather]\nrain = heavy\nlightning = on\ndarkness = 0.4\n", courses) == ab);
+    CHECK(!is_course_recipe(IniDocument::parse("[course]\nname = Ring\n[weather]\nrain = light\n")));
 }
 
 // Every course file on the disc from a recipe naming only it: the file, byte for byte.
@@ -195,6 +200,8 @@ TEST(course_recipe_mod) {
     write("courses/grey_five.ini", "[course]\nname = Route 5 again\nbase = route5\n");
     write("courses/bad_mix.ini", "[course]\nname = Bad\nsurface = dirt\nbase = trialmt\n[conditions]\nroad = wet\n");
     write("courses/no_base.ini", "[course]\nname = Nothing\nbase = nowhere\n");
+    write("courses/storm.ini", "[course]\nname = Storm\nbase = trialmt\n[conditions]\nroad = wet\n[weather]\nrain = heavy\nlightning = on\ndarkness = 0.3\n");
+    write("courses/bad_storm.ini", "[course]\nname = Bad storm\nbase = trialmt\n[weather]\nrain = buckets\n");
     auto vfs = std::make_shared<Vfs>(&disc->volume());
     vfs->scan_mods(mods.generic_string(), nullptr);
     CHECK(vfs->exists("courses/US/wet_trial") && vfs->source_of("courses/US/wet_trial") == "wet");
@@ -205,7 +212,15 @@ TEST(course_recipe_mod) {
     data::CarDatabase db;
     CHECK(db.load(read));
     CHECK(db.mod_course("wet_trial") && db.mod_course("grey_five") && !db.mod_course("bad_mix") && !db.mod_course("no_base"));
-    CHECK(db.mod_car_errors().size() == 2);
+    CHECK(db.mod_car_errors().size() == 3);
+    // [weather]: kept beside the course, not in its file (the storm's file is the wet Trial Mountain's alone).
+    CHECK(db.mod_course("storm") && !db.mod_course("bad_storm"));
+    CHECK(db.course_weather("storm") == (CourseWeather{1.0f, true, 0.3f}));
+    CHECK(!db.course_weather("wet_trial").any() && !db.course_weather("trialmt").any());
+    const std::optional<Bytes> storm = vfs->read(course_file_path(*vfs, "storm"));
+    const Bytes wet_alone = build_mod_course_recipe(IniDocument::parse("[course]\nbase = trialmt\n[conditions]\nroad = wet\n"),
+                                                    "storm", mod.generic_string(), read);
+    CHECK(storm && *storm == wet_alone);
     auto category = [&](const std::string& l) {
         for (const data::Course& c : db.courses())
             if (c.label == l) return int(c.surface);

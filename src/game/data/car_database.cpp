@@ -312,6 +312,12 @@ bool CarDatabase::load_mod_course_file(const std::string& file, const Reader& re
     std::string path;
     const bool recipe = course::is_course_recipe(*ini);
     course::CourseConditions conditions;
+    course::CourseWeather weather;
+    try {
+        weather = course::course_weather(*ini);
+    } catch (const std::exception& e) {
+        return fail(e.what());
+    }
     if (recipe) {
         try {
             conditions = course::course_conditions(*ini);
@@ -357,12 +363,18 @@ bool CarDatabase::load_mod_course_file(const std::string& file, const Reader& re
         const std::string p = ini->get("course", field).value_or("");
         return p.empty() || p[0] == '/' || p.find("://") != std::string::npos ? p : root + p;
     };
-    mod_courses_.push_back({id, name, picture("icon"), picture("logo"), picture("map"), picture("picture")});
+    mod_courses_.push_back({id, name, picture("icon"), picture("logo"), picture("map"), picture("picture"), weather});
     return true;
 }
 
 bool CarDatabase::mod_course(const std::string& label) const {
     return std::any_of(mod_courses_.begin(), mod_courses_.end(), [&](const ModCourse& c) { return c.label == label; });
+}
+
+course::CourseWeather CarDatabase::course_weather(const std::string& label) const {
+    for (const ModCourse& c : mod_courses_)
+        if (c.label == label) return c.weather;
+    return {};
 }
 
 void CarDatabase::add_mod_event(ModEvent e) {
