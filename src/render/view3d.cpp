@@ -5,6 +5,7 @@
 #include "formats/png_writer.h"
 #include "platform/render_scale.h"
 #include "render/frame_gen.h"
+#include "render/gpu_timing.h"
 #include "render/guard_band.h"
 
 #include <algorithm>
@@ -807,6 +808,8 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     SDL_GPUCommandBuffer* cmd = pending_cmd_ ? pending_cmd_ : SDL_AcquireGPUCommandBuffer(ctx_.device());
     pending_cmd_ = nullptr;
     if (!cmd) return;
+    // (GT3R_GPU_TIMING=1: the frame's passes timed from here. A frame of several views counts them all under the last.)
+    gpu_timing::begin_frame(ctx_.device(), cmd);
 
     // Photo mode: the mean of the pictures added so far, shown again without drawing the scene.
     // With none, or another size since (the window changed), drawn as usual and a new mean begun.
@@ -977,6 +980,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     dt.stencil_store_op = ctx_.stencil() ? ((after_pass && after_depth) || spin_mask ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE)
                                          : SDL_GPU_STOREOP_DONT_CARE;
     dt.cycle = cycle && !opt.repeated;
+    gpu_timing::mark(cmd, "before scene");
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, cts, gbuf_on ? 4 : 1, &dt);
     gbuf_pass_ = gbuf_frame_ = gbuf_on;
     gbuf_written_ = false;
@@ -992,6 +996,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     if (gbuf_on) cinema_->encode_scene_glass(cmd, pass, view, proj, eye, items, opt); // (last: its depth and G-buffer)
     gbuf_pass_ = false;
     SDL_EndGPURenderPass(pass);
+    gpu_timing::mark(cmd, gbuf_on ? "scene+gbuffer" : "scene");
     if (dof) encode_dof(cmd, opt, proj, aspect, staged, cycle);
     if (after_pass) {
         if (glow) { // the glow's picture: the mean of the thresholded taps at half width, a quarter height
@@ -1125,6 +1130,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (opt.cinema.any()) {
         // The scene's commands are submitted first: the GPU draws them while CinemaPass's passes are recorded.
+        gpu_timing::mark(cmd, "after scene");
         submit_draws(cmd);
         cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
         if (!cmd) return;
@@ -1215,6 +1221,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
         SDL_BlitGPUTexture(cmd, &bi);
         shown = half_wrapper_, tw = half_w_, th = half_h_;
     }
+    gpu_timing::mark(cmd, "view end");
     submit_draws(cmd);
     if (capture_.count > 0 && capture_.frame == capture_.first + capture_.count) write_capture();
     if (hdr_frame_ && ctx_.hdr_probe() > 1) dump_hdr_probe(pw, ph);
@@ -4260,6 +4267,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
     SDL_GPUCommandBuffer* cmd = batch_ ? (pending_cmd_ ? pending_cmd_ : (pending_cmd_ = SDL_AcquireGPUCommandBuffer(ctx_.device())))
                                        : SDL_AcquireGPUCommandBuffer(ctx_.device());
     if (!cmd) return nullptr;
+    gpu_timing::mark(cmd, "before env cube");
     // Standard cube-map face frames (direction, up), as the sampler addresses them: texel row 0
     // of a side face is +Y, of +Y / -Y it is -Z / +Z. SDL_GPU stores a target's top row (NDC +Y)
     // first, so that direction is each face camera's up (OpenGL's table negates them for its
@@ -4335,6 +4343,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
             cycle = false;
         }
         SDL_EndGPUCopyPass(copy);
+        gpu_timing::mark(cmd, "env cube");
         one_sample_pass_ = false;
         if (!batch_) submit_draws(cmd);
         stats_ = keep;
@@ -4364,6 +4373,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         SDL_EndGPURenderPass(pass);
     }
     one_sample_pass_ = false;
+    gpu_timing::mark(cmd, "env cube");
     if (!batch_) submit_draws(cmd);
     stats_ = keep;
     return cube_;
