@@ -146,10 +146,12 @@ bool probe(PFN_vkGetInstanceProcAddr gipa, const Package& p, std::string* error)
     }
     uint32_t loader_version = VK_API_VERSION_1_0;
     if (instance_version) instance_version(&loader_version);
-    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "gpu driver check";
     app.apiVersion = loader_version >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0;
-    VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    VkInstanceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     info.pApplicationInfo = &app;
     VkInstance instance = VK_NULL_HANDLE;
     if (const VkResult r = create_instance(&info, nullptr, &instance); r != VK_SUCCESS) {
@@ -173,10 +175,12 @@ bool probe(PFN_vkGetInstanceProcAddr gipa, const Package& p, std::string* error)
     } else {
         VkPhysicalDeviceProperties props{};
         properties(gpu, &props);
-        VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceDriverProperties driver{};
+        driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
         bool have_driver = false;
         if (properties2 && props.apiVersion >= VK_API_VERSION_1_2) {
-            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            VkPhysicalDeviceProperties2 p2{};
+            p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
             p2.pNext = &driver;
             properties2(gpu, &p2);
             have_driver = true;
