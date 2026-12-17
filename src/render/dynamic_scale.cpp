@@ -18,6 +18,12 @@ void DynamicScale::reset(float max_scale, float refresh_hz, float start_scale) {
     }
 }
 
+void DynamicScale::set_limit(float limit) {
+    limit_ = limit > 0 && limit < max_ ? std::max(limit, kMin) : 0;
+    scale_ = std::min(scale_, top());
+    before_probe_ = std::min(before_probe_, top()), before_trial_ = std::min(before_trial_, top());
+}
+
 float DynamicScale::frame(double frame_ms, double present_ms) {
     if (frame_ms <= 0) return scale_;
     if (frame_ms > 250) { // a load or a pause: the next ~5 s settle (first draws, pipelines warming)
@@ -84,13 +90,13 @@ float DynamicScale::frame(double frame_ms, double present_ms) {
             if (cpu_windows_ > 0 || scale_ <= kMin + 1e-4f) return scale_;
             trial_ = true, trial_avg_ = avg, before_trial_ = scale_;
             const float to = std::floor(scale_ * float(std::sqrt(target_ms_ / avg)) / kStep + 1e-3f) * kStep;
-            scale_ = std::clamp(std::min(to, scale_ - 2 * kStep), kMin, max_);
+            scale_ = std::clamp(std::min(to, scale_ - 2 * kStep), kMin, top());
             return scale_;
         }
         // Fill time goes with the pixel count, the scale squared.
         float to = std::floor(scale_ * float(std::sqrt(target_ms_ / avg)) / kStep + 1e-3f) * kStep;
         const float before = scale_;
-        scale_ = std::clamp(std::min(to, scale_ - kStep), kMin, max_);
+        scale_ = std::clamp(std::min(to, scale_ - kStep), kMin, top());
         if (scale_ != before) settle_ = 1, quick_ = false; // the next second shows the new size
         return scale_;
     }
@@ -98,7 +104,7 @@ float DynamicScale::frame(double frame_ms, double present_ms) {
         good_windows_ = 0;
         return scale_;
     }
-    const float up = std::min(max_, scale_ + kStep);
+    const float up = std::min(top(), scale_ + kStep);
     if (++good_windows_ >= (quick_ ? 1 : probe_after_) && up > scale_ + 1e-4f && up < ceiling_ - 1e-4f) {
         before_probe_ = scale_;
         scale_ = up;

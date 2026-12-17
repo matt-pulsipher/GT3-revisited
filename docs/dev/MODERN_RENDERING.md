@@ -149,6 +149,57 @@ are skipped, and the 1-bounce GI traces one ray a pixel. Route 5 at night with r
 - Gran Turismo 4: the music loader counts the time from when the stream's voices were keyed, and leaves out the pauses
   exactly; it could fall behind for the rest of a piece.
 
+## Thermal governor (phones and tablets)
+
+A phone holds its first minutes' frame rate only until it warms up. On a OnePlus 10T (Adreno 730, 120 Hz screen) with
+Full lighting and `upscaling = performance`: 74 fps cold, the GPU at 94 C after 80 s, then Android's own limits took it
+to 60, 50 and from 14 minutes on 46 fps (thermal status 3, severe), the back of the phone at 52-53 C. The thermal
+governor (`render/thermal_governor.h`, pure; `platform/thermal.h` reads the system; Gran Turismo 4's app applies it,
+`app_thermal.cpp`) keeps a rate the device can hold warm, and lowers the cost ahead of the system's throttling.
+
+**Readings.** libandroid's thermal calls, looked up at run time (`AThermal_*`; the app runs from Android 7): the thermal
+status (Android 11+, also listened to: every change is logged as it comes), the forecast headroom 10 s ahead (Android 12+;
+1.0 is where the system throttles hard; asked every 2 s, Android answers NaN to more than one call a second) and the
+headroom of each status (Android 15+: when the system says moderate before 0.83, warm comes 0.03 before it). Neither
+on Android 10 and older nor on computers.
+
+**Steps.** A ladder, the costliest first: each refresh rate of the display (`GT3Activity.refreshRates`, the display modes at
+its size) and each whole fraction of one, 55 Hz and over, each on the display refresh of its own rate where there is one
+(the 10T: 120 on 120 Hz, 90 on 90 Hz, 60 on 60 Hz); then the lowest with the dynamic resolution's top lowered to 85%,
+72% and 60% of it (`DynamicScale::set_limit`; not under its 50%, no step under 4%; none without dynamic resolution).
+`limit_60fps` (or Android's battery game mode) leaves the rates over 60 out. A step sets SDL's main loop rate whenever it
+is under the display's fastest refresh, and asks the window for the display mode of its rate
+(`GT3Activity.preferRefreshRate`: vsync then paces the frames evenly, and the panel itself uses less power); SDL learns
+of a new refresh only with a new surface, so the loop's rate holds the frames either way.
+
+**Moves.** Every 2 s, by the forecast and the status: warm (forecast 0.80 or more, or moderate) one step down, then 20 s
+before another, and none while the forecast falls since the last; hot (0.95, or severe) two steps down, 4 s apart; cool
+(under 0.65, light at most) one step up after a minute of it, a minute after the last change. A step up followed within
+90 s by warm or hot was one too many: the next waits twice as long (up to 8 minutes; halved again after 5 calm minutes).
+And by the frame rate, over 3 s of a race's frames (not the menus', not across a load): under 92% of the step's rate, the
+highest rate kept at once, the rates over it not tried for 2 minutes (doubled each time, up to 10). The gap between cool
+and warm, the holds and the doubling waits keep it from pumping. Without readings (a computer with `thermal = on`) only
+the frame rate moves it, with a try up every minute or more.
+
+**Dynamic resolution and upscaling.** The limit only caps the dynamic resolution's scale; the temporal upscaler
+(`upscaling`) still draws the scene at its share of that scale. A change of scale changes the Full passes' size:
+`CinemaPass::ensure_targets` releases and creates its targets again, and the temporal history starts over (a few frames
+of a less steady picture). Hence few, large steps here (15% of the top each) and long holds; sizing the Full passes'
+targets once for the top, as `View3D` does its own, would make the steps free.
+
+**ADPF.** The game thread's performance hint (`APerformanceHint`, Android 13+) needs a power HAL with hint sessions; the
+log says why none was given ("the power HAL has no hint sessions": a preferred update rate of -1, the vendor's choice;
+the OnePlus 10T gives none). The game declares Android's game modes as its own (`android/app/src/main/res/xml/game_mode_config.xml`: no
+downscaled surface, no frame rate override fighting the governor) and reads the one chosen (battery: 60 at the most).
+
+**Log.** `Thermal governor: on; ...; steps: ...` at the start; `Thermal: <step> -> <step> (<why>; headroom, status, fps,
+3D scale)` at each change (why: `slow`, `warm`, `hot`, `cool`, `try`); `Thermal: headroom ..., status ..., <heat>; <step>,
+<fps>, 3D at ..., display at ... Hz` every 30 s; `Thermal: the race's statistics: <seconds>, <frames>, <average fps>, <late
+frames>; <each step>: <seconds> (<share>); <changes>; headroom <least> to <most>; status up to <n>` as each race's view
+goes. Settings: `[video] thermal = auto | on | off` (auto: on phones and tablets), `thermal_display = off` (the display's
+refresh left at its fastest), `thermal_warm`, `thermal_hot`, `thermal_cool` (the thresholds, for measurements).
+`GT4R_THERMAL=1` lets a scripted run use it.
+
 ## Diagnostics
 
 | Variable | Effect |
