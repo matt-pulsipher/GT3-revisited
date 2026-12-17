@@ -144,6 +144,7 @@ bool App::init(int argc, char** argv) {
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");         // silent (SDL_AUDIO_DRIVER in the environment wins)
         LOG_INFO("Windowless run (--visible shows the window)");
     }
+    if (device_test) SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"); // the benchmark's copy is silent (a phone's too)
 #if GT3R_XR
     // In a headset the window doesn't have keyboard focus (on the Quest it is invisible, on a PC
     // the headset's software may take it), and SDL drops joystick input without it: the

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <tuple>
 
 namespace gt3r::render::device_test {
 
@@ -128,17 +129,31 @@ double Search::predict_scale(const Measured& m, double target) const {
 }
 
 int Search::next_lever(const Measured& m) const {
+    // While the CPU misses the target, the levers that save CPU time come first; after them the others (a device slow
+    // on both sides still gets a larger picture for 30 frames a second without them).
     const bool cpu_limited = m.low.cpu_ms + plan_.allowance_ms > target_;
-    for (size_t i = 0; i < plan_.levers.size(); ++i) {
-        if (applied_[i] || skipped_[i]) continue;
-        if (cpu_limited && !plan_.levers[i].cpu) continue;
-        // A later lever of a key already pulled further is not a step down any more.
-        bool superseded = false;
-        for (size_t j = i + 1; j < plan_.levers.size(); ++j)
-            if (applied_[j] && plan_.levers[j].key == plan_.levers[i].key) superseded = true;
-        if (!superseded) return int(i);
-    }
+    for (int pass = cpu_limited ? 0 : 1; pass < 2; ++pass)
+        for (size_t i = 0; i < plan_.levers.size(); ++i) {
+            if (applied_[i] || skipped_[i]) continue;
+            if (pass == 0 && !plan_.levers[i].cpu) continue;
+            // A later lever of a key already pulled further is not a step down any more.
+            bool superseded = false;
+            for (size_t j = i + 1; j < plan_.levers.size(); ++j)
+                if (applied_[j] && plan_.levers[j].key == plan_.levers[i].key) superseded = true;
+            if (!superseded) return int(i);
+        }
     return -1;
+}
+
+bool Search::enough(const Measured& m) const {
+    // (a CPU that misses 60 frames a second with every CPU lever pulled: the rest are judged against 30)
+    double target = target_;
+    if (m.low.cpu_ms + plan_.allowance_ms > target_) {
+        bool cpu_lever_left = false;
+        for (size_t i = 0; i < plan_.levers.size(); ++i) cpu_lever_left = cpu_lever_left || (plan_.levers[i].cpu && !applied_[i] && !skipped_[i]);
+        if (!cpu_lever_left) target = plan_.slow_target_ms;
+    }
+    return predict_scale(m, target) >= plan_.preferred_scale - 1e-6;
 }
 
 std::optional<Step> Search::next() const {
@@ -215,8 +230,7 @@ void Search::measured(const Sample& smp) {
         fixed_ = smp.gpu_ms - per_pixel_ * low2;
         if (fixed_ < 0) fixed_ = 0, per_pixel_ = low2 > 1e-9 ? smp.gpu_ms / low2 : 0.0;
         measured_.push_back({applied_, smp});
-        const double s = predict_scale(measured_.back(), target_);
-        if (s >= plan_.preferred_scale - 1e-6 || next_lever(measured_.back()) < 0) choose();
+        if (enough(measured_.back()) || next_lever(measured_.back()) < 0) choose();
         else phase_ = Phase::Levers;
         break;
     }
@@ -224,8 +238,7 @@ void Search::measured(const Sample& smp) {
         const int i = next_lever(measured_.back());
         if (i >= 0) applied_[size_t(i)] = true;
         measured_.push_back({applied_, smp});
-        const double s = predict_scale(measured_.back(), target_);
-        if (s >= plan_.preferred_scale - 1e-6 || next_lever(measured_.back()) < 0) choose();
+        if (enough(measured_.back()) || next_lever(measured_.back()) < 0) choose();
         break;
     }
     case Phase::Verify: {
@@ -257,6 +270,7 @@ Result Search::result() const {
     r.floor = std::clamp(r.scale * 0.6f, plan_.floor_scale, std::min(0.5f, r.scale));
     r.below_60 = target_ > plan_.target_ms || r.frame_ms > plan_.target_ms * 1.1;
     r.samples = samples_;
+    r.top = top_, r.top_scale = plan_.top_scale;
     return r;
 }
 
@@ -277,6 +291,29 @@ bool Sampler::frame(double cpu_ms, double gpu_ms) {
 }
 
 Sample Sampler::sample() const { return {median(cpu_), median(gpu_)}; }
+
+namespace {
+// The average and the 99th percentile (nearest rank) of `v`.
+std::pair<double, double> avg_p99(std::vector<double> v) {
+    if (v.empty()) return {0, 0};
+    double sum = 0;
+    for (double x : v) sum += x;
+    std::sort(v.begin(), v.end());
+    const size_t rank = size_t(std::ceil(0.99 * double(v.size())));
+    return {sum / double(v.size()), v[std::min(v.size(), std::max<size_t>(rank, 1)) - 1]};
+}
+} // namespace
+
+FrameStats Sampler::stats(double allowance_ms) const {
+    FrameStats s;
+    s.frames = int(cpu_.size());
+    std::vector<double> frame(cpu_.size());
+    for (size_t i = 0; i < cpu_.size(); ++i) frame[i] = std::max(cpu_[i], gpu_[i]) + allowance_ms;
+    std::tie(s.frame_avg, s.frame_p99) = avg_p99(frame);
+    std::tie(s.cpu_avg, s.cpu_p99) = avg_p99(cpu_);
+    std::tie(s.gpu_avg, s.gpu_p99) = avg_p99(gpu_);
+    return s;
+}
 
 FileState read_file(const IniDocument& doc) {
     FileState s;
@@ -303,6 +340,13 @@ FileState read_file(const IniDocument& doc) {
         r.gpu_bound = doc.get("device_test", "gpu_bound").value_or("1") == "1";
         r.frame_ms = to_number(doc.get("device_test", "frame_ms"), 0);
         r.samples = int(to_number(doc.get("device_test", "samples"), 0));
+        const auto num = [&](const char* key) { return to_number(doc.get("result", key), 0); };
+        r.stats.frames = int(num("frames"));
+        r.stats.frame_avg = num("frame_avg_ms"), r.stats.frame_p99 = num("frame_p99_ms");
+        r.stats.cpu_avg = num("cpu_avg_ms"), r.stats.cpu_p99 = num("cpu_p99_ms");
+        r.stats.gpu_avg = num("gpu_avg_ms"), r.stats.gpu_p99 = num("gpu_p99_ms");
+        r.top = {num("top_cpu_ms"), num("top_gpu_ms")};
+        r.top_scale = float(to_number(doc.get("result", "top_scale"), 1));
         s.result = r;
     }
     return s;
@@ -328,6 +372,21 @@ void write_file(IniDocument& doc, const FileState& s) {
         doc.set("device_test", "samples", std::to_string(r.samples));
         IniDocument::Section& v = doc.get_or_add("values");
         for (const auto& [k, val] : r.values) v.entries.emplace_back(k, val);
+        // The frames at the chosen settings, and every setting at its best at the top scale.
+        if (r.stats.frames > 0) {
+            doc.set("result", "frames", std::to_string(r.stats.frames));
+            doc.set("result", "frame_avg_ms", number(r.stats.frame_avg));
+            doc.set("result", "frame_p99_ms", number(r.stats.frame_p99));
+            doc.set("result", "cpu_avg_ms", number(r.stats.cpu_avg));
+            doc.set("result", "cpu_p99_ms", number(r.stats.cpu_p99));
+            doc.set("result", "gpu_avg_ms", number(r.stats.gpu_avg));
+            doc.set("result", "gpu_p99_ms", number(r.stats.gpu_p99));
+        }
+        if (r.top.cpu_ms > 0 || r.top.gpu_ms > 0) {
+            doc.set("result", "top_cpu_ms", number(r.top.cpu_ms));
+            doc.set("result", "top_gpu_ms", number(r.top.gpu_ms));
+            doc.set("result", "top_scale", number(r.top_scale));
+        }
     }
     if (!s.unsafe.empty()) {
         IniDocument::Section& u = doc.get_or_add("unsafe");
@@ -357,6 +416,47 @@ std::optional<std::pair<float, float>> result_scales(const FileState& s, const s
     if (s.status != FileState::Status::Done || !s.result || s.device != device || s.area_lines <= 0) return std::nullopt;
     const auto at = [&](float scale) { return lines_to_scale(int(std::lround(scale * s.area_lines)), pw, ph); };
     return std::pair{at(s.result->scale), at(s.result->floor)};
+}
+
+namespace {
+std::string ms_fps(double ms) {
+    char b[48];
+    std::snprintf(b, sizeof b, "%.1f ms (%d fps)", ms, ms > 0 ? int(std::lround(1000.0 / ms)) : 0);
+    return b;
+}
+std::string avg_p99(double avg, double p99) {
+    char b[64];
+    std::snprintf(b, sizeof b, "%.1f ms, 99th %.1f ms", avg, p99);
+    return b;
+}
+} // namespace
+
+std::vector<ResultRow> measured_rows(const FileState& s) {
+    std::vector<ResultRow> rows;
+    if (!s.result) return rows;
+    const Result& r = *s.result;
+    const FrameStats& f = r.stats;
+    rows.push_back({"Target", r.below_60 ? "30 fps" : "60 fps"});
+    char b[64];
+    std::snprintf(b, sizeof b, "%.1f s, %d samples", s.seconds, r.samples);
+    rows.push_back({"Benchmark time", b});
+    if (f.frames > 0) {
+        std::snprintf(b, sizeof b, "Chosen settings (%d frames)", f.frames);
+        rows.push_back({b, "", true});
+        rows.push_back({"Average frame time", ms_fps(f.frame_avg)});
+        rows.push_back({"99th percentile", ms_fps(f.frame_p99)});
+        rows.push_back({"CPU", avg_p99(f.cpu_avg, f.cpu_p99)});
+        rows.push_back({"GPU", avg_p99(f.gpu_avg, f.gpu_p99)});
+        rows.push_back({"Limited by", f.gpu_avg >= f.cpu_avg ? "GPU" : "CPU"});
+    }
+    if (r.top.cpu_ms > 0 || r.top.gpu_ms > 0) {
+        std::snprintf(b, sizeof b, "Highest settings at %d%%", int(std::lround(r.top_scale * 100)));
+        rows.push_back({b, "", true});
+        rows.push_back({"Frame time", ms_fps(std::max(r.top.cpu_ms, r.top.gpu_ms))});
+        std::snprintf(b, sizeof b, "CPU %.1f ms, GPU %.1f ms", r.top.cpu_ms, r.top.gpu_ms);
+        rows.push_back({"CPU and GPU", b});
+    }
+    return rows;
 }
 
 namespace {

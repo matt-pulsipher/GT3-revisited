@@ -31,6 +31,19 @@ Runner::Runner(Search search, std::string file, std::string device, std::string 
     warm_left_ = kWarmFrames;
 }
 
+void Runner::finish() {
+    phase_ = Phase::Done;
+    const Result& r = result_;
+    const FrameStats& f = r.stats;
+    LOG_INFO("Device test: done in %d samples, %.1f s: 3D at %d%% (floor %d%%), %s-bound%s", r.samples,
+             double(SDL_GetTicks()) / 1000.0, int(r.scale * 100 + 0.5f), int(r.floor * 100 + 0.5f),
+             r.gpu_bound ? "GPU" : "CPU", r.below_60 ? ", under 60 fps" : "");
+    LOG_INFO("Device test: %d frames: frame %.1f ms average, %.1f ms 99th percentile; CPU %.1f / %.1f ms, GPU %.1f / %.1f ms",
+             f.frames, f.frame_avg, f.frame_p99, f.cpu_avg, f.cpu_p99, f.gpu_avg, f.gpu_p99);
+    for (const auto& [k, v] : r.values) LOG_INFO("Device test: %s = %s", k.c_str(), v.c_str());
+    write(FileState::Status::Done);
+}
+
 void Runner::write(FileState::Status status) {
     FileState s;
     s.status = status;
@@ -48,7 +61,7 @@ void Runner::write(FileState::Status status) {
     s.unsafe = unsafe_;
     s.area_lines = area_lines_;
     if (status == FileState::Status::Done) {
-        s.result = search_.result();
+        s.result = result_;
         s.seconds = double(SDL_GetTicks()) / 1000.0;
     }
     IniDocument doc;
@@ -59,13 +72,14 @@ void Runner::write(FileState::Status status) {
 void Runner::start_step() {
     std::optional<Step> st = search_.next();
     if (!st) {
-        phase_ = Phase::Done;
-        const Result r = search_.result();
-        LOG_INFO("Device test: done in %d samples, %.1f s: 3D at %d%% (floor %d%%), %.1f ms a frame%s, %s-bound",
-                 r.samples, double(SDL_GetTicks()) / 1000.0, int(r.scale * 100 + 0.5f), int(r.floor * 100 + 0.5f),
-                 r.frame_ms, r.below_60 ? " (below 60 fps)" : "", r.gpu_bound ? "GPU" : "CPU");
-        for (const auto& [k, v] : r.values) LOG_INFO("Device test: %s = %s", k.c_str(), v.c_str());
-        write(FileState::Status::Done);
+        // The search is over: a longer run at its choice, for the result's frame times.
+        result_ = search_.result();
+        step_ = {result_.values, result_.scale, "final run at " + std::to_string(int(result_.scale * 100 + 0.5f)) + "%"};
+        ++step_no_;
+        write(FileState::Status::Running);
+        apply_(step_.values, step_.scale);
+        sampler_.begin(kDiscard, kFinalFrames, kFinalMinFrames, kFinalMs);
+        phase_ = Phase::Final;
         return;
     }
     step_ = *st;
@@ -100,6 +114,15 @@ bool Runner::frame(double cpu_ms, double gpu_ms) {
             search_.measured(s);
             done_values_ = step_.values;
             start_step();
+        }
+        break;
+    case Phase::Final:
+        if (sampler_.frame(cpu_ms + extra_cpu_ms_, gpu_ms)) {
+            result_.stats = sampler_.stats(search_.plan().allowance_ms);
+            // (the result's frame cost and what limits it: the final run's)
+            result_.frame_ms = result_.stats.frame_avg;
+            result_.gpu_bound = result_.stats.gpu_avg >= result_.stats.cpu_avg;
+            finish();
         }
         break;
     case Phase::Done: break;

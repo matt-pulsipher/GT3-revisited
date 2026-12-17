@@ -10,7 +10,8 @@
 //   2. the same at a lower scale (about half the pixels): how much of the GPU's time follows the pixels;
 //   3. the levers, one at a time in the game's order (most expensive for the least visible difference first), each
 //      measured once on top of the ones before, until the 3D scale the model predicts for the target reaches the
-//      preferred scale. While the CPU alone misses the target, only levers that cost CPU time are pulled;
+//      preferred scale. While the CPU alone misses the target, levers that cost CPU time are pulled first, then the
+//      others, judged against 30 frames a second;
 //   4. the chosen mix at the predicted scale, measured again, and the scale lowered once or twice if it misses.
 // When even every lever at the lowest scale misses 60 frames a second, the same choice is made for 30 (below_60).
 
@@ -59,6 +60,13 @@ struct Step {
     std::string what; // for the log and the progress: "best at 100%", "msaa 2", "check at 85%"
 };
 
+// A run of frames' times (ms): the average and the 99th percentile of each, a frame's cost being max(CPU, GPU) plus
+// the allowance (the CPU's work and the GPU's overlap in the game).
+struct FrameStats {
+    int frames = 0;
+    double frame_avg = 0, frame_p99 = 0, cpu_avg = 0, cpu_p99 = 0, gpu_avg = 0, gpu_p99 = 0;
+};
+
 struct Result {
     Values values;          // each setting's chosen level
     float scale = 1;        // the 3D scale to start at
@@ -67,6 +75,9 @@ struct Result {
     bool gpu_bound = true;  // the GPU's time was the larger at the chosen mix
     double frame_ms = 0;    // the last measured frame cost (with the allowance)
     int samples = 0;
+    FrameStats stats;       // a longer run at the chosen settings and scale, after the search
+    Sample top;             // every setting at its best at the top scale
+    float top_scale = 1;
 };
 
 // The search over a plan. Values in `unsafe` (key, value) are never used: a lever to one is skipped, and a setting
@@ -94,6 +105,8 @@ private:
     double predict_scale(const Measured& m, double target) const;
     void choose(); // after the levers: the mix and the scale to check
     int next_lever(const Measured& m) const;
+    // The levers so far reach the preferred scale (against 30 frames a second once the CPU cannot be helped).
+    bool enough(const Measured& m) const;
     bool is_unsafe(const std::string& key, const std::string& value) const;
 
     Plan plan_;
@@ -120,6 +133,7 @@ public:
     // One frame's CPU time and the part spent waiting for the GPU; true when the sample is complete.
     bool frame(double cpu_ms, double gpu_ms);
     Sample sample() const;
+    FrameStats stats(double allowance_ms) const;
 
 private:
     int discard_ = 0, frames_ = 0, min_frames_ = 0;
@@ -152,6 +166,15 @@ std::optional<std::string> result_value(const FileState& s, const std::string& d
 // The result's start and floor scales in a window of pw x ph pixels (the same lines of the game area as in the test's
 // window); nullopt when there is no result for this device.
 std::optional<std::pair<float, float>> result_scales(const FileState& s, const std::string& device, int pw, int ph);
+
+// The measured part of a results page, as rows (a heading has no value): the target, the frame times at the chosen
+// settings (average and 99th percentile, the CPU's and the GPU's), and every setting at its best at the top scale.
+// The game adds its own rows for the settings chosen.
+struct ResultRow {
+    std::string label, value;
+    bool heading = false;
+};
+std::vector<ResultRow> measured_rows(const FileState& s);
 
 // The 3D picture's lines for a scale of a window `pixel_h` tall, and back: results are kept in lines of the 16:9 game
 // area, so a window of another size gets the same detail.

@@ -28,7 +28,7 @@ public:
     void set_extra_cpu_ms(double ms) { extra_cpu_ms_ = ms; }
     bool done() const { return phase_ == Phase::Done; }
     // The frames being kept for a sample (the others may be shown: a phone's progress).
-    bool measuring() const { return phase_ == Phase::Clock || phase_ == Phase::Sample; }
+    bool measuring() const { return phase_ == Phase::Clock || phase_ == Phase::Sample || phase_ == Phase::Final; }
     const Search& search() const { return search_; }
 
     // Frames of each variant while they are built, and how long the clocks get before the first sample.
@@ -37,10 +37,15 @@ public:
     // A sample: frames dropped after a change, then frames kept (fewer when it takes longer than kSampleMs).
     static constexpr int kDiscard = 4, kFrames = 30, kMinFrames = 12;
     static constexpr double kSampleMs = 600;
+    // After the search, a longer run at the chosen settings for the result's frame times (its average and 99th
+    // percentile): up to kFinalFrames, at least kFinalMinFrames, until kFinalMs.
+    static constexpr int kFinalFrames = 120, kFinalMinFrames = 30;
+    static constexpr double kFinalMs = 1500;
 
 private:
-    enum class Phase { Warm, Clock, Sample, Done } phase_ = Phase::Warm;
+    enum class Phase { Warm, Clock, Sample, Final, Done } phase_ = Phase::Warm;
     void start_step();
+    void finish();
     void write(FileState::Status status);
 
     Search search_;
@@ -55,6 +60,7 @@ private:
     Step step_;
     Values done_values_; // the last finished sample's mix
     int step_no_ = 0;
+    Result result_; // the search's, with the final run's frame times
 };
 
 // The game's side: starts the copy that runs the test and follows it through its result file. A copy that ends

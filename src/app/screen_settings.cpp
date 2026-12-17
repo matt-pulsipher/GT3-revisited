@@ -2178,11 +2178,11 @@ private:
         else if (st.failed) info("The benchmark could not finish.", "");
         if (f && !st.running) {
             const render::device_test::Result& r = *f->result;
-            char b[96];
             info("Graphics", app.device_test_gpu());
-            std::snprintf(b, sizeof b, "%.1f ms (%s)", r.frame_ms, r.gpu_bound ? "GPU" : "CPU");
-            info("Frame time", b);
-            info("Frame rate", r.below_60 ? "Under 60 fps" : "60 fps");
+            for (const render::device_test::ResultRow& row : render::device_test::measured_rows(*f)) {
+                if (row.heading) heading(row.label);
+                else info(row.label, row.value);
+            }
             heading("Automatic settings");
             const auto value = [&](const char* key) {
                 for (const auto& [k, v] : r.values)

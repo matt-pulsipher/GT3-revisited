@@ -596,10 +596,14 @@ timing, the result file and the process; each game has its scene and its list of
   answer. (2) The same at 70% (half the pixels): the GPU's time split into a fixed part and one that follows the pixels.
   (3) While the predicted scale for 13 ms is under the preferred one (720 lines of the game area or 70% of the top,
   whichever is larger), the next lever is pulled and measured on top of the ones before: GT3's are MSAA 2x, car detail
-  High, MSAA off, car reflections off. While the CPU alone misses, only levers that cost the CPU are pulled (a CPU-bound
-  device keeps its resolution and anti-aliasing). (4) The chosen mix is measured at the predicted scale and the scale
+  High, MSAA off, car reflections off. While the CPU alone misses, the levers that cost the CPU are pulled first (a
+  device bound by its CPU alone keeps its resolution and anti-aliasing); when the CPU still misses with all of them,
+  the others follow, judged against 30 frames a second (a device slow on both sides gets a larger picture without
+  MSAA rather than MSAA at the lowest scale). (4) The chosen mix is measured at the predicted scale and the scale
   lowered (twice at most) if it misses. When even every lever at 35% misses, the same choice is made for 30 frames a
-  second (26.7 ms) and the result says so. Dynamic resolution's floor is 60% of the start, between 35% and 50%
+  second (26.7 ms) and the result says so. (5) A final run at the chosen settings and scale (up to 120 frames or
+  1.5 s) gives the result's frame times: the average and 99th percentile of the frame (max of CPU and GPU, plus the
+  allowance), the CPU's and the GPU's. Dynamic resolution's floor is 60% of the start, between 35% and 50%
   (`platform::kMinRenderScale`, `DynamicScale::reset`'s `min_scale`); without a test it stays 50%.
 - **The result** is kept with the GPU and driver it was measured on (`GpuContext::device_text`) and the game area's
   height in the copy's window, so the 3D scale is the same number of lines in a window of another size. With 3D
@@ -608,9 +612,10 @@ timing, the result file and the process; each game has its scene and its list of
   aims for another frame time (a fast computer then goes through the whole search). On an M1 Max (2560x1440) the copy
   takes about 2 s: the race loads in 0.4 s and the test samples for 1.4 s.
 - **What the player sees.** The row shows Running, Done or Failed. When a run ends, and when the row is pressed
-  after one, a results page lists the GPU, the frame time and what limits it (CPU or GPU), whether it holds 60 fps,
-  each Automatic setting chosen (a hand-set one marked as kept), the 3D resolution and dynamic resolution's lowest,
-  with Run again. The game's log gets a `Performance benchmark:` line with the same, or the values marked unsafe when
+  after one, a results page lists the GPU, the target (60 or 30 fps), the final run's frame times (average and 99th
+  percentile in ms and fps, the CPU's and the GPU's, which limits), every setting at its best at the top scale, each
+  Automatic setting chosen (a hand-set one marked as kept), the 3D resolution and dynamic resolution's lowest, with
+  Run again (`device_test::measured_rows` has the measured rows' wording for both games). The copy is silent. The game's log gets a `Performance benchmark:` line with the same, or the values marked unsafe when
   a run cannot finish.
 
 ## API summary

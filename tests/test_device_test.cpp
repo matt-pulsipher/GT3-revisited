@@ -126,6 +126,17 @@ TEST(device_test_slow_device_settles_for_30) {
     CHECK(r.floor <= r.scale);
 }
 
+TEST(device_test_slow_cpu_and_gpu_lower_gpu_settings_too) {
+    Device d;
+    d.cpu = 13, d.gpu_pixels = 60, d.gpu_fixed = 4; // the CPU misses 60 fps even with its levers; the GPU far more
+    Search s(plan());
+    const Result r = run(s, d);
+    CHECK(r.below_60);
+    CHECK(value(r.values, "car_detail") == "high");   // the CPU's lever first
+    CHECK(value(r.values, "msaa") != "4");            // then the GPU's, for a larger picture at 30 fps
+    CHECK(r.scale > plan().floor_scale + 0.05f);
+}
+
 TEST(device_test_unsafe_values_are_never_used) {
     Device d;
     d.gpu_pixels = 30; // needs every GPU lever
@@ -163,6 +174,20 @@ TEST(device_test_sampler_drops_and_takes_the_median) {
     CHECK(sm.frame(20, 20));
 }
 
+TEST(device_test_sampler_frame_stats) {
+    Sampler sm;
+    sm.begin(0, 100, 100, 1e9);
+    for (int i = 1; i <= 100; ++i) sm.frame(2, double(i)); // GPU 1 .. 100 ms, CPU 2 ms
+    const FrameStats f = sm.stats(0.5);
+    CHECK(f.frames == 100);
+    CHECK(std::fabs(f.gpu_avg - 50.5) < 1e-9);
+    CHECK(f.gpu_p99 == 99);
+    CHECK(f.cpu_avg == 2 && f.cpu_p99 == 2);
+    // a frame: max(CPU, GPU) + the allowance
+    CHECK(std::fabs(f.frame_avg - (50.5 + 0.01 + 0.5)) < 1e-9); // (frame 1: CPU 2 over GPU 1, 1 ms more in 100)
+    CHECK(f.frame_p99 == 99.5);
+}
+
 TEST(device_test_file_round_trip) {
     FileState s;
     s.status = FileState::Status::Done;
@@ -178,6 +203,8 @@ TEST(device_test_file_round_trip) {
     r.floor = 0.39f;
     r.below_60 = true;
     r.frame_ms = 12.5;
+    r.stats.frames = 120, r.stats.frame_avg = 12.5, r.stats.frame_p99 = 15.25, r.stats.gpu_avg = 12;
+    r.top = {9.5, 40}, r.top_scale = 1;
     s.result = r;
     IniDocument doc;
     write_file(doc, s);
@@ -188,6 +215,8 @@ TEST(device_test_file_round_trip) {
     CHECK(back.unsafe.size() == 1 && back.unsafe[0].second == "1");
     CHECK(back.result && back.result->below_60);
     CHECK(std::fabs(back.result->scale - 0.65f) < 1e-3f);
+    CHECK(back.result->stats.frames == 120 && std::fabs(back.result->stats.frame_p99 - 15.25) < 1e-3);
+    CHECK(std::fabs(back.result->top.gpu_ms - 40) < 1e-3);
     CHECK(result_value(back, s.device, "msaa") == std::optional<std::string>("2"));
     CHECK(!result_value(back, "vulkan: another GPU", "msaa"));
     CHECK(!result_value(back, s.device, "draw_distance"));
