@@ -254,6 +254,9 @@ bool App::init(int argc, char** argv) {
     const std::string cache = platform::cache_dir(data_dir_);
     if (cache != data_dir_) SDL_CreateDirectory(cache.c_str());
     gpu_opts.pipeline_cache = cache + "vulkan_pipelines.cache";
+    // [video] gpu_driver = system | <a package in drivers/> (Android arm64: render/vulkan_driver.h)
+    gpu_opts.gpu_driver = config_.get("video", "gpu_driver").value_or("system");
+    gpu_opts.gpu_driver_dir = data_dir_ + "drivers/";
     { // HDR output ([video] hdr, at the start)
         const render::HdrSettings hdr = render::hdr_settings(config_);
         gpu_opts.hdr_output = hdr.mode, gpu_opts.hdr_peak_nits = hdr.peak_nits, gpu_opts.hdr_ui_nits = hdr.ui_nits;

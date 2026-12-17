@@ -2,6 +2,7 @@
 #include "render/cinema_pass.h"
 #include "render/dlss.h"
 #include "render/rt_hw.h"
+#include "render/vulkan_driver.h"
 #include "base/texel_hash.h"
 
 #include "base/flight_recorder.h"
@@ -87,6 +88,8 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
     // them, e.g. Mali (Pixel, Galaxy, Tensor phones), which lacks shaderClipDistance. We clip
     // depth normally, draw directly and write no clip distances. Anisotropic filtering is the one
     // we use: a GPU without it gets a second try with it off (anisotropy_ = false).
+    // A custom Vulkan driver ([video] gpu_driver, render/vulkan_driver.h): SDL opens it in place of the system's.
+    vulkan_driver::prepare(options.gpu_driver, options.gpu_driver_dir);
 #if GT3R_XR
     // A headset: through its OpenXR runtime, with the same features as below. One attempt on the
     // Quest (its runtime cannot be set up a second time in a process); desktops try again for a
@@ -147,6 +150,10 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             device_ = SDL_CreateGPUDeviceWithProperties(props);
         } else {
             dlss_device = with_dlss && device_;
+        }
+        if (!device_ && vulkan_driver::active()) { // (no device on the custom driver: the system's, logged)
+            vulkan_driver::use_system();
+            device_ = SDL_CreateGPUDeviceWithProperties(props);
         }
         SDL_DestroyProperties(props);
         if (device_) {
@@ -1880,7 +1887,10 @@ void GpuContext::flush_uploads() {
     gather_cmd_ = nullptr, gather_pass_ = nullptr;
 }
 
-void GpuContext::frame_presented() { pending_gpu_work().frame_presented(); }
+void GpuContext::frame_presented() {
+    pending_gpu_work().frame_presented();
+    vulkan_driver::frame_presented(); // (a custom driver that got this far: render/vulkan_driver.h)
+}
 
 Uploader::Uploader(SDL_GPUDevice* device, BlockFormat compressed) : device_(device), compressed_(compressed) {}
 

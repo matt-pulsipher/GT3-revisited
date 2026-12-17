@@ -183,6 +183,30 @@ Useful checks: `adb emu sensor set acceleration x:y:z` for tilt steering,
 for orientation, `logcat --pid=$(pidof org.gt3revisited.gt3r)` for the
 engine log ("Race perf" lines every 3 s while racing).
 
+#### Custom GPU drivers
+
+Adreno phones and tablets can run a custom Vulkan driver, e.g. Mesa's Turnip, from an AdrenoTools package (a `.zip`
+with `meta.json` and the driver's `libvulkan_*.so`, as the Switch and Windows emulators take them): copy it into
+`<user data>/drivers/` and set `[video] gpu_driver = <its file name without .zip>` (`system`, the default: the
+system's driver). `render/vulkan_driver.h` unpacks the library into the app's cache (read-only: Android 14 loads no
+writable code), has libadrenotools ([cmake/AdrenoTools.cmake](../../cmake/AdrenoTools.cmake), arm64 only) open the
+system's Vulkan loader in a linker namespace whose driver is that library, checks that an instance finds a GPU through
+it, and logs the driver it reports:
+
+```
+GPU driver: Turnip_Gen8_V41 (Turnip Gen8 V41 R4, Vulkan 1.4.370, Mesa by StevenMXZ; Mesa da3f9ea9...)
+GPU driver: Turnip_Gen8_V41 on Adreno (TM) 840: Vulkan 1.4.370, driver turnip Mesa driver, Mesa 26.1.0-devel (id 18), version 0x...
+3D renderer: GPU Adreno (TM) 840, driver ...
+```
+
+SDL then opens `libgt3r_vulkan_shim.so` ([android/vulkan-shim](../../android/vulkan-shim/vulkan_shim.c)) as its
+Vulkan library (`SDL_HINT_VULKAN_LIBRARY`): its `vkGetInstanceProcAddr` hands out that loader's. Any failure (no such
+package, `minApi` above the device's, no GPU through it, no SDL_GPU device on it) is logged and leaves the system's
+driver. A start on a package leaves a mark in the cache that 300 frames shown take away; the next start that finds the
+mark of the same package (a crash or a hang in the driver on the way) uses the system's driver that once and says so.
+libadrenotools loads its hooks from the app's native library folder, so the APK is built with
+`useLegacyPackaging` (the native libraries extracted at install).
+
 GPU driver crashes on phones we don't have: Firebase Test Lab's catalogue
 (`gcloud firebase test android models list`) has older Mali phones, e.g. the
 Motorola G20 (`java`, Android 11, Mali-G52, driver r25p1, the phone of public

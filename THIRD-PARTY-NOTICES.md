@@ -10,8 +10,9 @@ also include the components below; their notices follow.
 | miniz (vendored by libchdr) | 3.1.1 | MIT, parts Unlicense | Deflate-compressed CHD hunks |
 | zstd (vendored by libchdr) | 1.5.7 | BSD-3-Clause | Zstandard-compressed CHD hunks |
 | dr_flac (vendored by libchdr) | — | Public domain or MIT-0 | FLAC-compressed CHD hunks |
+| [libadrenotools](https://github.com/bylaws/libadrenotools) with [liblinkernsbypass](https://github.com/bylaws/liblinkernsbypass) | 8fae8ce (2024-09-10) | BSD-2-Clause | Android arm64: loading a custom Vulkan driver (`[video] gpu_driver`) |
 
-libchdr and its dependencies are fetched at build time from the pinned tag and
+libchdr and its dependencies (and libadrenotools, in the Android arm64 build) are fetched at build time from the pinned tag and
 are not committed to this repository; the texts below are those of the pinned
 versions. The other third-party components (SDL 3, zlib, Barlow, PromptFont, stb_truetype,
 stb_vorbis, dr_mp3/dr_wav, xxHash, the Khronos headers, ANGLE on Windows, and the OpenXR loader in the
@@ -124,3 +125,36 @@ Anyone is free to copy, modify, publish, use, compile, sell, or distribute the o
 
 libchdr embeds dr_flac (public domain or MIT-0). The copy in
 `third_party/dr_libs` is credited in `README.md`.
+
+## libadrenotools and liblinkernsbypass
+
+The Android arm64 build links libadrenotools (and its submodule liblinkernsbypass), fetched at build time from the
+pinned commit (`cmake/AdrenoTools.cmake`); its hook libraries (`libmain_hook.so`, `libhook_impl.so`) ship in the APK.
+Both are under the same license:
+
+```
+BSD 2-Clause License
+
+Copyright (c) 2021, Billy Laws
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
