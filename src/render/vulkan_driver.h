@@ -3,7 +3,7 @@
 // Custom Vulkan drivers on Android ([video] gpu_driver; docs/dev/PLATFORMS.md "Custom GPU drivers"). A driver package
 // in the AdrenoTools format, as the Switch and Windows emulators take them (Eden, Yuzu, Winlator): a .zip with a
 // meta.json (name, version, the library's file name, the lowest Android API level) and that library, e.g. Mesa's
-// Turnip for Qualcomm's Adreno GPUs. The packages sit in a folder of the user data (GpuOptions::gpu_driver_dir); the one
+// Turnip for Qualcomm's Adreno GPUs, or malisx2 for Arm's Mali GPUs. The packages sit in a folder of the user data (GpuOptions::gpu_driver_dir); the one
 // chosen is unpacked into the app's private cache (where libraries may be loaded from), then libadrenotools
 // (cmake/AdrenoTools.cmake) opens the system's Vulkan loader in a linker namespace of its own whose driver is that
 // library. SDL then gets Vulkan from that loader through a small library (android/vulkan-shim) named in

@@ -185,7 +185,7 @@ engine log ("Race perf" lines every 3 s while racing).
 
 #### Custom GPU drivers
 
-Adreno phones and tablets can run a custom Vulkan driver, e.g. Mesa's Turnip, from an AdrenoTools package (a `.zip`
+Adreno and Mali phones and tablets can run a custom Vulkan driver, e.g. Mesa's Turnip or malisx2, from an AdrenoTools package (a `.zip`
 with `meta.json` and the driver's `libvulkan_*.so`, as the Switch and Windows emulators take them): copy it into
 `<user data>/drivers/` and set `[video] gpu_driver = <its file name without .zip>` (`system`, the default: the
 system's driver). `render/vulkan_driver.h` unpacks the library into the app's cache (read-only: Android 14 loads no

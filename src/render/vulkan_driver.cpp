@@ -191,10 +191,17 @@ bool probe(PFN_vkGetInstanceProcAddr gipa, const Package& p, std::string* error)
                  have_driver && *driver.driverInfo ? ", " : "", have_driver ? driver.driverInfo : "",
                  have_driver ? int(driver.driverID) : -1, props.driverVersion);
         ok = true;
-        // A Mesa package that comes up as Qualcomm's own driver: libadrenotools' hook fell back to the system's.
-        if (have_driver && driver.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY &&
-            (to_lower(p.vendor).find("mesa") != std::string::npos || to_lower(p.library).find("freedreno") != std::string::npos)) {
-            *error = "the GPU still reports Qualcomm's own driver (the package's library was not loaded)";
+        // A package that is not the GPU maker's own (Mesa's Turnip, malisx2) and comes up as the maker's driver:
+        // libadrenotools' hook fell back to the system's.
+        const char* maker = !have_driver ? nullptr
+                          : driver.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ? "qualcomm"
+                          : driver.driverID == VK_DRIVER_ID_ARM_PROPRIETARY ? "arm"
+                          : driver.driverID == VK_DRIVER_ID_IMAGINATION_PROPRIETARY ? "imagination"
+                          : driver.driverID == VK_DRIVER_ID_SAMSUNG_PROPRIETARY ? "samsung"
+                                                                                  : nullptr;
+        if (maker && to_lower(p.vendor) != maker && to_lower(p.vendor).find(std::string(maker) + " ") != 0) {
+            *error = std::string("the GPU still reports its maker's own driver (") + driver.driverName +
+                     "): the package's library was not loaded";
             ok = false;
         }
     }
