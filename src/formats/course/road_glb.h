@@ -68,12 +68,28 @@ GlbPlainLayer road_glb_layer(const RoadMesh& road, const RoadSurfaceNames& names
 RoadMesh road_mesh_from_glb(ByteSpan glb, const RoadMesh& original, const RoadSurfaceNames& names,
                             const std::string& layer = "road");
 
+// The road a .glb's road layer holds, its shape the layer's: `original` with the layer's surfaces and light values
+// (reshaped false) when the layer's triangles are the road's own, as road_mesh_from_glb reads them; else the road of
+// the layer's shape (docs/formats/gltf.md "Road"): the road's own vertices where the file puts them, new vertices after
+// them (their light values the file's, else the nearest original vertex's), the road's own triangles the file still
+// holds in their order, then the file's new ones, each in the segment its mesh is named for ("segment <n>"; numbers past
+// the road's last make new segments, numbered on from it), a triangle in a mesh of another name in its own segment, a
+// new one in the segment of the original vertex nearest its centre. `always_reshaped`: read the layer the second way even
+// when its triangles are the road's own. Throws FormatError on malformed files.
+struct RoadFromGlb {
+    RoadMesh road;
+    bool reshaped = false;
+};
+RoadFromGlb road_from_glb(ByteSpan glb, const RoadMesh& original, const RoadSurfaceNames& names, const std::string& layer = "road",
+                          bool always_reshaped = false);
+
 // Gran Turismo 3: a GTRW block's triangles (each segment's vertices, then its triangles), and the block with
 // another RoadMesh's materials, flags and light values written into it, every other byte as it was (the
 // RoadMesh must have the block's own vertex and triangle counts).
 RoadMesh gtrw_road_mesh(ByteSpan gtrw);
 Bytes gtrw_with_road_mesh(ByteSpan gtrw, const RoadMesh& road);
-// A GTRW block with what a course .glb's road layer holds (as it is when the file has no road layer).
+// A GTRW block with what a course .glb's road layer holds (as it is when the file has no road layer): written in place
+// when the layer's triangles are the road's own, else the block made again around the layer's road (gtrw_build).
 Bytes gtrw_from_glb(ByteSpan glb, ByteSpan gtrw);
 
 } // namespace gt3r::course
