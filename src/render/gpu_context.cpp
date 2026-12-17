@@ -167,6 +167,9 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
     const char* driver = SDL_GetStringProperty(device_props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, nullptr);
     if (!driver) driver = SDL_GetStringProperty(device_props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
     LOG_INFO("3D renderer: GPU %s%s%s", gpu_name, *driver ? ", driver " : "", driver);
+    half_precision_passes_ = std::strstr(gpu_name, "Mali") != nullptr || std::strstr(gpu_name, "Immortalis") != nullptr;
+    if (const char* hp = SDL_getenv("GT3R_HALF_PRECISION"); hp && (*hp == '0' || *hp == '1')) half_precision_passes_ = *hp == '1';
+    if (half_precision_passes_) LOG_INFO("3D renderer: the passes at the picture's size in half precision");
     // The 2D renderer claims the window and owns the swapchain (a headset: offscreen, it draws
     // into the session's canvases and the headset sets the pace).
     SDL_Window* target = window;

@@ -38,6 +38,12 @@
 #include "render/shaders/generated/cinema_taa_frag.h"
 #include "render/shaders/generated/cinema_dlss_mv_frag.h"
 #include "render/shaders/generated/cinema_taau_frag.h"
+#include "render/shaders/generated/cinema_taau_half_frag.h"
+#include "render/shaders/generated/cinema_rcas_half_frag.h"
+#include "render/shaders/generated/cinema_bloom_down_half_frag.h"
+#include "render/shaders/generated/cinema_bloom_up_half_frag.h"
+#include "render/shaders/generated/cinema_mblur_half_half_frag.h"
+#include "render/shaders/generated/cinema_mblur_comp_half_frag.h"
 #include "render/shaders/generated/cinema_rcas_frag.h"
 #include "render/shaders/generated/cinema_part_spawn_comp.h"
 #include "render/shaders/generated/cinema_part_step_comp.h"
@@ -588,14 +594,16 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     fs_half_hdr_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_half_hdr_frag), false, 1, 0);
     fs_dof_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_dof_frag), false, 4, 1);
     fs_mblur_tile_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_tile_frag), false, 1, 1);
-    fs_mblur_half_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_half_frag), false, 6, 1);
-    fs_mblur_comp_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_comp_frag), false, 3, 1);
+    // The passes at the picture's size in half precision where the GPU runs it faster (GpuContext::half_precision_passes).
+    const bool half = ctx.half_precision_passes();
+    fs_mblur_half_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_mblur_half_half_frag) : GT3R_SHADER_CODE(cinema_mblur_half_frag), false, 6, 1);
+    fs_mblur_comp_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_mblur_comp_half_frag) : GT3R_SHADER_CODE(cinema_mblur_comp_frag), false, 3, 1);
     fs_taa_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taa_frag), false, 4, 1);
     fs_dlss_mv_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_dlss_mv_frag), false, 2, 1);
-    fs_taau_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taau_frag), false, 5, 1);
-    fs_rcas_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_rcas_frag), false, 1, 1);
-    fs_bloom_down_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_down_frag), false, 1, 1);
-    fs_bloom_up_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_up_frag), false, 2, 1);
+    fs_taau_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_taau_half_frag) : GT3R_SHADER_CODE(cinema_taau_frag), false, 5, 1);
+    fs_rcas_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_rcas_half_frag) : GT3R_SHADER_CODE(cinema_rcas_frag), false, 1, 1);
+    fs_bloom_down_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_bloom_down_half_frag) : GT3R_SHADER_CODE(cinema_bloom_down_frag), false, 1, 1);
+    fs_bloom_up_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_bloom_up_half_frag) : GT3R_SHADER_CODE(cinema_bloom_up_frag), false, 2, 1);
     fs_composite_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_composite_frag), false, 6, 1);
 
     if (!vs_quad_ || !vs_aux_ || !fs_aux_ || !fs_aux_opaque_ || !fs_aux_glass_ || !vs_emissive_ || !fs_emissive_ ||
@@ -977,7 +985,9 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pi.target_info.num_color_targets = 2;
         pipe_taa_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
         pi.fragment_shader = fs_taau_;
-        pipe_taau_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+        // (Its half-precision build writes the history alone: encode_upscale.)
+        pipe_taau_ = ctx.half_precision_passes() ? make_quad_pipe(dev, vs_quad_, fs_taau_, kHdr, false)
+                                                 : SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
     if (fs_dlss_mv_) pipe_dlss_mv_ = make_quad_pipe(dev, vs_quad_, fs_dlss_mv_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, false);
     pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
@@ -1990,11 +2000,14 @@ bool CinemaPass::encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& i
     const int ihw = std::max(in.in_w / 2, 1), ihh = std::max(in.in_h / 2, 1);
     const Mat4 inv_view = inverse(in.view);
     const int next = 1 - taa_last_;
+    // On Arm GPUs (GpuContext::half_precision_passes) the rebuilt picture is written once, as the history (RGBA16F, which
+    // Mali does not compress), and the sharpening reads it there: a copy of 32 bits a pixel at the picture's size less.
+    const bool history_only = ctx_.half_precision_passes();
     SDL_GPUColorTargetInfo cts[2]{};
     cts[0].texture = spare, cts[1].texture = taa_hist_[next];
     for (SDL_GPUColorTargetInfo& ct : cts) ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_STORE;
     cts[0].cycle = true;
-    SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, cts, 2, nullptr);
+    SDL_GPURenderPass* p = history_only ? SDL_BeginGPURenderPass(cmd, &cts[1], 1, nullptr) : SDL_BeginGPURenderPass(cmd, cts, 2, nullptr);
     set_vp(p, in.out_w, in.out_h);
     SDL_BindGPUGraphicsPipeline(p, pipe_taau_);
     const SDL_GPUTextureSamplerBinding tbs[5]{{in.color, nearest_clamp_}, {taa_hist_[taa_last_], ctx_.sampler(true, true, true)},
@@ -2035,7 +2048,7 @@ bool CinemaPass::encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& i
     SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &rt, 1, nullptr);
     set_vp(rp, in.out_w, in.out_h);
     SDL_BindGPUGraphicsPipeline(rp, pipe_rcas_);
-    const SDL_GPUTextureSamplerBinding rtb{spare, nearest_clamp_};
+    const SDL_GPUTextureSamplerBinding rtb{history_only ? taa_hist_[next] : spare, nearest_clamp_};
     SDL_BindGPUFragmentSamplers(rp, 0, &rtb, 1);
     const float rcas[4] = {0.5f, 0.0f, 0.0f, 0.0f};
     SDL_PushGPUFragmentUniformData(cmd, 0, rcas, sizeof(rcas));

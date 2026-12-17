@@ -314,6 +314,11 @@ public:
     // created (not OpenGL ES). The G-buffer's normal target's format (R10G10B10A2 where the device renders to it and
     // samples it, else RGBA16F; CinemaPass's too), its velocity's and its albedo's.
     bool gbuffer_shaders() const { return gbuf_vs_[0] != nullptr; }
+    // Arm's Mali and Immortalis GPUs run half precision (mediump, SPIR-V RelaxedPrecision) at twice the rate and with half
+    // the registers; CinemaPass then takes the half-precision builds of its passes at the picture's size (the upscaler,
+    // the sharpening, the bloom, the motion blur's gather and composite). Elsewhere the full-precision ones (other drivers
+    // do not narrow, or narrow differently). GT3R_HALF_PRECISION=0 / 1 forces either way.
+    bool half_precision_passes() const { return half_precision_passes_; }
     // Whether View3D writes the lighting G-buffer in the scene's own pass (phones and tablets; GT3R_GBUF_MERGED /
     // GT3R_GBUF_SEPARATE force it): see View3D::draw.
     static bool gbuffer_merged();
@@ -506,6 +511,7 @@ private:
     SDL_GPUShader* gbuf_fs_[9] = {};
     SDL_GPUTextureFormat gbuf_dn_format_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     bool depth_sampleable_ = false;
+    bool half_precision_passes_ = false;
     bool gbuf_warm_ = false; // the lighting passes were asked for: warm_pipelines builds the G-buffer pass's keys too
     SDL_GPUSampler* samplers_[8] = {};
     SDL_GPUSampler* biased_[4] = {}; // (set_lod_bias: the mipped samplers at biased_lod_)

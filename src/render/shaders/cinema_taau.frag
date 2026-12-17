@@ -1,4 +1,13 @@
 #version 450
+#ifdef HALF
+// (HALF: the half-precision build, CinemaPass's on Arm GPUs (GpuContext::half_precision_passes): HP marks what is
+// worked out in mediump. Positions, texture coordinates and depths stay in full precision.)
+precision highp int;
+precision highp float;
+#define HP mediump
+#else
+#define HP
+#endif
 // Temporal upscaling (tier3, CinemaOptions::upscale): the picture rebuilt at its own size from the scene drawn smaller
 // (in_size), each frame a fraction of one of its pixels aside (View3D::draw's jitter), and the frames before it.
 //   - This frame's colour at each pixel of the picture: the scene's 3 x 3 samples around it weighted by a Lanczos-2
@@ -13,11 +22,17 @@
 //   - Where the surface was hidden the frame before (the last frame's depth there nearer than this surface was then:
 //     the ground a car has just uncovered), the history is dropped, as FSR 2's depth clip drops it.
 layout(location = 0) in vec2 v_uv;
+#ifdef HALF
+// (The history alone: the sharpening reads the picture from it, so it is written to memory once, as Mali's bandwidth
+// wants. Without HALF also the picture in the HDR format, which the sharpening reads.)
+layout(location = 0) out vec4 o_history;
+#else
 layout(location = 0) out vec4 o_color;   // the picture
 layout(location = 1) out vec4 o_history; // what the next frame averages with
+#endif
 
-layout(set = 2, binding = 0) uniform sampler2D u_cur;   // linear HDR, this frame, the scene's size
-layout(set = 2, binding = 1) uniform sampler2D u_hist;  // the last frame's o_history, the picture's size
+layout(set = 2, binding = 0) uniform HP sampler2D u_cur;   // linear HDR, this frame, the scene's size
+layout(set = 2, binding = 1) uniform HP sampler2D u_hist;  // the last frame's o_history, the picture's size
 layout(set = 2, binding = 2) uniform sampler2D u_vm;    // aux_vm_: xy the motion in UV, without the jitter
 layout(set = 2, binding = 3) uniform sampler2D u_depth; // reversed-Z depth, the scene's size
 layout(set = 2, binding = 4) uniform sampler2D u_prev_depth; // the last frame's linear depth, half the scene's size
@@ -34,6 +49,17 @@ layout(set = 3, binding = 0) uniform TaauUniforms {
 } u;
 
 vec3 compress(vec3 c) { return c / (1.0 + max(max(c.r, c.g), c.b)); }
+#ifdef HALF
+HP vec3 compress_hp(HP vec3 c) { return c / (1.0 + max(max(c.r, c.g), c.b)); }
+HP vec3 to_ycocg_hp(HP vec3 c) {
+    return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
+}
+#define kRangeStart 60000.0 // (within half precision's range)
+#else
+#define compress_hp compress
+#define to_ycocg_hp to_ycocg
+#define kRangeStart 1e9
+#endif
 vec3 expand(vec3 c) { return c / max(1.0 - max(max(c.r, c.g), c.b), 1e-3); }
 vec3 to_ycocg(vec3 c) {
     return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
@@ -73,19 +99,22 @@ void main() {
     // picture (still) lies at v_uv + jitter there.
     vec2 at = (v_uv + u.params.zw) * u.in_size.zw - 0.5;
     ivec2 centre = ivec2(floor(at + 0.5)), last = ivec2(u.in_size.zw) - 1;
-    vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), lo = vec3(1e9), hi = vec3(-1e9);
+    // (The samples' mean and deviation in full precision: their difference is small.)
+    HP vec3 sum = vec3(0.0);
+    vec3 m1 = vec3(0.0), m2 = vec3(0.0);
+    HP vec3 lo = vec3(kRangeStart), hi = vec3(-kRangeStart);
     float wsum = 0.0, nearest_d2 = 8.0, near = -1.0;
     ivec2 near_px = clamp(centre, ivec2(0), last);
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x) {
             ivec2 q = clamp(centre + ivec2(x, y), ivec2(0), last);
-            vec3 s = compress(max(texelFetch(u_cur, q, 0).rgb, vec3(0.0)));
+            HP vec3 s = compress_hp(max(texelFetch(u_cur, q, 0).rgb, vec3(0.0)));
             vec2 d = vec2(centre + ivec2(x, y)) - at;
             float d2 = dot(d, d);
             float w = lanczos2(d2);
             sum += s * w, wsum += w;
             nearest_d2 = min(nearest_d2, d2);
-            vec3 c = to_ycocg(s);
+            HP vec3 c = to_ycocg_hp(s);
             m1 += c, m2 += c * c, lo = min(lo, c), hi = max(hi, c);
             float z = texelFetch(u_depth, q, 0).r;
             if (z > near) near = z, near_px = q;
@@ -143,5 +172,7 @@ void main() {
     vec3 kept = expand(clamp(to_rgb(mean), vec3(0.0), vec3(0.999)));
     if (any(isnan(kept)) || any(isinf(kept))) kept = expand(clamp(to_rgb(cur), vec3(0.0), vec3(0.999)));
     o_history = vec4(kept, 1.0);
+#ifndef HALF
     o_color = vec4(kept, 1.0);
+#endif
 }
