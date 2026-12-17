@@ -1333,6 +1333,99 @@ std::vector<std::string> glb_layers(ByteSpan d) {
     return out;
 }
 
+GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
+    const Glb g = parse_glb(d);
+    const Value& nodes = g.doc["nodes"];
+    GlbPlainLayer out;
+    out.name = layer;
+    int root = -1;
+    const Value& scenes = g.doc["scenes"];
+    if (scenes.size())
+        for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
+            if (root < 0 && layer_of(nodes[size_t(n.integer())]) == layer) root = n.integer();
+    if (root < 0) throw FormatError("glTF: no layer \"" + layer + "\"");
+    std::map<int, int> material_at; // glTF material -> out.materials
+    auto material = [&](int m) {
+        if (m < 0) return -1;
+        auto [it, fresh] = material_at.emplace(m, int(out.materials.size()));
+        if (fresh) {
+            const Value& mv = g.doc["materials"][size_t(m)];
+            GlbPlainMaterial pm;
+            pm.name = mv["name"].string();
+            const Value& f = mv["pbrMetallicRoughness"]["baseColorFactor"];
+            if (f.size() >= 3)
+                for (size_t k = 0; k < 3; ++k) pm.color[k] = float(f[k].number(1));
+            if (mv["extras"]["gt3r"].is_object()) pm.extras = mv["extras"]["gt3r"].dump();
+            out.materials.push_back(std::move(pm));
+        }
+        return it->second;
+    };
+    std::function<void(int, const Mat4&, int)> visit = [&](int n, const Mat4& parent, int depth) {
+        if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
+        const Value& node = nodes[size_t(n)];
+        if (!node.is_object()) throw FormatError("glTF: missing node");
+        const Mat4 world = parent * node_matrix(node);
+        if (node.has("mesh")) {
+            const Value& mv = g.doc["meshes"][size_t(node["mesh"].integer())];
+            if (!mv.is_object()) throw FormatError("glTF: missing mesh");
+            GlbPlainMesh mesh;
+            mesh.name = node["name"].string();
+            std::map<int, u32> base_of; // POSITION accessor -> its first vertex
+            std::map<std::string, size_t> attribute_at;
+            for (const Value& prim : mv["primitives"].items()) {
+                if (prim["mode"].integer(4) != 4) continue; // (triangles only)
+                const Value& attrs = prim["attributes"];
+                if (!attrs.has("POSITION")) continue;
+                const int pa = attrs["POSITION"].integer();
+                const Glb::Accessor pos = g.accessor(pa);
+                auto [bit, fresh] = base_of.emplace(pa, u32(mesh.positions.size() / 3));
+                const u32 base = bit->second;
+                if (fresh) {
+                    for (size_t i = 0; i < pos.count; ++i) {
+                        float p[3], q[3];
+                        pos.read_float3(i, p);
+                        world.point(p, q);
+                        mesh.positions.insert(mesh.positions.end(), {-q[0], q[1], -q[2]}); // (back into GT3's axes)
+                    }
+                    const size_t total = mesh.positions.size() / 3;
+                    for (const auto& [name, v] : attrs.members()) {
+                        if (name.empty() || name[0] != '_') continue;
+                        const Glb::Accessor a = g.accessor(v.integer());
+                        if (a.count != pos.count) throw FormatError("glTF: attribute " + name + " has the wrong count");
+                        auto [ait, added] = attribute_at.emplace(name, mesh.attributes.size());
+                        if (added) mesh.attributes.push_back({name, int(a.comps), {}});
+                        GlbPlainAttribute& at = mesh.attributes[ait->second];
+                        if (at.components != int(a.comps)) throw FormatError("glTF: attribute " + name + " changes its type");
+                        at.values.resize(size_t(base) * a.comps, NAN);
+                        for (size_t i = 0; i < a.count; ++i)
+                            for (size_t c = 0; c < a.comps; ++c) at.values.push_back(a.get(i, c));
+                        at.values.resize(total * a.comps, NAN);
+                    }
+                    for (GlbPlainAttribute& at : mesh.attributes) at.values.resize(total * size_t(at.components), NAN);
+                }
+                GlbPlainPrimitive p;
+                p.material = material(prim["material"].integer(-1));
+                if (prim.has("indices")) {
+                    const Glb::Accessor ia = g.accessor(prim["indices"].integer());
+                    for (size_t i = 0; i < ia.count; ++i) {
+                        const u32 k = ia.index(i);
+                        if (k >= pos.count) throw FormatError("glTF: index out of range");
+                        p.indices.push_back(base + k);
+                    }
+                } else {
+                    for (u32 i = 0; i < pos.count; ++i) p.indices.push_back(base + i);
+                }
+                p.indices.resize(p.indices.size() / 3 * 3);
+                mesh.primitives.push_back(std::move(p));
+            }
+            if (!mesh.primitives.empty()) out.meshes.push_back(std::move(mesh));
+        }
+        for (const Value& c : node["children"].items()) visit(c.integer(), world, depth + 1);
+    };
+    for (const Value& c : nodes[size_t(root)]["children"].items()) visit(c.integer(), node_matrix(nodes[size_t(root)]), 0);
+    return out;
+}
+
 Bytes reencode_glb_images(ByteSpan d, u32 max_dim) {
     if (d.size() < 20 || std::memcmp(d.data(), "glTF", 4) != 0) throw FormatError("not a binary glTF (.glb) file");
     if (rd32(d, 4) != 2) throw FormatError("glTF: only version 2 is supported");

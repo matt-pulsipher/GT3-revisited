@@ -310,6 +310,17 @@ the file holds (over 1024, or a side that is not a power of two) keeps the pictu
 the full picture.
 `textures=<dir>` puts the pictures elsewhere.
 
+**Road surfaces**: the `.glb`'s `road` layer holds the road's triangles, each surface a
+material of its own name and color: `surface tarmac`, `surface curb`, `surface grass`,
+`surface gravel`, `surface sand`, `surface dirt`, `surface paved` (others by number,
+`surface 8`), followed by its flags (`pit`, `wet`, `covered`, `stripes`, others as
+`0x4`): `surface grass wet`. To retype part of the road in Blender, select its faces in Edit
+Mode and assign another of the layer's materials, or a copy of one renamed to the surface you
+want (`surface gravel wet`). Export with **Data > Mesh > Attributes** ticked, so each vertex
+keeps its place in the road. course-import then writes the new surfaces into the course's road;
+the road's shape cannot change yet (a moved, added or deleted road triangle is refused).
+See docs/formats/gltf.md "Road".
+
 Not yet read back from the `.glb`: textures that are not the course's own (new pictures under
 new names), the course's lower-detail texture sets, and the color animations' painted colors.
 

@@ -26,6 +26,7 @@
 //   anything else      lit with its base colour (trim, tyres, grille...)
 
 #include "formats/json.h"
+#include "formats/model/gltf_export.h"
 #include "scene/model.h"
 
 #include <array>
@@ -153,6 +154,15 @@ std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan file);
 
 // The layers of a file export_glb_layers wrote, in its order (empty for a file of one model).
 std::vector<std::string> glb_layers(ByteSpan file);
+
+// A plain layer (gltf_export.h GlbPlainLayer) as the file holds it now, a 3D program's edits included: a mesh per
+// node with a mesh, its world transform applied and back in GT3's axes; per mesh the vertices of its primitives (a
+// primitive using the same POSITION accessor as an earlier one shares its vertices), every attribute whose name
+// starts with "_" (as floats; a primitive without one gives its vertices NaN), and per primitive its material (in
+// `materials`: every material the layer's primitives use, each with its name, base color and extras "gt3r" as JSON
+// text) and its triangles. The layer's extras are not read back. Throws FormatError on malformed files and when
+// the layer is missing.
+GlbPlainLayer glb_plain_layer(ByteSpan file, const std::string& layer);
 
 // A texture a livery can cover, as its template shows it: the picture a primitive's material draws in `paint`
 // (unset: the materials' own base colours), and where the body uses it.

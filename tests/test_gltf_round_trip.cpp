@@ -9,6 +9,7 @@
 #include "formats/course/course_file.h"
 #include "formats/course/course_glb.h"
 #include "formats/course/course_model.h"
+#include "formats/course/road_glb.h"
 #include "formats/json.h"
 #include "formats/model/gltf.h"
 #include "formats/model/gltf_export.h"
@@ -462,7 +463,7 @@ size_t course_glb_failures(const Bytes& data, ByteSpan glb, const std::string& p
 } // namespace
 
 // Every course on the disc, exported whole and read back: each layer's model as the course file decodes it, every
-// other section byte for byte, and the road reflection's layers and settings.
+// other section byte for byte, the road layer, and the road reflection's layers and settings.
 TEST(gltf_course_round_trip_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -482,6 +483,10 @@ TEST(gltf_course_round_trip_disc) {
         const Bytes glb = course::export_course_glb(data, name, &ini);
         ++courses;
         failed += course_glb_failures(data, glb, e.path, layers);
+        // The road layer read back into the road section: the section as it is.
+        const ByteSpan road = file.section(data, course::kSlotRoad);
+        if (has_magic(road, "GTRW") && course::gtrw_from_glb(glb, road) != Bytes(road.begin(), road.end()))
+            std::printf("  %s: the road layer reads back different\n", e.path.c_str()), ++failed;
         // The road reflection: the file's own layers, and its settings as Env0 holds them.
         if (!ini.empty()) {
             const course::RoadReflectionModels r = course::glb_road_reflection(glb);

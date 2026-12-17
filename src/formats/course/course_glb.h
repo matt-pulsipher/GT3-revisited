@@ -55,8 +55,9 @@ struct RoadReflectionSettings {
     std::string to_ini(bool tinted = false) const;
 };
 
-// A course file as one .glb (kCourseLayers that it has) and, when it has the road reflection (slot 9), the INI text
-// of its settings (`ini`: "[road_reflection]\n..."; empty without).
+// A course file as one .glb (kCourseLayers that it has, and its road's triangles as the layer "road": road_glb.h) and,
+// when it has the road reflection (slot 9), the INI text of its settings (`ini`: "[road_reflection]\n..."; empty
+// without).
 Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* ini = nullptr);
 
 // How strongly a surface of glTF roughness `r` reflects: 1 at 0 (smooth), falling linearly to none at 0.5 and above

@@ -15,6 +15,7 @@
 #include "formats/course/course_limits.h"
 #include "formats/course/course_glb.h"
 #include "formats/course/course_native.h"
+#include "formats/course/road_glb.h"
 #include "formats/model/gltf.h"
 #include "formats/model/gtm1_writer.h"
 #include "formats/texture_pack.h"
@@ -369,6 +370,8 @@ int cmd_course_import(Disc& disc, const Args& a) {
             const int slot = std::atoi(name.c_str() + 5);
             if (slot >= 0 && slot < int(kSlotCount)) sections[size_t(slot)] = std::move(data);
         }
+        // The road with the surfaces and light values of the road layer.
+        if (!sections[kSlotRoad].empty()) sections[kSlotRoad] = gtrw_from_glb(glb, sections[kSlotRoad]);
         const std::vector<std::string> present = glb_layers(glb);
         std::vector<scene::Model> models(std::size(kCourseLayers));
         std::array<const scene::Model*, kSlotCount> sources{};

@@ -23,6 +23,7 @@
 
 #include "scene/model.h"
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -71,7 +72,38 @@ struct GlbBlob {
     std::string name;
     ByteSpan data;
 };
+// A layer of plain triangles: no textures and no draw state, each primitive drawn with a flat, unlit material of
+// its own name and extras, the vertices with attributes of the caller's own (names starting with "_", float
+// components): a course's road surface (formats/course/road_glb.h). Each mesh is a node under the layer's root.
+// load_glb and load_glb_model read none of it; glb_plain_layer reads it back.
+struct GlbPlainMaterial {
+    std::string name;
+    std::array<float, 3> color{1, 1, 1}; // baseColorFactor (linear)
+    std::string extras;                  // a JSON object, the material's extras "gt3r" (empty: none)
+};
+struct GlbPlainAttribute {
+    std::string name;   // "_..."
+    int components = 1; // 1 to 4: SCALAR, VEC2, VEC3, VEC4
+    std::vector<float> values; // components per vertex
+};
+struct GlbPlainPrimitive {
+    int material = 0;          // in GlbPlainLayer::materials
+    std::vector<u32> indices;  // triangles, into the mesh's vertices
+};
+struct GlbPlainMesh {
+    std::string name;
+    std::vector<float> positions; // x, y, z per vertex, GT3's axes (written turned into glTF's, as every model is)
+    std::vector<GlbPlainAttribute> attributes;
+    std::vector<GlbPlainPrimitive> primitives;
+};
+struct GlbPlainLayer {
+    std::string name;
+    std::vector<GlbPlainMaterial> materials;
+    std::vector<GlbPlainMesh> meshes;
+    std::string extras; // a JSON object's members for the root's extras "gt3r" besides "layer" (empty: none)
+};
+
 Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOptions& opt = {},
-                        const std::vector<GlbBlob>& blobs = {});
+                        const std::vector<GlbBlob>& blobs = {}, const std::vector<GlbPlainLayer>& plain = {});
 
 } // namespace gt3r

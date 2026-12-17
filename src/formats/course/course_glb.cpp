@@ -3,6 +3,7 @@
 #include "formats/course/course_file.h"
 #include "formats/course/course_model.h"
 #include "formats/course/course_native.h"
+#include "formats/course/road_glb.h"
 #include "formats/model/gltf_export.h"
 #include "formats/model/gtm1.h"
 
@@ -266,7 +267,11 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
             continue;
         blobs.push_back({"slot " + std::to_string(sec.slot), file.section(course, sec.slot)});
     }
-    return export_glb_layers(layers, eo, blobs);
+    // The road's triangles, their surfaces and light values to edit (the section itself is among the blobs).
+    std::vector<GlbPlainLayer> plain;
+    const ByteSpan road = file.section(course, kSlotRoad);
+    if (has_magic(road, "GTRW") && road.size() >= 0x60) plain.push_back(road_glb_layer(gtrw_road_mesh(road), gt3_road_surfaces()));
+    return export_glb_layers(layers, eo, blobs, plain);
 }
 
 float road_reflectivity(float r) { return std::clamp((0.5f - r) / 0.5f, 0.0f, 1.0f); }

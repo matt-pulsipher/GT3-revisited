@@ -148,6 +148,7 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
   | `sky_object` | 23 | the reflection map's sky dome |
   | `road_reflection` | 9 | the scenery mirrored below the road |
   | `road_reflection_mask` | 13 | where the reflection shows: texel alpha × vertex alpha |
+  | `road` | 28 | nothing: the road surface's triangles, to retype (see "Road") |
 
 - Every primitive is kept, the passes drawn over other surfaces included: the road sheen
   (`sheen_` materials, `addByFrameAlpha`, lighting with `localViewer`), the environment passes,
@@ -168,6 +169,46 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
 
 - A layer's **moving parts** and **color animations** (below) are under its root as well: the
   nodes "moving parts" and "color animations".
+
+### Road
+
+The `road` layer (`course::road_glb_layer`, `src/formats/course/road_glb.h`) holds the road
+surface's triangles (docs/formats/course.md "GTRW: road surface"): a mesh per road segment,
+"segment <n>", its triangles in the order the section holds them, a primitive per surface.
+
+- **Materials**: one per (material, flags) combination, named `surface <material>` and a word
+  per flag bit set, unlit, a flat base color per material (flags shift it):
+
+  | Word | Value |
+  |---|---|
+  | `tarmac`, `curb` (or `kerb`), `grass`, `gravel`, `sand`, `dirt`, `paved` | material 0, 1, 2, 3, 4, 5, 7 |
+  | a number (`surface 8`) | any other material |
+  | `pit`, `wet`, `covered`, `stripes` | flag 0x01, 0x02, 0x08, 0x10 |
+  | `0x<bit>` (`0x4`) | any other flag bit |
+
+  For example `surface tarmac`, `surface grass wet`, `surface tarmac pit stripes`,
+  `surface 8 0x4`. The material's extras `gt3r` → `surface` hold the numbers (`material`,
+  `flags`).
+- **Vertex attributes** (floats): `_GT3R_VERTEX`, the vertex's index in the road (every
+  segment's vertices in order), and `_GT3R_LIGHT`, its two light values (attribute A and B,
+  0 to 65535).
+
+Reading back (`course::gtrw_from_glb`, which `gt3tool course-import` runs on the carried road
+section):
+
+- A primitive's surface comes from its material's name when the name reads as one (case aside,
+  words apart by spaces or underscores, a `.001`-style suffix ignored), else from the extras;
+  a material with neither is refused. A material copied and renamed therefore takes its new
+  name's surface.
+- Each triangle is found again by its corners (`_GT3R_VERTEX`; without the attribute, by their
+  positions to the millimeter), whichever corner it starts from and however the meshes are
+  split, joined or reordered. Its material and flag words (+0x08, +0x0C) take the surface; each
+  vertex its light values. Every other byte of the section stays as it was, the unknown bits
+  of the flags with it.
+- Triangles on the same three corners (504 on the US disc's 320 course files) may come back as
+  one: those the file lacks take the surface the file changed one of them to, else keep theirs.
+- A triangle whose corners moved (by more than 5 mm), one the road lacks, or one of the road's
+  the file lacks is refused: the road cannot be reshaped yet.
 
 ### Moving parts
 
