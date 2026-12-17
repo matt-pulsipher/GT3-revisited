@@ -14,6 +14,10 @@
 
 namespace gt3r::render {
 
+struct RtModelSource;
+struct RtModelBlas;
+struct RtBlasBuild;
+
 struct ModelStats {
     size_t meshes = 0, primitives = 0, vertices = 0, triangles = 0, textures = 0;
     int max_lod = 0;
@@ -79,13 +83,17 @@ public:
             float radius = 0;
         };
         std::vector<Sphere> primitive_spheres; // parallel to `primitives`
+        std::vector<u8> primitive_min_alpha;   // parallel to `primitives`: minimum vertex alpha byte (0..255)
+        std::vector<u8> primitive_tex_min_alpha; // parallel to `primitives`: minimum texel alpha in uv_region (empty: use TextureInfo::min_alpha)
     };
     struct TextureInfo {
         SDL_GPUTexture* texture = nullptr;
         bool clamp_u = false, clamp_v = false;
         bool no_mips = false;    // scene::Texture::no_mips
         bool compressed = false; // made in GpuContext::compressed_format()
+        bool dynamic = false;    // modified via update_textures() (CLUT animation)
         u32 width = 0, height = 0;
+        u8 min_alpha = 0;        // minimum texel alpha byte (0..255; 255 when fully opaque)
     };
 
     // A model made ready for the GPU off its thread (prepare): its buffers' contents and its textures' levels, so that
@@ -99,6 +107,7 @@ public:
         std::vector<MeshInfo> meshes;
         std::vector<scene::Texture> textures; // the model's (the texels shared)
         std::vector<PreparedTexture> levels;  // parallel to `textures`; width 0: one not uploaded
+        std::vector<u8> min_alphas;           // parallel to `textures`: minimum texel alpha byte
     };
     // Any thread: of `ctx` only its settings are read (compressed_format()). `wireframe`: as the constructor's.
     static Prepared prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe = false);
@@ -118,6 +127,16 @@ public:
     void flush();
 
     const std::vector<MeshInfo>& meshes() const { return meshes_; }
+    MeshInfo* mutable_mesh(size_t mesh_index) { return mesh_index < meshes_.size() ? &meshes_[mesh_index] : nullptr; }
+    // Replaces geometry from already-flattened buffers and precomputed MeshInfos (skips assemble() and sqrt() bounds).
+    bool update_geometry_raw(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices,
+                             std::vector<MeshInfo>&& meshes);
+    // Conservatively pads a mesh's and its primitives' bounding spheres (e.g. morph-target animations).
+    void expand_bounds(size_t mesh_index, float pad) {
+        if (pad <= 0.0f || mesh_index >= meshes_.size()) return;
+        meshes_[mesh_index].radius += pad;
+        for (auto& s : meshes_[mesh_index].primitive_spheres) s.radius += pad;
+    }
     // The meshes of GTM1 node `node` (MeshInfo::node) as indices into meshes(), in model order
     // (DrawItem::nodes); empty when it has none.
     struct MeshRange {
@@ -136,6 +155,14 @@ public:
     SDL_GPUIndexElementSize index_element_size() const {
         return index16_ ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT;
     }
+    // True when 32-bit GPU indices already include each mesh's vertex_offset (enables cross-mesh draw merging).
+    bool index_baked() const { return index_baked_; }
+
+    // The model's ray tracing tree: built on a worker thread from the triangles taken when the model loads with
+    // ray tracing chosen (GpuContext::ray_tracing). Null while it is being built (rt_blas_pending), when the model
+    // has no triangles to trace, and when ray tracing was not chosen.
+    const RtModelBlas* rt_blas() const;
+    bool rt_blas_pending() const;
 
 private:
     // The constructor's GPU part (deferred on a thread with a DeferredUploads installed).
@@ -165,6 +192,9 @@ private:
     u32 vertex_capacity_ = 0, index_capacity_ = 0; // update_geometry's buffers (bytes)
     size_t vertex_count_ = 0;
     bool index16_ = false; // indices_ holds u16 (when every mesh's local vertex count <= 65535)
+    bool index_baked_ = false; // 32-bit GPU index buffer has mesh.vertex_offset baked in (draw vertex_offset = 0)
+    std::vector<scene::Vertex> scratch_verts_; // reused across update_geometry() calls
+    std::vector<u32> scratch_indices_;
     // The updates' transfer buffer, kept between them (mapped with cycling: one an upload still
     // reads is set aside, so after a few frames none is created). A new one per update allocated
     // device memory every frame, ~7% of a Hiby R4's frame on Trial Mountain.
@@ -173,6 +203,8 @@ private:
     std::vector<u32> uploaded_indices_; // update_geometry: the index buffer's contents
     bool keep_ = false;
     Geometry geometry_;
+    // The ray tracing tree's build (rt_blas), shared with the worker building it.
+    std::shared_ptr<RtBlasBuild> rt_build_;
     // While the upload is left for DeferredUploads::run(): gone with the model, so a model destroyed before
     // run() is skipped.
     std::shared_ptr<char> pending_;

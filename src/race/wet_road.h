@@ -60,6 +60,9 @@ public:
     bool load(render::GpuContext& ctx, const Vfs& vfs, const scene::Model& reflection, const scene::Model& mask,
               const WetRoadParams& p);
     bool active() const { return reflection_ != nullptr; }
+    // False when a slot 13 mask exists and none of its visible nodes intersect the view frustum
+    // (frame alpha would stay 0 everywhere, so the reflection buffer and composite are a no-op).
+    bool mask_visible(const render::Mat4& view, const render::Mat4& proj, const render::Vec3& eye) const;
     const WetRoadParams& params() const { return p_; }
     // CLUT animations of the slot 9 texture sets.
     ClutAnimations& clut_animations() { return cluts_; }

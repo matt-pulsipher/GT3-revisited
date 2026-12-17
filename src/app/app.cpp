@@ -1,12 +1,14 @@
 #include "app/app.h"
 #include "net/join_link.h"
 #include "base/hitch.h"
+#include "base/profiler.h"
 #include "app/button_prompts.h"
 #include "app/online_lobby.h"
 #include "app/screen_registry.h"
 #include "base/app_identity.h"
 #include "app/presence.h"
 #include "app/updates.h"
+#include "app/screen_race.h"
 
 #include "base/flight_recorder.h"
 #include "base/frame_clock.h"
@@ -23,6 +25,7 @@
 #include "game/gt_mode_menu.h"
 #include "game/gt_save.h"
 #include "game/save_folder.h"
+#include "menu/flow/game_hooks.h"
 #include "platform/document_tree.h"
 #include "platform/file_window.h"
 #include "platform/aspect.h"
@@ -47,6 +50,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <optional>
 
 namespace gt3r {
 
@@ -123,8 +127,15 @@ bool App::init(int argc, char** argv) {
         for (std::string_view line : split(text, '\n'))
             if (!trim(line).empty()) args.emplace_back(trim(line));
     }
+    std::optional<BenchmarkSession::Config> benchmark_config;
+    try {
+        benchmark_config = BenchmarkSession::parse(args);
+    } catch (const std::exception& e) {
+        LOG_ERROR("%s", e.what());
+        return false;
+    }
     for (size_t i = 0; i + 1 < args.size(); ++i) {
-        if (args[i] == "--shot") frame_clock::set_fixed(); // frame N: the same picture on every run
+        if (args[i] == "--shot" || args[i] == "--benchmark") frame_clock::set_fixed(); // frame N: the same picture on every run
         if (args[i] != "--env") continue;
         const std::string& kv = args[++i];
         size_t eq = kv.find('=');
@@ -132,6 +143,14 @@ bool App::init(int argc, char** argv) {
             SDL_SetEnvironmentVariable(SDL_GetEnvironment(), kv.substr(0, eq).c_str(), kv.substr(eq + 1).c_str(), true);
     }
     const bool device_test = device_test_args(args); // (app/device_test.cpp)
+    {
+        Profiler& prof = global_profiler();
+        prof.bind_current_thread();
+        if (const char* e = SDL_getenv("GT3R_PROFILE"); e && *e && std::strcmp(e, "0") != 0) {
+            prof.set_enabled(true);
+            profile_report_on_exit_ = true;
+        }
+    }
     // Scripted runs without a window (platform/windowless.h; desktop, not VR): decided before SDL starts.
 #if !GT3R_XR
     windowless_ = !platform::is_mobile() && platform::windowless_run(args, [](const char* n) { return SDL_getenv(n); });
@@ -176,13 +195,18 @@ bool App::init(int argc, char** argv) {
     }
 #endif
     // Windowless: no gamepads, joysticks or sensors opened (the player's own stay theirs).
-    const SDL_InitFlags input_flags = windowless_ ? 0 : SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK | SDL_INIT_SENSOR;
+    const bool benchmark_input_locked = benchmark::benchmark_requested(args);
+    const SDL_InitFlags input_flags = windowless_ || benchmark_input_locked ? 0 : SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK | SDL_INIT_SENSOR;
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | input_flags)) {
         LOG_ERROR("SDL_Init failed: %s", SDL_GetError());
         return false;
     }
-    if (windowless_) SDL_SetEventFilter(on_event_filter, this); // keys, mouse, touch, pads, focus: not ours
+    if (windowless_ || benchmark_input_locked) SDL_SetEventFilter(on_event_filter, this); // keys, mouse, touch, pads, focus: not ours
     else if (device_test) SDL_SetEventFilter(on_device_test_event, this); // (app/device_test.cpp)
+    if (benchmark_config) {
+        benchmark_ = std::make_unique<BenchmarkSession>(std::move(*benchmark_config));
+        benchmark_->note_input_lock(input_flags == 0, windowless_ || benchmark_input_locked);
+    }
 
     // Portable mode: a portable.ini next to the executable (on macOS, next to gt3r.app) keeps
     // all user data beside it (handy for USB sticks); otherwise use the OS location
@@ -198,7 +222,15 @@ bool App::init(int argc, char** argv) {
     bool restored = platform::restore_disc_access(config_, data_dir_);
     restored = platform::restore_folder_access(config_, "music", "folder", data_dir_) || restored;
     restored = platform::restore_folder_access(config_, "saves", "folder", data_dir_) || restored;
-    if (restored && !config_.save(config_path_)) LOG_WARN("Could not save %s", config_path_.c_str());
+    if (restored && !benchmark_ && !config_.save(config_path_)) LOG_WARN("Could not save %s", config_path_.c_str());
+    if (benchmark_ && benchmark_->config().settings_profile == benchmark::SettingsProfile::Canonical)
+        benchmark::apply_canonical_profile(config_, benchmark_->config().music_mode);
+    if (benchmark_) {
+        // Explicit renderer selection/dimensions remain deliberate benchmark axes in either profile.
+        if (benchmark_->config().msaa_override) config_.set("video", "msaa", benchmark_->config().msaa);
+        if (benchmark_->config().render_scale_override) config_.set("video", "render_scale", benchmark_->config().render_scale);
+        if (!benchmark_->config().renderer_override.empty()) config_.set("video", "gpu", benchmark_->config().renderer_override);
+    }
     LOG_INFO("User data: %s", data_dir_.c_str());
     game::set_save_folder(config_.get("saves", "folder").value_or(""));
     if (save_folder_chosen()) {
@@ -259,6 +291,7 @@ bool App::init(int argc, char** argv) {
     if (auto v = config_.get("video", "msaa")) gpu_opts.msaa = std::atoi(v->c_str());
     if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy = std::atoi(v->c_str());
     gpu_opts.texture_compression = texture_compression();
+    gpu_opts.scenery_sort = render::scenery_sort_on(scenery_sort(), platform::is_mobile());
     gpu_opts.stencil = render::wants_per_pixel(car_reflections(), platform::is_mobile()); // (the cars' reflections per pixel)
     if (auto v = config_.get("video", "vsync")) gpu_opts.vsync = *v != "0";
     if (windowless_) gpu_opts.vsync = false; // nothing presented: --pace paces the frames
@@ -346,7 +379,8 @@ bool App::init(int argc, char** argv) {
     SDL_CreateDirectory(default_music_dir().c_str());
     music_.set_playlist_file(data_dir_ + "music_playlist.txt");
     music_.set_song_list_file(data_dir_ + "music_songs.txt");
-    follow_music_folder(false);
+    if (benchmark_) music_.set_persistent_writes(false);
+    if (!benchmark_ || benchmark_->config().music_mode == benchmark::MusicMode::Inherit) follow_music_folder(false);
     audio_ = std::make_unique<AudioEngine>(config_.get("audio", "device").value_or(""));
     if (auto vol = config_.get("audio", "music_volume")) audio_->set_music_volume(std::strtof(vol->c_str(), nullptr));
     if (auto vol = config_.get("audio", "sfx_volume")) audio_->set_sfx_volume(std::strtof(vol->c_str(), nullptr));
@@ -357,6 +391,10 @@ bool App::init(int argc, char** argv) {
                                                            : VoiceMixer::Interpolation::Gaussian);
     if (auto v = config_.get("audio", "voices")) audio_->voices().set_voice_limit(std::atoi(v->c_str()));
     dialog_mutex_ = SDL_CreateMutex();
+
+    // Canonical mode pins the scale itself. In inherit mode a dynamic scale is allowed to run
+    // honestly; if it changes during playback the observed benchmark evidence makes the result invalid.
+    if (benchmark_ && benchmark_->config().settings_profile == benchmark::SettingsProfile::Canonical) hold_render_scale(true);
 
     std::string disc_path, browse, screen;
     bool hub = to_lower(config_.get("app", "start").value_or("")) == "hub";
@@ -369,7 +407,9 @@ bool App::init(int argc, char** argv) {
         else if (a == "--shot" && has_value) auto_shot_path_ = args[++i];
         else if (a == "--screen" && has_value) screen = args[++i];
         else if ((a == "--msaa" || a == "--render-scale" || a == "--env" || a == "--pace" || a == "--device-test" ||
-                  a == "--device-test-size" || a == "--device-test-at") &&
+                  a == "--device-test-size" || a == "--device-test-at" ||
+                  a == "--benchmark" || a == "--benchmark-out" || a == "--benchmark-warmup" || a == "--benchmark-timeout" ||
+                  a == "--benchmark-settings" || a == "--benchmark-music") &&
                  has_value)
             ++i;
         else if (a == "--hub") hub = true;
@@ -394,7 +434,7 @@ bool App::init(int argc, char** argv) {
     }
     push(disc_ ? make_hub_screen() : make_setup_screen());
     // --host / --join <code>: Online battle over the title menu, the session opened there (app/online_lobby.h).
-    const bool launch_online = disc_ && online.kind != LaunchSession::Kind::None && browse.empty() && screen.empty();
+    const bool launch_online = disc_ && online.kind != LaunchSession::Kind::None && browse.empty() && screen.empty() && !benchmark_;
     if (launch_online) request_launch_session(online);
     // Normal start is the game itself (opening movie, then the title menu);
     // the home menu sits underneath (backing out of the title menu shows it).
@@ -403,12 +443,22 @@ bool App::init(int argc, char** argv) {
         push_game_start(false);
         for (const ScreenEntry& entry : screen_registry())
             if (std::string_view(entry.id) == "online") push(entry.factory());
-    } else if (disc_ && hub && browse.empty() && screen.empty()) push(make_developer_screen());
-    else if (disc_ && browse.empty() && screen.empty()) push_game_start();
+    } else if (disc_ && hub && browse.empty() && screen.empty() && !benchmark_) push(make_developer_screen());
+    else if (disc_ && browse.empty() && screen.empty() && !benchmark_) push_game_start();
     if (disc_ && !browse.empty()) push(make_browser_screen(browse));
     if (!screen.empty())
         for (const ScreenEntry& entry : screen_registry())
             if (screen == entry.id && (disc_ || !entry.needs_disc)) push(entry.factory());
+    if (benchmark_ && disc_) {
+        menu::flow::GameRequest rq;
+        rq.kind = menu::flow::GameRequest::Kind::StartRace;
+        rq.mode = "theater_replay";
+        rq.replay_file = benchmark_->config().replay_path;
+        push(make_benchmark_race_screen(rq, benchmark_.get()));
+    } else if (benchmark_) {
+        benchmark_->fail("benchmark needs a disc image");
+        quit_ = true;
+    }
     // The Discord status (app/presence.h; [discord] status): --shot and windowless runs leave Discord alone
     // unless GT3R_DISCORD=1.
     const bool scripted = !auto_shot_path_.empty() || windowless_;
@@ -536,6 +586,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
 
 void App::measure_disc_music() {
     if (!vfs_ || !audio_) return;
+    if (benchmark_ && benchmark_->config().music_mode != benchmark::MusicMode::Inherit) return;
     std::vector<race::MusicLibrary::StreamOpener> songs;
     std::string names;
     for (const std::string& file : audio_->bgm().files(*vfs_, bgm::kRace)) {
@@ -793,6 +844,13 @@ void App::set_texture_compression(bool on) {
     if (gpu_) gpu_->set_texture_compression(on);
     save_config();
 }
+render::ScenerySort App::scenery_sort() const { return render::scenery_sort_setting(config_); }
+
+void App::set_scenery_sort(render::ScenerySort s) {
+    config_.set("video", "scenery_sort", render::scenery_sort_word(s));
+    if (gpu_) gpu_->set_scenery_sort(render::scenery_sort_on(s, platform::is_mobile()));
+    save_config();
+}
 render::CarReflections App::car_reflections() const { return render::car_reflections_setting(config_); }
 
 bool App::per_pixel_reflections() const {
@@ -887,7 +945,8 @@ void App::reset_dynamic_scale() {
     if (tested) configured_scale_ = std::clamp(tested->first, platform::kMinRenderScale, platform::dynamic_ceiling(win_pw, win_ph));
     gpu_->set_render_scale(configured_scale_);
     gpu_->set_render_ceiling(0);
-    dyn_on_ = (dynamic_resolution() && auto_shot_path_.empty() && !render_scale_arg_) || dyn_cycle_s() > 0;
+    const bool canonical_benchmark = benchmark_ && benchmark_->config().settings_profile == benchmark::SettingsProfile::Canonical;
+    dyn_on_ = (dynamic_resolution() && auto_shot_path_.empty() && !render_scale_arg_) || (!canonical_benchmark && dyn_cycle_s() > 0);
     // The most the dynamic scale goes up to: the 3D resolution setting, or with Auto the screen's
     // full resolution (platform::dynamic_ceiling); it starts at the setting's size either way.
     float ceiling = configured_scale_;
@@ -955,6 +1014,7 @@ void App::prepare_rendering_passes() {
 }
 
 void App::save_config() {
+    if (benchmark_) return; // measuring must not rewrite the player's profile
     if (device_testing()) return; // the test's copy changes settings for its samples only
     input_->save(config_);
     touch_.save(config_);
@@ -992,6 +1052,7 @@ SDL_AppResult App::iterate() {
         }
     }
 #endif
+    global_profiler().begin_frame();
     Uint64 now = SDL_GetTicksNS();
     double frame_s = double(now - last_ticks_) / 1e9;
 #if GT3R_XR
@@ -1072,8 +1133,11 @@ SDL_AppResult App::iterate() {
     else menu_.update(PadState{}, dt);
 
     Uint64 h_u0 = SDL_GetTicksNS();
-    if (modal) updates().dialog_update(*this);
-    else if (top) top->update(*this, dt);
+    {
+        PROFILE_SCOPE("Update", "Update");
+        if (modal) updates().dialog_update(*this);
+        else if (top) top->update(*this, dt);
+    }
     Uint64 h_u1 = SDL_GetTicksNS();
     apply_screen_changes();
     if (screens_.empty()) quit_ = true;
@@ -1093,6 +1157,11 @@ SDL_AppResult App::iterate() {
     const Screen* shown = screens_.empty() ? nullptr : screens_.back().get(); // (after this frame's changes)
     layout_ui(shown && shown->adaptive_ui(), shown && shown->follows_aspect());
     Ui::set_prompts(button_prompts(*input_, touch_.controls().visible(), touch_ui_)); // "{Cross}" in our hints
+    // Render (the profiler's and a benchmark's): the whole composition, through gamma and screenshots.
+    // GT3R_HITCH's render column (h_r0..h_r1) is the screen's own drawing only.
+    const Uint64 render_start = SDL_GetTicksNS();
+    std::optional<ProfileScope> render_scope;
+    render_scope.emplace("Render", "Render");
     begin_gamma_frame();
     ui_->clear();
     Uint64 h_r0 = SDL_GetTicksNS();
@@ -1157,13 +1226,19 @@ SDL_AppResult App::iterate() {
         save_screenshot(dir + "/gt3r-" + std::to_string(SDL_GetTicks()) + ".png");
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)
+    const Uint64 render_end = SDL_GetTicksNS();
+    render_scope.reset();
     const Uint64 present_start = SDL_GetTicksNS();
     // The device test's copy waits for each frame's GPU work before showing it, so the wait is the GPU's time and the
     // display's pace stays out of it (render/device_test_run.h); the player watches the scene being measured.
-    if (windowless_ || device_testing()) wait_for_gpu();
-    const Uint64 gpu_done = SDL_GetTicksNS();
-    if (!windowless_) SDL_RenderPresent(renderer_);
-    if (gpu_) gpu_->frame_presented();
+    Uint64 gpu_done = present_start;
+    {
+        PROFILE_SCOPE("Present", "Present");
+        if (windowless_ || device_testing()) wait_for_gpu(); // nothing shown: the frame's GPU work finished instead
+        gpu_done = SDL_GetTicksNS();
+        if (!windowless_) SDL_RenderPresent(renderer_);
+        if (gpu_) gpu_->frame_presented();
+    }
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
     if (device_runner_) device_test_frame(double(present_start - now) / 1e6, double(gpu_done - present_start) / 1e6);
     if (device_testing() && device_test_stop_) quit_ = true; // (shutdown tells the game it was stopped)
@@ -1199,6 +1274,7 @@ SDL_AppResult App::iterate() {
 #if GT3R_XR
     if (xr_) xr_->end_frame();
 #endif
+    global_profiler().end_frame();
     {
         static const double thr = [] { const char* e = SDL_getenv("GT3R_HITCH"); return e ? std::atof(e) : 0.0; }();
         const Uint64 h_prev_end = hitch_prev_end_;
@@ -1212,8 +1288,15 @@ SDL_AppResult App::iterate() {
                          hitch::draw_ms, double(h_end - h_r1) / 1e6, hitch::race_t, hitch::x, hitch::z, hitch::smoke, hitch::meshes);
         }
     }
+    if (benchmark_) {
+        const Uint64 bend = SDL_GetTicksNS();
+        benchmark_->note_frame(now, bend, double(bend - now) / 1e6, double(h_u1 - h_u0) / 1e6, double(render_end - render_start) / 1e6,
+                               present_ms, gpu_ ? gpu_->render_scale() : 0.0f);
+        if (benchmark_->check_timeout(bend)) quit_ = true;
+    }
     if (windowless_ && !quit_) pace_frame(); // (not counted in GT3R_HITCH's frame times)
     hitch_prev_end_ = SDL_GetTicksNS();
+    if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
@@ -1232,7 +1315,10 @@ void App::wait_for_gpu() {
 // Windowless: --pace <n> | display | off paces the frames (default 60: a --shot frame's 1/60 s of
 // game time takes 1/60 s again, as movies, music and the network expect).
 void App::apply_pace(const std::vector<std::string>& args) {
-    const platform::Pace pace = platform::pace_from_args(args);
+    platform::Pace pace = platform::pace_from_args(args);
+    bool benchmark = false, pace_arg = false;
+    for (const std::string& a : args) benchmark = benchmark || a == "--benchmark", pace_arg = pace_arg || a == "--pace";
+    if (benchmark && !pace_arg) pace.kind = platform::Pace::Kind::Off;
     double fps = pace.fps;
     if (pace.kind == platform::Pace::Kind::Off) fps = 0;
     if (pace.kind == platform::Pace::Kind::Display) {
@@ -1255,9 +1341,13 @@ void App::pace_frame() {
 }
 
 // Windowless: the player's keyboard, mouse, touch, pens, controllers, clipboard, dropped files
-// and window focus never reach the game; scripted events (pointer_script's) pass.
+// and window focus never reach the game; scripted events (pointer_script's) pass. A benchmark locks
+// those events out too: its replay file is the input.
 bool SDLCALL App::on_event_filter(void* app, SDL_Event* e) {
-    return static_cast<App*>(app)->pushing_scripted_.load() || !platform::is_real_input(e->type);
+    App* self = static_cast<App*>(app);
+    const bool real = platform::is_real_input(e->type);
+    if (real && self->benchmark_) return false; // a benchmark's input is its replay file, even for scripted events
+    return self->pushing_scripted_.load() || !real;
 }
 
 void App::idle_cursor(Uint64 now) {
@@ -1783,6 +1873,9 @@ bool App::screen_presence(PresenceText& t) {
 
 void App::shutdown() {
     flight_recorder::record("app", "shutdown");
+    if (benchmark_ && !benchmark_->write_result(*this)) LOG_ERROR("Benchmark: could not write %s", benchmark_->config().output_path.c_str());
+    if (profile_report_on_exit_ && global_profiler().frame_count() > 0)
+        LOG_INFO("\n%s", global_profiler().format_report().c_str());
     music_.cancel(); // a folder scan's thread reads files through SDL
     discord_status().shutdown(); // clears the Discord status
     remember_race_scale();

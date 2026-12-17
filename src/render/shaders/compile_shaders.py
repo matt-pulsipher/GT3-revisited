@@ -36,8 +36,16 @@ OUT = HERE / "generated"
 # _copy shaders draw the modelled rims' turned copies (DrawItem::spin_turn; OpenGL ES 3.0 has no
 # sample masks); model_frag_half draws into half of each pixel's samples (DrawItem::half_samples, the ghost car).
 SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert", ["CLIPPED"], []),
+           ("model_vert_fast", "model.vert", ["FAST_VERT"], []),
+           ("model_vert_depth", "model.vert", ["DEPTH_ONLY"], []),
            ("model_frag", "model.frag", [], []), ("model_frag_plain", "model.frag", ["PLAIN"], []),
            ("model_frag_opaque", "model.frag", ["PLAIN", "NO_DISCARD"], []),
+           ("model_frag_fast", "model.frag", ["FAST"], []),
+           ("model_frag_fast_opaque", "model.frag", ["FAST", "NO_DISCARD"], []),
+           ("model_frag_fast_uvr", "model.frag", ["FAST", "FAST_UVR"], []),
+           ("model_frag_fast_uvr_opaque", "model.frag", ["FAST", "FAST_UVR", "NO_DISCARD"], []),
+           ("model_frag_post", "model.frag", ["POST"], []),
+           ("model_frag_env", "model.frag", ["ENV_REFL"], []),
            ("model_frag_filter", "model.frag", ["PLAIN", "GS_FILTER"], []),
            ("model_frag_resample", "model.frag", ["RESAMPLE"], []),
            ("model_frag_fx", "model.frag", ["FX"], []),
@@ -45,7 +53,10 @@ SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert
            ("model_frag_copy", "model.frag", ["SPIN_COPIES", "FX"], ["NO_SAMPLE_MASK"]),
            ("model_frag_half", "model.frag", ["HALF_SAMPLES", "FX"], ["NO_SAMPLE_MASK"]),
            ("no_color_frag", "no_color.frag", [], []),
+           ("alpha_fill_frag", "alpha_fill.frag", [], []),
+           ("alpha_zero_frag", "alpha_zero.frag", [], []),
            ("present_vert", "present.vert", [], []), ("present_frag", "present.frag", [], []),
+           ("present_grade_frag", "present_grade.frag", [], []),
            ("gamma_vert", "gamma.vert", [], []), ("gamma_frag", "gamma.frag", [], []),
            ("texture_check_frag", "texture_check.frag", [], [])]
 # The optional lighting, post-processing and spray passes (render/cinema_pass.*): (name, source, definitions).
@@ -75,7 +86,11 @@ CINEMA = [("cinema_quad_vert", "cinema_quad.vert", []),
           ("cinema_fluid_jacobi_comp", "cinema_fluid_jacobi.comp", []),
           ("cinema_fluid_project_comp", "cinema_fluid_project.comp", []),
           ("cinema_part_spawn_comp", "cinema_part_spawn.comp", []),
-          ("cinema_part_step_comp", "cinema_part_step.comp", [])]
+          ("cinema_part_step_comp", "cinema_part_step.comp", []),
+          ("cinema_rt_shadow_comp", "cinema_rt_shadow.comp", []),
+          ("cinema_rt_reflect_comp", "cinema_rt_reflect.comp", []),
+          ("cinema_rt_gi_comp", "cinema_rt_gi.comp", []),
+          ("cinema_rt_temporal_comp", "cinema_rt_temporal.comp", [])]
 
 
 def run(*args):

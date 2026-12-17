@@ -152,6 +152,13 @@ void RaceMusic::load_playlist(AudioEngine& audio, Vfs& vfs, const std::optional<
     playlist_changed_ = false;
 }
 
+void RaceMusic::load_fixed_playlist(AudioEngine& audio, Vfs& vfs, u64 song_id) {
+    song_ids_.clear();
+    for (const std::string& f : audio.bgm().files(vfs, bgm::kRace)) song_ids_.push_back(db::id_hash(f));
+    playlist_ = RacePlaylist::with_songs({song_id}, 1);
+    playlist_changed_ = false;
+}
+
 std::optional<std::string> RaceMusic::take_playlist_change() {
     if (!playlist_changed_) return std::nullopt;
     playlist_changed_ = false;

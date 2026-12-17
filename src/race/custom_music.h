@@ -164,6 +164,7 @@ public:
     RacePlaylist& playlist() { return playlist_; }
     const RacePlaylist& playlist() const { return playlist_; }
     void save_playlist() const;
+    void set_persistent_writes(bool on) { persistent_writes_ = on; }
 
     // What a scan found besides the songs.
     struct ScanInfo {
@@ -223,6 +224,7 @@ private:
     bool list_tried_ = false;           // its songs were offered (the first set_folder)
     bool from_list_ = false;            // songs taken from it, for poll() to report
     bool list_dirty_ = false;    // measured since the list was saved
+    bool persistent_writes_ = true;
 
     // Loudness: the disc's songs, then the folder's songs not measured yet, on a thread.
     std::string disc_key_;

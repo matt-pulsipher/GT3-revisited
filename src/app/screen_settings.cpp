@@ -824,6 +824,20 @@ private:
             if (!refl.enabled) refl.desc = msaa.desc;
         }
 
+        // [video] scenery_sort = auto | on | off (App::scenery_sort; GpuContext::scenery_sort)
+        {
+            Row& order = choice("Scenery draw order",
+                                "Grouped: the course's solid scenery is drawn grouped by model and texture, which costs "
+                                "phones and tablets less GPU and driver time. Distant surfaces at the same depth can then "
+                                "show the other way around. Game's order: as the game draws it. Automatic: grouped on "
+                                "phones and tablets, the game's order on computers.",
+                                {platform::is_mobile() ? "Automatic (grouped)" : "Automatic (game's order)", "Grouped", "Game's order"},
+                                int(app.scenery_sort()),
+                                [a](int i) { a->set_scenery_sort(render::ScenerySort(i)); });
+            order.enabled = scale.enabled;
+            if (!order.enabled) order.desc = msaa.desc;
+        }
+
         Row& sharp = toggle("Sharp cars and prizes in menus",
                             platform::is_mobile()
                                 ? "Cars and prizes in the menus are drawn at your screen's resolution, except license "
@@ -899,6 +913,19 @@ private:
                                });
         lighting.enabled = passes_on;
         if (!passes_on) lighting.desc = passes_off;
+        static const char* const kRayTracing[] = {"off", "shadows", "standard", "full"};
+        Row& rt = choice("Ray tracing",
+                         "Off: rasterized shadows and reflections. Shadows only: ray-traced sun and headlight shadows. "
+                         "Standard: adds ray-traced reflections on car paint, glass and wet roads. Full: full-resolution "
+                         "shadows and reflections plus 1-bounce global illumination and contact occlusion.",
+                         {"Off", "Shadows only", "Standard", "Full"}, int(passes.ray_tracing), [a](int i) {
+                             a->config().set("video", "ray_tracing", kRayTracing[i]);
+                             a->save_config();
+                             a->prepare_rendering_passes();
+                         });
+        rt.enabled = passes_on && passes.full();
+        if (!passes_on) rt.desc = passes_off;
+        else if (!passes.full()) rt.desc = "Needs Lighting & shading set to Full.";
         Row& spray = choice("Tire spray & dust",
                             "Original: GT3's own puffs. Volumetric: spray, dust and snow thrown up by the tires and "
                             "swirling in the cars' wake. For fast graphics hardware.",

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/benchmark.h"
 #include "app/screen_touch_overlay.h"
 #include "app/ui.h"
 #include "audio/audio_engine.h"
@@ -19,6 +20,7 @@
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
+#include "render/video_settings.h"
 #include "vfs/vfs.h"
 #include "xr/xr_session.h"
 
@@ -156,6 +158,9 @@ public:
     // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
     bool texture_compression() const;
     void set_texture_compression(bool on);
+    // [video] scenery_sort = auto | on | off (render/video_settings.h): taken by the renderer at once.
+    render::ScenerySort scenery_sort() const;
+    void set_scenery_sort(render::ScenerySort s);
     // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
     bool generate_mod_lods() const;
     // How much detail the race view's picture may have; null in scripted runs, whose pictures must not depend on the time.
@@ -431,6 +436,8 @@ private:
     void pace_frame(); // sleeps until the next frame's time
     Uint64 pace_ns_ = 0, pace_next_ = 0; // a frame's time with --pace (0: unpaced), the next frame's start
     Uint64 hitch_prev_end_ = 0; // GT3R_HITCH: the previous frame's end (after the pace's sleep)
+    bool profile_report_on_exit_ = false; // GT3R_PROFILE=1: log the frame profiler's report on shutdown
+    std::unique_ptr<BenchmarkSession> benchmark_; // --benchmark: deterministic replay measurement
     int frame_ = 0;
     // 3D resolution: [video] render_scale (or --render-scale) and the dynamic scale under it.
     float configured_scale_ = 1;
