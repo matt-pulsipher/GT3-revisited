@@ -928,6 +928,7 @@ private:
     SDL_Renderer* grade_state_renderer_ = nullptr;
     SDL_GPUTexture* grade_state_table_ = nullptr;
     bool color_ungraded_ = false;
+    int hdr_logged_ = -1; // the last hdr_frame_ logged (-1: none yet)
     bool hdr_frame_ = false; // this frame's picture is hdr_out_ (an HDR output), not color_
     DrawOptions::PostGrade color_grade_{};
     struct Offscreen {

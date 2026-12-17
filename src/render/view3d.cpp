@@ -1129,17 +1129,29 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         if (!cmd) return;
         if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
         // An HDR output: the tone mapping keeps the highlights, into hdr_out_, when the picture goes straight to the
-        // window. What reads or adds to color_ afterwards (the overlays, the mean of several, the kept picture, a
-        // capture, a transmission picture, the halving of a supersampled one) takes the SDR picture as before.
+        // window. What reads or adds to color_ afterwards (the overlays, the mean of several, a capture, a transmission
+        // picture, the halving of a supersampled one) takes the SDR picture as before; a picture kept for a dissolve
+        // (keep_last) is shown in HDR and its SDR one written to color_ as well.
         const bool hdr_wanted = (ctx_.hdr_output() || ctx_.hdr_probe() > 1) && !hdr_overlay_post && opt.accumulate == DrawOptions::Accumulate::Off &&
-                                !opt.keep_last && capture_.count == 0 && !opt.transmission && opt.fixed_width <= 0 &&
+                                capture_.count == 0 && !opt.transmission && opt.fixed_width <= 0 &&
                                 !(float(out_pw) > 2.0f * out_w + 0.5f || float(out_ph) > 2.0f * out_h + 0.5f) &&
                                 cinema_->hdr_output_ready() && ensure_hdr_out(renderer);
         cinema_->set_output_headroom(hdr_wanted ? ctx_.hdr_headroom() : 0.0f);
+        cinema_->set_sdr_copy(hdr_wanted && opt.keep_last ? color_ : nullptr);
         hdr_frame_ = cinema_->encode(cmd, color_, hdr_wanted ? hdr_out_ : color_, cinema_hdr, pw, ph, width_, height_, view,
                                      proj, eye, items, opt, cycle, jitter_x, jitter_y, out_pw, out_ph) &&
                      hdr_wanted;
         cinema_->set_output_headroom(0.0f);
+        cinema_->set_sdr_copy(nullptr);
+        if ((ctx_.hdr_output() || ctx_.hdr_probe() > 1) && int(hdr_frame_) != hdr_logged_) {
+            // (Each change, so a log shows when and why the 3D picture went SDR on an HDR output.)
+            hdr_logged_ = int(hdr_frame_);
+            LOG_INFO("HDR output: the 3D picture %s (overlays %d, accumulate %d, keep_last %d, capture %d, transmission %d, "
+                     "fixed size %d, %dx%d for %.0fx%.0f, HDR composite %s, HDR target %s)",
+                     hdr_frame_ ? "in HDR" : "in SDR", int(hdr_overlay_post), int(opt.accumulate), int(opt.keep_last),
+                     int(capture_.count), int(opt.transmission), opt.fixed_width, out_pw, out_ph, double(out_w), double(out_h),
+                     cinema_->hdr_output_ready() ? "ready" : "not ready", hdr_out_wrapper_ ? "made" : "none");
+        }
     }
     if (rebuilt) pw = out_pw, ph = out_ph, used_w_ = pw, used_h_ = ph; // (CinemaPass wrote the picture at its own size)
     ctx_.set_lod_bias(0.0f);

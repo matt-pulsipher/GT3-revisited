@@ -325,6 +325,9 @@ public:
     // tone-mapped picture sRGB-encoded in an 8-bit target. hdr_output_ready: the HDR composite can run.
     void set_output_headroom(float headroom) { out_headroom_ = headroom; }
     bool hdr_output_ready() const { return pipe_composite_hdr_ != nullptr; }
+    // With an HDR output: a target (the colour format, dst_color's size) the next encode also writes the SDR picture to,
+    // for what keeps the picture (View3D's last picture, for a dissolve); null (the default): none.
+    void set_sdr_copy(SDL_GPUTexture* target) { sdr_copy_ = target; }
 
     void reset_history() {
         taa_valid_ = false;
@@ -336,6 +339,7 @@ public:
 
 private:
     float out_headroom_ = 0; // set_output_headroom
+    SDL_GPUTexture* sdr_copy_ = nullptr; // set_sdr_copy
     bool ensure_pipelines();
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
                         bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa, int out_w, int out_h);

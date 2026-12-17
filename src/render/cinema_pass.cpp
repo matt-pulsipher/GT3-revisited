@@ -3546,21 +3546,11 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         autoexp_bind = autoexp_tex_;
     }
 
-    // The composite into dst_color: AO, SSGI, bloom and spray applied, then tone mapping (Rec.2020 and ICtCp).
+    // The composite into dst_color: AO, SSGI, bloom and spray applied, then tone mapping (Rec.2020 and ICtCp). With an HDR
+    // output (set_output_headroom) into dst_color with the highlights kept, then, when set_sdr_copy asked for it, the SDR
+    // picture into that target as well.
     {
         const bool hdr_out = out_headroom_ > 0 && pipe_composite_hdr_; // (an HDR output's target: set_output_headroom)
-        SDL_GPUColorTargetInfo ct{};
-        ct.texture = dst_color;
-        ct.load_op = (pw == cap_w && ph == cap_h) ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD;
-        ct.store_op = SDL_GPU_STOREOP_STORE;
-        ct.cycle = cycle && (pw == cap_w && ph == cap_h);
-        SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
-        set_vp(p, pw, ph);
-        SDL_BindGPUGraphicsPipeline(p, hdr_out ? pipe_composite_hdr_ : pipe_composite_);
-        SDL_GPUTextureSamplerBinding tbs[6]{{cur_hdr, lin_clamp},   {ao_tex, lin_clamp},     {gi_tex, lin_clamp},
-                                            {bloom_tex, lin_clamp}, {spray_T_tex, lin_clamp}, {autoexp_bind, nearest_clamp_}};
-        SDL_BindGPUFragmentSamplers(p, 0, tbs, 6);
-
         // With an HDR source View3D skips post_grade, so its exposure (the grade of mid gray) is applied here.
         float hdr_exposure = 1.00f;
         if (src_is_hdr && opt.post_grade.on) {
@@ -3580,11 +3570,26 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         u.weights[3] = do_tonemap ? 1.0f : 0.0f;
         u.params[0] = do_tier3 ? 1.0f : 0.0f;
         u.params[1] = hdr_exposure;
-        u.params[2] = hdr_out ? std::max(out_headroom_, 1.0001f) : 0.0f;
         u.params[3] = 0.0f;
-        SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
-        SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
-        SDL_EndGPURenderPass(p);
+        const auto composite = [&](SDL_GPUTexture* target, bool hdr) {
+            SDL_GPUColorTargetInfo ct{};
+            ct.texture = target;
+            ct.load_op = (pw == cap_w && ph == cap_h) ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD;
+            ct.store_op = SDL_GPU_STOREOP_STORE;
+            ct.cycle = cycle && (pw == cap_w && ph == cap_h);
+            SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+            set_vp(p, pw, ph);
+            SDL_BindGPUGraphicsPipeline(p, hdr ? pipe_composite_hdr_ : pipe_composite_);
+            SDL_GPUTextureSamplerBinding tbs[6]{{cur_hdr, lin_clamp},   {ao_tex, lin_clamp},     {gi_tex, lin_clamp},
+                                                {bloom_tex, lin_clamp}, {spray_T_tex, lin_clamp}, {autoexp_bind, nearest_clamp_}};
+            SDL_BindGPUFragmentSamplers(p, 0, tbs, 6);
+            u.params[2] = hdr ? std::max(out_headroom_, 1.0001f) : 0.0f;
+            SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
+            SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(p);
+        };
+        composite(dst_color, hdr_out);
+        if (hdr_out && sdr_copy_) composite(sdr_copy_, false);
     }
     return true;
 }
