@@ -180,13 +180,14 @@ arm::FfxmFsr2ShaderQualityMode quality_mode(Preset p) {
 
 bool make_context(int in_w, int in_h, int out_w, int out_h, Preset preset) {
     State& s = state();
-    const bool same = out_w == s.out_w && out_h == s.out_h && in_w <= s.max_in_w && in_h <= s.max_in_h && preset == s.preset;
+    const bool same = out_w == s.out_w && out_h == s.out_h && in_w == s.max_in_w && in_h == s.max_in_h && preset == s.preset;
     if (s.has_context && same) return true;
     if (s.failed && same) return false;
     destroy_context();
     s.out_w = out_w, s.out_h = out_h, s.preset = preset;
-    // The scene's largest size for this picture: the picture's own (native AA), so that changing modes keeps the context.
-    s.max_in_w = std::max(in_w, out_w), s.max_in_h = std::max(in_h, out_h);
+    // The scene's size exactly: Arm's passes read their scene-sized targets as if they were that size (a larger maximum
+    // leaves the picture misplaced and dotted), so a new mode makes a new context.
+    s.max_in_w = in_w, s.max_in_h = in_h;
     s.failed = true;
 
     // Arm's Vulkan backend on SDL's device, its state in our scratch memory (one context).
@@ -203,9 +204,9 @@ bool make_context(int in_w, int in_h, int out_w, int out_h, Preset preset) {
     }
     desc.qualityMode = quality_mode(preset);
     // Linear HDR colour (pre-exposed by 1: the game's exposure runs after), reversed Z with a far plane, its own exposure
-    // (as DLSS and FSR), the scene's size changing with the mode.
+    // (as DLSS and FSR).
     desc.flags = arm::FFXM_FSR2_ENABLE_HIGH_DYNAMIC_RANGE | arm::FFXM_FSR2_ENABLE_DEPTH_INVERTED |
-                 arm::FFXM_FSR2_ENABLE_AUTO_EXPOSURE | arm::FFXM_FSR2_ENABLE_DYNAMIC_RESOLUTION;
+                 arm::FFXM_FSR2_ENABLE_AUTO_EXPOSURE;
     if (const char* d = SDL_getenv("GT3R_ASR_DEBUG"); d && *d == '1') desc.flags |= arm::FFXM_FSR2_ENABLE_DEBUG_CHECKING;
     desc.maxRenderSize = {uint32_t(s.max_in_w), uint32_t(s.max_in_h)};
     desc.displaySize = {uint32_t(out_w), uint32_t(out_h)};

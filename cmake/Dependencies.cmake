@@ -230,7 +230,9 @@ if(GT3R_ASR)
   set_source_files_properties(${_asr}/src/backends/vk/ffxm_vk.cpp PROPERTIES
     COMPILE_OPTIONS "-include;${_asr_engine_src}/render/asr_vk_loader.h")
   if(NOT MSVC)
-    target_compile_options(gt3r_arm_asr PRIVATE -w) # (third-party code)
+    # (Third-party code: no warnings. Its wide-string calls need <cwchar>, which MSVC and MinGW bring in through other
+    # headers and Linux's libstdc++ does not.)
+    target_compile_options(gt3r_arm_asr PRIVATE -w "SHELL:-include cwchar")
   endif()
   configure_file(${_asr}/LICENSES/MIT.txt ${CMAKE_BINARY_DIR}/arm_asr.license.txt COPYONLY)
   # Only src/render/asr.cpp sees Arm's headers (and the definition), so turning ASR on or off rebuilds that file alone.
