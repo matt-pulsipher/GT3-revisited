@@ -160,7 +160,9 @@ std::vector<std::string> glb_layers(ByteSpan file);
 // primitive using the same POSITION accessor as an earlier one shares its vertices), every attribute whose name
 // starts with "_" (as floats; a primitive without one gives its vertices NaN), and per primitive its material (in
 // `materials`: every material the layer's primitives use, each with its name, base color and extras "gt3r" as JSON
-// text) and its triangles. The layer's extras are not read back. Throws FormatError on malformed files and when
+// text) and its triangles, or its lines (LINES, LINE_STRIP and LINE_LOOP primitives, as pairs); and every node without
+// a mesh as an empty, its world place and the turn about the vertical of its -z axis (GlbPlainEmpty). The layer's
+// extras are not read back. Throws FormatError on malformed files and when
 // the layer is missing.
 GlbPlainLayer glb_plain_layer(ByteSpan file, const std::string& layer);
 

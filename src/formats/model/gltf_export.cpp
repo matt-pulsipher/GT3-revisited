@@ -805,11 +805,20 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                 if (p.indices.empty() || p.material < 0 || size_t(p.material) >= material_at.size()) continue;
                 const int ai = w.accessor(w.view(p.indices.data(), p.indices.size() * 4, 34963), 5125, p.indices.size(), "SCALAR");
                 prim_list += std::string(prim_list.empty() ? "" : ",") + "{\"attributes\":{" + attrs + "},\"indices\":" +
-                             std::to_string(ai) + ",\"material\":" + std::to_string(material_at[size_t(p.material)]) + "}";
+                             std::to_string(ai) + ",\"material\":" + std::to_string(material_at[size_t(p.material)]) +
+                             (p.lines ? ",\"mode\":1" : "") + "}";
             }
             if (prim_list.empty()) continue;
             meshes += std::string(mesh_count ? "," : "") + "{\"name\":" + quoted(m.name) + ",\"primitives\":[" + prim_list + "]}";
             nodes += std::string(node_count ? "," : "") + "{\"name\":" + quoted(m.name) + ",\"mesh\":" + std::to_string(mesh_count++) + "}";
+            children.push_back(node_count++);
+        }
+        for (const GlbPlainEmpty& e : layer.empties) {
+            // (GT3's axes turned into glTF's: x and z negated; the turn about the vertical stays)
+            const float t[3] = {e.position[0] * kTurn[0], e.position[1] * kTurn[1], e.position[2] * kTurn[2]};
+            const float q[4] = {0, std::sin(e.yaw * 0.5f), 0, std::cos(e.yaw * 0.5f)};
+            nodes += std::string(node_count ? "," : "") + "{\"name\":" + quoted(e.name) + ",\"translation\":" + list(t, 3) +
+                     ",\"rotation\":" + list(q, 4) + (e.extras.empty() ? std::string() : ",\"extras\":{\"gt3r\":" + e.extras + "}") + "}";
             children.push_back(node_count++);
         }
         nodes += std::string(node_count ? "," : "") + "{\"name\":" + quoted(layer.name) +

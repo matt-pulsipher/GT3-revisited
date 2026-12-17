@@ -1373,7 +1373,8 @@ GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
             std::map<int, u32> base_of; // POSITION accessor -> its first vertex
             std::map<std::string, size_t> attribute_at;
             for (const Value& prim : mv["primitives"].items()) {
-                if (prim["mode"].integer(4) != 4) continue; // (triangles only)
+                const int mode = int(prim["mode"].integer(4));
+                if (mode < 1 || mode > 4) continue; // (triangles and lines)
                 const Value& attrs = prim["attributes"];
                 if (!attrs.has("POSITION")) continue;
                 const int pa = attrs["POSITION"].integer();
@@ -1415,10 +1416,32 @@ GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
                 } else {
                     for (u32 i = 0; i < pos.count; ++i) p.indices.push_back(base + i);
                 }
-                p.indices.resize(p.indices.size() / 3 * 3);
+                if (mode == 4) {
+                    p.indices.resize(p.indices.size() / 3 * 3);
+                } else {
+                    p.lines = true;
+                    if (mode == 1) p.indices.resize(p.indices.size() / 2 * 2);
+                    else { // LINE_STRIP (3), LINE_LOOP (2): as pairs
+                        std::vector<u32> pairs;
+                        for (size_t i = 0; i + 1 < p.indices.size(); ++i) pairs.insert(pairs.end(), {p.indices[i], p.indices[i + 1]});
+                        if (mode == 2 && p.indices.size() > 2) pairs.insert(pairs.end(), {p.indices.back(), p.indices.front()});
+                        p.indices = std::move(pairs);
+                    }
+                }
                 mesh.primitives.push_back(std::move(p));
             }
             if (!mesh.primitives.empty()) out.meshes.push_back(std::move(mesh));
+        } else if (!node.has("children") || !node["children"].size()) {
+            GlbPlainEmpty e;
+            e.name = node["name"].string();
+            float o[3] = {0, 0, 0}, q[3], f[3] = {0, 0, -1}, fq[3];
+            world.point(o, q);
+            world.point(f, fq);
+            e.position = {-q[0], q[1], -q[2]};
+            // (the -z axis turned: (-sin yaw, 0, -cos yaw) in glTF's axes)
+            e.yaw = std::atan2(-(fq[0] - q[0]), -(fq[2] - q[2]));
+            if (node["extras"]["gt3r"].is_object()) e.extras = node["extras"]["gt3r"].dump();
+            out.empties.push_back(std::move(e));
         }
         for (const Value& c : node["children"].items()) visit(c.integer(), world, depth + 1);
     };

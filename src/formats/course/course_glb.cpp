@@ -4,6 +4,7 @@
 #include "formats/course/course_model.h"
 #include "formats/course/course_native.h"
 #include "formats/course/road_glb.h"
+#include "formats/course/road_layout.h"
 #include "formats/model/gltf_export.h"
 #include "formats/model/gtm1.h"
 #include "formats/model/gtm1_writer.h"
@@ -272,7 +273,10 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
     // The road's triangles, their surfaces and light values to edit (the section itself is among the blobs).
     std::vector<GlbPlainLayer> plain;
     const ByteSpan road = file.section(course, kSlotRoad);
-    if (has_magic(road, "GTRW") && road.size() >= 0x60) plain.push_back(road_glb_layer(gtrw_road_mesh(road), gt3_road_surfaces()));
+    if (has_magic(road, "GTRW") && road.size() >= 0x60) {
+        plain.push_back(road_glb_layer(gtrw_road_mesh(road), gt3_road_surfaces()));
+        plain.push_back(layout_glb_layer(road, file.section(course, kSlotAiLines)));
+    }
     return export_glb_layers(layers, eo, blobs, plain);
 }
 
@@ -416,7 +420,13 @@ std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::
         const int slot = std::atoi(name.c_str() + 5);
         if (slot >= 0 && slot < int(kSlotCount) && wanted(slot)) sections[size_t(slot)] = std::move(data);
     }
-    if (!sections[kSlotRoad].empty()) sections[kSlotRoad] = gtrw_from_glb(glb, sections[kSlotRoad]);
+    if (!sections[kSlotRoad].empty()) {
+        // The road, then its layout (walls, start grid, checkpoints) and the AI lines on it.
+        sections[kSlotRoad] = gtrw_from_glb(glb, sections[kSlotRoad]);
+        LayoutFromGlb layout = layout_from_glb(glb, sections[kSlotRoad], wanted(kSlotAiLines) ? ByteSpan(sections[kSlotAiLines]) : ByteSpan());
+        sections[kSlotRoad] = std::move(layout.gtrw);
+        if (wanted(kSlotAiLines) && !sections[kSlotAiLines].empty()) sections[kSlotAiLines] = std::move(layout.ai);
+    }
     const std::vector<std::string> present = glb_layers(glb);
     for (const CourseLayer& l : kCourseLayers) {
         if (!wanted(l.slot) || std::find(present.begin(), present.end(), l.name) == present.end()) continue;

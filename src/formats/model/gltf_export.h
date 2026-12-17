@@ -72,9 +72,10 @@ struct GlbBlob {
     std::string name;
     ByteSpan data;
 };
-// A layer of plain triangles: no textures and no draw state, each primitive drawn with a flat, unlit material of
-// its own name and extras, the vertices with attributes of the caller's own (names starting with "_", float
-// components): a course's road surface (formats/course/road_glb.h). Each mesh is a node under the layer's root.
+// A layer of plain triangles or lines: no textures and no draw state, each primitive drawn with a flat, unlit material
+// of its own name and extras, the vertices with attributes of the caller's own (names starting with "_", float
+// components): a course's road surface (formats/course/road_glb.h), its walls and lines (formats/course/road_layout.h).
+// Each mesh is a node under the layer's root, and so is each empty (a node without a mesh: a place and a heading).
 // load_glb and load_glb_model read none of it; glb_plain_layer reads it back.
 struct GlbPlainMaterial {
     std::string name;
@@ -88,7 +89,8 @@ struct GlbPlainAttribute {
 };
 struct GlbPlainPrimitive {
     int material = 0;          // in GlbPlainLayer::materials
-    std::vector<u32> indices;  // triangles, into the mesh's vertices
+    std::vector<u32> indices;  // triangles (or with `lines`, pairs), into the mesh's vertices
+    bool lines = false;        // glTF mode LINES (Blender keeps them as edges)
 };
 struct GlbPlainMesh {
     std::string name;
@@ -96,10 +98,19 @@ struct GlbPlainMesh {
     std::vector<GlbPlainAttribute> attributes;
     std::vector<GlbPlainPrimitive> primitives;
 };
+// An empty: its place (GT3's axes) and its turn about the vertical (radians; 0 faces GT3's +z, glTF's -z, the axis
+// Blender shows as +y), and extras "gt3r" of its own.
+struct GlbPlainEmpty {
+    std::string name;
+    std::array<float, 3> position{};
+    float yaw = 0;
+    std::string extras; // a JSON object (empty: none)
+};
 struct GlbPlainLayer {
     std::string name;
     std::vector<GlbPlainMaterial> materials;
     std::vector<GlbPlainMesh> meshes;
+    std::vector<GlbPlainEmpty> empties;
     std::string extras; // a JSON object's members for the root's extras "gt3r" besides "layer" (empty: none)
 };
 
