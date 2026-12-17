@@ -179,7 +179,7 @@ it out (cheaper storage formats, no luma instability term, ...).
   while the game links no Vulkan loader: `render/asr_vk_loader.h`, included first, turns them into pointers filled from
   SDL's `vkGetInstanceProcAddr`. Each frame ASR records its passes into SDL's command buffer; its last pass draws into
   the shared output target (no compute storage needed), and the depth goes to `DEPTH_STENCIL_READ_ONLY_OPTIMAL`
-  around it, as Arm's backend has it. Three fixes to how Arm's code is used:
+  around it, as Arm's backend has it. Fixes to how Arm's code is used:
   - the context is made for the scene's **exact** size and made again when the mode changes: made for a larger
     maximum (FSR's way, `ENABLE_DYNAMIC_RESOLUTION`), Arm's passes read their scene-sized targets as if they were that
     size, and the picture came out dotted and dimmer at night (Route 5: 27 dB from the native picture instead of 35.5)
@@ -188,6 +188,14 @@ it out (cheaper storage formats, no luma instability term, ...).
     device-local memory that is also host-visible except on Android, so under Linux on a phone or tablet GPU (Turnip on
     the Adreno 840) it found none and made no context;
   - `FFXM_FSR` defined and `<cwchar>` included first for Arm's sources (its blob accessors, Linux's libstdc++).
+  - `cmake/patches/arm-asr-sync.patch`: Arm's barriers did not cover what its passes do (render targets written as
+    colour attachments but synchronised as shader writes, fragment-shader reads synchronised at the compute stage, no
+    barrier between two passes writing the same storage image or target, `VK_DEPENDENCY_BY_REGION_BIT` while its passes
+    read their neighbours' pixels). Desktop drivers and Turnip forgive it; Qualcomm's driver on the Pad 4 showed passing
+    colour faults;
+  - no `ENABLE_AUTO_EXPOSURE` (an exposure of 1, the game's own applied after): on Qualcomm's driver, Arm's auto
+    exposure, worked out in 16 bits, went wild when the light changed (under the Dunlop arch at Tsukuba: about 3 s of a
+    black, then saturated picture, the game's exposure reading ASR's output and adapting back).
 - **Diagnostics.** `GT3R_GPU_TIMING=1` (render/gpu_timing.h) times it as `asr` (with the motion pass it shares with
   DLSS and FSR), the game's upscaler as `upscaling` + `sharpening`. `GT3R_ASR_SHARPNESS=<0..1>`: Arm's RCAS after it.
   `GT3R_ASR_DEBUG=1`: Arm's parameter checks in the log.

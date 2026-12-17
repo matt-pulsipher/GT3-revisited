@@ -203,10 +203,11 @@ bool make_context(int in_w, int in_h, int out_w, int out_h, Preset preset) {
         return false;
     }
     desc.qualityMode = quality_mode(preset);
-    // Linear HDR colour (pre-exposed by 1: the game's exposure runs after), reversed Z with a far plane, its own exposure
-    // (as DLSS and FSR).
-    desc.flags = arm::FFXM_FSR2_ENABLE_HIGH_DYNAMIC_RANGE | arm::FFXM_FSR2_ENABLE_DEPTH_INVERTED |
-                 arm::FFXM_FSR2_ENABLE_AUTO_EXPOSURE;
+    // Linear HDR colour (pre-exposed by 1: the game's exposure runs after), reversed Z with a far plane, and an exposure of
+    // 1 (Arm's default), not its own: its auto exposure, worked out in 16 bits from a luminance pyramid, went wild on
+    // Qualcomm's driver when the light changed (out of a tunnel: the picture black, then saturated, for a few frames,
+    // through the game's exposure that reads it). It still tracks the luminance for its locks.
+    desc.flags = arm::FFXM_FSR2_ENABLE_HIGH_DYNAMIC_RANGE | arm::FFXM_FSR2_ENABLE_DEPTH_INVERTED;
     if (const char* d = SDL_getenv("GT3R_ASR_DEBUG"); d && *d == '1') desc.flags |= arm::FFXM_FSR2_ENABLE_DEBUG_CHECKING;
     desc.maxRenderSize = {uint32_t(s.max_in_w), uint32_t(s.max_in_h)};
     desc.displaySize = {uint32_t(out_w), uint32_t(out_h)};

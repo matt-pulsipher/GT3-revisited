@@ -203,12 +203,15 @@ if(GT3R_ASR)
     SOURCE_SUBDIR none) # (its own CMake lists build its tools' shaders: the sources are listed here instead)
   FetchContent_MakeAvailable(arm_asr)
   set(_asr ${arm_asr_SOURCE_DIR})
-  # Our fix to Arm's backend (cmake/patches), applied here so that a tree given with FETCHCONTENT_SOURCE_DIR_ARM_ASR gets
-  # it too (skipped once in): device-local memory found on GPUs where all of it is host-visible (Adreno and Mali under
-  # Linux; Arm only allowed it on Android), without which no context is made there.
+  # Our fixes to Arm's backend (cmake/patches), applied here so that a tree given with FETCHCONTENT_SOURCE_DIR_ARM_ASR gets
+  # them too (each skipped once in): device-local memory found on GPUs where all of it is host-visible (Adreno and Mali
+  # under Linux; Arm only allowed it on Android), without which no context is made there; and its barriers made to
+  # cover what its passes do (render targets written as colour attachments, reads and storage writes in fragment
+  # shaders, a storage image or render target used twice in a row, neighbours read across passes: no BY_REGION), whose
+  # gaps showed as passing colour faults on Qualcomm's driver.
   find_package(Git REQUIRED)
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
-                  "-DPATCHES=${CMAKE_CURRENT_LIST_DIR}/patches/arm-asr-unified-memory.patch"
+                  "-DPATCHES=${CMAKE_CURRENT_LIST_DIR}/patches/arm-asr-unified-memory.patch;${CMAKE_CURRENT_LIST_DIR}/patches/arm-asr-sync.patch"
                   -P "${CMAKE_CURRENT_LIST_DIR}/ApplyPatches.cmake"
                   WORKING_DIRECTORY ${_asr} RESULT_VARIABLE _asr_patch_failed)
   if(_asr_patch_failed)
