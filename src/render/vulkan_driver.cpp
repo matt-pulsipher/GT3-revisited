@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 
@@ -201,6 +202,9 @@ bool probe(PFN_vkGetInstanceProcAddr gipa, const Package& p, std::string* error)
     return ok;
 }
 
+// A line from the driver's stand-in (android/vulkan-shim/driver_wrap.c), for the log.
+void driver_note(const char* line) { LOG_INFO("GPU driver: %s", line); }
+
 // Opens the package through libadrenotools: its vkGetInstanceProcAddr, or null with *error.
 PFN_vkGetInstanceProcAddr open_package(const Package& p, std::string* error) {
     const int api = android_get_device_api_level();
@@ -225,8 +229,27 @@ PFN_vkGetInstanceProcAddr open_package(const Package& p, std::string* error) {
         *error = "cannot unpack " + p.zip + ": " + *error;
         return nullptr;
     }
+    // The stand-in (android/vulkan-shim/driver_wrap.c) loaded in the driver's place, beside it: the system's loader gets
+    // the driver's functions under the names it asks for, and the names the driver lacks are logged.
+    // GT3R_DRIVER_WRAP=0: the driver as it is.
+    const std::string wrap = "libgt3r_driver_wrap.so";
+    const char* wrap_env = SDL_getenv("GT3R_DRIVER_WRAP");
+    bool wrapped = !(wrap_env && *wrap_env == '0');
+    if (wrapped) {
+        host_remove(dir + wrap);
+        if (host_copy_file(hooks + wrap, dir + wrap)) {
+            chmod((dir + wrap).c_str(), 0444);
+            char note[32];
+            std::snprintf(note, sizeof note, "%llx", (unsigned long long)reinterpret_cast<uintptr_t>(&driver_note));
+            setenv("GT3R_VULKAN_DRIVER_NOTE", note, 1);
+            setenv("GT3R_VULKAN_DRIVER_REAL", p.library.c_str(), 1);
+        } else {
+            LOG_WARN("GPU driver: cannot copy %s beside the driver; the driver as it is", wrap.c_str());
+            wrapped = false;
+        }
+    }
     void* loader = adrenotools_open_libvulkan(RTLD_NOW | RTLD_LOCAL, ADRENOTOOLS_DRIVER_CUSTOM, nullptr, hooks.c_str(),
-                                              dir.c_str(), p.library.c_str(), nullptr, nullptr);
+                                              dir.c_str(), (wrapped ? wrap : p.library).c_str(), nullptr, nullptr);
     if (!loader) {
         *error = "libadrenotools could not open Vulkan with it";
         return nullptr;

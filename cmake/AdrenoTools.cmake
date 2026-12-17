@@ -21,7 +21,11 @@ function(gt3r_add_vulkan_driver_support engine_target)
   add_library(gt3r_vulkan_shim SHARED ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../android/vulkan-shim/vulkan_shim.c)
   # The hooks are only loaded at run time (libadrenotools opens them by name from the native library folder):
   # built and packaged with the app.
-  add_dependencies(gt3r_vulkan_shim main_hook hook_impl)
+  # The stand-in libadrenotools loads in the driver's place (android/vulkan-shim/driver_wrap.c says why), copied beside the
+  # unpacked driver at run time.
+  add_library(gt3r_driver_wrap SHARED ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../android/vulkan-shim/driver_wrap.c)
+  target_link_libraries(gt3r_driver_wrap PRIVATE log dl)
+  add_dependencies(gt3r_vulkan_shim main_hook hook_impl gt3r_driver_wrap)
   target_link_libraries(${engine_target} PUBLIC adrenotools gt3r_vulkan_shim)
   target_compile_definitions(${engine_target} PUBLIC GT3R_ADRENOTOOLS=1)
 endfunction()

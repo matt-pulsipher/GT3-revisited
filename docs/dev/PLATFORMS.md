@@ -205,7 +205,10 @@ package, `minApi` above the device's, no GPU through it, no SDL_GPU device on it
 driver. A start on a package leaves a mark in the cache that 300 frames shown take away; the next start that finds the
 mark of the same package (a crash or a hang in the driver on the way) uses the system's driver that once and says so.
 libadrenotools loads its hooks from the app's native library folder, so the APK is built with
-`useLegacyPackaging` (the native libraries extracted at install).
+`useLegacyPackaging` (the native libraries extracted at install). libadrenotools loads `libgt3r_driver_wrap.so`
+([android/vulkan-shim/driver_wrap.c](../../android/vulkan-shim/driver_wrap.c), copied beside the driver) in the driver's
+place: it hands the loader the driver's functions under the names asked for (`vkFooKHR` / `vkFoo`) and logs the names the
+driver lacks (`GT3R_DRIVER_WRAP=0`: the driver as it is).
 
 GPU driver crashes on phones we don't have: Firebase Test Lab's catalogue
 (`gcloud firebase test android models list`) has older Mali phones, e.g. the
