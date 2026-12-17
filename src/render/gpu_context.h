@@ -145,6 +145,9 @@ struct PipelineKey {
     bool fast_uvr = false;
     // Constant alpha 0 write (WetRoad's frame-alpha clear quad): alpha_zero_frag (0 samplers, 0 UBOs).
     bool alpha_zero = false;
+    // Alpha-to-coverage (DrawItem::alpha_coverage, with MSAA): the fragment's alpha, from model.frag's coverage_alpha
+    // (params.x past 4), the share of the pixel's samples it covers.
+    bool alpha_coverage = false;
     auto operator<=>(const PipelineKey&) const = default;
     u64 pack() const {
         return (u64(blend) & 7ull) | ((u64(cull) & 3ull) << 3) | (u64(depth_write) << 5) | (u64(lines) << 6) |
@@ -155,12 +158,13 @@ struct PipelineKey {
                (u64(half_samples) << 24) | (u64(prepass) << 25) | ((u64(stencil) & 7ull) << 26) |
                (u64(alpha_fill) << 29) | (u64(cover) << 30) | ((u64(cover_alpha) & 3ull) << 31) |
                ((u64(offscreen) & 7ull) << 33) | (u64(no_discard) << 36) | (u64(post) << 37) |
-               (u64(env_refl) << 38) | (u64(fast_plain) << 39) | (u64(fast_uvr) << 40) | (u64(alpha_zero) << 41);
+               (u64(env_refl) << 38) | (u64(fast_plain) << 39) | (u64(fast_uvr) << 40) | (u64(alpha_zero) << 41) |
+               (u64(alpha_coverage) << 42);
     }
 };
 // pack() keeps every field, in the values each takes (blend up to 5, stencil up to 6, cull, alpha and cover_alpha up to
 // 2, offscreen up to 5): one added to the key needs its bits there too.
-static_assert(sizeof(PipelineKey) == 33, "PipelineKey has a new field: give it bits in pack()");
+static_assert(sizeof(PipelineKey) == 34, "PipelineKey has a new field: give it bits in pack()");
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -210,13 +214,15 @@ struct PreparedTexture {
     std::array<u64, 2> hash{};                // texel_hash of the width x height texels
     BlockFormat made_for = BlockFormat::None; // the Uploader's block format they were made for
     bool compressed = false;                  // `blocks`: every level's; otherwise `texels`: levels 1 .. (level 0: the picture's own)
+    u8 coverage_ref = 0;                      // scene::Texture::coverage_ref: its levels coverage-preserving
     std::vector<std::vector<u8>> blocks;
     std::vector<std::vector<u32>> texels;
 };
 // What acquire_texture works out for a new texture, on any thread: `rgba` the width x height texels, `compressed` the
-// Uploader's block format (GpuContext::compressed_format()), `compress` acquire_texture's.
+// Uploader's block format (GpuContext::compressed_format()), `compress` acquire_texture's, `coverage_ref`
+// scene::Texture::coverage_ref (0: plain mipmaps).
 PreparedTexture prepare_texture(BlockFormat compressed, u32 width, u32 height, const u32* rgba, const std::array<u64, 2>& hash,
-                                bool compress);
+                                bool compress, u8 coverage_ref = 0);
 
 class GpuContext {
 public:
@@ -330,9 +336,10 @@ public:
     // race: 3,674 uploads, 839 distinct), and the Galaxy A15's Mali driver spends ~185 KB of
     // memory on every texture object besides its texels. New ones upload with `up`.
     // `hash` (when known): texel_hash of the width x height texels.
+    // `coverage_ref`: scene::Texture::coverage_ref (0: plain mipmaps).
     SDL_GPUTexture* acquire_texture(Uploader& up, u32 width, u32 height, const u32* rgba,
                                     const std::array<u64, 2>* hash = nullptr, bool compress = false,
-                                    bool* out_compressed = nullptr);
+                                    bool* out_compressed = nullptr, u8 coverage_ref = 0);
     // acquire_texture of a texture prepare_texture made (`rgba`: its texels; `compress`: as made with). One made for another
     // block format than `up`'s is made here as acquire_texture makes it.
     SDL_GPUTexture* acquire_prepared(Uploader& up, const PreparedTexture& prepared, const u32* rgba, bool compress,
@@ -450,6 +457,7 @@ private:
         u32 width, height;
         u64 hash[2]; // two independent 64-bit hashes of the texels
         bool compressed = false;
+        u8 coverage_ref = 0; // (the same texels with coverage-preserving levels are another texture)
         auto operator<=>(const TextureKey&) const = default;
     };
     struct SharedTexture {
@@ -521,11 +529,13 @@ public:
     SDL_GPUTexture* texture_prepared(const PreparedTexture& prepared, const u32* rgba, bool* compressed = nullptr);
     SDL_GPUBuffer* buffer(SDL_GPUBufferUsageFlags usage, const void* data, u32 size);
     // `compress`: in the Uploader's block format, uncompressed where the device cannot make that one; `compressed` tells.
+    // `coverage_ref`: scene::Texture::coverage_ref (0: plain mipmaps).
     SDL_GPUTexture* texture_rgba(u32 width, u32 height, const u32* rgba, bool mipmaps, bool compress = false,
-                                 bool* compressed = nullptr);
+                                 bool* compressed = nullptr, u8 coverage_ref = 0);
     // New texels for a texture made by texture_rgba (same size and mipmaps). cycle: frames
     // still drawing keep the old texels.
-    void update_rgba(SDL_GPUTexture* texture, u32 width, u32 height, const u32* rgba, bool mipmaps, bool cycle);
+    void update_rgba(SDL_GPUTexture* texture, u32 width, u32 height, const u32* rgba, bool mipmaps, bool cycle,
+                     u8 coverage_ref = 0);
     bool submit();
 
 private:

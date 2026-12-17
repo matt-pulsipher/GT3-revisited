@@ -47,6 +47,7 @@ inline std::string model_diff(const scene::Model& a, const scene::Model& b) {
         const scene::Texture &x = a.textures[i], &y = b.textures[i];
         const bool empty = x.width == 0 || x.height == 0 || x.rgba.size() < size_t(x.width) * x.height;
         if (x.name != y.name || x.clamp_u != y.clamp_u || x.clamp_v != y.clamp_v || x.nearest != y.nearest || x.no_mips != y.no_mips ||
+            x.coverage_ref != y.coverage_ref ||
             (!empty && (x.width != y.width || x.height != y.height || !(x.rgba == y.rgba)))) {
             std::snprintf(buf, sizeof buf, "texture %zu (%s)", i, x.name.c_str());
             return buf;
