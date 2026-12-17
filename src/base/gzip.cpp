@@ -36,6 +36,8 @@ Bytes inflate_raw(ByteSpan src, size_t expected_size) { return inflate_with(src,
 
 Bytes inflate_gzip(ByteSpan src, size_t expected_size) { return inflate_with(src, expected_size, MAX_WBITS + 16); }
 
+Bytes inflate_zlib(ByteSpan src, size_t expected_size) { return inflate_with(src, expected_size, MAX_WBITS); }
+
 Bytes deflate_zlib(ByteSpan src, int level) {
     uLongf len = compressBound(static_cast<uLong>(src.size()));
     Bytes out(len);
