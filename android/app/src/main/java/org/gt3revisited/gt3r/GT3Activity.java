@@ -53,6 +53,28 @@ public class GT3Activity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         if (keepJoinLink(getIntent())) setIntent(new Intent(Intent.ACTION_MAIN));
         super.onCreate(savedInstanceState);
+        preferFastestMode();
+    }
+
+    /**
+     * The display's fastest refresh at its current size, asked for the window. Without a vote of its own, Android
+     * holds a game at its default frame rate (60 on many phones whose screens run at 90 or 120 Hz). The game's own
+     * frame limit (limit_60fps) still applies on top.
+     */
+    private void preferFastestMode() {
+        if (Build.VERSION.SDK_INT < 23 || getWindow() == null) return;
+        android.view.Display d = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+        if (d == null) return;
+        android.view.Display.Mode now = d.getMode(), best = now;
+        for (android.view.Display.Mode m : d.getSupportedModes())
+            if (m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight()
+                && m.getRefreshRate() > best.getRefreshRate())
+                best = m;
+        android.view.WindowManager.LayoutParams p = getWindow().getAttributes();
+        p.preferredDisplayModeId = best.getModeId();
+        p.preferredRefreshRate = best.getRefreshRate();
+        getWindow().setAttributes(p);
+        Log.i("GT3R", "Display mode asked: " + best.getRefreshRate() + " Hz (" + now.getRefreshRate() + " Hz now)");
     }
 
     @Override
