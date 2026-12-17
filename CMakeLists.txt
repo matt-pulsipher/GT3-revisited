@@ -160,6 +160,15 @@ else()
     set_target_properties(gt3r PROPERTIES WIN32_EXECUTABLE TRUE)
   endif()
 endif()
+
+# gt3r_git.h (src/app/benchmark.cpp): this source tree's commit, refreshed on every build.
+find_package(Git QUIET)
+add_custom_target(gt3r_git_stamp
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/generated/gt3r_git.h
+          "-DGIT=${GIT_EXECUTABLE}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GitStamp.cmake
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/gt3r_git.h
+  COMMENT "Stamping the git commit" VERBATIM)
+add_dependencies(${GT3R_APP_TARGET} gt3r_git_stamp)
 target_link_libraries(${GT3R_APP_TARGET} PRIVATE gt3r_engine)
 
 # Windows: ANGLE (OpenGL ES on Direct3D 11) for the OpenGL ES renderer, copied next to gt3r.exe
@@ -241,10 +250,10 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
   target_link_libraries(gt3r_tests PRIVATE gt3r_engine)
   # Our screens' text and button prompts (tests/test_button_prompts.cpp), with the embedded fonts; the online lobby without
   # a game (tests/test_online_lobby.cpp: it builds without the app's App); the replays' scrubbing and timeline
-  # (tests/test_replay_scrub.cpp).
+  # (tests/test_replay_scrub.cpp); the video export (tests/test_video_export.cpp).
   target_sources(gt3r_tests PRIVATE src/app/ui.cpp src/app/ui_font.cpp src/app/button_prompts.cpp src/app/menu_widgets.cpp
                  src/app/online_lobby.cpp src/app/text_keyboard.cpp src/app/screen_touch_overlay.cpp
-                 src/app/replay_timeline.cpp src/app/replay_scrubber.cpp)
+                 src/app/replay_timeline.cpp src/app/replay_scrubber.cpp src/app/video_export.cpp)
   target_link_libraries(gt3r_tests PRIVATE gt3r_ui_fonts)
   target_include_directories(gt3r_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
   # Disc tests that load files from the source tree (examples/mods/...).

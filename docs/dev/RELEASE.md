@@ -32,7 +32,7 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
 7. **Publish.** The tag's CI run drafts the GitHub Release (packages,
    one stable-named file per platform, `SHA256SUMS`, attestations). Check that every platform's
    stable asset is there (`gt3r-windows-x64.zip`, `gt3r-windows-x64-vr.zip`,
-   `gt3r-macos-arm64.zip`, `gt3r-linux-x86_64.tar.gz`, `gt3r-linux-arm64-vr.AppImage`, `gt3r-android.apk`,
+   `gt3r-macos-arm64.zip`, `gt3r-linux-x86_64.tar.gz`, `gt3r-x86_64.AppImage`, `gt3r-linux-arm64-vr.AppImage`, `gt3r-android.apk`,
    `gt3r-quest.apk`; no APKs without the Android key), check the notes (GitHub's generated ones,
    with a warning in the run, when RELEASE_NOTES.md has no section for the version), check that the draft's tag is `vx.y.z`, publish.
 8. **Announce on the relay.** Online play between versions is only safe when nothing

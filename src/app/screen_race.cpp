@@ -26,8 +26,46 @@
 #include "game/gt_catalog.h"
 #include "game/language_rules.h"
 #include "platform/render_scale.h"
+#include "formats/db/gt_db.h"
+
+#include <algorithm>
 
 namespace gt3r::race_screen {
+
+namespace {
+
+// Benchmark replay music: one deterministic disc song in an in-memory playlist.
+// Even with replay BGM off, the same silent song supplies the same markers to
+// the camera director instead of inheriting playlist position.
+std::optional<u64> benchmark_fixed_song(App& app, BenchmarkSession* benchmark) {
+    if (!benchmark) return std::nullopt;
+    const benchmark::MusicMode mode = benchmark->config().music_mode;
+    if (mode == benchmark::MusicMode::Inherit) return std::nullopt;
+    benchmark::MusicFacts music;
+    music.mode = benchmark::music_mode_name(mode);
+    music.pinned_playlist = true;
+    music.write_suppressed = true;
+    music.music_source = "original";
+    music.music_mix = "shuffle";
+    std::vector<std::string> files = app.audio().bgm().files(*app.vfs(), bgm::kRace);
+    std::sort(files.begin(), files.end());
+    if (files.empty()) {
+        music.mode = "off";
+        music.pinned_playlist = false;
+        benchmark->note_music_selection(music);
+        app.config().set("options", "replay_bgm", "off");
+        return std::nullopt;
+    }
+    const std::string& file = files.front();
+    const u64 id = db::id_hash(file);
+    music.file = "bgm/" + file;
+    music.id = benchmark::hex64(id);
+    music.source = app.vfs()->source_of(music.file);
+    benchmark->note_music_selection(music);
+    return id;
+}
+
+} // namespace
 
 LastView g_last_view[2];
 
@@ -52,7 +90,7 @@ u16 menu_keys(const PadState& pad) {
     return k;
 }
 
-RaceScreen::RaceScreen(MenuLaunch l) : preset_(read_preset()), launch_(std::move(l)) {
+RaceScreen::RaceScreen(MenuLaunch l, bool debug_preset) : preset_(debug_preset ? read_preset() : DebugPreset{}), launch_(std::move(l)) {
     from_menu_ = true;
     loading_ = menu::flow::race_loading_picture(); // what the menu left on screen (menus §6)
     scripted_ = preset_.have; // GT3R_RACE given (screenshots / tests)
@@ -118,6 +156,10 @@ void RaceScreen::update(App& app, double dt) {
     // (the scenery's fades, collect_items; a video exporting: its frame's replay time once, below, not the
     // time the renders take)
     frame_dt_ = export_ ? 0.0 : dt, ++frame_serial_;
+    if (benchmark_ && stage_ == Stage::Drive && replaying_) {
+        step_.reset();
+        dt = frame_dt_ = export_tick_dt();
+    }
     if (ss_ || ss_drawing_) ss_sync(app);
     // Launched from the menus or online: the loading picture is drawn before each blocking
     // part of the load, the set-up and then the course and cars (menus §6).
@@ -135,6 +177,11 @@ void RaceScreen::update(App& app, double dt) {
         end_recorded_ = true;
         flight_recorder::record("race", "end, place %d", finish_position_);
     }
+    if (benchmark_ && !benchmark_->playback_started() && !error_.empty()) benchmark_->fail(error_);
+    if (benchmark_ && benchmark_->complete()) {
+        app.quit();
+        return;
+    }
     if (launch_failed_) { // the message, then back to the menus with any button or a tap
         if (launch_failed_tap_) {
             app.pop();
@@ -148,22 +195,22 @@ void RaceScreen::update(App& app, double dt) {
             }
         return;
     }
-    // A video exporting: the replay waits while each frame is built, then steps exactly its
-    // frame's ticks, one update a tick, each tick's sound captured after it
-    // (screen_race_export.cpp).
+    // A video exporting: the replay steps a tick at a time, one update a tick, once that tick's renders are drawn (while
+    // they are not, it waits), each tick's sound captured after it (screen_race_export.cpp, app/video_export.h).
     bool exported = false;
-    if (export_ && stage_ != Stage::Drive) finish_video_export(app, true); // (the replay left: as a cancel)
+    if (export_ && stage_ != Stage::Drive) finish_video_export(app, true); // (the replay left: as a stop)
     if (export_ && stage_ == Stage::Drive) {
         if (!update_export(app)) return;
         exported = true;
-        const int k = export_->ticks_per_frame;
-        for (int i = 0; i < k && export_ && stage_ == Stage::Drive; ++i) {
+        int ticks = 0;
+        for (; ticks < 8 && export_ && stage_ == Stage::Drive && export_->run.want_step(); ++ticks) {
+            export_->prev = camera_.pose(); // (the renders of the tick run from it to the tick's own placement)
             step_.reset();
             dt = frame_dt_ = export_tick_dt();
             update_drive(app, dt);
-            if (export_) export_tick_sound(app);
+            if (export_) export_->run.stepped(app.audio(), player_.done());
         }
-        frame_dt_ = export_tick_dt() * k; // (the scenery's fades: the frame's ticks, once)
+        frame_dt_ = export_tick_dt() * ticks; // (the scenery's fades: the ticks stepped, once)
     }
     if (exported) {
     } else if (stage_ == Stage::Select) update_select(app);
@@ -402,9 +449,24 @@ void RaceScreen::init(App& app) {
     // The quick menus' music follows the Menu BGM switch (music §3.3).
     menu_music_on_ = preset_.music && menu::flow::option_value(&app.config(), "menu_bgm") != "off";
     // The race playlist (the options' music list, music §2.3), kept in [options].
-    music_.load_playlist(app.audio(), *app.vfs(), app.config().get("options", "music_playlist"));
+    // Benchmarks pin one song in memory unless explicitly inheriting the profile.
+    std::optional<u64> fixed_song;
+    if (benchmark_ && benchmark_->config().music_mode == benchmark::MusicMode::Inherit) {
+        benchmark::MusicFacts music;
+        music.mode = "inherit";
+        music.write_suppressed = true;
+        music.music_source = app.config().get("options", "music_source").value_or("original");
+        music.music_mix = app.config().get("options", "music_mix").value_or("shuffle");
+        benchmark_->note_music_selection(music);
+    } else if (benchmark_)
+        fixed_song = benchmark_fixed_song(app, benchmark_);
+    if (fixed_song) music_.load_fixed_playlist(app.audio(), *app.vfs(), *fixed_song);
+    else music_.load_playlist(app.audio(), *app.vfs(), app.config().get("options", "music_playlist"));
     // Ours: the player's own songs, from the Options music list's Original / Custom / Both.
-    music_.set_custom(&app.music_library(), race::parse_music_source(app.config().get("options", "music_source").value_or("")),
+    const bool inherit_music = !benchmark_ || benchmark_->config().music_mode == benchmark::MusicMode::Inherit;
+    music_.set_custom(&app.music_library(),
+                      inherit_music ? race::parse_music_source(app.config().get("options", "music_source").value_or(""))
+                                    : race::MusicSource::Original,
                       app.config().get("options", "music_mix").value_or("shuffle") != "order");
     // Ours, [music] next_race = same: the run starts with the song the last one ended on, from
     // its start; otherwise a new song, as GT3 takes one every run (music §2.1).
@@ -458,6 +520,16 @@ void RaceScreen::init(App& app) {
 
 void RaceScreen::begin(App& app) {
     if (!preset_.replay.empty()) {
+        if (host_path_exists(preset_.replay)) {
+            const size_t slash = preset_.replay.find_last_of("/\\");
+            load_replay_file(app, {preset_.replay, slash == std::string::npos ? preset_.replay : preset_.replay.substr(slash + 1)});
+            if (logger_mode_ && stage_ == Stage::Drive) setup_logger(app);
+            return;
+        }
+        if (benchmark_) { // --benchmark names an input artifact, never a same-named library entry
+            error_ = "benchmark replay not found: " + preset_.replay;
+            return;
+        }
         std::vector<ReplayFile> files = list_replays(replay_dir(app));
         for (const ReplayFile& f : files)
             if (preset_.replay == "last" || f.name == preset_.replay || f.path == preset_.replay) {
@@ -527,6 +599,12 @@ std::unique_ptr<Screen> make_online_race_screen(const OnlineLaunch& l) { return 
 
 std::unique_ptr<Screen> make_menu_race_screen(const menu::flow::GameRequest& r) {
     return std::make_unique<RaceScreen>(MenuLaunch{r});
+}
+
+std::unique_ptr<Screen> make_benchmark_race_screen(const menu::flow::GameRequest& r, BenchmarkSession* benchmark) {
+    auto s = std::make_unique<RaceScreen>(MenuLaunch{r}, false); // benchmark input is the file alone, never GT3R_RACE
+    s->set_benchmark(benchmark);
+    return s;
 }
 
 GT3R_REGISTER_PLAYER_SCREEN(race, "race", "Time trial", "Any car on any course, nothing to unlock; saved replays too.", 8,

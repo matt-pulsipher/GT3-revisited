@@ -110,6 +110,10 @@ is drawn as with a window and read back instead of presented, so the pictures ar
   is then the same picture on every run, with a window or without. Movies follow the real clock and may land a
   frame either way.
 - `GT3R_HITCH`'s `present` column is the wait for the GPU in a windowless run.
+- `GT3R_PROFILE=1` logs the hierarchical frame profiler's update/render/present report when the
+  run exits. `Render` is the whole CPU-side frame-composition interval: screen composition,
+  overlays, screenshot/readback work and gamma completion, but not GPU execution, presentation
+  or pacing/sleep. It is a coarse attribution anchor, not a low-level renderer breakdown.
 - A run ends as it always has (`--shot`, `quit=`), or with SIGTERM / Ctrl+C.
 
 ## Running suites in parallel
@@ -121,3 +125,92 @@ run starts. The folder is removed when the run ends; `GT3R_KEEP_TEST_TMP=1` keep
 a crash. Nothing goes to the working directory or the player's user data folder, so runs with different discs (and
 ctest) can share one build directory and go at once. The harness only reads. Machine load slows every run: the times
 above are with other runs going.
+
+
+## Replay benchmarks
+
+`gt3r <disc.iso> --benchmark <replay.gt3replay> --benchmark-out <file>` plays a
+replay forward from frame zero through the normal race and rendering path,
+windowless by default. `<replay.gt3replay>` is an explicit host path: benchmark mode never
+falls back to a same-named replay in the replay library. One replay tick is
+stepped for each rendered playback frame, so the measured work does not depend
+on how fast the machine draws it. `--benchmark-warmup <n>` leaves the first n
+playback frames out of the statistics (default 120). Unless `--pace` is given
+the run is unpaced. A run that has not finished `--benchmark-timeout <seconds>` after its
+first frame (default 1800; 0 for no limit) ends with an invalid result. The process exits
+with status 0 for a valid result and nonzero otherwise; the result file is written either way.
+
+Real keyboard, mouse, touch and controller input is filtered for the whole
+benchmark, including a `--visible` benchmark: the visible mode is for observing
+the run, not interacting with it. Scripted input events are filtered too, and
+the `GT3R_RACE` debugging preset is ignored for benchmark playback; the replay
+file alone drives the run. Replay-scrub keyframes are not captured in
+benchmark mode. Independent launch/automation controls that could alter the
+screen stack or quit early (`--shot`, `--screen`, `--browse`, `--host` and
+`--join`) are rejected rather than producing a misleading measurement.
+Windowless `present` time includes the one-pixel readback that waits for the
+GPU.
+
+By default the workload is canonical: `--benchmark-settings canonical` puts the
+in-memory render and replay settings at fixed values before renderer setup,
+and `--benchmark-music fixed` plays the lexicographically first race BGM file
+(ordinarily `bgm/race_a01.ads`) from a one-song in-memory playlist. The same
+song is kept even when `--benchmark-music off` makes replay BGM silent, because
+its markers still time replay camera cuts. `inherit` deliberately uses the
+profile's settings or music instead. Explicit launch arguments such as
+`--msaa` and `--render-scale` remain deliberate overrides and are identified in
+the result. Canonical mode ignores the render-shape-changing diagnostic escapes
+`GT3R_NO_ENV`, `GT3R_ORIGINAL_RES` and `GT3R_DYN_CYCLE`; benchmark playback
+always ignores the `GT3R_RACE` preset. Their active/ignored state is recorded,
+as are measurement diagnostics such as `GT3R_PROFILE`, `GT3R_HITCH`,
+`GT3R_RACE_TRACE` and `GT3R_EXACT_DEBUG`. Benchmark runs block writes to
+`config.ini`, the race playlist, custom playlists and song metadata: measuring
+must not mutate the profile. Benchmark output, runtime logs and shader/pipeline
+caches are intentional non-profile artifacts.
+
+The result is schema-versioned JSON written to a temporary file and renamed over
+the output path. The replay needs its exact race recording. A result is valid
+only when exact playback reaches the recording's final race state, the outer
+input stream, consumed playback stream and exact race recording have the same
+frame count, every rendered playback frame stepped exactly one replay tick,
+and the observed input-lock and render-scale invariants held. Failures still
+write a schema-versioned result with `valid:false`
+and an error where the run reaches shutdown.
+
+Version 1's `benchmark` object reports rendered playback frames (including
+warmup), measured frames and measured simulation ticks after warmup, the pacing
+mode, `elapsed_wall_ms` from the first measured frame's start to the final
+measured frame's end, and the derived `mean_fps`. `pace` is the validated
+windowless pacing selection; a `--visible` benchmark is windowed, so
+`system.windowless` is false and normal windowed presentation/vsync apply
+instead. The nested `timing` objects
+report mean, nearest-rank p50/p95/p99, 1%-low, and over-budget counts for whole
+frame, update, render and present times. Those distributions measure work inside
+an app frame; inter-frame pacing sleep is not part of them. `elapsed_wall_ms`
+does include the real spacing between measured frames, so unpaced and paced runs
+can be compared without ambiguity. Counts and timestamps are JSON numbers; JSON
+does not have a distinct integer type.
+
+The `replay` object reports course/car labels, the outer input stream length,
+the exact recording length, the consumed playback frame count, the tick rate,
+whether playback matched at the recording end, and the recording's program/data
+fingerprints plus expected and actual record-end final hashes as 16-digit
+hexadecimal strings (the actual hash is omitted if playback never reaches the
+recording end). `configuration` records the effective typed video snapshot,
+replay options, music selection/observation, command-line override sources and
+relevant diagnostic environment variables. `system` records the build version,
+git commit/dirty state when built from a git checkout, platform, windowless
+state, renderer and runtime GPU facts. `disc` records the opened disc's serial,
+version, video mode, region key, file digest and modified-release flag when a
+disc is open. `mods` records the active mod count, per-mod identity/counts and
+a deterministic structural manifest hash; it does not hash large content files.
+Active mods are not disabled because exact replay content may depend on them,
+but canonical results with different active mods are different workloads. The
+v1 manifest is structural identity, not a full bit-for-bit content audit.
+
+`tools/benchmark_validate.py --gt3r <build/gt3r> --disc <disc.iso> --replay <replay.gt3replay>` is the
+repeatable disc-gated validation path. It runs a positive canonical benchmark,
+repeats it to check fixed music and exact-state determinism, verifies that the
+profile files did not change, and runs malformed, incompatible, frame-count and
+final-state-corruption variants as negative cases. Use `--workdir <dir>` to keep
+logs and results.
