@@ -1,4 +1,5 @@
 #include "render/gpu_context.h"
+#include "render/block_cache.h"
 #include "render/cinema_pass.h"
 #include "render/dlss.h"
 #include "render/rt_hw.h"
@@ -383,6 +384,7 @@ SDL_GPUTextureFormat sdl_block_format(BlockFormat fmt) {
     switch (fmt) {
     case BlockFormat::BC7: return SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM;
     case BlockFormat::ASTC_4x4: return SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM;
+    case BlockFormat::ASTC_6x6: return SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM;
     case BlockFormat::BC3: return SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM;
     case BlockFormat::None: return GpuContext::kColorFormat;
     }
@@ -488,6 +490,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     white_ = up.texture_rgba(1, 1, &white, false);
     if (!white_ || !up.submit()) return false;
 
+    set_block_cache_dir(options.texture_cache);
     set_texture_compression(options.texture_compression);
     LOG_INFO("3D renderer: %s%s, MSAA %dx, anisotropy %dx, depth format %d, render scale %.2f, block compression %s (%s)",
              gles_ ? "OpenGL ES" : "SDL_GPU ", gles_ ? "" : driver_name(), msaa(), anisotropy(), int(depth_format_),
@@ -500,7 +503,14 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 #endif
 }
 
+// The textures block_levels encoded and read from the disk cache, and how long each took (the log at the end).
+static std::atomic<u64> g_encoded{0}, g_encode_ns{0}, g_cached{0}, g_cache_ns{0};
+
 GpuContext::~GpuContext() {
+    if (g_encoded || g_cached)
+        LOG_INFO("Texture compression: %llu textures encoded in %.0f ms (with their disk cache writes), %llu read from the cache in %.0f ms",
+                 static_cast<unsigned long long>(g_encoded.load()), double(g_encode_ns.load()) / 1e6,
+                 static_cast<unsigned long long>(g_cached.load()), double(g_cache_ns.load()) / 1e6);
     if (device_) {
         stop_cinema();
         SDL_WaitForGPUIdle(device_);
@@ -694,7 +704,8 @@ bool GpuContext::offers_block_format(BlockFormat format) const {
 }
 
 void GpuContext::next_block_format() {
-    static constexpr BlockFormat kOrder[] = {BlockFormat::BC7, BlockFormat::ASTC_4x4, BlockFormat::BC3};
+    // (ASTC 6x6 last: for GT3R_TEXTURE_FORMAT; a GPU that reads ASTC reads 4x4)
+    static constexpr BlockFormat kOrder[] = {BlockFormat::BC7, BlockFormat::ASTC_4x4, BlockFormat::BC3, BlockFormat::ASTC_6x6};
     const BlockFormat* at = std::find(std::begin(kOrder), std::end(kOrder), hw_compressed_format_);
     at = at == std::end(kOrder) ? std::begin(kOrder) : at + 1; // (None: from the first)
     const char* only = SDL_getenv("GT3R_TEXTURE_FORMAT"); // (testing: that format or none)
@@ -709,6 +720,11 @@ void GpuContext::set_texture_compression(bool on) {
         compression_checked_ = true;
         while (hw_compressed_format_ != BlockFormat::None && !check_block_format(hw_compressed_format_)) next_block_format();
         if (hw_compressed_format_ == BlockFormat::None) LOG_WARN("Texture compression: no format this GPU draws right; textures stay uncompressed");
+        else if (is_astc(hw_compressed_format_)) {
+            LOG_INFO("Texture compression: %s by astcenc, effort %.0f, from %u x %u up", block_format_name(hw_compressed_format_),
+                     double(astc_quality()), Uploader::min_compress_side(hw_compressed_format_), Uploader::min_compress_side(hw_compressed_format_));
+            trim_block_cache();
+        }
     }
     texture_compression_ = on;
 }
@@ -1711,7 +1727,7 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
         ++shared_textures_[it->second].holders;
         return it->second;
     }
-    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed);
+    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed, &hash);
     if (t) {
         textures_by_key_[key] = t;
         shared_textures_[t] = {key, 1};
@@ -1779,6 +1795,31 @@ static void keep_coverage(std::vector<u32>& level, const CutCoverage& c) {
     }
 }
 
+// Every mip level of a w x h picture in `format`'s blocks (level 0 first), each level the plain mean of the one above:
+// the disk cache's when it has them (`hash`: the texels'; none, not kept), encoded and kept there otherwise.
+static std::vector<std::vector<u8>> block_levels(BlockFormat format, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>* hash) {
+    std::vector<std::vector<u8>> levels;
+    const Uint64 start = SDL_GetTicksNS();
+    if (hash && load_cached_blocks(format, w, h, *hash, levels)) {
+        ++g_cached, g_cache_ns += SDL_GetTicksNS() - start;
+        return levels;
+    }
+    levels.resize(mip_levels(w, h));
+    compress_rgba_blocks(format, rgba, w, h, levels[0]);
+    std::vector<u32> level;
+    const u32* above = rgba;
+    u32 mw = w, mh = h;
+    for (size_t i = 1; i < levels.size(); ++i) {
+        level = half_size(above, mw, mh);
+        mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
+        compress_rgba_blocks(format, level.data(), mw, mh, levels[i]);
+        above = level.data();
+    }
+    if (hash) store_cached_blocks(format, w, h, *hash, levels);
+    ++g_encoded, g_encode_ns += SDL_GetTicksNS() - start;
+    return levels;
+}
+
 PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress) {
     PreparedTexture p;
     p.width = w, p.height = h, p.hash = hash, p.made_for = compressed;
@@ -1788,15 +1829,7 @@ PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32*
     const u32* above = rgba;
     u32 mw = w, mh = h;
     if (p.compressed) {
-        p.blocks.resize(n);
-        compress_rgba_blocks(compressed, rgba, w, h, p.blocks[0]);
-        std::vector<u32> level;
-        for (u32 i = 1; i < n; ++i) {
-            level = half_size(above, mw, mh);
-            mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
-            compress_rgba_blocks(compressed, level.data(), mw, mh, p.blocks[i]);
-            above = level.data();
-        }
+        p.blocks = block_levels(compressed, w, h, rgba, &hash);
         return p;
     }
     p.texels.resize(n - 1);
@@ -1883,6 +1916,14 @@ void GpuContext::flush_uploads() {
 void GpuContext::frame_presented() { pending_gpu_work().frame_presented(); }
 
 Uploader::Uploader(SDL_GPUDevice* device, BlockFormat compressed) : device_(device), compressed_(compressed) {}
+
+u32 Uploader::min_compress_side(BlockFormat format) {
+    static const u32 forced = [] {
+        const char* e = SDL_getenv("GT3R_TEXTURE_MIN_SIDE");
+        return e && *e ? u32(SDL_atoi(e)) : 0u;
+    }();
+    return forced ? forced : is_astc(format) ? kMinAstcDim : kMinCompressDim;
+}
 
 void Uploader::flush_if_full(size_t incoming) {
     if (!pending_.empty() && staging_.size() + incoming > kFlushBytes && !submit()) flush_failed_ = true;
@@ -1983,7 +2024,8 @@ std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
     return out;
 }
 
-SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed) {
+SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed,
+                                       const std::array<u64, 2>* hash) {
     if (compressed) *compressed = false;
     if (w == 0 || h == 0) return nullptr;
     const bool use_comp = will_compress(w, h, mipmaps, compress);
@@ -2004,20 +2046,12 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
     note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
     if (use_comp) {
         if (compressed) *compressed = true;
-        std::vector<u8> blocks;
-        compress_rgba_blocks(compressed_, rgba, w, h, blocks);
-        flush_if_full(blocks.size() + blocks.size() / 3);
-        pending_.push_back({nullptr, tex, stage(blocks.data(), u32(blocks.size())), u32(blocks.size()), w, h, 0, false, true});
-        std::vector<u32> level;
-        const u32* above = rgba;
+        const std::vector<std::vector<u8>> levels = block_levels(compressed_, w, h, rgba, hash);
         u32 mw = w, mh = h;
-        for (u32 i = 1, n = mip_levels(w, h); i < n; ++i) {
-            level = half_size(above, mw, mh);
+        for (u32 i = 0; i < u32(levels.size()); ++i) {
+            flush_if_full(levels[i].size());
+            pending_.push_back({nullptr, tex, stage(levels[i].data(), u32(levels[i].size())), u32(levels[i].size()), mw, mh, i, false, true});
             mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
-            compress_rgba_blocks(compressed_, level.data(), mw, mh, blocks);
-            flush_if_full(blocks.size());
-            pending_.push_back({nullptr, tex, stage(blocks.data(), u32(blocks.size())), u32(blocks.size()), mw, mh, i, false, true});
-            above = level.data();
         }
         return tex;
     }
@@ -2031,7 +2065,7 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     if (w == 0 || h == 0) return nullptr;
     const u32 n = mip_levels(w, h);
     if (p.made_for != compressed_ || (p.compressed ? p.blocks.size() != n : p.texels.size() + 1 != n))
-        return texture_rgba(w, h, rgba, true, p.compressed, compressed); // (not made for this one)
+        return texture_rgba(w, h, rgba, true, p.compressed, compressed, &p.hash); // (not made for this one)
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D;
     ti.format = p.compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;

@@ -1,10 +1,10 @@
 #pragma once
 
-// Fast, self-contained CPU encoders for hardware GPU block-compressed textures (4x4 blocks,
-// 16 bytes per block = 4x smaller VRAM and texture fetch bandwidth than uncompressed RGBA8):
-//   - BC7 Mode 6 (desktop Vulkan / Metal)
-//   - ASTC 4x4 LDR (Quest VR, Android Vulkan/GLES3, iOS, Apple Silicon)
-//   - BC3 / DXT5 (fallback for older desktop GPUs)
+// CPU encoders for hardware GPU block-compressed textures (16 bytes per block):
+//   - BC7 Mode 6, 4x4 (desktop Vulkan / Metal): 4x smaller than RGBA8
+//   - ASTC LDR (Android Vulkan/GLES3, Quest VR, iOS, Apple Silicon), by Arm's astcenc (third_party/astcenc):
+//     4x4 blocks (8 bits a texel, 4x smaller) or 6x6 (3.56 bits a texel, 9x smaller)
+//   - BC3 / DXT5, 4x4 (fallback for older desktop GPUs)
 
 #include "base/bytes.h"
 
@@ -17,18 +17,38 @@ enum class BlockFormat : u8 {
     BC7,
     ASTC_4x4,
     BC3,
+    ASTC_6x6,
 };
 
-// Byte size of a w x h image (including < 4x4 mip tail levels) encoded in any 16-byte 4x4 format.
-inline size_t block_compressed_size(u32 w, u32 h) {
-    return size_t((w + 3) / 4) * size_t((h + 3) / 4) * 16;
+// A block's side in texels: 6 for ASTC 6x6, 4 for the others.
+inline u32 block_side(BlockFormat fmt) { return fmt == BlockFormat::ASTC_6x6 ? 6u : 4u; }
+inline bool is_astc(BlockFormat fmt) { return fmt == BlockFormat::ASTC_4x4 || fmt == BlockFormat::ASTC_6x6; }
+
+// Byte size of a w x h image (including mip tail levels smaller than a block) encoded in `fmt`.
+inline size_t block_compressed_size(BlockFormat fmt, u32 w, u32 h) {
+    const u32 s = block_side(fmt);
+    return size_t((w + s - 1) / s) * size_t((h + s - 1) / s) * 16;
 }
+// The same in a 4x4 format.
+inline size_t block_compressed_size(u32 w, u32 h) { return block_compressed_size(BlockFormat::BC7, w, h); }
 
 // Encodes an RGBA8 image (u32 packed R | G<<8 | B<<16 | A<<24, matching scene::Texture::rgba)
-// into 16-byte 4x4 blocks in `out`. Edge pixels are clamped for < 4x4 mip levels.
+// into 16-byte blocks in `out`, rows of blocks top to bottom. Edge pixels are clamped for partial blocks.
 void compress_rgba_blocks(BlockFormat fmt, const u32* rgba, u32 w, u32 h, std::vector<u8>& out);
 
-const char* block_format_name(BlockFormat fmt); // "BC7", "ASTC 4x4", "BC3", "none"
+// ASTC: astcenc's effort, 0 (fastest) .. 100 (exhaustive); its presets: fast 10, medium 60, thorough 98. The encoded
+// blocks differ with it (the disk cache's key holds it: astc_cache_tag). GT3R_ASTC_QUALITY (a number) overrides it.
+inline constexpr float kAstcDefaultQuality = 10.0f;
+void set_astc_quality(float quality);
+float astc_quality();
+// What decides the blocks an ASTC encode gives, other than its texels and format (the encoder's version and effort).
+u32 astc_cache_tag();
+
+// Decodes `fmt` blocks (an ASTC format) into w x h RGBA8 texels as an LDR unorm GPU reads them (to within one step,
+// whether it decodes through 16-bit floats or not): tests and tools. False if `fmt` is not ASTC or the blocks are short.
+bool decompress_astc_blocks(BlockFormat fmt, const u8* blocks, size_t size, u32 w, u32 h, std::vector<u32>& out);
+
+const char* block_format_name(BlockFormat fmt); // "BC7", "ASTC 4x4", "ASTC 6x6", "BC3", "none"
 
 // Whether every texel is opaque: the pictures worth compressing. Alpha is cut-outs, decal edges and reflectivity, which the
 // renderer compares with exact values; a block holding clear and solid texels keeps neither exact.
@@ -53,7 +73,6 @@ CheckResult check_drawn(const std::vector<u32>& drawn, const std::vector<std::ve
 
 // Single-block encoders (16 RGBA8 pixels in row-major 4x4 order -> 16-byte block).
 void encode_bc7_mode6_block(const u32 block[16], u8 out[16]);
-void encode_astc_4x4_block(const u32 block[16], u8 out[16]);
 void encode_bc3_block(const u32 block[16], u8 out[16]);
 
 } // namespace gt3r::render

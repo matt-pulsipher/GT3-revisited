@@ -1,10 +1,16 @@
 #include "render/block_compress.h"
 
+#include "base/log.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+
+#include <astcenc.h>
+#include <atomic>
+#include <mutex>
 
 namespace gt3r::render {
 
@@ -256,163 +262,98 @@ void encode_bc7_mode6_block(const u32 block[16], u8 out[16]) {
 }
 
 // ---------------------------------------------------------------------------
-// ASTC 4x4 LDR (Void-Extent for constant blocks; 1-partition CEM 8 + 3-bit
-// weights for opaque blocks; 1-partition CEM 12 + 2-bit weights for alpha)
+// ASTC LDR by astcenc (third_party/astcenc, Arm, Apache-2.0)
 // ---------------------------------------------------------------------------
-void encode_astc_4x4_block(const u32 block[16], u8 out[16]) {
-    bool same = true;
-    bool opaque = ((block[0] >> 24) == 255u);
-    for (int i = 1; i < 16; ++i) {
-        if (block[i] != block[0]) same = false;
-        if ((block[i] >> 24) != 255u) opaque = false;
+namespace {
+
+std::atomic<float> g_astc_quality{-1.0f}; // (< 0: not set yet)
+
+float quality_now() {
+    float q = g_astc_quality.load(std::memory_order_relaxed);
+    if (q >= 0.0f) return q;
+    q = kAstcDefaultQuality;
+    if (const char* e = std::getenv("GT3R_ASTC_QUALITY"); e && *e) q = std::clamp(float(std::atof(e)), 0.0f, 100.0f);
+    g_astc_quality.store(q, std::memory_order_relaxed);
+    return q;
+}
+
+// Contexts are slow to make (their tables) and encode one picture at a time: a context per caller at a time, kept for
+// the next (a few per format, one per thread that encodes at once).
+struct AstcCodec {
+    astcenc_context* ctx = nullptr;
+    BlockFormat fmt = BlockFormat::None;
+    float quality = 0.0f;
+};
+std::mutex g_codecs_mutex;
+std::vector<AstcCodec> g_codecs; // free ones
+
+AstcCodec take_codec(BlockFormat fmt, float quality) {
+    {
+        const std::lock_guard lock(g_codecs_mutex);
+        for (size_t i = 0; i < g_codecs.size(); ++i)
+            if (g_codecs[i].fmt == fmt && g_codecs[i].quality == quality) {
+                AstcCodec c = g_codecs[i];
+                g_codecs.erase(g_codecs.begin() + std::ptrdiff_t(i));
+                return c;
+            }
     }
-    if (same) {
-        // Bit-exact LDR 2D Void-Extent block.
-        int c[4];
-        unpack_rgba(block[0], c);
-        const u64 lo = 0xFFFFFFFFFFFFFDFCuLL;
-        const u64 hi = u64(c[0] * 257) | (u64(c[1] * 257) << 16) | (u64(c[2] * 257) << 32) | (u64(c[3] * 257) << 48);
-        store_le64(out, lo);
-        store_le64(out + 8, hi);
-        return;
-    }
+    const u32 side = block_side(fmt);
+    astcenc_config config{};
+    AstcCodec c{nullptr, fmt, quality};
+    if (astcenc_config_init(ASTCENC_PRF_LDR, side, side, 1, quality, 0, &config) != ASTCENC_SUCCESS ||
+        astcenc_context_alloc(&config, 1, &c.ctx) != ASTCENC_SUCCESS)
+        c.ctx = nullptr;
+    return c;
+}
 
-    int px[16][4];
-    for (int i = 0; i < 16; ++i) unpack_rgba(block[i], px[i]);
+void give_back(const AstcCodec& c) {
+    if (!c.ctx) return;
+    const std::lock_guard lock(g_codecs_mutex);
+    g_codecs.push_back(c);
+}
 
-    u8 bytes[16]{};
-    auto put_bits = [&](int pos, u32 val, int n) {
-        for (int b = 0; b < n; ++b) {
-            if ((val >> b) & 1u) {
-                const int p = pos + b;
-                bytes[p >> 3] |= u8(1u << (p & 7));
-            }
-        }
-    };
-    auto put_weight_bits_rev = [&](int& rev_pos, u32 val, int n) {
-        // ASTC stores the weight bitstream in reverse bit order starting at bit 127 down.
-        for (int b = 0; b < n; ++b) {
-            if ((val >> b) & 1u) {
-                const int p = 127 - rev_pos;
-                bytes[p >> 3] |= u8(1u << (p & 7));
-            }
-            ++rev_pos;
-        }
-    };
+constexpr astcenc_swizzle kRgba{ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A};
 
-    if (opaque) {
-        // Opaque block: CEM = 8 (LDR RGB Direct, 6 x 8-bit endpoints = 48 bits),
-        // 4x4 weight grid with 3-bit weights (0..7, 48 bits).
-        // block_mode: D=0, H=0, B=0 (W=4), A=2 (H=4), R=0b111 (3-bit) -> 0x053.
-        static constexpr int kW3[8] = {0, 9, 18, 27, 37, 46, 55, 64};
-        float e0[4], e1[4];
-        fit_endpoints<3>(px, e0, e1);
-        auto project3 = [&](const float a[4], const float b[4], u8 idx[16], float wf[16]) {
-            float dir[3], len2 = 0.0f;
-            for (int c = 0; c < 3; ++c) dir[c] = b[c] - a[c], len2 += dir[c] * dir[c];
-            if (len2 < 1e-6f) {
-                for (int i = 0; i < 16; ++i) idx[i] = 0, wf[i] = 0.0f;
-                return;
-            }
-            const float inv = 7.0f / len2;
-            for (int i = 0; i < 16; ++i) {
-                float dot = 0.0f;
-                for (int c = 0; c < 3; ++c) dot += (float(px[i][c]) - a[c]) * dir[c];
-                const int q = std::clamp(int(std::lround(dot * inv)), 0, 7);
-                idx[i] = u8(q);
-                wf[i] = float(kW3[q]) * (1.0f / 64.0f);
-            }
-        };
-        u8 idx[16];
-        float wf[16];
-        project3(e0, e1, idx, wf);
-        refine_endpoints_lsq<3>(px, wf, e0, e1);
-        u32 ep0[3], ep1[3];
-        float rf0[4], rf1[4];
-        for (int c = 0; c < 3; ++c) {
-            ep0[c] = u32(clamp255(int(std::lround(e0[c]))));
-            ep1[c] = u32(clamp255(int(std::lround(e1[c]))));
-            rf0[c] = float(ep0[c]);
-            rf1[c] = float(ep1[c]);
-        }
-        project3(rf0, rf1, idx, wf);
+// Rows y0 .. y1 of blocks of a w x h picture into `out` (the whole picture's blocks).
+bool encode_astc_rows(BlockFormat fmt, float quality, const u32* rgba, u32 w, u32 h, u32 y0, u32 y1, u8* out) {
+    const u32 side = block_side(fmt), bw = (w + side - 1) / side;
+    const u32 top = y0 * side, rows = std::min(h, y1 * side) - top;
+    AstcCodec c = take_codec(fmt, quality);
+    if (!c.ctx) return false;
+    void* slice = const_cast<u32*>(rgba + size_t(top) * w);
+    astcenc_image image{w, rows, 1, ASTCENC_TYPE_U8, &slice};
+    const size_t bytes = size_t(bw) * (y1 - y0) * 16;
+    const bool ok = astcenc_compress_image(c.ctx, &image, &kRgba, out + size_t(y0) * bw * 16, bytes, 0) == ASTCENC_SUCCESS;
+    astcenc_compress_reset(c.ctx);
+    give_back(c);
+    return ok;
+}
 
-        // CEM 8 blue-contraction rule: ensure sum(RGB0) <= sum(RGB1) for direct RGB decoding.
-        if (ep0[0] + ep0[1] + ep0[2] > ep1[0] + ep1[1] + ep1[2]) {
-            for (int c = 0; c < 3; ++c) std::swap(ep0[c], ep1[c]);
-            for (int i = 0; i < 16; ++i) idx[i] = u8(7 - idx[i]);
-        }
+} // namespace
 
-        put_bits(0, 0x053u, 11);
-        put_bits(11, 0u, 2);  // 1 partition
-        put_bits(13, 8u, 4);  // CEM 8 = LDR RGB Direct
-        put_bits(17, ep0[0], 8);
-        put_bits(25, ep1[0], 8);
-        put_bits(33, ep0[1], 8);
-        put_bits(41, ep1[1], 8);
-        put_bits(49, ep0[2], 8);
-        put_bits(57, ep1[2], 8);
-        int rev = 0;
-        for (int i = 0; i < 16; ++i) put_weight_bits_rev(rev, idx[i], 3);
-    } else {
-        // Alpha block: CEM = 12 (LDR RGBA Direct, 8 x 8-bit endpoints = 64 bits),
-        // 4x4 weight grid with 2-bit weights (0..3, 32 bits).
-        // block_mode: D=0, H=0, B=0 (W=4), A=2 (H=4), R=0b100 (2-bit) -> 0x042.
-        static constexpr int kW2[4] = {0, 21, 43, 64};
-        float e0[4], e1[4];
-        fit_endpoints<4>(px, e0, e1);
-        auto project2 = [&](const float a[4], const float b[4], u8 idx[16], float wf[16]) {
-            float dir[4], len2 = 0.0f;
-            for (int c = 0; c < 4; ++c) dir[c] = b[c] - a[c], len2 += dir[c] * dir[c];
-            if (len2 < 1e-6f) {
-                for (int i = 0; i < 16; ++i) idx[i] = 0, wf[i] = 0.0f;
-                return;
-            }
-            const float inv = 3.0f / len2;
-            for (int i = 0; i < 16; ++i) {
-                float dot = 0.0f;
-                for (int c = 0; c < 4; ++c) dot += (float(px[i][c]) - a[c]) * dir[c];
-                const int q = std::clamp(int(std::lround(dot * inv)), 0, 3);
-                idx[i] = u8(q);
-                wf[i] = float(kW2[q]) * (1.0f / 64.0f);
-            }
-        };
-        u8 idx[16];
-        float wf[16];
-        project2(e0, e1, idx, wf);
-        refine_endpoints_lsq<4>(px, wf, e0, e1);
-        u32 ep0[4], ep1[4];
-        float rf0[4], rf1[4];
-        for (int c = 0; c < 4; ++c) {
-            ep0[c] = u32(clamp255(int(std::lround(e0[c]))));
-            ep1[c] = u32(clamp255(int(std::lround(e1[c]))));
-            rf0[c] = float(ep0[c]);
-            rf1[c] = float(ep1[c]);
-        }
-        project2(rf0, rf1, idx, wf);
+void set_astc_quality(float quality) { g_astc_quality.store(std::clamp(quality, 0.0f, 100.0f), std::memory_order_relaxed); }
+float astc_quality() { return quality_now(); }
 
-        // CEM 12 blue-contraction rule: ensure sum(RGB0) <= sum(RGB1) for direct RGBA decoding.
-        if (ep0[0] + ep0[1] + ep0[2] > ep1[0] + ep1[1] + ep1[2]) {
-            for (int c = 0; c < 4; ++c) std::swap(ep0[c], ep1[c]);
-            for (int i = 0; i < 16; ++i) idx[i] = u8(3 - idx[i]);
-        }
+u32 astc_cache_tag() {
+    // astcenc 5.3.0 (third_party/astcenc/README.md): a new version may choose other blocks.
+    constexpr u32 kEncoder = 0x050300u;
+    return kEncoder * 1000u + u32(std::lround(quality_now() * 4.0f));
+}
 
-        put_bits(0, 0x042u, 11);
-        put_bits(11, 0u, 2);  // 1 partition
-        put_bits(13, 12u, 4); // CEM 12 = LDR RGBA Direct
-        put_bits(17, ep0[0], 8);
-        put_bits(25, ep1[0], 8);
-        put_bits(33, ep0[1], 8);
-        put_bits(41, ep1[1], 8);
-        put_bits(49, ep0[2], 8);
-        put_bits(57, ep1[2], 8);
-        put_bits(65, ep0[3], 8);
-        put_bits(73, ep1[3], 8);
-        int rev = 0;
-        for (int i = 0; i < 16; ++i) put_weight_bits_rev(rev, idx[i], 2);
-    }
-
-    std::memcpy(out, bytes, 16);
+bool decompress_astc_blocks(BlockFormat fmt, const u8* blocks, size_t size, u32 w, u32 h, std::vector<u32>& out) {
+    if (!is_astc(fmt) || size < block_compressed_size(fmt, w, h) || !w || !h) return false;
+    const u32 side = block_side(fmt);
+    astcenc_config config{};
+    astcenc_context* ctx = nullptr;
+    if (astcenc_config_init(ASTCENC_PRF_LDR, side, side, 1, ASTCENC_PRE_FASTEST, ASTCENC_FLG_DECOMPRESS_ONLY, &config) != ASTCENC_SUCCESS ||
+        astcenc_context_alloc(&config, 1, &ctx) != ASTCENC_SUCCESS)
+        return false;
+    out.assign(size_t(w) * h, 0);
+    void* slice = out.data();
+    astcenc_image image{w, h, 1, ASTCENC_TYPE_U8, &slice};
+    const bool ok = astcenc_decompress_image(ctx, blocks, size, &image, &kRgba, 0) == ASTCENC_SUCCESS;
+    astcenc_context_free(ctx);
+    return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -496,6 +437,7 @@ const char* block_format_name(BlockFormat fmt) {
     switch (fmt) {
     case BlockFormat::BC7: return "BC7";
     case BlockFormat::ASTC_4x4: return "ASTC 4x4";
+    case BlockFormat::ASTC_6x6: return "ASTC 6x6";
     case BlockFormat::BC3: return "BC3";
     case BlockFormat::None: break;
     }
@@ -548,11 +490,19 @@ void compress_rgba_blocks(BlockFormat fmt, const u32* rgba, u32 w, u32 h, std::v
         out.clear();
         return;
     }
-    const u32 bw = (w + 3) / 4;
-    const u32 bh = (h + 3) / 4;
+    const u32 side = block_side(fmt);
+    const u32 bw = (w + side - 1) / side;
+    const u32 bh = (h + side - 1) / side;
     out.resize(size_t(bw) * bh * 16);
+    const float quality = is_astc(fmt) ? quality_now() : 0.0f;
+    std::atomic<bool> failed{false};
 
     auto encode_rows = [&](u32 y0, u32 y1) {
+        if (y0 >= y1) return;
+        if (is_astc(fmt)) {
+            if (!encode_astc_rows(fmt, quality, rgba, w, h, y0, y1, out.data())) failed = true;
+            return;
+        }
         u32 tile[16];
         for (u32 by = y0; by < y1; ++by) {
             u8* row_out = out.data() + size_t(by) * bw * 16;
@@ -561,9 +511,8 @@ void compress_rgba_blocks(BlockFormat fmt, const u32* rgba, u32 w, u32 h, std::v
                 u8* dst = row_out + size_t(bx) * 16;
                 switch (fmt) {
                 case BlockFormat::BC7: encode_bc7_mode6_block(tile, dst); break;
-                case BlockFormat::ASTC_4x4: encode_astc_4x4_block(tile, dst); break;
                 case BlockFormat::BC3: encode_bc3_block(tile, dst); break;
-                case BlockFormat::None: break;
+                default: break;
                 }
             }
         }
@@ -585,6 +534,7 @@ void compress_rgba_blocks(BlockFormat fmt, const u32* rgba, u32 w, u32 h, std::v
     } else {
         encode_rows(0, bh);
     }
+    if (failed) LOG_WARN("ASTC: no %s encoder (out of memory?); a %ux%u texture left unencoded", block_format_name(fmt), w, h);
 }
 
 } // namespace gt3r::render

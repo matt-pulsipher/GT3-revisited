@@ -1,5 +1,6 @@
 #include "test_framework.h"
 
+#include "render/block_cache.h"
 #include "render/block_compress.h"
 #include "render/gpu_context.h"
 
@@ -55,62 +56,6 @@ bool decode_bc7_mode6(const u8 block[16], u32 out[16]) {
     return true;
 }
 
-// Independent spec-exact decoder for the ASTC 4x4 LDR modes we emit (Void-Extent, CEM 8 3-bit, CEM 12 2-bit).
-bool decode_astc_4x4(const u8 block[16], u32 out[16]) {
-    if (get_bits(block, 0, 9) == 0x1FCu) {
-        // Void-Extent 2D LDR
-        if (get_bits(block, 9, 1) != 0 || get_bits(block, 10, 2) != 3) return false;
-        const int r = int(get_bits(block, 64, 16) >> 8);
-        const int g = int(get_bits(block, 80, 16) >> 8);
-        const int b = int(get_bits(block, 96, 16) >> 8);
-        const int a = int(get_bits(block, 112, 16) >> 8);
-        const u32 c = pack_rgba(r, g, b, a);
-        for (int i = 0; i < 16; ++i) out[i] = c;
-        return true;
-    }
-    const u32 bm = get_bits(block, 0, 11);
-    const u32 parts = get_bits(block, 11, 2);
-    const u32 cem = get_bits(block, 13, 4);
-    if (parts != 0) return false;
-    auto get_rev = [&](int& rev_pos, int n) -> u32 {
-        u32 v = 0;
-        for (int b = 0; b < n; ++b) {
-            const int p = 127 - rev_pos++;
-            v |= u32((block[p >> 3] >> (p & 7)) & 1u) << b;
-        }
-        return v;
-    };
-    if (bm == 0x053u && cem == 8u) {
-        static constexpr int kW3[8] = {0, 9, 18, 27, 37, 46, 55, 64};
-        int e0[3] = {int(get_bits(block, 17, 8)), int(get_bits(block, 33, 8)), int(get_bits(block, 49, 8))};
-        int e1[3] = {int(get_bits(block, 25, 8)), int(get_bits(block, 41, 8)), int(get_bits(block, 57, 8))};
-        if (e0[0] + e0[1] + e0[2] > e1[0] + e1[1] + e1[2]) return false; // blue-contraction should never trigger
-        int rev = 0;
-        for (int i = 0; i < 16; ++i) {
-            const int w = kW3[get_rev(rev, 3)];
-            int ch[3];
-            for (int c = 0; c < 3; ++c) ch[c] = ((64 - w) * e0[c] + w * e1[c] + 32) >> 6;
-            out[i] = pack_rgba(ch[0], ch[1], ch[2], 255);
-        }
-        return true;
-    }
-    if (bm == 0x042u && cem == 12u) {
-        static constexpr int kW2[4] = {0, 21, 43, 64};
-        int e0[4] = {int(get_bits(block, 17, 8)), int(get_bits(block, 33, 8)), int(get_bits(block, 49, 8)), int(get_bits(block, 65, 8))};
-        int e1[4] = {int(get_bits(block, 25, 8)), int(get_bits(block, 41, 8)), int(get_bits(block, 57, 8)), int(get_bits(block, 73, 8))};
-        if (e0[0] + e0[1] + e0[2] > e1[0] + e1[1] + e1[2]) return false;
-        int rev = 0;
-        for (int i = 0; i < 16; ++i) {
-            const int w = kW2[get_rev(rev, 2)];
-            int ch[4];
-            for (int c = 0; c < 4; ++c) ch[c] = ((64 - w) * e0[c] + w * e1[c] + 32) >> 6;
-            out[i] = pack_rgba(ch[0], ch[1], ch[2], ch[3]);
-        }
-        return true;
-    }
-    return false;
-}
-
 // Independent spec-exact decoder for BC3 / DXT5.
 void decode_bc3(const u8 block[16], u32 out[16]) {
     const int a0 = block[0], a1 = block[1];
@@ -149,6 +94,27 @@ void decode_bc3(const u8 block[16], u32 out[16]) {
     }
 }
 
+// `fmt` blocks of a picture `blocks_x` x `blocks_y` blocks, decoded whole (the partial blocks' texels too): BC7 and
+// BC3 by the decoders above, ASTC by astcenc's own.
+std::vector<u32> decode_blocks(BlockFormat fmt, const std::vector<u8>& bytes, u32 blocks_x, u32 blocks_y) {
+    const u32 side = block_side(fmt), w = blocks_x * side, h = blocks_y * side;
+    std::vector<u32> out(size_t(w) * h);
+    if (is_astc(fmt)) {
+        CHECK(decompress_astc_blocks(fmt, bytes.data(), bytes.size(), w, h, out));
+        return out;
+    }
+    for (u32 by = 0; by < blocks_y; ++by)
+        for (u32 bx = 0; bx < blocks_x; ++bx) {
+            const u8* blk = bytes.data() + size_t(by * blocks_x + bx) * 16;
+            u32 tile[16];
+            if (fmt == BlockFormat::BC7) CHECK(decode_bc7_mode6(blk, tile));
+            else decode_bc3(blk, tile);
+            for (u32 ty = 0; ty < 4; ++ty)
+                for (u32 tx = 0; tx < 4; ++tx) out[size_t(by * 4 + ty) * w + bx * 4 + tx] = tile[ty * 4 + tx];
+        }
+    return out;
+}
+
 double image_psnr(const std::vector<u32>& a, const std::vector<u32>& b) {
     double sq = 0.0;
     for (size_t i = 0; i < a.size(); ++i) {
@@ -179,9 +145,16 @@ TEST(block_compress_round_trip_quality) {
         }
     }
 
-    encode_astc_4x4_block(solid, enc);
-    CHECK(decode_astc_4x4(enc, dec));
-    for (int i = 0; i < 16; ++i) CHECK(dec[i] == solid[i]); // Void-Extent is bit-exact
+    for (BlockFormat f : {BlockFormat::ASTC_4x4, BlockFormat::ASTC_6x6}) {
+        // (a constant block is a void-extent one: exact)
+        const std::vector<u32> flat(36, solid[0]);
+        std::vector<u8> bytes;
+        compress_rgba_blocks(f, flat.data(), 6, 6, bytes);
+        CHECK(bytes.size() == block_compressed_size(f, 6, 6));
+        std::vector<u32> back;
+        CHECK(decompress_astc_blocks(f, bytes.data(), bytes.size(), 6, 6, back));
+        for (u32 c : back) CHECK(c == solid[0]);
+    }
 
     // 2. Smooth 64x64 car-paint & decal gradient + alpha ramp
     constexpr u32 kW = 64, kH = 64;
@@ -200,29 +173,24 @@ TEST(block_compress_round_trip_quality) {
     auto test_img = [&](BlockFormat fmt, const std::vector<u32>& img, double min_psnr) {
         std::vector<u8> bytes;
         compress_rgba_blocks(fmt, img.data(), kW, kH, bytes);
-        CHECK(bytes.size() == block_compressed_size(kW, kH));
-        CHECK(bytes.size() == img.size()); // 4x smaller than RGBA8 (4 bytes/px -> 1 byte/px)
+        CHECK(bytes.size() == block_compressed_size(fmt, kW, kH));
+        if (block_side(fmt) == 4) CHECK(bytes.size() == img.size()); // 4x smaller than RGBA8 (4 bytes/px -> 1 byte/px)
+        const u32 side = block_side(fmt), bw = (kW + side - 1) / side, bh = (kH + side - 1) / side;
+        const std::vector<u32> padded = decode_blocks(fmt, bytes, bw, bh);
         std::vector<u32> recon(kW * kH);
-        const u32 bw = kW / 4, bh = kH / 4;
-        for (u32 by = 0; by < bh; ++by) {
-            for (u32 bx = 0; bx < bw; ++bx) {
-                const u8* blk = bytes.data() + size_t(by * bw + bx) * 16;
-                u32 tile[16];
-                if (fmt == BlockFormat::BC7) CHECK(decode_bc7_mode6(blk, tile));
-                else if (fmt == BlockFormat::ASTC_4x4) CHECK(decode_astc_4x4(blk, tile));
-                else decode_bc3(blk, tile);
-                for (u32 ty = 0; ty < 4; ++ty)
-                    for (u32 tx = 0; tx < 4; ++tx) recon[(by * 4 + ty) * kW + (bx * 4 + tx)] = tile[ty * 4 + tx];
-            }
-        }
+        for (u32 y = 0; y < kH; ++y)
+            for (u32 x = 0; x < kW; ++x) recon[y * kW + x] = padded[size_t(y) * bw * side + x];
         const double psnr = image_psnr(img, recon);
+        std::printf("  %s: %.1f dB\n", block_format_name(fmt), psnr);
         CHECK(psnr >= min_psnr);
     };
 
     test_img(BlockFormat::BC7, opaque_img, 41.5);
     test_img(BlockFormat::BC7, alpha_img, 41.5);
-    test_img(BlockFormat::ASTC_4x4, opaque_img, 41.5);
-    test_img(BlockFormat::ASTC_4x4, alpha_img, 41.0);
+    test_img(BlockFormat::ASTC_4x4, opaque_img, 44.5);
+    test_img(BlockFormat::ASTC_4x4, alpha_img, 43.0);
+    test_img(BlockFormat::ASTC_6x6, opaque_img, 38.5);
+    test_img(BlockFormat::ASTC_6x6, alpha_img, 37.5);
     test_img(BlockFormat::BC3, opaque_img, 39.0);
     test_img(BlockFormat::BC3, alpha_img, 39.0);
 
@@ -232,7 +200,8 @@ TEST(block_compress_round_trip_quality) {
         for (u32 x = 0; x < kW; ++x)
             linear_img[y * kW + x] = pack_rgba(int(x * 4), int(x * 3), int(255 - x * 3), 255);
     test_img(BlockFormat::BC7, linear_img, 50.0);
-    test_img(BlockFormat::ASTC_4x4, linear_img, 47.0);
+    test_img(BlockFormat::ASTC_4x4, linear_img, 60.0);
+    test_img(BlockFormat::ASTC_6x6, linear_img, 44.0);
     test_img(BlockFormat::BC3, linear_img, 42.0);
 
     // 3. Mip-tail dimensions (< 4x4)
@@ -242,10 +211,13 @@ TEST(block_compress_round_trip_quality) {
         compress_rgba_blocks(BlockFormat::BC7, tiny.data(), dim, dim, bytes);
         CHECK(bytes.size() == 16);
         CHECK(decode_bc7_mode6(bytes.data(), dec));
-        compress_rgba_blocks(BlockFormat::ASTC_4x4, tiny.data(), dim, dim, bytes);
-        CHECK(bytes.size() == 16);
-        CHECK(decode_astc_4x4(bytes.data(), dec));
-        CHECK(dec[0] == tiny[0]);
+        for (BlockFormat f : {BlockFormat::ASTC_4x4, BlockFormat::ASTC_6x6}) {
+            compress_rgba_blocks(f, tiny.data(), dim, dim, bytes);
+            CHECK(bytes.size() == 16);
+            std::vector<u32> back;
+            CHECK(decompress_astc_blocks(f, bytes.data(), bytes.size(), dim, dim, back));
+            CHECK(back[0] == tiny[0]);
+        }
     }
 }
 
@@ -253,21 +225,34 @@ TEST(block_compress_keeps_opaque_and_clear) {
     // The renderer compares alpha with exact values: an opaque block stays 255 and a clear one 0, whatever its colors.
     u32 seed = 1;
     const auto next = [&] { return seed = seed * 1664525u + 1013904223u, seed >> 8; };
-    for (int n = 0; n < 4000; ++n)
-        for (u32 alpha : {0u, 255u}) {
-            u32 block[16], dec[16];
+    constexpr int kBlocks = 4000;
+    for (u32 alpha : {0u, 255u}) {
+        // Blocks of 4x4 in a row (and the same texels as 6x6 blocks): one in four of a single color and three others.
+        std::vector<u32> row(size_t(kBlocks) * 16);
+        for (int n = 0; n < kBlocks; ++n) {
             const u32 base = next();
-            for (u32& c : block) c = ((n % 4 == 0 ? base : next()) & 0xFFFFFFu) | (alpha << 24);
-            u8 enc[16];
-            bool ok = true;
-            const auto same = [&] {
-                for (u32 c : dec) ok &= (c >> 24) == alpha;
-            };
-            encode_bc7_mode6_block(block, enc), ok &= decode_bc7_mode6(enc, dec), same();
-            encode_astc_4x4_block(block, enc), ok &= decode_astc_4x4(enc, dec), same();
-            encode_bc3_block(block, enc), decode_bc3(enc, dec), same();
-            CHECK(ok);
+            for (u32 y = 0; y < 4; ++y)
+                for (u32 x = 0; x < 4; ++x) row[size_t(y) * kBlocks * 4 + n * 4 + x] = ((n % 4 == 0 ? base : next()) & 0xFFFFFFu) | (alpha << 24);
         }
+        bool ok = true;
+        for (int n = 0; n < kBlocks; ++n) {
+            u32 block[16], dec[16];
+            for (u32 i = 0; i < 16; ++i) block[i] = row[size_t(i / 4) * kBlocks * 4 + n * 4 + i % 4];
+            u8 enc[16];
+            encode_bc7_mode6_block(block, enc), ok &= decode_bc7_mode6(enc, dec);
+            for (u32 c : dec) ok &= (c >> 24) == alpha;
+            encode_bc3_block(block, enc), decode_bc3(enc, dec);
+            for (u32 c : dec) ok &= (c >> 24) == alpha;
+        }
+        for (BlockFormat f : {BlockFormat::ASTC_4x4, BlockFormat::ASTC_6x6}) {
+            std::vector<u8> bytes;
+            std::vector<u32> back;
+            compress_rgba_blocks(f, row.data(), kBlocks * 4, 4, bytes);
+            ok &= decompress_astc_blocks(f, bytes.data(), bytes.size(), kBlocks * 4, 4, back);
+            for (u32 c : back) ok &= (c >> 24) == alpha;
+        }
+        CHECK(ok);
+    }
     const u32 solid[3] = {0xFF000000u, 0xFFFFFFFFu, 0xFF123456u}, cut[3] = {0xFF000000u, 0xFEFFFFFFu, 0xFF123456u};
     CHECK(opaque_texels(solid, 3));
     CHECK(!opaque_texels(cut, 3));
@@ -279,24 +264,25 @@ TEST(block_compress_gpu_check) {
     CHECK(opaque_texels(levels[0].data(), levels[0].size()));
     for (u32 side = kCheckSide; side > 1; side /= 2) levels.push_back(half_size(levels.back().data(), side, side));
     enum class Fault { None, Shifted, Swapped, Level, Black, Alpha };
-    for (BlockFormat f : {BlockFormat::BC7, BlockFormat::ASTC_4x4, BlockFormat::BC3})
+    for (BlockFormat f : {BlockFormat::BC7, BlockFormat::ASTC_4x4, BlockFormat::BC3, BlockFormat::ASTC_6x6}) {
+        const u32 bs = block_side(f);
+        std::vector<std::vector<u32>> decoded; // each level's blocks, decoded whole
+        for (size_t l = 0; l < levels.size(); ++l) {
+            const u32 side = kCheckSide >> l, blocks = (side + bs - 1) / bs;
+            std::vector<u8> bytes;
+            compress_rgba_blocks(f, levels[l].data(), side, side, bytes);
+            decoded.push_back(decode_blocks(f, bytes, blocks, blocks));
+        }
         for (Fault fault : {Fault::None, Fault::Shifted, Fault::Swapped, Fault::Level, Fault::Black, Fault::Alpha}) {
             std::vector<u32> drawn;
             for (size_t l = 0; l < levels.size(); ++l) {
-                const u32 side = kCheckSide >> l, blocks = (side + 3) / 4;
-                std::vector<u8> bytes;
-                compress_rgba_blocks(f, levels[l].data(), side, side, bytes);
+                const u32 side = kCheckSide >> l, blocks = (side + bs - 1) / bs;
                 for (u32 y = 0; y < kCheckTile; ++y)
                     for (u32 x = 0; x < kCheckTile; ++x) {
                         const u32 tx = check_texel(x, side), ty = check_texel(y, side);
                         // (Shifted: one level's blocks read from a row further on)
-                        const u32 by = fault == Fault::Shifted && l == 2 ? (ty / 4 + 1) % blocks : ty / 4;
-                        const u8* block = bytes.data() + size_t(by * blocks + tx / 4) * 16;
-                        u32 dec[16];
-                        if (f == BlockFormat::BC7) CHECK(decode_bc7_mode6(block, dec));
-                        else if (f == BlockFormat::ASTC_4x4) CHECK(decode_astc_4x4(block, dec));
-                        else decode_bc3(block, dec);
-                        u32 c = dec[(ty % 4) * 4 + tx % 4];
+                        const u32 by = fault == Fault::Shifted && l == 2 ? (ty / bs + 1) % blocks : ty / bs;
+                        u32 c = decoded[l][size_t(by * bs + ty % bs) * blocks * bs + tx];
                         if (fault == Fault::Swapped) c = (c & 0xFF00FF00u) | (c & 0xFF) << 16 | (c >> 16 & 0xFF);
                         if (fault == Fault::Level && l == 8) c = levels[0][0];
                         if (fault == Fault::Black && l == 9) c = 0xFF000000u;
@@ -308,5 +294,36 @@ TEST(block_compress_gpu_check) {
             CHECK(r.ok == (fault == Fault::None));
             if (fault == Fault::None) std::printf("  %s: off by %d at most (level %d)\n", block_format_name(f), r.worst, r.worst_level);
         }
+    }
     CHECK(!check_drawn({}, levels).ok);
+}
+
+TEST(block_compress_disk_cache) {
+    // A texture's encoded levels kept on disk come back the same; another size, format or encoder tag is not found.
+    const std::string dir = test::temp_dir("block_cache").string() + "/";
+    set_block_cache_dir(dir);
+    std::vector<u32> picture(size_t(20) * 12);
+    for (size_t i = 0; i < picture.size(); ++i) picture[i] = 0xFF000000u | u32(i * 2654435761u >> 8);
+    const std::array<u64, 2> hash{0x1234, 0x5678};
+    std::vector<std::vector<u8>> levels, back;
+    for (u32 w = 20, h = 12;; w = std::max(1u, w / 2), h = std::max(1u, h / 2)) {
+        levels.emplace_back();
+        compress_rgba_blocks(BlockFormat::ASTC_6x6, picture.data(), w, h, levels.back()); // (the texels do not matter here)
+        if (w == 1 && h == 1) break;
+    }
+    CHECK(!load_cached_blocks(BlockFormat::ASTC_6x6, 20, 12, hash, back));
+    store_cached_blocks(BlockFormat::ASTC_6x6, 20, 12, hash, levels);
+    CHECK(load_cached_blocks(BlockFormat::ASTC_6x6, 20, 12, hash, back) && back == levels);
+    CHECK(!load_cached_blocks(BlockFormat::ASTC_4x4, 20, 12, hash, back));
+    CHECK(!load_cached_blocks(BlockFormat::ASTC_6x6, 12, 20, hash, back));
+    const float quality = astc_quality();
+    set_astc_quality(quality + 10.0f);
+    CHECK(!load_cached_blocks(BlockFormat::ASTC_6x6, 20, 12, hash, back));
+    set_astc_quality(quality);
+    levels.pop_back(); // (a level short: not kept)
+    const std::array<u64, 2> other{1, 2};
+    store_cached_blocks(BlockFormat::ASTC_6x6, 20, 12, other, levels);
+    CHECK(!load_cached_blocks(BlockFormat::ASTC_6x6, 20, 12, other, back));
+    set_block_cache_dir("");
+    CHECK(!load_cached_blocks(BlockFormat::ASTC_6x6, 20, 12, hash, back));
 }

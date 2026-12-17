@@ -254,6 +254,7 @@ bool App::init(int argc, char** argv) {
     const std::string cache = platform::cache_dir(data_dir_);
     if (cache != data_dir_) SDL_CreateDirectory(cache.c_str());
     gpu_opts.pipeline_cache = cache + "vulkan_pipelines.cache";
+    gpu_opts.texture_cache = cache + "texture_cache/"; // ([video] texture_compression's ASTC textures)
     { // HDR output ([video] hdr, at the start)
         const render::HdrSettings hdr = render::hdr_settings(config_);
         gpu_opts.hdr_output = hdr.mode, gpu_opts.hdr_peak_nits = hdr.peak_nits, gpu_opts.hdr_ui_nits = hdr.ui_nits;
