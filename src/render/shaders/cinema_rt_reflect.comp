@@ -32,6 +32,7 @@ const uint kRtTriUnlitCourse = 1u << 7;
 const uint kRtInstIsCar      = 1u << 0;
 const uint kRtInstReflect    = 1u << 3;
 const uint kRtInstHideGlass  = 1u << 4;
+const uint kRtInstIdentity    = 1u << 5;
 const uint kInvalidRoot      = 0xFFFFFFFFu;
 const int  kMaxRtLights      = 16;
 
@@ -169,20 +170,27 @@ HitInfo trace_closest(vec3 orig, vec3 dir, float t_min, float t_max) {
                 if ((meta.z & kRtInstReflect) == 0u) continue;
                 bool hide_glass = (meta.z & kRtInstHideGlass) != 0u;
 
-                mat4 im = tlas_insts[inst_i].inv_model;
-                vec3 lo = (im * vec4(orig, 1.0)).xyz;
-                vec3 ld = mat3(im) * dir;
-                vec3 linv = safe_inv(ld);
-                vec3 lneg = -lo * linv;
+                // A course instance (identity transform): the ray as it is, and its BLAS root is the TLAS leaf's box
+                // just entered (one instance a leaf), so that test is left out.
+                bool ident = (meta.z & kRtInstIdentity) != 0u;
+                vec3 lo = orig, ld = dir, linv = inv_d, lneg = neg_o_inv;
+                if (!ident) {
+                    mat4 im = tlas_insts[inst_i].inv_model;
+                    lo = (im * vec4(orig, 1.0)).xyz;
+                    ld = mat3(im) * dir;
+                    linv = safe_inv(ld);
+                    lneg = -lo * linv;
+                }
                 uint nb = meta.x;
                 uint tb = meta.y;
 
                 float bt;
-                if (!hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz, blas_nodes[nb].bmax_cnt.xyz, t_min, best.t, bt)) {
+                if (!ident && !hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz, blas_nodes[nb].bmax_cnt.xyz, t_min, best.t, bt)) {
                     continue;
                 }
 
                 uint bstack[24];
+                float bstack_t[24]; // the far child's entry distance
                 int bsp = 0;
                 uint bcur = 0u;
                 for (;;) {
@@ -203,6 +211,7 @@ HitInfo trace_closest(vec3 orig, vec3 dir, float t_min, float t_max) {
                                 best.tri_idx = tri_i;
                             }
                         }
+                        while (bsp > 0 && bstack_t[bsp - 1] > best.t) --bsp; // (nothing nearer in those)
                         if (bsp == 0) break;
                         bcur = bstack[--bsp];
                     } else {
@@ -214,11 +223,12 @@ HitInfo trace_closest(vec3 orig, vec3 dir, float t_min, float t_max) {
                         if (h0 && h1) {
                             uint near_c = (t0 < t1) ? c0 : c1;
                             uint far_c  = (t0 < t1) ? c1 : c0;
-                            if (bsp < 24) bstack[bsp++] = far_c;
+                            if (bsp < 24) { bstack[bsp] = far_c; bstack_t[bsp] = max(t0, t1); ++bsp; }
                             bcur = near_c;
                         } else if (h0) { bcur = c0; }
                         else if (h1) { bcur = c1; }
                         else {
+                            while (bsp > 0 && bstack_t[bsp - 1] > best.t) --bsp;
                             if (bsp == 0) break;
                             bcur = bstack[--bsp];
                         }
@@ -279,15 +289,21 @@ bool trace_car_shadow(vec3 orig, vec3 dir, float t_min, float t_max, uint car_ro
                 uint inst_i = tfirst + ii;
                 uvec4 meta = tlas_insts[inst_i].meta;
                 bool hide_glass = (meta.z & kRtInstHideGlass) != 0u;
-                mat4 im = tlas_insts[inst_i].inv_model;
-                vec3 lo = (im * vec4(orig, 1.0)).xyz;
-                vec3 ld = mat3(im) * dir;
-                vec3 linv = safe_inv(ld);
-                vec3 lneg = -lo * linv;
+                // A course instance (identity transform): the ray as it is, and its BLAS root is the TLAS leaf's box
+                // just entered (one instance a leaf), so that test is left out.
+                bool ident = (meta.z & kRtInstIdentity) != 0u;
+                vec3 lo = orig, ld = dir, linv = inv_d, lneg = neg_o_inv;
+                if (!ident) {
+                    mat4 im = tlas_insts[inst_i].inv_model;
+                    lo = (im * vec4(orig, 1.0)).xyz;
+                    ld = mat3(im) * dir;
+                    linv = safe_inv(ld);
+                    lneg = -lo * linv;
+                }
                 uint nb = meta.x;
                 uint tb = meta.y;
                 float bt;
-                if (!hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz,
+                if (!ident && !hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz,
                                   blas_nodes[nb].bmax_cnt.xyz, t_min, t_max, bt)) {
                     continue;
                 }

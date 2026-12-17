@@ -27,6 +27,7 @@ struct RtInstance {
 
 const uint kRtTriGlass        = 1u << 2;
 const uint kRtInstHideGlass   = 1u << 4;
+const uint kRtInstIdentity    = 1u << 5;
 const uint kInvalidRoot       = 0xFFFFFFFFu;
 const int  kMaxLights         = 48;
 
@@ -120,16 +121,22 @@ bool trace_shadow(vec3 orig, vec3 dir, float t_min, float t_max, uint root_node,
                 uint inst_i = tfirst + ii;
                 uvec4 meta = tlas_insts[inst_i].meta;
                 bool hide_glass = (meta.z & kRtInstHideGlass) != 0u;
-                mat4 im = tlas_insts[inst_i].inv_model;
-                vec3 lo = (im * vec4(orig, 1.0)).xyz;
-                vec3 ld = mat3(im) * dir;
-                vec3 linv = safe_inv(ld);
-                vec3 lneg = -lo * linv;
+                // A course instance (identity transform): the ray as it is, and its BLAS root is the TLAS leaf's box
+                // just entered (one instance a leaf), so that test is left out.
+                bool ident = (meta.z & kRtInstIdentity) != 0u;
+                vec3 lo = orig, ld = dir, linv = inv_d, lneg = neg_o_inv;
+                if (!ident) {
+                    mat4 im = tlas_insts[inst_i].inv_model;
+                    lo = (im * vec4(orig, 1.0)).xyz;
+                    ld = mat3(im) * dir;
+                    linv = safe_inv(ld);
+                    lneg = -lo * linv;
+                }
                 uint nb = meta.x;
                 uint tb = meta.y;
 
                 float bt;
-                if (!hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz, blas_nodes[nb].bmax_cnt.xyz, t_min, t_max, bt)) {
+                if (!ident && !hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz, blas_nodes[nb].bmax_cnt.xyz, t_min, t_max, bt)) {
                     continue;
                 }
 

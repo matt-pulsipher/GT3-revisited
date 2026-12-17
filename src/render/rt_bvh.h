@@ -42,6 +42,7 @@ enum RtInstFlags : uint32_t {
     kRtInstShadowLight = 1u << 2, // casts dynamic headlight / point-light shadow (cars + course)
     kRtInstReflect     = 1u << 3, // visible in reflections and 1-bounce GI
     kRtInstHideGlass   = 1u << 4, // omit kRtTriGlass triangles (in-car cockpit body)
+    kRtInstIdentity    = 1u << 5, // identity transform (course): rays are traced as they are, no root test
 };
 
 // Lightweight spotlight cone descriptor passed into RtScene::update for lossless shadow-caster pruning.

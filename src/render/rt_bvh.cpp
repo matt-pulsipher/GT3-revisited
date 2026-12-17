@@ -306,7 +306,9 @@ uint32_t append_sub_tlas(const std::vector<RtGpuInstance>& sub_insts, const std:
     const uint32_t n = uint32_t(sub_insts.size());
     if (n == 0 || sub_bounds.size() != n) return ~0u;
 
-    std::vector<BuildPrim> prims(n);
+    // (Rebuilt every frame: the scratch keeps its memory from one to the next.)
+    static thread_local std::vector<BuildPrim> prims;
+    prims.resize(n);
     for (uint32_t i = 0; i < n; ++i) {
         prims[i].bounds = sub_bounds[i];
         prims[i].centroid = sub_bounds[i].centroid();
@@ -667,7 +669,8 @@ void build_rt_tlas(std::vector<RtGpuInstance>& instances, const std::vector<RtAa
     const uint32_t n = uint32_t(instances.size());
     if (n == 0 || inst_bounds.size() != n) return;
 
-    std::vector<BuildPrim> prims(n);
+    static thread_local std::vector<BuildPrim> prims; // (every frame: kept from one to the next)
+    prims.resize(n);
     for (uint32_t i = 0; i < n; ++i) {
         prims[i].bounds = inst_bounds[i];
         prims[i].centroid = inst_bounds[i].centroid();
@@ -678,7 +681,8 @@ void build_rt_tlas(std::vector<RtGpuInstance>& instances, const std::vector<RtAa
     out_nodes.emplace_back();
     build_bvh_recursive(out_nodes, 0, 0, prims, 0, n, 0, kMaxLeafInsts, 0.12f, 0);
 
-    std::vector<RtGpuInstance> reordered(n);
+    static thread_local std::vector<RtGpuInstance> reordered;
+    reordered.resize(n);
     for (uint32_t i = 0; i < n; ++i) {
         reordered[i] = instances[prims[i].index];
     }
@@ -1028,7 +1032,7 @@ bool RtScene::update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items,
         const bool is_ident = is_identity_mat4(item.transform);
         const uint32_t base_iflags = (is_car ? (kRtInstIsCar | kRtInstShadowSun | kRtInstShadowLight | kRtInstReflect)
                                              : kRtInstReflect) |
-                                     (item.hide_glass ? kRtInstHideGlass : 0u);
+                                     (item.hide_glass ? kRtInstHideGlass : 0u) | (is_ident ? kRtInstIdentity : 0u);
 
         const Mat4 inv_m = is_ident ? Mat4::identity() : affine_inverse(item.transform);
         const uint32_t cid = is_car ? next_car_id++ : 0u;
