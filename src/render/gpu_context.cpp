@@ -1,6 +1,7 @@
 #include "render/gpu_context.h"
 #include "render/cinema_pass.h"
 #include "render/dlss.h"
+#include "render/gpu_timing.h"
 #include "render/rt_hw.h"
 #include "base/texel_hash.h"
 
@@ -505,6 +506,7 @@ GpuContext::~GpuContext() {
         stop_cinema();
         SDL_WaitForGPUIdle(device_);
         dlss::shutdown(); // (Streamline's resources, before the device's)
+        gpu_timing::shutdown();
         release_pipelines();
         release_samplers();
         if (white_) SDL_ReleaseGPUTexture(device_, white_);
