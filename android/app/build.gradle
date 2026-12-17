@@ -112,6 +112,13 @@ android {
             if (keystore) signingConfig signingConfigs.release // otherwise an unsigned APK
         }
     }
+    // The native libraries extracted at install (nativeLibraryDir), not read from inside the APK: libadrenotools loads
+    // its hooks from that folder by path, for a custom Vulkan driver ([video] gpu_driver, src/render/vulkan_driver.h).
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
     lint {
         abortOnError false
     }

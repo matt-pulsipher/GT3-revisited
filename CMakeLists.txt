@@ -60,6 +60,9 @@ endif()
 if(ANDROID)
   target_link_libraries(gt3r_engine PUBLIC mediandk) # formats/mp4_writer.cpp (MediaCodec, MediaMuxer)
 endif()
+# Custom Vulkan drivers (render/vulkan_driver.h): libadrenotools on Android arm64, nothing elsewhere.
+include(cmake/AdrenoTools.cmake)
+gt3r_add_vulkan_driver_support(gt3r_engine)
 if(APPLE)
   target_link_libraries(gt3r_engine PUBLIC objc) # platform/mac_layer.cpp, mac_dialog.cpp, ios_files.cpp
 endif()

@@ -185,6 +185,9 @@ struct GpuOptions {
     // A file the Vulkan device keeps the pipelines it built in, for the next start (the Android
     // build's SDL: android/sdl-pipeline-cache.patch; other builds' SDL ignores it). Empty: none.
     std::string pipeline_cache;
+    // A custom Vulkan driver ([video] gpu_driver; render/vulkan_driver.h, Android arm64): the package it names (its zip's
+    // name without .zip, or its meta.json name) in the folder `gpu_driver_dir`. Empty or "system": the system's driver.
+    std::string gpu_driver, gpu_driver_dir;
     // A depth buffer with a stencil, for the car passes on the frame alpha (scene::kFrameAlpha:
     // their destination-alpha test). Not on OpenGL ES. Asked for only while the cars' reflections
     // are per pixel (render/car_reflections.h): D24S8 or D32S8 costs more than depth alone.
