@@ -3,6 +3,7 @@
 #include "base/log.h"
 #include "render/gpu_context.h"
 #include "render/gpu_model.h"
+#include "render/gpu_timing.h"
 #include "render/rt_bvh.h"
 #include "render/rt_hw.h"
 #include "render/view3d.h"
@@ -37,6 +38,12 @@
 #include "render/shaders/generated/cinema_taa_frag.h"
 #include "render/shaders/generated/cinema_dlss_mv_frag.h"
 #include "render/shaders/generated/cinema_taau_frag.h"
+#include "render/shaders/generated/cinema_taau_half_frag.h"
+#include "render/shaders/generated/cinema_rcas_half_frag.h"
+#include "render/shaders/generated/cinema_bloom_down_half_frag.h"
+#include "render/shaders/generated/cinema_bloom_up_half_frag.h"
+#include "render/shaders/generated/cinema_mblur_half_half_frag.h"
+#include "render/shaders/generated/cinema_mblur_comp_half_frag.h"
 #include "render/shaders/generated/cinema_rcas_frag.h"
 #include "render/shaders/generated/cinema_part_spawn_comp.h"
 #include "render/shaders/generated/cinema_part_step_comp.h"
@@ -587,14 +594,16 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     fs_half_hdr_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_half_hdr_frag), false, 1, 0);
     fs_dof_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_dof_frag), false, 4, 1);
     fs_mblur_tile_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_tile_frag), false, 1, 1);
-    fs_mblur_half_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_half_frag), false, 6, 1);
-    fs_mblur_comp_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_mblur_comp_frag), false, 3, 1);
+    // The passes at the picture's size in half precision where the GPU runs it faster (GpuContext::half_precision_passes).
+    const bool half = ctx.half_precision_passes();
+    fs_mblur_half_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_mblur_half_half_frag) : GT3R_SHADER_CODE(cinema_mblur_half_frag), false, 6, 1);
+    fs_mblur_comp_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_mblur_comp_half_frag) : GT3R_SHADER_CODE(cinema_mblur_comp_frag), false, 3, 1);
     fs_taa_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taa_frag), false, 4, 1);
     fs_dlss_mv_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_dlss_mv_frag), false, 2, 1);
-    fs_taau_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_taau_frag), false, 5, 1);
-    fs_rcas_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_rcas_frag), false, 1, 1);
-    fs_bloom_down_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_down_frag), false, 1, 1);
-    fs_bloom_up_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_bloom_up_frag), false, 2, 1);
+    fs_taau_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_taau_half_frag) : GT3R_SHADER_CODE(cinema_taau_frag), false, 5, 1);
+    fs_rcas_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_rcas_half_frag) : GT3R_SHADER_CODE(cinema_rcas_frag), false, 1, 1);
+    fs_bloom_down_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_bloom_down_half_frag) : GT3R_SHADER_CODE(cinema_bloom_down_frag), false, 1, 1);
+    fs_bloom_up_ = ctx.create_shader(half ? GT3R_SHADER_CODE(cinema_bloom_up_half_frag) : GT3R_SHADER_CODE(cinema_bloom_up_frag), false, 2, 1);
     fs_composite_ = ctx.create_shader(GT3R_SHADER_CODE(cinema_composite_frag), false, 6, 1);
 
     if (!vs_quad_ || !vs_aux_ || !fs_aux_ || !fs_aux_opaque_ || !fs_aux_glass_ || !vs_emissive_ || !fs_emissive_ ||
@@ -976,7 +985,9 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         pi.target_info.num_color_targets = 2;
         pipe_taa_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
         pi.fragment_shader = fs_taau_;
-        pipe_taau_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
+        // (Its half-precision build writes the history alone: encode_upscale.)
+        pipe_taau_ = ctx.half_precision_passes() ? make_quad_pipe(dev, vs_quad_, fs_taau_, kHdr, false)
+                                                 : SDL_CreateGPUGraphicsPipeline(dev, &pi);
     }
     if (fs_dlss_mv_) pipe_dlss_mv_ = make_quad_pipe(dev, vs_quad_, fs_dlss_mv_, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, false);
     pipe_bloom_down_ = make_quad_pipe(dev, vs_quad_, fs_bloom_down_, kHdrRgb);
@@ -1989,11 +2000,14 @@ bool CinemaPass::encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& i
     const int ihw = std::max(in.in_w / 2, 1), ihh = std::max(in.in_h / 2, 1);
     const Mat4 inv_view = inverse(in.view);
     const int next = 1 - taa_last_;
+    // On Arm GPUs (GpuContext::half_precision_passes) the rebuilt picture is written once, as the history (RGBA16F, which
+    // Mali does not compress), and the sharpening reads it there: a copy of 32 bits a pixel at the picture's size less.
+    const bool history_only = ctx_.half_precision_passes();
     SDL_GPUColorTargetInfo cts[2]{};
     cts[0].texture = spare, cts[1].texture = taa_hist_[next];
     for (SDL_GPUColorTargetInfo& ct : cts) ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_STORE;
     cts[0].cycle = true;
-    SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, cts, 2, nullptr);
+    SDL_GPURenderPass* p = history_only ? SDL_BeginGPURenderPass(cmd, &cts[1], 1, nullptr) : SDL_BeginGPURenderPass(cmd, cts, 2, nullptr);
     set_vp(p, in.out_w, in.out_h);
     SDL_BindGPUGraphicsPipeline(p, pipe_taau_);
     const SDL_GPUTextureSamplerBinding tbs[5]{{in.color, nearest_clamp_}, {taa_hist_[taa_last_], ctx_.sampler(true, true, true)},
@@ -2019,6 +2033,7 @@ bool CinemaPass::encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& i
     SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
     SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
     SDL_EndGPURenderPass(p);
+    gpu_timing::mark(cmd, "upscaling");
     taa_last_ = next, taa_valid_ = true;
     // This frame's half-size linear depth, for the next frame's disocclusion test.
     if (in.half_depth && taa_prev_depth_) {
@@ -2033,12 +2048,13 @@ bool CinemaPass::encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& i
     SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &rt, 1, nullptr);
     set_vp(rp, in.out_w, in.out_h);
     SDL_BindGPUGraphicsPipeline(rp, pipe_rcas_);
-    const SDL_GPUTextureSamplerBinding rtb{spare, nearest_clamp_};
+    const SDL_GPUTextureSamplerBinding rtb{history_only ? taa_hist_[next] : spare, nearest_clamp_};
     SDL_BindGPUFragmentSamplers(rp, 0, &rtb, 1);
     const float rcas[4] = {0.5f, 0.0f, 0.0f, 0.0f};
     SDL_PushGPUFragmentUniformData(cmd, 0, rcas, sizeof(rcas));
     SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
     SDL_EndGPURenderPass(rp);
+    gpu_timing::mark(cmd, "sharpening");
     return true;
 }
 
@@ -2132,8 +2148,10 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     const float mblur_car_cap_uv = mblur_amount * (ci.on_board ? 0.0032f : 0.0045f);
     const float p22_early = proj.at(2, 2);
     const float p23_early = proj.at(2, 3);
+    // (GT3R_GPU_TIMING=1, render/gpu_timing.h: the wait for this command buffer, then each pass.)
+    gpu_timing::mark(cmd, "cinema start");
     if (need_aux) {
-        if (!scene_gbuf) encode_aux(cmd, view, proj, eye, items, opt, use_prev_vp, prev_vp_);
+        if (!scene_gbuf) encode_aux(cmd, view, proj, eye, items, opt, use_prev_vp, prev_vp_), gpu_timing::mark(cmd, "gbuffer pass");
 
         // The half-resolution G-buffer in one pass: half_dn_, half_depth_ and the decoded velocity half_vel_. The
         // bilateral blurs, GTAO, shadow evaluation, SSGI, light culling and motion blur read these.
@@ -2168,6 +2186,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_PushGPUFragmentUniformData(cmd, 0, &hpu, sizeof(hpu));
             SDL_DrawGPUPrimitives(hp, 3, 1, 0, 0);
             SDL_EndGPURenderPass(hp);
+            gpu_timing::mark(cmd, "half gbuffer");
         }
     }
     const Mat4 prev_view_for_rt = prev_view_;
@@ -2193,6 +2212,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     float csm_inv_z[kCsmCount] = {1.0f / 149.0f, 1.0f / 279.0f};
     if (need_csm) {
         encode_csm(cmd, view, eye, sun_w, items, opt, csm_vp, csm_texel, csm_inv_z);
+        gpu_timing::mark(cmd, "car shadow maps");
     }
 
     const float tan_x = proj.at(0, 0) != 0.0f ? 1.0f / std::abs(proj.at(0, 0)) : 1.0f;
@@ -2284,6 +2304,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         SDL_DispatchGPUCompute(cp, ltw, lth, 1);
         SDL_EndGPUComputePass(cp);
         light_mask_b = light_mask_;
+        gpu_timing::mark(cmd, "light culling");
     }
 
     // Ray-tracing BVH update & compute passes (lazy-allocated; zero work when rt_mode == 0).
@@ -2521,6 +2542,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         }
     }
 
+    if (rt_active) gpu_timing::mark(cmd, "ray tracing");
     // Rasterized CSM car shadows fallback (when RT is off).
     if (!rt_active && do_shadows && sh_raw_ && sh_tmp_ && sh_blur_) {
         SDL_GPUColorTargetInfo ct{};
@@ -2566,6 +2588,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         run_bilat(pipe_bilat_ao_, sh_raw_, sh_tmp_, sh_step, 0.0f, 0.08f, 12.0f);
         run_bilat(pipe_bilat_ao_, sh_tmp_, sh_blur_, 0.0f, sh_step, 0.08f, 12.0f);
         shadow_tex = sh_blur_;
+        gpu_timing::mark(cmd, "car shadows");
     }
 
     // The deferred lighting pass: linear HDR into hdr_a_.
@@ -2680,11 +2703,13 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
         SDL_EndGPURenderPass(p);
+        gpu_timing::mark(cmd, "lighting");
     }
 
     // The cars' emissive light (lamps, brake rotors, exhaust flames), added to hdr_a_.
     if (do_tier3) {
         encode_emissive(cmd, hdr_a_, view, proj, eye, items, opt);
+        gpu_timing::mark(cmd, "emissive");
     }
 
     // Phase 4 (Full tier): half-res 2-spp stratified 1-bounce RTGI + RTAO with temporal accumulation,
@@ -2736,6 +2761,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         rt_hist_idx_ ^= 1;
         ++rt_frame_;
     }
+    if (do_rt_gi) gpu_timing::mark(cmd, "ray traced gi");
 
     // tier2's ambient occlusion: RTAO (Full tier) or half-resolution GTAO, then bilateral blur + smoke veil.
     SDL_GPUTexture* ao_tex = ctx_.white_texture();
@@ -2828,6 +2854,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_EndGPURenderPass(vp_pass);
         }
         ao_tex = ao_blur_;
+        gpu_timing::mark(cmd, "ambient occlusion");
     }
 
     // tier3's indirect light: 1-bounce RTGI (Full tier) or screen-space SSGI, bilaterally denoised.
@@ -2883,6 +2910,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         run_bilat(pipe_bilat_hdr_, gi_src, gi_tmp_, gi_step, 0.0f, 0.10f, 6.0f);
         run_bilat(pipe_bilat_hdr_, gi_tmp_, gi_blur_, 0.0f, gi_step, 0.10f, 6.0f);
         gi_tex = gi_blur_;
+        gpu_timing::mark(cmd, "ssgi");
     }
 
     SDL_GPUTexture* cur_hdr = hdr_a_;
@@ -3309,6 +3337,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         }
         spray_T_tex = spray_reveal_;
         } // end if (fluid_active_timer_ > 0.0f)
+        gpu_timing::mark(cmd, "spray");
     }
 
     // NVIDIA DLSS in the temporal anti-aliasing's place (CinemaOptions::dlss, render/dlss.h), its picture then cur_hdr.
@@ -3370,6 +3399,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         taa_last_ = next, taa_valid_ = true;
     }
 
+    gpu_timing::mark(cmd, "temporal aa");
     // tier2's depth of field: five passes at half resolution with a signed circle of confusion (CoC), each a mode of
     // cinema_dof.frag (size_info.w): 0 prefilter and CoC, 3 and 4 the near CoC's separable dilation, 1 the bokeh
     // gather with a slight color fringe, 2 the composite onto cur_hdr.
@@ -3492,6 +3522,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
         }
+        gpu_timing::mark(cmd, "depth of field");
     }
 
     // tier2's motion blur: the largest velocity per 16x16 tile (one pass over the half-resolution velocities), the
@@ -3531,6 +3562,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         };
         run_tile(hvel_b, mblur_tile_, ihw, ihh, tw, th, 0.0f);
         run_tile(mblur_tile_, mblur_neigh_, tw, th, tw, th, 2.0f);
+        gpu_timing::mark(cmd, "motion blur tiles");
 
         MblurUBO u{};
         u.params[0] = shutter_scale;
@@ -3562,6 +3594,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
+            gpu_timing::mark(cmd, "motion blur gather");
             // Its composite, blended onto the picture.
             SDL_GPUColorTargetInfo ct{};
             ct.texture = cur_hdr;
@@ -3579,6 +3612,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
         }
+        gpu_timing::mark(cmd, "motion blur composite");
     }
 
     // Bloom: up to kBloomMips (7) downsampled mips (stopping at about 18 lines), fireflies compressed in the log
@@ -3618,6 +3652,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_EndGPURenderPass(p);
         }
 
+        gpu_timing::mark(cmd, "bloom down");
         if (active_mips > 1) {
             // The scatter: tighter by day, wider at night.
             const float hdr_scatter = ci.night_course ? 0.86f : 0.68f;
@@ -3662,6 +3697,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         } else {
             bloom_tex = bloom_[0];
         }
+        gpu_timing::mark(cmd, "bloom up");
     }
 
     // Auto exposure: one 16x16 compute workgroup, no readback to the CPU. It blends the center-weighted metering of
@@ -3691,6 +3727,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         SDL_EndGPUComputePass(cp);
         autoexp_initialized_ = true;
         autoexp_bind = autoexp_tex_;
+        gpu_timing::mark(cmd, "auto exposure");
     }
 
     // The composite into dst_color: AO, SSGI, bloom and spray applied, then tone mapping (Rec.2020 and ICtCp). With an HDR
@@ -3737,6 +3774,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         };
         composite(dst_color, hdr_out);
         if (hdr_out && sdr_copy_) composite(sdr_copy_, false);
+        gpu_timing::mark(cmd, "composite");
     }
     return true;
 }

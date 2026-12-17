@@ -157,10 +157,86 @@ are skipped, and the 1-bounce GI traces one ray a pixel. Route 5 at night with r
 | `GT3R_ENV_CUBE_FACES=1` | The reflection cube drawn a face a pass |
 | `GT4R_CINEMA=<tiers><flags>` | Gran Turismo 4: tiers `1`..`4` or `all`, and `nobloom`, `notonemap`, `noadapt`, `nogtao`, `nomblur`, `nodof`, `nopbr`, `noshadows`, `nolights`, `novol`, `nossgi`, `noglare`, `nospray`, `rt0`..`rt3` (measuring what a pass costs) |
 | `GT4R_RT=off|shadows|standard|full` | Gran Turismo 4: the ray tracing mode |
+| `GT3R_GPU_TIMING=1`, `GT3R_GPU_TIMING_FRAMES=<n>` | The GPU's time in each pass, logged every n frames (300); see below |
 
 A first run after a build can differ from later ones while the Full passes' pipelines are still being built in the
 background (the race draws the Original picture until they are ready): compare pictures from frame 450 on, or from a
 second run.
+
+## The Full passes on a tile GPU (Adreno)
+
+### Measuring: `GT3R_GPU_TIMING=1` (`render/gpu_timing.h`)
+
+Vulkan timestamps are written between the scene's and CinemaPass's passes and read a few frames later; every
+`GT3R_GPU_TIMING_FRAMES` frames (300) the log has a line `GPU timing (ms, mean of N frames): before scene 0.01, scene
+2.30, ...; marked 12.40, frame to frame 12.41`. A label's time is the GPU's from the mark before it to its own (several
+marks of one label in a frame add up), so "before env cube" is what lies between the end of one view and the next
+frame's reflection cube: the 2D renderer, the HUD, the presentation and any time the GPU waits for work. It is built
+where SDL is built from source with `sdl-gt3r-vulkan-interop.patch`: `GT3R_VULKAN_EXT` and `GT3R_DLSS` builds, and the
+Android builds (on a phone or tablet, `args.txt` in the data folder with the two lines `--env` and `GT3R_GPU_TIMING=1`).
+Elsewhere, and with the variable unset, the calls return at once and nothing changes in the picture (checked pixel for
+pixel on the PC, Original and Full, Tsukuba and Special Stage Route 5).
+
+On a tile GPU a timestamp after a render pass waits for its tiles to be written out, so a pass's time includes its
+binning and its stores. The GPU's clock follows its load: in the measurements below the frames were paced by the CPU
+and the presentation (the GPU busy 55 to 65% at 500 to 700 MHz of 1200), so passes are compared within one run, or
+as a share of passes a change does not touch, never in milliseconds between runs.
+
+### Profile (December 17)
+
+OnePlus Pad 4 (Adreno 840, Mesa Turnip, Arch Linux chroot), a 2412 x 1080 window like the OnePlus 10T's, 3D at 83%
+(2002 x 896, the phones' automatic scale), MSAA 2x (the phones' default), 6 cars, chase view, frames 1200 to 1500,
+milliseconds at the clock of that run:
+
+| Pass | Tsukuba, upscaling performance | Route 5 (night), upscaling performance | Tsukuba, native |
+|---|---|---|---|
+| Scene (the game's own picture, MSAA) | 2.30 | 1.80 | 2.71 |
+| G-buffer pass (encode_aux) | 0.29 | 0.37 | 0.88 |
+| Half-size G-buffer | 0.10 | 0.13 | 0.33 |
+| Car shadow maps and shadows | 0.24 | - | 0.49 |
+| Light culling, lighting, emissive | 0.26 | 0.75 | 0.77 |
+| Ambient occlusion | 0.19 | 0.22 | 0.64 |
+| SSGI | 0.23 | 0.30 | 0.68 |
+| Upscaler (cinema_taau) / temporal AA | 1.50 | 1.53 | 1.14 |
+| Sharpening (cinema_rcas) | 0.36 | 0.41 | - |
+| Motion blur (tiles, gather, composite) | 0.70 | 0.92 | 0.77 |
+| Bloom (down, up) | 0.48 | 0.52 | 0.39 |
+| Auto exposure | 0.08 | 0.08 | 0.06 |
+| Composite and tone mapping | 1.00 | 0.96 | 0.80 |
+| Reflection cube | 0.12 | 0.16 | 0.10 |
+
+With upscaling the passes at the picture's size (upscaler, sharpening, motion blur, bloom, composite) are about 4 ms of
+the Full passes' 5.6 after the scene; the scene drawn at half size each way still takes about three quarters of the GPU
+cycles of the Original look's full-size scene (its geometry, not its pixels).
+
+### Tried on the Adreno 840 and dropped
+
+Each against the build before it in the same conditions, pictures compared pixel for pixel:
+
+- The upscaler writing its picture once (the history, which the sharpening then reads) instead of twice: 32 bits a pixel
+  less to memory at the picture's size, the same time (the pass is bound by its arithmetic and its 28 fetches a pixel,
+  not by memory), and the sharpening reads the picture before its R11G11B10 rounding, which changed pixels by up to 7
+  levels. Not kept.
+- The upscaler's nine depths in four gathers: 4% slower.
+- Half precision (`mediump`, SPIR-V RelaxedPrecision) on the bloom's and the motion blur's colour arithmetic: Turnip
+  gave the same picture bit for bit and the same time, so it does not narrow them; Qualcomm's own driver (the phones'
+  APKs) may. Not kept: unmeasurable here, and it would change the phones' picture unseen.
+- The composite's PQ encoding with one logarithm instead of two: within the noise (1.5% of the composite).
+
+### Multisampling and the G-buffer in the scene's pass
+
+The G-buffer in the scene's own pass (above) needs a single-sample scene, so with the phones' default MSAA 2x it never
+runs and the scene is drawn twice. With `msaa = 1` on Tsukuba (upscaling performance) the scene and the G-buffer took
+26% of the other Full passes' time against 33% with MSAA 2x, about 6% of the GPU's frame; the pictures (frame 1500, a
+car at speed) differ only along a few edges (mean 0.74 of 255) and look the same side by side, the upscaler's own
+anti-aliasing doing what the samples did. Not changed by default: the setting is global, and the menus' cars, which have
+no temporal anti-aliasing, would lose their multisampling with it.
+
+### Measuring on the tablet
+
+A first run in a new data folder builds its pipelines while the race draws, so its pictures differ: compare the second
+run of the same build in the same data folder. In the chroot an occasional `--shot` picture comes out scrambled (the
+read-back, not the frame); run it again.
 
 ## Work in progress
 

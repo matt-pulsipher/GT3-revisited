@@ -153,6 +153,18 @@ if(GT3R_VULKAN_EXT)
   set_source_files_properties(${_rt_hw_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_VULKAN_EXT=1
                               INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/src/video/khronos")
 endif()
+# The GPU's time per pass (render/gpu_timing.h, GT3R_GPU_TIMING=1) wherever SDL is built from source with
+# sdl-gt3r-vulkan-interop.patch: GT3R_VULKAN_EXT and GT3R_DLSS builds, and the Android builds (android/fetch-sdl.sh applies
+# it). Only that file sees the Vulkan headers.
+if((GT3R_VULKAN_EXT OR GT3R_DLSS OR ANDROID) AND DEFINED sdl3_SOURCE_DIR)
+  if(DEFINED GT3R_DIR)
+    set(_gpu_timing_cpp ${GT3R_DIR}/src/render/gpu_timing.cpp)
+  else()
+    get_filename_component(_gpu_timing_cpp ${CMAKE_CURRENT_LIST_DIR}/../src/render/gpu_timing.cpp ABSOLUTE)
+  endif()
+  set_source_files_properties(${_gpu_timing_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_GPU_TIMING=1
+                              INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/src/video/khronos")
+endif()
 if(GT3R_XR)
   # The OpenXR headers SDL builds against (it vendors them; they are not installed).
   if(NOT EXISTS ${sdl3_SOURCE_DIR}/include/SDL3/SDL_openxr.h OR

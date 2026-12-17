@@ -1,4 +1,13 @@
 #version 450
+#ifdef HALF
+// (HALF: the half-precision build, CinemaPass's on Arm GPUs (GpuContext::half_precision_passes): HP marks what is
+// worked out in mediump. Positions, texture coordinates and depths stay in full precision.)
+precision highp int;
+precision highp float;
+#define HP mediump
+#else
+#define HP
+#endif
 // Motion blur (tier2), the gather: at half the picture's size (one texel for each 2x2 pixels), 8 to 16 taps along
 // the largest velocity around the pixel (cinema_mblur_tile's neighbor max of 16x16 tiles), weighted by depth so near
 // and far objects blur over each other correctly. Out: rgb the blur, a its share, laid over the full-size picture by
@@ -9,7 +18,7 @@
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_blur;
 
-layout(set = 2, binding = 0) uniform sampler2D u_color;      // linear HDR scene color (RGBA16F)
+layout(set = 2, binding = 0) uniform HP sampler2D u_color;      // linear HDR scene color (RGBA16F)
 layout(set = 2, binding = 1) uniform sampler2D u_depth;      // full-res reversed-Z depth (center pixel)
 layout(set = 2, binding = 2) uniform sampler2D u_vm;         // full-res velocity, material class (center pixel)
 layout(set = 2, binding = 3) uniform sampler2D u_neigh;      // 1/16-res neighbor-max velocity (RG16F, nearest)
@@ -61,7 +70,7 @@ void main() {
     // their mean. (The scene's G-buffer may be smaller than the picture, after the temporal upscaling: read by place.)
     ivec2 vm_size = textureSize(u_vm, 0);
     ivec2 p00 = clamp(ivec2(v_uv * vec2(vm_size)), ivec2(0), vm_size - 1);
-    vec3 center = texture(u_color, v_uv).rgb;
+    HP vec3 center = texture(u_color, v_uv).rgb;
     if (u.params.z < 0.5) {
         o_blur = vec4(center, 0.0);
         return;
@@ -98,7 +107,7 @@ void main() {
     float jitter = ign(gl_FragCoord.xy);
     float ramp = max((dom_len / float(n_taps)) * 1.75, px_step * 2.5);
 
-    vec3 acc = center;
+    HP vec3 acc = center;
     float wsum = 1.0;
     for (int i = 0; i < n_taps; ++i) {
         float t = (float(i) + jitter) / float(n_taps) - 0.5;
