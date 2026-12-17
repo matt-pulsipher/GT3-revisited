@@ -606,19 +606,22 @@ TEST(course_layout_disc_new_course) {
     o.course = "trialmt";
     o.laps = 5;
     o.player.car = {"r34_gtr_v_99"};
+    o.config = 3; // (the race's AI drives the player's car too)
     cfg.exact = o;
     std::string err;
     auto field = race::RaceField::create(*track, *database(), cfg, &err);
     if (!field) std::printf("  %s\n", err.c_str());
     CHECK(field != nullptr);
     if (!field) return;
-    // Two minutes of racing (the player's car standing on the grid): every CPU car laps.
+    // Two minutes of racing: every car laps.
     int laps[5] = {};
     for (int f = 0; f < 120 * 60; ++f) {
         field->player().step(sim::ControlInputs{}, 1.0 / 60.0);
         for (int i = 0; i < 5; ++i) laps[i] = std::max(laps[i], field->opponent_lap_count(i));
     }
-    std::printf("  ring of %.0f m: CPU cars' lap counters after two minutes: %d %d %d %d %d\n", double(ring.length), laps[0], laps[1], laps[2],
-                laps[3], laps[4]);
+    const race::RaceField::LapInfo player = field->car_laps(-1);
+    std::printf("  ring of %.0f m: lap counters after two minutes: CPU cars %d %d %d %d %d, the player's car (driven by the AI) %d\n",
+                double(ring.length), laps[0], laps[1], laps[2], laps[3], laps[4], player.laps);
     for (int i = 0; i < 5; ++i) CHECK(laps[i] >= 3);
+    CHECK(player.laps >= 2);
 }

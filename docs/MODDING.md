@@ -1088,6 +1088,50 @@ course out, and are in the mod's errors.
 makes: a course file like the disc's, for `files/courses/US/<label>` (the INI then keeps only
 `name` and `surface`, plus `road = wet` under `[conditions]` for the wet tires).
 
+### Building a course's layout in Blender
+
+A course `.glb` (`gt3tool course-obj <iso> <course> <outdir> glb`) holds what the race reads of
+the course as objects to edit ([formats/gltf.md](formats/gltf.md) "Road" and "Layout"): the
+road's triangles (layer `road`, a mesh per segment, a material per surface) and its layout
+(layer `layout`). Import it with "Data > Mesh > Attributes" ticked in the glTF importer, so the
+points keep their numbers. A course of your own drivable layout, on another course's scenery:
+
+1. **Road.** Model the road as meshes named `segment 0`, `segment 1`, ... (about 30 m of road
+   each, in lap order), materials named for their surface (`surface tarmac`, `surface grass`,
+   `surface curb`, `surface tarmac pit` ...). Pieces that meet share their edge vertices exactly.
+   Delete the course's own road meshes: a road keeping none of its triangles is built as a new
+   road.
+2. **Walls.** A mesh `wall <n>` per wall: a loop of edges along the road's outer edge (a chain
+   is closed for you). The road must be on the wall's left as it runs; new walls are turned that
+   way for you.
+3. **Start grid.** Empties `grid 1` (the pole) to `grid 6` (or 8), on the road, each facing
+   along the lap with its +y axis (Blender's view; glTF's -z).
+4. **Checkpoints.** One mesh `checkpoints`: a line (two vertices, one edge) across the whole
+   drivable width every 10–20 m round the lap. They are put in lap order for you, starting at
+   the line nearest the pole ahead of it (the start line), and their track distances measured.
+   On a course you edit, new lines go between the ones beside them.
+5. **AI line.** A mesh `ai line 5` (the main racing line; `ai line 0` to `2` are the passing
+   and pit lane lines, which fall back to it when missing): its points in lap order joined by
+   edges, a few metres off the start line (a point on the line itself stops the CPU cars). A
+   point's `_GT3R_AI_RADIUS` attribute makes the stretch from it an arc of that radius (metres,
+   > 0 turning left); without it the stretch is straight. Headings and road segments are worked
+   out for you.
+6. **The rest from a recipe.** Export the file as `.glb` into your mod and name it as the base
+   or as the `road` part of a recipe; the sky, scenery, light and sounds come from a disc
+   course:
+
+   ```ini
+   [course]
+   name = My Ring
+   base = trialmt
+   [parts]
+   road = ring.glb
+   ```
+
+The scenery stays the base course's: the race draws its road, not yours (the road layer is what
+the cars drive on). The course map, the replay cameras, the sector split points and the AI
+drivers' settings stay the base's too ([formats/course.md](formats/course.md) "Layout rules").
+
 ## Adding events
 
 GT Mode events of your own: one or more races, each on a course of the disc with

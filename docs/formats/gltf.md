@@ -149,6 +149,7 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
   | `road_reflection` | 9 | the scenery mirrored below the road |
   | `road_reflection_mask` | 13 | where the reflection shows: texel alpha × vertex alpha |
   | `road` | 28 | nothing: the road surface's triangles, to retype (see "Road") |
+  | `layout` | 28, 31 | nothing: the walls, start grid, checkpoints and AI lines (see "Layout") |
 
 - Every primitive is kept, the passes drawn over other surfaces included: the road sheen
   (`sheen_` materials, `addByFrameAlpha`, lighting with `localViewer`), the environment passes,
@@ -248,6 +249,79 @@ Rebuilding every disc course from its own road this way gives its section byte f
 files, PAL 319, NTSC-J 80); rebuilt with every segment taken as reshaped, the ground query finds
 the same height, surface and segment at 1,571,184 points over each disc's courses (with and
 without the segment hint).
+
+### Layout
+
+The `layout` layer (`course::layout_glb_layer`, `src/formats/course/road_layout.h`) holds what
+the race reads of a course besides its road surface: the walls, the start grid and the
+checkpoints of the road block (slot 28), and the AI lines (slot 31). Each is an object a 3D
+program shows and edits (Blender keeps glTF lines as edges, and empties as empties); unlit
+colors only (walls red, checkpoints blue, AI lines green).
+
+| Object | glTF | Per point (float attributes) |
+|---|---|---|
+| `wall <n>` | a mesh of lines: one loop through the wall's points, in order | `_GT3R_WALL_POINT` (its index in the wall table), `_GT3R_WALL_FLAGS` (the tag's upper 16 bits) |
+| `grid <n>` | an empty per start grid place, 1 the pole: its place and heading the car's (it faces the empty's -z, Blender's +y); extras `gt3r` `x`, `y`, `z`, `yaw` exactly | |
+| `checkpoints` | a mesh of lines: one line across the road per checkpoint, its ends at the road's height | `_GT3R_CHECKPOINT` (its index), `_GT3R_END` (0 the record's first end, 1 its second), `_GT3R_DISTANCE` (its track distance) |
+| `ai line <n>` | a mesh of lines through line n's control points (n = 0 to 6; course.md "AI lines"), at the road's height | `_GT3R_AI_POINT` (its index), `_GT3R_AI_RADIUS` (the radius of the arc starting there in metres, > 0 turning left; 0 a straight) |
+
+Reading back (`course::layout_from_glb`, run by `gt3tool course-import` and course recipes after
+the road layer):
+
+- An object as it was exported gives its data back byte for byte. Points, lines and places keep
+  their records where they are (to the float's value) and carry their numbers; untouched
+  objects leave their section's bytes as they were (every course file of the US, PAL and NTSC-J
+  discs reads back identical).
+- **Walls.** Each mesh named `wall ...` (numbered ones in number order, then the rest by name)
+  gives a wall per chain or loop of its lines; a chain is closed into a loop (the game's walls
+  are loops). It starts at its lowest numbered point and runs toward the next number; without
+  numbers it starts at its first vertex in the file and runs with the road on its left (on the
+  side where more of its lines have road 1 m beside them; a wall with road on both sides, an
+  island, keeps the file's order). A point joining more than two lines is refused. Tags: the
+  first point's low 16 bits the count, the last's -count, the flags above. The wall grid is made
+  again on the triangle grid's breakpoints: each point in the cell holding it (clamped into the
+  grid), under its road segment: a point where it was keeps its own; any other the segment of
+  the road triangle nearest it (3D).
+- **Start grid.** The empties named `grid <n>` in number order make the grid's places: where an
+  empty is within a millimeter of its extras' place it takes them exactly, and its heading
+  within 1e-4 rad of the extras' yaw takes that. More places than the table has room for grow
+  it (16 bytes at a time) before the segment table. The race reads places 1 to 8 from the table
+  whatever its count, so a place taken away leaves the old one's bytes to a ninth car's reader.
+- **Checkpoints.** Each line of the mesh `checkpoints` is a checkpoint. Order: by
+  `_GT3R_CHECKPOINT`; lines without one go after the checkpoint whose stretch to the next passes
+  nearest their middle; with no line numbered, by `_GT3R_DISTANCE` when every line has one, else
+  a chain of nearest line middles from the line nearest the pole place ahead of it (the start
+  line), the first step the way the pole faces. A line where it was (by number, to the value of
+  its ends) keeps its record; any other gets the measured record: its ends turned so its normal
+  points against the direction of travel, the normal (-(z1 − z0), x1 − x0) / length and the
+  plane offset −(normal · first end). When any checkpoint changed, every distance is measured
+  again along the line middles (seen from above) from the first checkpoint that is where it
+  was with its distance (else the first with a distance, else the first at 0), around the ring
+  (a lap course) with the lap length its sum; every segment's checkpoint list is then made by
+  the rule of "Road" (the stretches over it with the one before and after).
+- **AI lines.** Mesh `ai line <n>` replaces line n (a missing mesh leaves the line present and
+  empty; the main racing line is line 5). Its points run as one chain or loop from the lowest
+  numbered point (else the first vertex in the file). A point where it was keeps its record; a
+  moved one its words but its place (1/4096 m), its road segment (the highest road triangle
+  under it, else the nearest) and the headings it changes; a new one: flags 0 or 1 (arc), its
+  radius from `_GT3R_AI_RADIUS`, its segment. Headings (the direction the line arrives at the
+  point, 4096 a turn): from a straight its direction; from an arc of a radius the file gives,
+  the shorter arc's end; from an arc whose radius the file leaves as it was, the start tangent
+  mirrored about the chord, and the radius made again so the arc leaves the point before along
+  its heading. A point's heading word keeps the 4096-step value nearest its old one.
+- **A new road.** A road layer keeping none of the course's own triangles is a new road (Road
+  above, `gtrw_build`): its segments, lists and triangle grid come from it alone, and walls the
+  file does not give keep their points with segments by the nearest-triangle rule.
+
+The rules made again from the objects alone (`LayoutFromGlbOptions::always_rebuilt`: numbers and
+extras ignored), on the US disc's 320 course files: walls identical on 296 files (the others
+have islands, whose direction the road does not show); wall points' segments 87.2% the disc's;
+the walls the collision step looks at for a box at every wall point and every 7th triangle
+centre the same at 97.6% of 1,271,648 probes; checkpoint normals bitwise 81.2% (the rest within
+a float's rounding), plane offsets within 1e-3 100%; distances within 10.6 m of the disc's (the
+rule's step is the middles' distance: 0.018 m from the disc's on average, 0.64 m at most);
+AI points' segments 90.4%, headings within 2 steps 93.9% (the same word 36.9%), arcs 94.9%;
+grid places within 3e-5 rad.
 
 ### Moving parts
 

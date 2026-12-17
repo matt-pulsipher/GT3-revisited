@@ -252,13 +252,43 @@ Offsets are relative to `GTRW`. Implemented in `road.h`.
   - 0x10: stripes across the road and some zones (hypothesis).
   - 0x04: only on L_testcourse1.
 - **Wall points** `{f32 x, y, z; u32 tag}` are concatenated polylines. The first point's tag holds the count in the low 16 bits, and the last point's tag holds `-count`. The game follows that -count back to the first point, so every polyline is a **closed loop** (all 284 lines on the 80 US courses). The upper 16 bits are point flags (the game reads the u16 at +0x0E). Bit 0 marks a corner vertex that is also tested against the car's edges (1,377 points). Bit 1 marks a sensor edge, starting at that point, that only records crossings; the game supports it but no US course uses it (0 of 154,682 points). There are 2–10 lines per course. They run along the outer edge of the road mesh (left edge, right edge, pit wall) with the drivable side on the **left** of the polyline direction in the world frame (checked for 102,473 one-sided edges against 45 the other way).
-- **Checkpoint**: `{f32 x0, z0, x1, z1, distance, dir_x, dir_z, f32 ?}`. A line across the whole drivable width (including run-off; trialmt: 52 m) at `distance` metres from the start line. `(dir_x, dir_z)` is a unit vector perpendicular to the line pointing **against** the direction of travel (checked on all courses). They are about 15 m apart and stored as a ring that starts anywhere (trialmt: 254, the first one at 1957.8 m). The last float increases with distance on most courses (trialmt: distance − 1663.6); meaning unknown. `Road::centre_line()` joins the midpoints in distance order; the track runtime moves each midpoint to the middle of the racing surface (TRACK.md). On circle and slalom licence courses checkpoints only cover part of the area.
+- **Checkpoint**: `{f32 x0, z0, x1, z1, distance, dir_x, dir_z, f32 offset}`. A line across the whole drivable width (including run-off; trialmt: 52 m) at `distance` metres from the start line. `(dir_x, dir_z)` is a unit vector perpendicular to the line pointing **against** the direction of travel (checked on all courses): (-(z1 − z0), x1 − x0) / length in single precision, bit for bit on 81.2% of the US disc's 19,119 checkpoints (the rest a rounding apart). The last float is the line's plane offset, −(dir · (x0, z0)) to 1e-3 on all of them: the race progress query's side test is dir_x x + dir_z z + offset. They are about 15 m apart and stored as a ring that starts anywhere (trialmt: 254, the first one at 1957.8 m). From one checkpoint to the next the distance grows by the distance between the two lines' middles seen from above (0.018 m apart on average, 0.64 m at most; with heights it fits worse). `Road::centre_line()` joins the midpoints in distance order; the track runtime moves each midpoint to the middle of the racing surface (TRACK.md). On circle and slalom licence courses checkpoints only cover part of the area.
 - **Start grid**: `{f32 x, y, z, yaw}`. The car's heading is `yaw + pi` (the game's accessor adds pi). With the car nose along -Z that gives forward = `(-sin h, 0, -cos h)`; this faces along the lap for every slot on all 80 US courses. y is 0 on most courses but carries real heights on some (smtsouth). Licence variants use only slot 0; the other slots are leftovers (one faces backwards in L_smtsouth1).
 - **Header +0x1C**: 0 in 26 courses, the lap length in some base files, other values in licence files (L_smtsouth1: 833.8 m with slot 0 at 3246.8 m on a 3290.6 m lap), so possibly the goal distance of a licence test ❓. **+0x20**: 1, or 0x101 on the circle and route5/route11 courses ❓.
 - **Grid A (+0x48): triangle lookup grid** (decoded, `Road::grid_index`). `u32 cells_off`, `s16 nx`, `s16 nz`, `f32 xs[nx]`, `f32 zs[nz]` (sorted breakpoints, uniform 8 m on every course), then at `cells_off` `(nx-1)·(nz-1)` u32 offsets, one per cell (index `zi·(nx-1)+xi`). Each points at groups `{u16 n, u16 segment, u16 triangle[n]}` ending with `n = 0`. Each cell lists every triangle whose bounds (seen from above) overlap it, the bounds clamped into the grid, with the groups in segment order and the triangles in their order (all 80 US courses, PAL and NTSC-J); a triangle wholly past the breakpoints is in no cell (two on r_route11, where the breakpoints stop 8 m short of the road). The breakpoints run from the road's lowest x and z rounded down to 8 m to the highest rounded up on 78 of 80 courses (r_route11 and super stop one step short). Grid B has the same breakpoints on every course. Points outside the breakpoint range have no road.
-- **Grid B (+0x4C)**: same layout, but the ids index the wall/obstacle points (+0x3C) (decoded, `Road::wall_grid`). Every point appears exactly once, in the cell that holds it (`bp[i] ≤ x < bp[i+1]`); groups in a cell have distinct, ascending segment ids, and ids in a group ascend (all 80 US courses). The collision step walks it for the wall segments near a car (physics §5.3: the box grown by 8 m, clamped into the grid, groups of the car's road segment and its neighbours).
+- **Grid B (+0x4C)**: same layout, but the ids index the wall/obstacle points (+0x3C) (decoded, `Road::wall_grid`). Every point appears exactly once, in the cell that holds it (`bp[i] ≤ x < bp[i+1]`); groups in a cell have distinct, ascending segment ids, and ids in a group ascend (all 80 US courses). The collision step walks it for the wall segments near a car (physics §5.3: the box grown by 8 m, clamped into the grid, groups of the car's road segment and its neighbours). A point's segment is the segment of the road triangle nearest it (3D) on 94.8% of the US disc's 154,682 points (the nearest road vertex's: 90.5%; one of the segments with a vertex at the nearest distance: 98.4%).
 - **Before the segment table**: the game reads a car's neighbour list for road segment −1 (a car off the road mesh) from the words just before the segment table: a u16 count at `segments_off − 0x2A` and ids from `segments_off − 0x28` (the end of the start grid table or padding). The count is 0 on most courses and in the thousands on others (`Road::before_segments`).
 - **Markers**: about 20 `(u16 kind 0/1/2, s16 -1/0/1, f32 distance)` records, distances increasing. Possibly corner/section marks ❓.
+- **Before the segment table** the block holds the header, the markers at 0x60, the start grid (right after the markers on
+  50 of 80 US files, 8 bytes later on the other 30), and zeros up to the segment table (0–48 bytes).
+
+### Layout rules (the course .glb's `layout` layer)
+
+What `course::layout_from_glb` makes when the walls, start grid, checkpoints or AI lines of a course .glb change
+(docs/formats/gltf.md "Layout"; `src/formats/course/road_layout.*`), with how far each rule gives the disc's data back when
+every object is made by the rules alone (US 320 files; PAL 319 and NTSC-J 80 the same within 0.3 points):
+
+| Data | Rule | Disc's data back |
+|---|---|---|
+| wall tags | first point: count, last: −count (low 16 bits), flags above | every wall made from its points: 296 of 320 files identical (the others hold islands) |
+| wall grid | the triangle grid's breakpoints; each point in its cell; groups by segment, points ascending; segment of the nearest road triangle | segments 87.2% (of all points); walls the collision step looks at: 97.6% of 1.27 M probes |
+| checkpoint record | normal and offset as above | normal bitwise 81.2%, offset 100% (1e-3) |
+| distances, lap length (+0x18) | middles' distances summed round the ring from an anchor | within 10.6 m over a lap |
+| segment checkpoint lists | the stretches over the segment with the one before and after ("Segment" above) | ⊇ the disc's 99.6% |
+| AI point segment | the highest road triangle under the point, else the nearest | 90.4% |
+| AI point heading | the direction the line arrives in (−atan2 in the section's frame; see "AI lines") | 36.9% exact, 93.9% within 2 of 4096 |
+| AI arc | `_GT3R_AI_RADIUS` → radius word and flags bit 0 | 94.9% (the rest carry other flag bits) |
+
+**What depends on the track distance.** When the checkpoints change, the distances change, and data keyed by them stays as
+the course had it: the markers (+0x20: sector split points and the data logger's marks), the replay cameras (slot 34:
+camera shots per distance range), the AI driver parameter sets (slots 37–40), and the HUD map (slot 33, a picture of the
+course outline with its own scale). The AI lines' own distances are not stored: the race works each point's out from the
+checkpoints at the start. A course of a new shape keeps the base course's of these (a recipe's base): the race runs, and
+the replay cameras and map show the base's; making them for a new course is not supported.
+
+**A point on the start line.** An AI line point exactly on the start line gets the race distance of the lap's end, after
+the line's last point: the line's distances are then out of order, and the AI's span search finds no span for most of the
+lap (CPU cars crawl). A line's points are best kept a few metres off the start line.
 
 ## AI lines (slot 31)
 
@@ -267,18 +297,28 @@ Offsets are relative to `GTRW`. Implemented in `road.h`.
 0x0C u32 line offsets[7]        0 = absent; may point at an empty list
 0x28 "build MM/DD/YY hh:mm:ss\n" (tool stamp, e.g. "build 04/14/01 05:34:42")
 line: u32 n, n × 40-byte control points
-  s32 flags     low byte 0/1, upper bytes small packed values
+  s32 flags     byte 0: 0 straight / 1 arc from here; byte 1: braking-distance adjustment (%); byte 2: corner speed
+                adjustment (km/h) (docs/specs/ai.md §2.2)
   s32 x, z      1/4096 m, sim frame (world_x = -x/4096)
   s32 0
   s32 segment   GTRW segment index
   s32 0
   s32 radius    1/4096 m: signed radius of the arc starting here (flags bit 0); 0 on straights
   s32 0, s32 0
-  s32 packed    low 16 bits: heading, 4096 = one turn (sim frame)
+  s32 packed    the heading, 4096 = one turn (sim frame), as a sign-extended s32 (all 14,401 US points)
 ```
 
+- The heading is the direction the line **arrives** at the point in: from the point before along a straight, or at the
+  end of the arc from it (the first point of a lap's line: from the last). In the world frame, heading = round(atan2(dx,
+  dz) × 4096 / 2π), within 2 steps on 93.9% of the US disc's 14,401 points (the values run from −2048 to 4095: the same
+  direction is sometimes stored 4096 higher).
+- A point's segment is the road segment under it on 90.4% (the ground query at the point).
+- Layout: the header (0x48 with the build stamp), then the present lines in order 0 to 6, each its count and points; the
+  size word (+0x00) is the length to there, and zeros follow to a multiple of 64 bytes (every course file of the three
+  discs; `course::write_ai_section`).
+
 - Words 3, 5, 7 and 8 are zero in every record of every course.
-- Lines 0–2 and 5 cover the whole lap and are near-identical variants of the racing line. Lines 3 and 4 cover part of a lap (pit lane?). Line 6 is optional.
+- Lines 0–2 and 5 cover the whole lap and are near-identical variants of the racing line. Lines 3 and 4 cover part of a lap. Line 6 is optional. Their roles in the race (docs/specs/ai.md §2.1): 0 and 1 the passing lines, 2 a lap through the pit lane, 3 the pit stop line, 4 the side map, 5 the main racing line, 6 a variant of it.
 - Points are sparse: 4–90 per lap, denser in corners. The line is a chain of **straights and circular arcs**: a point with flags bit 0 set starts an arc to the next point whose signed radius (in metres, > 0 turning left in the world frame) is the `radius` word; otherwise a straight follows. Of the two arcs of that radius joining the points, the one that continues the previous segment's direction is meant (hairpins on the slalom courses exceed 180°). `AiLine::sample_arcs()` rebuilds it: 100% of the samples lie on the road in trialmt, 99.6% over all 80 US courses, and driving it laps every lap course (78/78; the two 60 m circle tests have a 3-point line).
 - Line 0 is empty on some courses (several licence files, seattle, slalom80r, r_smtsouth); use the first non-empty of 0, 1, 2, 5, 6. The first and last point can be far apart (a long straight without points), so "closed" is better decided from coverage of the lap.
 - The second header word is the section's version. Every course has 8. Version 7 (one leftover file on Gran Turismo Concept discs, below) has no build stamp: the offsets are the same seven and the first line starts at 0x28. `AiLines::parse` reads both.
