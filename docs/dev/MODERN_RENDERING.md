@@ -27,6 +27,7 @@ picture is the game's own.
 | `tire_spray` | `original` | `volumetric`: GPU fluid spray, dust and snow (tier 4) |
 | `temporal_aa` | `on` | With `full` lighting: each frame drawn a fraction of a pixel aside (Halton 2, 3) and averaged with the frames before it along the motion vectors (`cinema_taa.frag`). Smooths the edges and the lit reflections, which MSAA cannot reach (the lighting reads one sample a pixel) |
 | `motion_blur` | `light` | `off`, `light` (0.4 of the full shutter and of the longest blur), `full`. With `full` lighting |
+| `upscaler` | `temporal` | `dlss` / `dlaa`: NVIDIA DLSS ([DLSS](DLSS.md)); `fsr`: AMD FSR 3.1 (below), in builds that have them |
 | `upscaling` | `off` | With `full` lighting and the temporal anti-aliasing: `quality` (67% each way), `balanced` (58%), `performance` (50%) on top of `render_scale`. The scene and the passes up to the anti-aliasing are drawn at that size; `cinema_taau.frag` rebuilds the picture at its own size from the frames before it, `cinema_rcas.frag` sharpens it, and the passes after it (depth of field, motion blur, bloom, exposure, composite) run at the full size. The model textures are sampled with a negative mip bias (log2 of the share, at most 2 levels); Metal ignores sampler LOD bias, so on macOS and iOS the textures stay at the usual detail |
 
 Gran Turismo 4 also has **Settings → Display → Picture quality**, which sets the rows below it together:
@@ -84,11 +85,78 @@ flicker. Cost: about 1.3 ms at 3840 x 2160.
 See the `upscaling` row above. The upscaler's input is `CinemaPass::UpscaleInput` (the jittered linear HDR colour, the
 depth, the motion vectors, the half-resolution depth, the input and output sizes, the jitter, a reset flag, the
 matrices, the exposure and the frame time) and `CinemaPass::encode_upscale` is the one place another upscaler (NVIDIA
-DLSS, [DLSS](DLSS.md)) replaces it. With it off the picture is the same as before, pixel for pixel. At quality the
+DLSS, [DLSS](DLSS.md); AMD FSR 3.1, below) replaces it. With it off the picture is the same as before, pixel for pixel. At quality the
 rebuilt 4K picture is 37 to 40 dB from the native one; signs, the distant road and kerbs come out sharper than native,
 car edges the same, small car details (plates, badges) a little softer. Known limits: very thin geometry (antennas)
 breaks up slightly, and the edges of a car ahead smear a little in its own spray (no reactive mask for particles yet).
 Not tested live: split screen and VR.
+
+### AMD FSR 3.1 (`render/fsr.cpp`, `GT3R_FSR` builds)
+
+`[video] upscaler = fsr` runs AMD FidelityFX Super Resolution 3.1 (FSR 3.1.4, the upscaler only: no frame generation)
+in the place of `cinema_taau.frag` / `cinema_taa.frag`, from the same input as NVIDIA DLSS ([DLSS](DLSS.md)): the jittered
+linear HDR colour, the depth (reversed Z) and the motion of `cinema_dlss_mv.frag`. `upscaling` picks AMD's ratios
+(`off`: native AA at the picture's size, `quality` 1/1.5, `balanced` 1/1.7, `performance` 1/2, `ultra_performance`
+1/3); the jitter sequence has AMD's length (8 x ratio², up to 72). FSR works out its own exposure, as DLSS does.
+
+- **Building.** `-DGT3R_FSR=ON` (Windows; off by default) fetches AMD's FidelityFX SDK 1.1.4 release (MIT, 450 MB,
+  mostly the samples' media; `-DFETCHCONTENT_SOURCE_DIR_FIDELITYFX=<dir>` takes one already unpacked: it needs
+  `PrebuiltSignedDLL/amd_fidelityfx_vk.dll`, `ffx-api/include` and `sdk/LICENSE.txt`). Only `fsr.cpp` sees the SDK's
+  headers. The build copies `amd_fidelityfx_vk.dll` and `amd_fidelityfx.license.txt` beside the game. SDL is built from
+  source with `sdl-gt3r-vulkan-interop.patch`, as for DLSS.
+- **How it runs.** The game opens AMD's signed DLL at run time (no import library: MinGW builds work) through the
+  SDK's C interface (`ffxCreateContext`, `ffxDispatch`), with SDL's `VkDevice` and `VkPhysicalDevice`; the context is
+  made at the first frame for the picture's size and made again when that changes. Each frame FSR records its compute
+  passes into SDL's command buffer between two passes, the textures leaving SDL's layouts and coming back through
+  SDL's own barriers. FSR's Vulkan backend takes the extensions the GPU *offers* for the ones the device was made with
+  and asks for `vkGetBufferMemoryRequirements2KHR` when VK_KHR_dedicated_allocation is offered; SDL's device has the
+  function only under its core name, so `fsr.cpp` hands FSR a lookup that falls back to it (without it, a crash at the
+  context's creation). For the same reason FSR picks its 16-bit shaders on GPUs that support `shaderFloat16`, which
+  SDL's device does not turn on; NVIDIA's driver runs them (not checked on AMD or Intel).
+- **Without it.** Another build, another renderer or the DLL missing: the Upscaler row does not offer AMD FSR (a
+  choice made before stays shown, and the game's own upscaler runs).
+- **Diagnostics.** `GT3R_FSR_TIMING=1`: FSR's GPU time (Vulkan timestamps), its mean logged every 240 frames.
+  `GT3R_FSR_SHARPNESS=<0..1>`: FSR's own sharpening (RCAS) after it (off otherwise). `GT3R_FSR_DEBUG=1`: the SDK's
+  parameter checks, in the log.
+
+Measured on the RTX 2000 Ada (70 W), Vulkan, 6 cars, Full without ray tracing, in a race at speed (frame 500 of
+`drive=auto, skip=900`), a window of the picture's size (`GT4R_WINDOW`), median frame interval, ms; in brackets the
+upscaler's own GPU time:
+
+| | Native (TAA) | temporal Q | FSR Q | DLSS Q | temporal P | FSR P | DLSS P |
+|---|---|---|---|---|---|---|---|
+| Route 5, 3840 x 2160 | 15.3 | 10.0 | 12.8 (5.0) | 15.0 (6.4) | 7.8 | 10.0 (3.7) | 16.0 (9.3) |
+| Tsukuba, 3840 x 2160 | 11.1 | 8.1 | 11.0 (5.1) | 13.4 (6.4) | 6.8 | 8.7 (3.5) | 14.8 (9.3) |
+| Route 5, 1920 x 1080 | 3.9 | 2.8 | 3.5 (1.2) | 4.2 (1.8) | 2.6 | 3.1 (1.0) | 4.3 (2.4) |
+| Tsukuba, 1920 x 1080 | 3.0 | 2.8 | 3.1 (1.2) | 3.7 (1.8) | 2.6 | 2.9 (0.9) | 4.0 (2.6) |
+
+The picture, against the native one and frame to frame (the 4K figures; 1080p the same way):
+
+- **Still** (the car held on the grid): FSR is the steadiest of all (pixels changing by more than 8 levels between two
+  frames: 0.7 % at Tsukuba, against 1.6 % for the game's upscaler at quality and 3.2 % natively) but the softest: small
+  writing on boards blurs (mean luma gradient 4.1 against 5.5 native and 5.8 for the game's upscaler, which sharpens
+  with RCAS). `GT3R_FSR_SHARPNESS=0.5` gets some of it back (4.5) at no visible cost in steadiness.
+- **In motion**: FSR's picture is the closest to the native one (PSNR 39.8 dB at Route 5 quality, the game's 37.4,
+  DLSS's 37.8) and its edges stay smooth at performance, where the game's upscaler leaves stair steps on the car's
+  roof and the cars ahead; it is softer on boards there too.
+- **Cost**: FSR's passes take 3.5 to 5 ms at 4K on this GPU, against about 1 ms for the game's upscaler, so FSR at a
+  given ratio is 2 to 3 ms slower; FSR performance costs what the game's quality does at Route 5 (10.0 ms).
+
+So AMD FSR is not faster than the game's upscaler at any setting here, and only trades sharpness for steadiness at
+an equal cost; it stays an option for players who prefer that look (and, on Radeon and Arc cards, the only vendor
+upscaler on offer), off by default and out of default builds. Not tested: AMD and Intel GPUs, split screen, VR,
+the photo mode's fixed-size renders (they keep the game's own path).
+
+**Android.** FSR 3.1 has no Android release; the DLL is Windows-only. Its Vulkan backend (`sdk/src/backends/vk`) and
+the upscaler (`sdk/src/components/fsr3upscaler`) are MIT sources that could be built with the NDK behind the same
+`fsr.h` (Android's SDL already carries the interop patch): about 50 MSVC-only calls to replace (`wcscpy_s`,
+`_countof`, `windows.h`), and the shader permutations generated by AMD's `FidelityFX_SC.exe` (Windows) at build time.
+FSR's GPU cost scales with the picture's pixels: 1.0 to 1.2 ms at 1080p on a 70 W desktop GPU is several times that on
+an Adreno, against one fragment pass for the game's upscaler, so it was not ported. Arm's Accuracy Super Resolution (MIT, derived from FSR 2, tuned for mobile GPUs) would be the one to try
+there.
+
+License: AMD FidelityFX SDK, Copyright (c) 2024 Advanced Micro Devices, Inc., MIT; its text ships beside the game as
+`amd_fidelityfx.license.txt`.
 
 ### Lights per depth slice (`cinema_lighting.frag`)
 
