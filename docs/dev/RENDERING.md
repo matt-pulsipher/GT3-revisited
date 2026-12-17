@@ -607,6 +607,11 @@ timing, the result file and the process; each game has its scene and its list of
   is cleared when a test ends). `GT3R_DEVICE_TEST=1` starts the test with the game, `GT3R_DEVICE_TEST_TARGET=<ms>`
   aims for another frame time (a fast computer then goes through the whole search). On an M1 Max (2560x1440) the copy
   takes about 2 s: the race loads in 0.4 s and the test samples for 1.4 s.
+- **What the player sees.** The row shows Running, Done or Failed. When a run ends, and when the row is pressed
+  after one, a results page lists the GPU, the frame time and what limits it (CPU or GPU), whether it holds 60 fps,
+  each Automatic setting chosen (a hand-set one marked as kept), the 3D resolution and dynamic resolution's lowest,
+  with Run again. The game's log gets a `Performance benchmark:` line with the same, or the values marked unsafe when
+  a run cannot finish.
 
 ## API summary
 
