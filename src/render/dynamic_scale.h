@@ -23,6 +23,8 @@
 // the CPU's). If the smaller picture is faster they count as the GPU's for the next minute, else the
 // size is put back.
 
+#include <algorithm>
+
 namespace gt3r::render {
 
 class DynamicScale {
@@ -37,12 +39,19 @@ public:
     float frame(double frame_ms, double present_ms);
     float scale() const { return scale_; }
     float max_scale() const { return max_; }
+    // The most it may use for now (render/thermal_governor.h: a phone that warms up), at or under
+    // max_scale(); 0 or above it: no limit. Lowers the scale at once when it is above; the steps up
+    // stop there. Kept by frame(), cleared by reset().
+    void set_limit(float limit);
+    float limit() const { return limit_; }
     double target_ms() const { return target_ms_; }
 
 private:
     double target_ms_ = 1000.0 / 60.0, refresh_ms_ = 1000.0 / 60.0;
     double late_ms_ = 0;                     // the last frame, when late: judged with the next
     float max_ = 1, scale_ = 1, before_probe_ = 1;
+    float limit_ = 0;                        // set_limit's (0: none)
+    float top() const { return limit_ > 0 ? std::min(max_, limit_) : max_; }
     double window_ms_ = 0, present_ms_ = 0;
     int frames_ = 0, missed_ = 0;            // this window's frames; those over a refresh late
     int good_windows_ = 0, probe_after_ = 5; // windows without a miss before a step up

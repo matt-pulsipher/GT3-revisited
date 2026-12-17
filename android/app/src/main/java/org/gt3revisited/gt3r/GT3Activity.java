@@ -59,22 +59,86 @@ public class GT3Activity extends SDLActivity {
     /**
      * The display's fastest refresh at its current size, asked for the window. Without a vote of its own, Android
      * holds a game at its default frame rate (60 on many phones whose screens run at 90 or 120 Hz). The game's own
-     * frame limit (limit_60fps) still applies on top.
+     * frame limit (limit_60fps) still applies on top, and its thermal governor may ask for a slower one
+     * (preferRefreshRate).
      */
     private void preferFastestMode() {
-        if (Build.VERSION.SDK_INT < 23 || getWindow() == null) return;
-        android.view.Display d = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+        applyRefreshRate(0);
+    }
+
+    private android.view.Display display() {
+        if (Build.VERSION.SDK_INT < 23 || getWindow() == null) return null;
+        return Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+    }
+
+    /** The display mode at its current size nearest {@code hz} (the slowest at or above it; 0: the fastest). */
+    private android.view.Display.Mode modeFor(android.view.Display d, float hz) {
+        android.view.Display.Mode now = d.getMode(), fastest = now, pick = null;
+        for (android.view.Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight()) continue;
+            if (m.getRefreshRate() > fastest.getRefreshRate()) fastest = m;
+            if (hz > 0 && m.getRefreshRate() >= hz - 0.5f && (pick == null || m.getRefreshRate() < pick.getRefreshRate())) pick = m;
+        }
+        return pick != null ? pick : fastest;
+    }
+
+    private void applyRefreshRate(float hz) {
+        android.view.Display d = display();
         if (d == null) return;
-        android.view.Display.Mode now = d.getMode(), best = now;
-        for (android.view.Display.Mode m : d.getSupportedModes())
-            if (m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight()
-                && m.getRefreshRate() > best.getRefreshRate())
-                best = m;
+        android.view.Display.Mode now = d.getMode(), best = modeFor(d, hz);
         android.view.WindowManager.LayoutParams p = getWindow().getAttributes();
+        if (p.preferredDisplayModeId == best.getModeId()) return;
         p.preferredDisplayModeId = best.getModeId();
         p.preferredRefreshRate = best.getRefreshRate();
         getWindow().setAttributes(p);
         Log.i("GT3R", "Display mode asked: " + best.getRefreshRate() + " Hz (" + now.getRefreshRate() + " Hz now)");
+    }
+
+    /**
+     * Called from native code (src/platform/thermal.cpp): the display's refresh rates at its current size, the fastest
+     * first; null before Android 6.
+     */
+    public float[] refreshRates() {
+        android.view.Display d = display();
+        if (d == null) return null;
+        android.view.Display.Mode now = d.getMode();
+        java.util.TreeSet<Float> rates = new java.util.TreeSet<>(java.util.Collections.reverseOrder());
+        for (android.view.Display.Mode m : d.getSupportedModes())
+            if (m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight())
+                rates.add(m.getRefreshRate());
+        float[] out = new float[rates.size()];
+        int i = 0;
+        for (Float r : rates) out[i++] = r;
+        return out;
+    }
+
+    /** Called from native code (src/platform/thermal.cpp): the display's refresh rate now; 0 when not known. */
+    public float currentRefreshRate() {
+        android.view.Display d = display();
+        return d != null ? d.getRefreshRate() : 0f;
+    }
+
+    /**
+     * Called from native code (src/platform/thermal.cpp, the thermal governor): the display mode nearest {@code hz} at
+     * its size (the slowest at or above it; 0: the fastest), asked for the window on the UI thread.
+     */
+    public void preferRefreshRate(final float hz) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                applyRefreshRate(hz);
+            }
+        });
+    }
+
+    /**
+     * Called from native code (src/platform/thermal.cpp): the game mode the player chose for the app in the system's
+     * game settings (Android 12+): 0 unsupported, 1 standard, 2 performance, 3 battery, 4 custom; 0 before Android 12.
+     */
+    public int gameMode() {
+        if (Build.VERSION.SDK_INT < 31) return 0;
+        android.app.GameManager gm = (android.app.GameManager) getSystemService(android.content.Context.GAME_SERVICE);
+        return gm != null ? gm.getGameMode() : 0;
     }
 
     @Override
