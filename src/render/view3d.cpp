@@ -4,6 +4,7 @@
 #include "base/log.h"
 #include "formats/png_writer.h"
 #include "platform/render_scale.h"
+#include "render/frame_gen.h"
 #include "render/guard_band.h"
 
 #include <algorithm>
@@ -781,8 +782,8 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         jitter_x = 2.0f * at[0] / float(pw), jitter_y = 2.0f * at[1] / float(ph);
     } else if (jittered) {
         // Over the scene's pixel, by more places the fewer the scene has (8 / share^2, up to 32: each pixel of the
-        // picture in turn near a sample), Halton 2, 3.
-        const unsigned n = unsigned(std::clamp(std::ceil(8.0f / (share * share)), 8.0f, 32.0f));
+        // picture in turn near a sample; NVIDIA DLSS asks for all of them, 72 at a third), Halton 2, 3.
+        const unsigned n = unsigned(std::clamp(std::ceil(8.0f / (share * share)), 8.0f, opt.cinema.dlss ? 72.0f : 32.0f));
         const unsigned k = jitter_frame_++ % n + 1;
         const auto halton = [](unsigned i, unsigned base) {
             float f = 1, r = 0;
@@ -1253,6 +1254,9 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
         SDL_RenderTexture(renderer, shown, &src, &rect);
     else
         render_picture(renderer, shown, &src, &rect); // (an SDR picture on an HDR output)
+    // NVIDIA frame generation (render/frame_gen.h): a race's picture, where DLSS made it, also into the frame without the
+    // interface.
+    if (opt.cinema.dlss && opt.cinema.tier3 && opt.cinema.temporal_aa && !over) frame_gen::draw_scene(renderer, shown, src, rect);
 #if SDL_VERSION_ATLEAST(3, 4, 0)
     if (fused_grade && grade_state_) SDL_SetGPURenderState(renderer, nullptr);
 #endif

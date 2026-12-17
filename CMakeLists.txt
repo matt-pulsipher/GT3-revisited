@@ -187,6 +187,12 @@ elseif(GT3R_OPENXR_LOADER)
   add_dependencies(gt3r openxr_loader_build)
   set_target_properties(gt3r PROPERTIES BUILD_RPATH "${GT3R_OPENXR_LOADER_DIR}" INSTALL_RPATH "$ORIGIN/../lib")
 endif()
+# NVIDIA DLSS builds (GT3R_DLSS, the engine's cmake/Dependencies.cmake): Streamline's DLLs, NVIDIA's DLSS and their
+# licenses beside gt3r.exe.
+if(GT3R_DLSS_FILES)
+  add_custom_command(TARGET gt3r POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${GT3R_DLSS_FILES} $<TARGET_FILE_DIR:gt3r>)
+endif()
 
 # UI fonts compiled into the executable, rasterised at runtime with stb_truetype
 # (public domain): Barlow (SIL OFL 1.1, third_party/fonts/barlow) and the button

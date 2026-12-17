@@ -1,5 +1,6 @@
 #include "render/gpu_context.h"
 #include "render/cinema_pass.h"
+#include "render/dlss.h"
 #include "base/texel_hash.h"
 
 #include "base/flight_recorder.h"
@@ -113,9 +114,13 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             SDL_Delay(1000);
         }
     }
+    // NVIDIA DLSS (render/dlss.h, GT3R_DLSS builds): the device made through NVIDIA Streamline's Vulkan loader, which
+    // adds what DLSS needs, and from the driver's own when it cannot be (DLSS then stays off).
+    bool dlss_device = false;
     for (bool aniso : {true, false}) {
         if (device_) break;
 #else
+    bool dlss_device = false;
     for (bool aniso : {true, false}) {
 #endif
         SDL_PropertiesID props = SDL_CreateProperties();
@@ -128,7 +133,14 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, aniso);
         if (!options.pipeline_cache.empty())
             SDL_SetStringProperty(props, "SDL.gpu.device.create.vulkan.pipeline_cache_file", options.pipeline_cache.c_str());
+        const bool with_dlss = dlss::prepare_device(props);
         device_ = SDL_CreateGPUDeviceWithProperties(props);
+        if (!device_ && with_dlss) {
+            dlss::device_created(nullptr); // (back to the driver's own Vulkan loader)
+            device_ = SDL_CreateGPUDeviceWithProperties(props);
+        } else {
+            dlss_device = with_dlss && device_;
+        }
         SDL_DestroyProperties(props);
         if (device_) {
             anisotropy_ = aniso;
@@ -136,6 +148,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
             break;
         }
     }
+    if (dlss_device) dlss::device_created(device_);
     if (!device_) {
         LOG_WARN("No SDL_GPU device: %s", SDL_GetError());
         return false;
@@ -474,6 +487,7 @@ GpuContext::~GpuContext() {
     if (device_) {
         stop_cinema();
         SDL_WaitForGPUIdle(device_);
+        dlss::shutdown(); // (Streamline's resources, before the device's)
         release_pipelines();
         release_samplers();
         if (white_) SDL_ReleaseGPUTexture(device_, white_);

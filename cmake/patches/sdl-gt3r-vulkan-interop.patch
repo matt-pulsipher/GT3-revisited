@@ -1,0 +1,231 @@
+SDL 3.4: the Vulkan objects behind an SDL_GPU device, command buffer and texture, for NVIDIA DLSS
+(GT3R_DLSS builds, src/render/dlss.cpp), which records its own Vulkan commands into SDL's command
+buffer between passes. A texture leaves its default layout and comes back to it through SDL's own
+barriers, or, for frame generation at the presentation, is described as it stands between passes.
+SDL binds a pipeline and its descriptor sets afresh in every pass, so nothing needs restoring after.
+The functions are declared by the game, not in SDL's headers. Applied by cmake/Dependencies.cmake.
+
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index e98db81..c2896e1 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -11272,6 +11272,219 @@ static bool VULKAN_SupportsTextureFormat(
+     return vulkanResult == VK_SUCCESS;
+ }
+ 
++/* Vulkan interop (a GT3R patch, for NVIDIA DLSS through Streamline): the native objects behind
++ * a device, a command buffer and a texture, so that a library can record its own Vulkan commands
++ * into an SDL command buffer between passes. A texture is moved out of its default layout by
++ * SDL_GT3R_BeginGPUVulkanTextureAccess, which reports the layout it is left in, and back by
++ * SDL_GT3R_EndGPUVulkanTextureAccess, both with SDL's own barriers. SDL binds a pipeline and
++ * its descriptor sets afresh in every pass, so the commands recorded in between need no
++ * restoring. Declared by the application (these functions are not in SDL's headers). */
++
++typedef struct SDL_GT3R_GPUVulkanImage
++{
++    Uint64 image;       /* VkImage */
++    Uint64 view;        /* VkImageView of every level and layer (sampled or storage) */
++    Uint64 memory;      /* VkDeviceMemory the image is bound to */
++    Uint32 format;      /* VkFormat */
++    Uint32 layout;      /* VkImageLayout the image is in until SDL_GT3R_EndGPUVulkanTextureAccess */
++    Uint32 usage;       /* VkImageUsageFlags */
++    Uint32 flags;       /* VkImageCreateFlags */
++    Uint32 width, height, levels, layers;
++} SDL_GT3R_GPUVulkanImage;
++
++static VulkanRenderer *VULKAN_INTERNAL_InteropRenderer(SDL_GPUDevice *device)
++{
++    if (!device || !device->backend || SDL_strcmp(device->backend, "vulkan") != 0) {
++        SDL_SetError("Not a Vulkan GPU device");
++        return NULL;
++    }
++    return (VulkanRenderer *)device->driverData;
++}
++
++static VulkanCommandBuffer *VULKAN_INTERNAL_InteropCommandBuffer(SDL_GPUCommandBuffer *commandBuffer)
++{
++    CommandBufferCommonHeader *common = (CommandBufferCommonHeader *)commandBuffer;
++    if (!common || !VULKAN_INTERNAL_InteropRenderer(common->device)) {
++        return NULL;
++    }
++    /* (SDL keeps the passes' state in debug mode only: the caller makes sure otherwise.) */
++    if (common->device->debug_mode && (common->render_pass.in_progress || common->compute_pass.in_progress || common->copy_pass.in_progress)) {
++        SDL_SetError("Vulkan interop inside a pass");
++        return NULL;
++    }
++    return (VulkanCommandBuffer *)commandBuffer;
++}
++
++SDL_DECLSPEC bool SDLCALL SDL_GT3R_GetGPUVulkanDevice(
++    SDL_GPUDevice *device,
++    void **instance,
++    void **physicalDevice,
++    void **logicalDevice,
++    Uint32 *queueFamilyIndex,
++    void **queue)
++{
++    VulkanRenderer *renderer = VULKAN_INTERNAL_InteropRenderer(device);
++    if (!renderer) {
++        return false;
++    }
++    if (instance) {
++        *instance = (void *)renderer->instance;
++    }
++    if (physicalDevice) {
++        *physicalDevice = (void *)renderer->physicalDevice;
++    }
++    if (logicalDevice) {
++        *logicalDevice = (void *)renderer->logicalDevice;
++    }
++    if (queueFamilyIndex) {
++        *queueFamilyIndex = renderer->queueFamilyIndex;
++    }
++    if (queue) {
++        *queue = (void *)renderer->unifiedQueue;
++    }
++    return true;
++}
++
++SDL_DECLSPEC void *SDLCALL SDL_GT3R_GetGPUVulkanCommandBuffer(SDL_GPUCommandBuffer *commandBuffer)
++{
++    VulkanCommandBuffer *vulkanCommandBuffer = VULKAN_INTERNAL_InteropCommandBuffer(commandBuffer);
++    return vulkanCommandBuffer ? (void *)vulkanCommandBuffer->commandBuffer : NULL;
++}
++
++/* write: the image is written in a compute shader (VK_IMAGE_LAYOUT_GENERAL, a storage texture);
++ * otherwise read, sampled (VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) when it has the sampler usage. */
++static VulkanTextureUsageMode VULKAN_INTERNAL_InteropUsageMode(VulkanTexture *texture, bool write)
++{
++    if (write) {
++        return VULKAN_TEXTURE_USAGE_MODE_COMPUTE_STORAGE_READ_WRITE;
++    }
++    return (texture->usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) ? VULKAN_TEXTURE_USAGE_MODE_SAMPLER : VULKAN_TEXTURE_USAGE_MODE_COMPUTE_STORAGE_READ;
++}
++
++/* The layout SDL keeps a texture in for a usage mode. */
++static VkImageLayout VULKAN_INTERNAL_InteropLayout(VulkanTextureUsageMode mode)
++{
++    switch (mode) {
++    case VULKAN_TEXTURE_USAGE_MODE_COPY_SOURCE:
++        return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++    case VULKAN_TEXTURE_USAGE_MODE_COPY_DESTINATION:
++        return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
++    case VULKAN_TEXTURE_USAGE_MODE_SAMPLER:
++        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++    case VULKAN_TEXTURE_USAGE_MODE_COLOR_ATTACHMENT:
++        return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
++    case VULKAN_TEXTURE_USAGE_MODE_DEPTH_STENCIL_ATTACHMENT:
++        return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
++    case VULKAN_TEXTURE_USAGE_MODE_PRESENT:
++        return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
++    default:
++        return VK_IMAGE_LAYOUT_GENERAL;
++    }
++}
++
++static void VULKAN_INTERNAL_InteropDescribe(
++    VulkanTextureContainer *container,
++    VkImageLayout layout,
++    SDL_GT3R_GPUVulkanImage *image)
++{
++    VulkanTexture *vulkanTexture = container->activeTexture;
++    const SDL_GPUTextureCreateInfo *info = &container->header.info;
++    VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++
++    if (vulkanTexture->usage & (SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ)) {
++        usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
++    }
++    if (vulkanTexture->usage & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) {
++        usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
++    }
++    if (vulkanTexture->usage & SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) {
++        usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
++    }
++    if (vulkanTexture->usage & (SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE)) {
++        usage |= VK_IMAGE_USAGE_STORAGE_BIT;
++    }
++
++    SDL_zerop(image);
++    image->image = (Uint64)(uintptr_t)vulkanTexture->image;
++    image->view = (Uint64)(uintptr_t)vulkanTexture->fullView;
++    image->memory = (Uint64)(uintptr_t)vulkanTexture->usedRegion->allocation->memory;
++    image->format = (Uint32)SDLToVK_TextureFormat[info->format];
++    image->layout = (Uint32)layout;
++    image->usage = (Uint32)usage;
++    image->flags = 0;
++    if (info->type == SDL_GPU_TEXTURETYPE_CUBE || info->type == SDL_GPU_TEXTURETYPE_CUBE_ARRAY) {
++        image->flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
++    } else if (info->type == SDL_GPU_TEXTURETYPE_3D) {
++        image->flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
++    }
++    image->width = info->width;
++    image->height = info->height;
++    image->levels = vulkanTexture->levelCount;
++    image->layers = vulkanTexture->layerCount;
++}
++
++SDL_DECLSPEC bool SDLCALL SDL_GT3R_BeginGPUVulkanTextureAccess(
++    SDL_GPUCommandBuffer *commandBuffer,
++    SDL_GPUTexture *texture,
++    bool write,
++    SDL_GT3R_GPUVulkanImage *image)
++{
++    VulkanCommandBuffer *vulkanCommandBuffer = VULKAN_INTERNAL_InteropCommandBuffer(commandBuffer);
++    VulkanTextureContainer *container = (VulkanTextureContainer *)texture;
++    VulkanTexture *vulkanTexture;
++    VulkanTextureUsageMode mode;
++
++    if (!vulkanCommandBuffer || !container || !image) {
++        return false;
++    }
++    vulkanTexture = container->activeTexture;
++    if (write && !(vulkanTexture->usage & (SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE))) {
++        SDL_SetError("Vulkan interop: a written texture needs a compute storage write usage");
++        return false;
++    }
++    mode = VULKAN_INTERNAL_InteropUsageMode(vulkanTexture, write);
++    VULKAN_INTERNAL_TextureTransitionFromDefaultUsage(vulkanCommandBuffer->renderer, vulkanCommandBuffer, mode, vulkanTexture);
++    VULKAN_INTERNAL_TrackTexture(vulkanCommandBuffer, vulkanTexture);
++    VULKAN_INTERNAL_InteropDescribe(container, VULKAN_INTERNAL_InteropLayout(mode), image);
++    return true;
++}
++
++/* A texture as it stands between passes, in its default layout, with no barrier: for a library that
++ * reads it after the frame's command buffers are submitted (NVIDIA frame generation, at the
++ * presentation). The texture is the container's active one. */
++SDL_DECLSPEC bool SDLCALL SDL_GT3R_GetGPUVulkanTexture(
++    SDL_GPUDevice *device,
++    SDL_GPUTexture *texture,
++    SDL_GT3R_GPUVulkanImage *image)
++{
++    VulkanTextureContainer *container = (VulkanTextureContainer *)texture;
++    if (!VULKAN_INTERNAL_InteropRenderer(device) || !container || !image) {
++        return false;
++    }
++    VULKAN_INTERNAL_InteropDescribe(
++        container,
++        VULKAN_INTERNAL_InteropLayout(VULKAN_INTERNAL_DefaultTextureUsageMode(container->activeTexture)),
++        image);
++    return true;
++}
++
++SDL_DECLSPEC void SDLCALL SDL_GT3R_EndGPUVulkanTextureAccess(
++    SDL_GPUCommandBuffer *commandBuffer,
++    SDL_GPUTexture *texture,
++    bool write)
++{
++    VulkanCommandBuffer *vulkanCommandBuffer = VULKAN_INTERNAL_InteropCommandBuffer(commandBuffer);
++    VulkanTextureContainer *container = (VulkanTextureContainer *)texture;
++    if (!vulkanCommandBuffer || !container) {
++        return;
++    }
++    VULKAN_INTERNAL_TextureTransitionToDefaultUsage(
++        vulkanCommandBuffer->renderer,
++        vulkanCommandBuffer,
++        VULKAN_INTERNAL_InteropUsageMode(container->activeTexture, write),
++        container->activeTexture);
++}
++
+ // Device instantiation
+ 
+ static inline Uint8 CheckDeviceExtensions(

@@ -15,7 +15,7 @@ float motion_blur_amount(const IniDocument& config) {
 
 float upscale_share(const IniDocument& config) {
     const std::string w = to_lower(config.get("video", "upscaling").value_or("off"));
-    return w == "quality" ? 0.67f : w == "balanced" ? 0.58f : w == "performance" ? 0.5f : 1.0f;
+    return w == "quality" ? 0.67f : w == "balanced" ? 0.58f : w == "performance" || w == "ultra_performance" ? 0.5f : 1.0f;
 }
 
 RenderingPasses RenderingPasses::load(const IniDocument& config) {
@@ -31,6 +31,8 @@ RenderingPasses RenderingPasses::load(const IniDocument& config) {
     p.motion_blur = motion_blur_amount(config);
     p.temporal_aa = to_lower(config.get("video", "temporal_aa").value_or("on")) != "off";
     p.upscale = upscale_share(config);
+    p.dlss = render::dlss::setting_from_words(config.get("video", "upscaler").value_or("temporal"),
+                                              config.get("video", "upscaling").value_or("off"));
     return p;
 }
 
@@ -40,8 +42,11 @@ void RenderingPasses::apply(render::CinemaOptions& c) const {
     c.tier4 = volumetric_spray;
     c.motion_blur = full() && motion_blur > 0;
     c.motion_blur_amount = motion_blur;
-    c.temporal_aa = full() && temporal_aa;
-    c.upscale = c.temporal_aa ? upscale : 1.0f;
+    c.temporal_aa = full() && (temporal_aa || dlss.on);
+    c.dlss = full() && dlss.on;
+    c.dlss_mode = dlss.mode;
+    // The scene drawn smaller: at DLSS's own share for its mode where it runs, else at the built-in upscaling's.
+    c.upscale = c.dlss && render::dlss::available() ? render::dlss::render_share(dlss.mode) : c.temporal_aa ? upscale : 1.0f;
     c.rt_mode = rt_mode();
 }
 

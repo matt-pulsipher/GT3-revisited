@@ -27,13 +27,16 @@ namespace gt3r::race {
 // HDR & bloom: tier1. Full: tiers 1 to 3 (with the motion blur). Ray tracing: compute BVH passes on top of Full.
 // Volumetric: tier4.
 // With Full, motion_blur = off | light | full (default light) and temporal_aa = on | off (default on); with the temporal
-// anti-aliasing, upscaling = off | quality | balanced | performance (default off: upscale_share).
+// anti-aliasing, upscaling = off | quality | balanced | performance | ultra_performance (default off: upscale_share) and
+// upscaler = temporal | dlss | dlaa (default temporal): the game's own upscaler, or NVIDIA DLSS in its place where it runs
+// (render/dlss.h's Setting; with upscaling off, DLAA), which needs no temporal_aa.
 struct RenderingPasses {
     enum class Lighting { Original, Hdr, Full } lighting = Lighting::Original;
     enum class RayTracing { Off, Shadows, Standard, Full } ray_tracing = RayTracing::Off;
     bool volumetric_spray = false;
     float motion_blur = 0.4f; // CinemaOptions::motion_blur_amount; 0: none
     bool temporal_aa = true;
+    render::dlss::Setting dlss;
     float upscale = 1.0f; // CinemaOptions::upscale
 
     static RenderingPasses load(const IniDocument& config);

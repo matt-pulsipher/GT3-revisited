@@ -42,6 +42,18 @@ endif()
 if(IOS)
   set(GT3R_FETCH_SDL ON)
 endif()
+# NVIDIA DLSS Super Resolution and DLAA (Windows, Vulkan), through NVIDIA Streamline (MIT): its
+# DLLs and NVIDIA's nvngx_dlss.dll come from the Streamline SDK, fetched at configure time and
+# copied next to the game, never kept in this repository (NVIDIA's DLSS SDK license: docs/dev/DLSS.md).
+# The renderer reaches Vulkan's own objects through a patch to SDL, so SDL is built from source.
+option(GT3R_DLSS "NVIDIA DLSS (Windows, Vulkan; fetches the NVIDIA Streamline SDK)" OFF)
+if(GT3R_DLSS AND NOT WIN32)
+  message(WARNING "GT3R_DLSS: Windows only; turned off")
+  set(GT3R_DLSS OFF)
+endif()
+if(GT3R_DLSS)
+  set(GT3R_FETCH_SDL ON)
+endif()
 if(NOT GT3R_FETCH_SDL)
   find_package(SDL3 CONFIG QUIET)
 endif()
@@ -61,6 +73,9 @@ if(NOT SDL3_FOUND)
   if(GT3R_XR)
     set(_sdl_patches sdl-main-vulkan-amd-fullscreen.patch sdl-haptic-infinite.patch sdl-hidapi-reopen.patch)
   endif()
+  if(GT3R_DLSS)
+    list(APPEND _sdl_patches sdl-gt3r-vulkan-interop.patch)
+  endif()
   set(GT3R_SDL_PATCH PATCH_COMMAND)
   foreach(_sdl_patch IN LISTS _sdl_patches) # (a command each: PATCHES' own semicolons wouldn't survive here)
     list(APPEND GT3R_SDL_PATCH COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
@@ -77,6 +92,37 @@ if(NOT SDL3_FOUND)
   if(GT3R_LIBTOOL_QUIET AND TARGET SDL3-static)
     set_target_properties(SDL3-static PROPERTIES STATIC_LIBRARY_OPTIONS ${GT3R_LIBTOOL_QUIET})
   endif()
+endif()
+if(GT3R_DLSS)
+  # FETCHCONTENT_SOURCE_DIR_STREAMLINE: an SDK already unpacked (its bin/x64 and include).
+  set(_sl_timestamp)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    set(_sl_timestamp DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  endif()
+  FetchContent_Declare(streamline
+    URL https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip
+    URL_HASH SHA256=32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b
+    ${_sl_timestamp}
+    SOURCE_SUBDIR none) # (headers and DLLs only: nothing to build)
+  FetchContent_MakeAvailable(streamline)
+  set(GT3R_STREAMLINE_INCLUDE_DIR ${streamline_SOURCE_DIR}/include)
+  # The loader, its common plugin, the DLSS plugin and NVIDIA's DLSS; frame generation's and Reflex's; their licenses.
+  set(GT3R_DLSS_FILES)
+  foreach(f sl.interposer.dll sl.common.dll sl.dlss.dll nvngx_dlss.dll nvngx_dlss.license.txt
+                 sl.dlss_g.dll nvngx_dlssg.dll sl.reflex.dll sl.pcl.dll NvLowLatencyVk.dll reflex.license.txt)
+    if(NOT EXISTS ${streamline_SOURCE_DIR}/bin/x64/${f})
+      message(FATAL_ERROR "GT3R_DLSS: ${streamline_SOURCE_DIR}/bin/x64/${f} is missing")
+    endif()
+    list(APPEND GT3R_DLSS_FILES ${streamline_SOURCE_DIR}/bin/x64/${f})
+  endforeach()
+  configure_file(${streamline_SOURCE_DIR}/license.txt ${CMAKE_BINARY_DIR}/streamline.license.txt COPYONLY)
+  list(APPEND GT3R_DLSS_FILES ${CMAKE_BINARY_DIR}/streamline.license.txt)
+  # Only src/render/dlss.cpp sees Streamline (and the definition), so turning DLSS on or off rebuilds that file alone.
+  # (Normalized as text: ABSOLUTE would take the folders' case from the disk, and the path would no longer match the
+  # sources' as the games list them.)
+  cmake_path(SET _dlss_cpp NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../src/render/dlss.cpp")
+  set_source_files_properties(${_dlss_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_DLSS=1
+                              INCLUDE_DIRECTORIES "${GT3R_STREAMLINE_INCLUDE_DIR};${sdl3_SOURCE_DIR}/src/video/khronos")
 endif()
 if(GT3R_XR)
   # The OpenXR headers SDL builds against (it vendors them; they are not installed).
