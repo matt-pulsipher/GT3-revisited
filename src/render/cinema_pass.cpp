@@ -3549,6 +3549,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         };
         run_tile(hvel_b, mblur_tile_, ihw, ihh, tw, th, 0.0f);
         run_tile(mblur_tile_, mblur_neigh_, tw, th, tw, th, 2.0f);
+        gpu_timing::mark(cmd, "motion blur tiles");
 
         MblurUBO u{};
         u.params[0] = shutter_scale;
@@ -3580,6 +3581,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
+            gpu_timing::mark(cmd, "motion blur gather");
             // Its composite, blended onto the picture.
             SDL_GPUColorTargetInfo ct{};
             ct.texture = cur_hdr;
@@ -3597,7 +3599,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
         }
-        gpu_timing::mark(cmd, "motion blur");
+        gpu_timing::mark(cmd, "motion blur composite");
     }
 
     // Bloom: up to kBloomMips (7) downsampled mips (stopping at about 18 lines), fireflies compressed in the log
@@ -3637,6 +3639,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             SDL_EndGPURenderPass(p);
         }
 
+        gpu_timing::mark(cmd, "bloom down");
         if (active_mips > 1) {
             // The scatter: tighter by day, wider at night.
             const float hdr_scatter = ci.night_course ? 0.86f : 0.68f;
@@ -3681,7 +3684,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         } else {
             bloom_tex = bloom_[0];
         }
-        gpu_timing::mark(cmd, "bloom");
+        gpu_timing::mark(cmd, "bloom up");
     }
 
     // Auto exposure: one 16x16 compute workgroup, no readback to the CPU. It blends the center-weighted metering of
