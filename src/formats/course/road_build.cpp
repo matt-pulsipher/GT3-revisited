@@ -306,7 +306,7 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
         reshaped += g.original && !g.same;
     }
 
-    // Neighbours: the original lists between segments in their original shape; any other pair, an original entry or a
+    // Neighbors: the original lists between segments in their original shape; any other pair, an original entry or a
     // shared vertex position.
     const std::vector<std::vector<u16>> shared = sharing(road, nseg);
     for (u32 s = 0; s < nseg; ++s) {

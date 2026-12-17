@@ -203,12 +203,51 @@ section):
 - Each triangle is found again by its corners (`_GT3R_VERTEX`; without the attribute, by their
   positions to the millimeter), whichever corner it starts from and however the meshes are
   split, joined or reordered. Its material and flag words (+0x08, +0x0C) take the surface; each
-  vertex its light values. Every other byte of the section stays as it was, the unknown bits
-  of the flags with it.
+  vertex its light values. When the file holds the road's triangles and no others, every other
+  byte of the section stays as it was, the unknown bits of the flags with it.
 - Triangles on the same three corners (504 on the US disc's 320 course files) may come back as
   one: those the file lacks take the surface the file changed one of them to, else keep theirs.
-- A triangle whose corners moved (by more than 5 mm), one the road lacks, or one of the road's
-  the file lacks is refused: the road cannot be reshaped yet.
+- When every triangle is the road's own, the section is written in place as above.
+
+**Reshaping.** When the file moves a corner (by more than 5 mm), adds a triangle or leaves one
+out, the road section is made again around the file's road (`course::gtrw_build`,
+`src/formats/course/road_build.h`). The walls, checkpoints, start grid, markers, placements,
+lamps, the wall grid and the header's values stay as they were (docs/formats/course.md "GTRW:
+road surface").
+
+- **Vertices.** A vertex with `_GT3R_VERTEX` (or, in a mesh without the attribute, at a road
+  vertex's position to the millimeter) is that road vertex: where the file puts it first (a copy
+  elsewhere is a new vertex). Any other is new; new vertices at the same place (to the
+  millimeter) are one. A new vertex takes its `_GT3R_LIGHT` values, else the light values of the
+  road's nearest vertex (on a lamp-lit course its lamp index, on a day course its sun and sky
+  masks).
+- **Triangles** keep their order; new ones follow in file order. A new triangle with a corner
+  twice is dropped. Triangles on the same three corners that a 3D program merged come back as
+  before.
+- **Segments.** A triangle goes into the segment its mesh is named for: `segment <n>` (case
+  aside, a `.001`-style suffix ignored). A number past the road's last segment makes a new
+  segment, numbered on from the last in the order of the names (`segment 500` and `segment 900`
+  on a 114-segment road are segments 114 and 115). A triangle in a mesh of another name stays in
+  its own segment if it is the road's, else goes into the segment of the road vertex nearest its
+  center. Segments keep their numbers (the AI lines name them); one whose triangles are all gone
+  stays, empty.
+- **Neighbor lists.** Between two segments that keep their shape (the same vertex positions and
+  triangle corners), the road's own lists. Otherwise two segments are neighbors if they were, or
+  if they share a vertex position (to the millimeter). The ground query only takes triangles of
+  the car's segment and its neighbors, so a stretch that joins another must share its edge
+  vertices with it (exactly where they meet), and a bridge must not touch the road below it.
+- **Checkpoint lists** (the checkpoints the race progress tries in a segment): the road's own
+  for a segment that keeps its shape; otherwise its own list (if it had one) and every
+  checkpoint whose stretch to the next checkpoint the segment's triangles overlap seen from
+  above, with the stretch before and after it. A segment past the checkpoints has none (the
+  progress then comes from its neighbors').
+- **Triangle grid**: the road's own breakpoints, widened in 8 m steps where a reshaped segment
+  reaches past them; each triangle is listed in every cell its bounds overlap.
+
+Rebuilding every disc course from its own road this way gives its section byte for byte (US 320
+files, PAL 319, NTSC-J 80); rebuilt with every segment taken as reshaped, the ground query finds
+the same height, surface and segment at 1,571,184 points over each disc's courses (with and
+without the segment hint).
 
 ### Moving parts
 

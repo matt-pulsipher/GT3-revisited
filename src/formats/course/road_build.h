@@ -6,7 +6,7 @@
 // placements and the lamps) is kept as the original block has it. Rebuilt from the road (docs/formats/gltf.md "Road"):
 //
 // - each segment's vertices (those its triangles use, in the RoadMesh's order) and triangles (in the RoadMesh's order);
-// - each segment's neighbour list: for two segments of the original road whose shape is the original's, the original
+// - each segment's neighbor list: for two segments of the original road whose shape is the original's, the original
 //   lists; for any other pair, the original list's entry, or the two sharing a vertex position (to 1 mm);
 // - each segment's checkpoint list: the original list when its shape is the original's; else the original list (if
 //   the segment had one) and every checkpoint whose stretch to the next checkpoint overlaps one of the segment's
@@ -40,7 +40,7 @@ struct RoadBuildOptions {
 // The GTRW block `original` made again around `road` (vertices and triangles as gtrw_road_mesh gives them, with
 // another shape). A block without lookup grids gets a triangle grid over the road (breakpoints every 8 m) and no wall
 // grid. Throws FormatError when the block is malformed or a segment holds more than the block's records allow (65,535
-// vertices or triangles, 20 neighbours).
+// vertices or triangles, 20 neighbors).
 Bytes gtrw_build(ByteSpan original, const RoadMesh& road, RoadBuildReport* report = nullptr, const RoadBuildOptions& options = {});
 
 // The rules on their own, per segment of `road` (ascending lists): the segments sharing one of its vertex positions

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -173,20 +174,29 @@ TEST(road_glb_small_road) {
         GlbPlainLayer np = l;
         np.meshes[0].attributes.clear();
         CHECK(gtrw_from_glb(road_glb(np), gtrw) == gtrw);
-        // A triangle moved, added or left out: refused.
+        // A triangle moved, added or left out: refused by road_mesh_from_glb (other road formats read the layer with
+        // it), the road made again by gtrw_from_glb (tests/test_road_build.cpp).
         for (int edit = 0; edit < 3; ++edit) {
             GlbPlainLayer e = l;
             GlbPlainMesh& em = e.meshes[0];
             if (edit == 0) em.positions[1] += 0.5f;
-            if (edit == 1) em.primitives[0].indices.insert(em.primitives[0].indices.end(), {0, 4, 7});
+            if (edit == 1) { // (a triangle on three new corners past the road)
+                const u32 n = u32(em.positions.size() / 3);
+                for (float p : {60.0f, 0.0f, 0.0f, 70.0f, 0.0f, 0.0f, 60.0f, 0.0f, 10.0f}) em.positions.push_back(p);
+                for (GlbPlainAttribute& a : em.attributes) a.values.insert(a.values.end(), size_t(3 * a.components), NAN);
+                em.primitives[0].indices.insert(em.primitives[0].indices.end(), {n, n + 1, n + 2});
+            }
             if (edit == 2) em.primitives.back().indices.resize(em.primitives.back().indices.size() - 3);
             bool refused = false;
             try {
-                gtrw_from_glb(road_glb(e), gtrw);
+                road_mesh_from_glb(road_glb(e), road, names);
             } catch (const FormatError& x) {
                 refused = std::strstr(x.what(), "reshaping the road is not supported") != nullptr;
             }
             CHECK(refused);
+            const RoadFromGlb r = road_from_glb(road_glb(e), road, names);
+            CHECK(r.reshaped && r.road.triangles.size() == size_t(edit == 1 ? 6 : edit == 2 ? 4 : 5));
+            CHECK(gtrw_from_glb(road_glb(e), gtrw) != gtrw);
         }
     }
 }

@@ -174,7 +174,7 @@ TEST(road_build_small_road) {
     CHECK(read.road.vertices[12].light[0] == 0 && read.road.vertices[13].light[0] == 2);
     const Hit fresh = ground(qb, 42, 2, -1);
     CHECK(!fresh.miss && fresh.seg == 2 && std::fabs(fresh.height - 3.0f) < 1e-5f);
-    // Segment 1 and the new one share the corners at x 40: neighbours both ways (segment 0 and 1 kept theirs).
+    // Segment 1 and the new one share the corners at x 40: neighbors both ways (segment 0 and 1 kept theirs).
     CHECK((b.segments[2].neighbours == std::vector<u16>{1}) && (b.segments[1].neighbours == std::vector<u16>{0, 2}));
     // Checkpoints: segment 1 (raised, kept its own) and the new segment past the last checkpoint (none to give).
     CHECK((b.segments[1].checkpoint_ids == std::vector<u16>{0, 1}) && b.segments[2].checkpoint_ids.empty());
@@ -357,7 +357,7 @@ TEST(road_build_disc_reshape) {
     CHECK(rest > 10000 && rest_ok == rest);
     const Hit added = ground(qb, px, pz, -1);
     CHECK(!added.miss && added.seg == 40 && std::fabs(added.height - edge.y) < 0.001f);
-    CHECK(ground(qb, px, pz, 40).seg == 40 && ground(qb, px, pz, 41).seg == 40); // (41: a neighbour of 40)
+    CHECK(ground(qb, px, pz, 40).seg == 40 && ground(qb, px, pz, 41).seg == 40); // (41: a neighbor of 40)
     const sim::CourseCollision col(b);
     CHECK(col.road_segment(sim::CourseCollision::F(px), sim::CourseCollision::F(pz), 40) == 40);
 }

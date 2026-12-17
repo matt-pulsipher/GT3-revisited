@@ -317,9 +317,18 @@ material of its own name and color: `surface tarmac`, `surface curb`, `surface g
 `0x4`): `surface grass wet`. To retype part of the road in Blender, select its faces in Edit
 Mode and assign another of the layer's materials, or a copy of one renamed to the surface you
 want (`surface gravel wet`). Export with **Data > Mesh > Attributes** ticked, so each vertex
-keeps its place in the road. course-import then writes the new surfaces into the course's road;
-the road's shape cannot change yet (a moved, added or deleted road triangle is refused).
-See docs/formats/gltf.md "Road".
+keeps its place in the road. course-import then writes the new surfaces into the course's road.
+
+**Reshaping the road**: move, add or delete the `road` layer's faces, and course-import builds
+the course's road again around them (the cars drive on the new shape; the scenery is drawn from
+its own layers, so reshape both together). New faces in a segment's mesh join that segment;
+for a new stretch, make a mesh named `segment <n>` with a number past the last (or join the
+faces to the nearest segment's mesh), and give its faces road materials. Where two stretches
+meet, snap their vertices together (Blender: **Snap to Vertex**, then **Merge by Distance**
+across the two): the game only lets a car pass between segments that share vertices. The
+walls, checkpoints and start grid stay as the course has them. A course of your own can take
+its road from such a `.glb` (`road = myroad.glb` in a recipe's `[parts]`, see "Course
+recipes"). See docs/formats/gltf.md "Road".
 
 Not yet read back from the `.glb`: textures that are not the course's own (new pictures under
 new names), the course's lower-detail texture sets, and the color animations' painted colors.
