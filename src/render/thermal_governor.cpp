@@ -95,27 +95,30 @@ void ThermalGovernor::reset(std::vector<ThermalStep> ladder, size_t start, const
     last_down_s_ = last_up_s_ = last_trouble_s_ = -1e9;
     cool_since_s_ = -1;
     probing_ = false;
-    win_start_s_ = -1, win_time_ms_ = 0, win_frames_ = 0;
+    win_start_s_ = -1, win_time_ms_ = 0, win_frames_ = 0, slow_windows_ = 0;
     changed_ = false;
 }
 
 void ThermalGovernor::relabel(std::vector<ThermalStep> ladder) {
     if (ladder.empty()) ladder.push_back(ThermalStep{});
-    const ThermalStep was = current();
-    // The step of the same rate with the nearest limit; else the nearest rate.
-    size_t best = 0;
-    float best_d = 1e9f;
-    for (size_t i = 0; i < ladder.size(); ++i) {
-        const float d = std::abs(ladder[i].fps - was.fps) * 10 + std::abs((ladder[i].scale > 0 ? ladder[i].scale : 4) - (was.scale > 0 ? was.scale : 4));
-        if (d < best_d) best_d = d, best = i;
-    }
+    const size_t best = nearest(ladder, current());
     std::vector<double> blocked(ladder.size(), -1e9);
     for (size_t i = 0; i < ladder.size(); ++i)
         for (size_t j = 0; j < ladder_.size(); ++j)
-            if (same_rate(ladder[i].fps, ladder_[j].fps)) blocked[i] = std::max(blocked[i], blocked_until_s_[j]);
+            if (same_rate(ladder[i].fps, ladder_[j].fps) && std::abs(ladder[i].scale - ladder_[j].scale) < 0.01f) blocked[i] = std::max(blocked[i], blocked_until_s_[j]);
     ladder_ = std::move(ladder);
     blocked_until_s_ = std::move(blocked);
     step_ = best;
+}
+
+size_t ThermalGovernor::nearest(const std::vector<ThermalStep>& ladder, const ThermalStep& like) {
+    size_t best = 0;
+    float best_d = 1e9f;
+    for (size_t i = 0; i < ladder.size(); ++i) {
+        const float d = std::abs(ladder[i].fps - like.fps) * 10 + std::abs((ladder[i].scale > 0 ? ladder[i].scale : 4) - (like.scale > 0 ? like.scale : 4));
+        if (d < best_d) best_d = d, best = i;
+    }
+    return best;
 }
 
 bool ThermalGovernor::blocked(double now_s, size_t step) const { return step < blocked_until_s_.size() && blocked_until_s_[step] > now_s; }
@@ -146,7 +149,7 @@ void ThermalGovernor::move_to(double now_s, size_t to, const char* why, double f
     changed_ = true;
     step_ = to;
     ++stats_changes_;
-    win_start_s_ = -1, win_time_ms_ = 0, win_frames_ = 0; // (the frame rate judged again at the new step)
+    win_start_s_ = -1, win_time_ms_ = 0, win_frames_ = 0, slow_windows_ = 0; // (the frame rate judged again at the new step)
 }
 
 void ThermalGovernor::thermal(double now_s, float headroom, int status) {
@@ -215,7 +218,24 @@ void ThermalGovernor::frame(double now_s, double frame_ms, bool race) {
     const double fps = win_frames_ * 1000.0 / win_time_ms_;
     win_start_s_ = now_s, win_time_ms_ = 0, win_frames_ = 0;
     const float lowest = ladder_.back().fps;
-    if (same_rate(current().fps, lowest) || fps >= tune_.keep_share * current().fps) return;
+    if (same_rate(current().fps, lowest)) {
+        // The lowest rate not kept for a few windows in a row (the dynamic resolution holds frames up to 10% over its
+        // target: 55 fps under a 60 limit for minutes on a warm OnePlus 10T): the resolution's next limit, and this step not
+        // tried again for a while.
+        if (fps >= tune_.floor_keep_share * current().fps) {
+            slow_windows_ = 0;
+            return;
+        }
+        if (++slow_windows_ < tune_.floor_windows || step_ + 1 >= ladder_.size()) return;
+        slow_windows_ = 0;
+        blocked_until_s_[step_] = std::max(blocked_until_s_[step_], now_s + blocked_for_s_);
+        blocked_for_s_ = std::min(blocked_for_s_ * 2, tune_.blocked_max_s);
+        move_to(now_s, step_ + 1, "slow", fps);
+        probing_ = false;
+        return;
+    }
+    slow_windows_ = 0;
+    if (fps >= tune_.keep_share * current().fps) return;
     // The highest rate the game keeps (the lowest at the least); the rates over it not tried for a while.
     size_t to = step_;
     while (to + 1 < ladder_.size() && !same_rate(ladder_[to].fps, lowest) && ladder_[to].fps * tune_.keep_share > fps) ++to;

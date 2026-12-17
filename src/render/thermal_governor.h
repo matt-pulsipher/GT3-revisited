@@ -56,6 +56,8 @@ struct ThermalTuning {
     double calm_s = 300;                           // held without trouble: the wait halves
     double perf_window_s = 3;                      // a race's frames judged together
     float keep_share = 0.92f;                      // a rate kept: this share of it on average
+    float floor_keep_share = 0.95f;                // the lowest rate kept: this share of it, else a resolution step down
+    int floor_windows = 2;                         // ...after this many windows in a row under it
     double blocked_s = 120, blocked_max_s = 600;   // a rate not kept: not tried for this long
 };
 
@@ -69,6 +71,8 @@ public:
     // A new ladder for the same display (another dynamic resolution top, the limit changed): the same frame rate and
     // limit share kept where it is on it, the rest as it was.
     void relabel(std::vector<ThermalStep> ladder);
+    // The step of `ladder` nearest `like`: the same rate with the nearest resolution limit, else the nearest rate.
+    static size_t nearest(const std::vector<ThermalStep>& ladder, const ThermalStep& like);
 
     // A thermal reading at `now_s`: the forecast headroom (NaN: none) and the status (-1: unknown).
     void thermal(double now_s, float headroom, int status);
@@ -117,6 +121,7 @@ private:
     // The frame rate: a window of a race's frames.
     double win_start_s_ = -1, win_time_ms_ = 0;
     int win_frames_ = 0;
+    int slow_windows_ = 0; // windows in a row under the lowest rate
     // A rate not kept: steps at or above it blocked until a time.
     std::vector<double> blocked_until_s_;
     double blocked_for_s_ = 120;

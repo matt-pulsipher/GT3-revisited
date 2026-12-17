@@ -49,6 +49,11 @@ std::vector<float> display_refresh_rates();
 float display_refresh_now();
 // Asks the display for the refresh rate nearest `hz` at its size (the slowest at or above it; 0: the fastest). Android only.
 void prefer_display_refresh(float hz);
+// Votes for `hz` frames a second on the window's surface (`native_window`: SDL's ANativeWindow; Android 11+,
+// ANativeWindow_setFrameRate, the change strategy "always" from Android 12): what SurfaceFlinger weighs to choose the
+// display's refresh, where a window's preferred display mode (prefer_display_refresh) may be overridden by the vendor's
+// policy. 0: no vote. False when the system has no such call or refused it.
+bool vote_surface_frame_rate(void* native_window, float hz);
 // Android's game mode for the app (Android 12+): 0 unsupported, 1 standard, 2 performance, 3 battery, 4 custom; -1 unknown.
 int game_mode();
 
