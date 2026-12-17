@@ -130,7 +130,9 @@ certificate, so the first launch needs one extra step:
   to Applications. On the first launch macOS says it cannot verify the app;
   open **System Settings → Privacy & Security**, scroll down and choose
   **Open Anyway** next to GT3 Revisited. Later launches open normally.
-- **Linux** (x86_64): extract the archive and run `gt3r`. 3D needs a Vulkan
+- **Linux** (x86_64): extract `gt3r-linux-x86_64.tar.gz` and run `bin/gt3r`, or
+  download `gt3r-x86_64.AppImage`, make it executable (Properties → Permissions,
+  or `chmod +x`) and open it. 3D needs a Vulkan
   driver (Mesa's `mesa-vulkan-drivers` on AMD / Intel, or your GPU vendor's),
   or on older GPUs without Vulkan, OpenGL ES 3.0 (Mesa, or NVIDIA's legacy
   drivers).
@@ -168,6 +170,7 @@ Direct links to the newest release, always the same:
 [gt3r-windows-x64.zip](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-windows-x64.zip),
 [gt3r-macos-arm64.zip](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-macos-arm64.zip),
 [gt3r-linux-x86_64.tar.gz](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-linux-x86_64.tar.gz),
+[gt3r-x86_64.AppImage](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-x86_64.AppImage),
 [gt3r-android.apk](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-android.apk),
 [gt3r-quest.apk](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-quest.apk),
 [gt3r-windows-x64-vr.zip](https://github.com/matt-pulsipher/GT3-revisited/releases/latest/download/gt3r-windows-x64-vr.zip),
