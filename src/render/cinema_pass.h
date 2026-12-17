@@ -9,7 +9,9 @@
 //     spot lights, two car shadow maps with a bilateral blur, screen-space global illumination.
 //   tier4: volumetric spray: a 128x24x128 Navier-Stokes fluid grid that moves up to 131,072 spray particles.
 
+#include "render/asr.h"
 #include "render/dlss.h"
+#include "render/fsr.h"
 #include "render/math3d.h"
 
 #include <SDL3/SDL_gpu.h>
@@ -119,6 +121,15 @@ struct CinemaOptions {
     // dlss::render_share(dlss_mode) of the picture (upscale; DLAA: all of it).
     bool dlss = false;
     dlss::Mode dlss_mode = dlss::Mode::Dlaa;
+    // With temporal_aa: AMD FSR 3.1 in its place where it runs (render/fsr.h), in this mode, the scene then drawn at
+    // fsr::render_share(fsr_mode) of the picture (upscale; native AA: all of it). (Not with dlss.)
+    bool fsr = false;
+    fsr::Mode fsr_mode = fsr::Mode::NativeAa;
+    // With temporal_aa: Arm ASR in its place where it runs (render/asr.h), in this mode and with this shader preset, the
+    // scene then drawn at asr::render_share(asr_mode) of the picture. (Not with dlss or fsr.)
+    bool asr = false;
+    asr::Mode asr_mode = asr::Mode::NativeAa;
+    asr::Preset asr_preset = asr::Preset::Balanced;
     bool bokeh_dof = true;
     bool pbr = true;
     bool shadows = true;
@@ -361,14 +372,25 @@ private:
                         bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode, bool need_taa, int out_w, int out_h);
     void release_rt_targets();
     // dlss_mv_ at the scene's size (in_w x in_h) and dlss_out_ at the picture's (out_w x out_h); false (dlss_ok_) when
-    // the HDR format takes no compute writes on this device.
-    bool ensure_dlss_targets(int in_w, int in_h, int out_w, int out_h);
+    // the HDR format takes no compute writes on this device (storage: only Arm ASR, which draws into it, needs none).
+    bool ensure_dlss_targets(int in_w, int in_h, int out_w, int out_h, bool storage = true);
     // NVIDIA DLSS in the temporal anti-aliasing's place (CinemaOptions::dlss): `color`, the scene drawn at in_w x in_h
     // with this frame's jitter (jitter_uv_), its depth and motion (depth_src_, aux_vm_), rebuilt at out_w x out_h into
     // dlss_out_. `reproject`: this frame's clip space -> the last one's; `reset`: no history. False: nothing drawn.
     bool encode_dlss(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, int in_w, int in_h, int out_w, int out_h,
                      dlss::Mode mode, const Mat4& view, const Mat4& still_proj, const Vec3& eye, const Mat4& reproject,
                      bool reset);
+    // AMD FSR 3.1 in the same place (CinemaOptions::fsr), from the same input and into the same targets as encode_dlss.
+    bool encode_fsr(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, int in_w, int in_h, int out_w, int out_h,
+                    const Mat4& still_proj, const Mat4& reproject, bool reset, float frame_dt);
+    // Arm ASR in the same place (CinemaOptions::asr), from the same input and into the same targets as encode_dlss.
+    bool encode_asr(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, int in_w, int in_h, int out_w, int out_h,
+                    const Mat4& still_proj, const Mat4& reproject, bool reset, float frame_dt, asr::Preset preset);
+    // The motion DLSS, FSR and ASR read, into dlss_mv_ (made with dlss_out_ by ensure_dlss_targets): aux_vm_'s, and the
+    // camera's own where nothing was drawn (cinema_dlss_mv.frag). False: nothing drawn. storage: dlss_out_ written by
+    // compute shaders (DLSS, FSR; ASR draws into it).
+    bool encode_upscaler_motion(SDL_GPUCommandBuffer* cmd, int in_w, int in_h, int out_w, int out_h, const Mat4& reproject,
+                                bool storage = true);
     // The upscaler: the picture rebuilt at in.out_w x in.out_h into `out` (linear HDR, kHdrRgb) from `in` and its own history
     // (cinema_taau.frag, then cinema_rcas.frag through `spare`, the same size and format; both left undefined otherwise).
     // False (nothing drawn) when it cannot run. Another upscaler (DLSS) takes the same input and writes `out` instead.
@@ -407,6 +429,9 @@ private:
     int dlss_size_[4] = {}; // their sizes: in_w, in_h, out_w, out_h
     bool dlss_ok_ = false;
     bool dlss_valid_ = false; // DLSS's own history follows on from the last frame
+    bool fsr_valid_ = false;  // FSR's own history follows on from the last frame
+    bool asr_valid_ = false;  // ASR's own history follows on from the last frame
+    bool dlss_storage_ = false; // dlss_out_ made with the compute storage usage
     // The rebuilt picture and the one the passes after it write, at the picture's own size (out_w_ x out_h_), when the
     // scene is drawn smaller (CinemaOptions::upscale).
     SDL_GPUTexture* hdr_out_[2] = {};

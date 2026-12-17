@@ -1,0 +1,53 @@
+diff --git a/src/backends/vk/ffxm_vk.cpp b/src/backends/vk/ffxm_vk.cpp
+index db6a0e7..27ae939 100644
+--- a/src/backends/vk/ffxm_vk.cpp
++++ b/src/backends/vk/ffxm_vk.cpp
+@@ -716,7 +716,8 @@ VkAccessFlags getVKAccessFlagsFromResourceState(FfxmResourceStates state)
+     case(FFXM_RESOURCE_STATE_PIXEL_COMPUTE_READ):
+         return VK_ACCESS_SHADER_READ_BIT;
+     case(FFXM_RESOURCE_STATE_PIXEL_WRITE):
+-        return VK_ACCESS_SHADER_WRITE_BIT;
++        // GT3R: a render target's writes are colour attachment writes (shader writes left them unsynchronised)
++        return VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+     case FFXM_RESOURCE_STATE_COPY_SRC:
+         return VK_ACCESS_TRANSFER_READ_BIT;
+     case FFXM_RESOURCE_STATE_COPY_DEST:
+@@ -738,14 +739,15 @@ VkPipelineStageFlags getVKPipelineStageFlagsFromResourceState(FfxmResourceStates
+     case(FFXM_RESOURCE_STATE_COMPUTE_READ):
+     case(FFXM_RESOURCE_STATE_PIXEL_READ):
+     case(FFXM_RESOURCE_STATE_PIXEL_COMPUTE_READ):
+-        return VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
++        // GT3R: most passes are fragment passes: their reads and storage writes are in the fragment stage too
++        return VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+     case(FFXM_RESOURCE_STATE_INDIRECT_ARGUMENT):
+         return VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+     case FFXM_RESOURCE_STATE_COPY_SRC:
+     case FFXM_RESOURCE_STATE_COPY_DEST:
+         return VK_PIPELINE_STAGE_TRANSFER_BIT;
+     case FFXM_RESOURCE_STATE_PIXEL_WRITE:
+-        return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
++        return VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; // GT3R: where render targets are written
+     default:
+         FFXM_ASSERT_MESSAGE(false, "Pipeline stage flag not yet supported");
+         return VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+@@ -814,7 +816,10 @@ void addBarrier(BackendContext_VK* backendContext, FfxmResourceInternal* resourc
+ 
+     BackendContext_VK::Resource& ffxmResource = backendContext->pResources[resource->internalIndex];
+ 
+-    if(ffxmResource.currentState == newState && !ffxmResource.undefined)
++    // GT3R: a texture written in one pass and written or read again in the next in the same state (storage images,
++    // render targets) still needs the barrier between the two
++    if(ffxmResource.currentState == newState && !ffxmResource.undefined &&
++       newState != FFXM_RESOURCE_STATE_UNORDERED_ACCESS && newState != FFXM_RESOURCE_STATE_PIXEL_WRITE)
+     {
+         return;
+     }
+@@ -887,7 +892,7 @@ void flushBarriers(BackendContext_VK* backendContext, VkCommandBuffer vkCommandB
+ 
+     if (backendContext->scheduledImageBarrierCount > 0 || backendContext->scheduledBufferBarrierCount > 0)
+     {
+-        backendContext->vkFunctionTable.vkCmdPipelineBarrier(vkCommandBuffer, backendContext->srcStageMask, backendContext->dstStageMask, VK_DEPENDENCY_BY_REGION_BIT, 0, nullptr, backendContext->scheduledBufferBarrierCount, backendContext->bufferMemoryBarriers, backendContext->scheduledImageBarrierCount, backendContext->imageMemoryBarriers);
++        backendContext->vkFunctionTable.vkCmdPipelineBarrier(vkCommandBuffer, backendContext->srcStageMask, backendContext->dstStageMask, 0 /* GT3R: passes read their neighbours' pixels, not by region */, 0, nullptr, backendContext->scheduledBufferBarrierCount, backendContext->bufferMemoryBarriers, backendContext->scheduledImageBarrierCount, backendContext->imageMemoryBarriers);
+         backendContext->scheduledImageBarrierCount = 0;
+         backendContext->scheduledBufferBarrierCount = 0;
+         backendContext->srcStageMask = 0;

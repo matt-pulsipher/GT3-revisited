@@ -10,8 +10,9 @@ also include the components below; their notices follow.
 | miniz (vendored by libchdr) | 3.1.1 | MIT, parts Unlicense | Deflate-compressed CHD hunks |
 | zstd (vendored by libchdr) | 1.5.7 | BSD-3-Clause | Zstandard-compressed CHD hunks |
 | dr_flac (vendored by libchdr) | — | Public domain or MIT-0 | FLAC-compressed CHD hunks |
+| [Arm Accuracy Super Resolution](https://github.com/arm/accuracy-super-resolution-generic-library) (generic library; derived from AMD FidelityFX Super Resolution 2) | 25.06 | MIT | the Arm ASR upscaler, compiled in (`GT3R_ASR` builds only; `render/asr.h`) |
 
-libchdr and its dependencies are fetched at build time from the pinned tag and
+libchdr and its dependencies (and Arm ASR in `GT3R_ASR` builds) are fetched at build time from the pinned tag and
 are not committed to this repository; the texts below are those of the pinned
 versions. The other third-party components (SDL 3, zlib, Barlow, PromptFont, stb_truetype,
 stb_vorbis, dr_mp3/dr_wav, xxHash, the Khronos headers, ANGLE on Windows, and the OpenXR loader in the
@@ -124,3 +125,28 @@ Anyone is free to copy, modify, publish, use, compile, sell, or distribute the o
 
 libchdr embeds dr_flac (public domain or MIT-0). The copy in
 `third_party/dr_libs` is credited in `README.md`.
+
+## Arm Accuracy Super Resolution
+
+```text
+Copyright  © 2023 Advanced Micro Devices, Inc.
+Copyright  © 2024-2025 Arm Limited.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
