@@ -191,6 +191,29 @@ Gran Turismo 4 race is the same pixel for pixel with it on or off.
 Kept off by default: it saves memory and loading time stays short after the first race on a course, but it did not
 make the frames measurably cheaper or the tablet cooler, and the picture is near but not exactly the original.
 
+**Texture packs.** A PCSX2 pack's pictures (`scene::Texture::pack`, set where they replace a texture) come with their
+alpha resampled and widened from the GS's 0x80, so a picture of an opaque texture reads 250 to 255, and the opaque
+rule had left nearly all of them in RGBA8 (GT4 Retexture Mod 3.0.4: 4 of Tsukuba's 499 pictures opaque, 335 at 240
+and up everywhere, 157 with real alpha; of a sample of 470 car pictures 70% with graded alpha, their reflectivity, and
+9% cut-outs). `render::block_encodable` now lets a pack's pictures go to ASTC with their alpha, except cut-outs of 0
+and 255 only, whose mip levels keep their coverage; BC formats and the disc's own textures keep the opaque rule.
+astcenc kept the pack's alpha at 49.2 dB on Tsukuba's pictures (0.015% of the texels more than 16 levels off, none
+more than 32) and 50.0 dB on the cars' (0.028%, 0.0017% more than 32), their colours at 48.4 and 49.1 dB.
+
+With the Retexture Mod and the HD HUD & UI pack, Tsukuba at 2560 x 1600 on the Pad 4 (6 cars, two clean runs each):
+
+| | Off | On |
+|---|---|---|
+| Model textures | 177.2 MB | 54.7 MB (592 compressed) |
+| GPU ms a frame (the scene's pass) | 8.49, 8.55 (7.31, 7.35) | 8.47, 8.56 (7.29, 7.37) |
+| A race's start, first run / later | 32.3 s / 29.6 s | 37.3 s (593 textures encoded in 8.5 s, on the loading threads) / 31.6 s (756 read from the cache in 0.2 s) |
+
+The scene's pass, 4x MSAA in GMEM tiles with its 567 draws replayed for each tile, costs the same with a third of the
+texture memory: the reads were not what it waited on. Frame 1500 is 48.3 dB from the uncompressed one; 194 of
+4 096 000 pixels differ by more than 48 levels, single pixels of sky through cut-out foliage whose alpha lies at the
+alpha test's threshold (the foliage already shows such specks without compression). The HD HUD & UI pack's
+pictures are drawn by the 2D renderer and stay RGBA8.
+
 ### Other picture fixes
 
 - One-pixel bright dots in the ray-traced reflections (seams of a car body catching a street lamp) are held to what
