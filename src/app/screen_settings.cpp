@@ -961,21 +961,24 @@ private:
         // upscaling, or NVIDIA DLSS or AMD FSR 3.1 in their place, each offered where it runs (another build, no NVIDIA RTX
         // graphics card, its files missing: greyed with why when neither does). [video] upscaling: the size any of them
         // draws the scene at (Ultra Performance: DLSS's and FSR's alone).
-        const bool dlss_runs = render::dlss::available(), fsr_runs = render::fsr::available();
-        const bool dlss_on = passes.dlss.on && dlss_runs, fsr_on = passes.fsr.on && fsr_runs;
+        const bool dlss_runs = render::dlss::available(), fsr_runs = render::fsr::available(), asr_runs = render::asr::available();
+        const bool dlss_on = passes.dlss.on && dlss_runs, fsr_on = passes.fsr.on && fsr_runs, asr_on = passes.asr.on && asr_runs;
         std::vector<std::string> upscaler_names = {"Built-in"};
         std::vector<const char*> upscaler_words = {"temporal"};
         if (dlss_runs || passes.dlss.on) upscaler_names.push_back("NVIDIA DLSS"), upscaler_words.push_back("dlss");
         if (fsr_runs || passes.fsr.on) upscaler_names.push_back("AMD FSR"), upscaler_words.push_back("fsr");
+        if (asr_runs || passes.asr.on) upscaler_names.push_back("Arm ASR"), upscaler_words.push_back("asr");
         int upscaler_index = 0;
         for (size_t i = 0; i < upscaler_words.size(); ++i)
             if ((passes.dlss.on && upscaler_words[i] == std::string_view("dlss")) ||
-                (passes.fsr.on && upscaler_words[i] == std::string_view("fsr")))
+                (passes.fsr.on && upscaler_words[i] == std::string_view("fsr")) ||
+                (passes.asr.on && upscaler_words[i] == std::string_view("asr")))
                 upscaler_index = int(i);
         Row& upscaler = choice("Upscaler",
                                "Built-in: the game's own temporal anti-aliasing and upscaling. NVIDIA DLSS: NVIDIA's, on its "
                                "RTX graphics cards, in their place (with Upscaling off, DLAA: the picture at its own size). "
                                "AMD FSR: AMD's FSR 3.1, on any graphics card (with Upscaling off, native anti-aliasing). "
+                               "Arm ASR: Arm's, made from FSR 2 for phones and tablets, on any Vulkan graphics chip. "
                                "With Lighting & shading at Full.",
                                upscaler_names, upscaler_index, [a, upscaler_words](int i) {
                                    a->config().set("video", "upscaler", upscaler_words[size_t(i)]);
@@ -983,24 +986,25 @@ private:
                                });
         upscaler.enabled = blur.enabled && upscaler_words.size() > 1;
         if (!blur.enabled) upscaler.desc = blur.desc;
-        else if (!dlss_runs && !fsr_runs) upscaler.desc = render::dlss::unavailable_reason();
+        else if (!dlss_runs && !fsr_runs && !asr_runs) upscaler.desc = render::dlss::unavailable_reason();
         static const char* const kUpscaling[] = {"off", "quality", "balanced", "performance", "ultra_performance"};
         const float up = passes.upscale;
         int up_index = up >= 0.999f ? 0 : up > 0.62f ? 1 : up > 0.54f ? 2 : 3;
         if (dlss_on) up_index = int(passes.dlss.mode);
         if (fsr_on) up_index = int(passes.fsr.mode);
+        if (asr_on) up_index = int(passes.asr.mode);
         std::vector<std::string> up_names = {"Off", "Quality", "Balanced", "Performance"};
-        if (dlss_on || fsr_on) up_names.push_back("Ultra Performance");
+        if (dlss_on || fsr_on || asr_on) up_names.push_back("Ultra Performance");
         Row& upscaling = choice("Upscaling",
                                 "Draws the 3D picture smaller and rebuilds it at the screen's size from the pictures before it, "
                                 "for a higher frame rate: Quality draws two thirds of the width and height, Balanced 58%, "
-                                "Performance half, Ultra Performance (NVIDIA DLSS, AMD FSR) a third. With Lighting & shading at "
-                                "Full and Temporal anti-aliasing on (or NVIDIA DLSS, AMD FSR).",
+                                "Performance half, Ultra Performance (NVIDIA DLSS, AMD FSR, Arm ASR) a third. With Lighting & shading at "
+                                "Full and Temporal anti-aliasing on (or NVIDIA DLSS, AMD FSR, Arm ASR).",
                                 up_names, up_index, [a](int i) {
                                     a->config().set("video", "upscaling", kUpscaling[i]);
                                     a->save_config();
                                 });
-        upscaling.enabled = taa.enabled && (passes.temporal_aa || dlss_on || fsr_on);
+        upscaling.enabled = taa.enabled && (passes.temporal_aa || dlss_on || fsr_on || asr_on);
         if (!upscaling.enabled) upscaling.desc = !taa.enabled ? taa.desc : "Needs Temporal anti-aliasing on.";
         Row& spray = choice("Tire spray & dust",
                             "Original: GT3's own puffs. Volumetric: spray, dust and snow thrown up by the tires and "

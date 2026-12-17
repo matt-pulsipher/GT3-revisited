@@ -486,7 +486,7 @@ void CinemaPass::release_targets() {
     taa_valid_ = false;
     rel(dlss_mv_), rel(dlss_out_);
     std::fill(dlss_size_, dlss_size_ + 4, 0);
-    dlss_valid_ = fsr_valid_ = false;
+    dlss_valid_ = fsr_valid_ = asr_valid_ = false;
     rel(gi_raw_), rel(gi_tmp_), rel(gi_blur_);
     rel(spray_accum_), rel(spray_reveal_);
     rel(sh_raw_), rel(sh_tmp_), rel(sh_blur_);
@@ -1103,27 +1103,27 @@ bool CinemaPass::ensure_pipelines() {
     return true;
 }
 
-bool CinemaPass::ensure_dlss_targets(int in_w, int in_h, int out_w, int out_h) {
+bool CinemaPass::ensure_dlss_targets(int in_w, int in_h, int out_w, int out_h, bool storage) {
     SDL_GPUDevice* dev = ctx_.device();
-    const SDL_GPUTextureUsageFlags usage =
-        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+    const SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                                           (storage ? SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE : 0);
     dlss_ok_ = dev && SDL_GPUTextureSupportsFormat(dev, hdr_rgb_fmt_, SDL_GPU_TEXTURETYPE_2D, usage);
     if (!dlss_ok_) return false;
     const int size[4] = {in_w, in_h, out_w, out_h};
-    if (!std::equal(size, size + 4, dlss_size_)) {
+    if (!std::equal(size, size + 4, dlss_size_) || (storage && !dlss_storage_)) {
         if (dlss_mv_) SDL_ReleaseGPUTexture(dev, dlss_mv_), dlss_mv_ = nullptr;
         if (dlss_out_) SDL_ReleaseGPUTexture(dev, dlss_out_), dlss_out_ = nullptr;
         std::copy(size, size + 4, dlss_size_);
     }
     const SDL_GPUTextureUsageFlags rt = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     if (!dlss_mv_) dlss_mv_ = make_tex(dev, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, rt, in_w, in_h), dlss_valid_ = false;
-    if (!dlss_out_) dlss_out_ = make_tex(dev, hdr_rgb_fmt_, usage, out_w, out_h), dlss_valid_ = false;
+    if (!dlss_out_) dlss_out_ = make_tex(dev, hdr_rgb_fmt_, usage, out_w, out_h), dlss_valid_ = false, dlss_storage_ = storage;
     return dlss_mv_ && dlss_out_;
 }
 
 bool CinemaPass::encode_upscaler_motion(SDL_GPUCommandBuffer* cmd, int in_w, int in_h, int out_w, int out_h,
-                                        const Mat4& reproject) {
-    if (!pipe_dlss_mv_ || !aux_vm_ || !depth_src_ || !ensure_dlss_targets(in_w, in_h, out_w, out_h)) return false;
+                                        const Mat4& reproject, bool storage) {
+    if (!pipe_dlss_mv_ || !aux_vm_ || !depth_src_ || !ensure_dlss_targets(in_w, in_h, out_w, out_h, storage)) return false;
     SDL_GPUColorTargetInfo ct{};
     ct.texture = dlss_mv_;
     ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -1173,6 +1173,20 @@ bool CinemaPass::encode_fsr(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, in
     in.proj = still_proj;
     in.frame_dt = frame_dt;
     return fsr::evaluate(cmd, in, dlss_out_);
+}
+
+bool CinemaPass::encode_asr(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* color, int in_w, int in_h, int out_w, int out_h,
+                            const Mat4& still_proj, const Mat4& reproject, bool reset, float frame_dt, asr::Preset preset) {
+    if (!encode_upscaler_motion(cmd, in_w, in_h, out_w, out_h, reproject, false)) return false;
+    asr::Input in;
+    in.color = color, in.depth = depth_src_, in.motion = dlss_mv_;
+    in.in_w = in_w, in.in_h = in_h, in.out_w = out_w, in.out_h = out_h;
+    in.jitter_px[0] = jitter_uv_[0] * float(in_w), in.jitter_px[1] = jitter_uv_[1] * float(in_h);
+    in.reset = reset;
+    in.proj = still_proj;
+    in.frame_dt = frame_dt;
+    in.preset = preset;
+    return asr::evaluate(cmd, in, dlss_out_);
 }
 
 bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof,
@@ -3344,6 +3358,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         gpu_timing::mark(cmd, "spray");
     }
 
+    gpu_timing::mark(cmd, "before upscaler");
     // NVIDIA DLSS in the temporal anti-aliasing's place (CinemaOptions::dlss, render/dlss.h), its picture then cur_hdr.
     // Our own history starts again when DLSS stops (and DLSS's when it starts).
     bool dlss_done = false;
@@ -3367,6 +3382,17 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         taa_valid_ = false, dlss_done = true, fsr_done = true;
     }
     fsr_valid_ = fsr_done;
+    // Arm ASR in the same place (CinemaOptions::asr, render/asr.h), the same way.
+    bool asr_done = false;
+    if (!dlss_done && do_taa && ci.asr && asr::available() && aux_vm_ && depth_src_ && (!rebuilt || hdr_out_[1]) &&
+        encode_asr(cmd, cur_hdr, pw, ph, out_w, out_h, still_proj, last_vp * inverse(cur_vp), !(asr_valid_ && use_prev_vp),
+                   ci.frame_dt, ci.asr_preset)) {
+        alt_hdr = rebuilt ? hdr_out_[1] : cur_hdr, cur_hdr = dlss_out_;
+        if (rebuilt) pw = out_w, ph = out_h, hw = std::max(pw / 2, 1), hh = std::max(ph / 2, 1);
+        taa_valid_ = false, dlss_done = true, asr_done = true;
+        gpu_timing::mark(cmd, "asr");
+    }
+    asr_valid_ = asr_done;
 
     // The temporal anti-aliasing, before the depth of field, the motion blur and the bloom, which then read a steady
     // picture. Into the other HDR target and the history not read.

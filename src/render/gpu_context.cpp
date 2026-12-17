@@ -1,5 +1,6 @@
 #include "render/gpu_context.h"
 #include "render/cinema_pass.h"
+#include "render/asr.h"
 #include "render/dlss.h"
 #include "render/fsr.h"
 #include "render/gpu_timing.h"
@@ -142,7 +143,10 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         const bool with_options = SDL_GetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr) != nullptr;
         rt_hw::prepare_device(props);
         const bool rt_options = !with_options && SDL_GetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
+        // Arm ASR's 16-bit shader arithmetic (render/asr.h, GT3R_ASR builds), taken out again if the device cannot have it.
+        const bool asr_options = asr::prepare_device(props);
         device_ = SDL_CreateGPUDeviceWithProperties(props);
+        if (!device_ && asr_options) asr::device_failed(props), device_ = SDL_CreateGPUDeviceWithProperties(props);
         if (!device_ && (with_dlss || rt_options)) {
             if (with_dlss) dlss::device_created(nullptr); // (back to the driver's own Vulkan loader)
             if (rt_options) SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, nullptr);
@@ -159,6 +163,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
     }
     if (dlss_device) dlss::device_created(device_);
     fsr::device_created(device_); // (AMD FSR: render/fsr.h, GT3R_FSR builds)
+    asr::device_created(device_); // (Arm ASR: render/asr.h, GT3R_ASR builds)
     rt_hw::device_created(device_);
     if (!device_) {
         LOG_WARN("No SDL_GPU device: %s", SDL_GetError());
@@ -509,6 +514,7 @@ GpuContext::~GpuContext() {
         SDL_WaitForGPUIdle(device_);
         dlss::shutdown(); // (Streamline's resources, before the device's)
         fsr::shutdown();  // (FSR's context, before the device)
+        asr::shutdown();  // (ASR's context, before the device)
         gpu_timing::shutdown();
         release_pipelines();
         release_samplers();

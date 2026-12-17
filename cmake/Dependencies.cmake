@@ -66,6 +66,18 @@ endif()
 if(GT3R_FSR)
   set(GT3R_FETCH_SDL ON)
 endif()
+# Arm Accuracy Super Resolution (any platform with Vulkan: Android, Linux, Windows), from Arm's generic library 25.06 (MIT):
+# its C++ sources and the SPIR-V of its shaders (built by Arm from its HLSL, in its repository) compiled into the game,
+# fetched at configure time and never kept in this repository. It records into SDL's command buffers through the Vulkan
+# interop patch, so SDL is built from source (Android: android/third_party/SDL must carry the patch).
+option(GT3R_ASR "Arm ASR upscaling (Vulkan; fetches Arm's Accuracy Super Resolution generic library)" OFF)
+if(GT3R_ASR AND APPLE)
+  message(WARNING "GT3R_ASR: Vulkan only; turned off")
+  set(GT3R_ASR OFF)
+endif()
+if(GT3R_ASR)
+  set(GT3R_FETCH_SDL ON)
+endif()
 # Changes to SDL's Vulkan device (any platform with Vulkan; SDL built from source with them): a pipeline cache kept in a
 # file between runs (android/sdl-pipeline-cache.patch, the file GpuOptions::pipeline_cache names), the descriptor sets
 # of a graphics pipeline kept for the next one of the same layout (sdl-gt3r-descriptors.patch), and the Vulkan objects
@@ -94,7 +106,7 @@ if(NOT SDL3_FOUND)
   if(GT3R_XR)
     set(_sdl_patches sdl-main-vulkan-amd-fullscreen.patch sdl-haptic-infinite.patch sdl-hidapi-reopen.patch)
   endif()
-  if(GT3R_DLSS OR GT3R_FSR OR GT3R_VULKAN_EXT)
+  if(GT3R_DLSS OR GT3R_FSR OR GT3R_ASR OR GT3R_VULKAN_EXT)
     list(APPEND _sdl_patches sdl-gt3r-vulkan-interop.patch)
   endif()
   if(GT3R_VULKAN_EXT)
@@ -183,6 +195,49 @@ if(GT3R_FSR)
   set_source_files_properties(${_fsr_cpp} PROPERTIES COMPILE_DEFINITIONS GT3R_FSR=1
                               INCLUDE_DIRECTORIES "${GT3R_FFX_INCLUDE_DIR};${sdl3_SOURCE_DIR}/src/video/khronos")
 endif()
+if(GT3R_ASR)
+  # FETCHCONTENT_SOURCE_DIR_ARM_ASR: a checkout already there (the repository at 25.06).
+  FetchContent_Declare(arm_asr
+    GIT_REPOSITORY https://github.com/arm/accuracy-super-resolution-generic-library.git
+    GIT_TAG 0501f490bd9946a2e1806b5363d7ab8a9a6a5e0a # 25.06
+    SOURCE_SUBDIR none) # (its own CMake lists build its tools' shaders: the sources are listed here instead)
+  FetchContent_MakeAvailable(arm_asr)
+  set(_asr ${arm_asr_SOURCE_DIR})
+  foreach(f LICENSES/MIT.txt src/backends/vk/ffxm_vk.cpp src/backends/shared/blob_accessors/prebuilt_shaders/ffxm_fsr2_vs_16bit_permutations.h)
+    if(NOT EXISTS ${_asr}/${f})
+      message(FATAL_ERROR "GT3R_ASR: ${_asr}/${f} is missing")
+    endif()
+  endforeach()
+  if(DEFINED GT3R_DIR)
+    set(_asr_engine_src ${GT3R_DIR}/src)
+  else()
+    cmake_path(SET _asr_engine_src NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../src")
+  endif()
+  # Arm's core (FSR 2's host side) and its Vulkan backend with the prebuilt shaders, as one static library. The backend
+  # calls a few Vulkan functions by name: render/asr_vk_loader.h, included first, makes them pointers render/asr.cpp
+  # fills (the game links no Vulkan loader).
+  add_library(gt3r_arm_asr STATIC
+    ${_asr}/src/shared/ffxm_assert.cpp ${_asr}/src/shared/ffxm_object_management.cpp
+    ${_asr}/src/components/fsr2/ffxm_fsr2.cpp
+    ${_asr}/src/backends/vk/ffxm_vk.cpp ${_asr}/src/backends/vk/ffxm_hash.cpp
+    ${_asr}/src/backends/shared/ffxm_shader_blobs.cpp ${_asr}/src/backends/shared/blob_accessors/ffxm_fsr2_shaderblobs.cpp)
+  set(GT3R_ASR_INCLUDE_DIRS ${_asr}/include ${_asr}/include/host ${sdl3_SOURCE_DIR}/src/video/khronos)
+  target_include_directories(gt3r_arm_asr SYSTEM PRIVATE ${_asr} ${GT3R_ASR_INCLUDE_DIRS} ${_asr}/include/host/backends/vk
+    ${_asr}/include/gpu ${_asr}/src/components ${_asr}/src/components/fsr2 ${_asr}/src/backends/shared
+    ${_asr}/src/backends/vk ${_asr}/src/backends/shared/blob_accessors/prebuilt_shaders ${_asr_engine_src})
+  target_compile_features(gt3r_arm_asr PRIVATE cxx_std_20)
+  target_compile_definitions(gt3r_arm_asr PRIVATE FFXM_FSR) # (its shader blobs' accessors)
+  set_source_files_properties(${_asr}/src/backends/vk/ffxm_vk.cpp PROPERTIES
+    COMPILE_OPTIONS "-include;${_asr_engine_src}/render/asr_vk_loader.h")
+  if(NOT MSVC)
+    target_compile_options(gt3r_arm_asr PRIVATE -w) # (third-party code)
+  endif()
+  configure_file(${_asr}/LICENSES/MIT.txt ${CMAKE_BINARY_DIR}/arm_asr.license.txt COPYONLY)
+  # Only src/render/asr.cpp sees Arm's headers (and the definition), so turning ASR on or off rebuilds that file alone.
+  # (As the source lists name it, as for dlss.cpp above.) The engine's library links gt3r_arm_asr (CMakeLists.txt).
+  set_source_files_properties(${_asr_engine_src}/render/asr.cpp PROPERTIES COMPILE_DEFINITIONS GT3R_ASR=1
+                              INCLUDE_DIRECTORIES "${GT3R_ASR_INCLUDE_DIRS};${_asr_engine_src}")
+endif()
 if(GT3R_VULKAN_EXT)
   # Only src/render/rt_hw.cpp sees the Vulkan headers (SDL's) and the definition, so turning it on or off rebuilds that
   # file alone.
@@ -197,9 +252,9 @@ if(GT3R_VULKAN_EXT)
                               INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/src/video/khronos")
 endif()
 # The GPU's time per pass (render/gpu_timing.h, GT3R_GPU_TIMING=1) wherever SDL is built from source with
-# sdl-gt3r-vulkan-interop.patch: GT3R_VULKAN_EXT and GT3R_DLSS builds, and the Android builds (android/fetch-sdl.sh applies
+# sdl-gt3r-vulkan-interop.patch: GT3R_VULKAN_EXT, GT3R_DLSS and GT3R_ASR builds, and the Android builds (android/fetch-sdl.sh applies
 # it). Only that file sees the Vulkan headers.
-if((GT3R_VULKAN_EXT OR GT3R_DLSS OR ANDROID) AND DEFINED sdl3_SOURCE_DIR)
+if((GT3R_VULKAN_EXT OR GT3R_DLSS OR GT3R_ASR OR ANDROID) AND DEFINED sdl3_SOURCE_DIR)
   if(DEFINED GT3R_DIR)
     set(_gpu_timing_cpp ${GT3R_DIR}/src/render/gpu_timing.cpp)
   else()
