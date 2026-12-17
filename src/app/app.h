@@ -216,6 +216,9 @@ public:
         std::string text; // what it is doing, or how it ended
     };
     DeviceTestStatus device_test_status() const;
+    // The last result for this GPU (null: none), and the GPU it names ("Apple M1 Max"; the driver's word left out).
+    const render::device_test::FileState* device_test_result() const;
+    std::string device_test_gpu() const;
     // The test's choice for a [video] key on this device; nullopt when the player set the key or there is no result.
     std::optional<std::string> device_value(const std::string& key) const;
     // [video] car_reflections = on | off (default on, or the device test's choice): the cars' reflection map.

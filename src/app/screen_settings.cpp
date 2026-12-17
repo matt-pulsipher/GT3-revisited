@@ -217,6 +217,10 @@ public:
                     close_camera_page();
                     return;
                 }
+                if (bench_page_) {
+                    close_bench_page();
+                    return;
+                }
                 leave(app);
                 app.pop();
                 return;
@@ -265,6 +269,10 @@ public:
 
     void update(App& app, double dt) override {
         poll_folder_pick(app);
+        // (a benchmark that ends with a result while this page is open: its results)
+        const bool bench_running = app.device_test_status().running;
+        if (bench_running_ && !bench_running && app.device_test_result() && tab_ == kDisplay) open_bench_page();
+        bench_running_ = bench_running;
         poll_camera_file(app);
         if (!script_editor_.empty() && app.vfs()) { // (GT3R_CAMERA_EDITOR)
             std::vector<race::CustomCamera> cams = race::load_custom_cameras(app.config());
@@ -311,6 +319,10 @@ public:
         if (m.pressed(PadButton::Triangle)) {
             if (camera_page_) { // a camera's page: back to the list
                 close_camera_page();
+                return;
+            }
+            if (bench_page_) {
+                close_bench_page();
                 return;
             }
             leave(app);
@@ -567,7 +579,10 @@ private:
         expert_row_ = -1;
         switch (tab_) {
         case kGeneral: build_general(app); break;
-        case kDisplay: build_display(app); break;
+        case kDisplay:
+            if (bench_page_) build_bench(app);
+            else build_display(app);
+            break;
         case kAudio: build_audio(app); break;
         case kControls: build_controls(app); break;
         case kCameras: build_cameras(app); break;
@@ -649,12 +664,15 @@ private:
         // The device test (App::start_device_test, app/device_test.cpp): what the settings below start at on this device.
         if (!vr && platform::device_test_available()) {
             const App::DeviceTestStatus st = app.device_test_status();
+            const bool results = app.device_test_result() != nullptr;
             Row& test = action("Performance benchmark",
                                "Runs a short race scene and sets the Automatic graphics settings for this device. "
                                "Settings you changed yourself are kept.",
                                st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : "",
-                               [a] { a->start_device_test(); });
-            if (!st.text.empty()) test.desc += " " + st.text + (st.text.back() == '.' ? "" : ".");
+                               [this, a, results] {
+                                   if (results) open_bench_page();
+                                   else a->start_device_test();
+                               });
             test.enabled = app.gpu() != nullptr && !st.running;
         }
 
@@ -2144,6 +2162,52 @@ private:
         press_ = Press{};
     }
 
+    // The performance benchmark's results (app/device_test.cpp): what it measured and what each Automatic setting is now.
+    void open_bench_page() {
+        bench_page_ = true, sel_ = -1, scroll_ = 0, follow_sel_ = true, press_ = Press{};
+    }
+    void close_bench_page() {
+        bench_page_ = false, sel_ = -1, scroll_ = 0, follow_sel_ = true, press_ = Press{};
+    }
+    void build_bench(App& app) {
+        App* a = &app;
+        const App::DeviceTestStatus st = app.device_test_status();
+        const render::device_test::FileState* f = app.device_test_result();
+        heading("Performance benchmark");
+        if (st.running) info("Running", "");
+        else if (st.failed) info("The benchmark could not finish.", "");
+        if (f && !st.running) {
+            const render::device_test::Result& r = *f->result;
+            char b[96];
+            info("Graphics", app.device_test_gpu());
+            std::snprintf(b, sizeof b, "%.1f ms (%s)", r.frame_ms, r.gpu_bound ? "GPU" : "CPU");
+            info("Frame time", b);
+            info("Frame rate", r.below_60 ? "Under 60 fps" : "60 fps");
+            heading("Automatic settings");
+            const auto value = [&](const char* key) {
+                for (const auto& [k, v] : r.values)
+                    if (k == key) return v;
+                return std::string();
+            };
+            // (a setting chosen by hand keeps its value)
+            const auto row = [&](const char* label, const char* key, const std::string& shown) {
+                info(label, shown, app.config().get("video", key) ? "Set by you: your setting is kept." : "");
+            };
+            const std::string msaa = value("msaa");
+            row("Anti-aliasing (MSAA)", "msaa", msaa.empty() || msaa == "1" ? "Off" : msaa + "x");
+            const std::string detail = value("car_detail");
+            row("Car detail in races", "car_detail", detail == "full" ? "Full" : detail == "high" ? "High" : "Original");
+            row("Car reflections", "car_reflections", value("car_reflections") == "off" ? "Off" : "On");
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(app.window(), &pw, &ph);
+            if (const auto scales = render::device_test::result_scales(*f, f->device, pw, ph)) {
+                row("3D resolution", "render_scale", std::to_string(int(std::lround(scales->first * 100))) + "%");
+                info("Dynamic resolution's lowest", std::to_string(int(std::lround(scales->second * 100))) + "%");
+            }
+        }
+        action("Run again", "", "", [a] { a->start_device_test(); }).enabled = app.gpu() != nullptr && !st.running;
+    }
+
     void close_camera_page() {
         select_camera_ = camera_page_;
         camera_page_ = 0;
@@ -2787,6 +2851,7 @@ private:
         if (tab_ == kAudio) stop_preview(app);
         tab_ = (tab_ + d + kTabCount) % kTabCount;
         camera_page_ = select_camera_ = 0;
+        bench_page_ = false;
         sel_ = -1;
         scroll_ = 0;
         follow_sel_ = true;
@@ -2994,6 +3059,7 @@ private:
     } confirm_;
     int column_ = 0;     // binding rows: 0 the controller's column, 1 the keyboard's
     int camera_page_ = 0;   // Cameras: the camera whose page is shown (its id; 0 the list)
+    bool bench_page_ = false, bench_running_ = false; // Display: the benchmark's results page; a run seen going
     int select_camera_ = 0; // Cameras: the list's row to highlight when it is built next (a camera's id)
     bool select_first_ = false; // a camera's page: its first row highlighted when it is built next
     int new_camera_ = 0;        // Cameras: the camera being made in the editor (its page once saved)

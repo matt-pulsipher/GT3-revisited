@@ -128,9 +128,29 @@ void App::poll_device_test() {
     const S before = device_launcher_.state();
     if (before != S::Running) return;
     const S now = device_launcher_.poll();
-    if (now == S::Done) {
-        load_device_result();
-        apply_device_result();
+    if (now == S::Failed) {
+        std::string unsafe;
+        for (const auto& [k, v] : device_launcher_.file_state().unsafe) unsafe += (unsafe.empty() ? "" : ", ") + k + " " + v;
+        LOG_WARN("Performance benchmark: could not finish (%d restarts)%s%s", device_launcher_.restarts(),
+                 unsafe.empty() ? "" : "; unsafe: ", unsafe.c_str());
+    }
+    if (now != S::Done) return;
+    load_device_result();
+    apply_device_result();
+    // The result in the game's log (the copy's own log, gt3r-device-test.log, has every sample).
+    if (const dt::FileState* f = device_test_result()) {
+        const dt::Result& r = *f->result;
+        std::string values;
+        for (const auto& [k, v] : r.values)
+            values += (values.empty() ? "" : ", ") + k + " " + v + (config_.get("video", k) ? " (set by hand: kept)" : "");
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(window_, &pw, &ph);
+        const auto scales = dt::result_scales(*f, device_text_, pw, ph);
+        LOG_INFO("Performance benchmark: %s, %.1f s, %d samples; %.1f ms a frame (%s-bound)%s; %s; 3D %d%%, dynamic "
+                 "resolution's lowest %d%%",
+                 device_text_.c_str(), f->seconds, r.samples, r.frame_ms, r.gpu_bound ? "GPU" : "CPU",
+                 r.below_60 ? ", under 60 fps" : "", values.c_str(), int(std::lround((scales ? scales->first : r.scale) * 100)),
+                 int(std::lround((scales ? scales->second : r.floor) * 100)));
     }
 }
 
@@ -158,6 +178,16 @@ App::DeviceTestStatus App::device_test_status() const {
         break;
     }
     return s;
+}
+
+const dt::FileState* App::device_test_result() const {
+    const dt::FileState& f = device_result_;
+    return f.status == dt::FileState::Status::Done && f.result && f.device == device_text_ ? &f : nullptr;
+}
+
+std::string App::device_test_gpu() const {
+    const size_t colon = device_text_.find(": ");
+    return colon == std::string::npos ? device_text_ : device_text_.substr(colon + 2);
 }
 
 void App::load_device_result() {
