@@ -141,9 +141,8 @@ App::DeviceTestStatus App::device_test_status() const {
     switch (device_launcher_.state()) {
     case S::Running:
         s.running = true;
-        s.text = f.step > 0 ? "Measuring: " + f.step_what : "Loading the test scene";
         break;
-    case S::Failed: s.failed = true, s.text = "The test could not finish."; break;
+    case S::Failed: s.failed = true, s.text = "The benchmark could not finish."; break;
     case S::Done:
     case S::Idle:
         if (f.status == dt::FileState::Status::Done && f.result && f.device == device_text_) {
@@ -152,8 +151,8 @@ App::DeviceTestStatus App::device_test_status() const {
             int pw = 0, ph = 0;
             SDL_GetWindowSizeInPixels(window_, &pw, &ph);
             const auto scales = dt::result_scales(f, device_text_, pw, ph);
-            std::snprintf(b, sizeof b, "Tested in %.0f s: 3D at %d%%%s", f.seconds,
-                          scales ? int(std::lround(scales->first * 100)) : 100, f.result->below_60 ? ", below 60 fps" : "");
+            std::snprintf(b, sizeof b, "3D resolution %d%%%s", scales ? int(std::lround(scales->first * 100)) : 100,
+                          f.result->below_60 ? ", under 60 fps" : "");
             s.text = b;
         }
         break;

@@ -565,7 +565,7 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
 
 ## Device test
 
-Settings → Display → **Test this device** measures the device for a few seconds and picks what the Automatic
+Settings → Display → **Performance benchmark** measures the device for a few seconds and picks what the Automatic
 settings mean on it: anti-aliasing (`msaa`), `car_detail`, `car_reflections`, and the 3D resolution's start and
 dynamic resolution's floor. A key the player set in `config.ini` keeps its value; only a missing one takes the test's.
 The engine (`render/device_test.h`, `render/device_test_run.h`, `platform/device_test_process.h`) has the search, the

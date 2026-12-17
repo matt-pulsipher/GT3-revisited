@@ -649,11 +649,10 @@ private:
         // The device test (App::start_device_test, app/device_test.cpp): what the settings below start at on this device.
         if (!vr && platform::device_test_available()) {
             const App::DeviceTestStatus st = app.device_test_status();
-            Row& test = action("Test this device",
-                               "Measures this device on a busy race scene for about 10 seconds and picks the anti-aliasing, "
-                               "car detail, car reflections and 3D resolution it holds at 60 fps. Settings you have "
-                               "chosen yourself stay as they are.",
-                               st.running ? "Testing..." : st.done ? "Tested" : st.failed ? "Failed" : "",
+            Row& test = action("Performance benchmark",
+                               "Runs a short race scene and sets the Automatic graphics settings for this device. "
+                               "Settings you changed yourself are kept.",
+                               st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : "",
                                [a] { a->start_device_test(); });
             if (!st.text.empty()) test.desc += " " + st.text + (st.text.back() == '.' ? "" : ".");
             test.enabled = app.gpu() != nullptr && !st.running;

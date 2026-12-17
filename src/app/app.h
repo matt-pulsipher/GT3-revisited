@@ -209,7 +209,7 @@ public:
     // The device test (render/device_test.h, docs/dev/RENDERING.md "Device test"): a copy of the game measures this
     // device on a held race scene and picks what the Automatic graphics settings mean on it (MSAA, car detail, car
     // reflections, the 3D resolution's start and dynamic resolution's floor); a setting chosen by hand always wins.
-    // start_device_test: Settings -> Display -> Test this device.
+    // start_device_test: Settings -> Display -> Performance benchmark.
     void start_device_test();
     struct DeviceTestStatus {
         bool running = false, done = false, failed = false;
