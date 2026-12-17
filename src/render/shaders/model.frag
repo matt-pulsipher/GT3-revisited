@@ -8,8 +8,9 @@ layout(set = 2, binding = 0) uniform sampler2D u_tex;
 // its size or larger, a ramp half the alpha's range wide about the threshold (a soft fringe of about half a texel, however
 // enlarged), its foot over half the threshold (a texture's clear texels, a little alpha kept, cover nothing: its polygon
 // unseen). Further off,
-// where a level of the mipmaps spreads a texel over the pixel: with 4 samples or more (`samples`) the alpha's whole range,
-// none at 0, half at the threshold, all at 1 (a distant fence part covered, as thick as the photo mode's); with 2, a ramp
+// where a level of the mipmaps spreads a texel over the pixel: with 4 samples or more (`samples`) from half the threshold
+// up, none there (the near ramp's foot: clear texels cover nothing here either), half at the threshold, all at 1 (a
+// distant fence part covered); with 2, a ramp
 // a pixel wide 0.1 over the threshold (the pixels whole or empty but along the outline: part covering most pixels
 // shimmered with two samples; the higher threshold a distant fence thinner, its wires' cores).
 float coverage_alpha(float a, float ref, vec2 uv, float samples) {
@@ -19,7 +20,7 @@ float coverage_alpha(float a, float ref, vec2 uv, float samples) {
     float r = clamp(ref, 0.01, 0.99), fw = max(fwidth(a), 1e-4);
     float ramp = max(fw, min(0.5, min(r, 2.0 * (1.0 - r))));
     float near = clamp((a - r) / ramp + 0.5, 0.0, 1.0);
-    float far = samples > 3.5 ? (a < r ? 0.5 * a / r : 0.5 + 0.5 * (a - r) / (1.0 - r))
+    float far = samples > 3.5 ? (a < r ? max(a - 0.5 * r, 0.0) / r : 0.5 + 0.5 * (a - r) / (1.0 - r))
                               : clamp((a - min(r + 0.1, 0.99)) / fw + 0.5, 0.0, 1.0);
     return mix(near, far, clamp(level, 0.0, 1.0));
 }

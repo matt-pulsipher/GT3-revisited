@@ -86,6 +86,7 @@ public:
         SDL_GPUTexture* texture = nullptr;
         bool clamp_u = false, clamp_v = false;
         bool no_mips = false;    // scene::Texture::no_mips
+        u8 coverage_ref = 0;     // scene::Texture::coverage_ref
         bool compressed = false; // made in GpuContext::compressed_format()
         bool dynamic = false;    // modified via update_textures() (CLUT animation)
         u32 width = 0, height = 0;

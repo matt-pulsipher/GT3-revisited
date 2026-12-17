@@ -2785,9 +2785,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                     key.env_refl = true;
             }
         }
-        // Alpha-to-coverage for the item's cut-outs (DrawItem::alpha_coverage): with MSAA, opaque, a whole pass or a split
-        // one's passing half (1: GS AFAIL RGB_ONLY's failing half 2 stays a blend), not an accumulation's render (its
-        // renders smooth the edges themselves). A frame alpha written takes the covered alpha. On the fast path, or the
+        // Alpha-to-coverage for the item's cut-outs (DrawItem::alpha_coverage): with MSAA, opaque, a whole pass (not a
+        // split one's halves: GS AFAIL RGB_ONLY's two keep the hard test, each the other's complement), not an
+        // accumulation's render (its renders smooth the edges themselves), and only in a multisampled pass (bind's
+        // off-screen particles' and one-sample passes have one sample: there the hard test). A frame alpha written takes
+        // the covered alpha. On the fast path, or the
         // plain one's slow draws (a node fading in or out of a visibility list, its dither then no coverage, a tint):
         // the same look either way, no step as a fade ends.
         const bool slow_plain = key.plain && !key.fast_plain && !key.clipped && !key.fx && !key.gs_filter && !key.spin_copy &&
@@ -2795,9 +2797,9 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                                 !v.item->wheel_blur && !(opt.clear[3] < 1.0f && !cover_fa) &&
                                 (p.flags & (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll)) !=
                                     (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll);
-        key.alpha_coverage = v.item->alpha_coverage && (key.fast_plain || slow_plain) && alpha_test_active && !blended_p && half <= 1 &&
-                             key.alpha != AlphaWrite::Only && !key.accum &&
-                             ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
+        key.alpha_coverage = v.item->alpha_coverage && (key.fast_plain || slow_plain) && alpha_test_active && !blended_p && half == 0 &&
+                             key.alpha != AlphaWrite::Only && !key.accum && !key.single && !key.offscreen && !osp_pass_ &&
+                             !one_sample_pass_ && ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
         if (!bind(key)) return;
         use_mesh(v, false);
         // Zero-sampler, zero-UBO fast path (no_color_frag / alpha_zero_frag): skips all uniform/sampler work.

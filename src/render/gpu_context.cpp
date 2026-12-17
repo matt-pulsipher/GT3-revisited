@@ -1390,18 +1390,18 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
 }
 
 SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>* known,
-                                            bool compress, bool* out_compressed) {
+                                            bool compress, bool* out_compressed, u8 coverage_ref) {
     if (w == 0 || h == 0) return nullptr;
     const bool use_comp = up.will_compress(w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
     if (out_compressed) *out_compressed = use_comp;
     // A 128-bit content key over the texels.
     const std::array<u64, 2> hash = known ? *known : texel_hash(rgba, size_t(w) * h);
-    TextureKey key{w, h, {hash[0], hash[1]}, use_comp};
+    TextureKey key{w, h, {hash[0], hash[1]}, use_comp, use_comp ? u8(0) : coverage_ref};
     if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
         ++shared_textures_[it->second].holders;
         return it->second;
     }
-    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed);
+    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed, coverage_ref);
     if (t) {
         textures_by_key_[key] = t;
         shared_textures_[t] = {key, 1};
@@ -1410,10 +1410,11 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
 }
 
 SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture& p, const u32* rgba, bool compress, bool* out_compressed) {
-    if (p.made_for != up.block_format()) return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed);
+    if (p.made_for != up.block_format())
+        return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed, p.coverage_ref);
     if (p.width == 0 || p.height == 0) return nullptr;
     if (out_compressed) *out_compressed = p.compressed;
-    TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed};
+    TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed, p.compressed ? u8(0) : p.coverage_ref};
     if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
         ++shared_textures_[it->second].holders;
         return it->second;
@@ -1426,26 +1427,26 @@ SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture
     return t;
 }
 
-// Coverage-preserving mipmaps (I. Castano, "Computing alpha mipmaps"): a cut-out's texture, its alpha nothing but 0 and 255
-// (the alpha test's own, scene::Texture "_cut"), keeps in every level the share of its texels that pass the test (alpha
-// 128 and up: View3D's threshold of 0.5). The plain mean of a fence's wires and gaps falls under it a level or two down, and
-// a distant fence went hollow. Other textures (a car's alpha its reflectivity, a blend's) are left as they are.
+// Coverage-preserving mipmaps (I. Castano, "Computing alpha mipmaps"), for the textures a game marks
+// (scene::Texture::coverage_ref, its alpha-to-coverage scenery's cut-outs): every level keeps the share of its texels that
+// pass the alpha test (alpha at or above `ref`). The plain mean of a fence's wires and gaps falls under the threshold a
+// level or two down, and a distant fence went hollow. Unmarked textures (every GT3 texture; a car's, its alpha its
+// reflectivity; a blend's) get the plain means and are not scanned.
 struct CutCoverage {
     bool on = false;
+    u32 ref = 0;
     size_t pass = 0, count = 0; // level 0's texels that pass, of all
 };
-static CutCoverage cut_coverage(const u32* rgba, size_t n) {
+static CutCoverage cut_coverage(const u32* rgba, size_t n, u8 ref) {
     CutCoverage c;
-    for (size_t i = 0; i < n; ++i) {
-        const u32 a = rgba[i] >> 24;
-        if (a != 0 && a != 255) return {};
-        c.pass += a == 255;
-    }
+    if (ref == 0) return c;
+    c.ref = ref;
+    for (size_t i = 0; i < n; ++i) c.pass += (rgba[i] >> 24) >= ref;
     c.count = n, c.on = c.pass > 0 && c.pass < n;
     return c;
 }
 constexpr float kCoverageCap = 2.0f;
-// `level` (n texels) scaled in alpha towards level 0's share of its texels reaching 128.
+// `level` (n texels) scaled in alpha towards level 0's share of its texels reaching the threshold.
 static void keep_coverage(std::vector<u32>& level, const CutCoverage& c) {
     if (!c.on || level.empty()) return;
     const size_t n = level.size(), want = std::max<size_t>(1, size_t(double(c.pass) * double(n) / double(c.count) + 0.5));
@@ -1459,19 +1460,20 @@ static void keep_coverage(std::vector<u32>& level, const CutCoverage& c) {
         low = a, above += hist[a];
         if (above >= want) break;
     }
-    if (low == 0 || low >= 128) return;
+    if (low == 0 || low >= c.ref) return;
     // Half the way there (in scale, geometrically) and at most twice: at a glancing angle the filter's footprint spreads
     // across many texels of a level, and the full scale made a distant fence there denser than its wires (kCoverageCap).
-    const float scale = std::min(std::sqrt(128.0f / float(low)), kCoverageCap);
+    const float scale = std::min(std::sqrt(float(c.ref) / float(low)), kCoverageCap);
     for (u32& t : level) {
         const u32 a = std::min(255u, u32(float(t >> 24) * scale + 0.5f));
         t = (t & 0x00FFFFFFu) | (a << 24);
     }
 }
 
-PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress) {
+PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress,
+                                u8 coverage_ref) {
     PreparedTexture p;
-    p.width = w, p.height = h, p.hash = hash, p.made_for = compressed;
+    p.width = w, p.height = h, p.hash = hash, p.made_for = compressed, p.coverage_ref = coverage_ref;
     if (w == 0 || h == 0) return p;
     p.compressed = Uploader::compresses(compressed, w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
     const u32 n = mip_levels(w, h);
@@ -1490,7 +1492,7 @@ PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32*
         return p;
     }
     p.texels.resize(n - 1);
-    const CutCoverage cut = cut_coverage(rgba, size_t(w) * h);
+    const CutCoverage cut = cut_coverage(rgba, size_t(w) * h, coverage_ref);
     std::vector<u32> plain; // (the levels' plain means, each from the one above: the scaled ones are not averaged again)
     for (u32 i = 1; i < n; ++i) {
         std::vector<u32> level = half_size(above, mw, mh);
@@ -1646,7 +1648,7 @@ std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
     return out;
 }
 
-SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed) {
+SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed, u8 coverage_ref) {
     if (compressed) *compressed = false;
     if (w == 0 || h == 0) return nullptr;
     const bool use_comp = will_compress(w, h, mipmaps, compress);
@@ -1661,7 +1663,7 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
     if (!tex && use_comp) {
         LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
-        return texture_rgba(w, h, rgba, mipmaps, false);
+        return texture_rgba(w, h, rgba, mipmaps, false, nullptr, coverage_ref);
     }
     if (!tex) return nullptr;
     note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
@@ -1684,7 +1686,7 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
         }
         return tex;
     }
-    update_rgba(tex, w, h, rgba, mipmaps, false);
+    update_rgba(tex, w, h, rgba, mipmaps, false, coverage_ref);
     return tex;
 }
 
@@ -1694,7 +1696,7 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     if (w == 0 || h == 0) return nullptr;
     const u32 n = mip_levels(w, h);
     if (p.made_for != compressed_ || (p.compressed ? p.blocks.size() != n : p.texels.size() + 1 != n))
-        return texture_rgba(w, h, rgba, true, p.compressed, compressed); // (not made for this one)
+        return texture_rgba(w, h, rgba, true, p.compressed, compressed, p.coverage_ref); // (not made for this one)
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D;
     ti.format = p.compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
@@ -1706,7 +1708,7 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
     if (!tex && p.compressed) {
         LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
-        return texture_rgba(w, h, rgba, true, false);
+        return texture_rgba(w, h, rgba, true, false, nullptr, p.coverage_ref);
     }
     if (!tex) return nullptr;
     note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
@@ -1722,13 +1724,13 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     return tex;
 }
 
-void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, bool mipmaps, bool cycle) {
+void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, bool mipmaps, bool cycle, u8 coverage_ref) {
     const size_t base_bytes = size_t(w) * h * 4;
     flush_if_full(mipmaps ? base_bytes + base_bytes / 3 : base_bytes);
     pending_.push_back({nullptr, tex, stage(rgba, u32(base_bytes)), u32(base_bytes), w, h, 0, cycle, false});
     if (!mipmaps) return;
     std::vector<u32> level_a, level_b, scaled;
-    const CutCoverage cut = cut_coverage(rgba, size_t(w) * h); // (coverage-preserving: prepare_texture's)
+    const CutCoverage cut = cut_coverage(rgba, size_t(w) * h, coverage_ref); // (coverage-preserving: prepare_texture's)
     const u32* above = rgba;
     for (u32 i = 1, n = mip_levels(w, h); i < n; ++i) {
         std::vector<u32>& cur = (i & 1u) ? level_a : level_b;
