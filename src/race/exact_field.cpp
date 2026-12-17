@@ -699,7 +699,8 @@ public:
         }
         stepped_ = true;
         if (play_ && playback_.done() && !play_end_ && !jumped_) { // the replay's last frame: the recorded race again?
-            play_end_ = ex::race_hash(*race_) == play_->final_hash;
+            play_end_hash_ = ex::race_hash(*race_);
+            play_end_ = *play_end_hash_ == play_->final_hash;
             LOG_INFO("Race (exact): the replay's %u frames played; the race %s the recording", play_->frames,
                      *play_end_ ? "matches" : "DIFFERS FROM");
         }
@@ -1062,6 +1063,7 @@ public:
         return true;
     }
     std::optional<bool> playback_matches() const { return play_end_; }
+    std::optional<u64> playback_end_hash() const { return play_end_hash_; }
     ex::SoloRecorders* solo_recorders() { return play_ ? nullptr : race_ ? race_->recorders() : nullptr; }
     bool analysis_built() const { return analysis_; }
     void set_logger_record(bool on) {
@@ -1244,6 +1246,7 @@ private:
     std::shared_ptr<const ex::RaceRecord> play_;  // the record a replay plays
     ex::RacePlayback playback_;
     std::optional<bool> play_end_;
+    std::optional<u64> play_end_hash_;
 };
 
 
@@ -1293,6 +1296,7 @@ struct ExactFieldSnapshot {
     bool stepped = false, lap_done = false, failed = false;
     double last_lap_s = -1;
     std::optional<bool> play_end;
+    std::optional<u64> play_end_hash;
     std::vector<ExactField::CarView> cars; // each car's view (state, previous state, telemetry, finish)
     size_t bytes = 0;
 };
@@ -1300,7 +1304,7 @@ struct ExactFieldSnapshot {
 std::shared_ptr<const ExactFieldSnapshot> ExactField::snapshot() const {
     if (!can_snapshot()) return nullptr;
     auto s = std::make_shared<ExactFieldSnapshot>(ExactFieldSnapshot{*race_, playback_, stepped_, lap_done_, failed_, last_lap_s_,
-                                                                     play_end_, cars_, 0});
+                                                                     play_end_, play_end_hash_, cars_, 0});
     s->race.set_nested_pads({}); // (the playback's hook into the live race; restore sets it again)
     s->bytes = sizeof(ExactFieldSnapshot) + s->race.heap_bytes() + sizeof(ex::RacePlayback) +
                s->cars.capacity() * sizeof(ExactField::CarView);
@@ -1317,6 +1321,7 @@ bool ExactField::restore(const ExactFieldSnapshot& s) {
     failed_ = s.failed;
     last_lap_s_ = s.last_lap_s;
     play_end_ = s.play_end;
+    play_end_hash_ = s.play_end_hash;
     for (size_t i = 0; i < cars_.size() && i < s.cars.size(); ++i) cars_[i] = s.cars[i];
     crossings_.clear();
     pit_entries_.clear();
@@ -1464,6 +1469,11 @@ bool exact_car_display(const RaceField& f, int car, float alpha, CarDisplay& out
 std::optional<bool> exact_playback_matches(const RaceField& f) {
     const auto* e = dynamic_cast<const ExactField*>(&f);
     return e ? e->playback_matches() : std::nullopt;
+}
+
+std::optional<u64> exact_playback_end_hash(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e ? e->playback_end_hash() : std::nullopt;
 }
 
 u32 exact_playback_frame(const RaceField& f) {

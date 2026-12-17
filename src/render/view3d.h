@@ -421,6 +421,9 @@ struct DrawItem {
     // Blended primitives weighted by the frame-buffer alpha instead (PS2 ALPHA): 1 = 0x54,
     // (Cs - Cd) Ad + Cd; 2 = 0x58, Cs Ad + Cd. The frame alpha is kept.
     u8 dest_alpha_blend = 0;
+    // WetRoad stencil masking (when GpuContext::stencil() is on): 1 = alpha-zero clear + clear stencil bit 0,
+    // 2 = mask mesh sets stencil bit 0, 3 = composite quad tests stencil bit 0 == 1 (skips non-road pixels).
+    u8 wet_stencil = 0;
     // Double-sided primitives culled like the rest (back faces): a car body seen from inside
     // (VR's in-car view) shows its bonnet, not the inside of its roof and windows.
     bool single_sided = false;
@@ -644,6 +647,7 @@ private:
         int copies = 0, cells = 0; // a DrawItem::spin_turn item's turned copies (instances)
         bool prepass = false;      // its opaque passes go into the depth pre-pass (DrawItem::depth_prepass)
         bool no_clip = false;      // wholly inside the guard band and before GT3's far plane (PipelineKey::no_discard)
+        bool is_id = false;        // world == identity (skips transform_point & normal_matrix_3x3)
     };
     struct PrePlaced {
         const DrawItem* item;
@@ -659,6 +663,15 @@ private:
                 const std::vector<PrePlaced>* preplaced = nullptr);
     std::vector<Visible> vis_;
     std::vector<std::pair<const Visible*, const scene::Primitive*>> glass_drawn_;
+    struct SortPrim {
+        u64 key = 0;
+        u32 vis_i = 0;
+        u16 prim_i = 0;
+        u8 half = 0;
+        u8 flags = 0; // bit 0: pre_known, bit 1: pre_no_clip, bit 2: pre_atest
+    };
+    std::vector<SortPrim> opaque_sort_;
+    std::vector<SortPrim> opaque_order_;
     struct FastPipeSlot {
         u64 key = ~0ull;
         SDL_GPUGraphicsPipeline* pipe = nullptr;
@@ -817,7 +830,9 @@ private:
     bool show_accumulated(SDL_GPUCommandBuffer* cmd, int pw, int ph);
     // The end of a draw: the capture, the halving blit, the submit and the composite into the 2D frame.
     void present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOptions& opt, SDL_GPUCommandBuffer* cmd, int pw,
-                 int ph, float out_w, float out_h, bool cycle);
+                 int ph, float out_w, float out_h, bool cycle, bool fused_grade = false);
+    bool ensure_grade_state(SDL_Renderer* renderer, SDL_GPUCommandBuffer* cmd, const DrawOptions::PostGrade& g);
+    void release_grade_state();
     int last_w_ = 0, last_h_ = 0, snap_w_ = 0, snap_h_ = 0; // their pictures' sizes
     SDL_GPUBuffer *quad_vb_ = nullptr, *quad_ib_ = nullptr;
     // The screen geometry of the passes after the scene (refilled per draw), and the picture's copy
@@ -847,6 +862,7 @@ private:
     int osp_pass_ = 0; // encode's off-screen pass (PipelineKey::offscreen 1-3), 0 the view's own
     bool osp_ready_ = false;
     bool osp_rest_ = false; // encode's late pass in the view after the off-screen particles: what they leave out
+    SDL_Rect osp_scissor_{0, 0, 0, 0}; // conservative screen-space scissor of active late particles
     static int offscreen_division(const DrawOptions& o);
     bool ensure_osp(int div);
     void release_osp();
@@ -864,6 +880,13 @@ private:
     SDL_GPUTexture* grade_table_ = nullptr;      // PostGrade::table, 256 x 1
     std::array<std::array<u8, 3>, 256> grade_table_bytes_{};
     bool grade_table_valid_ = false;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_GPURenderState* grade_state_ = nullptr; // fused post_grade state for SDL_Renderer
+#endif
+    SDL_Renderer* grade_state_renderer_ = nullptr;
+    SDL_GPUTexture* grade_state_table_ = nullptr;
+    bool color_ungraded_ = false;
+    DrawOptions::PostGrade color_grade_{};
     struct Offscreen {
         SDL_GPUTexture *color = nullptr, *msaa = nullptr, *depth = nullptr;
         int w = 0, h = 0, samples = 0;

@@ -73,6 +73,8 @@ bool exact_exit_finish(RaceField& f, bool top_speed_test);
 // Whether a field playing a record has played all its frames and ended on the recorded race (its hash); nullopt while it
 // plays, for a live field or another field.
 std::optional<bool> exact_playback_matches(const RaceField& f);
+// The race hash evaluated at the recording's end (nullopt while it plays, for a live field or another field).
+std::optional<u64> exact_playback_end_hash(const RaceField& f);
 // Replay scrubbing on a field playing a record: its place in the record (0 .. exact_playback_frames), and the race with its
 // playback as it is now (a snapshot: nullptr for a live field, the Analyzer's or another field), put back by exact_restore
 // (false for another field). A restored race steps on bit for bit as it did from there.

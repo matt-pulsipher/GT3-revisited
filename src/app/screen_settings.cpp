@@ -793,6 +793,20 @@ private:
             if (!refl.enabled) refl.desc = msaa.desc;
         }
 
+        // [video] scenery_sort = auto | on | off (App::scenery_sort; GpuContext::scenery_sort)
+        {
+            Row& order = choice("Scenery draw order",
+                                "Grouped: the course's solid scenery is drawn grouped by model and texture, which costs "
+                                "phones and tablets less GPU and driver time. Distant surfaces at the same depth can then "
+                                "show the other way around. Game's order: as the game draws it. Automatic: grouped on "
+                                "phones and tablets, the game's order on computers.",
+                                {platform::is_mobile() ? "Automatic (grouped)" : "Automatic (game's order)", "Grouped", "Game's order"},
+                                int(app.scenery_sort()),
+                                [a](int i) { a->set_scenery_sort(render::ScenerySort(i)); });
+            order.enabled = scale.enabled;
+            if (!order.enabled) order.desc = msaa.desc;
+        }
+
         Row& sharp = toggle("Sharp cars and prizes in menus",
                             platform::is_mobile()
                                 ? "Cars and prizes in the menus are drawn at your screen's resolution, except license "

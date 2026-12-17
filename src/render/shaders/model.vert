@@ -2,6 +2,23 @@
 // Model vertex shader. SDL_GPU binding rules for SPIR-V vertex shaders:
 // uniform buffers live in descriptor set 1.
 
+#ifdef DEPTH_ONLY
+// Minimal vertex shader for depth-only / prepass / depth-reset / alpha-fill / alpha-zero draws
+// (paired with no_color_frag / alpha_fill_frag / alpha_zero_frag): zero varyings, 1 UBO.
+layout(location = 0) in vec3 a_pos;
+layout(set = 1, binding = 0) uniform VertexUniforms {
+    mat4 mvp;
+    mat4 model;
+    mat4 normal_mat;
+    vec4 view_z;
+    vec4 fog;
+    vec4 far_clip;
+    vec4 spin_axis;
+    vec4 spin_pivot;
+} u;
+void main() { gl_Position = u.mvp * vec4(a_pos, 1.0); }
+#else
+
 #ifdef CLIPPED
 // A corner of a triangle GT3's VU clips at the guard band (render/guard_band.h, View3D): the
 // triangle's three vertices and the corner's weights of them (clip-space interpolation).
@@ -63,12 +80,16 @@ layout(set = 1, binding = 1) uniform VertexLighting {
     vec4 vertex_color;   // x = 1: a_color's RGB are GS bytes (0x80 = 128), a factor up to 255/128
 } l;
 
+#ifndef FAST_VERT
 layout(location = 0) out vec3 v_normal;
+#endif
 layout(location = 1) out vec2 v_uv;
 // The vertex colour; times the clip w with the guard band (u.fog.w > 0): linear in screen space,
 // as the GS interpolates it (model.frag).
 layout(location = 2) out vec4 v_color_in;
+#ifndef FAST_VERT
 layout(location = 3) out vec3 v_world;
+#endif
 // GT3's lighting factor (texel or 1 x this) and fog amount, per vertex. The GS interpolates both
 // linearly in screen space, not perspective-correct: they go out times the clip w, and
 // model.frag multiplies them by gl_FragCoord.w (1 / w), which turns the GPU's perspective-correct
@@ -96,8 +117,14 @@ struct Vert {
 Vert vertex(vec3 pos, vec3 nrm, vec2 uv, vec4 a_col) {
     Vert o;
     o.clip = u.mvp * vec4(pos, 1.0);
+#ifdef FAST_VERT
+    bool need_world = u.fog.z > 0.5 || l.eye_dir.w > 1.5;
+    o.world = need_world ? (u.model * vec4(pos, 1.0)).xyz : vec3(0.0);
+    o.normal = l.eye_dir.w > 0.5 ? mat3(u.normal_mat) * nrm : vec3(0.0, 1.0, 0.0);
+#else
     o.world = (u.model * vec4(pos, 1.0)).xyz;
     o.normal = mat3(u.normal_mat) * nrm;
+#endif
     o.uv = uv;
     // The GS's texel x colour >> 7: 0x80 = 1.0 and past it up to 255/128 (scene::kVertexColor2x);
     // other packets store 0x80 as 1.0.
@@ -210,8 +237,10 @@ void main() {
 #endif
     Vert o = vertex(pos, normal, a_uv, a_color);
     gl_Position = o.clip;
+#ifndef FAST_VERT
     v_world = o.world;
     v_normal = o.normal;
+#endif
     v_uv = o.uv;
     vec4 color = o.color;
     vec3 lit = o.lit;
@@ -221,5 +250,10 @@ void main() {
 #endif
     v_color_in = u.fog.w > 0.0 ? color * gl_Position.w : color;
     v_lit_w = lit * gl_Position.w;
+#ifdef FAST_VERT
+    v_fog_w = vec2(fog_at(o.world) * gl_Position.w, drop);
+#else
     v_fog_w = vec2(fog_at(v_world) * gl_Position.w, drop);
+#endif
 }
+#endif

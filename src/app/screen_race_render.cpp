@@ -4,6 +4,8 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+
+#include <limits>
 #include "base/frame_clock.h"
 #include "platform/render_scale.h"
 #include "race/car_icon_camera.h"
@@ -1001,13 +1003,14 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     if ((export_ || export_setup_) && !split) {
         // The video's frame: its aspect, the largest that fits, centred, black round it; while
         // recording, drawn at the video's own size (scaled to the screen).
-        const float want = export_ ? float(export_->width) / float(export_->height)
-                                   : float(export_settings_.width()) / float(export_settings_.height);
+        const VideoExportSettings& s = export_ ? export_->run.settings() : export_setup_->settings();
+        const float want = float(s.width()) / float(s.height);
         SDL_FRect f = rect;
         if (rect.w > rect.h * want) f.w = rect.h * want, f.x = rect.x + (rect.w - f.w) / 2;
         else f.h = rect.w / want, f.y = rect.y + (rect.h - f.h) / 2;
         ui.fill(0, 0, W, H, Color{0, 0, 0, 255});
-        if (export_) o.fixed_width = export_->width, o.fixed_height = export_->height, o.nearest = false;
+        if (export_) o.fixed_width = s.width(), o.fixed_height = s.height, o.nearest = false;
+        if (export_) f = export_->run.preview_rect(rect); // (clear of the progress panel)
         rect = f;
     }
     frame_rect_ = rect;
@@ -1021,19 +1024,26 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     } else
 #endif
     {
-    // The video export draws several of a frame's renders in one app frame (export_batch: as many
-    // as keep the app frame near kExportFrameMs), so a present held to the display's rate (a GPU
-    // without a present mode free of vsync) does not hold each render to it; the screen shows the
-    // last. Photo mode and everything else: one.
+    // The video export draws several of a tick's renders in one app frame (VideoExport::begin_frame: as many as keep the app
+    // frame near VideoExport::kFrameMs), so a present held to the display's rate (a GPU without a present mode free of vsync)
+    // does not hold each render to it; the screen shows the last. Photo mode and everything else: one.
     // Super Sampled PS2: the frame's renders, as many as keep it at about 30 frames a second.
     const bool ss = ss_active() && !split;
-    const int passes = export_ ? export_batch() : ss ? ss_begin_frame(app) : 1;
+    if (export_) export_->run.begin_frame();
+    const int passes = export_ ? std::numeric_limits<int>::max() : ss ? ss_begin_frame(app) : 1;
     for (int pass = 0; pass < passes; ++pass) {
     // Photo mode's accumulation: this frame's render at its own time while the shutter is open (the
     // cars from photo_car_at, the sparks and ghost by frame_alpha), its view by the photo's mode, its
     // projection nudged by its fraction of a pixel.
     // (The video export builds its frames the same way: screen_race_export.cpp.)
-    const PhotoRender photo = export_ ? export_render() : ss ? ss_render() : photo_render();
+    PhotoRender photo;
+    if (export_) {
+        const std::optional<PhotoRender> next = export_render();
+        if (!next && pass > 0) break; // (this app frame's renders drawn)
+        photo = next.value_or(PhotoRender{});
+    } else {
+        photo = ss ? ss_render() : photo_render();
+    }
     const bool photo_add = photo.mode == render::DrawOptions::Accumulate::Add;
     if (photo_add && export_) begin_export_render(photo.sample);
     else if (photo_add && ss) begin_ss_render(photo.sample);
@@ -1109,14 +1119,15 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     }
     ov.guard_near = camera_.gt3_near();
     ov.accumulate = photo.mode;
-    ov.accumulate_quiet = ss && photo_add && !ss_->last; // (Super Sampled PS2: only its last render shows the mean)
+    // (Super Sampled PS2: only its last render shows the mean; the video export: only the app frame's last)
+    ov.accumulate_quiet = photo_add && ((ss && !ss_->last) || (export_ && export_->render.quiet));
     render::Mat4 proj = camera_.projection(rect.w / rect.h);
     if (photo_add) proj = proj * photo_shear_; // (the lens: its plane of focus kept in place)
     if (photo_add && view_->pixel_width() > 0 && view_->pixel_height() > 0) // (clip space: 2 across the picture)
         proj = render::translate({2.0f * photo.sample.dx / float(view_->pixel_width()),
                                   2.0f * photo.sample.dy / float(view_->pixel_height()), 0}) * proj;
     view_->draw(ui.renderer(), rect, camera_.view(), proj, eye, items_, ov);
-    if (photo_add && export_) end_export_render(); // (the frame's own placement and car again)
+    if (photo_add && export_) end_export_render(); // (the tick's own placement and car again)
     else if (photo_add && ss) end_ss_render();
     else if (photo_add) end_photo_render();   // (the paused moment again)
     if (photo_save_ && photo_ && view_->accumulated() >= race::kPhotoSamples) save_photo(app); // (the mean just drawn)
@@ -1124,8 +1135,8 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     hitch::draw_ms = double(SDL_GetTicksNS() - h_c1) / 1e6;
     hitch::meshes = view_->stats().meshes_drawn;
     if (ss && photo_add && !ss_more(hitch::env_ms + hitch::collect_ms + hitch::draw_ms)) break; // (its count drawn)
-    // (The export's frame built, or none being built: the next waits for the replay's step.)
-    if (!(export_ || ss) || !photo_add || (export_ && (export_->advance || export_->failed))) break;
+    if (export_) export_drawn(app); // (its frame's end: read back and written)
+    if (!(export_ || ss) || !photo_add) break;
     } // (the passes)
     if (!replaying_ && !demo_replay() && !race_preview_ && camera_.shows_mirror() && (!split || horizontal)) // (no mirror in a replay's or demonstration's driver's view)
         draw_mirror(app, ui, rect, o, false, split);
@@ -1323,7 +1334,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         ui.fill(W / 2 - w / 2, 80, w, 18, Color{0, 0, 0, 170});
         ui.text(W / 2 - w / 2 + 8, 85, toast_, colors::kText);
     }
-    if (export_) render_export(ui);
+    if (export_) render_export(app, ui);
     else if (export_setup_) render_export_setup(ui);
     else if (photo_) render_photo(ui);
     else if (paused_) render_pause(ui);

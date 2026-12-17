@@ -114,7 +114,8 @@ bool RaceScreen::can_play(const Replay& r, std::string* why) {
 void RaceScreen::start_playback(const Replay& r) {
     if (std::string why; !can_play(r, &why)) {
         LOG_WARN("Replay: %s", why.c_str());
-        toast(why);
+        if (benchmark_) benchmark_->fail(why);
+        else toast(why);
         return;
     }
     take_live_condition(); // the live run's engine condition, before the replay's replaces it
@@ -142,6 +143,34 @@ void RaceScreen::start_playback(const Replay& r) {
     restart_director();
     LOG_INFO("Replay: %s / %s, %u ticks (%.1f s)", replay_.course.c_str(), replay_.car.c_str(), replay_.ticks(),
              replay_.duration());
+    if (benchmark_) {
+        if (exact_field() && replay_.exact) {
+            benchmark::ReplayFacts facts;
+            facts.course = replay_.course;
+            facts.car = replay_.car;
+            facts.input_frames = replay_.ticks();
+            facts.exact_record_frames = replay_.exact->frames;
+            facts.tick_hz = exact_field()->tick_hz();
+            facts.program_fingerprint = replay_.exact->program;
+            facts.data_fingerprint = replay_.exact->data;
+            facts.final_hash = replay_.exact->final_hash;
+            benchmark::ReplaySettingsFacts rs;
+            const ReplaySettings& view = view_settings();
+            rs.mode = view.mode;
+            for (size_t i = 0; i < 4; ++i) rs.target[i] = view.target[i];
+            rs.current_target = view.current_target();
+            rs.items = view.items;
+            rs.bgm = view.bgm;
+            rs.se = view.se;
+            rs.split = view.split;
+            rs.level = view.level;
+            rs.music_cuts = view.music_cuts >= 0.5f;
+            benchmark_->note_replay_settings(rs);
+            benchmark_->note_playback_start(facts);
+        } else {
+            benchmark_->fail("replay has no exact race recording");
+        }
+    }
     flight_recorder::record("replay", "start %s / %s (%u ticks)", replay_.course.c_str(), replay_.car.c_str(),
                             replay_.ticks());
 }
@@ -702,9 +731,9 @@ void RaceScreen::apply_depth_of_field(render::DrawOptions& o) const {
 }
 
 // Replay scrubbing: normal replays (live post-race, quick menu REPLAY, Replay Theater; one and two players), never attract
-// demos, menu backdrops, demonstrations, the Preview, the Analyzer or an online race. Only these keep keyframes.
+// demos, menu backdrops, demonstrations, the Preview, the Analyzer, benchmark playback or an online race. Only these keep keyframes.
 bool RaceScreen::scrub_possible() const {
-    if (!replaying_ || attract_ || backdrop_ || demo_ || race_preview_ || logger_mode_ || online_) return false;
+    if (!replaying_ || attract_ || backdrop_ || demo_ || race_preview_ || logger_mode_ || online_ || benchmark_) return false;
     const RaceField* f = exact_field();
     return f && exact_playback_frames(*f) > 0;
 }

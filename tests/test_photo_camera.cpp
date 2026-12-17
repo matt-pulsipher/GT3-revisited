@@ -366,6 +366,29 @@ TEST(photo_export_replay_dof_aperture) {
     CHECK(race::replay_dof_aperture_radius(env_mm, n, 8.0f) > 3.9f * race::replay_dof_aperture_radius(env_mm, n, 2.0f));
 }
 
+// The replay's lens behind its focus: infinity blurred by no more than kReplayFarBlurLines lines,
+// as render::dof_layers stops there; a near focus (infinity well past the cap) narrows the radius,
+// a far one keeps it.
+TEST(photo_export_replay_dof_far_cap) {
+    const float env_mm = 35, n = 10, proj_y = 2.0f;
+    const float film = 0.001f * env_mm / std::sqrt(1.0f + 1.333f * 1.333f);
+    const float f = film * 0.5f * proj_y, c = film / 448.0f;
+    const float full = race::replay_dof_aperture_radius(env_mm, n, proj_y);
+    for (float s : {2.0f, 5.0f, 20.0f}) {
+        const float r = race::replay_dof_lens_radius(env_mm, n, proj_y, s);
+        // Infinity's circle on the film for an aperture of radius r: 2 r f / (s - f).
+        const float lines = 2.0f * r * f / (s - f) / c;
+        const float full_lines = 2.0f * full * f / (s - f) / c;
+        CHECK(r <= full * 1.0001f);
+        CHECK(lines <= race::kReplayDofMatch * race::kReplayFarBlurLines * 1.001f);
+        if (full_lines <= race::kReplayDofMatch * race::kReplayFarBlurLines) CHECK(std::fabs(r - full) < 1e-6f);
+    }
+    // A long lens wide open: a close focus narrowed, a far one not.
+    const float tele = race::replay_dof_aperture_radius(env_mm, 2.0f, 8.0f);
+    CHECK(race::replay_dof_lens_radius(env_mm, 2.0f, 8.0f, 1.0f) < 0.2f * tele);
+    CHECK(std::fabs(race::replay_dof_lens_radius(env_mm, 2.0f, 8.0f, 500.0f) - tele) < 1e-6f);
+}
+
 // The video export's render order: photo_sample_in_time(j) is the sample of stratum j, so the
 // samples come earliest first, each once.
 TEST(photo_samples_in_time_order) {
