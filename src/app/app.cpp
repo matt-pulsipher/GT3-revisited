@@ -278,6 +278,7 @@ bool App::init(int argc, char** argv) {
     if (auto v = config_.get("video", "msaa")) gpu_opts.msaa = std::atoi(v->c_str());
     if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy = std::atoi(v->c_str());
     gpu_opts.texture_compression = texture_compression();
+    gpu_opts.scenery_sort = render::scenery_sort_on(scenery_sort(), platform::is_mobile());
     gpu_opts.stencil = render::wants_per_pixel(car_reflections(), platform::is_mobile()); // (the cars' reflections per pixel)
     if (auto v = config_.get("video", "vsync")) gpu_opts.vsync = *v != "0";
     if (windowless_) gpu_opts.vsync = false; // nothing presented: --pace paces the frames
@@ -806,6 +807,13 @@ bool App::texture_compression() const { return render::texture_compression_setti
 void App::set_texture_compression(bool on) {
     config_.set("video", "texture_compression", on ? "on" : "off");
     if (gpu_) gpu_->set_texture_compression(on);
+    save_config();
+}
+render::ScenerySort App::scenery_sort() const { return render::scenery_sort_setting(config_); }
+
+void App::set_scenery_sort(render::ScenerySort s) {
+    config_.set("video", "scenery_sort", render::scenery_sort_word(s));
+    if (gpu_) gpu_->set_scenery_sort(render::scenery_sort_on(s, platform::is_mobile()));
     save_config();
 }
 render::CarReflections App::car_reflections() const { return render::car_reflections_setting(config_); }

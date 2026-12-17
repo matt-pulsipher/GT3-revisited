@@ -21,6 +21,17 @@ CarReflections car_reflections_setting(const IniDocument& config) {
     return parse_car_reflections(config.get("video", "car_reflection_method").value_or("auto")).value_or(CarReflections::Automatic);
 }
 
+ScenerySort scenery_sort_setting(const IniDocument& config) {
+    const std::string w = to_lower(config.get("video", "scenery_sort").value_or("auto"));
+    return w == "on" ? ScenerySort::On : w == "off" ? ScenerySort::Off : ScenerySort::Automatic;
+}
+
+const char* scenery_sort_word(ScenerySort s) {
+    return s == ScenerySort::On ? "on" : s == ScenerySort::Off ? "off" : "auto";
+}
+
+bool scenery_sort_on(ScenerySort s, bool mobile) { return s == ScenerySort::Automatic ? mobile : s == ScenerySort::On; }
+
 bool texture_compression_setting(const IniDocument& config) {
     return to_lower(config.get("video", "texture_compression").value_or("off")) == "on";
 }
@@ -56,6 +67,7 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     s.sharp_menu_models = low("sharp_menu_models", "on") == "on";
     s.car_reflections = raw("car_reflections", "on") != "off";
     s.car_reflection_method = car_reflections_word(car_reflections_setting(config));
+    s.scenery_sort = scenery_sort_word(scenery_sort_setting(config));
     s.car_shadows = raw("car_shadows", "on") != "off";
     s.heat_haze = low("heat_haze", "off") == "on";
     s.replay_vignette = low("replay_vignette", "on") != "off";
@@ -83,13 +95,13 @@ std::string describe_video_settings(const IniDocument& config, bool mobile) {
     char b[832];
     std::snprintf(b, sizeof b,
                   "fullscreen %s, vsync %s, limit_60fps %s, msaa %d, anisotropy %d, texture_compression %s, render_scale %s, dynamic_resolution %s, "
-                  "aspect %s, gamma %s, car_detail %s, generate_mod_lods %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, car_reflection_method %s, "
+                  "aspect %s, gamma %s, car_detail %s, generate_mod_lods %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, car_reflection_method %s, scenery_sort %s, "
                   "car_shadows %s, heat_haze %s, replay_vignette %s, replay_trail %s, depth_of_field %s, super_sampled_ps2 %s, "
                   "original_res %s, original_filter %s, gpu %s, gpu_debug %s, lighting_shading %s, tire_spray %s",
                   on(s.fullscreen), on(s.vsync), on(s.limit_60fps), s.msaa, s.anisotropy,
                   on(s.texture_compression), scale_text, on(s.dynamic_resolution),
                   s.aspect.c_str(), gamma_text, s.car_detail.c_str(), on(s.generate_mod_lods), on(s.showroom_wheels),
-                  on(s.sharp_menu_models), on(s.car_reflections), s.car_reflection_method.c_str(), on(s.car_shadows), on(s.heat_haze), on(s.replay_vignette),
+                  on(s.sharp_menu_models), on(s.car_reflections), s.car_reflection_method.c_str(), s.scenery_sort.c_str(), on(s.car_shadows), on(s.heat_haze), on(s.replay_vignette),
                   on(s.replay_trail), s.depth_of_field.c_str(), s.super_sampled_ps2.c_str(), on(s.original_res),
                   s.original_filter.c_str(), s.gpu.c_str(), on(s.gpu_debug), s.lighting_shading.c_str(), s.tire_spray.c_str());
     return b;
