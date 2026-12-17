@@ -1,0 +1,22 @@
+diff --git a/src/backends/vk/ffxm_vk.cpp b/src/backends/vk/ffxm_vk.cpp
+index 93e1c46..5d65007 100644
+--- a/src/backends/vk/ffxm_vk.cpp
++++ b/src/backends/vk/ffxm_vk.cpp
+@@ -396,6 +396,17 @@ FfxmUInt32 findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequirem
+         }
+     }
+ 
++    // GT3R: on GPUs whose device-local memory is all host-visible (unified memory: Adreno and Mali under Linux), take
++    // it rather than finding none.
++    if (bestCandidate == UINT32_MAX && requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
++        for (FfxmUInt32 i = 0; i < memProperties.memoryTypeCount; i++) {
++            if ((memRequirements.memoryTypeBits & (1 << i)) && (memProperties.memoryTypes[i].propertyFlags & requestedProperties)) {
++                outProperties = memProperties.memoryTypes[i].propertyFlags;
++                return i;
++            }
++        }
++    }
++
+     return bestCandidate;
+ }
+ 

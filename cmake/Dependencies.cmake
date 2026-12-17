@@ -203,6 +203,17 @@ if(GT3R_ASR)
     SOURCE_SUBDIR none) # (its own CMake lists build its tools' shaders: the sources are listed here instead)
   FetchContent_MakeAvailable(arm_asr)
   set(_asr ${arm_asr_SOURCE_DIR})
+  # Our fix to Arm's backend (cmake/patches), applied here so that a tree given with FETCHCONTENT_SOURCE_DIR_ARM_ASR gets
+  # it too (skipped once in): device-local memory found on GPUs where all of it is host-visible (Adreno and Mali under
+  # Linux; Arm only allowed it on Android), without which no context is made there.
+  find_package(Git REQUIRED)
+  execute_process(COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+                  "-DPATCHES=${CMAKE_CURRENT_LIST_DIR}/patches/arm-asr-unified-memory.patch"
+                  -P "${CMAKE_CURRENT_LIST_DIR}/ApplyPatches.cmake"
+                  WORKING_DIRECTORY ${_asr} RESULT_VARIABLE _asr_patch_failed)
+  if(_asr_patch_failed)
+    message(FATAL_ERROR "GT3R_ASR: could not patch ${_asr}")
+  endif()
   foreach(f LICENSES/MIT.txt src/backends/vk/ffxm_vk.cpp src/backends/shared/blob_accessors/prebuilt_shaders/ffxm_fsr2_vs_16bit_permutations.h)
     if(NOT EXISTS ${_asr}/${f})
       message(FATAL_ERROR "GT3R_ASR: ${_asr}/${f} is missing")
