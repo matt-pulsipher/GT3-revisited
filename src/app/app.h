@@ -334,6 +334,11 @@ private:
     // The device test (app/device_test.cpp).
     std::string device_test_file_;       // the test's copy: its result file
     int device_test_w_ = 0, device_test_h_ = 0; // the test's copy: the game's window size in pixels
+    int device_test_x_ = 0, device_test_y_ = 0; // ...and its place on the desktop (with device_test_at_)
+    bool device_test_at_ = false;
+    std::atomic<bool> device_test_stop_{false}; // the test's copy: the player pressed Esc or Back
+    // The test's copy shown: the player's input never reaches its race; Esc or Back stops the test.
+    static bool SDLCALL on_device_test_event(void* app, SDL_Event* e);
     std::unique_ptr<render::device_test::Runner> device_runner_;
     render::device_test::Launcher device_launcher_;
     render::device_test::FileState device_result_; // the last result, read at start and when a test ends

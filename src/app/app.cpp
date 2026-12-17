@@ -145,6 +145,8 @@ bool App::init(int argc, char** argv) {
         LOG_INFO("Windowless run (--visible shows the window)");
     }
     if (device_test) SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"); // the benchmark's copy is silent (a phone's too)
+    // (and shown without a Dock icon of its own, never asking to reopen windows after a copy that crashed)
+    if (device_test && !windowless_) platform::run_without_dock_icon();
 #if GT3R_XR
     // In a headset the window doesn't have keyboard focus (on the Quest it is invisible, on a PC
     // the headset's software may take it), and SDL drops joystick input without it: the
@@ -180,6 +182,7 @@ bool App::init(int argc, char** argv) {
         return false;
     }
     if (windowless_) SDL_SetEventFilter(on_event_filter, this); // keys, mouse, touch, pads, focus: not ours
+    else if (device_test) SDL_SetEventFilter(on_device_test_event, this); // (app/device_test.cpp)
 
     // Portable mode: a portable.ini next to the executable (on macOS, next to gt3r.app) keeps
     // all user data beside it (handy for USB sticks); otherwise use the OS location
@@ -229,6 +232,8 @@ bool App::init(int argc, char** argv) {
     touch_ui_ = platform::is_mobile() || phone_sim_;
     // Windowless: never shown, never focused, never fullscreen (the picture is the same size as a window's).
     if (windowless_) win_flags = (win_flags & ~SDL_WINDOW_FULLSCREEN) | SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE;
+    // The device test's copy on a computer: a window over the game's, its size (device_test_setup).
+    else if (device_test && !platform::is_mobile()) win_flags &= ~SDL_WINDOW_FULLSCREEN;
     window_ = SDL_CreateWindow("GT3 Revisited", phone_sim_ ? 1170 : 1280, phone_sim_ ? 540 : 720, win_flags);
     if (!window_) {
         LOG_ERROR("Window creation failed: %s", SDL_GetError());
@@ -364,7 +369,7 @@ bool App::init(int argc, char** argv) {
         else if (a == "--shot" && has_value) auto_shot_path_ = args[++i];
         else if (a == "--screen" && has_value) screen = args[++i];
         else if ((a == "--msaa" || a == "--render-scale" || a == "--env" || a == "--pace" || a == "--device-test" ||
-                  a == "--device-test-size") &&
+                  a == "--device-test-size" || a == "--device-test-at") &&
                  has_value)
             ++i;
         else if (a == "--hub") hub = true;
@@ -1153,14 +1158,15 @@ SDL_AppResult App::iterate() {
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)
     const Uint64 present_start = SDL_GetTicksNS();
-    // The device test's copy waits for each frame's GPU work rather than showing it, so the wait is the GPU's time
-    // (render/device_test_run.h); a phone's shows the frames between samples, the test's progress.
-    const bool measuring = device_runner_ && device_runner_->measuring();
-    if (windowless_ || measuring || (device_testing() && !device_runner_)) wait_for_gpu();
-    else SDL_RenderPresent(renderer_);
+    // The device test's copy waits for each frame's GPU work before showing it, so the wait is the GPU's time and the
+    // display's pace stays out of it (render/device_test_run.h); the player watches the scene being measured.
+    if (windowless_ || device_testing()) wait_for_gpu();
+    const Uint64 gpu_done = SDL_GetTicksNS();
+    if (!windowless_) SDL_RenderPresent(renderer_);
     if (gpu_) gpu_->frame_presented();
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
-    if (device_runner_) device_test_frame(double(present_start - now) / 1e6, present_ms);
+    if (device_runner_) device_test_frame(double(present_start - now) / 1e6, double(gpu_done - present_start) / 1e6);
+    if (device_testing() && device_test_stop_) quit_ = true; // (shutdown tells the game it was stopped)
     // A lost GPU (Vulkan's VK_ERROR_DEVICE_LOST, which SDL only reports in its error text) never
     // comes back, and the frames that never finish grow the memory by hundreds of MB a second
     // until the system kills us: close with a message instead.
@@ -1780,6 +1786,8 @@ void App::shutdown() {
     music_.cancel(); // a folder scan's thread reads files through SDL
     discord_status().shutdown(); // clears the Discord status
     remember_race_scale();
+    // The device test's copy ended before its result (the player stopped it, the window closed): a stop, not a failure.
+    if (device_runner_ && !device_runner_->done()) device_runner_->stop();
     if (input_) save_config();
     screens_.clear();
     pending_.clear();

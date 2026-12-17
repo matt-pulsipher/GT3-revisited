@@ -2163,8 +2163,8 @@ private:
     }
 
     // The performance benchmark's results (app/device_test.cpp): what it measured and what each Automatic setting is now.
-    void open_bench_page() {
-        bench_page_ = true, sel_ = -1, scroll_ = 0, follow_sel_ = true, press_ = Press{};
+    void open_bench_page() { // (at its top, where it says what the benchmark found)
+        bench_page_ = true, sel_ = -1, scroll_ = 0, follow_sel_ = false, press_ = Press{};
     }
     void close_bench_page() {
         bench_page_ = false, sel_ = -1, scroll_ = 0, follow_sel_ = true, press_ = Press{};
@@ -2201,7 +2201,9 @@ private:
             int pw = 0, ph = 0;
             SDL_GetWindowSizeInPixels(app.window(), &pw, &ph);
             if (const auto scales = render::device_test::result_scales(*f, f->device, pw, ph)) {
-                row("3D resolution", "render_scale", std::to_string(int(std::lround(scales->first * 100))) + "%");
+                // (60 fps out of reach: the 3D resolution is left to Automatic, from its usual start)
+                row("3D resolution", "render_scale",
+                    r.misses_60 ? std::string("Automatic") : std::to_string(int(std::lround(scales->first * 100))) + "%");
                 info("Dynamic resolution's lowest", std::to_string(int(std::lround(scales->second * 100))) + "%");
             }
         }

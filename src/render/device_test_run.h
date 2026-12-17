@@ -2,7 +2,8 @@
 
 // The device test's own process (render/device_test.h): fed every frame of the held scene, it builds every variant the
 // search may switch to, lets the GPU's clocks come up, then takes the search's samples one after another, changing the
-// settings live between them (`apply`), and writes the result file as it goes and at the end.
+// settings live between them (`apply`), and writes the result file as it goes and at the end. Its frames are shown, each
+// after its GPU work is timed (the game waits for it), so the player watches the scene being measured.
 
 #include "render/device_test.h"
 
@@ -27,8 +28,8 @@ public:
     // A per-frame CPU cost the held scene leaves out (the race's simulation step at 60 a second).
     void set_extra_cpu_ms(double ms) { extra_cpu_ms_ = ms; }
     bool done() const { return phase_ == Phase::Done; }
-    // The frames being kept for a sample (the others may be shown: a phone's progress).
-    bool measuring() const { return phase_ == Phase::Clock || phase_ == Phase::Sample || phase_ == Phase::Final; }
+    // The player stopped the test before its end: the file says it failed and names no values (none is unsafe).
+    void stop();
     const Search& search() const { return search_; }
 
     // Frames of each variant while they are built, and how long the clocks get before the first sample.

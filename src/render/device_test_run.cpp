@@ -35,13 +35,26 @@ void Runner::finish() {
     phase_ = Phase::Done;
     const Result& r = result_;
     const FrameStats& f = r.stats;
-    LOG_INFO("Device test: done in %d samples, %.1f s: 3D at %d%% (floor %d%%), %s-bound%s", r.samples,
-             double(SDL_GetTicks()) / 1000.0, int(r.scale * 100 + 0.5f), int(r.floor * 100 + 0.5f),
-             r.gpu_bound ? "GPU" : "CPU", r.below_60 ? ", under 60 fps" : "");
+    if (r.misses_60)
+        LOG_INFO("Device test: done in %d samples, %.1f s: 60 fps out of reach; 3D Automatic from %d%% (floor %d%%), "
+                 "settling at %d%%, %s-bound",
+                 r.samples, double(SDL_GetTicks()) / 1000.0, int(r.scale * 100 + 0.5f), int(r.floor * 100 + 0.5f),
+                 int(r.lands * 100 + 0.5f), r.gpu_bound ? "GPU" : "CPU");
+    else
+        LOG_INFO("Device test: done in %d samples, %.1f s: 3D at %d%% (floor %d%%), %s-bound", r.samples,
+                 double(SDL_GetTicks()) / 1000.0, int(r.scale * 100 + 0.5f), int(r.floor * 100 + 0.5f),
+                 r.gpu_bound ? "GPU" : "CPU");
     LOG_INFO("Device test: %d frames: frame %.1f ms average, %.1f ms 99th percentile; CPU %.1f / %.1f ms, GPU %.1f / %.1f ms",
              f.frames, f.frame_avg, f.frame_p99, f.cpu_avg, f.cpu_p99, f.gpu_avg, f.gpu_p99);
     for (const auto& [k, v] : r.values) LOG_INFO("Device test: %s = %s", k.c_str(), v.c_str());
     write(FileState::Status::Done);
+}
+
+void Runner::stop() {
+    if (phase_ == Phase::Done) return;
+    LOG_INFO("Device test: stopped at step %d", step_no_);
+    phase_ = Phase::Done;
+    write(FileState::Status::Failed);
 }
 
 void Runner::write(FileState::Status status) {
@@ -72,9 +85,10 @@ void Runner::write(FileState::Status status) {
 void Runner::start_step() {
     std::optional<Step> st = search_.next();
     if (!st) {
-        // The search is over: a longer run at its choice, for the result's frame times.
+        // The search is over: a longer run at its choice (where dynamic resolution settles), for the result's frame
+        // times.
         result_ = search_.result();
-        step_ = {result_.values, result_.scale, "final run at " + std::to_string(int(result_.scale * 100 + 0.5f)) + "%"};
+        step_ = {result_.values, result_.lands, "final run at " + std::to_string(int(result_.lands * 100 + 0.5f)) + "%"};
         ++step_no_;
         write(FileState::Status::Running);
         apply_(step_.values, step_.scale);

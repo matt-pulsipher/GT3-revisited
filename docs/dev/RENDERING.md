@@ -572,11 +572,14 @@ The engine (`render/device_test.h`, `render/device_test_run.h`, `platform/device
 timing, the result file and the process; each game has its scene and its list of settings (`app/device_test.cpp`).
 
 - **Its own process.** The game starts a copy of itself with `--device-test <file>` (desktop: this program again,
-  `--headless --pace off --device-test-size <the game's window in pixels>`; Android: `DeviceTestActivity`, declared
-  with `android:process=":devicetest"`, through `GT3Activity.startDeviceTest`). The copy opens the disc, loads the scene,
-  measures, writes `<user data>/device_test.ini` and exits; it keeps its own log (`gt3r-device-test.log`) and never saves
-  `config.ini`. Each frame it waits for the GPU instead of presenting (a phone shows the frames between samples), so the
-  wait is the GPU's time and no display cap hides costs under 16.7 ms. A copy that ends without a result (a driver crash,
+  `--visible --pace off --device-test-size <the game's window in pixels> --device-test-at <its place>`, or `--headless`
+  when the game has no window; Android: `DeviceTestActivity`, declared with `android:process=":devicetest"`, through
+  `GT3Activity.startDeviceTest`). The copy opens the disc, loads the scene, measures, writes
+  `<user data>/device_test.ini` and exits; it keeps its own log (`gt3r-device-test.log`) and never saves `config.ini`.
+  Its window (a phone's screen; on a computer a window over the game's, without vsync) shows the scene as it is
+  measured. Each frame it waits for the GPU (reading a pixel back) and only then presents it, so the wait is the GPU's
+  time and no display cap hides costs under 16.7 ms. The player's input never reaches its race; Esc, Back or closing
+  its window stops it, which the file records as a failure that names no values. A copy that ends without a result (a driver crash,
   a lost GPU) or names no new step for 20 s (a hang: the game ends it) has the values of the step it was on written to the
   file's `[unsafe]` section; they are never used on that GPU again, and the test starts again without them (twice at most).
   iOS has no second process: there the button is not offered yet.
@@ -598,13 +601,22 @@ timing, the result file and the process; each game has its scene and its list of
   whichever is larger), the next lever is pulled and measured on top of the ones before: GT3's are MSAA 2x, car detail
   High, MSAA off, car reflections off. While the CPU alone misses, the levers that cost the CPU are pulled first (a
   device bound by its CPU alone keeps its resolution and anti-aliasing); when the CPU still misses with all of them,
-  the others follow, judged against 30 frames a second (a device slow on both sides gets a larger picture without
-  MSAA rather than MSAA at the lowest scale). (4) The chosen mix is measured at the predicted scale and the scale
-  lowered (twice at most) if it misses. When even every lever at 35% misses, the same choice is made for 30 frames a
-  second (26.7 ms) and the result says so. (5) A final run at the chosen settings and scale (up to 120 frames or
-  1.5 s) gives the result's frame times: the average and 99th percentile of the frame (max of CPU and GPU, plus the
-  allowance), the CPU's and the GPU's. Dynamic resolution's floor is 60% of the start, between 35% and 50%
-  (`platform::kMinRenderScale`, `DynamicScale::reset`'s `min_scale`); without a test it stays 50%.
+  the others follow. (4) The chosen mix is measured at the predicted scale and the scale lowered (twice at most) if it
+  misses. (5) A final run at the chosen settings and scale (up to 120 frames or 1.5 s) gives the result's frame times:
+  the average and 99th percentile of the frame (max of CPU and GPU, plus the allowance), the CPU's and the GPU's.
+  Dynamic resolution's floor is 60% of the start, between 35% and 50% (`platform::kMinRenderScale`,
+  `DynamicScale::reset`'s `min_scale`); without a test it stays 50%.
+- **60 frames a second out of reach.** 60 is the only target. When the CPU alone misses it, or every lever at 35%
+  does (or the check in (4) still misses at 35%), the result (`misses_60`) keeps each lever whose sample was at least
+  3% faster than the one before it, on the CPU or the GPU (a GPU whose 2x is its 4x keeps its MSAA 2x out), and
+  leaves the 3D resolution to Automatic: it starts where Automatic starts on the device (`platform::auto_render_scale`)
+  and dynamic resolution may go down to 35%. Where dynamic resolution settles for 60 frames a second (`lands`: the
+  largest of its 5% steps where the GPU's time fits 13 ms, else 35%) is found with samples at the chosen settings:
+  each guess comes from the GPU's time as a + b s^2 through the samples on either side of the answer (the first from
+  the fixed and per-pixel split), kept inside the bracket of the largest scale that fits and the smallest that misses,
+  until the bracket is one step wide (five samples at most). The final run is taken there, for the frame rate the
+  results page reports. Files from before (`below_60`, their
+  30 frames a second target) read as `misses_60`.
 - **The result** is kept with the GPU and driver it was measured on (`GpuContext::device_text`) and the game area's
   height in the copy's window, so the 3D scale is the same number of lines in a window of another size. With 3D
   resolution on Auto it is the scale the game starts at (dynamic resolution then adjusts from there; `dynamic_start`
@@ -612,9 +624,10 @@ timing, the result file and the process; each game has its scene and its list of
   aims for another frame time (a fast computer then goes through the whole search). On an M1 Max (2560x1440) the copy
   takes about 2 s: the race loads in 0.4 s and the test samples for 1.4 s.
 - **What the player sees.** The row shows Running, Done or Failed. When a run ends, and when the row is pressed
-  after one, a results page lists the GPU, the target (60 or 30 fps), the final run's frame times (average and 99th
-  percentile in ms and fps, the CPU's and the GPU's, which limits), every setting at its best at the top scale, each
-  Automatic setting chosen (a hand-set one marked as kept), the 3D resolution and dynamic resolution's lowest, with
+  after one, a results page lists the GPU, the target (60 fps) and the frame rate tested at the chosen settings and
+  the 3D resolution of the final run (where dynamic resolution settles when 60 is out of reach), the final run's frame times (average and 99th percentile in ms and fps,
+  the CPU's and the GPU's, which limits), every setting at its best at the top scale, each Automatic setting chosen (a
+  hand-set one marked as kept), the 3D resolution (Automatic when 60 fps is out of reach) and dynamic resolution's lowest, with
   Run again (`device_test::measured_rows` has the measured rows' wording for both games). The copy is silent. The game's log gets a `Performance benchmark:` line with the same, or the values marked unsafe when
   a run cannot finish.
 

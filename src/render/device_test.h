@@ -2,18 +2,25 @@
 
 // The device test (docs/dev/RENDERING.md "Device test"): a short run on one heavy race scene, in a process of its own,
 // that measures this device and picks what each Automatic graphics setting means on it. The engine owns the search, the
-// timing of the samples and the result file; each game owns its scene and its list of settings (a Plan).
+// timing of the samples and the result file; each game owns its scene and its list of settings (a Plan). The target is
+// 60 frames a second, the only frame rate the games run at.
 //
 // The search (Search), with a frame's cost taken as the larger of its CPU and GPU times plus a fixed allowance for
-// handing it to the display (the test draws off screen):
+// handing it to the display (each frame's time is taken before it is shown):
 //   1. every setting at its best, at the top 3D scale: within the target, that is the answer;
 //   2. the same at a lower scale (about half the pixels): how much of the GPU's time follows the pixels;
 //   3. the levers, one at a time in the game's order (most expensive for the least visible difference first), each
 //      measured once on top of the ones before, until the 3D scale the model predicts for the target reaches the
 //      preferred scale. While the CPU alone misses the target, levers that cost CPU time are pulled first, then the
-//      others, judged against 30 frames a second;
+//      others;
 //   4. the chosen mix at the predicted scale, measured again, and the scale lowered once or twice if it misses.
-// When even every lever at the lowest scale misses 60 frames a second, the same choice is made for 30 (below_60).
+// When 60 frames a second is out of reach (the CPU alone misses it, or every lever at the lowest scale does), the result
+// keeps the levers whose sample measured a saving (misses_60) and leaves the 3D scale to Automatic: it starts where
+// Automatic starts on the device (auto_scale) and dynamic resolution may go down to the lowest scale (floor_scale). The
+// scale dynamic resolution settles at for 60 frames a second (lands: the largest of its 5% steps where the GPU's time
+// fits, else the lowest) is found with samples at the chosen mix: each guess from the GPU's time as a + b s^2 through the
+// samples nearest the answer, inside the bracket of the largest scale that fits and the smallest that misses, until the
+// bracket is one step wide (kMaxLands samples at most); it is reported with the frame rate there.
 
 #include <cstddef>
 #include <optional>
@@ -42,9 +49,10 @@ struct Plan {
     float top_scale = 1.0f;     // the 3D scale of a full-resolution picture (the dynamic ceiling)
     float floor_scale = 0.35f;  // the lowest 3D scale the test and dynamic resolution go to
     float preferred_scale = 0.7f; // levers are pulled until the predicted scale reaches this (or none is left)
+    float auto_scale = 1.0f;      // where Automatic 3D resolution starts on the device without a result
     double target_ms = 13.0;      // 60 frames a second with room for a phone growing warm
-    double slow_target_ms = 26.7; // the same for 30, when 60 cannot be had
-    double allowance_ms = 0.5;    // handing a frame to the display, which the off-screen test leaves out
+    double allowance_ms = 0.5;    // handing a frame to the display, which the measured time leaves out
+    double saving = 0.03;         // a lever helps when its sample is at least this share faster (CPU or GPU)
 };
 
 // One sample: the median CPU and GPU times of its frames (the CPU's including any per-frame cost the scene leaves out,
@@ -71,7 +79,8 @@ struct Result {
     Values values;          // each setting's chosen level
     float scale = 1;        // the 3D scale to start at
     float floor = 0.5f;     // dynamic resolution's lowest scale
-    bool below_60 = false;  // the target was 30 frames a second
+    bool misses_60 = false; // 60 frames a second is out of reach on this device (read from older files' below_60 too)
+    float lands = 1;        // where dynamic resolution settles for 60 frames a second (the final run's scale)
     bool gpu_bound = true;  // the GPU's time was the larger at the chosen mix
     double frame_ms = 0;    // the last measured frame cost (with the allowance)
     int samples = 0;
@@ -85,6 +94,7 @@ struct Result {
 class Search {
 public:
     explicit Search(Plan plan, Values unsafe = {});
+    static constexpr int kMaxLands = 5;
     // The next sample to take; nullopt when the search is over (then result()).
     std::optional<Step> next() const;
     void measured(const Sample& s);
@@ -95,17 +105,22 @@ public:
     double cost(const Sample& s) const;
 
 private:
-    enum class Phase { Top, Low, Levers, Verify, Done };
+    enum class Phase { Top, Low, Levers, Verify, Land, Done };
     struct Measured {
         std::vector<bool> applied; // levers in effect
         Sample low;                // at low_scale_
+        int lever = -1;            // the lever this sample added (-1: the best mix)
     };
     Values values_for(const std::vector<bool>& applied) const;
     // The largest scale in [floor, top] at which `m` is predicted to cost at most `target`; negative when none.
-    double predict_scale(const Measured& m, double target) const;
+    // `gpu_only`: the GPU's time alone (dynamic resolution's view: a smaller picture does not help the CPU).
+    double predict_scale(const Measured& m, double target, bool gpu_only = false) const;
     void choose(); // after the levers: the mix and the scale to check
+    // 60 frames a second is out of reach: the levers that measured a saving, the 3D scale left to Automatic.
+    void settle_below_60();
+    bool helped(size_t k) const; // measured_[k]'s lever saved time against measured_[k - 1]
     int next_lever(const Measured& m) const;
-    // The levers so far reach the preferred scale (against 30 frames a second once the CPU cannot be helped).
+    // The levers so far reach the preferred scale.
     bool enough(const Measured& m) const;
     bool is_unsafe(const std::string& key, const std::string& value) const;
 
@@ -120,7 +135,10 @@ private:
     std::vector<bool> chosen_;
     float chosen_scale_ = 1;
     double target_ = 13.0;
-    int verifies_ = 0;
+    bool misses_60_ = false;
+    int verifies_ = 0, lands_ = 0;
+    std::vector<std::pair<float, double>> land_points_; // (scale, GPU ms) of the chosen mix, while finding `lands`
+    void next_land(); // the next scale to sample, or Done
     Result result_;
     int samples_ = 0;
 };
@@ -167,8 +185,9 @@ std::optional<std::string> result_value(const FileState& s, const std::string& d
 // window); nullopt when there is no result for this device.
 std::optional<std::pair<float, float>> result_scales(const FileState& s, const std::string& device, int pw, int ph);
 
-// The measured part of a results page, as rows (a heading has no value): the target, the frame times at the chosen
-// settings (average and 99th percentile, the CPU's and the GPU's), and every setting at its best at the top scale.
+// The measured part of a results page, as rows (a heading has no value): the target (60 fps) and the frame rate tested
+// with the chosen settings at the 3D resolution of the final run, the frame times there (average and 99th percentile, the
+// CPU's and the GPU's, which of them limits), and every setting at its best at the top scale.
 // The game adds its own rows for the settings chosen.
 struct ResultRow {
     std::string label, value;

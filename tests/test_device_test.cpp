@@ -22,6 +22,7 @@ Plan plan() {
     p.top_scale = 1.0f;
     p.floor_scale = 0.35f;
     p.preferred_scale = 0.7f;
+    p.auto_scale = 0.85f;
     return p;
 }
 
@@ -73,8 +74,9 @@ TEST(device_test_fast_device_takes_one_sample) {
     CHECK(r.scale == 1.0f);
     CHECK(value(r.values, "msaa") == "4");
     CHECK(value(r.values, "car_detail") == "full");
-    CHECK(!r.below_60);
+    CHECK(!r.misses_60);
     CHECK(r.floor == 0.5f);
+    CHECK(r.lands == r.scale);
 }
 
 TEST(device_test_gpu_bound_device_lowers_resolution_first) {
@@ -96,7 +98,7 @@ TEST(device_test_gpu_bound_device_drops_msaa_below_the_preferred_scale) {
     CHECK(value(r.values, "car_reflections") == "on"); // never needed
     CHECK(r.scale >= 0.7f - 1e-4f);
     CHECK(r.gpu_bound);
-    CHECK(!r.below_60);
+    CHECK(!r.misses_60);
     // What it settled on holds the target.
     const Sample at = d(r.values, r.scale);
     CHECK(std::max(at.cpu_ms, at.gpu_ms) + plan().allowance_ms <= plan().target_ms * 1.05);
@@ -114,27 +116,60 @@ TEST(device_test_cpu_bound_device_keeps_msaa) {
     CHECK(r.scale == 1.0f);
 }
 
-TEST(device_test_slow_device_settles_for_30) {
+TEST(device_test_slow_gpu_leaves_the_resolution_to_automatic) {
     Device d;
-    d.gpu_pixels = 40, d.gpu_fixed = 12, d.cpu = 9; // under 35% even with every lever
+    d.gpu_pixels = 40, d.gpu_fixed = 12, d.cpu = 9; // over 60 fps's time even at 35% with every lever
     Search s(plan());
     const Result r = run(s, d);
-    CHECK(r.below_60);
-    CHECK(r.scale >= plan().floor_scale - 1e-4f);
-    const Sample at = d(r.values, r.scale);
-    CHECK(std::max(at.cpu_ms, at.gpu_ms) + plan().allowance_ms <= plan().slow_target_ms * 1.05);
-    CHECK(r.floor <= r.scale);
+    CHECK(r.misses_60);
+    // Every lever saved GPU time: all of them, the furthest of each setting.
+    CHECK(value(r.values, "msaa") == "1");
+    CHECK(value(r.values, "car_detail") == "high");
+    CHECK(value(r.values, "car_reflections") == "off");
+    // Automatic's own start, dynamic resolution free down to the lowest, where it settles: the lowest.
+    CHECK(r.scale == plan().auto_scale);
+    CHECK(r.floor == plan().floor_scale);
+    CHECK(std::fabs(r.lands - plan().floor_scale) < 1e-4f);
 }
 
-TEST(device_test_slow_cpu_and_gpu_lower_gpu_settings_too) {
+TEST(device_test_slow_cpu_and_gpu_keep_the_levers_that_help) {
     Device d;
     d.cpu = 13, d.gpu_pixels = 60, d.gpu_fixed = 4; // the CPU misses 60 fps even with its levers; the GPU far more
+    d.msaa2 = 1.3;                                   // a GPU whose 2x is its 4x: msaa 2 saves nothing
+    d.refl_gpu = 1.0, d.refl_cpu = 0.0;              // nor do the reflections
     Search s(plan());
-    const Result r = run(s, d);
-    CHECK(r.below_60);
-    CHECK(value(r.values, "car_detail") == "high");   // the CPU's lever first
-    CHECK(value(r.values, "msaa") != "4");            // then the GPU's, for a larger picture at 30 fps
-    CHECK(r.scale > plan().floor_scale + 0.05f);
+    int n = 0;
+    const Result r = run(s, d, &n);
+    CHECK(r.misses_60);
+    CHECK(value(r.values, "car_detail") == "high");     // the CPU's lever first
+    CHECK(value(r.values, "msaa") == "1");              // no anti-aliasing saved GPU time
+    CHECK(value(r.values, "car_reflections") == "on");  // measured as saving nothing: kept at its best
+    CHECK(r.scale == plan().auto_scale);
+    CHECK(r.floor == plan().floor_scale);
+    CHECK(n <= 8);
+}
+
+TEST(device_test_slow_cpu_with_gpu_room_settles_where_the_gpu_fits) {
+    Device d;
+    d.cpu = 14, d.gpu_pixels = 12; // the CPU misses 60 fps; the GPU fits it at most scales
+    Search s(plan());
+    std::vector<float> settles;
+    int n = 0;
+    while (std::optional<Step> st = s.next()) {
+        if (st->what.rfind("settle at ", 0) == 0) settles.push_back(st->scale);
+        s.measured(d(st->values, st->scale));
+        if (++n >= 30) break;
+    }
+    const Result r = s.result();
+    CHECK(r.misses_60);
+    CHECK(!r.gpu_bound || r.lands > plan().floor_scale);
+    CHECK(r.lands > 0.5f);
+    CHECK(settles.size() <= size_t(Search::kMaxLands));
+    // At the scale it settles at, the GPU's time is within 60 fps's.
+    const Sample at = d(r.values, r.lands);
+    CHECK(at.gpu_ms + plan().allowance_ms <= plan().target_ms * 1.05);
+    // dynamic resolution's steps
+    CHECK(std::fabs(r.lands * 20 - std::round(r.lands * 20)) < 1e-3f);
 }
 
 TEST(device_test_unsafe_values_are_never_used) {
@@ -201,7 +236,8 @@ TEST(device_test_file_round_trip) {
     r.values = {{"msaa", "2"}, {"car_detail", "high"}};
     r.scale = 0.65f;
     r.floor = 0.39f;
-    r.below_60 = true;
+    r.misses_60 = true;
+    r.lands = 0.4f;
     r.frame_ms = 12.5;
     r.stats.frames = 120, r.stats.frame_avg = 12.5, r.stats.frame_p99 = 15.25, r.stats.gpu_avg = 12;
     r.top = {9.5, 40}, r.top_scale = 1;
@@ -213,7 +249,8 @@ TEST(device_test_file_round_trip) {
     CHECK(back.device == s.device);
     CHECK(back.area_lines == 1080);
     CHECK(back.unsafe.size() == 1 && back.unsafe[0].second == "1");
-    CHECK(back.result && back.result->below_60);
+    CHECK(back.result && back.result->misses_60);
+    CHECK(std::fabs(back.result->lands - 0.4f) < 1e-3f);
     CHECK(std::fabs(back.result->scale - 0.65f) < 1e-3f);
     CHECK(back.result->stats.frames == 120 && std::fabs(back.result->stats.frame_p99 - 15.25) < 1e-3);
     CHECK(std::fabs(back.result->top.gpu_ms - 40) < 1e-3);
@@ -226,4 +263,97 @@ TEST(device_test_file_round_trip) {
     // A step that failed names what it changed.
     const Values changed = changed_values({{"msaa", "4"}, {"car_detail", "full"}}, {{"msaa", "2"}, {"car_detail", "full"}});
     CHECK(changed.size() == 1 && changed[0].first == "msaa" && changed[0].second == "2");
+}
+
+TEST(device_test_file_reads_an_older_30_fps_result) {
+    // A result from before 60 frames a second was the only target: below_60, no lands.
+    const FileState f = read_file(IniDocument::parse("[device_test]\nstatus = done\ndevice = d\nscale = 0.350\nfloor = 0.350\n"
+                                                      "below_60 = 1\ngpu_bound = 1\nframe_ms = 30.5\n[values]\nmsaa = 1\n"));
+    CHECK(f.result && f.result->misses_60);
+    CHECK(std::fabs(f.result->lands - 0.35f) < 1e-3f);
+    // The results page: the target, 60 fps.
+    bool target = false;
+    for (const ResultRow& row : measured_rows(f)) target = target || (row.label == "Target" && row.value == "60 fps");
+    CHECK(target);
+}
+
+TEST(device_test_settling_brackets_the_answer) {
+    // A GPU whose time does not follow the model's split (fixed work that grows at low scales): the guesses refit from
+    // the samples, and the answer is the largest 5% step that fits, one step under one that misses.
+    for (double fixed : {2.0, 6.0, 9.0}) {
+        Device d;
+        d.cpu = 14, d.gpu_fixed = fixed, d.gpu_pixels = 14;
+        Search s(plan());
+        int n = 0;
+        while (std::optional<Step> st = s.next()) {
+            Sample smp = d(st->values, st->scale);
+            if (st->scale < 0.6f) smp.gpu_ms *= 1.15; // (worse than the model below 60%)
+            s.measured(smp);
+            if (++n >= 30) break;
+        }
+        const Result r = s.result();
+        CHECK(r.misses_60);
+        const auto gpu = [&](float sc) {
+            double g = d(r.values, sc).gpu_ms;
+            return sc < 0.6f ? g * 1.15 : g;
+        };
+        const double room = plan().target_ms - plan().allowance_ms;
+        if (r.lands > plan().floor_scale + 1e-4f) CHECK(gpu(r.lands) <= room * 1.02);
+        if (r.lands < 0.999f) CHECK(gpu(r.lands + 0.05f) > room * 0.98);
+    }
+}
+
+TEST(device_test_settling_stops_when_the_scale_does_not_help) {
+    // Below 70% this GPU's time stops falling with the scale: no walk down a step at a time, the lowest scale at once.
+    Device d;
+    d.cpu = 14, d.gpu_fixed = 1, d.gpu_pixels = 40;
+    Search s(plan());
+    int settles = 0, n = 0;
+    while (std::optional<Step> st = s.next()) {
+        Sample smp = d(st->values, st->scale);
+        if (st->scale < 0.69f) smp.gpu_ms = d(st->values, 0.7f).gpu_ms + 0.1 * (0.7 - st->scale);
+        if (st->what.rfind("settle at ", 0) == 0) ++settles;
+        s.measured(smp);
+        if (++n >= 30) break;
+    }
+    const Result r = s.result();
+    CHECK(r.misses_60);
+    CHECK(settles == 1);
+    CHECK(std::fabs(r.lands - plan().floor_scale) < 1e-4f);
+}
+
+TEST(device_test_settling_starts_from_the_mix_kept) {
+    // The last lever (no anti-aliasing) is slower on this GPU: left out, and the scale predicted from the mix kept.
+    Device d;
+    d.cpu = 14, d.gpu_pixels = 12;
+    Search s(plan());
+    int n = 0;
+    while (std::optional<Step> st = s.next()) {
+        Sample smp = d(st->values, st->scale);
+        if (value(st->values, "msaa") == "1") smp.gpu_ms *= 3;
+        s.measured(smp);
+        if (++n >= 30) break;
+    }
+    const Result r = s.result();
+    CHECK(r.misses_60);
+    CHECK(value(r.values, "msaa") == "2");
+    CHECK(r.lands > 0.7f);
+    const double room = plan().target_ms - plan().allowance_ms;
+    CHECK(d(r.values, r.lands).gpu_ms <= room * 1.02);
+}
+
+TEST(device_test_results_give_the_target_and_the_tested_rate) {
+    FileState f;
+    f.status = FileState::Status::Done;
+    Result r;
+    r.misses_60 = true, r.lands = 0.35f;
+    r.stats.frames = 34, r.stats.frame_avg = 30.5, r.stats.cpu_avg = 15.4, r.stats.gpu_avg = 30.0;
+    f.result = r;
+    const std::vector<ResultRow> rows = measured_rows(f);
+    CHECK(rows.size() >= 2);
+    CHECK(rows[0].label == "Target" && rows[0].value == "60 fps");
+    CHECK(rows[1].label == "Tested" && rows[1].value == "33 fps at 35% 3D resolution");
+    int limited = 0;
+    for (const ResultRow& row : rows) limited += row.label == "Limited by" && row.value == "GPU";
+    CHECK(limited == 1);
 }
