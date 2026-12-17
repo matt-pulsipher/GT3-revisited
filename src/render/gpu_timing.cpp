@@ -189,8 +189,14 @@ void shutdown() {
 
 #else
 
+#include <SDL3/SDL_stdinc.h>
+
 namespace gt3r::render::gpu_timing {
-bool on(SDL_GPUDevice*) { return false; }
+bool on(SDL_GPUDevice*) {
+    static bool told = false;
+    if (!told && SDL_getenv("GT3R_GPU_TIMING")) told = true, LOG_WARN("GPU timing: not in this build (SDL without its Vulkan interop)");
+    return false;
+}
 void begin_frame(SDL_GPUDevice*, SDL_GPUCommandBuffer*) {}
 void mark(SDL_GPUCommandBuffer*, const char*) {}
 void shutdown() {}
