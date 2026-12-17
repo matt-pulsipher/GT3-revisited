@@ -94,6 +94,9 @@ void Runner::start_step() {
         apply_(step_.values, step_.scale);
         sampler_.begin(kDiscard, kFinalFrames, kFinalMinFrames, kFinalMs);
         phase_ = Phase::Final;
+        // (a kept trial is drawn already; the frames from the next on are the step's)
+        first_ = serial_ + 1, waiting_ = false, cpu_.clear();
+        traced_ = frames_ = 0;
         return;
     }
     step_ = *st;
@@ -102,15 +105,46 @@ void Runner::start_step() {
     apply_(step_.values, step_.scale);
     sampler_.begin(kDiscard, kFrames, kMinFrames, kSampleMs);
     phase_ = Phase::Sample;
+    // A trial's frames count from the first that draws it (its pipelines and trees may take a moment), others' from the
+    // next frame on.
+    waiting_ = step_.trial && drawn_;
+    first_ = waiting_ ? UINT64_MAX : serial_ + 1;
+    step_start_ns_ = SDL_GetTicksNS();
+    traced_ = frames_ = 0;
+    cpu_.clear();
 }
 
-bool Runner::frame(double cpu_ms, double gpu_ms) {
+void Runner::sample_frame(double cpu_ms, double gpu_ms) {
+    if (phase_ == Phase::Sample && sampler_.frame(cpu_ms + extra_cpu_ms_, gpu_ms)) {
+        const Sample s = sampler_.sample();
+        if (step_.trial && drawn_)
+            LOG_INFO("Device test: %s: CPU %.2f ms, GPU %.2f ms (drawn in %d of %d frames)", step_.what.c_str(), s.cpu_ms,
+                     s.gpu_ms, traced_, frames_);
+        else LOG_INFO("Device test: %s: CPU %.2f ms, GPU %.2f ms", step_.what.c_str(), s.cpu_ms, s.gpu_ms);
+        search_.measured(s);
+        done_values_ = step_.values;
+        start_step();
+    } else if (phase_ == Phase::Final && sampler_.frame(cpu_ms + extra_cpu_ms_, gpu_ms)) {
+        result_.stats = sampler_.stats(search_.plan().allowance_ms);
+        // (the result's frame cost and what limits it: the final run's)
+        result_.frame_ms = result_.stats.frame_avg;
+        result_.gpu_bound = result_.stats.gpu_avg >= result_.stats.cpu_avg;
+        if (result_.trial >= 0 && drawn_)
+            LOG_INFO("Device test: final run: %s drawn in %d of %d frames", result_.trials[size_t(result_.trial)].what.c_str(),
+                     traced_, frames_);
+        finish();
+    }
+}
+
+bool Runner::frame(uint64_t serial, double cpu_ms) {
+    serial_ = serial;
     switch (phase_) {
     case Phase::Warm:
         if (--warm_left_ > 0) break;
         warm_.erase(warm_.begin());
         if (warm_.empty()) {
             phase_ = Phase::Clock;
+            clock_start_ns_ = SDL_GetTicksNS();
             break;
         }
         write(FileState::Status::Running);
@@ -118,30 +152,43 @@ bool Runner::frame(double cpu_ms, double gpu_ms) {
         warm_left_ = kWarmFrames;
         break;
     case Phase::Clock:
-        clock_ms_ += cpu_ms + gpu_ms;
-        if (clock_ms_ >= kClockMs) start_step();
+        if (double(SDL_GetTicksNS() - clock_start_ns_) / 1e6 >= kClockMs) start_step();
         break;
     case Phase::Sample:
-        if (sampler_.frame(cpu_ms + extra_cpu_ms_, gpu_ms)) {
-            const Sample s = sampler_.sample();
-            LOG_INFO("Device test: %s: CPU %.2f ms, GPU %.2f ms", step_.what.c_str(), s.cpu_ms, s.gpu_ms);
-            search_.measured(s);
-            done_values_ = step_.values;
-            start_step();
+    case Phase::Final: {
+        const bool trial = (phase_ == Phase::Sample && step_.trial) || (phase_ == Phase::Final && result_.trial >= 0);
+        const bool drew = trial && drawn_ && drawn_();
+        if (waiting_) {
+            if (drew) {
+                waiting_ = false, first_ = serial + 1; // (the sample's discarded frames from the next on)
+                LOG_INFO("Device test: %s drawn after %.0f ms", step_.what.c_str(), double(SDL_GetTicksNS() - step_start_ns_) / 1e6);
+            } else if (double(SDL_GetTicksNS() - step_start_ns_) / 1e6 > kTrialWaitMs) {
+                LOG_WARN("Device test: %s not drawn after %.0f s: not measured", step_.what.c_str(), kTrialWaitMs / 1000);
+                waiting_ = false;
+                search_.not_drawn();
+                done_values_ = step_.values;
+                start_step();
+            }
+            break;
         }
+        if (serial < first_) break;
+        if (trial && drawn_) traced_ += drew ? 1 : 0, ++frames_;
+        cpu_.emplace_back(serial, cpu_ms);
         break;
-    case Phase::Final:
-        if (sampler_.frame(cpu_ms + extra_cpu_ms_, gpu_ms)) {
-            result_.stats = sampler_.stats(search_.plan().allowance_ms);
-            // (the result's frame cost and what limits it: the final run's)
-            result_.frame_ms = result_.stats.frame_avg;
-            result_.gpu_bound = result_.stats.gpu_avg >= result_.stats.cpu_avg;
-            finish();
-        }
-        break;
+    }
     case Phase::Done: break;
     }
     return phase_ == Phase::Done;
+}
+
+void Runner::gpu_time(uint64_t serial, double gpu_ms) {
+    if (phase_ != Phase::Sample && phase_ != Phase::Final) return;
+    // (frames of an earlier step, still in flight when it ended, are dropped with their CPU times)
+    while (!cpu_.empty() && cpu_.front().first < serial) cpu_.pop_front();
+    if (cpu_.empty() || cpu_.front().first != serial) return;
+    const double cpu_ms = cpu_.front().second;
+    cpu_.pop_front();
+    sample_frame(cpu_ms, gpu_ms);
 }
 
 void Launcher::start(std::vector<std::string> args, std::string file) {

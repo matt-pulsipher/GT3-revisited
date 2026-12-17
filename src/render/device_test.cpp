@@ -3,6 +3,7 @@
 #include "base/config.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -95,6 +96,29 @@ Search::Search(Plan plan, Values unsafe_values) : plan_(std::move(plan)), unsafe
             break;
         }
     }
+}
+
+void Search::not_drawn() {
+    if (phase_ != Phase::Trial) return;
+    ++samples_;
+    TrialResult tr{plan_.trials[trial_].what, {}, false};
+    tr.drawn = false;
+    trials_.push_back(tr);
+    ++trial_;
+    next_trial();
+}
+
+void Search::next_trial() {
+    // (a trial with a value that failed on this device is passed over)
+    for (; trial_ < plan_.trials.size(); ++trial_) {
+        bool safe = true;
+        for (const auto& [k, v] : plan_.trials[trial_].values) safe = safe && !is_unsafe(k, v);
+        if (safe) {
+            phase_ = Phase::Trial;
+            return;
+        }
+    }
+    phase_ = Phase::Done;
 }
 
 bool Search::is_unsafe(const std::string& key, const std::string& value) const {
@@ -235,6 +259,14 @@ std::optional<Step> Search::next() const {
         st.scale = plan_.top_scale;
         st.what = "best at " + std::to_string(percent(st.scale)) + "%";
         return st;
+    case Phase::Trial: {
+        const Trial& t = plan_.trials[trial_];
+        st.values = with_values(values_for(applied_), t.values);
+        st.scale = plan_.top_scale;
+        st.what = t.what;
+        st.trial = true;
+        return st;
+    }
     case Phase::Low:
         st.values = values_for(applied_);
         st.scale = low_scale_;
@@ -280,10 +312,27 @@ void Search::measured(const Sample& smp) {
             result_.gpu_bound = smp.gpu_ms >= smp.cpu_ms;
             result_.frame_ms = cost(smp);
             phase_ = Phase::Done;
+            next_trial();
             break;
         }
         phase_ = Phase::Low;
         break;
+    case Phase::Trial: {
+        const Trial& t = plan_.trials[trial_];
+        TrialResult tr{t.what, smp, cost(smp) <= target_};
+        trials_.push_back(tr);
+        if (tr.held) { // the most demanding that holds: kept
+            result_.values = with_values(result_.values, t.values);
+            result_.trial = int(trials_.size()) - 1;
+            result_.gpu_bound = smp.gpu_ms >= smp.cpu_ms;
+            result_.frame_ms = cost(smp);
+            phase_ = Phase::Done;
+            break;
+        }
+        ++trial_;
+        next_trial();
+        break;
+    }
     case Phase::Low: {
         const double top2 = double(plan_.top_scale) * plan_.top_scale, low2 = double(low_scale_) * low_scale_;
         per_pixel_ = top2 - low2 > 1e-9 ? std::max(0.0, (top_.gpu_ms - smp.gpu_ms) / (top2 - low2)) : 0.0;
@@ -349,6 +398,7 @@ Result Search::result() const {
     }
     r.samples = samples_;
     r.top = top_, r.top_scale = plan_.top_scale;
+    r.trials = trials_;
     return r;
 }
 
@@ -363,7 +413,7 @@ bool Sampler::frame(double cpu_ms, double gpu_ms) {
         return false;
     }
     cpu_.push_back(cpu_ms), gpu_.push_back(gpu_ms);
-    elapsed_ += cpu_ms + gpu_ms;
+    elapsed_ += std::max(cpu_ms, gpu_ms); // (the CPU and the GPU overlap)
     const int n = int(cpu_.size());
     return n >= frames_ || (n >= min_frames_ && elapsed_ >= max_ms_);
 }
@@ -427,6 +477,18 @@ FileState read_file(const IniDocument& doc) {
         r.stats.gpu_avg = num("gpu_avg_ms"), r.stats.gpu_p99 = num("gpu_p99_ms");
         r.top = {num("top_cpu_ms"), num("top_gpu_ms")};
         r.top_scale = float(to_number(doc.get("result", "top_scale"), 1));
+        const int trials = int(to_number(doc.get("result", "trials"), 0));
+        for (int i = 0; i < trials && i < 16; ++i) {
+            const std::string k = "trial" + std::to_string(i) + "_";
+            TrialResult t;
+            t.what = doc.get("result", k + "what").value_or("");
+            t.sample = {num((k + "cpu_ms").c_str()), num((k + "gpu_ms").c_str())};
+            t.held = doc.get("result", k + "held").value_or("0") == "1";
+            t.drawn = doc.get("result", k + "drawn").value_or("1") == "1";
+            r.trials.push_back(t);
+        }
+        r.trial = int(to_number(doc.get("result", "trial"), -1));
+        if (r.trial >= int(r.trials.size())) r.trial = -1;
         s.result = r;
     }
     return s;
@@ -468,6 +530,18 @@ void write_file(IniDocument& doc, const FileState& s) {
             doc.set("result", "top_gpu_ms", number(r.top.gpu_ms));
             doc.set("result", "top_scale", number(r.top_scale));
         }
+        if (!r.trials.empty()) {
+            doc.set("result", "trials", std::to_string(r.trials.size()));
+            doc.set("result", "trial", std::to_string(r.trial));
+            for (size_t i = 0; i < r.trials.size(); ++i) {
+                const std::string k = "trial" + std::to_string(i) + "_";
+                doc.set("result", k + "what", r.trials[i].what);
+                doc.set("result", k + "cpu_ms", number(r.trials[i].sample.cpu_ms));
+                doc.set("result", k + "gpu_ms", number(r.trials[i].sample.gpu_ms));
+                doc.set("result", k + "held", r.trials[i].held ? "1" : "0");
+                if (!r.trials[i].drawn) doc.set("result", k + "drawn", "0");
+            }
+        }
     }
     if (!s.unsafe.empty()) {
         IniDocument::Section& u = doc.get_or_add("unsafe");
@@ -484,6 +558,22 @@ Values changed_values(const Values& from, const Values& to) {
         if (!same) out.emplace_back(k, v);
     }
     return out;
+}
+
+Values with_values(Values base, const Values& over) {
+    for (const auto& [k, v] : over) {
+        bool found = false;
+        for (auto& [bk, bv] : base)
+            if (bk == k) bv = v, found = true;
+        if (!found) base.emplace_back(k, v);
+    }
+    return base;
+}
+
+void keep_offered(Plan& plan, const std::string& key, const std::vector<std::string>& offered) {
+    std::erase_if(plan.levers, [&](const Lever& l) {
+        return l.key == key && std::find(offered.begin(), offered.end(), l.value) == offered.end();
+    });
 }
 
 std::optional<std::string> result_value(const FileState& s, const std::string& device, const std::string& key) {
@@ -512,7 +602,7 @@ std::string avg_p99(double avg, double p99) {
 }
 } // namespace
 
-std::vector<ResultRow> measured_rows(const FileState& s) {
+std::vector<ResultRow> measured_rows(const FileState& s, const std::string& trials_heading) {
     std::vector<ResultRow> rows;
     if (!s.result) return rows;
     const Result& r = *s.result;
@@ -541,6 +631,19 @@ std::vector<ResultRow> measured_rows(const FileState& s) {
         rows.push_back({"Frame time", ms_fps(std::max(r.top.cpu_ms, r.top.gpu_ms))});
         std::snprintf(b, sizeof b, "CPU %.1f ms, GPU %.1f ms", r.top.cpu_ms, r.top.gpu_ms);
         rows.push_back({"CPU and GPU", b});
+    }
+    if (!r.trials.empty()) {
+        std::snprintf(b, sizeof b, "%s at %d%%", trials_heading.c_str(), int(std::lround(r.top_scale * 100)));
+        rows.push_back({b, "", true});
+        for (size_t i = 0; i < r.trials.size(); ++i) {
+            const TrialResult& t = r.trials[i];
+            std::string label = t.what;
+            if (!label.empty()) label[0] = char(std::toupper(static_cast<unsigned char>(label[0])));
+            if (!t.drawn) rows.push_back({label, "not drawn (not ready in time)"});
+            else
+                rows.push_back({label, ms_fps(std::max(t.sample.cpu_ms, t.sample.gpu_ms)) +
+                                           (int(i) == r.trial ? ", kept" : t.held ? "" : ", misses 60 fps")});
+        }
     }
     return rows;
 }

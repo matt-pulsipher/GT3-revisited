@@ -898,7 +898,7 @@ private:
         // switched on (App::prepare_rendering_passes); a race started before they are ready shows GT3's picture until then.
         const bool passes_run = app.gpu() && app.gpu()->cinema_supported();
         static const char* const kLighting[] = {"original", "hdr", "full"};
-        const race::RenderingPasses passes = race::RenderingPasses::load(cfg);
+        const race::RenderingPasses passes = app.rendering_passes(); // (with the benchmark's Automatic choice)
         const bool passes_on = scale.enabled && passes_run;
         const std::string passes_off = !scale.enabled ? msaa.desc : "Needs Vulkan or Metal (not OpenGL ES).";
         Row& lighting = choice("Lighting & shading",
@@ -2206,7 +2206,7 @@ private:
         if (f && !st.running) {
             const render::device_test::Result& r = *f->result;
             info("Graphics", app.device_test_gpu());
-            for (const render::device_test::ResultRow& row : render::device_test::measured_rows(*f)) {
+            for (const render::device_test::ResultRow& row : render::device_test::measured_rows(*f, "Ray tracing")) {
                 if (row.heading) heading(row.label);
                 else info(row.label, row.value);
             }
@@ -2225,6 +2225,19 @@ private:
             const std::string detail = value("car_detail");
             row("Car detail in races", "car_detail", detail == "full" ? "Full" : detail == "high" ? "High" : "Original");
             row("Car reflections", "car_reflections", value("car_reflections") == "off" ? "Off" : "On");
+            // Lighting and ray tracing: tried where the passes run, when the highest settings hold 60 fps.
+            const std::string lighting = value("lighting_shading"), rt = value("ray_tracing");
+            if (lighting.empty()) {
+                info("Lighting & shading", "Original", "Ray tracing needs Vulkan or Metal (not OpenGL ES).");
+                info("Ray tracing", "Not tried");
+            } else {
+                row("Lighting & shading", "lighting_shading", lighting == "full" ? "Full" : lighting == "hdr" ? "HDR & bloom" : "Original");
+                const std::string rt_word = rt == "full" ? "Full" : rt == "standard" ? "Standard" : rt == "shadows" ? "Shadows only" : "Off";
+                const char* why = r.trials.empty() ? "Tried only when the highest settings hold 60 fps."
+                                  : r.trial < 0    ? "No tier held 60 fps."
+                                                   : "";
+                info("Ray tracing", rt_word, app.config().get("video", "ray_tracing") ? "Set by you: your setting is kept." : why);
+            }
             int pw = 0, ph = 0;
             SDL_GetWindowSizeInPixels(app.window(), &pw, &ph);
             if (const auto scales = render::device_test::result_scales(*f, f->device, pw, ph)) {

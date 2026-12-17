@@ -9,6 +9,7 @@
 #include "render/math3d.h"
 
 #include <cstddef>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,9 @@ struct RenderingPasses {
     bool volumetric_spray = false;
 
     static RenderingPasses load(const IniDocument& config);
+    // One setting's word ("full"; others: the default).
+    static Lighting lighting_from(const std::string& word);
+    static RayTracing ray_tracing_from(const std::string& word);
     bool hdr() const { return lighting != Lighting::Original; }
     bool full() const { return lighting == Lighting::Full; }
     int rt_mode() const { return full() ? int(ray_tracing) : 0; }

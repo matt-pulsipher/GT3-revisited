@@ -5,10 +5,14 @@
 
 #include "base/config.h"
 #include "render/device_test.h"
+#include "render/device_test_run.h"
+
+#include <SDL3/SDL.h>
 
 #include <cmath>
 #include <functional>
 #include <string>
+#include <vector>
 
 using namespace gt3r;
 using namespace gt3r::render::device_test;
@@ -202,11 +206,11 @@ TEST(device_test_sampler_drops_and_takes_the_median) {
     const Sample s = sm.sample();
     CHECK(s.cpu_ms == 2);
     CHECK(s.gpu_ms == 3);
-    // A slow device: fewer frames once the time is up.
+    // A slow device: fewer frames once the time is up (a frame's time: the larger of its CPU's and GPU's, which overlap).
     sm.begin(0, 30, 3, 100);
-    CHECK(!sm.frame(20, 20));
-    CHECK(!sm.frame(20, 20));
-    CHECK(sm.frame(20, 20));
+    CHECK(!sm.frame(40, 10));
+    CHECK(!sm.frame(10, 40));
+    CHECK(sm.frame(40, 40));
 }
 
 TEST(device_test_sampler_frame_stats) {
@@ -356,4 +360,179 @@ TEST(device_test_results_give_the_target_and_the_tested_rate) {
     int limited = 0;
     for (const ResultRow& row : rows) limited += row.label == "Limited by" && row.value == "GPU";
     CHECK(limited == 1);
+}
+
+namespace {
+
+// The plan with ray tracing's trials: the best mix has no ray tracing; Full lighting with each tier, the highest first.
+Plan rt_plan() {
+    Plan p = plan();
+    p.best.emplace_back("lighting_shading", "original");
+    p.best.emplace_back("ray_tracing", "off");
+    for (const char* tier : {"full", "standard", "shadows"})
+        p.trials.push_back({std::string("ray tracing ") + tier, {{"lighting_shading", "full"}, {"ray_tracing", tier}}});
+    return p;
+}
+
+// A device whose GPU time grows with the ray tracing tier: Full +rt_full ms, Standard +rt_standard, Shadows +rt_shadows.
+struct RtDevice : Device {
+    double rt_full = 8, rt_standard = 4, rt_shadows = 2;
+    Sample operator()(const Values& v, float s) const {
+        Sample smp = Device::operator()(v, s);
+        if (value(v, "lighting_shading") == "full") {
+            const std::string rt = value(v, "ray_tracing");
+            smp.gpu_ms += rt == "full" ? rt_full : rt == "standard" ? rt_standard : rt == "shadows" ? rt_shadows : 0;
+        }
+        return smp;
+    }
+};
+
+Result run_rt(Search& search, const RtDevice& d, std::vector<std::string>* order = nullptr) {
+    int n = 0;
+    while (std::optional<Step> st = search.next()) {
+        if (order) order->push_back(st->what);
+        search.measured(d(st->values, st->scale));
+        if (++n >= 30) break;
+    }
+    return search.result();
+}
+
+} // namespace
+
+TEST(device_test_ray_tracing_keeps_the_highest_tier_that_holds) {
+    RtDevice d;
+    d.gpu_pixels = 4, d.cpu = 2; // 7 ms at the best mix: Full (+8) misses, Standard (+4) holds
+    Search s(rt_plan());
+    std::vector<std::string> order;
+    const Result r = run_rt(s, d, &order);
+    // Stock first, then the tiers from the highest down, stopping at the first that holds.
+    CHECK(order.size() == 3);
+    CHECK(order[0] == "best at 100%");
+    CHECK(order[1] == "ray tracing full");
+    CHECK(order[2] == "ray tracing standard");
+    CHECK(r.trials.size() == 2);
+    CHECK(!r.trials[0].held && r.trials[1].held);
+    CHECK(r.trial == 1);
+    CHECK(value(r.values, "lighting_shading") == "full");
+    CHECK(value(r.values, "ray_tracing") == "standard");
+    CHECK(value(r.values, "msaa") == "4");
+    CHECK(r.scale == 1.0f && !r.misses_60);
+}
+
+TEST(device_test_ray_tracing_off_when_no_tier_holds) {
+    RtDevice d;
+    d.gpu_pixels = 4, d.cpu = 2, d.rt_full = d.rt_standard = d.rt_shadows = 7; // 14 ms with any tier
+    Search s(rt_plan());
+    const Result r = run_rt(s, d);
+    CHECK(r.trials.size() == 3);
+    CHECK(r.trial == -1);
+    // Both left as they were: the best mix's.
+    CHECK(value(r.values, "lighting_shading") == "original");
+    CHECK(value(r.values, "ray_tracing") == "off");
+    CHECK(r.scale == 1.0f);
+}
+
+TEST(device_test_ray_tracing_not_tried_when_stock_misses) {
+    RtDevice d; // 18.6 ms at the best mix: the levers, and no trial
+    Search s(rt_plan());
+    std::vector<std::string> order;
+    const Result r = run_rt(s, d, &order);
+    for (const std::string& w : order) CHECK(w.find("ray tracing") == std::string::npos);
+    CHECK(r.trials.empty());
+    CHECK(r.trial == -1);
+    CHECK(value(r.values, "ray_tracing") == "off");
+    CHECK(value(r.values, "lighting_shading") == "original");
+}
+
+TEST(device_test_ray_tracing_passes_over_unsafe_and_undrawn_tiers) {
+    RtDevice d;
+    d.gpu_pixels = 4, d.cpu = 2, d.rt_shadows = 1;
+    Search s(rt_plan(), {{"ray_tracing", "full"}}); // Full crashed a test before
+    std::optional<Step> st = s.next();
+    s.measured(d(st->values, st->scale)); // stock holds
+    st = s.next();
+    CHECK(st && st->trial && st->what == "ray tracing standard");
+    s.not_drawn(); // its trees never got built in time
+    st = s.next();
+    CHECK(st && st->what == "ray tracing shadows");
+    s.measured(d(st->values, st->scale));
+    CHECK(!s.next());
+    const Result r = s.result();
+    CHECK(r.trials.size() == 2);
+    CHECK(!r.trials[0].drawn && !r.trials[0].held);
+    CHECK(r.trial == 1);
+    CHECK(value(r.values, "ray_tracing") == "shadows");
+}
+
+TEST(device_test_trials_round_trip_and_rows) {
+    FileState s;
+    s.status = FileState::Status::Done;
+    s.device = "metal: Apple M1 Max";
+    Result r;
+    r.values = {{"msaa", "4"}, {"lighting_shading", "full"}, {"ray_tracing", "standard"}};
+    r.top = {2.5, 2.0};
+    r.trials = {{"ray tracing full", {4.0, 14.0}, false}, {"ray tracing standard", {3.5, 9.0}, true}};
+    r.trial = 1;
+    s.result = r;
+    IniDocument doc;
+    write_file(doc, s);
+    const FileState back = read_file(doc);
+    CHECK(back.result && back.result->trials.size() == 2);
+    CHECK(back.result->trial == 1);
+    CHECK(back.result->trials[0].what == "ray tracing full");
+    CHECK(std::fabs(back.result->trials[1].sample.gpu_ms - 9.0) < 1e-6);
+    CHECK(back.result->trials[1].held && !back.result->trials[0].held);
+    bool heading = false, kept = false;
+    for (const ResultRow& row : measured_rows(back, "Ray tracing")) {
+        heading = heading || (row.heading && row.label == "Ray tracing at 100%");
+        kept = kept || (row.label == "Ray tracing standard" && row.value.find("kept") != std::string::npos);
+    }
+    CHECK(heading && kept);
+}
+
+TEST(device_test_msaa_levels_not_offered_are_not_tried) {
+    Plan p = plan();
+    keep_offered(p, "msaa", {"1", "4", "8"}); // Mali: no 2x
+    CHECK(p.levers.size() == 3);
+    for (const Lever& l : p.levers) CHECK(!(l.key == "msaa" && l.value == "2"));
+    Plan q = plan();
+    keep_offered(q, "msaa", {"1", "2", "4", "8"});
+    CHECK(q.levers.size() == 4);
+}
+
+TEST(device_test_runner_pairs_late_gpu_times) {
+    // The GPU's times arrive frames after their frames' CPU times (the frames overlap): each sample still pairs a
+    // frame's two, and frames of the step before are left out.
+    Plan p = plan();
+    p.target_ms = 1000; // one sample: the best mix holds
+    const std::string file = gt3r::test::temp_path("device_test_runner.ini").string();
+    std::vector<float> scales;
+    Runner runner(Search(p), file, "test gpu", "1.0", {}, 1080, [&](const Values&, float s) { scales.push_back(s); });
+    uint64_t serial = 0;
+    std::vector<std::pair<uint64_t, double>> in_flight;
+    bool done = false;
+    for (int i = 0; i < 2000 && !done; ++i) {
+        ++serial;
+        // CPU 3 ms; GPU 7 ms, known two frames later.
+        done = runner.frame(serial, 3.0);
+        in_flight.emplace_back(serial, 7.0);
+        while (in_flight.size() > 2) {
+            runner.gpu_time(in_flight.front().first, in_flight.front().second);
+            in_flight.erase(in_flight.begin());
+        }
+        SDL_DelayNS(1000000); // (the clock phase's half second)
+    }
+    CHECK(runner.done());
+    const std::optional<IniDocument> doc = IniDocument::load(file);
+    CHECK(doc.has_value());
+    if (doc) {
+        const FileState st = read_file(*doc);
+        CHECK(st.status == FileState::Status::Done && st.result);
+        if (st.result) {
+            CHECK(std::fabs(st.result->top.cpu_ms - 3.0) < 1e-6);
+            CHECK(std::fabs(st.result->top.gpu_ms - 7.0) < 1e-6);
+            CHECK(std::fabs(st.result->stats.gpu_avg - 7.0) < 1e-6);
+            CHECK(st.result->stats.frames >= Runner::kFinalMinFrames);
+        }
+    }
 }

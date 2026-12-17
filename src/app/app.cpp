@@ -1010,7 +1010,7 @@ void App::set_dialog_result(std::string path) {
 }
 
 void App::prepare_rendering_passes() {
-    if (gpu_ && race::RenderingPasses::load(config_).any()) gpu_->prepare_cinema();
+    if (gpu_ && rendering_passes().any()) gpu_->prepare_cinema();
 }
 
 void App::save_config() {
@@ -1234,7 +1234,10 @@ SDL_AppResult App::iterate() {
     Uint64 gpu_done = present_start;
     {
         PROFILE_SCOPE("Present", "Present");
-        if (windowless_ || device_testing()) wait_for_gpu(); // nothing shown: the frame's GPU work finished instead
+        // (The device test's copy: the GPU's time from its fences, the frames overlapping as in the game, where SDL_GPU
+        // gives fences; else it waits for each frame's GPU work, as a run with nothing shown does.)
+        const bool fences = device_testing() && gpu_ && gpu_->timing_frames();
+        if (windowless_ || (device_testing() && !fences)) wait_for_gpu(); // nothing shown: the frame's GPU work finished instead
         gpu_done = SDL_GetTicksNS();
         if (!windowless_) SDL_RenderPresent(renderer_);
         if (gpu_) gpu_->frame_presented();

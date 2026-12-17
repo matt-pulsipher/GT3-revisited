@@ -277,6 +277,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 
 GpuContext::~GpuContext() {
     if (device_) {
+        time_frames(false);
         stop_cinema();
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
@@ -1514,7 +1515,71 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
 }
 
-void GpuContext::frame_presented() { pending_gpu_work().frame_presented(); }
+void GpuContext::frame_presented() {
+    pending_gpu_work().frame_presented();
+    ++frame_serial_;
+    if (!timing_) return;
+    const u64 now = SDL_GetTicksNS();
+    FrameFence f{frame_serial_, frame_first_submit_ns_ ? frame_first_submit_ns_ : now, 0, nullptr};
+    frame_first_submit_ns_ = 0;
+    // (an empty command buffer: its fence signals once everything submitted before it is done)
+    if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_)) f.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!f.fence) return;
+    {
+        std::lock_guard lock(timing_mutex_);
+        timing_waiting_.push_back(f);
+    }
+    timing_wake_.notify_one();
+}
+
+void GpuContext::time_frames(bool on) {
+    on = on && frame_timing_supported();
+    if (on == timing_) return;
+    if (on) {
+        timing_ = true, timing_stop_ = false, timing_last_done_ns_ = 0, frame_first_submit_ns_ = 0;
+        timing_thread_ = std::thread([this] {
+            std::unique_lock lock(timing_mutex_);
+            for (;;) {
+                timing_wake_.wait(lock, [&] { return timing_stop_ || !timing_waiting_.empty(); });
+                if (timing_waiting_.empty()) return; // (stopped, every fence waited for)
+                FrameFence f = timing_waiting_.front();
+                timing_waiting_.pop_front();
+                lock.unlock();
+                SDL_WaitForGPUFences(device_, true, &f.fence, 1);
+                f.done_ns = SDL_GetTicksNS();
+                lock.lock();
+                // (from the frame before's end, or from its first submission when the GPU was idle by then)
+                f.start_ns = std::max(f.start_ns, timing_last_done_ns_);
+                timing_last_done_ns_ = f.done_ns;
+                timing_done_.push_back(f);
+            }
+        });
+        return;
+    }
+    {
+        std::lock_guard lock(timing_mutex_);
+        timing_stop_ = true;
+    }
+    timing_wake_.notify_one();
+    if (timing_thread_.joinable()) timing_thread_.join();
+    timing_ = false;
+    gpu_frame_times(); // (their fences released)
+}
+
+std::vector<GpuContext::GpuFrameTime> GpuContext::gpu_frame_times() {
+    std::deque<FrameFence> done;
+    {
+        std::lock_guard lock(timing_mutex_);
+        done.swap(timing_done_);
+    }
+    std::vector<GpuFrameTime> out;
+    out.reserve(done.size());
+    for (const FrameFence& f : done) {
+        out.push_back({f.serial, double(f.done_ns > f.start_ns ? f.done_ns - f.start_ns : 0) / 1e6});
+        SDL_ReleaseGPUFence(device_, f.fence);
+    }
+    return out;
+}
 
 Uploader::Uploader(SDL_GPUDevice* device, BlockFormat compressed) : device_(device), compressed_(compressed) {}
 

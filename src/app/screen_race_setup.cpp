@@ -51,8 +51,9 @@ void RaceScreen::start(App& app, const Replay* replay) {
     heat_haze_ = to_lower(app.config().get("video", "heat_haze").value_or("off")) == "on";
     vignette_ = to_lower(app.config().get("video", "replay_vignette").value_or("on")) != "off";
     trail_ = to_lower(app.config().get("video", "replay_trail").value_or("on")) != "off";
-    passes_ = race::RenderingPasses::load(app.config());
-    if (app.gpu()) app.gpu()->set_ray_tracing(passes_.rt_mode() > 0); // (before the race's models load)
+    passes_ = app.rendering_passes();
+    // (before the race's models load; the device test's copy: for its ray tracing trial)
+    if (app.gpu()) app.gpu()->set_ray_tracing(passes_.rt_mode() > 0 || app.device_test_ray_tracing());
     dof_off_ = dof_off_ || app.depth_of_field() == "off";
     dof_pyramid_ = app.depth_of_field() == "standard";
     // Super Sampled PS2, as Select's list last left it (screen_race_ssps2.cpp; off by default):

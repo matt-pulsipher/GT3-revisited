@@ -567,8 +567,8 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
 ## Device test
 
 Settings → Display → **Performance benchmark** measures the device for a few seconds and picks what the Automatic
-settings mean on it: anti-aliasing (`msaa`), `car_detail`, `car_reflections`, and the 3D resolution's start and
-dynamic resolution's floor. A key the player set in `config.ini` keeps its value; only a missing one takes the test's.
+settings mean on it: anti-aliasing (`msaa`), `car_detail`, `car_reflections`, `lighting_shading` and `ray_tracing`
+(where the optional passes run), and the 3D resolution's start and dynamic resolution's floor. A key the player set in `config.ini` keeps its value; only a missing one takes the test's.
 The engine (`render/device_test.h`, `render/device_test_run.h`, `platform/device_test_process.h`) has the search, the
 timing, the result file and the process; each game has its scene and its list of settings (`app/device_test.cpp`).
 
@@ -578,8 +578,16 @@ timing, the result file and the process; each game has its scene and its list of
   `GT3Activity.startDeviceTest`). The copy opens the disc, loads the scene, measures, writes
   `<user data>/device_test.ini` and exits; it keeps its own log (`gt3r-device-test.log`) and never saves `config.ini`.
   Its window (a phone's screen; on a computer a window over the game's, without vsync) shows the scene as it is
-  measured. Each frame it waits for the GPU (reading a pixel back) and only then presents it, so the wait is the GPU's
-  time and no display cap hides costs under 16.7 ms. The player's input never reaches its race; Esc, Back or closing
+  measured. Its frames overlap as the game's do, the CPU working on the next while the GPU draws the ones before, so a
+  GPU that raises its clocks under a steady load does so here too (`GpuContext::time_frames`): an empty command buffer
+  with a fence follows each presented frame, a thread notes when each fence signals, and a frame's GPU time runs from
+  when the GPU could start it (the frame before's fence, or the frame's first submission, `GpuContext::note_submit`, when
+  the GPU was idle by then) to its own fence. Its CPU time is its work, less presenting. The GPU's times arrive a frame or
+  two after the CPU's; the runner pairs them by frame (`GpuContext::frame_serial`) and drops a step's frames still in
+  flight from the step before. Without SDL_GPU's fences (OpenGL ES), and with `GT3R_DEVICE_TEST_WAIT=1` for
+  comparisons, each frame waits for the GPU (reading a pixel back) before it is shown instead. Without vsync, no display
+  cap hides costs under 16.7 ms. On an M1 Max both ways give the same frame (GT3's scene with ray tracing Full: 8.9 and
+  9.8 ms average over 120 frames). The player's input never reaches its race; Esc, Back or closing
   its window stops it, which the file records as a failure that names no values. A copy that ends without a result (a driver crash,
   a lost GPU) or names no new step for 20 s (a hang: the game ends it) has the values of the step it was on written to the
   file's `[unsafe]` section; they are never used on that GPU again, and the test starts again without them (twice at most).
@@ -589,18 +597,32 @@ timing, the result file and the process; each game has its scene and its list of
   after the start in the chase view (`event=ANST0001`), the heaviest course measured on an M1 Max (3.0 ms of GPU against
   1.9-2.4 for the others; Seattle and Grand Valley cost the CPU most). The race step's cost on the way there (the warp's
   time a step) is added to every sample's CPU time.
+- **Ray tracing** (where the optional passes run: Vulkan, Metal; `GT3R_DEVICE_TEST_RT=0` leaves it out). The best mix has
+  the default lighting and no ray tracing. When it holds the target at the top scale (step (1) below), Full lighting
+  with each ray tracing tier is tried there (`Plan::trials`), Full first, then Standard and Shadows only; the first whose
+  frame holds the same target is kept and its `lighting_shading` and `ray_tracing` join the result. None holding, or the
+  best mix missing the target, the result has the default lighting and ray tracing off, and the copy's final run turns
+  ray tracing off again (the passes free its targets and scene). The copy's race loads its models with the triangles to
+  trace (`App::device_test_ray_tracing`, `GpuContext::set_ray_tracing`), their trees built on a worker as it loads, and
+  builds the passes' pipelines from the start. A trial's frames count from the first that traced
+  (`GpuContext::ray_traced_frames`: its pipelines and trees ready), up to 8 s later; a trial never drawn is not measured
+  (`Search::not_drawn`). The log names each trial's traced frames ("drawn in 35 of 35 frames"). On an M1 Max (2560x935):
+  the best mix 2.5 ms CPU, 2.1 ms GPU; with ray tracing Full 4.1 ms CPU, 8.8 ms GPU: Full kept, 2.7 s in all (the first
+  run on a Mac builds the passes' shaders: 9 s more).
 - **Live changes.** Every mix the search can reach is drawn for 3 frames first, building its pipelines (with
   `GpuContext::keep_msaa_pipelines`, each MSAA level keeps its pipelines aside while another is in use); then 0.5 s of
   frames bring the GPU's clocks up. Each sample changes the settings live (`Screen::video_settings_changed`; the 3D view's
   targets are sized once for the top scale, `GpuContext::set_render_ceiling`), drops 4 frames and keeps up to 30
-  (at least 12, until 0.6 s have passed); a sample is the median CPU and GPU time of its frames.
+  (at least 12, until 0.6 s of frames have passed, a frame's time the larger of its CPU's and GPU's); a sample is the
+  median CPU and GPU time of its frames. An MSAA level the GPU does not offer is not tried (`device_test::keep_offered`:
+  Mali has no 2x, which `GpuContext::set_msaa` draws as 4x).
 - **The search** (`device_test::Search`). A frame costs max(CPU, GPU) + 0.5 ms (handing it to the display, which the
   test leaves out), against 13 ms: 60 frames a second with room for a phone that grows warm. (1) Every setting at its
   best at the top scale (desktop: 100%; phones and tablets: dynamic resolution's ceiling): within 13 ms, that is the
   answer. (2) The same at 70% (half the pixels): the GPU's time split into a fixed part and one that follows the pixels.
   (3) While the predicted scale for 13 ms is under the preferred one (720 lines of the game area or 70% of the top,
   whichever is larger), the next lever is pulled and measured on top of the ones before: GT3's are MSAA 2x, car detail
-  High, MSAA off, car reflections off. While the CPU alone misses, the levers that cost the CPU are pulled first (a
+  High, MSAA off, car reflections off (MSAA 2x only where the GPU offers it). While the CPU alone misses, the levers that cost the CPU are pulled first (a
   device bound by its CPU alone keeps its resolution and anti-aliasing); when the CPU still misses with all of them,
   the others follow. (4) The chosen mix is measured at the predicted scale and the scale lowered (twice at most) if it
   misses. (5) A final run at the chosen settings and scale (up to 120 frames or 1.5 s) gives the result's frame times:
@@ -627,8 +649,10 @@ timing, the result file and the process; each game has its scene and its list of
 - **What the player sees.** The row shows Running, Done or Failed. When a run ends, and when the row is pressed
   after one, a results page lists the GPU, the target (60 fps) and the frame rate tested at the chosen settings and
   the 3D resolution of the final run (where dynamic resolution settles when 60 is out of reach), the final run's frame times (average and 99th percentile in ms and fps,
-  the CPU's and the GPU's, which limits), every setting at its best at the top scale, each Automatic setting chosen (a
-  hand-set one marked as kept), the 3D resolution (Automatic when 60 fps is out of reach) and dynamic resolution's lowest, with
+  the CPU's and the GPU's, which limits), every setting at its best at the top scale, each ray tracing tier tried and
+  its frame time (the one kept marked), each Automatic setting chosen (a hand-set one marked as kept; Lighting & shading
+  and Ray tracing among them, with why ray tracing is off: not tried below 60 fps, no tier held, or no Vulkan or Metal),
+  the 3D resolution (Automatic when 60 fps is out of reach) and dynamic resolution's lowest, with
   Run again (`device_test::measured_rows` has the measured rows' wording for both games). The copy is silent. The game's log gets a `Performance benchmark:` line with the same, or the values marked unsafe when
   a run cannot finish.
 

@@ -12,6 +12,7 @@
 #include "platform/display_insets.h"
 #include "platform/file_window.h"
 #include "platform/recent_discs.h"
+#include "race/cinema_scene.h"
 #include "race/custom_music.h"
 #include "race/interp.h"
 #include "render/car_reflections.h"
@@ -242,6 +243,11 @@ public:
     // ([video] lighting_shading, tire_spray: race/cinema_scene.h), so a race does not wait for them: at startup and as
     // those settings change.
     void prepare_rendering_passes();
+    // The optional passes as the config chooses them, with the device test's Automatic lighting and ray tracing where the
+    // player set none (app/device_test.cpp).
+    race::RenderingPasses rendering_passes() const;
+    // The test's copy offers its ray tracing trial: the race's models keep their triangles to trace (set_ray_tracing).
+    bool device_test_ray_tracing() const { return device_testing() && device_test_rt_; }
 
     Disc* disc() { return disc_.get(); }
     Vfs* vfs() { return vfs_.get(); }
@@ -348,6 +354,8 @@ private:
     render::device_test::Launcher device_launcher_;
     render::device_test::FileState device_result_; // the last result, read at start and when a test ends
     std::string device_text_;            // this GPU and driver, as results name them
+    bool device_test_rt_ = false;        // the test's copy: ray tracing is tried (the device runs the passes)
+    u64 device_rt_seen_ = 0;             // the test's copy: GpuContext::ray_traced_frames at the frame before
     bool device_test_args(const std::vector<std::string>& args); // the copy's start: true when it is one
     void device_test_setup();            // the copy: after the GPU and the disc
     void device_test_frame(double cpu_ms, double gpu_ms);

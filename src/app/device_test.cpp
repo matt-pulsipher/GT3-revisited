@@ -29,10 +29,18 @@ std::string result_path(const std::string& data_dir) { return data_dir + "device
 
 // GT3's settings, best first, and the order they come down in: anti-aliasing costs the GPU most for the least
 // difference, then car detail (the game's own LODs: CPU and GPU), then no anti-aliasing, then the cars' reflection map.
-dt::Plan gt3_plan(float top_scale, float preferred_scale, float auto_scale) {
+// `ray_tracing`: the device runs the optional passes (Vulkan, Metal): the best mix has the default lighting and no ray
+// tracing, and when it holds 60 frames a second, Full lighting with each ray tracing tier is tried, the highest first.
+dt::Plan gt3_plan(float top_scale, float preferred_scale, float auto_scale, bool ray_tracing) {
     dt::Plan p;
     p.best = {{"msaa", "4"}, {"car_detail", "full"}, {"car_reflections", "on"}};
     p.levers = {{"msaa", "2", false}, {"car_detail", "high", true}, {"msaa", "1", false}, {"car_reflections", "off", true}};
+    if (ray_tracing) {
+        p.best.emplace_back("lighting_shading", "original");
+        p.best.emplace_back("ray_tracing", "off");
+        for (const char* tier : {"full", "standard", "shadows"})
+            p.trials.push_back({std::string("ray tracing ") + tier, {{"lighting_shading", "full"}, {"ray_tracing", tier}}});
+    }
     p.top_scale = top_scale;
     p.floor_scale = platform::kMinRenderScale;
     p.preferred_scale = preferred_scale;
@@ -75,6 +83,11 @@ void App::device_test_setup() {
     }
     SDL_SetWindowTitle(window_, "GT3 Revisited: performance benchmark");
     gpu_->keep_msaa_pipelines(true);
+    // Ray tracing is tried where the passes run (Vulkan, Metal): the race's models keep their triangles for it, and the
+    // passes' pipelines are built from the start (GT3R_DEVICE_TEST_RT=0 leaves it out).
+    const char* rt = SDL_getenv("GT3R_DEVICE_TEST_RT");
+    device_test_rt_ = gpu_->cinema_supported() && !(rt && std::string_view(rt) == "0");
+    if (device_test_rt_) gpu_->prepare_cinema();
     render_scale_arg_ = true; // a fixed 3D scale: the test sets it
     for (const ScreenEntry& entry : screen_registry())
         if (std::string_view(entry.id) == "race") push(entry.factory());
@@ -95,7 +108,11 @@ void App::device_test_ready(double sim_ms) {
     }
     gpu_->set_render_ceiling(top); // targets sized once for every scale tried
     // (where Automatic 3D resolution starts without a result: a device that misses 60 frames a second keeps it)
-    dt::Plan plan = gt3_plan(top, preferred, platform::auto_render_scale(pw, ph, platform::is_mobile()));
+    dt::Plan plan = gt3_plan(top, preferred, platform::auto_render_scale(pw, ph, platform::is_mobile()), device_test_rt_);
+    // (an MSAA level the GPU does not offer is not tried: Mali's 2x is its 4x)
+    std::vector<std::string> levels;
+    for (int l : gpu_->msaa_levels()) levels.push_back(std::to_string(l));
+    dt::keep_offered(plan, "msaa", levels);
     // GT3R_DEVICE_TEST_TARGET=<ms> (testing): another frame time to aim for, so a fast computer goes through the whole
     // search.
     if (const char* t = SDL_getenv("GT3R_DEVICE_TEST_TARGET"); t && std::atof(t) > 0) plan.target_ms = std::atof(t);
@@ -112,12 +129,30 @@ void App::device_test_ready(double sim_ms) {
         });
     // The held race leaves out its simulation: one step a frame at 60 frames a second.
     device_runner_->set_extra_cpu_ms(sim_ms);
+    // A ray tracing trial's frames: those the passes traced (their trees built).
+    device_rt_seen_ = gpu_->ray_traced_frames();
+    device_runner_->set_drawn([this] {
+        const u64 n = gpu_->ray_traced_frames();
+        const bool traced = n != device_rt_seen_;
+        device_rt_seen_ = n;
+        return traced;
+    });
+    // The frames overlap as in the game; their GPU times come from fences (GpuContext::time_frames; not OpenGL ES).
+    // GT3R_DEVICE_TEST_WAIT=1 (checks): each frame waited for instead, as OpenGL ES does.
+    const char* wait = SDL_getenv("GT3R_DEVICE_TEST_WAIT");
+    gpu_->time_frames(!(wait && std::string_view(wait) == "1"));
     LOG_INFO("Device test: scene ready (%dx%d pixels, race step %.2f ms); top %d%%, preferred %d%%", pw, ph, sim_ms,
              int(std::lround(top * 100)), int(std::lround(preferred * 100)));
 }
 
 void App::device_test_frame(double cpu_ms, double gpu_ms) {
-    if (device_runner_ && device_runner_->frame(cpu_ms, gpu_ms)) quit_ = true;
+    if (!device_runner_ || !gpu_) return;
+    const u64 serial = gpu_->frame_serial();
+    bool done = device_runner_->frame(serial, cpu_ms);
+    if (gpu_->timing_frames())
+        for (const render::GpuContext::GpuFrameTime& t : gpu_->gpu_frame_times()) device_runner_->gpu_time(t.serial, t.ms);
+    else device_runner_->gpu_time(serial, gpu_ms); // (waited for before it was shown)
+    if (done || device_runner_->done()) quit_ = true;
 }
 
 bool SDLCALL App::on_device_test_event(void* app, SDL_Event* e) {
@@ -223,14 +258,23 @@ std::optional<std::string> App::device_value(const std::string& key) const {
     return dt::result_value(device_result_, device_text_, key);
 }
 
+race::RenderingPasses App::rendering_passes() const {
+    race::RenderingPasses p = race::RenderingPasses::load(config_);
+    if (const auto v = device_value("lighting_shading")) p.lighting = race::RenderingPasses::lighting_from(*v);
+    if (const auto v = device_value("ray_tracing")) p.ray_tracing = race::RenderingPasses::ray_tracing_from(*v);
+    return p;
+}
+
 bool App::car_reflections_on() const {
     if (const auto v = device_value("car_reflections")) return *v != "off";
     return config_.get("video", "car_reflections").value_or("on") != "off";
 }
 
-// After a test: its choices take effect now (MSAA, the 3D scale; car detail and reflections as the next race starts).
+// After a test: its choices take effect now (MSAA, the 3D scale; car detail, reflections, lighting and ray tracing as
+// the next race starts).
 void App::apply_device_result() {
     if (!gpu_ || device_testing()) return;
+    prepare_rendering_passes();
     if (const auto v = device_value("msaa")) gpu_->set_msaa(std::atoi(v->c_str()));
     config_.set("video", "dynamic_start", ""), race_scale_ = 0; // the test's start, not the last race's
     save_config();

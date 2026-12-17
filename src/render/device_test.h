@@ -21,6 +21,11 @@
 // fits, else the lowest) is found with samples at the chosen mix: each guess from the GPU's time as a + b s^2 through the
 // samples nearest the answer, inside the bracket of the largest scale that fits and the smallest that misses, until the
 // bracket is one step wide (kMaxLands samples at most); it is reported with the frame rate there.
+//
+// Trials (ray tracing): when every setting at its best holds the target at the top scale, the plan's trials are measured
+// there one after another on top of that mix, the most demanding first; the first whose frame still costs at most the
+// target is kept and its values join the result. None holding, the result is the best mix alone. A device that misses the
+// target at its best never tries them.
 
 #include <cstddef>
 #include <optional>
@@ -43,9 +48,17 @@ struct Lever {
     bool cpu = false;
 };
 
+// A mix tried on top of the best one when that holds the target (ray tracing's tiers): `values` replace or join the best
+// mix's.
+struct Trial {
+    std::string what; // for the log, the progress and the results: "ray tracing full"
+    Values values;
+};
+
 struct Plan {
     Values best;                // every setting at its best, the game's order
     std::vector<Lever> levers;  // in the order they are pulled
+    std::vector<Trial> trials;  // tried in this order (the most demanding first) when the best mix holds the target
     float top_scale = 1.0f;     // the 3D scale of a full-resolution picture (the dynamic ceiling)
     float floor_scale = 0.35f;  // the lowest 3D scale the test and dynamic resolution go to
     float preferred_scale = 0.7f; // levers are pulled until the predicted scale reaches this (or none is left)
@@ -66,6 +79,7 @@ struct Step {
     Values values;
     float scale = 1;
     std::string what; // for the log and the progress: "best at 100%", "msaa 2", "check at 85%"
+    bool trial = false; // one of the plan's trials (the scene may need a moment before it draws it: Runner::Drawn)
 };
 
 // A run of frames' times (ms): the average and the 99th percentile of each, a frame's cost being max(CPU, GPU) plus
@@ -75,8 +89,16 @@ struct FrameStats {
     double frame_avg = 0, frame_p99 = 0, cpu_avg = 0, cpu_p99 = 0, gpu_avg = 0, gpu_p99 = 0;
 };
 
+// A trial's sample at the top scale, and whether its frame held the target.
+struct TrialResult {
+    std::string what;
+    Sample sample;
+    bool held = false;
+    bool drawn = true; // false: the scene never drew it (not measured; not held)
+};
+
 struct Result {
-    Values values;          // each setting's chosen level
+    Values values;          // each setting's chosen level (with a kept trial's values)
     float scale = 1;        // the 3D scale to start at
     float floor = 0.5f;     // dynamic resolution's lowest scale
     bool misses_60 = false; // 60 frames a second is out of reach on this device (read from older files' below_60 too)
@@ -87,6 +109,8 @@ struct Result {
     FrameStats stats;       // a longer run at the chosen settings and scale, after the search
     Sample top;             // every setting at its best at the top scale
     float top_scale = 1;
+    std::vector<TrialResult> trials; // the trials measured, in order (none when the best mix missed the target)
+    int trial = -1;                  // the one kept (an index into trials), -1 none
 };
 
 // The search over a plan. Values in `unsafe` (key, value) are never used: a lever to one is skipped, and a setting
@@ -98,6 +122,8 @@ public:
     // The next sample to take; nullopt when the search is over (then result()).
     std::optional<Step> next() const;
     void measured(const Sample& s);
+    // The trial being measured could not be drawn (the scene never got ready for it): not held, the next one is next.
+    void not_drawn();
     Result result() const;
     const Plan& plan() const { return plan_; }
 
@@ -105,7 +131,7 @@ public:
     double cost(const Sample& s) const;
 
 private:
-    enum class Phase { Top, Low, Levers, Verify, Land, Done };
+    enum class Phase { Top, Trial, Low, Levers, Verify, Land, Done };
     struct Measured {
         std::vector<bool> applied; // levers in effect
         Sample low;                // at low_scale_
@@ -139,6 +165,9 @@ private:
     int verifies_ = 0, lands_ = 0;
     std::vector<std::pair<float, double>> land_points_; // (scale, GPU ms) of the chosen mix, while finding `lands`
     void next_land(); // the next scale to sample, or Done
+    void next_trial(); // the next safe trial from trial_, or Done
+    size_t trial_ = 0; // the trial being measured
+    std::vector<TrialResult> trials_;
     Result result_;
     int samples_ = 0;
 };
@@ -178,6 +207,12 @@ void write_file(IniDocument& doc, const FileState& s);
 
 // The values a step changed from another one (a failed step's suspects).
 Values changed_values(const Values& from, const Values& to);
+// `base` with `over`'s values in place of its own (keys it lacks added at the end).
+Values with_values(Values base, const Values& over);
+
+// The levers of `key` to a value the device does not offer are left out of the plan (a GPU without 2x MSAA draws 4x for
+// it: a sample of it measures nothing new).
+void keep_offered(Plan& plan, const std::string& key, const std::vector<std::string>& offered);
 
 // The test's result for `key` when it applies to this device (same device text), else nullopt.
 std::optional<std::string> result_value(const FileState& s, const std::string& device, const std::string& key);
@@ -187,13 +222,14 @@ std::optional<std::pair<float, float>> result_scales(const FileState& s, const s
 
 // The measured part of a results page, as rows (a heading has no value): the target (60 fps) and the frame rate tested
 // with the chosen settings at the 3D resolution of the final run, the frame times there (average and 99th percentile, the
-// CPU's and the GPU's, which of them limits), and every setting at its best at the top scale.
+// CPU's and the GPU's, which of them limits), every setting at its best at the top scale, and each trial's frame time
+// there (`trials_heading` names them: "Ray tracing").
 // The game adds its own rows for the settings chosen.
 struct ResultRow {
     std::string label, value;
     bool heading = false;
 };
-std::vector<ResultRow> measured_rows(const FileState& s);
+std::vector<ResultRow> measured_rows(const FileState& s, const std::string& trials_heading = "Trials");
 
 // The 3D picture's lines for a scale of a window `pixel_h` tall, and back: results are kept in lines of the 16:9 game
 // area, so a window of another size gets the same detail.
