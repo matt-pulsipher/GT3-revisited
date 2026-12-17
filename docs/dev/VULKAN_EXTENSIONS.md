@@ -22,8 +22,8 @@ On, `cmake/Dependencies.cmake` fetches SDL (`GT3R_SDL_TAG`) and applies, after t
 | `cmake/patches/sdl-gt3r-ray-query.patch` | Ray queries (`VK_KHR_ray_query`, `VK_KHR_acceleration_structure`, `VK_KHR_deferred_host_operations`, buffer device addresses) when the application asks for them and the device has them all. |
 
 `FETCHCONTENT_SOURCE_DIR_SDL3` can point at an SDL checkout the patches are already applied to (CMake applies no patch
-to a source directory given that way). `android/fetch-sdl.sh` applies the pipeline cache and the descriptor patch to
-the APK's SDL; the ray query patch is for desktops only.
+to a source directory given that way). `android/fetch-sdl.sh` applies all four to the APK's SDL (the pipeline cache
+first, as it always has); `GT3R_VULKAN_EXT` has to be set for the APK's build to use the ray queries.
 
 ## Pipeline cache
 
@@ -48,8 +48,12 @@ the driver and the passes trace it on the ray tracing hardware instead:
 
 * **Device.** `rt_hw::prepare_device` sets `SDL.gpu.device.create.gt3r.ray_query` and, when nothing asked for a Vulkan
   version, `SDL_GPUVulkanOptions` with Vulkan 1.2 (DLSS's options, Vulkan 1.3, do too). A device made with those options
-  that fails is made again without them. `rt_hw::device_created` logs which way the rays go. Phones and tablets do not
-  ask (their passes run without ray tracing).
+  that fails is made again without them. `rt_hw::device_created` logs which way the rays go. Phones and tablets ask
+  too: SDL turns ray queries on only where the device has them all.
+* **Interop.** The scene is built in SDL's own `VkCommandBuffer` (`SDL_GT3R_GetGPUVulkanCommandBuffer`, from the interop
+  patch). That call refuses a command buffer with a pass open; SDL keeps its pass flags in debug mode only, so the
+  interop patch looks at them in debug mode only (before that fix the stale flags refused the command buffer from the
+  second frame on, and the passes traced with compute shaders after one hardware frame).
 * **Scene.** After `RtScene::update`, `rt_hw::Scene::update` records into the frame's command buffer, outside any pass:
   a bottom-level acceleration structure for each sub-BLAS the frame's instances reach (built once, with the
   triangles of RtScene's BLAS pool, until the pool changes: `RtScene::pool_version`), then the frame's top-level one
@@ -77,29 +81,38 @@ bottom-level structures the hardware path has built (`Ray tracing hardware: N bo
 
 Measured on an NVIDIA RTX 2000 Ada (70 W, driver 621.14) under Windows, GT4 (NTSC-U), 6 cars, chase view, a 1280 x 720
 window (render_scale 1.5: 1920 x 1080, 3.0: 3840 x 2160), medians of the frame interval and of the main thread's work
-per frame. The machine was shared with other builds while these ran: differences under about 0.5 ms are noise.
+per frame. The machine was shared with other work while these ran: differences under about 0.5 ms are noise.
 
 **Picture.** Unchanged wherever the hardware is not tracing: with `GT3R_VULKAN_EXT` and without ray tracing, the
 pictures of Special Stage Route 5 (night), Tsukuba (day) and Tsukuba (rain), frames 398 and 400, Original lighting
 (4x MSAA) and Full (no MSAA), are the same pixel for pixel as a default build's, and the same with
-`GT3R_SDL_KEEP_SETS=0`. With `ray_tracing = full`, the hardware path against the compute traversal: Route 5 the same
-pixel for pixel; Tsukuba and Tsukuba in the rain 1 or 2 pixels in 921,600 more than 8 levels apart (at most 11 of 255,
-mean 0.03), where a ray grazes an edge (the hardware's watertight triangle test against the compute shader's). The
-frame-to-frame flicker of the two is the same (15.37 against 15.38 on Tsukuba in the rain).
+`GT3R_SDL_KEEP_SETS=0`.
 
-**Ray tracing cost.** The same within the noise on this GPU:
+With ray tracing, the hardware path against the compute traversal (frame 700, Full lighting, 1920 x 1080 and
+3840 x 2160, `shadows`, `standard` and `full`): Tsukuba and Tsukuba in the rain differ by at most 1 pixel in 2 million
+more than 8 levels apart (mean 0.02-0.03 of 255); Special Stage Route 5 by 0.006-0.018 % of its pixels, at most 14 of
+255 (mean 0.1), on the edges the lamps' shadow rays graze (the hardware's watertight triangle test against the compute
+shader's). In motion the two flicker alike: frame 699 to 700 differs by the same mean on both (6.19 on Route 5, 9.33
+on Tsukuba in the rain). GT3 (Trial Mountain, PAL) with `shadows`: 1 pixel more than 8 levels apart; with `standard`, 0.7 % of the pixels
+(mean 0.26), along the outline of the player's car (its wing and lamps), which looks the same either way: not
+traced to its cause yet.
 
-| Course | Resolution | No ray tracing | `shadows`, compute | `shadows`, hardware | `full`, compute | `full`, hardware |
-|---|---|---|---|---|---|---|
-| Route 5 (night) | 1920 x 1080 | 5.9-6.6 ms | 8.9-9.4 ms | 9.4-9.5 ms | 10.9-12.8 ms | 10.8-12.7 ms |
-| Route 5 (night) | 3840 x 2160 | 15.9-16.1 ms | 21.2 ms | 21.2-23.5 ms | 20.2-20.6 ms | 20.2-20.6 ms |
-| Tsukuba (rain) | 1920 x 1080 | 8.0-8.9 ms | 7.5-8.3 ms | 8.2-8.6 ms | 10.4-10.8 ms | 9.8-10.7 ms |
-| Tsukuba (rain) | 3840 x 2160 | 14.3-14.4 ms | 14.4-14.8 ms | 14.2-14.3 ms | 16.0-17.0 ms | 16.0-17.0 ms |
+**Ray tracing cost.** Frame interval, best of three runs (the machine was shared; the other runs were up to 3 ms
+slower), Full lighting, no MSAA:
 
-The rays are not what the ray tracing passes spend their time on here: the shadow pass's per-pixel loop over the
-lamps and the shading of the hits cost the same both ways (the compute traversal's BVH of a few thousand triangles near
-the cars is already short). The hardware path is there for GPUs whose compute traversal is slow and whose ray tracing
-hardware is not (phones and tablets: an Adreno 7xx or 8xx, an Immortalis), and for scenes with more triangles to trace.
+| Course | Resolution | No ray tracing | `shadows` compute / hardware | `standard` compute / hardware | `full` compute / hardware |
+|---|---|---|---|---|---|
+| Route 5 (night) | 1920 x 1080 | 4.8 ms | 7.4 / 5.7 ms | 7.7 / 5.8 ms | 8.8 / 5.7 ms |
+| Route 5 (night) | 3840 x 2160 | 15.1 ms | 19.9 / 17.7 ms | 20.3 / 18.1 ms | 19.2 / 16.7 ms |
+| Tsukuba (rain) | 1920 x 1080 | 4.9 ms | 4.8 / 4.9 ms | 5.4 / 5.2 ms | 7.2 / 5.9 ms |
+| Tsukuba (rain) | 3840 x 2160 | 12.3 ms | 12.3 / 12.4 ms | 13.9 / 13.3 ms | 15.2 / 13.2 ms |
+| Tsukuba (day) | 1920 x 1080 | 3.9 ms | 4.0 / 4.0 ms | 4.2 / 4.1 ms | 5.2 / 4.4 ms |
+| Tsukuba (day) | 3840 x 2160 | 11.5 ms | 11.6 / 11.6 ms | 11.9 / 11.8 ms | 12.2 / 11.4 ms |
+
+What ray tracing adds to the frame falls by 55 to 80 % where it costs something: Route 5 `full` at
+1080p, 4.0 ms to 0.9 ms; at 4K, 4.1 ms to 1.6 ms; Tsukuba in the rain `full`, 2.3 ms to 1.0 ms (1080p) and 2.9 ms to
+0.9 ms (4K). The night course's shadow rays toward each lamp are where the compute traversal spent its time. Where the
+passes cost little (Tsukuba's `shadows`, a few cars' shadows by day) the two are the same.
 
 **Pipeline cache.** No gain on this machine: NVIDIA's driver keeps its own pipeline cache on disk, so a default build
 already starts with its pipelines built (`3D pipelines warmed: 628 in 25 ms`, the passes' in 16 ms). A
