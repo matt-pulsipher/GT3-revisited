@@ -186,7 +186,8 @@ struct CinemaPipelines {
     SDL_GPUShader* fs_bilat_ = nullptr;
     SDL_GPUShader* fs_dof_ = nullptr;
     SDL_GPUShader* fs_mblur_tile_ = nullptr;
-    SDL_GPUShader* fs_mblur_ = nullptr;
+    SDL_GPUShader* fs_mblur_half_ = nullptr; // cinema_mblur.frag: the gather at half the picture's size
+    SDL_GPUShader* fs_mblur_comp_ = nullptr;
     SDL_GPUShader* fs_taa_ = nullptr;
     SDL_GPUShader* fs_taau_ = nullptr;
     SDL_GPUShader* fs_rcas_ = nullptr;
@@ -245,7 +246,8 @@ struct CinemaPipelines {
     SDL_GPUGraphicsPipeline* pipe_dof_comp_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_dof_coc_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mblur_tile_ = nullptr;
-    SDL_GPUGraphicsPipeline* pipe_mblur_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_mblur_half_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_mblur_comp_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_taa_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_taau_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_rcas_ = nullptr;
@@ -444,8 +446,8 @@ private:
     SDL_GPUTexture* dof_coc_ = nullptr;     // half-res R16F: the near CoC spread across and down
     SDL_GPUTexture* dof_out_ = nullptr;     // half-res RGBA16F: the gathered bokeh
 
-    SDL_GPUTexture* mblur_tile_h_ = nullptr; // tw x (ph / 2) RG16F: the longest motion over 16 pixels across
     SDL_GPUTexture* mblur_tile_ = nullptr;   // tw x th RG16F: the longest motion in each 16x16 tile
+    SDL_GPUTexture* mblur_half_ = nullptr;   // half the picture's size, RGBA16F: the blur, a its share
     SDL_GPUTexture* mblur_neigh_ = nullptr;  // tw x th RG16F: the longest of each tile's 3x3 neighbors
 
     SDL_GPUTexture* gi_raw_ = nullptr;  // half-res SSGI (hdr_rgb_fmt_)
