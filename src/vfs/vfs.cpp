@@ -34,6 +34,11 @@ void Vfs::set_wheel_dirs(WheelDirs dirs) {
     rebuild_index();
 }
 
+void Vfs::set_course_recipes(CourseRecipes recipes) {
+    course_recipes_ = std::move(recipes);
+    rebuild_index();
+}
+
 std::vector<std::string> list_host_dir(const std::string& dir) {
     std::vector<std::string> out;
     SDL_EnumerateDirectory(
@@ -175,9 +180,10 @@ void Vfs::rebuild_index() {
             if (!ini || !course::is_course_recipe(*ini)) continue;
             std::string label = f.substr(f.find_last_of('/') + 1);
             label.resize(label.size() - 4);
-            const std::string p = "courses/US/" + label;
-            recipes_[p] = {f, m.root};
-            override_source_[p] = m.id;
+            for (const std::string& p : course_recipes_.paths ? course_recipes_.paths(label) : std::vector{"courses/US/" + label}) {
+                recipes_[p] = {f, m.root, label};
+                override_source_[p] = m.id;
+            }
         }
     }
     // Mod wheels: their rims as the disc keeps its wheels. A label the disc has stays the disc's (the
@@ -286,9 +292,10 @@ std::optional<Bytes> Vfs::read(const std::string& path) const {
         try {
             const std::optional<IniDocument> ini = IniDocument::load(it->second.ini);
             if (!ini) throw FormatError("cannot read it");
-            std::string label = p.substr(p.find_last_of('/') + 1);
-            auto built = std::make_shared<const Bytes>(build_mod_course_recipe(
-                *ini, label, it->second.root, [this](const std::string& q) { return read(q); }));
+            const auto reader = [this](const std::string& q) { return read(q); };
+            auto built = std::make_shared<const Bytes>(
+                course_recipes_.build ? course_recipes_.build(*ini, it->second.label, p, it->second.root, reader)
+                                      : build_mod_course_recipe(*ini, it->second.label, it->second.root, reader));
             std::lock_guard lock(recipe_mutex_);
             recipe_cached_path_ = p;
             recipe_cached_ = built;
@@ -395,6 +402,14 @@ std::optional<Bytes> read_course_file(const std::function<std::optional<Bytes>(c
     return std::nullopt;
 }
 
+std::optional<Bytes> read_mod_folder_file(const std::string& root, std::string_view path) {
+    const std::string p = normalize_vfs_path(path);
+    if (p.empty() || p[0] == '/' || p.find(':') != std::string::npos || p == ".." || p.rfind("../", 0) == 0 ||
+        p.find("/../") != std::string::npos || (p.size() >= 3 && p.compare(p.size() - 3, 3, "/..") == 0))
+        throw FormatError("a path in the mod's folder, not " + std::string(path));
+    return read_host_file(root + "/" + p);
+}
+
 Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, const std::string& root,
                               const std::function<std::optional<Bytes>(const std::string&)>& read) {
     // Recipes may start from other mods' courses, recipes too, but not from each other in a loop.
@@ -406,13 +421,7 @@ Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, 
     } nest;
     course::RecipeSources s;
     s.course = [&](const std::string& l) { return read_course_file(read, l); };
-    s.file = [&](const std::string& path) -> std::optional<Bytes> {
-        const std::string p = normalize_vfs_path(path);
-        if (p.empty() || p[0] == '/' || p.find(':') != std::string::npos || p == ".." || p.rfind("../", 0) == 0 ||
-            p.find("/../") != std::string::npos)
-            throw FormatError("a path in the mod's folder, not " + path);
-        return read_host_file(root + "/" + p);
-    };
+    s.file = [&](const std::string& path) { return read_mod_folder_file(root, path); };
     return course::build_course_recipe(ini, label, s);
 }
 

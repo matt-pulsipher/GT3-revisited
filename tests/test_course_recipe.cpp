@@ -214,3 +214,39 @@ TEST(course_recipe_mod) {
     CHECK(category("wet_trial") == 1 && category("grey_five") == category("route5") && category("route5") == 1);
     CHECK(category("trialmt") == 0);
 }
+
+// A game that keeps its courses elsewhere, in more than one file: the recipe served at each of its paths, built by
+// its own builder; a path outside the mod's folder is refused.
+TEST(course_recipe_served_paths) {
+    const std::filesystem::path mods = test::temp_dir("course_recipe_served_paths") / "mods", mod = mods / "own";
+    std::filesystem::create_directories(mod / "courses");
+    CHECK(write_host_file((mod / "courses/my_ring.ini").generic_string(), bytes_of("[course]\nbase = somewhere\n")));
+    CHECK(write_host_file((mod / "courses/plain.ini").generic_string(), bytes_of("[course]\nname = Plain\n")));
+    CHECK(write_host_file((mod / "part.bin").generic_string(), bytes_of("part")));
+    Vfs vfs(nullptr);
+    Vfs::CourseRecipes r;
+    r.paths = [](const std::string& label) { return std::vector<std::string>{"crs/" + label, "crs/" + label + ".ad"}; };
+    r.build = [](const IniDocument& ini, const std::string& label, const std::string& path, const std::string& root,
+                 const Vfs::CourseRecipes::Reader&) {
+        const std::optional<Bytes> part = read_mod_folder_file(root, "part.bin");
+        return bytes_of(path + "|" + label + "|" + ini.get("course", "base").value_or("") + "|" +
+                        std::string(part ? std::string(part->begin(), part->end()) : ""));
+    };
+    vfs.set_course_recipes(r);
+    vfs.scan_mods(mods.generic_string(), nullptr);
+    CHECK(vfs.exists("crs/my_ring") && vfs.exists("crs/my_ring.ad") && !vfs.exists("courses/US/my_ring"));
+    CHECK(!vfs.exists("crs/plain")); // (not a recipe)
+    const std::optional<Bytes> course = vfs.read("crs/my_ring"), ad = vfs.read("crs/my_ring.ad");
+    CHECK(course && std::string(course->begin(), course->end()) == "crs/my_ring|my_ring|somewhere|part");
+    CHECK(ad && std::string(ad->begin(), ad->end()) == "crs/my_ring.ad|my_ring|somewhere|part");
+    CHECK(vfs.source_of("crs/my_ring.ad") == "own");
+    for (const char* bad : {"../x", "a/../../x", "a/..", "c:/x", ".."}) {
+        bool threw = false;
+        try {
+            read_mod_folder_file(mod.generic_string(), bad);
+        } catch (const FormatError&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+}
