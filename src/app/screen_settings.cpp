@@ -741,8 +741,9 @@ private:
         else if (!af.enabled) af.desc = "This GPU has no anisotropic filtering.";
 
         Row& tc = toggle("Texture compression",
-                         "Large textures of mod cars and texture packs (512 x 512 and up, without transparency) take a "
-                         "quarter of the video memory, for a slight loss of quality. Takes effect on models loaded from now on.",
+                         "Textures without transparency take a quarter of the video memory and of its reads, for a slight "
+                         "loss of quality: on phones and tablets the game's own (64 x 64 and up), elsewhere those of mod cars "
+                         "and texture packs (512 x 512 and up). Takes effect on models loaded from now on.",
                          app.texture_compression(), [a](bool on) { a->set_texture_compression(on); });
         tc.enabled = msaa.enabled && app.gpu()->texture_compression_supported();
         if (!msaa.enabled) tc.desc = msaa.desc;

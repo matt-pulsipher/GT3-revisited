@@ -138,6 +138,59 @@ another each frame, for those on the same surface), one ray serves a car's two h
 are skipped, and the 1-bounce GI traces one ray a pixel. Route 5 at night with ray tracing full, 1920 x 1080: 14.4 to
 11.6 ms. Further work: [RAY_TRACING](RAY_TRACING.md).
 
+### Texture compression on phones and tablets (`render/block_compress.*`, `render/block_cache.*`)
+
+`[video] texture_compression` (off by default) was already there: the engine encoded large opaque textures (512 x 512 and
+up) in BC7, ASTC 4x4 or BC3, the first the GPU offers and draws right (`GpuContext::check_block_format`). On a phone it
+did nothing for Gran Turismo 4: no texture of a race reaches 512 x 512, and an Adreno GPU offers BC7 before ASTC. Now:
+
+- ASTC 4x4 comes first when the GPU offers it (phones, tablets, Apple), from 64 x 64 up; BC7 and BC3 keep 512 x 512.
+  Opaque mipmapped textures only, as before: astcenc kept the exact alpha 0 and 255 of only 32 of the 95 textures with
+  alpha, which cut-outs and reflectivity are compared with.
+- ASTC is encoded by Arm's ASTC Encoder 5.3.0 (`third_party/astcenc`, Apache 2.0) at effort 10 ("fast") instead of the
+  engine's single-partition encoder.
+- The encoded mip chains are kept on disk (`<user data>/texture_cache/`, 256 MB at most, the oldest removed first),
+  keyed by the texels' hash, size, format and the encoder's version and effort. The log ends with
+  `Texture compression: N textures encoded in X ms ..., M read from the cache in Y ms`.
+- `BlockFormat::ASTC_6x6` (3.56 bits a texel) exists for `GT3R_TEXTURE_FORMAT="ASTC 6x6"` only: it is visibly softer.
+
+Quality, on the 277 mipmapped textures of a Tsukuba race (6 cars) from 64 x 64 up, level 0, RGB PSNR of the decoded
+blocks against the texels:
+
+| Encoder | Opaque | With alpha (not compressed in the game) | Speed on the OnePlus Pad 4's CPU |
+|---|---|---|---|
+| The engine's ASTC 4x4 (before) | 43.95 dB | 31.6 to 34.4 dB | 40 Mtexels/s |
+| The engine's BC7 (mode 6) | 44.60 dB | | |
+| astcenc ASTC 4x4, effort 10 (now) | 48.87 dB | 45.2 to 45.6 dB | 4.5 Mtexels/s |
+| astcenc ASTC 4x4, effort 30 / 60 | 49.62 / 50.17 dB | | 2.6 / 1.4 Mtexels/s |
+| astcenc ASTC 6x6, effort 10 / 60 | 40.39 / 41.68 dB | | 4.0 Mtexels/s (effort 10) |
+
+On the OnePlus Pad 4 (Adreno 840, Mesa Turnip, Vulkan), 6 cars, chase view, frame 1500 of a scripted race:
+
+| | Tsukuba | Deep Forest | New York | Nürburgring |
+|---|---|---|---|---|
+| Textures compressed | 184 | 80 | 41 | 45 |
+| Model texture memory saved | 10.1 of 50.8 MB (20%) | 6.3 of 53.8 MB (12%) | 1.2 of 35.7 MB (3%) | 6.6 of 47.8 MB (14%) |
+| First load: encoding | 0.66 to 1.18 s | 0.55 s | 0.10 s | 0.32 s |
+| Later loads: from the cache | 4 to 7 ms | 3 ms | 1 ms | 16 to 21 ms |
+| GPU ms a frame, off / on (2560 x 1600) | 8.52 / 8.39 | 8.28 / 8.34 | 8.81 / 8.86 | 8.39 / 8.49 |
+
+Every start also encodes the GPU check's 512 x 512 picture (13 to 22 ms on the Pad 4, not kept in the cache).
+GPU time is the sum of the frame's command buffers measured by the driver's own timestamps (`MESA_GPU_TRACES=print`,
+median of the last 600 frames, mean of three interleaved runs each). The differences are within the runs' spread
+(about 0.1 to 0.5 ms, the GPU clock chosen by the driver from 461 to 726 MHz): at these texture sizes the GPU's caches
+and its lossless framebuffer compression already keep the texture reads cheap, and the frame's cost is elsewhere. The
+GPU temperature after a run was the same with and without (49 to 50 °C).
+
+The picture: with compression off it is the same pixel for pixel as before (and with the engine's ASTC 4x4 forced,
+which compressed nothing here); with it on, Tsukuba's frame 1500 is 51.7 dB from the uncompressed one, at most 17
+levels apart, 331 of 2 073 600 pixels more than 8 levels apart (the grass by the track), and the same whether its
+blocks were encoded or read from the cache. A desktop GPU without ASTC (RTX) still takes BC7 from 512 x 512 up, and a
+Gran Turismo 4 race is the same pixel for pixel with it on or off.
+
+Kept off by default: it saves memory and loading time stays short after the first race on a course, but it did not
+make the frames measurably cheaper or the tablet cooler, and the picture is near but not exactly the original.
+
 ### Other picture fixes
 
 - One-pixel bright dots in the ray-traced reflections (seams of a car body catching a street lamp) are held to what
@@ -157,6 +210,7 @@ are skipped, and the 1-bounce GI traces one ray a pixel. Route 5 at night with r
 | `GT3R_ENV_CUBE_FACES=1` | The reflection cube drawn a face a pass |
 | `GT4R_CINEMA=<tiers><flags>` | Gran Turismo 4: tiers `1`..`4` or `all`, and `nobloom`, `notonemap`, `noadapt`, `nogtao`, `nomblur`, `nodof`, `nopbr`, `noshadows`, `nolights`, `novol`, `nossgi`, `noglare`, `nospray`, `rt0`..`rt3` (measuring what a pass costs) |
 | `GT4R_RT=off|shadows|standard|full` | Gran Turismo 4: the ray tracing mode |
+| `GT3R_TEXTURE_FORMAT=ASTC 4x4|ASTC 6x6|BC7|BC3`, `GT3R_TEXTURE_MIN_SIDE=N`, `GT3R_ASTC_QUALITY=0..100` | Texture compression: only that format, the smallest side compressed, astcenc's effort (testing) |
 
 A first run after a build can differ from later ones while the Full passes' pipelines are still being built in the
 background (the race draws the Original picture until they are ready): compare pictures from frame 450 on, or from a

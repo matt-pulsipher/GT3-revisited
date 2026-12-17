@@ -704,8 +704,10 @@ bool GpuContext::offers_block_format(BlockFormat format) const {
 }
 
 void GpuContext::next_block_format() {
-    // (ASTC 6x6 last: for GT3R_TEXTURE_FORMAT; a GPU that reads ASTC reads 4x4)
-    static constexpr BlockFormat kOrder[] = {BlockFormat::BC7, BlockFormat::ASTC_4x4, BlockFormat::BC3, BlockFormat::ASTC_6x6};
+    // ASTC 4x4 first: a GPU that reads it reads its textures through a narrow memory bus (phones, tablets, Apple; Adreno
+    // reads BC7 as well), and astcenc's blocks are closer to the picture than the BC7 encoder's (48.9 dB against 44.6 on Gran
+    // Turismo 4's opaque textures). Desktop GPUs without ASTC take BC7. ASTC 6x6 last: for GT3R_TEXTURE_FORMAT.
+    static constexpr BlockFormat kOrder[] = {BlockFormat::ASTC_4x4, BlockFormat::BC7, BlockFormat::BC3, BlockFormat::ASTC_6x6};
     const BlockFormat* at = std::find(std::begin(kOrder), std::end(kOrder), hw_compressed_format_);
     at = at == std::end(kOrder) ? std::begin(kOrder) : at + 1; // (None: from the first)
     const char* only = SDL_getenv("GT3R_TEXTURE_FORMAT"); // (testing: that format or none)

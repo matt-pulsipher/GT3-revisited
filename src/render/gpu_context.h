@@ -328,8 +328,8 @@ public:
     static constexpr SDL_GPUTextureFormat kGbufAlbFormat = kColorFormat;
     // The depth format is sampled too, one sample per pixel: the lighting passes read the scene's own depth then.
     bool depth_sampleable() const { return depth_sampleable_; }
-    // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
-    // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
+    // Block-compressed textures for opaque pictures ([video] texture_compression). The format is the first of ASTC 4x4,
+    // BC7 and BC3 the device offers and draws right: each is tried with a picture of known texels
     // (check_block_format) the first time the setting is on. Not supported: none left.
     bool texture_compression_supported() const { return hw_compressed_format_ != BlockFormat::None; }
     bool texture_compression() const { return texture_compression_ && hw_compressed_format_ != BlockFormat::None; }
