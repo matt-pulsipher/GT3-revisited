@@ -808,8 +808,8 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     SDL_GPUCommandBuffer* cmd = pending_cmd_ ? pending_cmd_ : SDL_AcquireGPUCommandBuffer(ctx_.device());
     pending_cmd_ = nullptr;
     if (!cmd) return;
-    // (GT3R_GPU_TIMING=1: the frame's passes timed from here, for the view with the optional passes.)
-    if (opt.cinema.any()) gpu_timing::begin_frame(ctx_.device(), cmd);
+    // (GT3R_GPU_TIMING=1: the frame's passes timed from here. A frame of several views counts them all under the last.)
+    gpu_timing::begin_frame(ctx_.device(), cmd);
 
     // Photo mode: the mean of the pictures added so far, shown again without drawing the scene.
     // With none, or another size since (the window changed), drawn as usual and a new mean begun.
@@ -1221,6 +1221,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
         SDL_BlitGPUTexture(cmd, &bi);
         shown = half_wrapper_, tw = half_w_, th = half_h_;
     }
+    gpu_timing::mark(cmd, "view end");
     submit_draws(cmd);
     if (capture_.count > 0 && capture_.frame == capture_.first + capture_.count) write_capture();
     if (hdr_frame_ && ctx_.hdr_probe() > 1) dump_hdr_probe(pw, ph);
@@ -4266,6 +4267,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
     SDL_GPUCommandBuffer* cmd = batch_ ? (pending_cmd_ ? pending_cmd_ : (pending_cmd_ = SDL_AcquireGPUCommandBuffer(ctx_.device())))
                                        : SDL_AcquireGPUCommandBuffer(ctx_.device());
     if (!cmd) return nullptr;
+    gpu_timing::mark(cmd, "before env cube");
     // Standard cube-map face frames (direction, up), as the sampler addresses them: texel row 0
     // of a side face is +Y, of +Y / -Y it is -Z / +Z. SDL_GPU stores a target's top row (NDC +Y)
     // first, so that direction is each face camera's up (OpenGL's table negates them for its
@@ -4341,6 +4343,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
             cycle = false;
         }
         SDL_EndGPUCopyPass(copy);
+        gpu_timing::mark(cmd, "env cube");
         one_sample_pass_ = false;
         if (!batch_) submit_draws(cmd);
         stats_ = keep;
@@ -4370,6 +4373,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         SDL_EndGPURenderPass(pass);
     }
     one_sample_pass_ = false;
+    gpu_timing::mark(cmd, "env cube");
     if (!batch_) submit_draws(cmd);
     stats_ = keep;
     return cube_;

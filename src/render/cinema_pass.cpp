@@ -2020,6 +2020,7 @@ bool CinemaPass::encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& i
     SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
     SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
     SDL_EndGPURenderPass(p);
+    gpu_timing::mark(cmd, "upscaling");
     taa_last_ = next, taa_valid_ = true;
     // This frame's half-size linear depth, for the next frame's disocclusion test.
     if (in.half_depth && taa_prev_depth_) {
@@ -2040,6 +2041,7 @@ bool CinemaPass::encode_upscale(SDL_GPUCommandBuffer* cmd, const UpscaleInput& i
     SDL_PushGPUFragmentUniformData(cmd, 0, rcas, sizeof(rcas));
     SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
     SDL_EndGPURenderPass(rp);
+    gpu_timing::mark(cmd, "sharpening");
     return true;
 }
 
@@ -3384,7 +3386,7 @@ bool CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         taa_last_ = next, taa_valid_ = true;
     }
 
-    gpu_timing::mark(cmd, "temporal aa / upscaling");
+    gpu_timing::mark(cmd, "temporal aa");
     // tier2's depth of field: five passes at half resolution with a signed circle of confusion (CoC), each a mode of
     // cinema_dof.frag (size_info.w): 0 prefilter and CoC, 3 and 4 the near CoC's separable dilation, 1 the bokeh
     // gather with a slight color fringe, 2 the composite onto cur_hdr.
