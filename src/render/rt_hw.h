@@ -8,7 +8,7 @@
 //
 // SDL is asked for ray queries through cmake/patches/sdl-gt3r-ray-query.patch and reached through
 // sdl-gt3r-vulkan-interop.patch. Other builds, other devices, Metal and OpenGL ES: available() is false and the compute
-// traversal runs as before. [video] rt_hardware = off turns it off (default on where it can run).
+// traversal runs as before. GT3R_RT_HW=0 turns it off (on wherever it can run).
 
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
@@ -29,7 +29,7 @@ void prepare_device(SDL_PropertiesID props);
 // After: whether the device has them.
 void device_created(SDL_GPUDevice* device);
 
-// The device has ray queries, and [video] rt_hardware is not off.
+// The device has ray queries, and GT3R_RT_HW is not 0.
 bool available();
 void set_enabled(bool on);
 // "the GPU's ray tracing cores" / why not, for the log and the settings.

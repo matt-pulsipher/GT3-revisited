@@ -30,7 +30,7 @@ namespace gt3r::render::rt_hw {
 
 namespace {
 bool g_device = false;  // the device has ray queries
-bool g_enabled = true;  // [video] rt_hardware
+bool g_enabled = true;  // GT3R_RT_HW=0 turns it off
 const char* g_why = "not in this build";
 } // namespace
 
@@ -44,7 +44,7 @@ bool built() {
 
 bool available() { return g_device && g_enabled; }
 void set_enabled(bool on) { g_enabled = on; }
-const char* describe() { return g_device ? (g_enabled ? "the GPU's ray tracing hardware" : "off ([video] rt_hardware)") : g_why; }
+const char* describe() { return g_device ? (g_enabled ? "the GPU's ray tracing hardware" : "off (GT3R_RT_HW=0)") : g_why; }
 
 #if !GT3R_VULKAN_EXT
 
@@ -84,7 +84,9 @@ void device_created(SDL_GPUDevice* device) {
     if (!g_device) g_why = "this GPU has no ray queries";
     // GT3R_RT_HW=0: the compute traversal even so (to compare the two).
     if (const char* e = SDL_getenv("GT3R_RT_HW"); e && *e == '0') g_enabled = false;
-    LOG_INFO("Ray tracing: %s", g_device ? "on the GPU's ray tracing hardware (Vulkan ray queries)" : g_why);
+    LOG_INFO("Ray tracing: %s", !g_device ? g_why
+                                : g_enabled ? "on the GPU's ray tracing hardware (Vulkan ray queries)"
+                                            : "in compute shaders (GT3R_RT_HW=0; the GPU has ray queries)");
 }
 
 namespace {
