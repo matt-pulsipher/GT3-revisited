@@ -261,6 +261,8 @@ void GpuContext::open_renderer(SDL_Window* window, const GpuOptions& options) {
             else LOG_WARN("HDR output: no linear 2D renderer (%s); SDR", SDL_GetError());
         }
     }
+    // (a custom driver: a mark in the log before its swapchain, the first thing that driver does with the window)
+    if (!renderer_ && vulkan_driver::active()) LOG_INFO("GPU driver: %s: the window's swapchain (SDL_CreateGPURenderer)", vulkan_driver::in_use().c_str());
     if (!renderer_) renderer_ = SDL_CreateGPURenderer(device_, window);
     if (!renderer_ || !window) return;
     // Frames the CPU may run ahead of the display. SDL's 2 make a frame a little over one refresh wait for the next one

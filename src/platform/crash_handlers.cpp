@@ -24,6 +24,9 @@
 #else
 #include <dlfcn.h>
 #include <unistd.h>
+#if defined(SDL_PLATFORM_ANDROID)
+#include <ucontext.h>
+#endif
 #if defined(SDL_PLATFORM_APPLE) || (defined(SDL_PLATFORM_LINUX) && !defined(SDL_PLATFORM_ANDROID))
 #include <execinfo.h>
 #define GT3R_HAS_BACKTRACE 1
@@ -190,7 +193,30 @@ const char* base_name(const char* path) {
     return b;
 }
 
-void on_signal(int sig, siginfo_t* info, void*) {
+// One line of a crash's trace: "  <label> module+offset  symbol" (the module's file name only: its folder could name
+// the player).
+[[maybe_unused]] void append_frame(const char* label, const void* addr) {
+    Text f;
+    f.add("  ").add(label).add(" ");
+    Dl_info dl{};
+    if (addr && dladdr(addr, &dl) && dl.dli_fname) {
+        f.add(base_name(dl.dli_fname))
+            .add("+")
+            .hex(reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(dl.dli_fbase));
+        if (dl.dli_sname) f.add("  ").add(dl.dli_sname);
+    } else {
+        f.hex(reinterpret_cast<uintptr_t>(addr));
+    }
+    log_file::crash_append(f.buf);
+}
+
+[[maybe_unused]] const char* frame_label(int i) {
+    static char d[8];
+    d[0] = '#', d[1] = char('0' + i / 10), d[2] = char('0' + i % 10), d[3] = 0;
+    return d;
+}
+
+void on_signal(int sig, siginfo_t* info, void* context) {
     Text t;
     t.add("Crashed: ").add(signal_name(sig));
     if (sig != SIGABRT && info) t.add(" at address ").hex(reinterpret_cast<uintptr_t>(info->si_addr));
@@ -199,24 +225,30 @@ void on_signal(int sig, siginfo_t* info, void*) {
     if (sig != SIGABRT) {
         void* frames[48];
         const int n = backtrace(frames, 48);
-        for (int i = 0; i < n; ++i) {
-            Text f;
-            f.add("  #");
-            const char d[3] = {char('0' + i / 10), char('0' + i % 10), 0};
-            f.add(d).add(" ");
-            Dl_info dl{};
-            if (dladdr(frames[i], &dl) && dl.dli_fname) {
-                // The module's file name only: its folder could name the player.
-                f.add(base_name(dl.dli_fname))
-                    .add("+")
-                    .hex(reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(dl.dli_fbase));
-                if (dl.dli_sname) f.add("  ").add(dl.dli_sname);
-            } else {
-                f.hex(reinterpret_cast<uintptr_t>(frames[i]));
-            }
-            log_file::crash_append(f.buf);
+        for (int i = 0; i < n; ++i) append_frame(frame_label(i), frames[i]);
+    }
+#elif defined(SDL_PLATFORM_ANDROID) && defined(__aarch64__)
+    // Android arm64 (no backtrace()): where it stopped (pc), what called it (lr: the caller when pc is 0, a call
+    // through a null function pointer), then the frame records on the stopped thread's stack (x29 chains them; a
+    // library built without them, a driver's, ends the walk early). Only addresses just above the stack pointer are
+    // read, so the walk cannot fault itself.
+    if (sig != SIGABRT && context) {
+        const mcontext_t& m = static_cast<ucontext_t*>(context)->uc_mcontext;
+        append_frame("pc", reinterpret_cast<const void*>(m.pc));
+        append_frame("lr", reinterpret_cast<const void*>(m.regs[30]));
+        const uintptr_t sp = m.sp, top = sp + 1024 * 1024;
+        uintptr_t fp = m.regs[29];
+        for (int i = 0; i < 32 && fp >= sp && fp + 16 <= top && (fp & 7) == 0; ++i) {
+            const uintptr_t* rec = reinterpret_cast<const uintptr_t*>(fp);
+            const uintptr_t ret = rec[1];
+            if (!ret) break;
+            append_frame(frame_label(i), reinterpret_cast<const void*>(ret));
+            if (rec[0] <= fp) break;
+            fp = rec[0];
         }
     }
+#else
+    (void)context;
 #endif
     dump_flight_once();
     // The handler from before (Android's tombstones) or the default: the process ends as it
