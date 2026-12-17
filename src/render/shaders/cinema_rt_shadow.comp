@@ -267,8 +267,9 @@ void main() {
 
     // 1. Ray-traced sun shadow:
     //    - On cars: traces BOTH cars and course scenery (bridges, gantries, grandstands, walls) with tight
-    //      self-shadow bias so wings, mirrors, and overhead structures cast razor-sharp shadows across bodywork.
-    //    - On road/scenery: traces cars only (respects GT4's baked static track shadows without double-darkening).
+    //      self-shadow bias so wings, mirrors, and overhead structures cast sharp shadows across bodywork.
+    //    - On road/scenery: traces cars only (the course's own shadows are in its vertex colors; tracing it again would
+    //      darken them twice).
     vec4 sun_out = vec4(1.0, 0.0, 1.0, 1.0);
     if (do_sun) {
         vec3 sun_w = normalize(u.sun_dir_world.xyz);
@@ -405,7 +406,7 @@ void main() {
                         float fwd = dot(-L, bdir);
                         if (is_headlight) {
                             // Exact conservative match for eval_headlight_cookie in cinema_lighting.frag:
-                            // skips tracing building facades & high walls where the beam cookie is zero (bit-exact lossless).
+                            // skips tracing building facades & high walls where the beam cookie is zero (no change to the result).
                             if (fwd <= 0.45) continue;
                             vec3 right = normalize(cross(bdir, vec3(0.0, 1.0, 0.0)));
                             vec3 up = cross(right, bdir);

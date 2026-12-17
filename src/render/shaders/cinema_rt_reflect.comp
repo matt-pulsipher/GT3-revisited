@@ -409,7 +409,7 @@ vec3 shade_hit(HitInfo h, vec3 r_orig, vec3 r_dir) {
         }
     }
     if (is_unlit && !is_car) {
-        // Course vertex colors already hold GT4's baked track lighting; apply car shadow onto reflected road/walls.
+        // The course's vertex colors hold its lighting already; only the cars' shadows go onto the reflected road and walls.
         rad = alb * (is_night ? 0.85 : (1.05 * mix(0.42, 1.0, sun_vis))) + emit;
     } else {
         float ndl = max(dot(hit_N, sun_w), 0.0);

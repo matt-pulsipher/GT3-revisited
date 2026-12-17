@@ -8,7 +8,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 namespace gt3r::render {
 
@@ -664,6 +668,61 @@ std::unique_ptr<RtModelBlas> build_rt_blas(const RtModelSource& src) {
     return blas;
 }
 
+namespace {
+
+// The thread that builds the models' trees (build_rt_blas_async), started with the first build.
+class RtBlasWorker {
+public:
+    ~RtBlasWorker() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        wake_.notify_all();
+        if (thread_.joinable()) thread_.join();
+    }
+
+    void add(const std::shared_ptr<RtBlasBuild>& build) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            queue_.push_back(build);
+            if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+        }
+        wake_.notify_one();
+    }
+
+private:
+    void run() {
+        for (;;) {
+            std::shared_ptr<RtBlasBuild> build;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                wake_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+                if (stop_) return;
+                build = queue_.front().lock();
+                queue_.pop_front();
+            }
+            if (!build) continue; // (its model is gone)
+            if (build->source) build->blas = build_rt_blas(*build->source);
+            build->source.reset();
+            build->done.store(true, std::memory_order_release);
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<std::weak_ptr<RtBlasBuild>> queue_;
+    std::thread thread_;
+    bool stop_ = false;
+};
+
+} // namespace
+
+void build_rt_blas_async(const std::shared_ptr<RtBlasBuild>& build) {
+    static RtBlasWorker worker;
+    worker.add(build);
+}
+
 void build_rt_tlas(std::vector<RtGpuInstance>& instances, const std::vector<RtAabb>& inst_bounds,
                    std::vector<RtGpuNode>& out_nodes) {
     out_nodes.clear();
@@ -875,6 +934,9 @@ void RtScene::release() {
     tlas_node_count_ = tlas_inst_count_ = 0;
     slots_.clear();
     active_models_.clear();
+    new_models_.clear();
+    cpu_blas_nodes_ = {};
+    cpu_blas_tris_ = {};
 }
 
 bool RtScene::ensure_storage_buf(SDL_GPUBuffer*& buf, uint32_t& cap, uint32_t needed_bytes) {
@@ -891,14 +953,41 @@ bool RtScene::ensure_storage_buf(SDL_GPUBuffer*& buf, uint32_t& cap, uint32_t ne
     return buf != nullptr;
 }
 
-bool RtScene::upload_buffer(SDL_GPUCommandBuffer* cmd, SDL_GPUBuffer* dst, SDL_GPUTransferBuffer*& tb,
-                            uint32_t& tb_cap, const void* data, uint32_t bytes) {
-    (void)cmd;
-    (void)dst;
-    (void)tb;
-    (void)tb_cap;
-    (void)data;
-    (void)bytes;
+bool RtScene::upload_blas(SDL_GPUCommandBuffer* cmd, size_t node_first, size_t tri_first) {
+    SDL_GPUDevice* dev = ctx_.device();
+    const uint32_t nodes_bytes = uint32_t((cpu_blas_nodes_.size() - node_first) * sizeof(RtGpuNode));
+    const uint32_t tris_bytes = uint32_t((cpu_blas_tris_.size() - tri_first) * sizeof(RtGpuTri));
+    if (nodes_bytes == 0 && tris_bytes == 0) return true;
+    const uint32_t tris_off = align16(nodes_bytes);
+    const uint32_t total_bytes = tris_off + align16(tris_bytes);
+    if (!blas_tb_ || blas_tb_cap_ < total_bytes) {
+        if (blas_tb_) SDL_ReleaseGPUTransferBuffer(dev, blas_tb_);
+        SDL_GPUTransferBufferCreateInfo tbi{};
+        tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        tbi.size = total_bytes;
+        blas_tb_ = SDL_CreateGPUTransferBuffer(dev, &tbi);
+        blas_tb_cap_ = blas_tb_ ? tbi.size : 0;
+        if (!blas_tb_) return false;
+    }
+    auto* mapped = static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(dev, blas_tb_, true));
+    if (!mapped) return false;
+    std::memcpy(mapped, cpu_blas_nodes_.data() + node_first, nodes_bytes);
+    std::memcpy(mapped + tris_off, cpu_blas_tris_.data() + tri_first, tris_bytes);
+    SDL_UnmapGPUTransferBuffer(dev, blas_tb_);
+
+    // Not cycled: the rest of the pool stays as it is (the frames before this one read only that part).
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+    if (nodes_bytes > 0) {
+        SDL_GPUTransferBufferLocation src_n{blas_tb_, 0};
+        SDL_GPUBufferRegion dst_n{blas_nodes_buf_, uint32_t(node_first * sizeof(RtGpuNode)), nodes_bytes};
+        SDL_UploadToGPUBuffer(cp, &src_n, &dst_n, false);
+    }
+    if (tris_bytes > 0) {
+        SDL_GPUTransferBufferLocation src_t{blas_tb_, tris_off};
+        SDL_GPUBufferRegion dst_t{blas_tris_buf_, uint32_t(tri_first * sizeof(RtGpuTri)), tris_bytes};
+        SDL_UploadToGPUBuffer(cp, &src_t, &dst_t, false);
+    }
+    SDL_EndGPUCopyPass(cp);
     return true;
 }
 
@@ -912,9 +1001,14 @@ bool RtScene::update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items,
     SDL_GPUDevice* dev = ctx_.device();
     if (!dev || !cmd) return false;
 
-    // 1. Gather unique GpuModels referenced this frame and verify whether our GPU BLAS pool needs repacking.
-    bool pool_dirty = false;
+    // 1. The models traced this frame. A model's tree goes into the pool (the BLAS buffers) the first frame it is
+    //    traced and stays there: models that come and go (the cockpit and outside views, detail levels, replay
+    //    cameras) upload nothing when they come back.
+    ++update_count_;
     active_models_.clear();
+    new_models_.clear();
+    bool pending = false;  // a model's tree still being built
+    bool any_known = false; // a model traced before this frame
 
     auto consider_item = [](const DrawItem& item) -> bool {
         if (!item.model || !item.model->valid()) return false;
@@ -928,79 +1022,105 @@ bool RtScene::update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items,
 
     for (const DrawItem& item : items) {
         if (!consider_item(item)) continue;
+        if (item.model->rt_blas_pending()) {
+            pending = true;
+            continue;
+        }
         const RtModelBlas* blas = item.model->rt_blas();
         if (!blas || blas->empty()) continue;
-
+        if (std::find(active_models_.begin(), active_models_.end(), item.model) != active_models_.end()) continue;
+        active_models_.push_back(item.model);
         auto it = slots_.find(item.model);
-        if (it == slots_.end() || it->second.blas_id != blas->id) {
-            pool_dirty = true;
-        }
-        if (std::find(active_models_.begin(), active_models_.end(), item.model) == active_models_.end()) {
-            active_models_.push_back(item.model);
+        if (it != slots_.end() && it->second.blas_id == blas->id) {
+            it->second.last_used = update_count_;
+            any_known = true;
+        } else {
+            if (it != slots_.end()) slots_.erase(it); // (another model where a gone one was)
+            new_models_.push_back(item.model);
         }
     }
     if (active_models_.empty()) return false;
+    // A scene whose trees are still being built (the race's first frames) is not traced until they all are; a model
+    // that appears later is left out until its tree is ready.
+    if (pending && !any_known) return false;
 
-    // Also drop stale models if the scene was replaced (e.g., new track or menu) so memory doesn't grow unbounded.
-    if (slots_.size() > active_models_.size() + 32) {
-        pool_dirty = true;
-    }
-
-    if (pool_dirty || !blas_nodes_buf_ || !blas_tris_buf_) {
-        slots_.clear();
-        cpu_blas_nodes_.clear();
-        cpu_blas_tris_.clear();
-        for (const GpuModel* m : active_models_) {
+    if (!new_models_.empty() || !blas_nodes_buf_ || !blas_tris_buf_) {
+        size_t add_nodes = 0, add_tris = 0;
+        for (const GpuModel* m : new_models_) {
+            add_nodes += m->rt_blas()->nodes.size();
+            add_tris += m->rt_blas()->tris.size();
+        }
+        const bool fits = blas_nodes_buf_ && blas_tris_buf_ &&
+                          (cpu_blas_nodes_.size() + add_nodes) * sizeof(RtGpuNode) <= blas_nodes_cap_ &&
+                          (cpu_blas_tris_.size() + add_tris) * sizeof(RtGpuTri) <= blas_tris_cap_;
+        if (!fits) {
+            // The pool is written again, larger, without the trees not traced for a while (a past race's).
+            std::vector<RtGpuNode> nodes;
+            std::vector<RtGpuTri> tris;
+            for (auto it = slots_.begin(); it != slots_.end();) {
+                BlasSlot& slot = it->second;
+                if (update_count_ - slot.last_used > kKeepUnusedUpdates) {
+                    it = slots_.erase(it);
+                    continue;
+                }
+                const uint32_t node_offset = uint32_t(nodes.size()), tri_offset = uint32_t(tris.size());
+                nodes.insert(nodes.end(), cpu_blas_nodes_.begin() + slot.node_offset,
+                             cpu_blas_nodes_.begin() + slot.node_offset + slot.node_count);
+                tris.insert(tris.end(), cpu_blas_tris_.begin() + slot.tri_offset,
+                            cpu_blas_tris_.begin() + slot.tri_offset + slot.tri_count);
+                slot.node_offset = node_offset, slot.tri_offset = tri_offset;
+                ++it;
+            }
+            cpu_blas_nodes_ = std::move(nodes);
+            cpu_blas_tris_ = std::move(tris);
+        }
+        const size_t node_first = fits ? cpu_blas_nodes_.size() : 0, tri_first = fits ? cpu_blas_tris_.size() : 0;
+        for (const GpuModel* m : new_models_) {
             const RtModelBlas* blas = m->rt_blas();
-            if (!blas || blas->empty()) continue;
             BlasSlot slot;
             slot.blas_id = blas->id;
             slot.node_offset = uint32_t(cpu_blas_nodes_.size());
             slot.tri_offset = uint32_t(cpu_blas_tris_.size());
+            slot.node_count = uint32_t(blas->nodes.size());
+            slot.tri_count = uint32_t(blas->tris.size());
+            slot.last_used = update_count_;
             slots_[m] = slot;
             cpu_blas_nodes_.insert(cpu_blas_nodes_.end(), blas->nodes.begin(), blas->nodes.end());
             cpu_blas_tris_.insert(cpu_blas_tris_.end(), blas->tris.begin(), blas->tris.end());
         }
         if (cpu_blas_nodes_.empty() || cpu_blas_tris_.empty()) return false;
-
-        const uint32_t nodes_bytes = uint32_t(cpu_blas_nodes_.size() * sizeof(RtGpuNode));
-        const uint32_t tris_bytes = uint32_t(cpu_blas_tris_.size() * sizeof(RtGpuTri));
-        if (!ensure_storage_buf(blas_nodes_buf_, blas_nodes_cap_, nodes_bytes) ||
-            !ensure_storage_buf(blas_tris_buf_, blas_tris_cap_, tris_bytes)) {
-            LOG_WARN("RtScene: BLAS buffer creation failed: %s", SDL_GetError());
+        if (!fits) {
+            // Room for half as much again, so the models that appear later go in without writing the pool again.
+            const size_t nodes_bytes = cpu_blas_nodes_.size() * sizeof(RtGpuNode);
+            const size_t tris_bytes = cpu_blas_tris_.size() * sizeof(RtGpuTri);
+            if (blas_nodes_buf_) SDL_ReleaseGPUBuffer(dev, blas_nodes_buf_), blas_nodes_buf_ = nullptr;
+            if (blas_tris_buf_) SDL_ReleaseGPUBuffer(dev, blas_tris_buf_), blas_tris_buf_ = nullptr;
+            blas_nodes_cap_ = blas_tris_cap_ = 0;
+            if (!ensure_storage_buf(blas_nodes_buf_, blas_nodes_cap_, uint32_t(nodes_bytes + nodes_bytes / 2)) ||
+                !ensure_storage_buf(blas_tris_buf_, blas_tris_cap_, uint32_t(tris_bytes + tris_bytes / 2))) {
+                LOG_WARN("RtScene: BLAS buffer creation failed: %s", SDL_GetError());
+                slots_.clear();
+                cpu_blas_nodes_.clear();
+                cpu_blas_tris_.clear();
+                return false;
+            }
+        }
+        if (!upload_blas(cmd, node_first, tri_first)) {
+            // (the pool is made again next frame)
+            if (blas_nodes_buf_) SDL_ReleaseGPUBuffer(dev, blas_nodes_buf_), blas_nodes_buf_ = nullptr;
+            if (blas_tris_buf_) SDL_ReleaseGPUBuffer(dev, blas_tris_buf_), blas_tris_buf_ = nullptr;
+            blas_nodes_cap_ = blas_tris_cap_ = 0;
+            slots_.clear();
+            cpu_blas_nodes_.clear();
+            cpu_blas_tris_.clear();
             return false;
         }
-        const uint32_t total_bytes = align16(nodes_bytes) + align16(tris_bytes);
-        if (!blas_tb_ || blas_tb_cap_ < total_bytes) {
-            if (blas_tb_) SDL_ReleaseGPUTransferBuffer(dev, blas_tb_);
-            SDL_GPUTransferBufferCreateInfo tbi{};
-            tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-            tbi.size = std::max(total_bytes, blas_tb_cap_ * 2u);
-            blas_tb_ = SDL_CreateGPUTransferBuffer(dev, &tbi);
-            blas_tb_cap_ = blas_tb_ ? tbi.size : 0;
-            if (!blas_tb_) return false;
-        }
-        auto* mapped = static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(dev, blas_tb_, true));
-        if (!mapped) return false;
-        const uint32_t tris_off = align16(nodes_bytes);
-        std::memcpy(mapped, cpu_blas_nodes_.data(), nodes_bytes);
-        std::memcpy(mapped + tris_off, cpu_blas_tris_.data(), tris_bytes);
-        SDL_UnmapGPUTransferBuffer(dev, blas_tb_);
-
-        SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
-        SDL_GPUTransferBufferLocation src_n{blas_tb_, 0};
-        SDL_GPUBufferRegion dst_n{blas_nodes_buf_, 0, nodes_bytes};
-        SDL_UploadToGPUBuffer(cp, &src_n, &dst_n, true);
-        SDL_GPUTransferBufferLocation src_t{blas_tb_, tris_off};
-        SDL_GPUBufferRegion dst_t{blas_tris_buf_, 0, tris_bytes};
-        SDL_UploadToGPUBuffer(cp, &src_t, &dst_t, true);
-        SDL_EndGPUCopyPass(cp);
     }
 
     // 2. Build per-frame TLAS instances from active DrawItems.
     //    Collect active car centers so daytime scenery within car sun-ray reach (112 m) and nighttime
     //    scenery intersecting any active headlight sphere + forward half-space keep shadow-caster flags,
-    //    while distant/behind-headlight buildings only keep kRtInstReflect (100% lossless shadow pruning).
+    //    while distant/behind-headlight buildings only keep kRtInstReflect (they cannot shade anything lit).
     Vec3 car_centers[16];
     int car_center_count = 0;
     for (const DrawItem& item : items) {

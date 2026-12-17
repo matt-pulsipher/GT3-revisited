@@ -213,7 +213,12 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
         textures_.push_back(ti);
     }
     if (ctx.ray_tracing() && ctx.cinema_supported()) {
-        rt_source_ = build_rt_source(model);
+        std::unique_ptr<RtModelSource> source = build_rt_source(model);
+        if (source && !source->tris.empty()) {
+            rt_build_ = std::make_shared<RtBlasBuild>();
+            rt_build_->source = std::move(source);
+            build_rt_blas_async(rt_build_);
+        }
     }
     if (DeferredUploads* d = DeferredUploads::current()) { // (uploaded later, by run() on the GPU's thread)
         if (keep_) geometry_ = {vertices, indices};
@@ -529,14 +534,11 @@ void GpuModel::index_nodes() {
 }
 
 const RtModelBlas* GpuModel::rt_blas() const {
-    if (!rt_blas_built_) {
-        rt_blas_built_ = true;
-        if (rt_source_) {
-            rt_blas_ = build_rt_blas(*rt_source_);
-            rt_source_.reset();
-        }
-    }
-    return rt_blas_.get();
+    return rt_build_ && rt_build_->done.load(std::memory_order_acquire) ? rt_build_->blas.get() : nullptr;
+}
+
+bool GpuModel::rt_blas_pending() const {
+    return rt_build_ && !rt_build_->done.load(std::memory_order_acquire);
 }
 
 GpuModel::~GpuModel() {

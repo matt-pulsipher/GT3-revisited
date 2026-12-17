@@ -2,15 +2,16 @@
 
 // Compute-shader BVH ray tracing acceleration structures (BLAS + TLAS) for CinemaPass.
 //
-// Zero-cost when ray tracing is off: GpuModel captures a lightweight CPU triangle source only on
-// Vulkan/Metal devices, and builds its binned-SAH BLAS lazily on the first ray-traced frame.
-// RtScene packs active models' BLASes into read-only SDL_GPUStorageBuffers (uploaded once per
-// race load) and uploads a compact per-frame TLAS for visible course nodes and moving cars.
+// Nothing is made while ray tracing is off: GpuModel takes a compact copy of its triangles only when it loads with ray
+// tracing chosen, and a worker thread builds its binned-SAH BLAS from them. RtScene keeps the BLASes of the models it
+// has traced in read-only SDL_GPUStorageBuffers (a model's tree uploaded once, when first traced) and uploads a compact
+// TLAS each frame for the visible course nodes and the cars.
 
 #include "render/math3d.h"
 #include "scene/model.h"
 
 #include <SDL3/SDL_gpu.h>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -44,7 +45,7 @@ enum RtInstFlags : uint32_t {
     kRtInstHideGlass   = 1u << 4, // omit kRtTriGlass triangles (in-car cockpit body)
 };
 
-// Lightweight spotlight cone descriptor passed into RtScene::update for lossless shadow-caster pruning.
+// A spotlight's cone, for RtScene::update to leave out the shadow casters it cannot reach.
 struct RtShadowLightCone {
     Vec3 pos{0.0f, 0.0f, 0.0f};
     float range = 0.0f;
@@ -145,6 +146,17 @@ std::unique_ptr<RtModelSource> build_rt_source(const scene::Model& model);
 // Builds a binned-SAH BVH2 BLAS from an RtModelSource.
 std::unique_ptr<RtModelBlas> build_rt_blas(const RtModelSource& src);
 
+// One model's tree built away from the render thread: `blas` is set (and `source` freed) before `done`.
+struct RtBlasBuild {
+    std::unique_ptr<RtModelSource> source;
+    std::unique_ptr<RtModelBlas> blas;
+    std::atomic<bool> done{false};
+};
+
+// Queues `build` for the tree-building worker thread (one for the program, the builds in the order queued). A build
+// whose last other owner lets go before the worker reaches it is skipped.
+void build_rt_blas_async(const std::shared_ptr<RtBlasBuild>& build);
+
 // Builds a binned-SAH BVH2 over `inst_bounds` (reordering `instances` in place to match leaf order).
 void build_rt_tlas(std::vector<RtGpuInstance>& instances, const std::vector<RtAabb>& inst_bounds,
                    std::vector<RtGpuNode>& out_nodes);
@@ -178,9 +190,9 @@ public:
     RtScene(const RtScene&) = delete;
     RtScene& operator=(const RtScene&) = delete;
 
-    // Collects active DrawItems, lazily builds any missing model BLASes, repacks the GPU BLAS pool
-    // only when the set of models changes, builds the per-frame TLAS, and uploads via `cmd`.
-    // Returns true when at least one TLAS instance is ready to trace on the GPU.
+    // Collects the DrawItems to trace, adds the trees of models not traced before to the GPU BLAS pool, builds the
+    // frame's TLAS, and uploads through `cmd`. Returns true when at least one TLAS instance is ready to trace on the
+    // GPU; false while the scene's trees are still being built (GpuModel::rt_blas_pending).
     bool update(SDL_GPUCommandBuffer* cmd, std::span<const DrawItem> items, const Vec3& eye,
                 float course_max_dist = 240.0f, bool do_sun_shadows = true,
                 std::span<const RtShadowLightCone> headlights = {}, bool need_full_tlas = true);
@@ -202,21 +214,27 @@ public:
     uint32_t shadow_tlas_root() const { return shadow_tlas_root_; }
 
 private:
+    // A model's tree in the pool.
     struct BlasSlot {
         uint64_t blas_id = 0;
-        uint32_t node_offset = 0;
-        uint32_t tri_offset = 0;
+        uint32_t node_offset = 0, node_count = 0;
+        uint32_t tri_offset = 0, tri_count = 0;
+        uint64_t last_used = 0; // the update that last traced it
     };
+    // The updates a tree not traced stays in the pool when the pool is written again (10 s at 60 frames a second).
+    static constexpr uint64_t kKeepUnusedUpdates = 600;
 
     bool ensure_storage_buf(SDL_GPUBuffer*& buf, uint32_t& cap, uint32_t needed_bytes);
-    bool upload_buffer(SDL_GPUCommandBuffer* cmd, SDL_GPUBuffer* dst, SDL_GPUTransferBuffer*& tb,
-                       uint32_t& tb_cap, const void* data, uint32_t bytes);
+    // Uploads the pool from these nodes and triangles to its end.
+    bool upload_blas(SDL_GPUCommandBuffer* cmd, size_t node_first, size_t tri_first);
 
     GpuContext& ctx_;
 
-    // GPU BLAS pool (rebuilt only when the active model set changes).
+    // GPU BLAS pool: the trees of the models traced, each added when first traced (cpu_blas_* is its contents).
     std::unordered_map<const GpuModel*, BlasSlot> slots_;
     std::vector<const GpuModel*> active_models_;
+    std::vector<const GpuModel*> new_models_;
+    uint64_t update_count_ = 0;
     std::vector<RtGpuNode> cpu_blas_nodes_;
     std::vector<RtGpuTri> cpu_blas_tris_;
 

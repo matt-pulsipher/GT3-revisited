@@ -1110,7 +1110,7 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
     }
     if (rt_mode > 0) {
         // Cap RT compute trace resolution so 4K/8K supersampling (render_scale 2.0) keeps 60-120 FPS;
-        // bilateral upsampling onto the full-res G-buffer keeps car edges and paint lines razor-sharp.
+        // bilateral upsampling onto the full-res G-buffer keeps car edges and paint lines sharp.
         const int base_w = (rt_mode >= 3) ? pw : hw;
         const int base_h = (rt_mode >= 3) ? ph : hh;
         const int max_rt_w = (rt_mode >= 3) ? 2880 : 1600;
@@ -1816,8 +1816,11 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         release_rt_targets();
         if (rt_mode == 0 && rt_scene_) rt_scene_->release(), rt_scene_.reset();
         last_rt_mode_ = rt_mode;
+        rt_was_active_ = false;
     }
-    const bool need_csm = do_shadows && (rt_mode == 0);
+    // The shadow maps: without ray tracing, and with it while its scene is not ready (the trees of a race's models
+    // being built when the race starts), from the frame before's state (whether it traced).
+    const bool need_csm = do_shadows && (rt_mode == 0 || !rt_was_active_);
 
     const Mat4 cur_vp = proj * view;
     const bool eye_jump = has_prev_ && length(eye - prev_eye_) > 8.0f;
@@ -2233,7 +2236,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                     rt_refl_b = rt_refl_blur_;
                 } else {
                     // Dry tracks only trace deterministic mirror rays on car paint and glass: skip the 7-tap
-                    // blur completely so car-to-car and neon reflections stay razor-sharp (and saves ~0.12 ms).
+                    // blur completely so car-to-car and neon reflections stay sharp (and saves ~0.12 ms).
                     rt_refl_b = rt_refl_raw_;
                     rt_refl_hist_valid_ = false;
                 }
@@ -2243,9 +2246,11 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         }
     }
 
-    // Rasterized CSM car shadows fallback (when RT is off).
-    // The shadow maps' sun shadows only when they were drawn this frame: with ray tracing on but its scene not ready
-    // (its first frames, nothing to trace), the frame goes without sun shadows rather than with old maps.
+    rt_was_active_ = rt_active;
+
+    // The shadow maps' car shadows (without ray tracing, or with it while its scene is not ready). Their sun shadows
+    // only when they were drawn this frame: a frame that neither traced nor drew them goes without sun shadows rather
+    // than with old maps.
     const bool sun_shadows = do_shadows && (rt_active || need_csm);
     if (!rt_active && need_csm && sh_raw_ && sh_tmp_ && sh_blur_) {
         SDL_GPUColorTargetInfo ct{};

@@ -165,8 +165,8 @@ vec3 sample_shadow_upsample(vec2 uv, float cd, vec3 cn) {
     return acc / max(wsum, 1e-5);
 }
 
-// Asymmetric ECE/SAE racing low-beam photometric distribution in beam-local angular coordinates (-1..1)^2:
-// flat left cut-off with a +15 deg roadside sign/curb kick-up on the right, hot 10-55 m core, wide hairpin apron.
+// A headlight's beam shape in beam-local angular coordinates (-1..1)^2: a flat cut-off on the left rising 15 degrees
+// on the right (toward the roadside), a bright core 10-55 m ahead and a wide apron that lights the inside of hairpins.
 float eval_headlight_cookie(vec3 neg_L, vec3 bdir) {
     float fwd = dot(neg_L, bdir);
     if (fwd <= 0.45) return 0.0;
@@ -177,8 +177,8 @@ float eval_headlight_cookie(vec3 neg_L, vec3 bdir) {
     float edge = smoothstep(1.0, 0.72, max(abs(ndc.x), abs(ndc.y)));
     if (edge <= 0.001) return 0.0;
 
-    // Racing/endurance beam pattern: wide flat throw that still reaches track barriers & walls 15-40 m ahead
-    // so leading cars project crisp silhouettes onto walls while keeping a realistic soft upper rolloff.
+    // A wide, flat throw that reaches the barriers and walls 15-40 m ahead (the cars ahead throw sharp silhouettes on
+    // them), with a soft upper edge.
     float cut_y = 0.42 + max(ndc.x, 0.0) * 0.18;
     float cutoff = 1.0 - smoothstep(cut_y - 0.08, cut_y + 0.28, ndc.y);
 
@@ -191,7 +191,7 @@ float eval_headlight_cookie(vec3 neg_L, vec3 bdir) {
 
 // Adaptive depth/normal-weighted bilateral gather for RT per-light visibility bitmasks:
 // - Fast path (~90% of pixels away from shadow edges): when all 2x2 neighbor masks match, skip all
-//   depth/normal fetches and per-light weight loops (100% bit-exact lossless!).
+//   depth/normal fetches and per-light weight loops (the result is the same as the full filter's).
 // - Shadow edges: 9-tap (3x3) Gaussian bilateral on cars (keeps thin wings alias-free), 4-tap (2x2) elsewhere.
 bool gather_rt_light_vis(vec2 uv, float cd, vec3 cn, bool is_car,
                          out uvec2 uniform_mask, out uvec2 masks[9], out float weights[9],
@@ -472,7 +472,7 @@ void main() {
                 float rt_boost = do_rt_refl ? 2.45 : 1.0;
                 float env_gain = rt_on ? ((u.sun_dir_world.w > 0.5) ? (0.28 * alb_tex.a + 0.08) : (0.17 * alb_tex.a + 0.04)) * rt_boost
                                        : ((u.sun_dir_world.w > 0.5) ? (0.24 * alb_tex.a + 0.06) : (0.14 * alb_tex.a + 0.03));
-                // Slightly attenuate GT4's baked reflection where RT hits replace it so car paint stays deep, not washed out.
+                // The model's own reflection a little weaker where traced reflections replace it, so the paint stays deep.
                 if (do_rt_refl && rt_hit_w > 0.01) {
                     hdr *= mix(1.0, 0.72, clamp(rt_hit_w * fres * coat_w * 1.4, 0.0, 0.45));
                 }

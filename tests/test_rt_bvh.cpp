@@ -5,8 +5,11 @@
 #include "scene/model.h"
 #include "test_framework.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <thread>
 
 using namespace gt3r;
 using namespace gt3r::render;
@@ -215,4 +218,34 @@ TEST(rt_bvh_node_buckets_and_grid_stress) {
     const RtCpuHit h_miss = rt_trace_cpu_closest({11.3f, 5.0f, 7.4f}, {0.0f, -1.0f, 0.0f}, 0.01f, 20.0f,
                                                  kRtInstReflect, tlas_nodes, insts, blas->nodes, blas->tris);
     CHECK(!h_miss.hit);
+}
+
+// A tree built on the worker matches one built in place; a build whose model let go before the worker reached it is
+// skipped (its triangles freed, no tree).
+TEST(rt_bvh_async_build) {
+    const scene::Model model = make_box_model(1.0f, 2.0f, 3.0f);
+    const std::unique_ptr<RtModelSource> src = build_rt_source(model);
+    CHECK(src != nullptr);
+    const std::unique_ptr<RtModelBlas> direct = build_rt_blas(*src);
+
+    auto build = std::make_shared<RtBlasBuild>();
+    build->source = build_rt_source(model);
+    auto dropped = std::make_shared<RtBlasBuild>();
+    dropped->source = build_rt_source(model);
+    std::weak_ptr<RtBlasBuild> dropped_seen = dropped;
+    build_rt_blas_async(build);
+    build_rt_blas_async(dropped);
+    dropped.reset();
+    for (int i = 0; i < 2000 && !build->done.load(std::memory_order_acquire); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(build->done.load(std::memory_order_acquire));
+    CHECK(build->source == nullptr);
+    CHECK(build->blas != nullptr);
+    if (build->blas && direct) {
+        CHECK(build->blas->nodes.size() == direct->nodes.size());
+        CHECK(build->blas->tris.size() == direct->tris.size());
+        CHECK(std::memcmp(build->blas->tris.data(), direct->tris.data(), direct->tris.size() * sizeof(RtGpuTri)) == 0);
+    }
+    for (int i = 0; i < 2000 && !dropped_seen.expired(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(dropped_seen.expired());
 }

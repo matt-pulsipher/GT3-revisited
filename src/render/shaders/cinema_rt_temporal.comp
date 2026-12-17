@@ -41,7 +41,7 @@ void main() {
     bool is_car = (vm.w >= 0.65);
 
     // On reflection mode, car paint and car glass are deterministic mirror rays: pass through untouched
-    // so reflections on bodywork and windows stay 100% razor-sharp with zero temporal lag.
+    // so reflections on bodywork and windows stay sharp, with no temporal lag.
     if (u.params.z < 0.5 || (is_refl_mode && !is_road)) {
         imageStore(o_out0, px, c0);
         if (!is_refl_mode) imageStore(o_out1, px, c1);
