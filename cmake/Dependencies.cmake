@@ -342,3 +342,24 @@ if(NOT ZLIB_FOUND)
   add_library(ZLIB::ZLIB ALIAS zlibstatic)
   target_include_directories(zlibstatic INTERFACE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
 endif()
+
+# --- astcenc: Arm's ASTC encoder (Apache-2.0, third_party/astcenc) ------------
+# [video] texture_compression on GPUs that read ASTC (phones, tablets, Apple): the models' textures encoded at load
+# (render/block_compress.cpp). The library's sources only, built once for both block sizes the game uses (6x6 the
+# largest: ASTCENC_BLOCK_MAX_TEXELS keeps the context's tables that small). Its SIMD is the compiler's target's
+# (SSE2 on x86-64, NEON on arm64).
+if(NOT TARGET gt3r_astcenc)
+  file(GLOB _gt3r_astcenc_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../third_party/astcenc/astcenc_*.cpp)
+  add_library(gt3r_astcenc STATIC ${_gt3r_astcenc_sources})
+  target_include_directories(gt3r_astcenc SYSTEM PUBLIC ${CMAKE_CURRENT_LIST_DIR}/../third_party/astcenc)
+  target_compile_definitions(gt3r_astcenc PUBLIC ASTCENC_BLOCK_MAX_TEXELS=36)
+  set_target_properties(gt3r_astcenc PROPERTIES CXX_STANDARD 17 POSITION_INDEPENDENT_CODE ON)
+  if(MSVC)
+    target_compile_options(gt3r_astcenc PRIVATE /W0)
+  else()
+    target_compile_options(gt3r_astcenc PRIVATE -w -O3)
+  endif()
+  if(GT3R_LIBTOOL_QUIET)
+    set_target_properties(gt3r_astcenc PROPERTIES STATIC_LIBRARY_OPTIONS ${GT3R_LIBTOOL_QUIET})
+  endif()
+endif()

@@ -272,7 +272,7 @@ GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& mod
         const size_t n = size_t(t.width) * t.height;
         p.min_alphas[k] = texture_min_alpha(t.rgba.data(), n);
         const std::array<u64, 2> hash = t.rgba.size() == n ? t.rgba.hash() : texel_hash(t.rgba.data(), n);
-        p.levels[k] = prepare_texture(format, t.width, t.height, t.rgba.data(), hash, !t.no_mips && !t.nearest);
+        p.levels[k] = prepare_texture(format, t.width, t.height, t.rgba.data(), hash, !t.no_mips && !t.nearest, t.pack);
     }
     return p;
 }
@@ -325,7 +325,7 @@ bool GpuModel::step() {
         const scene::Texture& t = p.textures[k]; // (const: its texels read where they are)
         TextureInfo& ti = textures_[k];
         if (k < p.levels.size() && p.levels[k].width) {
-            ti.texture = ctx_->acquire_prepared(s.up, p.levels[k], t.rgba.data(), !t.no_mips && !t.nearest, &ti.compressed);
+            ti.texture = ctx_->acquire_prepared(s.up, p.levels[k], t.rgba.data(), !t.no_mips && !t.nearest, &ti.compressed, t.pack);
             ti.width = t.width, ti.height = t.height;
         }
         if (!ti.texture) LOG_WARN("Texture '%s' (%ux%u) not uploaded", t.name.c_str(), t.width, t.height);
@@ -385,7 +385,7 @@ void GpuModel::upload(const std::vector<scene::Vertex>& vertices, const std::vec
                                                                : texel_hash(t.rgba.data(), n);
             const bool want_compress = !t.no_mips && !t.nearest;
             textures_[k].texture = ctx_->acquire_texture(up, t.width, t.height, t.rgba.data(), &hash, want_compress,
-                                                         &textures_[k].compressed);
+                                                         &textures_[k].compressed, t.pack);
             textures_[k].width = t.width, textures_[k].height = t.height;
         }
         if (!textures_[k].texture) LOG_WARN("Texture '%s' (%ux%u) not uploaded", t.name.c_str(), t.width, t.height);

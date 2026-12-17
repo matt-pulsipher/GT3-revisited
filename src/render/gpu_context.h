@@ -175,7 +175,7 @@ struct GpuOptions {
     bool debug = false; // backend validation layers
     float render_scale = 1.0f; // 3D resolution relative to the display (0.5..4); the UI stays native
     int anisotropy = 4;        // anisotropic texture filtering: 1 (off), 2, 4, 8 or 16
-    bool texture_compression = false; // GPU block-compress >= 512x512 static model textures ([video] texture_compression)
+    bool texture_compression = false; // GPU block-compress static model textures ([video] texture_compression)
     bool gles = false;         // OpenGL ES first, SDL_GPU after ([video] gpu = gles; GT3R_GLES builds)
     bool angle = true;         // Windows: OpenGL ES through ANGLE when bundled (off: gpu = gles_driver)
     // VR builds (GT3R_XR): create the device through the headset's OpenXR runtime when there is
@@ -188,6 +188,9 @@ struct GpuOptions {
     // A custom Vulkan driver ([video] gpu_driver; render/vulkan_driver.h, Android arm64): the package it names (its zip's
     // name without .zip, or its meta.json name) in the folder `gpu_driver_dir`. Empty or "system": the system's driver.
     std::string gpu_driver, gpu_driver_dir;
+    // A folder for the textures [video] texture_compression encodes in ASTC, for the next start (render/block_cache.h).
+    // Empty: none.
+    std::string texture_cache;
     // A depth buffer with a stencil, for the car passes on the frame alpha (scene::kFrameAlpha:
     // their destination-alpha test). Not on OpenGL ES. Asked for only while the cars' reflections
     // are per pixel (render/car_reflections.h): D24S8 or D32S8 costs more than depth alone.
@@ -247,8 +250,9 @@ struct PreparedTexture {
 };
 // What acquire_texture works out for a new texture, on any thread: `rgba` the width x height texels, `compressed` the
 // Uploader's block format (GpuContext::compressed_format()), `compress` acquire_texture's.
+// `pack`: a texture pack's picture (scene::Texture::pack; block_encodable).
 PreparedTexture prepare_texture(BlockFormat compressed, u32 width, u32 height, const u32* rgba, const std::array<u64, 2>& hash,
-                                bool compress);
+                                bool compress, bool pack = false);
 
 class GpuContext {
 public:
@@ -333,8 +337,8 @@ public:
     static constexpr SDL_GPUTextureFormat kGbufAlbFormat = kColorFormat;
     // The depth format is sampled too, one sample per pixel: the lighting passes read the scene's own depth then.
     bool depth_sampleable() const { return depth_sampleable_; }
-    // Block-compressed textures for large opaque pictures ([video] texture_compression). The format is the first of BC7,
-    // ASTC 4x4 and BC3 the device offers and draws right: each is tried with a picture of known texels
+    // Block-compressed textures for opaque pictures ([video] texture_compression). The format is the first of ASTC 4x4,
+    // BC7 and BC3 the device offers and draws right: each is tried with a picture of known texels
     // (check_block_format) the first time the setting is on. Not supported: none left.
     bool texture_compression_supported() const { return hw_compressed_format_ != BlockFormat::None; }
     bool texture_compression() const { return texture_compression_ && hw_compressed_format_ != BlockFormat::None; }
@@ -405,14 +409,14 @@ public:
     // counted per holder (GpuModel). GT3 repeats most textures across LOD sets and models (a
     // race: 3,674 uploads, 839 distinct), and the Galaxy A15's Mali driver spends ~185 KB of
     // memory on every texture object besides its texels. New ones upload with `up`.
-    // `hash` (when known): texel_hash of the width x height texels.
+    // `hash` (when known): texel_hash of the width x height texels. `pack`: a texture pack's picture (block_encodable).
     SDL_GPUTexture* acquire_texture(Uploader& up, u32 width, u32 height, const u32* rgba,
                                     const std::array<u64, 2>* hash = nullptr, bool compress = false,
-                                    bool* out_compressed = nullptr);
-    // acquire_texture of a texture prepare_texture made (`rgba`: its texels; `compress`: as made with). One made for another
-    // block format than `up`'s is made here as acquire_texture makes it.
+                                    bool* out_compressed = nullptr, bool pack = false);
+    // acquire_texture of a texture prepare_texture made (`rgba`: its texels; `compress`, `pack`: as made with). One made for
+    // another block format than `up`'s is made here as acquire_texture makes it.
     SDL_GPUTexture* acquire_prepared(Uploader& up, const PreparedTexture& prepared, const u32* rgba, bool compress,
-                                     bool* out_compressed = nullptr);
+                                     bool* out_compressed = nullptr, bool pack = false);
     // Drops a hold from acquire_texture; other textures are released outright.
     void release_texture(SDL_GPUTexture* texture);
     // Before rewriting a texture's texels: takes it out of the sharing when the caller is its
@@ -613,12 +617,19 @@ public:
     // Minimum texture dimension eligible for automatic GPU block compression (leaves small PS2
     // native textures bit-exact uncompressed RGBA8 while compressing 512px-4K mod/HD textures).
     static constexpr u32 kMinCompressDim = 512;
-    // A picture whose texels are all opaque (opaque_texels) is the caller's to see to: GpuContext::acquire_texture.
+    // ASTC's (phones and tablets, whose texture reads cost most): the disc's own textures too, from this side up.
+    static constexpr u32 kMinAstcDim = 64;
+    // The smallest side `format` compresses (GT3R_TEXTURE_MIN_SIDE: another, testing).
+    static u32 min_compress_side(BlockFormat format);
+    // Which pictures may be (block_encodable: opaque ones, a texture pack's in ASTC) is the caller's to see to:
+    // GpuContext::acquire_texture.
     bool will_compress(u32 width, u32 height, bool mipmaps, bool compress) const { return compresses(compressed_, width, height, mipmaps, compress); }
-    // The same for an Uploader of block format `format`.
+    // The same for an Uploader of block format `format`. A BC format's sides are fours (Direct3D's rule for them, kept);
+    // ASTC's need not be sixes (Vulkan and OpenGL ES take partial blocks at the edges).
     static bool compresses(BlockFormat format, u32 width, u32 height, bool mipmaps, bool compress) {
-        return compress && format != BlockFormat::None && mipmaps && width >= kMinCompressDim && height >= kMinCompressDim &&
-               (width & 3u) == 0 && (height & 3u) == 0;
+        const u32 min_side = min_compress_side(format);
+        return compress && format != BlockFormat::None && mipmaps && width >= min_side && height >= min_side &&
+               (is_astc(format) || ((width & 3u) == 0 && (height & 3u) == 0));
     }
     BlockFormat block_format() const { return compressed_; }
     // The bytes staged for the next submit().
@@ -627,8 +638,9 @@ public:
     SDL_GPUTexture* texture_prepared(const PreparedTexture& prepared, const u32* rgba, bool* compressed = nullptr);
     SDL_GPUBuffer* buffer(SDL_GPUBufferUsageFlags usage, const void* data, u32 size);
     // `compress`: in the Uploader's block format, uncompressed where the device cannot make that one; `compressed` tells.
+    // `hash`: the texels' texel_hash, for the disk cache of encoded blocks (render/block_cache.h); none, not kept.
     SDL_GPUTexture* texture_rgba(u32 width, u32 height, const u32* rgba, bool mipmaps, bool compress = false,
-                                 bool* compressed = nullptr);
+                                 bool* compressed = nullptr, const std::array<u64, 2>* hash = nullptr);
     // New texels for a texture made by texture_rgba (same size and mipmaps). cycle: frames
     // still drawing keep the old texels.
     void update_rgba(SDL_GPUTexture* texture, u32 width, u32 height, const u32* rgba, bool mipmaps, bool cycle);

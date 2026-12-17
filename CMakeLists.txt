@@ -50,7 +50,7 @@ file(GLOB_RECURSE GT3R_ENGINE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/
 list(FILTER GT3R_ENGINE_SOURCES EXCLUDE REGEX "/src/app/")
 add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES})
 target_include_directories(gt3r_engine PUBLIC src)
-target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB chdr-static)
+target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB chdr-static gt3r_astcenc)
 if(TARGET gt3r_arm_asr) # Arm ASR builds (GT3R_ASR, the engine's cmake/Dependencies.cmake): Arm's library, built in
   target_link_libraries(gt3r_engine PUBLIC gt3r_arm_asr)
 endif()

@@ -158,6 +158,9 @@ std::vector<std::string> split_names(const char* s) {
 #ifndef GL_COMPRESSED_RGBA_ASTC_4x4_KHR
 #define GL_COMPRESSED_RGBA_ASTC_4x4_KHR 0x93B0
 #endif
+#ifndef GL_COMPRESSED_RGBA_ASTC_6x6_KHR
+#define GL_COMPRESSED_RGBA_ASTC_6x6_KHR 0x93B4
+#endif
 #ifndef GL_COMPRESSED_RGBA_BPTC_UNORM_EXT
 #define GL_COMPRESSED_RGBA_BPTC_UNORM_EXT 0x8E8C
 #endif
@@ -168,6 +171,7 @@ std::vector<std::string> split_names(const char* s) {
 struct TexFormat {
     GLenum internal = 0, format = 0, type = 0;
     bool depth = false, stencil = false, compressed = false;
+    unsigned char block = 4; // a compressed format's block side
 };
 
 bool tex_format(SDL_GPUTextureFormat f, TexFormat* out) {
@@ -175,6 +179,7 @@ bool tex_format(SDL_GPUTextureFormat f, TexFormat* out) {
     case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM: *out = {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE}; return true;
     case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT: *out = {GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT}; return true;
     case SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM: *out = {GL_COMPRESSED_RGBA_ASTC_4x4_KHR, 0, 0, false, false, true}; return true;
+    case SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM: *out = {GL_COMPRESSED_RGBA_ASTC_6x6_KHR, 0, 0, false, false, true, 6}; return true;
     case SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM: *out = {GL_COMPRESSED_RGBA_BPTC_UNORM_EXT, 0, 0, false, false, true}; return true;
     case SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM: *out = {GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 0, 0, false, false, true}; return true;
     case SDL_GPU_TEXTUREFORMAT_D16_UNORM: *out = {GL_DEPTH_COMPONENT16, 0, 0, true}; return true;
@@ -948,7 +953,8 @@ bool gt3r_gl_GPUTextureSupportsFormat(SDL_GPUDevice* device, SDL_GPUTextureForma
     if (f.compressed) {
         if (usage & (SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) return false;
         if (!device) return false;
-        if (format == SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM && !device->astc_4x4) return false;
+        if ((format == SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM || format == SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM) && !device->astc_4x4)
+            return false; // (the extension has every LDR block size)
         if (format == SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM && !device->bptc) return false;
         if (format == SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM && !device->s3tc) return false;
     }
@@ -1342,7 +1348,8 @@ void gt3r_gl_UploadToGPUTexture(SDL_GPUCopyPass* copy, const SDL_GPUTextureTrans
     if (!copy || !src || !dst || !src->transfer_buffer || !dst->texture || !dst->texture->tex) return;
     SDL_GPUTexture* t = dst->texture;
     if (t->fmt.compressed) {
-        const size_t bytes = size_t((dst->w + 3) / 4) * size_t((dst->h + 3) / 4) * 16;
+        const size_t side = t->fmt.block;
+        const size_t bytes = ((dst->w + side - 1) / side) * ((dst->h + side - 1) / side) * 16;
         if (size_t(src->offset) + bytes > src->transfer_buffer->data.size()) return;
         begin_gl(copy->cmd->dev);
         glActiveTexture(GL_TEXTURE0);

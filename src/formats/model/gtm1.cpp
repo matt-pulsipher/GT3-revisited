@@ -916,7 +916,7 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
             const auto r = texture_pack::replacement_for_set(*pack, t, index, computed ? nullptr : &gs, pixels,
                                                               texture_pack::key_of(st.width, st.height, pixels), &tex0);
             if (!r) continue;
-            st.width = r->width, st.height = r->height, st.rgba = r->rgba, st.nearest = false, st.no_mips = false;
+            st.width = r->width, st.height = r->height, st.rgba = r->rgba, st.nearest = false, st.no_mips = false, st.pack = true;
             c.erase(u32(i - size_t(first)));
             replaced[i - size_t(first)] = true;
         }

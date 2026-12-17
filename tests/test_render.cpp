@@ -95,6 +95,19 @@ TEST(render_prepared_model_levels_and_indices) {
     CHECK(b.blocks[0].size() == size_t(512 / 4) * (512 / 4) * 16);
     CHECK(p.levels[2].width == 0);
 
+    // ASTC (phones and tablets): the disc's own sizes too, from 64 x 64 up, in blocks of 6 x 6 at the edges partial ones.
+    scene::Texture mid;
+    mid.width = mid.height = 64;
+    mid.rgba = scene::Texels(size_t(64) * 64, 0xFF336699u);
+    m.textures = {small, mid};
+    p = GpuModel::prepare(BlockFormat::ASTC_6x6, m);
+    CHECK(!p.levels[0].compressed && p.levels[0].texels.size() + 1 == mip_levels(32, 16));
+    CHECK(p.levels[1].compressed && p.levels[1].blocks.size() == mip_levels(64, 64));
+    CHECK(p.levels[1].blocks[0].size() == size_t(11) * 11 * 16 && p.levels[1].blocks.back().size() == 16);
+    CHECK(Uploader::compresses(BlockFormat::ASTC_4x4, 64, 64, true, true) && !Uploader::compresses(BlockFormat::ASTC_4x4, 64, 32, true, true));
+    CHECK(!Uploader::compresses(BlockFormat::BC7, 256, 256, true, true)); // (BC: 512 and up, as before)
+    m.textures = {small, big, empty};
+
     // Without a block format nothing is compressed; a mesh past 65535 vertices takes 32-bit indices.
     m.meshes[0].vertices.resize(70000);
     m.meshes[0].indices = {0, 1, 69999};

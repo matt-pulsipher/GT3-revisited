@@ -180,7 +180,7 @@ void replace_tyre(std::vector<scene::Texture>& textures, size_t first, ByteSpan 
                     }
                 } catch (const std::exception&) {} // no tyre there to go by
         }
-        if (r) t.width = r->width, t.height = r->height, t.rgba = r->rgba, t.nearest = false;
+        if (r) t.width = r->width, t.height = r->height, t.rgba = r->rgba, t.nearest = false, t.pack = true;
     }
 }
 

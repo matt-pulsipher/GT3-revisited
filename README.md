@@ -706,6 +706,9 @@ original program's code in any form.
 - [xxHash](https://github.com/Cyan4973/xxHash) v0.8.3 by Yann Collet, BSD
   2-Clause License, names the disc's textures as PCSX2 does, for PCSX2 texture
   packs ([third_party/xxhash](third_party/xxhash)).
+- The [Arm ASTC Encoder](https://github.com/ARM-software/astc-encoder) 5.3.0 by
+  Arm Limited, Apache License 2.0, encodes the textures in ASTC for texture
+  compression on phones and tablets ([third_party/astcenc](third_party/astcenc)).
 - [SDL 3](https://libsdl.org) and [zlib](https://zlib.net), zlib License,
   fetched at build time (Windows builds ship `SDL3.dll`).
 - [libchdr](https://github.com/rtissera/libchdr) v0.3.0, BSD 3-Clause, reads
