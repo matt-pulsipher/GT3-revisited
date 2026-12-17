@@ -1434,7 +1434,9 @@ GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
         } else if (!node.has("children") || !node["children"].size()) {
             GlbPlainEmpty e;
             e.name = node["name"].string();
-            float o[3] = {0, 0, 0}, q[3], f[3] = {0, 0, -1}, fq[3];
+            // (the axis from a point 1 km along it: one 1 m along it would lose the yaw's last digits to the place's
+            // rounding kilometres from the origin)
+            float o[3] = {0, 0, 0}, q[3], f[3] = {0, 0, -1000}, fq[3];
             world.point(o, q);
             world.point(f, fq);
             e.position = {-q[0], q[1], -q[2]};
