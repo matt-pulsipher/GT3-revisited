@@ -1087,7 +1087,50 @@ course out, and are in the mod's errors.
 
 `gt3tool course-recipe <iso> <mod>/courses/<label>.ini <out>` writes the course file a recipe
 makes: a course file like the disc's, for `files/courses/US/<label>` (the INI then keeps only
-`name` and `surface`, plus `road = wet` under `[conditions]` for the wet tires).
+`name` and `surface`, plus `road = wet` under `[conditions]` for the wet tires, and its
+`[weather]`, which no course file holds).
+
+### Weather
+
+A course's INI file can ask for weather the disc's courses do not have: falling rain,
+lightning with thunder, a darker picture. It is drawn and played over the course; nothing the
+cars drive on changes (a wet road's grip and spray are `road = wet` under `[conditions]`).
+
+```ini
+[course]
+name = Trial Mountain (thunderstorm)
+base = trialmt
+
+[parts]
+sky = route5            ; the wet Route 5's overcast sky and light
+environment = route5
+
+[conditions]
+road = wet
+like = route5
+
+[weather]
+rain = heavy            ; off, light, heavy, or a number from 0 to 1
+lightning = on          ; or off
+darkness = 0.3          ; 0 to 1: the share of light taken from the picture
+```
+
+- **rain**: streaks falling around the camera, slanted as the camera moves through them, and
+  the rain's hiss. `light` is 0.35, `heavy` 1. Drawn in every race view and replay, in both
+  halves of a two-player race; not in the rear-view mirror or on the wet road's reflection.
+- **lightning**: every 8 to 22 seconds (the first 4 to 10 seconds into the run) a flash of one
+  to three pulses lights the sky, and the thunder follows 1 to 6 seconds later, the weaker
+  flashes' later. The times come from the course's label: every run on the course and its
+  replay flash at the same moments.
+- **darkness**: the picture darkened by that share; the lamps and the cars' lights glow through
+  it. Each flash lifts it for a moment.
+
+The weather lives in the INI only: it is not part of the course file. A recipe makes the
+same file with or without `[weather]`, `gt3tool course-recipe` writes no weather, and a mod
+whose course is its own file keeps `[weather]` in its INI beside it. The player sets how much
+is shown in Settings → Display → Weather effects (Automatic, Full, Reduced, Off). A value
+`[weather]` does not know, or a key it does not have, leaves the course out, with the error
+in the mod's errors.
 
 ### Building a course's layout in Blender
 

@@ -2533,6 +2533,40 @@ filling the options each frame:
   with a vertical 2-tap filter on the fields of one parity; our original-resolution frame is
   progressive (filtering every other frame would flicker).
 
+## Weather
+
+A mod course's `[weather]` (MODDING.md "Weather", `formats/course/course_weather.h`: `rain`,
+`lightning`, `darkness`) is read with the course into `CarDatabase::course_weather`, beside the
+course file, and set up with the course in `RaceScreen::start` at `[video] weather_effects`'s level
+([RENDERING](RENDERING.md#configuration)). Visual and audio only: the race's steps never read it.
+
+- **Clock**: `weather_t_`, the run's ticks from its start (`reset_run_state` sets it to 0; every
+  tick adds its step), kept in a replay keyframe (`GT3R_SCRUB_STATE`). A run and its replay share
+  it, so the flashes fall on the same moments; drawn at the tick's interpolation (`frame_alpha`).
+- **Rain** (`race::Rain`, `RaceScreen::add_rain` from `collect_items`): every view but the mirrors
+  (the 1P view, the 2P halves, the menus' race behind them, photo mode, video export). The streaks
+  hold their places in a lattice repeating every 24 m across and 12 m up, so the camera moves
+  through them; each falls at 7.5–10 m/s. Each frame the lattice is wrapped around the camera,
+  streaks under 1 m in front of it or past 13 m are left out and those past 7.8 m fade. A streak is
+  a quad from its head to its tail along the fall less 0.6 of the camera's velocity (at most 40 m/s
+  of it; measured from the camera's last place, none across a cut), 0.045 s of that movement long
+  (0.35–2.2 m), about 1.5 pixels wide at its distance, clear at its tail and grey-blue at its head
+  (brighter in a flash). One `DrawItem::late` item: after the scene and the tyre smoke's pass, with
+  its depth.
+- **Lightning** (`race::LightningSchedule`): strikes from the course label's FNV-1a hash: the first
+  4–10 s into the run, then one every 8–22 s; each 0.55–1 bright, of 1–3 pulses (0.06–0.24 s
+  apart, each 3/4 of the last), a pulse rising in 20 ms and dying away with a 70 ms time constant.
+- **Overlay** (`race::add_weather_overlay`, first in `DrawOptions::overlay`, so the sun glare and
+  the lamp glows draw over it): a black layer at `darkness` (less 70% of it at a flash's peak),
+  then the flash added: pale blue-white, 0.65 of its brightness at the top of the picture, 0.22 at
+  the middle, 0.10 at the bottom. In both 2P halves; not in the mirror.
+- **Sound** (`race::WeatherSound`, `RaceScreen::update_weather_sound`): made in the game as
+  PS-ADPCM voices, nothing from a disc: a 2 s rain loop (band-limited noise, about 100 Hz to 3 kHz,
+  with short drop ticks) at half the rain's share while the race is not paused; a 5 s peal of
+  thunder (noise low-passed near 150 and 400 Hz, a short crack, swells over its first 2.5 s) for
+  each strike whose thunder time the clock passes, at 0.45 + 0.55 x its strength, its pitch
+  stepping through four values. A seek skips the thunder of the strikes it passes.
+
 ## Known gaps
 
 - The road sheen follows docs/formats/course.md "Lighting", GT3's clipping at the guard band
