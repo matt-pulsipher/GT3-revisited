@@ -261,6 +261,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     if (!white_ || !up.submit()) return false;
 
     set_texture_compression(options.texture_compression);
+    scenery_sort_ = options.scenery_sort.value_or(platform::is_mobile());
     LOG_INFO("3D renderer: %s%s, MSAA %dx, anisotropy %dx, depth format %d, render scale %.2f, block compression %s (%s)",
              gles_ ? "OpenGL ES" : "SDL_GPU ", gles_ ? "" : driver_name(), msaa(), anisotropy(), int(depth_format_),
              double(render_scale_), block_format_name(hw_compressed_format_), texture_compression() ? "on" : "off");

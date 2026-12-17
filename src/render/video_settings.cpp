@@ -21,6 +21,17 @@ CarReflections car_reflections_setting(const IniDocument& config) {
     return parse_car_reflections(config.get("video", "car_reflection_method").value_or("auto")).value_or(CarReflections::Automatic);
 }
 
+ScenerySort scenery_sort_setting(const IniDocument& config) {
+    const std::string w = to_lower(config.get("video", "scenery_sort").value_or("auto"));
+    return w == "on" ? ScenerySort::On : w == "off" ? ScenerySort::Off : ScenerySort::Automatic;
+}
+
+const char* scenery_sort_word(ScenerySort s) {
+    return s == ScenerySort::On ? "on" : s == ScenerySort::Off ? "off" : "auto";
+}
+
+bool scenery_sort_on(ScenerySort s, bool mobile) { return s == ScenerySort::Automatic ? mobile : s == ScenerySort::On; }
+
 bool texture_compression_setting(const IniDocument& config) {
     return to_lower(config.get("video", "texture_compression").value_or("off")) == "on";
 }
@@ -47,7 +58,7 @@ std::string describe_video_settings(const IniDocument& config, bool mobile) {
     char b[768];
     std::snprintf(b, sizeof b,
                   "fullscreen %s, vsync %s, limit_60fps %s, msaa %d, anisotropy %d, texture_compression %s, render_scale %s, dynamic_resolution %s, "
-                  "aspect %s, gamma %s, car_detail %s, generate_mod_lods %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, car_reflection_method %s, "
+                  "aspect %s, gamma %s, car_detail %s, generate_mod_lods %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, car_reflection_method %s, scenery_sort %s, "
                   "car_shadows %s, heat_haze %s, replay_vignette %s, replay_trail %s, depth_of_field %s, super_sampled_ps2 %s, "
                   "original_res %s, original_filter %s, gpu %s, gpu_debug %s",
                   on(mobile || low("fullscreen", "off") == "on"), on(raw("vsync", "1") != "0"), on(low("limit_60fps", "off") == "on"),
@@ -57,7 +68,7 @@ std::string describe_video_settings(const IniDocument& config, bool mobile) {
                   platform::aspect_value(platform::parse_aspect(low("aspect", "16:9"))), gamma_text,
                   car_detail_word(car_detail_setting(config, mobile)), on(generate_mod_lods_setting(config)), on(low("showroom_wheels", mobile ? "off" : "on") == "on"),
                   on(low("sharp_menu_models", "on") == "on"), on(raw("car_reflections", "on") != "off"),
-                  car_reflections_word(car_reflections_setting(config)),
+                  car_reflections_word(car_reflections_setting(config)), scenery_sort_word(scenery_sort_setting(config)),
                   on(raw("car_shadows", "on") != "off"), on(low("heat_haze", "off") == "on"), on(low("replay_vignette", "on") != "off"),
                   on(low("replay_trail", "on") != "off"),
                   dof == "off" || dof == "standard" ? dof.c_str() : "high", low("super_sampled_ps2", "off").c_str(),

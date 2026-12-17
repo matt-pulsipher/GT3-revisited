@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -168,6 +169,9 @@ struct GpuOptions {
     float render_scale = 1.0f; // 3D resolution relative to the display (0.5..4); the UI stays native
     int anisotropy = 4;        // anisotropic texture filtering: 1 (off), 2, 4, 8 or 16
     bool texture_compression = false; // GPU block-compress >= 512x512 static model textures ([video] texture_compression)
+    // Solid scenery drawn grouped by model, pipeline and texture ([video] scenery_sort, View3D::encode); unset: on for
+    // phones and tablets.
+    std::optional<bool> scenery_sort;
     bool gles = false;         // OpenGL ES first, SDL_GPU after ([video] gpu = gles; GT3R_GLES builds)
     bool angle = true;         // Windows: OpenGL ES through ANGLE when bundled (off: gpu = gles_driver)
     // VR builds (GT3R_XR): create the device through the headset's OpenXR runtime when there is
@@ -265,6 +269,10 @@ public:
     bool texture_compression_supported() const { return hw_compressed_format_ != BlockFormat::None; }
     bool texture_compression() const { return texture_compression_ && hw_compressed_format_ != BlockFormat::None; }
     void set_texture_compression(bool on);
+    // [video] scenery_sort: the color pass draws a run of solid scenery grouped (its surfaces without cutouts first,
+    // then by model, pipeline and texture) instead of in the model's order. Taken from the next frame.
+    bool scenery_sort() const { return scenery_sort_; }
+    void set_scenery_sort(bool on) { scenery_sort_ = on; }
     BlockFormat compressed_format() const { return texture_compression_ ? hw_compressed_format_ : BlockFormat::None; }
     SDL_GPUSampleCount sample_count() const { return samples_; }
     // The SPIN_COPIES shader variants were created (PipelineKey::spin_copy).
@@ -419,6 +427,7 @@ private:
     SDL_GPUTextureFormat accum_format_ = kColorFormat;
     BlockFormat hw_compressed_format_ = BlockFormat::None;
     bool texture_compression_ = false, compression_checked_ = false;
+    bool scenery_sort_ = false;
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
     bool msaa_supported(SDL_GPUSampleCount c) const; // both the color and the depth target
     std::unordered_map<u64, SDL_GPUGraphicsPipeline*> pipelines_;

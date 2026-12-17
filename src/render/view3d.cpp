@@ -1417,7 +1417,14 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     vertex(a0), vertex(a1), vertex(a2);
                     const u8 o0 = outside[a0], o1 = outside[a1], o2 = outside[a2];
                     if (((o0 | o1 | o2) & 0x40) == 0) continue; // (all inside the guard band: drawn whole)
-                    if ((o0 & o1 & o2 & 0x3F) != 0) continue;   // (all beyond one plane: not seen)
+                    if ((o0 & o1 & o2 & 0x3F) != 0) {           // (all beyond one plane: not seen)
+                        // Wholly past GT3's far plane, which the GPU's own far plane doesn't cut: the
+                        // main draw drops it, so the primitive is listed (and so keeps its discard,
+                        // View3D::encode's prim_no_clip). Nearer than GT3's near plane needs nothing:
+                        // the GPU's (0.1 m) leaves a band of about 3 cm in front of the camera.
+                        if ((o0 & o1 & o2 & 0x10) != 0) had_outside = true;
+                        continue;
+                    }
                     had_outside = true;
                     // Clipped in the order of their positions (clip_order), the same for every pass
                     // that lists this triangle; the stored order is a rotation of it (even) or not.
@@ -3362,11 +3369,12 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 auto& ordered = opaque_order_;
                 sorted.clear();
                 ordered.clear();
-                // Opaque state-sorting groups no_discard/pipeline/texture draws to cut mobile driver
-                // encode churn and preserve Adreno LRZ, while desktop keeps original draw order so
-                // distant depth ties stay bit-exact (and desktop RADV avoids sort bookkeeping cost).
-                // Depth-only passes (osp_pass_ == 1) write no color and are always order-independent.
-                const bool do_sort = (osp_pass_ == 1) || platform::is_mobile();
+                // Grouping the solid draws cuts the driver's work between draws and keeps a tiler's
+                // early depth test (Adreno's LRZ) working; the model's own order keeps distant
+                // surfaces at equal depth resolving as the game draws them. [video] scenery_sort
+                // chooses (GpuContext::scenery_sort; automatic: phones and tablets). Depth-only
+                // passes (osp_pass_ == 1) write no color, so their order never shows.
+                const bool do_sort = (osp_pass_ == 1) || ctx_.scenery_sort();
                 const GpuModel* models[8]{};
                 int nmodels = 0;
                 auto model_rank = [&](const GpuModel* m) -> u64 {

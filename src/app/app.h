@@ -18,6 +18,7 @@
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
+#include "render/video_settings.h"
 #include "vfs/vfs.h"
 #include "xr/xr_session.h"
 
@@ -152,6 +153,9 @@ public:
     // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
     bool texture_compression() const;
     void set_texture_compression(bool on);
+    // [video] scenery_sort = auto | on | off (render/video_settings.h): taken by the renderer at once.
+    render::ScenerySort scenery_sort() const;
+    void set_scenery_sort(render::ScenerySort s);
     // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
     bool generate_mod_lods() const;
     // How much detail the race view's picture may have; null in scripted runs, whose pictures must not depend on the time.
