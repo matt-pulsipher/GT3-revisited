@@ -42,7 +42,8 @@ void RaceScreen::start(App& app, const Replay* replay) {
     if (game::GtModeSession* gs = game::gt_mode_session()) imperial_ = gs->gt().data().units.mph;
     imperial_ = speed_unit().value_or(imperial_);
     env_cube_on_ = app.config().get("video", "car_reflections").value_or("on") != "off";
-    if (SDL_getenv("GT3R_NO_ENV")) env_cube_on_ = false;
+    const bool canonical_benchmark = benchmark_ && benchmark_->config().settings_profile == benchmark::SettingsProfile::Canonical;
+    if (SDL_getenv("GT3R_NO_ENV") && !canonical_benchmark) env_cube_on_ = false;
     shadows_on_ = app.config().get("video", "car_shadows").value_or("on") != "off";
     car_detail_ = app.car_detail();
     showroom_wheels_ = app.showroom_wheels();
@@ -74,7 +75,8 @@ void RaceScreen::start(App& app, const Replay* replay) {
     // upscaled with [video] original_filter = nearest (default) | bilinear.
     original_res_ = app.config().get("video", "original_res").value_or("off") == "on";
     original_nearest_ = app.config().get("video", "original_filter").value_or("nearest") != "bilinear";
-    if (const char* e = SDL_getenv("GT3R_ORIGINAL_RES")) original_res_ = std::string(e) != "0", original_nearest_ = std::string(e) != "bilinear";
+    if (const char* e = SDL_getenv("GT3R_ORIGINAL_RES"); e && !canonical_benchmark)
+        original_res_ = std::string(e) != "0", original_nearest_ = std::string(e) != "bilinear";
     // [race] views = all (default: bumper, bumper without mirror, chase, far chase) | gt3
     // (GT3's two: bumper and chase).
     {

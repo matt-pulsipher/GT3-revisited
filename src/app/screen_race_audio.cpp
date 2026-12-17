@@ -71,6 +71,16 @@ void RaceScreen::music_cues(App& app) {
         save = true;
     }
     if (std::optional<std::string> song = music_.take_song_change(); song && !demo_ && !attract_) {
+        if (benchmark_) {
+            std::string title, artist;
+            bool custom = song->rfind("yours:", 0) == 0;
+            if (std::optional<RaceMusic::SongInfo> info = music_.now_playing(app.audio())) {
+                title = info->title;
+                artist = info->artist;
+                custom = info->custom;
+            }
+            benchmark_->note_music_observed(*song, std::move(title), std::move(artist), custom);
+        }
         app.config().set("music", "race_song", *song);
         save = true;
     }

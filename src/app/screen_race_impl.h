@@ -241,12 +241,13 @@ float hud_top_speed_kmh(const CarSetup& c);
 class RaceScreen : public Screen {
 public:
     RaceScreen() : preset_(read_preset()) {}
-    explicit RaceScreen(MenuLaunch l);
+    explicit RaceScreen(MenuLaunch l, bool debug_preset = true);
     // Online battle (docs/dev/ONLINE.md): the session's race; leaving returns to the lobby.
     explicit RaceScreen(const OnlineLaunch& l);
     // Settings -> Cameras: the camera editor over the request's race (screen_race_camera_editor.cpp).
     RaceScreen(MenuLaunch l, CustomCamera edit, bool is_new);
     ~RaceScreen() override;
+    void set_benchmark(BenchmarkSession* b) { benchmark_ = b; }
 
     void update(App& app, double dt) override;
     void on_event(App& app, const SDL_Event& e) override;
@@ -935,6 +936,7 @@ private:
 
     DebugPreset preset_;
     MenuLaunch launch_;
+    BenchmarkSession* benchmark_ = nullptr;
     // The same car for the exact core (its equipment: the label with the parts and settings or tyres it came with), and
     // player 2's; unset: the car entry's label.
     std::optional<ExactCarSource> launch_source_, launch_source2_;

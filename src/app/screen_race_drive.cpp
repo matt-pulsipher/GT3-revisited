@@ -199,6 +199,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     if (online_) online_before_step(dt);
     vehicle_->set_pad(live_pad);
     vehicle_->step(in, dt);
+    if (benchmark_ && replaying_) benchmark_->note_sim_ticks(1);
     if (!replaying_) recorder_.set_driver_kind(vehicle_->driver_kind());
     // The car read the race pad itself (its record keeps the frame, which a replay plays): the replay's inputs, for its HUD,
     // are the ones whose frame (exact_inputs_frame) is the one it read (the handbrake and the back axis as on / off).
@@ -732,7 +733,7 @@ void RaceScreen::update_drive(App& app, double dt) {
     Uint64 h_t0 = SDL_GetTicksNS();
     for (int i = 0; i < n; ++i) {
         tick(app, pad), record_photo_history();
-        if (keyframes_.should_capture(replay_frame()) && scrub_possible() && !export_) capture_replay_keyframe();
+        if (keyframes_.should_capture(replay_frame()) && scrub_possible() && !export_ && !benchmark_) capture_replay_keyframe();
     }
     hitch::ticks = n, hitch::ticks_ms = double(SDL_GetTicksNS() - h_t0) / 1e6;
     hitch::smoke = int(smoke_.live()), hitch::x = render_state_.position.x, hitch::z = render_state_.position.z;
@@ -790,16 +791,24 @@ void RaceScreen::update_drive(App& app, double dt) {
     if (export_) {
     } else if (replaying_ && replay_to_menu_ && !paused_ && race::replay_over(race::PlayMode::Replay, player_.done())) {
         begin_exit_transition(ExitThen::Menu); // over the replay's last frame, then the quick menu
-    } else if (replaying_ && player_.done() && !paused_ && theater_) {
+    } else if (replaying_ && player_.done() && !paused_ && theater_ && !benchmark_) {
         leave(app); // the theater's replay ended: back to the theater
         return;
     } else if (replaying_ && player_.done() && !paused_) {
-        open_pause(app); // end of the replay: show the menu
-        toast("End of replay");
         const sim::Vec3& a = vehicle_->state().position;
         bool exact = a.x == replay_.final_position.x && a.y == replay_.final_position.y && a.z == replay_.final_position.z;
-        if (std::optional<bool> m = exact_field() ? exact_playback_matches(*exact_field()) : std::nullopt) exact = *m;
+        const std::optional<bool> m = exact_field() ? exact_playback_matches(*exact_field()) : std::nullopt;
+        if (benchmark_) exact = m.value_or(false);
+        else if (m) exact = *m;
         LOG_INFO("Replay: end, final %s the recording", exact ? "matches" : "DIFFERS FROM");
+        if (benchmark_) {
+            const std::optional<u64> end_hash = exact_field() ? exact_playback_end_hash(*exact_field()) : std::nullopt;
+            benchmark_->finish(m, exact_field() ? exact_playback_frame(*exact_field()) : player_.tick(), end_hash);
+            app.quit();
+            return;
+        }
+        open_pause(app); // end of the replay: show the menu
+        toast("End of replay");
     }
     render_state_ = interpolate(prev_, vehicle_->state(), step_.alpha());
     if (two_player_ && field_ && field_->has_second()) {

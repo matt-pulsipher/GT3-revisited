@@ -160,6 +160,15 @@ else()
     set_target_properties(gt3r PROPERTIES WIN32_EXECUTABLE TRUE)
   endif()
 endif()
+
+# gt3r_git.h (src/app/benchmark.cpp): this source tree's commit, refreshed on every build.
+find_package(Git QUIET)
+add_custom_target(gt3r_git_stamp
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/generated/gt3r_git.h
+          "-DGIT=${GIT_EXECUTABLE}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GitStamp.cmake
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/gt3r_git.h
+  COMMENT "Stamping the git commit" VERBATIM)
+add_dependencies(${GT3R_APP_TARGET} gt3r_git_stamp)
 target_link_libraries(${GT3R_APP_TARGET} PRIVATE gt3r_engine)
 
 # Windows: ANGLE (OpenGL ES on Direct3D 11) for the OpenGL ES renderer, copied next to gt3r.exe

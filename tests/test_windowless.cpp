@@ -52,6 +52,7 @@ TEST(windowless_command_line_before_environment) {
     const Args shot = {"game.iso", "--shot", "out.png"};
     const Args plain = {"game.iso"};
     CHECK(windowless_run(shot, env_of({})));
+    CHECK(windowless_run({"game.iso", "--benchmark", "run.gt3replay"}, env_of({})));
     CHECK(!windowless_run(plain, env_of({})));
     // --visible / --headless, the last one given
     CHECK(!windowless_run({"game.iso", "--shot", "out.png", "--visible"}, env_of({})));
