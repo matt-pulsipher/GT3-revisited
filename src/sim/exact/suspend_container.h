@@ -18,6 +18,8 @@ constexpr u64 kMaxContainerBytes = 256ull << 20;
 constexpr u64 kMaxLargeChunkBytes = 64ull << 20;
 constexpr u64 kMaxSmallChunkBytes = 1ull << 20;
 constexpr u32 kContainerVersion = 1;
+
+enum class Compression : u16 { None = 0, Zlib = 1, Zstd = 2 };
 constexpr size_t kHeaderFixedBytes = 40;
 constexpr size_t kDirectoryEntryBytes = 48;
 constexpr size_t kTrailerBytes = 16;
@@ -41,6 +43,7 @@ struct ReadChunk {
     u16 version = 0;
     bool mandatory = false;
     bool compressed = false;
+    u16 compression = 0;
     u64 payload_offset = 0;
     u64 stored_bytes = 0;
     u32 crc = 0;
@@ -60,6 +63,7 @@ struct DirectoryEntry {
     u16 version = 0;
     bool mandatory = false;
     bool compressed = false;
+    u16 compression = 0;
     u64 payload_offset = 0;
     u64 stored_bytes = 0;
     u64 decoded_bytes = 0;
@@ -70,9 +74,10 @@ struct DirectoryEntry {
 u32 crc32_ieee(ByteSpan bytes);
 
 // Serializes chunks contiguously in the order given. Throws FormatError for structural cap violations.
-// The wire format records only zlib-wrapped deflate, not the effort level: writers choose the level
-// (1 fastest .. 9 smallest) per checkpoint, readers are level-agnostic.
-Bytes write_container(std::span<const WriteChunk> chunks, int compression_level = 6);
+// The wire format records the frame codec but not the effort level: writers choose the codec and
+// level per checkpoint, readers are level-agnostic. Compression::Zlib is zlib-wrapped deflate.
+Bytes write_container(std::span<const WriteChunk> chunks, int compression_level = 6,
+                      Compression compression = Compression::Zlib);
 
 // Validates the fixed container structure and directory rows without decoding chunk payloads. This is a metadata
 // inspection primitive only; it does not prove payload integrity. Throws FormatError on malformed structure.

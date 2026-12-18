@@ -1,5 +1,6 @@
 #include "app/suspend_ux.h"
 
+#include "formats/text/charset.h"
 #include "game/data/car_database.h"
 #include "gt3r_git.h"
 #include "gt3r_version.h"
@@ -10,6 +11,10 @@
 #include <ctime>
 
 namespace gt3r::suspend_ux {
+
+std::string suspend_display_text(std::string_view game_text, const text::JisTable* jis) {
+    return text::game_text_to_utf8(game_text, jis);
+}
 
 std::array<u8, 32> sha256_array(const std::string& hex) {
     std::array<u8, 32> out{};
@@ -60,28 +65,6 @@ sim::exact::suspend::Identity identity(App& app, const sim::exact::ProgramData& 
     return id;
 }
 
-std::string time_text_u64(u64 ms) {
-    const u64 minutes = ms / 60000, seconds = (ms / 1000) % 60, milli = ms % 1000;
-    char b[48];
-    std::snprintf(b, sizeof b, "%llu:%02llu.%03llu", (unsigned long long)minutes, (unsigned long long)seconds,
-                  (unsigned long long)milli);
-    return b;
-}
-
-std::string clock_text_u64(u64 unix_seconds) {
-    std::time_t t = std::time_t(unix_seconds);
-    std::tm tm{};
-#ifdef SDL_PLATFORM_WINDOWS
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
-    char b[40];
-    std::snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
-                  tm.tm_min);
-    return b;
-}
-
 bool valid_launch_context(const data::CarDatabase& db, const race::suspend::RestoredCheckpoint& checkpoint, std::string* error) {
     const std::string& label = checkpoint.context.event_label;
     if (label.empty()) {
@@ -113,17 +96,6 @@ bool valid_launch_context(const data::CarDatabase& db, const race::suspend::Rest
     return true;
 }
 
-std::string card_help(const race::suspend::xs::Context& context, const race::suspend::xs::ResumeMetadata& meta,
-                      bool backup) {
-    const std::string course = !meta.course_display_label.empty() ? meta.course_display_label : context.course_label;
-    const std::string car = !meta.player_car_display_label.empty() ? meta.player_car_display_label : context.player_car_label;
-    std::string out = course;
-    if (!car.empty()) out += " — " + car;
-    out += " — " + time_text_u64(meta.race_elapsed_ms) + " (" + std::to_string(context.checkpoint_tick) + " ticks)";
-    if (meta.origin == 1) out += " — manual";
-    else if (meta.origin == 2) out += " — background";
-    if (backup) out += " — backup";
-    return out;
-}
+
 
 } // namespace gt3r::suspend_ux

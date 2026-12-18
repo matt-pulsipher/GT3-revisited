@@ -50,7 +50,7 @@ file(GLOB_RECURSE GT3R_ENGINE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/
 list(FILTER GT3R_ENGINE_SOURCES EXCLUDE REGEX "/src/app/")
 add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES})
 target_include_directories(gt3r_engine PUBLIC src)
-target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB chdr-static)
+target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB libzstd_static chdr-static)
 if(GT3R_LIBTOOL_QUIET)
   set_target_properties(gt3r_engine PROPERTIES STATIC_LIBRARY_OPTIONS ${GT3R_LIBTOOL_QUIET})
 endif()
@@ -253,7 +253,8 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
   # (tests/test_replay_scrub.cpp); the video export (tests/test_video_export.cpp).
   target_sources(gt3r_tests PRIVATE src/app/ui.cpp src/app/ui_font.cpp src/app/button_prompts.cpp src/app/menu_widgets.cpp
                  src/app/online_lobby.cpp src/app/text_keyboard.cpp src/app/screen_touch_overlay.cpp
-                 src/app/replay_timeline.cpp src/app/replay_scrubber.cpp src/app/video_export.cpp)
+                 src/app/replay_timeline.cpp src/app/replay_scrubber.cpp src/app/video_export.cpp src/app/suspend_probe.cpp
+                 src/app/suspend_ux.cpp)
   target_link_libraries(gt3r_tests PRIVATE gt3r_ui_fonts)
   target_include_directories(gt3r_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
   # Disc tests that load files from the source tree (examples/mods/...).

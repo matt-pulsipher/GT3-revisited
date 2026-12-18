@@ -1,5 +1,7 @@
 #include "race/suspend_checkpoint.h"
 
+#include "game/data/car_database.h"
+
 #include "race/suspend_paint.h"
 #include "sim/course_collision.h"
 
@@ -220,7 +222,12 @@ Bytes write_checkpoint(const ex::ExactRace& race, const ex::RaceRecord& record, 
         need(meta.paint->entries.size() == record.entries.size(), "checkpoint paint count does not match canonical entries");
         chunks.push_back({ex::suspend::tag("GPNT"),1,false,false,xs::encode_paint_metadata(*meta.paint)});
     }
-    return ex::suspend::write_container(chunks, meta.compression_level);
+    if (meta.launch) {
+        // GLCH is mandatory by design: a reader that does not understand career context must reject the
+        // checkpoint rather than silently resume it as a contextless arcade run.
+        chunks.push_back({ex::suspend::tag("GLCH"),1,true,false,xs::encode_launch_metadata(*meta.launch)});
+    }
+    return ex::suspend::write_container(chunks, meta.compression_level, meta.compression_codec);
 }
 
 RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
@@ -231,7 +238,7 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     for (const auto& chunk : box.chunks) {
         const bool known = chunk.type == ex::suspend::tag("GTID") || chunk.type == ex::suspend::tag("GCTX") ||
                            chunk.type == ex::suspend::tag("GRCP") || chunk.type == ex::suspend::tag("GSNP") ||
-                           chunk.type == ex::suspend::tag("GRTX") || chunk.type == ex::suspend::tag("GTHU") ||
+                           chunk.type == ex::suspend::tag("GRTX") || chunk.type == ex::suspend::tag("GLCH") || chunk.type == ex::suspend::tag("GTHU") ||
                            chunk.type == ex::suspend::tag("GPNT");
         if (chunk.mandatory) need(known, "unknown mandatory checkpoint chunk");
         if (known && chunk.type != ex::suspend::tag("GTHU")) need(chunk.version == 1, "unsupported checkpoint chunk schema");
@@ -246,6 +253,7 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     out.identity = xs::parse_identity(gtid.payload);
     out.context = xs::parse_context(gctx.payload);
     out.paint = parse_paint_chunk(box, out.context.car_count);
+    if (const xs::ReadChunk* glch = box.find(xs::tag("GLCH"))) out.launch = xs::parse_launch_metadata(glch->payload);
     out.resume = xs::parse_resume_metadata(grtx.payload);
     out.record = ex::RaceRecord::parse(grcp.payload);
     out.snapshot = ex::parse_exact_snapshot(gsnp.payload);
@@ -276,6 +284,35 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     need(out.context.player_entry_index < out.record.entries.size() && out.record.entries[out.context.player_entry_index].player,
          "checkpoint player entry index disagrees with canonical entries");
     need(out.context.laps == out.record.laps, "GCTX/GRCP laps disagreement");
+    if (out.launch) {
+        need((out.launch->phase == 1) == (out.record.kind == sim::exact::Conductor::FreePractice),
+             "GLCH free-practice phase disagrees with exact conductor");
+        need(out.launch->course == out.context.course_label || out.launch->course.empty(), "GLCH/GCTX course disagreement");
+        // Event facts are exact duplicates for event-bound career launches. GT free run is course-bound:
+        // its menu request carries a race-code shell even though the exact race has no event record.
+        if (out.launch->mode != "go_free_run") {
+            need(out.launch->event == out.context.event_label || out.launch->event.empty(), "GLCH/GCTX event disagreement");
+            need(out.launch->race_code == out.context.event_label || out.launch->race_code.empty(), "GLCH/GCTX race-code disagreement");
+        }
+        if (!out.launch->opponents.empty() &&
+            (out.record.kind == sim::exact::Conductor::SinglePlayer || out.record.kind == sim::exact::Conductor::FreePractice)) {
+            std::vector<std::string> canonical;
+            for (size_t i = 0; i < out.record.entries.size(); ++i) {
+                if (i == out.context.player_entry_index) continue;
+                canonical.push_back(env.db && i < out.record.entries.size() ? env.db->label(out.record.entries[i].eq.car) : std::string());
+            }
+            std::vector<std::string> launch_opponents;
+            for (const std::string& label : out.launch->opponents) {
+                const std::string base = env.db ? exact_base_car(*env.db, label) : std::string();
+                launch_opponents.push_back(!base.empty() ? base : label);
+            }
+            std::sort(launch_opponents.begin(), launch_opponents.end());
+            std::sort(canonical.begin(), canonical.end());
+            need(launch_opponents == canonical, "GLCH/GRCP opponent-set disagreement");
+        }
+        need(out.launch->car == out.context.player_car_label || out.launch->car.empty(), "GLCH/GCTX player-car disagreement");
+        need(out.launch->laps == 0 || out.launch->laps == out.context.laps, "GLCH/GCTX laps disagreement");
+    }
     need(out.context.feature_flags == out.snapshot.feature_flags, "GCTX/GSNP feature disagreement");
     need((out.context.feature_flags & xs::kFeatureLaterBuild) == 0, "later-build checkpoint state is outside GT3 v1 suspend scope");
     need(out.context.course_content_fingerprint == env.course->file_hash, "checkpoint course content differs");

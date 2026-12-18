@@ -6,6 +6,7 @@
 #include "app/suspend_ux.h"
 #include "race/suspend_modes.h"
 #include "race/suspend_paint.h"
+#include "race/suspend_gt_mode.h"
 #include "race/suspend_store.h"
 
 #include <chrono>
@@ -24,9 +25,20 @@ bool RaceScreen::suspend_capture_eligible() const {
         return false;
     const race::suspend::UiKind launch_kind = race::suspend::ui_kind_for_launch_mode(launch_.request.mode);
     if (!race::suspend::supported_ui_kind(launch_kind)) return false;
+    // Career machine tests remain excluded: C4's machine-test support is the self-contained
+    // Quick Race practice shape only.
+    if (launch_.request.mode == "go_machine_test" && !launch_.request.practice) return false;
     const RaceField* f = exact_field();
     const sim::exact::ExactRace* er = f ? race::exact_race_of(*f) : nullptr;
-    return er && race::suspend::ui_kind_for_conductor(er->kind()) == launch_kind && race::exact_suspendable(*f);
+    if (!er || !race::exact_suspendable(*f)) return false;
+    const race::suspend::UiKind conductor_kind = race::suspend::ui_kind_for_conductor(er->kind());
+    using UiKind = race::suspend::UiKind;
+    switch (launch_kind) {
+    case UiKind::GtRace: return conductor_kind == UiKind::SingleRace || conductor_kind == UiKind::GtRace;
+    case UiKind::GtFreeRun: return conductor_kind == UiKind::FreeRun;
+    case UiKind::License: return conductor_kind == UiKind::License;
+    default: return conductor_kind == launch_kind;
+    }
 }
 
 RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u8 creation_reason) {
@@ -60,12 +72,15 @@ RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u
     meta.course_content_fingerprint = er->course().file_hash;
     meta.creation_reason = creation_reason;
     meta.generation = *generation;
-    meta.compression_level = creation_reason == 2 ? suspend_ux::background_compression_level() : 6;
+    meta.compression_codec = creation_reason == 2 ? suspend_ux::background_compression_codec() : suspend_ux::manual_compression_codec();
+    meta.compression_level = creation_reason == 2 ? suspend_ux::background_compression_level() : suspend_ux::manual_compression_level();
     meta.resume.display_title = race::suspend::ui_kind_name(race::suspend::ui_kind_for_launch_mode(launch_.request.mode));
-    meta.resume.course_display_label = !course_name_.empty()                        ? course_name_
-                                       : size_t(course_sel_) < courses_.size()     ? courses_[size_t(course_sel_)].name
-                                                                                    : std::string();
-    meta.resume.player_car_display_label = car_.name.empty() ? car_.label : car_.name;
+    const text::JisTable* jis = hud_.fonts().jis();
+    const std::string course_game_text = !course_name_.empty()                    ? course_name_
+                                         : size_t(course_sel_) < courses_.size() ? courses_[size_t(course_sel_)].name
+                                                                                 : std::string();
+    meta.resume.course_display_label = suspend_ux::suspend_display_text(course_game_text, jis);
+    meta.resume.player_car_display_label = suspend_ux::suspend_display_text(car_.name.empty() ? car_.label : car_.name, jis);
     meta.resume.race_elapsed_ms = u64(std::max(0.0, race_time_) * 1000.0 + 0.5);
     meta.resume.origin = creation_reason;
     meta.resume.camera_view = u8(camera_.mode());
@@ -73,6 +88,36 @@ RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u
     meta.paint.emplace();
     meta.paint->entries = race::suspend::make_paint_rows(db_, colors_, *rec, meta.player_entry_index, preset_.paint,
                                                          visible_paints_);
+    const bool gt_launch = launch_.request.mode == "go_race" || launch_.request.mode == "go_free_run" ||
+                           launch_.request.mode == "go_license";
+    const bool career = gt_launch && !launch_.request.practice;
+    // Quick Race license practice is self-contained and omits GLCH by schema. Since career license
+    // captures always carry GLCH, the cold-resume fallback can safely treat every GLCH-less license
+    // checkpoint as practice and restore that bit without ambiguity.
+    if (career) {
+        race::suspend::ShellState shell;
+        shell.pre_race_free_practice = free_run_;
+        shell.practice_best = practice_best_;
+        shell.practice_entry_best = practice_entry_best_;
+        shell.practice_grid = practice_grid_;
+        if (best_license_) {
+            shell.license_best_valid = true;
+            shell.license_best_medal = int(best_license_->medal);
+            shell.license_best_time = best_license_->time;
+        }
+        shell.shuffle_grid_seed = shuffle_grid_seed_;
+        shell.run_recorded = run_recorded_;
+        shell.any_run_recorded = any_run_recorded_;
+        meta.launch = race::suspend::launch_metadata_from_request(launch_.request, shell);
+        if (career) {
+            std::string career_error;
+            if (!race::suspend::fill_career_capture(*meta.launch, launch_.request, &career_error)) {
+                LOG_INFO("Suspend: career capture ineligible: %s", career_error.c_str());
+                meta.launch.reset();
+                return out;
+            }
+        }
+    }
     try {
         const auto t0 = std::chrono::steady_clock::now();
         const Bytes bytes = race::suspend::write_checkpoint(*er, *rec, meta);

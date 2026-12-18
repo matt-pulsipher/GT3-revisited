@@ -49,6 +49,7 @@ struct CheckpointProbe {
     std::optional<xs::Context> context;
     std::optional<xs::Identity> identity;
     std::optional<xs::ResumeMetadata> resume;
+    std::optional<xs::LaunchMetadata> launch;
     std::string error;
 };
 

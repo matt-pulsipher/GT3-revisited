@@ -7,16 +7,19 @@
 #include "app/screen_registry.h"
 #include "app/updates.h"
 #include "app/screen_race.h"
+#include "app/screen_gt3menu.h"
 #include "app/suspend_ux.h"
 #include "race/exact_setup.h"
 #include "race/suspend_modes.h"
 #include "race/suspend_store.h"
+#include "race/suspend_gt_mode.h"
 #include "game/data/car_database.h"
 
 #include "base/file.h"
 #include "base/log.h"
 #include "game/gt_save.h"
 #include "menu/flow/game_hooks.h"
+#include "menu/flow/menu_set.h"
 #include "gt3r_version.h"
 #include "platform/recent_discs.h"
 
@@ -506,18 +509,8 @@ private:
         resume_scanned_ = true, resume_main_exists_ = em, resume_backup_exists_ = eb, resume_main_mtime_ = mm,
         resume_backup_mtime_ = mb;
         std::erase_if(items_, [](const Item& it) { return it.kind == Item::Resume; });
-        race::suspend::CheckpointStore store(paths);
-        race::suspend::SlotScan scan = store.scan();
-        const std::optional<race::suspend::SlotSource> best = scan.best();
-        if (!best) return;
-        const race::suspend::CheckpointProbe& p = *best == race::suspend::SlotSource::Main ? scan.main : scan.backup;
-        if (!p.context) return;
-        race::suspend::xs::ResumeMetadata meta;
-        if (p.resume) meta = *p.resume;
-        if (meta.race_elapsed_ms == 0) meta.race_elapsed_ms = p.context->race_clock / 3;
-        std::string help = suspend_ux::card_help(*p.context, meta, *best == race::suspend::SlotSource::Backup);
-        if (p.identity && p.identity->created_unix_seconds) help += " — " + suspend_ux::clock_text_u64(p.identity->created_unix_seconds);
-        items_.insert(items_.begin(), {"Resume suspended race", help, Item::Resume});
+        if (const std::optional<suspend_ux::CheckpointCard> card = suspend_ux::probe_suspend_card(game::user_data_dir()))
+            items_.insert(items_.begin(), {"Resume suspended race", card->help, Item::Resume});
     }
 
     void open_resume(App& app) {
@@ -559,15 +552,54 @@ private:
                 return;
             }
             menu::flow::GameRequest rq;
-            rq.kind = menu::flow::GameRequest::Kind::StartRace;
-            rq.mode = race::suspend::ui_kind_launch_mode(kind);
-            rq.course = box.context.course_label;
-            rq.car = box.context.player_car_label;
-            rq.race_code = box.context.event_label;
-            rq.event = box.context.event_label;
-            rq.laps = int(box.context.laps);
+            if (box.launch) {
+                rq = race::suspend::request_from_launch_metadata(*box.launch);
+                const race::suspend::UiKind launch_kind = race::suspend::ui_kind_for_launch_mode(rq.mode);
+                using UiKind = race::suspend::UiKind;
+                const bool conductor_ok =
+                    (launch_kind == UiKind::GtRace && (kind == UiKind::SingleRace || kind == UiKind::GtRace)) ||
+                    (launch_kind == UiKind::GtFreeRun && kind == UiKind::FreeRun) ||
+                    (launch_kind == UiKind::License && kind == UiKind::License);
+                if (!conductor_ok) throw FormatError("checkpoint launch shell does not match its exact race conductor");
+                if (!box.launch->practice) {
+                    // Prove the menu return target before any career state is installed. A GLCH whose
+                    // shell page cannot be reconstructed must fail as a whole, not leave a mutated session.
+                    const std::string return_set = box.launch->resume_set.empty() ? "gt_mode" : box.launch->resume_set;
+                    const std::string return_page = box.launch->resume_page.empty() ? "root" : box.launch->resume_page;
+                    menu::flow::MenuSet return_menu(menu::flow::vfs_reader(*app.vfs()), return_set, app.language());
+                    const menu::flow::MenuSet::PageRef return_ref = return_menu.page(return_page);
+                    if (!return_ref || !return_ref.flow)
+                        throw FormatError("checkpoint menu return page cannot be reconstructed");
+                    if (box.launch->resume_focus >= int(return_ref.flow->items.size()))
+                        throw FormatError("checkpoint menu return focus is out of range");
+                    std::string career_error;
+                    if (!race::suspend::restore_career(*box.launch, menu::flow::vfs_reader(*app.vfs()), &career_error)) {
+                        LOG_INFO("Suspend resume: career validation rejected the checkpoint: %s", career_error.c_str());
+                        resume_error_ = "The GT Mode career has changed since this race was suspended.";
+                        return;
+                    }
+                }
+            } else {
+                rq.kind = menu::flow::GameRequest::Kind::StartRace;
+                rq.mode = race::suspend::ui_kind_launch_mode(kind);
+                rq.course = box.context.course_label;
+                rq.car = box.context.player_car_label;
+                rq.race_code = box.context.event_label;
+                rq.event = box.context.event_label;
+                rq.laps = int(box.context.laps);
+                if (kind == race::suspend::UiKind::License) rq.practice = true; // career licenses always carry GLCH
+            }
+            SuspendedMenuArm arm;
+            const bool career = box.launch.has_value() && !box.launch->practice;
+            if (career) {
+                arm.request = rq;
+                arm.set = box.launch->resume_set.empty() ? "gt_mode" : box.launch->resume_set;
+                arm.page = box.launch->resume_page.empty() ? "root" : box.launch->resume_page;
+                arm.focus = box.launch->resume_focus;
+            }
             std::unique_ptr<Screen> screen = make_suspended_race_screen(rq, std::move(box));
             resume_scanned_ = false;
+            if (career) app.push(make_suspended_gt3menu_screen(std::move(arm)));
             app.push(std::move(screen));
         } catch (const std::exception& e) {
             const race::suspend::RestoreErrorCategory cat = race::suspend::restore_error_category(e.what());

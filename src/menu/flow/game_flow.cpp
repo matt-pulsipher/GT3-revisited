@@ -461,6 +461,15 @@ void GameFlow::run_attract_step() {
     request_race(std::move(m));
 }
 
+void GameFlow::arm_suspended_game(std::string set, std::string page, int focus) {
+    waiting_game_ = true;
+    resume_set_ = std::move(set);
+    resume_page_ = std::move(page);
+    resume_focus_ = focus;
+    ctl_.reset();
+    control_.clear();
+}
+
 void GameFlow::game_finished() {
     if (!waiting_game_) return;
     waiting_game_ = false;
@@ -1044,6 +1053,9 @@ void GameFlow::handle_gt(const MenuEvent& e) {
                     resume_set_ = "gt_mode";
                     resume_page_ = "map";
                     resume_focus_ = -1;
+                    r->menu_return_set = resume_set_;
+                    r->menu_return_page = resume_page_;
+                    r->menu_return_focus = resume_focus_;
                     request_race(std::move(*r));
                 }
         } else if (a == "go_save_game_menu" || a == "go_load_game_menu") {
@@ -1084,6 +1096,9 @@ void GameFlow::handle_gt(const MenuEvent& e) {
             }
             resume_focus_ = preview && ctl_ ? ctl_->focus() : -1;
             if (const GtModeHooks& h = gt_mode_hooks(); h.prepare_request) h.prepare_request(r);
+            r.menu_return_set = resume_set_;
+            r.menu_return_page = resume_page_;
+            r.menu_return_focus = resume_focus_;
             request_race(std::move(r));
         } else if (a == "go_replay_theater") {
             title_focus_ = title_focus_after(a);

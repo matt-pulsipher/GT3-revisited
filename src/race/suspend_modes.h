@@ -9,7 +9,7 @@
 
 namespace gt3r::race::suspend {
 
-enum class UiKind { Unsupported, SingleRace, TimeTrial, FreeRun, MachineTest };
+enum class UiKind { Unsupported, SingleRace, TimeTrial, FreeRun, MachineTest, GtRace, GtFreeRun, License };
 
 UiKind ui_kind_for_launch_mode(const std::string& mode);
 UiKind ui_kind_for_conductor(sim::exact::Conductor kind);

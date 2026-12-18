@@ -9,6 +9,7 @@
 #include "sim/exact/exact_snapshot.h"
 #include "sim/exact/race_record.h"
 #include "sim/exact/suspend_chunks.h"
+#include "sim/exact/suspend_container.h"
 
 #include <memory>
 #include <optional>
@@ -26,13 +27,17 @@ struct WriteMetadata {
     u64 course_content_fingerprint = 0;
     u8 creation_reason = 3; // 1 manual, 2 mobile background, 3 diagnostic/test
     u64 generation = 0;
-    // zlib effort for the compressed chunks (1 fastest .. 9 smallest). Not part of the wire format:
-    // the container records only zlib-wrapped deflate, so mobile background captures may trade ratio
-    // for time inside the lifecycle window while every reader stays level-agnostic.
+    // Compressed chunks' frame codec and effort. Neither is semantic restore state: the container
+    // records the codec but never the level, so mobile background captures may trade ratio for time
+    // inside the lifecycle window while every reader stays level-agnostic.
+    xs::Compression compression_codec = xs::Compression::Zlib;
     int compression_level = 6;
     xs::ResumeMetadata resume;
     // Optional GPNT presentation rows in canonical entry order. Absence writes an old-compatible v1 checkpoint.
     std::optional<xs::PaintMetadata> paint;
+    // Mandatory GLCH launch/career shell for career-bearing GT Mode checkpoints. Absent for the
+    // self-contained arcade/practice shapes.
+    std::optional<xs::LaunchMetadata> launch;
 };
 
 // Writes a checkpoint for `race` at a completed-tick boundary. `record` must be the canonical prefix through exactly
@@ -55,6 +60,7 @@ struct RestoredCheckpoint {
     xs::Context context;
     xs::ResumeMetadata resume;
     std::optional<xs::PaintMetadata> paint;
+    std::optional<xs::LaunchMetadata> launch;
     sim::exact::RaceRecord record;
     sim::exact::ExactSnapshotPackage snapshot;
     std::unique_ptr<sim::exact::ExactRace> race;

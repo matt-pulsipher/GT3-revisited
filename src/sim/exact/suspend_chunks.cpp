@@ -324,4 +324,209 @@ PaintMetadata parse_paint_metadata(ByteSpan bytes) {
     return v;
 }
 
+
+namespace {
+
+void write_strings(Writer& w, const std::vector<std::string>& v, size_t maximum, size_t line_max = kMaxStringBytes) {
+    if (v.size() > maximum) throw FormatError("too many GLCH rows");
+    w.u32v(u32(v.size()));
+    for (const std::string& x : v) w.str32(x, line_max);
+}
+
+std::vector<std::string> read_strings(Reader& r, size_t maximum, const char* what, size_t line_max = kMaxStringBytes) {
+    const u32 count = r.u32v();
+    need(count <= maximum, (std::string("too many GLCH rows: ") + what).c_str());
+    std::vector<std::string> out;
+    out.reserve(count);
+    for (u32 k = 0; k < count; ++k) out.push_back(r.str32(line_max));
+    return out;
+}
+
+void write_s32s(Writer& w, const std::vector<s32>& v, size_t maximum) {
+    if (v.size() > maximum) throw FormatError("too many GLCH integer rows");
+    w.u32v(u32(v.size()));
+    for (s32 x : v) w.s32v(x);
+}
+
+std::vector<s32> read_s32s(Reader& r, size_t maximum, const char* what) {
+    const u32 count = r.u32v();
+    need(count <= maximum, (std::string("too many GLCH integer rows: ") + what).c_str());
+    std::vector<s32> out;
+    out.reserve(count);
+    for (u32 k = 0; k < count; ++k) out.push_back(r.s32v());
+    return out;
+}
+
+void write_u32s(Writer& w, const std::vector<u32>& v, size_t maximum) {
+    if (v.size() > maximum) throw FormatError("too many GLCH integer rows");
+    w.u32v(u32(v.size()));
+    for (u32 x : v) w.u32v(x);
+}
+
+std::vector<u32> read_u32s(Reader& r, size_t maximum, const char* what) {
+    const u32 count = r.u32v();
+    need(count <= maximum, (std::string("too many GLCH integer rows: ") + what).c_str());
+    std::vector<u32> out;
+    out.reserve(count);
+    for (u32 k = 0; k < count; ++k) out.push_back(r.u32v());
+    return out;
+}
+
+u8 launch_bool(u32 v, const char* what) {
+    if (v > 1) throw FormatError(std::string("invalid GLCH boolean: ") + what);
+    return u8(v);
+}
+
+} // namespace
+
+Bytes encode_launch_metadata(const LaunchMetadata& v) {
+    Writer w;
+    w.str32(v.mode, 64);
+    w.str32(v.race_code, 128);
+    w.str32(v.event, 128);
+    w.str32(v.course, 128);
+    w.str32(v.car, 256);
+    w.str32(v.page, 256);
+    w.str32(v.resume_set, 64);
+    w.str32(v.resume_page, 256);
+    w.s32v(v.resume_focus);
+    w.u8v(launch_bool(v.practice, "practice"));
+    if (v.phase > 1) throw FormatError("invalid GLCH phase");
+    w.u8v(v.phase);
+    w.u16v(0);
+    w.s32v(v.difficulty), w.s32v(v.time_limit_s), w.s32v(v.transmission), w.s32v(v.tire_mode), w.s32v(v.assist);
+    w.u8v(launch_bool(v.lead_car, "lead car"));
+    w.u8v(launch_bool(v.racing_gearbox, "racing gearbox"));
+    w.u8v(launch_bool(v.car_condition, "car condition"));
+    w.u8v(0);
+    w.u32v(v.car_odometer), w.u32v(v.car_wear_bits), w.u32v(v.car_oil_bits);
+    w.s32v(v.garage_car);
+    w.u8v(launch_bool(v.car_parts_present, "car parts present"));
+    for (u64 x : v.car_parts) w.u64v(x);
+    w.u8v(launch_bool(v.car_settings_present, "car settings present"));
+    write_s32s(w, v.car_settings, 128);
+    w.str32(v.car_model, 128), w.str32(v.car_wheel, 256);
+    w.s32v(v.car_color);
+    write_strings(w, v.opponents, kMaxLaunchRows, 256);
+    write_s32s(w, v.opponent_paints, kMaxLaunchRows);
+    write_strings(w, v.opponent_skills, kMaxLaunchRows, 128);
+    w.u8v(launch_bool(v.no_rubber_band, "no rubber band"));
+    w.u8v(launch_bool(v.grid_by_power, "grid by power"));
+    w.u8v(launch_bool(v.listed_grid, "listed grid"));
+    w.u8v(launch_bool(v.big_field, "big field"));
+    w.s32v(v.laps), w.s32v(v.player_slot);
+    w.s32v(v.expert_laps_x), w.s32v(v.expert_wear_x), w.s32v(v.expert_opponents);
+    w.u8v(launch_bool(v.expert_catch_up, "expert catch up"));
+    w.u8v(launch_bool(v.expert_shuffle_grid, "expert shuffle grid"));
+    w.u16v(0);
+    w.s32v(v.champ_round), w.s32v(v.champ_rounds);
+    w.u8v(launch_bool(v.champ_last, "championship last"));
+    w.u8v(0), w.u16v(0);
+    write_s32s(w, v.champ_points, kMaxLaunchRows + 1);
+    write_s32s(w, v.champ_table, kMaxLaunchRows);
+    w.u8v(launch_bool(v.base_save_existed, "base save existed"));
+    for (unsigned k = 0; k < 7; ++k) w.u8v(0);
+    w.bytes(ByteSpan(v.base_save_state_sha256.data(), 32));
+    w.bytes(ByteSpan(v.capture_live_state_sha256.data(), 32));
+    write_strings(w, v.career_delta_lines, kMaxCareerDeltaLines, 8192);
+    write_u32s(w, v.practice_best, kMaxLaunchRows);
+    write_s32s(w, v.practice_grid, kMaxLaunchRows);
+    write_u32s(w, v.practice_entry_best, kMaxLaunchRows);
+    w.u8v(launch_bool(v.license_best_valid, "license best valid"));
+    w.s32v(v.license_best_medal);
+    w.u64v(v.license_best_time_bits);
+    w.u8v(launch_bool(v.shuffle_grid_seed_valid, "shuffle seed valid"));
+    w.u32v(v.shuffle_grid_seed);
+    w.u8v(launch_bool(v.run_recorded, "run recorded"));
+    w.u8v(launch_bool(v.any_run_recorded, "any run recorded"));
+    w.u16v(0), w.u32v(0);
+    return w.finish();
+}
+
+LaunchMetadata parse_launch_metadata(ByteSpan bytes) {
+    Reader r(bytes);
+    LaunchMetadata v;
+    v.mode = r.str32(64), v.race_code = r.str32(128), v.event = r.str32(128), v.course = r.str32(128);
+    v.car = r.str32(256), v.page = r.str32(256), v.resume_set = r.str32(64), v.resume_page = r.str32(256);
+    v.resume_focus = r.s32v();
+    v.practice = boolean(r, "GLCH practice");
+    v.phase = r.u8v();
+    need(v.phase <= 1, "invalid GLCH phase");
+    need(r.u16v() == 0, "GLCH reserved bytes nonzero");
+    v.difficulty = r.s32v(), v.time_limit_s = r.s32v(), v.transmission = r.s32v(), v.tire_mode = r.s32v(), v.assist = r.s32v();
+    v.lead_car = boolean(r, "GLCH lead car");
+    v.racing_gearbox = boolean(r, "GLCH racing gearbox");
+    v.car_condition = boolean(r, "GLCH car condition");
+    need(r.u8v() == 0, "GLCH reserved byte nonzero");
+    v.car_odometer = r.u32v(), v.car_wear_bits = r.u32v(), v.car_oil_bits = r.u32v();
+    v.garage_car = r.s32v();
+    v.car_parts_present = boolean(r, "GLCH car parts present");
+    for (u64& x : v.car_parts) x = r.u64v();
+    v.car_settings_present = boolean(r, "GLCH car settings present");
+    v.car_settings = read_s32s(r, 128, "car settings");
+    v.car_model = r.str32(128), v.car_wheel = r.str32(256);
+    v.car_color = r.s32v();
+    v.opponents = read_strings(r, kMaxLaunchRows, "opponents", 256);
+    v.opponent_paints = read_s32s(r, kMaxLaunchRows, "opponent paints");
+    v.opponent_skills = read_strings(r, kMaxLaunchRows, "opponent skills", 128);
+    v.no_rubber_band = boolean(r, "GLCH no rubber band");
+    v.grid_by_power = boolean(r, "GLCH grid by power");
+    v.listed_grid = boolean(r, "GLCH listed grid");
+    v.big_field = boolean(r, "GLCH big field");
+    v.laps = r.s32v(), v.player_slot = r.s32v();
+    v.expert_laps_x = r.s32v(), v.expert_wear_x = r.s32v(), v.expert_opponents = r.s32v();
+    v.expert_catch_up = boolean(r, "GLCH expert catch up");
+    v.expert_shuffle_grid = boolean(r, "GLCH expert shuffle grid");
+    need(r.u16v() == 0, "GLCH reserved bytes nonzero");
+    v.champ_round = r.s32v(), v.champ_rounds = r.s32v();
+    v.champ_last = boolean(r, "GLCH championship last");
+    need(r.u8v() == 0 && r.u16v() == 0, "GLCH reserved bytes nonzero");
+    v.champ_points = read_s32s(r, kMaxLaunchRows + 1, "championship points");
+    v.champ_table = read_s32s(r, kMaxLaunchRows, "championship table");
+    v.base_save_existed = boolean(r, "GLCH base save existed");
+    for (unsigned k = 0; k < 7; ++k) need(r.u8v() == 0, "GLCH reserved byte nonzero");
+    Bytes base = r.bytes(32), live = r.bytes(32);
+    std::copy(base.begin(), base.end(), v.base_save_state_sha256.begin());
+    std::copy(live.begin(), live.end(), v.capture_live_state_sha256.begin());
+    v.career_delta_lines = read_strings(r, kMaxCareerDeltaLines, "career delta", 8192);
+    v.practice_best = read_u32s(r, kMaxLaunchRows, "practice best");
+    v.practice_grid = read_s32s(r, kMaxLaunchRows, "practice grid");
+    v.practice_entry_best = read_u32s(r, kMaxLaunchRows, "practice entry best");
+    v.license_best_valid = boolean(r, "GLCH license best valid");
+    v.license_best_medal = r.s32v();
+    need(v.license_best_medal >= -1 && v.license_best_medal <= 2, "invalid GLCH license medal");
+    v.license_best_time_bits = r.u64v();
+    v.shuffle_grid_seed_valid = boolean(r, "GLCH shuffle seed valid");
+    v.shuffle_grid_seed = r.u32v();
+    v.run_recorded = boolean(r, "GLCH run recorded");
+    v.any_run_recorded = boolean(r, "GLCH any run recorded");
+    need(r.u16v() == 0 && r.u32v() == 0, "GLCH reserved tail nonzero");
+    r.require_done("GLCH");
+    need(v.mode == "go_race" || v.mode == "go_free_run" || v.mode == "go_license", "unsupported GLCH launch mode");
+    // GLCH is career context. Self-contained launches (notably Quick-race license practice) omit it entirely.
+    need(v.practice == 0, "GLCH practice launch is outside the career schema");
+    need((v.mode != "go_free_run" || !v.course.empty()) && !v.resume_set.empty() && !v.resume_page.empty(),
+         "GLCH launch navigation facts are incomplete");
+    need(v.mode == "go_free_run" || (!v.race_code.empty() && !v.event.empty()), "GLCH event identity is incomplete");
+    need(v.opponent_paints.empty() || v.opponent_paints.size() == v.opponents.size(), "GLCH opponent paint count mismatch");
+    need(v.opponent_skills.empty() || v.opponent_skills.size() == v.opponents.size(), "GLCH opponent skill count mismatch");
+    need(!v.car_parts_present || v.car_settings_present, "GLCH garage car parts without settings");
+    // GLCH v1 pins the current CarSettings field vector exactly (52 words). If CarSettings grows,
+    // bump the GLCH chunk version rather than silently dropping launch facts.
+    need(!v.car_settings_present || v.car_settings.size() == 52, "GLCH car settings field count mismatch");
+    need(v.base_save_existed != 0, "GLCH career launch without a deterministic base save");
+    if (v.champ_round > 0) {
+        need(v.champ_rounds >= v.champ_round && !v.opponents.empty(), "invalid GLCH championship round facts");
+        need(v.champ_points.size() == v.opponents.size() + 1, "GLCH championship points count mismatch");
+    } else {
+        need(v.champ_rounds == 0 && !v.champ_last && v.champ_points.empty(), "GLCH championship facts without a round");
+    }
+    const size_t field_rows = v.opponents.size() + 1;
+    need(v.practice_best.empty() || v.practice_best.size() == field_rows, "GLCH practice best count mismatch");
+    need(v.practice_entry_best.empty() || v.practice_entry_best.size() == field_rows, "GLCH practice entry best count mismatch");
+    need(v.practice_grid.empty() || v.practice_grid.size() == field_rows, "GLCH practice grid count mismatch");
+    need(v.player_slot >= -1 && v.player_slot <= s32(v.opponents.size()), "GLCH player slot out of range");
+    return v;
+}
+
 } // namespace gt3r::sim::exact::suspend

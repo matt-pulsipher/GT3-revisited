@@ -90,6 +90,58 @@ struct PaintMetadata {
     bool operator==(const PaintMetadata&) const = default;
 };
 
+
+constexpr size_t kMaxLaunchRows = 64;
+constexpr size_t kMaxCareerDeltaLines = 2048;
+
+// GLCH version 1: launch/career shell truth for a career-bearing GT Mode checkpoint. It is deliberately outside
+// GRCP/GSNP, which remain exact-race truth. Numeric fields use the menu request's signed integer shapes; float and
+// double facts are stored as their exact IEEE bit patterns.
+struct LaunchMetadata {
+    std::string mode, race_code, event, course, car, page;
+    std::string resume_set, resume_page;
+    s32 resume_focus = -1;
+    u8 practice = 0; // boolean; false required for career-bearing captures
+    u8 phase = 0;    // 0 race/test/run, 1 pre-race free practice
+    s32 difficulty = -1, time_limit_s = 0, transmission = -1, tire_mode = -1, assist = -1;
+    u8 lead_car = 0, racing_gearbox = 0;
+    u8 car_condition = 0;
+    u32 car_odometer = 0, car_wear_bits = 0, car_oil_bits = 0;
+    s32 garage_car = -1;
+    u8 car_parts_present = 0;
+    std::array<u64, 27> car_parts{};
+    u8 car_settings_present = 0;
+    std::vector<s32> car_settings;
+    std::string car_model, car_wheel;
+    s32 car_color = 0;
+    std::vector<std::string> opponents, opponent_skills;
+    std::vector<s32> opponent_paints;
+    u8 no_rubber_band = 0, grid_by_power = 0, listed_grid = 0, big_field = 0;
+    s32 laps = 0, player_slot = -1;
+    s32 expert_laps_x = 1, expert_wear_x = 0, expert_opponents = 0;
+    u8 expert_catch_up = 1, expert_shuffle_grid = 0;
+    s32 champ_round = 0, champ_rounds = 0;
+    u8 champ_last = 0;
+    std::vector<s32> champ_points, champ_table;
+    u8 base_save_existed = 0;
+    std::array<u8, 32> base_save_state_sha256{};
+    std::array<u8, 32> capture_live_state_sha256{};
+    // Canonical save-text records constituting the scoped in-memory delta (day/ride/player/expert/championship,
+    // the ride garage-car group, and touched ranking rows). Never a whole GameState dump.
+    std::vector<std::string> career_delta_lines;
+    std::vector<u32> practice_best, practice_entry_best;
+    std::vector<s32> practice_grid;
+    u8 license_best_valid = 0;
+    s32 license_best_medal = -1;
+    u64 license_best_time_bits = 0;
+    u8 shuffle_grid_seed_valid = 0;
+    u32 shuffle_grid_seed = 0;
+    u8 run_recorded = 0, any_run_recorded = 0;
+};
+
+Bytes encode_launch_metadata(const LaunchMetadata& v);
+LaunchMetadata parse_launch_metadata(ByteSpan bytes);
+
 constexpr u32 kFeatureSoloRecorders = 1u << 0;
 constexpr u32 kFeatureGhostCar = 1u << 1;
 constexpr u32 kFeatureDataLogger = 1u << 2;

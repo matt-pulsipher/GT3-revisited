@@ -6,6 +6,9 @@
 #include "sim/exact/car_record.h"
 #include "sim/exact/suspend_chunks.h"
 #include "sim/exact/suspend_container.h"
+#include "race/suspend_gt_mode.h"
+#include "race/suspend_modes.h"
+#include "game/gt_save.h"
 
 #include <cstring>
 
@@ -288,9 +291,342 @@ TEST(suspend_container_rejects_semantic_directory_corruption) {
     CHECK(throws_format([&] { xs::parse_container(patched_entry64(good, 0, 16, good.size())); }));                 // outside payload
     CHECK(throws_format([&] { xs::parse_container(patched_entry32(good, 0, 8, 2)); }));                          // unknown flags
     Bytes compression = patched_entry32(good, 0, 8, 1);
-    compression[xs::kHeaderFixedBytes + xs::kDirectoryEntryBytes * 0 + 6] = 2;
+    compression[xs::kHeaderFixedBytes + xs::kDirectoryEntryBytes * 0 + 6] = 3;
     repair_container_crcs(compression);
     CHECK(throws_format([&] { xs::parse_container(compression); }));
+}
+
+TEST(suspend_container_zstd_round_trip) {
+    std::array<xs::WriteChunk,2> chunks = {{
+        {xs::tag("GTID"),1,true,false,xs::encode_identity(identity_fixture())},
+        {xs::tag("GRCP"),1,true,true,Bytes(8192,0)},
+    }};
+    for (size_t k = 0; k < chunks[1].decoded.size(); ++k) chunks[1].decoded[k] = u8((k * 31 + k / 17) & 0xff);
+    const Bytes file = xs::write_container(chunks, 3, xs::Compression::Zstd);
+    const std::vector<xs::DirectoryEntry> dir = xs::parse_container_directory(file);
+    CHECK(dir.size() == 2);
+    if (dir.size() != 2) return;
+    CHECK(dir[1].compression == u16(xs::Compression::Zstd));
+    const xs::Container box = xs::parse_container(file);
+    CHECK(box.require(xs::tag("GRCP")).payload == chunks[1].decoded);
+    CHECK(box.require(xs::tag("GRCP")).compression == u16(xs::Compression::Zstd));
+    const Bytes again = xs::write_container(chunks, 3, xs::Compression::Zstd);
+    CHECK(again == file);
+}
+
+
+
+TEST(suspend_mode_matrix_c6) {
+    using race::suspend::UiKind;
+    CHECK(race::suspend::ui_kind_for_launch_mode("single_race") == UiKind::SingleRace);
+    CHECK(race::suspend::ui_kind_for_launch_mode("time_trial") == UiKind::TimeTrial);
+    CHECK(race::suspend::ui_kind_for_launch_mode("free_run") == UiKind::FreeRun);
+    CHECK(race::suspend::ui_kind_for_launch_mode("go_machine_test") == UiKind::MachineTest);
+    CHECK(race::suspend::ui_kind_for_launch_mode("go_race") == UiKind::GtRace);
+    CHECK(race::suspend::ui_kind_for_launch_mode("go_free_run") == UiKind::GtFreeRun);
+    CHECK(race::suspend::ui_kind_for_launch_mode("go_license") == UiKind::License);
+    CHECK(race::suspend::ui_kind_for_launch_mode("go_preview") == UiKind::Unsupported);
+    CHECK(race::suspend::ui_kind_launch_mode(UiKind::GtRace) == std::string("go_race"));
+    CHECK(race::suspend::ui_kind_launch_mode(UiKind::GtFreeRun) == std::string("go_free_run"));
+    CHECK(race::suspend::ui_kind_launch_mode(UiKind::License) == std::string("go_license"));
+}
+
+TEST(suspend_glch_round_trip_and_strict_mode) {
+    xs::LaunchMetadata v;
+    v.mode = "go_race";
+    v.race_code = "GRVLM1";
+    v.event = v.race_code;
+    v.course = "trialmt";
+    v.car = "r34_gtr_v_99";
+    v.resume_set = "gt_mode";
+    v.resume_page = "race/syn";
+    v.page = "race/entry";
+    v.resume_set = "gt_mode";
+    v.resume_page = "root";
+    v.laps = 3;
+    v.player_slot = 2;
+    v.opponents = {"a", "b"};
+    v.opponent_paints = {1, 2};
+    v.opponent_skills = {"normal", "fast"};
+    v.base_save_existed = 1;
+    v.base_save_state_sha256.fill(0x11);
+    v.capture_live_state_sha256.fill(0x22);
+    v.career_delta_lines = {"S day 12", "S ride 0"};
+    v.practice_best = {61234, 62000, 63000};
+    v.practice_grid = {0, 3, 1};
+    v.practice_entry_best = {60222, 61111, 62333};
+    v.shuffle_grid_seed_valid = 1;
+    v.shuffle_grid_seed = 123456789;
+    const Bytes encoded = xs::encode_launch_metadata(v);
+    const xs::LaunchMetadata out = xs::parse_launch_metadata(encoded);
+    CHECK(out.mode == v.mode);
+    CHECK(out.opponents == v.opponents);
+    CHECK(out.practice_grid == v.practice_grid);
+    CHECK(out.career_delta_lines == v.career_delta_lines);
+    CHECK(out.shuffle_grid_seed == v.shuffle_grid_seed);
+    Bytes trailing = encoded;
+    trailing.push_back(0);
+    CHECK(throws_format([&] { xs::parse_launch_metadata(trailing); }));
+    xs::LaunchMetadata bad = v;
+    bad.mode = "go_preview";
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+    bad = v;
+    bad.practice = 1;
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+
+    xs::LaunchMetadata event_defaulted = v;
+    event_defaulted.course.clear();
+    CHECK(xs::parse_launch_metadata(xs::encode_launch_metadata(event_defaulted)).course.empty());
+    event_defaulted.mode = "go_free_run";
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(event_defaulted)); }));
+}
+
+TEST(suspend_glch_request_shell_round_trip) {
+    menu::flow::GameRequest r;
+    r.mode = "go_race";
+    r.race_code = "Gsyn_e_0001";
+    r.event = r.race_code;
+    r.course = "syn_ring";
+    r.car = "syn_coupe_01";
+    r.page = "race/syn_entry";
+    r.menu_return_set = "gt_mode";
+    r.menu_return_page = "race/syn";
+    r.menu_return_focus = 2;
+    r.transmission = 1;
+    r.assist = 0;
+    r.lead_car = true;
+    r.car_condition = true;
+    r.car_odometer = 123456;
+    r.car_wear_m = 12.5f;
+    r.car_oil_m = 2000.0f;
+    r.garage_car = 0;
+    sim::CarSettings settings;
+    settings.gears[3] = 3210;
+    settings.final_drive = 4567;
+    settings.turbo[2] = 88;
+    settings.camber[0] = -12;
+    settings.lsd[4] = 44;
+    settings.ascc[1] = 9;
+    r.car_settings = settings;
+    r.car_parts = std::array<u64, 27>{};
+    (*r.car_parts)[3] = 0x123456789abcdef0ull;
+    r.car_model = "sy0001";
+    r.car_wheel = "wheel/syn";
+    r.car_color = 2;
+    r.opponents = {"opp_a", "opp_b"};
+    r.opponent_paints = {3, 4};
+    r.opponent_skills = {"fast", "slow"};
+    r.no_rubber_band = true;
+    r.grid_by_power = true;
+    r.big_field = true;
+    r.laps = 4;
+    r.player_slot = 1;
+    r.expert_laps_x = 2;
+    r.expert_wear_x = 3;
+    r.expert_opponents = 1;
+    r.expert_catch_up = false;
+    r.expert_shuffle_grid = true;
+    r.champ_round = 2;
+    r.champ_rounds = 3;
+    r.champ_last = false;
+    r.champ_points = {9, 7, 5};
+    r.champ_table = {10, 6, 4, 3, 2, 1};
+
+    race::suspend::ShellState shell;
+    shell.pre_race_free_practice = true;
+    shell.practice_best = {60000, 61000, 62000};
+    shell.practice_entry_best = {59000, 61000, 62000};
+    shell.practice_grid = {0, 2, 1};
+    shell.license_best_valid = true;
+    shell.license_best_medal = 1;
+    shell.license_best_time = 42.5;
+    shell.shuffle_grid_seed = 7654321;
+    shell.run_recorded = true;
+    shell.any_run_recorded = true;
+
+    const sim::exact::suspend::LaunchMetadata lm = race::suspend::launch_metadata_from_request(r, shell);
+    const menu::flow::GameRequest out = race::suspend::request_from_launch_metadata(lm);
+    CHECK(out.mode == r.mode && out.race_code == r.race_code && out.course == r.course && out.car == r.car);
+    CHECK(out.menu_return_set == r.menu_return_set && out.menu_return_page == r.menu_return_page &&
+          out.menu_return_focus == r.menu_return_focus);
+    CHECK(out.car_condition && out.car_odometer == r.car_odometer);
+    CHECK(out.car_wear_m == r.car_wear_m && out.car_oil_m == r.car_oil_m);
+    CHECK(out.car_parts && (*out.car_parts)[3] == (*r.car_parts)[3]);
+    CHECK(out.car_settings.has_value());
+    if (out.car_settings) {
+        CHECK(out.car_settings->gears[3] == 3210);
+        CHECK(out.car_settings->final_drive == 4567);
+        CHECK(out.car_settings->turbo[2] == 88);
+        CHECK(out.car_settings->camber[0] == -12);
+        CHECK(out.car_settings->lsd[4] == 44);
+        CHECK(out.car_settings->ascc[1] == 9);
+    }
+    CHECK(out.opponents == r.opponents && out.opponent_paints == r.opponent_paints &&
+          out.opponent_skills == r.opponent_skills);
+    CHECK(out.no_rubber_band && out.grid_by_power && out.big_field && out.laps == 4 && out.player_slot == 1);
+    CHECK(out.expert_laps_x == 2 && out.expert_wear_x == 3 && !out.expert_catch_up && out.expert_shuffle_grid);
+    CHECK(out.champ_round == 2 && out.champ_rounds == 3 && out.champ_points == r.champ_points &&
+          out.champ_table == r.champ_table);
+
+    // The inverse conversion is byte-stable for the launch facts, including the exact 52-word settings vector.
+    const sim::exact::suspend::LaunchMetadata again = race::suspend::launch_metadata_from_request(out, shell);
+    CHECK(again.car_settings == lm.car_settings);
+    CHECK(again.practice_best == lm.practice_best && again.practice_grid == lm.practice_grid);
+    CHECK(again.license_best_time_bits == lm.license_best_time_bits);
+}
+
+TEST(suspend_glch_rejects_inconsistent_shell_shapes) {
+    xs::LaunchMetadata v;
+    v.mode = "go_race";
+    v.race_code = "GRVLM1";
+    v.event = v.race_code;
+    v.course = "trialmt";
+    v.resume_set = "gt_mode";
+    v.resume_page = "race/syn";
+    v.opponents = {"a", "b"};
+    v.base_save_existed = 1;
+    v.base_save_state_sha256.fill(0x11);
+    v.capture_live_state_sha256.fill(0x22);
+    v.career_delta_lines = {"S day 12"};
+
+    xs::LaunchMetadata bad = v;
+    bad.car_settings_present = 1;
+    bad.car_settings.assign(51, 0);
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+    bad = v;
+    bad.practice_best = {60000};
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+    bad = v;
+    bad.champ_round = 1;
+    bad.champ_rounds = 1;
+    bad.champ_points = {0, 0}; // one missing: player plus two opponents
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+    bad = v;
+    bad.practice = 1;
+    bad.mode = "go_license";
+    bad.base_save_existed = 0;
+    bad.career_delta_lines.clear();
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); })); // practice launches omit GLCH
+    bad = v;
+    bad.resume_page.clear();
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+}
+
+TEST(suspend_gtmode_career_delta_reconstructs_scoped_live_state) {
+    game::GameState base;
+    base.credits = 10000;
+    base.day = 4;
+    base.player_name = "Driver";
+    base.ride = 0;
+    game::GarageCar car;
+    car.serial = 1;
+    car.car = "r34_gtr_v_99";
+    car.color = 2;
+    car.cond.odometer_m = 1234;
+    base.garage.push_back(car);
+    game::GameState live = base;
+    live.day = 5;
+    live.player_name = "Driver Two";
+    live.garage[0].cond.dirt = 0.4f;
+    game::RankEntry row;
+    row.value = 61.25;
+    row.car = car.car;
+    row.day = 5;
+    row.name = "Driver Two";
+    row.stamp = 77;
+    live.rankings["ct:trialmt"].push_back(row);
+    const std::string base_text = game::save_to_text(base);
+    const std::string live_text = game::save_to_text(live);
+    const std::vector<std::string> delta = race::suspend::capture_career_delta(base_text, live_text, 0, {"ct:trialmt"}, {});
+    CHECK(!delta.empty());
+    CHECK(race::suspend::apply_career_delta(base_text, delta) == live_text);
+    game::GameState divergent = live;
+    divergent.credits += 10; // deliberately outside the scoped race-visit delta
+    CHECK(race::suspend::apply_career_delta(base_text, delta) != game::save_to_text(divergent));
+}
+
+
+TEST(suspend_gtmode_career_delta_inserts_new_ride_car) {
+    game::GameState base;
+    base.credits = 10000;
+    base.day = 4;
+    base.player_name = "Driver";
+    base.ride = 0;
+    game::GarageCar oldcar;
+    oldcar.serial = 1;
+    oldcar.car = "integra_type_r_98";
+    base.garage.push_back(oldcar);
+
+    // GT Mode puts a newly bought/won car first. The scoped delta carries only that ride-car record;
+    // reconstruction must insert it and shift the existing garage rather than overwrite index 0.
+    game::GameState live = base;
+    live.day = 5;
+    live.ride = 0;
+    game::GarageCar newcar;
+    newcar.serial = 2;
+    newcar.car = "r34_gtr_v_99";
+    newcar.color = 3;
+    newcar.cond.odometer_m = 321;
+    live.garage.insert(live.garage.begin(), newcar);
+
+    const std::string base_text = game::save_to_text(base);
+    const std::string live_text = game::save_to_text(live);
+    const std::vector<std::string> delta = race::suspend::capture_career_delta(base_text, live_text, 0, {}, {});
+    CHECK(race::suspend::apply_career_delta(base_text, delta) == live_text);
+
+    // If the same serial is already at the ride index, the record is a modification instead.
+    game::GameState modified_base = live;
+    game::GameState modified_live = live;
+    modified_live.garage[0].cond.dirt = 0.5f;
+    const std::vector<std::string> mod_delta = race::suspend::capture_career_delta(
+        game::save_to_text(modified_base), game::save_to_text(modified_live), 0, {}, {});
+    CHECK(race::suspend::apply_career_delta(game::save_to_text(modified_base), mod_delta) ==
+          game::save_to_text(modified_live));
+}
+
+
+TEST(suspend_gtmode_career_delta_license_and_championship_rows) {
+    game::GameState base;
+    base.credits = 10000;
+    base.day = 8;
+    base.player_name = "Driver";
+    base.ride = 0;
+    game::GarageCar car;
+    car.serial = 1;
+    car.car = "r34_gtr_v_99";
+    base.garage.push_back(car);
+    base.championship.series = "champ";
+    base.championship.next = 1;
+    base.championship.races = {"one", "two"};
+    base.championship.entrants = {"opp"};
+    base.championship.points = {4, 2};
+    base.championship.paints = {1};
+
+    game::GameState live = base;
+    live.license_tests[10] = {game::Medal::Gold, 42.5};
+    game::RankEntry row;
+    row.value = 42.5;
+    row.car = car.car;
+    row.day = 8;
+    row.name = "Driver";
+    row.stamp = 99;
+    live.rankings["lic:L0A0003"].push_back(row);
+    const std::string base_text = game::save_to_text(base);
+    const std::string live_text = game::save_to_text(live);
+    const std::vector<std::string> delta = race::suspend::capture_career_delta(base_text, live_text, 0,
+                                                                               {"lic:L0A0003"}, {10});
+    CHECK(race::suspend::apply_career_delta(base_text, delta) == live_text);
+
+    // The finish of a career licence test writes the medal to the disk save at once, while the live
+    // session still waits for the result pipeline. The delta must explicitly remove that disk-only
+    // row in the reconstructed temporary state; finishing the resumed race records it again.
+    game::GameState disk_after_finish = base;
+    disk_after_finish.license_tests[10] = {game::Medal::Silver, 43.25};
+    game::GameState live_before_result = base;
+    const std::vector<std::string> finish_delta = race::suspend::capture_career_delta(
+        game::save_to_text(disk_after_finish), game::save_to_text(live_before_result), 0, {"lic:L0A0003"}, {10});
+    CHECK(race::suspend::apply_career_delta(game::save_to_text(disk_after_finish), finish_delta) ==
+          game::save_to_text(live_before_result));
 }
 
 TEST(suspend_container_caps_and_duplicates) {

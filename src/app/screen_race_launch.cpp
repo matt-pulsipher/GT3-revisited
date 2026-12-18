@@ -115,6 +115,23 @@ void RaceScreen::resolve_suspended_launch() {
     const race::suspend::RestoredCheckpoint& box = *suspended_;
     const sim::exact::RaceRecord& rec = box.record;
     const race::suspend::xs::Context& ctx = box.context;
+    const race::suspend::xs::LaunchMetadata* glch = box.launch ? &*box.launch : nullptr;
+    if (glch) {
+        practice_best_ = glch->practice_best;
+        practice_entry_best_ = glch->practice_entry_best;
+        practice_grid_ = glch->practice_grid;
+        if (glch->license_best_valid) {
+            BestLicense best;
+            best.medal = glch->license_best_medal;
+            u64 bits = glch->license_best_time_bits;
+            static_assert(sizeof bits == sizeof best.time);
+            std::memcpy(&best.time, &bits, sizeof bits);
+            best_license_ = best;
+        }
+        if (glch->shuffle_grid_seed_valid) shuffle_grid_seed_ = glch->shuffle_grid_seed;
+        run_recorded_ = glch->run_recorded != 0;
+        any_run_recorded_ = glch->any_run_recorded != 0;
+    }
     preset_.course = !rec.course.empty() ? rec.course : ctx.course_label;
     bool listed = false;
     for (const CourseEntry& c : courses_) listed = listed || c.label == preset_.course;
@@ -150,14 +167,31 @@ void RaceScreen::resolve_suspended_launch() {
     live_condition_ = false;
     car_dirt_ = 0;
     dirt_dims_ = true;
+    if (glch) free_run_ = glch->phase == 1;
 
     const data::Event* ev = ctx.event_label.empty() ? nullptr : db_.event(ctx.event_label);
     using K = sim::exact::Conductor;
+    if (glch) {
+        race_opponents_ = glch->opponents;
+        race_opponent_skills_ = glch->opponent_skills;
+        if (!glch->opponent_paints.empty()) race_opponent_paints_ = glch->opponent_paints;
+        race_no_rubber_band_ = glch->no_rubber_band != 0;
+        race_grid_by_power_ = glch->grid_by_power != 0;
+        race_listed_grid_ = glch->listed_grid != 0;
+        race_big_field_ = glch->big_field != 0;
+        race_player_slot_ = glch->player_slot;
+        if (!glch->race_code.empty()) {
+            if (rec.kind == K::SinglePlayer) race_event_ = glch->race_code;
+            else solo_event_ = glch->race_code;
+        }
+    }
     if (rec.kind == K::SinglePlayer) {
-        for (size_t i = 0; i < rec.entries.size(); ++i) {
-            if (i == player) continue;
-            const std::string label = db_.label(rec.entries[i].eq.car);
-            if (!label.empty()) race_opponents_.push_back(label);
+        if (!glch || glch->opponents.empty()) {
+            for (size_t i = 0; i < rec.entries.size(); ++i) {
+                if (i == player) continue;
+                const std::string label = db_.label(rec.entries[i].eq.car);
+                if (!label.empty()) race_opponents_.push_back(label);
+            }
         }
         if (ev) {
             race_event_ = ctx.event_label;
@@ -171,6 +205,7 @@ void RaceScreen::resolve_suspended_launch() {
         }
         if (rec.kind == K::MachineTest)
             machine_.emplace(ev ? int(ev->laps) : ctx.event_label == "M1000" ? 2 : ctx.event_label == "MMAX" ? 3 : 1);
+        if (rec.kind == K::License) license_event_ = !solo_event_.empty() ? solo_event_ : ctx.event_label;
     }
 
     restored_visible_paints_.reset();

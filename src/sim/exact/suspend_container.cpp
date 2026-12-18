@@ -1,6 +1,9 @@
 #include "sim/exact/suspend_container.h"
 
 #include "base/gzip.h"
+#include "base/zstd.h"
+
+#include <zstd.h>
 
 #include <zlib.h>
 
@@ -62,10 +65,14 @@ const ReadChunk& Container::require(ChunkTag type) const {
     throw FormatError("missing suspend chunk " + tag_string(type));
 }
 
-Bytes write_container(std::span<const WriteChunk> chunks, int compression_level) {
+Bytes write_container(std::span<const WriteChunk> chunks, int compression_level, Compression compression) {
     require(!chunks.empty(), "suspend container needs chunks");
     require(chunks.size() <= kMaxChunks, "too many suspend chunks");
-    require(compression_level >= 1 && compression_level <= 9, "suspend compression level outside zlib's 1..9");
+    require(compression == Compression::Zlib || compression == Compression::Zstd, "suspend chunks need a compression codec");
+    if (compression == Compression::Zlib)
+        require(compression_level >= 1 && compression_level <= 9, "suspend compression level outside zlib's 1..9");
+    else
+        require(compression_level >= 1 && compression_level <= ZSTD_maxCLevel(), "suspend compression level outside zstd's range");
     const u64 header_bytes = kHeaderFixedBytes + kDirectoryEntryBytes * u64(chunks.size());
     std::vector<std::pair<const WriteChunk*, Bytes>> payloads;
     payloads.reserve(chunks.size());
@@ -74,7 +81,10 @@ Bytes write_container(std::span<const WriteChunk> chunks, int compression_level)
         require(ascii_tag(c.type), "non-ASCII suspend chunk tag");
         require(c.decoded.size() <= (large_chunk(c.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
                 "suspend chunk decoded payload too large");
-        Bytes stored = c.compress ? deflate_zlib(c.decoded, compression_level) : c.decoded;
+        Bytes stored;
+        if (!c.compress) stored = c.decoded;
+        else if (compression == Compression::Zlib) stored = deflate_zlib(c.decoded, compression_level);
+        else stored = deflate_zstd(c.decoded, compression_level);
         total += stored.size();
         require(total <= kMaxContainerBytes, "suspend container too large");
         payloads.emplace_back(&c, std::move(stored));
@@ -92,7 +102,7 @@ Bytes write_container(std::span<const WriteChunk> chunks, int compression_level)
         const size_t e = kHeaderFixedBytes + kDirectoryEntryBytes * k;
         std::memcpy(out.data() + e, c.type.data(), 4);
         wr16(out, e + 4, c.version);
-        wr16(out, e + 6, c.compress ? 1 : 0);
+        wr16(out, e + 6, c.compress ? u16(compression) : 0);
         wr32(out, e + 8, c.mandatory ? 1u : 0u);
         wr32(out, e + 12, 0);
         wr64(out, e + 16, offset);
@@ -148,12 +158,13 @@ std::vector<DirectoryEntry> parse_container_directory(ByteSpan file) {
         const u32 flags = get32(directory, e + 8);
         x.mandatory = (flags & 1) != 0;
         x.compressed = compression != 0;
+        x.compression = compression;
         x.payload_offset = get64(directory, e + 16);
         x.stored_bytes = get64(directory, e + 24);
         x.decoded_bytes = get64(directory, e + 32);
         x.crc = get32(directory, e + 40);
         require(ascii_tag(x.type), "non-ASCII suspend chunk tag");
-        require(compression <= 1, "unknown suspend chunk compression");
+        require(compression <= u16(Compression::Zstd), "unknown suspend chunk compression");
         require((flags & ~1u) == 0, "unknown suspend chunk flags");
         require(get32(directory, e + 12) == 0 && get32(directory, e + 44) == 0, "suspend reserved directory field nonzero");
         require(compression != 0 || x.stored_bytes == x.decoded_bytes, "uncompressed suspend chunk length mismatch");
@@ -192,7 +203,11 @@ Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& x) {
     require(x.payload_offset <= file.size(), "suspend chunk outside file");
     require(x.stored_bytes <= file.size() - x.payload_offset, "suspend chunk outside file");
     const ByteSpan stored(file.data() + x.payload_offset, size_t(x.stored_bytes));
-    Bytes decoded = x.compressed ? inflate_zlib(stored, size_t(x.decoded_bytes)) : Bytes(stored.begin(), stored.end());
+    Bytes decoded;
+    if (!x.compressed) decoded = Bytes(stored.begin(), stored.end());
+    else if (x.compression == u16(Compression::Zlib)) decoded = inflate_zlib(stored, size_t(x.decoded_bytes));
+    else if (x.compression == u16(Compression::Zstd)) decoded = inflate_zstd(stored, size_t(x.decoded_bytes));
+    else throw FormatError("unknown suspend chunk compression");
     require(decoded.size() == x.decoded_bytes, "suspend decoded size mismatch");
     require(crc32_ieee(decoded) == x.crc, "suspend chunk CRC mismatch");
     return decoded;
@@ -208,6 +223,7 @@ Container parse_container(ByteSpan file) {
         c.version = x.version;
         c.mandatory = x.mandatory;
         c.compressed = x.compressed;
+        c.compression = x.compression;
         c.payload_offset = x.payload_offset;
         c.stored_bytes = x.stored_bytes;
         c.crc = x.crc;

@@ -7,7 +7,10 @@ UiKind ui_kind_for_launch_mode(const std::string& mode) {
     if (mode == "time_trial") return UiKind::TimeTrial;
     if (mode == "free_run") return UiKind::FreeRun;
     if (mode == "go_machine_test") return UiKind::MachineTest;
-    return UiKind::Unsupported;
+    if (mode == "go_race") return UiKind::GtRace;
+    if (mode == "go_free_run") return UiKind::GtFreeRun;
+    if (mode == "go_license") return UiKind::License;
+    return UiKind::Unsupported; // deliberately includes go_preview: endless preview/demo launches are never resumable
 }
 
 UiKind ui_kind_for_conductor(sim::exact::Conductor kind) {
@@ -16,6 +19,8 @@ UiKind ui_kind_for_conductor(sim::exact::Conductor kind) {
     if (kind == C::TimeTrial) return UiKind::TimeTrial;
     if (kind == C::FreeRun) return UiKind::FreeRun;
     if (kind == C::MachineTest) return UiKind::MachineTest;
+    if (kind == C::FreePractice) return UiKind::GtRace;
+    if (kind == C::License) return UiKind::License;
     return UiKind::Unsupported;
 }
 
@@ -27,6 +32,9 @@ const char* ui_kind_launch_mode(UiKind kind) {
     case UiKind::TimeTrial: return "time_trial";
     case UiKind::FreeRun: return "free_run";
     case UiKind::MachineTest: return "go_machine_test";
+    case UiKind::GtRace: return "go_race";
+    case UiKind::GtFreeRun: return "go_free_run";
+    case UiKind::License: return "go_license";
     case UiKind::Unsupported: break;
     }
     return "";
@@ -38,6 +46,9 @@ const char* ui_kind_name(UiKind kind) {
     case UiKind::TimeTrial: return "Time trial";
     case UiKind::FreeRun: return "Free run";
     case UiKind::MachineTest: return "Machine test";
+    case UiKind::GtRace: return "GT race";
+    case UiKind::GtFreeRun: return "GT free run";
+    case UiKind::License: return "License test";
     case UiKind::Unsupported: break;
     }
     return "Unsupported race";

@@ -6,12 +6,14 @@
 
 #include "base/file.h"
 #include "base/gzip.h"
+#include "base/zstd.h"
 #include "disc/core_image.h"
 #include "disc/volume.h"
 #include "game/data/car_database.h"
 #include "game/data/mod_cars.h"
 #include "race/exact_demo.h"
 #include "race/exact_setup.h"
+#include "race/license.h"
 #include "race/suspend_checkpoint.h"
 #include "race/suspend_store.h"
 #include "sim/exact/car_fields.h"
@@ -277,6 +279,57 @@ DirectFixture single_race_fixture() {
         rs.entries.push_back(e);
     }
     out.setup = rs;
+    return out;
+}
+
+DirectFixture license_fixture() {
+    DirectFixture out;
+    data::CarDatabase& db = *database();
+    const data::Event* ev = db.event("L0A0001");
+    CHECK(ev != nullptr && !ev->entries.empty());
+    if (!ev || ev->entries.empty()) return out;
+    auto file = course_file(ev->course);
+    CHECK(file.has_value());
+    if (!file) return out;
+    out.course_bytes = *file;
+    out.course_label = ev->course;
+    out.car_label = ev->entries[0];
+    out.course = ex::RaceCourse::load(*file, *program());
+    ex::RaceSetup rs;
+    rs.data = program().get();
+    rs.db = &db;
+    rs.course = out.course;
+    rs.event = ev->bytes;
+    rs.course_category = race::exact_course_category(db, ev->course);
+    rs.kind = ex::Conductor::License;
+    rs.laps = ev->laps;
+    rs.start_type = race::demo_start_type(*ev, rs.kind);
+    rs.countdown = ev->bytes[0x1F2];
+    const race::LicenseTimes lt = race::license_times(*ev);
+    for (size_t k = 0; k < 3; ++k) rs.licence_times[k] = u32(std::max(0, lt.ms[k]));
+    ex::StartEntry e;
+    auto eq = race::exact_equipment(db, {out.car_label});
+    CHECK(eq.has_value());
+    if (!eq) return out;
+    e.eq = *eq;
+    ex::course_tires(db, e.eq, rs.course_category);
+    e.human = 1;
+    e.player = true;
+    e.grid_slot = 0;
+    e.best_lap = ex::kNoTime;
+    rs.entries.push_back(e);
+    rs.recorders = std::make_shared<const ex::SoloRecorders>(false, ex::later_store(program()->behaviour()));
+    out.setup = rs;
+    return out;
+}
+
+DirectFixture free_practice_fixture() {
+    DirectFixture out = single_race_fixture();
+    if (!out.course) return out;
+    const data::Event* ev = database()->event("Gsunday_e_0001");
+    out.setup.kind = ex::Conductor::FreePractice;
+    out.setup.laps = 0;
+    if (ev) out.setup.start_type = race::demo_start_type(*ev, out.setup.kind);
     return out;
 }
 
@@ -2072,6 +2125,56 @@ TEST(suspend_live_free_run_recorders_shell_handoff) {
     CHECK(same_manager(live_visit->best, resumed_visit->best));
 }
 
+TEST(suspend_exact_license_and_free_practice_forward) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    for (ex::Conductor kind : {ex::Conductor::License, ex::Conductor::FreePractice}) {
+        DirectFixture fx = kind == ex::Conductor::License ? license_fixture() : free_practice_fixture();
+        CHECK(fx.course != nullptr);
+        if (!fx.course) continue;
+        ex::ExactRace race(fx.setup);
+        ex::RaceRecord live = ex::RaceRecord::of(fx.setup, fx.course_label);
+        live.data = race::exact_data_fingerprint(fixture_db(fx), fx.setup.entries, fx.course_bytes, fx.course);
+        ex::RaceChange start{0, ex::RaceChange::StartCountdown};
+        ex::apply_change(race, start);
+        live.add_change(start);
+        constexpr u32 kCheckpoint = 420, kSuffix = 120;
+        std::vector<std::vector<ex::PadFrame>> future;
+        std::vector<u64> future_hashes;
+        ex::RaceRecord prefix;
+        Bytes checkpoint;
+        u64 checkpoint_hash = 0;
+        for (u32 t = 0; t < kCheckpoint + kSuffix; ++t) {
+            std::vector<ex::PadFrame> frames(size_t(race.size()), ex::PadFrame{});
+            frames[0] = line_driver(race.cars()[0], race.course());
+            live.add_frame(frames);
+            race.step(frames);
+            if (t + 1 == kCheckpoint) {
+                checkpoint_hash = ex::race_hash(race);
+                prefix = live;
+                prefix.final_hash = checkpoint_hash;
+                race::suspend::WriteMetadata meta;
+                meta.identity = environment(fx, prefix).identity;
+                meta.player_car_label = fx.car_label;
+                meta.player_entry_index = 0;
+                meta.event_label = kind == ex::Conductor::License ? "L0A0001" : "Gsunday_e_0001";
+                meta.course_content_fingerprint = fx.course->file_hash;
+                meta.creation_reason = 3;
+                checkpoint = race::suspend::write_checkpoint(race, prefix, meta);
+            } else if (t + 1 > kCheckpoint) {
+                future.push_back(frames);
+                future_hashes.push_back(ex::race_hash(race));
+            }
+        }
+        CHECK(!checkpoint.empty() && future.size() == kSuffix);
+        if (checkpoint.empty() || future.size() != kSuffix) continue;
+        race::suspend::Environment env = environment(fx, prefix);
+        race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(checkpoint, env);
+        CHECK(box.record.kind == kind && box.context.conductor == u8(kind));
+        const char* label = kind == ex::Conductor::License ? "license" : "free-practice";
+        CHECK(prove_checkpoint_forward(fx, prefix, checkpoint, checkpoint_hash, kCheckpoint, future, future_hashes, &race, label));
+    }
+}
+
 TEST(suspend_exact_measurement) {
     if (!database() || !program()) SKIP("needs GT3R_DISC");
     std::vector<MeasurementCase> cases;
@@ -2118,11 +2221,41 @@ TEST(suspend_exact_measurement) {
                     frames, rec.size(), deflate_zlib(rec, 6).size(), box.size());
     }
     const MeasurementCase& single = cases[1];
+    const MeasurementCase& free_case = cases[2];
     for (u32 frames : lengths) {
         const Bytes rec = synthetic_record_bytes(single.fx, frames);
         Bytes box = replace_chunk(single.checkpoint, ex::suspend::tag("GRCP"), rec);
         std::printf("  SUSPEND_MEASURE sixcar-prefix %u %zu %zu %zu\n",
                     frames, rec.size(), deflate_zlib(rec, 6).size(), box.size());
+    }
+
+    // Codec gate evidence (C6): one-shot compression of the canonical GRCP payload. Decode is the
+    // exact-size bounded container operation; writer determinism is checked by repeating one encode.
+    std::printf("  SUSPEND_CODEC workload frames codec level compressed encode_ms decode_ms deterministic\n");
+    auto codec_case = [&](const char* workload, const DirectFixture& fx, u32 frames) {
+        const Bytes rec = synthetic_record_bytes(fx, frames);
+        auto run = [&](const char* codec, int level, bool zstd) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const Bytes packed = zstd ? deflate_zstd(rec, level) : deflate_zlib(rec, level);
+            const auto t1 = std::chrono::steady_clock::now();
+            const Bytes unpacked = zstd ? inflate_zstd(packed, rec.size()) : inflate_zlib(packed, rec.size());
+            const auto t2 = std::chrono::steady_clock::now();
+            CHECK(unpacked == rec);
+            const Bytes repeat = zstd ? deflate_zstd(rec, level) : deflate_zlib(rec, level);
+            std::printf("  SUSPEND_CODEC %s %u %s %d %zu %.3f %.3f %s\n", workload, frames, codec, level, packed.size(),
+                        std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                        std::chrono::duration<double, std::milli>(t2 - t1).count(), repeat == packed ? "yes" : "no");
+        };
+        run("zlib", 1, false);
+        run("zlib", 6, false);
+        run("zstd", 1, true);
+        run("zstd", 3, true);
+        if (full) run("zstd", 6, true);
+    };
+    for (u32 frames : lengths) {
+        codec_case("machine-prefix", machine.fx, frames);
+        codec_case("sixcar-prefix", single.fx, frames);
+        codec_case("free-run-prefix", free_case.fx, frames);
     }
 }
 
@@ -2135,6 +2268,7 @@ TEST(suspend_exact_background_reason_level1_roundtrip) {
     // the checkpoint keeps the background origin/reason through the strict round trip.
     race::suspend::WriteMetadata meta = live.meta;
     meta.creation_reason = 2;
+    meta.compression_codec = sim::exact::suspend::Compression::Zlib;
     meta.compression_level = 1;
     meta.resume.origin = 2;
     const Bytes box = race::suspend::write_checkpoint(*race::exact_race_of(*live.live.field), *live.prefix, meta);
