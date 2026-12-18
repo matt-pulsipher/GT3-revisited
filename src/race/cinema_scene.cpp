@@ -8,15 +8,23 @@
 
 namespace gt3r::race {
 
+RenderingPasses::Lighting RenderingPasses::lighting_from(const std::string& word) {
+    const std::string ls = to_lower(word);
+    return ls == "hdr" ? Lighting::Hdr : ls == "full" ? Lighting::Full : Lighting::Original;
+}
+
+RenderingPasses::RayTracing RenderingPasses::ray_tracing_from(const std::string& word) {
+    const std::string rt = to_lower(word);
+    return rt == "shadows" ? RayTracing::Shadows
+         : rt == "standard" ? RayTracing::Standard
+         : rt == "full" ? RayTracing::Full
+                        : RayTracing::Off;
+}
+
 RenderingPasses RenderingPasses::load(const IniDocument& config) {
     RenderingPasses p;
-    const std::string ls = to_lower(config.get("video", "lighting_shading").value_or("original"));
-    p.lighting = ls == "hdr" ? Lighting::Hdr : ls == "full" ? Lighting::Full : Lighting::Original;
-    const std::string rt = to_lower(config.get("video", "ray_tracing").value_or("off"));
-    p.ray_tracing = rt == "shadows" ? RayTracing::Shadows
-                  : rt == "standard" ? RayTracing::Standard
-                  : rt == "full" ? RayTracing::Full
-                                 : RayTracing::Off;
+    p.lighting = lighting_from(config.get("video", "lighting_shading").value_or("original"));
+    p.ray_tracing = ray_tracing_from(config.get("video", "ray_tracing").value_or("off"));
     p.volumetric_spray = to_lower(config.get("video", "tire_spray").value_or("original")) == "volumetric";
     return p;
 }

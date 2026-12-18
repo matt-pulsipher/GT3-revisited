@@ -29,9 +29,12 @@ class DynamicScale {
 public:
     static constexpr float kMin = 0.5f, kStep = 0.05f;
 
-    // Starts over at `start_scale` (default: `max_scale`), between 50% and `max_scale`, the most it
-    // goes up to (above 1 with supersampling); `refresh_hz` = the display's (0: unknown).
-    void reset(float max_scale, float refresh_hz, float start_scale = 0);
+    // Starts over at `start_scale` (default: `max_scale`), between `min_scale` and `max_scale`, the most it
+    // goes up to (above 1 with supersampling); `refresh_hz` = the display's (0: unknown). `min_scale`: the least it goes
+    // down to, 50% unless a device test found a lower one for this device (render/device_test.h; at least
+    // platform::kMinRenderScale).
+    void reset(float max_scale, float refresh_hz, float start_scale = 0, float min_scale = kMin);
+    float min_scale() const { return min_; }
     // One frame: its wall time and the part spent presenting (waiting for the GPU or the
     // display). Returns the scale to render at.
     float frame(double frame_ms, double present_ms);
@@ -42,7 +45,7 @@ public:
 private:
     double target_ms_ = 1000.0 / 60.0, refresh_ms_ = 1000.0 / 60.0;
     double late_ms_ = 0;                     // the last frame, when late: judged with the next
-    float max_ = 1, scale_ = 1, before_probe_ = 1;
+    float max_ = 1, scale_ = 1, before_probe_ = 1, min_ = kMin;
     double window_ms_ = 0, present_ms_ = 0;
     int frames_ = 0, missed_ = 0;            // this window's frames; those over a refresh late
     int good_windows_ = 0, probe_after_ = 5; // windows without a miss before a step up

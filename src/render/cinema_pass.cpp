@@ -2247,6 +2247,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
     }
 
     rt_was_active_ = rt_active;
+    if (rt_active) ctx_.note_ray_traced(); // (the device test's ray tracing trial waits for it)
 
     // The shadow maps' car shadows (without ray tracing, or with it while its scene is not ready). Their sun shadows
     // only when they were drawn this frame: a frame that neither traced nor drew them goes without sun shadows rather

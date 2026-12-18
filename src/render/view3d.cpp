@@ -504,6 +504,7 @@ DofBlur dof_level_blur(int level) {
 void View3D::flush_batch() {
     batch_ = false;
     if (pending_cmd_) {
+        ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(pending_cmd_);
         pending_cmd_ = nullptr;
     }
@@ -955,6 +956,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (opt.cinema.any()) {
         // The scene's commands are submitted first: the GPU draws them while CinemaPass's passes are recorded.
+        ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(cmd);
         cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
         if (!cmd) return;
@@ -980,6 +982,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet) {
         add_accumulated(cmd, pw, ph, false); // (into the mean only: the frame's last render shows it)
+        ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(cmd);
         return;
     }
@@ -1021,6 +1024,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
         SDL_BlitGPUTexture(cmd, &bi);
         shown = half_wrapper_, tw = half_w_, th = half_h_;
     }
+    ctx_.note_submit();
     SDL_SubmitGPUCommandBuffer(cmd);
     if (capture_.count > 0 && capture_.frame == capture_.first + capture_.count) write_capture();
 
@@ -2175,6 +2179,7 @@ bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, con
     stats_.meshes_drawn += early.meshes_drawn, stats_.meshes_culled += early.meshes_culled;
     stats_.draw_calls += early.draw_calls, stats_.triangles += early.triangles;
     SDL_EndGPURenderPass(pass);
+    if (!batch_cmd) ctx_.note_submit(); // (render/gpu_context.h: the frame's GPU time)
     return batch_cmd ? true : SDL_SubmitGPUCommandBuffer(cmd);
 }
 
@@ -2234,6 +2239,7 @@ bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, S
         encode_resample(cmd, gp, from, r, 1.0f, 0.0f, true);
         SDL_EndGPURenderPass(gp);
     }
+    if (!batch_cmd) ctx_.note_submit(); // (render/gpu_context.h: the frame's GPU time)
     return batch_cmd ? true : SDL_SubmitGPUCommandBuffer(cmd);
 }
 
@@ -3732,6 +3738,7 @@ SDL_GPUTexture* View3D::placeholder_cube() {
             ct.store_op = SDL_GPU_STOREOP_STORE;
             SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr));
         }
+        ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(cmd);
     }
     return placeholder_cube_;
@@ -3815,6 +3822,7 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
     if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     encode(cmd, pass, view, proj, eye, items, opt);
     SDL_EndGPURenderPass(pass);
+    if (!batch_) ctx_.note_submit();
     if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);
     stats_ = keep;
     return o.color;
@@ -3924,6 +3932,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         SDL_EndGPURenderPass(pass);
     }
     one_sample_pass_ = false;
+    if (!batch_) ctx_.note_submit();
     if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);
     stats_ = keep;
     return cube_;

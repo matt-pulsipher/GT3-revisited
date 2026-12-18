@@ -41,7 +41,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     lang_ = app.language();
     if (game::GtModeSession* gs = game::gt_mode_session()) imperial_ = gs->gt().data().units.mph;
     imperial_ = speed_unit().value_or(imperial_);
-    env_cube_on_ = app.config().get("video", "car_reflections").value_or("on") != "off";
+    env_cube_on_ = app.car_reflections_on();
     const bool canonical_benchmark = benchmark_ && benchmark_->config().settings_profile == benchmark::SettingsProfile::Canonical;
     if (SDL_getenv("GT3R_NO_ENV") && !canonical_benchmark) env_cube_on_ = false;
     shadows_on_ = app.config().get("video", "car_shadows").value_or("on") != "off";
@@ -51,8 +51,9 @@ void RaceScreen::start(App& app, const Replay* replay) {
     heat_haze_ = to_lower(app.config().get("video", "heat_haze").value_or("off")) == "on";
     vignette_ = to_lower(app.config().get("video", "replay_vignette").value_or("on")) != "off";
     trail_ = to_lower(app.config().get("video", "replay_trail").value_or("on")) != "off";
-    passes_ = race::RenderingPasses::load(app.config());
-    if (app.gpu()) app.gpu()->set_ray_tracing(passes_.rt_mode() > 0); // (before the race's models load)
+    passes_ = app.rendering_passes();
+    // (before the race's models load; the device test's copy: for its ray tracing trial)
+    if (app.gpu()) app.gpu()->set_ray_tracing(passes_.rt_mode() > 0 || app.device_test_ray_tracing());
     dof_off_ = dof_off_ || app.depth_of_field() == "off";
     dof_pyramid_ = app.depth_of_field() == "standard";
     // Super Sampled PS2, as Select's list last left it (screen_race_ssps2.cpp; off by default):
@@ -363,6 +364,10 @@ void RaceScreen::start(App& app, const Replay* replay) {
     if (preset_.save) save_current_replay();
     if (preset_.quick && (finished_ || finished2_)) open_quick_menu(app);
     render_state_ = vehicle_->state();
+    if (preset_.section && !replaying_) { // the device test's scene: the race from here on (app/device_test.cpp)
+        section_place_ = 0, section_start_.reset();
+        app.device_test_ready([this] { back_to_section_start(); });
+    }
     // Place the camera now: a paused start (screenshots) never runs a drive update. A replay
     // opened here (the theater) takes its first shot now, so the camera gets the followed car's
     // track distance and lap as on every frame (issue 306: the first cut had looked at the

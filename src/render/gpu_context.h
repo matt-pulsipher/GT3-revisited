@@ -25,6 +25,8 @@
 #include <SDL3/SDL.h>
 
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -242,6 +244,8 @@ public:
     const char* driver_name() const { return SDL_GetGPUDeviceDriver(device_); }
     // The OpenGL ES device (gpu_gles.h) rather than SDL_GPU's.
     bool gles() const { return gles_; }
+    // The GPU and its driver, as the log's "3D renderer" line names them (the device test's results are kept for it).
+    const std::string& device_text() const { return device_text_; }
 
     // Offscreen 3D formats.
     static constexpr SDL_GPUTextureFormat kColorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -294,8 +298,11 @@ public:
     // The MSAA levels the GPU draws the 3D pass with (1 = off), lowest first.
     std::vector<int> msaa_levels() const;
     // Changes the MSAA level (the nearest the GPU offers: a missing 2x is 4x, others round down);
-    // drops cached pipelines.
+    // drops cached pipelines, unless keep_msaa_pipelines is on.
     void set_msaa(int samples);
+    // The device test (render/device_test.h) switches the MSAA level between samples: each level's pipelines are kept
+    // aside while another is in use, so going back to a level builds nothing again.
+    void keep_msaa_pipelines(bool on) { keep_msaa_pipelines_ = on; }
     // Anisotropic filtering of mipmapped textures: 1 (off), 2, 4, 8 or 16 (1 when the GPU has
     // none). set_anisotropy recreates the samplers.
     bool anisotropy_supported() const { return anisotropy_; }
@@ -351,8 +358,34 @@ public:
     // False when others hold it too: the caller needs a texture of its own.
     bool take_texture(SDL_GPUTexture* texture);
 
-    // After each presented frame: SDL has recycled the finished GPU work (see PendingGpuWork).
+    // After each presented frame: SDL has recycled the finished GPU work (see PendingGpuWork). With time_frames on, a
+    // fence follows the frame's work.
     void frame_presented();
+    // The frames presented so far: the last one's serial.
+    u64 frame_serial() const { return frame_serial_; }
+
+    // GPU frame times without waiting for the GPU (the device test, render/device_test_run.h): the frames overlap as in
+    // the game, the CPU working on the next while the GPU draws the ones before. A fence follows each presented frame's
+    // work; a thread notes when each signals. A frame's GPU time runs from when the GPU could start it (the frame before
+    // finished, or the frame's first submission when the GPU was idle by then) to its fence. Needs SDL_GPU's fences:
+    // not OpenGL ES (frame_timing_supported).
+    bool frame_timing_supported() const { return device_ && !gles_; }
+    void time_frames(bool on);
+    bool timing_frames() const { return timing_; }
+    struct GpuFrameTime {
+        u64 serial = 0; // frame_serial() as it was presented
+        double ms = 0;
+    };
+    // The frames the GPU finished since the last call, in order.
+    std::vector<GpuFrameTime> gpu_frame_times();
+    // A frame's GPU work submitted (View3D, the gamma pass): the first one of a frame marks when its GPU work can start.
+    void note_submit() {
+        if (timing_ && !frame_first_submit_ns_) frame_first_submit_ns_ = SDL_GetTicksNS();
+    }
+    // Frames whose optional passes traced rays (CinemaPass; its trees built): the device test's ray tracing trial waits
+    // for one.
+    u64 ray_traced_frames() const { return ray_traced_frames_; }
+    void note_ray_traced() { ++ray_traced_frames_; }
 
 private:
     GpuContext() = default;
@@ -444,6 +477,22 @@ private:
     SDL_GPUSampleCount samples_ = SDL_GPU_SAMPLECOUNT_1;
     bool msaa_supported(SDL_GPUSampleCount c) const; // both the color and the depth target
     std::unordered_map<u64, SDL_GPUGraphicsPipeline*> pipelines_;
+    bool keep_msaa_pipelines_ = false;
+    u64 frame_serial_ = 0, frame_first_submit_ns_ = 0, ray_traced_frames_ = 0;
+    // time_frames: the fences waited on by timing_thread_, and the frames it timed.
+    struct FrameFence {
+        u64 serial = 0, start_ns = 0, done_ns = 0;
+        SDL_GPUFence* fence = nullptr;
+    };
+    bool timing_ = false;
+    std::thread timing_thread_;
+    std::mutex timing_mutex_;
+    std::condition_variable timing_wake_;
+    std::deque<FrameFence> timing_waiting_, timing_done_;
+    bool timing_stop_ = false;
+    u64 timing_last_done_ns_ = 0; // (the thread's: the frame before's fence)
+    std::string device_text_;
+    std::unordered_map<int, std::unordered_map<u64, SDL_GPUGraphicsPipeline*>> msaa_pipelines_; // by SDL_GPUSampleCount
     std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' thread adds to it)
     std::atomic<u64> pipelines_gen_{1};
     std::thread warm_thread_;

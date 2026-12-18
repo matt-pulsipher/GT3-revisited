@@ -158,7 +158,7 @@ void GammaPass::end(float gamma) {
             SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);
             SDL_EndGPURenderPass(pass);
         }
-        if (cmd) SDL_SubmitGPUCommandBuffer(cmd);
+        if (cmd) ctx_.note_submit(), SDL_SubmitGPUCommandBuffer(cmd);
         SDL_RenderTexture(renderer_, out_tex_, nullptr, nullptr);
     } else {
 #if SDL_VERSION_ATLEAST(3, 4, 0)

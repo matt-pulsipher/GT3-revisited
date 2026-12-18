@@ -733,9 +733,13 @@ void RaceScreen::update_drive(App& app, double dt) {
     Uint64 h_t0 = SDL_GetTicksNS();
     for (int i = 0; i < n; ++i) {
         tick(app, pad), record_photo_history();
+        if (preset_.section && !replaying_) note_section_step();
         if (keyframes_.should_capture(replay_frame()) && scrub_possible() && !export_ && !benchmark_) capture_replay_keyframe();
     }
     hitch::ticks = n, hitch::ticks_ms = double(SDL_GetTicksNS() - h_t0) / 1e6;
+    if (preset_.section && !replaying_) {
+        app.device_test_race({section_place_, n, hitch::ticks_ms});
+    }
     hitch::smoke = int(smoke_.live()), hitch::x = render_state_.position.x, hitch::z = render_state_.position.z;
     hitch::race_t = float(race_time_);
     // After the finish: results overlay, then the quick menu (GT3's flow).
