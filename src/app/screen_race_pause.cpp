@@ -3,6 +3,10 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "app/suspend_ux.h"
+#include "race/suspend_modes.h"
+#include "race/suspend_paint.h"
+#include "race/suspend_store.h"
 
 namespace gt3r::race_screen {
 
@@ -10,6 +14,89 @@ namespace {
 // Select's list (render_pause): left of the middle by kMoreLeft, rows kMoreStep apart from kMoreTop.
 constexpr float kMoreLeft = 100, kMoreTop = 110, kMoreStep = 16;
 } // namespace
+
+bool RaceScreen::suspend_capture_eligible() const {
+    if (!from_menu_ || stage_ != Stage::Drive || !paused_ || finished_ || exit_transition_ >= 0) return false;
+    if (replaying_ || online_ || two_player_ || demo_ || attract_ || preview_ || race_preview_ || theater_ || analysis_ ||
+        !theater_demo_.empty() || logger_mode_ || editor_ || backdrop_ || benchmark_)
+        return false;
+    const race::suspend::UiKind launch_kind = race::suspend::ui_kind_for_launch_mode(launch_.request.mode);
+    if (!race::suspend::supported_ui_kind(launch_kind)) return false;
+    const RaceField* f = exact_field();
+    const sim::exact::ExactRace* er = f ? race::exact_race_of(*f) : nullptr;
+    return er && race::suspend::ui_kind_for_conductor(er->kind()) == launch_kind && race::exact_suspendable(*f);
+}
+
+void RaceScreen::suspend_race(App& app) {
+    if (suspend_writing_) return;
+    if (!suspend_capture_eligible()) {
+        toast("This race cannot be suspended here.");
+        return;
+    }
+    suspend_writing_ = true;
+    struct Guard {
+        bool& v;
+        ~Guard() { v = false; }
+    } guard{suspend_writing_};
+    RaceField* f = exact_field();
+    const sim::exact::ExactRace* er = race::exact_race_of(*f);
+    std::shared_ptr<const sim::exact::RaceRecord> rec = race::exact_recording(*f);
+    if (!er || !rec || sim::exact::race_hash(*er) != rec->final_hash) {
+        toast("The race could not be suspended here.");
+        LOG_WARN("Suspend: capture boundary hash mismatch");
+        return;
+    }
+    race::suspend::CheckpointStore store(race::suspend::suspend_slot_paths(game::user_data_dir()));
+    const std::optional<u64> generation = store.next_generation();
+    if (!generation) {
+        toast("The suspended race could not be saved.");
+        LOG_WARN("Suspend: checkpoint generation is outside the valid range");
+        return;
+    }
+    race::suspend::WriteMetadata meta;
+    meta.identity = suspend_ux::identity(app, *exact_data_, rec->data);
+    meta.player_car_label = car_.label;
+    meta.player_entry_index = 0;
+    meta.event_label = solo_event_.empty() ? race_event_ : solo_event_;
+    if (!meta.event_label.empty())
+        if (const data::Event* ev = db_.event(meta.event_label)) meta.event_record_fingerprint = record_hash(ev->bytes);
+    meta.course_content_fingerprint = er->course().file_hash;
+    meta.creation_reason = 1;
+    meta.generation = *generation;
+    meta.resume.display_title = race::suspend::ui_kind_name(race::suspend::ui_kind_for_launch_mode(launch_.request.mode));
+    meta.resume.course_display_label = !course_name_.empty()                        ? course_name_
+                                       : size_t(course_sel_) < courses_.size()     ? courses_[size_t(course_sel_)].name
+                                                                                    : std::string();
+    meta.resume.player_car_display_label = car_.name.empty() ? car_.label : car_.name;
+    meta.resume.race_elapsed_ms = u64(std::max(0.0, race_time_) * 1000.0 + 0.5);
+    meta.resume.origin = 1;
+    meta.resume.camera_view = u8(camera_.mode());
+    meta.resume.gearbox_ui = controls_.config().automatic ? 0 : 1;
+    meta.paint.emplace();
+    meta.paint->entries = race::suspend::make_paint_rows(db_, colors_, *rec, meta.player_entry_index, preset_.paint,
+                                                         visible_paints_);
+    bool written = false;
+    size_t checkpoint_bytes = 0;
+    try {
+        const Bytes bytes = race::suspend::write_checkpoint(*er, *rec, meta);
+        checkpoint_bytes = bytes.size();
+        std::string error;
+        written = store.write(bytes, &error);
+        if (!written) LOG_WARN("Suspend: slot write failed: %s", error.c_str());
+    } catch (const std::exception& e) {
+        LOG_WARN("Suspend: checkpoint encode failed: %s", e.what());
+    }
+    if (suspend_ux::manual_capture_result_action(written) == suspend_ux::ManualCaptureResultAction::StayPaused) {
+        toast("The suspended race could not be saved.");
+        return;
+    }
+    toast("Race suspended.");
+    LOG_INFO("Suspend: manual checkpoint generation %llu written (%zu bytes)", (unsigned long long)*generation,
+             checkpoint_bytes);
+    paused_ = false;
+    pause_more_ = false;
+    begin_exit_transition(ExitThen::Suspend);
+}
 
 std::vector<std::string> RaceScreen::pause_items() const {
     const char* exit = from_menu_ ? "Exit to menu" : "Exit to selection";
@@ -28,6 +115,7 @@ std::vector<std::string> RaceScreen::pause_items() const {
     // race's time (retiring returns to the lobby).
     if (online_) return {"Resume", "Camera", "Gearbox", "Retire (back to lobby)"};
     std::vector<std::string> v{"Resume", "Restart", "Watch replay", "Save replay", "Camera"};
+    if (suspend_capture_eligible()) v.push_back(suspend_ux::manual_capture_menu_item());
     if (photo_allowed()) v.push_back("Photo mode");
     v.insert(v.end(), {"Gearbox", exit});
     return v;
@@ -163,6 +251,8 @@ void RaceScreen::pause_more_choose(App& app) {
         watch_replay();
     } else if (it == "Save replay") {
         save_current_replay();
+    } else if (it == suspend_ux::manual_capture_menu_item()) {
+        suspend_race(app);
     } else if (it == "Camera") {
         next_view(camera_, 0);
     } else if (it == "Step through replay") {

@@ -6,8 +6,17 @@
 #include "app/app.h"
 #include "app/screen_registry.h"
 #include "app/updates.h"
+#include "app/screen_race.h"
+#include "app/suspend_ux.h"
+#include "race/exact_setup.h"
+#include "race/suspend_modes.h"
+#include "race/suspend_store.h"
+#include "game/data/car_database.h"
 
 #include "base/file.h"
+#include "base/log.h"
+#include "game/gt_save.h"
+#include "menu/flow/game_hooks.h"
 #include "gt3r_version.h"
 #include "platform/recent_discs.h"
 
@@ -340,7 +349,13 @@ public:
     }
 
     void update(App& app, double) override {
+        if (!developer_) refresh_resume(app);
         const MenuInput& m = app.menu();
+        if (resume_busy_) {
+            resume_busy_ = false;
+            open_resume(app);
+            return;
+        }
         const int n = count();
         const bool badge = !developer_ && !updates().badge_text().empty();
         if (!badge) badge_focus_ = false;
@@ -373,6 +388,7 @@ public:
         const Item& it = items_[size_t(sel_)];
         switch (it.kind) {
         case Item::Screen: app.push(it.entry->factory()); break;
+        case Item::Resume: resume_busy_ = true; break;
         case Item::Disc: app.push(make_settings_screen(kSettingsTabDisc)); break;
         case Item::Developer: app.push(make_developer_screen()); break;
         case Item::Back: app.pop(); break;
@@ -423,7 +439,7 @@ public:
             const bool s = i == sel_ && !badge_focus_, pressed = i == pressed_ && gesture_.active();
             const Item& it = items_[size_t(i)];
             const bool primary = it.entry && std::string_view(it.entry->id) == "boot";
-            const char* title = it.title;
+            const char* title = it.title.c_str();
             ui.fill_round(r.x, r.y, r.w, r.h, touch ? 5.0f : 3.0f,
                           pressed ? Color{62, 70, 100} : s ? colors::kHighlight : Color{24, 26, 34});
             if (s) ui.fill_round(r.x, r.y + 3, 3, r.h - 6, 1.5f, colors::kAccent);
@@ -450,6 +466,8 @@ public:
         if (developer_)
             if (std::string more = status + "    Tools for developers; not part of the game"; Ui::text_width(more) <= tw)
                 status = more;
+        if (resume_busy_) status = "Restoring suspended race...";
+        else if (!resume_error_.empty()) status = resume_error_;
         ui.text(S.x + 12, by + 16, status, colors::kDim);
         if (!touch)
             ui.footer(developer_ ? "{Arrows}: select    {Cross}: open    {Triangle}: back"
@@ -464,9 +482,9 @@ private:
     UiRect badge_; // the update badge (last frame's)
     bool badge_pressed_ = false, badge_focus_ = false;
     struct Item {
-        const char* title;
-        const char* help;
-        enum Kind { Screen, Disc, Developer, Back, Quit } kind;
+        std::string title;
+        std::string help;
+        enum Kind { Screen, Disc, Developer, Back, Quit, Resume } kind;
         const ScreenEntry* entry = nullptr;
     };
 
@@ -477,6 +495,92 @@ private:
             if (cells_[i].contains(x, y)) return int(i);
         return -1;
     }
+
+    void refresh_resume(App& app) {
+        const race::suspend::SlotPaths paths = race::suspend::suspend_slot_paths(game::user_data_dir());
+        const bool em = host_path_exists(paths.main), eb = host_path_exists(paths.backup);
+        const s64 mm = host_file_mtime(paths.main).value_or(0), mb = host_file_mtime(paths.backup).value_or(0);
+        if (resume_scanned_ && em == resume_main_exists_ && eb == resume_backup_exists_ && mm == resume_main_mtime_ &&
+            mb == resume_backup_mtime_)
+            return;
+        resume_scanned_ = true, resume_main_exists_ = em, resume_backup_exists_ = eb, resume_main_mtime_ = mm,
+        resume_backup_mtime_ = mb;
+        std::erase_if(items_, [](const Item& it) { return it.kind == Item::Resume; });
+        race::suspend::CheckpointStore store(paths);
+        race::suspend::SlotScan scan = store.scan();
+        const std::optional<race::suspend::SlotSource> best = scan.best();
+        if (!best) return;
+        const race::suspend::CheckpointProbe& p = *best == race::suspend::SlotSource::Main ? scan.main : scan.backup;
+        if (!p.context) return;
+        race::suspend::xs::ResumeMetadata meta;
+        if (p.resume) meta = *p.resume;
+        if (meta.race_elapsed_ms == 0) meta.race_elapsed_ms = p.context->race_clock / 3;
+        std::string help = suspend_ux::card_help(*p.context, meta, *best == race::suspend::SlotSource::Backup);
+        if (p.identity && p.identity->created_unix_seconds) help += " — " + suspend_ux::clock_text_u64(p.identity->created_unix_seconds);
+        items_.insert(items_.begin(), {"Resume suspended race", help, Item::Resume});
+    }
+
+    void open_resume(App& app) {
+        resume_error_.clear();
+        race::suspend::CheckpointStore store(race::suspend::suspend_slot_paths(game::user_data_dir()));
+        std::string error;
+        std::optional<race::suspend::RecoveredCheckpoint> file = store.read(&error);
+        if (!file) {
+            resume_error_ = "No suspended race is available.";
+            LOG_WARN("Suspend: no valid checkpoint candidate: %s", error.c_str());
+            return;
+        }
+        try {
+            std::string perr;
+            std::shared_ptr<const sim::exact::ProgramData> program = race::exact_program_data(*app.vfs(), &perr);
+            if (!program) throw FormatError(perr);
+            data::CarDatabase db;
+            if (!db.load(*app.vfs())) throw FormatError("the car database cannot be loaded");
+            const std::string cpath = course_file_path(*app.vfs(), file->context.course_label);
+            std::optional<Bytes> cbytes = app.vfs()->read(cpath);
+            if (!cbytes) throw FormatError("the checkpoint course is missing");
+            race::suspend::Environment env;
+            env.program = program;
+            env.db = &db;
+            env.course = sim::exact::RaceCourse::load(*cbytes, *program);
+            env.identity = suspend_ux::identity(app, *program, 0);
+            race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(file->bytes, env);
+            const race::suspend::UiKind kind = race::suspend::ui_kind_for_conductor(box.record.kind);
+            if (!race::suspend::supported_ui_kind(kind)) {
+                resume_error_ = race::suspend::restore_error_message(race::suspend::RestoreErrorCategory::UnsupportedRaceKind);
+                return;
+            }
+            std::string launch_error;
+            if (!suspend_ux::valid_launch_context(db, box, &launch_error)) {
+                LOG_WARN("Suspend resume: launch context invalid: %s", launch_error.c_str());
+                resume_error_ = race::suspend::restore_error_message(launch_error.find("machine-test") != std::string::npos
+                                                                         ? race::suspend::RestoreErrorCategory::UnsupportedRaceKind
+                                                                         : race::suspend::RestoreErrorCategory::IncompatibleContent);
+                return;
+            }
+            menu::flow::GameRequest rq;
+            rq.kind = menu::flow::GameRequest::Kind::StartRace;
+            rq.mode = race::suspend::ui_kind_launch_mode(kind);
+            rq.course = box.context.course_label;
+            rq.car = box.context.player_car_label;
+            rq.race_code = box.context.event_label;
+            rq.event = box.context.event_label;
+            rq.laps = int(box.context.laps);
+            std::unique_ptr<Screen> screen = make_suspended_race_screen(rq, std::move(box));
+            resume_scanned_ = false;
+            app.push(std::move(screen));
+        } catch (const std::exception& e) {
+            const race::suspend::RestoreErrorCategory cat = race::suspend::restore_error_category(e.what());
+            resume_error_ = race::suspend::restore_error_message(cat);
+            LOG_WARN("Suspend: resume failed from %s checkpoint generation %llu: %s",
+                     file->source == race::suspend::SlotSource::Main ? "main" : "backup",
+                     (unsigned long long)file->context.generation, e.what());
+        }
+    }
+
+    bool resume_scanned_ = false, resume_main_exists_ = false, resume_backup_exists_ = false, resume_busy_ = false;
+    s64 resume_main_mtime_ = 0, resume_backup_mtime_ = 0;
+    std::string resume_error_;
 
     bool developer_;
     std::vector<Item> items_;

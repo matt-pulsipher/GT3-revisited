@@ -1,5 +1,6 @@
 #include "race/suspend_checkpoint.h"
 
+#include "race/suspend_paint.h"
 #include "sim/course_collision.h"
 
 #include "sim/exact/suspend_container.h"
@@ -208,13 +209,17 @@ Bytes write_checkpoint(const ex::ExactRace& race, const ex::RaceRecord& record, 
 
     xs::ResumeMetadata resume = meta.resume;
     if (resume.origin == 3) resume.origin = meta.creation_reason;
-    const std::array<ex::suspend::WriteChunk,5> chunks = {{
+    std::vector<ex::suspend::WriteChunk> chunks = {
         {ex::suspend::tag("GTID"),1,true,false,xs::encode_identity(meta.identity)},
         {ex::suspend::tag("GCTX"),1,true,false,xs::encode_context(ctx)},
         {ex::suspend::tag("GRCP"),1,true,true,grc},
         {ex::suspend::tag("GSNP"),1,true,true,gsn},
         {ex::suspend::tag("GRTX"),1,true,false,xs::encode_resume_metadata(resume)},
-    }};
+    };
+    if (meta.paint) {
+        need(meta.paint->entries.size() == record.entries.size(), "checkpoint paint count does not match canonical entries");
+        chunks.push_back({ex::suspend::tag("GPNT"),1,false,false,xs::encode_paint_metadata(*meta.paint)});
+    }
     return ex::suspend::write_container(chunks);
 }
 
@@ -226,7 +231,8 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     for (const auto& chunk : box.chunks) {
         const bool known = chunk.type == ex::suspend::tag("GTID") || chunk.type == ex::suspend::tag("GCTX") ||
                            chunk.type == ex::suspend::tag("GRCP") || chunk.type == ex::suspend::tag("GSNP") ||
-                           chunk.type == ex::suspend::tag("GRTX") || chunk.type == ex::suspend::tag("GTHU");
+                           chunk.type == ex::suspend::tag("GRTX") || chunk.type == ex::suspend::tag("GTHU") ||
+                           chunk.type == ex::suspend::tag("GPNT");
         if (chunk.mandatory) need(known, "unknown mandatory checkpoint chunk");
         if (known && chunk.type != ex::suspend::tag("GTHU")) need(chunk.version == 1, "unsupported checkpoint chunk schema");
     }
@@ -239,12 +245,18 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     RestoredCheckpoint out;
     out.identity = xs::parse_identity(gtid.payload);
     out.context = xs::parse_context(gctx.payload);
+    out.paint = parse_paint_chunk(box, out.context.car_count);
     out.resume = xs::parse_resume_metadata(grtx.payload);
     out.record = ex::RaceRecord::parse(grcp.payload);
     out.snapshot = ex::parse_exact_snapshot(gsnp.payload);
     validate_record_shape(out.record);
 
-    check_identity(out.identity, env.identity);
+    // The current consumed-data fingerprint is derived from the canonical entries and the loaded course here, not
+    // supplied by the caller or copied from the checkpoint. Only after it is computed is identity compatibility checked.
+    const u64 current_data_fp = exact_data_fingerprint(*env.db, out.record.entries, {}, env.course);
+    xs::Identity current_identity = env.identity;
+    current_identity.data_fingerprint = current_data_fp;
+    check_identity(out.identity, current_identity);
     need(out.identity.program_fingerprint == out.record.program, "GTID/GRCP program fingerprint disagreement");
     need(out.identity.data_fingerprint == out.record.data, "GTID/GRCP data fingerprint disagreement");
     need(out.identity.tick_hz == u32(ex::steps_per_second(out.record.behaviour)), "GTID/GRCP tick-rate disagreement");
@@ -276,8 +288,7 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     need(out.snapshot.state.external_ghost == out.record.external_ghost, "snapshot external-ghost flag disagrees with canonical setup");
 
     std::shared_ptr<const ex::ProgramData> program = checkpoint_program(env, out.record);
-    const u64 data_fp = exact_data_fingerprint(*env.db, out.record.entries, {}, env.course);
-    need(out.record.data == data_fp, "checkpoint car/course data fingerprint is not reproducible here");
+    need(out.record.data == current_data_fp, "checkpoint car/course data fingerprint is not reproducible here");
 
     const size_t wall_count = env.course->collision ? env.course->collision->wall_count() : 0;
     validate_detached_state(out.snapshot.state, out.record, wall_count);

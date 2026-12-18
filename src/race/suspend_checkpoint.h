@@ -11,6 +11,7 @@
 #include "sim/exact/suspend_chunks.h"
 
 #include <memory>
+#include <optional>
 
 namespace gt3r::race::suspend {
 
@@ -26,6 +27,8 @@ struct WriteMetadata {
     u8 creation_reason = 3; // 1 manual, 2 mobile background, 3 diagnostic/test
     u64 generation = 0;
     xs::ResumeMetadata resume;
+    // Optional GPNT presentation rows in canonical entry order. Absence writes an old-compatible v1 checkpoint.
+    std::optional<xs::PaintMetadata> paint;
 };
 
 // Writes a checkpoint for `race` at a completed-tick boundary. `record` must be the canonical prefix through exactly
@@ -35,7 +38,8 @@ Bytes write_checkpoint(const sim::exact::ExactRace& race, const sim::exact::Race
 struct Environment {
     // The open disc's exact program data (record_program_data resolves shared GT3-table variants), the car database and
     // the already loaded exact course. The identity is the current execution environment; app/git/platform/creation-time
-    // fields are diagnostic and intentionally not compared.
+    // fields are diagnostic and intentionally not compared. Its data_fingerprint field is not the restore oracle:
+    // restore_checkpoint derives consumed data compatibility independently from the canonical entries and course.
     std::shared_ptr<const sim::exact::ProgramData> program;
     const data::CarDatabase* db = nullptr;
     std::shared_ptr<const sim::exact::RaceCourse> course;
@@ -46,6 +50,7 @@ struct RestoredCheckpoint {
     xs::Identity identity;
     xs::Context context;
     xs::ResumeMetadata resume;
+    std::optional<xs::PaintMetadata> paint;
     sim::exact::RaceRecord record;
     sim::exact::ExactSnapshotPackage snapshot;
     std::unique_ptr<sim::exact::ExactRace> race;

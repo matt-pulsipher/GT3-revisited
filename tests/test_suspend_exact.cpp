@@ -13,6 +13,7 @@
 #include "race/exact_demo.h"
 #include "race/exact_setup.h"
 #include "race/suspend_checkpoint.h"
+#include "race/suspend_store.h"
 #include "sim/exact/car_fields.h"
 #include "sim/exact/race_record.h"
 #include "sim/exact/suspend_container.h"
@@ -804,6 +805,76 @@ TEST(suspend_exact_machine_test_restore_and_forward) {
                 std::chrono::duration<double,std::milli>(t2 - t1).count());
 }
 
+TEST(suspend_exact_paint_chunk_optional_and_strict) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    CheckpointRun run = run_machine_test_checkpoint(90);
+    CHECK(!run.checkpoint.empty());
+    if (run.checkpoint.empty()) return;
+    race::suspend::Environment env = environment(run.fx, run.record);
+
+    // The C4 shape, without GPNT, remains valid and simply has no paint metadata.
+    race::suspend::RestoredCheckpoint old = race::suspend::restore_checkpoint(run.checkpoint, env);
+    CHECK(old.race != nullptr && !old.paint);
+    CHECK(race::suspend::probe_checkpoint_bytes(run.checkpoint).state == race::suspend::CheckpointFileState::StructurallyValid);
+
+    sim::exact::suspend::PaintMetadata paint;
+    paint.entries.resize(run.record.entries.size());
+    for (size_t i = 0; i < paint.entries.size(); ++i) paint.entries[i] = {u32(i), u32(0x1000 + i)};
+    const sim::exact::suspend::WriteChunk gpnt{sim::exact::suspend::tag("GPNT"),1,false,false,
+                                               sim::exact::suspend::encode_paint_metadata(paint)};
+    race::suspend::WriteMetadata write_meta;
+    write_meta.identity = env.identity;
+    write_meta.player_car_label = run.fx.car_label;
+    write_meta.player_entry_index = 0;
+    write_meta.event_label = "M1000";
+    write_meta.course_content_fingerprint = run.fx.course->file_hash;
+    write_meta.creation_reason = 3;
+    write_meta.paint = paint;
+    const Bytes with_paint = race::suspend::write_checkpoint(*old.race, run.record, write_meta);
+    race::suspend::RestoredCheckpoint restored = race::suspend::restore_checkpoint(with_paint, env);
+    CHECK(restored.race != nullptr && restored.paint && *restored.paint == paint);
+    CHECK(ex::race_hash(*restored.race) == run.hash);
+    CHECK(race::suspend::probe_checkpoint_bytes(with_paint).state == race::suspend::CheckpointFileState::StructurallyValid);
+
+    // GPNT is presentation metadata only: identical post-checkpoint inputs keep the no-GPNT and GPNT
+    // restorations bit-for-bit identical through both the hash and the stronger encoded-state image.
+    bool forward_ok = true;
+    for (u32 k = 0; k < 60; ++k) {
+        std::vector<ex::PadFrame> frames(size_t(old.race->size()), ex::PadFrame{});
+        frames[0] = throttle_frame();
+        old.race->step(frames);
+        restored.race->step(frames);
+        if (ex::race_hash(*old.race) != ex::race_hash(*restored.race)) {
+            forward_ok = false;
+            break;
+        }
+    }
+    CHECK(forward_ok);
+    CHECK(same_encoded_state(*old.race, *restored.race, 150));
+
+    auto rejects_both = [&](const Bytes& file) {
+        CHECK(restore_throws(file, env));
+        CHECK(race::suspend::probe_checkpoint_bytes(file).state == race::suspend::CheckpointFileState::Invalid);
+    };
+    sim::exact::suspend::PaintMetadata wrong_count;
+    const sim::exact::suspend::WriteChunk bad_count{sim::exact::suspend::tag("GPNT"),1,false,false,
+                                                    sim::exact::suspend::encode_paint_metadata(wrong_count)};
+    rejects_both(rebuild_checkpoint(run.checkpoint, [](sim::exact::suspend::WriteChunk&) {}, {bad_count}));
+
+    sim::exact::suspend::WriteChunk mandatory = gpnt;
+    mandatory.mandatory = true;
+    rejects_both(rebuild_checkpoint(run.checkpoint, [](sim::exact::suspend::WriteChunk&) {}, {mandatory}));
+    sim::exact::suspend::WriteChunk compressed = gpnt;
+    compressed.compress = true;
+    rejects_both(rebuild_checkpoint(run.checkpoint, [](sim::exact::suspend::WriteChunk&) {}, {compressed}));
+    sim::exact::suspend::WriteChunk newer = gpnt;
+    newer.version = 2;
+    rejects_both(rebuild_checkpoint(run.checkpoint, [](sim::exact::suspend::WriteChunk&) {}, {newer}));
+    const sim::exact::suspend::WriteChunk malformed{sim::exact::suspend::tag("GPNT"),1,false,false,Bytes(3,0)};
+    rejects_both(rebuild_checkpoint(run.checkpoint, [](sim::exact::suspend::WriteChunk&) {}, {malformed}));
+    rejects_both(rebuild_checkpoint(run.checkpoint, [](sim::exact::suspend::WriteChunk&) {}, {gpnt, gpnt}));
+}
+
 TEST(suspend_exact_rejects_hash_and_fact_corruption) {
     if (!database() || !program()) SKIP("needs GT3R_DISC");
     CheckpointRun run = run_machine_test_checkpoint(90);
@@ -822,9 +893,21 @@ TEST(suspend_exact_rejects_hash_and_fact_corruption) {
     }
     CHECK(rejected);
 
-    race::suspend::Environment wrong = env;
-    wrong.identity.data_fingerprint ^= 1;
-    CHECK(restore_throws(run.checkpoint, wrong));
+    // The caller's data-fingerprint field is not the independent oracle: restore derives it from the canonical
+    // entries and loaded course. Likewise the structural mod manifest is diagnostic, so a moved/changed mod folder does
+    // not reject a checkpoint when the consumed program/data/course bytes still match.
+    race::suspend::Environment caller_stale = env;
+    caller_stale.identity.data_fingerprint ^= 1;
+    caller_stale.identity.mod_manifest_kind = "moved-mod-set";
+    for (u8& b : caller_stale.identity.mod_manifest_sha256) b ^= 0x5A;
+    CHECK(!restore_throws(run.checkpoint, caller_stale));
+
+    race::suspend::Environment wrong_course = env;
+    DirectFixture other = free_run_fixture();
+    CHECK(other.course != nullptr);
+    if (!other.course) return;
+    wrong_course.course = other.course;
+    CHECK(restore_throws(run.checkpoint, wrong_course));
 
     CHECK(context_mutated(run.checkpoint, [](ex::suspend::Context& c) { c.checkpoint_hash ^= 1; }) != run.checkpoint);
     CHECK(restore_throws(context_mutated(run.checkpoint, [](ex::suspend::Context& c) { c.checkpoint_hash ^= 1; }), env));
@@ -1814,7 +1897,9 @@ TEST(suspend_live_single_race_production_shape) {
     env.course = ex::RaceCourse::load(*file, *program());
     env.identity = meta.identity;
     race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(checkpoint, env);
-    std::unique_ptr<race::RaceField> resumed = race::RaceField::create(*track, db, cfg, &err);
+    race::FieldConfig shell_cfg = cfg;
+    shell_cfg.exact.suspended_shell = std::make_shared<ex::RaceRecord>(box.record);
+    std::unique_ptr<race::RaceField> resumed = race::RaceField::create(*track, db, shell_cfg, &err);
     CHECK(resumed != nullptr);
     if (!resumed) return;
     CHECK(race::exact_install_suspended_race(*resumed, std::move(box.race), box.record, box.context.player_entry_index, &err));
@@ -1930,6 +2015,7 @@ TEST(suspend_live_free_run_recorders_shell_handoff) {
     race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(checkpoint, env);
     race::FieldConfig rcfg = cfg;
     rcfg.exact.free_run = resumed_visit;
+    rcfg.exact.suspended_shell = std::make_shared<ex::RaceRecord>(box.record);
     std::unique_ptr<race::RaceField> resumed = race::RaceField::create(*track, db, rcfg, &err);
     CHECK(resumed != nullptr);
     if (!resumed) return;

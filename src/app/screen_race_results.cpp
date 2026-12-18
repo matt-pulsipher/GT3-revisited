@@ -198,6 +198,17 @@ menu::flow::GameResult RaceScreen::build_result() const {
     return r;
 }
 
+void RaceScreen::leave_after_suspend(App& app) {
+    silence(app);
+    music_.stop(app.audio());
+    ambience_.reset(app.audio().voices());
+    log_perf(true);
+    replaying_ = false;
+    paused_ = false;
+    LOG_INFO("Suspend: race exited after checkpoint write");
+    app.pop();
+}
+
 void RaceScreen::leave(App& app) {
     if (free_run_) {
         end_free_run(app);

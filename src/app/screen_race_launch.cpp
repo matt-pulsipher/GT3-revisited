@@ -8,6 +8,7 @@
 #include "game/gt_mode.h"
 #include "game/language_rules.h"
 #include "race/pool_draw.h"
+#include "race/suspend_paint.h"
 
 namespace gt3r::race_screen {
 
@@ -105,6 +106,96 @@ void RaceScreen::resolve_online() {
         launch_.request.car_wheel = oc->wheel;
         launch_.request.racing_gearbox = game::online_car_racing_gearbox(db_, *oc);
     }
+}
+
+
+// A cold resume is not a menu launch reconstructed from a race code. The validated canonical checkpoint decides the
+// course, player entry, field and mode; this fills only the screen/asset/presentation facts those bytes do not hold.
+void RaceScreen::resolve_suspended_launch() {
+    const race::suspend::RestoredCheckpoint& box = *suspended_;
+    const sim::exact::RaceRecord& rec = box.record;
+    const race::suspend::xs::Context& ctx = box.context;
+    preset_.course = !rec.course.empty() ? rec.course : ctx.course_label;
+    bool listed = false;
+    for (const CourseEntry& c : courses_) listed = listed || c.label == preset_.course;
+    if (!listed) courses_.push_back({preset_.course, preset_.course});
+
+    const size_t player = std::min<size_t>(ctx.player_entry_index, rec.entries.empty() ? 0 : rec.entries.size() - 1);
+    const std::string exact_car = rec.entries.empty() ? std::string() : db_.label(rec.entries[player].eq.car);
+    const std::string base = exact_car.empty() ? std::string() : race::exact_base_car(db_, exact_car);
+    preset_.car = !base.empty() ? base : exact_car;
+    if (preset_.car.empty()) preset_.car = "r34_gtr_v_99";
+    if (!exact_car.empty()) launch_source_ = ExactCarSource{exact_car};
+    launch_model_.clear();
+
+    race_event_.clear();
+    solo_event_.clear();
+    race_opponents_.clear();
+    race_opponent_paints_.clear();
+    race_opponent_color_ids_.clear();
+    race_opponent_skills_.clear();
+    race_no_rubber_band_ = false;
+    race_grid_by_power_ = false;
+    race_listed_grid_ = false;
+    race_big_field_ = false;
+    race_player_slot_ = -1;
+    race_chosen_laps_ = rec.laps;
+    race_laps_ = rec.laps;
+    machine_.reset();
+    license_event_.clear();
+    free_run_ = false;
+    pace_car_ = false;
+    has_condition_ = false;
+    start_condition_ = run_condition_ = sim::EngineCondition{};
+    live_condition_ = false;
+    car_dirt_ = 0;
+    dirt_dims_ = true;
+
+    const data::Event* ev = ctx.event_label.empty() ? nullptr : db_.event(ctx.event_label);
+    using K = sim::exact::Conductor;
+    if (rec.kind == K::SinglePlayer) {
+        for (size_t i = 0; i < rec.entries.size(); ++i) {
+            if (i == player) continue;
+            const std::string label = db_.label(rec.entries[i].eq.car);
+            if (!label.empty()) race_opponents_.push_back(label);
+        }
+        if (ev) {
+            race_event_ = ctx.event_label;
+            const EventStart es = event_start(*ev);
+            time_limit_ = es.laps == 0 && es.time_limit_s > 0 ? es.time_limit_s : 0;
+        }
+    } else {
+        if (ev) {
+            solo_event_ = ctx.event_label;
+            if (rec.kind == K::TimeTrial || rec.kind == K::MachineTest) tt_start_ = event_start(*ev);
+        }
+        if (rec.kind == K::MachineTest)
+            machine_.emplace(ev ? int(ev->laps) : ctx.event_label == "M1000" ? 2 : ctx.event_label == "MMAX" ? 3 : 1);
+    }
+
+    restored_visible_paints_.reset();
+    if (box.paint) {
+        const std::shared_ptr<const race::CustomPaints> custom = race::custom_paints();
+        std::optional<std::vector<int>> visible = race::suspend::resolve_visible_paints(
+            db_, colors_, custom.get(), rec, ctx.player_entry_index, box.paint->entries);
+        const size_t expected = rec.kind == K::SinglePlayer ? race_opponents_.size() + 1 : 1;
+        if (visible && visible->size() == expected) {
+            preset_.paint = (*visible)[0];
+            restored_visible_paints_ = *visible;
+            if (rec.kind == K::SinglePlayer) race_opponent_paints_.assign(visible->begin() + 1, visible->end());
+        } else {
+            LOG_INFO("Race: checkpoint paints are outside the current paint catalogues; deterministic cold-resume fallback");
+        }
+    }
+
+    // The gearbox/camera echo in GRTX is applied after installation. Until then use the ordinary solo/default option
+    // shape; arcade single races have no serialized car-page transmission choice in a cold resume.
+    preset_.manual = menu::flow::option_value(&app_->config(), "gear_auto") == "off";
+    aids_options_apply_ = rec.kind == K::SinglePlayer || rec.kind == K::FreeRun;
+    asm_on_ = menu::flow::option_value(&app_->config(), "assist_asm") != "off";
+    tcs_on_ = menu::flow::option_value(&app_->config(), "assist_tcs") != "off";
+    LOG_INFO("Race: cold resume %s on %s, canonical player entry %u car %s, event %s", sim::exact::conductor_name(rec.kind),
+             preset_.course.c_str(), ctx.player_entry_index, exact_car.c_str(), ctx.event_label.c_str());
 }
 
 // Maps the menu's identifiers to a course label and a database car label:

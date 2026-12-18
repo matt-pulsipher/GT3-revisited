@@ -120,6 +120,10 @@ RaceScreen::RaceScreen(MenuLaunch l, bool debug_preset) : preset_(debug_preset ?
     }
 }
 
+RaceScreen::RaceScreen(SuspendedLaunch l) : RaceScreen(MenuLaunch{l.request}, false) {
+    suspended_ = std::move(l.restored);
+}
+
 // Online battle (docs/dev/ONLINE.md): the session's race; leaving returns to the lobby.
 RaceScreen::RaceScreen(const OnlineLaunch& l) : preset_(read_preset()) {
     online_ = true;
@@ -408,7 +412,8 @@ void RaceScreen::init(App& app) {
             if (cars_[i].label == l || cars_[i].model == l) return int(i);
         return -1;
     };
-    if (from_menu_) resolve_launch();
+    if (suspended_) resolve_suspended_launch();
+    else if (from_menu_) resolve_launch();
     if (online_) resolve_online();
     if (!preset_.tt_event.empty())
         if (const data::Event* te = db_.event(preset_.tt_event)) { // the event's own layout (licence sections)
@@ -605,6 +610,11 @@ std::unique_ptr<Screen> make_online_race_screen(const OnlineLaunch& l) { return 
 
 std::unique_ptr<Screen> make_menu_race_screen(const menu::flow::GameRequest& r) {
     return std::make_unique<RaceScreen>(MenuLaunch{r});
+}
+
+std::unique_ptr<Screen> make_suspended_race_screen(const menu::flow::GameRequest& request,
+                                                   race::suspend::RestoredCheckpoint restored) {
+    return std::make_unique<RaceScreen>(race_screen::SuspendedLaunch{request, std::move(restored)});
 }
 
 std::unique_ptr<Screen> make_benchmark_race_screen(const menu::flow::GameRequest& r, BenchmarkSession* benchmark) {

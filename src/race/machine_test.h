@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include <cmath>
+
 namespace gt3r::race {
 
 class MachineTest {
@@ -49,6 +51,17 @@ public:
     };
     // Back to the start of a run.
     void reset() { next_ = 0, done_ = false; }
+    // The split state corresponding to an in-progress run at this unwrapped track distance: marks already passed in the
+    // current lap are behind us, and line crossings have started the split order again. Used only when adopting a validated
+    // mid-race suspend state; live updates still come from update().
+    void restore(double race_distance_m, double lap_m) {
+        reset();
+        if (lap_m <= 0 || race_distance_m < 0) return;
+        const double lap = std::floor(race_distance_m / lap_m);
+        const double within = race_distance_m - lap * lap_m;
+        while (next_ < points() - 1 && within >= double(kMarks[size_t(next_)])) ++next_;
+        if (within >= double(goal_m())) done_ = true;
+    }
     // One tick: the car's unwrapped track distance from the control line before and after it
     // (< 0 behind the line, lap k from k x lap_m), the lap length and the race clock (s since
     // GO) before and after the tick. Returns the timing points passed: the next split point (at

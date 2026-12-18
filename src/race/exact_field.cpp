@@ -223,6 +223,7 @@ public:
             return false;
         }
         if (opts_.playback) return build_playback(db, error);
+        if (opts_.suspended_shell) return build_suspended_shell(db, error);
         // The course's grid slots (GT3's races: at most 8 cars). A bigger field of our own (FieldConfig::made_grid) has up to
         // kMaxCars, the places past the course's table made along its main line (sim/exact/start.h made_grid_slot).
         const int table = std::min(int(course_->query->grid().size()), int(ex::kGt3Cars));
@@ -510,6 +511,63 @@ public:
         install_nested_recording();
         change({0, ex::RaceChange::StartCountdown});
         finish_build(db, rs, car_labels, n_opp, p1);
+        return true;
+    }
+
+    // A fresh live shell for installing a validated suspended race. Its transient race state is irrelevant (the validated
+    // restore replaces it atomically); what matters is that its canonical entries, course, kind, data fingerprints and car
+    // views match the checkpoint closely enough for exact_install_suspended_race's strict checks.
+    bool build_suspended_shell(const data::CarDatabase& db, std::string* error) {
+        const ex::RaceRecord& r = *opts_.suspended_shell;
+        if (auto d = record_program_data(data_, r.program)) data_ = std::move(d);
+        else {
+            if (error) *error = "the suspended race was recorded with another exact program";
+            return false;
+        }
+        if (!(data_->behaviour() == r.behaviour)) {
+            if (!data_->can_behave(r.behaviour)) {
+                if (error) *error = std::string("the suspended race was recorded with ") + sim::program_name(r.behaviour.rules) + " rules";
+                return false;
+            }
+            auto d = std::make_shared<ex::ProgramData>(*data_);
+            d->set_behaviour(r.behaviour);
+            data_ = d;
+        }
+        if (r.data && r.data != exact_data_fingerprint(db, r.entries, opts_.course_bytes(), course_)) {
+            if (error) *error = "the suspended race was recorded with other car or course data";
+            return false;
+        }
+        if (r.course != opts_.course || r.kind != opts_.kind) {
+            if (error) *error = "the suspended race mode or course differs";
+            return false;
+        }
+        humans_ = 1;
+        if (r.entries.empty() || !r.entries[0].player) {
+            if (error) *error = "the suspended race has no player entry";
+            return false;
+        }
+        ex::RaceSetup rs = r.setup(*data_, db, course_);
+        if (r.kind == ex::Conductor::FreeRun) visit_ = opts_.free_run;
+        try {
+            race_ = std::make_unique<ex::ExactRace>(rs);
+        } catch (const std::exception& e) {
+            if (error) *error = std::string("exact race: ") + e.what();
+            return false;
+        }
+        rs_ = rs;
+        rec_ = std::make_shared<ex::RaceRecord>(ex::RaceRecord::of(rs, opts_.course));
+        rec_->data = exact_data_fingerprint(db, rs.entries, opts_.course_bytes(), course_);
+        install_nested_recording();
+        int first_opp = 1;
+        while (first_opp < race_->size() && race_->cars()[size_t(first_opp)].ghost) ++first_opp;
+        const int n_opp = race_->size() - first_opp;
+        std::vector<std::string> car_labels;
+        for (size_t i = 0; i < r.entries.size(); ++i) {
+            std::string label = db.label(r.entries[i].eq.car);
+            if (i == 0 && !opts_.player.car.label.empty()) label = opts_.player.car.label;
+            car_labels.push_back(label);
+        }
+        finish_build(db, rs, car_labels, n_opp, r.entries[0].grid_slot);
         return true;
     }
 
@@ -1538,6 +1596,16 @@ const LapSource* exact_lap_source(const RaceField& f) {
 }
 
 sim::exact::PadFrame exact_inputs_frame(const sim::ControlInputs& in, bool reverse) { return inputs_frame(in, reverse); }
+
+sim::ControlInputs exact_control_inputs(const sim::exact::PadFrame& frame, sim::ControlInputs base) {
+    base.steer = -float(frame.steer) / 4096.0f;
+    base.throttle = float(frame.throttle) / 4096.0f;
+    base.brake = float(frame.brake) / 4096.0f;
+    base.handbrake = frame.third > 0;
+    base.shift_up = frame.shift > 0, base.shift_down = frame.shift < 0;
+    base.controller_kind = frame.kind;
+    return base;
+}
 
 std::unique_ptr<sim::exact::ExactRace> exact_shadow(const RaceField& f, int opponent, const net::CarEntry& entry) {
     const auto* e = dynamic_cast<const ExactField*>(&f);

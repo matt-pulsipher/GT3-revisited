@@ -76,6 +76,20 @@ struct ResumeMetadata {
     u32 presentation_flags = 0;
 };
 
+// GPNT version 1: presentation-only paint rows in canonical GRCP entry order. `paint` is the final catalog paint
+// index visible for that entry; `color` is the catalog color id at that index when the loaded color table has one.
+// 0xFFFFFFFF means unset/default. No paint seed is stored: resume adopts these final rows and never redraws them.
+constexpr u32 kPaintUnset = 0xFFFFFFFFu;
+struct PaintRow {
+    u32 paint = kPaintUnset;
+    u32 color = kPaintUnset;
+    bool operator==(const PaintRow&) const = default;
+};
+struct PaintMetadata {
+    std::vector<PaintRow> entries;
+    bool operator==(const PaintMetadata&) const = default;
+};
+
 constexpr u32 kFeatureSoloRecorders = 1u << 0;
 constexpr u32 kFeatureGhostCar = 1u << 1;
 constexpr u32 kFeatureDataLogger = 1u << 2;
@@ -92,6 +106,8 @@ Bytes encode_context(const Context& v);
 Context parse_context(ByteSpan bytes);
 Bytes encode_resume_metadata(const ResumeMetadata& v);
 ResumeMetadata parse_resume_metadata(ByteSpan bytes);
+Bytes encode_paint_metadata(const PaintMetadata& v);
+PaintMetadata parse_paint_metadata(ByteSpan bytes);
 
 // Shared scalar helpers for these chunks and exact_snapshot's sections. Writer/Reader are deterministic little-endian
 // bounded cursors; they throw FormatError rather than reading or writing past their bounds.

@@ -35,6 +35,7 @@
 #include "race/h_shifter.h"
 #include "race/custom_paints.h"
 #include "race/field.h"
+#include "race/suspend_checkpoint.h"
 #include "race/scenery_fade.h"
 #include "race/exact_field.h"
 #include "race/exact_setup.h"
@@ -237,6 +238,10 @@ struct BrakeLamps {
 struct MenuLaunch {
     menu::flow::GameRequest request;
 };
+struct SuspendedLaunch {
+    menu::flow::GameRequest request;
+    race::suspend::RestoredCheckpoint restored;
+};
 
 // The speedometer's top speed estimate for a car (presentation §D1; 0 without gears).
 float hud_top_speed_kmh(const CarSetup& c);
@@ -245,6 +250,7 @@ class RaceScreen : public Screen {
 public:
     RaceScreen() : preset_(read_preset()) {}
     explicit RaceScreen(MenuLaunch l, bool debug_preset = true);
+    explicit RaceScreen(SuspendedLaunch l);
     // Online battle (docs/dev/ONLINE.md): the session's race; leaving returns to the lobby.
     explicit RaceScreen(const OnlineLaunch& l);
     // Settings -> Cameras: the camera editor over the request's race (screen_race_camera_editor.cpp).
@@ -296,11 +302,15 @@ private:
     // the "still loading" square after 3 s; black when no menu frame was handed over.
     void render_loading(App& app, Ui& ui);
     void toast(std::string s);
+    bool suspend_capture_eligible() const;
+    void suspend_race(App& app);
+    bool suspend_writing_ = false;
     void log_perf(bool force);
 
     // Launching (screen_race_launch.cpp)
     void resolve_online();
     void resolve_launch();
+    void resolve_suspended_launch();
 
     // Run setup (screen_race_setup.cpp)
     void start(App& app, const Replay* replay = nullptr);
@@ -869,12 +879,13 @@ private:
     void pause_exit();
     void exit_as_finish(double overlay_delay);
     // The race-exit transition over the frame on screen; `then` runs at its end.
-    enum class ExitThen { RunEnd, Menu };
+    enum class ExitThen { RunEnd, Menu, Suspend };
     void begin_exit_transition(ExitThen then);
     void after_run(App& app);        // the live run's transition is over
     void solo_run_ghost();           // the best run and the ghost after a live solo run
     void start_auto_replay(App& app); // the run's replay, by itself
     void return_to_menu(App& app);   // a replay's (or the quick menu's demonstration's) transition is over
+    void leave_after_suspend(App& app);
     // The quick menu's backdrop (race::menu_backdrop): the race in play mode 2, the licence
     // preview box, or nothing.
     void start_menu_backdrop(bool before_run);
@@ -986,6 +997,7 @@ private:
     bool exact_solo() const { return solo_field_ != nullptr; }
     RaceField* exact_field() const { return field_ ? field_.get() : solo_field_.get(); }
     std::string solo_event_;     // the solo run's event (the licence test's, the machine test's, the time attack's)
+    std::optional<race::suspend::RestoredCheckpoint> suspended_; // validated cold resume until installed once
     // The visit's session best (race info + 0x8AC: the sector times and the lap, ms), carried from run to run.
     std::array<u32, 5> exact_session_{0x157529FF, 0x157529FF, 0x157529FF, 0x157529FF, 0x157529FF};
     // The visit's free run recorders (its best lap and the ghost's playback), carried from run to run (ExactFieldOptions::free_run).
@@ -1354,6 +1366,11 @@ private:
     std::vector<PaintEntry> drawn_paint_entries_;
     std::vector<int> drawn_paints_;
     u32 drawn_paint_seed_ = GameRandom::kBootSeed;
+    // The paints actually used for the current build's visuals, player first and then opponents. Unlike
+    // drawn_paints_, this is post custom-paint resolution and is what a suspend checkpoint's GPNT rows describe.
+    std::vector<int> visible_paints_;
+    // Validated GPNT rows of a cold-resumed checkpoint in the same screen order, before the first shell is built.
+    std::optional<std::vector<int>> restored_visible_paints_;
     SDL_FRect frame_rect_{0, 0, 0, 0}; // the 3D frame's rectangle last drawn (UI units)
 
     CarSetup car_;

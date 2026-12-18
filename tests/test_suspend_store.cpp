@@ -285,6 +285,22 @@ TEST(suspend_store_post_rename_corruption_recovers_backup_then_quarantines) {
     if (!kept.empty()) CHECK(read_bytes(paths.dir + "/" + kept[0]) == corrupted_main);
 }
 
+
+TEST(suspend_store_probe_keeps_identity_and_resume_metadata) {
+    const Bytes one = fixture_checkpoint(7, 3);
+    const race::suspend::CheckpointProbe probe = race::suspend::probe_checkpoint_bytes(one);
+    CHECK(probe.state == CheckpointFileState::StructurallyValid);
+    CHECK(probe.context.has_value() && probe.context->generation == 7);
+    CHECK(probe.identity.has_value());
+    CHECK(probe.resume.has_value());
+    if (probe.identity) {
+        CHECK(probe.identity->created_unix_seconds == 1000);
+        CHECK(probe.identity->tick_hz == 60);
+        CHECK(probe.identity->video_mode == 1);
+    }
+    if (probe.resume) CHECK(probe.resume->origin == 3);
+}
+
 TEST(suspend_store_stale_tmp_and_corrupt_slot_failures) {
     const SlotPaths paths = test_paths("suspend_store_stale_tmp");
     CHECK(host_make_dir(paths.dir));

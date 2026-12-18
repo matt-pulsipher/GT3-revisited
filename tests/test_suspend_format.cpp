@@ -3,6 +3,7 @@
 #include "test_framework.h"
 
 #include "sim/exact/car_fields.h"
+#include "sim/exact/car_record.h"
 #include "sim/exact/suspend_chunks.h"
 #include "sim/exact/suspend_container.h"
 
@@ -156,6 +157,11 @@ TEST(suspend_metadata_round_trip) {
     CHECK(r2.player_car_display_label == rt.player_car_display_label && r2.race_elapsed_ms == rt.race_elapsed_ms);
     CHECK(r2.origin == rt.origin && r2.camera_view == rt.camera_view && r2.gearbox_ui == rt.gearbox_ui);
     CHECK(r2.presentation_flags == rt.presentation_flags);
+
+    xs::PaintMetadata paint;
+    paint.entries = {{0, 0x12345678}, {3, 0x90ABCDEF}, {xs::kPaintUnset, xs::kPaintUnset}};
+    const xs::PaintMetadata p2 = xs::parse_paint_metadata(xs::encode_paint_metadata(paint));
+    CHECK(p2 == paint);
 }
 
 TEST(suspend_metadata_strict_scalars) {
@@ -188,6 +194,20 @@ TEST(suspend_metadata_strict_scalars) {
     bad = xs::encode_context(context_fixture());
     bad[16] = 9;
     CHECK(throws_format([&] { xs::parse_context(bad); }));
+
+    xs::PaintMetadata paint;
+    paint.entries = {{1, 2}};
+    Bytes paint_bytes = xs::encode_paint_metadata(paint);
+    CHECK(paint_bytes.size() == 12);
+    paint_bytes.push_back(0);
+    CHECK(throws_format([&] { xs::parse_paint_metadata(paint_bytes); }));
+    paint_bytes = xs::encode_paint_metadata(paint);
+    paint_bytes.pop_back();
+    CHECK(throws_format([&] { xs::parse_paint_metadata(paint_bytes); }));
+    paint.entries.resize(sim::exact::kMaxCars + 1);
+    CHECK(throws_format([&] { xs::encode_paint_metadata(paint); }));
+    paint_bytes = {2, 0, 0, 0, 1, 0, 0, 0};
+    CHECK(throws_format([&] { xs::parse_paint_metadata(paint_bytes); }));
 }
 
 TEST(suspend_container_round_trip) {

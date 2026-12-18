@@ -1,6 +1,7 @@
 #include "race/suspend_store.h"
 
 #include "base/file.h"
+#include "race/suspend_paint.h"
 #include "sim/exact/suspend_container.h"
 
 #include <SDL3/SDL_iostream.h>
@@ -22,6 +23,11 @@ std::string join_path(const std::string& dir, const std::string& name) {
     if (dir.empty()) return name;
     if (dir.back() == '/' || dir.back() == '\\') return dir + name;
     return dir + "/" + name;
+}
+
+std::string file_name(const std::string& path) {
+    const size_t at = path.find_last_of("/\\");
+    return at == std::string::npos ? path : path.substr(at + 1);
 }
 
 bool same_bytes(ByteSpan a, ByteSpan b) {
@@ -73,7 +79,8 @@ void validate_checkpoint_envelope(const xs::Container& box) {
                                             xs::tag("GRTX")};
     for (const xs::ReadChunk& chunk : box.chunks) {
         const bool known = chunk.type == xs::tag("GTID") || chunk.type == xs::tag("GCTX") || chunk.type == xs::tag("GRCP") ||
-                           chunk.type == xs::tag("GSNP") || chunk.type == xs::tag("GRTX") || chunk.type == xs::tag("GTHU");
+                           chunk.type == xs::tag("GSNP") || chunk.type == xs::tag("GRTX") || chunk.type == xs::tag("GTHU") ||
+                           chunk.type == xs::tag("GPNT");
         need(!chunk.mandatory || known, "unknown mandatory checkpoint chunk");
         if (known && chunk.type != xs::tag("GTHU")) need(chunk.version == 1, "unsupported checkpoint chunk schema");
     }
@@ -131,10 +138,10 @@ std::string set_aside_file(const FileOps& ops, const std::string& path, std::str
         if (ops.rename_file(path, to)) return to;
         if (ops.copy_file(path, to)) return to;
         ops.remove_file(to); // a partial copy: the original is still the complete evidence
-        fail(error, "cannot move or copy " + path + " to " + to);
+        fail(error, "cannot move or copy " + file_name(path) + " aside as " + file_name(to));
         return {};
     }
-    fail(error, "no free unreadable-file name for " + path);
+    fail(error, "no free unreadable-file name for " + file_name(path));
     return {};
 }
 
@@ -186,6 +193,11 @@ CheckpointProbe probe_checkpoint_bytes(ByteSpan bytes) {
     try {
         const xs::Container box = xs::parse_container(bytes);
         validate_checkpoint_envelope(box);
+        if (out.context) (void)parse_paint_chunk(box, out.context->car_count);
+        for (const xs::ReadChunk& c : box.chunks) {
+            if (c.type == xs::tag("GTID")) out.identity = xs::parse_identity(c.payload);
+            if (c.type == xs::tag("GRTX")) out.resume = xs::parse_resume_metadata(c.payload);
+        }
         out.state = CheckpointFileState::StructurallyValid;
         out.error.clear();
     } catch (const std::exception& e) {

@@ -1,5 +1,6 @@
 #include "sim/exact/suspend_chunks.h"
 
+#include "sim/exact/car_record.h"
 #include "sim/exact/race_inputs.h"
 #include "sim/program.h"
 
@@ -292,6 +293,34 @@ ResumeMetadata parse_resume_metadata(ByteSpan bytes) {
     need(r.u8v() == 0, "resume metadata reserved byte nonzero");
     v.presentation_flags = r.u32v();
     r.require_done("GRTX");
+    return v;
+}
+
+Bytes encode_paint_metadata(const PaintMetadata& v) {
+    if (v.entries.size() > kMaxCars) throw FormatError("too many suspend paint rows");
+    Writer w;
+    w.u32v(u32(v.entries.size()));
+    for (const PaintRow& row : v.entries) {
+        w.u32v(row.paint);
+        w.u32v(row.color);
+    }
+    return w.finish();
+}
+
+PaintMetadata parse_paint_metadata(ByteSpan bytes) {
+    Reader r(bytes);
+    PaintMetadata v;
+    const u32 count = r.u32v();
+    need(count <= kMaxCars, "too many suspend paint rows");
+    need(size_t(count) * 8 == r.remaining(), "suspend paint row count disagrees with payload size");
+    v.entries.reserve(count);
+    for (u32 k = 0; k < count; ++k) {
+        PaintRow row;
+        row.paint = r.u32v();
+        row.color = r.u32v();
+        v.entries.push_back(row);
+    }
+    r.require_done("GPNT");
     return v;
 }
 

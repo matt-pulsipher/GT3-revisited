@@ -111,6 +111,9 @@ bool exact_car_display(const RaceField& f, int car, float alpha, CarDisplay& out
 // throttle / brake 0..4096, the handbrake on the third axis, the shift request; with `reverse` the back axis at 4096.
 // (A pad-read step's frame comes back from its recorded inputs: the screen records them from exact_frames_of.)
 sim::exact::PadFrame exact_inputs_frame(const sim::ControlInputs& in, bool reverse);
+// The HUD/input echo of an exact pad frame: steering positive right in ControlInputs, throttle/brake 0..1, handbrake and
+// shift switches, and the frame's controller kind. `base` preserves fields the pad frame does not carry (notably automatic).
+sim::ControlInputs exact_control_inputs(const sim::exact::PadFrame& frame, sim::ControlInputs base = {});
 // Live exact-race suspend boundary (C2; no pause-menu UX): whether the field is at an eligible completed-tick capture
 // boundary, and installation of an already validated restored race and canonical prefix into a matching live shell.
 bool exact_suspendable(const RaceField& f);

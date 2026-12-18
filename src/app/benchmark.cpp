@@ -10,6 +10,7 @@
 #include "platform/render_scale.h"
 #include "render/gpu_context.h"
 #include "render/video_settings.h"
+#include "vfs/mod_manifest.h"
 #include "vfs/vfs.h"
 
 #include <SDL3/SDL.h>
@@ -109,67 +110,30 @@ json::Value environment_json(bool canonical) {
     return o;
 }
 
-// A mod file's path inside its mod, with '/' on every platform, so the manifest's hash is the same
-// on every machine and the result names no folder of the player's own.
-std::string mod_relative(std::string root, std::string path) {
-    std::replace(root.begin(), root.end(), '\\', '/');
-    std::replace(path.begin(), path.end(), '\\', '/');
-    while (!root.empty() && root.back() == '/') root.pop_back();
-    return path.rfind(root + "/", 0) == 0 ? path.substr(root.size() + 1) : path;
-}
-
 json::Value mods_json(App& app) {
     json::Value out = json::Value::empty_object();
-    const std::string empty_manifest = "gt3r-benchmark-mod-manifest-v1\n";
-    const std::string empty_hash = sha256_hex(ByteSpan(reinterpret_cast<const u8*>(empty_manifest.data()), empty_manifest.size()));
-    if (!app.vfs()) {
-        out.set("active_count", num(0));
-        out.set("manifest_sha256", str(empty_hash));
-        out.set("manifest_kind", str("structural-v1"));
-        out.set("active", empty_array());
-        return out;
-    }
-    size_t active_count = 0;
-    std::string manifest = "gt3r-benchmark-mod-manifest-v1\n";
+    const vfs::StructuralModManifest manifest = vfs::structural_mod_manifest(app.vfs() ? app.vfs()->mods() : std::vector<ModInfo>{});
     json::Value active = empty_array();
-    for (const ModInfo& m : app.vfs()->mods()) {
-        if (!m.active()) continue;
-        ++active_count;
+    for (const vfs::StructuralModManifestEntry& m : manifest.active) {
         json::Value item = json::Value::empty_object();
         item.set("id", str(m.id));
         item.set("name", str(m.name));
         item.set("version", str(m.version));
         item.set("priority", num(double(m.priority)));
-        item.set("files", num(double(m.files.size())));
-        item.set("cars", num(double(m.cars.size())));
-        item.set("makers", num(double(m.makers.size())));
-        item.set("courses", num(double(m.courses.size())));
-        item.set("events", num(double(m.events.size())));
-        item.set("liveries", num(double(m.liveries.size())));
-        item.set("textures", num(double(m.textures.size())));
-        item.set("pcsx2_textures", num(double(m.pcsx2_pictures.size())));
-        item.set("wheels", num(double(m.wheels.size())));
+        item.set("files", num(double(m.files)));
+        item.set("cars", num(double(m.cars)));
+        item.set("makers", num(double(m.makers)));
+        item.set("courses", num(double(m.courses)));
+        item.set("events", num(double(m.events)));
+        item.set("liveries", num(double(m.liveries)));
+        item.set("textures", num(double(m.textures)));
+        item.set("pcsx2_textures", num(double(m.pcsx2_textures)));
+        item.set("wheels", num(double(m.wheels)));
         active.push(std::move(item));
-        manifest += m.id + '\n' + m.version + '\n' + std::to_string(m.priority) + '\n';
-        auto add_list = [&](const char* kind, const std::vector<std::string>& list, bool host_relative) {
-            manifest += std::string(kind) + '\n';
-            for (const std::string& f : list) manifest += (host_relative ? mod_relative(m.root, f) : f) + '\n';
-        };
-        add_list("files", m.files, false);
-        add_list("cars", m.cars, true);
-        add_list("makers", m.makers, true);
-        add_list("courses", m.courses, true);
-        add_list("events", m.events, true);
-        add_list("liveries", m.liveries, true);
-        add_list("wheels", m.wheels, true);
-        manifest += "textures\n";
-        for (const auto& [key, path] : m.textures) manifest += benchmark::hex64(key) + '\t' + mod_relative(m.root, path) + '\n';
-        manifest += "pcsx2\n";
-        for (const auto& [name, path] : m.pcsx2_pictures) manifest += name + '\t' + mod_relative(m.root, path) + '\n';
     }
-    out.set("active_count", num(double(active_count)));
-    out.set("manifest_sha256", str(active_count ? sha256_hex(ByteSpan(reinterpret_cast<const u8*>(manifest.data()), manifest.size())) : empty_hash));
-    out.set("manifest_kind", str("structural-v1"));
+    out.set("active_count", num(double(manifest.active.size())));
+    out.set("manifest_sha256", str(manifest.sha256));
+    out.set("manifest_kind", str(vfs::StructuralModManifest::kKind));
     out.set("active", std::move(active));
     return out;
 }

@@ -47,6 +47,8 @@ struct CheckpointProbe {
     // GCTX metadata when it can be recovered, including from a file whose large payload later fails integrity validation.
     // An invalid file's generation may floor the next generation, but never makes that file a recovery candidate.
     std::optional<xs::Context> context;
+    std::optional<xs::Identity> identity;
+    std::optional<xs::ResumeMetadata> resume;
     std::string error;
 };
 
