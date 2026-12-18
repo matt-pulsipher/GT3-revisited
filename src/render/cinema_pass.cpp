@@ -1412,11 +1412,12 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             }
 
             const u32 first = mesh.index_offset + prim.first_index;
-            if (pending.count > 0 && pending.first + pending.count == first && pending.vertex_offset == mesh.vertex_offset) {
+            const s32 voff = item.model->draw_vertex_offset(mesh);
+            if (pending.count > 0 && pending.first + pending.count == first && pending.vertex_offset == voff) {
                 pending.count += prim.index_count;
             } else {
                 flush();
-                pending = {first, prim.index_count, mesh.vertex_offset};
+                pending = {first, prim.index_count, voff};
             }
         }
     };
@@ -1595,7 +1596,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                 fu.cull_info[2] = (prim.flags & scene::kAlphaBlend) ? 1.0f : 0.0f;
                 fu.cull_info[3] = rt_on ? 1.0f : 0.0f;
                 SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
-                SDL_DrawGPUIndexedPrimitives(pass, prim.index_count, 1, mesh.index_offset + prim.first_index, mesh.vertex_offset, 0);
+                SDL_DrawGPUIndexedPrimitives(pass, prim.index_count, 1, mesh.index_offset + prim.first_index, item.model->draw_vertex_offset(mesh), 0);
             }
         };
         if (item.nodes) {
@@ -1755,12 +1756,13 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
                     bound_aref = aref;
                 }
                 const u32 first = mesh.index_offset + prim.first_index;
+                const s32 voff = item.model->draw_vertex_offset(mesh);
                 if (pending.count > 0 && pending.first + pending.count == first &&
-                    pending.vertex_offset == mesh.vertex_offset) {
+                    pending.vertex_offset == voff) {
                     pending.count += prim.index_count;
                 } else {
                     flush();
-                    pending = {first, prim.index_count, mesh.vertex_offset};
+                    pending = {first, prim.index_count, voff};
                 }
             }
         };
@@ -2539,7 +2541,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
                         SDL_GPUTextureSamplerBinding tbs[2]{{tex, samp}, {hdn_b, lin_clamp}};
                         SDL_BindGPUFragmentSamplers(vp_pass, 0, tbs, 2);
                         SDL_DrawGPUIndexedPrimitives(vp_pass, prim.index_count, 1,
-                                                     mesh.index_offset + prim.first_index, mesh.vertex_offset, 0);
+                                                     mesh.index_offset + prim.first_index, item.model->draw_vertex_offset(mesh), 0);
                     }
                 }
             }

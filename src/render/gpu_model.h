@@ -68,7 +68,7 @@ public:
         Mat4 transform;
         int lod = 0;
         int node = -1;         // scene::Mesh::node
-        s32 vertex_offset = 0; // added to every index
+        s32 vertex_offset = 0; // its first vertex in the shared buffer (a draw takes draw_vertex_offset)
         u32 index_offset = 0;  // first triangle index in the shared buffer
         u32 line_first = 0, line_count = 0;
         std::vector<scene::Primitive> primitives; // first_index relative to index_offset
@@ -156,8 +156,11 @@ public:
     SDL_GPUIndexElementSize index_element_size() const {
         return index16_ ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT;
     }
-    // True when 32-bit GPU indices already include each mesh's vertex_offset (enables cross-mesh draw merging).
+    // True when the GPU indices already include each mesh's vertex_offset (enables cross-mesh draw merging).
     bool index_baked() const { return index_baked_; }
+    // The vertex offset a draw of one of this model's meshes takes: 0 when the indices include it. Every indexed
+    // draw of a model passes this, never MeshInfo::vertex_offset itself.
+    s32 draw_vertex_offset(const MeshInfo& mesh) const { return index_baked_ ? 0 : mesh.vertex_offset; }
 
     // The model's ray tracing tree: built on a worker thread from the triangles taken when the model loads with
     // ray tracing chosen (GpuContext::ray_tracing). Null while it is being built (rt_blas_pending), when the model
@@ -193,7 +196,7 @@ private:
     u32 vertex_capacity_ = 0, index_capacity_ = 0; // update_geometry's buffers (bytes)
     size_t vertex_count_ = 0;
     bool index16_ = false; // indices_ holds u16 (when every mesh's local vertex count <= 65535)
-    bool index_baked_ = false; // 32-bit GPU index buffer has mesh.vertex_offset baked in (draw vertex_offset = 0)
+    bool index_baked_ = false; // the GPU index buffer has mesh.vertex_offset baked in (draw vertex_offset = 0)
     std::vector<scene::Vertex> scratch_verts_; // reused across update_geometry() calls
     std::vector<u32> scratch_indices_;
     // The updates' transfer buffer, kept between them (mapped with cycling: one an upload still
