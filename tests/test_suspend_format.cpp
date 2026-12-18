@@ -233,6 +233,27 @@ TEST(suspend_container_round_trip) {
     CHECK(xs::parse_container(xs::write_container(duplicate_optional)).chunks.size() == 3);
 }
 
+TEST(suspend_container_compression_levels) {
+    // The wire format records only zlib-wrapped deflate, never the effort level: a checkpoint written
+    // at any level parses identically, and writers may pick per checkpoint (C5 background capture).
+    std::array<xs::WriteChunk,2> chunks = {{
+        {xs::tag("GRCP"),1,true,true,Bytes(2048,0x5A)},
+        {xs::tag("GSNP"),1,true,true,Bytes(4096,0xA5)},
+    }};
+    const Bytes level1 = xs::write_container(chunks, 1);
+    const Bytes level6 = xs::write_container(chunks, 6);
+    const Bytes level9 = xs::write_container(chunks, 9);
+    CHECK(level1 != level6); // same payload, different deflate effort
+    for (const Bytes& file : {level1, level6, level9}) {
+        const xs::Container box = xs::parse_container(file);
+        CHECK(box.require(xs::tag("GRCP")).payload == Bytes(2048,0x5A));
+        CHECK(box.require(xs::tag("GSNP")).payload == Bytes(4096,0xA5));
+        CHECK(box.require(xs::tag("GRCP")).compressed);
+    }
+    CHECK(throws_format([&] { xs::write_container(chunks, 0); }));
+    CHECK(throws_format([&] { xs::write_container(chunks, 10); }));
+}
+
 TEST(suspend_container_rejects_corruption) {
     const Bytes good = sample_container();
     auto corrupt = [&](size_t at) {

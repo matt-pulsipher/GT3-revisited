@@ -2125,3 +2125,24 @@ TEST(suspend_exact_measurement) {
                     frames, rec.size(), deflate_zlib(rec, 6).size(), box.size());
     }
 }
+
+TEST(suspend_exact_background_reason_level1_roundtrip) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    LiveMachineCheckpoint live = live_machine_checkpoint(120);
+    CHECK(live.prefix != nullptr && !live.checkpoint.empty());
+    if (!live.prefix || live.checkpoint.empty()) return;
+    // The mobile background shape: creation_reason 2, zlib level 1. Restore is level-agnostic and
+    // the checkpoint keeps the background origin/reason through the strict round trip.
+    race::suspend::WriteMetadata meta = live.meta;
+    meta.creation_reason = 2;
+    meta.compression_level = 1;
+    meta.resume.origin = 2;
+    const Bytes box = race::suspend::write_checkpoint(*race::exact_race_of(*live.live.field), *live.prefix, meta);
+    race::suspend::RestoredCheckpoint restored = race::suspend::restore_checkpoint(box, live.env);
+    CHECK(restored.race != nullptr);
+    if (!restored.race) return;
+    CHECK(ex::race_hash(*restored.race) == live.prefix->final_hash);
+    CHECK(restored.context.creation_reason == 2);
+    CHECK(restored.resume.origin == 2);
+    CHECK(restored.context.checkpoint_tick == live.prefix->frames);
+}

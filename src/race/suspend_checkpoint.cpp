@@ -220,7 +220,7 @@ Bytes write_checkpoint(const ex::ExactRace& race, const ex::RaceRecord& record, 
         need(meta.paint->entries.size() == record.entries.size(), "checkpoint paint count does not match canonical entries");
         chunks.push_back({ex::suspend::tag("GPNT"),1,false,false,xs::encode_paint_metadata(*meta.paint)});
     }
-    return ex::suspend::write_container(chunks);
+    return ex::suspend::write_container(chunks, meta.compression_level);
 }
 
 RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {

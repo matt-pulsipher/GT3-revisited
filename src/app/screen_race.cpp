@@ -270,8 +270,21 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
     if (stage_ == Stage::Drive && !quick_ && !paused_ && scrub_allowed() && scrubber_.timeline().shown())
         scrub_pointer_.event(e);
     else scrub_pointer_.clear();
-    // Mobile: going to the background pauses the race, like the console.
-    if (e.type == SDL_EVENT_DID_ENTER_BACKGROUND && stage_ == Stage::Drive && !paused_) open_pause(app);
+    // Mobile: going to the background pauses the race, like the console — and best-effort captures an
+    // exact suspend checkpoint once per episode. SDL dispatches lifecycle events synchronously inside
+    // event processing, never mid exact-race tick; on Android WILL/DID arrive back-to-back in one call
+    // stack, after which the process blocks and can be killed with no further frames, so the capture
+    // runs here, whichever of the two events arrives first.
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_BACKGROUND) {
+        if (stage_ == Stage::Drive && !paused_) open_pause(app);
+        suspend_ux::BackgroundCaptureFacts facts;
+        facts.eligible = suspend_capture_eligible();
+        facts.exit_transition = exit_transition_ >= 0;
+        facts.writing = suspend_writing_;
+        if (bg_suspend_episode_.take_capture(facts)) suspend_for_background(app);
+    }
+    if (e.type == SDL_EVENT_WILL_ENTER_FOREGROUND || e.type == SDL_EVENT_DID_ENTER_FOREGROUND)
+        bg_suspend_episode_.foreground();
     // Ours, computers: another window in front (race::focus_loss). Only while the player drives (replays,
     // demonstrations and the menus over the race play no rumble); the pause stays on when the window is back.
     if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) focus_quiet_ = false;

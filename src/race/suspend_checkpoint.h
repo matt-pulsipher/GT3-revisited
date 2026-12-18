@@ -26,6 +26,10 @@ struct WriteMetadata {
     u64 course_content_fingerprint = 0;
     u8 creation_reason = 3; // 1 manual, 2 mobile background, 3 diagnostic/test
     u64 generation = 0;
+    // zlib effort for the compressed chunks (1 fastest .. 9 smallest). Not part of the wire format:
+    // the container records only zlib-wrapped deflate, so mobile background captures may trade ratio
+    // for time inside the lifecycle window while every reader stays level-agnostic.
+    int compression_level = 6;
     xs::ResumeMetadata resume;
     // Optional GPNT presentation rows in canonical entry order. Absence writes an old-compatible v1 checkpoint.
     std::optional<xs::PaintMetadata> paint;

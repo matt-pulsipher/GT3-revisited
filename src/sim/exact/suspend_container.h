@@ -70,7 +70,9 @@ struct DirectoryEntry {
 u32 crc32_ieee(ByteSpan bytes);
 
 // Serializes chunks contiguously in the order given. Throws FormatError for structural cap violations.
-Bytes write_container(std::span<const WriteChunk> chunks);
+// The wire format records only zlib-wrapped deflate, not the effort level: writers choose the level
+// (1 fastest .. 9 smallest) per checkpoint, readers are level-agnostic.
+Bytes write_container(std::span<const WriteChunk> chunks, int compression_level = 6);
 
 // Validates the fixed container structure and directory rows without decoding chunk payloads. This is a metadata
 // inspection primitive only; it does not prove payload integrity. Throws FormatError on malformed structure.

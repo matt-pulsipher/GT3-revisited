@@ -121,6 +121,7 @@ std::string card_help(const race::suspend::xs::Context& context, const race::sus
     if (!car.empty()) out += " — " + car;
     out += " — " + time_text_u64(meta.race_elapsed_ms) + " (" + std::to_string(context.checkpoint_tick) + " ticks)";
     if (meta.origin == 1) out += " — manual";
+    else if (meta.origin == 2) out += " — background";
     if (backup) out += " — backup";
     return out;
 }

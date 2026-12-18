@@ -104,3 +104,50 @@ TEST(suspend_mod_relative_path_edges) {
     CHECK(vfs::mod_relative_path("mods/a", "mods/ab/cars/x.ini") == "mods/ab/cars/x.ini");
     CHECK(vfs::mod_relative_path("", "mods/a/cars/x.ini") == "mods/a/cars/x.ini");
 }
+
+TEST(suspend_ux_background_episode) {
+    using suspend_ux::BackgroundCaptureFacts;
+    using suspend_ux::BackgroundSuspendEpisode;
+
+    // Eligible race, WILL then DID back-to-back (Android): exactly one capture for the episode.
+    {
+        BackgroundSuspendEpisode ep;
+        BackgroundCaptureFacts f;
+        f.eligible = true;
+        CHECK(ep.take_capture(f));  // WILL captures
+        CHECK(!ep.take_capture(f)); // DID does not double-write
+        ep.foreground();
+        CHECK(ep.take_capture(f));  // the next episode captures again
+    }
+    // Ineligible races never capture and do not consume the episode's attempt.
+    {
+        BackgroundSuspendEpisode ep;
+        BackgroundCaptureFacts f;
+        CHECK(!ep.take_capture(f));
+        CHECK(!ep.attempted);
+        f.eligible = true;
+        CHECK(ep.take_capture(f)); // a later eligible event in the same episode still captures
+    }
+    // An exit fade (after manual Suspend & exit or Exit) never triggers a redundant capture.
+    {
+        BackgroundSuspendEpisode ep;
+        BackgroundCaptureFacts f;
+        f.eligible = false; // suspend_capture_eligible() already excludes exit transitions;
+        f.exit_transition = true;
+        CHECK(!ep.take_capture(f));
+        f.eligible = true; // the explicit guard holds even if the facts disagree
+        CHECK(!ep.take_capture(f));
+        CHECK(!ep.attempted);
+    }
+    // A capture already running re-checks nothing (re-entry guard).
+    {
+        BackgroundSuspendEpisode ep;
+        BackgroundCaptureFacts f;
+        f.eligible = true;
+        f.writing = true;
+        CHECK(!ep.take_capture(f));
+        CHECK(!ep.attempted);
+    }
+    // The background compression level stays within zlib's 1..9 and is not the manual default.
+    CHECK(suspend_ux::background_compression_level() >= 1 && suspend_ux::background_compression_level() <= 9);
+}

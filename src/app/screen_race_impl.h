@@ -36,6 +36,7 @@
 #include "race/custom_paints.h"
 #include "race/field.h"
 #include "race/suspend_checkpoint.h"
+#include "app/suspend_ux.h"
 #include "race/scenery_fade.h"
 #include "race/exact_field.h"
 #include "race/exact_setup.h"
@@ -304,7 +305,19 @@ private:
     void toast(std::string s);
     bool suspend_capture_eligible() const;
     void suspend_race(App& app);
+    void suspend_for_background(App& app);
+    struct SuspendWriteOutcome {
+        bool written = false;
+        size_t bytes = 0;
+        u64 generation = 0;
+        double encode_ms = 0;
+        double write_ms = 0;
+    };
+    // Shared capture core of the manual pause-menu save (reason 1) and the quiet mobile background
+    // capture (reason 2). The caller checks suspend_capture_eligible() first.
+    SuspendWriteOutcome write_suspend_checkpoint(App& app, u8 creation_reason);
     bool suspend_writing_ = false;
+    suspend_ux::BackgroundSuspendEpisode bg_suspend_episode_;
     void log_perf(bool force);
 
     // Launching (screen_race_launch.cpp)

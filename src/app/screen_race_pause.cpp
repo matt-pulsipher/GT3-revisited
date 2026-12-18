@@ -8,6 +8,8 @@
 #include "race/suspend_paint.h"
 #include "race/suspend_store.h"
 
+#include <chrono>
+
 namespace gt3r::race_screen {
 
 namespace {
@@ -27,12 +29,8 @@ bool RaceScreen::suspend_capture_eligible() const {
     return er && race::suspend::ui_kind_for_conductor(er->kind()) == launch_kind && race::exact_suspendable(*f);
 }
 
-void RaceScreen::suspend_race(App& app) {
-    if (suspend_writing_) return;
-    if (!suspend_capture_eligible()) {
-        toast("This race cannot be suspended here.");
-        return;
-    }
+RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u8 creation_reason) {
+    SuspendWriteOutcome out;
     suspend_writing_ = true;
     struct Guard {
         bool& v;
@@ -42,17 +40,16 @@ void RaceScreen::suspend_race(App& app) {
     const sim::exact::ExactRace* er = race::exact_race_of(*f);
     std::shared_ptr<const sim::exact::RaceRecord> rec = race::exact_recording(*f);
     if (!er || !rec || sim::exact::race_hash(*er) != rec->final_hash) {
-        toast("The race could not be suspended here.");
         LOG_WARN("Suspend: capture boundary hash mismatch");
-        return;
+        return out;
     }
     race::suspend::CheckpointStore store(race::suspend::suspend_slot_paths(game::user_data_dir()));
     const std::optional<u64> generation = store.next_generation();
     if (!generation) {
-        toast("The suspended race could not be saved.");
         LOG_WARN("Suspend: checkpoint generation is outside the valid range");
-        return;
+        return out;
     }
+    out.generation = *generation;
     race::suspend::WriteMetadata meta;
     meta.identity = suspend_ux::identity(app, *exact_data_, rec->data);
     meta.player_car_label = car_.label;
@@ -61,41 +58,67 @@ void RaceScreen::suspend_race(App& app) {
     if (!meta.event_label.empty())
         if (const data::Event* ev = db_.event(meta.event_label)) meta.event_record_fingerprint = record_hash(ev->bytes);
     meta.course_content_fingerprint = er->course().file_hash;
-    meta.creation_reason = 1;
+    meta.creation_reason = creation_reason;
     meta.generation = *generation;
+    meta.compression_level = creation_reason == 2 ? suspend_ux::background_compression_level() : 6;
     meta.resume.display_title = race::suspend::ui_kind_name(race::suspend::ui_kind_for_launch_mode(launch_.request.mode));
     meta.resume.course_display_label = !course_name_.empty()                        ? course_name_
                                        : size_t(course_sel_) < courses_.size()     ? courses_[size_t(course_sel_)].name
                                                                                     : std::string();
     meta.resume.player_car_display_label = car_.name.empty() ? car_.label : car_.name;
     meta.resume.race_elapsed_ms = u64(std::max(0.0, race_time_) * 1000.0 + 0.5);
-    meta.resume.origin = 1;
+    meta.resume.origin = creation_reason;
     meta.resume.camera_view = u8(camera_.mode());
     meta.resume.gearbox_ui = controls_.config().automatic ? 0 : 1;
     meta.paint.emplace();
     meta.paint->entries = race::suspend::make_paint_rows(db_, colors_, *rec, meta.player_entry_index, preset_.paint,
                                                          visible_paints_);
-    bool written = false;
-    size_t checkpoint_bytes = 0;
     try {
+        const auto t0 = std::chrono::steady_clock::now();
         const Bytes bytes = race::suspend::write_checkpoint(*er, *rec, meta);
-        checkpoint_bytes = bytes.size();
+        const auto t1 = std::chrono::steady_clock::now();
+        out.bytes = bytes.size();
         std::string error;
-        written = store.write(bytes, &error);
-        if (!written) LOG_WARN("Suspend: slot write failed: %s", error.c_str());
+        out.written = store.write(bytes, &error);
+        const auto t2 = std::chrono::steady_clock::now();
+        out.encode_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        out.write_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+        if (!out.written) LOG_WARN("Suspend: slot write failed: %s", error.c_str());
     } catch (const std::exception& e) {
         LOG_WARN("Suspend: checkpoint encode failed: %s", e.what());
     }
-    if (suspend_ux::manual_capture_result_action(written) == suspend_ux::ManualCaptureResultAction::StayPaused) {
+    return out;
+}
+
+void RaceScreen::suspend_race(App& app) {
+    if (suspend_writing_) return;
+    if (!suspend_capture_eligible()) {
+        toast("This race cannot be suspended here.");
+        return;
+    }
+    const SuspendWriteOutcome out = write_suspend_checkpoint(app, 1);
+    if (suspend_ux::manual_capture_result_action(out.written) == suspend_ux::ManualCaptureResultAction::StayPaused) {
         toast("The suspended race could not be saved.");
         return;
     }
     toast("Race suspended.");
-    LOG_INFO("Suspend: manual checkpoint generation %llu written (%zu bytes)", (unsigned long long)*generation,
-             checkpoint_bytes);
+    LOG_INFO("Suspend: manual checkpoint generation %llu written (%zu bytes, encode %.1f ms, write %.1f ms)",
+             (unsigned long long)out.generation, out.bytes, out.encode_ms, out.write_ms);
     paused_ = false;
     pause_more_ = false;
     begin_exit_transition(ExitThen::Suspend);
+}
+
+void RaceScreen::suspend_for_background(App& app) {
+    // Mobile lifecycle capture (§9.2): quiet best-effort inside the backgrounding event itself — no
+    // toast, no exit transition; the user is leaving the game. Failure only logs and never destroys
+    // the previous checkpoint (the store's temp/write/rename ordering already guarantees that).
+    const SuspendWriteOutcome out = write_suspend_checkpoint(app, 2);
+    if (out.written)
+        LOG_INFO("Suspend: background checkpoint generation %llu written (%zu bytes, encode %.1f ms, write %.1f ms)",
+                 (unsigned long long)out.generation, out.bytes, out.encode_ms, out.write_ms);
+    else
+        LOG_WARN("Suspend: background capture failed");
 }
 
 std::vector<std::string> RaceScreen::pause_items() const {

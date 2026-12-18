@@ -62,9 +62,10 @@ const ReadChunk& Container::require(ChunkTag type) const {
     throw FormatError("missing suspend chunk " + tag_string(type));
 }
 
-Bytes write_container(std::span<const WriteChunk> chunks) {
+Bytes write_container(std::span<const WriteChunk> chunks, int compression_level) {
     require(!chunks.empty(), "suspend container needs chunks");
     require(chunks.size() <= kMaxChunks, "too many suspend chunks");
+    require(compression_level >= 1 && compression_level <= 9, "suspend compression level outside zlib's 1..9");
     const u64 header_bytes = kHeaderFixedBytes + kDirectoryEntryBytes * u64(chunks.size());
     std::vector<std::pair<const WriteChunk*, Bytes>> payloads;
     payloads.reserve(chunks.size());
@@ -73,7 +74,7 @@ Bytes write_container(std::span<const WriteChunk> chunks) {
         require(ascii_tag(c.type), "non-ASCII suspend chunk tag");
         require(c.decoded.size() <= (large_chunk(c.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
                 "suspend chunk decoded payload too large");
-        Bytes stored = c.compress ? deflate_zlib(c.decoded, 6) : c.decoded;
+        Bytes stored = c.compress ? deflate_zlib(c.decoded, compression_level) : c.decoded;
         total += stored.size();
         require(total <= kMaxContainerBytes, "suspend container too large");
         payloads.emplace_back(&c, std::move(stored));
