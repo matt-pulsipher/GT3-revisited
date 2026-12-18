@@ -2023,6 +2023,41 @@ TEST(net_relay_rebind_after_nonce_expiry) {
     CHECK(!bind(other)); // a stranger with the (now stale) nonce is not
 }
 
+TEST(net_relay_expired_session_restored) {
+    // A host whose keepalives stopped for over a minute (its network dropped them) lost its session: players were told
+    // "no session with that code" until the host made a new lobby. Its next keepalive brings the session back, same code.
+    FakeClock clock;
+    net::RelayServer srv;
+    net::RelayServer::Limits lim;
+    lim.session_timeout_ms = 1000;
+    lim.restore_ms = 5000;
+    srv.set_limits(lim);
+    if (!srv.open(0)) SKIP("no UDP sockets here");
+    RvProbe hs(srv), cs(srv), other(srv);
+    std::string code = hs.reg(777), code2 = other.reg(888);
+    CHECK(!code.empty() && !code2.empty());
+    auto keepalive = [&](RvProbe& p, const std::string& c, u64 token) {
+        p.send(net::Rv::Keepalive, [&](net::Writer& w) { w.str(c), net::put_u64(w, token); });
+        p.recv(200); // (the server reads it; a keepalive has no answer)
+    };
+    FakeClock::advance(1500); // silent hosts: both expire
+    srv.step(0);
+    CHECK(srv.stats().sessions == 0);
+    CHECK(cs.lookup(code) && cs.type == net::Rv::Error && cs.error_code() == u8(net::RvError::NotFound));
+    keepalive(other, code, 888); // not its token: nothing
+    CHECK(srv.stats().sessions == 0);
+    keepalive(hs, code, 777); // the host is back
+    CHECK(srv.stats().sessions == 1);
+    CHECK(cs.lookup(code) && cs.type == net::Rv::HostInfo);
+    CHECK(hs.recv() && hs.type == net::Rv::Incoming); // the host hears the join as before
+    keepalive(hs, code, 777); // an ordinary keepalive again
+    CHECK(srv.stats().sessions == 1);
+    FakeClock::advance(6000); // past restore_ms: the other's is gone for good
+    srv.step(0);
+    keepalive(other, code2, 888);
+    CHECK(srv.stats().sessions == 0);
+}
+
 TEST(net_relay_cookie_rollover) {
     // Cookies go stale every window: the game answers each Challenge and resends (register,
     // lookup, binds, keepalives) without the player noticing.

@@ -924,6 +924,10 @@ wire format is in `src/net/rendezvous.*`.
 - **Limits:** see "Abuse protection" below.
 - **The host** sends a keepalive every 5 s, which also keeps its NAT mapping
   open. Bindings are refreshed every 20 s.
+- **A silent host** (no keepalive for 60 s: its network dropped them) loses its session, and players looking up its
+  code hear "no session with that code". The server keeps the expired session's token for 30 minutes
+  (`restore_ms`): the host's next keepalive brings the session back with the same code, so players can join again
+  without the host making a new lobby. Its link slots and queue place are not kept (asked for anew).
 - **The lobby** shows the code in large type for the host to read out. Each
   player's link is shown as *direct*, *relay* (through the server) or *via
   host* (direct-IP sessions only).
