@@ -1519,7 +1519,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                 if (sphere_outside(planes, wc, wr)) return;
             }
 
-            bool pushed_vert = false;
+            int pushed_vert = -1; // is_add of the uniforms pushed for this mesh
             for (const scene::Primitive& prim : mesh.primitives) {
                 if (prim.index_count == 0) continue;
                 // Reflection, clearcoat, depth-only, alpha-only, and multiply passes are not emissive.
@@ -1545,7 +1545,7 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                     SDL_BindGPUIndexBuffer(pass, &ib, item.model->index_element_size());
                     bound_model = item.model;
                 }
-                if (!pushed_vert) {
+                if (pushed_vert != int(is_add)) {
                     EmissiveVertUBO vu{};
                     vu.mvp = vp * world;
                     vu.model = world;
@@ -1556,8 +1556,9 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                     vu.normal_mat.m[12] = cfwd.x;
                     vu.normal_mat.m[13] = cfwd.y;
                     vu.normal_mat.m[14] = cfwd.z;
+                    vu.normal_mat.m[15] = is_add ? 1.0f : 0.0f; // (the depth bias: cinema_emissive.vert)
                     SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
-                    pushed_vert = true;
+                    pushed_vert = int(is_add);
                 }
 
                 SDL_GPUTexture* tex = white;
