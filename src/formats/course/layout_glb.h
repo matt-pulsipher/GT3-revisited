@@ -20,6 +20,10 @@ long layout_name_number(const std::string& name, const std::string& word);
 bool layout_named(const std::string& name, const std::string& word);
 // A layer's meshes named for `word`, numbered ones first in number order, then the others in name order.
 std::vector<const GlbPlainMesh*> layout_meshes_named(const GlbPlainLayer& layer, const std::string& word);
+// Throws FormatError when `exported` (the layer as the course exports it) has lines (walls, checkpoint lines, AI lines)
+// and `layer` (as the file holds it now) has none at all: a 3D program that left every line out (Blender exports lines
+// only with Data > Mesh > Loose Edges). Deleting some lines is an edit; every one gone, places kept, is that loss.
+void layout_require_lines(const GlbPlainLayer& layer, const GlbPlainLayer& exported);
 // A mesh's float attribute of one component; nullptr when it has none.
 const GlbPlainAttribute* layout_attribute(const GlbPlainMesh& m, const char* name);
 // A vertex's value of an attribute (NaN: none).

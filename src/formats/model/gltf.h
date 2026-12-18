@@ -155,6 +155,12 @@ std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan file);
 // The layers of a file export_glb_layers wrote, in its order (empty for a file of one model).
 std::vector<std::string> glb_layers(ByteSpan file);
 
+// What in the file's extras a 3D program's custom properties cannot hold as written (Blender then keeps that object's
+// whole "gt3r" as text, which every reader here refuses): a list mixing kinds (numbers, texts, true/false, objects,
+// lists), null in a list, a whole number outside 32 bits, a name over 63 bytes. Each problem as "<where>: <what>"; empty
+// when there is none. Every file the exporters write has none (docs/formats/gltf.md "Through Blender").
+std::vector<std::string> glb_extras_problems(ByteSpan file);
+
 // A plain layer (gltf_export.h GlbPlainLayer) as the file holds it now, a 3D program's edits included: a mesh per
 // node with a mesh, its world transform applied and back in GT3's axes; per mesh the vertices of its primitives (a
 // primitive using the same POSITION accessor as an earlier one shares its vertices), every attribute whose name

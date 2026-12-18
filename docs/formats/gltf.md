@@ -9,22 +9,53 @@ this on every course file of the disc. A
 `extras`, which Blender shows as custom properties on the object or material.
 
 **In Blender**, the custom properties come back into the file only with **Include > Custom
-Properties** ticked in the glTF export dialog (and a moving part's second key frame only with
-**Data > Mesh > Attributes**). Without it the file keeps what glTF itself holds
+Properties** ticked in the glTF export dialog. Without it the file keeps what glTF itself holds
 (geometry, UVs, vertex colors, textures, alpha mode and cutoff, double-sided, unlit), and the
 rest of the draw state falls back to glTF's meaning (see "Files without the extras").
 
 ### Through Blender
 
-Opened in Blender 5.2 and exported again with **Include > Custom Properties**, **Data > Mesh >
-Attributes** and **Data > Mesh > Use Vertex Color: Active**, a course reads back with the same
-triangles, draw state and textures; checked on Trial Mountain (every layer, about 105,000
-triangles): no triangle lost or changed, vertex colors and their alpha within 2 / 255, the same
-normals and texture coordinates, and wherever two passes draw in one place, the same one first.
-What Blender changes is how the meshes are laid out: it merges the primitives that share a
-material, splits and reorders vertices, and starts triangles at other corners. With the
-default **Use Vertex Color** (Material), Blender writes white or drops the alpha for many
-surfaces' colors (about a fifth of Trial Mountain's triangles), and the course reads back so.
+The export settings a course (or any model going back into the game's data) needs, in Blender's
+glTF export dialog:
+
+| Setting | What it keeps |
+|---|---|
+| **Format: glTF Binary (.glb)** (the default) | the game reads `.glb` only |
+| **Include > Custom Properties** | the extras: draw state, native data, the course's other sections, the layout's numbers |
+| **Data > Mesh > Attributes** | the attributes of our own: the moving parts' second key frames (`_KEY1_*`), the exact vertex values (`_RGB`, `_ALPHA`, `_TEXCOORD`, `_NORMAL`, `_NEGATIVE_ZERO`, `_VERTEX`), the road's and layout's numbers (`_GT3R_*`) |
+| **Data > Mesh > Use Vertex Color: Active** | the vertex colors (the default, Material, writes white or drops the alpha for many surfaces) |
+| **Data > Mesh > Loose Edges** | the layout's walls, checkpoint lines and AI lines (glTF lines, which Blender keeps as edges and leaves out of the file without it) |
+
+`tools/blender_course_round_trip.py` opens a course .glb in Blender, makes any of a few edits
+(retype faces, raise an object, move one) and exports it with these settings; the test
+`blender_course_round_trip_disc` (with `GT3R_BLENDER` naming the Blender program) runs it on disc
+courses. Opened in Blender 5.3 and exported again so, a course reads back as `course-import` of
+the exported file itself, byte for byte, every section (checked on Trial Mountain, Laguna Seca,
+Route 5, a licence test of Trial Mountain with its course line, Tahiti dirt and Seattle).
+
+What Blender changes, and what reading back undoes:
+
+- It merges the primitives of one material and reorders and splits vertices. A primitive drawing
+  a material an earlier primitive of its mesh draws gets a material of its own (named `..._2`,
+  the same fields), so the passes drawn over others keep their order.
+- It stores vertex colors as 8-bit sRGB (up to 2 / 255 off when written back), keeps texture
+  coordinates as 1 − v (small ones come back a little off), keeps each corner's normal a little
+  apart (splitting the vertex), and drops the sign of a zero in attributes. A course's meshes
+  carry the exact values as attributes of their own (`GlbExportOptions::exact_colors`):
+  `_RGB` and `_ALPHA` (floats, 1.0 for 0xFF), `_TEXCOORD`, `_NORMAL` (when the mesh has normals),
+  `_NEGATIVE_ZERO` (when one of those is −0: bits 0–2 the normal's x, y, z, 3–4 u and v) and
+  `_VERTEX` (the vertex's number). Reading back takes each where Blender's value is within its
+  rounding of it (3 / 255, 1e-5, 0.02 for normals), so an edit beyond that wins; a mesh with
+  `_VERTEX` and no `_NORMAL` had no normals (Blender's own are dropped); and the vertices of one
+  number alike in every value are one vertex again.
+- A custom property holds no list mixing kinds (numbers, texts, true/false, objects, lists), no
+  null in a list, no whole number outside 32 bits and no name over 63 bytes: Blender keeps an
+  object's whole `gt3r` as text then. The exporters write none of those (`glb_extras_problems`
+  lists them; `gltf_course_round_trip_disc` checks every course of the disc), and every reader
+  refuses a file whose `gt3r` is text, naming the object.
+- Without Loose Edges the layout's lines are gone: `course-import` refuses a layout layer with
+  none of its lines when the course has some (deleting some of them is an edit), and a file
+  missing a layer whose model the carried sections name (the scenery, for its visibility lists).
 
 ## Axes and geometry
 
@@ -267,8 +298,11 @@ without the segment hint).
 The `layout` layer (`course::layout_glb_layer`, `src/formats/course/road_layout.h`) holds what
 the race reads of a course besides its road surface: the walls, the start grid and the
 checkpoints of the road block (slot 28), and the AI lines (slot 31). Each is an object a 3D
-program shows and edits (Blender keeps glTF lines as edges, and empties as empties); unlit
-colors only (walls red, checkpoints blue, AI lines green).
+program shows and edits (Blender keeps glTF lines as edges, and empties as empties; it writes
+the edges back only with **Data > Mesh > Loose Edges**); unlit colors only (walls red,
+checkpoints blue, AI lines green). Reading back refuses a layout layer that has none of its
+lines when the course has some (`layout_require_lines`): every line gone, the places kept, is a
+file exported without loose edges; deleting some lines is an edit.
 
 | Object | glTF | Per point (float attributes) |
 |---|---|---|
@@ -453,7 +487,7 @@ packet):
 | `attributes` | the vertex data it has besides positions: `key1Position`, `normal`, `key1Normal`, `color`, `key1Color`, `uv`, `key1Uv`, `envNormal` |
 | `set` | the texture set number its node program selects (an index into the LOD 0 set table) |
 | `alpha` | the GS ALPHA mode and FIX byte |
-| `fbMask` | the frame buffer mask |
+| `fbMask` | the frame buffer mask (8 hex digits) |
 | `alphaTest` | on, method, reference, fail action |
 | `destAlphaTest`, `depthWrite`, `depthTest`, `cull` | 1 or 0 |
 | `fog` | the fog color, when the program sets one |
@@ -463,7 +497,8 @@ packet):
 A layer root's extras `gt3r` → `native`: `nodes` (the node count), `materials` (the 0x50-byte
 lighting material records, base64), `texsets` (the texture sets as stored, base64), `texsetTable`
 and `lodTables` (the set tables), and for the moving parts `moving`: `nodes` (per moving node its
-`node`, bounding `sphere` and `program`, each op `[code, operands (base64), skip]`) and
+`node`, bounding `sphere` and `program`, each op an object `code`, `operands` (base64) and
+`skipTo`; a file of an older form has `[code, operands, skip]`, read the same) and
 `animators` (per animator its `targets`, `[node, op]` pairs).
 
 Reading a layer back (load_glb_model with `native`), every mesh becomes the program of its node:

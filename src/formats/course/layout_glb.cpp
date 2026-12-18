@@ -115,6 +115,18 @@ std::vector<const GlbPlainMesh*> layout_meshes_named(const GlbPlainLayer& l, con
     return out;
 }
 
+void layout_require_lines(const GlbPlainLayer& layer, const GlbPlainLayer& exported) {
+    auto lines = [](const GlbPlainLayer& l) {
+        for (const GlbPlainMesh& m : l.meshes)
+            for (const GlbPlainPrimitive& p : m.primitives)
+                if (p.lines && !p.indices.empty()) return true;
+        return false;
+    };
+    if (lines(exported) && !lines(layer))
+        throw FormatError("layer \"" + layer.name + "\" has none of its lines (walls, checkpoint lines, AI lines): export it "
+                          "with them (Blender: Data > Mesh > Loose Edges)");
+}
+
 const GlbPlainAttribute* layout_attribute(const GlbPlainMesh& m, const char* name) {
     for (const GlbPlainAttribute& a : m.attributes)
         if (a.name == name && a.components == 1) return &a;

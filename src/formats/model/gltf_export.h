@@ -44,6 +44,14 @@ struct GlbExportOptions {
     // spokes, not windows), and when the rim draws reflection passes, its opaque surfaces "chrome_", which loads them
     // back with a shine and reflections of their own (the passes themselves are left out, as above).
     bool rim = false;
+    // For files that go back into the game's own data (courses), attributes of our own that load_glb_model reads: the
+    // vertex colors (_RGB, _ALPHA: floats, 0xFF as 1), taken where COLOR_0 still holds them within 3 / 255 (a 3D program
+    // that stores colors as 8-bit sRGB, as Blender does, gives COLOR_0 back up to 2 / 255 off); the texture coordinates
+    // (_TEXCOORD), taken where TEXCOORD_0 is within 1e-5 (stored as 1 - v, small ones come back a little off); the
+    // normals (_NORMAL), taken where NORMAL is within 0.02; which of those are -0 (_NEGATIVE_ZERO: a 3D program keeps no
+    // -0); and each vertex's number (_VERTEX), which welds the copies a 3D program splits a vertex into (its corners'
+    // normals kept a little apart).
+    bool exact_colors = false;
 };
 
 Bytes export_glb(const scene::Model& model, const GlbExportOptions& opt = {});

@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -68,7 +70,9 @@ NativeJson native_json(ByteSpan block, const std::vector<gtm1::PacketRecipe>& re
         Value alpha;
         alpha.push(Value::of_number(d.alpha_mode)), alpha.push(Value::of_number(d.alpha_fix));
         v.set("alpha", std::move(alpha));
-        v.set("fbMask", Value::of_number(d.fb_mask));
+        char mask[9]; // (8 hex digits: a whole number over 31 bits is no custom property of a 3D program's)
+        std::snprintf(mask, sizeof mask, "%08X", unsigned(d.fb_mask));
+        v.set("fbMask", Value::of_string(mask));
         Value test;
         test.push(boolean(d.alpha_test)), test.push(Value::of_number(d.alpha_test_method));
         test.push(Value::of_number(d.alpha_test_ref)), test.push(Value::of_number(d.alpha_fail));
@@ -105,11 +109,12 @@ NativeJson native_json(ByteSpan block, const std::vector<gtm1::PacketRecipe>& re
             Value node = Value::empty_object(), ops;
             node.set("node", Value::of_number(n));
             node.set("sphere", number_list(s.nodes[n].sphere.data(), 4));
+            // (each op an object: a 3D program's custom properties hold no array of numbers and text)
             for (const gtm1::SourceOp& op : s.nodes[n].program) {
-                Value o;
-                o.push(Value::of_number(op.code));
-                o.push(Value::of_string(gltf_state::base64(op.operands.data(), op.operands.size())));
-                o.push(Value::of_number(double(op.skip_to)));
+                Value o = Value::empty_object();
+                o.set("code", Value::of_number(op.code));
+                o.set("operands", Value::of_string(gltf_state::base64(op.operands.data(), op.operands.size())));
+                o.set("skipTo", Value::of_number(double(op.skip_to)));
                 ops.push(std::move(o));
             }
             node.set("program", std::move(ops));
@@ -207,7 +212,8 @@ gtm1::Draw draw_of(const Value& r) {
     gtm1::Draw d;
     auto byte = [](const Value& v, u32 fallback) { return u8(std::clamp(v.integer(int(fallback)), 0, 255)); };
     d.alpha_mode = byte(r["alpha"][0], 0x44), d.alpha_fix = byte(r["alpha"][1], 0);
-    d.fb_mask = u32(r["fbMask"].number(0));
+    const Value& mask = r["fbMask"]; // (8 hex digits, or a number)
+    d.fb_mask = mask.is_string() ? u32(std::strtoul(mask.string().c_str(), nullptr, 16)) : u32(int64_t(mask.number(0)));
     d.alpha_test = r["alphaTest"][0].integer(1) != 0;
     d.alpha_test_method = byte(r["alphaTest"][1], 6) & 7, d.alpha_test_ref = byte(r["alphaTest"][2], 0x20);
     d.alpha_fail = byte(r["alphaTest"][3], 0) & 3;
@@ -473,10 +479,11 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
         made[node] = true;
         std::vector<gtm1::SourceOp> prog;
         for (const Value& o : n["program"].items()) {
-            gtm1::SourceOp op;
-            op.code = u8(o[0].integer(0));
-            op.operands = blob(o[1]);
-            op.skip_to = size_t(std::max(0, o[2].integer(0)));
+            gtm1::SourceOp op; // (an object, or an array [code, operands, skip to])
+            const bool obj = o.is_object();
+            op.code = u8((obj ? o["code"] : o[0]).integer(0));
+            op.operands = blob(obj ? o["operands"] : o[1]);
+            op.skip_to = size_t(std::max(0, (obj ? o["skipTo"] : o[2]).integer(0)));
             prog.push_back(std::move(op));
         }
         for (size_t k = 0; k < 4; ++k) s.nodes[node].sphere[k] = float(n["sphere"][k].number(0));

@@ -274,23 +274,29 @@ crowds) are one glTF animation that Blender plays (set the end frame to its leng
 to make them all faster or slower, or change an animator's `speed` in the custom properties. Each texture color animation's colors are a small picture on a quad below the
 course (a row per frame) that you can paint. docs/formats/gltf.md describes the file.
 
-In Blender's glTF export, tick **Include > Custom Properties** (or the draw settings and the
-course's other sections are lost and the materials fall back to what glTF itself says) and
-**Data > Mesh > Attributes** (the moving parts' second key frames), and set **Data > Mesh > Use
-Vertex Color** to **Active** (otherwise Blender writes white for many surfaces' vertex colors).
+In Blender's glTF export (File > Export > glTF 2.0), set:
+
+- **Format**: **glTF Binary (.glb)**, the default (the game reads `.glb` only);
+- **Include > Custom Properties** ticked (or the draw settings, the course's other sections and
+  the layout's numbers are lost, and the materials fall back to what glTF itself says);
+- **Data > Mesh > Attributes** ticked (the moving parts' second key frames, the exact vertex
+  colors, texture coordinates and normals, and the road's and layout's numbers);
+- **Data > Mesh > Use Vertex Color**: **Active** (otherwise Blender writes white for many
+  surfaces' vertex colors);
+- **Data > Mesh > Loose Edges** ticked (the walls, checkpoint lines and AI lines: without it
+  Blender leaves them out, and `course-import` refuses the file rather than build the course
+  without them).
+
 Opened and exported again that way, the course reads back as it was apart from what you
-changed: the same triangles, colors, textures and draw settings (Blender only lays the
-meshes out differently). Texture wrap and filter settings come
-from the course's custom properties (`textures` on each layer), since Blender does not keep
-them.
+changed, byte for byte: the same triangles, colors, textures and draw settings (Blender only lays
+the meshes out differently; the file's own attributes give back the values Blender rounds).
+Texture wrap and filter settings come from the course's custom properties (`textures` on each
+layer), since Blender does not keep them. `tools/blender_course_round_trip.py` does that export
+from the command line (`blender -b --python tools/blender_course_round_trip.py -- in.glb out.glb`).
 
 A surface's **roughness** sets the road reflection of a course you make: 0 reflects fully,
 0.5 (Blender's default) and above not at all, and a roughness texture sets it per texel. The
 game mirrors the rest of the scenery below those surfaces for the reflection.
-
-When you save your edit from Blender, keep its default glTF format, **glTF Binary (.glb)**:
-the game reads `.glb` only, not the **glTF Separate** (`.gltf` + `.bin` + pictures) or
-**glTF Embedded** formats.
 
 **Back to a course file**: `gt3tool course-import <iso> <course.glb> <mod>/files/courses/US/<course>`
 turns an exported course, edited, into a course file of the game's own format, which a mod's
@@ -1167,7 +1173,8 @@ points keep their numbers. A course of your own drivable layout, on another cour
    both faces. Textures are not read yet: a model of your own is drawn flat-colored. Keep the
    drawn road on the road layer's faces (copy those faces into the scenery), or the cars float
    above it or sink into it.
-7. **The rest from a recipe.** Export the file as `.glb` into your mod and name it as the
+7. **The rest from a recipe.** Export the file as `.glb` (with the settings of "Exporting models" above,
+   **Loose Edges** among them: the walls, checkpoints and AI lines are edges) into your mod and name it as the
    `road` and `scenery` parts of a recipe; the sky, backdrop, light and sounds come from a
    disc course:
 

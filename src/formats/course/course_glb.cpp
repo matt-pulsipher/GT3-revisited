@@ -254,6 +254,7 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
     GlbExportOptions eo;
     eo.lod = -1;
     eo.passes = true;
+    eo.exact_colors = true;
     if (ini) {
         ini->clear();
         const ByteSpan reflection = file.section(course, 9);
@@ -453,6 +454,14 @@ std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::
             for (int list : node_list_slots(l.slot)) sections[size_t(list)].clear();
         }
         if (models) (*models)[size_t(l.slot)] = std::move(m);
+    }
+    // A layer missing whose model the carried sections name (its visibility lists): refused, not a course without it.
+    for (const CourseLayer& l : kCourseLayers) {
+        if (!wanted(l.slot) || !sections[size_t(l.slot)].empty()) continue;
+        for (int list : node_list_slots(l.slot))
+            if (wanted(list) && !sections[size_t(list)].empty())
+                throw FormatError(std::string("the file has no layer \"") + l.name + "\", and its section " + std::to_string(list) +
+                                  " names that model's nodes (was the layer's root node deleted, or its custom properties lost?)");
     }
     return sections;
 }

@@ -313,6 +313,7 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
     const std::vector<std::string> layers = glb_layers(glb);
     if (std::find(layers.begin(), layers.end(), "layout") == layers.end()) return out;
     const GlbPlainLayer layer = glb_plain_layer(glb, "layout");
+    layout_require_lines(layer, layout_glb_layer(gtrw, ai_bytes));
     const Road road = Road::parse(gtrw);
     const bool fresh = opt.always_rebuilt;
     RoadLayoutEdit edit;
