@@ -13,13 +13,14 @@ namespace gt3r::render::device_test {
 
 namespace {
 
-double median(std::vector<double> v) {
+// The mean without the fastest and the slowest fifth.
+double middle_mean(std::vector<double> v) {
     if (v.empty()) return 0;
-    const size_t mid = v.size() / 2;
-    std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(mid), v.end());
-    double m = v[mid];
-    if (v.size() % 2 == 0) m = (m + *std::max_element(v.begin(), v.begin() + std::ptrdiff_t(mid))) / 2;
-    return m;
+    std::sort(v.begin(), v.end());
+    const size_t cut = v.size() / 5;
+    double sum = 0;
+    for (size_t i = cut; i < v.size() - cut; ++i) sum += v[i];
+    return sum / double(v.size() - 2 * cut);
 }
 
 std::string join(const Values& v) {
@@ -67,58 +68,36 @@ const char* status_word(FileState::Status s) {
 
 int percent(float s) { return int(std::lround(double(s) * 100)); }
 
-// Dynamic resolution's steps (render/dynamic_scale.h): a scale rounded down to one, at least `floor`.
-float dynamic_step(double s, float floor) {
-    constexpr double k = 0.05;
-    return std::max(floor, float(std::floor(s / k + 1e-6) * k));
-}
-
 } // namespace
 
+Verdict judge(const std::vector<Sample>& savings, bool cpu, double cutoff) {
+    if (savings.empty()) return Verdict::Close;
+    const auto middle = [&](double Sample::*part) {
+        std::vector<double> v;
+        for (const Sample& s : savings) v.push_back(s.*part);
+        return middle_mean(std::move(v));
+    };
+    const double best = cpu ? std::max(middle(&Sample::gpu_ms), middle(&Sample::cpu_ms)) : middle(&Sample::gpu_ms);
+    const double margin = int(savings.size()) >= kMaxPairs ? 0 : 0.06 / std::sqrt(double(savings.size()));
+    if (best >= cutoff + margin) return Verdict::Helps;
+    if (best < cutoff - margin || int(savings.size()) >= kMaxPairs) return Verdict::Not;
+    return Verdict::Close;
+}
+
 Search::Search(Plan plan, Values unsafe_values) : plan_(std::move(plan)), unsafe_(std::move(unsafe_values)) {
-    plan_.top_scale = std::max(plan_.top_scale, 0.05f);
-    plan_.floor_scale = std::clamp(plan_.floor_scale, 0.05f, plan_.top_scale);
-    plan_.preferred_scale = std::clamp(plan_.preferred_scale, plan_.floor_scale, plan_.top_scale);
-    plan_.auto_scale = std::clamp(plan_.auto_scale, plan_.floor_scale, plan_.top_scale);
-    low_scale_ = std::max(plan_.floor_scale, plan_.top_scale * 0.7f); // about half the pixels
-    target_ = plan_.target_ms;
     applied_.assign(plan_.levers.size(), false);
-    skipped_.assign(plan_.levers.size(), false);
+    tried_.assign(plan_.levers.size(), false);
     for (size_t i = 0; i < plan_.levers.size(); ++i)
-        if (is_unsafe(plan_.levers[i].key, plan_.levers[i].value)) skipped_[i] = true;
-    // A best value that failed: the setting starts at its first safe lever (the ones before it are passed over).
+        if (is_unsafe(plan_.levers[i].key, plan_.levers[i].value)) tried_[i] = true;
+    // A best value that failed: the setting starts at its first safe lever.
     for (const auto& [key, value] : plan_.best) {
         if (!is_unsafe(key, value)) continue;
         for (size_t i = 0; i < plan_.levers.size(); ++i) {
-            if (plan_.levers[i].key != key) continue;
-            if (skipped_[i]) continue;
-            applied_[i] = true;
+            if (plan_.levers[i].key != key || tried_[i]) continue;
+            applied_[i] = tried_[i] = true;
             break;
         }
     }
-}
-
-void Search::not_drawn() {
-    if (phase_ != Phase::Trial) return;
-    ++samples_;
-    TrialResult tr{plan_.trials[trial_].what, {}, false};
-    tr.drawn = false;
-    trials_.push_back(tr);
-    ++trial_;
-    next_trial();
-}
-
-void Search::next_trial() {
-    // (a trial with a value that failed on this device is passed over)
-    for (; trial_ < plan_.trials.size(); ++trial_) {
-        bool safe = true;
-        for (const auto& [k, v] : plan_.trials[trial_].values) safe = safe && !is_unsafe(k, v);
-        if (safe) {
-            phase_ = Phase::Trial;
-            return;
-        }
-    }
-    phase_ = Phase::Done;
 }
 
 bool Search::is_unsafe(const std::string& key, const std::string& value) const {
@@ -139,116 +118,67 @@ Values Search::values_for(const std::vector<bool>& applied) const {
 
 double Search::cost(const Sample& s) const { return std::max(s.cpu_ms, s.gpu_ms) + plan_.allowance_ms; }
 
-double Search::predict_scale(const Measured& m, double target, bool gpu_only) const {
-    const double room = target - plan_.allowance_ms;
-    if (!gpu_only && m.low.cpu_ms > room) return -1; // the CPU alone misses it: no scale helps
-    const double low2 = double(low_scale_) * low_scale_;
-    double s2;
-    if (per_pixel_ <= 1e-9) {
-        if (m.low.gpu_ms > room) return -1;
-        s2 = double(plan_.top_scale) * plan_.top_scale;
-    } else {
-        // This mix's GPU time at scale s, from its time at the low scale and the best mix's split into fixed and
-        // per-pixel parts: gpu(s) = gpu_low (fixed + pp s^2) / (fixed + pp low^2).
-        const double base = fixed_ + per_pixel_ * low2;
-        const double ratio = m.low.gpu_ms > 1e-9 ? room / m.low.gpu_ms * base : 1e18;
-        s2 = (ratio - fixed_) / per_pixel_;
+void Search::next_trial() {
+    // (a trial with a value that failed on this device is passed over)
+    for (; trial_ < plan_.trials.size(); ++trial_) {
+        bool safe = true;
+        for (const auto& [k, v] : plan_.trials[trial_].values) safe = safe && !is_unsafe(k, v);
+        if (safe) {
+            phase_ = Phase::Trial;
+            return;
+        }
     }
-    if (s2 <= 0) return -1;
-    const double s = std::min(std::sqrt(s2), double(plan_.top_scale));
-    return s >= plan_.floor_scale - 1e-6 ? s : -1;
+    phase_ = Phase::Done;
 }
 
-int Search::next_lever(const Measured& m) const {
-    // While the CPU misses the target, the levers that save CPU time come first; after them the others (each measured,
-    // and kept where it saves time).
-    const bool cpu_limited = m.low.cpu_ms + plan_.allowance_ms > target_;
+void Search::not_drawn() {
+    if (phase_ != Phase::Trial) return;
+    ++samples_;
+    TrialResult tr{plan_.trials[trial_].what, {}, false};
+    tr.drawn = false;
+    trials_.push_back(tr);
+    ++trial_;
+    next_trial();
+}
+
+bool Search::next_lever() {
+    // While the CPU misses the target, the levers that save CPU time come first.
+    const bool cpu_limited = mix_.cpu_ms + plan_.allowance_ms > plan_.target_ms;
     for (int pass = cpu_limited ? 0 : 1; pass < 2; ++pass)
         for (size_t i = 0; i < plan_.levers.size(); ++i) {
-            if (applied_[i] || skipped_[i]) continue;
-            if (pass == 0 && !plan_.levers[i].cpu) continue;
-            // A later lever of a key already pulled further is not a step down any more.
+            if (tried_[i] || (pass == 0 && !plan_.levers[i].cpu)) continue;
+            // (a setting already lowered further: no step down any more)
             bool superseded = false;
             for (size_t j = i + 1; j < plan_.levers.size(); ++j)
-                if (applied_[j] && plan_.levers[j].key == plan_.levers[i].key) superseded = true;
-            if (!superseded) return int(i);
+                superseded = superseded || (applied_[j] && plan_.levers[j].key == plan_.levers[i].key);
+            if (superseded) {
+                tried_[i] = true;
+                continue;
+            }
+            lever_ = i;
+            return true;
         }
-    return -1;
+    return false;
 }
 
-bool Search::enough(const Measured& m) const { return predict_scale(m, target_) >= plan_.preferred_scale - 1e-6; }
-
-bool Search::helped(size_t k) const {
-    if (k == 0 || k >= measured_.size() || measured_[k].lever < 0) return false;
-    const Sample &a = measured_[k - 1].low, &b = measured_[k].low;
-    const double keep = 1 - plan_.saving;
-    const bool gpu = b.gpu_ms < a.gpu_ms * keep;
-    const bool cpu = plan_.levers[size_t(measured_[k].lever)].cpu && b.cpu_ms < a.cpu_ms * keep;
-    return gpu || cpu;
+void Search::levers() {
+    savings_.clear(), with_.reset();
+    if (next_lever()) phase_ = Phase::Levers;
+    else low_floor_ = true, phase_ = Phase::Done; // (every lever tried, the target still missed)
 }
 
-void Search::settle_below_60() {
-    misses_60_ = true;
-    // The levers that measured a saving (and those a failed best value needed, in effect from the start).
-    std::vector<bool> keep = measured_.empty() ? applied_ : measured_.front().applied;
-    for (size_t k = 1; k < measured_.size(); ++k)
-        if (helped(k)) keep[size_t(measured_[k].lever)] = true;
-    // A key pulled further by a lever that helped: the earlier one of the same key is part of it.
-    chosen_ = keep;
-    // Where dynamic resolution settles: the GPU's time within the target, from the sample of the mix kept (else the
-    // last one that saved time, whose mix differs only by levers that did not), else the lowest scale.
-    land_points_.clear();
-    const Measured* from = nullptr;
-    for (size_t k = measured_.size(); k-- > 0 && !from;)
-        if (measured_[k].applied == chosen_) from = &measured_[k];
-    for (size_t k = measured_.size(); k-- > 1 && !from;)
-        if (helped(k)) from = &measured_[k];
-    if (!from && !measured_.empty()) from = &measured_.front();
-    if (from) land_points_.emplace_back(low_scale_, from->low.gpu_ms);
-    const double s = from ? predict_scale(*from, target_, true) : -1;
-    chosen_scale_ = s < 0 ? plan_.floor_scale : dynamic_step(s, plan_.floor_scale);
-    // (at the lowest scale there is nothing to check: the final run measures it)
-    phase_ = chosen_scale_ > plan_.floor_scale + 1e-6 ? Phase::Land : Phase::Done;
+Step Search::lever_step(bool with) const {
+    Step st;
+    std::vector<bool> a = applied_;
+    a[lever_] = with;
+    st.values = values_for(a);
+    st.what = (with ? "" : "without ") + plan_.levers[lever_].key + " " + plan_.levers[lever_].value;
+    return st;
 }
 
-void Search::next_land() {
-    constexpr float step = 0.05f, eps = 1e-4f;
-    const double room = target_ - plan_.allowance_ms;
-    const float top = dynamic_step(plan_.top_scale + eps, plan_.floor_scale);
-    // The bracket: the largest scale that fits (lo) and the smallest that misses (hi).
-    float lo = -1, hi = -1;
-    for (const auto& [sc, g] : land_points_) {
-        if (g <= room * 1.02) lo = std::max(lo, sc);
-        else hi = hi < 0 ? sc : std::min(hi, sc);
-    }
-    const auto settle = [&](float s) { chosen_scale_ = s, phase_ = Phase::Done; };
-    const float found = lo >= 0 && (hi < 0 || lo < hi) ? lo : plan_.floor_scale;
-    if (hi >= 0 && hi <= plan_.floor_scale + eps) return settle(plan_.floor_scale); // the lowest misses too
-    if (lo >= top - eps) return settle(top);                                          // the top fits
-    const float lower = lo >= 0 ? lo + step : plan_.floor_scale, upper = hi >= 0 ? hi - step : top;
-    if (lower > upper + eps || lands_ >= kMaxLands) return settle(found); // one step wide, or out of samples
-    // The guess: the GPU's time as a + b s^2 through the samples on either side (else the two nearest the target's time).
-    std::vector<std::pair<float, double>> p = land_points_;
-    std::sort(p.begin(), p.end(), [&](const auto& x, const auto& y) { return std::fabs(x.second - room) < std::fabs(y.second - room); });
-    double guess = -1;
-    for (size_t i = 0; i < p.size() && guess < 0; ++i)
-        for (size_t j = i + 1; j < p.size() && guess < 0; ++j) {
-            const double s1 = p[i].first, s2 = p[j].first;
-            if (std::fabs(s1 - s2) < eps) continue;
-            const double b = (p[j].second - p[i].second) / (s2 * s2 - s1 * s1);
-            if (b <= 1e-9) continue;
-            const double a = p[i].second - b * s1 * s1;
-            guess = room > a ? std::sqrt((room - a) / b) : 0.0;
-        }
-    // Two scales or more and the GPU's time no lower at the smaller: the picture's size is not what costs, and dynamic
-    // resolution goes on down while frames miss.
-    if (guess < 0 && p.size() >= 2) return settle(found);
-    if (guess < 0) { // one sample: the best mix's split into fixed and per-pixel time, scaled to it
-        const double s1 = p.front().first, g1 = p.front().second;
-        const double base = fixed_ + per_pixel_ * s1 * s1;
-        guess = per_pixel_ > 1e-9 && g1 > 1e-9 ? std::sqrt(std::max(0.0, (room / g1 * base - fixed_) / per_pixel_)) : s1;
-    }
-    chosen_scale_ = std::clamp(dynamic_step(guess, plan_.floor_scale), lower, upper);
+std::optional<Step> Search::ahead() const {
+    if (phase_ != Phase::Levers) return std::nullopt;
+    return lever_step(!(before_ && !with_));
 }
 
 std::optional<Step> Search::next() const {
@@ -256,76 +186,43 @@ std::optional<Step> Search::next() const {
     switch (phase_) {
     case Phase::Top:
         st.values = values_for(applied_);
-        st.scale = plan_.top_scale;
-        st.what = "best at " + std::to_string(percent(st.scale)) + "%";
+        st.what = "best";
+        st.absolute = true;
         return st;
-    case Phase::Trial: {
-        const Trial& t = plan_.trials[trial_];
-        st.values = with_values(values_for(applied_), t.values);
-        st.scale = plan_.top_scale;
-        st.what = t.what;
-        st.trial = true;
-        return st;
-    }
-    case Phase::Low:
-        st.values = values_for(applied_);
-        st.scale = low_scale_;
-        st.what = "best at " + std::to_string(percent(st.scale)) + "%";
+    case Phase::Trial:
+        st.values = with_values(values_for(applied_), plan_.trials[trial_].values);
+        st.what = plan_.trials[trial_].what;
+        st.trial = st.absolute = true;
         return st;
     case Phase::Levers: {
-        const int i = next_lever(measured_.back());
-        if (i < 0) return std::nullopt; // (measured() chooses before this can happen)
-        std::vector<bool> a = applied_;
-        a[size_t(i)] = true;
-        st.values = values_for(a);
-        st.scale = low_scale_;
-        st.what = plan_.levers[size_t(i)].key + " " + plan_.levers[size_t(i)].value;
-        return st;
+        // (the mix first, then in turns: with the lever, without it, ...)
+        return lever_step(before_ && !with_);
     }
-    case Phase::Verify:
-    case Phase::Land:
-        st.values = values_for(chosen_);
-        st.scale = chosen_scale_;
-        st.what = std::string(phase_ == Phase::Land ? "settle at " : "check at ") + std::to_string(percent(st.scale)) + "%";
-        return st;
     case Phase::Done: break;
     }
     return std::nullopt;
 }
 
-void Search::choose() {
-    const double s = predict_scale(measured_.back(), target_);
-    if (s < 0) return settle_below_60(); // 60 frames a second is out of reach
-    chosen_ = measured_.back().applied;
-    chosen_scale_ = float(s);
-    phase_ = Phase::Verify;
-}
+void Search::interrupted() { before_.reset(), with_.reset(); }
 
 void Search::measured(const Sample& smp) {
     ++samples_;
     switch (phase_) {
     case Phase::Top:
-        top_ = smp;
-        if (cost(smp) <= target_) { // full quality holds the target
-            result_.values = values_for(applied_);
-            result_.scale = plan_.top_scale;
-            result_.gpu_bound = smp.gpu_ms >= smp.cpu_ms;
-            result_.frame_ms = cost(smp);
-            phase_ = Phase::Done;
+        top_ = mix_ = smp;
+        if (cost(smp) <= plan_.target_ms) { // full quality holds the target
             next_trial();
             break;
         }
-        phase_ = Phase::Low;
+        before_ = smp;
+        levers();
         break;
     case Phase::Trial: {
         const Trial& t = plan_.trials[trial_];
-        TrialResult tr{t.what, smp, cost(smp) <= target_};
-        trials_.push_back(tr);
-        if (tr.held) { // the most demanding that holds: kept
-            result_.values = with_values(result_.values, t.values);
-            result_.trial = int(trials_.size()) - 1;
-            result_.gpu_bound = smp.gpu_ms >= smp.cpu_ms;
-            result_.frame_ms = cost(smp);
+        trials_.push_back({t.what, smp, cost(smp) <= plan_.target_ms});
+        if (trials_.back().held) { // the most demanding that holds: kept
+            kept_ = int(trials_.size()) - 1;
+            trial_values_ = t.values;
             phase_ = Phase::Done;
             break;
         }
@@ -333,92 +230,80 @@ void Search::measured(const Sample& smp) {
         next_trial();
         break;
     }
-    case Phase::Low: {
-        const double top2 = double(plan_.top_scale) * plan_.top_scale, low2 = double(low_scale_) * low_scale_;
-        per_pixel_ = top2 - low2 > 1e-9 ? std::max(0.0, (top_.gpu_ms - smp.gpu_ms) / (top2 - low2)) : 0.0;
-        fixed_ = smp.gpu_ms - per_pixel_ * low2;
-        if (fixed_ < 0) fixed_ = 0, per_pixel_ = low2 > 1e-9 ? smp.gpu_ms / low2 : 0.0;
-        measured_.push_back({applied_, smp, -1});
-        if (enough(measured_.back()) || next_lever(measured_.back()) < 0) choose();
-        else phase_ = Phase::Levers;
-        break;
-    }
     case Phase::Levers: {
-        const int i = next_lever(measured_.back());
-        if (i >= 0) applied_[size_t(i)] = true;
-        measured_.push_back({applied_, smp, i});
-        if (enough(measured_.back()) || next_lever(measured_.back()) < 0) choose();
-        break;
-    }
-    case Phase::Verify: {
-        ++verifies_;
-        const double c = cost(smp);
-        result_.values = values_for(chosen_);
-        result_.scale = chosen_scale_;
-        result_.gpu_bound = smp.gpu_ms >= smp.cpu_ms;
-        result_.frame_ms = c;
-        const double room = target_ - plan_.allowance_ms;
-        const bool cpu_limited = smp.cpu_ms > room;
-        if (c <= target_ * 1.05 || verifies_ >= 3 || cpu_limited || chosen_scale_ <= plan_.floor_scale + 1e-6) {
-            phase_ = Phase::Done;
-            // Still over at the lowest scale, or the CPU over: 60 frames a second is out of reach after all (the scale
-            // checked last is where dynamic resolution settles).
-            if (c > target_ * 1.1) misses_60_ = true;
+        if (before_ && !with_) {
+            with_ = smp;
             break;
         }
-        // Missed: down by the share of the GPU's time that is over, a little more.
-        const double k = std::sqrt(std::max(0.1, room / std::max(smp.gpu_ms, 1e-6))) * 0.97;
-        chosen_scale_ = std::max(plan_.floor_scale, float(chosen_scale_ * k));
+        mix_ = smp;
+        if (with_) { // a block with the lever between two without it
+            const auto saved = [](double a, double b, double with) { return a + b > 1e-9 ? 1 - 2 * with / (a + b) : 0.0; };
+            savings_.push_back({saved(before_->cpu_ms, smp.cpu_ms, with_->cpu_ms), saved(before_->gpu_ms, smp.gpu_ms, with_->gpu_ms)});
+        }
+        before_ = smp;
+        const std::optional<Sample> with = std::exchange(with_, std::nullopt);
+        const Verdict v = judge(savings_, plan_.levers[lever_].cpu, plan_.saving);
+        if (v == Verdict::Close) break;
+        tried_[lever_] = true;
+        if (v == Verdict::Helps) {
+            applied_[lever_] = true;
+            before_.reset(); // (the blocks to come are compared with the new mix)
+            if (with) mix_ = *with;
+            if (cost(mix_) <= plan_.target_ms) {
+                savings_.clear();
+                phase_ = Phase::Done;
+                break;
+            }
+        }
+        levers();
         break;
     }
-    case Phase::Land:
-        // Dynamic resolution's view: the GPU's time against the target (a smaller picture does not help the CPU).
-        ++lands_;
-        land_points_.emplace_back(chosen_scale_, smp.gpu_ms);
-        next_land();
-        break;
     case Phase::Done: break;
     }
 }
 
-Result Search::result() const {
-    Result r = result_;
-    if (misses_60_) {
-        // The 3D scale is Automatic's, dynamic resolution free to go down to the lowest; it settles where checked.
-        r.values = values_for(chosen_);
-        r.misses_60 = true;
-        r.lands = chosen_scale_;
-        r.scale = plan_.auto_scale;
-        r.floor = plan_.floor_scale;
-    } else {
-        if (r.values.empty()) r.values = values_for(applied_);
-        r.lands = r.scale;
-        // Dynamic resolution's floor: well under the start, never above 50% nor under the plan's floor.
-        r.floor = std::clamp(r.scale * 0.6f, plan_.floor_scale, std::min(0.5f, r.scale));
+bool Search::final_missed() {
+    if (phase_ != Phase::Done) return true;
+    if (kept_ >= 0) {
+        trials_[size_t(kept_)].held = false;
+        kept_ = -1, trial_values_.clear();
+        ++trial_;
+        next_trial();
+        return true;
     }
+    if (low_floor_) return false;
+    interrupted();
+    levers();
+    return true;
+}
+
+Result Search::result() const {
+    Result r;
+    r.values = with_values(values_for(applied_), trial_values_);
+    r.low_floor = low_floor_;
+    r.ran_scale = r.top_scale = plan_.scale;
     r.samples = samples_;
-    r.top = top_, r.top_scale = plan_.top_scale;
-    r.trials = trials_;
+    r.top = top_;
+    r.trials = trials_, r.trial = kept_;
     return r;
 }
 
-void Sampler::begin(int discard, int frames, int min_frames, double max_ms) {
-    discard_ = discard, frames_ = frames, min_frames_ = std::min(min_frames, frames), max_ms_ = max_ms, elapsed_ = 0;
+void Sampler::begin(int discard, int frames, double min_ms, double max_ms) {
+    discard_ = discards_ = discard, frames_ = frames, min_ms_ = min_ms, max_ms_ = max_ms, elapsed_ = 0;
     cpu_.clear(), gpu_.clear();
 }
 
-bool Sampler::frame(double cpu_ms, double gpu_ms) {
+bool Sampler::frame(double cpu_ms, double gpu_ms, double elapsed_ms) {
     if (discard_ > 0) {
         --discard_;
         return false;
     }
     cpu_.push_back(cpu_ms), gpu_.push_back(gpu_ms);
-    elapsed_ += std::max(cpu_ms, gpu_ms); // (the CPU and the GPU overlap)
-    const int n = int(cpu_.size());
-    return n >= frames_ || (n >= min_frames_ && elapsed_ >= max_ms_);
+    elapsed_ += elapsed_ms;
+    return enough(int(cpu_.size()), elapsed_);
 }
 
-Sample Sampler::sample() const { return {median(cpu_), median(gpu_)}; }
+Sample Sampler::sample() const { return {middle_mean(cpu_), middle_mean(gpu_)}; }
 
 namespace {
 // The average and the 99th percentile (nearest rank) of `v`.
@@ -432,16 +317,50 @@ std::pair<double, double> avg_p99(std::vector<double> v) {
 }
 } // namespace
 
-FrameStats Sampler::stats(double allowance_ms) const {
+FrameStats Sampler::stats(double allowance_ms, double frame_ms) const {
     FrameStats s;
     s.frames = int(cpu_.size());
     std::vector<double> frame(cpu_.size());
-    for (size_t i = 0; i < cpu_.size(); ++i) frame[i] = std::max(cpu_[i], gpu_[i]) + allowance_ms;
+    int late = 0;
+    for (size_t i = 0; i < cpu_.size(); ++i) {
+        frame[i] = std::max(cpu_[i], gpu_[i]) + allowance_ms;
+        late += frame[i] > frame_ms * 1.1;
+    }
+    s.late = s.frames ? double(late) / s.frames : 0;
     std::tie(s.frame_avg, s.frame_p99) = avg_p99(frame);
     std::tie(s.cpu_avg, s.cpu_p99) = avg_p99(cpu_);
     std::tie(s.gpu_avg, s.gpu_p99) = avg_p99(gpu_);
     return s;
 }
+
+Passes::State Passes::add(const FrameStats& s, float scale) {
+    passes_.emplace_back(s, scale);
+    if (passes_.size() >= 2) {
+        const FrameStats& was = passes_[passes_.size() - 2].first;
+        const auto near = [](double a, double b, double share, double ms) { return std::fabs(a - b) <= std::max(ms, share * std::max(a, b)); };
+        if (near(was.frame_avg, s.frame_avg, kAvgShare, kAvgMs) && near(was.frame_p99, s.frame_p99, kP99Share, kP99Ms)) return State::Stable;
+    }
+    return count() >= kMost ? State::Varied : State::More;
+}
+
+std::pair<FrameStats, float> Passes::result() const {
+    if (passes_.empty()) return {};
+    const auto& [b, b_scale] = passes_.back();
+    if (passes_.size() < 2) return {b, b_scale};
+    const auto& [a, a_scale] = passes_[passes_.size() - 2];
+    if (b.frame_avg > a.frame_avg * 1.01 || a.frames + b.frames == 0) return {b, b_scale};
+    const double w = double(a.frames) / double(a.frames + b.frames);
+    const auto avg = [w](double x, double y) { return x * w + y * (1 - w); };
+    FrameStats s;
+    s.frames = a.frames + b.frames;
+    s.frame_avg = avg(a.frame_avg, b.frame_avg), s.frame_p99 = std::max(a.frame_p99, b.frame_p99);
+    s.cpu_avg = avg(a.cpu_avg, b.cpu_avg), s.cpu_p99 = std::max(a.cpu_p99, b.cpu_p99);
+    s.gpu_avg = avg(a.gpu_avg, b.gpu_avg), s.gpu_p99 = std::max(a.gpu_p99, b.gpu_p99);
+    s.late = avg(a.late, b.late);
+    return {s, float(avg(a_scale, b_scale))};
+}
+
+bool Passes::holds(const FrameStats& s, double frame_ms) { return s.frame_avg <= frame_ms && s.late <= 0.1; }
 
 FileState read_file(const IniDocument& doc) {
     FileState s;
@@ -455,18 +374,19 @@ FileState read_file(const IniDocument& doc) {
     s.step_what = doc.get("device_test", "step_what").value_or("");
     s.step_values = split_values(doc.get("device_test", "step_values").value_or(""));
     s.seconds = to_number(doc.get("device_test", "seconds"), 0);
-    s.area_lines = int(to_number(doc.get("device_test", "area_lines"), 0));
     if (const IniDocument::Section* u = doc.find("unsafe"))
         for (const auto& [k, v] : u->entries) s.unsafe.emplace_back(k, v);
     if (s.status == FileState::Status::Done) {
         Result r;
         if (const IniDocument::Section* v = doc.find("values"))
             for (const auto& [k, val] : v->entries) r.values.emplace_back(k, val);
-        r.scale = float(to_number(doc.get("device_test", "scale"), 1));
-        r.floor = float(to_number(doc.get("device_test", "floor"), 0.5));
-        // (older files: below_60, their 30 frames a second target)
+        // (older files: below_60, their 30 frames a second target; lands, the 3D scale of their last run; no low_floor,
+        // which a miss stood for. Their own start and lowest scales are not used.)
         r.misses_60 = doc.get("device_test", "misses_60").value_or(doc.get("device_test", "below_60").value_or("0")) == "1";
-        r.lands = float(to_number(doc.get("device_test", "lands"), r.scale));
+        r.low_floor = doc.get("device_test", "low_floor").value_or(r.misses_60 ? "1" : "0") == "1";
+        r.ran_scale = float(to_number(doc.get("device_test", "ran_scale"), to_number(doc.get("device_test", "lands"), 1)));
+        r.passes = int(to_number(doc.get("device_test", "passes"), 0));
+        r.varied = doc.get("device_test", "varied").value_or("0") == "1";
         r.gpu_bound = doc.get("device_test", "gpu_bound").value_or("1") == "1";
         r.frame_ms = to_number(doc.get("device_test", "frame_ms"), 0);
         r.samples = int(to_number(doc.get("device_test", "samples"), 0));
@@ -503,13 +423,13 @@ void write_file(IniDocument& doc, const FileState& s) {
     if (!s.step_what.empty()) doc.set("device_test", "step_what", s.step_what);
     if (!s.step_values.empty()) doc.set("device_test", "step_values", join(s.step_values));
     if (s.seconds > 0) doc.set("device_test", "seconds", number(s.seconds));
-    if (s.area_lines > 0) doc.set("device_test", "area_lines", std::to_string(s.area_lines));
     if (s.result) {
         const Result& r = *s.result;
-        doc.set("device_test", "scale", number(r.scale));
-        doc.set("device_test", "floor", number(r.floor));
         doc.set("device_test", "misses_60", r.misses_60 ? "1" : "0");
-        doc.set("device_test", "lands", number(r.lands));
+        doc.set("device_test", "low_floor", r.low_floor ? "1" : "0");
+        doc.set("device_test", "ran_scale", number(r.ran_scale));
+        doc.set("device_test", "passes", std::to_string(r.passes));
+        if (r.varied) doc.set("device_test", "varied", "1");
         doc.set("device_test", "gpu_bound", r.gpu_bound ? "1" : "0");
         doc.set("device_test", "frame_ms", number(r.frame_ms));
         doc.set("device_test", "samples", std::to_string(r.samples));
@@ -583,10 +503,8 @@ std::optional<std::string> result_value(const FileState& s, const std::string& d
     return std::nullopt;
 }
 
-std::optional<std::pair<float, float>> result_scales(const FileState& s, const std::string& device, int pw, int ph) {
-    if (s.status != FileState::Status::Done || !s.result || s.device != device || s.area_lines <= 0) return std::nullopt;
-    const auto at = [&](float scale) { return lines_to_scale(int(std::lround(scale * s.area_lines)), pw, ph); };
-    return std::pair{at(s.result->scale), at(s.result->floor)};
+bool result_low_floor(const FileState& s, const std::string& device) {
+    return s.status == FileState::Status::Done && s.result && s.device == device && s.result->low_floor;
 }
 
 namespace {
@@ -602,19 +520,24 @@ std::string avg_p99(double avg, double p99) {
 }
 } // namespace
 
+std::string tested_rate(const Result& r) {
+    return std::to_string(int(std::lround(1000.0 / std::max(r.stats.frame_avg, 1e-3)))) + " fps at " +
+           std::to_string(percent(r.ran_scale)) + "% 3D resolution";
+}
+
 std::vector<ResultRow> measured_rows(const FileState& s, const std::string& trials_heading) {
     std::vector<ResultRow> rows;
     if (!s.result) return rows;
     const Result& r = *s.result;
     const FrameStats& f = r.stats;
     char b[64];
-    // The target, and the frame rate the final run had at the 3D resolution it was taken at (where dynamic resolution
-    // settles when 60 frames a second is out of reach).
     rows.push_back({"Target", "60 fps"});
     if (f.frames > 0)
-        rows.push_back({"Tested", std::to_string(int(std::lround(1000.0 / std::max(f.frame_avg, 1e-3)))) + " fps at " +
-                                      std::to_string(percent(r.lands)) + "% 3D resolution"});
-    std::snprintf(b, sizeof b, "%.1f s, %d samples", s.seconds, r.samples);
+        rows.push_back({"Tested", tested_rate(r)});
+    if (r.misses_60) rows.push_back({"60 fps", "not reached with every setting lowered that helps"});
+    if (r.varied) rows.push_back({"Stability", "the frame rate kept varying"});
+    if (r.passes > 0) std::snprintf(b, sizeof b, "%.1f s, %d final passes", s.seconds, r.passes);
+    else std::snprintf(b, sizeof b, "%.1f s, %d samples", s.seconds, r.samples);
     rows.push_back({"Benchmark time", b});
     if (f.frames > 0) {
         std::snprintf(b, sizeof b, "Chosen settings (%d frames)", f.frames);
@@ -646,21 +569,6 @@ std::vector<ResultRow> measured_rows(const FileState& s, const std::string& tria
         }
     }
     return rows;
-}
-
-namespace {
-// The 16:9 game area's height in a window.
-double area_lines(int pixel_w, int pixel_h) {
-    if (pixel_w <= 0 || pixel_h <= 0) return 0;
-    return std::min(double(pixel_h), double(pixel_w) * 9.0 / 16.0);
-}
-} // namespace
-
-int scale_to_lines(float scale, int pixel_w, int pixel_h) { return int(std::lround(scale * area_lines(pixel_w, pixel_h))); }
-
-float lines_to_scale(int lines, int pixel_w, int pixel_h) {
-    const double a = area_lines(pixel_w, pixel_h);
-    return a > 0 ? float(lines / a) : 1.0f;
 }
 
 } // namespace gt3r::render::device_test

@@ -566,9 +566,9 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
 
 ## Device test
 
-Settings → Display → **Performance benchmark** measures the device for a few seconds and picks what the Automatic
+Settings → Display → **Performance benchmark** measures the device for about half a minute and picks what the Automatic
 settings mean on it: anti-aliasing (`msaa`), `car_detail`, `car_reflections`, `lighting_shading` and `ray_tracing`
-(where the optional passes run), and the 3D resolution's start and dynamic resolution's floor. A key the player set in `config.ini` keeps its value; only a missing one takes the test's.
+(where the optional passes run), and how low dynamic resolution may go. A key the player set in `config.ini` keeps its value; only a missing one takes the test's.
 The engine (`render/device_test.h`, `render/device_test_run.h`, `platform/device_test_process.h`) has the search, the
 timing, the result file and the process; each game has its scene and its list of settings (`app/device_test.cpp`).
 
@@ -592,68 +592,75 @@ timing, the result file and the process; each game has its scene and its list of
   a lost GPU) or names no new step for 20 s (a hang: the game ends it) has the values of the step it was on written to the
   file's `[unsafe]` section; they are never used on that GPU again, and the test starts again without them (twice at most).
   iOS has no second process: there the button is not offered yet.
-- **The scene** is a race held still (`GT3R_RACE ... hold=1`: after `warp=` nothing more is simulated or heard, and the
-  same moment is drawn every frame, so a short sample is steady). GT3's: Route 5 at night with six cars and spray, 16 s
-  after the start in the chase view (`event=ANST0001`), the heaviest course measured on an M1 Max (3.0 ms of GPU against
-  1.9-2.4 for the others; Seattle and Grand Valley cost the CPU most). The race step's cost on the way there (the warp's
-  time a step) is added to every sample's CPU time.
+- **The scene** is one section of a race, moving: the race runs on from `warp=` (`GT3R_RACE ... section=1`), 2 s of lead-in
+  (`Runner::kLeadSteps`) and then the 5 s measured (`kSectionSteps`), at the race's own speed. The computer drives every car and
+  the race is the same every time, so the section is too. At the lead-in's end the race screen keeps the race and the picture as
+  they are (`RaceScreen::note_section_step`: `exact_live_snapshot`, the screen's own state as a replay's keyframes keep it, the
+  smoke, the course's animations, the camera); at the section's end they are put back (`back_to_section_start`) and it plays
+  again, as often as the test needs: the one cut the player sees. Nothing is loaded or built at it. GT3's section: Route 5 at
+  night with six cars and spray, 11 to 16 s into the race in the chase view (`event=ANST0001`), on the heaviest course
+  measured on an M1 Max and the heaviest part of its race's first 50 s; at fixed settings (3840x2160) its half seconds stay within
+  5% of their average. The touch controls are not shown (`TouchLayout::None`).
 - **Ray tracing** (where the optional passes run: Vulkan, Metal; `GT3R_DEVICE_TEST_RT=0` leaves it out). The best mix has
-  the default lighting and no ray tracing. When it holds the target at the top scale (step (1) below), Full lighting
+  the default lighting and no ray tracing. When it holds the target, Full lighting
   with each ray tracing tier is tried there (`Plan::trials`), Full first, then Standard and Shadows only; the first whose
   frame holds the same target is kept and its `lighting_shading` and `ray_tracing` join the result. None holding, or the
-  best mix missing the target, the result has the default lighting and ray tracing off, and the copy's final run turns
-  ray tracing off again (the passes free its targets and scene). The copy's race loads its models with the triangles to
+  best mix missing the target, the result has the default lighting and ray tracing off. The copy's race loads its models with the triangles to
   trace (`App::device_test_ray_tracing`, `GpuContext::set_ray_tracing`), their trees built on a worker as it loads, and
   builds the passes' pipelines from the start. A trial's frames count from the first that traced
   (`GpuContext::ray_traced_frames`: its pipelines and trees ready), up to 8 s later; a trial never drawn is not measured
-  (`Search::not_drawn`). The log names each trial's traced frames ("drawn in 35 of 35 frames"). On an M1 Max (2560x935):
-  the best mix 2.5 ms CPU, 2.1 ms GPU; with ray tracing Full 4.1 ms CPU, 8.8 ms GPU: Full kept, 2.7 s in all (the first
-  run on a Mac builds the passes' shaders: 9 s more).
-- **Live changes.** Every mix the search can reach is drawn for 3 frames first, building its pipelines (with
-  `GpuContext::keep_msaa_pipelines`, each MSAA level keeps its pipelines aside while another is in use); then 0.5 s of
-  frames bring the GPU's clocks up. Each sample changes the settings live (`Screen::video_settings_changed`; the 3D view's
-  targets are sized once for the top scale, `GpuContext::set_render_ceiling`), drops 4 frames and keeps up to 30
-  (at least 12, until 0.6 s of frames have passed, a frame's time the larger of its CPU's and GPU's); a sample is the
-  median CPU and GPU time of its frames. An MSAA level the GPU does not offer is not tried (`device_test::keep_offered`:
-  Mali has no 2x, which `GpuContext::set_msaa` draws as 4x).
-- **The search** (`device_test::Search`). A frame costs max(CPU, GPU) + 0.5 ms (handing it to the display, which the
-  test leaves out), against 13 ms: 60 frames a second with room for a phone that grows warm. (1) Every setting at its
-  best at the top scale (desktop: 100%; phones and tablets: dynamic resolution's ceiling): within 13 ms, that is the
-  answer. (2) The same at 70% (half the pixels): the GPU's time split into a fixed part and one that follows the pixels.
-  (3) While the predicted scale for 13 ms is under the preferred one (720 lines of the game area or 70% of the top,
-  whichever is larger), the next lever is pulled and measured on top of the ones before: GT3's are MSAA 2x, car detail
-  High, MSAA off, car reflections off (MSAA 2x only where the GPU offers it). While the CPU alone misses, the levers that cost the CPU are pulled first (a
-  device bound by its CPU alone keeps its resolution and anti-aliasing); when the CPU still misses with all of them,
-  the others follow. (4) The chosen mix is measured at the predicted scale and the scale lowered (twice at most) if it
-  misses. (5) A final run at the chosen settings and scale (up to 120 frames or 1.5 s) gives the result's frame times:
-  the average and 99th percentile of the frame (max of CPU and GPU, plus the allowance), the CPU's and the GPU's.
-  Dynamic resolution's floor is 60% of the start, between 35% and 50% (`platform::kMinRenderScale`,
-  `DynamicScale::reset`'s `min_scale`); without a test it stays 50%.
-- **60 frames a second out of reach.** 60 is the only target. When the CPU alone misses it, or every lever at 35%
-  does (or the check in (4) still misses at 35%), the result (`misses_60`) keeps each lever whose sample was at least
-  3% faster than the one before it, on the CPU or the GPU (a GPU whose 2x is its 4x keeps its MSAA 2x out), and
-  leaves the 3D resolution to Automatic: it starts where Automatic starts on the device (`platform::auto_render_scale`)
-  and dynamic resolution may go down to 35%. Where dynamic resolution settles for 60 frames a second (`lands`: the
-  largest of its 5% steps where the GPU's time fits 13 ms, else 35%) is found with samples at the chosen settings:
-  each guess comes from the GPU's time as a + b s^2 through the samples on either side of the answer (the first from
-  the fixed and per-pixel split), kept inside the bracket of the largest scale that fits and the smallest that misses,
-  until the bracket is one step wide (five samples at most). The final run is taken there, for the frame rate the
-  results page reports. Files from before (`below_60`, their
-  30 frames a second target) read as `misses_60`.
-- **The result** is kept with the GPU and driver it was measured on (`GpuContext::device_text`) and the game area's
-  height in the copy's window, so the 3D scale is the same number of lines in a window of another size. With 3D
-  resolution on Auto it is the scale the game starts at (dynamic resolution then adjusts from there; `dynamic_start`
-  is cleared when a test ends). `GT3R_DEVICE_TEST=1` starts the test with the game, `GT3R_DEVICE_TEST_TARGET=<ms>`
-  aims for another frame time (a fast computer then goes through the whole search). On an M1 Max (2560x1440) the copy
-  takes about 2 s: the race loads in 0.4 s and the test samples for 1.4 s.
-- **What the player sees.** The row shows Running, Done or Failed. When a run ends, and when the row is pressed
-  after one, a results page lists the GPU, the target (60 fps) and the frame rate tested at the chosen settings and
-  the 3D resolution of the final run (where dynamic resolution settles when 60 is out of reach), the final run's frame times (average and 99th percentile in ms and fps,
-  the CPU's and the GPU's, which limits), every setting at its best at the top scale, each ray tracing tier tried and
-  its frame time (the one kept marked), each Automatic setting chosen (a hand-set one marked as kept; Lighting & shading
-  and Ray tracing among them, with why ray tracing is off: not tried below 60 fps, no tier held, or no Vulkan or Metal),
-  the 3D resolution (Automatic when 60 fps is out of reach) and dynamic resolution's lowest, with
-  Run again (`device_test::measured_rows` has the measured rows' wording for both games). The copy is silent. The game's log gets a `Performance benchmark:` line with the same, or the values marked unsafe when
+  (`Search::not_drawn`). The log names each trial's traced frames, and each final pass's ("drawn in 443 of 443 frames").
+- **Live changes.** In the lead-in every mix the search can reach is drawn for 3 frames, building its pipelines (with
+  `GpuContext::keep_msaa_pipelines`, each MSAA level keeps its pipelines aside while another is in use); then at least 0.3 s of
+  frames bring the GPU's clocks up. From there the settings change live (`Screen::video_settings_changed`) between short blocks of
+  frames. A change costs its first frame (a new MSAA level's targets: 34 ms of CPU on a Galaxy A15), which is dropped. A block that is
+  compared with its neighbors keeps 5 frames (at least 80 ms); one judged against the target drops 4 and keeps 20 (at least 0.4 s).
+  A block is the mean of its frames' middle three fifths, the CPU's with one race step a frame, as at 60 frames a second. While
+  a lever is judged the next block starts as soon as the last one's frames are sent, without waiting for the GPU to finish them
+  (`Search::ahead`). An MSAA level the GPU does not offer is not tried (`device_test::keep_offered`: Mali has no 2x, which
+  `GpuContext::set_msaa` draws as 4x).
+- **The search** (`device_test::Search`) decides the settings only, at one 3D resolution: where Automatic starts on the device
+  (`platform::auto_render_scale`: 100% on a computer, 900 lines on a phone). A frame costs max(CPU, GPU) + 0.5 ms (handing it to the
+  display, which the test leaves out), against 13 ms: 60 frames a second with room for a phone that grows warm. Every setting
+  at its best within that is the answer (then ray tracing's trials). Over it, the levers are judged one at a time: GT3's are MSAA
+  2x, car detail High, MSAA off, car reflections off. While the CPU alone misses, those that save CPU time come first. The scene
+  moves, so a lever is never compared with an earlier number: blocks with it alternate with blocks without it, and each is
+  compared with the two around it, which cancels what changes along the course. A lever helps when it saves at least 3% of the
+  CPU's or the GPU's time (`Plan::saving`). One comparison settles a clear saving or a clear loss; nearer the 3% it takes more, up to 12,
+  with a margin that narrows as they add up (`judge`: 6% over the square root of their number; on a Galaxy A15 one comparison
+  differs from the next by about 3%). Levers that help stay; the search ends when the mix holds the target or none is left. When the
+  section ends first, the race goes back to its start and the search goes on where it was, the block cut short taken again.
+- **The final passes** (`device_test::Passes`) play the section at the settings chosen as the game would run it: 3D resolution on
+  Automatic, with dynamic resolution where it is on, from where Automatic starts. They begin once the dynamic scale has stayed put
+  for 2.2 s or is at its lowest (10 s at most). The section is then played until two passes in a row agree, within 4% (or 0.2 ms) on the average frame
+  and 10% (or 1 ms) on the 99th percentile: two passes on a steady device. After six that never agree the last two are
+  reported and the results page says the frame rate kept varying (`varied`). The result is the two passes together, or the
+  last alone when it is the slower by over 1% (a device getting warm). The settings hold when the average frame is within 1/60 s
+  and at most a tenth of the frames are over it by more than a tenth. When they do not, the next lower ray tracing tier or the next
+  lever is tried and the passes begin again; a setting that does not hold is never reported. The copy shows its frames without
+  vsync, so its dynamic resolution is given each frame's time plus a tenth (`Runner::kNoVsyncShare`): it settles where a frame
+  would miss the display's refresh.
+- **60 frames a second out of reach.** With every lever that helps pulled and the target still missed, that is the answer: no
+  other resolution is tried. Dynamic resolution may then go down to 35% on this device (`low_floor`, `platform::kMinRenderScale`)
+  instead of 50%, and when the final passes still miss, the results page says so (`misses_60`), with the frame rate and the
+  resolution they ran at.
+- **The result** is kept with the GPU and driver it was measured on (`GpuContext::device_text`). It has no 3D resolution of its
+  own: that stays Automatic, dynamic resolution moving it (`dynamic_start` is cleared when a test ends). Older files with a
+  scale, a floor and `lands`, or `below_60`, are read: their settings and frame rate stay, their scale is not used.
+- **Checks.** `GT3R_DEVICE_TEST=1` starts the test with the game. In the copy's environment: `GT3R_DEVICE_TEST_TARGET=<ms>` aims for another frame
+  time (a fast computer then goes through the whole search), `GT3R_DEVICE_TEST_DYNAMIC=0` keeps the final passes at the search's
+  resolution, and `GT3R_RACE` with `section=1` measures another race. Each pass's log line has its average frame by half
+  seconds: with a target of 1000 and no ray tracing, how heavy and how even a section is. On an M1 Max (1920x1080) the copy takes 14 s with two
+  final passes of 5 s, 19 s with three.
+- **What the player sees.** The race, running, with the picture's settings changing in places and a cut each time the section
+  starts over. The row shows Running, Done or Failed. When a run ends, and when the row is pressed after one, a results page
+  lists the GPU, the target (60 fps), the frame rate of the final passes and the 3D resolution they ran at, whether 60 fps was not
+  reached with every setting lowered that helps, whether the frame rate kept varying, the final passes' frame times (average and
+  99th percentile in ms and fps, the CPU's and the GPU's, which limits), every setting at its best, each ray tracing tier tried
+  and its frame time (the one kept marked), each Automatic setting chosen (a hand-set one marked as kept; Lighting & shading
+  and Ray tracing among them, with why ray tracing is off: not tried below 60 fps, no tier held, or no Vulkan or Metal), 3D
+  resolution Automatic and dynamic resolution's lowest, with Run again (`device_test::measured_rows` has the measured rows'
+  wording for both games). The copy is silent. The game's log gets a `Performance benchmark:` line with the same, or the values marked unsafe when
   a run cannot finish.
 
 ## API summary

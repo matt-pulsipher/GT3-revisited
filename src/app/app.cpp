@@ -934,15 +934,11 @@ void App::reset_dynamic_scale() {
 #if GT3R_XR
     if (xr_) return; // the eyes are sized by [vr] resolution
 #endif
-    // With 3D resolution on Auto, the device test's scale for this device where it has one, and its floor for dynamic
-    // resolution (app/device_test.cpp).
-    int win_pw = 0, win_ph = 0;
-    SDL_GetWindowSizeInPixels(window_, &win_pw, &win_ph);
-    const std::optional<std::pair<float, float>> tested =
-        scale_auto_ && !render_scale_arg_ && !device_testing()
-            ? render::device_test::result_scales(device_result_, device_text_, win_pw, win_ph)
-            : std::nullopt;
-    if (tested) configured_scale_ = std::clamp(tested->first, platform::kMinRenderScale, platform::dynamic_ceiling(win_pw, win_ph));
+    // With 3D resolution on Auto, how low dynamic resolution may go: lower on a device whose test missed 60 frames a
+    // second with every setting lowered (app/device_test.cpp).
+    const float lowest = scale_auto_ && render::device_test::result_low_floor(device_result_, device_text_)
+                             ? platform::kMinRenderScale
+                             : render::DynamicScale::kMin;
     gpu_->set_render_scale(configured_scale_);
     gpu_->set_render_ceiling(0);
     const bool canonical_benchmark = benchmark_ && benchmark_->config().settings_profile == benchmark::SettingsProfile::Canonical;
@@ -960,10 +956,10 @@ void App::reset_dynamic_scale() {
     if (dyn_on_ && scale_auto_ && dyn_cycle_s() <= 0)
         if (auto v = config_.get("video", "dynamic_start"); v && !v->empty())
             if (float f = std::strtof(v->c_str(), nullptr); std::isfinite(f) && f > 0) {
-                start = std::clamp(f, tested ? tested->second : render::DynamicScale::kMin, ceiling);
+                start = std::clamp(f, lowest, ceiling);
                 LOG_INFO("Dynamic resolution: starting at %d%% (the last race's)", int(std::lround(start * 100)));
             }
-    dyn_.reset(ceiling, mode ? mode->refresh_rate : 0, start, tested ? tested->second : render::DynamicScale::kMin);
+    dyn_.reset(ceiling, mode ? mode->refresh_rate : 0, start, lowest);
     if (dyn_on_) gpu_->set_render_scale(dyn_.scale()), gpu_->set_render_ceiling(ceiling); // targets sized once
 }
 
@@ -1108,6 +1104,7 @@ SDL_AppResult App::iterate() {
     updates().frame(*this, top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
     TouchLayout touch_layout = modal ? TouchLayout::None : top ? top->touch_layout() : TouchLayout::None;
+    if (device_testing()) touch_layout = TouchLayout::None; // (the benchmark plays itself: nothing to press)
 #if GT3R_XR
     if (xr_) {
         // The menus' pointer, except while driving (the right trigger is the throttle there).
@@ -1244,6 +1241,7 @@ SDL_AppResult App::iterate() {
     }
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
     if (device_runner_) device_test_frame(double(present_start - now) / 1e6, double(gpu_done - present_start) / 1e6);
+    device_test_scale(frame_s * 1000.0, present_ms);
     if (device_testing() && device_test_stop_) quit_ = true; // (shutdown tells the game it was stopped)
     // A lost GPU (Vulkan's VK_ERROR_DEVICE_LOST, which SDL only reports in its error text) never
     // comes back, and the frames that never finish grow the memory by hundreds of MB a second

@@ -2238,14 +2238,10 @@ private:
                                                    : "";
                 info("Ray tracing", rt_word, app.config().get("video", "ray_tracing") ? "Set by you: your setting is kept." : why);
             }
-            int pw = 0, ph = 0;
-            SDL_GetWindowSizeInPixels(app.window(), &pw, &ph);
-            if (const auto scales = render::device_test::result_scales(*f, f->device, pw, ph)) {
-                // (60 fps out of reach: the 3D resolution is left to Automatic, from its usual start)
-                row("3D resolution", "render_scale",
-                    r.misses_60 ? std::string("Automatic") : std::to_string(int(std::lround(scales->first * 100))) + "%");
-                info("Dynamic resolution's lowest", std::to_string(int(std::lround(scales->second * 100))) + "%");
-            }
+            // (the 3D resolution is dynamic resolution's to move; the benchmark only lets it go lower)
+            row("3D resolution", "render_scale", "Automatic");
+            if (app.dynamic_resolution())
+                info("Dynamic resolution's lowest", r.low_floor ? "35%" : "50%");
         }
         action("Run again", "", "", [a] { a->start_device_test(); }).enabled = app.gpu() != nullptr && !st.running;
     }

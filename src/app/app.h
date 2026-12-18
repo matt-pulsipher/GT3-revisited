@@ -213,8 +213,8 @@ public:
     void apply_render_scale();
 
     // The device test (render/device_test.h, docs/dev/RENDERING.md "Device test"): a copy of the game measures this
-    // device on a held race scene and picks what the Automatic graphics settings mean on it (MSAA, car detail, car
-    // reflections, the 3D resolution's start and dynamic resolution's floor); a setting chosen by hand always wins.
+    // device on a section of a race and picks what the Automatic graphics settings mean on it (MSAA, car detail, car
+    // reflections, lighting and ray tracing, and how low dynamic resolution may go); a setting chosen by hand always wins.
     // start_device_test: Settings -> Display -> Performance benchmark.
     void start_device_test();
     struct DeviceTestStatus {
@@ -231,9 +231,10 @@ public:
     bool car_reflections_on() const;
     // This process is the test's copy (--device-test <file>).
     bool device_testing() const { return !device_test_file_.empty(); }
-    // The test's copy: its race scene is held (the race screen, after warping to the moment); `sim_ms` is what one
-    // race step cost the CPU on the way there.
-    void device_test_ready(double sim_ms);
+    // The test's copy: its race is under way (the race screen, after warping to the moment); `rewind` puts it back to its
+    // section's start. Then each frame, what it ran of the race.
+    void device_test_ready(std::function<void()> rewind);
+    void device_test_race(const render::device_test::RaceTime& t) { device_race_ = t; }
 
     void push(std::unique_ptr<Screen> s) { pending_.push_back(std::move(s)); }
     void pop() { ++pops_; }
@@ -359,6 +360,9 @@ private:
     bool device_test_args(const std::vector<std::string>& args); // the copy's start: true when it is one
     void device_test_setup();            // the copy: after the GPU and the disc
     void device_test_frame(double cpu_ms, double gpu_ms);
+    void device_test_scale(double frame_ms, double present_ms); // the copy's dynamic resolution, in the final passes
+    render::device_test::RaceTime device_race_;
+    bool device_test_dynamic_ = false;   // the test's copy: dynamic resolution runs in the final passes
     void poll_device_test();             // the game: each frame
     void load_device_result();
     void apply_device_result();

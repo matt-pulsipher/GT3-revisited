@@ -2,48 +2,52 @@
 
 #include "base/config.h"
 #include "base/log.h"
+#include "platform/render_scale.h"
+#include "render/dynamic_scale.h"
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
+#include <cstdio>
+
 namespace gt3r::render::device_test {
 
-Runner::Runner(Search search, std::string file, std::string device, std::string version, Values unsafe, int area_lines,
-               Apply apply)
+namespace {
+int percent(double s) { return int(s * 100 + 0.5); }
+} // namespace
+
+Runner::Runner(Search search, std::string file, std::string device, std::string version, Values unsafe, Apply apply)
     : search_(std::move(search)), file_(std::move(file)), device_(std::move(device)), version_(std::move(version)),
-      unsafe_(std::move(unsafe)), area_lines_(area_lines), apply_(std::move(apply)) {
-    // Every mix the search can reach: the best, then each lever on top of the ones before it, at the top and the
-    // floor scale (new targets' sizes), then the best again for the clocks.
+      unsafe_(std::move(unsafe)), apply_(std::move(apply)) {
+    // Every lever's value alone, then all of them, then the best mix again for the clocks: the pipelines and targets of
+    // every mix the search can reach.
     const Plan& p = search_.plan();
-    Values v = p.best;
-    warm_.emplace_back(v, p.top_scale);
+    Values all = p.best;
+    warm_.push_back(p.best);
     for (const Lever& l : p.levers) {
         bool safe = true;
-        for (const auto& [k, val] : unsafe_)
-            if (k == l.key && val == l.value) safe = false;
+        for (const auto& [k, val] : unsafe_) safe = safe && !(k == l.key && val == l.value);
         if (!safe) continue;
-        for (auto& [k, val] : v)
-            if (k == l.key) val = l.value;
-        warm_.emplace_back(v, p.floor_scale);
+        warm_.push_back(with_values(p.best, {{l.key, l.value}}));
+        all = with_values(all, {{l.key, l.value}});
     }
-    warm_.emplace_back(p.best, p.top_scale);
+    if (warm_.size() > 1) warm_.push_back(all), warm_.push_back(p.best);
     write(FileState::Status::Running);
-    apply_(warm_.front().first, warm_.front().second);
+    apply_(warm_.front(), false, false);
     warm_left_ = kWarmFrames;
 }
+
+double Runner::now_ms() const { return clock_ ? clock_() : double(SDL_GetTicksNS()) / 1e6; }
 
 void Runner::finish() {
     phase_ = Phase::Done;
     const Result& r = result_;
     const FrameStats& f = r.stats;
-    if (r.misses_60)
-        LOG_INFO("Device test: done in %d samples, %.1f s: 60 fps out of reach; 3D Automatic from %d%% (floor %d%%), "
-                 "settling at %d%%, %s-bound",
-                 r.samples, double(SDL_GetTicks()) / 1000.0, int(r.scale * 100 + 0.5f), int(r.floor * 100 + 0.5f),
-                 int(r.lands * 100 + 0.5f), r.gpu_bound ? "GPU" : "CPU");
-    else
-        LOG_INFO("Device test: done in %d samples, %.1f s: 3D at %d%% (floor %d%%), %s-bound", r.samples,
-                 double(SDL_GetTicks()) / 1000.0, int(r.scale * 100 + 0.5f), int(r.floor * 100 + 0.5f),
-                 r.gpu_bound ? "GPU" : "CPU");
+    LOG_INFO("Device test: done in %.1f s: the search %.1f s (%d blocks, %d passes of the section), the final passes %.1f s "
+             "(%d%s); 3D at %d%%, %s-bound%s",
+             double(SDL_GetTicks()) / 1000.0, search_ms_ / 1000, r.samples, search_passes_, (now_ms() - final_start_) / 1000,
+             r.passes, r.varied ? ", still varying" : "", percent(r.ran_scale), r.gpu_bound ? "GPU" : "CPU",
+             r.misses_60 ? ", 60 fps not reached with every setting lowered that helps" : "");
     LOG_INFO("Device test: %d frames: frame %.1f ms average, %.1f ms 99th percentile; CPU %.1f / %.1f ms, GPU %.1f / %.1f ms",
              f.frames, f.frame_avg, f.frame_p99, f.cpu_avg, f.cpu_p99, f.gpu_avg, f.gpu_p99);
     for (const auto& [k, v] : r.values) LOG_INFO("Device test: %s = %s", k.c_str(), v.c_str());
@@ -63,16 +67,14 @@ void Runner::write(FileState::Status status) {
     s.device = device_;
     s.version = version_;
     s.step = step_no_;
-    s.step_what = status == FileState::Status::Running ? (step_no_ == 0 ? "building variants, " + std::to_string(warm_.size()) + " left" : step_.what)
-                                                       : std::string();
     if (status == FileState::Status::Running) {
-        // A sample that dies names what it changed; while the variants are built, whatever is being built.
-        s.step_values = step_no_ == 0 ? (warm_.empty() ? Values{} : changed_values(search_.plan().best, warm_.front().first))
+        s.step_what = step_no_ == 0 ? "building variants, " + std::to_string(warm_.size()) + " left" : step_.what;
+        // A block that dies names what it changed; while the variants are built, whatever is being built.
+        s.step_values = step_no_ == 0 ? (warm_.empty() ? Values{} : changed_values(search_.plan().best, warm_.front()))
                                       : changed_values(done_values_, step_.values);
-        if (step_no_ == 0 && !warm_.empty() && s.step_values.empty()) s.step_values = warm_.front().first;
+        if (step_no_ == 0 && !warm_.empty() && s.step_values.empty()) s.step_values = warm_.front();
     }
     s.unsafe = unsafe_;
-    s.area_lines = area_lines_;
     if (status == FileState::Status::Done) {
         s.result = result_;
         s.seconds = double(SDL_GetTicks()) / 1000.0;
@@ -82,87 +84,176 @@ void Runner::write(FileState::Status status) {
     if (!doc.save(file_)) LOG_WARN("Device test: cannot write %s", file_.c_str());
 }
 
+// The frames from the next on are the block's (a trial's from the first that draws it).
+void Runner::start_block() {
+    first_ = waiting_ ? UINT64_MAX : serial_ + 1;
+    step_start_ = now_ms();
+    traced_ = frames_ = 0;
+    sent_ = 0, sent_ms_ = 0, ahead_.reset();
+    pending_.clear();
+}
+
+// Enough frames of a lever's block sent: the block that follows unless this one settles the lever starts with the next.
+void Runner::switch_ahead() {
+    if (ahead_ || !sampler_.enough(sent_ - sampler_.discards(), sent_ms_)) return;
+    ahead_ = search_.ahead();
+    if (!ahead_) return;
+    ahead_first_ = serial_ + 1;
+    sent_ = 0, sent_ms_ = 0;
+    apply_(ahead_->values, false, false);
+}
+
 void Runner::start_step() {
     std::optional<Step> st = search_.next();
-    if (!st) {
-        // The search is over: a longer run at its choice (where dynamic resolution settles), for the result's frame
-        // times.
-        result_ = search_.result();
-        step_ = {result_.values, result_.lands, "final run at " + std::to_string(int(result_.lands * 100 + 0.5f)) + "%"};
-        ++step_no_;
-        write(FileState::Status::Running);
-        apply_(step_.values, step_.scale);
-        sampler_.begin(kDiscard, kFinalFrames, kFinalMinFrames, kFinalMs);
-        phase_ = Phase::Final;
-        // (a kept trial is drawn already; the frames from the next on are the step's)
-        first_ = serial_ + 1, waiting_ = false, cpu_.clear();
-        traced_ = frames_ = 0;
-        return;
-    }
+    if (!st) return start_final();
+    const bool same = step_no_ > 0 && st->values == step_.values && phase_ == Phase::Sample;
     step_ = *st;
     ++step_no_;
-    write(FileState::Status::Running);
-    apply_(step_.values, step_.scale);
-    sampler_.begin(kDiscard, kFrames, kMinFrames, kSampleMs);
+    if (!same) write(FileState::Status::Running); // (a change could be the one that fails)
+    // (already on its way: switch_ahead)
+    const bool going = ahead_ && !step_.absolute && ahead_->values == step_.values;
+    if (!going) apply_(step_.values, false, false);
+    if (step_.absolute) sampler_.begin(kLongDiscard, kLongFrames, kLongMinMs, kLongMaxMs);
+    else sampler_.begin(kDiscard, kFrames, kMinMs, kMaxMs);
     phase_ = Phase::Sample;
-    // A trial's frames count from the first that draws it (its pipelines and trees may take a moment), others' from the
-    // next frame on.
     waiting_ = step_.trial && drawn_;
-    first_ = waiting_ ? UINT64_MAX : serial_ + 1;
-    step_start_ns_ = SDL_GetTicksNS();
-    traced_ = frames_ = 0;
-    cpu_.clear();
+    if (!going) return start_block();
+    first_ = ahead_first_, step_start_ = now_ms();
+    ahead_.reset();
 }
 
-void Runner::sample_frame(double cpu_ms, double gpu_ms) {
-    if (phase_ == Phase::Sample && sampler_.frame(cpu_ms + extra_cpu_ms_, gpu_ms)) {
-        const Sample s = sampler_.sample();
-        if (step_.trial && drawn_)
-            LOG_INFO("Device test: %s: CPU %.2f ms, GPU %.2f ms (drawn in %d of %d frames)", step_.what.c_str(), s.cpu_ms,
-                     s.gpu_ms, traced_, frames_);
-        else LOG_INFO("Device test: %s: CPU %.2f ms, GPU %.2f ms", step_.what.c_str(), s.cpu_ms, s.gpu_ms);
-        search_.measured(s);
-        done_values_ = step_.values;
-        start_step();
-    } else if (phase_ == Phase::Final && sampler_.frame(cpu_ms + extra_cpu_ms_, gpu_ms)) {
-        result_.stats = sampler_.stats(search_.plan().allowance_ms);
-        // (the result's frame cost and what limits it: the final run's)
-        result_.frame_ms = result_.stats.frame_avg;
-        result_.gpu_bound = result_.stats.gpu_avg >= result_.stats.cpu_avg;
-        if (result_.trial >= 0 && drawn_)
-            LOG_INFO("Device test: final run: %s drawn in %d of %d frames", result_.trials[size_t(result_.trial)].what.c_str(),
-                     traced_, frames_);
-        finish();
+void Runner::back_to_start() {
+    if (rewind_) rewind_();
+}
+
+// The search is over: the section as the game runs it at the choice, once the dynamic scale has settled.
+void Runner::start_final() {
+    const double now = now_ms();
+    search_ms_ += now - search_start_;
+    if (final_start_ <= 0) final_start_ = now;
+    result_ = search_.result();
+    passes_ = {};
+    step_ = {result_.values, "the chosen settings"};
+    ++step_no_;
+    write(FileState::Status::Running);
+    apply_(step_.values, true, result_.low_floor);
+    phase_ = Phase::Settle;
+    first_ = UINT64_MAX, waiting_ = false, pending_.clear();
+    settle_scale_ = dynamic_ ? dynamic_() : 0;
+    settle_start_ = settled_since_ = now;
+    if (!dynamic_) start_pass();
+}
+
+void Runner::start_pass() {
+    back_to_start();
+    step_.what = "final pass " + std::to_string(passes_.count() + 1);
+    ++step_no_;
+    done_values_ = step_.values;
+    write(FileState::Status::Running);
+    // (as many frames as the section gives: it ends the pass)
+    sampler_.begin(kLongDiscard, INT32_MAX, 0, 1e12);
+    scale_sum_ = 0, scale_frames_ = 0;
+    halves_.assign(size_t(kSectionSteps / 30), {0, 0});
+    phase_ = Phase::Pass;
+    start_block();
+}
+
+void Runner::end_pass() {
+    const Plan& plan = search_.plan();
+    const FrameStats s = sampler_.stats(plan.allowance_ms, plan.frame_ms());
+    const float scale = scale_frames_ ? float(scale_sum_ / scale_frames_) : plan.scale;
+    // (how even the section's load is: each half second's average frame)
+    std::string halves;
+    for (const auto& [ms, n] : halves_) {
+        char b[16];
+        std::snprintf(b, sizeof b, " %.1f", n ? ms / n : 0.0);
+        halves += b;
     }
+    LOG_INFO("Device test: final pass %d at %d%%: frame %.2f ms average, %.2f ms 99th percentile; CPU %.2f ms, GPU %.2f ms; "
+             "by half seconds%s",
+             passes_.count() + 1, percent(scale), s.frame_avg, s.frame_p99, s.cpu_avg, s.gpu_avg, halves.c_str());
+    if (result_.trial >= 0 && drawn_) LOG_INFO("Device test: %s drawn in %d of %d frames", result_.trials[size_t(result_.trial)].what.c_str(), traced_, frames_);
+    const Passes::State state = passes_.add(s, scale);
+    if (state == Passes::State::More) return start_pass();
+    const auto [stats, ran] = passes_.result();
+    if (!Passes::holds(stats, plan.frame_ms()) && search_.final_missed()) {
+        LOG_INFO("Device test: 60 fps not held at the choice: %s", search_.next() ? "more is lowered" : "a lower 3D resolution allowed");
+        search_start_ = now_ms();
+        back_to_start();
+        search_.interrupted();
+        return start_step();
+    }
+    result_.stats = stats, result_.ran_scale = ran;
+    result_.passes = passes_.count(), result_.varied = state == Passes::State::Varied;
+    result_.misses_60 = !Passes::holds(stats, plan.frame_ms());
+    result_.frame_ms = stats.frame_avg;
+    result_.gpu_bound = stats.gpu_avg >= stats.cpu_avg;
+    finish();
 }
 
-bool Runner::frame(uint64_t serial, double cpu_ms) {
+void Runner::frame_done(const Frame& f, double gpu_ms) {
+    if (phase_ == Phase::Pass) {
+        if (f.place > kLeadSteps + kSectionSteps) return end_pass();
+        sampler_.frame(f.pass_cpu_ms, gpu_ms, f.elapsed_ms);
+        scale_sum_ += f.scale, ++scale_frames_;
+        auto& [ms, n] = halves_[size_t(std::clamp((f.place - kLeadSteps - 1) / 30, 0, int(halves_.size()) - 1))];
+        ms += std::max(f.pass_cpu_ms, gpu_ms) + search_.plan().allowance_ms, ++n;
+        return;
+    }
+    if (phase_ != Phase::Sample || !sampler_.frame(f.cpu_ms, gpu_ms, f.elapsed_ms)) return;
+    const Sample s = sampler_.sample();
+    if (step_.trial && drawn_)
+        LOG_INFO("Device test: %s: CPU %.2f ms, GPU %.2f ms (drawn in %d of %d frames)", step_.what.c_str(), s.cpu_ms, s.gpu_ms,
+                 traced_, frames_);
+    else LOG_INFO("Device test: %s: CPU %.2f ms, GPU %.2f ms", step_.what.c_str(), s.cpu_ms, s.gpu_ms);
+    search_.measured(s);
+    done_values_ = step_.values;
+    start_step();
+}
+
+bool Runner::frame(uint64_t serial, double cpu_ms, const RaceTime& race) {
     serial_ = serial;
+    const double now = now_ms();
+    const double elapsed = last_frame_ >= 0 ? now - last_frame_ : 0;
+    last_frame_ = now;
+    race_ms_ += race.ms, race_steps_ += race.steps;
+    const double step_ms = race_steps_ ? race_ms_ / double(race_steps_) : 0;
+    const bool over = race.place > kLeadSteps + kSectionSteps; // (the section is behind)
     switch (phase_) {
     case Phase::Warm:
         if (--warm_left_ > 0) break;
         warm_.erase(warm_.begin());
         if (warm_.empty()) {
             phase_ = Phase::Clock;
-            clock_start_ns_ = SDL_GetTicksNS();
+            clock_start_ = now;
             break;
         }
         write(FileState::Status::Running);
-        apply_(warm_.front().first, warm_.front().second);
+        apply_(warm_.front(), false, false);
         warm_left_ = kWarmFrames;
         break;
     case Phase::Clock:
-        if (double(SDL_GetTicksNS() - clock_start_ns_) / 1e6 >= kClockMs) start_step();
+        // (the section starts where it starts: a fast device waits for the race to get there)
+        if (now - clock_start_ < kClockMs || race.place < kLeadSteps) break;
+        search_start_ = now;
+        start_step();
         break;
-    case Phase::Sample:
-    case Phase::Final: {
-        const bool trial = (phase_ == Phase::Sample && step_.trial) || (phase_ == Phase::Final && result_.trial >= 0);
-        const bool drew = trial && drawn_ && drawn_();
+    case Phase::Sample: {
+        if (over) { // the section again, the search where it was; a block cut short is taken again
+            ++search_passes_;
+            back_to_start();
+            search_.interrupted();
+            ahead_.reset();
+            if (waiting_) break;
+            start_step();
+            break;
+        }
+        const bool drew = step_.trial && drawn_ && drawn_();
         if (waiting_) {
             if (drew) {
-                waiting_ = false, first_ = serial + 1; // (the sample's discarded frames from the next on)
-                LOG_INFO("Device test: %s drawn after %.0f ms", step_.what.c_str(), double(SDL_GetTicksNS() - step_start_ns_) / 1e6);
-            } else if (double(SDL_GetTicksNS() - step_start_ns_) / 1e6 > kTrialWaitMs) {
+                waiting_ = false, first_ = serial + 1; // (the block's dropped frames from the next on)
+                LOG_INFO("Device test: %s drawn after %.0f ms", step_.what.c_str(), now - step_start_);
+            } else if (now - step_start_ > kTrialWaitMs) {
                 LOG_WARN("Device test: %s not drawn after %.0f s: not measured", step_.what.c_str(), kTrialWaitMs / 1000);
                 waiting_ = false;
                 search_.not_drawn();
@@ -172,8 +263,26 @@ bool Runner::frame(uint64_t serial, double cpu_ms) {
             break;
         }
         if (serial < first_) break;
-        if (trial && drawn_) traced_ += drew ? 1 : 0, ++frames_;
-        cpu_.emplace_back(serial, cpu_ms);
+        if (step_.trial && drawn_) traced_ += drew ? 1 : 0, ++frames_;
+        pending_.push_back({serial, cpu_ms - race.ms + step_ms, 0, elapsed, 0, race.place});
+        if (++sent_ > sampler_.discards()) sent_ms_ += elapsed;
+        switch_ahead();
+        break;
+    }
+    case Phase::Settle: {
+        const float s = dynamic_();
+        if (s != settle_scale_) settle_scale_ = s, settled_since_ = now;
+        const float lowest = result_.low_floor ? platform::kMinRenderScale : DynamicScale::kMin;
+        if (s <= lowest + 1e-4f || now - settled_since_ >= kSettledMs || now - settle_start_ >= kSettleMostMs) {
+            LOG_INFO("Device test: dynamic resolution at %d%% after %.1f s", percent(s), (now - settle_start_) / 1000);
+            start_pass();
+        } else if (over) back_to_start();
+        break;
+    }
+    case Phase::Pass: {
+        if (serial < first_) break;
+        if (result_.trial >= 0 && drawn_) traced_ += drawn_() ? 1 : 0, ++frames_;
+        pending_.push_back({serial, 0, cpu_ms + (race.steps ? 0 : step_ms), elapsed, dynamic_ ? dynamic_() : search_.plan().scale, race.place});
         break;
     }
     case Phase::Done: break;
@@ -182,13 +291,13 @@ bool Runner::frame(uint64_t serial, double cpu_ms) {
 }
 
 void Runner::gpu_time(uint64_t serial, double gpu_ms) {
-    if (phase_ != Phase::Sample && phase_ != Phase::Final) return;
-    // (frames of an earlier step, still in flight when it ended, are dropped with their CPU times)
-    while (!cpu_.empty() && cpu_.front().first < serial) cpu_.pop_front();
-    if (cpu_.empty() || cpu_.front().first != serial) return;
-    const double cpu_ms = cpu_.front().second;
-    cpu_.pop_front();
-    sample_frame(cpu_ms, gpu_ms);
+    if (phase_ != Phase::Sample && phase_ != Phase::Pass) return;
+    // (frames of an earlier block, still in flight when it ended, are dropped with their CPU times)
+    while (!pending_.empty() && pending_.front().serial < serial) pending_.pop_front();
+    if (pending_.empty() || pending_.front().serial != serial) return;
+    const Frame f = pending_.front();
+    pending_.pop_front();
+    if (f.serial >= first_) frame_done(f, gpu_ms);
 }
 
 void Launcher::start(std::vector<std::string> args, std::string file) {
