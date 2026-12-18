@@ -108,7 +108,7 @@ bool same_drawing(const scene::Model& a, const scene::Model& b) {
     for (size_t i = 0; i < a.textures.size(); ++i) {
         const scene::Texture &s = a.textures[i], &t = b.textures[i];
         if (s.width != t.width || s.height != t.height || s.clamp_u != t.clamp_u || s.clamp_v != t.clamp_v ||
-            s.no_mips != t.no_mips || s.nearest != t.nearest || s.rgba != t.rgba)
+            s.no_mips != t.no_mips || s.nearest != t.nearest || s.coverage_ref != t.coverage_ref || s.rgba != t.rgba)
             return false;
     }
     return true;

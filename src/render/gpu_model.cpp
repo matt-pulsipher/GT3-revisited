@@ -277,7 +277,7 @@ GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& mod
         const size_t n = size_t(t.width) * t.height;
         p.min_alphas[k] = texture_min_alpha(t.rgba.data(), n);
         const std::array<u64, 2> hash = t.rgba.size() == n ? t.rgba.hash() : texel_hash(t.rgba.data(), n);
-        p.levels[k] = prepare_texture(format, t.width, t.height, t.rgba.data(), hash, !t.no_mips && !t.nearest);
+        p.levels[k] = prepare_texture(format, t.width, t.height, t.rgba.data(), hash, !t.no_mips && !t.nearest, t.coverage_ref);
     }
     return p;
 }
@@ -303,6 +303,7 @@ GpuModel::GpuModel(GpuContext& ctx, Prepared p, bool in_steps) : ctx_(&ctx), dev
         ti.clamp_u = t.clamp_u;
         ti.clamp_v = t.clamp_v;
         ti.no_mips = t.no_mips;
+        ti.coverage_ref = t.coverage_ref;
         ti.min_alpha = k < p.min_alphas.size() ? p.min_alphas[k] : u8(0);
         textures_.push_back(ti);
     }
@@ -390,7 +391,7 @@ void GpuModel::upload(const std::vector<scene::Vertex>& vertices, const std::vec
                                                                : texel_hash(t.rgba.data(), n);
             const bool want_compress = !t.no_mips && !t.nearest;
             textures_[k].texture = ctx_->acquire_texture(up, t.width, t.height, t.rgba.data(), &hash, want_compress,
-                                                         &textures_[k].compressed);
+                                                         &textures_[k].compressed, t.coverage_ref);
             textures_[k].width = t.width, textures_[k].height = t.height;
         }
         if (!textures_[k].texture) LOG_WARN("Texture '%s' (%ux%u) not uploaded", t.name.c_str(), t.width, t.height);
@@ -451,10 +452,10 @@ bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
             continue;
         }
         if (!t->compressed && ctx_->take_texture(t->texture)) {
-            up.update_rgba(t->texture, t->width, t->height, u.rgba->data(), true, true);
+            up.update_rgba(t->texture, t->width, t->height, u.rgba->data(), true, true, t->coverage_ref);
             t->min_alpha = texture_min_alpha(u.rgba->data(), u.rgba->size());
             t->dynamic = true;
-        } else if (SDL_GPUTexture* own = up.texture_rgba(t->width, t->height, u.rgba->data(), true)) {
+        } else if (SDL_GPUTexture* own = up.texture_rgba(t->width, t->height, u.rgba->data(), true, false, nullptr, t->coverage_ref)) {
             ctx_->release_texture(t->texture); // other models keep drawing the shared texels
             t->texture = own;
             t->compressed = false;
