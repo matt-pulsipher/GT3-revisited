@@ -2811,7 +2811,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         // Zero-sampler, zero-UBO fast path (no_color_frag / alpha_zero_frag): skips all uniform/sampler work.
         if (key.alpha_zero || key.prepass || (key.depth_only && key.no_discard)) {
             const u32 first = v.mesh->index_offset + p.first_index;
-            const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
+            const s32 voff = model->draw_vertex_offset(*v.mesh);
             const u32 instances = u32(std::max(v.copies, 1));
             if (pending.count > 0 && pending.first + pending.count == first &&
                 pending.vertex_offset == voff && pending.instances == instances)
@@ -2949,7 +2949,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             }
             push_fast_fragment(ffu, key.fast_uvr);
             const u32 first = v.mesh->index_offset + p.first_index;
-            const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
+            const s32 voff = model->draw_vertex_offset(*v.mesh);
             const u32 instances = u32(std::max(v.copies, 1));
             if (pending.count > 0 && pending.first + pending.count == first &&
                 pending.vertex_offset == voff && pending.instances == instances)
@@ -3196,7 +3196,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         push_fragment(fu);
         const u32 first = v.mesh->index_offset + p.first_index;
-        const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
+        const s32 voff = model->draw_vertex_offset(*v.mesh);
         const u32 instances = u32(std::max(v.copies, 1));
         if (pending.count > 0 && pending.first + pending.count == first &&
             pending.vertex_offset == voff && pending.instances == instances)
@@ -3546,7 +3546,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             fu.fog_color[3] = 0;
             fu.wheel_blur[2] = 0; // (no fade)
             push_fragment(fu);
-            const s32 voff = v.item->model->index_baked() ? 0 : v.mesh->vertex_offset;
+            const s32 voff = v.item->model->draw_vertex_offset(*v.mesh);
             SDL_DrawGPUIndexedPrimitives(pass, v.mesh->line_count, 1, v.mesh->index_offset + v.mesh->line_first, voff, 0);
             ++stats_.draw_calls;
         }
