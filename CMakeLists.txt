@@ -255,6 +255,7 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
                  src/app/online_lobby.cpp src/app/text_keyboard.cpp src/app/screen_touch_overlay.cpp
                  src/app/replay_timeline.cpp src/app/replay_scrubber.cpp src/app/video_export.cpp src/app/suspend_probe.cpp
                  src/app/suspend_ux.cpp)
+  add_dependencies(gt3r_tests gt3r_git_stamp) # (gt3r_git.h: src/app/suspend_ux.cpp)
   target_link_libraries(gt3r_tests PRIVATE gt3r_ui_fonts)
   target_include_directories(gt3r_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
   # Disc tests that load files from the source tree (examples/mods/...).
