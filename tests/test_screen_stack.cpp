@@ -19,6 +19,12 @@ struct TestScreen {
 struct HomeScreen : TestScreen {};
 struct OptionsScreen : TestScreen {};
 struct DriveScreen : TestScreen {};
+struct NumberedScreen : TestScreen {
+    NumberedScreen(int n, std::vector<int>& gone) : n_(n), gone_(gone) {}
+    ~NumberedScreen() override { gone_.push_back(n_); }
+    int n_;
+    std::vector<int>& gone_;
+};
 
 std::vector<std::string> event_lines(const FlightRecorder& fr) {
     std::vector<std::string> out;
@@ -65,4 +71,15 @@ TEST(screen_stack_records_each_change) {
     CHECK(lines[2] == "pop OptionsScreen -> HomeScreen [1]");
     CHECK(lines[3] == "replace HomeScreen -> DriveScreen [1]");
     CHECK(lines[4] == "pop DriveScreen [0]");
+}
+
+TEST(screen_stack_clears_from_the_top) {
+    std::vector<int> gone;
+    std::vector<std::unique_ptr<TestScreen>> screens;
+    for (int n = 1; n <= 3; ++n) screens.push_back(std::make_unique<NumberedScreen>(n, gone));
+    clear_screens(screens);
+    CHECK(screens.empty());
+    CHECK(gone == (std::vector<int>{3, 2, 1}));
+    clear_screens(screens); // an empty stack stays empty
+    CHECK(gone.size() == 3);
 }

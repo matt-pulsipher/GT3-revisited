@@ -1089,7 +1089,7 @@ SDL_AppResult App::iterate() {
         const bool switching = disc_ != nullptr; // from the library: straight to the title menu
         last_error_ = open_disc(chosen);
         if (disc_ && last_error_.empty()) { // a disc that failed leaves the open one as it was
-            screens_.clear();
+            clear_screens(screens_);
             push(make_hub_screen());
             push_game_start(!switching);
         }
@@ -1883,8 +1883,8 @@ void App::shutdown() {
     // The device test's copy ended before its result (the player stopped it, the window closed): a stop, not a failure.
     if (device_runner_ && !device_runner_->done()) device_runner_->stop();
     if (input_) save_config();
-    screens_.clear();
-    pending_.clear();
+    clear_screens(pending_); // (above the stack's: first)
+    clear_screens(screens_);
     close_disc();
     audio_.reset();
     input_.reset();
