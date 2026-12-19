@@ -28,9 +28,9 @@ const menu::Element* find_element(const menu::MenuScene& s, const std::string& n
     return nullptr;
 }
 
-// SUSPEND (ours): the space between two buttons and the window's width beyond them, as the disc's three-button window
-// (pause3) has them.
-constexpr float kButtonGap = 8, kWindowMargin = 56;
+// SUSPEND & EXIT (ours): the space between two buttons and the window's width beyond them, as the disc's three-button
+// window (pause3) has them; its width in buttons.
+constexpr float kButtonGap = 8, kWindowMargin = 56, kSuspendWidth = 1.5f;
 constexpr float kPlainEnd = 0.15f; // the share of the OK button's picture at each side that is blank button
 
 } // namespace
@@ -53,7 +53,7 @@ bool PauseMenu::load(const Vfs& vfs, SDL_Renderer* r, text::GameFonts& fonts, co
 }
 
 std::vector<PauseMenu::Button> PauseMenu::row() const {
-    if (asks_suspend()) return {{"suspend", 6, true}, {"ok", 4, true}, {"cancel", 1, true}};
+    if (asks_suspend()) return {{"suspend", 6, true}, {"exit", 4, true}, {"cancel", 1, true}};
     if (confirm_) return {{"ok", 4, true}, {"cancel", 1, true}};
     switch (kind_) {
     case Kind::Race: return {{"continue", 3, true}, {"exit", 1, true}};
@@ -153,8 +153,11 @@ std::optional<SDL_FRect> PauseMenu::button_box(int i) const {
     const menu::Element* e = find_element(*sc, name == "suspend" ? "m_ok" : "m_" + name);
     if (!e) return std::nullopt;
     SDL_FRect box{e->x, e->y, e->w, e->h};
-    if (const menu::Element* bg = find_element(*sc, "bg"); bg && asks_suspend()) // three in the middle of the window
-        box.x = bg->x + bg->w / 2 - (3 * e->w + 2 * kButtonGap) / 2 + float(i) * (e->w + kButtonGap);
+    if (const menu::Element* bg = find_element(*sc, "bg"); bg && asks_suspend()) { // three in the middle of the window
+        const float left = bg->x + bg->w / 2 - ((2 + kSuspendWidth) * e->w + 2 * kButtonGap) / 2;
+        box.x = i == 0 ? left : left + (kSuspendWidth + float(i - 1)) * e->w + float(i) * kButtonGap;
+        if (i == 0) box.w *= kSuspendWidth;
+    }
     return box;
 }
 
@@ -218,12 +221,12 @@ void PauseMenu::draw(SDL_Renderer*, const SDL_FRect& dst) {
     };
     const bool ours = asks_suspend();
     std::vector<Button> b = row();
-    std::deque<menu::Element> made; // SUSPEND's parts, for the length of this draw
-    // SUSPEND: the OK button's two ends, the blank button between them drawn out, and the word.
+    std::deque<menu::Element> made; // SUSPEND & EXIT's parts, for the length of this draw
+    // SUSPEND & EXIT: the OK button's two ends, the blank button between them drawn out, and the words.
     auto add_suspend = [&](const std::string& from, float alpha, const SDL_FRect& box) {
         const menu::Element* ok = find_element(*sc, from);
         if (!ok || !ok->image) return;
-        const float end = box.w * kPlainEnd;
+        const float end = ok->w * kPlainEnd;
         const struct { float x, w, u0, u1; } parts[3] = {{box.x, end, 0, kPlainEnd},
                                                           {box.x + end, box.w - 2 * end, kPlainEnd, kPlainEnd},
                                                           {box.x + box.w - end, end, 1 - kPlainEnd, 1}};
@@ -243,7 +246,7 @@ void PauseMenu::draw(SDL_Renderer*, const SDL_FRect& dst) {
     add("bg1", 1.0f);
     std::optional<SDL_FRect> window;
     if (const menu::Element* bg = find_element(*sc, "bg"); bg && ours) {
-        const float w = std::max(bg->w, 3 * button_box(0).value_or(SDL_FRect{}).w + 2 * kButtonGap + kWindowMargin);
+        const float w = std::max(bg->w, (2 + kSuspendWidth) * button_box(1).value_or(SDL_FRect{}).w + 2 * kButtonGap + kWindowMargin);
         window = SDL_FRect{bg->x + bg->w / 2 - w / 2, bg->y, w, bg->h};
     }
     add("bg", 1.0f, window);
@@ -269,7 +272,7 @@ void PauseMenu::draw(SDL_Renderer*, const SDL_FRect& dst) {
             e.text->align = 4; // the middle
             e.text->color = {0, 0, 0, 0x7F}; // (0x7F: opaque, as the layouts have it)
             e.text->font = "sw_20#1*80,83";
-            e.text->text = "SUSPEND";
+            e.text->text = "SUSPEND & EXIT";
             menu::ElementDraw d;
             d.element = &e;
             d.has_box = true, d.box = *box;

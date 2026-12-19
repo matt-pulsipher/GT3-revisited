@@ -10,8 +10,8 @@
 //   Retry  (pause3, time trials, licence tests, machine tests): CONTINUE, EXIT, RETRY
 //   Replay (pause2): CONTINUE, EXIT, REPLAY OPTIONS
 // EXIT in a race asks "Exit race?" with OK / CANCEL (CANCEL focused); the replay's
-// EXIT leaves at once. Ours: a race that can be suspended has SUSPEND before them, its button made from the
-// disc's OK button, in a window as wide as Retry's. Left / Right (auto-repeat 30 / 3 frames) move the cursor and
+// EXIT leaves at once. Ours: a race that can be suspended has SUSPEND & EXIT (its button made from the disc's
+// OK button), EXIT and CANCEL there, each saying what it does, in a wider window. Left / Right (auto-repeat 30 / 3 frames) move the cursor and
 // clamp at the ends (a disabled button cannot be reached from the left); Circle /
 // Cross choose; Triangle / Square = CONTINUE in the button row, CANCEL in the
 // question. SE "cursor" on a move, "ok" on a choice, "cancel" on Triangle / Square.
@@ -52,7 +52,7 @@ public:
     // RETRY greyed out and unselectable (presentation §E3: a run that set a record, until
     // the next run starts).
     void set_retry_enabled(bool on) { retry_enabled_ = on; }
-    // "Exit race?" offers SUSPEND too (ours), for this opening of the window.
+    // "Exit race?" offers SUSPEND & EXIT too (ours), for this opening of the window.
     void set_suspend_offered(bool on) { suspend_offered_ = on; }
     bool retry_enabled() const { return retry_enabled_; }
 

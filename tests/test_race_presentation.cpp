@@ -1298,7 +1298,8 @@ TEST(race_pause_exit_question) {
     press(m, MenuKey::Confirm);
     press(m, MenuKey::Left); // OK
     CHECK(m.cursor() == 0 && press(m, MenuKey::Confirm) == PauseMenu::Result::Exit);
-    // Ours: a race that can be suspended has SUSPEND left of OK; CANCEL and OK are where they were from the cursor.
+    // Ours: a race that can be suspended has SUSPEND & EXIT, EXIT and CANCEL; CANCEL and EXIT are where CANCEL and OK were
+    // from the cursor.
     m.open(PauseMenu::Kind::Race);
     m.set_suspend_offered(true);
     m.tick(0);

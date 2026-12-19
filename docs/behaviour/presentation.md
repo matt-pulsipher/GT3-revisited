@@ -827,7 +827,7 @@ What a quick menu shows behind its layout depends on the mode
 
 ### §C6 Suspending a race
 
-Ours; the game has no such thing. SUSPEND in the pause window's "Exit race?" (§E3), or
+Ours; the game has no such thing. SUSPEND & EXIT in the pause window's "Exit race?" (§E3), or
 "Suspend & exit" in the longer list (§E4), saves the race as it stands and leaves it, and the title screen (Select) and Home ("Resume race")
 offer it until it is finished, also after the game was closed. A resumed race
 opens paused and goes on exactly as it would have, opponents, tires and laps
@@ -1388,9 +1388,9 @@ past the 4:3 frame on wide screens) and darkens its band (`bg`).
   (`RaceScreen::pause_exit`). The free practice before a GT race goes back to its
   pre-race menu after the transition. The attract demo and online races leave
   straight away instead.
-  Ours: when the race can be suspended (§C6), the question has SUSPEND left of OK, in the
-  disc's button style and the wider window of the time trials; with the cursor on it the
-  question reads "Exit now and resume later?". With another race suspended already, the
+  Ours: when the race can be suspended (§C6), the buttons are SUSPEND & EXIT, EXIT and
+  CANCEL, so that each says what it does (EXIT is the disc's button, and does what OK does;
+  the first is ours, in its style); with the cursor on SUSPEND & EXIT the question reads "Exit now and resume later?". With another race suspended already, the
   longer list asks whether to replace it, and Back returns to the question.
 - **EXIT in a replay** leaves at once. The automatic replay (§C4) and a replay
   opened from a quick menu end with the §C1 transition over their frame, then
