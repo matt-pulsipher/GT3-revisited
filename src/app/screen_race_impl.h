@@ -188,6 +188,9 @@ struct DebugPreset {
     int rcam = -1;           // replays (screenshots): this camera mode instead of the replay cameras (2: in-car)
     float lcursor = -1;      // the Analyzer (screenshots): its cursor at this distance (m); lpanel=1: EXPRESSION open
     float oyaw = 0.6f, opitch = 0.25f, odist = 7.0f;
+    // The device test's scene (section=1, app/device_test.cpp): after warp= the race runs on, its section measured and
+    // played again and again (RaceScreen::note_section_step).
+    bool section = false;
 };
 
 // The GT3R_RACE debug preset (have = false when the variable is not set).
@@ -253,6 +256,7 @@ public:
 
     void update(App& app, double dt) override;
     void on_event(App& app, const SDL_Event& e) override;
+    void video_settings_changed(App& app) override; // (the device test: car reflections and car detail)
     // Phones: driving touch controls while racing, menu controls otherwise.
     TouchLayout touch_layout() const override;
     TouchSwitches touch_switches() const override; // the ghost's button while the run has a ghost
@@ -829,6 +833,8 @@ private:
     bool scrub_allowed() const;  // ... and its controls work now
     void capture_replay_keyframe();
     void restore_replay_keyframe(App& app, const ReplayKeyframe& k);
+    std::shared_ptr<const ScrubState> scrub_state() const;
+    void set_scrub_state(const ScrubState& s);
     u32 replay_frame() const;
     void request_seek(u32 target_tick);
     void land_seek(App& app);
@@ -1053,6 +1059,13 @@ private:
     const WheelView* wheel_view_ = nullptr;
     mutable std::deque<WheelTrack> wheel_tracks_;
     WheelTrack ghost_wheel_track_;
+    // The device test's scene (DebugPreset::section): the race's steps since warp=, this frame's and their time, and the
+    // race and the picture as its section started.
+    int section_place_ = 0;
+    struct SectionStart;
+    std::shared_ptr<const SectionStart> section_start_;
+    void note_section_step();     // after each step: keeps the section's start
+    void back_to_section_start(); // the race and the picture as they were there
     bool env_cube_on_ = true; // [video] car_reflections
     bool shadows_on_ = true;  // [video] car_shadows
     // The cars' models in the view being collected (plan_detail, collect_items): more than the game's by the frame rate, or

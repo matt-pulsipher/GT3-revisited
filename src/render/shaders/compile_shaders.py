@@ -86,7 +86,11 @@ CINEMA = [("cinema_quad_vert", "cinema_quad.vert", []),
           ("cinema_fluid_jacobi_comp", "cinema_fluid_jacobi.comp", []),
           ("cinema_fluid_project_comp", "cinema_fluid_project.comp", []),
           ("cinema_part_spawn_comp", "cinema_part_spawn.comp", []),
-          ("cinema_part_step_comp", "cinema_part_step.comp", [])]
+          ("cinema_part_step_comp", "cinema_part_step.comp", []),
+          ("cinema_rt_shadow_comp", "cinema_rt_shadow.comp", []),
+          ("cinema_rt_reflect_comp", "cinema_rt_reflect.comp", []),
+          ("cinema_rt_gi_comp", "cinema_rt_gi.comp", []),
+          ("cinema_rt_temporal_comp", "cinema_rt_temporal.comp", [])]
 
 
 def run(*args):

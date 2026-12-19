@@ -19,7 +19,7 @@ on:
   workflow_dispatch: # also builds the release packages
     inputs:
       nightly:
-        description: "Make the nightly build now, from the newest master commit whose CI passed"
+        description: "Make the nightly build now, from master's newest commit, whatever its checks say"
         default: false
         type: boolean
 
@@ -314,12 +314,10 @@ jobs:
 
   # The nightly's commit and version. One nightly a day: a scheduled run does nothing when an earlier
   # one today passed or is still going; one still going after 75 minutes is stuck, so it is
-  # cancelled and this run builds instead. The commit: master's newest as of 08:00 UTC today,
-  # whatever its push run's result (a stuck or failed check never holds the nightly back), whenever
-  # the run starts, so a nightly's date says what it holds (a manual run: by now); nothing to build
-  # when the nightly already holds it, so a nightly is made whenever something merged since the
-  # last one. The
-  # version: CMakeLists.txt's x.y.z, with the patch + 1 once vx.y.z is tagged (a nightly comes
+  # cancelled and this run builds instead. The commit: master's newest when the run starts, whatever
+  # its push run's result (a stuck or failed check never holds the nightly back); nothing to build
+  # when the nightly already holds it, so a nightly is made whenever something merged since the last
+  # one. The version: CMakeLists.txt's x.y.z, with the patch + 1 once vx.y.z is tagged (a nightly comes
   # before the next release: after 0.9.2, 0.9.3-nightly.20261201), and the suffix
   # -nightly.YYYYMMDD (UTC). The relay compares x.y.z only, so the release that passes it tells the
   # nightly's players, and the nightly plays online with its x.y's releases (docs/dev/ONLINE.md
@@ -335,7 +333,6 @@ jobs:
       sha: ${{ steps.pick.outputs.sha }}
       version: ${{ steps.pick.outputs.version }}
       suffix: ${{ steps.pick.outputs.suffix }}
-      cutoff: ${{ steps.pick.outputs.cutoff }}
     steps:
       - name: Commit and version
         id: pick
@@ -347,23 +344,21 @@ jobs:
           nothing() { echo "::notice::$1"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0; }
           today=$(date -u +%F)
           if [ "$EVENT" = schedule ]; then
-            cutoff="${today}T08:00:00Z"
             stale=$(date -u -d '75 minutes ago' +%FT%TZ)
             gh run list --workflow build.yml --event schedule --created ">=$today" --limit 20 \
                 --json databaseId,status,conclusion,createdAt \
-                --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | \"\(.databaseId) \(.status) \(.conclusion) \(.createdAt)\"" > earlier
-            while read -r id status conclusion created; do
+                --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | \"\(.databaseId) \(.status) \(.createdAt) \(.conclusion)\"" > earlier
+            # (the conclusion last: it is empty while a run is going)
+            while read -r id status created conclusion; do
               [ "$conclusion" = success ] && nothing "run $id already made today's nightly"
               [ "$status" = completed ] && continue # failed or cancelled: try again
               [[ "$created" > "$stale" ]] && nothing "run $id is making today's nightly"
               echo "::warning::run $id started $created and is still going: cancelling it"
               gh run cancel "$id" || true
             done < earlier
-          else
-            cutoff=$(date -u +%FT%TZ)
           fi
-          sha=$(gh api "repos/$GH_REPO/commits?sha=master&until=$cutoff&per_page=1" --jq '.[0].sha // empty')
-          [ -n "$sha" ] || { echo "::error::no master commit by $cutoff"; exit 1; }
+          sha=$(gh api "repos/$GH_REPO/commits/master" --jq .sha)
+          [ -n "$sha" ] || { echo "::error::could not read master's newest commit"; exit 1; }
           have=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null || true)
           [ "$sha" = "$have" ] && nothing "the nightly already holds $sha: nothing to build"
           base=$(gh api "repos/$GH_REPO/contents/CMakeLists.txt?ref=$sha" -H 'Accept: application/vnd.github.raw' |
@@ -372,8 +367,8 @@ jobs:
           version=$base
           if gh api "repos/$GH_REPO/git/ref/tags/v$base" > /dev/null 2>&1; then version="${base%.*}.$(( ${base##*.} + 1 ))"; fi
           suffix="-nightly.${today//-/}"
-          echo "nightly $version$suffix from $sha (master as of $cutoff)"
-          { echo "build=true"; echo "sha=$sha"; echo "version=$version"; echo "suffix=$suffix"; echo "cutoff=$cutoff"; } >> "$GITHUB_OUTPUT"
+          echo "nightly $version$suffix from $sha"
+          { echo "build=true"; echo "sha=$sha"; echo "version=$version"; echo "suffix=$suffix"; } >> "$GITHUB_OUTPUT"
 
   package:
     needs: [nightly]
@@ -746,7 +741,6 @@ jobs:
       GH_REPO: ${{ github.repository }}
       SHA: ${{ needs.nightly.outputs.sha }}
       NAME: ${{ needs.nightly.outputs.version }}${{ needs.nightly.outputs.suffix }}
-      CUTOFF: ${{ needs.nightly.outputs.cutoff }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -767,7 +761,7 @@ jobs:
           latest=$(gh release view --json tagName --jq .tagName) # the newest published release
           line=$(echo "$NAME" | cut -d. -f1,2)
           {
-            echo "Nightly build **$NAME**, made automatically from master as of $(date -u -d "$CUTOFF" '+%Y-%m-%d %H:%M UTC') ($SHA) for testing what comes next."
+            echo "Nightly build **$NAME**, made automatically from master ($SHA) for testing what comes next."
             echo "It may have bugs the releases don't."
             echo
             echo "- It plays online with everyone on $line.x, releases and nightlies alike."

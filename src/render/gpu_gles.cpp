@@ -324,6 +324,7 @@ struct SDL_GPUGraphicsPipeline {
     bool offset = false; // polygon offset (SDL_GPURasterizerState::enable_depth_bias)
     float offset_factor = 0, offset_units = 0;
     bool blend = false;
+    bool alpha_coverage = false; // GL_SAMPLE_ALPHA_TO_COVERAGE (SDL_GPUMultisampleState::enable_alpha_to_coverage)
     GLenum src_rgb = GL_ONE, dst_rgb = GL_ZERO, src_a = GL_ONE, dst_a = GL_ZERO;
     GLenum eq_rgb = GL_FUNC_ADD, eq_a = GL_FUNC_ADD;
     GLboolean mask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
@@ -539,6 +540,7 @@ struct ReplayState {
     int offset = -1;
     float offset_factor = 0, offset_units = 0;
     int blend = -1;
+    int alpha_coverage = -1;
     GLenum blend_f[4] = {}, blend_eq[2] = {};
     int mask = -1;
     GLuint vb = ~0u;
@@ -582,6 +584,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
         set_cap(GL_POLYGON_OFFSET_FILL, p->offset, s.offset);
         if (p->offset && (s.offset_factor != p->offset_factor || s.offset_units != p->offset_units))
             glPolygonOffset(s.offset_factor = p->offset_factor, s.offset_units = p->offset_units);
+        set_cap(GL_SAMPLE_ALPHA_TO_COVERAGE, p->alpha_coverage, s.alpha_coverage);
         set_cap(GL_BLEND, p->blend, s.blend);
         if (p->blend) {
             if (s.blend_f[0] != p->src_rgb || s.blend_f[1] != p->dst_rgb || s.blend_f[2] != p->src_a ||
@@ -664,6 +667,7 @@ void replay(SDL_GPUDevice* dev, const std::vector<DrawRec>& draws, GLsizei w, GL
     for (GLuint i = 0; i < 16; ++i)
         if (s.enabled_attribs & (1u << i)) glDisableVertexAttribArray(i);
     glBindVertexArray(0);
+    if (s.alpha_coverage == 1) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); // (not for SDL's own drawing after)
     glBindBuffer(GL_ARRAY_BUFFER, 0); // SDL's GLES2 renderer draws its vertices from client memory
     for (GLuint i = 0; i < kSlots; ++i) {
         if (s.smp[i] != ~0u && s.smp[i] != 0) glBindSampler(i, 0);
@@ -1078,6 +1082,7 @@ SDL_GPUGraphicsPipeline* gt3r_gl_CreateGPUGraphicsPipeline(SDL_GPUDevice* device
     p->depth_test = ds.enable_depth_test;
     p->depth_write = ds.enable_depth_test && ds.enable_depth_write;
     p->depth_func = compare_op(ds.compare_op);
+    p->alpha_coverage = info->multisample_state.enable_alpha_to_coverage;
     if (info->target_info.num_color_targets > 0 && info->target_info.color_target_descriptions) {
         const SDL_GPUColorTargetBlendState& b = info->target_info.color_target_descriptions[0].blend_state;
         p->blend = b.enable_blend;

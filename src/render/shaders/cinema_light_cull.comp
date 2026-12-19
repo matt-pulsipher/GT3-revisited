@@ -13,7 +13,9 @@ layout(set = 2, binding = 0) uniform LightCullUBO {
     mat4 view;
     vec4 proj_info;  // x: tan_x, y: tan_y, z: hw, w: hh
     vec4 tile_info;  // x: n_lights, y: pw, z: ph, w: 0
+    vec4 lens;       // xy: the lens's offset (proj[2].xy: 0 but in a VR eye)
     vec4 light_pos[kMaxLights]; // xyz: world pos, w: range (m)
+    vec4 light_dir[kMaxLights]; // xyz: world aim dir, w: cos_outer (<= -1.5 for point)
 } u;
 
 shared uint s_min_z;
@@ -59,11 +61,11 @@ void main() {
         float v0 = clamp((float(gl_WorkGroupID.y * 32u) - 1.0) / ph, 0.0, 1.0);
         float v1 = clamp((float((gl_WorkGroupID.y + 1u) * 32u) + 1.0) / ph, 0.0, 1.0);
 
-        float nx0 = u0 * 2.0 - 1.0;
-        float nx1 = u1 * 2.0 - 1.0;
+        float nx0 = u0 * 2.0 - 1.0 + u.lens.x;
+        float nx1 = u1 * 2.0 - 1.0 + u.lens.x;
         // NDC y runs opposite to v (v 0: y +1, v 1: y -1).
-        float ny0 = 1.0 - v1 * 2.0;
-        float ny1 = 1.0 - v0 * 2.0;
+        float ny0 = 1.0 - v1 * 2.0 + u.lens.y;
+        float ny1 = 1.0 - v0 * 2.0 + u.lens.y;
 
         float tx = u.proj_info.x;
         float ty = u.proj_info.y;
@@ -84,10 +86,39 @@ void main() {
         vec3 diff = lv - clamped;
         float r = lp.w;
         if (dot(diff, diff) <= r * r) {
-            if (lid < 32u) {
-                atomicOr(s_mask_lo, 1u << lid);
-            } else {
-                atomicOr(s_mask_hi, 1u << (lid - 32u));
+            bool keep = true;
+            vec4 ld = u.light_dir[lid];
+            if (ld.w > -1.5) {
+                vec3 ldir_v = normalize(mat3(u.view) * ld.xyz);
+                // Conservative forward half-space check against the tile AABB.
+                vec3 far_pt = mix(bmin, bmax, greaterThanEqual(ldir_v, vec3(0.0)));
+                if (dot(far_pt - lv, ldir_v) < -0.5) {
+                    keep = false;
+                } else if (ld.w > 0.1) {
+                    // Conservative spotlight cone vs tile bounding sphere (exact widened margin).
+                    vec3 bc = 0.5 * (bmin + bmax);
+                    float br = length(bmax - bc);
+                    vec3 to_c = bc - lv;
+                    float dist = length(to_c);
+                    if (dist > br + 0.5) {
+                        float cos_t = clamp(ld.w - 0.10, -1.0, 1.0);
+                        float sin_a = clamp(br / dist, 0.0, 1.0);
+                        float cos_a = sqrt(max(1.0 - sin_a * sin_a, 0.0));
+                        if (cos_t > -cos_a) {
+                            float sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+                            if (dot(to_c / dist, ldir_v) < cos_t * cos_a - sin_t * sin_a) {
+                                keep = false;
+                            }
+                        }
+                    }
+                }
+            }
+            if (keep) {
+                if (lid < 32u) {
+                    atomicOr(s_mask_lo, 1u << lid);
+                } else {
+                    atomicOr(s_mask_hi, 1u << (lid - 32u));
+                }
             }
         }
     }

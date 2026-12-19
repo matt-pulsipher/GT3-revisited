@@ -504,6 +504,7 @@ DofBlur dof_level_blur(int level) {
 void View3D::flush_batch() {
     batch_ = false;
     if (pending_cmd_) {
+        ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(pending_cmd_);
         pending_cmd_ = nullptr;
     }
@@ -955,6 +956,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (opt.cinema.any()) {
         // The scene's commands are submitted first: the GPU draws them while CinemaPass's passes are recorded.
+        ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(cmd);
         cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
         if (!cmd) return;
@@ -980,6 +982,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     if (opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet) {
         add_accumulated(cmd, pw, ph, false); // (into the mean only: the frame's last render shows it)
+        ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(cmd);
         return;
     }
@@ -1021,6 +1024,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
         SDL_BlitGPUTexture(cmd, &bi);
         shown = half_wrapper_, tw = half_w_, th = half_h_;
     }
+    ctx_.note_submit();
     SDL_SubmitGPUCommandBuffer(cmd);
     if (capture_.count > 0 && capture_.frame == capture_.first + capture_.count) write_capture();
 
@@ -2175,6 +2179,7 @@ bool View3D::draw_to(SDL_GPUTexture* target, int w, int h, const Mat4& view, con
     stats_.meshes_drawn += early.meshes_drawn, stats_.meshes_culled += early.meshes_culled;
     stats_.draw_calls += early.draw_calls, stats_.triangles += early.triangles;
     SDL_EndGPURenderPass(pass);
+    if (!batch_cmd) ctx_.note_submit(); // (render/gpu_context.h: the frame's GPU time)
     return batch_cmd ? true : SDL_SubmitGPUCommandBuffer(cmd);
 }
 
@@ -2234,6 +2239,7 @@ bool View3D::blur_to(SDL_GPUTexture* src, int sw, int sh, SDL_GPUTexture* tmp, S
         encode_resample(cmd, gp, from, r, 1.0f, 0.0f, true);
         SDL_EndGPURenderPass(gp);
     }
+    if (!batch_cmd) ctx_.note_submit(); // (render/gpu_context.h: the frame's GPU time)
     return batch_cmd ? true : SDL_SubmitGPUCommandBuffer(cmd);
 }
 
@@ -2785,12 +2791,27 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                     key.env_refl = true;
             }
         }
+        // Alpha-to-coverage for the item's cut-outs (DrawItem::alpha_coverage): with MSAA, opaque, a whole pass (not a
+        // split one's halves: GS AFAIL RGB_ONLY's two keep the hard test, each the other's complement), not an
+        // accumulation's render (its renders smooth the edges themselves), and only in a multisampled pass (bind's
+        // off-screen particles' and one-sample passes have one sample: there the hard test). A frame alpha written takes
+        // the covered alpha. On the fast path, or the
+        // plain one's slow draws (a node fading in or out of a visibility list, its dither then no coverage, a tint):
+        // the same look either way, no step as a fade ends.
+        const bool slow_plain = key.plain && !key.fast_plain && !key.clipped && !key.fx && !key.gs_filter && !key.spin_copy &&
+                                !key.half_samples && !key.depth_only && !key.depth_reset && !hdr_active_ && !opt.quantize_rgb5 &&
+                                !v.item->wheel_blur && !(opt.clear[3] < 1.0f && !cover_fa) &&
+                                (p.flags & (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll)) !=
+                                    (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll);
+        key.alpha_coverage = v.item->alpha_coverage && (key.fast_plain || slow_plain) && alpha_test_active && !blended_p && half == 0 &&
+                             key.alpha != AlphaWrite::Only && !key.accum && !key.single && !key.offscreen && !osp_pass_ &&
+                             !one_sample_pass_ && ctx_.sample_count() != SDL_GPU_SAMPLECOUNT_1;
         if (!bind(key)) return;
         use_mesh(v, false);
         // Zero-sampler, zero-UBO fast path (no_color_frag / alpha_zero_frag): skips all uniform/sampler work.
         if (key.alpha_zero || key.prepass || (key.depth_only && key.no_discard)) {
             const u32 first = v.mesh->index_offset + p.first_index;
-            const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
+            const s32 voff = model->draw_vertex_offset(*v.mesh);
             const u32 instances = u32(std::max(v.copies, 1));
             if (pending.count > 0 && pending.first + pending.count == first &&
                 pending.vertex_offset == voff && pending.instances == instances)
@@ -2903,6 +2924,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                             : blended_p        ? opt.blend_alpha_ref
                                                : opt.alpha_ref;
             if (half == 2 && ffu.params[0] >= 0) ffu.params[0] += 2.0f;
+            if (key.alpha_coverage && ffu.params[0] >= 0) // (model.frag: no discard, the coverage by the alpha and the view's samples)
+                ffu.params[0] += 4.0f, ffu.params[3] = float(1 << int(ctx_.sample_count()));
             ffu.params[1] = (unlit_p || vertex_env_p) ? 1.0f : 0.0f;
             ffu.params[2] = guard ? 1.0f : 0.0f;
             const bool fog_on = opt.fog && !background && !v.item->helper && !v.item->no_fog;
@@ -2926,7 +2949,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             }
             push_fast_fragment(ffu, key.fast_uvr);
             const u32 first = v.mesh->index_offset + p.first_index;
-            const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
+            const s32 voff = model->draw_vertex_offset(*v.mesh);
             const u32 instances = u32(std::max(v.copies, 1));
             if (pending.count > 0 && pending.first + pending.count == first &&
                 pending.vertex_offset == voff && pending.instances == instances)
@@ -2974,6 +2997,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             fu.params[0] = v.item->wheel_blur_alpha_ref;
         if (half == 2 && fu.params[0] >= 0) fu.params[0] += 2.0f; // keep only the failing fragments
         if (half == 6) fu.params[0] = std::max(fu.params[0], 254.5f / 255.0f); // only the fragments at full alpha
+        if (key.alpha_coverage && fu.params[0] >= 0 && fu.params[0] < 2) // (model.frag: no discard, ref + 4 / + 8 by the samples)
+            fu.params[0] += ctx_.sample_count() >= SDL_GPU_SAMPLECOUNT_4 ? 8.0f : 4.0f;
         fu.params[1] = (p.flags & scene::kUnlit) ? 1.0f : 0.0f;
         // kAdditive | kEnvironmentMap: car reflection pass when kUnlit is set or nothing is
         // bound (the PS2 binds the env map at run time; a bound texture only supplies the
@@ -3171,7 +3196,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         push_fragment(fu);
         const u32 first = v.mesh->index_offset + p.first_index;
-        const s32 voff = model->index_baked() ? 0 : v.mesh->vertex_offset;
+        const s32 voff = model->draw_vertex_offset(*v.mesh);
         const u32 instances = u32(std::max(v.copies, 1));
         if (pending.count > 0 && pending.first + pending.count == first &&
             pending.vertex_offset == voff && pending.instances == instances)
@@ -3521,7 +3546,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             fu.fog_color[3] = 0;
             fu.wheel_blur[2] = 0; // (no fade)
             push_fragment(fu);
-            const s32 voff = v.item->model->index_baked() ? 0 : v.mesh->vertex_offset;
+            const s32 voff = v.item->model->draw_vertex_offset(*v.mesh);
             SDL_DrawGPUIndexedPrimitives(pass, v.mesh->line_count, 1, v.mesh->index_offset + v.mesh->line_first, voff, 0);
             ++stats_.draw_calls;
         }
@@ -3713,6 +3738,7 @@ SDL_GPUTexture* View3D::placeholder_cube() {
             ct.store_op = SDL_GPU_STOREOP_STORE;
             SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr));
         }
+        ctx_.note_submit();
         SDL_SubmitGPUCommandBuffer(cmd);
     }
     return placeholder_cube_;
@@ -3796,6 +3822,7 @@ SDL_GPUTexture* View3D::render_offscreen(int slot, int w, int h, const Mat4& vie
     if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
     encode(cmd, pass, view, proj, eye, items, opt);
     SDL_EndGPURenderPass(pass);
+    if (!batch_) ctx_.note_submit();
     if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);
     stats_ = keep;
     return o.color;
@@ -3905,6 +3932,7 @@ SDL_GPUTexture* View3D::render_env_cube(const Vec3& pos, const std::vector<DrawI
         SDL_EndGPURenderPass(pass);
     }
     one_sample_pass_ = false;
+    if (!batch_) ctx_.note_submit();
     if (!batch_) SDL_SubmitGPUCommandBuffer(cmd);
     stats_ = keep;
     return cube_;

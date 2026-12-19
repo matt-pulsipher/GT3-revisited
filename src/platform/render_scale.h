@@ -12,6 +12,10 @@ namespace gt3r::platform {
 // supersample_limit.
 constexpr int kAutoTargetLines = 900;
 constexpr float kMaxRenderScale = 4.0f;
+// The least 3D scale anything sets: dynamic resolution's floor on a device whose test found 50% too much for it
+// (render/device_test.h; the setting itself still starts at 50%). Only the 3D view goes softer; menus, text and the HUD
+// stay native.
+constexpr float kMinRenderScale = 0.35f;
 
 // Parses a config value; nullopt means "auto" (or an unparsable value).
 std::optional<float> parse_render_scale(std::string_view value);

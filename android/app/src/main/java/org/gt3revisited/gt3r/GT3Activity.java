@@ -1,6 +1,7 @@
 package org.gt3revisited.gt3r;
 
 import android.Manifest;
+import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -23,6 +24,7 @@ import android.view.WindowInsets;
 import org.libsdl.app.SDLActivity;
 
 import java.io.File;
+import java.util.List;
 
 /** Hosts the native engine. SDL is statically linked into libmain.so. */
 public class GT3Activity extends SDLActivity {
@@ -66,6 +68,59 @@ public class GT3Activity extends SDLActivity {
         String link = joinLink;
         joinLink = null;
         return link;
+    }
+
+    // The device test (src/platform/device_test_process.h): DeviceTestActivity in a process of its own, so a driver
+    // that crashes or hangs on some setting takes only that process down. The game follows it through its result file.
+    private static final String DEVICE_TEST_PROCESS = ":devicetest";
+    private long deviceTestStarted;
+    private boolean deviceTestSeen;
+
+    /** The test's activity: one that runs this game (a game built on this engine names its own). */
+    protected Class<?> deviceTestActivity() {
+        return DeviceTestActivity.class;
+    }
+
+    /** Called from native code: starts the test's activity with these arguments. */
+    public boolean startDeviceTest(String[] args) {
+        try {
+            Intent intent = new Intent(this, deviceTestActivity());
+            intent.putExtra(DeviceTestActivity.EXTRA_ARGS, args);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            deviceTestStarted = android.os.SystemClock.elapsedRealtime();
+            deviceTestSeen = false;
+            startActivity(intent);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w("GT3R", "Device test: cannot start", e);
+            return false;
+        }
+    }
+
+    private int deviceTestPid() {
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        List<ActivityManager.RunningAppProcessInfo> list = am != null ? am.getRunningAppProcesses() : null;
+        if (list == null) return 0;
+        String name = getPackageName() + DEVICE_TEST_PROCESS;
+        for (ActivityManager.RunningAppProcessInfo p : list)
+            if (name.equals(p.processName)) return p.pid;
+        return 0;
+    }
+
+    /** Called from native code: whether the test's process runs (or, for its first 10 s, has not started yet). */
+    public boolean deviceTestRunning() {
+        if (deviceTestPid() != 0) {
+            deviceTestSeen = true;
+            return true;
+        }
+        return !deviceTestSeen && android.os.SystemClock.elapsedRealtime() - deviceTestStarted < 10000;
+    }
+
+    /** Called from native code: ends a test that stopped answering. */
+    public void stopDeviceTest() {
+        int pid = deviceTestPid();
+        if (pid != 0) android.os.Process.killProcess(pid);
+        deviceTestSeen = true;
     }
 
     // The game's Quit (SDL's main returned): SDL finishes the activity but keeps the process, which

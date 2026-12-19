@@ -206,6 +206,36 @@ void RelayServer::erase_session(std::map<std::string, Session>::iterator it, dou
     if (reservations_.count(serial)) release(serial, now, "session closed");
 }
 
+// A session expired for want of keepalives, back with its code: its host's keepalive came within restore_ms, with the
+// session's token (only its host and the players who were in it know it, as for a live session's keepalive). Its players
+// find it again, and its open channels are still its own; its slots and queue place were not kept (asked anew).
+bool RelayServer::restore(const Address& from, const std::string& code, u64 token, double now) {
+    auto d = dropped_.find(code);
+    if (d == dropped_.end() || d->second.token != token || now - d->second.at > limits_.restore_ms) return false;
+    if (by_token_.count(token) || sessions_.size() >= limits_.max_sessions) return false;
+    std::string key = ip_key(from);
+    if (auto c = sessions_per_ip_.find(key);
+        c != sessions_per_ip_.end() && c->second >= limits_.max_sessions_per_ip && !trusted(from))
+        return false;
+    Session s;
+    s.code = code;
+    s.host = from;
+    s.token = token;
+    s.serial = d->second.serial; // the channels still open are its own: its next race's slots go to them
+    for (const auto& [key, n] : nonces_) s.pending += n.serial == s.serial;
+    s.host_eps = d->second.host_eps;
+    s.game = d->second.game;
+    s.version = d->second.version;
+    s.last_seen = now;
+    const double away_s = (now - d->second.at + limits_.session_timeout_ms) / 1000;
+    dropped_.erase(d);
+    sessions_[code] = s;
+    by_token_[token] = code;
+    ++sessions_per_ip_[key];
+    log("session " + code + " restored for " + who(from) + " (its host was silent " + std::to_string(int(away_s)) + " s)");
+    return true;
+}
+
 void RelayServer::forget_nonce(const Nonce& n) {
     if (auto s = sessions_.find(n.code); s != sessions_.end() && s->second.serial == n.serial && s->second.pending)
         --s->second.pending;
@@ -341,7 +371,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
             return error(from, RvError::Busy, "too many sessions from this address");
         std::string code;
         do code = make_code(random());
-        while (sessions_.count(code));
+        while (sessions_.count(code) || dropped_.count(code)); // (an expired one may still come back)
         Session s;
         s.code = code;
         s.host = from;
@@ -363,7 +393,13 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         std::string code = r.str();
         u64 token = get_u64(r);
         auto it = sessions_.find(code);
-        if (!r.ok() || it == sessions_.end() || it->second.token != token) return;
+        if (r.ok() && it == sessions_.end()) {
+            if (type == Rv::Keepalive) restore(from, code, token, now); // its host is back
+            else if (type == Rv::Unregister)
+                if (auto d = dropped_.find(code); d != dropped_.end() && d->second.token == token) dropped_.erase(d);
+            return;
+        }
+        if (!r.ok() || it->second.token != token) return;
         Session& s = it->second;
         if (type == Rv::Unregister) {
             log("session " + code + " closed");
@@ -553,6 +589,9 @@ void RelayServer::expire(double now) {
     for (auto it = sessions_.begin(); it != sessions_.end();) {
         if (now - it->second.last_seen > limits_.session_timeout_ms) {
             log("session " + it->first + " expired");
+            const Session& s = it->second;
+            if (limits_.restore_ms > 0 && dropped_.size() < limits_.max_sessions)
+                dropped_[s.code] = Dropped{s.token, s.serial, s.host_eps, s.game, s.version, now};
             auto next = std::next(it);
             erase_session(it, now);
             it = next;
@@ -560,6 +599,8 @@ void RelayServer::expire(double now) {
             ++it;
         }
     }
+    for (auto it = dropped_.begin(); it != dropped_.end();)
+        it = now - it->second.at > limits_.restore_ms ? dropped_.erase(it) : std::next(it);
     for (auto it = nonces_.begin(); it != nonces_.end();) {
         if (now - it->second.created > limits_.nonce_timeout_ms) {
             forget_nonce(it->second);

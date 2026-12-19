@@ -27,6 +27,7 @@
 #include "platform/document_tree.h"
 #include "platform/music_folder.h"
 #include "platform/recent_discs.h"
+#include "platform/device_test_process.h"
 #include "platform/render_scale.h"
 #include "platform/user_files.h"
 #include "race/cinema_scene.h"
@@ -158,7 +159,7 @@ public:
             rows_[sel_].clear();
             return;
         }
-        if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_TAB && !e.key.repeat) {
+        if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_TAB && !e.key.repeat && !sub_page()) {
             switch_tab(app, (e.key.mod & SDL_KMOD_SHIFT) ? -1 : 1);
             return;
         }
@@ -212,10 +213,7 @@ public:
             bool was_slider = dragging_ >= 0;
             dragging_ = -1;
             if (p.back && lay_.back.contains(gesture_.x(), gesture_.y())) {
-                if (camera_page_) { // a camera's page: back to the list
-                    close_camera_page();
-                    return;
-                }
+                if (close_sub_page()) return;
                 leave(app);
                 app.pop();
                 return;
@@ -264,6 +262,10 @@ public:
 
     void update(App& app, double dt) override {
         poll_folder_pick(app);
+        // (a benchmark that ends with a result while this page is open: its results)
+        const bool bench_running = app.device_test_status().running;
+        if (bench_running_ && !bench_running && app.device_test_result() && tab_ == kDisplay) open_bench_page();
+        bench_running_ = bench_running;
         poll_camera_file(app);
         if (!script_editor_.empty() && app.vfs()) { // (GT3R_CAMERA_EDITOR)
             std::vector<race::CustomCamera> cams = race::load_custom_cameras(app.config());
@@ -308,16 +310,15 @@ public:
             return;
         }
         if (m.pressed(PadButton::Triangle)) {
-            if (camera_page_) { // a camera's page: back to the list
-                close_camera_page();
-                return;
-            }
+            if (close_sub_page()) return;
             leave(app);
             app.pop();
             return;
         }
-        if (m.pressed(PadButton::L1)) switch_tab(app, -1);
-        if (m.pressed(PadButton::R1)) switch_tab(app, 1);
+        if (!sub_page()) { // (a sub-page: its own page, no tabs)
+            if (m.pressed(PadButton::L1)) switch_tab(app, -1);
+            if (m.pressed(PadButton::R1)) switch_tab(app, 1);
+        }
 
         if (focus_tabs_) {
             if (int h = m.horizontal()) switch_tab(app, h);
@@ -350,15 +351,22 @@ public:
         // Top bar: back button, title, keyboard hint.
         ui.fill(0, 0, ui.width(), lay_.bar_bottom, colors::kPanel);
         ui.button(lay_.back, back_label(), false, press_.back && gesture_.active());
-        ui.text(lay_.back.right() + 12, std::floor(lay_.back.y + (lay_.back.h - Ui::kChar) / 2), "SETTINGS", colors::kAccent);
-        if (!touch)
+        const float title_y = std::floor(lay_.back.y + (lay_.back.h - Ui::kChar) / 2);
+        const float title_x = lay_.back.right() + 12;
+        ui.text(title_x, title_y, "SETTINGS", colors::kAccent);
+        if (sub_page()) // a sub-page: its name after the title, and no tabs
+            ui.text(title_x + ui.text_width("SETTINGS"), title_y,
+                    Ui::clip("  >  " + page_title_, S.right() - 8 - title_x - ui.text_width("SETTINGS")), colors::kText);
+        if (!touch && !sub_page())
             ui.text_right(S.right() - 8, std::floor(lay_.back.y + (lay_.back.h - Ui::kChar) / 2), Ui::prompts_keyboard() ? "{L1|Tab}: section" : "{L1}/{R1}: section",
                           colors::kDim);
 
-        // Tab bar.
-        for (int t = 0; t < kTabCount; ++t)
-            ui.tab(lay_.tabs[t].x, lay_.tabs[t].y, lay_.tabs[t].h, tab_name(t), t == tab_, focus_tabs_ && t == tab_);
-        ui.fill(0, lay_.tab_bottom, ui.width(), 1, colors::kOutline);
+        // Tab bar (not on a sub-page).
+        if (!sub_page()) {
+            for (int t = 0; t < kTabCount; ++t)
+                ui.tab(lay_.tabs[t].x, lay_.tabs[t].y, lay_.tabs[t].h, tab_name(t), t == tab_, focus_tabs_ && t == tab_);
+            ui.fill(0, lay_.tab_bottom, ui.width(), 1, colors::kOutline);
+        }
 
         // Rows (scrollable).
         const int n = int(rows_.size());
@@ -452,7 +460,7 @@ private:
             l.tabs[t] = {tx, ty, w, th};
             tx += w + 4;
         }
-        l.tab_bottom = ty + th + 2;
+        l.tab_bottom = sub_page() ? l.bar_bottom : ty + th + 2;
         const float desc_h = 26, footer_h = touch ? 0.0f : 16.0f;
         l.desc_y = S.bottom() - footer_h - desc_h; // (clear of a phone's rounded corners)
         l.list = {S.x, l.tab_bottom + 3, S.w, l.desc_y - l.tab_bottom - 4};
@@ -487,6 +495,7 @@ private:
         return -1;
     }
     int tab_at(float x, float y) const {
+        if (sub_page()) return -1;
         for (int t = 0; t < kTabCount; ++t) {
             UiRect r = lay_.tabs[t];
             r.y -= 2, r.h += 4; // a little slack for fingers
@@ -563,10 +572,14 @@ private:
 
     void build(App& app) {
         rows_.clear();
-        expert_row_ = -1;
+        page_title_.clear();
+        expert_row_ = bench_row_ = -1;
         switch (tab_) {
         case kGeneral: build_general(app); break;
-        case kDisplay: build_display(app); break;
+        case kDisplay:
+            if (bench_page_) build_bench(app);
+            else build_display(app);
+            break;
         case kAudio: build_audio(app); break;
         case kControls: build_controls(app); break;
         case kCameras: build_cameras(app); break;
@@ -578,6 +591,8 @@ private:
 #endif
         default: break;
         }
+        if (select_bench_ && bench_row_ >= 0) sel_ = bench_row_, follow_sel_ = true;
+        select_bench_ = false;
         if (sel_ < 0 || sel_ >= int(rows_.size()) || !rows_[sel_].selectable()) sel_ = first_selectable();
         // Opened on a row (make_settings_screen's focus): selected once, the list scrolled to it.
         if (focus_ == kSettingsFocusExpert && tab_ == kGeneral && expert_row_ >= 0)
@@ -644,6 +659,22 @@ private:
                    app.limit_60fps(), [a](bool v) { a->set_limit_60fps(v); });
         toggle("FPS counter", "Show the frames drawn per second in a corner of the screen.", app.show_fps(),
                [a](bool v) { a->set_show_fps(v); });
+
+        // The device test (App::start_device_test, app/device_test.cpp): what the settings below start at on this device.
+        if (!vr && platform::device_test_available()) {
+            const App::DeviceTestStatus st = app.device_test_status();
+            const bool results = app.device_test_result() != nullptr;
+            Row& test = action("Performance benchmark",
+                               "Runs a short race scene and sets the Automatic graphics settings for this device. "
+                               "Settings you changed yourself are kept.",
+                               st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : "",
+                               [this, a, results] {
+                                   if (results) open_bench_page();
+                                   else a->start_device_test();
+                               });
+            test.enabled = app.gpu() != nullptr && !st.running;
+            bench_row_ = int(rows_.size()) - 1;
+        }
 
         // The levels this GPU offers (Mali: off, 4x, 8x), the one in use selected.
         const std::vector<int> levels = app.gpu() ? app.gpu()->msaa_levels() : std::vector<int>{1, 2, 4, 8};
@@ -884,7 +915,7 @@ private:
         // switched on (App::prepare_rendering_passes); a race started before they are ready shows GT3's picture until then.
         const bool passes_run = app.gpu() && app.gpu()->cinema_supported();
         static const char* const kLighting[] = {"original", "hdr", "full"};
-        const race::RenderingPasses passes = race::RenderingPasses::load(cfg);
+        const race::RenderingPasses passes = app.rendering_passes(); // (with the benchmark's Automatic choice)
         const bool passes_on = scale.enabled && passes_run;
         const std::string passes_off = !scale.enabled ? msaa.desc : "Needs Vulkan or Metal (not OpenGL ES).";
         Row& lighting = choice("Lighting & shading",
@@ -899,6 +930,19 @@ private:
                                });
         lighting.enabled = passes_on;
         if (!passes_on) lighting.desc = passes_off;
+        static const char* const kRayTracing[] = {"off", "shadows", "standard", "full"};
+        Row& rt = choice("Ray tracing",
+                         "Off: rasterized shadows and reflections. Shadows only: ray-traced sun and headlight shadows. "
+                         "Standard: adds ray-traced reflections on car paint, glass and wet roads. Full: full-resolution "
+                         "shadows and reflections plus 1-bounce global illumination and contact occlusion.",
+                         {"Off", "Shadows only", "Standard", "Full"}, int(passes.ray_tracing), [a](int i) {
+                             a->config().set("video", "ray_tracing", kRayTracing[i]);
+                             a->save_config();
+                             a->prepare_rendering_passes();
+                         });
+        rt.enabled = passes_on && passes.full();
+        if (!passes_on) rt.desc = passes_off;
+        else if (!passes.full()) rt.desc = "Needs Lighting & shading set to Full.";
         Row& spray = choice("Tire spray & dust",
                             "Original: GT3's own puffs. Volumetric: spray, dust and snow thrown up by the tires and "
                             "swirling in the cars' wake. For fast graphics hardware.",
@@ -2097,7 +2141,7 @@ private:
             race::save_custom_cameras(a->config(), v);
             a->save_config();
         };
-        heading("Your cameras  >  " + c.name); // (where Back goes: the list)
+        page_title_ = c.name;
         if (select_first_) sel_ = int(rows_.size()), select_first_ = false, follow_sel_ = true;
         action("Name", "Its name on the pause screen and in the race's options. Type a new one here.", c.name,
                [a, this, c] { begin_naming(*a, c.id, c.name); })
@@ -2157,9 +2201,66 @@ private:
     }
 
     void open_camera_page(int id) {
-        camera_page_ = id, select_first_ = true;
+        camera_page_ = id, select_first_ = true, focus_tabs_ = false;
         scroll_ = 0;
         press_ = Press{};
+    }
+
+    // The performance benchmark's results (app/device_test.cpp): what it measured and what each Automatic setting is now.
+    void open_bench_page() { // (at its top, where it says what the benchmark found)
+        bench_page_ = true, sel_ = -1, scroll_ = 0, follow_sel_ = false, focus_tabs_ = false, press_ = Press{};
+    }
+    void close_bench_page() { // (back on the Display tab, its row selected)
+        bench_page_ = false, sel_ = -1, scroll_ = 0, follow_sel_ = true, press_ = Press{}, select_bench_ = true;
+    }
+    void build_bench(App& app) {
+        App* a = &app;
+        const App::DeviceTestStatus st = app.device_test_status();
+        const render::device_test::FileState* f = app.device_test_result();
+        page_title_ = "Performance benchmark";
+        if (st.running) info("Running", "");
+        else if (st.failed) info("The benchmark could not finish.", "");
+        if (f && !st.running) {
+            const render::device_test::Result& r = *f->result;
+            info("Graphics", app.device_test_gpu());
+            for (const render::device_test::ResultRow& row : render::device_test::measured_rows(*f, "Ray tracing")) {
+                if (row.heading) heading(row.label);
+                else info(row.label, row.value);
+            }
+            heading("Automatic settings");
+            const auto value = [&](const char* key) {
+                for (const auto& [k, v] : r.values)
+                    if (k == key) return v;
+                return std::string();
+            };
+            // (a setting chosen by hand keeps its value)
+            const auto row = [&](const char* label, const char* key, const std::string& shown) {
+                info(label, shown, app.config().get("video", key) ? "Set by you: your setting is kept." : "");
+            };
+            const std::string msaa = value("msaa");
+            row("Anti-aliasing (MSAA)", "msaa", msaa.empty() || msaa == "1" ? "Off" : msaa + "x");
+            const std::string detail = value("car_detail");
+            row("Car detail in races", "car_detail", detail == "full" ? "Full" : detail == "high" ? "High" : "Original");
+            row("Car reflections", "car_reflections", value("car_reflections") == "off" ? "Off" : "On");
+            // Lighting and ray tracing: tried where the passes run, when the highest settings hold 60 fps.
+            const std::string lighting = value("lighting_shading"), rt = value("ray_tracing");
+            if (lighting.empty()) {
+                info("Lighting & shading", "Original", "Ray tracing needs Vulkan or Metal (not OpenGL ES).");
+                info("Ray tracing", "Not tried");
+            } else {
+                row("Lighting & shading", "lighting_shading", lighting == "full" ? "Full" : lighting == "hdr" ? "HDR & bloom" : "Original");
+                const std::string rt_word = rt == "full" ? "Full" : rt == "standard" ? "Standard" : rt == "shadows" ? "Shadows only" : "Off";
+                const char* why = r.trials.empty() ? "Tried only when the highest settings hold 60 fps."
+                                  : r.trial < 0    ? "No tier held 60 fps."
+                                                   : "";
+                info("Ray tracing", rt_word, app.config().get("video", "ray_tracing") ? "Set by you: your setting is kept." : why);
+            }
+            // (the 3D resolution is dynamic resolution's to move; the benchmark only lets it go lower)
+            row("3D resolution", "render_scale", "Automatic");
+            if (app.dynamic_resolution())
+                info("Dynamic resolution's lowest", r.low_floor ? "35%" : "50%");
+        }
+        action("Run again", "", "", [a] { a->start_device_test(); }).enabled = app.gpu() != nullptr && !st.running;
     }
 
     void close_camera_page() {
@@ -2795,7 +2896,7 @@ private:
                 sel_ = i;
                 return;
             }
-        if (dir < 0) {
+        if (dir < 0 && !sub_page()) {
             focus_tabs_ = true; // up past the first option: the tab bar
             scroll_ = 0;
         }
@@ -2805,6 +2906,7 @@ private:
         if (tab_ == kAudio) stop_preview(app);
         tab_ = (tab_ + d + kTabCount) % kTabCount;
         camera_page_ = select_camera_ = 0;
+        bench_page_ = false;
         sel_ = -1;
         scroll_ = 0;
         follow_sel_ = true;
@@ -2842,7 +2944,20 @@ private:
 
     // Opened from the game's menus (make_settings_screen's to_game), back goes to the game, from
     // the screens opened here too: they pop themselves, then this closes Settings.
-    const char* back_label() const { return camera_page_ ? "< All cameras" : to_game_ ? "< Back to game" : "< Back"; }
+    // A sub-page (a camera's, the benchmark's results): back is one step, to the page it came from.
+    bool sub_page() const { return (tab_ == kCameras && camera_page_) || (tab_ == kDisplay && bench_page_); }
+    bool close_sub_page() {
+        if (tab_ == kCameras && camera_page_) close_camera_page();
+        else if (tab_ == kDisplay && bench_page_) close_bench_page();
+        else return false;
+        return true;
+    }
+    const char* back_label() const {
+        return tab_ == kCameras && camera_page_ ? "< All cameras"
+               : tab_ == kDisplay && bench_page_ ? "< Display"
+               : to_game_                        ? "< Back to game"
+                                                 : "< Back";
+    }
     std::function<void(App&)> exit_to_game() {
         if (!to_game_) return {};
         return [this](App& app) {
@@ -2851,7 +2966,10 @@ private:
         };
     }
     std::string footer_hint() const {
-        const std::string back = to_game_ ? "    {Triangle}: back to game" : "    {Triangle}: back";
+        const std::string back = tab_ == kCameras && camera_page_ ? "    {Triangle}: back to all cameras"
+                                 : tab_ == kDisplay && bench_page_ ? "    {Triangle}: back to Display"
+                                 : to_game_                        ? "    {Triangle}: back to game"
+                                                                   : "    {Triangle}: back";
         if (sel_ < 0 || sel_ >= int(rows_.size()) || focus_tabs_) return "{Left/Right}: section" + back;
         const Row& r = rows_[sel_];
         switch (r.kind) {
@@ -3012,6 +3130,10 @@ private:
     } confirm_;
     int column_ = 0;     // binding rows: 0 the controller's column, 1 the keyboard's
     int camera_page_ = 0;   // Cameras: the camera whose page is shown (its id; 0 the list)
+    bool bench_page_ = false, bench_running_ = false; // Display: the benchmark's results page; a run seen going
+    bool select_bench_ = false; // Display: select the benchmark's row when the page is built next (back from its results)
+    int bench_row_ = -1;        // Display: the benchmark's row (-1: none)
+    std::string page_title_;    // a sub-page's name, after the title (sub_page)
     int select_camera_ = 0; // Cameras: the list's row to highlight when it is built next (a camera's id)
     bool select_first_ = false; // a camera's page: its first row highlighted when it is built next
     int new_camera_ = 0;        // Cameras: the camera being made in the editor (its page once saved)

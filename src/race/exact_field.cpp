@@ -1081,6 +1081,9 @@ public:
     bool can_snapshot() const { return play_ && !analysis_ && race_ && !jumped_; }
     std::shared_ptr<const ExactFieldSnapshot> snapshot() const;
     bool restore(const ExactFieldSnapshot& s);
+    bool live() const { return !play_ && !analysis_ && race_; } // (exact_live_snapshot)
+    std::shared_ptr<const ExactFieldSnapshot> take() const;
+    void put_back(const ExactFieldSnapshot& s);
     // A hit of car i that is not one of the collision step's (kind 2: the course's rigid bodies, the game's pylons): the
     // conductor's virtual 41 before the next step, recorded.
     void report_hit(int i, int kind) {
@@ -1302,7 +1305,10 @@ struct ExactFieldSnapshot {
 };
 
 std::shared_ptr<const ExactFieldSnapshot> ExactField::snapshot() const {
-    if (!can_snapshot()) return nullptr;
+    return can_snapshot() ? take() : nullptr;
+}
+
+std::shared_ptr<const ExactFieldSnapshot> ExactField::take() const {
     auto s = std::make_shared<ExactFieldSnapshot>(ExactFieldSnapshot{*race_, playback_, stepped_, lap_done_, failed_, last_lap_s_,
                                                                      play_end_, play_end_hash_, cars_, 0});
     s->race.set_nested_pads({}); // (the playback's hook into the live race; restore sets it again)
@@ -1313,6 +1319,11 @@ std::shared_ptr<const ExactFieldSnapshot> ExactField::snapshot() const {
 
 bool ExactField::restore(const ExactFieldSnapshot& s) {
     if (!play_ || analysis_ || !race_) return false;
+    put_back(s);
+    return true;
+}
+
+void ExactField::put_back(const ExactFieldSnapshot& s) {
     *race_ = s.race;
     playback_ = s.playback;
     race_->set_nested_pads({}); // (the next frame's playback sets it)
@@ -1328,7 +1339,6 @@ bool ExactField::restore(const ExactFieldSnapshot& s) {
     pod_notes_.clear();
     refresh_views_from_race();
     for (size_t i = 0; i < cars_.size() && i < s.cars.size(); ++i) cars_[i].prev = s.cars[i].prev;
-    return true;
 }
 
 std::unique_ptr<RaceField> make_exact_field(const RaceTrack&, const data::CarDatabase& db, const FieldConfig& cfg,
@@ -1496,6 +1506,18 @@ size_t exact_snapshot_bytes(const ExactFieldSnapshot& s) { return s.bytes; }
 bool exact_restore(RaceField& f, const ExactFieldSnapshot& s) {
     auto* e = dynamic_cast<ExactField*>(&f);
     return e && e->restore(s);
+}
+
+std::shared_ptr<const ExactFieldSnapshot> exact_live_snapshot(const RaceField& f) {
+    const auto* e = dynamic_cast<const ExactField*>(&f);
+    return e && e->live() ? e->take() : nullptr;
+}
+
+bool exact_live_restore(RaceField& f, const ExactFieldSnapshot& s) {
+    auto* e = dynamic_cast<ExactField*>(&f);
+    if (!e || !e->live()) return false;
+    e->put_back(s);
+    return true;
 }
 
 bool exact_solo_kind(sim::exact::Conductor k) {

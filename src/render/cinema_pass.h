@@ -13,12 +13,14 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <atomic>
+#include <memory>
 #include <span>
 #include <vector>
 
 namespace gt3r::render {
 
 class GpuContext;
+class RtScene;
 struct DrawItem;
 struct DrawOptions;
 
@@ -90,6 +92,12 @@ struct CinemaOptions {
     bool tier2 = false; // ambient occlusion, depth of field, motion blur
     bool tier3 = false; // lights, materials, shadows, SSGI
     bool tier4 = false; // volumetric spray
+
+    // Compute-shader BVH ray tracing tier (requires tier3; 0 = off, zero cost):
+    //   1: Shadows only (half-res RT sun + headlight shadows)
+    //   2: Standard (RT shadows + half-res glossy/wet RT reflections)
+    //   3: Full (full-res RT shadows + reflections + half-res 1-bounce RTGI & RTAO)
+    int rt_mode = 0;
 
     // The passes within the tiers: each runs when its tier is on and its flag is set (all are by default).
     bool bloom = true;
@@ -205,10 +213,15 @@ struct CinemaPipelines {
     SDL_GPUComputePipeline* pipe_part_step_ = nullptr;
     SDL_GPUComputePipeline* pipe_autoexp_ = nullptr;
     SDL_GPUComputePipeline* pipe_light_cull_ = nullptr;
+    SDL_GPUComputePipeline* pipe_rt_shadow_ = nullptr;
+    SDL_GPUComputePipeline* pipe_rt_reflect_ = nullptr;
+    SDL_GPUComputePipeline* pipe_rt_gi_ = nullptr;
+    SDL_GPUComputePipeline* pipe_rt_temporal_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_half_prep_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_half_hdr_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bilat_ao_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bilat_hdr_ = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_bilat_rgba16f_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_dof_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_dof_comp_ = nullptr;
     SDL_GPUGraphicsPipeline* pipe_dof_coc_ = nullptr;
@@ -239,12 +252,19 @@ public:
     void reset_history() {
         has_prev_ = false;
         autoexp_initialized_ = false;
+        rt_refl_hist_valid_ = false;
+        rt_gi_hist_valid_ = false;
     }
 
 private:
     bool ensure_pipelines();
     bool ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bool need_ao, bool need_dof, bool need_mblur,
-                        bool need_tier3, bool need_fluid, bool need_bloom);
+                        bool need_tier3, bool need_fluid, bool need_bloom, int rt_mode);
+    void release_rt_targets();
+    // The ray tracing pipelines, this view's own, made the first time it traces (false: the device cannot make them,
+    // and the view draws without ray tracing from then on).
+    bool ensure_rt_pipelines();
+    void release_rt_pipelines();
     void release_targets();
     void release_pipelines();
 
@@ -262,6 +282,7 @@ private:
     // The previous frame's camera, for motion vectors (an eye that moved more than 8 m counts as a cut).
     bool has_prev_ = false;
     Mat4 prev_vp_;
+    Mat4 prev_view_;
     Vec3 prev_eye_;
     bool dummies_valid_ = false;
     bool autoexp_initialized_ = false;
@@ -346,6 +367,31 @@ private:
     SDL_GPUTexture* bloom_up_[kBloomMips] = {}; // the tent-filtered upsampled pyramid (hdr_rgb_fmt_)
     int bloom_w_[kBloomMips] = {};
     int bloom_h_[kBloomMips] = {};
+
+    // Ray tracing scene and lazy targets (allocated only when rt_mode > 0).
+    std::unique_ptr<RtScene> rt_scene_;
+    int last_rt_mode_ = 0;
+    bool rt_was_active_ = false; // the last frame traced (rt_scene_ ready); until then the shadow maps draw
+    bool rt_pipelines_failed_ = false;
+    int rt_w_ = 0, rt_h_ = 0;
+    int rt_gi_w_ = 0, rt_gi_h_ = 0;
+    uint32_t rt_frame_ = 0;
+    int rt_hist_idx_ = 0;
+    bool rt_refl_hist_valid_ = false;
+    bool rt_gi_hist_valid_ = false;
+    SDL_GPUTexture* rt_sh_raw_ = nullptr;       // rt_w x rt_h RGBA8: sun_vis, contact, sun_atten
+    SDL_GPUTexture* rt_sh_tmp_ = nullptr;       // rt_w x rt_h RGBA8, blurred across
+    SDL_GPUTexture* rt_sh_blur_ = nullptr;      // rt_w x rt_h RGBA8, blurred across and down
+    SDL_GPUTexture* rt_light_vis_ = nullptr;    // rt_w x rt_h RG32_UINT: 48-bit per-light visibility mask
+    SDL_GPUTexture* rt_refl_raw_ = nullptr;     // rt_w x rt_h RGBA16F: HDR reflection + hit confidence
+    SDL_GPUTexture* rt_refl_tmp_ = nullptr;     // rt_w x rt_h RGBA16F, blurred across
+    SDL_GPUTexture* rt_refl_blur_ = nullptr;    // rt_w x rt_h RGBA16F, blurred across and down
+    SDL_GPUTexture* rt_refl_hist_[2] = {};      // rt_w x rt_h RGBA16F: wet-road temporal history ping-pong
+    SDL_GPUTexture* rt_ao_raw_ = nullptr;       // rt_gi_w x rt_gi_h RGBA8: RTAO (Full tier)
+    SDL_GPUTexture* rt_gi_raw_ = nullptr;       // rt_gi_w x rt_gi_h RGBA16F: 1-bounce RTGI (Full tier)
+    SDL_GPUTexture* rt_ao_hist_[2] = {};        // rt_gi_w x rt_gi_h RGBA16F: RTAO temporal history ping-pong
+    SDL_GPUTexture* rt_gi_hist_[2] = {};        // rt_gi_w x rt_gi_h RGBA16F: RTGI temporal history ping-pong
+    SDL_GPUTexture* rt_prev_dn_ = nullptr;      // hw x hh RGBA16F: previous frame half_dn_ for disocclusion
 };
 
 } // namespace gt3r::render

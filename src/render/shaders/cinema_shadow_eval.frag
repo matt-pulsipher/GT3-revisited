@@ -17,7 +17,7 @@ layout(set = 3, binding = 0) uniform ShadowEvalUBO {
     mat4 csm_vp[2];
     vec4 csm_texel;     // x: texel0_m, y: texel1_m, z: inv_res0, w: inv_res1
     vec4 csm_inv_z;     // x: inv_z0, y: inv_z1, z: sun_softness, w: car_shade_count
-    vec4 proj_info;     // x: tan_half_fov_x, y: tan_half_fov_y, z: proj[2][2], w: proj[2][3]
+    vec4 proj_info;     // x: tan_half_fov_x, y: tan_half_fov_y, zw: the lens's offset (proj[2].xy: 0 but in a VR eye)
     vec4 sun_dir_world; // xyz: dir toward sun, w: wet_road
     vec4 car_shade[6];  // xyz: a car's position (world), w: its shade from the course (0 deep shade, 1 open sun)
 } u;
@@ -132,7 +132,7 @@ void main() {
         return;
     }
 
-    vec2 ndc = vec2(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0);
+    vec2 ndc = vec2(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0) + u.proj_info.zw;
     vec3 view_pos = vec3(ndc.x * u.proj_info.x * depth, ndc.y * u.proj_info.y * depth, -depth);
     vec3 world_pos = (u.inv_view * vec4(view_pos, 1.0)).xyz;
     bool is_car = (vm.w >= 0.65);

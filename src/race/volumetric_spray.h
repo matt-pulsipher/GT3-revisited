@@ -36,6 +36,10 @@ public:
                    float spin_speed, float slip_speed, float slip_angle, float susp_travel,
                    int surface_index, float intensity, float road_light);
 
+    // Whether a wheel on this surface throws spray (water, snow or dust: a smoke kind other than the road's whose
+    // opacity the course gives as 0.01 or more), as set_wheel() decides. A wheel that does not keeps the tire smoke.
+    bool throws_spray(int surface_index) const;
+
     // Adds `dt` to the time the next build_frame() hands over (at most 0.04 s), so the fluid steps with the physics.
     void end_step(double dt);
 

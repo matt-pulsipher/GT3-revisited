@@ -129,6 +129,7 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
     const char* driver = SDL_GetStringProperty(device_props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, nullptr);
     if (!driver) driver = SDL_GetStringProperty(device_props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
     LOG_INFO("3D renderer: GPU %s%s%s", gpu_name, *driver ? ", driver " : "", driver);
+    device_text_ = std::string(SDL_GetGPUDeviceDriver(device_)) + ": " + gpu_name + (*driver ? std::string(", ") + driver : std::string());
     // The 2D renderer claims the window and owns the swapchain (a headset: offscreen, it draws
     // into the session's canvases and the headset sets the pace).
     SDL_Window* target = window;
@@ -162,6 +163,7 @@ bool GpuContext::open_gles(SDL_Window* window, const GpuOptions& options) {
         return false;
     }
     gles_ = true;
+    device_text_ = std::string("gles: ") + gles::description();
     // The samplers get anisotropy only with GL_EXT_texture_filter_anisotropic, at most its limit.
     aniso_max_ = int(gles::max_anisotropy());
     anisotropy_ = aniso_max_ > 1;
@@ -275,6 +277,7 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 
 GpuContext::~GpuContext() {
     if (device_) {
+        time_frames(false);
         stop_cinema();
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
@@ -564,7 +567,7 @@ void GpuContext::set_anisotropy(int level) {
 
 void GpuContext::set_render_scale(float s) {
     const float was = render_scale_;
-    render_scale_ = std::isfinite(s) ? std::clamp(s, 0.5f, platform::kMaxRenderScale) : 1.0f;
+    render_scale_ = std::isfinite(s) ? std::clamp(s, platform::kMinRenderScale, platform::kMaxRenderScale) : 1.0f;
     flight_recorder::set_render_scale(int(std::lround(render_scale_ * 100)));
     if (render_scale_ != was) flight_recorder::record("gpu", "scale %d%%", int(std::lround(render_scale_ * 100)));
 }
@@ -631,7 +634,21 @@ void GpuContext::set_msaa(int samples) {
     if (want == SDL_GPU_SAMPLECOUNT_2 && !msaa_supported(want) && msaa_supported(SDL_GPU_SAMPLECOUNT_4))
         want = SDL_GPU_SAMPLECOUNT_4;
     while (want != SDL_GPU_SAMPLECOUNT_1 && !msaa_supported(want)) want = SDL_GPUSampleCount(int(want) - 1);
-    if (want != samples_) {
+    if (want != samples_ && keep_msaa_pipelines_) {
+        stop_warming();
+        bool fresh = false;
+        {
+            std::lock_guard lock(pipelines_mutex_);
+            msaa_pipelines_[int(samples_)] = std::move(pipelines_);
+            pipelines_ = std::move(msaa_pipelines_[int(want)]);
+            msaa_pipelines_.erase(int(want));
+            fresh = pipelines_.empty();
+            pipelines_gen_.fetch_add(1, std::memory_order_release);
+        }
+        samples_ = want;
+        flight_recorder::record("gpu", "msaa %dx", 1 << int(samples_));
+        if (warm_ && fresh) warm_pipelines();
+    } else if (want != samples_) {
         SDL_WaitForGPUIdle(device_);
         release_pipelines();
         samples_ = want;
@@ -650,6 +667,9 @@ void GpuContext::release_pipelines() {
     std::lock_guard lock(pipelines_mutex_);
     for (auto& [key, p] : pipelines_) SDL_ReleaseGPUGraphicsPipeline(device_, p);
     pipelines_.clear();
+    for (auto& [samples, kept] : msaa_pipelines_)
+        for (auto& [key, p] : kept) SDL_ReleaseGPUGraphicsPipeline(device_, p);
+    msaa_pipelines_.clear();
     pipelines_gen_.fetch_add(1, std::memory_order_release);
 }
 
@@ -1344,6 +1364,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     }
     const bool particles = key.offscreen >= 1 && key.offscreen <= 3; // (the off-screen particles' passes: no stencil)
     info.multisample_state.sample_count = key.single || particles || key.offscreen == 5 ? SDL_GPU_SAMPLECOUNT_1 : samples_;
+    info.multisample_state.enable_alpha_to_coverage = key.alpha_coverage && info.multisample_state.sample_count != SDL_GPU_SAMPLECOUNT_1;
     info.depth_stencil_state.enable_depth_test = !key.single;
     info.depth_stencil_state.enable_depth_write = (key.depth_write || key.depth_reset) && !key.spin_mask;
     // GT3's depth test, for every pass with or without depth writes: GEQUAL on a reversed depth
@@ -1389,18 +1410,18 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
 }
 
 SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>* known,
-                                            bool compress, bool* out_compressed) {
+                                            bool compress, bool* out_compressed, u8 coverage_ref) {
     if (w == 0 || h == 0) return nullptr;
     const bool use_comp = up.will_compress(w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
     if (out_compressed) *out_compressed = use_comp;
     // A 128-bit content key over the texels.
     const std::array<u64, 2> hash = known ? *known : texel_hash(rgba, size_t(w) * h);
-    TextureKey key{w, h, {hash[0], hash[1]}, use_comp};
+    TextureKey key{w, h, {hash[0], hash[1]}, use_comp, use_comp ? u8(0) : coverage_ref};
     if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
         ++shared_textures_[it->second].holders;
         return it->second;
     }
-    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed);
+    SDL_GPUTexture* t = up.texture_rgba(w, h, rgba, true, use_comp, out_compressed, coverage_ref);
     if (t) {
         textures_by_key_[key] = t;
         shared_textures_[t] = {key, 1};
@@ -1409,10 +1430,11 @@ SDL_GPUTexture* GpuContext::acquire_texture(Uploader& up, u32 w, u32 h, const u3
 }
 
 SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture& p, const u32* rgba, bool compress, bool* out_compressed) {
-    if (p.made_for != up.block_format()) return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed);
+    if (p.made_for != up.block_format())
+        return acquire_texture(up, p.width, p.height, rgba, &p.hash, compress, out_compressed, p.coverage_ref);
     if (p.width == 0 || p.height == 0) return nullptr;
     if (out_compressed) *out_compressed = p.compressed;
-    TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed};
+    TextureKey key{p.width, p.height, {p.hash[0], p.hash[1]}, p.compressed, p.compressed ? u8(0) : p.coverage_ref};
     if (auto it = textures_by_key_.find(key); it != textures_by_key_.end()) {
         ++shared_textures_[it->second].holders;
         return it->second;
@@ -1425,9 +1447,53 @@ SDL_GPUTexture* GpuContext::acquire_prepared(Uploader& up, const PreparedTexture
     return t;
 }
 
-PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress) {
+// Coverage-preserving mipmaps (I. Castano, "Computing alpha mipmaps"), for the textures a game marks
+// (scene::Texture::coverage_ref, its alpha-to-coverage scenery's cut-outs): every level keeps the share of its texels that
+// pass the alpha test (alpha at or above `ref`). The plain mean of a fence's wires and gaps falls under the threshold a
+// level or two down, and a distant fence went hollow. Unmarked textures (every GT3 texture; a car's, its alpha its
+// reflectivity; a blend's) get the plain means and are not scanned.
+struct CutCoverage {
+    bool on = false;
+    u32 ref = 0;
+    size_t pass = 0, count = 0; // level 0's texels that pass, of all
+};
+static CutCoverage cut_coverage(const u32* rgba, size_t n, u8 ref) {
+    CutCoverage c;
+    if (ref == 0) return c;
+    c.ref = ref;
+    for (size_t i = 0; i < n; ++i) c.pass += (rgba[i] >> 24) >= ref;
+    c.count = n, c.on = c.pass > 0 && c.pass < n;
+    return c;
+}
+constexpr float kCoverageCap = 2.0f;
+// `level` (n texels) scaled in alpha towards level 0's share of its texels reaching the threshold.
+static void keep_coverage(std::vector<u32>& level, const CutCoverage& c) {
+    if (!c.on || level.empty()) return;
+    const size_t n = level.size(), want = std::max<size_t>(1, size_t(double(c.pass) * double(n) / double(c.count) + 0.5));
+    std::array<size_t, 256> hist{};
+    for (u32 t : level) ++hist[t >> 24];
+    // The lowest alpha `low` with at least `want` texels at or above it (none: the lowest above 0).
+    size_t above = 0;
+    u32 low = 0;
+    for (u32 a = 255; a >= 1; --a) {
+        if (hist[a] == 0) continue;
+        low = a, above += hist[a];
+        if (above >= want) break;
+    }
+    if (low == 0 || low >= c.ref) return;
+    // Half the way there (in scale, geometrically) and at most twice: at a glancing angle the filter's footprint spreads
+    // across many texels of a level, and the full scale made a distant fence there denser than its wires (kCoverageCap).
+    const float scale = std::min(std::sqrt(float(c.ref) / float(low)), kCoverageCap);
+    for (u32& t : level) {
+        const u32 a = std::min(255u, u32(float(t >> 24) * scale + 0.5f));
+        t = (t & 0x00FFFFFFu) | (a << 24);
+    }
+}
+
+PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32* rgba, const std::array<u64, 2>& hash, bool compress,
+                                u8 coverage_ref) {
     PreparedTexture p;
-    p.width = w, p.height = h, p.hash = hash, p.made_for = compressed;
+    p.width = w, p.height = h, p.hash = hash, p.made_for = compressed, p.coverage_ref = coverage_ref;
     if (w == 0 || h == 0) return p;
     p.compressed = Uploader::compresses(compressed, w, h, true, compress) && opaque_texels(rgba, size_t(w) * h);
     const u32 n = mip_levels(w, h);
@@ -1446,10 +1512,14 @@ PreparedTexture prepare_texture(BlockFormat compressed, u32 w, u32 h, const u32*
         return p;
     }
     p.texels.resize(n - 1);
+    const CutCoverage cut = cut_coverage(rgba, size_t(w) * h, coverage_ref);
+    std::vector<u32> plain; // (the levels' plain means, each from the one above: the scaled ones are not averaged again)
     for (u32 i = 1; i < n; ++i) {
-        p.texels[i - 1] = half_size(above, mw, mh);
+        std::vector<u32> level = half_size(above, mw, mh);
         mw = std::max(1u, mw / 2), mh = std::max(1u, mh / 2);
-        above = p.texels[i - 1].data();
+        if (cut.on) plain = level, keep_coverage(level, cut);
+        p.texels[i - 1] = std::move(level);
+        above = cut.on ? plain.data() : p.texels[i - 1].data();
     }
     return p;
 }
@@ -1495,7 +1565,71 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
 }
 
-void GpuContext::frame_presented() { pending_gpu_work().frame_presented(); }
+void GpuContext::frame_presented() {
+    pending_gpu_work().frame_presented();
+    ++frame_serial_;
+    if (!timing_) return;
+    const u64 now = SDL_GetTicksNS();
+    FrameFence f{frame_serial_, frame_first_submit_ns_ ? frame_first_submit_ns_ : now, 0, nullptr};
+    frame_first_submit_ns_ = 0;
+    // (an empty command buffer: its fence signals once everything submitted before it is done)
+    if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_)) f.fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!f.fence) return;
+    {
+        std::lock_guard lock(timing_mutex_);
+        timing_waiting_.push_back(f);
+    }
+    timing_wake_.notify_one();
+}
+
+void GpuContext::time_frames(bool on) {
+    on = on && frame_timing_supported();
+    if (on == timing_) return;
+    if (on) {
+        timing_ = true, timing_stop_ = false, timing_last_done_ns_ = 0, frame_first_submit_ns_ = 0;
+        timing_thread_ = std::thread([this] {
+            std::unique_lock lock(timing_mutex_);
+            for (;;) {
+                timing_wake_.wait(lock, [&] { return timing_stop_ || !timing_waiting_.empty(); });
+                if (timing_waiting_.empty()) return; // (stopped, every fence waited for)
+                FrameFence f = timing_waiting_.front();
+                timing_waiting_.pop_front();
+                lock.unlock();
+                SDL_WaitForGPUFences(device_, true, &f.fence, 1);
+                f.done_ns = SDL_GetTicksNS();
+                lock.lock();
+                // (from the frame before's end, or from its first submission when the GPU was idle by then)
+                f.start_ns = std::max(f.start_ns, timing_last_done_ns_);
+                timing_last_done_ns_ = f.done_ns;
+                timing_done_.push_back(f);
+            }
+        });
+        return;
+    }
+    {
+        std::lock_guard lock(timing_mutex_);
+        timing_stop_ = true;
+    }
+    timing_wake_.notify_one();
+    if (timing_thread_.joinable()) timing_thread_.join();
+    timing_ = false;
+    gpu_frame_times(); // (their fences released)
+}
+
+std::vector<GpuContext::GpuFrameTime> GpuContext::gpu_frame_times() {
+    std::deque<FrameFence> done;
+    {
+        std::lock_guard lock(timing_mutex_);
+        done.swap(timing_done_);
+    }
+    std::vector<GpuFrameTime> out;
+    out.reserve(done.size());
+    for (const FrameFence& f : done) {
+        out.push_back({f.serial, double(f.done_ns > f.start_ns ? f.done_ns - f.start_ns : 0) / 1e6});
+        SDL_ReleaseGPUFence(device_, f.fence);
+    }
+    return out;
+}
 
 Uploader::Uploader(SDL_GPUDevice* device, BlockFormat compressed) : device_(device), compressed_(compressed) {}
 
@@ -1598,7 +1732,7 @@ std::vector<u32> half_size(const u32* rgba, u32 w, u32 h) {
     return out;
 }
 
-SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed) {
+SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipmaps, bool compress, bool* compressed, u8 coverage_ref) {
     if (compressed) *compressed = false;
     if (w == 0 || h == 0) return nullptr;
     const bool use_comp = will_compress(w, h, mipmaps, compress);
@@ -1613,7 +1747,7 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
     if (!tex && use_comp) {
         LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
-        return texture_rgba(w, h, rgba, mipmaps, false);
+        return texture_rgba(w, h, rgba, mipmaps, false, nullptr, coverage_ref);
     }
     if (!tex) return nullptr;
     note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
@@ -1636,7 +1770,7 @@ SDL_GPUTexture* Uploader::texture_rgba(u32 w, u32 h, const u32* rgba, bool mipma
         }
         return tex;
     }
-    update_rgba(tex, w, h, rgba, mipmaps, false);
+    update_rgba(tex, w, h, rgba, mipmaps, false, coverage_ref);
     return tex;
 }
 
@@ -1646,7 +1780,7 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     if (w == 0 || h == 0) return nullptr;
     const u32 n = mip_levels(w, h);
     if (p.made_for != compressed_ || (p.compressed ? p.blocks.size() != n : p.texels.size() + 1 != n))
-        return texture_rgba(w, h, rgba, true, p.compressed, compressed); // (not made for this one)
+        return texture_rgba(w, h, rgba, true, p.compressed, compressed, p.coverage_ref); // (not made for this one)
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D;
     ti.format = p.compressed ? sdl_block_format(compressed_) : GpuContext::kColorFormat;
@@ -1658,7 +1792,7 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &ti);
     if (!tex && p.compressed) {
         LOG_WARN("%ux%u %s texture: %s; uncompressed", w, h, block_format_name(compressed_), SDL_GetError());
-        return texture_rgba(w, h, rgba, true, false);
+        return texture_rgba(w, h, rgba, true, false, nullptr, p.coverage_ref);
     }
     if (!tex) return nullptr;
     note_gpu_submits(device_, 1); // Vulkan: a submit that sets the texture's layout
@@ -1674,12 +1808,13 @@ SDL_GPUTexture* Uploader::texture_prepared(const PreparedTexture& p, const u32* 
     return tex;
 }
 
-void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, bool mipmaps, bool cycle) {
+void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, bool mipmaps, bool cycle, u8 coverage_ref) {
     const size_t base_bytes = size_t(w) * h * 4;
     flush_if_full(mipmaps ? base_bytes + base_bytes / 3 : base_bytes);
     pending_.push_back({nullptr, tex, stage(rgba, u32(base_bytes)), u32(base_bytes), w, h, 0, cycle, false});
     if (!mipmaps) return;
-    std::vector<u32> level_a, level_b;
+    std::vector<u32> level_a, level_b, scaled;
+    const CutCoverage cut = cut_coverage(rgba, size_t(w) * h, coverage_ref); // (coverage-preserving: prepare_texture's)
     const u32* above = rgba;
     for (u32 i = 1, n = mip_levels(w, h); i < n; ++i) {
         std::vector<u32>& cur = (i & 1u) ? level_a : level_b;
@@ -1687,7 +1822,8 @@ void Uploader::update_rgba(SDL_GPUTexture* tex, u32 w, u32 h, const u32* rgba, b
         w = std::max(1u, w / 2), h = std::max(1u, h / 2);
         const u32 bytes = u32(size_t(w) * h * 4);
         flush_if_full(bytes);
-        pending_.push_back({nullptr, tex, stage(cur.data(), bytes), bytes, w, h, i, false, false});
+        if (cut.on) scaled = cur, keep_coverage(scaled, cut);
+        pending_.push_back({nullptr, tex, stage(cut.on ? scaled.data() : cur.data(), bytes), bytes, w, h, i, false, false});
         above = cur.data();
     }
 }
