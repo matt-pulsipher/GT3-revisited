@@ -654,8 +654,9 @@ private:
             info("Limit to 60 fps", "Not in VR", "The headset draws a frame for each of its refreshes.");
         else
             toggle("Limit to 60 fps",
-                   "On 120 Hz and faster displays, draw about 60 frames a second (the game runs at 60 Hz). "
-                   "Steadier when the computer is busy.",
+                   platform::is_mobile() ? "The game runs at 60 Hz. Off: up to the display's fastest rate, for devices that can keep it up."
+                                         : "On 120 Hz and faster displays, draw about 60 frames a second (the game runs at 60 Hz). "
+                                           "Steadier when the computer is busy.",
                    app.limit_60fps(), [a](bool v) { a->set_limit_60fps(v); });
         toggle("FPS counter", "Show the frames drawn per second in a corner of the screen.", app.show_fps(),
                [a](bool v) { a->set_show_fps(v); });

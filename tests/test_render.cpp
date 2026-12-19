@@ -139,6 +139,18 @@ int run_frames(render::DynamicScale& d, double hz, double gpu_at_1, double cpu_m
 }
 } // namespace
 
+TEST(dynamic_scale_follows_refresh_rate) {
+    render::DynamicScale d;
+    d.reset(1.0f, 60, 0.8f);
+    d.set_refresh(90); // every 2nd refresh
+    CHECK(std::abs(d.target_ms() - 2000.0 / 90) < 0.01);
+    CHECK(d.scale() == 0.8f && d.max_scale() == 1.0f);
+    d.set_refresh(120);
+    CHECK(std::abs(d.target_ms() - 1000.0 / 60) < 0.01);
+    d.set_refresh(0); // unknown: as it was
+    CHECK(std::abs(d.target_ms() - 1000.0 / 60) < 0.01);
+}
+
 TEST(render_dynamic_scale_targets_whole_refreshes) {
     render::DynamicScale d;
     d.reset(1.0f, 60);
