@@ -79,10 +79,10 @@ void validate_checkpoint_envelope(const xs::Container& box) {
                                             xs::tag("GRTX")};
     for (const xs::ReadChunk& chunk : box.chunks) {
         const bool known = chunk.type == xs::tag("GTID") || chunk.type == xs::tag("GCTX") || chunk.type == xs::tag("GRCP") ||
-                           chunk.type == xs::tag("GSNP") || chunk.type == xs::tag("GRTX") || chunk.type == xs::tag("GLCH") || chunk.type == xs::tag("GTHU") ||
+                           chunk.type == xs::tag("GSNP") || chunk.type == xs::tag("GRTX") || chunk.type == xs::tag("GLCH") ||
                            chunk.type == xs::tag("GPNT");
         need(!chunk.mandatory || known, "unknown mandatory checkpoint chunk");
-        if (known && chunk.type != xs::tag("GTHU")) need(chunk.version == 1, "unsupported checkpoint chunk schema");
+        if (known) need(chunk.version == 1, "unsupported checkpoint chunk schema");
     }
     for (xs::ChunkTag tag : required) {
         unsigned count = 0;
@@ -96,7 +96,7 @@ struct ProbedFile {
     Bytes bytes;
 };
 
-ProbedFile probe_file(const FileOps& ops, const std::string& path) {
+ProbedFile probe_file(const FileOps& ops, const Probe& probe, const std::string& path) {
     ProbedFile out;
     if (!ops.path_exists(path)) return out;
     std::optional<Bytes> bytes = ops.read_file(path);
@@ -106,7 +106,7 @@ ProbedFile probe_file(const FileOps& ops, const std::string& path) {
         return out;
     }
     out.bytes = std::move(*bytes);
-    out.probe = probe_checkpoint_bytes(out.bytes);
+    out.probe = probe(out.bytes);
     return out;
 }
 
@@ -116,10 +116,10 @@ struct ScannedFiles {
     ProbedFile backup_file;
 };
 
-ScannedFiles scan_files(const FileOps& ops, const SlotPaths& paths) {
+ScannedFiles scan_files(const FileOps& ops, const Probe& probe, const SlotPaths& paths) {
     ScannedFiles out;
-    out.main_file = probe_file(ops, paths.main);
-    out.backup_file = probe_file(ops, paths.backup);
+    out.main_file = probe_file(ops, probe, paths.main);
+    out.backup_file = probe_file(ops, probe, paths.backup);
     out.scan.main = out.main_file.probe;
     out.scan.backup = out.backup_file.probe;
     return out;
@@ -158,11 +158,11 @@ void remove_temp(const FileOps& ops, const SlotPaths& paths) { ops.remove_file(p
 
 } // namespace
 
-SlotPaths suspend_slot_paths(const std::string& user_data_dir) {
+SlotPaths slot_paths(const std::string& dir, const std::string& name) {
     SlotPaths out;
-    if (user_data_dir.empty()) return out;
-    out.dir = join_path(user_data_dir, "suspend");
-    out.main = join_path(out.dir, "race.gt3suspend");
+    if (dir.empty()) return out;
+    out.dir = dir;
+    out.main = join_path(dir, name);
     out.backup = out.main + ".bak";
     out.temp = out.main + ".tmp";
     return out;
@@ -217,16 +217,17 @@ std::optional<SlotSource> SlotScan::best() const {
     return backup_generation > main_generation ? SlotSource::Backup : SlotSource::Main;
 }
 
-CheckpointStore::CheckpointStore(SlotPaths paths, FileOps ops) : paths_(std::move(paths)), ops_(std::move(ops)) {}
+CheckpointStore::CheckpointStore(SlotPaths paths, FileOps ops, Probe probe)
+    : paths_(std::move(paths)), ops_(std::move(ops)), probe_(std::move(probe)) {}
 
 SlotScan CheckpointStore::scan() const {
     std::lock_guard lock(mutex_);
-    return scan_files(ops_, paths_).scan;
+    return scan_files(ops_, probe_, paths_).scan;
 }
 
 std::optional<u64> CheckpointStore::next_generation() const {
     std::lock_guard lock(mutex_);
-    return next_generation(scan_files(ops_, paths_).scan);
+    return next_generation(scan_files(ops_, probe_, paths_).scan);
 }
 
 std::optional<u64> CheckpointStore::next_generation(const SlotScan& scan) {
@@ -244,7 +245,7 @@ std::optional<u64> CheckpointStore::next_generation(const SlotScan& scan) {
 
 std::optional<RecoveredCheckpoint> CheckpointStore::read(std::string* error) const {
     std::lock_guard lock(mutex_);
-    ScannedFiles files = scan_files(ops_, paths_);
+    ScannedFiles files = scan_files(ops_, probe_, paths_);
     const std::optional<SlotSource> best = files.scan.best();
     if (!best) {
         fail(error, "no structurally valid suspend checkpoint");
@@ -260,13 +261,13 @@ std::optional<RecoveredCheckpoint> CheckpointStore::read(std::string* error) con
 
 bool CheckpointStore::write(ByteSpan checkpoint, std::string* error) const {
     std::lock_guard lock(mutex_);
-    const CheckpointProbe candidate = probe_checkpoint_bytes(checkpoint);
+    const CheckpointProbe candidate = probe_(checkpoint);
     if (candidate.state != CheckpointFileState::StructurallyValid || !candidate.context) {
         fail(error, "candidate is not a structurally valid suspend checkpoint: " + candidate.error);
         return false;
     }
 
-    ScannedFiles before = scan_files(ops_, paths_);
+    ScannedFiles before = scan_files(ops_, probe_, paths_);
     const std::optional<u64> generation = next_generation(before.scan);
     if (!generation) {
         fail(error, "suspend checkpoint generation would wrap");
@@ -319,6 +320,19 @@ bool CheckpointStore::write(ByteSpan checkpoint, std::string* error) const {
         return false;
     }
     return true;
+}
+
+bool CheckpointStore::remove(std::string* error) const {
+    std::lock_guard lock(mutex_);
+    bool ok = true;
+    for (const std::string* path : {&paths_.temp, &paths_.backup, &paths_.main}) {
+        if (path->empty() || !ops_.path_exists(*path)) continue;
+        ops_.remove_file(*path);
+        if (!ops_.path_exists(*path)) continue;
+        ok = false;
+        fail(error, "cannot remove " + file_name(*path));
+    }
+    return ok;
 }
 
 } // namespace gt3r::race::suspend

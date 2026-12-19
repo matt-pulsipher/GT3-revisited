@@ -48,8 +48,8 @@ struct GameRequest {
     std::string car;        // car id chosen in the menus (pmb element name without a leading '_'; empty = default)
     std::string car_class;  // arcade class chosen ("class_c", ...)
     std::string page;       // menu page the request came from
-    // In-memory navigation facts of that launch (not used by the race itself): the menu target
-    // GameFlow returns to after the run. GLCH carries them for a cold career resume.
+    // Where the menus open again after the race (GameFlow fills it in): kept with a suspended race, whose resume comes back
+    // there.
     std::string menu_return_set, menu_return_page;
     int menu_return_focus = -1;
     int time_limit_s = 0;   // attract_demo: the demo's time limit in seconds (0 = none)

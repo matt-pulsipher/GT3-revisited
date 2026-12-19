@@ -143,9 +143,9 @@ public:
     bool switch_due() const { return switch_frames_ == 1; }
     // Gameplay started by a request has returned: reopen the menu.
     void game_finished();
-    // Arms a validated suspended-race launch as waiting for gameplay; the race screen pushes over
-    // this menu and its result re-enters the normal GameResult/autosave/championship pipeline.
-    void arm_suspended_game(std::string set, std::string page, int focus);
+    // A suspended race resumed over this menu, as if it had just started it: when the race ends, its result is taken and
+    // the menu opens where that race's request would have (GameRequest::menu_return_*).
+    void arm_suspended_game(const GameRequest& r);
     bool waiting_for_game() const { return waiting_game_; }
     // Messages for actions this reimplementation does not support yet
     // (memory card, replays, movies...). Unknown actions are logged too.

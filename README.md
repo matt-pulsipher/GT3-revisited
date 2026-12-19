@@ -75,6 +75,8 @@ PS2.
 - Extra views: bumper with no mirror, far chase, free look on the right stick,
   and the driver's view of any car in replays
 - mph or km/h on any disc
+- Suspend a race from the pause menu and finish it later, even after closing
+  the game
 - Skip songs from the pause menu, or with a button combo mid-race
 - Full detail on distant cars, and the showroom's detailed wheels in races
 - Replay effects (blur, heat haze, vignette) on or off

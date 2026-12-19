@@ -36,6 +36,8 @@
 #include "race/custom_paints.h"
 #include "race/field.h"
 #include "race/suspend_checkpoint.h"
+#include "race/suspend_gt_mode.h"
+#include "race/suspend_saves.h"
 #include "app/suspend_ux.h"
 #include "race/scenery_fade.h"
 #include "race/exact_field.h"
@@ -308,14 +310,20 @@ private:
     void suspend_for_background(App& app);
     struct SuspendWriteOutcome {
         bool written = false;
+        std::string problem; // why not, for the player ("": no more to say)
         size_t bytes = 0;
         u64 generation = 0;
         double encode_ms = 0;
         double write_ms = 0;
     };
-    // Shared capture core of the manual pause-menu save (reason 1) and the quiet mobile background
-    // capture (reason 2). The caller checks suspend_capture_eligible() first.
-    SuspendWriteOutcome write_suspend_checkpoint(App& app, u8 creation_reason);
+    // Shared by the pause menu's save and the quiet one as a phone puts the game in the background. The caller checks
+    // suspend_capture_eligible() first.
+    SuspendWriteOutcome write_suspend_checkpoint(App& app, race::suspend::SaveKind kind);
+    race::suspend::SuspendSaves suspend_saves() const;
+    void end_suspended_run();
+    u64 run_id_ = 0;              // this run in its suspended saves (0: it has none)
+    bool suspend_confirm_ = false; // the pause list asks before replacing another suspended race
+    bool no_result_ = false;      // a resumed Quick race: no menu under it takes a result
     bool suspend_writing_ = false;
     suspend_ux::BackgroundSuspendEpisode bg_suspend_episode_;
     void log_perf(bool force);
@@ -324,6 +332,7 @@ private:
     void resolve_online();
     void resolve_launch();
     void resolve_suspended_launch();
+    void restore_suspended_shell(const race::suspend::RestoredCheckpoint& box);
 
     // Run setup (screen_race_setup.cpp)
     void start(App& app, const Replay* replay = nullptr);

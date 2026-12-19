@@ -1,4 +1,4 @@
-// Strict transport and metadata schema tests for the PR1 suspend checkpoint container.
+// Strict transport and metadata schema tests for the suspend checkpoint container.
 
 #include "test_framework.h"
 
@@ -225,20 +225,20 @@ TEST(suspend_container_round_trip) {
     CHECK(box.require(xs::tag("GSNP")).payload == Bytes(4096,0xA5));
     std::array<xs::WriteChunk,2> with_optional = {{
         {xs::tag("GTID"),1,true,false,xs::encode_identity(identity_fixture())},
-        {xs::tag("GTHU"),1,false,true,Bytes(32,7)},
+        {xs::tag("XOPT"),1,false,true,Bytes(32,7)},
     }};
     CHECK(xs::parse_container(xs::write_container(with_optional)).chunks.size() == 2);
     std::array<xs::WriteChunk,3> duplicate_optional = {{
         {xs::tag("GTID"),1,true,false,xs::encode_identity(identity_fixture())},
-        {xs::tag("GTHU"),1,false,true,Bytes(32,7)},
-        {xs::tag("GTHU"),1,false,true,Bytes(16,9)},
+        {xs::tag("XOPT"),1,false,true,Bytes(32,7)},
+        {xs::tag("XOPT"),1,false,true,Bytes(16,9)},
     }};
     CHECK(xs::parse_container(xs::write_container(duplicate_optional)).chunks.size() == 3);
 }
 
 TEST(suspend_container_compression_levels) {
     // The wire format records only zlib-wrapped deflate, never the effort level: a checkpoint written
-    // at any level parses identically, and writers may pick per checkpoint (C5 background capture).
+    // at any level parses identically, and writers may pick per checkpoint (the background save's is faster).
     std::array<xs::WriteChunk,2> chunks = {{
         {xs::tag("GRCP"),1,true,true,Bytes(2048,0x5A)},
         {xs::tag("GSNP"),1,true,true,Bytes(4096,0xA5)},
@@ -316,7 +316,7 @@ TEST(suspend_container_zstd_round_trip) {
 
 
 
-TEST(suspend_mode_matrix_c6) {
+TEST(suspend_mode_matrix) {
     using race::suspend::UiKind;
     CHECK(race::suspend::ui_kind_for_launch_mode("single_race") == UiKind::SingleRace);
     CHECK(race::suspend::ui_kind_for_launch_mode("time_trial") == UiKind::TimeTrial);
@@ -475,6 +475,48 @@ TEST(suspend_glch_request_shell_round_trip) {
     CHECK(again.license_best_time_bits == lm.license_best_time_bits);
 }
 
+// An arcade race: its field is drawn at the launch, so the shell keeps it, with the practice before it and the car's wear.
+TEST(suspend_glch_arcade_shell_round_trip) {
+    menu::flow::GameRequest r;
+    r.mode = "single_race";
+    r.race_code = r.event = "M1000";
+    r.course = "syn_ring";
+    r.car = "syn_coupe_01";
+    r.car_class = "A";
+    r.menu_return_set = "arcade", r.menu_return_page = "course", r.menu_return_focus = 3;
+    CHECK(!race::suspend::career_launch(r));
+    race::suspend::ShellState shell;
+    shell.field_opponents = {"a", "b", "c"};
+    shell.field_colors = {7, 8, 9};
+    shell.practice_grid = {2, 0, 1, 3};
+    shell.practice_best = {60000, 61000, 62000, 63000};
+    shell.run_condition = {4321, 10.5f, 20.25f};
+    shell.any_run_recorded = true;
+    shell.lap_times = {64.441, 50.655};
+    shell.lap_begin_step = 7000, shell.lap_steps = 120, shell.best_lap_begin = 4000, shell.best_lap_end = 7000;
+    shell.clock = 75.25, shell.license_start = 1.5, shell.flying_go = -1, shell.trip_m = 4321.5;
+    shell.top_speed_kmh = 181.5f, shell.hud_top_kmh = 182.5f;
+    shell.opponent_trips_m = {1000, 2000, 3000};
+    const xs::LaunchMetadata out =
+        xs::parse_launch_metadata(xs::encode_launch_metadata(race::suspend::launch_metadata_from_request(r, shell)));
+    const menu::flow::GameRequest back = race::suspend::request_from_launch_metadata(out);
+    CHECK(back.mode == r.mode && back.car_class == "A" && back.opponents.empty());
+    CHECK(back.menu_return_set == "arcade" && back.menu_return_page == "course" && back.menu_return_focus == 3);
+    const race::suspend::ShellState s = race::suspend::shell_from_launch_metadata(out);
+    CHECK(s.field_opponents == shell.field_opponents && s.field_colors == shell.field_colors);
+    CHECK(s.practice_grid == shell.practice_grid && s.practice_best == shell.practice_best);
+    CHECK(s.run_condition == shell.run_condition);
+    CHECK(s.any_run_recorded && !s.run_recorded);
+    CHECK(s.lap_times == shell.lap_times && s.opponent_trips_m == shell.opponent_trips_m);
+    CHECK(s.lap_begin_step == 7000 && s.lap_steps == 120 && s.best_lap_begin == 4000 && s.best_lap_end == 7000);
+    CHECK(s.clock == 75.25 && s.license_start == 1.5 && s.flying_go == -1 && s.trip_m == 4321.5);
+    CHECK(s.top_speed_kmh == 181.5f && s.hud_top_kmh == 182.5f);
+    r.garage_car = 0; // a garage car's miles go back to the game
+    CHECK(race::suspend::career_launch(r));
+    r.practice = true;
+    CHECK(!race::suspend::career_launch(r));
+}
+
 TEST(suspend_glch_rejects_inconsistent_shell_shapes) {
     xs::LaunchMetadata v;
     v.mode = "go_race";
@@ -506,7 +548,19 @@ TEST(suspend_glch_rejects_inconsistent_shell_shapes) {
     bad.mode = "go_license";
     bad.base_save_existed = 0;
     bad.career_delta_lines.clear();
-    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); })); // practice launches omit GLCH
+    CHECK(!throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); })); // Quick race's license test
+    bad.mode = "go_machine_test";
+    CHECK(!throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+    bad.practice = 0; // GT Mode's own machine tests are not suspended
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+    bad.mode = "single_race"; // an arcade race needs no saved game, but a menu to return to
+    CHECK(!throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+    bad.resume_page.clear();
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
+    bad = v;
+    bad.base_save_existed = 0; // a GT Mode race does need it
+    bad.career_delta_lines.clear();
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));
     bad = v;
     bad.resume_page.clear();
     CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad)); }));

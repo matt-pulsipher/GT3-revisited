@@ -276,6 +276,7 @@ Bytes encode_resume_metadata(const ResumeMetadata& v) {
     w.u8v(v.gearbox_ui);
     w.u8v(0);
     w.u32v(v.presentation_flags);
+    w.u64v(v.run_id);
     return w.finish();
 }
 
@@ -292,6 +293,7 @@ ResumeMetadata parse_resume_metadata(ByteSpan bytes) {
     v.gearbox_ui = r.u8v();
     need(r.u8v() == 0, "resume metadata reserved byte nonzero");
     v.presentation_flags = r.u32v();
+    v.run_id = r.u64v();
     r.require_done("GRTX");
     return v;
 }
@@ -386,6 +388,7 @@ Bytes encode_launch_metadata(const LaunchMetadata& v) {
     w.str32(v.event, 128);
     w.str32(v.course, 128);
     w.str32(v.car, 256);
+    w.str32(v.car_class, 128);
     w.str32(v.page, 256);
     w.str32(v.resume_set, 64);
     w.str32(v.resume_page, 256);
@@ -419,6 +422,9 @@ Bytes encode_launch_metadata(const LaunchMetadata& v) {
     w.u8v(launch_bool(v.expert_catch_up, "expert catch up"));
     w.u8v(launch_bool(v.expert_shuffle_grid, "expert shuffle grid"));
     w.u16v(0);
+    write_strings(w, v.field_opponents, kMaxLaunchRows, 256);
+    write_u32s(w, v.field_colors, kMaxLaunchRows);
+    w.u32v(v.run_odometer), w.u32v(v.run_wear_bits), w.u32v(v.run_oil_bits);
     w.s32v(v.champ_round), w.s32v(v.champ_rounds);
     w.u8v(launch_bool(v.champ_last, "championship last"));
     w.u8v(0), w.u16v(0);
@@ -439,6 +445,11 @@ Bytes encode_launch_metadata(const LaunchMetadata& v) {
     w.u32v(v.shuffle_grid_seed);
     w.u8v(launch_bool(v.run_recorded, "run recorded"));
     w.u8v(launch_bool(v.any_run_recorded, "any run recorded"));
+    write_u32s(w, v.laps_ms, kMaxLaunchLaps);
+    w.u32v(v.lap_begin_step), w.u32v(v.lap_steps), w.u32v(v.best_lap_begin), w.u32v(v.best_lap_end);
+    w.u64v(v.clock_bits), w.u64v(v.license_start_bits), w.u64v(v.flying_go_bits), w.u64v(v.trip_bits);
+    w.u32v(v.top_speed_bits), w.u32v(v.hud_top_speed_bits);
+    write_u32s(w, v.opponent_trips_m, kMaxLaunchRows);
     w.u16v(0), w.u32v(0);
     return w.finish();
 }
@@ -447,7 +458,7 @@ LaunchMetadata parse_launch_metadata(ByteSpan bytes) {
     Reader r(bytes);
     LaunchMetadata v;
     v.mode = r.str32(64), v.race_code = r.str32(128), v.event = r.str32(128), v.course = r.str32(128);
-    v.car = r.str32(256), v.page = r.str32(256), v.resume_set = r.str32(64), v.resume_page = r.str32(256);
+    v.car = r.str32(256), v.car_class = r.str32(128), v.page = r.str32(256), v.resume_set = r.str32(64), v.resume_page = r.str32(256);
     v.resume_focus = r.s32v();
     v.practice = boolean(r, "GLCH practice");
     v.phase = r.u8v();
@@ -478,6 +489,9 @@ LaunchMetadata parse_launch_metadata(ByteSpan bytes) {
     v.expert_catch_up = boolean(r, "GLCH expert catch up");
     v.expert_shuffle_grid = boolean(r, "GLCH expert shuffle grid");
     need(r.u16v() == 0, "GLCH reserved bytes nonzero");
+    v.field_opponents = read_strings(r, kMaxLaunchRows, "field opponents", 256);
+    v.field_colors = read_u32s(r, kMaxLaunchRows, "field colors");
+    v.run_odometer = r.u32v(), v.run_wear_bits = r.u32v(), v.run_oil_bits = r.u32v();
     v.champ_round = r.s32v(), v.champ_rounds = r.s32v();
     v.champ_last = boolean(r, "GLCH championship last");
     need(r.u8v() == 0 && r.u16v() == 0, "GLCH reserved bytes nonzero");
@@ -500,32 +514,46 @@ LaunchMetadata parse_launch_metadata(ByteSpan bytes) {
     v.shuffle_grid_seed = r.u32v();
     v.run_recorded = boolean(r, "GLCH run recorded");
     v.any_run_recorded = boolean(r, "GLCH any run recorded");
+    v.laps_ms = read_u32s(r, kMaxLaunchLaps, "laps");
+    v.lap_begin_step = r.u32v(), v.lap_steps = r.u32v(), v.best_lap_begin = r.u32v(), v.best_lap_end = r.u32v();
+    need(v.best_lap_begin <= v.best_lap_end, "GLCH best lap range is reversed");
+    v.clock_bits = r.u64v(), v.license_start_bits = r.u64v(), v.flying_go_bits = r.u64v(), v.trip_bits = r.u64v();
+    for (u64 bits : {v.clock_bits, v.license_start_bits, v.flying_go_bits, v.trip_bits})
+        need((bits >> 52 & 0x7FF) != 0x7FF, "GLCH run clock is not finite");
+    v.top_speed_bits = r.u32v(), v.hud_top_speed_bits = r.u32v();
+    for (u32 bits : {v.top_speed_bits, v.hud_top_speed_bits}) need((bits >> 23 & 0xFF) != 0xFF, "GLCH run speed is not finite");
+    v.opponent_trips_m = read_u32s(r, kMaxLaunchRows, "opponent trips");
     need(r.u16v() == 0 && r.u32v() == 0, "GLCH reserved tail nonzero");
     r.require_done("GLCH");
-    need(v.mode == "go_race" || v.mode == "go_free_run" || v.mode == "go_license", "unsupported GLCH launch mode");
-    // GLCH is career context. Self-contained launches (notably Quick-race license practice) omit it entirely.
-    need(v.practice == 0, "GLCH practice launch is outside the career schema");
-    need((v.mode != "go_free_run" || !v.course.empty()) && !v.resume_set.empty() && !v.resume_page.empty(),
-         "GLCH launch navigation facts are incomplete");
-    need(v.mode == "go_free_run" || (!v.race_code.empty() && !v.event.empty()), "GLCH event identity is incomplete");
+    const bool gt = v.mode == "go_race" || v.mode == "go_free_run" || v.mode == "go_license";
+    need(gt || v.mode == "go_machine_test" || v.mode == "single_race" || v.mode == "time_trial" || v.mode == "free_run",
+         "unsupported GLCH launch mode");
+    need(v.mode != "go_free_run" || !v.course.empty(), "GLCH free run without its course");
+    need((v.mode != "go_race" && v.mode != "go_license") || (!v.race_code.empty() && !v.event.empty()),
+         "GLCH event identity is incomplete");
+    // Quick race comes back to the main menu; every other launch to the menu page it came from, with its result.
+    need(v.practice != 0 || (!v.resume_set.empty() && !v.resume_page.empty()), "GLCH launch navigation facts are incomplete");
     need(v.opponent_paints.empty() || v.opponent_paints.size() == v.opponents.size(), "GLCH opponent paint count mismatch");
     need(v.opponent_skills.empty() || v.opponent_skills.size() == v.opponents.size(), "GLCH opponent skill count mismatch");
     need(!v.car_parts_present || v.car_settings_present, "GLCH garage car parts without settings");
     // GLCH v1 pins the current CarSettings field vector exactly (52 words). If CarSettings grows,
     // bump the GLCH chunk version rather than silently dropping launch facts.
     need(!v.car_settings_present || v.car_settings.size() == 52, "GLCH car settings field count mismatch");
-    need(v.base_save_existed != 0, "GLCH career launch without a deterministic base save");
+    need(v.practice != 0 || v.mode != "go_machine_test", "GLCH career machine test is not supported");
+    need(v.practice == 0 || v.base_save_existed == 0, "GLCH practice launch with a career");
+    need(v.practice != 0 || !gt || v.base_save_existed != 0, "GLCH career launch without a deterministic base save");
+    need(v.base_save_existed != 0 || v.career_delta_lines.empty(), "GLCH career delta without its base save");
     if (v.champ_round > 0) {
         need(v.champ_rounds >= v.champ_round && !v.opponents.empty(), "invalid GLCH championship round facts");
         need(v.champ_points.size() == v.opponents.size() + 1, "GLCH championship points count mismatch");
     } else {
         need(v.champ_rounds == 0 && !v.champ_last && v.champ_points.empty(), "GLCH championship facts without a round");
     }
-    const size_t field_rows = v.opponents.size() + 1;
+    const size_t field_rows = (v.field_opponents.empty() ? v.opponents.size() : v.field_opponents.size()) + 1;
     need(v.practice_best.empty() || v.practice_best.size() == field_rows, "GLCH practice best count mismatch");
     need(v.practice_entry_best.empty() || v.practice_entry_best.size() == field_rows, "GLCH practice entry best count mismatch");
     need(v.practice_grid.empty() || v.practice_grid.size() == field_rows, "GLCH practice grid count mismatch");
-    need(v.player_slot >= -1 && v.player_slot <= s32(v.opponents.size()), "GLCH player slot out of range");
+    need(v.player_slot >= -1 && v.player_slot < s32(field_rows), "GLCH player slot out of range");
     return v;
 }
 

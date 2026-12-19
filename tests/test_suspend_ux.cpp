@@ -1,4 +1,4 @@
-// C4 suspend UX support tests: mode eligibility mapping, non-technical failure mapping and the deterministic
+// Suspend support tests: mode eligibility mapping, non-technical failure mapping and the deterministic
 // structural mod manifest extracted from the benchmark.
 
 #include "test_framework.h"
@@ -19,57 +19,6 @@ using C = sim::exact::Conductor;
 namespace xs = sim::exact::suspend;
 
 namespace {
-
-Bytes probe_fixture_checkpoint(C conductor, bool with_license_launch = false) {
-    xs::Identity id;
-    id.created_unix_seconds = 1000;
-    id.tick_hz = 60;
-    xs::Context c;
-    c.checkpoint_tick = 1;
-    c.race_clock = 60;
-    c.steps_per_second = 60;
-    c.conductor = u8(conductor);
-    c.course_label = "course";
-    c.player_car_label = "car";
-    c.car_count = 1;
-    c.laps = -1;
-    c.checkpoint_hash = 42;
-    c.input_prefix_frame_count = 1;
-    c.snapshot_tick = 1;
-    c.creation_reason = 3;
-    c.generation = 1;
-    xs::ResumeMetadata rt;
-    rt.origin = 3;
-    Bytes grcp(256), gsnp(384);
-    std::vector<xs::WriteChunk> chunks = {
-        xs::WriteChunk{xs::tag("GTID"), 1, true, false, xs::encode_identity(id)},
-        xs::WriteChunk{xs::tag("GCTX"), 1, true, false, xs::encode_context(c)},
-        xs::WriteChunk{xs::tag("GRCP"), 1, true, true, grcp},
-        xs::WriteChunk{xs::tag("GSNP"), 1, true, true, gsnp},
-        xs::WriteChunk{xs::tag("GRTX"), 1, true, false, xs::encode_resume_metadata(rt)},
-    };
-    if (with_license_launch) {
-        xs::LaunchMetadata launch;
-        launch.mode = "go_license";
-        launch.race_code = "lic_b1";
-        launch.event = launch.race_code;
-        launch.course = "course";
-        launch.resume_set = "gt_mode";
-        launch.resume_page = "lc/lc_b";
-        launch.base_save_existed = 1;
-        launch.base_save_state_sha256.fill(0x11);
-        launch.capture_live_state_sha256.fill(0x22);
-        launch.career_delta_lines = {"S day 1"};
-        chunks.push_back(xs::WriteChunk{xs::tag("GLCH"), 1, true, false, xs::encode_launch_metadata(launch)});
-    }
-    return xs::write_container(chunks);
-}
-
-void write_probe_fixture(const std::string& user_dir, const Bytes& checkpoint) {
-    const race::suspend::SlotPaths paths = race::suspend::suspend_slot_paths(user_dir);
-    CHECK(host_make_dir(paths.dir));
-    CHECK(write_host_file(paths.main, checkpoint));
-}
 
 } // namespace
 
@@ -145,33 +94,34 @@ TEST(suspend_ux_real_r34_display_text_disc) {
     CHECK(parsed.player_car_display_label == display);
 }
 
-TEST(suspend_ux_probe_hint_policy) {
-    using suspend_ux::probe_suspend_card;
+TEST(suspend_ux_run_text) {
+    xsusp::SuspendedRun run;
+    xsusp::CheckpointProbe& p = run.probe;
+    p.context.emplace(), p.identity.emplace(), p.resume.emplace(), p.launch.emplace();
+    p.context->course_label = "trialmt", p.context->player_car_label = "r34";
+    p.launch->mode = "go_race";
+    p.resume->race_elapsed_ms = 125900;
+    suspend_ux::RunText t = suspend_ux::run_text(run);
+    CHECK(t.title == "GT Mode race: trialmt" && t.car == "r34"); // (no names kept: the labels)
+    CHECK(t.detail.rfind("2:05 in. Suspended ", 0) == 0);
+    p.resume->course_display_label = "Trial Mountain";
+    p.launch->phase = 1;
+    run.kind = xsusp::SaveKind::Background;
+    t = suspend_ux::run_text(run);
+    CHECK(t.title == "Free practice: Trial Mountain");
+    CHECK(t.detail.find("background") != std::string::npos);
+    CHECK(suspend_ux::elapsed_text(3725000) == "1:02:05" && suspend_ux::elapsed_text(0) == "0:00");
+}
 
-    // A supported old-style self-contained checkpoint advertises a slot without any launch shell.
-    {
-        const std::string dir = test::temp_dir("suspend_probe_single").string();
-        write_probe_fixture(dir, probe_fixture_checkpoint(C::SinglePlayer));
-        const std::optional<suspend_ux::CheckpointCard> card = probe_suspend_card(dir);
-        CHECK(card.has_value());
-        CHECK(card && !card->backup && !card->launch_shell);
-        CHECK(card && card->context.course_label == "course");
-    }
-    // An unsupported exact conductor is hidden even when the rest of the metadata parses.
-    {
-        const std::string dir = test::temp_dir("suspend_probe_unsupported").string();
-        write_probe_fixture(dir, probe_fixture_checkpoint(C::Battle2P));
-        CHECK(!probe_suspend_card(dir).has_value());
-    }
-    // GLCH is authoritative where it exists: the launch mode rather than the exact conductor decides
-    // the user-visible shell classification.
-    {
-        const std::string dir = test::temp_dir("suspend_probe_launch").string();
-        write_probe_fixture(dir, probe_fixture_checkpoint(C::Battle2P, true));
-        const std::optional<suspend_ux::CheckpointCard> card = probe_suspend_card(dir);
-        CHECK(card.has_value());
-        CHECK(card && card->launch_shell);
-    }
+TEST(suspend_ux_launch_fits_conductor) {
+    using xsusp::launch_fits_conductor;
+    CHECK(launch_fits_conductor("go_race", C::SinglePlayer) && launch_fits_conductor("go_race", C::FreePractice));
+    CHECK(launch_fits_conductor("single_race", C::SinglePlayer) && !launch_fits_conductor("single_race", C::FreePractice));
+    CHECK(launch_fits_conductor("time_trial", C::TimeTrial) && launch_fits_conductor("free_run", C::FreeRun));
+    CHECK(launch_fits_conductor("go_free_run", C::FreeRun) && launch_fits_conductor("go_license", C::License));
+    CHECK(launch_fits_conductor("go_machine_test", C::MachineTest));
+    CHECK(!launch_fits_conductor("go_race", C::License) && !launch_fits_conductor("free_run", C::TimeTrial));
+    CHECK(!launch_fits_conductor("go_preview", C::SinglePlayer) && !launch_fits_conductor("single_race", C::Battle2P));
 }
 
 TEST(suspend_ux_manual_capture_exit_policy) {

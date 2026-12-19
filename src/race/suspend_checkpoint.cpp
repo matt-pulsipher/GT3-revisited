@@ -238,10 +238,10 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     for (const auto& chunk : box.chunks) {
         const bool known = chunk.type == ex::suspend::tag("GTID") || chunk.type == ex::suspend::tag("GCTX") ||
                            chunk.type == ex::suspend::tag("GRCP") || chunk.type == ex::suspend::tag("GSNP") ||
-                           chunk.type == ex::suspend::tag("GRTX") || chunk.type == ex::suspend::tag("GLCH") || chunk.type == ex::suspend::tag("GTHU") ||
+                           chunk.type == ex::suspend::tag("GRTX") || chunk.type == ex::suspend::tag("GLCH") ||
                            chunk.type == ex::suspend::tag("GPNT");
         if (chunk.mandatory) need(known, "unknown mandatory checkpoint chunk");
-        if (known && chunk.type != ex::suspend::tag("GTHU")) need(chunk.version == 1, "unsupported checkpoint chunk schema");
+        if (known) need(chunk.version == 1, "unsupported checkpoint chunk schema");
     }
     const auto& gtid = one(box,ex::suspend::tag("GTID"));
     const auto& gctx = one(box,ex::suspend::tag("GCTX"));
@@ -287,10 +287,13 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     if (out.launch) {
         need((out.launch->phase == 1) == (out.record.kind == sim::exact::Conductor::FreePractice),
              "GLCH free-practice phase disagrees with exact conductor");
-        need(out.launch->course == out.context.course_label || out.launch->course.empty(), "GLCH/GCTX course disagreement");
+        // Facts GT Mode's requests name as the race does (the arcade's are the menus' own ids, a challenge's "tt01" or a car
+        // page's entry: there the race itself decides).
+        const bool gt = out.launch->mode.rfind("go_", 0) == 0;
+        need(!gt || out.launch->course == out.context.course_label || out.launch->course.empty(), "GLCH/GCTX course disagreement");
         // Event facts are exact duplicates for event-bound career launches. GT free run is course-bound:
         // its menu request carries a race-code shell even though the exact race has no event record.
-        if (out.launch->mode != "go_free_run") {
+        if (gt && out.launch->mode != "go_free_run") {
             need(out.launch->event == out.context.event_label || out.launch->event.empty(), "GLCH/GCTX event disagreement");
             need(out.launch->race_code == out.context.event_label || out.launch->race_code.empty(), "GLCH/GCTX race-code disagreement");
         }
@@ -310,7 +313,10 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
             std::sort(canonical.begin(), canonical.end());
             need(launch_opponents == canonical, "GLCH/GRCP opponent-set disagreement");
         }
-        need(out.launch->car == out.context.player_car_label || out.launch->car.empty(), "GLCH/GCTX player-car disagreement");
+        if (gt && !out.launch->car.empty()) { // (a license test's request names the test's own car: its base car here)
+            const std::string base = exact_base_car(*env.db, out.launch->car);
+            need((base.empty() ? out.launch->car : base) == out.context.player_car_label, "GLCH/GCTX player-car disagreement");
+        }
         need(out.launch->laps == 0 || out.launch->laps == out.context.laps, "GLCH/GCTX laps disagreement");
     }
     need(out.context.feature_flags == out.snapshot.feature_flags, "GCTX/GSNP feature disagreement");

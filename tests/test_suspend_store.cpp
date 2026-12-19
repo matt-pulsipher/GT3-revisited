@@ -1,4 +1,4 @@
-// C3 suspend file lifecycle tests: replacement, backup recovery, quarantine, generation handling and injected failures.
+// Suspend file lifecycle tests: replacement, backup recovery, quarantine, generation handling and injected failures.
 // These use synthetic checkpoint envelopes only; exact-state validation remains covered by the disc-backed suspend tests.
 
 #include "test_framework.h"
@@ -86,7 +86,7 @@ std::vector<std::string> names_in(const std::string& dir, const std::string& pre
 }
 
 SlotPaths test_paths(const char* name) {
-    return race::suspend::suspend_slot_paths(test::temp_dir(name).string());
+    return race::suspend::slot_paths((test::temp_dir(name) / "suspend").string(), "race.gt3suspend");
 }
 
 void put_pair(const SlotPaths& paths, const Bytes& main, const Bytes& backup) {
@@ -113,6 +113,25 @@ FileOps ops_with_copy_failure(const std::string& backup, bool partial) {
 }
 
 } // namespace
+
+TEST(suspend_store_remove_empties_the_slot) {
+    const SlotPaths paths = test_paths("suspend_store_remove");
+    CheckpointStore store(paths);
+    CHECK(store.remove()); // nothing there: nothing to do
+    put_pair(paths, fixture_checkpoint(2), fixture_checkpoint(1));
+    put_bytes(paths.temp, fixture_checkpoint(3));
+    CHECK(store.remove());
+    CHECK(names_in(paths.dir).empty() && !store.read() && store.next_generation() == 1u);
+
+    // A file that cannot be removed is reported, and the older checkpoint is never the one left behind.
+    put_pair(paths, fixture_checkpoint(2), fixture_checkpoint(1));
+    FileOps ops = race::suspend::host_file_ops();
+    auto real_remove = ops.remove_file;
+    ops.remove_file = [&](const std::string& p) { return p != paths.main && real_remove(p); };
+    std::string error;
+    CHECK(!CheckpointStore(paths, ops).remove(&error) && !error.empty());
+    CHECK(!host_path_exists(paths.backup) && store.scan().main.context->generation == 2);
+}
 
 TEST(suspend_store_layout_success_generations_and_rotation) {
     const SlotPaths paths = test_paths("suspend_store_success");

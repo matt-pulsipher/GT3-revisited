@@ -1,7 +1,6 @@
 #pragma once
 
-// The self-contained race shapes exposed by the first manual suspend/resume UX. The pure mapping lives in the race layer
-// so pause-menu capture, hub resume validation and tests cannot drift apart.
+// The kinds of race that can be suspended, shared by the pause menu, the resume's checks and the tests.
 
 #include "sim/exact/race_inputs.h"
 
@@ -16,6 +15,8 @@ UiKind ui_kind_for_conductor(sim::exact::Conductor kind);
 bool supported_ui_kind(UiKind kind);
 const char* ui_kind_launch_mode(UiKind kind);
 const char* ui_kind_name(UiKind kind);
+// Whether a race of this kind can come from that launch (GT Mode's races start with their free practice).
+bool launch_fits_conductor(const std::string& launch_mode, sim::exact::Conductor kind);
 
 enum class RestoreErrorCategory {
     NotCheckpoint,

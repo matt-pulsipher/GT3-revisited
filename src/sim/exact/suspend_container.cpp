@@ -38,8 +38,6 @@ bool ascii_tag(ChunkTag t) {
     return true;
 }
 
-bool large_chunk(ChunkTag t) { return t == tag("GRCP") || t == tag("GSNP"); }
-
 void require(bool ok, const char* message) {
     if (!ok) throw FormatError(message);
 }
@@ -65,7 +63,8 @@ const ReadChunk& Container::require(ChunkTag type) const {
     throw FormatError("missing suspend chunk " + tag_string(type));
 }
 
-Bytes write_container(std::span<const WriteChunk> chunks, int compression_level, Compression compression) {
+Bytes write_container(std::span<const WriteChunk> chunks, int compression_level, Compression compression,
+                      const ContainerFormat& format) {
     require(!chunks.empty(), "suspend container needs chunks");
     require(chunks.size() <= kMaxChunks, "too many suspend chunks");
     require(compression == Compression::Zlib || compression == Compression::Zstd, "suspend chunks need a compression codec");
@@ -79,7 +78,7 @@ Bytes write_container(std::span<const WriteChunk> chunks, int compression_level,
     u64 total = header_bytes + kTrailerBytes;
     for (const WriteChunk& c : chunks) {
         require(ascii_tag(c.type), "non-ASCII suspend chunk tag");
-        require(c.decoded.size() <= (large_chunk(c.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
+        require(c.decoded.size() <= (format.large(c.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
                 "suspend chunk decoded payload too large");
         Bytes stored;
         if (!c.compress) stored = c.decoded;
@@ -114,11 +113,11 @@ Bytes write_container(std::span<const WriteChunk> chunks, int compression_level,
         offset += stored.size();
     }
     put64(out, total);
-    out.insert(out.end(), {'G', 'T', '3', 'S', 'E', 'N', 'D', '1'});
+    out.insert(out.end(), format.end_magic.begin(), format.end_magic.end());
     require(out.size() == total, "suspend container size mismatch");
 
     // Header after all sizes are known. The first 36 bytes include the directory CRC but not the header CRC itself.
-    std::memcpy(out.data(), "GT3SUSP1", 8);
+    std::memcpy(out.data(), format.magic.data(), 8);
     wr32(out, 8, kContainerVersion);
     wr32(out, 12, u32(header_bytes));
     wr64(out, 16, total);
@@ -130,10 +129,10 @@ Bytes write_container(std::span<const WriteChunk> chunks, int compression_level,
     return out;
 }
 
-std::vector<DirectoryEntry> parse_container_directory(ByteSpan file) {
+std::vector<DirectoryEntry> parse_container_directory(ByteSpan file, const ContainerFormat& format) {
     require(file.size() >= kHeaderFixedBytes + kTrailerBytes, "suspend file too short");
     require(file.size() <= kMaxContainerBytes, "suspend file too large");
-    require(std::memcmp(file.data(), "GT3SUSP1", 8) == 0, "bad suspend magic");
+    require(std::memcmp(file.data(), format.magic.data(), 8) == 0, "bad suspend magic");
     require(get32(file, 8) == kContainerVersion, "unsupported suspend container version");
     const u32 header_bytes = get32(file, 12);
     const u64 total_bytes = get64(file, 16);
@@ -168,7 +167,7 @@ std::vector<DirectoryEntry> parse_container_directory(ByteSpan file) {
         require((flags & ~1u) == 0, "unknown suspend chunk flags");
         require(get32(directory, e + 12) == 0 && get32(directory, e + 44) == 0, "suspend reserved directory field nonzero");
         require(compression != 0 || x.stored_bytes == x.decoded_bytes, "uncompressed suspend chunk length mismatch");
-        require(x.decoded_bytes <= (large_chunk(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
+        require(x.decoded_bytes <= (format.large(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
                 "suspend decoded chunk too large");
         require(x.payload_offset >= header_bytes, "suspend chunk overlaps header");
         require(x.stored_bytes <= total_bytes, "suspend chunk length wraps");
@@ -191,13 +190,13 @@ std::vector<DirectoryEntry> parse_container_directory(ByteSpan file) {
 
     const u64 trailer_at = total_bytes - kTrailerBytes;
     require(get64(file, size_t(trailer_at)) == total_bytes, "bad suspend trailer size");
-    require(std::memcmp(file.data() + trailer_at + 8, "GT3SEND1", 8) == 0, "bad suspend trailer magic");
+    require(std::memcmp(file.data() + trailer_at + 8, format.end_magic.data(), 8) == 0, "bad suspend trailer magic");
     return entries;
 }
 
-Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& x) {
+Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& x, const ContainerFormat& format) {
     require(ascii_tag(x.type), "non-ASCII suspend chunk tag");
-    require(x.decoded_bytes <= (large_chunk(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
+    require(x.decoded_bytes <= (format.large(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
             "suspend decoded chunk too large");
     require(x.compressed || x.stored_bytes == x.decoded_bytes, "uncompressed suspend chunk length mismatch");
     require(x.payload_offset <= file.size(), "suspend chunk outside file");
@@ -213,8 +212,8 @@ Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& x) {
     return decoded;
 }
 
-Container parse_container(ByteSpan file) {
-    const std::vector<DirectoryEntry> entries = parse_container_directory(file);
+Container parse_container(ByteSpan file, const ContainerFormat& format) {
+    const std::vector<DirectoryEntry> entries = parse_container_directory(file, format);
     Container out;
     out.chunks.reserve(entries.size());
     for (const DirectoryEntry& x : entries) {
@@ -227,7 +226,7 @@ Container parse_container(ByteSpan file) {
         c.payload_offset = x.payload_offset;
         c.stored_bytes = x.stored_bytes;
         c.crc = x.crc;
-        c.payload = decode_container_chunk(file, x);
+        c.payload = decode_container_chunk(file, x, format);
         out.chunks.push_back(std::move(c));
     }
     return out;

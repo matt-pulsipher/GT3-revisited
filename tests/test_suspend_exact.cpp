@@ -1,4 +1,4 @@
-// PR1 exact suspend/resume proof: a checkpoint restores the same detached exact state as canonical input-prefix
+// The exact suspend/resume proof: a checkpoint restores the same detached exact state as canonical input-prefix
 // reconstruction, then continues bit-for-bit under identical post-checkpoint inputs. Disc-backed (GT3R_DISC).
 
 #include "test_framework.h"
@@ -34,7 +34,7 @@ data::CarDatabase* database() {
     static bool tried = false, ok = false;
     if (!tried) {
         tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
+        if (Disc* d = test::any_region_disc()) ok = db.load(d->volume());
     }
     return ok ? &db : nullptr;
 }
@@ -44,7 +44,7 @@ std::shared_ptr<const ex::ProgramData> program() {
     static bool tried = false;
     if (!tried) {
         tried = true;
-        if (Disc* disc = test::test_disc())
+        if (Disc* disc = test::any_region_disc())
             if (std::optional<Bytes> core = disc->volume().read_program())
                 d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
     }
@@ -52,8 +52,8 @@ std::shared_ptr<const ex::ProgramData> program() {
 }
 
 std::optional<Bytes> course_file(const std::string& label) {
-    Disc* d = test::test_disc();
-    const Volume::Entry* e = d ? d->volume().find("courses/US/" + label) : nullptr;
+    Disc* d = test::any_region_disc();
+    const Volume::Entry* e = d ? d->volume().find(test::course_dir(d) + label) : nullptr;
     if (!e) return std::nullopt;
     return d->volume().read(*e);
 }
@@ -150,7 +150,7 @@ DirectFixture machine_test_fixture(data::CarDatabase* use_db = nullptr) {
 
 DirectFixture electric_machine_fixture() {
     auto db = std::make_shared<data::CarDatabase>();
-    CHECK(db->load(test::test_disc()->volume()));
+    CHECK(db->load(test::any_region_disc()->volume()));
     static constexpr std::string_view kElectric = R"(
 [car]
 label = test_ev
@@ -758,7 +758,7 @@ struct LiveMachineCheckpoint {
 
 LiveMachineCheckpoint live_machine_checkpoint(u32 ticks, bool canonical_hit = false) {
     LiveMachineCheckpoint out;
-    out.live = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    out.live = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     out.fx = machine_test_fixture();
     if (!out.live.field || !out.fx.course) return out;
     out.input.controller_kind = 2;
@@ -865,7 +865,7 @@ TEST(suspend_exact_paint_chunk_optional_and_strict) {
     if (run.checkpoint.empty()) return;
     race::suspend::Environment env = environment(run.fx, run.record);
 
-    // The C4 shape, without GPNT, remains valid and simply has no paint metadata.
+    // A checkpoint without GPNT remains valid and simply has no paint metadata.
     race::suspend::RestoredCheckpoint old = race::suspend::restore_checkpoint(run.checkpoint, env);
     CHECK(old.race != nullptr && !old.paint);
     CHECK(race::suspend::probe_checkpoint_bytes(run.checkpoint).state == race::suspend::CheckpointFileState::StructurallyValid);
@@ -1456,7 +1456,7 @@ TEST(suspend_exact_free_run_recorders_ghost_forward) {
 
 TEST(suspend_live_machine_test_capture_restore_continue) {
     if (!database() || !program()) SKIP("needs GT3R_DISC");
-    test::StraightRun live = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun live = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     CHECK(live.field != nullptr);
     if (!live.field) return;
     DirectFixture fx = machine_test_fixture();
@@ -1491,7 +1491,7 @@ TEST(suspend_live_machine_test_capture_restore_continue) {
 
     race::suspend::Environment env = environment(fx, *prefix);
     race::suspend::RestoredCheckpoint restored = race::suspend::restore_checkpoint(checkpoint, env);
-    test::StraightRun resumed = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun resumed = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     CHECK(resumed.field != nullptr);
     if (!resumed.field) return;
     std::string err;
@@ -1521,8 +1521,8 @@ TEST(suspend_live_machine_test_capture_restore_continue) {
 
 TEST(suspend_live_pedal_style_in_step_boundary) {
     if (!database() || !program()) SKIP("needs GT3R_DISC");
-    test::StraightRun live = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
-    test::StraightRun control = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun live = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun control = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     CHECK(live.field != nullptr && control.field != nullptr);
     if (!live.field || !control.field) return;
     PadState pad;
@@ -1552,7 +1552,7 @@ TEST(suspend_live_pedal_style_in_step_boundary) {
     const Bytes checkpoint = race::suspend::write_checkpoint(*race::exact_race_of(*live.field), *prefix, meta);
     race::suspend::Environment env = environment(fx, *prefix);
     race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(checkpoint, env);
-    test::StraightRun resumed = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun resumed = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     std::string err;
     CHECK(race::exact_install_suspended_race(*resumed.field, std::move(box.race), box.record,
                                              box.context.player_entry_index, &err));
@@ -1588,7 +1588,7 @@ TEST(suspend_live_drive_on_success_ordering) {
         hashes.push_back(ex::race_hash(*race::exact_race_of(*c.live.field)));
     }
     race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(c.checkpoint, c.env);
-    test::StraightRun resumed = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun resumed = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     std::string err;
     CHECK(race::exact_install_suspended_race(*resumed.field, std::move(box.race), box.record,
                                              box.context.player_entry_index, &err));
@@ -1610,7 +1610,7 @@ TEST(suspend_live_drive_on_success_ordering) {
 
 TEST(suspend_live_drive_on_failure_not_recorded) {
     if (!database() || !program()) SKIP("needs GT3R_DISC");
-    test::StraightRun run = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun run = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     run.step(sim::ControlInputs{}); // frames > 0: exercise the deferred probe path rather than immediate application
     const ex::ExactRace* race = race::exact_race_of(*run.field);
     CHECK(race != nullptr);
@@ -1632,12 +1632,12 @@ TEST(suspend_live_drive_on_failure_not_recorded) {
 
 TEST(suspend_live_capture_guards) {
     if (!database() || !program()) SKIP("needs GT3R_DISC");
-    test::StraightRun fresh = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun fresh = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     CHECK(fresh.field != nullptr);
     if (!fresh.field) return;
     CHECK(!race::exact_suspendable(*fresh.field)); // no completed frame
 
-    test::StraightRun closed = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun closed = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     sim::ControlInputs in;
     in.controller_kind = 2, in.throttle = 1.0f, in.automatic = true;
     closed.step(in);
@@ -1731,8 +1731,8 @@ TEST(suspend_live_install_validation_atomicity) {
     race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(c.checkpoint, c.env);
 
     auto fresh_pair = [] {
-        return std::pair{test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99"),
-                         test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99")};
+        return std::pair{test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99"),
+                         test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99")};
     };
     // The unmutated install is the positive control for every refusal below.
     {
@@ -1838,7 +1838,7 @@ TEST(suspend_live_repeated_restore_chain) {
     if (!first.live.field || first.checkpoint.empty()) return;
 
     race::suspend::RestoredCheckpoint box1 = race::suspend::restore_checkpoint(first.checkpoint, first.env);
-    test::StraightRun resumed1 = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun resumed1 = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     std::string err;
     CHECK(race::exact_install_suspended_race(*resumed1.field, std::move(box1.race), box1.record,
                                              box1.context.player_entry_index, &err));
@@ -1857,7 +1857,7 @@ TEST(suspend_live_repeated_restore_chain) {
     const Bytes checkpoint2 = race::suspend::write_checkpoint(*race::exact_race_of(*resumed1.field), *prefix2, meta2);
     race::suspend::Environment env2 = environment(first.fx, *prefix2);
     race::suspend::RestoredCheckpoint box2 = race::suspend::restore_checkpoint(checkpoint2, env2);
-    test::StraightRun resumed2 = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun resumed2 = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     CHECK(race::exact_install_suspended_race(*resumed2.field, std::move(box2.race), box2.record,
                                              box2.context.player_entry_index, &err));
 
@@ -1882,7 +1882,7 @@ TEST(suspend_live_countdown_boundary_shell) {
     if (!c.live.field || c.checkpoint.empty()) return;
     CHECK(race::exact_race_of(*c.live.field)->start_count() > 0);
     race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(c.checkpoint, c.env);
-    test::StraightRun resumed = test::straight_run(*test::test_disc(), *database(), "r34_gtr_v_99");
+    test::StraightRun resumed = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     std::string err;
     CHECK(race::exact_install_suspended_race(*resumed.field, std::move(box.race), box.record,
                                              box.context.player_entry_index, &err));
@@ -1905,7 +1905,7 @@ TEST(suspend_live_single_race_production_shape) {
     std::optional<Bytes> file = course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return;
-    Vfs vfs(&test::test_disc()->volume());
+    Vfs vfs(&test::any_region_disc()->volume());
     std::unique_ptr<race::RaceTrack> track = race::make_track(vfs, *file, ev->course);
     race::FieldConfig cfg;
     cfg.event = "Gsunday_e_0001";
@@ -1998,7 +1998,7 @@ TEST(suspend_live_free_run_recorders_shell_handoff) {
     std::optional<Bytes> file = ev ? course_file(ev->course) : std::nullopt;
     CHECK(file.has_value());
     if (!file) return;
-    Vfs vfs(&test::test_disc()->volume());
+    Vfs vfs(&test::any_region_disc()->volume());
     std::unique_ptr<race::RaceTrack> track = race::make_track(vfs, *file, ev->course);
     race::FieldConfig cfg;
     cfg.event = "AT040001";
@@ -2229,7 +2229,7 @@ TEST(suspend_exact_measurement) {
                     frames, rec.size(), deflate_zlib(rec, 6).size(), box.size());
     }
 
-    // Codec gate evidence (C6): one-shot compression of the canonical GRCP payload. Decode is the
+    // The codecs compared: one-shot compression of the canonical GRCP payload. Decode is the
     // exact-size bounded container operation; writer determinism is checked by repeating one encode.
     std::printf("  SUSPEND_CODEC workload frames codec level compressed encode_ms decode_ms deterministic\n");
     auto codec_case = [&](const char* workload, const DirectFixture& fx, u32 frames) {

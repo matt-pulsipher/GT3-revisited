@@ -34,9 +34,7 @@
 #include "app/screen_movies.h"
 #include "app/screen_registry.h"
 #include "base/log.h"
-#include "base/file.h"
-#include "race/suspend_store.h"
-#include "app/suspend_ux.h"
+#include "race/suspend_saves.h"
 #include "race/course_ahead.h"
 #include "menu/flow/game_flow.h"
 #include "menu/flow/gt_mode_hooks.h"
@@ -116,7 +114,7 @@ class Gt3MenuScreen : public Screen {
 public:
     // `language_page`: PAL's first start, the language page (menu/language.mbl); the choice
     // goes to the config and the game starts (opening movie, title menu).
-    explicit Gt3MenuScreen(bool language_page = false, std::optional<SuspendedMenuArm> arm = std::nullopt)
+    explicit Gt3MenuScreen(bool language_page = false, std::optional<GameRequest> arm = std::nullopt)
         : language_page_(language_page), arm_(std::move(arm)) {}
 
     ~Gt3MenuScreen() override {
@@ -277,7 +275,7 @@ public:
         // Our main menu (settings, mods, online, ...), in the bar beside the title menu.
         gt3r_button_ = {};
         if (on_title()) {
-            refresh_resume_hint();
+            refresh_resume_hint(app);
             const UiRect b = gt3r_button_ = gt3r_menu_button(app);
             auto draw = [&](float dx, float dy) {
                 const UiRect d{b.x + dx, b.y + dy, b.w, b.h};
@@ -288,10 +286,10 @@ public:
             // Left of the game area (4:3 on a wider window): drawn across the whole window.
             if (b.x < 0) app.touch().draw_whole_window(ui, draw);
             else draw(0, 0);
-            if (!resume_hint_.empty()) {
+            if (resume_hint_) {
                 const float x = b.x < 0 ? 8 : b.x;
                 const float y = std::max(8.0f, b.y - 16.0f);
-                ui.text(x, y, resume_hint_, colors::kDim);
+                ui.text(x, y, "Suspended race: {Select}", colors::kDim);
             }
         }
         // Developer overlay (language, page name, flow log lines): `[gt3menu] debug = on`
@@ -360,23 +358,18 @@ private:
         return true;
     }
 
-    // Non-interactive title discovery hint: the checkpoint directory is probed only when a slot's
-    // existence/mtime changes, never by restoring the race. Corrupt or unsupported candidates stay hidden.
-    void refresh_resume_hint() {
+    // The title's note that a race is suspended. Looked for once a second, and the files are only read when they changed.
+    void refresh_resume_hint(App& app) {
         if (--hint_cooldown_ > 0) return;
         hint_cooldown_ = 60;
-        const race::suspend::SlotPaths paths = race::suspend::suspend_slot_paths(game::user_data_dir());
-        const bool em = host_path_exists(paths.main), eb = host_path_exists(paths.backup);
-        const s64 mm = host_file_mtime(paths.main).value_or(0), mb = host_file_mtime(paths.backup).value_or(0);
-        if (hint_scanned_ && em == hint_main_exists_ && eb == hint_backup_exists_ && mm == hint_main_mtime_ && mb == hint_backup_mtime_) return;
-        hint_scanned_ = true, hint_main_exists_ = em, hint_backup_exists_ = eb, hint_main_mtime_ = mm, hint_backup_mtime_ = mb;
-        resume_hint_.clear();
-        if (!suspend_ux::probe_suspend_card(game::user_data_dir())) return;
-        resume_hint_ = "Suspended race — SELECT for Home";
+        const race::suspend::SuspendSaves saves(game::user_data_dir(), app.vfs()->disc_key());
+        std::string stamp = saves.stamp();
+        if (stamp == hint_stamp_) return;
+        hint_stamp_ = std::move(stamp);
+        resume_hint_ = !saves.runs().empty();
     }
-    std::string resume_hint_;
-    bool hint_scanned_ = false, hint_main_exists_ = false, hint_backup_exists_ = false;
-    s64 hint_main_mtime_ = 0, hint_backup_mtime_ = 0;
+    bool resume_hint_ = false;
+    std::string hint_stamp_;
     int hint_cooldown_ = 0;
 
     std::string menu_music_; // the menu's current BGM sequence ("" = none)
@@ -463,8 +456,8 @@ private:
             if (language_page_) flow_->start("language", app.vfs()->region().language_page());
             else flow_->start();
             if (arm_) {
-                game::restore_suspended_race_request(arm_->request);
-                flow_->arm_suspended_game(arm_->set, arm_->page, arm_->focus);
+                game::restore_suspended_race_request(*arm_);
+                flow_->arm_suspended_game(*arm_);
                 in_game_ = true;
             }
         } catch (const std::exception& e) {
@@ -794,7 +787,7 @@ private:
     std::string lang_ = "US";
     std::vector<std::string> languages_;
     bool language_page_ = false;
-    std::optional<SuspendedMenuArm> arm_;
+    std::optional<GameRequest> arm_;
     UiRect gt3r_button_; // as last drawn (none off the title)
     std::string error_;
     bool init_tried_ = false;
@@ -802,8 +795,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<Screen> make_suspended_gt3menu_screen(SuspendedMenuArm arm) {
-    return std::make_unique<Gt3MenuScreen>(false, std::move(arm));
+std::unique_ptr<Screen> make_suspended_gt3menu_screen(const menu::flow::GameRequest& request) {
+    return std::make_unique<Gt3MenuScreen>(false, request);
 }
 
 GT3R_REGISTER_SCREEN(gt3menu, "gt3menu", "Game menus (interactive)",

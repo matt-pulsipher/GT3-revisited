@@ -6,6 +6,8 @@
 #include "game/gt_save.h"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <sstream>
@@ -181,9 +183,14 @@ std::string differing_record_keys(const std::string& a_text, const std::string& 
 
 } // namespace
 
+bool career_launch(const menu::flow::GameRequest& r) {
+    if (r.practice) return false;
+    return r.mode.rfind("go_", 0) == 0 || r.garage_car >= 0;
+}
+
 xs::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r, const ShellState& shell) {
     xs::LaunchMetadata v;
-    v.mode = r.mode, v.race_code = r.race_code, v.event = r.event, v.course = r.course, v.car = r.car, v.page = r.page;
+    v.mode = r.mode, v.race_code = r.race_code, v.event = r.event, v.course = r.course, v.car = r.car, v.car_class = r.car_class, v.page = r.page;
     v.practice = r.practice ? 1 : 0;
     v.phase = shell.pre_race_free_practice ? 1 : 0;
     v.resume_set = r.menu_return_set, v.resume_page = r.menu_return_page, v.resume_focus = r.menu_return_focus;
@@ -215,13 +222,43 @@ xs::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r
     v.license_best_time_bits = double_bits(shell.license_best_time);
     if (shell.shuffle_grid_seed) v.shuffle_grid_seed_valid = 1, v.shuffle_grid_seed = *shell.shuffle_grid_seed;
     v.run_recorded = shell.run_recorded, v.any_run_recorded = shell.any_run_recorded;
+    v.field_opponents = shell.field_opponents, v.field_colors = shell.field_colors;
+    v.run_odometer = shell.run_condition.odometer;
+    v.run_wear_bits = float_bits(shell.run_condition.wear_m), v.run_oil_bits = float_bits(shell.run_condition.oil_m);
+    for (double t : shell.lap_times) v.laps_ms.push_back(u32(std::llround(std::max(0.0, t) * 1000.0)));
+    v.lap_begin_step = shell.lap_begin_step, v.lap_steps = shell.lap_steps;
+    v.best_lap_begin = shell.best_lap_begin, v.best_lap_end = shell.best_lap_end;
+    v.clock_bits = double_bits(shell.clock), v.license_start_bits = double_bits(shell.license_start);
+    v.flying_go_bits = double_bits(shell.flying_go), v.trip_bits = double_bits(shell.trip_m);
+    v.top_speed_bits = float_bits(shell.top_speed_kmh), v.hud_top_speed_bits = float_bits(shell.hud_top_kmh);
+    for (double m : shell.opponent_trips_m) v.opponent_trips_m.push_back(u32(std::clamp(m, 0.0, 4.0e9)));
     return v;
+}
+
+ShellState shell_from_launch_metadata(const xs::LaunchMetadata& v) {
+    ShellState s;
+    s.pre_race_free_practice = v.phase == 1;
+    s.practice_best = v.practice_best, s.practice_entry_best = v.practice_entry_best, s.practice_grid = v.practice_grid;
+    s.license_best_valid = v.license_best_valid != 0, s.license_best_medal = v.license_best_medal;
+    std::memcpy(&s.license_best_time, &v.license_best_time_bits, sizeof s.license_best_time);
+    if (v.shuffle_grid_seed_valid) s.shuffle_grid_seed = v.shuffle_grid_seed;
+    s.run_recorded = v.run_recorded != 0, s.any_run_recorded = v.any_run_recorded != 0;
+    s.field_opponents = v.field_opponents, s.field_colors = v.field_colors;
+    s.run_condition = {v.run_odometer, bits_float(v.run_wear_bits), bits_float(v.run_oil_bits)};
+    for (u32 ms : v.laps_ms) s.lap_times.push_back(double(ms) / 1000.0);
+    s.lap_begin_step = v.lap_begin_step, s.lap_steps = v.lap_steps;
+    s.best_lap_begin = v.best_lap_begin, s.best_lap_end = v.best_lap_end;
+    s.clock = std::bit_cast<double>(v.clock_bits), s.license_start = std::bit_cast<double>(v.license_start_bits);
+    s.flying_go = std::bit_cast<double>(v.flying_go_bits), s.trip_m = std::bit_cast<double>(v.trip_bits);
+    s.top_speed_kmh = bits_float(v.top_speed_bits), s.hud_top_kmh = bits_float(v.hud_top_speed_bits);
+    s.opponent_trips_m.assign(v.opponent_trips_m.begin(), v.opponent_trips_m.end());
+    return s;
 }
 
 menu::flow::GameRequest request_from_launch_metadata(const xs::LaunchMetadata& v) {
     menu::flow::GameRequest r;
     r.kind = menu::flow::GameRequest::Kind::StartRace;
-    r.mode = v.mode, r.race_code = v.race_code, r.event = v.event, r.course = v.course, r.car = v.car, r.page = v.page;
+    r.mode = v.mode, r.race_code = v.race_code, r.event = v.event, r.course = v.course, r.car = v.car, r.car_class = v.car_class, r.page = v.page;
     r.practice = v.practice != 0;
     r.menu_return_set = v.resume_set, r.menu_return_page = v.resume_page, r.menu_return_focus = v.resume_focus;
     r.difficulty = v.difficulty, r.time_limit_s = v.time_limit_s, r.transmission = v.transmission;

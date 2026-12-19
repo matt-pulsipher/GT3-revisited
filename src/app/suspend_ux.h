@@ -1,11 +1,11 @@
 #pragma once
 
-// Application glue for the first manual suspend/resume UX: production identity assembly and small presentation helpers.
+// The app's side of suspend and resume: who writes a checkpoint (its identity), when, and what the player reads of it.
 // Strict parsing/validation remains in race/suspend_checkpoint.h; this is not a save-state API.
 
 #include "app/app.h"
 #include "race/suspend_checkpoint.h"
-#include "race/suspend_store.h"
+#include "race/suspend_saves.h"
 #include "race/suspend_modes.h"
 #include "vfs/mod_manifest.h"
 
@@ -22,11 +22,9 @@ inline ManualCaptureResultAction manual_capture_result_action(bool checkpoint_wr
 }
 inline const char* manual_capture_menu_item() { return "Suspend & exit"; }
 
-// C5 mobile background capture policy. SDL dispatches lifecycle events synchronously inside the main
-// loop's event processing (never mid exact-race tick), and on Android WILL/DID_ENTER_BACKGROUND arrive
-// back-to-back in one call stack, after which the process blocks and can be killed with no further
-// frames — so the capture runs once per backgrounding episode inside event handling itself, whichever
-// of WILL or DID arrives first.
+// SDL dispatches lifecycle events inside the main loop's event processing, never in the middle of a race step. On Android
+// WILL and DID_ENTER_BACKGROUND arrive back to back, after which the process blocks and can be killed with no further frame,
+// so the race is saved inside the event itself, once for each time the game goes to the background, whichever comes first.
 
 // Writer codec policy, fixed by measurement. Explicit manual captures use zstd-3: it is materially
 // smaller than zlib-6 and several times faster across first-minutes through 24 h synthetic prefixes.
@@ -62,24 +60,14 @@ sim::exact::suspend::Identity identity(App& app, const sim::exact::ProgramData& 
 // Convert at capture rather than relaxing the checkpoint schema: the disc JIS table preserves the
 // real character where known; unmapped or truncated sequences deterministically become U+FFFD.
 std::string suspend_display_text(std::string_view game_text, const text::JisTable* jis);
-std::string time_text_u64(u64 ms);
+std::string elapsed_text(u64 ms); // "2:05", "1:02:05"
 std::string clock_text_u64(u64 unix_seconds);
-std::string card_help(const race::suspend::xs::Context& context, const race::suspend::xs::ResumeMetadata& meta,
-                      bool backup);
 
-// Metadata-only probe of the current suspend slot after the store's main/backup recovery policy.
-// No exact-race restore or career validation runs here; corrupt candidates are absent. `help` is the
-// Home card's one-line description. Shared by Home and the title-screen discovery hint so they cannot
-// advertise different slots.
-struct CheckpointCard {
-    race::suspend::xs::Context context;
-    race::suspend::xs::ResumeMetadata resume;
-    std::optional<race::suspend::xs::Identity> identity;
-    bool backup = false;
-    bool launch_shell = false;
-    std::string help;
+// A suspended race in words: "Race: Midfield Raceway", its car, and how far in it was and when it was saved.
+struct RunText {
+    std::string title, car, detail;
 };
-std::optional<CheckpointCard> probe_suspend_card(const std::string& user_data_dir);
+RunText run_text(const race::suspend::SuspendedRun& run);
 
 std::array<u8, 32> sha256_array(const std::string& hex);
 // Whether the checkpoint's event context still identifies the presentation launch data needed for its conductor.

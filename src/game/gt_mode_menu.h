@@ -76,6 +76,8 @@ void save_race_run(const menu::flow::GameResult& r);
 // False without a session.
 bool begin_race_game_save(const menu::flow::GameResult& r);
 void end_race_game_save();
+// The arcade's records entered from the race screen so far, saved now (as its result would save them).
+void save_arcade_records();
 // Restores the launch request of a validated suspended race for championship chaining and
 // the free-run course fact prepare_request() normally leaves in menu state.
 void restore_suspended_race_request(const menu::flow::GameRequest& r);

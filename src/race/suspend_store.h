@@ -1,9 +1,11 @@
 #pragma once
 
-// File lifecycle for the single private race-suspend slot (no UI): temp/write/close/rename replacement, one backup,
-// generation-based recovery and unreadable-file quarantine. "Structurally valid" here means transport/chunk integrity
-// plus the checkpoint envelope and GCTX facts needed for file decisions. It is not environment or exact-state validation:
-// resuming still requires race/suspend_checkpoint.h's restore_checkpoint. This is deliberately not a general save-state API.
+// File lifecycle of one race-suspend slot (no UI; which slots there are: race/suspend_saves.h): temp/write/close/rename
+// replacement, one backup, generation-based recovery, unreadable-file quarantine and removal. How a file is read is the
+// probe's business, so another game on the engine keeps its own checkpoints the same way with a probe of its own.
+// "Structurally valid" here means transport/chunk integrity plus the checkpoint envelope and GCTX facts needed for file
+// decisions. It is not environment or exact-state validation: resuming still requires race/suspend_checkpoint.h's
+// restore_checkpoint. This is deliberately not a general save-state API.
 
 #include "base/bytes.h"
 #include "sim/exact/suspend_chunks.h"
@@ -24,9 +26,8 @@ struct SlotPaths {
     std::string temp;
 };
 
-// `<user data>/suspend/race.gt3suspend[.bak/.tmp]`. The user-data directory is explicit so this layer does not depend on
-// GT Mode's save-folder policy; callers pass game::user_data_dir().
-SlotPaths suspend_slot_paths(const std::string& user_data_dir);
+// `<dir>/<name>[.bak/.tmp]`.
+SlotPaths slot_paths(const std::string& dir, const std::string& name);
 
 // Host-file operations as one seam, so lifecycle failure tests can inject deterministic write/copy/rename faults.
 struct FileOps {
@@ -55,6 +56,7 @@ struct CheckpointProbe {
 
 // Structural probe only; see the file comment. Never throws for malformed checkpoint bytes.
 CheckpointProbe probe_checkpoint_bytes(ByteSpan bytes);
+using Probe = std::function<CheckpointProbe(ByteSpan)>;
 
 enum class SlotSource { Main, Backup };
 
@@ -73,7 +75,7 @@ struct RecoveredCheckpoint {
 
 class CheckpointStore {
 public:
-    explicit CheckpointStore(SlotPaths paths, FileOps ops = host_file_ops());
+    explicit CheckpointStore(SlotPaths paths, FileOps ops = host_file_ops(), Probe probe = probe_checkpoint_bytes);
 
     const SlotPaths& paths() const { return paths_; }
     SlotScan scan() const;
@@ -91,9 +93,14 @@ public:
     // has been preserved; it does not imply the new checkpoint is usable.
     bool write(ByteSpan checkpoint, std::string* error = nullptr) const;
 
+    // Empties the slot: the checkpoint, its backup and a temporary file left over. (Unreadable files set aside stay.) The
+    // backup goes first, so an interrupted removal never leaves an older checkpoint to come back. False when a file stayed.
+    bool remove(std::string* error = nullptr) const;
+
 private:
     SlotPaths paths_;
     FileOps ops_;
+    Probe probe_;
     mutable std::mutex mutex_;
 };
 

@@ -1,8 +1,8 @@
 #pragma once
 
-// The strict outer container of a suspend checkpoint. It owns only chunk transport
-// concerns: fixed little-endian layout, bounds, overlap, compression and CRCs. Semantic chunk compatibility belongs to
-// race/suspend_checkpoint.
+// The strict outer container of a suspend checkpoint. It owns only chunk transport concerns: fixed little-endian layout,
+// bounds, overlap, compression and CRCs. Semantic chunk compatibility belongs to race/suspend_checkpoint. What tells one
+// game's files from another's is the ContainerFormat: a game on the engine with races of its own writes its own.
 
 #include "base/bytes.h"
 
@@ -27,6 +27,24 @@ constexpr size_t kTrailerBytes = 16;
 using ChunkTag = std::array<char, 4>;
 constexpr ChunkTag tag(const char (&s)[5]) { return {s[0], s[1], s[2], s[3]}; }
 std::string tag_string(ChunkTag t);
+
+// A game's container: its eight-byte marks at the file's start and end, and the chunks that may be large (kMaxLargeChunkBytes;
+// every other chunk is held to kMaxSmallChunkBytes).
+struct ContainerFormat {
+    std::array<char, 8> magic{};
+    std::array<char, 8> end_magic{};
+    std::span<const ChunkTag> large_chunks;
+
+    bool large(ChunkTag t) const {
+        for (ChunkTag x : large_chunks)
+            if (x == t) return true;
+        return false;
+    }
+};
+inline constexpr std::array<ChunkTag, 2> kGt3LargeChunks = {tag("GRCP"), tag("GSNP")};
+inline constexpr ContainerFormat kGt3Container{{'G', 'T', '3', 'S', 'U', 'S', 'P', '1'},
+                                               {'G', 'T', '3', 'S', 'E', 'N', 'D', '1'},
+                                               kGt3LargeChunks};
 
 // One chunk to write. `decoded` is the semantic payload; compression is chosen by `compress`.
 struct WriteChunk {
@@ -77,17 +95,17 @@ u32 crc32_ieee(ByteSpan bytes);
 // The wire format records the frame codec but not the effort level: writers choose the codec and
 // level per checkpoint, readers are level-agnostic. Compression::Zlib is zlib-wrapped deflate.
 Bytes write_container(std::span<const WriteChunk> chunks, int compression_level = 6,
-                      Compression compression = Compression::Zlib);
+                      Compression compression = Compression::Zlib, const ContainerFormat& format = kGt3Container);
 
 // Validates the fixed container structure and directory rows without decoding chunk payloads. This is a metadata
 // inspection primitive only; it does not prove payload integrity. Throws FormatError on malformed structure.
-std::vector<DirectoryEntry> parse_container_directory(ByteSpan file);
+std::vector<DirectoryEntry> parse_container_directory(ByteSpan file, const ContainerFormat& format = kGt3Container);
 // Decodes one directory entry's payload from `file`, enforcing decoded length and CRC. The entry must come from
 // parse_container_directory for the same bytes; out-of-range or inconsistent entries are rejected.
-Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& entry);
+Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& entry, const ContainerFormat& format = kGt3Container);
 
 // Fully validates the transport structure and decodes payload bytes. Unknown optional chunks are retained here after
 // validation; semantic readers decide whether to use or ignore them. Throws FormatError on any malformed input.
-Container parse_container(ByteSpan file);
+Container parse_container(ByteSpan file, const ContainerFormat& format = kGt3Container);
 
 } // namespace gt3r::sim::exact::suspend

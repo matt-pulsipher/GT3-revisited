@@ -391,6 +391,8 @@ void GameFlow::request_race(GameRequest r) {
     transition_ = TransitionType::Fadeout;
     switch_frames_ = kSwitchFrames;
     next_set_.clear();
+    // Where the menus open again after it, for a race resumed later (arm_suspended_game).
+    r.menu_return_set = resume_set_, r.menu_return_page = resume_page_, r.menu_return_focus = resume_focus_;
     pending_request_ = std::move(r);
 }
 
@@ -461,11 +463,16 @@ void GameFlow::run_attract_step() {
     request_race(std::move(m));
 }
 
-void GameFlow::arm_suspended_game(std::string set, std::string page, int focus) {
+void GameFlow::arm_suspended_game(const GameRequest& r) {
     waiting_game_ = true;
-    resume_set_ = std::move(set);
-    resume_page_ = std::move(page);
-    resume_focus_ = focus;
+    resume_set_ = r.menu_return_set;
+    resume_page_ = r.menu_return_page;
+    resume_focus_ = r.menu_return_focus;
+    // The choices its result and the pages after it read.
+    course_ = r.course;
+    race_code_ = r.race_code;
+    car_class_ = r.car_class;
+    difficulty_ = std::max(0, r.difficulty);
     ctl_.reset();
     control_.clear();
 }
@@ -1053,9 +1060,6 @@ void GameFlow::handle_gt(const MenuEvent& e) {
                     resume_set_ = "gt_mode";
                     resume_page_ = "map";
                     resume_focus_ = -1;
-                    r->menu_return_set = resume_set_;
-                    r->menu_return_page = resume_page_;
-                    r->menu_return_focus = resume_focus_;
                     request_race(std::move(*r));
                 }
         } else if (a == "go_save_game_menu" || a == "go_load_game_menu") {
@@ -1096,9 +1100,6 @@ void GameFlow::handle_gt(const MenuEvent& e) {
             }
             resume_focus_ = preview && ctl_ ? ctl_->focus() : -1;
             if (const GtModeHooks& h = gt_mode_hooks(); h.prepare_request) h.prepare_request(r);
-            r.menu_return_set = resume_set_;
-            r.menu_return_page = resume_page_;
-            r.menu_return_focus = resume_focus_;
             request_race(std::move(r));
         } else if (a == "go_replay_theater") {
             title_focus_ = title_focus_after(a);

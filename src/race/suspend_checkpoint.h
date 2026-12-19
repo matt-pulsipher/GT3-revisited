@@ -1,6 +1,6 @@
 #pragma once
 
-// PR1's in-process suspend checkpoint core: canonical input prefix + explicit exact-race snapshot in one strict
+// The suspend checkpoint core: canonical input prefix + explicit exact-race snapshot in one strict
 // GT3SUSP1 container. This layer assembles metadata, validates duplicated facts and environment fingerprints, constructs
 // a temporary race from the canonical setup, installs the snapshot and verifies its race hash before returning it. It is
 // deliberately not a pause-menu, slot-lifecycle or general save-state API.
@@ -71,7 +71,7 @@ struct RestoredCheckpoint {
 RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env);
 
 // Test/diagnostic helper: independently reconstruct the canonical prefix through its frame count and return its hash.
-// Normal restore does not do this; it is the correctness baseline used by PR1 tests.
+// Normal restore does not do this; it is the correctness baseline the tests compare with.
 u64 prefix_reconstruction_hash(const sim::exact::RaceRecord& record, const Environment& env);
 
 } // namespace gt3r::race::suspend

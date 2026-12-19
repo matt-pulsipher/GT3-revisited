@@ -185,6 +185,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
         }
         // (The pace-car test is a licence run, a solo mode with one computer car.)
         race_mode_ = two_player_ || !race_event_.empty() || (!race_opponents_.empty() && !pace_car_) || online_;
+        if (suspended_ && free_run_) race_mode_ = false, race_laps_ = 0; // (a free practice resumed: start_free_run)
         // The run starts afresh before its race is built: restart() runs on this build.
         replaying_ = false;
         ghost_record_.reset(), best_run_record_.reset(); // (a new visit has no best run and no ghost)
@@ -374,15 +375,6 @@ void RaceScreen::start(App& app, const Replay* replay) {
             if (!er->flow().entries.empty()) {
                 const sim::exact::EntryRecords& erow = er->flow().entries[player];
                 for (size_t k = 0; k < current.size(); ++k) current[k] = ms(erow.current.sector[k]);
-                lap_times_.clear();
-                lap_lists_ = {};
-                LapList& shown = lap_lists_[0];
-                shown.count = int(erow.laps.count);
-                shown.sum = double(erow.laps.total) / 1000.0;
-                const size_t recent0 = erow.laps.laps.size() > 8 ? erow.laps.laps.size() - 8 : 0;
-                for (size_t k = recent0; k < erow.laps.laps.size(); ++k)
-                    shown.recent.push_back(double(erow.laps.laps[k]) / 1000.0);
-                for (u32 lap : erow.laps.laps) lap_times_.push_back(double(lap) / 1000.0);
             }
             best_splits_.seed(best, ms(er->flow().session.lap), current);
             session_best_ms_ = ms(er->flow().session.lap);
@@ -417,7 +409,8 @@ void RaceScreen::start(App& app, const Replay* replay) {
                 double best_lap = -1;
                 if (!er->cars().empty() && er->cars()[0].best_lap != sim::exact::kNoTime)
                     best_lap = double(er->cars()[0].best_lap) / 1000.0;
-                recorder_.adopt_prefix(std::move(prefix_inputs), std::move(prefix_reverse), best_lap);
+                recorder_.adopt_prefix(std::move(prefix_inputs), std::move(prefix_reverse), best_lap, box.launch->best_lap_begin,
+                                       box.launch->best_lap_end);
             }
             passing_.reset();
             const sim::exact::SectorOrder& order = er->flow().order;
@@ -434,12 +427,16 @@ void RaceScreen::start(App& app, const Replay* replay) {
                 passing_.seed_point(int(point), state);
             }
         }
+        restore_suspended_shell(box);
         was_started_ = track_ && track_->lap_started();
-        // Course animations are deterministic run-time presentation state outside GSNP. Re-seed them as a replay does:
-        // from the run start, then forward by the canonical prefix length (one call; their animators integrate the time).
-        restart_course_animations(float(std::max(0.0, -race_time_)));
-        if (const RaceField* f = exact_field(); f && f->tick_hz() > 0)
-            animate_course(float(double(box.record.frames) / f->tick_hz()));
+        // The course's animations run from the run's start again, with its whole start hold (the start lights), then
+        // forward to now.
+        if (const RaceField* now = exact_field(); now && now->tick_hz() > 0) {
+            const double run = double(box.record.frames) / now->tick_hz();
+            const double clock = field_ ? field_->race_time() : tt_hold_ > 0 ? -tt_hold_ : race_time_;
+            restart_course_animations(float(std::max(0.0, run - clock)));
+            animate_course(float(run));
+        }
         if (box.resume.gearbox_ui == 0 || box.resume.gearbox_ui == 1) controls_.config().automatic = box.resume.gearbox_ui == 0;
         if (box.resume.camera_view < u8(CameraMode::Count)) camera_.set_mode(CameraMode(box.resume.camera_view));
         camera_.snap(vehicle_->state());
@@ -646,6 +643,7 @@ void RaceScreen::take_best_run_ghost() {
 }
 
 void RaceScreen::restart(bool built) {
+    if (!suspended_) end_suspended_run(); // (a run started over: the one that was suspended is given up)
     take_live_condition(); // the previous live run hands its engine condition on
     replaying_ = false;
     // A live run follows the player's car: a replay that ended on an opponent would otherwise

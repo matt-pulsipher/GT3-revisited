@@ -1,5 +1,4 @@
-// Metadata-only suspend-slot probe and presentation text shared by the Home hub and the title hint.
-// This file deliberately stays independent of App so its policy is unit-testable.
+// What the Home screen and its page say of a suspended race (suspend_ux.h). Independent of App, so it is unit-tested.
 
 #include "app/suspend_ux.h"
 
@@ -8,11 +7,11 @@
 
 namespace gt3r::suspend_ux {
 
-std::string time_text_u64(u64 ms) {
-    const u64 minutes = ms / 60000, seconds = (ms / 1000) % 60, milli = ms % 1000;
+std::string elapsed_text(u64 ms) {
     char b[48];
-    std::snprintf(b, sizeof b, "%llu:%02llu.%03llu", (unsigned long long)minutes, (unsigned long long)seconds,
-                  (unsigned long long)milli);
+    const unsigned long long s = ms / 1000;
+    if (s >= 3600) std::snprintf(b, sizeof b, "%llu:%02llu:%02llu", s / 3600, s / 60 % 60, s % 60);
+    else std::snprintf(b, sizeof b, "%llu:%02llu", s / 60, s % 60);
     return b;
 }
 
@@ -30,41 +29,17 @@ std::string clock_text_u64(u64 unix_seconds) {
     return b;
 }
 
-std::optional<CheckpointCard> probe_suspend_card(const std::string& user_data_dir) {
-    race::suspend::CheckpointStore store(race::suspend::suspend_slot_paths(user_data_dir));
-    const race::suspend::SlotScan scan = store.scan();
-    const std::optional<race::suspend::SlotSource> best = scan.best();
-    if (!best) return std::nullopt;
-    const race::suspend::CheckpointProbe& p = *best == race::suspend::SlotSource::Main ? scan.main : scan.backup;
-    if (!p.context) return std::nullopt;
-    using UiKind = race::suspend::UiKind;
-    UiKind kind = race::suspend::ui_kind_for_conductor(sim::exact::Conductor(p.context->conductor));
-    // The scan's probe stores the parsed launch shell only in newer checkpoints; when present it is the
-    // authoritative shell classification (arcade and career launches can share conductors).
-    if (p.launch) kind = race::suspend::ui_kind_for_launch_mode(p.launch->mode);
-    if (!race::suspend::supported_ui_kind(kind)) return std::nullopt;
-    CheckpointCard out;
-    out.context = *p.context;
-    if (p.resume) out.resume = *p.resume;
-    if (out.resume.race_elapsed_ms == 0) out.resume.race_elapsed_ms = out.context.race_clock / 3;
-    out.identity = p.identity;
-    out.backup = *best == race::suspend::SlotSource::Backup;
-    out.launch_shell = p.launch.has_value();
-    out.help = card_help(out.context, out.resume, out.backup);
-    if (out.identity && out.identity->created_unix_seconds) out.help += " — " + clock_text_u64(out.identity->created_unix_seconds);
-    return out;
-}
-
-std::string card_help(const race::suspend::xs::Context& context, const race::suspend::xs::ResumeMetadata& meta,
-                      bool backup) {
-    const std::string course = !meta.course_display_label.empty() ? meta.course_display_label : context.course_label;
-    const std::string car = !meta.player_car_display_label.empty() ? meta.player_car_display_label : context.player_car_label;
-    std::string out = course;
-    if (!car.empty()) out += " — " + car;
-    out += " — " + time_text_u64(meta.race_elapsed_ms) + " (" + std::to_string(context.checkpoint_tick) + " ticks)";
-    if (meta.origin == 1) out += " — manual";
-    else if (meta.origin == 2) out += " — background";
-    if (backup) out += " — backup";
+RunText run_text(const race::suspend::SuspendedRun& run) {
+    const race::suspend::CheckpointProbe& p = run.probe;
+    RunText out;
+    const std::string kind = p.launch->phase == 1
+                                 ? "Free practice"
+                                 : race::suspend::ui_kind_name(race::suspend::ui_kind_for_launch_mode(p.launch->mode));
+    out.title = kind + ": " + (p.resume->course_display_label.empty() ? p.context->course_label : p.resume->course_display_label);
+    out.car = p.resume->player_car_display_label.empty() ? p.context->player_car_label : p.resume->player_car_display_label;
+    out.detail = elapsed_text(p.resume->race_elapsed_ms) + " in. ";
+    out.detail += run.kind == race::suspend::SaveKind::Manual ? "Suspended " : "Saved when the game went to the background, ";
+    out.detail += clock_text_u64(p.identity->created_unix_seconds) + ".";
     return out;
 }
 

@@ -6,14 +6,7 @@
 #include "app/app.h"
 #include "app/screen_registry.h"
 #include "app/updates.h"
-#include "app/screen_race.h"
-#include "app/screen_gt3menu.h"
 #include "app/suspend_ux.h"
-#include "race/exact_setup.h"
-#include "race/suspend_modes.h"
-#include "race/suspend_store.h"
-#include "race/suspend_gt_mode.h"
-#include "game/data/car_database.h"
 
 #include "base/file.h"
 #include "base/log.h"
@@ -352,13 +345,8 @@ public:
     }
 
     void update(App& app, double) override {
-        if (!developer_) refresh_resume(app);
+        if (!developer_) refresh_suspended(app);
         const MenuInput& m = app.menu();
-        if (resume_busy_) {
-            resume_busy_ = false;
-            open_resume(app);
-            return;
-        }
         const int n = count();
         const bool badge = !developer_ && !updates().badge_text().empty();
         if (!badge) badge_focus_ = false;
@@ -391,7 +379,7 @@ public:
         const Item& it = items_[size_t(sel_)];
         switch (it.kind) {
         case Item::Screen: app.push(it.entry->factory()); break;
-        case Item::Resume: resume_busy_ = true; break;
+        case Item::Suspended: app.push(make_suspended_screen()); break;
         case Item::Disc: app.push(make_settings_screen(kSettingsTabDisc)); break;
         case Item::Developer: app.push(make_developer_screen()); break;
         case Item::Back: app.pop(); break;
@@ -469,8 +457,6 @@ public:
         if (developer_)
             if (std::string more = status + "    Tools for developers; not part of the game"; Ui::text_width(more) <= tw)
                 status = more;
-        if (resume_busy_) status = "Restoring suspended race...";
-        else if (!resume_error_.empty()) status = resume_error_;
         ui.text(S.x + 12, by + 16, status, colors::kDim);
         if (!touch)
             ui.footer(developer_ ? "{Arrows}: select    {Cross}: open    {Triangle}: back"
@@ -487,7 +473,7 @@ private:
     struct Item {
         std::string title;
         std::string help;
-        enum Kind { Screen, Disc, Developer, Back, Quit, Resume } kind;
+        enum Kind { Screen, Disc, Developer, Back, Quit, Suspended } kind;
         const ScreenEntry* entry = nullptr;
     };
 
@@ -499,120 +485,25 @@ private:
         return -1;
     }
 
-    void refresh_resume(App& app) {
-        const race::suspend::SlotPaths paths = race::suspend::suspend_slot_paths(game::user_data_dir());
-        const bool em = host_path_exists(paths.main), eb = host_path_exists(paths.backup);
-        const s64 mm = host_file_mtime(paths.main).value_or(0), mb = host_file_mtime(paths.backup).value_or(0);
-        if (resume_scanned_ && em == resume_main_exists_ && eb == resume_backup_exists_ && mm == resume_main_mtime_ &&
-            mb == resume_backup_mtime_)
-            return;
-        resume_scanned_ = true, resume_main_exists_ = em, resume_backup_exists_ = eb, resume_main_mtime_ = mm,
-        resume_backup_mtime_ = mb;
-        std::erase_if(items_, [](const Item& it) { return it.kind == Item::Resume; });
-        if (const std::optional<suspend_ux::CheckpointCard> card = suspend_ux::probe_suspend_card(game::user_data_dir()))
-            items_.insert(items_.begin(), {"Resume suspended race", card->help, Item::Resume});
-    }
-
-    void open_resume(App& app) {
-        resume_error_.clear();
-        race::suspend::CheckpointStore store(race::suspend::suspend_slot_paths(game::user_data_dir()));
-        std::string error;
-        std::optional<race::suspend::RecoveredCheckpoint> file = store.read(&error);
-        if (!file) {
-            resume_error_ = "No suspended race is available.";
-            LOG_WARN("Suspend: no valid checkpoint candidate: %s", error.c_str());
-            return;
+    // "Suspended race" is the first item while there is one.
+    void refresh_suspended(App& app) {
+        if (--look_ > 0) return;
+        look_ = 30;
+        const race::suspend::SuspendSaves saves(game::user_data_dir(), app.vfs()->disc_key());
+        std::string stamp = saves.stamp();
+        if (stamp == suspended_stamp_) return;
+        suspended_stamp_ = std::move(stamp);
+        const bool had = std::erase_if(items_, [](const Item& it) { return it.kind == Item::Suspended; }) > 0;
+        const std::vector<race::suspend::SuspendedRun> runs = saves.runs();
+        if (!runs.empty()) {
+            const suspend_ux::RunText text = suspend_ux::run_text(runs.front());
+            items_.insert(items_.begin(), {"Suspended race", "Resume or delete it. " + text.title + ", " + text.car, Item::Suspended});
         }
-        try {
-            std::string perr;
-            std::shared_ptr<const sim::exact::ProgramData> program = race::exact_program_data(*app.vfs(), &perr);
-            if (!program) throw FormatError(perr);
-            data::CarDatabase db;
-            if (!db.load(*app.vfs())) throw FormatError("the car database cannot be loaded");
-            const std::string cpath = course_file_path(*app.vfs(), file->context.course_label);
-            std::optional<Bytes> cbytes = app.vfs()->read(cpath);
-            if (!cbytes) throw FormatError("the checkpoint course is missing");
-            race::suspend::Environment env;
-            env.program = program;
-            env.db = &db;
-            env.course = sim::exact::RaceCourse::load(*cbytes, *program);
-            env.identity = suspend_ux::identity(app, *program, 0);
-            race::suspend::RestoredCheckpoint box = race::suspend::restore_checkpoint(file->bytes, env);
-            const race::suspend::UiKind kind = race::suspend::ui_kind_for_conductor(box.record.kind);
-            if (!race::suspend::supported_ui_kind(kind)) {
-                resume_error_ = race::suspend::restore_error_message(race::suspend::RestoreErrorCategory::UnsupportedRaceKind);
-                return;
-            }
-            std::string launch_error;
-            if (!suspend_ux::valid_launch_context(db, box, &launch_error)) {
-                LOG_WARN("Suspend resume: launch context invalid: %s", launch_error.c_str());
-                resume_error_ = race::suspend::restore_error_message(launch_error.find("machine-test") != std::string::npos
-                                                                         ? race::suspend::RestoreErrorCategory::UnsupportedRaceKind
-                                                                         : race::suspend::RestoreErrorCategory::IncompatibleContent);
-                return;
-            }
-            menu::flow::GameRequest rq;
-            if (box.launch) {
-                rq = race::suspend::request_from_launch_metadata(*box.launch);
-                const race::suspend::UiKind launch_kind = race::suspend::ui_kind_for_launch_mode(rq.mode);
-                using UiKind = race::suspend::UiKind;
-                const bool conductor_ok =
-                    (launch_kind == UiKind::GtRace && (kind == UiKind::SingleRace || kind == UiKind::GtRace)) ||
-                    (launch_kind == UiKind::GtFreeRun && kind == UiKind::FreeRun) ||
-                    (launch_kind == UiKind::License && kind == UiKind::License);
-                if (!conductor_ok) throw FormatError("checkpoint launch shell does not match its exact race conductor");
-                if (!box.launch->practice) {
-                    // Prove the menu return target before any career state is installed. A GLCH whose
-                    // shell page cannot be reconstructed must fail as a whole, not leave a mutated session.
-                    const std::string return_set = box.launch->resume_set.empty() ? "gt_mode" : box.launch->resume_set;
-                    const std::string return_page = box.launch->resume_page.empty() ? "root" : box.launch->resume_page;
-                    menu::flow::MenuSet return_menu(menu::flow::vfs_reader(*app.vfs()), return_set, app.language());
-                    const menu::flow::MenuSet::PageRef return_ref = return_menu.page(return_page);
-                    if (!return_ref || !return_ref.flow)
-                        throw FormatError("checkpoint menu return page cannot be reconstructed");
-                    if (box.launch->resume_focus >= int(return_ref.flow->items.size()))
-                        throw FormatError("checkpoint menu return focus is out of range");
-                    std::string career_error;
-                    if (!race::suspend::restore_career(*box.launch, menu::flow::vfs_reader(*app.vfs()), &career_error)) {
-                        LOG_INFO("Suspend resume: career validation rejected the checkpoint: %s", career_error.c_str());
-                        resume_error_ = "The GT Mode career has changed since this race was suspended.";
-                        return;
-                    }
-                }
-            } else {
-                rq.kind = menu::flow::GameRequest::Kind::StartRace;
-                rq.mode = race::suspend::ui_kind_launch_mode(kind);
-                rq.course = box.context.course_label;
-                rq.car = box.context.player_car_label;
-                rq.race_code = box.context.event_label;
-                rq.event = box.context.event_label;
-                rq.laps = int(box.context.laps);
-                if (kind == race::suspend::UiKind::License) rq.practice = true; // career licenses always carry GLCH
-            }
-            SuspendedMenuArm arm;
-            const bool career = box.launch.has_value() && !box.launch->practice;
-            if (career) {
-                arm.request = rq;
-                arm.set = box.launch->resume_set.empty() ? "gt_mode" : box.launch->resume_set;
-                arm.page = box.launch->resume_page.empty() ? "root" : box.launch->resume_page;
-                arm.focus = box.launch->resume_focus;
-            }
-            std::unique_ptr<Screen> screen = make_suspended_race_screen(rq, std::move(box));
-            resume_scanned_ = false;
-            if (career) app.push(make_suspended_gt3menu_screen(std::move(arm)));
-            app.push(std::move(screen));
-        } catch (const std::exception& e) {
-            const race::suspend::RestoreErrorCategory cat = race::suspend::restore_error_category(e.what());
-            resume_error_ = race::suspend::restore_error_message(cat);
-            LOG_WARN("Suspend: resume failed from %s checkpoint generation %llu: %s",
-                     file->source == race::suspend::SlotSource::Main ? "main" : "backup",
-                     (unsigned long long)file->context.generation, e.what());
-        }
+        if (had != !runs.empty()) sel_ = runs.empty() ? std::max(0, sel_ - 1) : sel_ ? sel_ + 1 : 0;
+        sel_ = std::clamp(sel_, 0, count() - 1);
     }
-
-    bool resume_scanned_ = false, resume_main_exists_ = false, resume_backup_exists_ = false, resume_busy_ = false;
-    s64 resume_main_mtime_ = 0, resume_backup_mtime_ = 0;
-    std::string resume_error_;
+    std::string suspended_stamp_;
+    int look_ = 0; // updates until the files are looked at again
 
     bool developer_;
     std::vector<Item> items_;

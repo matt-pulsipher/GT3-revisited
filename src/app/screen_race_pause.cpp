@@ -6,8 +6,6 @@
 #include "app/suspend_ux.h"
 #include "race/suspend_modes.h"
 #include "race/suspend_paint.h"
-#include "race/suspend_gt_mode.h"
-#include "race/suspend_store.h"
 
 #include <chrono>
 
@@ -25,8 +23,7 @@ bool RaceScreen::suspend_capture_eligible() const {
         return false;
     const race::suspend::UiKind launch_kind = race::suspend::ui_kind_for_launch_mode(launch_.request.mode);
     if (!race::suspend::supported_ui_kind(launch_kind)) return false;
-    // Career machine tests remain excluded: C4's machine-test support is the self-contained
-    // Quick Race practice shape only.
+    // GT Mode's machine tests last seconds and are not suspended; Quick race's are.
     if (launch_.request.mode == "go_machine_test" && !launch_.request.practice) return false;
     const RaceField* f = exact_field();
     const sim::exact::ExactRace* er = f ? race::exact_race_of(*f) : nullptr;
@@ -41,8 +38,9 @@ bool RaceScreen::suspend_capture_eligible() const {
     }
 }
 
-RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u8 creation_reason) {
+RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, race::suspend::SaveKind kind) {
     SuspendWriteOutcome out;
+    const bool background = kind == race::suspend::SaveKind::Background;
     suspend_writing_ = true;
     struct Guard {
         bool& v;
@@ -55,7 +53,8 @@ RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u
         LOG_WARN("Suspend: capture boundary hash mismatch");
         return out;
     }
-    race::suspend::CheckpointStore store(race::suspend::suspend_slot_paths(game::user_data_dir()));
+    const race::suspend::SuspendSaves saves = suspend_saves();
+    const race::suspend::CheckpointStore& store = saves.store(kind);
     const std::optional<u64> generation = store.next_generation();
     if (!generation) {
         LOG_WARN("Suspend: checkpoint generation is outside the valid range");
@@ -70,10 +69,10 @@ RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u
     if (!meta.event_label.empty())
         if (const data::Event* ev = db_.event(meta.event_label)) meta.event_record_fingerprint = record_hash(ev->bytes);
     meta.course_content_fingerprint = er->course().file_hash;
-    meta.creation_reason = creation_reason;
+    meta.creation_reason = background ? 2 : 1;
     meta.generation = *generation;
-    meta.compression_codec = creation_reason == 2 ? suspend_ux::background_compression_codec() : suspend_ux::manual_compression_codec();
-    meta.compression_level = creation_reason == 2 ? suspend_ux::background_compression_level() : suspend_ux::manual_compression_level();
+    meta.compression_codec = background ? suspend_ux::background_compression_codec() : suspend_ux::manual_compression_codec();
+    meta.compression_level = background ? suspend_ux::background_compression_level() : suspend_ux::manual_compression_level();
     meta.resume.display_title = race::suspend::ui_kind_name(race::suspend::ui_kind_for_launch_mode(launch_.request.mode));
     const text::JisTable* jis = hud_.fonts().jis();
     const std::string course_game_text = !course_name_.empty()                    ? course_name_
@@ -81,41 +80,46 @@ RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u
                                                                                  : std::string();
     meta.resume.course_display_label = suspend_ux::suspend_display_text(course_game_text, jis);
     meta.resume.player_car_display_label = suspend_ux::suspend_display_text(car_.name.empty() ? car_.label : car_.name, jis);
-    meta.resume.race_elapsed_ms = u64(std::max(0.0, race_time_) * 1000.0 + 0.5);
-    meta.resume.origin = creation_reason;
+    meta.resume.race_elapsed_ms = u64(std::max(0.0, field_ ? field_->race_time() : race_time_) * 1000.0 + 0.5);
+    meta.resume.origin = meta.creation_reason;
+    meta.resume.run_id = run_id_ ? run_id_ : race::suspend::new_run_id();
     meta.resume.camera_view = u8(camera_.mode());
     meta.resume.gearbox_ui = controls_.config().automatic ? 0 : 1;
     meta.paint.emplace();
     meta.paint->entries = race::suspend::make_paint_rows(db_, colors_, *rec, meta.player_entry_index, preset_.paint,
                                                          visible_paints_);
-    const bool gt_launch = launch_.request.mode == "go_race" || launch_.request.mode == "go_free_run" ||
-                           launch_.request.mode == "go_license";
-    const bool career = gt_launch && !launch_.request.practice;
-    // Quick Race license practice is self-contained and omits GLCH by schema. Since career license
-    // captures always carry GLCH, the cold-resume fallback can safely treat every GLCH-less license
-    // checkpoint as practice and restore that bit without ambiguity.
-    if (career) {
-        race::suspend::ShellState shell;
-        shell.pre_race_free_practice = free_run_;
-        shell.practice_best = practice_best_;
-        shell.practice_entry_best = practice_entry_best_;
-        shell.practice_grid = practice_grid_;
-        if (best_license_) {
-            shell.license_best_valid = true;
-            shell.license_best_medal = int(best_license_->medal);
-            shell.license_best_time = best_license_->time;
-        }
-        shell.shuffle_grid_seed = shuffle_grid_seed_;
-        shell.run_recorded = run_recorded_;
-        shell.any_run_recorded = any_run_recorded_;
-        meta.launch = race::suspend::launch_metadata_from_request(launch_.request, shell);
-        if (career) {
-            std::string career_error;
-            if (!race::suspend::fill_career_capture(*meta.launch, launch_.request, &career_error)) {
-                LOG_INFO("Suspend: career capture ineligible: %s", career_error.c_str());
-                meta.launch.reset();
-                return out;
-            }
+    race::suspend::ShellState shell;
+    shell.pre_race_free_practice = free_run_;
+    shell.practice_best = practice_best_;
+    shell.practice_entry_best = practice_entry_best_;
+    shell.practice_grid = practice_grid_;
+    if (best_license_) {
+        shell.license_best_valid = true;
+        shell.license_best_medal = int(best_license_->medal);
+        shell.license_best_time = best_license_->time;
+    }
+    shell.shuffle_grid_seed = shuffle_grid_seed_;
+    shell.run_recorded = run_recorded_;
+    shell.any_run_recorded = any_run_recorded_;
+    shell.field_opponents = race_opponents_;
+    if (race_opponent_color_ids_.size() == race_opponents_.size()) shell.field_colors = race_opponent_color_ids_;
+    shell.run_condition = run_condition_;
+    shell.lap_times = lap_times_;
+    shell.lap_begin_step = lap_begin_tick_, shell.lap_steps = lap_ticks_;
+    if (const race::Replay& r = recorder_.replay(); r.best_lap > 0) shell.best_lap_begin = r.best_lap_begin, shell.best_lap_end = r.best_lap_end;
+    shell.clock = race_time_, shell.license_start = license_clock_start_, shell.flying_go = flying_go_t_;
+    shell.trip_m = odometer_m_, shell.opponent_trips_m = opp_trip_m_;
+    shell.top_speed_kmh = top_speed_kmh_, shell.hud_top_kmh = hud_top_kmh_;
+    meta.launch = race::suspend::launch_metadata_from_request(launch_.request, shell);
+    // The arcade's records of this visit's earlier runs, which its menus save with the result: kept now, as the app may be
+    // closed. (GT Mode's are in the state its save stores.)
+    if (!launch_.request.practice && any_run_recorded_ && launch_.request.mode.rfind("go_", 0) != 0) game::save_arcade_records();
+    if (race::suspend::career_launch(launch_.request)) {
+        std::string error;
+        if (!race::suspend::fill_career_capture(*meta.launch, launch_.request, &error)) {
+            LOG_INFO("Suspend: the game in progress cannot be kept with the race: %s", error.c_str());
+            out.problem = "Save your game once before suspending a race.";
+            return out;
         }
     }
     try {
@@ -128,7 +132,9 @@ RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, u
         const auto t2 = std::chrono::steady_clock::now();
         out.encode_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         out.write_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
-        if (!out.written) LOG_WARN("Suspend: slot write failed: %s", error.c_str());
+        if (out.written) run_id_ = meta.resume.run_id;
+        else LOG_WARN("Suspend: slot write failed: %s", error.c_str());
+        if (out.written && !background) saves.remove_background_of(run_id_); // (an earlier moment of this run)
     } catch (const std::exception& e) {
         LOG_WARN("Suspend: checkpoint encode failed: %s", e.what());
     }
@@ -141,9 +147,15 @@ void RaceScreen::suspend_race(App& app) {
         toast("This race cannot be suspended here.");
         return;
     }
-    const SuspendWriteOutcome out = write_suspend_checkpoint(app, 1);
+    if (!suspend_confirm_ && suspend_saves().manual_holds_other(run_id_)) {
+        suspend_confirm_ = true; // (the list asks: pause_items)
+        pause_sel_ = 0;
+        return;
+    }
+    suspend_confirm_ = false;
+    const SuspendWriteOutcome out = write_suspend_checkpoint(app, race::suspend::SaveKind::Manual);
     if (suspend_ux::manual_capture_result_action(out.written) == suspend_ux::ManualCaptureResultAction::StayPaused) {
-        toast("The suspended race could not be saved.");
+        toast(out.problem.empty() ? "The race could not be saved." : out.problem);
         return;
     }
     toast("Race suspended.");
@@ -155,10 +167,9 @@ void RaceScreen::suspend_race(App& app) {
 }
 
 void RaceScreen::suspend_for_background(App& app) {
-    // Mobile lifecycle capture (§9.2): quiet best-effort inside the backgrounding event itself — no
-    // toast, no exit transition; the user is leaving the game. Failure only logs and never destroys
-    // the previous checkpoint (the store's temp/write/rename ordering already guarantees that).
-    const SuspendWriteOutcome out = write_suspend_checkpoint(app, 2);
+    // Quiet, inside the event itself: no message and no exit, the player is leaving the game. A failure only logs and
+    // never destroys the save before it (the store writes beside it, then renames).
+    const SuspendWriteOutcome out = write_suspend_checkpoint(app, race::suspend::SaveKind::Background);
     if (out.written)
         LOG_INFO("Suspend: background checkpoint generation %llu written (%zu bytes, encode %.1f ms, write %.1f ms)",
                  (unsigned long long)out.generation, out.bytes, out.encode_ms, out.write_ms);
@@ -166,7 +177,13 @@ void RaceScreen::suspend_for_background(App& app) {
         LOG_WARN("Suspend: background capture failed");
 }
 
+namespace {
+constexpr const char* kReplaceSuspended = "Replace the suspended race";
+constexpr const char* kKeepSuspended = "Back";
+} // namespace
+
 std::vector<std::string> RaceScreen::pause_items() const {
+    if (suspend_confirm_) return {kKeepSuspended, kReplaceSuspended};
     const char* exit = from_menu_ ? "Exit to menu" : "Exit to selection";
     // A Replay Theater replay only plays: no saving (it is a saved file already), no driving,
     // and its exit goes back to the theater.
@@ -202,7 +219,7 @@ PauseMenu::Kind RaceScreen::pause_kind() const {
 void RaceScreen::open_pause(App& app) {
     paused_ = true;
     pause_sel_ = 0;
-    pause_more_ = false;
+    pause_more_ = suspend_confirm_ = false;
     pause_song_hold_ = {}; // L1 / R1 repeat only after a press on this pause screen
     if (!pause_loaded_) pause_loaded_ = true, pause_menu_.load(*app.vfs(), app.renderer(), hud_.fonts(), lang_);
     // A run that set a record keeps RETRY greyed out until the next run (presentation §E3).
@@ -264,6 +281,10 @@ void RaceScreen::update_pause(App& app, double dt) {
     std::vector<std::string> items = pause_items();
     int k = int(items.size());
     pause_sel_ = (pause_sel_ + m.vertical() + k) % k;
+    if (suspend_confirm_ && (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle))) {
+        suspend_confirm_ = false, pause_sel_ = 0;
+        return;
+    }
     if (m.pressed(PadButton::Circle) || (!replaying_ && m.pressed(PadButton::Triangle))) {
         if (!(replaying_ && player_.done())) paused_ = false;
         return;
@@ -319,8 +340,10 @@ void RaceScreen::pause_more_choose(App& app) {
         watch_replay();
     } else if (it == "Save replay") {
         save_current_replay();
-    } else if (it == suspend_ux::manual_capture_menu_item()) {
+    } else if (it == suspend_ux::manual_capture_menu_item() || it == kReplaceSuspended) {
         suspend_race(app);
+    } else if (it == kKeepSuspended) {
+        suspend_confirm_ = false, pause_sel_ = 0;
     } else if (it == "Camera") {
         next_view(camera_, 0);
     } else if (it == "Step through replay") {
@@ -454,7 +477,8 @@ void RaceScreen::render_pause(Ui& ui) {
     float x = W / 2 - kMoreLeft, y = kMoreTop;
     ui.fill(x - 10, y - 24, 220, 24 + float(n) * kMoreStep + 10, Color{20, 22, 28, 230});
     ui.text(x, y - 16,
-            replaying_ ? (player_.done() ? "END OF REPLAY" : "REPLAY PAUSED") : online_ ? "MENU (RACE GOES ON)" : "PAUSED",
+            suspend_confirm_ ? "ANOTHER RACE IS SUSPENDED"
+            : replaying_ ? (player_.done() ? "END OF REPLAY" : "REPLAY PAUSED") : online_ ? "MENU (RACE GOES ON)" : "PAUSED",
             colors::kAccent);
     for (int i = 0; i < n; ++i) {
         if (i == pause_sel_) ui.fill(x - 4, y + float(i) * kMoreStep - 3, 208, 14, colors::kHighlight);

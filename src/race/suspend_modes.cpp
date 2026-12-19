@@ -42,16 +42,25 @@ const char* ui_kind_launch_mode(UiKind kind) {
 
 const char* ui_kind_name(UiKind kind) {
     switch (kind) {
-    case UiKind::SingleRace: return "Single race";
+    case UiKind::SingleRace: return "Race";
     case UiKind::TimeTrial: return "Time trial";
     case UiKind::FreeRun: return "Free run";
     case UiKind::MachineTest: return "Machine test";
-    case UiKind::GtRace: return "GT race";
-    case UiKind::GtFreeRun: return "GT free run";
+    case UiKind::GtRace: return "GT Mode race";
+    case UiKind::GtFreeRun: return "GT Mode free run";
     case UiKind::License: return "License test";
     case UiKind::Unsupported: break;
     }
     return "Unsupported race";
+}
+
+bool launch_fits_conductor(const std::string& launch_mode, sim::exact::Conductor kind) {
+    const UiKind launch = ui_kind_for_launch_mode(launch_mode), race = ui_kind_for_conductor(kind);
+    if (launch == UiKind::Unsupported || race == UiKind::Unsupported) return false;
+    if (kind == sim::exact::Conductor::FreePractice) return launch == UiKind::GtRace;
+    if (launch == UiKind::GtRace) return race == UiKind::SingleRace;
+    if (launch == UiKind::GtFreeRun) return race == UiKind::FreeRun;
+    return launch == race;
 }
 
 RestoreErrorCategory restore_error_category(const std::string& error) {

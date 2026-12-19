@@ -1,8 +1,8 @@
 #pragma once
 
-// GT Mode launch/career shell support for suspend checkpoints. The exact checkpoint core stays
-// mode-neutral; this module converts GLCH to and from menu requests and proves the scoped career
-// delta against canonical save-text hashes before any live session is changed.
+// The launch side of a suspended race: GLCH to and from the menus' requests, and for the races that belong to a game in
+// progress (GT Mode's, and the arcade's in a garage car) the game's state at the suspend, proven against canonical save-text
+// hashes before any live session is changed.
 
 #include "game/gt_mode.h"
 #include "menu/flow/game_hooks.h"
@@ -15,6 +15,7 @@
 
 namespace gt3r::race::suspend {
 
+// What the race screen knows beyond the request.
 struct ShellState {
     bool pre_race_free_practice = false;
     std::vector<u32> practice_best, practice_entry_best;
@@ -24,9 +25,23 @@ struct ShellState {
     double license_best_time = -1;
     std::optional<u32> shuffle_grid_seed;
     bool run_recorded = false, any_run_recorded = false;
+    std::vector<std::string> field_opponents; // the field's car labels (an arcade race's are drawn at its launch)
+    std::vector<u32> field_colors;
+    sim::EngineCondition run_condition; // what this run started with
+    // The run so far as the screen counted it (LaunchMetadata::laps_ms and on).
+    std::vector<double> lap_times; // s
+    u32 lap_begin_step = 0, lap_steps = 0, best_lap_begin = 0, best_lap_end = 0;
+    double clock = 0, license_start = 0, flying_go = -1, trip_m = 0;
+    float top_speed_kmh = 0, hud_top_kmh = 0;
+    std::vector<double> opponent_trips_m;
 };
 
+// Whether a launch belongs to the game in progress: its resume then needs that game as it was (fill_career_capture,
+// restore_career). Quick race never; an arcade race only in a garage car, whose mileage and wear come back.
+bool career_launch(const menu::flow::GameRequest& r);
+
 sim::exact::suspend::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r, const ShellState& shell);
+ShellState shell_from_launch_metadata(const sim::exact::suspend::LaunchMetadata& v);
 menu::flow::GameRequest request_from_launch_metadata(const sim::exact::suspend::LaunchMetadata& v);
 
 std::array<u8, 32> canonical_state_sha256(const game::GameState& state);

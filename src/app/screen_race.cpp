@@ -122,6 +122,10 @@ RaceScreen::RaceScreen(MenuLaunch l, bool debug_preset) : preset_(debug_preset ?
 
 RaceScreen::RaceScreen(SuspendedLaunch l) : RaceScreen(MenuLaunch{l.request}, false) {
     suspended_ = std::move(l.restored);
+    no_result_ = l.request.practice; // (Quick race's screen, which takes it, is not under a resumed race)
+    // Scripted runs: the steps of GT3R_RACE that apply to a race already going.
+    const DebugPreset script = read_preset();
+    preset_.pause_at = script.pause_at, preset_.exit_laps = script.exit_laps, preset_.leave = script.leave;
 }
 
 // Online battle (docs/dev/ONLINE.md): the session's race; leaving returns to the lobby.
@@ -270,11 +274,11 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
     if (stage_ == Stage::Drive && !quick_ && !paused_ && scrub_allowed() && scrubber_.timeline().shown())
         scrub_pointer_.event(e);
     else scrub_pointer_.clear();
-    // Mobile: going to the background pauses the race, like the console — and best-effort captures an
-    // exact suspend checkpoint once per episode. SDL dispatches lifecycle events synchronously inside
-    // event processing, never mid exact-race tick; on Android WILL/DID arrive back-to-back in one call
-    // stack, after which the process blocks and can be killed with no further frames, so the capture
-    // runs here, whichever of the two events arrives first.
+    // Mobile: going to the background pauses the race, like the console, and saves it once, as well as it can,
+    // in the background save (race/suspend_saves.h): the system may close the app there. SDL dispatches
+    // lifecycle events synchronously inside event processing, never mid exact-race tick; on Android WILL/DID
+    // arrive back-to-back in one call stack, after which the process blocks and can be killed with no further
+    // frames, so the capture runs here, whichever of the two events arrives first.
     if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_BACKGROUND) {
         if (stage_ == Stage::Drive && !paused_) open_pause(app);
         suspend_ux::BackgroundCaptureFacts facts;

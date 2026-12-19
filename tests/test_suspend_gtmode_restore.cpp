@@ -1,4 +1,4 @@
-// C6 GT Mode career reconstruction tests on the invented GT-mode world (gtmode_synth.h): real
+// GT Mode career reconstruction tests on the invented GT-mode world (gtmode_synth.h): real
 // sessions and save files, no disc. These prove the capture hash/delta contract and the live-session
 // acceptance/rejection matrix before any menu or exact-race integration is trusted.
 
@@ -313,7 +313,11 @@ TEST(suspend_gtmode_cold_armed_flow_consumes_game_result) {
     CHECK(s != nullptr);
     if (!s) return;
     const s64 credits = s->gt().state().credits;
-    flow.arm_suspended_game("gt_mode", "map", -1);
+    menu::flow::GameRequest armed;
+    armed.mode = "go_race";
+    armed.race_code = armed.event = "Gsyn_e_0001";
+    armed.menu_return_set = "gt_mode", armed.menu_return_page = "map";
+    flow.arm_suspended_game(armed);
     CHECK(flow.waiting_for_game());
 
     menu::flow::GameResult r;
@@ -331,6 +335,50 @@ TEST(suspend_gtmode_cold_armed_flow_consumes_game_result) {
     CHECK(!flow.waiting_for_game());
     CHECK(s->gt().state().credits > credits); // on_result ran: the ordinary prize pipeline, not a shell shortcut
     CHECK(s->gt().state().best_position("Gsyn_e_0001") == 0);
+}
+
+// An arcade race resumed after the game was closed: its win counts for its course and difficulty, as one the menus started.
+TEST(suspend_arcade_cold_armed_flow_counts_the_win) {
+    SyntheticGtWorld world("suspend_arcade_flow_result");
+    CHECK(world.make_base_career());
+    menu::flow::GameFlow flow(world.read, "US");
+    flow.start();
+    settle_flow(flow);
+    game::GtModeSession* s = game::gt_mode_session();
+    CHECK(s != nullptr);
+    if (!s) return;
+    const auto trophies = s->gt().state().trophies;
+    const auto best = s->gt().state().arcade.best;
+    menu::flow::GameRequest launched;
+    launched.mode = "single_race";
+    launched.race_code = "AEAC0001";
+    launched.course = "syn_ring";
+    launched.menu_return_set = "arcade", launched.menu_return_page = "ar/top";
+    // Through the checkpoint's launch chunk, as a resume brings it.
+    const menu::flow::GameRequest armed =
+        race::suspend::request_from_launch_metadata(race::suspend::launch_metadata_from_request(launched, {}));
+    CHECK(armed.menu_return_set == "arcade" && armed.course == "syn_ring");
+    flow.arm_suspended_game(armed);
+
+    menu::flow::GameResult r; // (without its course: the flow's, as for any arcade race)
+    r.mode = "single_race";
+    r.race_code = "AEAC0001";
+    r.finished = r.started = true;
+    r.position = 1;
+    r.cars = 6;
+    menu::flow::post_game_result(r);
+    flow.game_finished();
+    settle_flow(flow);
+
+    CHECK(!flow.waiting_for_game() && flow.control() != "gt_mode");
+    CHECK(s->gt().state().trophies == trophies + 1);
+    int improved = 0; // the one course it was raced on, now with a win
+    for (size_t i = 0; i < best.size(); ++i)
+        if (s->gt().state().arcade.best[i] != best[i]) {
+            ++improved;
+            CHECK(s->gt().state().arcade.best[i] == 0);
+        }
+    CHECK(improved == 1);
 }
 
 TEST(suspend_gtmode_cold_armed_flow_chains_championship_round) {
@@ -353,7 +401,8 @@ TEST(suspend_gtmode_cold_armed_flow_chains_championship_round) {
     h.prepare_request(first);
     CHECK(first.race_code == "Gsynch_n_0501" && first.champ_round == 1);
     game::restore_suspended_race_request(first); // what make_suspended_gt3menu_screen does before arming
-    flow.arm_suspended_game("gt_mode", "map", -1);
+    first.menu_return_set = "gt_mode", first.menu_return_page = "map";
+    flow.arm_suspended_game(first);
     menu::flow::post_game_result(championship_win(first));
     flow.game_finished();
     settle_flow(flow);

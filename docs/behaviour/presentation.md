@@ -825,6 +825,28 @@ What a quick menu shows behind its layout depends on the mode
   Back from an item that keeps the menu (save, load ghost, a dialog), it starts
   again from the start.
 
+### §C6 Suspending a race
+
+Ours; the game has no such thing. The pause menu's "Suspend & exit" saves the race as
+it stands and leaves it, and the title screen (Select) and Home ("Suspended race")
+offer it until it is finished, also after the game was closed. A resumed race
+opens paused and goes on exactly as it would have, opponents, tires and laps
+included, and its finish counts like any other: the prize, the mileage and the
+records.
+
+- Suspending does not count the race as left. Leaving or restarting a race that was
+  resumed gives up its save.
+- One race is kept per disc. Suspending a second asks before it replaces
+  the first.
+- On a phone the race is also saved when the game goes to the background, apart from
+  the player's own save, so a race the system closed is not lost.
+- A GT Mode race goes with the saved game it was started from. Once that game has
+  moved on, the race can no longer be resumed.
+- Online and 2-player races, machine tests in GT Mode, demonstrations and
+  previews cannot be suspended.
+
+(`src/race/suspend_saves.h`, `src/app/screen_suspended.cpp`; docs/dev/RACE.md "Suspend and resume")
+
 ---
 
 ## §D HUD

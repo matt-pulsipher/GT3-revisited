@@ -1092,6 +1092,7 @@ public:
     // Player 1's laps (ExactLaps).
     bool lap_done() const { return lap_done_; }
     double last_lap() const { return last_lap_s_; }
+    void set_last_lap(double seconds) { last_lap_s_ = seconds; }
     int player_laps() const { return completed(0); }
     bool player_started() const { return lap_count(0) > 0; }
     double player_distance() const { return distance(0); }
@@ -1729,6 +1730,10 @@ bool exact_install_suspended_race(RaceField& f, std::unique_ptr<sim::exact::Exac
         return false;
     }
     return e->install_suspended(std::move(race), prefix, player_entry_index, error);
+}
+
+void exact_set_last_lap(RaceField& f, double seconds) {
+    if (auto* e = dynamic_cast<ExactField*>(&f)) e->set_last_lap(seconds);
 }
 
 void exact_set_step_probe(RaceField& f, std::function<void(RaceField&)> probe) {

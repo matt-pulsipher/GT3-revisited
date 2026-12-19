@@ -74,6 +74,9 @@ struct ResumeMetadata {
     u8 camera_view = 255;
     u8 gearbox_ui = 255;
     u32 presentation_flags = 0;
+    // Which run this is: drawn at its first suspend, kept through every later one, so the saves of one run are told from
+    // another's (race::suspend::SuspendSaves).
+    u64 run_id = 0;
 };
 
 // GPNT version 1: presentation-only paint rows in canonical GRCP entry order. `paint` is the final catalog paint
@@ -92,16 +95,19 @@ struct PaintMetadata {
 
 
 constexpr size_t kMaxLaunchRows = 64;
+constexpr size_t kMaxLaunchLaps = 65536;
 constexpr size_t kMaxCareerDeltaLines = 2048;
 
-// GLCH version 1: launch/career shell truth for a career-bearing GT Mode checkpoint. It is deliberately outside
-// GRCP/GSNP, which remain exact-race truth. Numeric fields use the menu request's signed integer shapes; float and
-// double facts are stored as their exact IEEE bit patterns.
+// GLCH version 1: how the race was asked for and what its screen knew beyond the race itself, for every kind of launch (the
+// arcade's, GT Mode's, Quick race's). A resume sets the race screen up from it as the menu's launch did, so a restart, the
+// race after a free practice and the result are those of the race suspended. It is deliberately outside GRCP/GSNP, which
+// remain exact-race truth. Numeric fields use the menu request's signed integer shapes; float and double facts are stored
+// as their exact IEEE bit patterns.
 struct LaunchMetadata {
-    std::string mode, race_code, event, course, car, page;
+    std::string mode, race_code, event, course, car, car_class, page;
     std::string resume_set, resume_page;
     s32 resume_focus = -1;
-    u8 practice = 0; // boolean; false required for career-bearing captures
+    u8 practice = 0; // a Quick race launch: nothing goes into the game's save
     u8 phase = 0;    // 0 race/test/run, 1 pre-race free practice
     s32 difficulty = -1, time_limit_s = 0, transmission = -1, tire_mode = -1, assist = -1;
     u8 lead_car = 0, racing_gearbox = 0;
@@ -120,9 +126,16 @@ struct LaunchMetadata {
     s32 laps = 0, player_slot = -1;
     s32 expert_laps_x = 1, expert_wear_x = 0, expert_opponents = 0;
     u8 expert_catch_up = 1, expert_shuffle_grid = 0;
+    // The field as the race screen has it, the opponents' car labels with their parts (an arcade race draws its own: no
+    // `opponents` in its request), and the event's colors for them (empty: none).
+    std::vector<std::string> field_opponents;
+    std::vector<u32> field_colors;
+    // The engine condition this run started with (a visit's later runs start where the one before ended).
+    u32 run_odometer = 0, run_wear_bits = 0, run_oil_bits = 0;
     s32 champ_round = 0, champ_rounds = 0;
     u8 champ_last = 0;
     std::vector<s32> champ_points, champ_table;
+    // The game's save the race belongs to: required for GT Mode's races and an arcade race in a garage car, absent else.
     u8 base_save_existed = 0;
     std::array<u8, 32> base_save_state_sha256{};
     std::array<u8, 32> capture_live_state_sha256{};
@@ -137,6 +150,14 @@ struct LaunchMetadata {
     u8 shuffle_grid_seed_valid = 0;
     u32 shuffle_grid_seed = 0;
     u8 run_recorded = 0, any_run_recorded = 0;
+    // What the race screen counted of the run so far: the player's laps (ms), the step its current lap began on and the
+    // lap's steps, the recording's best lap (steps, [begin, end)), clocks in s and trips in m (double bits), speeds in km/h
+    // (float bits), and the opponents' trips (m).
+    std::vector<u32> laps_ms;
+    u32 lap_begin_step = 0, lap_steps = 0, best_lap_begin = 0, best_lap_end = 0;
+    u64 clock_bits = 0, license_start_bits = 0, flying_go_bits = 0, trip_bits = 0;
+    u32 top_speed_bits = 0, hud_top_speed_bits = 0;
+    std::vector<u32> opponent_trips_m;
 };
 
 Bytes encode_launch_metadata(const LaunchMetadata& v);
