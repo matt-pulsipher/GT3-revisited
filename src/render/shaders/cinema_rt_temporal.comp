@@ -20,7 +20,7 @@ layout(set = 2, binding = 0) uniform RtTemporalUBO {
     mat4 cur_inv_view;
     mat4 prev_view;
     vec4 size_info; // x: out_w, y: out_h, z: full_w, w: full_h
-    vec4 proj_info; // x: tan_x, y: tan_y, z: 0, w: 0
+    vec4 proj_info; // x: tan_x, y: tan_y, zw: the lens's offset (proj[2].xy: 0 but in a VR eye)
     vec4 params;    // x: mode (0=AO+GI, 1=wet_road_refl), y: alpha_base, z: hist_valid (0/1), w: clamp_gamma
 } u;
 
@@ -72,7 +72,7 @@ void main() {
 
         float ref_d = cur_d;
         if (!is_car) {
-            vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+            vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) + u.proj_info.zw;
             vec3 view_pos = vec3(ndc.x * u.proj_info.x * cur_d, ndc.y * u.proj_info.y * cur_d, -cur_d);
             vec3 world_pos = (u.cur_inv_view * vec4(view_pos, 1.0)).xyz;
             vec3 prev_vpos = (u.prev_view * vec4(world_pos, 1.0)).xyz;
