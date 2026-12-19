@@ -935,6 +935,26 @@ TEST(net_relay_fallback_through_server) {
     CHECK(pump_rv(p.srv, p.all(), [&] { return p.host.all_ready(); }));
 }
 
+TEST(net_relay_channel_let_go_when_player_leaves) {
+    // A player who came in through the relay and stayed past the host's two-minute hold on its join, then left: the host
+    // and the other player let go of its relay channels. (The host kept re-binding a departed player's channel once a
+    // second, refused each time, one more for every player who left, until its keepalives met the relay's rate limit.)
+    RvParty p;
+    if (!p.start(true)) SKIP("no UDP sockets here");
+    CHECK(p.c1.link(0).relay);
+    CHECK(pump_rv(p.srv, p.all(), [&] { return p.c1.link(2).relay && p.c2.link(1).relay; }));
+    CHECK(p.host.relay_channels() >= 1 && p.c2.relay_channels() >= 1);
+    for (int i = 0; i < 1300; ++i) { // 130 s
+        p.srv.step(0);
+        for (net::Session* x : p.all()) x->poll();
+        step_clock(100);
+    }
+    CHECK(p.host.players().size() == 3);
+    p.c1.close();
+    CHECK(pump_rv(p.srv, {&p.host, &p.c2}, [&] { return p.host.players().size() == 2 && p.c2.players().size() == 2; }));
+    CHECK(pump_rv(p.srv, {&p.host, &p.c2}, [&] { return p.host.relay_channels() == 0 && p.c2.relay_channels() == 0; }));
+}
+
 TEST(net_relay_unknown_code) {
     FakeClock clock;
     net::RelayServer srv;

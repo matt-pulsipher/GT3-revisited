@@ -915,7 +915,9 @@ wire format is in `src/net/rendezvous.*`.
 - **Relay fallback (as TURN).** After 2.5 s without a direct path, the client
   binds the nonce's relay channel and connects through it. (The host binds
   every announced join right away and releases the binding when the player
-  came in directly.) Two players who fail to punch each other bind
+  came in directly. A binding is kept only while a connection uses it or a join
+  may still come through it: a relayed player who leaves takes its bindings with
+  it.) Two players who fail to punch each other bind
   `pair_key(session token, a, b)`. The server only accepts that key with the
   token the host registered. A relayed connection is an ordinary connection
   whose datagrams travel as `"GT3R" + key + datagram` via the server.

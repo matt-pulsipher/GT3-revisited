@@ -291,6 +291,7 @@ public:
     void set_clock_skew(double ms) { skew_ = ms; }
     void set_block_direct(bool on) { block_direct_ = on; }
     void set_punch_give_up_ms(double ms) { punch_give_up_ms_ = ms; }
+    size_t relay_channels() const { return binds_.size(); } // the relay channels kept bound (tests)
     // Tests on loopback: advertise no LAN addresses (on machines whose own LAN address drops
     // packets to itself, e.g. CI runners, a pair would otherwise link up over it and lose states).
     static void set_advertise_lan(bool on);
