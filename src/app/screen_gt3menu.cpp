@@ -51,6 +51,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -231,6 +232,12 @@ public:
                 app.pop();
                 return;
             }
+            if (title && resume_button_.contains(p.x, p.y)) { // our main menu's Resume race page
+                taps_.clear();
+                app.pop();
+                app.push(make_suspended_screen());
+                return;
+            }
             if (float mx, my; ui_to_menu(app.ui(), p, mx, my)) flow_->tap(mx, my);
         }
         taps_.clear();
@@ -281,7 +288,7 @@ public:
         const SDL_FRect dst{pic.x, pic.y, pic.w, pic.h};
         if (frame_) SDL_RenderTexture(app.renderer(), canvas_.shown(frame_), nullptr, &dst);
         // Our main menu (settings, mods, online, ...), in the bar beside the title menu.
-        gt3r_button_ = {};
+        gt3r_button_ = resume_button_ = {};
         if (on_title()) {
             refresh_resume_hint(app);
             const UiRect b = gt3r_button_ = gt3r_menu_button(app);
@@ -292,12 +299,20 @@ public:
                     ui.text_center_in(d.x, d.w, d.bottom() + 4, "SELECT", colors::kDim);
             };
             // Left of the game area (4:3 on a wider window): drawn across the whole window.
-            if (b.x < 0) app.touch().draw_whole_window(ui, draw);
-            else draw(0, 0);
-            if (resume_hint_) {
-                const float x = b.x < 0 ? 8 : b.x;
-                const float y = std::max(8.0f, b.y - 16.0f);
-                ui.text(x, y, "Resume race: {Select}", colors::kDim);
+            const auto draw_beside = [&](const std::function<void(float, float)>& fn) {
+                if (b.x < 0) app.touch().draw_whole_window(ui, fn);
+                else fn(0, 0);
+            };
+            draw_beside(draw);
+            // A suspended race: a button on touch screens, else a line that names the pad's button. Both take a click.
+            if (resume_hint_ && ui.touch()) {
+                const UiRect r = resume_button_ = {b.x, b.y - b.h - 6, b.w, b.h};
+                draw_beside([&](float dx, float dy) {
+                    ui.button({r.x + dx, r.y + dy, r.w, r.h}, "Resume race", false, press_ && r.contains(press_->x, press_->y));
+                });
+            } else if (resume_hint_) {
+                const UiRect r = resume_button_ = {b.x < 0 ? 8 : b.x, std::max(8.0f, b.y - 16.0f), b.w, 12};
+                ui.text(r.x, r.y, "Resume race: {Select}", colors::kDim);
             }
         }
         // Developer overlay (language, page name, flow log lines): `[gt3menu] debug = on`
@@ -345,7 +360,7 @@ private:
 
     // The title's GT3R menu button (the game's own items take A as Cross after a hover).
     bool clickable(float x, float y) const override {
-        return prompt_.is_open() ? prompt_.clickable(x, y) : on_title() && gt3r_button_.contains(x, y);
+        return prompt_.is_open() ? prompt_.clickable(x, y) : on_title() && (gt3r_button_.contains(x, y) || resume_button_.contains(x, y));
     }
 
     // Ours: a suspended race of the saved game cannot be resumed once the game has moved on (race/suspend_gt_mode.h), so the
@@ -851,7 +866,7 @@ private:
     std::vector<std::string> languages_;
     bool language_page_ = false;
     std::optional<GameRequest> arm_;
-    UiRect gt3r_button_; // as last drawn (none off the title)
+    UiRect gt3r_button_, resume_button_; // as last drawn (none off the title)
     std::string error_;
     bool init_tried_ = false;
 };
