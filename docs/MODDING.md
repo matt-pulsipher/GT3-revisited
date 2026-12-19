@@ -1212,8 +1212,9 @@ shading into the picture or the vertex colors.
 - **PNG only**: in the export settings set Material > Images to **PNG**. "Automatic" keeps a JPEG
   as a JPEG, and the recipe then says which picture it was.
 
-Faces copied from the exported scenery keep their pictures. Reflections and the road's sheen are
-not drawn on a scenery of your own.
+Faces copied from the exported scenery keep their pictures and brightness, but stand still: flags,
+crowds and signal lights do not move or change. Reflections and the road's sheen are not drawn on a
+scenery of your own.
 
 ## Adding events
 
