@@ -318,6 +318,20 @@ TEST(render_perspective_depth_range) {
     CHECK(near(depth(f, -100.0f), 0.0f));
 }
 
+// A pixel's place from its depth, as the optional passes work it out (cinema_pass.cpp, the cinema_* shaders): the lens's
+// offset counts, so a VR eye's off-center lens gives the place the point was drawn from.
+TEST(render_off_center_lens_place_from_depth) {
+    const Mat4 lenses[] = {frustum(-1.2f, 0.7f, -1.1f, 0.9f, 0.1f, 1000.0f), frustum(-0.7f, 1.2f, -1.1f, 0.9f, 0.1f, 1000.0f),
+                           perspective(1.0f, 1.5f, 0.1f, 1000.0f)};
+    const Vec3 at{0.8f, -1.3f, -6.0f};
+    for (const Mat4& p : lenses) {
+        const float depth = -at.z;
+        const float x = p.at(0, 0) * at.x + p.at(0, 2) * at.z, y = p.at(1, 1) * at.y + p.at(1, 2) * at.z;
+        CHECK(std::fabs((x / depth + p.at(0, 2)) / p.at(0, 0) * depth - at.x) < 1e-4f);
+        CHECK(std::fabs((y / depth + p.at(1, 2)) / p.at(1, 1) * depth - at.y) < 1e-4f);
+    }
+}
+
 TEST(render_perspective_depth_resolves_millimetres_far_away) {
     // A decal 2 mm in front of a car body seen by a replay camera 150 m away (fovy 0.024 rad, the
     // race's 0.1 / 6000 m planes), computed in float like the GPU (one mvp, then z / w): the

@@ -317,7 +317,7 @@ void main() {
     float rough = clamp(vm.z, 0.05, 0.98);
     float mat_class = vm.w;
 
-    vec2 ndc = vec2(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0);
+    vec2 ndc = vec2(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0) + u.proj[2].xy; // (an off-center lens: a VR eye's)
     vec3 view_ray = normalize(vec3(ndc.x * u.proj_info.x, ndc.y * u.proj_info.y, -1.0));
     vec3 sun_v = normalize(u.sun_dir_view.xyz);
     vec3 sun_w = normalize(u.sun_dir_world.xyz);

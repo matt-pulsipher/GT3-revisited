@@ -112,6 +112,7 @@ struct LightCullUBO {
     Mat4 view;
     float proj_info[4];
     float tile_info[4];
+    float lens[4];
     float light_pos[kMaxLights][4];
     float light_dir[kMaxLights][4];
 };
@@ -1937,6 +1938,9 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
     const float tan_x = proj.at(0, 0) != 0.0f ? 1.0f / std::abs(proj.at(0, 0)) : 1.0f;
     const float tan_y = proj.at(1, 1) != 0.0f ? 1.0f / std::abs(proj.at(1, 1)) : 1.0f;
+    // Where the lens's axis is in the picture (NDC; 0 but for a VR eye, whose lens is off center): a pixel's place from
+    // its depth is (ndc + lens) * tan * depth.
+    const float lens_x = proj.at(0, 2), lens_y = proj.at(1, 2);
     const float p22 = proj.at(2, 2);
     const float p23 = proj.at(2, 3);
     const Mat4 inv_view = inverse(view);
@@ -2009,6 +2013,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         lcu.tile_info[1] = float(pw);
         lcu.tile_info[2] = float(ph);
         lcu.tile_info[3] = 0.0f;
+        lcu.lens[0] = lens_x;
+        lcu.lens[1] = lens_y;
         for (int i = 0; i < cnt; ++i) {
             const CinemaLight& L = (*ci.lights)[size_t(i)];
             lcu.light_pos[i][0] = L.pos.x;
@@ -2104,6 +2110,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         tu.size_info[3] = float(ph);
         tu.proj_info[0] = tan_x;
         tu.proj_info[1] = tan_y;
+        tu.proj_info[2] = lens_x;
+        tu.proj_info[3] = lens_y;
         tu.params[0] = refl_mode ? 1.0f : 0.0f;
         tu.params[1] = alpha_base;
         tu.params[2] = hist_ok ? 1.0f : 0.0f;
@@ -2283,8 +2291,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         su.csm_inv_z[3] = float(std::clamp(ci.car_shade_count, 0, 6));
         su.proj_info[0] = tan_x;
         su.proj_info[1] = tan_y;
-        su.proj_info[2] = p22;
-        su.proj_info[3] = p23;
+        su.proj_info[2] = lens_x;
+        su.proj_info[3] = lens_y;
         su.sun_dir_world[0] = sun_w.x;
         su.sun_dir_world[1] = sun_w.y;
         su.sun_dir_world[2] = sun_w.z;
@@ -2482,8 +2490,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             u.proj_info[3] = 2.20f;
             u.size_info[0] = 1.0f / float(pw);
             u.size_info[1] = 1.0f / float(ph);
-            u.size_info[2] = p22;
-            u.size_info[3] = p23;
+            u.size_info[2] = lens_x;
+            u.size_info[3] = lens_y;
             SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
@@ -2593,8 +2601,8 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
             u.proj_info[3] = 0.45f;
             u.size_info[0] = 1.0f / float(pw);
             u.size_info[1] = 1.0f / float(ph);
-            u.size_info[2] = p22;
-            u.size_info[3] = p23;
+            u.size_info[2] = lens_x;
+            u.size_info[3] = lens_y;
             SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
             SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
             SDL_EndGPURenderPass(p);
