@@ -20,8 +20,10 @@ layout(location = 4) out float v_fwd_dot;
 
 void main() {
     vec4 clip = u.mvp * vec4(a_pos, 1.0);
-    // A small bias toward the camera (reversed Z) so the lenses pass GEQUAL against their own depth in aux_depth_.
-    clip.z += 2.5e-5 * clip.w;
+    // A small bias toward the camera (reversed Z) so the shapes pass GEQUAL against their own depth in aux_depth_.
+    // The lenses': a fixed step of depth, whose length grows with the distance squared. The added glows' (column 3's
+    // w is 1): 1 / 10000 of their distance, as the caliper lies millimeters in front of the rotor's glow.
+    clip.z += u.normal_mat[3].w > 0.5 ? 1.0e-4 * clip.z : 2.5e-5 * clip.w;
     gl_Position = clip;
     v_world = (u.model * vec4(a_pos, 1.0)).xyz;
     v_normal = mat3(u.normal_mat) * a_normal;

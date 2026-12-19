@@ -254,4 +254,13 @@ void TyreSmoke::add_items(std::vector<render::DrawItem>& items, const render::Ve
     items.push_back(it);
 }
 
+struct TyreSmoke::State {
+    std::vector<Puff> puffs;
+    u32 rng = 0;
+};
+
+std::shared_ptr<const TyreSmoke::State> TyreSmoke::state() const { return std::make_shared<State>(State{puffs_, rng_}); }
+
+void TyreSmoke::set_state(const State& s) { puffs_ = s.puffs, rng_ = s.rng; }
+
 } // namespace gt3r::race

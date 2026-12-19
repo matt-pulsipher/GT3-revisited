@@ -516,9 +516,9 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
                     light.dir = e.light_dir, light.ambient = e.light_ambient, light.diffuse = e.light_diffuse;
                 leaves_.add_items(items_, r->sparks(), frame_alpha(), spark_view_, light);
             }
-    // (The main view with the volumetric spray: none, the spray in their place.)
+    // (With the volumetric spray, only the puffs of wheels on ground that throws no spray: update_smoke.)
     const bool main_passes = view == ItemsView::Main && passes_frame_.on;
-    if (smoke_.loaded() && !(main_passes && passes_frame_.spray)) {
+    if (smoke_.loaded()) {
         render::Vec3 r = render::normalize(cam_r);
         // Camera-facing about the vertical: up is world up made orthogonal to the camera's right.
         render::Vec3 up = render::normalize(render::Vec3{0, 1, 0} - r * r.y);
@@ -1437,6 +1437,7 @@ void RaceScreen::apply_passes(render::DrawOptions& o, const render::Vec3& focus,
             l.lamps_on = car_lamps_.active();
             l.braking = brake_lamps_.now(slot);
             l.body_hidden = hidden;
+            l.ray_traced = c.rt_mode > 0;
             race::add_car_lights(cinema_lights_, l, p.night, false);
         };
         if (vehicle_) car(car_visual_.get(), render_state_, vehicle_->setup(), 0, !own_car);

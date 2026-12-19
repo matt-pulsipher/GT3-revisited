@@ -1,0 +1,408 @@
+#version 450
+// Half-resolution 1-bounce Ray-Traced Global Illumination + Ray-Traced Ambient Occlusion (Full tier).
+// Replaces both GTAO and SSGI in one compute pass:
+//   - o_ao (RGBA8):    true geometry-aware contact occlusion (under cars, wheel wells, barriers)
+//   - o_gi (RGBA16F):  1-bounce colored indirect illumination (taillight/headlight/neon/curb bounce)
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct RtNode {
+    vec4 bmin_first;
+    vec4 bmax_cnt;
+};
+
+struct RtTri {
+    vec4 v0_col;
+    vec4 e1_emit;
+    vec4 e2_n0;
+    uvec4 n12_aux;
+};
+
+struct RtInstance {
+    mat4 inv_model;
+    mat4 model;
+    uvec4 meta;
+    vec4 tint_lamp;
+};
+
+const uint kRtTriGlass       = 1u << 2;
+const uint kRtTriBrakeLamp   = 1u << 3;
+const uint kRtTriUnlitCourse = 1u << 7;
+const uint kRtInstIsCar      = 1u << 0;
+const uint kRtInstReflect    = 1u << 3;
+const uint kRtInstHideGlass  = 1u << 4;
+const int  kMaxRtLights      = 16;
+
+layout(set = 0, binding = 0) uniform sampler2D u_half_dn;
+layout(set = 0, binding = 1) uniform sampler2D u_half_depth;
+layout(set = 0, binding = 2) uniform sampler2D u_vm;
+layout(set = 0, binding = 3) uniform sampler2D u_alb;
+
+layout(set = 0, binding = 4, std430) readonly buffer TlasNodesBuf { RtNode     tlas_nodes[]; };
+layout(set = 0, binding = 5, std430) readonly buffer TlasInstsBuf { RtInstance tlas_insts[]; };
+layout(set = 0, binding = 6, std430) readonly buffer BlasNodesBuf { RtNode     blas_nodes[]; };
+layout(set = 0, binding = 7, std430) readonly buffer BlasTrisBuf  { RtTri      blas_tris[];  };
+
+layout(set = 1, binding = 0, rgba8)   writeonly uniform image2D o_ao;
+layout(set = 1, binding = 1, rgba16f) writeonly uniform image2D o_gi;
+
+layout(set = 2, binding = 0) uniform RtReflectUBO {
+    mat4 inv_view;
+    mat4 proj;
+    vec4 proj_info;     // x: tan_x, y: tan_y, z: hw, w: hh
+    vec4 sun_dir_world; // xyz: normalized toward sun, w: sun_strength
+    vec4 sun_color;     // rgb: linear sun color, w: night_course (0 or 1)
+    vec4 sky_color;     // rgb: linear sky color, w: wet_road (0 or 1)
+    vec4 horizon_color; // rgb: linear ground bounce, w: is_half_res
+    vec4 extra;         // x: full_w, y: full_h, z: light_count (<= 16), w: high_quality
+    vec4 light_pos[kMaxRtLights];
+    vec4 light_dir[kMaxRtLights];
+    vec4 light_col[kMaxRtLights];
+    uvec4 rt_extra;     // x: car_tlas_root, y: frame_idx, z: do_sun_shadows, w: reserved
+} u;
+
+vec3 safe_inv(vec3 d) {
+    return vec3(
+        abs(d.x) > 1e-7 ? (1.0 / d.x) : (d.x >= 0.0 ? 1e7 : -1e7),
+        abs(d.y) > 1e-7 ? (1.0 / d.y) : (d.y >= 0.0 ? 1e7 : -1e7),
+        abs(d.z) > 1e-7 ? (1.0 / d.z) : (d.z >= 0.0 ? 1e7 : -1e7)
+    );
+}
+
+bool hit_aabb_fma(vec3 inv_d, vec3 neg_o_inv_d, vec3 bmin, vec3 bmax, float t_min, float t_max, out float t_near) {
+    vec3 t0 = fma(bmin, inv_d, neg_o_inv_d);
+    vec3 t1 = fma(bmax, inv_d, neg_o_inv_d);
+    vec3 mn = min(t0, t1);
+    vec3 mx = max(t0, t1);
+    t_near = max(t_min, max(mn.x, max(mn.y, mn.z)));
+    float t_far = min(t_max, min(mx.x, min(mx.y, mx.z)));
+    return t_far >= t_near;
+}
+
+bool hit_tri(vec3 orig, vec3 dir, float t_min, float t_max, uint tri_i, out float out_t, out float out_u, out float out_v) {
+    vec3 e1 = blas_tris[tri_i].e1_emit.xyz;
+    vec3 e2 = blas_tris[tri_i].e2_n0.xyz;
+    vec3 h = cross(dir, e2);
+    float a = dot(e1, h);
+    if (abs(a) < 1e-8) return false;
+    float f = 1.0 / a;
+    vec3 s = orig - blas_tris[tri_i].v0_col.xyz;
+    float bu = f * dot(s, h);
+    if (bu < 0.0 || bu > 1.0) return false;
+    vec3 q = cross(s, e1);
+    float bv = f * dot(dir, q);
+    if (bv < 0.0 || bu + bv > 1.0) return false;
+    float t = f * dot(e2, q);
+    if (t < t_min || t > t_max) return false;
+    out_t = t;
+    out_u = bu;
+    out_v = bv;
+    return true;
+}
+
+vec3 unpack_snorm8x3(uint p) {
+    vec4 v = unpackSnorm4x8(p);
+    float l = length(v.xyz);
+    return l > 1e-5 ? (v.xyz / l) : vec3(0.0, 1.0, 0.0);
+}
+
+vec3 srgb_to_lin(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+void make_basis(vec3 n, out vec3 t, out vec3 b) {
+    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    t = normalize(cross(up, n));
+    b = cross(n, t);
+}
+
+struct HitInfo {
+    bool  hit;
+    float t;
+    float u;
+    float v;
+    uint  inst_idx;
+    uint  tri_idx;
+};
+
+HitInfo trace_closest(vec3 orig, vec3 dir, float t_min, float t_max) {
+    HitInfo best;
+    best.hit = false;
+    best.t = t_max;
+    best.u = 0.0;
+    best.v = 0.0;
+    best.inst_idx = 0u;
+    best.tri_idx = 0u;
+
+    vec3 inv_d = safe_inv(dir);
+    vec3 neg_o_inv = -orig * inv_d;
+    float root_t;
+    if (!hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[0].bmin_first.xyz, tlas_nodes[0].bmax_cnt.xyz, t_min, best.t, root_t)) {
+        return best;
+    }
+
+    uint tstack[16];
+    float tstack_t[16];
+    int tsp = 0;
+    uint tcur = 0u;
+    float tcur_t = root_t;
+    for (;;) {
+        if (tcur_t > best.t) {
+            if (tsp == 0) break;
+            --tsp;
+            tcur = tstack[tsp];
+            tcur_t = tstack_t[tsp];
+            continue;
+        }
+        RtNode tn = tlas_nodes[tcur];
+        uint tcnt = floatBitsToUint(tn.bmax_cnt.w);
+        uint tfirst = floatBitsToUint(tn.bmin_first.w);
+        if (tcnt > 0u) {
+            for (uint ii = 0u; ii < tcnt; ++ii) {
+                uint inst_i = tfirst + ii;
+                uvec4 meta = tlas_insts[inst_i].meta;
+                if ((meta.z & kRtInstReflect) == 0u) continue;
+                bool hide_glass = (meta.z & kRtInstHideGlass) != 0u;
+
+                mat4 im = tlas_insts[inst_i].inv_model;
+                vec3 lo = (im * vec4(orig, 1.0)).xyz;
+                vec3 ld = mat3(im) * dir;
+                vec3 linv = safe_inv(ld);
+                vec3 lneg = -lo * linv;
+                uint nb = meta.x;
+                uint tb = meta.y;
+
+                float bt;
+                if (!hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz, blas_nodes[nb].bmax_cnt.xyz, t_min, best.t, bt)) {
+                    continue;
+                }
+
+                uint bstack[24];
+                int bsp = 0;
+                uint bcur = 0u;
+                for (;;) {
+                    RtNode bn = blas_nodes[nb + bcur];
+                    uint bcnt = floatBitsToUint(bn.bmax_cnt.w);
+                    uint bfirst = floatBitsToUint(bn.bmin_first.w);
+                    if (bcnt > 0u) {
+                        for (uint ti = 0u; ti < bcnt; ++ti) {
+                            uint tri_i = tb + bfirst + ti;
+                            if (hide_glass && ((blas_tris[tri_i].n12_aux.z & kRtTriGlass) != 0u)) continue;
+                            float ht, hu, hv;
+                            if (hit_tri(lo, ld, t_min, best.t, tri_i, ht, hu, hv)) {
+                                best.hit = true;
+                                best.t = ht;
+                                best.u = hu;
+                                best.v = hv;
+                                best.inst_idx = inst_i;
+                                best.tri_idx = tri_i;
+                            }
+                        }
+                        if (bsp == 0) break;
+                        bcur = bstack[--bsp];
+                    } else {
+                        uint c0 = bfirst;
+                        uint c1 = c0 + 1u;
+                        float t0, t1;
+                        bool h0 = hit_aabb_fma(linv, lneg, blas_nodes[nb + c0].bmin_first.xyz, blas_nodes[nb + c0].bmax_cnt.xyz, t_min, best.t, t0);
+                        bool h1 = hit_aabb_fma(linv, lneg, blas_nodes[nb + c1].bmin_first.xyz, blas_nodes[nb + c1].bmax_cnt.xyz, t_min, best.t, t1);
+                        if (h0 && h1) {
+                            uint near_c = (t0 < t1) ? c0 : c1;
+                            uint far_c  = (t0 < t1) ? c1 : c0;
+                            if (bsp < 24) bstack[bsp++] = far_c;
+                            bcur = near_c;
+                        } else if (h0) { bcur = c0; }
+                        else if (h1) { bcur = c1; }
+                        else {
+                            if (bsp == 0) break;
+                            bcur = bstack[--bsp];
+                        }
+                    }
+                }
+            }
+            if (tsp == 0) break;
+            --tsp;
+            tcur = tstack[tsp];
+            tcur_t = tstack_t[tsp];
+        } else {
+            uint c0 = tfirst;
+            uint c1 = c0 + 1u;
+            float t0, t1;
+            bool h0 = hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[c0].bmin_first.xyz, tlas_nodes[c0].bmax_cnt.xyz, t_min, best.t, t0);
+            bool h1 = hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[c1].bmin_first.xyz, tlas_nodes[c1].bmax_cnt.xyz, t_min, best.t, t1);
+            if (h0 && h1) {
+                uint near_c = (t0 < t1) ? c0 : c1;
+                float near_t = (t0 < t1) ? t0 : t1;
+                uint far_c  = (t0 < t1) ? c1 : c0;
+                float far_t  = (t0 < t1) ? t1 : t0;
+                if (tsp < 16) { tstack[tsp] = far_c; tstack_t[tsp] = far_t; ++tsp; }
+                tcur = near_c;
+                tcur_t = near_t;
+            } else if (h0) { tcur = c0; tcur_t = t0; }
+            else if (h1) { tcur = c1; tcur_t = t1; }
+            else {
+                if (tsp == 0) break;
+                --tsp;
+                tcur = tstack[tsp];
+                tcur_t = tstack_t[tsp];
+            }
+        }
+    }
+    return best;
+}
+
+vec3 shade_bounce(HitInfo h, vec3 r_orig, vec3 r_dir) {
+    RtInstance inst = tlas_insts[h.inst_idx];
+    RtTri tri = blas_tris[h.tri_idx];
+    vec3 hit_pos = r_orig + r_dir * h.t;
+
+    float bw = 1.0 - h.u - h.v;
+    vec3 n0 = unpack_snorm8x3(floatBitsToUint(tri.e2_n0.w));
+    vec3 n1 = unpack_snorm8x3(tri.n12_aux.x);
+    vec3 n2 = unpack_snorm8x3(tri.n12_aux.y);
+    vec3 hit_N = normalize(mat3(inst.model) * normalize(n0 * bw + n1 * h.u + n2 * h.v));
+    if (dot(hit_N, r_dir) > 0.0) hit_N = -hit_N;
+
+    vec4 col_r = unpackUnorm4x8(floatBitsToUint(tri.v0_col.w));
+    vec4 emit_b = unpackUnorm4x8(floatBitsToUint(tri.e1_emit.w));
+    uint tflags = tri.n12_aux.z;
+    bool is_car = (inst.meta.z & kRtInstIsCar) != 0u;
+    bool is_unlit = (tflags & kRtTriUnlitCourse) != 0u;
+    bool is_night = u.sun_color.w > 0.5;
+
+    vec3 alb = srgb_to_lin(col_r.rgb);
+    if (is_car) alb *= clamp(inst.tint_lamp.rgb, vec3(0.08), vec3(2.0));
+
+    vec3 emit = vec3(0.0);
+    if ((tflags & kRtTriBrakeLamp) != 0u) {
+        float lk = max(inst.tint_lamp.a, is_night ? 0.25 : 0.0);
+        emit = srgb_to_lin(emit_b.rgb) * (emit_b.a * 11.0 * lk);
+    } else if (is_unlit && is_night && emit_b.a > 0.01) {
+        // Glowing night signs, amber chevron boards, neon & illuminated storefronts act as real area light bounce!
+        emit = srgb_to_lin(emit_b.rgb) * (emit_b.a * 9.0);
+    } else if (!is_unlit && emit_b.a > 0.01) {
+        emit = srgb_to_lin(emit_b.rgb) * (emit_b.a * 6.0);
+    }
+
+    vec3 sun_w = normalize(u.sun_dir_world.xyz);
+    vec3 rad;
+    if (is_unlit && !is_car) {
+        rad = alb * (is_night ? 0.45 : 0.70) + emit;
+    } else {
+        float ndl = max(dot(hit_N, sun_w), 0.0);
+        vec3 hemi = mix(u.horizon_color.rgb, u.sky_color.rgb, clamp(hit_N.y * 0.5 + 0.5, 0.0, 1.0));
+        rad = alb * (hemi * 0.35 + u.sun_color.rgb * (ndl * u.sun_dir_world.w * 0.75)) + emit;
+    }
+
+    // Add nearby car headlight/taillight bounce onto the hit surface (car lights come first in u.light_pos).
+    int n_lights = min(int(u.extra.z + 0.5), 12);
+    if (n_lights > 0 && (is_night || u.sky_color.w > 0.5)) {
+        for (int i = 0; i < 12; ++i) {
+            if (i >= n_lights) break;
+            vec3 to_l = u.light_pos[i].xyz - hit_pos;
+            float range = u.light_pos[i].w;
+            float d2 = dot(to_l, to_l);
+            if (d2 >= min(range * range, 256.0) || d2 < 0.08) continue;
+            float d = sqrt(d2);
+            vec3 L = to_l / d;
+            float ndl = max(dot(hit_N, L), 0.0);
+            if (ndl <= 0.0) continue;
+            float cos_outer = u.light_dir[i].w;
+            float spot = 1.0;
+            if (cos_outer > -1.5) {
+                float ca = dot(-L, normalize(u.light_dir[i].xyz));
+                spot = smoothstep(cos_outer, u.light_col[i].w, ca);
+                if (spot <= 0.001) continue;
+            }
+            float rr = d / range;
+            float win = clamp(1.0 - rr * rr, 0.0, 1.0);
+            rad += alb * u.light_col[i].rgb * (ndl * (win * win) / (d2 + 2.5) * spot * 0.45);
+        }
+    }
+
+    return min(rad, vec3(4.2));
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 hsz = ivec2(int(u.proj_info.z), int(u.proj_info.w));
+    if (px.x >= hsz.x || px.y >= hsz.y) return;
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(hsz);
+    ivec2 hdn_sz = textureSize(u_half_depth, 0);
+    ivec2 hdn_px = clamp(ivec2(uv * vec2(hdn_sz)), ivec2(0), hdn_sz - ivec2(1));
+    float depth = texelFetch(u_half_depth, hdn_px, 0).r;
+    if (depth <= 0.05 || depth >= 140.0) {
+        imageStore(o_ao, px, vec4(1.0));
+        imageStore(o_gi, px, vec4(0.0));
+        return;
+    }
+
+    vec3 N_view = normalize(texelFetch(u_half_dn, hdn_px, 0).xyz);
+    vec3 N_world = normalize(mat3(u.inv_view) * N_view);
+
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) + u.proj[2].xy; // (an off-center lens: a VR eye's)
+    vec3 view_pos = vec3(ndc.x * u.proj_info.x * depth, ndc.y * u.proj_info.y * depth, -depth);
+    vec3 world_pos = (u.inv_view * vec4(view_pos, 1.0)).xyz;
+
+    ivec2 full_sz = ivec2(int(u.extra.x), int(u.extra.y));
+    ivec2 full_px = clamp(ivec2(uv * vec2(full_sz)), ivec2(0), full_sz - ivec2(1));
+    vec4 vm = texelFetch(u_vm, full_px, 0);
+    bool is_car_glass = (vm.w >= 1.5);
+    vec3 surf_alb = is_car_glass ? vec3(0.0) : srgb_to_lin(texelFetch(u_alb, full_px, 0).rgb);
+
+    vec3 T, B;
+    make_basis(N_world, T, B);
+
+    float h0 = ign(vec2(px));
+    float h1 = ign(vec2(px) + vec2(23.0, 41.0));
+    float fidx = float(u.rt_extra.y & 255u);
+    vec2 r2 = fract(vec2(0.7548776662, 0.5698402910) * fidx);
+    float bias = 0.04 + 0.002 * depth;
+    vec3 r_orig = world_pos + N_world * bias;
+
+    const int kRays = 2;
+    const float kAoMaxDist = 2.6;
+    const float kGiMaxDist = 22.0;
+
+    float occ_sum = 0.0;
+    vec3 gi_sum = vec3(0.0);
+
+    // 2 antithetic stratified hemisphere rays (opposite azimuth halves + split elevation strata)
+    // rotated per frame via R2 quasirandom sequence for clean temporal accumulation.
+    float base_u1 = fract(h0 + r2.x);
+    float base_u2 = fract(h1 + r2.y);
+    for (int r = 0; r < kRays; ++r) {
+        float u1 = fract(base_u1 + float(r) * 0.5);
+        float u2 = (float(r) + fract(base_u2 + float(r) * 0.381966)) * 0.5;
+        // Cosine-weighted hemisphere sample (PDF = cos(theta)/pi cancels Lambertian BRDF).
+        float phi = u1 * 6.2831853;
+        float cos_t = sqrt(clamp(1.0 - u2, 0.02, 1.0));
+        float sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
+        vec3 dir = normalize(T * (cos(phi) * sin_t) + B * (sin(phi) * sin_t) + N_world * cos_t);
+
+        float trace_max = is_car_glass ? kAoMaxDist : kGiMaxDist;
+        HitInfo hit = trace_closest(r_orig, dir, 0.04, trace_max);
+        if (hit.hit) {
+            if (hit.t < kAoMaxDist) {
+                float f = 1.0 - hit.t / kAoMaxDist;
+                occ_sum += f * f;
+            }
+            if (!is_car_glass) {
+                float dist_fade = 1.0 - smoothstep(7.0, kGiMaxDist, hit.t);
+                gi_sum += shade_bounce(hit, r_orig, dir) * dist_fade;
+            }
+        }
+    }
+
+    float dist_ao_fade = 1.0 - smoothstep(85.0, 140.0, depth);
+    float ao = mix(1.0, clamp(1.0 - (occ_sum / float(kRays)) * 0.92, 0.14, 1.0), dist_ao_fade);
+    float gi_gain = (u.sun_color.w > 0.5) ? 0.50 : 0.48;
+    vec3 gi = (gi_sum / float(kRays)) * surf_alb * (gi_gain * dist_ao_fade);
+
+    imageStore(o_ao, px, vec4(ao, ao, ao, 1.0));
+    imageStore(o_gi, px, vec4(gi, 1.0));
+}

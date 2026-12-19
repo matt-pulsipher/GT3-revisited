@@ -67,6 +67,7 @@ json::Value video_json(const render::VideoSettings& v) {
     o.set("sharp_menu_models", boolean(v.sharp_menu_models));
     o.set("car_reflections", boolean(v.car_reflections));
     o.set("car_reflection_method", str(v.car_reflection_method));
+    o.set("scenery_sort", str(v.scenery_sort));
     o.set("car_shadows", boolean(v.car_shadows));
     o.set("heat_haze", boolean(v.heat_haze));
     o.set("replay_vignette", boolean(v.replay_vignette));

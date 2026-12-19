@@ -12,13 +12,16 @@
 #include "platform/display_insets.h"
 #include "platform/file_window.h"
 #include "platform/recent_discs.h"
+#include "race/cinema_scene.h"
 #include "race/custom_music.h"
 #include "race/interp.h"
 #include "render/car_reflections.h"
 #include "render/detail_budget.h"
+#include "render/device_test_run.h"
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
+#include "render/video_settings.h"
 #include "vfs/vfs.h"
 #include "xr/xr_session.h"
 
@@ -82,6 +85,9 @@ public:
     // The Discord status while this screen is on top (app/presence.h): fills `t` and returns
     // true, or returns false to let the screen below say.
     virtual bool presence(App&, PresenceText&) { return false; }
+    // [video] settings changed while this screen is on top, without a restart (the device test switches them between
+    // its samples): the screen takes again the ones it reads live.
+    virtual void video_settings_changed(App&) {}
 };
 
 class App {
@@ -153,10 +159,15 @@ public:
     // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
     bool texture_compression() const;
     void set_texture_compression(bool on);
+    // [video] scenery_sort = auto | on | off (render/video_settings.h): taken by the renderer at once.
+    render::ScenerySort scenery_sort() const;
+    void set_scenery_sort(render::ScenerySort s);
     // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
     bool generate_mod_lods() const;
     // How much detail the race view's picture may have; null in scripted runs, whose pictures must not depend on the time.
-    render::DetailBudget* detail_budget() { return auto_shot_path_.empty() && !windowless_ ? &detail_ : nullptr; }
+    render::DetailBudget* detail_budget() {
+        return auto_shot_path_.empty() && !windowless_ && !device_testing() ? &detail_ : nullptr;
+    }
     // [video] showroom_wheels = on | off (default on, off on phones and tablets): close cars'
     // rims and tyres as the menus draw them (CarModelOptions::showroom_car); off: GT3's race
     // wheels. Read when a race starts.
@@ -201,6 +212,30 @@ public:
     // Applies [video] render_scale (after the setting changed).
     void apply_render_scale();
 
+    // The device test (render/device_test.h, docs/dev/RENDERING.md "Device test"): a copy of the game measures this
+    // device on a section of a race and picks what the Automatic graphics settings mean on it (MSAA, car detail, car
+    // reflections, lighting and ray tracing, and how low dynamic resolution may go); a setting chosen by hand always wins.
+    // start_device_test: Settings -> Display -> Performance benchmark.
+    void start_device_test();
+    struct DeviceTestStatus {
+        bool running = false, done = false, failed = false;
+        std::string text; // what it is doing, or how it ended
+    };
+    DeviceTestStatus device_test_status() const;
+    // The last result for this GPU (null: none), and the GPU it names ("Apple M1 Max"; the driver's word left out).
+    const render::device_test::FileState* device_test_result() const;
+    std::string device_test_gpu() const;
+    // The test's choice for a [video] key on this device; nullopt when the player set the key or there is no result.
+    std::optional<std::string> device_value(const std::string& key) const;
+    // [video] car_reflections = on | off (default on, or the device test's choice): the cars' reflection map.
+    bool car_reflections_on() const;
+    // This process is the test's copy (--device-test <file>).
+    bool device_testing() const { return !device_test_file_.empty(); }
+    // The test's copy: its race is under way (the race screen, after warping to the moment); `rewind` puts it back to its
+    // section's start. Then each frame, what it ran of the race.
+    void device_test_ready(std::function<void()> rewind);
+    void device_test_race(const render::device_test::RaceTime& t) { device_race_ = t; }
+
     void push(std::unique_ptr<Screen> s) { pending_.push_back(std::move(s)); }
     void pop() { ++pops_; }
     void quit() { quit_ = true; }
@@ -209,6 +244,11 @@ public:
     // ([video] lighting_shading, tire_spray: race/cinema_scene.h), so a race does not wait for them: at startup and as
     // those settings change.
     void prepare_rendering_passes();
+    // The optional passes as the config chooses them, with the device test's Automatic lighting and ray tracing where the
+    // player set none (app/device_test.cpp).
+    race::RenderingPasses rendering_passes() const;
+    // The test's copy offers its ray tracing trial: the race's models keep their triangles to trace (set_ray_tracing).
+    bool device_test_ray_tracing() const { return device_testing() && device_test_rt_; }
 
     Disc* disc() { return disc_.get(); }
     Vfs* vfs() { return vfs_.get(); }
@@ -303,6 +343,29 @@ public:
 private:
     void apply_screen_changes();
     void save_screenshot(const std::string& path);
+    // The device test (app/device_test.cpp).
+    std::string device_test_file_;       // the test's copy: its result file
+    int device_test_w_ = 0, device_test_h_ = 0; // the test's copy: the game's window size in pixels
+    int device_test_x_ = 0, device_test_y_ = 0; // ...and its place on the desktop (with device_test_at_)
+    bool device_test_at_ = false;
+    std::atomic<bool> device_test_stop_{false}; // the test's copy: the player pressed Esc or Back
+    // The test's copy shown: the player's input never reaches its race; Esc or Back stops the test.
+    static bool SDLCALL on_device_test_event(void* app, SDL_Event* e);
+    std::unique_ptr<render::device_test::Runner> device_runner_;
+    render::device_test::Launcher device_launcher_;
+    render::device_test::FileState device_result_; // the last result, read at start and when a test ends
+    std::string device_text_;            // this GPU and driver, as results name them
+    bool device_test_rt_ = false;        // the test's copy: ray tracing is tried (the device runs the passes)
+    u64 device_rt_seen_ = 0;             // the test's copy: GpuContext::ray_traced_frames at the frame before
+    bool device_test_args(const std::vector<std::string>& args); // the copy's start: true when it is one
+    void device_test_setup();            // the copy: after the GPU and the disc
+    void device_test_frame(double cpu_ms, double gpu_ms);
+    void device_test_scale(double frame_ms, double present_ms); // the copy's dynamic resolution, in the final passes
+    render::device_test::RaceTime device_race_;
+    bool device_test_dynamic_ = false;   // the test's copy: dynamic resolution runs in the final passes
+    void poll_device_test();             // the game: each frame
+    void load_device_result();
+    void apply_device_result();
     // Sets the renderer's logical presentation and the Ui layout for the frame: the whole
     // window (`adaptive`), the game area (`game`: Screen::follows_aspect) or 640x360.
     void layout_ui(bool adaptive, bool game = false);

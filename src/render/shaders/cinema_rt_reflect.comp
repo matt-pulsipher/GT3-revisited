@@ -1,0 +1,537 @@
+#version 450
+// Ray-traced reflections for CinemaPass (tier3 + rt_mode >= 2):
+// Traces glossy reflection rays ONLY on car paint, car glass, and wet asphalt (zero rays on matte
+// scenery, dry road, or sky). Writes linear HDR reflected radiance in rgb and hit confidence in a
+// (0 on miss so cinema_lighting blends seamlessly to the live environment cubemap).
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct RtNode {
+    vec4 bmin_first; // xyz = bmin, w = uintBitsToFloat(left_or_first)
+    vec4 bmax_cnt;   // xyz = bmax, w = uintBitsToFloat(count)
+};
+
+struct RtTri {
+    vec4 v0_col;   // xyz = v0, w = uintBitsToFloat(albedo_rough)
+    vec4 e1_emit;  // xyz = e1, w = uintBitsToFloat(emit_boost)
+    vec4 e2_n0;    // xyz = e2, w = uintBitsToFloat(n0_pack)
+    uvec4 n12_aux; // x = n1_pack, y = n2_pack, z = flags, w = reserved
+};
+
+struct RtInstance {
+    mat4 inv_model;
+    mat4 model;
+    uvec4 meta;     // x = blas_node_offset, y = blas_tri_offset, z = flags, w = car_id
+    vec4 tint_lamp; // rgb = tint, a = brake lamp factor
+};
+
+const uint kRtTriTintable    = 1u << 1;
+const uint kRtTriGlass       = 1u << 2;
+const uint kRtTriBrakeLamp   = 1u << 3;
+const uint kRtTriCarPaint    = 1u << 5;
+const uint kRtTriUnlitCourse = 1u << 7;
+const uint kRtInstIsCar      = 1u << 0;
+const uint kRtInstReflect    = 1u << 3;
+const uint kRtInstHideGlass  = 1u << 4;
+const uint kInvalidRoot      = 0xFFFFFFFFu;
+const int  kMaxRtLights      = 16;
+
+layout(set = 0, binding = 0) uniform sampler2D u_dn;    // view normal (signed if half-res, 0..1 if full-res)
+layout(set = 0, binding = 1) uniform sampler2D u_depth; // linear R32F (half-res) or reversed-Z D32F (full-res)
+layout(set = 0, binding = 2) uniform sampler2D u_vm;    // full-res velocity/roughness/mat_class
+layout(set = 0, binding = 3) uniform sampler2D u_alb;   // full-res albedo/metallic mask
+
+layout(set = 0, binding = 4, std430) readonly buffer TlasNodesBuf { RtNode     tlas_nodes[]; };
+layout(set = 0, binding = 5, std430) readonly buffer TlasInstsBuf { RtInstance tlas_insts[]; };
+layout(set = 0, binding = 6, std430) readonly buffer BlasNodesBuf { RtNode     blas_nodes[]; };
+layout(set = 0, binding = 7, std430) readonly buffer BlasTrisBuf  { RtTri      blas_tris[];  };
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D o_refl;
+
+layout(set = 2, binding = 0) uniform RtReflectUBO {
+    mat4 inv_view;
+    mat4 proj;
+    vec4 proj_info;     // x: tan_x, y: tan_y, z: out_w, w: out_h
+    vec4 sun_dir_world; // xyz: normalized toward sun, w: sun_strength
+    vec4 sun_color;     // rgb: linear sun color, w: night_course (0 or 1)
+    vec4 sky_color;     // rgb: linear sky color, w: wet_road (0 or 1)
+    vec4 horizon_color; // rgb: linear ground bounce, w: is_half_res (1=half_dn/linear, 0=aux_dn/revZ)
+    vec4 extra;         // x: full_w, y: full_h, z: light_count (<= 16), w: high_quality
+    vec4 light_pos[kMaxRtLights];
+    vec4 light_dir[kMaxRtLights];
+    vec4 light_col[kMaxRtLights];
+    uvec4 rt_extra;     // x: car_tlas_root, y: frame_idx, z: do_sun_shadows, w: reserved
+} u;
+
+vec3 safe_inv(vec3 d) {
+    return vec3(
+        abs(d.x) > 1e-7 ? (1.0 / d.x) : (d.x >= 0.0 ? 1e7 : -1e7),
+        abs(d.y) > 1e-7 ? (1.0 / d.y) : (d.y >= 0.0 ? 1e7 : -1e7),
+        abs(d.z) > 1e-7 ? (1.0 / d.z) : (d.z >= 0.0 ? 1e7 : -1e7)
+    );
+}
+
+bool hit_aabb_fma(vec3 inv_d, vec3 neg_o_inv_d, vec3 bmin, vec3 bmax, float t_min, float t_max, out float t_near) {
+    vec3 t0 = fma(bmin, inv_d, neg_o_inv_d);
+    vec3 t1 = fma(bmax, inv_d, neg_o_inv_d);
+    vec3 mn = min(t0, t1);
+    vec3 mx = max(t0, t1);
+    t_near = max(t_min, max(mn.x, max(mn.y, mn.z)));
+    float t_far = min(t_max, min(mx.x, min(mx.y, mx.z)));
+    return t_far >= t_near;
+}
+
+bool hit_tri(vec3 orig, vec3 dir, float t_min, float t_max, uint tri_i, out float out_t, out float out_u, out float out_v) {
+    vec3 e1 = blas_tris[tri_i].e1_emit.xyz;
+    vec3 e2 = blas_tris[tri_i].e2_n0.xyz;
+    vec3 h = cross(dir, e2);
+    float a = dot(e1, h);
+    if (abs(a) < 1e-8) return false;
+    float f = 1.0 / a;
+    vec3 s = orig - blas_tris[tri_i].v0_col.xyz;
+    float bu = f * dot(s, h);
+    if (bu < 0.0 || bu > 1.0) return false;
+    vec3 q = cross(s, e1);
+    float bv = f * dot(dir, q);
+    if (bv < 0.0 || bu + bv > 1.0) return false;
+    float t = f * dot(e2, q);
+    if (t < t_min || t > t_max) return false;
+    out_t = t;
+    out_u = bu;
+    out_v = bv;
+    return true;
+}
+
+vec3 unpack_snorm8x3(uint p) {
+    vec4 v = unpackSnorm4x8(p);
+    float l = length(v.xyz);
+    return l > 1e-5 ? (v.xyz / l) : vec3(0.0, 1.0, 0.0);
+}
+
+vec3 srgb_to_lin(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+void make_basis(vec3 n, out vec3 t, out vec3 b) {
+    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    t = normalize(cross(up, n));
+    b = cross(n, t);
+}
+
+struct HitInfo {
+    bool  hit;
+    float t;
+    float u;
+    float v;
+    uint  inst_idx;
+    uint  tri_idx;
+};
+
+HitInfo trace_closest(vec3 orig, vec3 dir, float t_min, float t_max) {
+    HitInfo best;
+    best.hit = false;
+    best.t = t_max;
+    best.u = 0.0;
+    best.v = 0.0;
+    best.inst_idx = 0u;
+    best.tri_idx = 0u;
+
+    vec3 inv_d = safe_inv(dir);
+    vec3 neg_o_inv = -orig * inv_d;
+    float root_t;
+    if (!hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[0].bmin_first.xyz, tlas_nodes[0].bmax_cnt.xyz, t_min, best.t, root_t)) {
+        return best;
+    }
+
+    uint tstack[16];
+    float tstack_t[16];
+    int tsp = 0;
+    uint tcur = 0u;
+    float tcur_t = root_t;
+    for (;;) {
+        if (tcur_t > best.t) {
+            if (tsp == 0) break;
+            --tsp;
+            tcur = tstack[tsp];
+            tcur_t = tstack_t[tsp];
+            continue;
+        }
+        RtNode tn = tlas_nodes[tcur];
+        uint tcnt = floatBitsToUint(tn.bmax_cnt.w);
+        uint tfirst = floatBitsToUint(tn.bmin_first.w);
+        if (tcnt > 0u) {
+            for (uint ii = 0u; ii < tcnt; ++ii) {
+                uint inst_i = tfirst + ii;
+                uvec4 meta = tlas_insts[inst_i].meta;
+                if ((meta.z & kRtInstReflect) == 0u) continue;
+                bool hide_glass = (meta.z & kRtInstHideGlass) != 0u;
+
+                mat4 im = tlas_insts[inst_i].inv_model;
+                vec3 lo = (im * vec4(orig, 1.0)).xyz;
+                vec3 ld = mat3(im) * dir;
+                vec3 linv = safe_inv(ld);
+                vec3 lneg = -lo * linv;
+                uint nb = meta.x;
+                uint tb = meta.y;
+
+                float bt;
+                if (!hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz, blas_nodes[nb].bmax_cnt.xyz, t_min, best.t, bt)) {
+                    continue;
+                }
+
+                uint bstack[24];
+                int bsp = 0;
+                uint bcur = 0u;
+                for (;;) {
+                    RtNode bn = blas_nodes[nb + bcur];
+                    uint bcnt = floatBitsToUint(bn.bmax_cnt.w);
+                    uint bfirst = floatBitsToUint(bn.bmin_first.w);
+                    if (bcnt > 0u) {
+                        for (uint ti = 0u; ti < bcnt; ++ti) {
+                            uint tri_i = tb + bfirst + ti;
+                            if (hide_glass && ((blas_tris[tri_i].n12_aux.z & kRtTriGlass) != 0u)) continue;
+                            float ht, hu, hv;
+                            if (hit_tri(lo, ld, t_min, best.t, tri_i, ht, hu, hv)) {
+                                best.hit = true;
+                                best.t = ht;
+                                best.u = hu;
+                                best.v = hv;
+                                best.inst_idx = inst_i;
+                                best.tri_idx = tri_i;
+                            }
+                        }
+                        if (bsp == 0) break;
+                        bcur = bstack[--bsp];
+                    } else {
+                        uint c0 = bfirst;
+                        uint c1 = c0 + 1u;
+                        float t0, t1;
+                        bool h0 = hit_aabb_fma(linv, lneg, blas_nodes[nb + c0].bmin_first.xyz, blas_nodes[nb + c0].bmax_cnt.xyz, t_min, best.t, t0);
+                        bool h1 = hit_aabb_fma(linv, lneg, blas_nodes[nb + c1].bmin_first.xyz, blas_nodes[nb + c1].bmax_cnt.xyz, t_min, best.t, t1);
+                        if (h0 && h1) {
+                            uint near_c = (t0 < t1) ? c0 : c1;
+                            uint far_c  = (t0 < t1) ? c1 : c0;
+                            if (bsp < 24) bstack[bsp++] = far_c;
+                            bcur = near_c;
+                        } else if (h0) { bcur = c0; }
+                        else if (h1) { bcur = c1; }
+                        else {
+                            if (bsp == 0) break;
+                            bcur = bstack[--bsp];
+                        }
+                    }
+                }
+            }
+            if (tsp == 0) break;
+            --tsp;
+            tcur = tstack[tsp];
+            tcur_t = tstack_t[tsp];
+        } else {
+            uint c0 = tfirst;
+            uint c1 = c0 + 1u;
+            float t0, t1;
+            bool h0 = hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[c0].bmin_first.xyz, tlas_nodes[c0].bmax_cnt.xyz, t_min, best.t, t0);
+            bool h1 = hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[c1].bmin_first.xyz, tlas_nodes[c1].bmax_cnt.xyz, t_min, best.t, t1);
+            if (h0 && h1) {
+                uint near_c = (t0 < t1) ? c0 : c1;
+                float near_t = (t0 < t1) ? t0 : t1;
+                uint far_c  = (t0 < t1) ? c1 : c0;
+                float far_t  = (t0 < t1) ? t1 : t0;
+                if (tsp < 16) { tstack[tsp] = far_c; tstack_t[tsp] = far_t; ++tsp; }
+                tcur = near_c;
+                tcur_t = near_t;
+            } else if (h0) { tcur = c0; tcur_t = t0; }
+            else if (h1) { tcur = c1; tcur_t = t1; }
+            else {
+                if (tsp == 0) break;
+                --tsp;
+                tcur = tstack[tsp];
+                tcur_t = tstack_t[tsp];
+            }
+        }
+    }
+    return best;
+}
+
+// Fast any-hit sun shadow ray against the compact car-only BVH2 so cars and wet tarmac
+// reflected in paint/glass/puddles carry grounded car shadows.
+bool trace_car_shadow(vec3 orig, vec3 dir, float t_min, float t_max, uint car_root) {
+    if (car_root == kInvalidRoot) return false;
+    vec3 inv_d = safe_inv(dir);
+    vec3 neg_o_inv = -orig * inv_d;
+    float rt;
+    if (!hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[car_root].bmin_first.xyz,
+                      tlas_nodes[car_root].bmax_cnt.xyz, t_min, t_max, rt)) {
+        return false;
+    }
+    uint tstack[12];
+    int tsp = 0;
+    uint cur = 0u;
+    for (;;) {
+        RtNode tn = tlas_nodes[car_root + cur];
+        uint tcnt = floatBitsToUint(tn.bmax_cnt.w);
+        uint tfirst = floatBitsToUint(tn.bmin_first.w);
+        if (tcnt > 0u) {
+            for (uint ii = 0u; ii < tcnt; ++ii) {
+                uint inst_i = tfirst + ii;
+                uvec4 meta = tlas_insts[inst_i].meta;
+                bool hide_glass = (meta.z & kRtInstHideGlass) != 0u;
+                mat4 im = tlas_insts[inst_i].inv_model;
+                vec3 lo = (im * vec4(orig, 1.0)).xyz;
+                vec3 ld = mat3(im) * dir;
+                vec3 linv = safe_inv(ld);
+                vec3 lneg = -lo * linv;
+                uint nb = meta.x;
+                uint tb = meta.y;
+                float bt;
+                if (!hit_aabb_fma(linv, lneg, blas_nodes[nb].bmin_first.xyz,
+                                  blas_nodes[nb].bmax_cnt.xyz, t_min, t_max, bt)) {
+                    continue;
+                }
+                uint bstack[20];
+                int bsp = 0;
+                uint bcur = 0u;
+                for (;;) {
+                    RtNode bn = blas_nodes[nb + bcur];
+                    uint bcnt = floatBitsToUint(bn.bmax_cnt.w);
+                    uint bfirst = floatBitsToUint(bn.bmin_first.w);
+                    if (bcnt > 0u) {
+                        for (uint ti = 0u; ti < bcnt; ++ti) {
+                            uint tri_i = tb + bfirst + ti;
+                            if (hide_glass && ((blas_tris[tri_i].n12_aux.z & kRtTriGlass) != 0u)) continue;
+                            float ht, hu, hv;
+                            if (hit_tri(lo, ld, t_min, t_max, tri_i, ht, hu, hv)) return true;
+                        }
+                        if (bsp == 0) break;
+                        bcur = bstack[--bsp];
+                    } else {
+                        uint c0 = bfirst;
+                        uint c1 = c0 + 1u;
+                        float t0, t1;
+                        bool h0 = hit_aabb_fma(linv, lneg, blas_nodes[nb + c0].bmin_first.xyz,
+                                               blas_nodes[nb + c0].bmax_cnt.xyz, t_min, t_max, t0);
+                        bool h1 = hit_aabb_fma(linv, lneg, blas_nodes[nb + c1].bmin_first.xyz,
+                                               blas_nodes[nb + c1].bmax_cnt.xyz, t_min, t_max, t1);
+                        if (h0 && h1) {
+                            uint near_c = (t0 < t1) ? c0 : c1;
+                            uint far_c  = (t0 < t1) ? c1 : c0;
+                            if (bsp < 20) bstack[bsp++] = far_c;
+                            bcur = near_c;
+                        } else if (h0) { bcur = c0; }
+                        else if (h1) { bcur = c1; }
+                        else {
+                            if (bsp == 0) break;
+                            bcur = bstack[--bsp];
+                        }
+                    }
+                }
+            }
+            if (tsp == 0) break;
+            cur = tstack[--tsp];
+        } else {
+            uint c0 = tfirst;
+            uint c1 = c0 + 1u;
+            float t0, t1;
+            bool h0 = hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[car_root + c0].bmin_first.xyz,
+                                   tlas_nodes[car_root + c0].bmax_cnt.xyz, t_min, t_max, t0);
+            bool h1 = hit_aabb_fma(inv_d, neg_o_inv, tlas_nodes[car_root + c1].bmin_first.xyz,
+                                   tlas_nodes[car_root + c1].bmax_cnt.xyz, t_min, t_max, t1);
+            if (h0 && h1) {
+                uint near_c = (t0 < t1) ? c0 : c1;
+                uint far_c  = (t0 < t1) ? c1 : c0;
+                if (tsp < 12) tstack[tsp++] = far_c;
+                cur = near_c;
+            } else if (h0) { cur = c0; }
+            else if (h1) { cur = c1; }
+            else {
+                if (tsp == 0) break;
+                cur = tstack[--tsp];
+            }
+        }
+    }
+    return false;
+}
+
+vec3 shade_hit(HitInfo h, vec3 r_orig, vec3 r_dir) {
+    RtInstance inst = tlas_insts[h.inst_idx];
+    RtTri tri = blas_tris[h.tri_idx];
+
+    vec3 hit_pos = r_orig + r_dir * h.t;
+    float bw = 1.0 - h.u - h.v;
+    vec3 n0 = unpack_snorm8x3(floatBitsToUint(tri.e2_n0.w));
+    vec3 n1 = unpack_snorm8x3(tri.n12_aux.x);
+    vec3 n2 = unpack_snorm8x3(tri.n12_aux.y);
+    vec3 n_local = normalize(n0 * bw + n1 * h.u + n2 * h.v);
+    vec3 hit_N = normalize(mat3(inst.model) * n_local);
+    if (dot(hit_N, r_dir) > 0.0) hit_N = -hit_N;
+
+    vec4 col_r = unpackUnorm4x8(floatBitsToUint(tri.v0_col.w));
+    vec4 emit_b = unpackUnorm4x8(floatBitsToUint(tri.e1_emit.w));
+    uint tflags = tri.n12_aux.z;
+    bool is_car = (inst.meta.z & kRtInstIsCar) != 0u;
+    bool is_unlit = (tflags & kRtTriUnlitCourse) != 0u;
+    bool is_night = u.sun_color.w > 0.5;
+
+    vec3 alb = srgb_to_lin(col_r.rgb);
+    if (is_car) {
+        alb *= clamp(inst.tint_lamp.rgb, vec3(0.08), vec3(2.0));
+    }
+
+    vec3 emit = vec3(0.0);
+    if ((tflags & kRtTriBrakeLamp) != 0u) {
+        // Dynamic glowing brake/tail lamps in reflections!
+        float lk = max(inst.tint_lamp.a, is_night ? 0.30 : 0.0);
+        emit = srgb_to_lin(emit_b.rgb) * (emit_b.a * 12.5 * lk);
+    } else if (is_unlit) {
+        if (is_night && emit_b.a > 0.01) {
+            // Night neon signs, glowing chevron boards, illuminated storefronts, and tunnel ceiling lights.
+            emit = srgb_to_lin(emit_b.rgb) * (emit_b.a * 9.5);
+        }
+    } else if (emit_b.a > 0.01) {
+        emit = srgb_to_lin(emit_b.rgb) * (emit_b.a * 7.5);
+    }
+
+    vec3 sun_w = normalize(u.sun_dir_world.xyz);
+    float sun_str = u.sun_dir_world.w;
+    vec3 hemi = mix(u.horizon_color.rgb, u.sky_color.rgb, clamp(hit_N.y * 0.5 + 0.5, 0.0, 1.0));
+
+    vec3 rad;
+    float sun_vis = 1.0;
+    if (u.extra.w > 0.5 && !is_night && u.rt_extra.z != 0u && u.rt_extra.x != kInvalidRoot) {
+        float ndl_check = dot(hit_N, sun_w);
+        if (ndl_check > 0.04) {
+            if (trace_car_shadow(hit_pos + hit_N * 0.04, sun_w, 0.02, 24.0, u.rt_extra.x)) {
+                sun_vis = 0.0;
+            }
+        }
+    }
+    if (is_unlit && !is_car) {
+        // The course's vertex colors hold its lighting already; only the cars' shadows go onto the reflected road and walls.
+        rad = alb * (is_night ? 0.85 : (1.05 * mix(0.42, 1.0, sun_vis))) + emit;
+    } else {
+        float ndl = max(dot(hit_N, sun_w), 0.0);
+        vec3 direct = u.sun_color.rgb * (ndl * sun_str * 0.90 * mix(0.18, 1.0, sun_vis));
+        vec3 ambient = hemi * (is_night ? 0.28 : 0.60);
+        rad = alb * (ambient + direct) + emit;
+        if ((tflags & kRtTriCarPaint) != 0u) {
+            float fres = 0.04 + 0.35 * pow(1.0 - max(dot(hit_N, -r_dir), 0.0), 4.0);
+            rad += hemi * fres * mix(0.65, 1.0, sun_vis);
+        }
+    }
+
+    // Dynamic headlight / taillight illumination on the reflected surface (car lights come first in u.light_pos).
+    int n_lights = min(int(u.extra.z + 0.5), 16);
+    if (n_lights > 0 && (is_night || u.sky_color.w > 0.5)) {
+        vec3 dyn = vec3(0.0);
+        for (int i = 0; i < 16; ++i) {
+            if (i >= n_lights) break;
+            vec3 to_l = u.light_pos[i].xyz - hit_pos;
+            float range = u.light_pos[i].w;
+            float d2 = dot(to_l, to_l);
+            if (d2 >= range * range || d2 < 0.05) continue;
+            float d = sqrt(d2);
+            vec3 L = to_l / d;
+            float ndl = max(dot(hit_N, L), 0.0);
+            if (ndl <= 0.0) continue;
+            float cos_outer = u.light_dir[i].w;
+            float spot = 1.0;
+            if (cos_outer > -1.5) {
+                float ca = dot(-L, normalize(u.light_dir[i].xyz));
+                spot = smoothstep(cos_outer, u.light_col[i].w, ca);
+                if (spot <= 0.001) continue;
+            }
+            float rr = d / range;
+            float win = clamp(1.0 - rr * rr, 0.0, 1.0);
+            float att = (win * win) / (d2 + 2.0);
+            dyn += alb * u.light_col[i].rgb * (ndl * att * spot * 0.35);
+        }
+        rad += dyn;
+    }
+
+    // Respect Cadillac HDR rolloff so reflected bright surfaces never blow out bloom.
+    float lum = dot(rad, vec3(0.2126, 0.7152, 0.0722));
+    if (lum > 4.0) {
+        rad *= (4.0 + 1.5 * log2(1.0 + (lum - 4.0) * 0.35)) / max(lum, 1e-5);
+    }
+    return max(rad, vec3(0.0));
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 osz = ivec2(int(u.proj_info.z), int(u.proj_info.w));
+    if (px.x >= osz.x || px.y >= osz.y) return;
+
+    vec2 uv = (vec2(px) + 0.5) / vec2(osz);
+    bool is_half = u.horizon_color.w > 0.5;
+    ivec2 dn_sz = textureSize(u_depth, 0);
+    ivec2 dn_px = clamp(ivec2(uv * vec2(dn_sz)), ivec2(0), dn_sz - ivec2(1));
+    float depth;
+    if (is_half) {
+        depth = texelFetch(u_depth, dn_px, 0).r;
+    } else {
+        float z = texelFetch(u_depth, dn_px, 0).r;
+        depth = (z <= 1e-7) ? 10000.0 : (u.proj[3][2] / max(z + u.proj[2][2], 1e-7));
+    }
+
+    if (depth <= 0.05 || depth >= 220.0) {
+        imageStore(o_refl, px, vec4(0.0));
+        return;
+    }
+
+    ivec2 full_sz = ivec2(int(u.extra.x), int(u.extra.y));
+    ivec2 full_px = clamp(ivec2(uv * vec2(full_sz)), ivec2(0), full_sz - ivec2(1));
+    vec4 vm = texelFetch(u_vm, full_px, 0);
+    float mat_class = vm.w;
+    bool is_road      = (mat_class > 0.25 && mat_class < 0.65);
+    bool is_car_paint = (mat_class >= 0.95 && mat_class < 1.5);
+    bool is_car_glass = (mat_class >= 1.5);
+    bool wet_road     = u.sky_color.w > 0.5;
+
+    // Early out on matte scenery, matte car trim, and dry asphalt (zero rays traced!).
+    if (!is_car_paint && !is_car_glass && !(is_road && wet_road)) {
+        imageStore(o_refl, px, vec4(0.0));
+        return;
+    }
+
+    vec3 N_view = is_half ? normalize(texelFetch(u_dn, dn_px, 0).xyz)
+                          : normalize(texelFetch(u_dn, dn_px, 0).xyz * 2.0 - 1.0);
+    vec3 N_world = normalize(mat3(u.inv_view) * N_view);
+
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) + u.proj[2].xy; // (an off-center lens: a VR eye's)
+    vec3 view_pos = vec3(ndc.x * u.proj_info.x * depth, ndc.y * u.proj_info.y * depth, -depth);
+    vec3 world_pos = (u.inv_view * vec4(view_pos, 1.0)).xyz;
+    vec3 eye_world = (u.inv_view * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 V_world = normalize(eye_world - world_pos);
+
+    vec3 R = reflect(-V_world, N_world);
+    // Subtle GGX lobe perturbation on wet asphalt rotated per frame via R2 quasirandom sequence
+    // so temporal accumulation converges into silky stretched wet-pavement reflection streaks.
+    if (is_road) {
+        float fidx = float(u.rt_extra.y & 255u);
+        vec2 r2 = fract(vec2(0.7548776662, 0.5698402910) * fidx);
+        float h0 = fract(ign(vec2(px)) + r2.x);
+        float h1 = fract(ign(vec2(px) + vec2(19.0, 47.0)) + r2.y);
+        vec3 rt, rb;
+        make_basis(R, rt, rb);
+        float ang = h0 * 6.2831853;
+        float spread = sqrt(h1) * 0.045;
+        R = normalize(R + (rt * cos(ang) + rb * sin(ang)) * spread);
+        if (R.y < 0.01) R = normalize(vec3(R.x, 0.01, R.z));
+    }
+
+    float bias = is_road ? (0.03 + 0.0015 * depth) : (0.055 + 0.0025 * depth);
+    vec3 r_orig = world_pos + N_world * bias;
+
+    HitInfo hit = trace_closest(r_orig, R, 0.04, 120.0);
+    if (!hit.hit) {
+        imageStore(o_refl, px, vec4(0.0));
+        return;
+    }
+
+    vec3 rad = shade_hit(hit, r_orig, R);
+    float dist_conf = 1.0 - smoothstep(75.0, 120.0, hit.t);
+    imageStore(o_refl, px, vec4(rad, dist_conf));
+}

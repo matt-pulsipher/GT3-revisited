@@ -733,9 +733,13 @@ void RaceScreen::update_drive(App& app, double dt) {
     Uint64 h_t0 = SDL_GetTicksNS();
     for (int i = 0; i < n; ++i) {
         tick(app, pad), record_photo_history();
+        if (preset_.section && !replaying_) note_section_step();
         if (keyframes_.should_capture(replay_frame()) && scrub_possible() && !export_ && !benchmark_) capture_replay_keyframe();
     }
     hitch::ticks = n, hitch::ticks_ms = double(SDL_GetTicksNS() - h_t0) / 1e6;
+    if (preset_.section && !replaying_) {
+        app.device_test_race({section_place_, n, hitch::ticks_ms});
+    }
     hitch::smoke = int(smoke_.live()), hitch::x = render_state_.position.x, hitch::z = render_state_.position.z;
     hitch::race_t = float(race_time_);
     // After the finish: results overlay, then the quick menu (GT3's flow).
@@ -935,7 +939,7 @@ void RaceScreen::update_pylons(double dt) {
 
 // Tyre smoke / dust: every car's wheels emit each tick (their smoke emission, physics §8.3b), then the puffs move. With
 // the volumetric spray (passes_frame_.spray) the same wheels, and the cars as boxes the air flows around, are its input
-// (race/volumetric_spray.h); the puffs still move but are not drawn.
+// (race/volumetric_spray.h), and the puffs stay on the road's own surfaces (VolumetricSpray::throws_spray).
 void RaceScreen::update_smoke(double dt) {
     if (!smoke_.loaded()) return;
     const bool spray = passes_frame_.spray && vol_spray_.loaded();
@@ -961,7 +965,8 @@ void RaceScreen::update_smoke(double dt) {
                 RoadShade rs = road_shade(rt->road(), w.contact.x, w.contact.z, w.contact.y + 1.0f);
                 if (rs.hit) sun = rs.a;
             }
-            if (t.smoke_emit[i] > 0.001f) // the wheel's smoke emission (physics §8.3b)
+            // The wheel's smoke emission (physics §8.3b); with the volumetric spray, only where the ground throws none.
+            if (t.smoke_emit[i] > 0.001f && !(spray && vol_spray_.throws_spray(sim::surface_index(w.surface))))
                 smoke_.emit({w.contact.x, w.contact.y, w.contact.z}, sim::surface_index(w.surface), t.smoke_emit[i], sun,
                             (i & 1) != 0);
             if (!spray) continue;

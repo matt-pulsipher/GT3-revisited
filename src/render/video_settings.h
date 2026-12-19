@@ -34,6 +34,7 @@ struct VideoSettings {
     bool sharp_menu_models = true;
     bool car_reflections = true;
     std::string car_reflection_method;
+    std::string scenery_sort;
     bool car_shadows = true;
     bool heat_haze = false;
     bool replay_vignette = true;
@@ -56,6 +57,13 @@ CarDetail car_detail_setting(const IniDocument& config, bool mobile);
 // [video] car_reflection_method = auto | pixel | triangle (default auto; an unknown word: auto): how the cars' reflections
 // are weighted (render/car_reflections.h).
 CarReflections car_reflections_setting(const IniDocument& config);
+// [video] scenery_sort = auto | on | off (default auto; an unknown word: auto): whether the color pass draws runs of
+// solid scenery grouped (GpuContext::scenery_sort). Automatic: on for phones and tablets.
+enum class ScenerySort { Automatic, On, Off };
+ScenerySort scenery_sort_setting(const IniDocument& config);
+const char* scenery_sort_word(ScenerySort s);
+// The setting as the renderer takes it on this kind of device.
+bool scenery_sort_on(ScenerySort s, bool mobile);
 // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
 bool texture_compression_setting(const IniDocument& config);
 // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.

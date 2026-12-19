@@ -772,13 +772,7 @@ void RaceScreen::capture_replay_keyframe() {
     ReplayKeyframe k;
     k.field = exact_snapshot(*f);
     if (!k.field) return;
-    auto s = std::make_shared<ScrubState>();
-#define GT3R_SCRUB_SAVE(m) s->m = m;
-    GT3R_SCRUB_STATE(GT3R_SCRUB_SAVE)
-#undef GT3R_SCRUB_SAVE
-    s->lap = track_->lap_state();
-    s->pylons = pylons_.bodies();
-    k.screen = std::move(s);
+    k.screen = scrub_state();
     const size_t bytes = exact_snapshot_bytes(*k.field) + sizeof(ScrubState);
     const u32 stride_before = keyframes_.stride();
     keyframes_.put(frame, std::move(k), bytes);
@@ -788,16 +782,29 @@ void RaceScreen::capture_replay_keyframe() {
                  keyframes_.stride(), double(keyframes_.max_bytes()) / 1048576.0);
 }
 
-void RaceScreen::restore_replay_keyframe(App& app, const ReplayKeyframe& k) {
-    (void)app;
-    RaceField* f = exact_field();
-    if (!f || !k.field || !k.screen || !exact_restore(*f, *k.field)) return;
-    const ScrubState& s = *k.screen;
+std::shared_ptr<const RaceScreen::ScrubState> RaceScreen::scrub_state() const {
+    auto s = std::make_shared<ScrubState>();
+#define GT3R_SCRUB_SAVE(m) s->m = m;
+    GT3R_SCRUB_STATE(GT3R_SCRUB_SAVE)
+#undef GT3R_SCRUB_SAVE
+    s->lap = track_->lap_state();
+    s->pylons = pylons_.bodies();
+    return s;
+}
+
+void RaceScreen::set_scrub_state(const ScrubState& s) {
 #define GT3R_SCRUB_LOAD(m) m = s.m;
     GT3R_SCRUB_STATE(GT3R_SCRUB_LOAD)
 #undef GT3R_SCRUB_LOAD
     if (s.lap) track_->set_lap_state(*s.lap);
     pylons_.set_bodies(s.pylons);
+}
+
+void RaceScreen::restore_replay_keyframe(App& app, const ReplayKeyframe& k) {
+    (void)app;
+    RaceField* f = exact_field();
+    if (!f || !k.field || !k.screen || !exact_restore(*f, *k.field)) return;
+    set_scrub_state(*k.screen);
     smoke_.clear();
     // The course's animations at the keyframe's time (the steps after it move them on as a replay does).
     const float hold_s = float(field_ ? std::max(0.0, -field_->race_time()) : tt_hold_);
@@ -806,6 +813,44 @@ void RaceScreen::restore_replay_keyframe(App& app, const ReplayKeyframe& k) {
 }
 
 #undef GT3R_SCRUB_STATE
+
+// The device test's section (app/device_test.cpp): its start is the race and the picture as they are after the lead-in,
+// put back each time the section is over.
+struct RaceScreen::SectionStart {
+    std::shared_ptr<const race::ExactFieldSnapshot> field;
+    std::shared_ptr<const ScrubState> screen;
+    std::shared_ptr<const TyreSmoke::State> smoke;
+    CourseAnimations anims;
+    CameraRig camera;
+    sim::VehicleState render_state;
+};
+
+void RaceScreen::note_section_step() {
+    if (++section_place_ != render::device_test::Runner::kLeadSteps || section_start_) return;
+    const RaceField* f = exact_field();
+    if (!f) return;
+    section_start_ = std::make_shared<SectionStart>(SectionStart{
+        exact_live_snapshot(*f), scrub_state(), smoke_.state(),
+        {course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{}, wet_.clut_animations().state(),
+         billboards_.clut_animations().state()},
+        camera_, render_state_});
+}
+
+void RaceScreen::back_to_section_start() {
+    RaceField* f = exact_field();
+    if (!section_start_ || !section_start_->field || !f || !exact_live_restore(*f, *section_start_->field)) return;
+    const SectionStart& s = *section_start_;
+    set_scrub_state(*s.screen);
+    smoke_.set_state(*s.smoke);
+    vol_spray_.clear();
+    if (course_scene_) course_scene_->set_animation_state(s.anims.course);
+    wet_.clut_animations().set_state(s.anims.wet);
+    billboards_.clut_animations().set_state(s.anims.billboards);
+    camera_ = s.camera;
+    render_state_ = s.render_state;
+    step_.reset();
+    section_place_ = render::device_test::Runner::kLeadSteps;
+}
 
 void RaceScreen::request_seek(u32 target_tick) {
     const RaceField* f = exact_field();

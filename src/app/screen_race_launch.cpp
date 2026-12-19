@@ -82,6 +82,7 @@ DebugPreset read_preset() {
         else if (k == "oyaw") p.oyaw = float(std::atof(v.c_str()));
         else if (k == "opitch") p.opitch = float(std::atof(v.c_str()));
         else if (k == "odist") p.odist = float(std::atof(v.c_str()));
+        else if (k == "section") p.section = v != "0";
     }
     return p;
 }

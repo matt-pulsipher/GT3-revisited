@@ -10,7 +10,7 @@ layout(set = 2, binding = 1) uniform sampler2D u_depth; // half-res linear depth
 
 layout(set = 3, binding = 0) uniform GtaoUniforms {
     vec4 proj_info; // x: 1/proj[0][0] (tan of half the FOV in x), y: 1/proj[1][1] (in y), z: radius (m), w: strength
-    vec4 size_info; // x: inv_w, y: inv_h, z: proj[2][2], w: proj[2][3]
+    vec4 size_info; // x: inv_w, y: inv_h, zw: the lens's offset (proj[2].xy: 0 but in a VR eye)
 } u;
 
 float linearize_depth(vec2 uv) {
@@ -18,7 +18,7 @@ float linearize_depth(vec2 uv) {
 }
 
 vec3 reconstruct_view_pos(vec2 uv_norm, float depth) {
-    vec2 ndc = vec2(uv_norm.x * 2.0 - 1.0, 1.0 - uv_norm.y * 2.0);
+    vec2 ndc = vec2(uv_norm.x * 2.0 - 1.0, 1.0 - uv_norm.y * 2.0) + u.size_info.zw;
     return vec3(ndc.x * u.proj_info.x * depth, ndc.y * u.proj_info.y * depth, -depth);
 }
 

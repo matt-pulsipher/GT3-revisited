@@ -47,4 +47,12 @@ void apply_screen_changes(std::vector<std::unique_ptr<S>>& screens, std::vector<
     screen_stack_detail::record(to, popped, pushed, screens.empty() ? nullptr : &top, screens.size());
 }
 
+// Destroys every screen from the top down: a screen may use what the one below it owns until it
+// is gone (a race its menus'). std::vector::clear() leaves the order to the library, and MSVC's
+// destroys the bottom one first.
+template <class S>
+void clear_screens(std::vector<std::unique_ptr<S>>& screens) {
+    while (!screens.empty()) screens.pop_back();
+}
+
 } // namespace gt3r

@@ -84,6 +84,11 @@ u32 exact_playback_frames(const RaceField& f);
 std::shared_ptr<const ExactFieldSnapshot> exact_snapshot(const RaceField& f);
 size_t exact_snapshot_bytes(const ExactFieldSnapshot& s); // its memory (bytes)
 bool exact_restore(RaceField& f, const ExactFieldSnapshot& s);
+// The same of a live race against computer drivers (the device test plays one section of it again and again): the race goes
+// on as it did from there, but its recording keeps every step run, so it is not to be kept. nullptr / false for a field
+// playing a record or another field.
+std::shared_ptr<const ExactFieldSnapshot> exact_live_snapshot(const RaceField& f);
+bool exact_live_restore(RaceField& f, const ExactFieldSnapshot& s);
 // The race's ghost car (a car flagged a ghost, F +0x3EA: ExactFieldOptions::ghost, the free run's), its state between the
 // last two steps at `alpha` and its geometry; false when the race has none or it is not drawn now (0x1E0668's draw mode: not
 // while the computer drives it, the flying start's run-up).

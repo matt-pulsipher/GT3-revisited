@@ -1087,6 +1087,15 @@ void Session::server_tick(double t) {
             }
         }
     }
+    // A relay channel is kept while a link uses it or a join may still come through it. A player who came in through the
+    // relay and left took its link with them: its channel is let go (the relay forgets it once unused; re-binding it
+    // once a second was refused each time, one more for every player who left, until the host hit the relay's rate limit).
+    std::erase_if(binds_, [&](const auto& kv) {
+        if (joins_.count(kv.first)) return false;
+        for (const auto& c : conns_)
+            if (c->relay_key == kv.first) return false;
+        return true;
+    });
     for (auto& [key, bd] : binds_) {
         if (bd.bound && t - bd.last < 20000) continue; // re-bind now and then (keeps the channel)
         if (!bd.bound && t - bd.last < 1000) continue;
