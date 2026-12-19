@@ -299,8 +299,12 @@ std::string plain_name(const std::string& name) {
     return name.substr(0, dot);
 }
 
-// The root node of a layer, -1 for none: the one whose extras name it; in a file with such layers, else one with none
-// whose own name is the layer's ("scenery", or "scenery.001" as a 3D program numbers a second one), made by hand.
+// Whether a root node was made in a 3D program: no exported data of its own (an exported root that lost its layer is not
+// one: taken as made by hand, what the file holds for it would be dropped).
+bool made_by_hand(const Value& node) { return !node["extras"].has("gt3r"); }
+
+// The root node of a layer, -1 for none: the one whose extras name it; in a file with such layers, else one made by hand
+// whose own name is the layer's ("scenery", or "scenery.001" as a 3D program numbers a second one).
 int layer_root_of(const Value& doc, const std::string& layer) {
     const Value &scenes = doc["scenes"], &nodes = doc["nodes"];
     if (!scenes.size() || layer.empty()) return -1;
@@ -311,7 +315,7 @@ int layer_root_of(const Value& doc, const std::string& layer) {
         const std::string l = layer_of(node);
         if (l == layer) return n.integer();
         layered |= !l.empty();
-        if (named < 0 && l.empty() && plain_name(node["name"].string()) == layer) named = n.integer();
+        if (named < 0 && made_by_hand(node) && plain_name(node["name"].string()) == layer) named = n.integer();
     }
     return layered ? named : -1;
 }
@@ -1452,7 +1456,7 @@ std::vector<std::string> glb_layers(ByteSpan d) {
     for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items()) {
         const Value& node = g.doc["nodes"][size_t(n.integer())];
         const std::string name = plain_name(node["name"].string());
-        if (layer_of(node).empty() && !name.empty() && std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+        if (made_by_hand(node) && !name.empty() && std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
     }
     return out;
 }

@@ -661,7 +661,7 @@ TEST(course_layout_disc_new_course) {
         if (!sections[s].empty()) blobs.push_back({names[k++], sections[s]});
     const GlbPlainLayer road = ring_road(at.x, at.y, at.z, R, H, 24);
     // (its objects stand 300 m along x from their own points, as one moved in a 3D program, and its root is one made
-    // there: no layer in its properties, the name alone)
+    // there: none of the exported properties, the name alone)
     scene::Model scenery = ring_scenery(road, at.x, at.y, at.z, R, H);
     for (scene::Mesh& m : scenery.meshes) {
         for (scene::Vertex& v : m.vertices) v.pos[0] -= 300;
@@ -670,7 +670,7 @@ TEST(course_layout_disc_new_course) {
     Bytes glb = export_glb_layers({GlbLayer{&scenery, "scenery"}}, {}, blobs, {road, ring_layout(at.x, at.y, at.z, R, H, 6)});
 
     {
-        const std::string_view key = "\"layer\":\"scenery\"", other = "\"maker\":\"scenery\"";
+        const std::string_view key = "\"gt3r\":{\"layer\":\"scenery\"", other = "\"made\":{\"layer\":\"scenery\"";
         const auto it = std::search(glb.begin(), glb.end(), key.begin(), key.end());
         CHECK(it != glb.end());
         if (it != glb.end()) std::copy(other.begin(), other.end(), it);
