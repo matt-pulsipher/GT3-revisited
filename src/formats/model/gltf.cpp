@@ -998,7 +998,15 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     std::map<int, int> texture_of; // glTF texture -> model texture
     auto decode_image = [&](const Value& im, scene::Texture& out, float scale) {
         if (im["extras"]["gt3r"]["empty"].boolean() || !im.has("bufferView")) return;
-        PngImage png = decode_png(g.view(im["bufferView"].integer()), max_texture_dim);
+        const ByteSpan file = g.view(im["bufferView"].integer());
+        if (file.size() >= 3 && file[0] == 0xFF && file[1] == 0xD8 && file[2] == 0xFF)
+            throw FormatError("glTF: picture \"" + im["name"].string() + "\" is a JPEG: export with PNG pictures (Blender: Material > Images: PNG)");
+        PngImage png;
+        try {
+            png = decode_png(file, max_texture_dim);
+        } catch (const std::exception& e) {
+            throw FormatError("glTF: picture \"" + im["name"].string() + "\": " + e.what());
+        }
         out.width = png.width, out.height = png.height;
         out.rgba = std::move(png.rgba);
         unscale(out, scale);
@@ -1115,17 +1123,24 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                 if ((prim.has("mode") ? prim["mode"].integer() : 4) != 4) continue;
                 const Value& attrs = prim["attributes"];
                 if (!attrs.has("POSITION")) continue;
-                const std::array<int, 4> key{attrs["POSITION"].integer(), attrs["NORMAL"].integer(-1),
-                                             attrs["TEXCOORD_0"].integer(-1), attrs["COLOR_0"].integer(-1)};
                 const Value& mat = g.doc["materials"][size_t(prim["material"].integer(-1))];
                 const Value& pbr = mat["pbrMetallicRoughness"];
+                // Which texture coordinates its picture takes, and their tiling (a 3D program's mapping).
+                const Value& picture = pbr["baseColorTexture"];
+                const Value& tiling = picture["extensions"]["KHR_texture_transform"];
+                const std::string uv_set = "TEXCOORD_" + std::to_string(tiling["texCoord"].integer(picture["texCoord"].integer(0)));
+                const std::array<int, 4> key{attrs["POSITION"].integer(), attrs["NORMAL"].integer(-1),
+                                             attrs[uv_set].integer(-1), attrs["COLOR_0"].integer(-1)};
+                // A material made in a 3D program: its colors are glTF's linear ones, taken as shown (shown_of_linear).
+                const bool made = !mat["extras"].has("gt3r") && !attrs.has("_RGB");
                 float base[4] = {1, 1, 1, 1};
                 for (int k = 0; k < 4; ++k)
                     if (pbr["baseColorFactor"].size() == 4) base[k] = float(pbr["baseColorFactor"][size_t(k)].number());
                 const bool plain = base[0] == 1 && base[1] == 1 && base[2] == 1 && base[3] == 1;
                 const Glb::Accessor pos = g.accessor(key[0]);
                 // (vertices shared by the primitives that read the same accessors; a base colour factor tints a copy)
-                auto it = plain ? base_of.find(key) : base_of.end();
+                const bool shared = plain && !tiling.is_object() && !(made && key[3] >= 0);
+                auto it = shared ? base_of.find(key) : base_of.end();
                 u32 vbase = it != base_of.end() ? it->second : u32(mesh.vertices.size());
                 if (it == base_of.end()) {
                     std::optional<Glb::Accessor> nrm, uv, col, exact_rgb, exact_alpha;
@@ -1164,6 +1179,12 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                         if (exact_uv && exact_uv->comps == 2 && i < exact_uv->count && std::fabs(exact_uv->get(i, 0) - v.uv[0]) <= 1e-5f &&
                             std::fabs(exact_uv->get(i, 1) - v.uv[1]) <= 1e-5f)
                             v.uv[0] = signed_zero(i, 3, exact_uv->get(i, 0)), v.uv[1] = signed_zero(i, 4, exact_uv->get(i, 1));
+                        if (tiling.is_object()) {
+                            const float r = float(tiling["rotation"].number(0)), cs = std::cos(r), sn = std::sin(r);
+                            const float u = v.uv[0] * float(tiling["scale"][0].number(1)), w = v.uv[1] * float(tiling["scale"][1].number(1));
+                            v.uv[0] = cs * u + sn * w + float(tiling["offset"][0].number(0));
+                            v.uv[1] = cs * w - sn * u + float(tiling["offset"][1].number(0));
+                        }
                         float c[4] = {base[0], base[1], base[2], base[3]};
                         if (col && i < col->count) {
                             float f[4] = {1, 1, 1, 1};
@@ -1178,6 +1199,8 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                             }
                             for (int k = 0; k < 4; ++k) c[k] *= f[k];
                         }
+                        if (made)
+                            for (int k = 0; k < 3; ++k) c[k] = shown_of_linear(c[k]);
                         v.color = rgba8(c[0], c[1], c[2], c[3]);
                         mesh.vertices.push_back(v);
                     }
@@ -1205,7 +1228,7 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                             key1->push_back(v);
                         }
                     }
-                    if (plain) base_of[key] = vbase;
+                    if (shared) base_of[key] = vbase;
                     // One exported vertex a 3D program split in two (its corners' normals a little apart): one again (the normals as
                     // exported restored above). `_VERTEX` (GlbExportOptions::exact_colors) numbers the vertices as exported: the
                     // vertices of one number alike in every value are welded.

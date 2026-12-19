@@ -676,20 +676,19 @@ TEST(course_layout_disc_new_course) {
         if (it != glb.end()) std::copy(other.begin(), other.end(), it);
     }
 
-    // A model of its own is made on a course's scenery draw settings: refused without one, or on a scenery with no
-    // pre-lit untextured draw (Route 5's).
-    auto refused = [&](ByteSpan like) {
+    // A model of its own is made on a course's scenery draw settings: refused without one; on any course's otherwise
+    // (Route 5's has no untextured draw).
+    auto made_on = [&](ByteSpan like) {
         try {
-            course_sections_from_glb(glb, {kSlotScenery}, nullptr, like);
+            return !course_sections_from_glb(glb, {kSlotScenery}, nullptr, like)[kSlotScenery].empty();
         } catch (const FormatError&) {
-            return true;
+            return false;
         }
-        return false;
     };
-    CHECK(refused({}));
+    CHECK(!made_on({}));
     {
         const Bytes r5 = disc_course(disc, "r_route5");
-        CHECK(refused(CourseFile::parse(r5).section(r5, kSlotScenery)));
+        CHECK(made_on(CourseFile::parse(r5).section(r5, kSlotScenery)));
     }
 
     // The mod: courses/ring.ini and ring.glb, served by the Vfs as the game serves it.

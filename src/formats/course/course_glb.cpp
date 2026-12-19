@@ -450,7 +450,14 @@ std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::
             // A model of its own (made in a 3D program): drawn whole, the lists that name another model's nodes left out.
             if (plain_like.empty())
                 throw FormatError(std::string("layer \"") + l.name + "\" has no native data: a model of your own is made through a course recipe");
-            sections[size_t(l.slot)] = gtm1::write_gtm1(plain_source(m, plain_like));
+            std::vector<PlainTexture> placed;
+            sections[size_t(l.slot)] = gtm1::write_gtm1(plain_source(m, plain_like, &placed));
+            if (models) // (its pictures under the names of the textures written: check_ps2_limits)
+                for (const PlainTexture& t : placed) {
+                    scene::Texture copy = m.textures[size_t(t.texture)];
+                    copy.name = "set" + std::to_string(t.set) + "_" + std::to_string(t.record);
+                    m.textures.push_back(std::move(copy));
+                }
             for (int list : node_list_slots(l.slot)) sections[size_t(list)].clear();
         }
         if (models) (*models)[size_t(l.slot)] = std::move(m);

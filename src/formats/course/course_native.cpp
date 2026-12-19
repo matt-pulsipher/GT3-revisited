@@ -1,6 +1,9 @@
 #include "formats/course/course_native.h"
 
+#include "base/parallel_for.h"
 #include "formats/model/gltf_state.h"
+#include "formats/tex1.h"
+#include "formats/tex1_writer.h"
 
 #include <algorithm>
 #include <array>
@@ -11,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <regex>
+#include <thread>
 
 namespace gt3r::course {
 
@@ -569,26 +573,125 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
     return s;
 }
 
-gtm1::Source plain_source(const scene::Model& model, ByteSpan like) {
+namespace {
+
+// GIF tag word 1 bits of PRIM: TME (textured) and ABE (blended).
+constexpr u32 kGifTextured = 1u << 19, kGifBlended = 1u << 21;
+
+// How a material of a model made in a 3D program draws.
+enum class PlainLook : u8 { Opaque, CutOut, Blended };
+PlainLook look_of(const scene::Primitive& p) {
+    if (p.flags & scene::kAlphaBlend) return PlainLook::Blended;
+    return p.flags & scene::kAlphaTest ? PlainLook::CutOut : PlainLook::Opaque;
+}
+
+// Passes that only work over what the exported model drew before them (reflections, sheen, frame-alpha masks), copied
+// with its faces into a model of one's own: left out.
+bool pass_over_another(const scene::Primitive& p) {
+    return (p.flags & (scene::kEnvironmentMap | scene::kMultiplyDest | scene::kAlphaOnly | scene::kDestAlphaAdd | scene::kDepthOnly)) != 0;
+}
+
+// The texture sets of a model made in a 3D program: one record per texture and whether its alpha counts, put into sets
+// of at most `capacity` GS blocks (a texture larger than that has a set of its own).
+struct PlainTextures {
+    std::vector<Bytes> sets;
+    std::map<std::pair<int, bool>, std::array<u32, 2>> at; // (model texture, alpha kept) -> set, record
+};
+
+PlainTextures plain_textures(const scene::Model& model, u32 capacity) {
+    PlainTextures out;
+    std::vector<std::pair<int, bool>> uses;
+    for (const scene::Mesh& mesh : model.meshes)
+        for (const scene::Primitive& p : mesh.primitives) {
+            if (p.index_count < 3 || p.texture < 0 || size_t(p.texture) >= model.textures.size() || pass_over_another(p)) continue;
+            const scene::Texture& t = model.textures[size_t(p.texture)];
+            if (!t.width || !t.height || t.rgba.size() != size_t(t.width) * t.height) continue;
+            const std::pair<int, bool> key{p.texture, look_of(p) != PlainLook::Opaque};
+            if (std::find(uses.begin(), uses.end(), key) == uses.end()) uses.push_back(key);
+        }
+    std::vector<tex1::Source> made(uses.size());
+    std::vector<u32> blocks(uses.size());
+    std::vector<std::string> wrong(uses.size()); // (the work must not throw)
+    parallel_for(uses.size(), std::clamp(std::thread::hardware_concurrency(), 1u, 4u), [&](size_t i) {
+        try {
+            const scene::Texture& pic = model.textures[size_t(uses[i].first)];
+            std::vector<u32> rgba(pic.rgba.begin(), pic.rgba.end());
+            if (!uses[i].second)
+                for (u32& c : rgba) c |= 0xFF000000u; // (an opaque material shows no alpha)
+            std::vector<u32> colors = rgba;
+            std::sort(colors.begin(), colors.end());
+            const bool few = std::unique(colors.begin(), colors.end()) - colors.begin() <= 16;
+            tex1::Texture t;
+            t.psm = u32(few ? Psm::T4 : Psm::T8);
+            t.width = ps2_side(pic.width), t.height = ps2_side(pic.height);
+            t.tex0 = u64(1) << 34 | u64(1) << 61;  // TCC: the texels' alpha; TFX 0: times the vertex color; CLD 1
+            t.tex1 = pic.nearest ? 0 : 0x60;       // bilinear, no mipmaps (as the disc's scenery)
+            if (pic.clamp_u) t.clamp |= u64(2) | u64(t.width - 1) << 14; // REGION_CLAMP to the whole texture
+            if (pic.clamp_v) t.clamp |= u64(2) << 2 | u64(t.height - 1) << 34;
+            encode_texture(t, made[i], rgba, pic.width, pic.height, t.width, t.height);
+            made[i].textures.push_back(std::move(t));
+            blocks[i] = tex1::set_blocks(tex1::write_tex1(made[i]));
+        } catch (const std::exception& e) {
+            wrong[i] = e.what()[0] ? e.what() : "cannot be written";
+        }
+    });
+    for (size_t i = 0; i < uses.size(); ++i)
+        if (!wrong[i].empty()) throw FormatError("course model: texture \"" + model.textures[size_t(uses[i].first)].name + "\": " + wrong[i]);
+    std::vector<tex1::Source> sets;
+    std::vector<u32> used;
+    for (size_t i = 0; i < uses.size(); ++i) {
+        size_t k = 0;
+        while (k < sets.size() && (used[k] + blocks[i] > capacity || sets[k].textures.size() >= 0x1FE)) ++k;
+        if (k == sets.size()) sets.emplace_back(), used.push_back(0);
+        tex1::Source& set = sets[k];
+        tex1::Texture& t = made[i].textures[0];
+        for (u32& p : t.palettes) p += u32(set.palettes.size());
+        set.palettes.insert(set.palettes.end(), made[i].palettes.begin(), made[i].palettes.end());
+        out.at[uses[i]] = {u32(k), u32(set.textures.size())};
+        set.textures.push_back(std::move(t));
+        used[k] += blocks[i];
+    }
+    for (const tex1::Source& set : sets) out.sets.push_back(tex1::write_tex1(set));
+    return out;
+}
+
+} // namespace
+
+gtm1::Source plain_source(const scene::Model& model, ByteSpan like, std::vector<PlainTexture>* placed) {
     const gtm1::Source t = gtm1::source_of(gtm1::Gtm1::parse(like));
-    // The template: a pre-lit untextured packet (PRIM.TME: the GIF tag's word 1 bit 19).
+    // The template: a pre-lit packet, one without a texture if there is one (the two kinds differ in PRIM.TME and the
+    // chunk's color scale bit 0x100: a textured packet's colors are times the texel, 0x80 = 1.0, the others' as they are).
     const gtm1::SourceChunk* chunk = nullptr;
     const gtm1::SourcePacket* packet = nullptr;
-    for (const gtm1::SourceChunk& c : t.chunks) {
-        if ((c.flags & 0x1F) != 0) continue;
-        for (const gtm1::SourcePacket& p : c.packets)
-            if (!((p.gif[1] >> 19) & 1) && !p.colors.empty() && p.normals.empty() && p.pos1.empty() && p.env_normals.empty() &&
-                (p.mat & 0x1FF) == 0) {
-                chunk = &c, packet = &p;
-                break;
-            }
-        if (packet) break;
+    for (const bool textured : {false, true}) {
+        for (const gtm1::SourceChunk& c : t.chunks) {
+            if (packet) break;
+            if ((c.flags & 0x1F) != 0) continue;
+            for (const gtm1::SourcePacket& p : c.packets)
+                if (bool(p.gif[1] & kGifTextured) == textured && !p.colors.empty() && p.normals.empty() && p.pos1.empty() &&
+                    p.env_normals.empty() && (textured ? !p.uv.empty() : (p.mat & 0x1FF) == 0)) {
+                    chunk = &c, packet = &p;
+                    break;
+                }
+        }
     }
-    if (!packet) throw FormatError("course model without native data: the course it is made on has no pre-lit untextured draw to take");
-    const bool uv = !packet->uv.empty();
+    if (!packet) throw FormatError("course model without native data: the course it is made on has no pre-lit draw to take");
+    const u16 material = u16(packet->mat & ~0x1FFu), flags = u16(chunk->flags & ~0x100u);
     gtm1::Source s;
     s.materials = t.materials;
-    for (const scene::Mesh& mesh : model.meshes) {
+    // Its texture sets: each at most as large as the course's largest.
+    u32 capacity = 0;
+    for (const Bytes& set : t.texsets)
+        if (Tex1::is_tex1(set)) capacity = std::max(capacity, tex1::set_blocks(set));
+    PlainTextures textures = plain_textures(model, capacity);
+    s.texsets = std::move(textures.sets);
+    for (u32 i = 0; i < s.texsets.size(); ++i) s.texset_table.push_back(i);
+    if (!s.texsets.empty()) s.lod_tables.assign(t.lod_tables.size(), s.texset_table);
+    if (placed)
+        for (const auto& [use, where] : textures.at) placed->push_back({use.first, where[0], where[1]});
+
+    // One node of a mesh's primitives: the blended ones, or the others.
+    auto node_of = [&](const scene::Mesh& mesh, bool blended) {
         gtm1::SourceNode node;
         Box box;
         // Its points where the object stands; an object scaled by a negative factor has its faces turned round.
@@ -598,22 +701,39 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like) {
         std::vector<gtm1::SourceOp> prog;
         prog.push_back(gtm1::SourceOp{0x0A, {}, 0}); // its points and skip below
         gtm1::Draw state = entry_state();
+        state.texset = 0; // the set number in force: the table's first
         for (const scene::Primitive& p : mesh.primitives) {
-            if (p.index_count < 3) continue;
-            gtm1::Draw want = state;
+            const PlainLook look = look_of(p);
+            if (p.index_count < 3 || pass_over_another(p) || (look == PlainLook::Blended) != blended) continue;
+            const auto tex = textures.at.find({p.texture, look != PlainLook::Opaque});
+            const bool textured = tex != textures.at.end();
+            gtm1::Draw want = entry_state();
             want.cull = !(p.flags & scene::kDoubleSided); // (glTF doubleSided: both faces)
+            if (look == PlainLook::CutOut) // (glTF: drawn where alpha >= the cutoff; the GS test: > its reference)
+                want.alpha_test_ref = u8(std::clamp(int(std::ceil((p.alpha_ref < 0 ? 0.5f : p.alpha_ref) * 128)) - 1, 0, 0x7F));
+            if (look == PlainLook::Blended) {
+                want.alpha_test_ref = 0, want.depth_write = false;
+                if (p.flags & scene::kAdditive) want.alpha_mode = 0x48; // Cs * As + Cd
+                if (p.flags & scene::kAlphaFailBlend) // (foliage copied from the disc's: its solid texels write depth, its soft edges blend)
+                    want.depth_write = !(p.flags & scene::kNoDepthWrite), want.alpha_fail = 3,
+                    want.alpha_test_ref = u8(std::clamp(int(std::lround(p.alpha_ref * 128 - 0.5f)), 0, 0x7F));
+            }
             std::vector<std::array<u32, 3>> tris;
             for (u32 i = 0; i + 2 < p.index_count; i += 3) {
                 tris.push_back({mesh.indices.at(p.first_index + i), mesh.indices.at(p.first_index + i + 1),
                                 mesh.indices.at(p.first_index + i + 2)});
                 if (mirrored) std::swap(tris.back()[1], tris.back()[2]);
             }
+            // (a flat color is the GS's as it is, 0xFF full; a color times a texel 0x80 = 1.0)
+            const bool as_is = !textured || (p.flags & scene::kVertexColor2x);
             gtm1::SourceChunk c;
-            c.flags = chunk->flags;
+            c.flags = textured ? flags : u16(flags | 0x100);
+            std::array<u32, 3> gif = packet->gif;
+            gif[1] = (gif[1] & ~(kGifTextured | kGifBlended)) | (textured ? kGifTextured : 0) | (blended ? kGifBlended : 0);
             gtm1::SourcePacket pk;
             for (const std::vector<u32>& strip : strips_of(tris, mesh.vertices, 64, true)) {
                 if (pk.pos.size() + strip.size() > 64) c.packets.push_back(std::move(pk)), pk = {};
-                pk.mat = packet->mat, pk.gif = packet->gif;
+                pk.mat = u16(material | (textured ? tex->second[1] + 1 : 0)), pk.gif = gif;
                 pk.strips.push_back(u32(strip.size()));
                 for (u32 vi : strip) {
                     const scene::Vertex& v = mesh.vertices.at(vi);
@@ -624,15 +744,20 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like) {
                         throw FormatError("course model: \"" + mesh.name + "\" has a point that is no number");
                     pk.pos.push_back({at[0], at[1], at[2]});
                     box.add(at.data());
-                    // (a pre-lit untextured packet's colors are the GS's as they are: 0xFF full)
-                    pk.colors.push_back({gs_byte(v.color & 0xFF, true), gs_byte(v.color >> 8 & 0xFF, true),
-                                         gs_byte(v.color >> 16 & 0xFF, true), gs_byte(v.color >> 24, false)});
-                    if (uv) pk.uv.push_back({v.uv[0], v.uv[1]});
+                    pk.colors.push_back({gs_byte(v.color & 0xFF, as_is), gs_byte(v.color >> 8 & 0xFF, as_is), gs_byte(v.color >> 16 & 0xFF, as_is),
+                                         look == PlainLook::Opaque ? u8(0x80) : gs_byte(v.color >> 24, false)});
+                    pk.uv.push_back({v.uv[0], v.uv[1]});
                 }
             }
             if (!pk.pos.empty()) c.packets.push_back(std::move(pk));
             if (c.packets.empty()) continue;
             state_ops(prog, state, want);
+            if (textured && tex->second[0] != state.texset) {
+                const u32 set = tex->second[0];
+                if (set < 0x100) prog.push_back({0x2B, {u8(set)}, 0});
+                else prog.push_back({0x2C, {u8(set), u8(set >> 8)}, 0});
+                state.texset = set;
+            }
             push_draw(prog, u32(s.chunks.size()));
             s.chunks.push_back(std::move(c));
         }
@@ -652,9 +777,15 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like) {
             for (int j = 0; j < 3; ++j) r += (box.hi[j] - box.lo[j]) * (box.hi[j] - box.lo[j]);
             node.sphere = {(box.lo[0] + box.hi[0]) / 2, (box.lo[1] + box.hi[1]) / 2, (box.lo[2] + box.hi[2]) / 2, std::sqrt(r) / 2};
         }
-        s.nodes.push_back(std::move(node));
-    }
+        return node;
+    };
+    for (const scene::Mesh& mesh : model.meshes) s.nodes.push_back(node_of(mesh, false));
+    // The see-through faces after everything solid, so what stands behind them is drawn already.
+    for (const scene::Mesh& mesh : model.meshes)
+        if (std::any_of(mesh.primitives.begin(), mesh.primitives.end(), [](const scene::Primitive& p) { return look_of(p) == PlainLook::Blended && !pass_over_another(p); }))
+            s.nodes.push_back(node_of(mesh, true));
     if (s.nodes.empty() || s.nodes.size() > 0xFFFF) throw FormatError("course model without native data: no meshes, or too many");
+    if (s.chunks.size() > 0xFFFF) throw FormatError("course model without native data: too many meshes and materials");
     return s;
 }
 
