@@ -267,9 +267,10 @@ private:
     std::function<std::string(const Address&)> country_;
     std::function<void(const Address&, ByteSpan)> send_hook_;
     std::map<std::string, Session> sessions_; // by code
-    // Sessions expired for want of keepalives, by code: what restores one (its token proves the host) and when it expired.
+    // Sessions expired for want of keepalives, by code: what restores one (the session's token, which
+    // its host and the players who were in it know; its serial, which its open channels carry) and when it expired.
     struct Dropped {
-        u64 token = 0;
+        u64 token = 0, serial = 0;
         std::vector<std::string> host_eps;
         std::string game;
         GameVersion version;

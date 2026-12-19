@@ -2392,6 +2392,52 @@ TEST(net_relay_slots_grant_release) {
     CHECK(srv.stats().relayed_datagrams == 31);
 }
 
+TEST(net_relay_restored_session_races) {
+    // The host's keepalives are lost while its relayed player's traffic goes on: the session expires and comes back.
+    // Its next race takes slots for the channel that stayed open, and the race's traffic holds them.
+    net::RelayServer srv;
+    net::RelayServer::Limits lim;
+    srv.set_limits(lim);
+    use_mailboxes(srv);
+    double t = 1e6;
+    SlotHost c(srv), player(srv);
+    CHECK(c.reg(21, t));
+    player.send(net::Rv::Lookup, t, [&](net::Writer& w) {
+        w.str(c.code);
+        w.u16_(net::kProtocolVersion);
+        net::put_endpoints(w, {});
+    });
+    Bytes hi;
+    CHECK(player.reply(net::Rv::HostInfo, &hi));
+    net::Rv type;
+    net::Reader r(hi);
+    net::rv_parse(hi, type, r);
+    u64 nonce = net::get_u64(r);
+    for (SlotHost* end : {&c, &player})
+        end->send(net::Rv::Bind, t, [&](net::Writer& w) { fill_bind(w, nonce, c.code, 0, 0, 0); });
+    net::Writer d;
+    d.bytes(ByteSpan(reinterpret_cast<const u8*>(net::kRelayMagic), 4));
+    net::put_u64(d, nonce);
+    d.bytes(ByteSpan(reinterpret_cast<const u8*>("GT3N"), 4));
+    d.data.resize(120, 0);
+    for (int s = 0; s < 70; ++s) {
+        t += 1000;
+        srv.receive(player.addr, d.data, t);
+        srv.tick(t);
+    }
+    CHECK(srv.stats().sessions == 0 && srv.stats().channels == 1);
+    c.keepalive(t);
+    CHECK(srv.stats().sessions == 1);
+    CHECK(c.reserve(1, t) && c.state == net::RvSlot::Granted);
+    for (int s = 0; s < 30; ++s) {
+        t += 1000;
+        srv.receive(player.addr, d.data, t);
+        c.keepalive(t);
+        srv.tick(t);
+    }
+    CHECK(srv.links_of(c.code) == 1);
+}
+
 TEST(net_relay_queue_order_and_skip) {
     // FIFO, but a smaller lobby may start ahead of the head when the head still starts within
     // a minute (estimated from the running races' expected ends).

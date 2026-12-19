@@ -206,8 +206,9 @@ void RelayServer::erase_session(std::map<std::string, Session>::iterator it, dou
     if (reservations_.count(serial)) release(serial, now, "session closed");
 }
 
-// A session expired for want of keepalives, back with its code: its host's keepalive came within restore_ms (its token
-// proves it is the host). Its players find it again; nothing else of it was kept (its slots, its queue place: asked anew).
+// A session expired for want of keepalives, back with its code: its host's keepalive came within restore_ms, with the
+// session's token (only its host and the players who were in it know it, as for a live session's keepalive). Its players
+// find it again, and its open channels are still its own; its slots and queue place were not kept (asked anew).
 bool RelayServer::restore(const Address& from, const std::string& code, u64 token, double now) {
     auto d = dropped_.find(code);
     if (d == dropped_.end() || d->second.token != token || now - d->second.at > limits_.restore_ms) return false;
@@ -220,7 +221,8 @@ bool RelayServer::restore(const Address& from, const std::string& code, u64 toke
     s.code = code;
     s.host = from;
     s.token = token;
-    s.serial = ++serial_;
+    s.serial = d->second.serial; // the channels still open are its own: its next race's slots go to them
+    for (const auto& [key, n] : nonces_) s.pending += n.serial == s.serial;
     s.host_eps = d->second.host_eps;
     s.game = d->second.game;
     s.version = d->second.version;
@@ -589,7 +591,7 @@ void RelayServer::expire(double now) {
             log("session " + it->first + " expired");
             const Session& s = it->second;
             if (limits_.restore_ms > 0 && dropped_.size() < limits_.max_sessions)
-                dropped_[s.code] = Dropped{s.token, s.host_eps, s.game, s.version, now};
+                dropped_[s.code] = Dropped{s.token, s.serial, s.host_eps, s.game, s.version, now};
             auto next = std::next(it);
             erase_session(it, now);
             it = next;
