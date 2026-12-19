@@ -500,7 +500,7 @@ void main() {
                           : normalize(texelFetch(u_dn, dn_px, 0).xyz * 2.0 - 1.0);
     vec3 N_world = normalize(mat3(u.inv_view) * N_view);
 
-    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) + u.proj[2].xy; // (an off-center lens: a VR eye's)
     vec3 view_pos = vec3(ndc.x * u.proj_info.x * depth, ndc.y * u.proj_info.y * depth, -depth);
     vec3 world_pos = (u.inv_view * vec4(view_pos, 1.0)).xyz;
     vec3 eye_world = (u.inv_view * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
