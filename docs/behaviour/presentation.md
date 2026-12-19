@@ -827,8 +827,8 @@ What a quick menu shows behind its layout depends on the mode
 
 ### §C6 Suspending a race
 
-Ours; the game has no such thing. The pause menu's "Suspend & exit" saves the race as
-it stands and leaves it, and the title screen (Select) and Home ("Resume race")
+Ours; the game has no such thing. SUSPEND in the pause window's "Exit race?" (§E3), or
+"Suspend & exit" in the longer list (§E4), saves the race as it stands and leaves it, and the title screen (Select) and Home ("Resume race")
 offer it until it is finished, also after the game was closed. A resumed race
 opens paused and goes on exactly as it would have, opponents, tires and laps
 included, and its finish counts like any other: the prize, the mileage and the
@@ -838,8 +838,9 @@ records.
   resumed gives up its save.
 - One race is kept per disc. Suspending a second asks before it replaces
   the first.
-- On a phone the race is also saved when the game goes to the background, apart from
-  the player's own save, so a race the system closed is not lost.
+- The race is also saved when the game is closed while it runs (the window's close button,
+  or quitting), and on a phone when the game goes to the background, so a race the system
+  closed is not lost. That save is kept apart from the player's own.
 - A GT Mode race goes with the saved game it was started from. Once that game has
   moved on (a race, a purchase, a changed car), the race can no longer be resumed.
   So opening GT Mode asks first: "Resume race", "Open GT Mode" or "Back". Only looking
@@ -1387,6 +1388,10 @@ past the 4:3 frame on wide screens) and darkens its band (`bg`).
   (`RaceScreen::pause_exit`). The free practice before a GT race goes back to its
   pre-race menu after the transition. The attract demo and online races leave
   straight away instead.
+  Ours: when the race can be suspended (§C6), the question has SUSPEND left of OK, in the
+  disc's button style and the wider window of the time trials; with the cursor on it the
+  question reads "Exit now and resume later?". With another race suspended already, the
+  longer list asks whether to replace it, and Back returns to the question.
 - **EXIT in a replay** leaves at once. The automatic replay (§C4) and a replay
   opened from a quick menu end with the §C1 transition over their frame, then
   that menu; otherwise the player drives again. In the Replay Theater it goes
@@ -1414,7 +1419,8 @@ past the 4:3 frame on wide screens) and darkens its band (`bg`).
 
 Select in the pause window opens a plain list with more options:
 
-- in a race: Resume, Restart, Watch replay, Save replay, Camera, Gearbox, Exit;
+- in a race: Resume, Restart, Watch replay, Save replay, Camera, Suspend & exit,
+  Photo mode, Gearbox, Exit;
 - in a replay: Resume replay, Restart replay, Camera, Save replay,
   Stop replay (drive), Exit;
 - online: Resume, Camera, Gearbox, Retire (back to lobby).

@@ -307,6 +307,7 @@ private:
     void toast(std::string s);
     bool suspend_capture_eligible() const;
     void suspend_race(App& app);
+    void keep_suspended();
     void suspend_for_background(App& app);
     struct SuspendWriteOutcome {
         bool written = false;
@@ -323,6 +324,7 @@ private:
     void end_suspended_run();
     u64 run_id_ = 0;              // this run in its suspended saves (0: it has none)
     bool suspend_confirm_ = false; // the pause list asks before replacing another suspended race
+    bool suspend_from_window_ = false; // asked from GT3's window, not from the list
     bool no_result_ = false;      // a resumed Quick race: no menu under it takes a result
     bool suspend_writing_ = false;
     suspend_ux::BackgroundSuspendEpisode bg_suspend_episode_;

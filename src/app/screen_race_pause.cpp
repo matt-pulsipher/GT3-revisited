@@ -155,6 +155,7 @@ void RaceScreen::suspend_race(App& app) {
     }
     if (!suspend_confirm_ && suspend_saves().manual_holds_other(run_id_)) {
         suspend_confirm_ = true; // (the list asks: pause_items)
+        suspend_from_window_ = !pause_more_, pause_more_ = true;
         pause_sel_ = 0;
         return;
     }
@@ -170,6 +171,12 @@ void RaceScreen::suspend_race(App& app) {
     paused_ = false;
     pause_more_ = false;
     begin_exit_transition(ExitThen::Suspend);
+}
+
+// The other suspended race stays: back to where SUSPEND was chosen.
+void RaceScreen::keep_suspended() {
+    suspend_confirm_ = false, pause_sel_ = 0;
+    if (suspend_from_window_) pause_more_ = false;
 }
 
 void RaceScreen::suspend_for_background(App& app) {
@@ -230,6 +237,7 @@ void RaceScreen::open_pause(App& app) {
     if (!pause_loaded_) pause_loaded_ = true, pause_menu_.load(*app.vfs(), app.renderer(), hud_.fonts(), lang_);
     // A run that set a record keeps RETRY greyed out until the next run (presentation §E3).
     pause_menu_.set_retry_enabled(!retry_locked_);
+    pause_menu_.set_suspend_offered(suspend_capture_eligible());
     pause_menu_.open(pause_kind());
     silence(app);
 }
@@ -288,7 +296,7 @@ void RaceScreen::update_pause(App& app, double dt) {
     int k = int(items.size());
     pause_sel_ = (pause_sel_ + m.vertical() + k) % k;
     if (suspend_confirm_ && (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle))) {
-        suspend_confirm_ = false, pause_sel_ = 0;
+        keep_suspended();
         return;
     }
     if (m.pressed(PadButton::Circle) || (!replaying_ && m.pressed(PadButton::Triangle))) {
@@ -318,6 +326,7 @@ void RaceScreen::pause_result(App& app, PauseMenu::Result r) {
         replay_opts_open_ = true;
         replay_opts_acc_ = 0;
         break;
+    case PauseMenu::Result::Suspend: suspend_race(app); break;
     case PauseMenu::Result::Exit:
         paused_ = false;
         if (theater_) leave(app);
@@ -349,7 +358,7 @@ void RaceScreen::pause_more_choose(App& app) {
     } else if (it == suspend_ux::manual_capture_menu_item() || it == kReplaceSuspended) {
         suspend_race(app);
     } else if (it == kKeepSuspended) {
-        suspend_confirm_ = false, pause_sel_ = 0;
+        keep_suspended();
     } else if (it == "Camera") {
         next_view(camera_, 0);
     } else if (it == "Step through replay") {

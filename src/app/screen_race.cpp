@@ -275,11 +275,12 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
         scrub_pointer_.event(e);
     else scrub_pointer_.clear();
     // Mobile: going to the background pauses the race, like the console, and saves it once, as well as it can,
-    // in the background save (race/suspend_saves.h): the system may close the app there. SDL dispatches
+    // in the background save (race/suspend_saves.h): the system may close the app there. The game being closed
+    // (a computer's window, App::event) saves it the same way. SDL dispatches
     // lifecycle events synchronously inside event processing, never mid exact-race tick; on Android WILL/DID
     // arrive back-to-back in one call stack, after which the process blocks and can be killed with no further
     // frames, so the capture runs here, whichever of the two events arrives first.
-    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_BACKGROUND) {
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_BACKGROUND || e.type == SDL_EVENT_QUIT) {
         if (stage_ == Stage::Drive && !paused_) open_pause(app);
         suspend_ux::BackgroundCaptureFacts facts;
         facts.eligible = suspend_capture_eligible();

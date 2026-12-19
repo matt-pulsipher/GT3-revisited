@@ -2290,7 +2290,7 @@ about a race that can still be resumed (`career_unchanged`), and once for a race
 are open.
 
 **The saves** (`race/suspend_saves.h`): `<user data>/suspend/[<disc key>/]race.gt3suspend` from the
-pause menu and `background.gt3suspend` from a phone's app switch, so the second never replaces the
+pause menu and `background.gt3suspend` from a phone's app switch or the game being closed, so the second never replaces the
 first. A file is written next to the old one and renamed over it, with one backup
 (`race/suspend_store.h`); one that cannot be read is put aside. Every run has a random id that it
 keeps through any number of suspends: the list shows the newest save of each run, and when the run
