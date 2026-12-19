@@ -297,7 +297,7 @@ public:
             if (resume_hint_) {
                 const float x = b.x < 0 ? 8 : b.x;
                 const float y = std::max(8.0f, b.y - 16.0f);
-                ui.text(x, y, "Suspended race: {Select}", colors::kDim);
+                ui.text(x, y, "Resume race: {Select}", colors::kDim);
             }
         }
         // Developer overlay (language, page name, flow log lines): `[gt3menu] debug = on`

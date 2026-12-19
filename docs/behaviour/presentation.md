@@ -828,7 +828,7 @@ What a quick menu shows behind its layout depends on the mode
 ### §C6 Suspending a race
 
 Ours; the game has no such thing. The pause menu's "Suspend & exit" saves the race as
-it stands and leaves it, and the title screen (Select) and Home ("Suspended race")
+it stands and leaves it, and the title screen (Select) and Home ("Resume race")
 offer it until it is finished, also after the game was closed. A resumed race
 opens paused and goes on exactly as it would have, opponents, tires and laps
 included, and its finish counts like any other: the prize, the mileage and the

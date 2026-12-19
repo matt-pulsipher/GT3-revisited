@@ -1,4 +1,4 @@
-// The suspended races (Home -> Suspended race): the one saved from the pause menu and the one a phone saved as the game went
+// The suspended races (Home -> Resume race): the one saved from the pause menu and the one a phone saved as the game went
 // to the background, each with what it is, to resume or to delete.
 
 #include "app/app.h"
@@ -80,7 +80,7 @@ public:
     void render(App&, Ui& ui) override {
         const UiRect& S = ui.safe();
         const bool touch = ui.touch();
-        ui.header("Suspended race", "");
+        ui.header("Resume race", "");
         hits_.clear();
         const float button_h = touch ? 28.0f : 18.0f, card_h = button_h + 52;
         float y = S.y + (touch ? 40.0f : 34.0f);

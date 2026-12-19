@@ -181,7 +181,7 @@ TEST(suspend_gtmode_restore_constructs_session_after_cold_start) {
     // The cold menu shell attaches its GT-mode control after this reconstruction. The validated
     // resume marks that session to survive exactly that first attach; otherwise the attach would
     // reload the base save and silently discard the scoped race-visit state.
-    game::retain_gt_mode_session_once(); // (the Suspended race page, pushing the menus)
+    game::retain_gt_mode_session_once(); // (the Resume race page, pushing the menus)
     menu::flow::GameFlow flow(world.read, "US");
     flow.start();
     s = game::gt_mode_session();

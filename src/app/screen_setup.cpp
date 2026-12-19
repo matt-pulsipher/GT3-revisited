@@ -485,7 +485,7 @@ private:
         return -1;
     }
 
-    // "Suspended race" is the first item while there is one.
+    // "Resume race" is the first item while there is one.
     void refresh_suspended(App& app) {
         if (--look_ > 0) return;
         look_ = 30;
@@ -497,7 +497,7 @@ private:
         const std::vector<race::suspend::SuspendedRun> runs = saves.runs();
         if (!runs.empty()) {
             const suspend_ux::RunText text = suspend_ux::run_text(runs.front());
-            items_.insert(items_.begin(), {"Suspended race", "Resume or delete it. " + text.title + ", " + text.car, Item::Suspended});
+            items_.insert(items_.begin(), {"Resume race", "Resume or delete it. " + text.title + ", " + text.car, Item::Suspended});
         }
         if (had != !runs.empty()) sel_ = runs.empty() ? std::max(0, sel_ - 1) : sel_ ? sel_ + 1 : 0;
         sel_ = std::clamp(sel_, 0, count() - 1);
