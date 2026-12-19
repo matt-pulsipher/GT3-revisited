@@ -591,6 +591,10 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like) {
     for (const scene::Mesh& mesh : model.meshes) {
         gtm1::SourceNode node;
         Box box;
+        // Its points where the object stands; an object scaled by a negative factor has its faces turned round.
+        const auto& m = mesh.transform;
+        const bool mirrored = double(m[0]) * (double(m[5]) * m[10] - double(m[9]) * m[6]) - double(m[4]) * (double(m[1]) * m[10] - double(m[9]) * m[2]) +
+                                  double(m[8]) * (double(m[1]) * m[6] - double(m[5]) * m[2]) < 0;
         std::vector<gtm1::SourceOp> prog;
         prog.push_back(gtm1::SourceOp{0x0A, {}, 0}); // its points and skip below
         gtm1::Draw state = entry_state();
@@ -599,9 +603,11 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like) {
             gtm1::Draw want = state;
             want.cull = !(p.flags & scene::kDoubleSided); // (glTF doubleSided: both faces)
             std::vector<std::array<u32, 3>> tris;
-            for (u32 i = 0; i + 2 < p.index_count; i += 3)
+            for (u32 i = 0; i + 2 < p.index_count; i += 3) {
                 tris.push_back({mesh.indices.at(p.first_index + i), mesh.indices.at(p.first_index + i + 1),
                                 mesh.indices.at(p.first_index + i + 2)});
+                if (mirrored) std::swap(tris.back()[1], tris.back()[2]);
+            }
             gtm1::SourceChunk c;
             c.flags = chunk->flags;
             gtm1::SourcePacket pk;
@@ -611,8 +617,13 @@ gtm1::Source plain_source(const scene::Model& model, ByteSpan like) {
                 pk.strips.push_back(u32(strip.size()));
                 for (u32 vi : strip) {
                     const scene::Vertex& v = mesh.vertices.at(vi);
-                    pk.pos.push_back({v.pos[0], v.pos[1], v.pos[2]});
-                    box.add(v.pos);
+                    const std::array<float, 3> at{m[0] * v.pos[0] + m[4] * v.pos[1] + m[8] * v.pos[2] + m[12],
+                                                  m[1] * v.pos[0] + m[5] * v.pos[1] + m[9] * v.pos[2] + m[13],
+                                                  m[2] * v.pos[0] + m[6] * v.pos[1] + m[10] * v.pos[2] + m[14]};
+                    if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2]))
+                        throw FormatError("course model: \"" + mesh.name + "\" has a point that is no number");
+                    pk.pos.push_back({at[0], at[1], at[2]});
+                    box.add(at.data());
                     // (a pre-lit untextured packet's colors are the GS's as they are: 0xFF full)
                     pk.colors.push_back({gs_byte(v.color & 0xFF, true), gs_byte(v.color >> 8 & 0xFF, true),
                                          gs_byte(v.color >> 16 & 0xFF, true), gs_byte(v.color >> 24, false)});

@@ -8,6 +8,7 @@
 #include "formats/model/gltf_export.h"
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <vector>

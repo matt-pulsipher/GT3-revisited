@@ -63,6 +63,18 @@ CourseConditions course_conditions(const IniDocument& ini) {
     return c;
 }
 
+IniDocument parse_course_ini(std::string_view text) {
+    IniDocument ini = IniDocument::parse(text);
+    ini.drop_value_comments();
+    return ini;
+}
+
+std::optional<IniDocument> load_course_ini(const std::string& path) {
+    std::optional<IniDocument> ini = IniDocument::load(path);
+    if (ini) ini->drop_value_comments();
+    return ini;
+}
+
 bool is_course_recipe(const IniDocument& ini) {
     return ini.get("course", "base").has_value() || ini.find("parts") || ini.find("conditions");
 }

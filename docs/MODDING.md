@@ -1169,7 +1169,8 @@ points keep their numbers. A course of your own drivable layout, on another cour
 6. **Scenery.** The road layer is what the cars drive on; what you see is the `scenery` layer.
    Model it as meshes of your own under a new empty named `scenery` (the road's surface where
    the road is, walls, the ground around), colored by material color or vertex color; delete
-   the exported `scenery` layer. Materials with Backface Culling off (Blender's default) show
+   the exported `scenery` layer (its root empty and all under it; a second object named `scenery.001` is found
+   too). Objects may be moved, turned and scaled: they are drawn where they stand. Materials with Backface Culling off (Blender's default) show
    both faces. Textures are not read yet: a model of your own is drawn flat-colored. Keep the
    drawn road on the road layer's faces (copy those faces into the scenery), or the cars float
    above it or sink into it.

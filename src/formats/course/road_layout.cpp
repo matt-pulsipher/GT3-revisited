@@ -380,6 +380,10 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
             float distance = NAN;
         };
         const bool ring = u8(rd16(gtrw, 0x20)) != 0;
+        const std::vector<LayoutCheckpointLine> lines = layout_checkpoint_lines(layer, fresh);
+        if (lines.empty() && !road.checkpoints.empty())
+            throw FormatError("layer \"layout\" has no checkpoint lines (the mesh \"checkpoints\"): a race measures its laps by them");
+        if (lines.size() > 0xFFFF) throw FormatError("layer \"layout\": more than 65,535 checkpoints");
         auto mid = [](const Line& c) { return std::array<float, 2>{(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2}; };
         std::array<float, 2> from{0, 0}, heading{0, 1};
         {
@@ -387,7 +391,7 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
             if (!g.empty()) from = {g[0].pos.x, g[0].pos.z}, heading = {std::sin(g[0].yaw), std::cos(g[0].yaw)};
         }
         std::vector<Line> order;
-        for (const LayoutCheckpointLine& c : layout_checkpoint_order(layout_checkpoint_lines(layer, fresh), ring, from, heading))
+        for (const LayoutCheckpointLine& c : layout_checkpoint_order(lines, ring, from, heading))
             order.push_back({{c.a[0], c.a[2]}, {c.b[0], c.b[2]}, c.index, c.ends_known, c.distance});
         // Records: a line where it was keeps its record; the others' by the rule, their ends turned so the normal
         // points against the direction of travel.

@@ -197,6 +197,32 @@ TEST(road_build_small_road) {
         CHECK(r.reshaped && r.road.triangles.size() == 9 && r.road.triangles.back().segment == 1);
         CHECK(r.road.vertices.size() == 15 && r.road.vertices[14].light[0] == 105);
     }
+    // A piece of the road copied and raised as a bridge, before the original in the file: the original stays.
+    {
+        GlbPlainLayer l = road_glb_layer(own, gt3_road_surfaces());
+        GlbPlainMesh bridge = l.meshes[1];
+        bridge.name = "bridge";
+        for (size_t i = 1; i < bridge.positions.size(); i += 3) bridge.positions[i] += 10.0f;
+        l.meshes.insert(l.meshes.begin(), bridge);
+        const RoadFromGlb r = road_from_glb(road_glb(l), own, gt3_road_surfaces());
+        CHECK(r.reshaped && r.road.triangles.size() == 12);
+        for (size_t v = 0; v < own.vertices.size(); ++v) CHECK(r.road.vertices[v].pos == own.vertices[v].pos);
+        size_t high = 0;
+        for (const RoadMesh::Triangle& t : r.road.triangles) high += r.road.vertices[t.v[0]].pos[1] > 9 && r.road.vertices[t.v[1]].pos[1] > 9;
+        CHECK(high == 4);
+    }
+    // A point at no number, or far past any course: refused.
+    for (float far : {1e6f, INFINITY, NAN}) {
+        GlbPlainLayer l = road_glb_layer(own, gt3_road_surfaces());
+        l.meshes[1].positions[0] = far;
+        bool threw = false;
+        try {
+            gtrw_from_glb(road_glb(l), gtrw);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
     // Removed triangles: gone from their segment.
     {
         GlbPlainLayer l = road_glb_layer(own, gt3_road_surfaces());

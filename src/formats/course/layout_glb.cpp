@@ -146,7 +146,7 @@ std::vector<LayoutWall> layout_walls(const GlbPlainLayer& layer, bool fresh, con
         const GlbPlainAttribute* ia = fresh ? nullptr : layout_attribute(*m, "_GT3R_WALL_POINT");
         const GlbPlainAttribute* fa = layout_attribute(*m, "_GT3R_WALL_FLAGS");
         std::vector<Piece> ps = pieces(lines, "\"" + m->name + "\"");
-        std::vector<std::pair<long, Piece>> keyed;
+        std::vector<std::pair<s64, Piece>> keyed;
         for (Piece& p : ps) {
             if (p.v.size() < 2) continue; // (a lone point is no wall)
             // Start and direction: by the points' numbers when they have them, else the road on the left.
@@ -185,7 +185,7 @@ std::vector<LayoutWall> layout_walls(const GlbPlainLayer& layer, bool fresh, con
                 // (a wall with road on both sides, an island, keeps the file's order unless the road is clearly on its right)
                 if (vote < 0 && -vote * 4 > int(p.v.size())) reverse(p);
             }
-            keyed.push_back({lo < 0 ? long(1) << 40 : lo, std::move(p)});
+            keyed.push_back({lo < 0 ? s64(1) << 40 : s64(lo), std::move(p)});
         }
         std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         for (auto& [key, p] : keyed) {

@@ -424,6 +424,7 @@ Bytes gtrw_build(ByteSpan d, const RoadMesh& road, RoadBuildReport* report, cons
             }
     if (!grid_a) widened_grid = false;
     if (xs.size() > 0x7FFF || zs.size() > 0x7FFF) throw FormatError("GTRW: the road reaches too far for its lookup grid");
+    if ((widened_grid || !grid_a) && u64(xs.size()) * zs.size() > (u64(1) << 22)) throw FormatError("GTRW: the road reaches too far for its lookup grid");
 
     // The block: the header and what precedes the segment table as they are, the segment table, each segment's
     // vertices, triangles and checkpoint list (to 16 bytes), the wall points and checkpoints as they are, the triangle

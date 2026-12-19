@@ -152,7 +152,9 @@ scene::Model load_glb_model(ByteSpan file, const std::string& layer = {}, u32 ma
 // The data export_glb_layers carried as it is (GlbBlob), by name, in its order.
 std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan file);
 
-// The layers of a file export_glb_layers wrote, in its order (empty for a file of one model).
+// The layers of a file export_glb_layers wrote, in its order (empty for a file of one model), then the other root
+// nodes by their names: in such a file a root without a layer of its own (an object made in a 3D program) is the layer
+// its name says when no exported one is.
 std::vector<std::string> glb_layers(ByteSpan file);
 
 // What in the file's extras a 3D program's custom properties cannot hold as written (Blender then keeps that object's

@@ -117,6 +117,17 @@ TEST(course_recipe_small) {
     CHECK(!is_course_recipe(IniDocument::parse("[course]\nname = Ring\n[weather]\nrain = light\n")));
 }
 
+// A course's INI as the modding guide writes one: a comment after a value is no part of it.
+TEST(course_ini_value_comments) {
+    const IniDocument ini = parse_course_ini("[course]\nname = Ring #2 of three  ; as shown\nbase = trialmt   ; the course it starts from\n"
+                                             "[conditions]\nroad = wet ; or dry\nlike = r_route5\t# its reflection\n"
+                                             "[weather]\nrain = heavy ; off, light, heavy or 0..1\ndarkness = 0.3 ; 0..1\n[parts]\nsky = a;b\n");
+    CHECK(ini.get("course", "base") == "trialmt" && ini.get("parts", "sky") == "a;b");
+    const CourseConditions c = course_conditions(ini);
+    CHECK(c.wet && *c.wet && c.like == "r_route5");
+    CHECK(course_weather(ini) == (CourseWeather{1.0f, false, 0.3f}));
+}
+
 // Every course file on the disc from a recipe naming only it: the file, byte for byte.
 TEST(course_recipe_disc_identical) {
     Disc* disc = test::any_region_disc();
@@ -202,6 +213,13 @@ TEST(course_recipe_mod) {
     write("courses/no_base.ini", "[course]\nname = Nothing\nbase = nowhere\n");
     write("courses/storm.ini", "[course]\nname = Storm\nbase = trialmt\n[conditions]\nroad = wet\n[weather]\nrain = heavy\nlightning = on\ndarkness = 0.3\n");
     write("courses/bad_storm.ini", "[course]\nname = Bad storm\nbase = trialmt\n[weather]\nrain = buckets\n");
+    write("courses/trialmt.ini", "[course]\nname = Mine\nbase = trialmt\n[conditions]\nroad = wet\n"); // the disc's label
+    write("courses/itself.ini", "[course]\nname = Itself\nbase = trialmt\n[parts]\nsky = itself\n");
+    write("courses/round_a.ini", "[course]\nname = A\nbase = round_b\n");
+    write("courses/round_b.ini", "[course]\nname = B\nbase = round_a\n");
+    write("courses/dry_dirt.ini", "[course]\nname = Dry dirt\nbase = tahitidirt\n[conditions]\nroad = dry ; as it is\n");
+    write("courses/wet_dirt.ini", "[course]\nname = Wet dirt\nbase = tahitidirt\n[conditions]\nroad = wet\n");
+    write("courses/dry_five.ini", "[course]\nname = Dry five\nbase = route5\n[conditions]\nroad = dry\n");
     auto vfs = std::make_shared<Vfs>(&disc->volume());
     vfs->scan_mods(mods.generic_string(), nullptr);
     CHECK(vfs->exists("courses/US/wet_trial") && vfs->source_of("courses/US/wet_trial") == "wet");
@@ -212,7 +230,16 @@ TEST(course_recipe_mod) {
     data::CarDatabase db;
     CHECK(db.load(read));
     CHECK(db.mod_course("wet_trial") && db.mod_course("grey_five") && !db.mod_course("bad_mix") && !db.mod_course("no_base"));
-    CHECK(db.mod_car_errors().size() == 3);
+    CHECK(db.mod_car_errors().size() == 8);
+    for (const std::string& e : db.mod_car_errors())
+        if (e.find("itself.ini") != std::string::npos) CHECK(e.find("loop") != std::string::npos);
+    CHECK(!db.mod_course("itself") && !db.mod_course("round_a") && !db.mod_course("round_b") && !db.mod_course("wet_dirt"));
+    // The disc's own course is still the disc's under a recipe of its label.
+    {
+        const std::string path = course_file_path(*vfs, "trialmt");
+        const Volume::Entry* e = disc->volume().find(path);
+        CHECK(e && vfs->read(path) == disc->volume().read(*e));
+    }
     // [weather]: kept beside the course, not in its file (the storm's file is the wet Trial Mountain's alone).
     CHECK(db.mod_course("storm") && !db.mod_course("bad_storm"));
     CHECK(db.course_weather("storm") == (CourseWeather{1.0f, true, 0.3f}));
@@ -228,6 +255,7 @@ TEST(course_recipe_mod) {
     };
     CHECK(category("wet_trial") == 1 && category("grey_five") == category("route5") && category("route5") == 1);
     CHECK(category("trialmt") == 0);
+    CHECK(category("tahitidirt") == 2 && category("dry_dirt") == 2 && category("dry_five") == 0);
 }
 
 // A game that keeps its courses elsewhere, in more than one file: the recipe served at each of its paths, built by

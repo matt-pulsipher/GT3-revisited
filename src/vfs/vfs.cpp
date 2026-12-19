@@ -16,6 +16,10 @@
 
 namespace gt3r {
 
+namespace {
+constexpr const char* kCourseDirs[] = {"courses/", "courses/US/", "courses/UK/", "courses/EU/", "courses/JP/"};
+}
+
 std::string normalize_vfs_path(std::string_view path) {
     std::string out;
     out.reserve(path.size());
@@ -176,10 +180,14 @@ void Vfs::rebuild_index() {
         // Course recipes: served where a mod's course file would be (their own course file, if any, is read from
         // the mod's folder).
         for (const std::string& f : m.courses) {
-            const std::optional<IniDocument> ini = IniDocument::load(f);
+            const std::optional<IniDocument> ini = course::load_course_ini(f);
             if (!ini || !course::is_course_recipe(*ini)) continue;
             std::string label = f.substr(f.find_last_of('/') + 1);
             label.resize(label.size() - 4);
+            // A course of the disc stays the disc's (the database refuses the INI, saying so).
+            if (base_ && !course_recipes_.paths &&
+                std::any_of(std::begin(kCourseDirs), std::end(kCourseDirs), [&](const char* dir) { return base_->find(dir + label) != nullptr; }))
+                continue;
             for (const std::string& p : course_recipes_.paths ? course_recipes_.paths(label) : std::vector{"courses/US/" + label}) {
                 recipes_[p] = {f, m.root, label};
                 override_source_[p] = m.id;
@@ -290,7 +298,7 @@ std::optional<Bytes> Vfs::read(const std::string& path) const {
             if (recipe_cached_ && recipe_cached_path_ == p) return *recipe_cached_;
         }
         try {
-            const std::optional<IniDocument> ini = IniDocument::load(it->second.ini);
+            const std::optional<IniDocument> ini = course::load_course_ini(it->second.ini);
             if (!ini) throw FormatError("cannot read it");
             const auto reader = [this](const std::string& q) { return read(q); };
             auto built = std::make_shared<const Bytes>(
@@ -396,9 +404,11 @@ std::string disc_key_of(const std::function<std::optional<Bytes>(const std::stri
 }
 
 std::optional<Bytes> read_course_file(const std::function<std::optional<Bytes>(const std::string&)>& read, std::string_view label) {
-    if (std::optional<Bytes> b = read(region_data(read).course_path(label, language_of(read)))) return b;
-    for (const char* dir : {"courses/", "courses/US/", "courses/UK/", "courses/EU/", "courses/JP/"})
-        if (std::optional<Bytes> b = read(dir + std::string(label))) return b;
+    const std::string own = region_data(read).course_path(label, language_of(read));
+    if (std::optional<Bytes> b = read(own)) return b;
+    for (const char* dir : kCourseDirs)
+        if (const std::string p = dir + std::string(label); p != own)
+            if (std::optional<Bytes> b = read(p)) return b;
     return std::nullopt;
 }
 
@@ -412,15 +422,19 @@ std::optional<Bytes> read_mod_folder_file(const std::string& root, std::string_v
 
 Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, const std::string& root,
                               const std::function<std::optional<Bytes>(const std::string&)>& read) {
-    // Recipes may start from other mods' courses, recipes too, but not from each other in a loop.
-    thread_local int depth = 0;
-    if (depth >= 8) throw FormatError("recipes name each other in a loop");
+    // Recipes may start from other mods' courses, recipes too, but not from each other in a loop: the labels being
+    // built on this thread, the outermost first.
+    thread_local std::vector<std::string> building;
     struct Nest {
-        Nest() { ++depth; }
-        ~Nest() { --depth; }
-    } nest;
+        explicit Nest(const std::string& l) { building.push_back(l); }
+        ~Nest() { building.pop_back(); }
+    } nest(label);
     course::RecipeSources s;
-    s.course = [&](const std::string& l) { return read_course_file(read, l); };
+    s.course = [&](const std::string& l) {
+        if (std::find(building.begin(), building.end(), l) != building.end())
+            throw FormatError("recipes name each other in a loop ('" + l + "' is being made)");
+        return read_course_file(read, l);
+    };
     s.file = [&](const std::string& path) { return read_mod_folder_file(root, path); };
     return course::build_course_recipe(ini, label, s);
 }
@@ -428,7 +442,7 @@ Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, 
 std::string course_file_path(const Vfs& vfs, std::string_view label) {
     std::string own = vfs.region().course_path(label, vfs.language());
     if (vfs.exists(own)) return own;
-    for (const char* dir : {"courses/", "courses/US/", "courses/UK/", "courses/EU/", "courses/JP/"}) {
+    for (const char* dir : kCourseDirs) {
         std::string p = dir + std::string(label);
         if (vfs.exists(p)) return p;
     }

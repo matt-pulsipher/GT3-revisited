@@ -384,6 +384,16 @@ TEST(course_layout_ring) {
         refused = std::string(err.what()).find("wall 0") != std::string::npos;
     }
     CHECK(refused);
+    // The checkpoints deleted: a race has no lap to measure.
+    GlbPlainLayer none = layout_glb_layer(gtrw, ai);
+    std::erase_if(none.meshes, [](const GlbPlainMesh& m) { return m.name == "checkpoints"; });
+    refused = false;
+    try {
+        layout_from_glb(glb_of({none}), gtrw, ai);
+    } catch (const FormatError& err) {
+        refused = std::string(err.what()).find("checkpoint") != std::string::npos;
+    }
+    CHECK(refused);
 }
 
 TEST(course_layout_disc_round_trip) {
@@ -650,8 +660,21 @@ TEST(course_layout_disc_new_course) {
     for (size_t s = 0, k = 0; s < kSlotCount; ++s)
         if (!sections[s].empty()) blobs.push_back({names[k++], sections[s]});
     const GlbPlainLayer road = ring_road(at.x, at.y, at.z, R, H, 24);
-    const scene::Model scenery = ring_scenery(road, at.x, at.y, at.z, R, H);
-    const Bytes glb = export_glb_layers({GlbLayer{&scenery, "scenery"}}, {}, blobs, {road, ring_layout(at.x, at.y, at.z, R, H, 6)});
+    // (its objects stand 300 m along x from their own points, as one moved in a 3D program, and its root is one made
+    // there: no layer in its properties, the name alone)
+    scene::Model scenery = ring_scenery(road, at.x, at.y, at.z, R, H);
+    for (scene::Mesh& m : scenery.meshes) {
+        for (scene::Vertex& v : m.vertices) v.pos[0] -= 300;
+        m.transform[12] += 300;
+    }
+    Bytes glb = export_glb_layers({GlbLayer{&scenery, "scenery"}}, {}, blobs, {road, ring_layout(at.x, at.y, at.z, R, H, 6)});
+
+    {
+        const std::string_view key = "\"layer\":\"scenery\"", other = "\"maker\":\"scenery\"";
+        const auto it = std::search(glb.begin(), glb.end(), key.begin(), key.end());
+        CHECK(it != glb.end());
+        if (it != glb.end()) std::copy(other.begin(), other.end(), it);
+    }
 
     // A model of its own is made on a course's scenery draw settings: refused without one, or on a scenery with no
     // pre-lit untextured draw (Route 5's).

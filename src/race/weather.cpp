@@ -206,6 +206,13 @@ void add_weather_overlay(render::ScreenBatch& b, float darkness, float flash) {
     }
 }
 
+void draw_weather_overlay(SDL_Renderer* r, const SDL_FRect& rect, float darkness, float flash) {
+    render::ScreenBatch b;
+    b.rect = rect;
+    add_weather_overlay(b, darkness, flash);
+    if (!b.empty()) render::submit_2d(r, b);
+}
+
 std::vector<s16> WeatherSound::rain_pcm() {
     // Two seconds of rain at 22,050 Hz: noise without its lowest and highest parts (a hiss), with drops (short ticks
     // of brighter noise) scattered through it. The noise is made twice round so the loop's end runs into its start.

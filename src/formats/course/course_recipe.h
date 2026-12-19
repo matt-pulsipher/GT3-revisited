@@ -41,6 +41,11 @@ struct CourseConditions {
 // [conditions] of a recipe. Throws FormatError on a road value other than wet or dry, and on keys it does not know.
 CourseConditions course_conditions(const IniDocument& ini);
 
+// A mod course's INI (courses/<label>.ini) as every reader of one takes it: without the comments after its values
+// ("road = wet  ; or dry"; a ';' or '#' after a space). load_course_ini: nullopt when the file cannot be read.
+IniDocument parse_course_ini(std::string_view text);
+std::optional<IniDocument> load_course_ini(const std::string& path);
+
 // An INI is a recipe when it has [course] base, [parts] or [conditions].
 bool is_course_recipe(const IniDocument& ini);
 

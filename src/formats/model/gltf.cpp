@@ -290,6 +290,32 @@ void unscale(scene::Texture& t, float scale) {
 // The layer a root node holds (export_glb_layers), "" for none.
 std::string layer_of(const Value& node) { return node["extras"]["gt3r"]["layer"].string(); }
 
+// A node's name without the number a 3D program gives a second object of it (".001").
+std::string plain_name(const std::string& name) {
+    const size_t dot = name.find_last_of('.');
+    if (dot == std::string::npos || dot == 0 || name.size() - dot != 4) return name;
+    for (size_t i = dot + 1; i < name.size(); ++i)
+        if (name[i] < '0' || name[i] > '9') return name;
+    return name.substr(0, dot);
+}
+
+// The root node of a layer, -1 for none: the one whose extras name it; in a file with such layers, else one with none
+// whose own name is the layer's ("scenery", or "scenery.001" as a 3D program numbers a second one), made by hand.
+int layer_root_of(const Value& doc, const std::string& layer) {
+    const Value &scenes = doc["scenes"], &nodes = doc["nodes"];
+    if (!scenes.size() || layer.empty()) return -1;
+    int named = -1;
+    bool layered = false;
+    for (const Value& n : scenes[size_t(doc["scene"].integer(0))]["nodes"].items()) {
+        const Value& node = nodes[size_t(n.integer())];
+        const std::string l = layer_of(node);
+        if (l == layer) return n.integer();
+        layered |= !l.empty();
+        if (named < 0 && l.empty() && plain_name(node["name"].string()) == layer) named = n.integer();
+    }
+    return layered ? named : -1;
+}
+
 std::string lower(std::string s) {
     for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -940,23 +966,23 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     // The layer's roots, and the root node's record of its textures.
     std::vector<int> roots;
     const Value* layer_root = nullptr;
-    {
+    Mat4 layer_matrix; // (the root's own place: an object moved as a whole in a 3D program)
+    if (!layer.empty()) {
+        const int n = layer_root_of(g.doc, layer);
+        if (n < 0) throw FormatError("glTF: no layer \"" + layer + "\"");
+        layer_root = &nodes[size_t(n)];
+        if (layer_of(*layer_root).empty()) roots.push_back(n); // (made by hand: it may be a mesh itself)
+        else {
+            layer_matrix = node_matrix(*layer_root);
+            for (const Value& c : (*layer_root)["children"].items()) roots.push_back(c.integer());
+        }
+    } else {
         std::vector<int> top;
         const Value& scenes = g.doc["scenes"];
         if (scenes.size())
             for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items()) top.push_back(n.integer());
-        for (int n : top) {
-            const std::string l = layer_of(nodes[size_t(n)]);
-            if (layer.empty() ? l.empty() : l == layer) {
-                if (!l.empty()) {
-                    layer_root = &nodes[size_t(n)];
-                    for (const Value& c : nodes[size_t(n)]["children"].items()) roots.push_back(c.integer());
-                } else {
-                    roots.push_back(n);
-                }
-            }
-        }
-        if (!layer.empty() && !layer_root) throw FormatError("glTF: no layer \"" + layer + "\"");
+        for (int n : top)
+            if (layer_of(nodes[size_t(n)]).empty()) roots.push_back(n);
     }
     scene::Model model;
     model.name = layer_root ? (*layer_root)["extras"]["gt3r"]["model"].string() : g.doc["scenes"][size_t(g.doc["scene"].integer(0))]["name"].string();
@@ -1245,7 +1271,7 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
         }
         for (const Value& c : node["children"].items()) visit(c.integer(), world, lod, depth + 1);
     };
-    for (int n : roots) visit(n, Mat4{}, 0, 0);
+    for (int n : roots) visit(n, layer_matrix, 0, 0);
 
     const Value& lx = layer_root ? (*layer_root)["extras"]["gt3r"] : Value{};
     auto child_with = [&](const char* flag) -> const Value* {
@@ -1421,6 +1447,13 @@ std::vector<std::string> glb_layers(ByteSpan d) {
     if (!scenes.size()) return out;
     for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
         if (std::string l = layer_of(g.doc["nodes"][size_t(n.integer())]); !l.empty()) out.push_back(std::move(l));
+    if (out.empty()) return out;
+    // Then the roots made by hand that are layers by their name (layer_root_of).
+    for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items()) {
+        const Value& node = g.doc["nodes"][size_t(n.integer())];
+        const std::string name = plain_name(node["name"].string());
+        if (layer_of(node).empty() && !name.empty() && std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+    }
     return out;
 }
 
@@ -1467,16 +1500,16 @@ std::vector<std::string> glb_extras_problems(ByteSpan d) {
     return out;
 }
 
+// The farthest a point of a plain layer lies from the origin along an axis, meters (the lookup tables made over a road
+// grow with its reach).
+constexpr float kPlainReach = 32000;
+
 GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
     const Glb g = parse_glb(d);
     const Value& nodes = g.doc["nodes"];
     GlbPlainLayer out;
     out.name = layer;
-    int root = -1;
-    const Value& scenes = g.doc["scenes"];
-    if (scenes.size())
-        for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
-            if (root < 0 && layer_of(nodes[size_t(n.integer())]) == layer) root = n.integer();
+    const int root = layer_root_of(g.doc, layer);
     if (root < 0) throw FormatError("glTF: no layer \"" + layer + "\"");
     std::map<int, int> material_at; // glTF material -> out.materials
     auto material = [&](int m) {
@@ -1520,6 +1553,10 @@ GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
                         float p[3], q[3];
                         pos.read_float3(i, p);
                         world.point(p, q);
+                        for (float v : q)
+                            if (!(std::fabs(v) <= kPlainReach))
+                                throw FormatError("layer \"" + layer + "\": \"" + mesh.name + "\" has a point more than " +
+                                                  std::to_string(int(kPlainReach / 1000)) + " km from the origin");
                         mesh.positions.insert(mesh.positions.end(), {-q[0], q[1], -q[2]}); // (back into GT3's axes)
                     }
                     const size_t total = mesh.positions.size() / 3;
@@ -1573,6 +1610,8 @@ GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
             float o[3] = {0, 0, 0}, q[3], f[3] = {0, 0, -1000}, fq[3];
             world.point(o, q);
             world.point(f, fq);
+            for (float v : q)
+                if (!(std::fabs(v) <= kPlainReach)) throw FormatError("layer \"" + layer + "\": \"" + e.name + "\" is too far from the origin");
             e.position = {-q[0], q[1], -q[2]};
             // (the -z axis turned: (-sin yaw, 0, -cos yaw) in glTF's axes)
             e.yaw = std::atan2(-(fq[0] - q[0]), -(fq[2] - q[2]));
@@ -1581,7 +1620,9 @@ GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
         }
         for (const Value& c : node["children"].items()) visit(c.integer(), world, depth + 1);
     };
-    for (const Value& c : nodes[size_t(root)]["children"].items()) visit(c.integer(), node_matrix(nodes[size_t(root)]), 0);
+    if (layer_of(nodes[size_t(root)]).empty() && nodes[size_t(root)].has("mesh")) visit(root, Mat4{}, 0); // (made by hand: a mesh itself)
+    else
+        for (const Value& c : nodes[size_t(root)]["children"].items()) visit(c.integer(), node_matrix(nodes[size_t(root)]), 0);
     return out;
 }
 

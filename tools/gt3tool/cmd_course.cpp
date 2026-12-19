@@ -396,7 +396,7 @@ int cmd_course_import(Disc& disc, const Args& a) {
 }
 
 int cmd_course_recipe(Disc& disc, const Args& a) {
-    const std::optional<IniDocument> ini = IniDocument::load(a[0]);
+    const std::optional<IniDocument> ini = course::load_course_ini(a[0]);
     if (!ini) {
         std::fprintf(stderr, "cannot read %s\n", a[0].c_str());
         return 1;

@@ -86,6 +86,8 @@ private:
 // glows so they shine through): a black layer at `darkness` (lifted while a flash lasts), then the flash added, white
 // with a little blue, strongest at the top (the sky).
 void add_weather_overlay(render::ScreenBatch& b, float darkness, float flash);
+// The same with the 2D renderer, over a picture already drawn (a VR eye's).
+void draw_weather_overlay(SDL_Renderer* r, const SDL_FRect& rect, float darkness, float flash);
 
 // The rain's hiss and the thunder, made in the game (filtered noise) rather than taken from a disc.
 class WeatherSound {

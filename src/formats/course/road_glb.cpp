@@ -179,6 +179,12 @@ GlbPlainLayer road_glb_layer(const RoadMesh& road, const RoadSurfaceNames& names
 
 namespace {
 
+const GlbPlainAttribute* attribute_of(const GlbPlainMesh& m, const char* name, int components) {
+    for (const GlbPlainAttribute& a : m.attributes)
+        if (a.name == name && a.components == components) return &a;
+    return nullptr;
+}
+
 RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u16, u16>>& surface, const RoadMesh& original);
 
 // The road the layer holds: `original` with the layer's surfaces and light values when its triangles are the road's own
@@ -224,11 +230,7 @@ RoadMesh read_road_layer(ByteSpan glb, const RoadMesh& original, const RoadSurfa
     constexpr float kTolerance = 0.005f; // metres
     for (const GlbPlainMesh& m : file.meshes) {
         const size_t n = m.positions.size() / 3;
-        const GlbPlainAttribute *id = nullptr, *light = nullptr;
-        for (const GlbPlainAttribute& a : m.attributes) {
-            if (a.name == "_GT3R_VERTEX" && a.components == 1) id = &a;
-            if (a.name == "_GT3R_LIGHT" && a.components == 2) light = &a;
-        }
+        const GlbPlainAttribute *id = attribute_of(m, "_GT3R_VERTEX", 1), *light = attribute_of(m, "_GT3R_LIGHT", 2);
         std::vector<u64> key_of(n);
         std::vector<bool> placed(n, true);
         for (size_t i = 0; i < n; ++i) {
@@ -428,6 +430,31 @@ RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u1
         return std::fabs(a[0] - b[0]) <= kTolerance && std::fabs(a[1] - b[1]) <= kTolerance && std::fabs(a[2] - b[2]) <= kTolerance;
     };
 
+    // The road's vertex a file's vertex is: the one it names, else (no `_GT3R_VERTEX`) one at its place.
+    auto own_vertex = [&](const GlbPlainAttribute* id, const std::optional<u32>& seg, size_t i, const std::array<float, 3>& p) {
+        std::optional<u32> own;
+        if (id) {
+            const float f = id->values[i];
+            if (f >= 0 && f == std::floor(f) && f < float(original.vertices.size())) own = u32(f);
+        } else if (auto it = originals_at.find(position_key(p)); it != originals_at.end()) {
+            own = it->second.front(); // (one of the mesh's segment when there are several)
+            for (u32 v : it->second)
+                if (seg && segment_of[v] == *seg) own = v;
+        }
+        return own;
+    };
+    // The vertices the file has where they were, whatever the order of its meshes: a copy of one elsewhere (a piece
+    // of the road duplicated and moved) is a new vertex, and the road's own stays.
+    std::vector<bool> in_place(original.vertices.size(), false);
+    for (const GlbPlainMesh& m : file.meshes) {
+        const GlbPlainAttribute* id = attribute_of(m, "_GT3R_VERTEX", 1);
+        const std::optional<u32> seg = mesh_segment(m);
+        for (size_t i = 0; i < m.positions.size() / 3; ++i) {
+            const std::array<float, 3> p{m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]};
+            if (const std::optional<u32> own = own_vertex(id, seg, i, p); own && near(p, original.vertices[*own].pos)) in_place[*own] = true;
+        }
+    }
+
     std::map<CornerKey, std::vector<u32>> originals;
     for (u32 t = 0; t < original.triangles.size(); ++t) {
         const RoadMesh::Triangle& o = original.triangles[t];
@@ -442,11 +469,7 @@ RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u1
     std::vector<FileTriangle> tris;
     for (const GlbPlainMesh& m : file.meshes) {
         const size_t n = m.positions.size() / 3;
-        const GlbPlainAttribute *id = nullptr, *light = nullptr;
-        for (const GlbPlainAttribute& a : m.attributes) {
-            if (a.name == "_GT3R_VERTEX" && a.components == 1) id = &a;
-            if (a.name == "_GT3R_LIGHT" && a.components == 2) light = &a;
-        }
+        const GlbPlainAttribute *id = attribute_of(m, "_GT3R_VERTEX", 1), *light = attribute_of(m, "_GT3R_LIGHT", 2);
         const std::optional<u32> seg = mesh_segment(m);
         std::vector<u32> global(n);
         std::vector<u64> key(n);
@@ -459,18 +482,9 @@ RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u1
                     l = std::array<u16, 2>{u16(std::clamp(std::lround(a), 0l, 65535l)), u16(std::clamp(std::lround(b), 0l, 65535l))};
             }
             const u64 at = position_key(p);
-            std::optional<u32> own;
-            if (id) {
-                const float f = id->values[i];
-                if (f >= 0 && f == std::floor(f) && f < float(original.vertices.size())) own = u32(f);
-            } else if (auto it = originals_at.find(at); it != originals_at.end()) {
-                own = it->second.front(); // (one of the mesh's segment when there are several)
-                for (u32 v : it->second)
-                    if (seg && segment_of[v] == *seg) own = v;
-            }
-            if (own && (near(p, original.vertices[*own].pos) || !placed_at[*own] || near(p, *placed_at[*own]))) {
-                if (!near(p, original.vertices[*own].pos) && !placed_at[*own]) out.vertices[*own].pos = p;
-                if (!placed_at[*own]) placed_at[*own] = p;
+            const std::optional<u32> own = own_vertex(id, seg, i, p);
+            if (own && (in_place[*own] ? near(p, original.vertices[*own].pos) : !placed_at[*own] || near(p, *placed_at[*own]))) {
+                if (!in_place[*own] && !placed_at[*own]) placed_at[*own] = p, out.vertices[*own].pos = p;
                 // (the light values a copy changed win)
                 if (l)
                     for (size_t k = 0; k < 2; ++k)
