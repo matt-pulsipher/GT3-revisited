@@ -274,23 +274,29 @@ crowds) are one glTF animation that Blender plays (set the end frame to its leng
 to make them all faster or slower, or change an animator's `speed` in the custom properties. Each texture color animation's colors are a small picture on a quad below the
 course (a row per frame) that you can paint. docs/formats/gltf.md describes the file.
 
-In Blender's glTF export, tick **Include > Custom Properties** (or the draw settings and the
-course's other sections are lost and the materials fall back to what glTF itself says) and
-**Data > Mesh > Attributes** (the moving parts' second key frames), and set **Data > Mesh > Use
-Vertex Color** to **Active** (otherwise Blender writes white for many surfaces' vertex colors).
+In Blender's glTF export (File > Export > glTF 2.0), set:
+
+- **Format**: **glTF Binary (.glb)**, the default (the game reads `.glb` only);
+- **Include > Custom Properties** ticked (or the draw settings, the course's other sections and
+  the layout's numbers are lost, and the materials fall back to what glTF itself says);
+- **Data > Mesh > Attributes** ticked (the moving parts' second key frames, the exact vertex
+  colors, texture coordinates and normals, and the road's and layout's numbers);
+- **Data > Mesh > Use Vertex Color**: **Active** (otherwise Blender writes white for many
+  surfaces' vertex colors);
+- **Data > Mesh > Loose Edges** ticked (the walls, checkpoint lines and AI lines: without it
+  Blender leaves them out, and `course-import` refuses the file rather than build the course
+  without them).
+
 Opened and exported again that way, the course reads back as it was apart from what you
-changed: the same triangles, colors, textures and draw settings (Blender only lays the
-meshes out differently). Texture wrap and filter settings come
-from the course's custom properties (`textures` on each layer), since Blender does not keep
-them.
+changed, byte for byte: the same triangles, colors, textures and draw settings (Blender only lays
+the meshes out differently; the file's own attributes give back the values Blender rounds).
+Texture wrap and filter settings come from the course's custom properties (`textures` on each
+layer), since Blender does not keep them. `tools/blender_course_round_trip.py` does that export
+from the command line (`blender -b --python tools/blender_course_round_trip.py -- in.glb out.glb`).
 
 A surface's **roughness** sets the road reflection of a course you make: 0 reflects fully,
 0.5 (Blender's default) and above not at all, and a roughness texture sets it per texel. The
 game mirrors the rest of the scenery below those surfaces for the reflection.
-
-When you save your edit from Blender, keep its default glTF format, **glTF Binary (.glb)**:
-the game reads `.glb` only, not the **glTF Separate** (`.gltf` + `.bin` + pictures) or
-**glTF Embedded** formats.
 
 **Back to a course file**: `gt3tool course-import <iso> <course.glb> <mod>/files/courses/US/<course>`
 turns an exported course, edited, into a course file of the game's own format, which a mod's
@@ -309,6 +315,26 @@ the file holds (over 1024, or a side that is not a power of two) keeps the pictu
 `textures/` folder (beside `files/`, as `<key>.png`, see "Texture packs"), so this game shows
 the full picture.
 `textures=<dir>` puts the pictures elsewhere.
+
+**Road surfaces**: the `.glb`'s `road` layer holds the road's triangles, each surface a
+material of its own name and color: `surface tarmac`, `surface curb`, `surface grass`,
+`surface gravel`, `surface sand`, `surface dirt`, `surface paved` (others by number,
+`surface 8`), followed by its flags (`pit`, `wet`, `covered`, `stripes`, others as
+`0x4`): `surface grass wet`. To retype part of the road in Blender, select its faces in Edit
+Mode and assign another of the layer's materials, or a copy of one renamed to the surface you
+want (`surface gravel wet`). Export with **Data > Mesh > Attributes** ticked, so each vertex
+keeps its place in the road. course-import then writes the new surfaces into the course's road.
+
+**Reshaping the road**: move, add or delete the `road` layer's faces, and course-import builds
+the course's road again around them (the cars drive on the new shape; the scenery is drawn from
+its own layers, so reshape both together). New faces in a segment's mesh join that segment;
+for a new stretch, make a mesh named `segment <n>` with a number past the last (or join the
+faces to the nearest segment's mesh), and give its faces road materials. Where two stretches
+meet, snap their vertices together (Blender: **Snap to Vertex**, then **Merge by Distance**
+across the two): the game only lets a car pass between segments that share vertices. The
+walls, checkpoints and start grid stay as the course has them. A course of your own can take
+its road from such a `.glb` (`road = myroad.glb` in a recipe's `[parts]`, see "Course
+recipes"). See docs/formats/gltf.md "Road".
 
 Not yet read back from the `.glb`: textures that are not the course's own (new pictures under
 new names), the course's lower-detail texture sets, and the color animations' painted colors.
@@ -999,6 +1025,196 @@ is left out, and the reason is in the mod's errors. A label the disc already has
 replacement for a disc course in `files/` alone), and so is one starting `L_` (the license
 sections' labels, which the course lists leave out). Online battle does not offer these courses: the
 other players may not have them.
+
+### Course recipes
+
+A course's INI file can instead say what its course is made of, and the game builds the course
+file when the mod loads: a mod can be the INI alone.
+
+```ini
+[course]
+name = Trial Mountain (wet)
+base = trialmt          ; the course it starts from: a course's label (its file name: trialmt, r_route5)
+
+[parts]                 ; parts of other courses (a label), or of a file in the mod (a path with a . or /)
+sky = route5
+environment = parts/evening.glb
+
+[conditions]
+road = wet              ; or dry
+like = route5           ; the road reflection's settings of this course
+```
+
+**base** is a course's label, or a file in the mod (a course file, or a course `.glb` from
+`gt3tool course-obj ... glb`). Without `base`, the course starts from the mod's own course
+file at `files/courses/US/<label>`; a recipe with both is refused (keep one). A recipe that
+names only its base gives that course's file byte for byte.
+
+**[parts]** replaces groups of the course's sections ([formats/course.md](formats/course.md)
+"Container") with another course's or file's, in the order given; a section the source lacks is
+then absent. Each part is the sections that only work together:
+
+| Part | Slots | What it is |
+|---|---|---|
+| `scenery` | 1–4, 7, 29 | the scenery model, its visibility lists and its lamp glows (both name the model's nodes) |
+| `reflection_scenery` | 5, 6 | the scenery the cars' reflections show |
+| `road_reflection` | 9, 10, 13, 14, 25 | the wet-road reflection's models (the scenery mirrored below the road, the mask), their visibility lists, slot 25 |
+| `sky` | 21, 23, 24 | the sky dome, the small one the cars reflect, the mirror's |
+| `backdrop` | 22 | the distant mountains or skyline |
+| `smoke` | 26 | the tire smoke and dust pictures |
+| `road` | 27, 28, 31, 33, 34, 36 | the road and everything laid out along it: surfaces, walls, checkpoints, start grid, pylons and cones, the AI lines, the course map, the replay cameras, a license test's driving line |
+| `billboards` | 30 | tree and spectator sprites |
+| `environment` | 32 | fog, lights, sun, lamp colors, color grade, the road reflection's settings |
+| `ambience` | 35 | the course's ambient sound sources |
+| `driver_params` | 37–40 | the AI drivers' settings |
+
+A part from a `.glb` is made from that file as course-import makes it (its road with the road
+layer's surfaces, its models from their layers; a model of your own, made in a 3D program, as
+"Building a course's layout in Blender" describes). Parts from courses of different places race,
+but look as they are: another course's road under this scenery is that road, and its road
+reflection mirrors that course's scenery.
+
+**[conditions]** apply after the parts:
+
+- `road = wet` sets the wet flag of every road triangle; `road = dry` clears it. On a wet
+  triangle the road materials that have a wet kind (tarmac, curbs, materials 7 and 9) take its
+  grip (the tires' wet surfaces), and the tire smoke and sounds are the wet ones; and the race fits every car with wet tires (the course's category,
+  as the wet Route 5's). `surface = dirt` with `road = wet` is refused.
+- `like = <course>` takes that course's road reflection settings (its environment's reflection
+  pass: blend, blur, fog, mirrored cars and lamp streaks). The reflection itself needs its
+  models: a base that has them (the Route 5 and Route 11 families), or the `road_reflection` part.
+  The other courses have none, and `like` alone changes nothing you see there.
+- The rest of a wet course's look (the overcast sky, the light) is the course's `sky` and
+  `environment`: take them from the wet Route 5 as parts.
+
+A recipe that sets neither `surface` nor `road` takes its base course's category (a recipe based
+on the wet Route 5 gets wet tires). Errors (an unknown part, a missing course or file) leave the
+course out, and are in the mod's errors.
+
+`gt3tool course-recipe <iso> <mod>/courses/<label>.ini <out>` writes the course file a recipe
+makes: a course file like the disc's, for `files/courses/US/<label>` (the INI then keeps only
+`name` and `surface`, plus `road = wet` under `[conditions]` for the wet tires, and its
+`[weather]`, which no course file holds).
+
+### Weather
+
+A course's INI file can ask for weather the disc's courses do not have: falling rain,
+lightning with thunder, a darker picture. It is drawn and played over the course; nothing the
+cars drive on changes (a wet road's grip and spray are `road = wet` under `[conditions]`).
+
+```ini
+[course]
+name = Trial Mountain (thunderstorm)
+base = trialmt
+
+[parts]
+sky = route5            ; the wet Route 5's overcast sky and light
+environment = route5
+
+[conditions]
+road = wet
+like = route5
+
+[weather]
+rain = heavy            ; off, light, heavy, or a number from 0 to 1
+lightning = on          ; or off
+darkness = 0.3          ; 0 to 1: the share of light taken from the picture
+```
+
+- **rain**: streaks falling around the camera, slanted as the camera moves through them, and
+  the rain's hiss. `light` is 0.35, `heavy` 1. Drawn in every race view and replay, in both
+  halves of a two-player race; not in the rear-view mirror or on the wet road's reflection.
+- **lightning**: every 8 to 22 seconds (the first 4 to 10 seconds into the run) a flash of one
+  to three pulses lights the sky, and the thunder follows 1 to 6 seconds later, the weaker
+  flashes' later. The times come from the course's label: every run on the course and its
+  replay flash at the same moments.
+- **darkness**: the picture darkened by that share; the lamps and the cars' lights glow through
+  it. Each flash lifts it for a moment.
+
+The weather lives in the INI only: it is not part of the course file. A recipe makes the
+same file with or without `[weather]`, `gt3tool course-recipe` writes no weather, and a mod
+whose course is its own file keeps `[weather]` in its INI beside it. The player sets how much
+is shown in Settings → Display → Weather effects (Automatic, Full, Reduced, Off). A value
+`[weather]` does not know, or a key it does not have, leaves the course out, with the error
+in the mod's errors.
+
+### Building a course's layout in Blender
+
+A course `.glb` (`gt3tool course-obj <iso> <course> <outdir> glb`) holds what the race reads of
+the course as objects to edit ([formats/gltf.md](formats/gltf.md) "Road" and "Layout"): the
+road's triangles (layer `road`, a mesh per segment, a material per surface) and its layout
+(layer `layout`). Import it with "Data > Mesh > Attributes" ticked in the glTF importer, so the
+points keep their numbers. A course of your own drivable layout, on another course's scenery:
+
+1. **Road.** Model the road as meshes named `segment 0`, `segment 1`, ... (about 30 m of road
+   each, in lap order), materials named for their surface (`surface tarmac`, `surface grass`,
+   `surface curb`, `surface tarmac pit` ...). Pieces that meet share their edge vertices exactly.
+   Delete the course's own road meshes: a road keeping none of its triangles is built as a new
+   road.
+2. **Walls.** A mesh `wall <n>` per wall: a loop of edges along the road's outer edge (a chain
+   is closed for you). The road must be on the wall's left as it runs; new walls are turned that
+   way for you.
+3. **Start grid.** Empties `grid 1` (the pole) to `grid 6` (or 8), on the road, each facing
+   along the lap with its +y axis (Blender's view; glTF's -z).
+4. **Checkpoints.** One mesh `checkpoints`: a line (two vertices, one edge) across the whole
+   drivable width every 10–20 m round the lap. They are put in lap order for you, starting at
+   the line nearest the pole ahead of it (the start line), and their track distances measured.
+   On a course you edit, new lines go between the ones beside them.
+5. **AI line.** A mesh `ai line 5` (the main racing line; `ai line 0` to `2` are the passing
+   and pit lane lines, which fall back to it when missing): its points in lap order joined by
+   edges, a few metres off the start line (a point on the line itself stops the CPU cars). A
+   point's `_GT3R_AI_RADIUS` attribute makes the stretch from it an arc of that radius (metres,
+   > 0 turning left); without it the stretch is straight. Headings and road segments are worked
+   out for you.
+6. **Scenery.** The road layer is what the cars drive on; what you see is the `scenery` layer.
+   Model it as meshes of your own under a new empty named `scenery` (the road's surface where
+   the road is, walls, the ground around), with pictures of your own, material colors or vertex colors (below); delete
+   the exported `scenery` layer (its root empty and all under it; a second object named `scenery.001` is found
+   too). Objects may be moved, turned and scaled: they are drawn where they stand. Materials with Backface Culling off (Blender's default) show
+   both faces. Keep the
+   drawn road on the road layer's faces (copy those faces into the scenery), or the cars float
+   above it or sink into it.
+7. **The rest from a recipe.** Export the file as `.glb` (with the settings of "Exporting models" above,
+   **Loose Edges** among them: the walls, checkpoints and AI lines are edges) into your mod and name it as the
+   `road` and `scenery` parts of a recipe; the sky, backdrop, light and sounds come from a
+   disc course:
+
+   ```ini
+   [course]
+   name = My Ring
+   base = trialmt
+   [parts]
+   road = ring.glb
+   scenery = ring.glb
+   ```
+
+A scenery of your own is drawn whole: the base course's visibility lists (which name its own
+scenery's pieces) and its lamp glows are left out with it. Its draw settings come from the
+scenery it replaces, so it is read through a recipe. Without a
+`scenery` part, the base's scenery stays and the race draws its road, not yours. The sector
+split points move with your lap's length (each at the same share of the lap); the course map,
+the replay cameras and the AI drivers' settings stay the base's ([formats/course.md](formats/course.md)
+"Layout rules"). The cars' reflections still show the base's reflection scenery.
+
+**Textures of your own scenery.** A material's Base Color can be a picture (an Image Texture
+node), tinted by the vertex color. It is drawn as painted, without lights or shadows: paint the
+shading into the picture or the vertex colors.
+
+- **Tiling** a small picture over a big face: UVs past the picture's edge repeat it, or a Mapping
+  node before the Image Texture scales, moves and turns it. Extension "Extend" stops it repeating.
+- **Holes** (trees, fences): a picture with transparency whose alpha goes through a Math node
+  "Greater Than" 0.5 into the material's Alpha. They are cut out cleanly, whatever is behind.
+- **See-through** (glass): the picture's alpha straight into Alpha. These faces are drawn after
+  everything solid.
+- **Sizes**: width and height that are powers of two (256, 512, 1024) are kept as they are; others
+  are scaled down to one, and 1024 is the most a side. Each picture is stored in the game's own
+  format with up to 256 colors. A picture may be used by any number of materials.
+- **PNG only**: in the export settings set Material > Images to **PNG**. "Automatic" keeps a JPEG
+  as a JPEG, and the recipe then says which picture it was.
+
+Faces copied from the exported scenery keep their pictures and brightness, but stand still: flags,
+crowds and signal lights do not move or change. Reflections and the road's sheen are not drawn on a
+scenery of your own.
 
 ## Adding events
 

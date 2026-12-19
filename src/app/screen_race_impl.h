@@ -82,6 +82,8 @@
 #include "race/sparks.h"
 #include "race/tyre_smoke.h"
 #include "race/volumetric_spray.h"
+#include "race/weather.h"
+#include "render/video_settings.h"
 #include "race/wet_road.h"
 #include "race/road_shade.h"
 #include "race/replay.h"
@@ -397,6 +399,7 @@ private:
     void update_dirt(double dt);
     void update_pylons(double dt);
     void update_smoke(double dt);
+    void update_weather_sound(App& app);
 
 #if GT3R_XR
     // VR headsets (screen_race_vr.cpp): while driving, the race in stereo from the head pose,
@@ -1179,6 +1182,22 @@ private:
     std::vector<u64> prev_body_frame_;    // ... and the frame it was (frame_serial_; 0: none)
     VolumetricSpray vol_spray_;           // tier4's input, stepped with the tyre smoke (update_smoke)
     bool vol_spray_active_ = false;
+    // A mod course's weather (race/weather.h): what [weather] asks for, at [video] weather_effects' level. weather_t_
+    // is the run's clock for it (its ticks from the run's start: the same in the replay), weather_heard_t_ where the
+    // thunder has been played to; the cameras' last places and velocities by seat, for the streaks' slant.
+    course::CourseWeather weather_;
+    render::WeatherEffects weather_level_ = render::WeatherEffects::Off;
+    race::LightningSchedule lightning_;
+    race::Rain rain_;
+    race::WeatherSound weather_sound_;
+    double weather_t_ = 0, weather_heard_t_ = 0;
+    struct WeatherEye {
+        render::Vec3 eye, velocity;
+        u64 frame = 0;
+    } weather_eye_[2];
+    bool weather_on() const { return weather_level_ != render::WeatherEffects::Off && weather_.any(); }
+    float weather_flash();
+    void add_rain(const render::Vec3& eye, const render::Vec3& right, const TyreSmoke::View& v, int seat);
     render::CinemaFluidFrame fluid_frame_;
     std::vector<render::CinemaLight> cinema_lights_; // tier3's lights this frame
     std::vector<LampGlows::WorldLamp> world_lamps_;  // the course's lamps (collected on first use)

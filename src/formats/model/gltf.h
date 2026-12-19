@@ -26,6 +26,7 @@
 //   anything else      lit with its base colour (trim, tyres, grille...)
 
 #include "formats/json.h"
+#include "formats/model/gltf_export.h"
 #include "scene/model.h"
 
 #include <array>
@@ -151,8 +152,27 @@ scene::Model load_glb_model(ByteSpan file, const std::string& layer = {}, u32 ma
 // The data export_glb_layers carried as it is (GlbBlob), by name, in its order.
 std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan file);
 
-// The layers of a file export_glb_layers wrote, in its order (empty for a file of one model).
+// The layers of a file export_glb_layers wrote, in its order (empty for a file of one model), then the other root
+// nodes by their names: in such a file a root without a layer of its own (an object made in a 3D program) is the layer
+// its name says when no exported one is.
 std::vector<std::string> glb_layers(ByteSpan file);
+
+// What in the file's extras a 3D program's custom properties cannot hold as written (Blender then keeps that object's
+// whole "gt3r" as text, which every reader here refuses): a list mixing kinds (numbers, texts, true/false, objects,
+// lists), null in a list, a whole number outside 32 bits, a name over 63 bytes. Each problem as "<where>: <what>"; empty
+// when there is none. Every file the exporters write has none (docs/formats/gltf.md "Through Blender").
+std::vector<std::string> glb_extras_problems(ByteSpan file);
+
+// A plain layer (gltf_export.h GlbPlainLayer) as the file holds it now, a 3D program's edits included: a mesh per
+// node with a mesh, its world transform applied and back in GT3's axes; per mesh the vertices of its primitives (a
+// primitive using the same POSITION accessor as an earlier one shares its vertices), every attribute whose name
+// starts with "_" (as floats; a primitive without one gives its vertices NaN), and per primitive its material (in
+// `materials`: every material the layer's primitives use, each with its name, base color and extras "gt3r" as JSON
+// text) and its triangles, or its lines (LINES, LINE_STRIP and LINE_LOOP primitives, as pairs); and every node without
+// a mesh as an empty, its world place and the turn about the vertical of its -z axis (GlbPlainEmpty). The layer's
+// extras are not read back. Throws FormatError on malformed files and when
+// the layer is missing.
+GlbPlainLayer glb_plain_layer(ByteSpan file, const std::string& layer);
 
 // A texture a livery can cover, as its template shows it: the picture a primitive's material draws in `paint`
 // (unset: the materials' own base colours), and where the body uses it.

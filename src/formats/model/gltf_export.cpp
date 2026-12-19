@@ -182,7 +182,8 @@ std::string join(const std::vector<int>& v) {
 
 } // namespace
 
-Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOptions& opt, const std::vector<GlbBlob>& blobs) {
+Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOptions& opt, const std::vector<GlbBlob>& blobs,
+                        const std::vector<GlbPlainLayer>& plain) {
     Writer w;
     std::string images, textures, sampler_list, materials, meshes, nodes, animations;
     int image_count = 0, texture_count = 0, sampler_count = 0, mesh_count = 0, node_count = 0, animation_count = 0;
@@ -281,7 +282,10 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                 for (const scene::Primitive& p : mesh.primitives)
                     shiny_rim |= (opt.lod < 0 || mesh.lod == opt.lod) && ((p.flags & scene::kEnvironmentMap) || p.env_kind != 0);
 
-        auto material_index = [&](const scene::Primitive& p) -> int {
+        // `copy`: a material of its own with the same fields, the copy-th (a primitive drawing a material an earlier
+        // primitive of its mesh draws: a 3D program merges the primitives of a material, and the passes drawn over
+        // others would lose their order).
+        auto material_index = [&](const scene::Primitive& p, int copy) -> int {
             int tex = p.texture >= 0 && size_t(p.texture) < model.textures.size() ? p.texture : -1;
             bool scaled = false;
             if (tex >= 0 && (p.flags & scene::kVertexColor2x)) {
@@ -320,13 +324,14 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
             if (layer.native && p.recipe >= 0 && size_t(p.recipe) < layer.native->size())
                 extras.insert(extras.size() - 2, ",\"native\":" + (*layer.native)[size_t(p.recipe)]);
             m += ",\"extras\":" + extras;
-            if (auto it = material_of.find(m); it != material_of.end()) return it->second;
+            const std::string key = copy ? m + "#" + std::to_string(copy) : m;
+            if (auto it = material_of.find(key); it != material_of.end()) return it->second;
             const int n = int(material_of.size());
             std::string name = role_of(p, opt.rim, shiny_rim) + (tex >= 0 ? "_tex" + std::to_string(tex) : "_plain") +
                                (blend ? "_blend" : test ? "_cutout" : "") + (p.flags & scene::kDoubleSided ? "_2s" : "");
             if (const int used = names[name]++) name += "_" + std::to_string(used + 1);
             materials += std::string(n ? "," : "") + "{\"name\":" + quoted(name) + m + "}";
-            material_of[m] = n;
+            material_of[key] = n;
             return n;
         };
 
@@ -379,6 +384,34 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
             const int ac = w.accessor(w.view(a0.col.data(), a0.col.size() * 4, 34962), 5121, n, "VEC4", ",\"normalized\":true");
             std::string attrs = "\"POSITION\":" + std::to_string(ap) + (an >= 0 ? ",\"NORMAL\":" + std::to_string(an) : std::string()) +
                                 ",\"TEXCOORD_0\":" + std::to_string(au) + ",\"COLOR_0\":" + std::to_string(ac);
+            if (opt.exact_colors) {
+                std::vector<float> rgb(n * 3), alpha(n);
+                for (size_t i = 0; i < n; ++i) {
+                    for (int k = 0; k < 3; ++k) rgb[i * 3 + size_t(k)] = float((a0.col[i] >> (8 * k)) & 0xFF) / 255.0f;
+                    alpha[i] = float(a0.col[i] >> 24) / 255.0f;
+                }
+                attrs += ",\"_RGB\":" + std::to_string(w.accessor(w.view(rgb.data(), rgb.size() * 4, 34962), 5126, n, "VEC3"));
+                attrs += ",\"_ALPHA\":" + std::to_string(w.accessor(w.view(alpha.data(), alpha.size() * 4, 34962), 5126, n, "SCALAR"));
+                // (a 3D program that stores v as 1 - v gives small ones back a little off)
+                attrs += ",\"_TEXCOORD\":" + std::to_string(w.accessor(w.view(a0.uv.data(), a0.uv.size() * 4, 34962), 5126, n, "VEC2"));
+                if (normals) // (exactly: a 3D program keeps its own normals a little apart per corner)
+                    attrs += ",\"_NORMAL\":" + std::to_string(w.accessor(w.view(a0.nrm.data(), a0.nrm.size() * 4, 34962), 5126, n, "VEC3"));
+                // (which of those are -0, which a 3D program does not keep: bits 0-2 the normal's x, y, z, 3-4 u, v)
+                std::vector<float> zeros(n);
+                bool any_zero = false;
+                for (size_t i = 0; i < n; ++i) {
+                    const scene::Vertex& v = mesh.vertices[i];
+                    int b = 0;
+                    for (int k = 0; k < 3; ++k) b |= (normals && v.normal[k] == 0 && std::signbit(v.normal[k])) << k;
+                    for (int k = 0; k < 2; ++k) b |= (v.uv[k] == 0 && std::signbit(v.uv[k])) << (3 + k);
+                    zeros[i] = float(b), any_zero |= b != 0;
+                }
+                if (any_zero)
+                    attrs += ",\"_NEGATIVE_ZERO\":" + std::to_string(w.accessor(w.view(zeros.data(), zeros.size() * 4, 34962), 5126, n, "SCALAR"));
+                std::vector<float> id(n);
+                for (size_t i = 0; i < n; ++i) id[i] = float(i); // (whole numbers exact as floats up to 2^24)
+                attrs += ",\"_VERTEX\":" + std::to_string(w.accessor(w.view(id.data(), id.size() * 4, 34962), 5126, n, "SCALAR"));
+            }
             std::string targets;
             if (key1) {
                 const Arrays a1 = arrays(*key1);
@@ -411,11 +444,14 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                 }
             }
             std::string prim_list;
+            std::map<int, int> uses; // material -> its primitives so far in this mesh
             for (const scene::Primitive* p : prims) {
+                const int base = material_index(*p, 0);
+                const int copy = uses[base]++;
                 const int ai = w.accessor(w.view(mesh.indices.data() + p->first_index, size_t(p->index_count) * 4, 34963), 5125,
                                           p->index_count, "SCALAR");
                 prim_list += std::string(prim_list.empty() ? "" : ",") + "{\"attributes\":{" + attrs + "},\"indices\":" +
-                             std::to_string(ai) + ",\"material\":" + std::to_string(material_index(*p)) + targets + "}";
+                             std::to_string(ai) + ",\"material\":" + std::to_string(copy ? material_index(*p, copy) : base) + targets + "}";
             }
             meshes += std::string(mesh_count ? "," : "") + "{\"name\":" + quoted(mesh.name) + ",\"primitives\":[" + prim_list + "]" +
                       (targets.empty() ? "" : ",\"weights\":[0]") + "}";
@@ -763,6 +799,66 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                  quoted(layer.name) + ",\"model\":" + quoted(model.name) + ",\"firstTexture\":" + std::to_string(first_texture) +
                  ",\"textures\":[" + texture_list + "]" + layer_extras +
                  (layer.native_layer.empty() ? std::string() : ",\"native\":" + layer.native_layer) + "}}}";
+        roots.push_back(node_count++);
+    }
+
+    // The plain layers: a node per mesh under the layer's root, every primitive of a mesh on its vertices.
+    for (const GlbPlainLayer& layer : plain) {
+        std::vector<int> material_at(layer.materials.size());
+        for (size_t i = 0; i < layer.materials.size(); ++i) {
+            const GlbPlainMaterial& pm = layer.materials[i];
+            const int n = int(material_of.size());
+            material_of["plain:" + layer.name + ":" + std::to_string(i)] = n;
+            names[pm.name]++;
+            const float c[4] = {pm.color[0], pm.color[1], pm.color[2], 1};
+            materials += std::string(n ? "," : "") + "{\"name\":" + quoted(pm.name) + ",\"pbrMetallicRoughness\":{\"baseColorFactor\":" +
+                         list(c, 4) + ",\"metallicFactor\":0,\"roughnessFactor\":1},\"extensions\":{\"KHR_materials_unlit\":{}}" +
+                         (pm.extras.empty() ? std::string() : ",\"extras\":{\"gt3r\":" + pm.extras + "}") + "}";
+            unlit_used = true;
+            material_at[i] = n;
+        }
+        std::vector<int> children;
+        for (const GlbPlainMesh& m : layer.meshes) {
+            const size_t n = m.positions.size() / 3;
+            if (n == 0 || m.primitives.empty()) continue;
+            std::vector<float> pos(n * 3);
+            float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+            for (size_t i = 0; i < n * 3; ++i) {
+                pos[i] = m.positions[i] * kTurn[i % 3];
+                lo[i % 3] = std::min(lo[i % 3], pos[i]), hi[i % 3] = std::max(hi[i % 3], pos[i]);
+            }
+            std::string attrs = "\"POSITION\":" + std::to_string(w.accessor(w.view(pos.data(), pos.size() * 4, 34962), 5126, n, "VEC3",
+                                                                            ",\"min\":" + list(lo, 3) + ",\"max\":" + list(hi, 3)));
+            for (const GlbPlainAttribute& a : m.attributes) {
+                static const char* const kType[] = {"SCALAR", "VEC2", "VEC3", "VEC4"};
+                if (a.components < 1 || a.components > 4 || a.values.size() != n * size_t(a.components)) continue;
+                attrs += "," + quoted(a.name) + ":" +
+                         std::to_string(w.accessor(w.view(a.values.data(), a.values.size() * 4, 34962), 5126, n, kType[a.components - 1]));
+            }
+            std::string prim_list;
+            for (const GlbPlainPrimitive& p : m.primitives) {
+                if (p.indices.empty() || p.material < 0 || size_t(p.material) >= material_at.size()) continue;
+                const int ai = w.accessor(w.view(p.indices.data(), p.indices.size() * 4, 34963), 5125, p.indices.size(), "SCALAR");
+                prim_list += std::string(prim_list.empty() ? "" : ",") + "{\"attributes\":{" + attrs + "},\"indices\":" +
+                             std::to_string(ai) + ",\"material\":" + std::to_string(material_at[size_t(p.material)]) +
+                             (p.lines ? ",\"mode\":1" : "") + "}";
+            }
+            if (prim_list.empty()) continue;
+            meshes += std::string(mesh_count ? "," : "") + "{\"name\":" + quoted(m.name) + ",\"primitives\":[" + prim_list + "]}";
+            nodes += std::string(node_count ? "," : "") + "{\"name\":" + quoted(m.name) + ",\"mesh\":" + std::to_string(mesh_count++) + "}";
+            children.push_back(node_count++);
+        }
+        for (const GlbPlainEmpty& e : layer.empties) {
+            // (GT3's axes turned into glTF's: x and z negated; the turn about the vertical stays)
+            const float t[3] = {e.position[0] * kTurn[0], e.position[1] * kTurn[1], e.position[2] * kTurn[2]};
+            const float q[4] = {0, std::sin(e.yaw * 0.5f), 0, std::cos(e.yaw * 0.5f)};
+            nodes += std::string(node_count ? "," : "") + "{\"name\":" + quoted(e.name) + ",\"translation\":" + list(t, 3) +
+                     ",\"rotation\":" + list(q, 4) + (e.extras.empty() ? std::string() : ",\"extras\":{\"gt3r\":" + e.extras + "}") + "}";
+            children.push_back(node_count++);
+        }
+        nodes += std::string(node_count ? "," : "") + "{\"name\":" + quoted(layer.name) +
+                 (children.empty() ? std::string() : ",\"children\":[" + join(children) + "]") + ",\"extras\":{\"gt3r\":{\"layer\":" +
+                 quoted(layer.name) + (layer.extras.empty() ? std::string() : "," + layer.extras) + "}}}";
         roots.push_back(node_count++);
     }
 

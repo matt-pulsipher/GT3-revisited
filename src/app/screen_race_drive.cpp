@@ -344,6 +344,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     update_gear_hint(s);
     update_dirt(dt);
     update_smoke(dt);
+    weather_t_ += dt; // (the weather's clock: the run's ticks)
     // The heat haze lenses drift every frame, whatever the camera (presentation §L6). Live views
     // never show them and a replay sets them up again, so live runs skip the work.
     if (!live_view()) haze_.step();
@@ -852,6 +853,7 @@ void RaceScreen::update_drive(App& app, double dt) {
     if (!scrub_muted_) {
         update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
         update_course_ambience(app);
+        update_weather_sound(app);
     }
     // Controller force feedback (triggers, wheels) while someone is driving.
     if (!replaying_ && !demo_ && !race_preview_ && !focus_quiet_) {
