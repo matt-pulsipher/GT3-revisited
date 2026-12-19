@@ -387,7 +387,7 @@ TEST(suspend_gtmode_restore_keeps_arcade_progress_since) {
         CHECK(s != nullptr);
         if (!s) return;
         const game::GameState& now = s->gt().state();
-        CHECK(now.day == day && now.ride == ride);
+        CHECK(int(now.day) == day && now.ride == ride);
         CHECK(now.trophies == st.trophies && now.arcade.best[0] == 0u && now.distance_m == st.distance_m);
         CHECK(now.player_name == "ARCADE" && now.rankings.at("at:AT010001").size() == st.rankings.at("at:AT010001").size());
         CHECK(now.rankings.count("ct:syn_hill") == 1 && now.rankings.at("ct:syn_ring").size() == live.rankings.at("ct:syn_ring").size());
