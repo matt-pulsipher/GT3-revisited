@@ -110,6 +110,12 @@ RaceScreen::SuspendWriteOutcome RaceScreen::write_suspend_checkpoint(App& app, r
     shell.clock = race_time_, shell.license_start = license_clock_start_, shell.flying_go = flying_go_t_;
     shell.trip_m = odometer_m_, shell.opponent_trips_m = opp_trip_m_;
     shell.top_speed_kmh = top_speed_kmh_, shell.hud_top_kmh = hud_top_kmh_;
+    // The visit's best run and ghost, for the runs after this one. (A free run's ghost is its race's own.)
+    shell.best_run_time = best_run_time_, shell.ghost_time = ghost_record_ ? ghost_time_ : -1;
+    for (size_t k = 0; k < best_splits_.best_splits().size(); ++k) shell.session_best_ms[k] = s32(best_splits_.best_splits()[k]);
+    shell.session_best_ms[4] = s32(best_splits_.best_lap()), shell.session_best_ms[5] = s32(session_best_ms_);
+    if (best_run_replay_) meta.best_run = best_run_replay_->serialize();
+    if (ghost_record_ && (!best_run_replay_ || ghost_record_ != best_run_record_)) meta.ghost = ghost_record_->serialize();
     meta.launch = race::suspend::launch_metadata_from_request(launch_.request, shell);
     // The arcade's records of this visit's earlier runs, which its menus save with the result: kept now, as the app may be
     // closed. (GT Mode's are in the state its save stores.)

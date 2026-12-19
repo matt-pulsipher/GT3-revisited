@@ -38,6 +38,9 @@ struct WriteMetadata {
     // Mandatory GLCH launch/career shell for career-bearing GT Mode checkpoints. Absent for the
     // self-contained arcade/practice shapes.
     std::optional<xs::LaunchMetadata> launch;
+    // A solo visit's best run so far (a replay, race::Replay::serialize) and its ghost's run when that is another one (a race
+    // record, RaceRecord::serialize): what the runs after this one race against. Optional GBRN and GGHO chunks; empty: none.
+    Bytes best_run, ghost;
 };
 
 // Writes a checkpoint for `race` at a completed-tick boundary. `record` must be the canonical prefix through exactly
@@ -61,6 +64,7 @@ struct RestoredCheckpoint {
     xs::ResumeMetadata resume;
     std::optional<xs::PaintMetadata> paint;
     std::optional<xs::LaunchMetadata> launch;
+    Bytes best_run, ghost; // WriteMetadata's, unparsed
     sim::exact::RaceRecord record;
     sim::exact::ExactSnapshotPackage snapshot;
     std::unique_ptr<sim::exact::ExactRace> race;

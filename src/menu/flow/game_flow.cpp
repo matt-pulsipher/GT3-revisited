@@ -386,6 +386,20 @@ void GameFlow::take_prepared() {
     }
 }
 
+void GameFlow::enter_gt_mode() {
+    // Same control: the GT-mode phase starts on the map (a cut).
+    open_control("gt_mode", "map", -1);
+    // A championship suspended in the save resumes straight away (the original
+    // resumes it at boot).
+    if (const GtModeHooks& h = gt_mode_hooks(); h.resume_request)
+        if (std::optional<GameRequest> r = h.resume_request()) {
+            resume_set_ = "gt_mode";
+            resume_page_ = "map";
+            resume_focus_ = -1;
+            request_race(std::move(*r));
+        }
+}
+
 void GameFlow::request_race(GameRequest r) {
     // The menu control ends (Fadeout, the default type 0), then the race appears as a cut.
     transition_ = TransitionType::Fadeout;
@@ -1051,17 +1065,12 @@ void GameFlow::handle_gt(const MenuEvent& e) {
             transmission_ = option_value(options_, "gear_auto") == "off" ? 1 : 0;
             switch_control("arcade", "ar/top", -1);
         } else if (a == "go_sitemap") {
-            // Same control: the GT-mode phase starts on the map (a cut).
-            open_control("gt_mode", "map", -1);
-            // A championship suspended in the save resumes straight away (the original
-            // resumes it at boot).
-            if (const GtModeHooks& h = gt_mode_hooks(); h.resume_request)
-                if (std::optional<GameRequest> r = h.resume_request()) {
-                    resume_set_ = "gt_mode";
-                    resume_page_ = "map";
-                    resume_focus_ = -1;
-                    request_race(std::move(*r));
-                }
+            if (hold_gt_mode && hold_gt_mode()) {
+                title_focus_ = kTitleGtMode;
+                open_control("gt_mode", "root", title_focus_);
+            } else {
+                enter_gt_mode();
+            }
         } else if (a == "go_save_game_menu" || a == "go_load_game_menu") {
             // Title Save / Load: the save page, then back to the title.
             title_focus_ = title_focus_after(a);

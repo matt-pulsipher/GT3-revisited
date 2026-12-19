@@ -170,6 +170,26 @@ void RaceScreen::restore_suspended_shell(const race::suspend::RestoredCheckpoint
     race_time_ = shell.clock, license_clock_start_ = shell.license_start, flying_go_t_ = shell.flying_go;
     odometer_m_ = shell.trip_m, opp_trip_m_ = shell.opponent_trips_m;
     top_speed_kmh_ = shell.top_speed_kmh, hud_top_kmh_ = shell.hud_top_kmh;
+    // The visit's fastest times, earlier runs included (the race itself knows its own run's).
+    std::array<long long, race::BestLapSplits::kPoints> splits{};
+    for (size_t k = 0; k < splits.size(); ++k) splits[k] = shell.session_best_ms[k];
+    best_splits_.seed_best(splits, shell.session_best_ms[4]);
+    session_best_ms_ = shell.session_best_ms[5];
+    // The visit's best run and its ghost. Without them the race is whole all the same: the next runs start without a ghost.
+    try {
+        if (!box.best_run.empty()) {
+            best_run_replay_ = race::Replay::parse(box.best_run);
+            qm_items_.session_record = true; // (SAVE GHOST)
+            if (whole_run_ghost()) best_run_record_ = best_run_replay_->exact, best_run_time_ = shell.best_run_time;
+        }
+        if (whole_run_ghost() && shell.ghost_time > 0) {
+            ghost_record_ = box.ghost.empty() ? best_run_record_
+                                              : std::make_shared<const sim::exact::RaceRecord>(sim::exact::RaceRecord::parse(box.ghost));
+            if (ghost_record_) ghost_time_ = shell.ghost_time;
+        }
+    } catch (const std::exception& e) {
+        LOG_WARN("Suspend: the visit's ghost cannot be read: %s", e.what());
+    }
     update_dirt(0); // (the car as the race has it, also when the player leaves before another step)
 }
 

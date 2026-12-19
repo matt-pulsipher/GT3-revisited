@@ -10,6 +10,7 @@
 #include "race/suspend_modes.h"
 #include "game/gt_save.h"
 
+#include <bit>
 #include <cstring>
 
 using namespace gt3r;
@@ -357,6 +358,8 @@ TEST(suspend_glch_round_trip_and_strict_mode) {
     v.practice_entry_best = {60222, 61111, 62333};
     v.shuffle_grid_seed_valid = 1;
     v.shuffle_grid_seed = 123456789;
+    v.best_run_time_bits = std::bit_cast<u64>(61.5), v.ghost_time_bits = std::bit_cast<u64>(60.25);
+    v.session_best_ms = {20000, 41000, -1, -1, 61500, 60900};
     const Bytes encoded = xs::encode_launch_metadata(v);
     const xs::LaunchMetadata out = xs::parse_launch_metadata(encoded);
     CHECK(out.mode == v.mode);
@@ -364,6 +367,14 @@ TEST(suspend_glch_round_trip_and_strict_mode) {
     CHECK(out.practice_grid == v.practice_grid);
     CHECK(out.career_delta_lines == v.career_delta_lines);
     CHECK(out.shuffle_grid_seed == v.shuffle_grid_seed);
+    CHECK(out.best_run_time_bits == v.best_run_time_bits && out.ghost_time_bits == v.ghost_time_bits);
+    CHECK(out.session_best_ms == v.session_best_ms);
+    xs::LaunchMetadata bad_best = v;
+    bad_best.session_best_ms[4] = -2;
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad_best)); }));
+    xs::LaunchMetadata no_time = v;
+    no_time.ghost_time_bits = 0x7FF0000000000000ull;
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(no_time)); }));
     Bytes trailing = encoded;
     trailing.push_back(0);
     CHECK(throws_format([&] { xs::parse_launch_metadata(trailing); }));

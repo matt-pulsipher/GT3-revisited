@@ -8,6 +8,7 @@
 #include "menu/flow/game_hooks.h"
 #include "sim/exact/suspend_chunks.h"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <string>
@@ -34,18 +35,27 @@ struct ShellState {
     double clock = 0, license_start = 0, flying_go = -1, trip_m = 0;
     float top_speed_kmh = 0, hud_top_kmh = 0;
     std::vector<double> opponent_trips_m;
+    // The visit's best run and its ghost (s, < 0: none); the runs themselves: WriteMetadata::best_run, ghost.
+    double best_run_time = -1, ghost_time = -1;
+    std::array<s32, 6> session_best_ms{-1, -1, -1, -1, -1, -1}; // LaunchMetadata::session_best_ms
 };
 
 // Whether a launch belongs to the game in progress: its resume then needs that game as it was (fill_career_capture,
 // restore_career). Quick race never; an arcade race only in a garage car, whose mileage and wear come back.
 bool career_launch(const menu::flow::GameRequest& r);
 
+// Whether a suspended race can still be resumed with this saved game: it is the game the race was suspended in, whatever
+// the arcade has added to it since (its progress, cups and records, other garage cars' mileage). Always for a race that
+// belongs to no saved game.
+bool career_unchanged(const sim::exact::suspend::LaunchMetadata& launch, const game::GameState& saved);
+
+// Whether running this request would move the game on past the suspended race: anything of GT Mode's, and an arcade race in
+// the garage car it is driven with.
+bool moves_career_on(const sim::exact::suspend::LaunchMetadata& launch, const menu::flow::GameRequest& r);
+
 sim::exact::suspend::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r, const ShellState& shell);
 ShellState shell_from_launch_metadata(const sim::exact::suspend::LaunchMetadata& v);
 menu::flow::GameRequest request_from_launch_metadata(const sim::exact::suspend::LaunchMetadata& v);
-
-std::array<u8, 32> canonical_state_sha256(const game::GameState& state);
-std::array<u8, 32> canonical_text_sha256(const std::string& text);
 
 // Fills the career hashes/delta of `launch` from the running session and its save file. Returns false with `error`
 // when the delta cannot reconstruct the live state exactly (including the nondeterministic no-save new-game case);

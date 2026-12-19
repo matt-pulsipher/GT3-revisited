@@ -111,7 +111,9 @@ public:
     // A suspended session restored mid-lap: the visit's best lap/splits plus the current lap's splits already crossed.
     // Use -1 for an unknown time. This is not a general save-state interface.
     void seed(const std::array<long long, kPoints>& best, long long best_lap, const std::array<long long, kPoints>& current);
+    void seed_best(const std::array<long long, kPoints>& best, long long best_lap) { best_ = best, best_lap_ = best_lap; }
     long long best_lap() const { return best_lap_; }
+    const std::array<long long, kPoints>& best_splits() const { return best_; } // the best lap's, < 0: none
 
 private:
     std::array<long long, kPoints> best_{}, cur_{};

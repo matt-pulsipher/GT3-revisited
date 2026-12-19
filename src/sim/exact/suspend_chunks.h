@@ -137,6 +137,8 @@ struct LaunchMetadata {
     std::vector<s32> champ_points, champ_table;
     // The game's save the race belongs to: required for GT Mode's races and an arcade race in a garage car, absent else.
     u8 base_save_existed = 0;
+    // The saved game at the suspend and the game in memory then, each without what the arcade changes by itself
+    // (race/suspend_gt_mode.cpp, career_sha256).
     std::array<u8, 32> base_save_state_sha256{};
     std::array<u8, 32> capture_live_state_sha256{};
     // Canonical save-text records constituting the scoped in-memory delta (day/ride/player/expert/championship,
@@ -158,6 +160,11 @@ struct LaunchMetadata {
     u64 clock_bits = 0, license_start_bits = 0, flying_go_bits = 0, trip_bits = 0;
     u32 top_speed_bits = 0, hud_top_speed_bits = 0;
     std::vector<u32> opponent_trips_m;
+    // A solo visit's best run and its ghost: their times (s, double bits; negative: none). Their runs are GBRN and GGHO.
+    u64 best_run_time_bits = 0xBFF0000000000000ull, ghost_time_bits = 0xBFF0000000000000ull;
+    // The visit's fastest times over its runs (ms, -1: none): the player's best lap's splits and that lap, and any car's
+    // fastest lap.
+    std::array<s32, 6> session_best_ms{-1, -1, -1, -1, -1, -1};
 };
 
 Bytes encode_launch_metadata(const LaunchMetadata& v);

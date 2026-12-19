@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace gt3r::race::suspend {
@@ -155,11 +156,49 @@ std::vector<int> license_slots_for(const menu::flow::GameRequest& r) {
 
 bool hash_equal(const std::array<u8, 32>& a, const std::array<u8, 32>& b) { return a == b; }
 
-std::string canonical_text_without_rng(const std::string& text) {
-    std::string out;
-    for (const std::string& line : lines_of(text))
-        if (key_of(line) != "rng") out += line + "\n";
+std::array<u8, 32> text_sha256(const std::string& text) {
+    return sha256(ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
+}
+
+// The garage cars the race has to find as they were: the one it is driven with, and GT Mode's at the suspend (its records
+// are in the delta).
+std::vector<int> career_cars(const xs::LaunchMetadata& launch) {
+    std::vector<int> out;
+    if (launch.garage_car >= 0) out.push_back(launch.garage_car);
+    for (const std::string& row : launch.career_delta_lines)
+        if (row.rfind("S ride ", 0) == 0) out.push_back(std::atoi(row.c_str() + 7));
     return out;
+}
+
+// The part of a saved game a suspended race depends on. Left out is what the arcade moves on by itself: its progress and
+// cups, its records, the mileage of the other garage cars, the name typed for a record; and the random number, which the
+// delta puts back. What a race's own delta replaces is never left out, so a resume undoes nothing.
+std::array<u8, 32> career_sha256(const xs::LaunchMetadata& launch, const std::string& text) {
+    static const std::set<std::string> kArcade = {"rng",     "arcade",   "abest",  "atrank", "trophies",
+                                                  "endings", "distance", "player", "fcomment"};
+    const std::vector<int> cars = career_cars(launch);
+    const std::vector<std::string> own = ranking_keys_for(request_from_launch_metadata(launch));
+    std::string out;
+    int car = -1;
+    for (const std::string& line : lines_of(text)) {
+        const std::string key = key_of(line);
+        if (key == "car") ++car;
+        if (kArcade.count(key)) continue;
+        if (key == "cond" && std::find(cars.begin(), cars.end(), car) == cars.end()) continue;
+        if (key == "rank") {
+            const std::string name = second_token(line);
+            const bool arcade = name.rfind("at:", 0) == 0 || name.rfind("ct:", 0) == 0;
+            if (arcade && std::none_of(own.begin(), own.end(), [&](const std::string& k) { return esc(k) == name; })) continue;
+        }
+        out += line + "\n";
+    }
+    return text_sha256(out);
+}
+
+// As it was saved at the suspend, or as it was in memory then (an arcade race since has saved that).
+bool career_matches(const xs::LaunchMetadata& launch, const std::string& text) {
+    const std::array<u8, 32> now = career_sha256(launch, text);
+    return hash_equal(now, launch.base_save_state_sha256) || hash_equal(now, launch.capture_live_state_sha256);
 }
 
 std::string differing_record_keys(const std::string& a_text, const std::string& b_text) {
@@ -186,6 +225,18 @@ std::string differing_record_keys(const std::string& a_text, const std::string& 
 bool career_launch(const menu::flow::GameRequest& r) {
     if (r.practice) return false;
     return r.mode.rfind("go_", 0) == 0 || r.garage_car >= 0;
+}
+
+bool career_unchanged(const xs::LaunchMetadata& launch, const game::GameState& saved) {
+    return !launch.base_save_existed || career_matches(launch, game::save_to_text(saved));
+}
+
+bool moves_career_on(const xs::LaunchMetadata& launch, const menu::flow::GameRequest& r) {
+    if (!launch.base_save_existed || r.practice) return false;
+    if (r.mode.rfind("go_", 0) == 0) return true;
+    const std::vector<int> cars = career_cars(launch);
+    if (r.garage_car >= 0 && std::find(cars.begin(), cars.end(), r.garage_car) != cars.end()) return true;
+    return launch.mode == "go_free_run" && r.mode == "free_run" && r.course == launch.course; // (one ranking for both)
 }
 
 xs::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r, const ShellState& shell) {
@@ -232,6 +283,8 @@ xs::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r
     v.flying_go_bits = double_bits(shell.flying_go), v.trip_bits = double_bits(shell.trip_m);
     v.top_speed_bits = float_bits(shell.top_speed_kmh), v.hud_top_speed_bits = float_bits(shell.hud_top_kmh);
     for (double m : shell.opponent_trips_m) v.opponent_trips_m.push_back(u32(std::clamp(m, 0.0, 4.0e9)));
+    v.best_run_time_bits = double_bits(shell.best_run_time), v.ghost_time_bits = double_bits(shell.ghost_time);
+    v.session_best_ms = shell.session_best_ms;
     return v;
 }
 
@@ -252,6 +305,8 @@ ShellState shell_from_launch_metadata(const xs::LaunchMetadata& v) {
     s.flying_go = std::bit_cast<double>(v.flying_go_bits), s.trip_m = std::bit_cast<double>(v.trip_bits);
     s.top_speed_kmh = bits_float(v.top_speed_bits), s.hud_top_kmh = bits_float(v.hud_top_speed_bits);
     s.opponent_trips_m.assign(v.opponent_trips_m.begin(), v.opponent_trips_m.end());
+    s.best_run_time = std::bit_cast<double>(v.best_run_time_bits), s.ghost_time = std::bit_cast<double>(v.ghost_time_bits);
+    s.session_best_ms = v.session_best_ms;
     return s;
 }
 
@@ -283,21 +338,18 @@ menu::flow::GameRequest request_from_launch_metadata(const xs::LaunchMetadata& v
     return r;
 }
 
-std::array<u8, 32> canonical_text_sha256(const std::string& text) {
-    return sha256(ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
-}
-std::array<u8, 32> canonical_state_sha256(const game::GameState& state) { return canonical_text_sha256(game::save_to_text(state)); }
-
 std::vector<std::string> capture_career_delta(const std::string& base_text, const std::string& live_text,
                                                int ride, const std::vector<std::string>& ranking_keys,
                                                const std::vector<int>& license_slots) {
-    (void)base_text; // the patch is captured as the live values of the scoped records; reconstruction proves sufficiency
-    const std::vector<std::string> live = lines_of(live_text);
+    // The patch is the live values of the scoped records; reconstruction proves sufficiency.
+    const std::vector<std::string> live = lines_of(live_text), base = lines_of(base_text);
     std::vector<std::string> out;
     for (const char* key : {"day", "rng", "ride", "player", "expert"})
         for (const std::string& line : live)
             if (key_of(line) == key) {
-                out.push_back(std::string("S ") + line);
+                // (The player's name only when it was new: one typed in the arcade since then stays.)
+                if (key != std::string_view("player") || std::find(base.begin(), base.end(), line) == base.end())
+                    out.push_back(std::string("S ") + line);
                 break;
             }
     bool champ = false;
@@ -451,10 +503,10 @@ bool fill_career_capture(xs::LaunchMetadata& launch, const menu::flow::GameReque
     const std::string base_text = game::save_to_text(*base);
     const std::string live_text = game::save_to_text(session->gt().state());
     launch.base_save_existed = 1;
-    launch.base_save_state_sha256 = canonical_text_sha256(base_text);
-    launch.capture_live_state_sha256 = canonical_text_sha256(live_text);
     launch.career_delta_lines = capture_career_delta(base_text, live_text, session->gt().state().ride,
                                                      ranking_keys_for(request), license_slots_for(request));
+    launch.base_save_state_sha256 = career_sha256(launch, base_text);
+    launch.capture_live_state_sha256 = career_sha256(launch, live_text);
     const std::string reconstructed = apply_career_delta(base_text, launch.career_delta_lines);
     if (reconstructed != live_text) {
         if (error) {
@@ -481,44 +533,34 @@ bool restore_career(const xs::LaunchMetadata& launch,
         return false;
     }
     const std::string base_text = game::save_to_text(*base);
-    if (!hash_equal(canonical_text_sha256(base_text), launch.base_save_state_sha256)) {
+    if (!career_matches(launch, base_text)) {
         if (error) *error = "career has changed";
         return false;
     }
     const std::string reconstructed_text = apply_career_delta(base_text, launch.career_delta_lines);
-    if (!hash_equal(canonical_text_sha256(reconstructed_text), launch.capture_live_state_sha256)) {
+    if (!hash_equal(career_sha256(launch, reconstructed_text), launch.capture_live_state_sha256)) {
         if (error) *error = "career reconstruction proof failed";
         return false;
     }
     game::GameState reconstructed = game::load_from_text(reconstructed_text);
     game::GtModeSession* session = game::gt_mode_session();
     if (session) {
-        const std::array<u8, 32> live = canonical_state_sha256(session->gt().state());
-        if (hash_equal(live, launch.capture_live_state_sha256)) {
-            game::retain_gt_mode_session_once();
-            return true;
-        }
-        const bool base_live = hash_equal(live, launch.base_save_state_sha256) ||
-                               canonical_text_without_rng(game::save_to_text(session->gt().state())) ==
-                                   canonical_text_without_rng(base_text);
-        if (!base_live) {
+        if (!career_matches(launch, game::save_to_text(session->gt().state()))) {
             if (error) *error = "unsaved career progress differs";
             return false;
         }
         session->gt().state() = std::move(reconstructed);
-        game::retain_gt_mode_session_once();
         return true;
     }
     if (!game::ensure_gt_mode_session(read) || !(session = game::gt_mode_session())) {
         if (error) *error = "GT Mode session cannot be created";
         return false;
     }
-    if (!hash_equal(canonical_state_sha256(session->gt().state()), launch.base_save_state_sha256)) {
+    if (!career_matches(launch, game::save_to_text(session->gt().state()))) {
         if (error) *error = "career session does not match its save";
         return false;
     }
     session->gt().state() = std::move(reconstructed);
-    game::retain_gt_mode_session_once();
     return true;
 }
 

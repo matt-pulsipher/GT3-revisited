@@ -841,7 +841,13 @@ records.
 - On a phone the race is also saved when the game goes to the background, apart from
   the player's own save, so a race the system closed is not lost.
 - A GT Mode race goes with the saved game it was started from. Once that game has
-  moved on, the race can no longer be resumed.
+  moved on (a race, a purchase, a changed car), the race can no longer be resumed.
+  So opening GT Mode asks first: "Resume race", "Open GT Mode" or "Back". Only looking
+  around in GT Mode does no harm.
+- Arcade races do not affect it, except one in the same garage car, which asks in the
+  same way ("Start new race").
+- In a time trial or license test the best time, the best run and the ghost of the
+  earlier runs come back with the race, for the runs after it and for Save Ghost.
 - Online and 2-player races, machine tests in GT Mode, demonstrations and
   previews cannot be suspended.
 

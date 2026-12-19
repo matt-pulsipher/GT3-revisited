@@ -26,6 +26,7 @@
 #include "game/gt_mode_menu.h"
 #include "game/gt_save.h"
 #include "app/screen_gt3menu.h"
+#include "app/suspend_resume.h"
 #include "game/replay_theater.h"
 #include "app/app.h"
 #include "app/presence.h"
@@ -34,6 +35,7 @@
 #include "app/screen_movies.h"
 #include "app/screen_registry.h"
 #include "base/log.h"
+#include "race/suspend_gt_mode.h"
 #include "race/suspend_saves.h"
 #include "race/course_ahead.h"
 #include "menu/flow/game_flow.h"
@@ -51,6 +53,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -129,6 +132,7 @@ public:
     // touch controls into left-button events). A press and release close
     // together is a tap; update() hands it to the menu.
     void on_event(App&, const SDL_Event& e) override {
+        if (prompt_.is_open()) return prompt_.event(e);
         // A pointer that hovers (a mouse or a VR controller, not a finger: SDL marks the mouse
         // events it makes from touches) focuses what it is over; update() hands it to the menu.
         if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which != SDL_TOUCH_MOUSEID && !e.motion.state)
@@ -201,6 +205,10 @@ public:
             wheels_.clear();
             hover_.reset();
             back_click_ = false;
+            return;
+        }
+        if (prompt_.is_open()) {
+            answer_prompt(app, prompt_.update(app));
             return;
         }
         if (hover_) {
@@ -308,9 +316,10 @@ public:
         if (debug)
             for (auto it = messages_.rbegin(); it != messages_.rend() && y > ui.height() - 60; ++it, y -= 10)
                 ui.text(dst.x + 4, y, it->text, colors::kAccent);
+        prompt_.render(ui);
     }
 
-    bool update_prompts() const override { return on_title(); } // the update dialog, on the title page only
+    bool update_prompts() const override { return on_title() && !prompt_.is_open(); } // the update dialog, on the title page only
 
 private:
     // The "GT3R menu" button, in the left bar beside the 4:3 picture (UI units): the game
@@ -335,7 +344,59 @@ private:
     }
 
     // The title's GT3R menu button (the game's own items take A as Cross after a hover).
-    bool clickable(float x, float y) const override { return on_title() && gt3r_button_.contains(x, y); }
+    bool clickable(float x, float y) const override {
+        return prompt_.is_open() ? prompt_.clickable(x, y) : on_title() && gt3r_button_.contains(x, y);
+    }
+
+    // Ours: a suspended race of the saved game cannot be resumed once the game has moved on (race/suspend_gt_mode.h), so the
+    // menus ask before that: as GT Mode is opened, and as an arcade race starts in the garage car of the suspended race. Asked
+    // once for a race while the menus are open. The arcade otherwise leaves it alone, and nothing is asked.
+    bool ask_about_suspended(App& app, const GameRequest* race) {
+        if (!app.vfs() || (race && race->mode.rfind("go_", 0) == 0)) return false; // (GT Mode's: asked on its way in)
+        for (race::suspend::SuspendedRun& run : suspend_ux::suspend_saves(app).runs()) {
+            const race::suspend::xs::LaunchMetadata& launch = *run.probe.launch;
+            if (!launch.base_save_existed || asked_.count(run.probe.resume->run_id)) continue;
+            if (race && !race::suspend::moves_career_on(launch, *race)) continue;
+            if (!suspend_ux::resumable(app, run)) continue;
+            held_start_.reset();
+            if (race) held_start_ = *race;
+            prompt_.open(std::move(run), race ? "Start new race" : "Open GT Mode",
+                         race ? "The new race uses the same car. Once it ends, the suspended race can no longer be resumed."
+                              : "If you race, shop or change a car in GT Mode, the suspended race can no longer be resumed.");
+            return true;
+        }
+        return false;
+    }
+
+    void answer_prompt(App& app, SuspendPrompt::Choice c) {
+        if (c == SuspendPrompt::Choice::None) return;
+        held_over_ = MenuKeys(~0); // (the keys still held then)
+        acc_ = 0;
+        if (c == SuspendPrompt::Choice::Resume) {
+            const std::string why = suspend_ux::resume_run(app, prompt_.run(), [this](const GameRequest& r) {
+                GameRequest armed = r;
+                game::restore_suspended_race_request(armed);
+                flow_->arm_suspended_game(armed);
+                in_game_ = true;
+            });
+            if (!why.empty()) return prompt_.set_message(why);
+            prompt_.close(), held_start_.reset(), transition_.stop();
+            return;
+        }
+        const u64 run_id = prompt_.run().probe.resume->run_id;
+        prompt_.close();
+        const std::optional<GameRequest> start = std::exchange(held_start_, std::nullopt);
+        if (c == SuspendPrompt::Choice::GoOn) {
+            asked_.insert(run_id);
+            if (start) start_game(app, *start);
+            else flow_->enter_gt_mode();
+        } else if (start) {
+            flow_->game_finished(); // the arcade's menus again, nothing started
+        }
+    }
+    SuspendPrompt prompt_;
+    std::optional<GameRequest> held_start_; // the arcade race the prompt holds
+    std::set<u64> asked_;                   // the runs the player went on without
 
     // The Discord status (app/presence.h): which part of the game's menus is open.
     bool presence(App&, PresenceText& t) override {
@@ -574,7 +635,8 @@ private:
             else if (p->track < 0) app.audio().bgm().stop(app.audio());
             else app.audio().bgm().play_if_different(app.audio(), *app.vfs(), bgm::kRace, p->track | bgm::kIntro, true, 1.0f);
         }
-        if (auto r = flow_->take_request()) start_game(app, *r);
+        if (auto r = flow_->take_request(); r && !(r->kind == GameRequest::Kind::StartRace && ask_about_suspended(app, &*r)))
+            start_game(app, *r);
         const bool controllers = flow_->take_controller_settings(), expert = !controllers && flow_->take_expert_settings();
         if (controllers || expert) {
             // Our settings over the menus (Key Configuration's Controller Settings, GT Mode's Expert panel): the
@@ -596,6 +658,7 @@ private:
         sounds_.set_enabled(se);
     }
     void connect_options(App& app) {
+        flow_->hold_gt_mode = [this, &app] { return ask_about_suspended(app, nullptr); };
         flow_->set_music_library(&app.music_library());
         flow_->set_options(&app.config(), [this, &app] {
             app.save_config();

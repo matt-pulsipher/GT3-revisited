@@ -15,6 +15,7 @@
 #include "race/suspend_gt_mode.h"
 
 #include <cstdlib>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -147,11 +148,10 @@ TEST(suspend_gtmode_restore_reuses_matching_live_session) {
     CHECK(capture_free_run(launch, free_run_request()));
     if (launch.career_delta_lines.empty()) return;
 
-    const std::array<u8, 32> before = race::suspend::canonical_state_sha256(s->gt().state());
+    const std::string before = game::save_to_text(s->gt().state());
     std::string err;
     CHECK(race::suspend::restore_career(launch, world.read, &err));
-    CHECK(race::suspend::canonical_state_sha256(s->gt().state()) == before);
-    CHECK(before == launch.capture_live_state_sha256);
+    CHECK(game::save_to_text(s->gt().state()) == before);
 }
 
 TEST(suspend_gtmode_restore_constructs_session_after_cold_start) {
@@ -163,6 +163,7 @@ TEST(suspend_gtmode_restore_constructs_session_after_cold_start) {
     sim::exact::suspend::LaunchMetadata launch;
     CHECK(capture_free_run(launch, free_run_request()));
 
+    const std::string suspended = game::save_to_text(s->gt().state());
     // Cold resume: no menu/session object exists. The disk save is still the capture-time base;
     // reconstruction applies the scoped delta to temporary state, proves its hash, then installs it.
     game::reset_gt_mode_menu_for_tests();
@@ -175,16 +176,17 @@ TEST(suspend_gtmode_restore_constructs_session_after_cold_start) {
     CHECK(race::suspend::restore_career(launch, world.read, &err));
     s = game::gt_mode_session();
     CHECK(s != nullptr);
-    if (s) CHECK(race::suspend::canonical_state_sha256(s->gt().state()) == launch.capture_live_state_sha256);
+    if (s) CHECK(game::save_to_text(s->gt().state()) == suspended);
 
     // The cold menu shell attaches its GT-mode control after this reconstruction. The validated
     // resume marks that session to survive exactly that first attach; otherwise the attach would
     // reload the base save and silently discard the scoped race-visit state.
+    game::retain_gt_mode_session_once(); // (the Suspended race page, pushing the menus)
     menu::flow::GameFlow flow(world.read, "US");
     flow.start();
     s = game::gt_mode_session();
     CHECK(s != nullptr);
-    if (s) CHECK(race::suspend::canonical_state_sha256(s->gt().state()) == launch.capture_live_state_sha256);
+    if (s) CHECK(game::save_to_text(s->gt().state()) == suspended);
 }
 
 TEST(suspend_gtmode_restore_rejects_changed_disk_save) {
@@ -199,12 +201,12 @@ TEST(suspend_gtmode_restore_rejects_changed_disk_save) {
     game::GameState changed = world.disk_state();
     changed.credits += 10;
     world.write_disk(changed);
-    const std::array<u8, 32> live_before = race::suspend::canonical_state_sha256(s->gt().state());
+    const std::string live_before = game::save_to_text(s->gt().state());
     std::string err;
     CHECK(!race::suspend::restore_career(launch, world.read, &err));
     CHECK(err.find("career") != std::string::npos);
     // Validation failed before mutating the live session.
-    CHECK(race::suspend::canonical_state_sha256(s->gt().state()) == live_before);
+    CHECK(game::save_to_text(s->gt().state()) == live_before);
 }
 
 TEST(suspend_gtmode_restore_rejects_divergent_unsaved_live_state) {
@@ -243,11 +245,12 @@ TEST(suspend_gtmode_restore_license_immediate_save_shape) {
     r.course = "syn_pad";
     sim::exact::suspend::LaunchMetadata launch = race::suspend::launch_metadata_from_request(r, {});
     std::string err;
+    const std::string live = game::save_to_text(s->gt().state());
     const bool captured = race::suspend::fill_career_capture(launch, r, &err);
     CHECK(captured);
     if (!captured) return;
     CHECK(race::suspend::restore_career(launch, world.read, &err));
-    CHECK(race::suspend::canonical_state_sha256(s->gt().state()) == launch.capture_live_state_sha256);
+    CHECK(game::save_to_text(s->gt().state()) == live);
     CHECK(s->gt().state().license_tests[0].medal == game::Medal::None);
 }
 
@@ -335,6 +338,129 @@ TEST(suspend_gtmode_cold_armed_flow_consumes_game_result) {
     CHECK(!flow.waiting_for_game());
     CHECK(s->gt().state().credits > credits); // on_result ran: the ordinary prize pipeline, not a shell shortcut
     CHECK(s->gt().state().best_position("Gsyn_e_0001") == 0);
+}
+
+// The arcade's races go into the same saved game. They do not end a suspended GT Mode race, and it keeps what they added.
+TEST(suspend_gtmode_restore_keeps_arcade_progress_since) {
+    SyntheticGtWorld world("suspend_gt_restore_arcade_since");
+    CHECK(world.make_base_career());
+    game::GtModeSession* s = game::gt_mode_session();
+    if (!s) return;
+    CHECK(s->gt().buy_car(w::kCoupe, 0) >= 0 || s->gt().state().garage.size() >= 1);
+    world.write_disk(s->gt().state());
+    const int ride = s->gt().state().ride;
+    add_scoped_free_run_delta(*s);
+    const int day = s->gt().state().day;
+    sim::exact::suspend::LaunchMetadata launch;
+    menu::flow::GameRequest request = free_run_request();
+    request.garage_car = ride;
+    CHECK(capture_free_run(launch, request));
+    if (launch.career_delta_lines.empty()) return;
+
+    auto arcade = [&](game::GameState& st) {
+        ++st.trophies;
+        st.arcade.awards |= 0x1000;
+        st.arcade.best[0] = 0;
+        st.distance_m += 5000;
+        st.player_name = "ARCADE";
+        game::RankEntry row;
+        row.value = 50;
+        row.car = w::kCoupe;
+        row.name = "ARCADE";
+        st.rankings["at:AT010001"].push_back(row);
+        st.rankings["ct:syn_hill"].push_back(row);
+        for (int i = 0; i < int(st.garage.size()); ++i)
+            if (i != ride) st.garage[size_t(i)].cond.odometer_m += 5000;
+    };
+    // Saved over the game as it was on disk at the suspend, and over the one in memory then, which an arcade race run in the
+    // same sitting writes with its result.
+    const game::GameState saved = world.disk_state(), live = s->gt().state();
+    for (const game::GameState& from : {saved, live}) {
+        game::GameState st = from;
+        arcade(st);
+        world.write_disk(st);
+        CHECK(race::suspend::career_unchanged(launch, st));
+        game::reset_gt_mode_menu_for_tests();
+        std::string err;
+        CHECK(race::suspend::restore_career(launch, world.read, &err));
+        s = game::gt_mode_session();
+        CHECK(s != nullptr);
+        if (!s) return;
+        const game::GameState& now = s->gt().state();
+        CHECK(now.day == day && now.ride == ride);
+        CHECK(now.trophies == st.trophies && now.arcade.best[0] == 0u && now.distance_m == st.distance_m);
+        CHECK(now.player_name == "ARCADE" && now.rankings.at("at:AT010001").size() == st.rankings.at("at:AT010001").size());
+        CHECK(now.rankings.count("ct:syn_hill") == 1 && now.rankings.at("ct:syn_ring").size() == live.rankings.at("ct:syn_ring").size());
+    }
+
+    // What GT Mode changes does end it, and so does the suspended race's own car or ranking.
+    auto changed = [&](const std::function<void(game::GameState&)>& change) {
+        game::GameState st = saved;
+        change(st);
+        return !race::suspend::career_unchanged(launch, st);
+    };
+    CHECK(!changed([](game::GameState&) {}));
+    CHECK(changed([](game::GameState& st) { st.credits -= 1; }));
+    CHECK(changed([](game::GameState& st) { ++st.races; }));
+    CHECK(changed([](game::GameState& st) { ++st.day; ++st.day; }));
+    CHECK(changed([&](game::GameState& st) { st.garage[size_t(ride)].cond.odometer_m += 1; }));
+    CHECK(changed([](game::GameState& st) { st.garage[0].color += 1; }));
+    CHECK(changed([](game::GameState& st) { st.license_tests[0] = {game::Medal::Gold, 40}; }));
+    CHECK(changed([](game::GameState& st) { st.rankings["ct:syn_ring"].push_back({}); }));
+}
+
+TEST(suspend_gtmode_which_races_end_a_suspended_one) {
+    sim::exact::suspend::LaunchMetadata launch;
+    launch.mode = "single_race";
+    launch.garage_car = 2;
+    menu::flow::GameRequest r;
+    r.mode = "single_race";
+    r.garage_car = 2;
+    CHECK(!race::suspend::moves_career_on(launch, r)); // a race of no saved game
+    launch.base_save_existed = 1;
+    launch.career_delta_lines = {"S ride 0"};
+    CHECK(race::suspend::moves_career_on(launch, r));
+    r.garage_car = 0; // GT Mode's car, whose record the race puts back
+    CHECK(race::suspend::moves_career_on(launch, r));
+    r.garage_car = 1;
+    CHECK(!race::suspend::moves_career_on(launch, r));
+    r.garage_car = -1;
+    CHECK(!race::suspend::moves_career_on(launch, r));
+    r.mode = "free_run", r.course = "syn_ring";
+    CHECK(!race::suspend::moves_career_on(launch, r));
+    launch.mode = "go_free_run", launch.course = "syn_ring"; // one ranking for both
+    CHECK(race::suspend::moves_career_on(launch, r));
+    r.practice = true;
+    CHECK(!race::suspend::moves_career_on(launch, r));
+    r = {};
+    r.mode = "go_race";
+    CHECK(race::suspend::moves_career_on(launch, r));
+}
+
+// The title's GT Mode item waits while its caller asks about a suspended race.
+TEST(suspend_gtmode_title_item_waits_for_the_question) {
+    SyntheticGtWorld world("suspend_gt_title_question");
+    CHECK(world.make_base_career());
+    menu::flow::GameFlow flow(world.read, "US");
+    flow.start();
+    settle_flow(flow);
+    int asked = 0;
+    flow.hold_gt_mode = [&] { return ++asked == 1; };
+    auto choose_gt_mode = [&] {
+        for (size_t i = 0; flow.controller() && i < 8; ++i) {
+            const auto* f = flow.controller()->focused();
+            if (f && f->flow && f->flow->action == "go_sitemap") break;
+            flow.tick(menu::flow::key_bit(menu::flow::MenuKey::Down));
+            settle_flow(flow);
+        }
+        confirm_flow(flow);
+        settle_flow(flow);
+    };
+    choose_gt_mode();
+    CHECK(asked == 1 && flow.on_title_page());
+    flow.enter_gt_mode();
+    settle_flow(flow);
+    CHECK(asked == 1 && flow.control() == "gt_mode" && flow.controller()->page_name() == "map");
 }
 
 // An arcade race resumed after the game was closed: its win counts for its course and difficulty, as one the menus started.

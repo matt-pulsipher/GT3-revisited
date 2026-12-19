@@ -80,7 +80,7 @@ void validate_checkpoint_envelope(const xs::Container& box) {
     for (const xs::ReadChunk& chunk : box.chunks) {
         const bool known = chunk.type == xs::tag("GTID") || chunk.type == xs::tag("GCTX") || chunk.type == xs::tag("GRCP") ||
                            chunk.type == xs::tag("GSNP") || chunk.type == xs::tag("GRTX") || chunk.type == xs::tag("GLCH") ||
-                           chunk.type == xs::tag("GPNT");
+                           chunk.type == xs::tag("GPNT") || chunk.type == xs::tag("GBRN") || chunk.type == xs::tag("GGHO");
         need(!chunk.mandatory || known, "unknown mandatory checkpoint chunk");
         if (known) need(chunk.version == 1, "unsupported checkpoint chunk schema");
     }

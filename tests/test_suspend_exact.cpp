@@ -889,6 +889,14 @@ TEST(suspend_exact_paint_chunk_optional_and_strict) {
     CHECK(ex::race_hash(*restored.race) == run.hash);
     CHECK(race::suspend::probe_checkpoint_bytes(with_paint).state == race::suspend::CheckpointFileState::StructurallyValid);
 
+    // The visit's best run and ghost (GBRN, GGHO): carried as they are, none without them.
+    CHECK(restored.best_run.empty() && restored.ghost.empty());
+    write_meta.best_run = Bytes(5000, 0x42), write_meta.ghost = run.record.serialize();
+    const Bytes with_ghost = race::suspend::write_checkpoint(*old.race, run.record, write_meta);
+    const race::suspend::RestoredCheckpoint ghosted = race::suspend::restore_checkpoint(with_ghost, env);
+    CHECK(ghosted.best_run == write_meta.best_run && ghosted.ghost == write_meta.ghost);
+    CHECK(race::suspend::probe_checkpoint_bytes(with_ghost).state == race::suspend::CheckpointFileState::StructurallyValid);
+
     // GPNT is presentation metadata only: identical post-checkpoint inputs keep the no-GPNT and GPNT
     // restorations bit-for-bit identical through both the hash and the stronger encoded-state image.
     bool forward_ok = true;

@@ -227,6 +227,8 @@ Bytes write_checkpoint(const ex::ExactRace& race, const ex::RaceRecord& record, 
         // checkpoint rather than silently resume it as a contextless arcade run.
         chunks.push_back({ex::suspend::tag("GLCH"),1,true,false,xs::encode_launch_metadata(*meta.launch)});
     }
+    if (!meta.best_run.empty()) chunks.push_back({ex::suspend::tag("GBRN"),1,false,true,meta.best_run});
+    if (!meta.ghost.empty()) chunks.push_back({ex::suspend::tag("GGHO"),1,false,true,meta.ghost});
     return ex::suspend::write_container(chunks, meta.compression_level, meta.compression_codec);
 }
 
@@ -239,7 +241,8 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
         const bool known = chunk.type == ex::suspend::tag("GTID") || chunk.type == ex::suspend::tag("GCTX") ||
                            chunk.type == ex::suspend::tag("GRCP") || chunk.type == ex::suspend::tag("GSNP") ||
                            chunk.type == ex::suspend::tag("GRTX") || chunk.type == ex::suspend::tag("GLCH") ||
-                           chunk.type == ex::suspend::tag("GPNT");
+                           chunk.type == ex::suspend::tag("GPNT") || chunk.type == ex::suspend::tag("GBRN") ||
+                           chunk.type == ex::suspend::tag("GGHO");
         if (chunk.mandatory) need(known, "unknown mandatory checkpoint chunk");
         if (known) need(chunk.version == 1, "unsupported checkpoint chunk schema");
     }
@@ -254,6 +257,8 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     out.context = xs::parse_context(gctx.payload);
     out.paint = parse_paint_chunk(box, out.context.car_count);
     if (const xs::ReadChunk* glch = box.find(xs::tag("GLCH"))) out.launch = xs::parse_launch_metadata(glch->payload);
+    if (const xs::ReadChunk* run = box.find(xs::tag("GBRN"))) out.best_run = run->payload;
+    if (const xs::ReadChunk* run = box.find(xs::tag("GGHO"))) out.ghost = run->payload;
     out.resume = xs::parse_resume_metadata(grtx.payload);
     out.record = ex::RaceRecord::parse(grcp.payload);
     out.snapshot = ex::parse_exact_snapshot(gsnp.payload);

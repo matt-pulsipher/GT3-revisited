@@ -450,6 +450,8 @@ Bytes encode_launch_metadata(const LaunchMetadata& v) {
     w.u64v(v.clock_bits), w.u64v(v.license_start_bits), w.u64v(v.flying_go_bits), w.u64v(v.trip_bits);
     w.u32v(v.top_speed_bits), w.u32v(v.hud_top_speed_bits);
     write_u32s(w, v.opponent_trips_m, kMaxLaunchRows);
+    w.u64v(v.best_run_time_bits), w.u64v(v.ghost_time_bits);
+    for (s32 ms : v.session_best_ms) w.u32v(u32(ms));
     w.u16v(0), w.u32v(0);
     return w.finish();
 }
@@ -523,6 +525,9 @@ LaunchMetadata parse_launch_metadata(ByteSpan bytes) {
     v.top_speed_bits = r.u32v(), v.hud_top_speed_bits = r.u32v();
     for (u32 bits : {v.top_speed_bits, v.hud_top_speed_bits}) need((bits >> 23 & 0xFF) != 0xFF, "GLCH run speed is not finite");
     v.opponent_trips_m = read_u32s(r, kMaxLaunchRows, "opponent trips");
+    v.best_run_time_bits = r.u64v(), v.ghost_time_bits = r.u64v();
+    for (u64 bits : {v.best_run_time_bits, v.ghost_time_bits}) need((bits >> 52 & 0x7FF) != 0x7FF, "GLCH run time is not finite");
+    for (s32& ms : v.session_best_ms) ms = s32(r.u32v()), need(ms >= -1, "GLCH session best is negative");
     need(r.u16v() == 0 && r.u32v() == 0, "GLCH reserved tail nonzero");
     r.require_done("GLCH");
     const bool gt = v.mode == "go_race" || v.mode == "go_free_run" || v.mode == "go_license";
