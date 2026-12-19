@@ -10,6 +10,7 @@
 #include "formats/text/charset.h"
 #include "vfs/vfs.h"
 
+#include <filesystem>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -87,7 +88,7 @@ std::vector<std::string> words(std::string_view s) {
 // A path in a definition file: relative to the mod folder (the parent of cars/ or
 // makers/), else to the file's own folder; absolute paths as they are.
 std::string mod_path(const std::string& def_file, const std::string& p) {
-    if (p.empty() || p[0] == '/') return p;
+    if (p.empty() || p[0] == '/' || std::filesystem::path(p).is_absolute()) return p; // (C:/... on Windows)
     std::string dir = def_file.substr(0, def_file.find_last_of('/') + 1);
     for (const char* sub : {"/cars/", "/makers/"}) {
         size_t n = std::strlen(sub);
