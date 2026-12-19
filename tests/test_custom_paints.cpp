@@ -445,7 +445,7 @@ TEST(livery_package_disc) {
     for (const race::LiveryTemplate::Picture& p : t->canvases) CHECK(write_host_file((dir / p.file).string(), encode_png(p.width, p.height, p.rgba)));
     race::CustomPaint lp;
     lp.name = "Pkg test", lp.author = "me", lp.model = "ni0137", lp.finish = 0, lp.colour = false, lp.id = "m/pkg";
-    lp.file = (dir / "livery.ini").string();
+    lp.file = (dir / "livery.ini").generic_string();
     lp.pictures = std::make_shared<texture_pack::Pack>();
     std::string err;
     CHECK(!game::build_livery_package(lp, vfs, &err) && err == "nothing painted"); // an untouched template: the disc's pixels
