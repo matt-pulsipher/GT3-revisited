@@ -52,6 +52,9 @@ public:
         size_t max_pending = 8192;          // joins (Lookup nonces) not yet expired, all sessions
         size_t max_pending_per_session = 16;
         double session_timeout_ms = 60000; // no keepalive from the host
+        // A session expired that way comes back, with its code, when its host's keepalive (its token) arrives within this
+        // long: a host that went quiet for a while (a network drop, its keepalives lost) still has players able to join.
+        double restore_ms = 1800000;
         double channel_timeout_ms = 60000; // no traffic
         double nonce_timeout_ms = 120000;  // a join that never bound its relay
         double rebind_after_ms = 10000;    // a bound address silent this long may be replaced (NAT rebinding)
@@ -264,6 +267,17 @@ private:
     std::function<std::string(const Address&)> country_;
     std::function<void(const Address&, ByteSpan)> send_hook_;
     std::map<std::string, Session> sessions_; // by code
+    // Sessions expired for want of keepalives, by code: what restores one (the session's token, which
+    // its host and the players who were in it know; its serial, which its open channels carry) and when it expired.
+    struct Dropped {
+        u64 token = 0, serial = 0;
+        std::vector<std::string> host_eps;
+        std::string game;
+        GameVersion version;
+        double at = 0;
+    };
+    std::map<std::string, Dropped> dropped_;
+    bool restore(const Address& from, const std::string& code, u64 token, double now);
     std::unordered_map<u64, std::string> by_token_;          // session token -> code
     std::unordered_map<std::string, size_t> sessions_per_ip_; // ip_key -> sessions
     std::map<u64, Nonce> nonces_;
