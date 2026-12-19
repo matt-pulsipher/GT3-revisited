@@ -13,13 +13,20 @@ TEST(video_settings_described_at_defaults) {
           "aspect 16:9, gamma 1.00, car_detail full, generate_mod_lods off, showroom_wheels on, sharp_menu_models on, car_reflections on, car_reflection_method auto, scenery_sort auto, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field high, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off, lighting_shading original, tire_spray original");
-    // A phone's or tablet's defaults: always full screen, 2x MSAA, dynamic resolution, GT3's own
+    // A phone's or tablet's defaults: always full screen, 60 fps, 2x MSAA, dynamic resolution, GT3's own
     // car models and wheels far off, no depth of field.
     CHECK(render::describe_video_settings(none, true) ==
-          "fullscreen on, vsync on, limit_60fps off, msaa 2, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution on, "
+          "fullscreen on, vsync on, limit_60fps on, msaa 2, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution on, "
           "aspect 16:9, gamma 1.00, car_detail high, generate_mod_lods off, showroom_wheels off, sharp_menu_models on, car_reflections on, car_reflection_method auto, scenery_sort auto, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field off, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off, lighting_shading original, tire_spray original");
+}
+
+TEST(video_settings_limit_60fps_default) {
+    const IniDocument none, off = IniDocument::parse("[video]\nlimit_60fps = off\n");
+    CHECK(render::limit_60fps_setting(none, true));
+    CHECK(!render::limit_60fps_setting(none, false));
+    CHECK(!render::limit_60fps_setting(off, true)); // the player's choice
 }
 
 TEST(video_settings_described_as_read) {

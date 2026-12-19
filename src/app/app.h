@@ -126,7 +126,8 @@ public:
     void log_display();
 
     // [video] limit_60fps = on: on high-refresh displays draw about 60 frames a second (the game
-    // runs at 60 Hz); steadier when the computer is busy. Off (default): every display refresh.
+    // runs at 60 Hz); steadier when the device is busy. The default on phones and tablets; off elsewhere: every display refresh.
+    // On Android it also picks the display mode asked for (platform/display_rate.h).
     bool limit_60fps() const;
     void set_limit_60fps(bool on);
     // [video] show_fps = on | off (default off): the frame rate in a corner of the screen, over
@@ -469,6 +470,7 @@ private:
     double frame_cap_ = 0; // set_frame_cap
     std::optional<platform::Aspect> aspect_override_; // set_aspect_override
     void apply_frame_limit();
+    void follow_refresh_rate();
     // [video] gamma, and its pass while it is not 1 (destroyed before gpu_).
     float gamma_ = 1.0f;
     std::unique_ptr<render::GammaPass> gamma_pass_;

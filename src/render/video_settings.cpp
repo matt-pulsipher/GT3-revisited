@@ -32,6 +32,10 @@ const char* scenery_sort_word(ScenerySort s) {
 
 bool scenery_sort_on(ScenerySort s, bool mobile) { return s == ScenerySort::Automatic ? mobile : s == ScenerySort::On; }
 
+bool limit_60fps_setting(const IniDocument& config, bool mobile) {
+    return to_lower(config.get("video", "limit_60fps").value_or(mobile ? "on" : "off")) == "on";
+}
+
 bool texture_compression_setting(const IniDocument& config) {
     return to_lower(config.get("video", "texture_compression").value_or("off")) == "on";
 }
@@ -50,7 +54,7 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     VideoSettings s;
     s.fullscreen = mobile || low("fullscreen", "off") == "on";
     s.vsync = raw("vsync", "1") != "0";
-    s.limit_60fps = low("limit_60fps", "off") == "on";
+    s.limit_60fps = limit_60fps_setting(config, mobile);
     s.msaa = number("msaa", platform::default_msaa(mobile));
     s.anisotropy = number("anisotropy", 4);
     s.texture_compression = texture_compression_setting(config);

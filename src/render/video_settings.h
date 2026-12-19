@@ -51,6 +51,9 @@ struct VideoSettings {
 
 VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile);
 
+// [video] limit_60fps: on by default on phones and tablets (the game runs at 60 Hz).
+bool limit_60fps_setting(const IniDocument& config, bool mobile);
+
 // [video] car_detail as the game reads it: the value, else the earlier key full_car_detail (on: full, off: original), else
 // default_car_detail.
 CarDetail car_detail_setting(const IniDocument& config, bool mobile);

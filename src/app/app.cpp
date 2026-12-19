@@ -26,6 +26,7 @@
 #include "game/gt_save.h"
 #include "game/save_folder.h"
 #include "menu/flow/game_hooks.h"
+#include "platform/display_rate.h"
 #include "platform/document_tree.h"
 #include "platform/file_window.h"
 #include "platform/aspect.h"
@@ -369,6 +370,7 @@ bool App::init(int argc, char** argv) {
     }
     layout_ui(false);
     LOG_INFO("Renderer: %s", SDL_GetRendererName(renderer_));
+    platform::prefer_refresh_rate(limit_60fps());
     if (limit_60fps()) apply_frame_limit();
     if (windowless_) apply_pace(args);
     ui_ = std::make_unique<Ui>(renderer_);
@@ -733,16 +735,31 @@ void App::apply_frame_limit() {
                   interval == 1 ? "refresh" : (std::to_string(interval) + " refreshes").c_str());
 }
 
+// Another display, or the display's mode changed (a phone's after prefer_refresh_rate): the limit and what counts as a slow
+// frame go by the new refresh rate. The dynamic resolution and car detail keep what they have found.
+void App::follow_refresh_rate() {
+#if GT3R_XR
+    if (xr_) return; // the headset's refresh rate
+#endif
+    if (windowless_ || !window_) return;
+    if (limit_60fps() || frame_cap_ > 0) apply_frame_limit();
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
+    const float hz = mode ? mode->refresh_rate : 0;
+    detail_.set_refresh(hz);
+    dyn_.set_refresh(hz);
+}
+
 double App::frame_rate_cap() const {
     if (frame_cap_ <= 0) return 0;
     return frame_limit_rate_ > 0 ? frame_limit_rate_ : frame_cap_;
 }
 
-bool App::limit_60fps() const { return to_lower(config_.get("video", "limit_60fps").value_or("off")) == "on"; }
+bool App::limit_60fps() const { return render::limit_60fps_setting(config_, platform::is_mobile()); }
 
 void App::set_limit_60fps(bool on) {
     config_.set("video", "limit_60fps", on ? "on" : "off");
     save_config();
+    platform::prefer_refresh_rate(on);
     apply_frame_limit();
 }
 
@@ -1417,7 +1434,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
         }
         log_display(); // (the window's new size)
     }
-    if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && limit_60fps()) apply_frame_limit(); // another refresh rate
+    if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) follow_refresh_rate();
     // Songs copied in while the game was away (the Files app on phones), and music access
     // allowed or taken back in Android's settings meanwhile.
     if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
