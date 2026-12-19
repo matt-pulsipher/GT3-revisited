@@ -47,8 +47,11 @@ bool GtModeSession::load(std::string* error) {
 
 GtModeSession* gt_mode_session() { return S(); }
 
+void retain_gt_mode_session_once() { menu_state().keep_session_once = menu_state().session != nullptr; }
+
 bool gt_menu::start_session(const GtData::Reader& read, std::string* data_error, bool* loaded) {
     MenuState& ms = menu_state();
+    if (ms.session && std::exchange(ms.keep_session_once, false)) return true;
     if (!ms.data) {
         auto d = std::make_shared<GtData>();
         if (!d->load(read)) {

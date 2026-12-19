@@ -324,4 +324,25 @@ void copy_changed(Car& dst, const Car& before, const Car& after, u32 lo = 0, u32
 // kCarSize entries: 1 where a field of the table covers the record byte.
 const std::vector<u8>& covered_bytes();
 
+
+// The persistent-schema view of the same table: stable ordinal, logical scalar type and exact width. This is transport
+// metadata only; it is generated mechanically from `fields` and never copies host object bytes or member offsets.
+enum class CarScalarType : u8 { F = 1, U8, S8, U16, S16, U32, S32 };
+struct CarFieldSchema {
+    u16 ordinal = 0;
+    const char* name = nullptr;
+    u32 index = 0;
+    u32 record_offset = 0;
+    u8 width = 0;
+    CarScalarType type = CarScalarType::F;
+};
+const std::vector<CarFieldSchema>& car_field_schema();
+// Exact value bits, zero-extended to u64. Narrow signed fields are therefore their low-width two's-complement bits, not
+// implementation-byte images. Both return false for an unknown ordinal.
+bool car_field_read(const Car& c, u16 ordinal, u64* bits);
+bool car_field_write(Car& c, u16 ordinal, u64 bits);
+// Deterministic FNV digest over ordinal/name/index/original offset/width/type. Tests pin it so schema changes are
+// deliberate version decisions rather than silent format drift.
+u64 car_field_schema_digest();
+
 } // namespace gt3r::sim::exact

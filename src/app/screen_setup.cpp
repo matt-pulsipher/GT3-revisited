@@ -6,8 +6,13 @@
 #include "app/app.h"
 #include "app/screen_registry.h"
 #include "app/updates.h"
+#include "app/suspend_ux.h"
 
 #include "base/file.h"
+#include "base/log.h"
+#include "game/gt_save.h"
+#include "menu/flow/game_hooks.h"
+#include "menu/flow/menu_set.h"
 #include "gt3r_version.h"
 #include "platform/recent_discs.h"
 
@@ -340,6 +345,7 @@ public:
     }
 
     void update(App& app, double) override {
+        if (!developer_) refresh_suspended(app);
         const MenuInput& m = app.menu();
         const int n = count();
         const bool badge = !developer_ && !updates().badge_text().empty();
@@ -373,6 +379,7 @@ public:
         const Item& it = items_[size_t(sel_)];
         switch (it.kind) {
         case Item::Screen: app.push(it.entry->factory()); break;
+        case Item::Suspended: app.push(make_suspended_screen()); break;
         case Item::Disc: app.push(make_settings_screen(kSettingsTabDisc)); break;
         case Item::Developer: app.push(make_developer_screen()); break;
         case Item::Back: app.pop(); break;
@@ -423,7 +430,7 @@ public:
             const bool s = i == sel_ && !badge_focus_, pressed = i == pressed_ && gesture_.active();
             const Item& it = items_[size_t(i)];
             const bool primary = it.entry && std::string_view(it.entry->id) == "boot";
-            const char* title = it.title;
+            const char* title = it.title.c_str();
             ui.fill_round(r.x, r.y, r.w, r.h, touch ? 5.0f : 3.0f,
                           pressed ? Color{62, 70, 100} : s ? colors::kHighlight : Color{24, 26, 34});
             if (s) ui.fill_round(r.x, r.y + 3, 3, r.h - 6, 1.5f, colors::kAccent);
@@ -464,9 +471,9 @@ private:
     UiRect badge_; // the update badge (last frame's)
     bool badge_pressed_ = false, badge_focus_ = false;
     struct Item {
-        const char* title;
-        const char* help;
-        enum Kind { Screen, Disc, Developer, Back, Quit } kind;
+        std::string title;
+        std::string help;
+        enum Kind { Screen, Disc, Developer, Back, Quit, Suspended } kind;
         const ScreenEntry* entry = nullptr;
     };
 
@@ -477,6 +484,26 @@ private:
             if (cells_[i].contains(x, y)) return int(i);
         return -1;
     }
+
+    // "Resume race" is the first item while there is one.
+    void refresh_suspended(App& app) {
+        if (--look_ > 0) return;
+        look_ = 30;
+        const race::suspend::SuspendSaves saves(game::user_data_dir(), app.vfs()->disc_key());
+        std::string stamp = saves.stamp();
+        if (stamp == suspended_stamp_) return;
+        suspended_stamp_ = std::move(stamp);
+        const bool had = std::erase_if(items_, [](const Item& it) { return it.kind == Item::Suspended; }) > 0;
+        const std::vector<race::suspend::SuspendedRun> runs = saves.runs();
+        if (!runs.empty()) {
+            const suspend_ux::RunText text = suspend_ux::run_text(runs.front());
+            items_.insert(items_.begin(), {"Resume race", "Resume or delete it. " + text.title + ", " + text.car, Item::Suspended});
+        }
+        if (had != !runs.empty()) sel_ = runs.empty() ? std::max(0, sel_ - 1) : sel_ ? sel_ + 1 : 0;
+        sel_ = std::clamp(sel_, 0, count() - 1);
+    }
+    std::string suspended_stamp_;
+    int look_ = 0; // updates until the files are looked at again
 
     bool developer_;
     std::vector<Item> items_;

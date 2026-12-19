@@ -135,4 +135,98 @@ const std::vector<u8>& covered_bytes() {
     return mask;
 }
 
+
+namespace {
+
+template <typename T>
+CarScalarType scalar_type() {
+    if constexpr (std::is_same_v<T, ee::F>) return CarScalarType::F;
+    else if constexpr (std::is_same_v<T, u8>) return CarScalarType::U8;
+    else if constexpr (std::is_same_v<T, s8>) return CarScalarType::S8;
+    else if constexpr (std::is_same_v<T, u16>) return CarScalarType::U16;
+    else if constexpr (std::is_same_v<T, s16>) return CarScalarType::S16;
+    else if constexpr (std::is_same_v<T, u32>) return CarScalarType::U32;
+    else if constexpr (std::is_same_v<T, s32>) return CarScalarType::S32;
+    else static_assert(!sizeof(T*), "unsupported exact-car persistent scalar");
+}
+
+template <typename T>
+u64 scalar_bits(const T& v) {
+    if constexpr (std::is_same_v<T, ee::F>) return v.bits;
+    else {
+        using U = std::make_unsigned_t<T>;
+        return u64(U(v));
+    }
+}
+
+template <typename T>
+void assign_scalar(T& out, u64 bits) {
+    if constexpr (std::is_same_v<T, ee::F>) out.bits = u32(bits);
+    else {
+        using U = std::make_unsigned_t<T>;
+        out = T(U(bits));
+    }
+}
+
+} // namespace
+
+const std::vector<CarFieldSchema>& car_field_schema() {
+    static const std::vector<CarFieldSchema> schema = [] {
+        std::vector<CarFieldSchema> out;
+        Car c;
+        fields(c, [&](const char* name, u32 index, u32 offset, auto& member) {
+            using T = std::remove_reference_t<decltype(member)>;
+            CarFieldSchema x;
+            x.ordinal = u16(out.size());
+            x.name = name;
+            x.index = index;
+            x.record_offset = offset;
+            x.width = u8(sizeof(T));
+            x.type = scalar_type<T>();
+            out.push_back(x);
+        });
+        return out;
+    }();
+    return schema;
+}
+
+bool car_field_read(const Car& c, u16 ordinal, u64* bits) {
+    bool found = false;
+    u16 n = 0;
+    fields(const_cast<Car&>(c), [&](const char*, u32, u32, auto& member) {
+        if (n++ == ordinal) {
+            if (bits) *bits = scalar_bits(member);
+            found = true;
+        }
+    });
+    return found;
+}
+
+bool car_field_write(Car& c, u16 ordinal, u64 bits) {
+    bool found = false;
+    u16 n = 0;
+    fields(c, [&](const char*, u32, u32, auto& member) {
+        if (n++ == ordinal) {
+            assign_scalar(member, bits);
+            found = true;
+        }
+    });
+    return found;
+}
+
+u64 car_field_schema_digest() {
+    u64 h = 1469598103934665603ull;
+    auto mix = [&](u64 v) { h = (h ^ v) * 1099511628211ull; };
+    for (const CarFieldSchema& x : car_field_schema()) {
+        mix(x.ordinal);
+        for (const char* p = x.name; *p; ++p) mix(u8(*p));
+        mix(0);
+        mix(x.index);
+        mix(x.record_offset);
+        mix(x.width);
+        mix(u64(x.type));
+    }
+    return h;
+}
+
 } // namespace gt3r::sim::exact

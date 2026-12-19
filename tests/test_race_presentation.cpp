@@ -1298,6 +1298,23 @@ TEST(race_pause_exit_question) {
     press(m, MenuKey::Confirm);
     press(m, MenuKey::Left); // OK
     CHECK(m.cursor() == 0 && press(m, MenuKey::Confirm) == PauseMenu::Result::Exit);
+    // Ours: a race that can be suspended has SUSPEND & EXIT, EXIT and CANCEL; CANCEL and EXIT are where CANCEL and OK were
+    // from the cursor.
+    m.open(PauseMenu::Kind::Race);
+    m.set_suspend_offered(true);
+    m.tick(0);
+    press(m, MenuKey::Right);
+    press(m, MenuKey::Confirm);
+    CHECK(m.confirming() && m.cursor() == 2); // on CANCEL
+    press(m, MenuKey::Left);
+    press(m, MenuKey::Left);
+    CHECK(m.cursor() == 0 && press(m, MenuKey::Confirm) == PauseMenu::Result::Suspend);
+    CHECK(m.confirming()); // (the race may stay: another one is suspended, or it cannot be saved)
+    press(m, MenuKey::Right);
+    CHECK(m.cursor() == 1 && press(m, MenuKey::Confirm) == PauseMenu::Result::Exit);
+    press(m, MenuKey::Cancel);
+    CHECK(!m.confirming() && m.cursor() == 0);
+    m.set_suspend_offered(false);
     // Triangle / Square in the button row: CONTINUE.
     m.open(PauseMenu::Kind::Retry);
     m.tick(0);
