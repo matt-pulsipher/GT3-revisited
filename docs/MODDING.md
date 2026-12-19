@@ -1168,10 +1168,10 @@ points keep their numbers. A course of your own drivable layout, on another cour
    out for you.
 6. **Scenery.** The road layer is what the cars drive on; what you see is the `scenery` layer.
    Model it as meshes of your own under a new empty named `scenery` (the road's surface where
-   the road is, walls, the ground around), colored by material color or vertex color; delete
+   the road is, walls, the ground around), with pictures of your own, material colors or vertex colors (below); delete
    the exported `scenery` layer (its root empty and all under it; a second object named `scenery.001` is found
    too). Objects may be moved, turned and scaled: they are drawn where they stand. Materials with Backface Culling off (Blender's default) show
-   both faces. Textures are not read yet: a model of your own is drawn flat-colored. Keep the
+   both faces. Keep the
    drawn road on the road layer's faces (copy those faces into the scenery), or the cars float
    above it or sink into it.
 7. **The rest from a recipe.** Export the file as `.glb` (with the settings of "Exporting models" above,
@@ -1190,12 +1190,30 @@ points keep their numbers. A course of your own drivable layout, on another cour
 
 A scenery of your own is drawn whole: the base course's visibility lists (which name its own
 scenery's pieces) and its lamp glows are left out with it. Its draw settings come from the
-scenery it replaces, so it is read through a recipe, on a base whose scenery has a flat-colored
-draw (Trial Mountain has; the Route 5 courses do not: the recipe then says so). Without a
+scenery it replaces, so it is read through a recipe. Without a
 `scenery` part, the base's scenery stays and the race draws its road, not yours. The sector
 split points move with your lap's length (each at the same share of the lap); the course map,
 the replay cameras and the AI drivers' settings stay the base's ([formats/course.md](formats/course.md)
 "Layout rules"). The cars' reflections still show the base's reflection scenery.
+
+**Textures of your own scenery.** A material's Base Color can be a picture (an Image Texture
+node), tinted by the vertex color. It is drawn as painted, without lights or shadows: paint the
+shading into the picture or the vertex colors.
+
+- **Tiling** a small picture over a big face: UVs past the picture's edge repeat it, or a Mapping
+  node before the Image Texture scales, moves and turns it. Extension "Extend" stops it repeating.
+- **Holes** (trees, fences): a picture with transparency whose alpha goes through a Math node
+  "Greater Than" 0.5 into the material's Alpha. They are cut out cleanly, whatever is behind.
+- **See-through** (glass): the picture's alpha straight into Alpha. These faces are drawn after
+  everything solid.
+- **Sizes**: width and height that are powers of two (256, 512, 1024) are kept as they are; others
+  are scaled down to one, and 1024 is the most a side. Each picture is stored in the game's own
+  format with up to 256 colors. A picture may be used by any number of materials.
+- **PNG only**: in the export settings set Material > Images to **PNG**. "Automatic" keeps a JPEG
+  as a JPEG, and the recipe then says which picture it was.
+
+Faces copied from the exported scenery keep their pictures. Reflections and the road's sheen are
+not drawn on a scenery of your own.
 
 ## Adding events
 

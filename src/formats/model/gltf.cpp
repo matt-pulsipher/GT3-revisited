@@ -1085,7 +1085,8 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     auto finish = [&](const Value& mat, scene::Primitive& p, scene::Mesh& mesh, bool want_surfaces) {
         const Value& pbr = mat["pbrMetallicRoughness"];
         const u32 first_index = p.first_index, index_count = p.index_count;
-        if (!read_state(mat, p)) { // a material without the exported state: glTF's own fields
+        float texel_scale = 1;
+        if (!read_state(mat, p, &texel_scale)) { // a material without the exported state: glTF's own fields
             const std::string mode = mat["alphaMode"].string();
             if (mode == "BLEND") p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite;
             if (mode == "MASK") p.flags |= scene::kAlphaTest, p.alpha_ref = float(mat["alphaCutoff"].number(0.5));
@@ -1100,6 +1101,11 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                 p.recipe = it->second;
             }
         p.texture = pbr["baseColorTexture"].is_object() ? texture_index(pbr["baseColorTexture"]["index"].integer()) : -1;
+        // An exported material moved under a root of one's own: its picture is the copy written as seen, and a 3D program
+        // keeps no note of that on the picture. Taken as seen, its vertex colors count as they show.
+        if (texel_scale != 1 && p.texture >= 0 && image_texture.empty() &&
+            !tlist[size_t(pbr["baseColorTexture"]["index"].integer())]["extras"]["gt3r"].has("texelScale"))
+            p.flags &= ~u32(scene::kVertexColor2x);
         mesh.primitives.push_back(p);
         if (want_surfaces) {
             GlbSurface sf;

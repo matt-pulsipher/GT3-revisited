@@ -156,6 +156,8 @@ TEST(course_scenery_textures) {
     g.quad(5, textured(t_wide));
     g.quad(6, textured(t_holes)); // (opaque: no holes)
     g.quad(7, textured(t_small, "", ",\"extensions\":{\"KHR_texture_transform\":{\"scale\":[4,2],\"offset\":[0.5,0.25],\"rotation\":1.5707963}}"));
+    // A material of the exported scenery, its picture the copy written as seen: not brightened twice.
+    g.quad(8, textured(t_small, ",\"extras\":{\"gt3r\":{\"flags\":[\"vertexColor2x\"],\"texelScale\":1.9921875}}"));
     const Bytes file = g.file();
     for (const bool like_textured : {false, true}) {
         std::array<scene::Model, kSlotCount> models;
@@ -192,6 +194,8 @@ TEST(course_scenery_textures) {
             const float u0 = -v.pos[0], v0 = -v.pos[2]; // (the quad's own UVs: its corners)
             CHECK(std::fabs(v.uv[0] - (2 * v0 + 0.5f)) < 1e-5f && std::fabs(v.uv[1] - (-4 * u0 + 0.25f)) < 1e-5f);
         }
+        p = primitive_at(m, 8, &mesh);
+        CHECK(p && !(flags(p) & scene::kVertexColor2x) && worst(small, texture(p)) == 0 && mesh->vertices[mesh->indices[p->first_index]].color == 0xFFFFFFFF);
         // The see-through quad last; every set within the GS's addresses; the wide picture kept for a texture pack.
         CHECK(!m.meshes.empty() && !m.meshes.back().primitives.empty() && (m.meshes.back().primitives[0].flags & scene::kAlphaBlend));
         std::array<const scene::Model*, kSlotCount> sources{};

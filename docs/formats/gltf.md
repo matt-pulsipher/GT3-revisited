@@ -200,16 +200,30 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
   (`GlbOptions::layer` picks another); load_glb_model reads one layer back exactly.
 - **A model of your own**: a layer whose root carries no native data (made in a 3D program,
   not exported) is made into a model block as a whole (`course::plain_source`): a node per mesh
-  in the file's order, each primitive drawn pre-lit and untextured in its vertices' colors
-  (COLOR_0 times the material's base color), both faces when the material is double-sided.
-  The draw's packet settings and the block's material records are those of a pre-lit
-  untextured draw of the course it goes on (a recipe's scenery so far; Trial Mountain has 35
-  such draws, Route 5 none), so such a layer is read in a course recipe only. The sections that
+  in the file's order, then one more per mesh with blended faces (so they are drawn after
+  everything solid). Each primitive is drawn pre-lit: its base color picture times its vertices'
+  colors, or the colors alone (COLOR_0 times the base color, glTF's linear values sRGB-encoded);
+  both faces when the material is double-sided; OPAQUE without its alpha, MASK cut out at
+  `alphaCutoff` (the GS's test: alpha > cutoff x 128 - 1), BLEND without depth writes. The
+  picture's `texCoord` and `KHR_texture_transform` are worked into the vertices' texture
+  coordinates. Passes copied from an exported model that work over its other draws (environment,
+  sheen, masks) are left out.
+  - **Textures**: T8 (T4 with 16 colors or fewer) with a CT32 palette made from the picture, no
+    mipmaps, bilinear, as the disc's scenery textures mostly are; each side the power of two at or
+    below the picture's, at most 1024; REGION_CLAMP where the sampler clamps. They are put into
+    sets no larger in GS memory than the base scenery's largest; a picture that is larger has a set
+    of its own, which a PS2 may not load (1024 x 1024 takes 4,096 blocks; the disc's largest set
+    takes 1,217). A JPEG is refused, naming it.
+  - The packet settings and the block's material records are those of a pre-lit draw of the course
+    it goes on. Textured and untextured draws differ in the GIF tag's PRIM.TME, the chunk flag
+    0x100 (the colors' scale) and the packet's texture number, blended ones in PRIM.ABE, so any
+    course with a pre-lit draw serves.
+
+  As the settings come from the course it goes on, such a layer is read in a course recipe only. The sections that
   name the replaced model's nodes are left out: for `scenery` the visibility lists (slots 2, 3,
   4, 7) and the lamp glows (29); for `scenery2` slot 6; for `road_reflection` 10; for
   `road_reflection_mask` 14. Without its lists the race draws a model whole (every node, in
-  order), as it does on a course file without them. Textures of a model of your own are not read
-  yet.
+  order), as it does on a course file without them.
 
 - A layer's **moving parts** and **color animations** (below) are under its root as well: the
   nodes "moving parts" and "color animations".
