@@ -35,6 +35,9 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
    `gt3r-macos-arm64.zip`, `gt3r-linux-x86_64.tar.gz`, `gt3r-x86_64.AppImage`, `gt3r-linux-arm64-vr.AppImage`, `gt3r-android.apk`,
    `gt3r-quest.apk`; no APKs without the Android key), check the notes (GitHub's generated ones,
    with a warning in the run, when RELEASE_NOTES.md has no section for the version), check that the draft's tag is `vx.y.z`, publish.
+   `.github/workflows/discord.yml` then posts the release on the project's Discord, with the notes'
+   opening paragraphs (secret `DISCORD_WEBHOOK_URL`). **Actions → discord → Run workflow** previews
+   a published release's message without posting it.
 8. **Announce on the relay.** Online play between versions is only safe when nothing
    that both games compute changed (race rules, physics, net messages): when in doubt,
    min_online = latest, as below.
