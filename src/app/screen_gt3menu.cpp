@@ -24,6 +24,9 @@
 //   GT3R_GT3MENU_OPEN=gt_mode:cd/cd_usa_ford   open a page directly
 
 #include "game/gt_mode_menu.h"
+#include "game/gt_save.h"
+#include "app/screen_gt3menu.h"
+#include "app/suspend_resume.h"
 #include "game/replay_theater.h"
 #include "app/app.h"
 #include "app/presence.h"
@@ -32,6 +35,8 @@
 #include "app/screen_movies.h"
 #include "app/screen_registry.h"
 #include "base/log.h"
+#include "race/suspend_gt_mode.h"
+#include "race/suspend_saves.h"
 #include "race/course_ahead.h"
 #include "menu/flow/game_flow.h"
 #include "menu/flow/gt_mode_hooks.h"
@@ -46,8 +51,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -111,7 +118,8 @@ class Gt3MenuScreen : public Screen {
 public:
     // `language_page`: PAL's first start, the language page (menu/language.mbl); the choice
     // goes to the config and the game starts (opening movie, title menu).
-    explicit Gt3MenuScreen(bool language_page = false) : language_page_(language_page) {}
+    explicit Gt3MenuScreen(bool language_page = false, std::optional<GameRequest> arm = std::nullopt)
+        : language_page_(language_page), arm_(std::move(arm)) {}
 
     ~Gt3MenuScreen() override {
         movie_.stop();
@@ -125,6 +133,7 @@ public:
     // touch controls into left-button events). A press and release close
     // together is a tap; update() hands it to the menu.
     void on_event(App&, const SDL_Event& e) override {
+        if (prompt_.is_open()) return prompt_.event(e);
         // A pointer that hovers (a mouse or a VR controller, not a finger: SDL marks the mouse
         // events it makes from touches) focuses what it is over; update() hands it to the menu.
         if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which != SDL_TOUCH_MOUSEID && !e.motion.state)
@@ -199,6 +208,10 @@ public:
             back_click_ = false;
             return;
         }
+        if (prompt_.is_open()) {
+            answer_prompt(app, prompt_.update(app));
+            return;
+        }
         if (hover_) {
             if (float mx, my; ui_to_menu(app.ui(), *hover_, mx, my)) flow_->hover(mx, my);
             hover_.reset();
@@ -217,6 +230,12 @@ public:
             if (title && gt3r_button.contains(p.x, p.y)) {
                 taps_.clear();
                 app.pop();
+                return;
+            }
+            if (title && resume_button_.contains(p.x, p.y)) { // our main menu's Resume race page
+                taps_.clear();
+                app.pop();
+                app.push(make_suspended_screen());
                 return;
             }
             if (float mx, my; ui_to_menu(app.ui(), p, mx, my)) flow_->tap(mx, my);
@@ -269,8 +288,9 @@ public:
         const SDL_FRect dst{pic.x, pic.y, pic.w, pic.h};
         if (frame_) SDL_RenderTexture(app.renderer(), canvas_.shown(frame_), nullptr, &dst);
         // Our main menu (settings, mods, online, ...), in the bar beside the title menu.
-        gt3r_button_ = {};
+        gt3r_button_ = resume_button_ = {};
         if (on_title()) {
+            refresh_resume_hint(app);
             const UiRect b = gt3r_button_ = gt3r_menu_button(app);
             auto draw = [&](float dx, float dy) {
                 const UiRect d{b.x + dx, b.y + dy, b.w, b.h};
@@ -279,8 +299,21 @@ public:
                     ui.text_center_in(d.x, d.w, d.bottom() + 4, "SELECT", colors::kDim);
             };
             // Left of the game area (4:3 on a wider window): drawn across the whole window.
-            if (b.x < 0) app.touch().draw_whole_window(ui, draw);
-            else draw(0, 0);
+            const auto draw_beside = [&](const std::function<void(float, float)>& fn) {
+                if (b.x < 0) app.touch().draw_whole_window(ui, fn);
+                else fn(0, 0);
+            };
+            draw_beside(draw);
+            // A suspended race: a button on touch screens, else a line that names the pad's button. Both take a click.
+            if (resume_hint_ && ui.touch()) {
+                const UiRect r = resume_button_ = {b.x, b.y - b.h - 6, b.w, b.h};
+                draw_beside([&](float dx, float dy) {
+                    ui.button({r.x + dx, r.y + dy, r.w, r.h}, "Resume race", false, press_ && r.contains(press_->x, press_->y));
+                });
+            } else if (resume_hint_) {
+                const UiRect r = resume_button_ = {b.x < 0 ? 8 : b.x, std::max(8.0f, b.y - 16.0f), b.w, 12};
+                ui.text(r.x, r.y, "Resume race: {Select}", colors::kDim);
+            }
         }
         // Developer overlay (language, page name, flow log lines): `[gt3menu] debug = on`
         // (or GT3R_GT3MENU_DEBUG=1).
@@ -298,9 +331,10 @@ public:
         if (debug)
             for (auto it = messages_.rbegin(); it != messages_.rend() && y > ui.height() - 60; ++it, y -= 10)
                 ui.text(dst.x + 4, y, it->text, colors::kAccent);
+        prompt_.render(ui);
     }
 
-    bool update_prompts() const override { return on_title(); } // the update dialog, on the title page only
+    bool update_prompts() const override { return on_title() && !prompt_.is_open(); } // the update dialog, on the title page only
 
 private:
     // The "GT3R menu" button, in the left bar beside the 4:3 picture (UI units): the game
@@ -325,7 +359,59 @@ private:
     }
 
     // The title's GT3R menu button (the game's own items take A as Cross after a hover).
-    bool clickable(float x, float y) const override { return on_title() && gt3r_button_.contains(x, y); }
+    bool clickable(float x, float y) const override {
+        return prompt_.is_open() ? prompt_.clickable(x, y) : on_title() && (gt3r_button_.contains(x, y) || resume_button_.contains(x, y));
+    }
+
+    // Ours: a suspended race of the saved game cannot be resumed once the game has moved on (race/suspend_gt_mode.h), so the
+    // menus ask before that: as GT Mode is opened, and as an arcade race starts in the garage car of the suspended race. Asked
+    // once for a race while the menus are open. The arcade otherwise leaves it alone, and nothing is asked.
+    bool ask_about_suspended(App& app, const GameRequest* race) {
+        if (!app.vfs() || (race && race->mode.rfind("go_", 0) == 0)) return false; // (GT Mode's: asked on its way in)
+        for (race::suspend::SuspendedRun& run : suspend_ux::suspend_saves(app).runs()) {
+            const race::suspend::xs::LaunchMetadata& launch = *run.probe.launch;
+            if (!launch.base_save_existed || asked_.count(run.probe.resume->run_id)) continue;
+            if (race && !race::suspend::moves_career_on(launch, *race)) continue;
+            if (!suspend_ux::resumable(app, run)) continue;
+            held_start_.reset();
+            if (race) held_start_ = *race;
+            prompt_.open(std::move(run), race ? "Start new race" : "Open GT Mode",
+                         race ? "The new race uses the same car. Once it ends, the suspended race can no longer be resumed."
+                              : "If you race, shop or change a car in GT Mode, the suspended race can no longer be resumed.");
+            return true;
+        }
+        return false;
+    }
+
+    void answer_prompt(App& app, SuspendPrompt::Choice c) {
+        if (c == SuspendPrompt::Choice::None) return;
+        held_over_ = MenuKeys(~0); // (the keys still held then)
+        acc_ = 0;
+        if (c == SuspendPrompt::Choice::Resume) {
+            const std::string why = suspend_ux::resume_run(app, prompt_.run(), [this](const GameRequest& r) {
+                GameRequest armed = r;
+                game::restore_suspended_race_request(armed);
+                flow_->arm_suspended_game(armed);
+                in_game_ = true;
+            });
+            if (!why.empty()) return prompt_.set_message(why);
+            prompt_.close(), held_start_.reset(), transition_.stop();
+            return;
+        }
+        const u64 run_id = prompt_.run().probe.resume->run_id;
+        prompt_.close();
+        const std::optional<GameRequest> start = std::exchange(held_start_, std::nullopt);
+        if (c == SuspendPrompt::Choice::GoOn) {
+            asked_.insert(run_id);
+            if (start) start_game(app, *start);
+            else flow_->enter_gt_mode();
+        } else if (start) {
+            flow_->game_finished(); // the arcade's menus again, nothing started
+        }
+    }
+    SuspendPrompt prompt_;
+    std::optional<GameRequest> held_start_; // the arcade race the prompt holds
+    std::set<u64> asked_;                   // the runs the player went on without
 
     // The Discord status (app/presence.h): which part of the game's menus is open.
     bool presence(App&, PresenceText& t) override {
@@ -347,6 +433,20 @@ private:
         else t.details = "In the menus";
         return true;
     }
+
+    // The title's note that a race is suspended. Looked for once a second, and the files are only read when they changed.
+    void refresh_resume_hint(App& app) {
+        if (--hint_cooldown_ > 0) return;
+        hint_cooldown_ = 60;
+        const race::suspend::SuspendSaves saves(game::user_data_dir(), app.vfs()->disc_key());
+        std::string stamp = saves.stamp();
+        if (stamp == hint_stamp_) return;
+        hint_stamp_ = std::move(stamp);
+        resume_hint_ = !saves.runs().empty();
+    }
+    bool resume_hint_ = false;
+    std::string hint_stamp_;
+    int hint_cooldown_ = 0;
 
     std::string menu_music_; // the menu's current BGM sequence ("" = none)
     struct Message {
@@ -431,6 +531,11 @@ private:
             install_save_dialogs(app);                                // the save page's file dialogs
             if (language_page_) flow_->start("language", app.vfs()->region().language_page());
             else flow_->start();
+            if (arm_) {
+                game::restore_suspended_race_request(*arm_);
+                flow_->arm_suspended_game(*arm_);
+                in_game_ = true;
+            }
         } catch (const std::exception& e) {
             error_ = e.what();
             LOG_WARN("gt3menu: %s", e.what());
@@ -545,7 +650,8 @@ private:
             else if (p->track < 0) app.audio().bgm().stop(app.audio());
             else app.audio().bgm().play_if_different(app.audio(), *app.vfs(), bgm::kRace, p->track | bgm::kIntro, true, 1.0f);
         }
-        if (auto r = flow_->take_request()) start_game(app, *r);
+        if (auto r = flow_->take_request(); r && !(r->kind == GameRequest::Kind::StartRace && ask_about_suspended(app, &*r)))
+            start_game(app, *r);
         const bool controllers = flow_->take_controller_settings(), expert = !controllers && flow_->take_expert_settings();
         if (controllers || expert) {
             // Our settings over the menus (Key Configuration's Controller Settings, GT Mode's Expert panel): the
@@ -567,6 +673,7 @@ private:
         sounds_.set_enabled(se);
     }
     void connect_options(App& app) {
+        flow_->hold_gt_mode = [this, &app] { return ask_about_suspended(app, nullptr); };
         flow_->set_music_library(&app.music_library());
         flow_->set_options(&app.config(), [this, &app] {
             app.save_config();
@@ -758,12 +865,17 @@ private:
     std::string lang_ = "US";
     std::vector<std::string> languages_;
     bool language_page_ = false;
-    UiRect gt3r_button_; // as last drawn (none off the title)
+    std::optional<GameRequest> arm_;
+    UiRect gt3r_button_, resume_button_; // as last drawn (none off the title)
     std::string error_;
     bool init_tried_ = false;
 };
 
 } // namespace
+
+std::unique_ptr<Screen> make_suspended_gt3menu_screen(const menu::flow::GameRequest& request) {
+    return std::make_unique<Gt3MenuScreen>(false, request);
+}
 
 GT3R_REGISTER_SCREEN(gt3menu, "gt3menu", "Game menus (interactive)",
                      "Navigate GT3's own menus: title, arcade, GT mode and options.", 15,

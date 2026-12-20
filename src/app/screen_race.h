@@ -16,8 +16,15 @@ class Screen;
 namespace menu::flow {
 struct GameRequest;
 }
+namespace race::suspend {
+struct RestoredCheckpoint;
+}
 
 std::unique_ptr<Screen> make_menu_race_screen(const menu::flow::GameRequest& request);
+// A validated cold suspend resume. The request is derived from the checkpoint and supplies only ordinary screen
+// presentation facts; the validated exact race remains canonical.
+std::unique_ptr<Screen> make_suspended_race_screen(const menu::flow::GameRequest& request,
+                                                   race::suspend::RestoredCheckpoint restored);
 // Deterministic benchmark replay: the real race/render path, driven by the session.
 std::unique_ptr<Screen> make_benchmark_race_screen(const menu::flow::GameRequest& request, BenchmarkSession* benchmark);
 

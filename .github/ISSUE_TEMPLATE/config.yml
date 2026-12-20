@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: GT Revisited Discord
+    url: https://discord.gg/BaxPA5DRA7
+    about: The official Discord for GT3 Revisited and GT4 Revisited. Chat, get help and find people to race.
   - name: Questions and help
     url: https://github.com/matt-pulsipher/GT3-revisited/discussions/categories/q-a
     about: Setting up, controls, mods, or how something works.

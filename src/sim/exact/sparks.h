@@ -22,6 +22,11 @@
 namespace gt3r::sim::exact {
 
 class CourseQuery;
+class Sparks;
+
+struct SparksPersistentState;
+SparksPersistentState capture_sparks_state(const Sparks& s);
+void install_sparks_state(Sparks& s, const SparksPersistentState& state);
 
 // A spark point of a car model (GTCI +0x5C, 16 bytes each: x, y, z in the model frame; the fourth word is not read).
 struct SparkPoint {
@@ -46,6 +51,19 @@ struct Spark {
     Vec3 last;
     u32 serial = 0;
 };
+
+// The deterministic pool/list state needed to continue emission and update exactly. Rule tables, draw clocks and host
+// presentation caches are deliberately outside it. The pool size is fixed by Sparks::kPool.
+struct SparksPersistentState {
+    std::array<Spark, 128> pool{};
+    s16 active = -1, free = -1;
+    u32 serial = 0;
+    bool leaves_on = false;
+    std::array<u8, 128> leaf{};
+    std::array<Leaf, 128> leaves{};
+    std::array<u32, 128> leaf_serial{};
+};
+
 
 // 0x257A44: the sine and cosine of an angle in degrees as the VU0 matrix library makes them (reduced into +-90 degrees,
 // then the VU0 sine polynomial on both lanes) [presentation §L7].
@@ -81,6 +99,8 @@ struct SparkRules {
 SparkRules spark_rules(const Behaviour& b);
 
 class Sparks {
+    friend SparksPersistentState capture_sparks_state(const Sparks&);
+    friend void install_sparks_state(Sparks&, const SparksPersistentState&);
 public:
     static constexpr int kPool = 128; // particles (0x2A00 bytes)
 

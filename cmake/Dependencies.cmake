@@ -4,6 +4,39 @@
 
 include(FetchContent)
 
+# --- zstd: suspend-checkpoint compression (and libchdr CD images) ----------
+# Build the full upstream static library before libchdr. libchdr vendors only
+# zstd's decoder as a target also named `zstd`; exposing libzstd_static under
+# that name first makes both users share one complete implementation.
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_DICTBUILDER OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_DEPRECATED OFF CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(zstd_upstream
+  GIT_REPOSITORY https://github.com/facebook/zstd.git
+  GIT_TAG v1.5.7
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR build/cmake
+  EXCLUDE_FROM_ALL)
+if(CMAKE_VERSION VERSION_LESS 3.28)
+  # FetchContent's EXCLUDE_FROM_ALL option was added in 3.28.
+  FetchContent_GetProperties(zstd_upstream)
+  if(NOT zstd_upstream_POPULATED)
+    FetchContent_Populate(zstd_upstream)
+    add_subdirectory(${zstd_upstream_SOURCE_DIR}/build/cmake ${zstd_upstream_BINARY_DIR} EXCLUDE_FROM_ALL)
+  endif()
+else()
+  FetchContent_MakeAvailable(zstd_upstream)
+endif()
+if(TARGET libzstd_static AND NOT TARGET zstd)
+  add_library(zstd ALIAS libzstd_static)
+endif()
+
 # --- libchdr: read compressed DVD/CD disc images --------------------------
 FetchContent_Declare(libchdr
   GIT_REPOSITORY https://github.com/rtissera/libchdr.git

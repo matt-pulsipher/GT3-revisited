@@ -18,7 +18,8 @@ On the **Mods** screen:
   (Internal storage, Downloads). Unzipped mod folders can be copied into
   `mods/` there.
 - Cross turns the selected mod on or off. **Remove** (Square) deletes its
-  folder after asking.
+  folder after asking (it moves to `mods-removed/` first and is deleted from
+  there while the game goes on).
 - The list is read again when you come back to the game from another app.
 
 What a .zip may hold:

@@ -82,6 +82,19 @@ int PassingOrder::pass(int car, int lap, int point, long long ms) {
     return 0;
 }
 
+void PassingOrder::seed_point(int point, const PassingOrder::PointState& state) {
+    if (point < 0 || point >= kPoints) return;
+    Point& p = points_[size_t(point)];
+    p = {};
+    p.lead_lap = state.lead_lap;
+    const int n = int(std::min<size_t>(size_t(kCars), std::min(state.ms.size(), state.car.size())));
+    for (int i = 0; i < n; ++i) {
+        p.ms[size_t(i)] = state.ms[size_t(i)];
+        p.car[size_t(i)] = state.car[size_t(i)];
+    }
+    p.count = p.done = n;
+}
+
 std::vector<PassingOrder::Gap> PassingOrder::take_gaps() {
     std::vector<Gap> out;
     for (Point& p : points_) {
@@ -125,6 +138,13 @@ void BestLapSplits::lap_done(long long lap_ms) {
         best_lap_ = lap_ms;
     }
     cur_.fill(-1);
+}
+
+void BestLapSplits::seed(const std::array<long long, kPoints>& best, long long best_lap,
+                         const std::array<long long, kPoints>& current) {
+    best_ = best;
+    best_lap_ = best_lap;
+    cur_ = current;
 }
 
 // --- texts ------------------------------------------------------------------------------------

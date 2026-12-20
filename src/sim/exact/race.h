@@ -49,6 +49,11 @@ class CourseCollision;
 
 namespace gt3r::sim::exact {
 
+class ExactRace;
+struct ExactRaceSnapshot;
+ExactRaceSnapshot capture_exact_snapshot(const ExactRace& race);
+void install_exact_snapshot(ExactRace& race, const ExactRaceSnapshot& state);
+
 // A course as a race reads it, parsed and built once and shared (by every race on it and every copy of a race).
 struct RaceCourse {
     course::Road road;       // slot 28 (GTRW)
@@ -178,6 +183,8 @@ struct SmokeParticle {
 };
 
 class ExactRace {
+    friend ExactRaceSnapshot capture_exact_snapshot(const ExactRace&);
+    friend void install_exact_snapshot(ExactRace&, const ExactRaceSnapshot&);
 public:
     // Throws std::runtime_error for a setup the port does not cover (no entries, more than 8, a course file without a road
     // block or with too short an Env0 block, a start the start port refuses: free practice on a course whose stop line has

@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <mutex>
 #include <set>
+#include <thread>
 
 namespace gt3r {
 
@@ -629,13 +631,67 @@ Bytes write_zip(const std::vector<std::pair<std::string, Bytes>>& files) {
     return out;
 }
 
+// Held while a mod moves to the removed ones' folder and while that folder, empty, is deleted. (Never destroyed: the thread
+// below may outlive main.)
+static std::mutex& removed_mutex() {
+    static std::mutex& m = *new std::mutex;
+    return m;
+}
+
+std::string removed_mods_dir(const std::string& mods_dir) {
+    std::string dir = mods_dir;
+    while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
+    return dir + "-removed";
+}
+
+void delete_removed_mods(const std::string& mods_dir) {
+    const fs::path dir = fs_path(removed_mods_dir(mods_dir));
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(dir, ec))) return;
+    try {
+        // (detached: a game that closes does not wait for it, and the next start finishes it)
+        std::thread([dir] {
+            try {
+                std::error_code e;
+                std::vector<fs::path> gone;
+                for (fs::directory_iterator it(dir, e), end; !e && it != end; it.increment(e)) gone.push_back(it->path());
+                for (const fs::path& p : gone) fs::remove_all(p, e);
+                std::lock_guard lock(removed_mutex());
+                fs::remove(dir, e); // (only when empty)
+            } catch (...) { // (out of memory: the next start's)
+            }
+        }).detach();
+    } catch (const std::exception& e) {
+        LOG_WARN("Removed mods: no thread to delete them (%s)", e.what());
+    }
+}
+
+// Moves a mod's folder among the removed ones under a name not taken there.
+static bool move_to_removed(const std::string& mods_dir, const std::string& id) {
+    const fs::path from = fs_path(mods_dir) / fs_path(id), dir = fs_path(removed_mods_dir(mods_dir));
+    std::lock_guard lock(removed_mutex());
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) return false;
+    for (int n = 0; n < 1000; ++n) {
+        const fs::path to = dir / fs_path(id + "-" + std::to_string(n));
+        if (fs::exists(fs::symlink_status(to, ec))) continue;
+        fs::rename(from, to, ec);
+        return !ec;
+    }
+    return false;
+}
+
 bool remove_mod_folder(const std::string& mods_dir, const std::string& id, std::string* error) {
     if (id.empty() || id == "." || id == ".." || id.find_first_of("/\\:") != std::string::npos)
         return fail(error, "not a mod folder name: " + id);
     std::error_code ec;
     // A symbolic link (a mod kept elsewhere) is removed itself, never what it points to.
-    fs::remove_all(fs_path(mods_dir) / fs_path(id), ec);
-    if (ec) return fail(error, "cannot remove " + id + ": " + ec.message());
+    if (fs::exists(fs::symlink_status(fs_path(mods_dir) / fs_path(id), ec)) && !move_to_removed(mods_dir, id)) {
+        fs::remove_all(fs_path(mods_dir) / fs_path(id), ec);
+        if (ec) return fail(error, "cannot remove " + id + ": " + ec.message());
+    }
+    delete_removed_mods(mods_dir);
     LOG_INFO("Removed mod folder %s", id.c_str());
     return true;
 }

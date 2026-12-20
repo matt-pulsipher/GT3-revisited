@@ -192,6 +192,11 @@ public:
     void set_opponent_paints(std::vector<int> paints) { replay_.opponent_paints = std::move(paints); }
     void set_custom_colors(std::vector<Replay::CustomColor> c) { replay_.custom_colors = std::move(c); }
     void set_engine_condition(const sim::EngineCondition& c) { replay_.condition = c; }
+    // A validated cold-resume prefix, before any post-resume tick is recorded: HUD inputs and reverse flags derived from the
+    // canonical pad stream, plus the best lap already driven. Driver-kind history is not recoverable without replaying the
+    // prefix and stays 0; the exact race record remains the authoritative playback input. Not a general save-state interface.
+    void adopt_prefix(std::vector<sim::ControlInputs> inputs, std::vector<u8> reverse, double best_lap,
+                      u32 best_lap_begin = 0, u32 best_lap_end = 0);
     void lap(double time, u32 begin_tick, u32 end_tick); // a completed lap; keeps the best
     void finish(const sim::Vec3& final_position) { replay_.final_position = final_position; }
     // Puts a finished recording back (e.g. after a demonstration run); recording stops.

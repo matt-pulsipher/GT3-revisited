@@ -1,0 +1,249 @@
+name: discord
+
+# Posts to the GT Revisited Discord when a stable release is published and when a maintainer opens a
+# discussion in Announcements. This file is the same in GT3 Revisited and GT4 Revisited.
+#
+# Needs the repository secret DISCORD_WEBHOOK_URL (Discord: channel settings > Integrations > Webhooks).
+#
+# - A release is posted when a person publishes its draft. Nightlies are not: they are prereleases, and what a
+#   workflow publishes with its own GITHUB_TOKEN starts no other workflow. GitHub runs this file as it is in the
+#   release's tag.
+# - A discussion GitHub made from a release (`gh release edit --discussion-category Announcements`) is not posted:
+#   the release already is.
+# - A failed post fails only this run. "Re-run failed jobs" sends it again.
+#
+# Previews, which never post:
+# - Actions > discord > Run workflow prints the message for a published release.
+# - On your computer, with an event's JSON (the script is the rest of this file after `run:`):
+#     sed '1,/^        run: |$/d; s/^          //' .github/workflows/discord.yml > /tmp/discord.py
+#     echo '{"inputs": {"release": "v1.2.3"}}' > /tmp/event.json
+#     DRY_RUN=1 GITHUB_REPOSITORY=<owner>/<repo> GITHUB_EVENT_NAME=workflow_dispatch \
+#       GITHUB_EVENT_PATH=/tmp/event.json python3 -I /tmp/discord.py
+#   GITHUB_EVENT_NAME=release or discussion takes a webhook payload of that event instead.
+
+on:
+  release:
+    types: [published]
+  discussion:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Preview the message for this release's tag (empty: the latest release). Nothing is posted."
+        default: ""
+
+permissions: {}
+
+jobs:
+  notify:
+    # Only in these two repositories, never in a fork. The script checks everything else.
+    if: >-
+      contains(fromJSON('["matt-pulsipher/GT3-revisited", "matt-pulsipher/GT4-revisited"]'), github.repository) &&
+      (github.event_name != 'discussion' || github.event.discussion.category.slug == 'announcements')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Post to Discord
+        shell: python3 -I {0}
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+          DISCORD_WEBHOOK_URL: ${{ github.event_name != 'workflow_dispatch' && secrets.DISCORD_WEBHOOK_URL || '' }}
+          GITHUB_TOKEN: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }} # (a preview's API limit)
+        run: |
+          import html
+          import http.client
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          PROJECTS = {  # repository: (name, accent color)
+              "matt-pulsipher/GT3-revisited": ("GT3 Revisited", 0x2F81F7),
+              "matt-pulsipher/GT4-revisited": ("GT4 Revisited", 0xD7263D),
+          }
+          MAINTAINERS = {"OWNER", "COLLABORATOR"}
+          DISCORD_HOSTS = {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
+          TITLE_LIMIT = 200  # Discord allows 256
+          EXCERPT_LIMIT = 400  # Discord allows 4096
+          ATTEMPTS = 5
+          LONGEST_WAIT = 120  # seconds
+
+
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+
+
+          def shorten(text, limit):
+              if len(text) <= limit:
+                  return text
+              cut = text[: limit - 1]
+              if not text[limit - 1].isspace() and re.search(r"\s", cut[limit // 2 :]):
+                  cut = cut.rsplit(None, 1)[0]
+              return cut.rstrip(" \t\n,;:.-") + "…"
+
+
+          def excerpt(markdown):
+              """The opening paragraphs, up to the first heading after them, as plain text."""
+              text = (markdown or "").replace("\r\n", "\n")
+              text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+              text = re.sub(r"^ {0,3}(```|~~~).*?^ {0,3}\1[^\n]*$", "", text, flags=re.S | re.M)
+              text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+              text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+              text = re.sub(r"<(https?://[^>\s]+)>", r"\1", text)
+              text = re.sub(r"<br\s*/?>", "\n", text)
+              text = re.sub(r"</?[A-Za-z][^>]*>", "", text)
+              text = html.unescape(text).replace("`", "")
+              text = re.sub(r"(?<![\w*])(\*{1,3}|_{1,3})(?=\S)(.+?)(?<=\S)\1(?![\w*])", r"\2", text)
+
+              paragraphs = [[]]
+              for line in text.split("\n"):
+                  if re.match(r" {0,3}#{1,6}\s", line):
+                      if any(paragraphs):
+                          break
+                  elif not line.strip() or re.fullmatch(r"\s*([-*_]\s*){3,}", line):
+                      paragraphs.append([])
+                  elif not re.match(r"\s*(> *\[!\w+\]\s*$|Full Changelog:)", line):
+                      paragraphs[-1].append(line.rstrip())
+              paragraphs = ["\n".join(lines).strip() for lines in paragraphs if lines]
+
+              result = shorten(paragraphs[0], EXCERPT_LIMIT) if paragraphs else ""
+              for paragraph in paragraphs[1:]:
+                  if len(result) + 2 + len(paragraph) > EXCERPT_LIMIT:
+                      break
+                  result += "\n\n" + paragraph
+              return result
+
+
+          def build(event_name, event, repository):
+              """(message, None), or (None, why nothing is posted)."""
+              if repository not in PROJECTS:
+                  return None, "not one of the project's repositories"
+              project, color = PROJECTS[repository]
+
+              if event_name == "release":
+                  release = event["release"]
+                  tag = release["tag_name"]
+                  if event.get("action") != "published":
+                      return None, "not a release being published"
+                  if release["draft"] or release["prerelease"] or tag == "nightly":
+                      return None, "not a stable release"
+                  title = f"Release {tag}"
+                  # (From the tag: GitHub can still give a just published draft's temporary address.)
+                  url = f"https://github.com/{repository}/releases/tag/{urllib.parse.quote(tag, safe='')}"
+                  body = release["body"]
+              elif event_name == "discussion":
+                  discussion = event["discussion"]
+                  if event.get("action") != "created":
+                      return None, "not a new discussion"
+                  if discussion["category"]["slug"] != "announcements":
+                      return None, "not an announcement"
+                  if discussion["author_association"] not in MAINTAINERS:
+                      return None, "not opened by a maintainer"
+                  title = " ".join(discussion["title"].split())
+                  url = discussion["html_url"]
+                  body = discussion["body"] or ""
+                  if re.search(r"<em>This discussion was created from the release <a href=[^>]*>.*?</a>\.</em>\s*\Z", body):
+                      return None, "made from a release, which has its own message"
+              else:
+                  return None, f"nothing to post for the event {event_name}"
+
+              embed = {
+                  "author": {"name": project},
+                  "title": shorten(title, TITLE_LIMIT),
+                  "url": url,
+                  "description": excerpt(body),
+                  "color": color,
+              }
+              return {"embeds": [embed], "allowed_mentions": {"parse": []}}, None
+
+
+          def retry_after(error):
+              try:
+                  return float(json.load(error)["retry_after"])
+              except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
+                  pass
+              try:
+                  return float(error.headers["Retry-After"])
+              except (ValueError, TypeError):
+                  return 5.0
+
+
+          def post(webhook, message):
+              # No message below may hold the webhook's address, nor an exception's text, which can.
+              try:
+                  parts = urllib.parse.urlsplit(webhook)
+              except ValueError:
+                  parts = urllib.parse.urlsplit("")
+              if parts.scheme != "https" or parts.netloc not in DISCORD_HOSTS or not parts.path.startswith("/api/"):
+                  fail("DISCORD_WEBHOOK_URL is missing or is not a Discord webhook's address.")
+              query = urllib.parse.urlencode(urllib.parse.parse_qsl(parts.query) + [("wait", "true")])
+              request = urllib.request.Request(
+                  urllib.parse.urlunsplit(parts._replace(query=query, fragment="")),
+                  data=json.dumps(message).encode(),
+                  # (Discord turns away Python's own User-Agent.)
+                  headers={"Content-Type": "application/json", "User-Agent": "DiscordBot (github-actions, 1.0)"},
+              )
+              for attempt in range(1, ATTEMPTS + 1):
+                  wait = 2.0**attempt
+                  try:
+                      with urllib.request.urlopen(request, timeout=20):
+                          return
+                  except urllib.error.HTTPError as error:
+                      problem = f"Discord answered HTTP {error.code}"
+                      if error.code == 429:
+                          wait = retry_after(error) + 0.5
+                      elif error.code in (401, 403, 404):
+                          fail(f"{problem}: the webhook is gone or DISCORD_WEBHOOK_URL is wrong.")
+                      elif error.code < 500:
+                          fail(f"{problem}: it did not accept the message.")
+                  except urllib.error.URLError as error:
+                      problem = f"Discord could not be reached ({type(error.reason).__name__})"
+                  except (OSError, http.client.HTTPException) as error:
+                      # The message was sent but not answered: sending it again could post it twice.
+                      fail(f"No answer from Discord ({type(error).__name__}). Look for the message there before a re-run.")
+                  if attempt == ATTEMPTS or wait > LONGEST_WAIT:
+                      fail(f"{problem}. Gave up after attempt {attempt}.")
+                  print(f"{problem}. Trying again in {wait:.1f} s.")
+                  time.sleep(wait)
+
+
+          def published_release(repository, tag):
+              path = f"tags/{urllib.parse.quote(tag, safe='')}" if tag else "latest"
+              request = urllib.request.Request(f"https://api.github.com/repos/{repository}/releases/{path}")
+              if os.environ.get("GITHUB_TOKEN"):
+                  request.add_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      return {"action": "published", "release": json.load(response)}
+              except urllib.error.HTTPError as error:
+                  fail(f"GitHub has no such published release (HTTP {error.code}).")
+
+
+          def main():
+              event_name = os.environ["GITHUB_EVENT_NAME"]
+              repository = os.environ["GITHUB_REPOSITORY"]
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as file:
+                  event = json.load(file)
+              dry_run = bool(os.environ.get("DRY_RUN")) or event_name == "workflow_dispatch"
+              if event_name == "workflow_dispatch":
+                  event = published_release(repository, ((event.get("inputs") or {}).get("release") or "").strip())
+                  event_name = "release"
+
+              message, reason = build(event_name, event, repository)
+              if message is None:
+                  print(f"Nothing to post: {reason}.")
+              elif dry_run:
+                  print("Preview, not posted:")
+                  print(json.dumps(message, indent=2, ensure_ascii=False))
+              else:
+                  post(os.environ.get("DISCORD_WEBHOOK_URL", "").strip(), message)
+                  print("Posted.")
+
+
+          if __name__ == "__main__":
+              main()
