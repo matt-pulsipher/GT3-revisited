@@ -50,16 +50,24 @@ public:
         size_t max_sessions_per_ip = 8;
         size_t max_channels = 20000;
         size_t max_pending = 8192;          // joins (Lookup nonces) not yet expired, all sessions
-        size_t max_pending_per_session = 16;
+        size_t max_pending_per_session = 32;
+        // Of a session's, from one source IP: more replace its own oldest (a player trying again and again is never
+        // refused for that), so one player cannot use them all up.
+        size_t max_pending_per_ip = 8;
         double session_timeout_ms = 60000; // no keepalive from the host
         // A session expired that way comes back, with its code, when its host's keepalive (its token) arrives within this
         // long: a host that went quiet for a while (a network drop, its keepalives lost) still has players able to join.
         double restore_ms = 1800000;
+        // Another address may speak for a live session (its token) only after its host was silent this long (three
+        // keepalives): every player in the lobby knows the token, so it alone does not make one the host.
+        double host_move_ms = 15000;
         double channel_timeout_ms = 60000; // no traffic
         double nonce_timeout_ms = 120000;  // a join that never bound its relay
         double rebind_after_ms = 10000;    // a bound address silent this long may be replaced (NAT rebinding)
         // Link slots and the queue.
         size_t relay_links = 1200;            // racing links the relay carries at once
+        size_t links_per_ip = kMaxLinks;      // held or waited for by one source IP's lobbies (a full lobby's)
+        double slot_trim_ms = 60000;          // a race this old keeps slots only for channels with traffic
         size_t max_queue = 100;               // lobbies waiting for slots
         double queue_timeout_ms = 600000;     // a queued lobby gives up after 10 min
         double queue_ping_timeout_ms = 15000; // a queued host must keep its keepalives coming
@@ -74,7 +82,7 @@ public:
         bool bench = false; // loopback sources skip the per-IP limits (gt3r-relay --bench; never on by default)
         double ip_msgs_per_s = 10, ip_msgs_burst = 40;      // control datagrams per source IP
         double ip_misses_per_s = 10 / 60.0, ip_misses_burst = 10; // lookups of codes that do not exist, per IP
-        double msgs_per_s = 20000;         // control datagrams, all sources (a CPU guard)
+        double msgs_per_s = 20000;         // control datagrams, all sources (a CPU guard): with a valid cookie, and as many without
         double misses_per_s = 200;         // failed lookups, all sources (beyond it every lookup waits)
         double joins_per_s = 0.5, joins_burst = 10; // Incoming notifications per session
         double cookie_window_ms = 30000;   // a cookie is good for 1 to 2 windows
@@ -162,7 +170,8 @@ private:
         bool take(double rate, double burst, double now, double cost = 1);
     };
     struct IpSlot {
-        Bucket msgs, misses;
+        Bucket msgs, misses; // msgs: with a valid cookie
+        Bucket open;         // without one: anyone can forge the source, so these never use up the real one's msgs
     };
     struct Session {
         std::string code;
@@ -180,6 +189,7 @@ private:
         std::string code;
         u64 serial = 0;
         double created = 0;
+        std::string ip; // ip_key of the joining player
     };
     struct Channel {
         Address end[2];
@@ -196,6 +206,7 @@ private:
     struct Reservation {
         std::string code;
         size_t links = 0;
+        size_t asked = 0; // what the host asked for (a trimmed race may grow back to it)
         double granted = 0;
         std::vector<u64> channels; // its active channels (at most `links`)
     };
@@ -235,6 +246,10 @@ private:
     void erase_session(std::map<std::string, Session>::iterator it, double now);
     void forget_nonce(const Nonce& n);
     void move_host(Session& s, const Address& to);
+    // `from` is the session's host, or takes its place after a silence (Limits::host_move_ms). False: not its host.
+    bool is_host(Session& s, const Address& from, double now);
+    size_t links_of_ip(const std::string& ip, u64 except) const; // slots held and waited for by its other sessions
+    void trim(double now);
     void expire(double now);
     // Slots.
     void reserve(const Address& from, Session& s, size_t links, double now);
@@ -288,7 +303,7 @@ private:
     double race_ms_ = 0; // typical slot hold time (measured; starts at Limits::race_estimate_ms)
     static constexpr size_t kIpSlots = 65536; // hashed (keyed): fixed memory however many sources
     std::vector<IpSlot> ip_slots_;
-    Bucket all_msgs_, all_misses_, all_idle_;
+    Bucket all_msgs_, all_open_, all_misses_, all_idle_;
     u8 cookie_key_[16] = {}, slot_key_[16] = {}, rng_key_[16] = {}; // random per process
     u8 tag_key_[16] = {}; // ip_tag's, for UTC day tag_day_ (never written anywhere)
     long long tag_day_ = -1;

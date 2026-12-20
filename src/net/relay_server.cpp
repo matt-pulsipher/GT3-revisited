@@ -126,6 +126,29 @@ std::string RelayServer::ip_tag(const Address& a) {
     return buf;
 }
 
+namespace {
+// An address a game reports as its own on its local network: numbers only, and private (or the one it sends from). Anything
+// else would have the other player's game look up a name or send to a stranger.
+bool local_endpoint(const std::string& text, const Address& from) {
+    Address a;
+    if (!parse_address(text, kDefaultPort, a) || a.port() == 0) return false;
+    u8 ip[16], src[16];
+    a.ip16(ip);
+    from.ip16(src);
+    if (std::memcmp(ip, src, 16) == 0) return true;
+    static const u8 kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    if (std::memcmp(ip, kMapped, 12) != 0) return (ip[0] & 0xFE) == 0xFC || (ip[0] == 0xFE && (ip[1] & 0xC0) == 0x80);
+    const u8* v4 = ip + 12;
+    return v4[0] == 10 || v4[0] == 127 || (v4[0] == 172 && (v4[1] & 0xF0) == 16) || (v4[0] == 192 && v4[1] == 168) ||
+           (v4[0] == 169 && v4[1] == 254) || (v4[0] == 100 && (v4[1] & 0xC0) == 64);
+}
+
+std::vector<std::string> local_endpoints(std::vector<std::string> eps, const Address& from) {
+    std::erase_if(eps, [&](const std::string& e) { return !local_endpoint(e, from); });
+    return eps;
+}
+} // namespace
+
 std::string RelayServer::ip_of(const Address& a) {
     std::string s = a.to_string();
     size_t c = s.rfind(':');
@@ -192,6 +215,16 @@ void RelayServer::move_host(Session& s, const Address& to) {
         sessions_per_ip_.erase(c);
     ++sessions_per_ip_[ip_key(to)];
     s.host = to;
+}
+
+bool RelayServer::is_host(Session& s, const Address& from, double now) {
+    if (s.host == from) return true;
+    if (now - s.last_seen <= limits_.host_move_ms) return false;
+    const std::string key = ip_key(from);
+    if (key != ip_key(s.host) && !trusted(from))
+        if (auto c = sessions_per_ip_.find(key); c != sessions_per_ip_.end() && c->second >= limits_.max_sessions_per_ip) return false;
+    move_host(s, from); // its NAT mapping changed (the cookie proves the new address)
+    return true;
 }
 
 void RelayServer::erase_session(std::map<std::string, Session>::iterator it, double now) {
@@ -268,8 +301,19 @@ void RelayServer::handle(const Address& from, ByteSpan data, double now) {
     u16 version = rv_version(data);
     if (version == 0) return; // anything else: silence (no reflection)
     IpSlot& ip = slot(from);
-    if (!trusted(from) && (!ip.msgs.take(limits_.ip_msgs_per_s, limits_.ip_msgs_burst, now) ||
-                           !all_msgs_.take(limits_.msgs_per_s, limits_.msgs_per_s, now))) {
+    // The cookie first: datagrams with forged sources have none, and only use up the budgets of those without.
+    const u64 win = window(now);
+    bool proven = false, aging = false;
+    if (version == kRendezvousVersion && data.size() >= kMinRequest) {
+        Reader head(data.subspan(kRvHeader));
+        const u64 c = get_u64(head);
+        aging = win > 0 && c == cookie(from, win - 1);
+        proven = aging || c == cookie(from, win);
+    }
+    Bucket& mine = proven ? ip.msgs : ip.open;
+    Bucket& all = proven ? all_msgs_ : all_open_;
+    if (!trusted(from) && (!mine.take(limits_.ip_msgs_per_s, limits_.ip_msgs_burst, now) ||
+                           !all.take(limits_.msgs_per_s, limits_.msgs_per_s, now))) {
         ++stats_.limited;
         return;
     }
@@ -282,17 +326,17 @@ void RelayServer::handle(const Address& from, ByteSpan data, double now) {
     if (type != Rv::Register && type != Rv::Keepalive && type != Rv::Lookup && type != Rv::Bind &&
         type != Rv::Unregister && type != Rv::Reserve && type != Rv::Release)
         return; // replies (or unknown types) sent to us: silence
-    u64 c = get_u64(r);
+    get_u64(r); // the cookie (checked above)
     GameVersion game = get_version(r);
-    u64 win = window(now);
-    // Unregister and Release create nothing and send nothing; the session token is their proof.
-    bool checked = type != Rv::Unregister && type != Rv::Release;
-    if (checked && c != cookie(from, win) && (win == 0 || c != cookie(from, win - 1))) {
+    // A keepalive or a binding's refresh with the last window's cookie is served, and told the new one: a host or player
+    // that keeps talking never runs out of a valid cookie, also while a flood forges its address.
+    if (!proven || (aging && (type == Rv::Keepalive || type == Rv::Bind))) {
         Writer w = rv_begin(Rv::Challenge); // 16 bytes, the request was >= kMinRequest
         w.u8_(u8(type));
         put_u64(w, cookie(from, win));
         ++stats_.challenges;
-        return send(from, w);
+        send(from, w);
+        if (!proven) return;
     }
     handle_control(from, type, r, game, now, ip);
 }
@@ -353,14 +397,14 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
     switch (type) {
     case Rv::Register: {
         u64 token = get_u64(r);
-        std::vector<std::string> eps = get_endpoints(r, 4);
+        std::vector<std::string> eps = local_endpoints(get_endpoints(r, 4), from);
         std::optional<GameTag> tag = get_game_tag(r);
         if (outdated(game, tag)) return update_required(from, tag);
         if (!r.ok() || token == 0) return error(from, RvError::BadRequest, "malformed register");
         // A resent request (only the host knows its token): the session keeps its code.
         if (auto t = by_token_.find(token); t != by_token_.end()) {
             Session& s = sessions_.at(t->second);
-            move_host(s, from); // its NAT mapping changed between tries
+            if (!is_host(s, from, now)) return; // (a player of the lobby: it knows the token too)
             s.last_seen = now;
             return registered(from, s.code);
         }
@@ -401,6 +445,7 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         }
         if (!r.ok() || it->second.token != token) return;
         Session& s = it->second;
+        if (!is_host(s, from, now)) return;
         if (type == Rv::Unregister) {
             log("session " + code + " closed");
             erase_session(it, now);
@@ -417,7 +462,6 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
             return;
         }
         s.last_seen = now;
-        move_host(s, from); // the host's NAT mapping changed (the cookie proves the new address)
         // A host holding or waiting for slots hears where it stands (a queued host keeps
         // its place with these keepalives).
         bool queued = false;
@@ -434,14 +478,14 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         if (!r.ok() || links == 0 || links > size_t(kMaxLinks)) return error(from, RvError::BadRequest, "malformed reserve");
         auto it = sessions_.find(code);
         if (it == sessions_.end() || it->second.token != token) return refused(from, "no such session");
+        if (!is_host(it->second, from, now)) return;
         it->second.last_seen = now;
-        move_host(it->second, from);
         return reserve(from, it->second, links, now);
     }
     case Rv::Lookup: {
         std::string code = normalize_code(r.str());
         r.u16_(); // the game's protocol (the host checks it in Hello)
-        std::vector<std::string> eps = get_endpoints(r, 5);
+        std::vector<std::string> eps = local_endpoints(get_endpoints(r, 5), from);
         std::optional<GameTag> tag = get_game_tag(r);
         if (outdated(game, tag)) return update_required(from, tag);
         if (!r.ok()) return error(from, RvError::BadRequest, "malformed lookup");
@@ -461,14 +505,30 @@ void RelayServer::handle_control(const Address& from, Rv type, Reader& r, const 
         Session& s = it->second;
         if (const GameVersion& ours = tag ? tag->version : game; !same_online_line(ours, s.version))
             return other_line(from, ours, s.version, tag);
-        if (nonces_.size() >= limits_.max_pending || s.pending >= limits_.max_pending_per_session ||
-            (!trusted(from) && !s.joins.take(limits_.joins_per_s, limits_.joins_burst, now))) {
+        const std::string key = ip_key(from);
+        size_t mine = 0;
+        auto oldest = nonces_.end(); // this address's earliest join of the session
+        for (auto n = nonces_.begin(); n != nonces_.end(); ++n) {
+            if (n->second.serial != s.serial || n->second.ip != key) continue;
+            ++mine;
+            if (oldest == nonces_.end() || n->second.created < oldest->second.created) oldest = n;
+        }
+        const bool replace = !trusted(from) && mine >= limits_.max_pending_per_ip;
+        // An address with that many always leaves one of the session's joins to the others.
+        const double spare = replace ? 2 : 1;
+        if ((!replace && (nonces_.size() >= limits_.max_pending || s.pending >= limits_.max_pending_per_session)) ||
+            (!trusted(from) && (!s.joins.has(limits_.joins_per_s, limits_.joins_burst, now, spare) ||
+                                !s.joins.take(limits_.joins_per_s, limits_.joins_burst, now)))) {
             ++stats_.limited;
             return error(from, RvError::Busy, "the session is busy: try again shortly");
         }
+        if (replace) { // (a channel it already bound lives on without it)
+            forget_nonce(oldest->second);
+            nonces_.erase(oldest);
+        }
         u64 nonce = 0;
         while (nonce == 0 || nonces_.count(nonce) || channels_.count(nonce)) nonce = random();
-        nonces_[nonce] = {code, s.serial, now};
+        nonces_[nonce] = {code, s.serial, now, key};
         ++s.pending;
         std::vector<std::string> host_eps{s.host.to_string()};
         for (const std::string& e : s.host_eps) host_eps.push_back(e);
@@ -554,9 +614,13 @@ void RelayServer::relay(const Address& from, ByteSpan data, double now) {
     }
     // A channel of a racing lobby takes one of its reservation's slots with its first datagram.
     if (!c.active && c.serial)
-        if (auto rv = reservations_.find(c.serial); rv != reservations_.end() && rv->second.channels.size() < rv->second.links) {
-            c.active = true;
-            rv->second.channels.push_back(key);
+        if (auto rv = reservations_.find(c.serial); rv != reservations_.end()) {
+            Reservation& r2 = rv->second;
+            if (r2.channels.size() >= r2.links && r2.links < r2.asked && free_links() > 0) ++r2.links, ++links_used_; // trimmed before
+            if (r2.channels.size() < r2.links) {
+                c.active = true;
+                r2.channels.push_back(key);
+            }
         }
     // Flood guards: a racing channel's per direction; a lobby (idle) channel's, and all lobby
     // channels' together. Admission is the slots, not these.
@@ -620,6 +684,7 @@ void RelayServer::expire(double now) {
             idle.push_back(serial);
     }
     for (u64 serial : idle) release(serial, now, "idle");
+    trim(now);
     // Queued lobbies: their session must be alive and its host still keeping it (keepalives).
     for (auto it = queue_.begin(); it != queue_.end();) {
         auto s = sessions_.find(it->code);
@@ -645,11 +710,47 @@ double RelayServer::last_traffic(const Reservation& r) const {
     return t;
 }
 
+// Slots a race does not use go back: those of channels that never came or went quiet (a race asked for more than it
+// needed, or players left). relay() gives them back, as asked for, when their traffic comes.
+void RelayServer::trim(double now) {
+    for (auto& [serial, r] : reservations_) {
+        if (now - r.granted < limits_.slot_trim_ms) continue;
+        std::erase_if(r.channels, [&](u64 key) {
+            auto c = channels_.find(key);
+            if (c != channels_.end() && now - c->second.last_data <= limits_.reservation_idle_ms) return false;
+            if (c != channels_.end()) c->second.active = false;
+            return true;
+        });
+        const size_t keep = std::max<size_t>(1, r.channels.size());
+        if (keep >= r.links) continue;
+        links_used_ -= r.links - keep;
+        r.links = keep;
+    }
+}
+
+size_t RelayServer::links_of_ip(const std::string& ip, u64 except) const {
+    size_t n = 0;
+    auto theirs = [&](const std::string& code, u64 serial) {
+        auto s = sessions_.find(code);
+        return serial != except && s != sessions_.end() && s->second.serial == serial && ip_key(s->second.host) == ip;
+    };
+    for (const auto& [serial, r] : reservations_)
+        if (theirs(r.code, serial)) n += r.asked;
+    for (const Queued& q : queue_)
+        if (theirs(q.code, q.serial)) n += q.links;
+    return n;
+}
+
 void RelayServer::reserve(const Address& from, Session& s, size_t links, double now) {
+    if (!trusted(from) && links + links_of_ip(ip_key(from), s.serial) > limits_.links_per_ip) {
+        ++stats_.limited;
+        return refused(from, "too many races from this address");
+    }
     if (auto rv = reservations_.find(s.serial); rv != reservations_.end()) {
         // Already racing: fewer links are given back; more are added only if they fit now
         // (never ahead of a queue). The reply says what it holds.
         Reservation& r = rv->second;
+        r.asked = links;
         if (links < r.links) {
             links_used_ -= r.links - links;
             r.links = links;
@@ -665,6 +766,7 @@ void RelayServer::reserve(const Address& from, Session& s, size_t links, double 
         return slot_status(from, s, now);
     }
     if (links > limits_.relay_links) return refused(from, "the relay is too small for this race");
+    bool joined = false; // the queue, now
     auto q = std::find_if(queue_.begin(), queue_.end(), [&](const Queued& e) { return e.serial == s.serial; });
     if (q != queue_.end()) {
         q->links = links; // a player joined or left while waiting: keeps its place
@@ -673,11 +775,12 @@ void RelayServer::reserve(const Address& from, Session& s, size_t links, double 
             ++stats_.limited;
             return refused(from, "the relay is busy: try again in a few minutes");
         }
-        queue_.push_back({s.code, s.serial, links, now});
+        queue_.push_back({s.code, s.serial, links, now}); // (q is not valid any more)
+        joined = true;
     }
     schedule(now); // a grant tells the host itself
     if (!reservations_.count(s.serial)) {
-        if (q == queue_.end()) log("session " + s.code + " queued for " + std::to_string(links) + " links");
+        if (joined) log("session " + s.code + " queued for " + std::to_string(links) + " links");
         slot_status(from, s, now);
     }
 }
@@ -700,7 +803,7 @@ void RelayServer::release(u64 serial, double now, const char* why) {
 void RelayServer::grant(const Queued& q, double now) {
     Reservation r;
     r.code = q.code;
-    r.links = q.links;
+    r.links = r.asked = q.links;
     r.granted = now;
     reservations_[q.serial] = r;
     links_used_ += q.links;
