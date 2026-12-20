@@ -701,7 +701,7 @@ void Session::punch(double t) {
         s.last_sent = t;
         for (const std::string& ep : p.endpoints) {
             Address a;
-            if (resolve(ep, kDefaultPort, a)) send_punch(a, p.id, s.heard);
+            if (parse_address(ep, kDefaultPort, a)) send_punch(a, p.id, s.heard);
         }
     }
 }
@@ -1059,7 +1059,7 @@ void Session::server_tick(double t) {
                 j.last_sent = t;
                 for (const std::string& ep : j.eps) {
                     Address a;
-                    if (resolve(ep, kDefaultPort, a)) send_join_punch(a, it->first, true, j.heard);
+                    if (parse_address(ep, kDefaultPort, a)) send_join_punch(a, it->first, true, j.heard);
                 }
             }
             ++it;
@@ -1083,7 +1083,7 @@ void Session::server_tick(double t) {
             my_join_.last_sent = t;
             for (const std::string& ep : my_join_.eps) {
                 Address a;
-                if (resolve(ep, kDefaultPort, a)) send_join_punch(a, join_nonce_, false, my_join_.heard);
+                if (parse_address(ep, kDefaultPort, a)) send_join_punch(a, join_nonce_, false, my_join_.heard);
             }
         }
     }

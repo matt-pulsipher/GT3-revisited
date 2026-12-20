@@ -15,6 +15,11 @@ add_executable(gt3r-relay
 target_include_directories(gt3r-relay PRIVATE ${GT3R_SRC})
 if(WIN32)
   target_link_libraries(gt3r-relay PRIVATE ws2_32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # A public server: the compiler's and the C++ library's own checks.
+  target_compile_options(gt3r-relay PRIVATE -fstack-protector-strong -fPIE -U_FORTIFY_SOURCE $<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>)
+  target_compile_definitions(gt3r-relay PRIVATE _GLIBCXX_ASSERTIONS)
+  target_link_options(gt3r-relay PRIVATE -pie -Wl,-z,relro,-z,now)
 endif()
 install(TARGETS gt3r-relay RUNTIME DESTINATION bin)
 # The load test (docs/dev/ONLINE.md "Benchmark"): simulated relayed races against a relay.

@@ -36,6 +36,8 @@ struct Address {
 
 // "host", "host:port", "[v6]:port", "1.2.3.4". Blocking DNS lookup.
 bool resolve(const std::string& text, u16 default_port, Address& out, std::string* error = nullptr);
+// The same for an address written as numbers only: never a DNS lookup (addresses other players' games sent).
+bool parse_address(const std::string& text, u16 default_port, Address& out);
 
 class UdpSocket {
 public:

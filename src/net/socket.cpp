@@ -93,7 +93,8 @@ bool Address::operator==(const Address& o) const {
     return length == 0 && o.length == 0;
 }
 
-bool resolve(const std::string& text, u16 default_port, Address& out, std::string* error) {
+namespace {
+bool lookup_address(const std::string& text, u16 default_port, int flags, Address& out, std::string* error) {
     ensure_init();
     std::string host = text, port = std::to_string(default_port);
     if (!host.empty() && host[0] == '[') { // [v6]:port
@@ -111,6 +112,7 @@ bool resolve(const std::string& text, u16 default_port, Address& out, std::strin
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_flags = flags;
     addrinfo* res = nullptr;
     int rc = getaddrinfo(host.c_str(), port.c_str(), &hints, &res);
     if (rc != 0 || !res) {
@@ -132,6 +134,15 @@ bool resolve(const std::string& text, u16 default_port, Address& out, std::strin
     freeaddrinfo(res);
     if (!out.valid() && error) *error = "unsupported address for " + text;
     return out.valid();
+}
+} // namespace
+
+bool resolve(const std::string& text, u16 default_port, Address& out, std::string* error) {
+    return lookup_address(text, default_port, 0, out, error);
+}
+
+bool parse_address(const std::string& text, u16 default_port, Address& out) {
+    return lookup_address(text, default_port, AI_NUMERICHOST | AI_NUMERICSERV, out, nullptr);
 }
 
 bool UdpSocket::setup(int family, u16 port, std::string* error, bool loopback) {
