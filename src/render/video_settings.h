@@ -47,6 +47,7 @@ struct VideoSettings {
     bool gpu_debug = false;
     std::string lighting_shading;
     std::string tire_spray;
+    std::string weather_effects;
 };
 
 VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile);
@@ -66,6 +67,13 @@ ScenerySort scenery_sort_setting(const IniDocument& config);
 const char* scenery_sort_word(ScenerySort s);
 // The setting as the renderer takes it on this kind of device.
 bool scenery_sort_on(ScenerySort s, bool mobile);
+// [video] weather_effects = auto | full | reduced | off (default auto; an unknown word: auto): how much of a course's
+// weather (race/weather.h) is drawn and played. Automatic: full on computers, reduced on phones and tablets.
+enum class WeatherEffects { Automatic, Full, Reduced, Off };
+WeatherEffects weather_effects_setting(const IniDocument& config);
+const char* weather_effects_word(WeatherEffects w);
+// The level the race uses on this kind of device: Full, Reduced or Off.
+WeatherEffects weather_effects_level(WeatherEffects w, bool mobile);
 // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
 bool texture_compression_setting(const IniDocument& config);
 // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.

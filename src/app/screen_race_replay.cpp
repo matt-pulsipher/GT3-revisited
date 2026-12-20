@@ -755,7 +755,7 @@ u32 RaceScreen::replay_frame() const {
     X(demo_logged_) X(finished_) X(finish_position_) X(finished2_) X(finish_position2_) X(p1_won_) X(p2_won_)             \
     X(event_display_) X(lap_lists_) X(passing_) X(best_splits_) X(pending_info_) X(event_icon_car_) X(session_best_ms_)    \
     X(brake_lamps_) X(pylon_hit_) X(last_count_) X(flying_runup_) X(solo_result_done_) X(car_dirt_)             \
-    X(replay_finish_) X(practice_pole_car_)
+    X(replay_finish_) X(practice_pole_car_) X(weather_t_)
 
 struct RaceScreen::ScrubState {
 #define GT3R_SCRUB_MEMBER(m) decltype(RaceScreen::m) m;
@@ -864,6 +864,7 @@ void RaceScreen::land_seek(App& app) {
     render_state_ = vehicle_->state();
     if (field_ && field_->has_second()) render_state2_ = field_->second_state();
     smoke_.clear();
+    weather_heard_t_ = weather_t_; // (no thunder for the strikes the seek passed)
     photo_history_.clear();
     record_photo_history();
     camera_.snap(render_state_);

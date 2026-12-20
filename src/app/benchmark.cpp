@@ -81,6 +81,7 @@ json::Value video_json(const render::VideoSettings& v) {
     o.set("gpu_debug", boolean(v.gpu_debug));
     o.set("lighting_shading", str(v.lighting_shading));
     o.set("tire_spray", str(v.tire_spray));
+    o.set("weather_effects", str(v.weather_effects));
     return o;
 }
 

@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,7 +20,8 @@ class IniDocument;
 //   mod.ini   [mod] name, version, author, description, priority, discs
 //   files/    files mirroring GT3.VOL paths; each overrides or adds a file
 //   cars/     new car definitions (*.ini, see game/data/mod_cars.h)
-//   courses/  new courses (*.ini: name and surface; the course file itself is in files/courses/US/)
+//   courses/  new courses (*.ini: name and surface; the course file itself is in files/courses/US/, or the INI is a
+//             recipe (formats/course/course_recipe.h) whose course file is served at courses/US/<label>)
 //   events/   GT Mode events (*.ini, see game/data/mod_events.h)
 //   textures/ replacement textures (PNGs named by key, formats/texture_pack.h)
 //   liveries/ custom paint colours (*.ini or <name>/livery.ini, race/custom_paints.h)
@@ -71,6 +73,21 @@ public:
     };
     const WheelDirs& wheel_dirs() const { return wheel_dirs_; }
     void set_wheel_dirs(WheelDirs dirs);
+
+    // Where the mods' course recipes (formats/course/course_recipe.h) are served and how each of their files is built:
+    // by default at courses/US/<label>, by build_mod_course_recipe. A game whose courses lie elsewhere, or come in more
+    // than one file, sets its own before scan_mods.
+    struct CourseRecipes {
+        using Reader = std::function<std::optional<Bytes>(const std::string&)>;
+        // The paths a recipe's course `label` is served at.
+        std::function<std::vector<std::string>(const std::string& label)> paths;
+        // The file at `path` (one of those) of the recipe `ini` for the mod course `label`; `root` is the mod's folder,
+        // the game's files are read through `read`. Throws FormatError when it cannot be built.
+        std::function<Bytes(const IniDocument& ini, const std::string& label, const std::string& path, const std::string& root,
+                            const Reader& read)>
+            build;
+    };
+    void set_course_recipes(CourseRecipes recipes);
 
     // Scans `mods_dir` for mods; the player's choices come from `config`: [mods.<disc key>] for
     // this disc, else [mods] (the choices before discs had their own).
@@ -148,6 +165,16 @@ private:
         RimShape shape;
     };
     std::map<std::string, ModRim> rims_;
+    // Mod courses built from a recipe: vol path (courses/US/<label>, or set_course_recipes's) -> its INI, its mod's
+    // folder and its label. The last one built is kept (a race reads its course file more than once).
+    struct ModRecipe {
+        std::string ini, root, label;
+    };
+    CourseRecipes course_recipes_;
+    std::map<std::string, ModRecipe> recipes_;
+    mutable std::mutex recipe_mutex_;
+    mutable std::string recipe_cached_path_;
+    mutable std::shared_ptr<const Bytes> recipe_cached_;
 };
 
 std::string normalize_vfs_path(std::string_view path);
@@ -166,6 +193,16 @@ bool mod_for_disc(const std::vector<std::string>& discs, std::string_view key, s
 // A course file's path: the one the game reads (RegionData::course_path in the language),
 // else another folder's that has it; "" when none does.
 std::string course_file_path(const Vfs& vfs, std::string_view label);
+// A course file by its label through a reader: the language's folder's (RegionData::course_path), else another
+// folder's; nullopt when none has it.
+std::optional<Bytes> read_course_file(const std::function<std::optional<Bytes>(const std::string&)>& read, std::string_view label);
+// A file of a mod's folder `root` by its path from there ("parts/sky.glb"); nullopt when there is none. Throws
+// FormatError on a path that leaves the folder (absolute, a drive, "..").
+std::optional<Bytes> read_mod_folder_file(const std::string& root, std::string_view path);
+// The course file of a mod course recipe (formats/course/course_recipe.h): its INI, its label, its mod's folder
+// `root` (the mod's files: read from there), courses read through `read`. Throws FormatError when it cannot be built.
+Bytes build_mod_course_recipe(const IniDocument& ini, const std::string& label, const std::string& root,
+                              const std::function<std::optional<Bytes>(const std::string&)>& read);
 // The names of a host folder's immediate children, sorted (none when it is missing).
 std::vector<std::string> list_host_dir(const std::string& dir);
 
