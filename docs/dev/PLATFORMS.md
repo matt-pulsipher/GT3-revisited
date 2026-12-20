@@ -298,7 +298,8 @@ GT3R_SHOT_FRAME=120 GT3R_ONLINE="host" ./build/gt3r.app/Contents/MacOS/gt3r disc
 
 ## Build information
 
-The log starts with what the game was built from. Benchmark results and suspended races hold it too.
+The log starts with what the game was built from; `gt3r --version` prints the same, and a crash's note repeats it in
+one line. Benchmark results and suspended races hold it too.
 
 ```text
 GT3 Revisited 0.9.7

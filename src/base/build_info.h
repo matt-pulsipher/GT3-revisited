@@ -2,7 +2,8 @@
 
 // Which source tree, commit and compiler this program was built from. The data is compiled in
 // (cmake/BuildInfo.cmake resolves it on every build); nothing is looked up at run time. The log
-// file starts with it (base/log_file.h).
+// file starts with it (base/log_file.h), a crash note repeats its short form
+// (platform/crash_handlers.h) and --version prints it.
 
 #include <string>
 

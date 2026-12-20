@@ -616,9 +616,10 @@ read [CONTRIBUTING](CONTRIBUTING.md) before sending changes.
 ```text
 gt3r [disc.iso] [--hub] [--host | --join <code>] [--screen <id>] [--browse <vol path>] [--shot <out.png>]
      [--visible] [--headless] [--pace <n>|display|off]
-     [--msaa <n>] [--render-scale <s>] [--no-gpu] [--gles] [--gles-driver] [--help]
+     [--msaa <n>] [--render-scale <s>] [--no-gpu] [--gles] [--gles-driver] [--version] [--help]
 ```
 
+- `--version` prints the version and what it was built from ([PLATFORMS](docs/dev/PLATFORMS.md#build-information)).
 - `--help` lists the options, every screen id and the testing variables (`GT3R_*`).
 - `--hub` starts in Developer options (or set `start = hub` under `[app]`).
 - `--host` starts in Online battle with a session created, and prints its code

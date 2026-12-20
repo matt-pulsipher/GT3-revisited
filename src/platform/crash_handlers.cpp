@@ -1,5 +1,7 @@
 #include "platform/crash_handlers.h"
 
+#include "base/app_identity.h"
+#include "base/build_info.h"
 #include "base/flight_recorder.h"
 #include "base/log.h"
 #include "base/log_file.h"
@@ -46,6 +48,15 @@ void dump_flight_once() noexcept {
     flight_recorder::dump_crash(log_file::crash_append);
 }
 
+// The build in one line, under the first crash's line: made when the handlers are installed, as a
+// signal handler can't.
+char g_build_line[512];
+std::atomic<bool> g_build_noted{false};
+
+void note_build_once() noexcept {
+    if (g_build_line[0] && !g_build_noted.exchange(true)) log_file::crash_append(g_build_line);
+}
+
 [[noreturn]] void on_terminate() {
     std::string what = "Closed by an uncaught error";
     if (std::exception_ptr e = std::current_exception()) {
@@ -61,6 +72,7 @@ void dump_flight_once() noexcept {
         what += " (std::terminate with no error)";
     }
     log_file::crash_note(log_file::redact(what).c_str());
+    note_build_once();
     dump_flight_once();
     if (g_old_terminate) g_old_terminate();
     std::abort();
@@ -127,6 +139,7 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* info) {
             std::snprintf(line, sizeof(line), "Crashed: 0x%08lX %s at %s", r->ExceptionCode,
                           exception_name(r->ExceptionCode), where);
         log_file::crash_note(line);
+        note_build_once();
         dump_flight_once();
     }
     return g_old_filter ? g_old_filter(info) : EXCEPTION_CONTINUE_SEARCH; // Windows Error Reporting next
@@ -134,6 +147,7 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* info) {
 
 void on_abort(int) {
     log_file::crash_note("Closed by abort()");
+    note_build_once();
     dump_flight_once();
 }
 
@@ -195,6 +209,7 @@ void on_signal(int sig, siginfo_t* info, void*) {
     t.add("Crashed: ").add(signal_name(sig));
     if (sig != SIGABRT && info) t.add(" at address ").hex(reinterpret_cast<uintptr_t>(info->si_addr));
     log_file::crash_note(sig == SIGABRT ? "Closed by abort()" : t.buf);
+    note_build_once();
 #ifdef GT3R_HAS_BACKTRACE
     if (sig != SIGABRT) {
         void* frames[48];
@@ -235,6 +250,8 @@ void install_crash_handlers() {
     if (done) return;
     done = true;
     (void)flight_recorder::global(); // construct before any signal handler can run
+    std::snprintf(g_build_line, sizeof(g_build_line), "%s",
+                  format_build_line(build_info(), app_identity().name, app_identity().version).c_str());
     g_old_terminate = std::set_terminate(on_terminate);
 #ifdef SDL_PLATFORM_WINDOWS
     // The main thread keeps 64 KB of stack for the exception filter after a stack overflow, as

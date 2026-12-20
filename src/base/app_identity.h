@@ -1,7 +1,7 @@
 #pragma once
 
 // The name the engine gives the app where a player or a log reader sees it: the log file's first
-// line and file names (base/log_file.h), the text a host sends a player whose game is too old to
+// line and file names (base/log_file.h), --version (base/build_info.h), the text a host sends a player whose game is too old to
 // join (net/session.h), the VR runtime's list of apps, the hidden window of the OpenGL ES probe
 // and the "generator" of exported models. GT3 Revisited's own by default; other apps built on the
 // engine set theirs once, first thing at start (before log_file::open).
