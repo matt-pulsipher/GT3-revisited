@@ -17,8 +17,7 @@
 //
 // Segment record (0x40 bytes):
 //   u16 vertex_count, u16 triangle_count, u32 vertices_off, u32 triangles_off,
-//   u32 0, u32 wall_refs_off, u16 ?, u16 neighbour_count, u16 neighbours[] (first two:
-//   prev and next segment), 0...
+//   u32 0, u32 checkpoints_off, u16 checkpoint_count, u16 neighbor_count, u16 neighbors[] (ascending), 0...
 //   vertices: {f32 x, y, z; u16 attrA, u16 attrB} (attrs /65535, usually 0xFFFF)
 //   triangles: {u16 a, b, c, 0; u16 material, 0; u16 flags, 0} (see docs/formats/course.md)
 //
@@ -59,7 +58,7 @@ struct RoadSegment {
     std::vector<RoadTriangle> triangles;
     u16 prev = 0, next = 0;
     u16 unknown_a = 0, unknown_b = 0;
-    std::vector<u16> wall_refs; // raw u16 rows (look like Road::wall_points indices)
+    std::vector<u16> wall_refs; // the u16 words from +0x10 to the next segment's vertices (checkpoint_ids, then padding)
     std::vector<u16> checkpoint_ids; // +0x10 / +0x14 (u16 count, unknown_a): the checkpoints the race progress query tries
     std::vector<u32> vertex_attrs; // 4th word of each vertex: two u16 scalars (0xFFFF = 1.0)
     std::vector<u16> neighbours;   // adjacent segments (+0x16 count, +0x18 ids); prev/next

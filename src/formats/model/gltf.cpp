@@ -169,6 +169,24 @@ struct Glb {
     }
 };
 
+// Calls `f(what, extras)` for every `extras` of the file: the root's, each object's in a top-level list ("node
+// \"scenery\"", "material 3"...) and each mesh primitive's.
+void each_extras(const Value& doc, const std::function<void(const std::string&, const Value&)>& f) {
+    if (doc.has("extras")) f("the file", doc["extras"]);
+    for (const auto& [list, items] : doc.members()) {
+        if (!items.is_array() || list.empty()) continue;
+        const std::string kind = list.back() == 's' ? list.substr(0, list.size() - 1) : list; // ("nodes": node)
+        for (size_t i = 0; i < items.size(); ++i) {
+            const Value& x = items[i];
+            const std::string what = kind + (x["name"].is_string() ? " \"" + x["name"].string() + "\"" : " " + std::to_string(i));
+            if (x.has("extras")) f(what, x["extras"]);
+            if (list == "meshes")
+                for (size_t k = 0; k < x["primitives"].size(); ++k)
+                    if (x["primitives"][k].has("extras")) f(what + " primitive " + std::to_string(k), x["primitives"][k]["extras"]);
+        }
+    }
+}
+
 Glb parse_glb(ByteSpan d) {
     if (d.size() < 20 || std::memcmp(d.data(), "glTF", 4) != 0) throw FormatError("not a binary glTF (.glb) file");
     if (rd32(d, 4) != 2) throw FormatError("glTF: only version 2 is supported");
@@ -183,6 +201,12 @@ Glb parse_glb(ByteSpan d) {
         o += 8 + ((len + 3) & ~3u);
     }
     if (!g.doc.is_object()) throw FormatError("glTF: no JSON chunk");
+    // The data in "gt3r" written back as text: a 3D program that could not keep it as a custom property (glb_extras_problems).
+    each_extras(g.doc, [](const std::string& what, const Value& e) {
+        if (e["gt3r"].is_string())
+            throw FormatError("glTF: " + what + " has its custom property \"gt3r\" as text, not the data it was exported with "
+                              "(the 3D program could not keep it): export the course or model again and redo the edit");
+    });
     return g;
 }
 
@@ -265,6 +289,36 @@ void unscale(scene::Texture& t, float scale) {
 
 // The layer a root node holds (export_glb_layers), "" for none.
 std::string layer_of(const Value& node) { return node["extras"]["gt3r"]["layer"].string(); }
+
+// A node's name without the number a 3D program gives a second object of it (".001").
+std::string plain_name(const std::string& name) {
+    const size_t dot = name.find_last_of('.');
+    if (dot == std::string::npos || dot == 0 || name.size() - dot != 4) return name;
+    for (size_t i = dot + 1; i < name.size(); ++i)
+        if (name[i] < '0' || name[i] > '9') return name;
+    return name.substr(0, dot);
+}
+
+// Whether a root node was made in a 3D program: no exported data of its own (an exported root that lost its layer is not
+// one: taken as made by hand, what the file holds for it would be dropped).
+bool made_by_hand(const Value& node) { return !node["extras"].has("gt3r"); }
+
+// The root node of a layer, -1 for none: the one whose extras name it; in a file with such layers, else one made by hand
+// whose own name is the layer's ("scenery", or "scenery.001" as a 3D program numbers a second one).
+int layer_root_of(const Value& doc, const std::string& layer) {
+    const Value &scenes = doc["scenes"], &nodes = doc["nodes"];
+    if (!scenes.size() || layer.empty()) return -1;
+    int named = -1;
+    bool layered = false;
+    for (const Value& n : scenes[size_t(doc["scene"].integer(0))]["nodes"].items()) {
+        const Value& node = nodes[size_t(n.integer())];
+        const std::string l = layer_of(node);
+        if (l == layer) return n.integer();
+        layered |= !l.empty();
+        if (named < 0 && made_by_hand(node) && plain_name(node["name"].string()) == layer) named = n.integer();
+    }
+    return layered ? named : -1;
+}
 
 std::string lower(std::string s) {
     for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -916,23 +970,23 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     // The layer's roots, and the root node's record of its textures.
     std::vector<int> roots;
     const Value* layer_root = nullptr;
-    {
+    Mat4 layer_matrix; // (the root's own place: an object moved as a whole in a 3D program)
+    if (!layer.empty()) {
+        const int n = layer_root_of(g.doc, layer);
+        if (n < 0) throw FormatError("glTF: no layer \"" + layer + "\"");
+        layer_root = &nodes[size_t(n)];
+        if (layer_of(*layer_root).empty()) roots.push_back(n); // (made by hand: it may be a mesh itself)
+        else {
+            layer_matrix = node_matrix(*layer_root);
+            for (const Value& c : (*layer_root)["children"].items()) roots.push_back(c.integer());
+        }
+    } else {
         std::vector<int> top;
         const Value& scenes = g.doc["scenes"];
         if (scenes.size())
             for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items()) top.push_back(n.integer());
-        for (int n : top) {
-            const std::string l = layer_of(nodes[size_t(n)]);
-            if (layer.empty() ? l.empty() : l == layer) {
-                if (!l.empty()) {
-                    layer_root = &nodes[size_t(n)];
-                    for (const Value& c : nodes[size_t(n)]["children"].items()) roots.push_back(c.integer());
-                } else {
-                    roots.push_back(n);
-                }
-            }
-        }
-        if (!layer.empty() && !layer_root) throw FormatError("glTF: no layer \"" + layer + "\"");
+        for (int n : top)
+            if (layer_of(nodes[size_t(n)]).empty()) roots.push_back(n);
     }
     scene::Model model;
     model.name = layer_root ? (*layer_root)["extras"]["gt3r"]["model"].string() : g.doc["scenes"][size_t(g.doc["scene"].integer(0))]["name"].string();
@@ -944,7 +998,15 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     std::map<int, int> texture_of; // glTF texture -> model texture
     auto decode_image = [&](const Value& im, scene::Texture& out, float scale) {
         if (im["extras"]["gt3r"]["empty"].boolean() || !im.has("bufferView")) return;
-        PngImage png = decode_png(g.view(im["bufferView"].integer()), max_texture_dim);
+        const ByteSpan file = g.view(im["bufferView"].integer());
+        if (file.size() >= 3 && file[0] == 0xFF && file[1] == 0xD8 && file[2] == 0xFF)
+            throw FormatError("glTF: picture \"" + im["name"].string() + "\" is a JPEG: export with PNG pictures (Blender: Material > Images: PNG)");
+        PngImage png;
+        try {
+            png = decode_png(file, max_texture_dim);
+        } catch (const std::exception& e) {
+            throw FormatError("glTF: picture \"" + im["name"].string() + "\": " + e.what());
+        }
         out.width = png.width, out.height = png.height;
         out.rgba = std::move(png.rgba);
         unscale(out, scale);
@@ -1023,7 +1085,8 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     auto finish = [&](const Value& mat, scene::Primitive& p, scene::Mesh& mesh, bool want_surfaces) {
         const Value& pbr = mat["pbrMetallicRoughness"];
         const u32 first_index = p.first_index, index_count = p.index_count;
-        if (!read_state(mat, p)) { // a material without the exported state: glTF's own fields
+        float texel_scale = 1;
+        if (!read_state(mat, p, &texel_scale)) { // a material without the exported state: glTF's own fields
             const std::string mode = mat["alphaMode"].string();
             if (mode == "BLEND") p.flags |= scene::kAlphaBlend | scene::kNoDepthWrite;
             if (mode == "MASK") p.flags |= scene::kAlphaTest, p.alpha_ref = float(mat["alphaCutoff"].number(0.5));
@@ -1038,6 +1101,11 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                 p.recipe = it->second;
             }
         p.texture = pbr["baseColorTexture"].is_object() ? texture_index(pbr["baseColorTexture"]["index"].integer()) : -1;
+        // An exported material moved under a root of one's own: its picture is the copy written as seen, and a 3D program
+        // keeps no note of that on the picture. Taken as seen, its vertex colors count as they show.
+        if (texel_scale != 1 && p.texture >= 0 && image_texture.empty() &&
+            !tlist[size_t(pbr["baseColorTexture"]["index"].integer())]["extras"]["gt3r"].has("texelScale"))
+            p.flags &= ~u32(scene::kVertexColor2x);
         mesh.primitives.push_back(p);
         if (want_surfaces) {
             GlbSurface sf;
@@ -1056,35 +1124,89 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     auto read_mesh = [&](const Value& gm, scene::Mesh& mesh, std::vector<scene::Vertex>* key1, bool want_surfaces) {
             if (want_surfaces) surfaces->emplace_back();
             std::map<std::array<int, 4>, u32> base_of; // attribute accessors -> first vertex
+            std::map<std::array<int, 4>, std::vector<u32>> welded_of; // and its vertices' welds (_VERTEX)
             for (const Value& prim : gm["primitives"].items()) {
                 if ((prim.has("mode") ? prim["mode"].integer() : 4) != 4) continue;
                 const Value& attrs = prim["attributes"];
                 if (!attrs.has("POSITION")) continue;
-                const std::array<int, 4> key{attrs["POSITION"].integer(), attrs["NORMAL"].integer(-1),
-                                             attrs["TEXCOORD_0"].integer(-1), attrs["COLOR_0"].integer(-1)};
                 const Value& mat = g.doc["materials"][size_t(prim["material"].integer(-1))];
                 const Value& pbr = mat["pbrMetallicRoughness"];
+                // Which texture coordinates its picture takes, and their tiling (a 3D program's mapping).
+                const Value& picture = pbr["baseColorTexture"];
+                const Value& tiling = picture["extensions"]["KHR_texture_transform"];
+                const std::string uv_set = "TEXCOORD_" + std::to_string(tiling["texCoord"].integer(picture["texCoord"].integer(0)));
+                const std::array<int, 4> key{attrs["POSITION"].integer(), attrs["NORMAL"].integer(-1),
+                                             attrs[uv_set].integer(-1), attrs["COLOR_0"].integer(-1)};
+                // A material made in a 3D program: its colors are glTF's linear ones, taken as shown (shown_of_linear).
+                const bool made = !mat["extras"].has("gt3r") && !attrs.has("_RGB");
                 float base[4] = {1, 1, 1, 1};
                 for (int k = 0; k < 4; ++k)
                     if (pbr["baseColorFactor"].size() == 4) base[k] = float(pbr["baseColorFactor"][size_t(k)].number());
                 const bool plain = base[0] == 1 && base[1] == 1 && base[2] == 1 && base[3] == 1;
                 const Glb::Accessor pos = g.accessor(key[0]);
                 // (vertices shared by the primitives that read the same accessors; a base colour factor tints a copy)
-                auto it = plain ? base_of.find(key) : base_of.end();
+                const bool shared = plain && !tiling.is_object() && !(made && key[3] >= 0);
+                auto it = shared ? base_of.find(key) : base_of.end();
                 u32 vbase = it != base_of.end() ? it->second : u32(mesh.vertices.size());
                 if (it == base_of.end()) {
-                    std::optional<Glb::Accessor> nrm, uv, col;
+                    std::optional<Glb::Accessor> nrm, uv, col, exact_rgb, exact_alpha;
                     if (key[1] >= 0) nrm = g.accessor(key[1]);
                     if (key[2] >= 0) uv = g.accessor(key[2]);
                     if (key[3] >= 0) col = g.accessor(key[3]);
+                    if (attrs.has("_RGB")) exact_rgb = g.accessor(attrs["_RGB"].integer());
+                    if (attrs.has("_ALPHA")) exact_alpha = g.accessor(attrs["_ALPHA"].integer());
+                    // (written for the round trip: `_VERTEX`, `_TEXCOORD`, and `_NORMAL` when the mesh has normals. The values
+                    // as exported where the 3D program's are within its rounding of them: 1e-5, 0.02 for normals.)
+                    const bool numbered = attrs.has("_VERTEX");
+                    std::optional<Glb::Accessor> exact_n, exact_uv, zeros;
+                    if (numbered && attrs.has("_NORMAL")) exact_n = g.accessor(attrs["_NORMAL"].integer());
+                    if (numbered && attrs.has("_TEXCOORD")) exact_uv = g.accessor(attrs["_TEXCOORD"].integer());
+                    if (numbered && attrs.has("_NEGATIVE_ZERO")) zeros = g.accessor(attrs["_NEGATIVE_ZERO"].integer());
+                    // (a 3D program keeps no -0 in its attributes: `_NEGATIVE_ZERO` says which of the values are -0, bits 0-2
+                    // the normal's x, y, z, 3-4 the texture coordinates')
+                    auto signed_zero = [&](size_t i, int bit, float x) {
+                        if (x != 0) return x;
+                        return zeros && i < zeros->count && (int(zeros->get(i, 0)) >> bit & 1) ? -0.0f : 0.0f;
+                    };
                     for (size_t i = 0; i < pos.count; ++i) {
                         scene::Vertex v;
                         v.pos[0] = -pos.get(i, 0), v.pos[1] = pos.get(i, 1), v.pos[2] = -pos.get(i, 2);
                         if (nrm && i < nrm->count) v.normal[0] = -nrm->get(i, 0), v.normal[1] = nrm->get(i, 1), v.normal[2] = -nrm->get(i, 2);
+                        if (numbered && !exact_n) {
+                            v.normal[0] = v.normal[1] = v.normal[2] = 0; // (exported without: NORMAL is the 3D program's own)
+                        } else if (exact_n && exact_n->comps == 3 && i < exact_n->count) {
+                            float e[3] = {-exact_n->get(i, 0), exact_n->get(i, 1), -exact_n->get(i, 2)};
+                            if (std::fabs(e[0] - v.normal[0]) <= 0.02f && std::fabs(e[1] - v.normal[1]) <= 0.02f &&
+                                std::fabs(e[2] - v.normal[2]) <= 0.02f) {
+                                for (int k = 0; k < 3; ++k) v.normal[k] = signed_zero(i, k, e[k]);
+                            }
+                        }
                         if (uv && i < uv->count) v.uv[0] = uv->get(i, 0), v.uv[1] = uv->get(i, 1);
+                        if (exact_uv && exact_uv->comps == 2 && i < exact_uv->count && std::fabs(exact_uv->get(i, 0) - v.uv[0]) <= 1e-5f &&
+                            std::fabs(exact_uv->get(i, 1) - v.uv[1]) <= 1e-5f)
+                            v.uv[0] = signed_zero(i, 3, exact_uv->get(i, 0)), v.uv[1] = signed_zero(i, 4, exact_uv->get(i, 1));
+                        if (tiling.is_object()) {
+                            const float r = float(tiling["rotation"].number(0)), cs = std::cos(r), sn = std::sin(r);
+                            const float u = v.uv[0] * float(tiling["scale"][0].number(1)), w = v.uv[1] * float(tiling["scale"][1].number(1));
+                            v.uv[0] = cs * u + sn * w + float(tiling["offset"][0].number(0));
+                            v.uv[1] = cs * w - sn * u + float(tiling["offset"][1].number(0));
+                        }
                         float c[4] = {base[0], base[1], base[2], base[3]};
-                        if (col && i < col->count)
-                            for (size_t k = 0; k < std::min<size_t>(col->comps, 4); ++k) c[k] *= col->get(i, k);
+                        if (col && i < col->count) {
+                            float f[4] = {1, 1, 1, 1};
+                            for (size_t k = 0; k < std::min<size_t>(col->comps, 4); ++k) f[k] = col->get(i, k);
+                            // (the colors as exported where COLOR_0 still holds them: GlbExportOptions::exact_colors)
+                            if (exact_rgb && exact_rgb->comps == 3 && i < exact_rgb->count) {
+                                const float e[4] = {exact_rgb->get(i, 0), exact_rgb->get(i, 1), exact_rgb->get(i, 2),
+                                                    exact_alpha && i < exact_alpha->count ? exact_alpha->get(i, 0) : f[3]};
+                                bool near = true;
+                                for (int k = 0; k < 4; ++k) near = near && std::fabs(e[k] - f[k]) <= 3.5f / 255.0f;
+                                if (near) std::copy(e, e + 4, f);
+                            }
+                            for (int k = 0; k < 4; ++k) c[k] *= f[k];
+                        }
+                        if (made)
+                            for (int k = 0; k < 3; ++k) c[k] = shown_of_linear(c[k]);
                         v.color = rgba8(c[0], c[1], c[2], c[3]);
                         mesh.vertices.push_back(v);
                     }
@@ -1100,8 +1222,10 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                         if (!kp && tg.is_object() && tg.has("NORMAL")) dn = g.accessor(tg["NORMAL"].integer());
                         for (size_t i = 0; i < pos.count; ++i) {
                             scene::Vertex v = mesh.vertices[vbase + i];
-                            if (kp && i < kp->count) v.pos[0] = -kp->get(i, 0), v.pos[1] = kp->get(i, 1), v.pos[2] = -kp->get(i, 2);
-                            if (kn && i < kn->count) v.normal[0] = -kn->get(i, 0), v.normal[1] = kn->get(i, 1), v.normal[2] = -kn->get(i, 2);
+                            // (0 - x: a 3D program keeps no -0 in its attributes, and the key frames' 0s are +0)
+                            if (kp && i < kp->count) v.pos[0] = 0.0f - kp->get(i, 0), v.pos[1] = kp->get(i, 1), v.pos[2] = 0.0f - kp->get(i, 2);
+                            if (kn && i < kn->count)
+                                v.normal[0] = 0.0f - kn->get(i, 0), v.normal[1] = kn->get(i, 1), v.normal[2] = 0.0f - kn->get(i, 2);
                             if (ku && i < ku->count) v.uv[0] = ku->get(i, 0), v.uv[1] = ku->get(i, 1);
                             if (kc && i < kc->count)
                                 v.color = rgba8(kc->get(i, 0), kc->get(i, 1), kc->get(i, 2), ka && i < ka->count ? ka->get(i, 0) : 1.0f);
@@ -1110,8 +1234,34 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                             key1->push_back(v);
                         }
                     }
-                    if (plain) base_of[key] = vbase;
+                    if (shared) base_of[key] = vbase;
+                    // One exported vertex a 3D program split in two (its corners' normals a little apart): one again (the normals as
+                    // exported restored above). `_VERTEX` (GlbExportOptions::exact_colors) numbers the vertices as exported: the
+                    // vertices of one number alike in every value are welded.
+                    std::vector<u32> weld(pos.count);
+                    for (u32 i = 0; i < pos.count; ++i) weld[i] = i;
+                    if (numbered) {
+                        const Glb::Accessor ids = g.accessor(attrs["_VERTEX"].integer());
+                        std::map<float, std::vector<u32>> by_id;
+                        for (u32 i = 0; i < pos.count && i < ids.count; ++i) {
+                            const scene::Vertex& v = mesh.vertices[vbase + i];
+                            std::vector<u32>& same = by_id[ids.get(i, 0)];
+                            for (u32 j : same) {
+                                const scene::Vertex& w = mesh.vertices[vbase + j];
+                                if (std::memcmp(v.pos, w.pos, sizeof v.pos) == 0 && std::memcmp(v.uv, w.uv, sizeof v.uv) == 0 &&
+                                    v.color == w.color && std::memcmp(v.normal, w.normal, sizeof v.normal) == 0 &&
+                                    (!key1 || std::memcmp(&(*key1)[key1->size() - pos.count + i], &(*key1)[key1->size() - pos.count + j],
+                                                          sizeof(scene::Vertex)) == 0)) {
+                                    weld[i] = j;
+                                    break;
+                                }
+                            }
+                            if (weld[i] == i) same.push_back(i);
+                        }
+                    }
+                    welded_of[key] = std::move(weld);
                 }
+                const std::vector<u32>& weld = welded_of[key];
                 scene::Primitive p;
                 p.first_index = u32(mesh.indices.size());
                 if (prim.has("indices")) {
@@ -1119,10 +1269,10 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
                     for (size_t i = 0; i < ia.count; ++i) {
                         const u32 k = ia.index(i);
                         if (k >= pos.count) throw FormatError("glTF: index out of range");
-                        mesh.indices.push_back(vbase + k);
+                        mesh.indices.push_back(vbase + (k < weld.size() ? weld[k] : k));
                     }
                 } else {
-                    for (u32 i = 0; i < pos.count; ++i) mesh.indices.push_back(vbase + i);
+                    for (u32 i = 0; i < pos.count; ++i) mesh.indices.push_back(vbase + (i < weld.size() ? weld[i] : i));
                 }
                 p.index_count = u32(mesh.indices.size()) - p.first_index;
                 finish(mat, p, mesh, want_surfaces);
@@ -1154,7 +1304,7 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
         }
         for (const Value& c : node["children"].items()) visit(c.integer(), world, lod, depth + 1);
     };
-    for (int n : roots) visit(n, Mat4{}, 0, 0);
+    for (int n : roots) visit(n, layer_matrix, 0, 0);
 
     const Value& lx = layer_root ? (*layer_root)["extras"]["gt3r"] : Value{};
     auto child_with = [&](const char* flag) -> const Value* {
@@ -1330,6 +1480,182 @@ std::vector<std::string> glb_layers(ByteSpan d) {
     if (!scenes.size()) return out;
     for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items())
         if (std::string l = layer_of(g.doc["nodes"][size_t(n.integer())]); !l.empty()) out.push_back(std::move(l));
+    if (out.empty()) return out;
+    // Then the roots made by hand that are layers by their name (layer_root_of).
+    for (const Value& n : scenes[size_t(g.doc["scene"].integer(0))]["nodes"].items()) {
+        const Value& node = g.doc["nodes"][size_t(n.integer())];
+        const std::string name = plain_name(node["name"].string());
+        if (made_by_hand(node) && !name.empty() && std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+    }
+    return out;
+}
+
+std::vector<std::string> glb_extras_problems(ByteSpan d) {
+    if (d.size() < 20 || std::memcmp(d.data(), "glTF", 4) != 0) throw FormatError("not a binary glTF (.glb) file");
+    const u32 len = rd32(d, 12);
+    if (20 + u64(len) > d.size() || rd32(d, 16) != 0x4E4F534A) throw FormatError("glTF: no JSON chunk");
+    const Value doc = Value::parse(std::string_view(reinterpret_cast<const char*>(d.data()) + 20, len));
+    std::vector<std::string> out;
+    std::function<void(const std::string&, const Value&)> walk = [&](const std::string& at, const Value& v) {
+        switch (v.type()) {
+        case Value::Type::Number:
+            // (a whole number is written without a point, and read back as an integer of 32 bits)
+            if (v.number() == std::floor(v.number()) && std::fabs(v.number()) < 1e15 &&
+                (v.number() < -2147483648.0 || v.number() > 2147483647.0))
+                out.push_back(at + ": a whole number outside 32 bits");
+            break;
+        case Value::Type::Object:
+            for (const auto& [k, x] : v.members()) {
+                if (k.size() > 63) out.push_back(at + ": a name longer than 63 bytes");
+                walk(at + "." + k, x);
+            }
+            break;
+        case Value::Type::Array: {
+            // Numbers (integers and others mixed), texts, true/false, objects or lists: one kind a list, no null.
+            auto kind = [](const Value& x) {
+                return x.type() == Value::Type::Number ? 0 : x.type() == Value::Type::Bool ? 1 : x.type() == Value::Type::String ? 2
+                       : x.is_object() ? 3 : x.is_array() ? 4 : 5;
+            };
+            for (size_t i = 0; i < v.size(); ++i) {
+                if (kind(v[i]) == 5) out.push_back(at + ": null in a list");
+                else if (kind(v[i]) != kind(v[0])) {
+                    out.push_back(at + ": a list of mixed kinds");
+                    break;
+                }
+            }
+            for (size_t i = 0; i < v.size(); ++i) walk(at + "[" + std::to_string(i) + "]", v[i]);
+            break;
+        }
+        default: break;
+        }
+    };
+    each_extras(doc, [&](const std::string& what, const Value& e) { walk(what + " extras", e); });
+    return out;
+}
+
+// The farthest a point of a plain layer lies from the origin along an axis, meters (the lookup tables made over a road
+// grow with its reach).
+constexpr float kPlainReach = 32000;
+
+GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
+    const Glb g = parse_glb(d);
+    const Value& nodes = g.doc["nodes"];
+    GlbPlainLayer out;
+    out.name = layer;
+    const int root = layer_root_of(g.doc, layer);
+    if (root < 0) throw FormatError("glTF: no layer \"" + layer + "\"");
+    std::map<int, int> material_at; // glTF material -> out.materials
+    auto material = [&](int m) {
+        if (m < 0) return -1;
+        auto [it, fresh] = material_at.emplace(m, int(out.materials.size()));
+        if (fresh) {
+            const Value& mv = g.doc["materials"][size_t(m)];
+            GlbPlainMaterial pm;
+            pm.name = mv["name"].string();
+            const Value& f = mv["pbrMetallicRoughness"]["baseColorFactor"];
+            if (f.size() >= 3)
+                for (size_t k = 0; k < 3; ++k) pm.color[k] = float(f[k].number(1));
+            if (mv["extras"]["gt3r"].is_object()) pm.extras = mv["extras"]["gt3r"].dump();
+            out.materials.push_back(std::move(pm));
+        }
+        return it->second;
+    };
+    std::function<void(int, const Mat4&, int)> visit = [&](int n, const Mat4& parent, int depth) {
+        if (depth > 64) throw FormatError("glTF: node hierarchy too deep");
+        const Value& node = nodes[size_t(n)];
+        if (!node.is_object()) throw FormatError("glTF: missing node");
+        const Mat4 world = parent * node_matrix(node);
+        if (node.has("mesh")) {
+            const Value& mv = g.doc["meshes"][size_t(node["mesh"].integer())];
+            if (!mv.is_object()) throw FormatError("glTF: missing mesh");
+            GlbPlainMesh mesh;
+            mesh.name = node["name"].string();
+            std::map<int, u32> base_of; // POSITION accessor -> its first vertex
+            std::map<std::string, size_t> attribute_at;
+            for (const Value& prim : mv["primitives"].items()) {
+                const int mode = int(prim["mode"].integer(4));
+                if (mode < 1 || mode > 4) continue; // (triangles and lines)
+                const Value& attrs = prim["attributes"];
+                if (!attrs.has("POSITION")) continue;
+                const int pa = attrs["POSITION"].integer();
+                const Glb::Accessor pos = g.accessor(pa);
+                auto [bit, fresh] = base_of.emplace(pa, u32(mesh.positions.size() / 3));
+                const u32 base = bit->second;
+                if (fresh) {
+                    for (size_t i = 0; i < pos.count; ++i) {
+                        float p[3], q[3];
+                        pos.read_float3(i, p);
+                        world.point(p, q);
+                        for (float v : q)
+                            if (!(std::fabs(v) <= kPlainReach))
+                                throw FormatError("layer \"" + layer + "\": \"" + mesh.name + "\" has a point more than " +
+                                                  std::to_string(int(kPlainReach / 1000)) + " km from the origin");
+                        mesh.positions.insert(mesh.positions.end(), {-q[0], q[1], -q[2]}); // (back into GT3's axes)
+                    }
+                    const size_t total = mesh.positions.size() / 3;
+                    for (const auto& [name, v] : attrs.members()) {
+                        if (name.empty() || name[0] != '_') continue;
+                        const Glb::Accessor a = g.accessor(v.integer());
+                        if (a.count != pos.count) throw FormatError("glTF: attribute " + name + " has the wrong count");
+                        auto [ait, added] = attribute_at.emplace(name, mesh.attributes.size());
+                        if (added) mesh.attributes.push_back({name, int(a.comps), {}});
+                        GlbPlainAttribute& at = mesh.attributes[ait->second];
+                        if (at.components != int(a.comps)) throw FormatError("glTF: attribute " + name + " changes its type");
+                        at.values.resize(size_t(base) * a.comps, NAN);
+                        for (size_t i = 0; i < a.count; ++i)
+                            for (size_t c = 0; c < a.comps; ++c) at.values.push_back(a.get(i, c));
+                        at.values.resize(total * a.comps, NAN);
+                    }
+                    for (GlbPlainAttribute& at : mesh.attributes) at.values.resize(total * size_t(at.components), NAN);
+                }
+                GlbPlainPrimitive p;
+                p.material = material(prim["material"].integer(-1));
+                if (prim.has("indices")) {
+                    const Glb::Accessor ia = g.accessor(prim["indices"].integer());
+                    for (size_t i = 0; i < ia.count; ++i) {
+                        const u32 k = ia.index(i);
+                        if (k >= pos.count) throw FormatError("glTF: index out of range");
+                        p.indices.push_back(base + k);
+                    }
+                } else {
+                    for (u32 i = 0; i < pos.count; ++i) p.indices.push_back(base + i);
+                }
+                if (mode == 4) {
+                    p.indices.resize(p.indices.size() / 3 * 3);
+                } else {
+                    p.lines = true;
+                    if (mode == 1) p.indices.resize(p.indices.size() / 2 * 2);
+                    else { // LINE_STRIP (3), LINE_LOOP (2): as pairs
+                        std::vector<u32> pairs;
+                        for (size_t i = 0; i + 1 < p.indices.size(); ++i) pairs.insert(pairs.end(), {p.indices[i], p.indices[i + 1]});
+                        if (mode == 2 && p.indices.size() > 2) pairs.insert(pairs.end(), {p.indices.back(), p.indices.front()});
+                        p.indices = std::move(pairs);
+                    }
+                }
+                mesh.primitives.push_back(std::move(p));
+            }
+            if (!mesh.primitives.empty()) out.meshes.push_back(std::move(mesh));
+        } else if (!node.has("children") || !node["children"].size()) {
+            GlbPlainEmpty e;
+            e.name = node["name"].string();
+            // (the axis from a point 1 km along it: one 1 m along it would lose the yaw's last digits to the place's
+            // rounding kilometres from the origin)
+            float o[3] = {0, 0, 0}, q[3], f[3] = {0, 0, -1000}, fq[3];
+            world.point(o, q);
+            world.point(f, fq);
+            for (float v : q)
+                if (!(std::fabs(v) <= kPlainReach)) throw FormatError("layer \"" + layer + "\": \"" + e.name + "\" is too far from the origin");
+            e.position = {-q[0], q[1], -q[2]};
+            // (the -z axis turned: (-sin yaw, 0, -cos yaw) in glTF's axes)
+            e.yaw = std::atan2(-(fq[0] - q[0]), -(fq[2] - q[2]));
+            if (node["extras"]["gt3r"].is_object()) e.extras = node["extras"]["gt3r"].dump();
+            out.empties.push_back(std::move(e));
+        }
+        for (const Value& c : node["children"].items()) visit(c.integer(), world, depth + 1);
+    };
+    if (layer_of(nodes[size_t(root)]).empty() && nodes[size_t(root)].has("mesh")) visit(root, Mat4{}, 0); // (made by hand: a mesh itself)
+    else
+        for (const Value& c : nodes[size_t(root)]["children"].items()) visit(c.integer(), node_matrix(nodes[size_t(root)]), 0);
     return out;
 }
 

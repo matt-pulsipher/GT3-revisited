@@ -181,18 +181,39 @@ std::vector<u32> resample(const std::vector<u32>& rgba, u32 width, u32 height, u
 }
 
 std::vector<u32> quantize(const std::vector<u32>& rgba, size_t n) {
-    std::map<u32, u64> counts;
-    for (u32 c : rgba) ++counts[c];
+    std::vector<u32> sorted = rgba;
+    std::sort(sorted.begin(), sorted.end());
     struct Entry {
         u32 color;
         u64 count;
     };
     std::vector<Entry> all;
-    for (const auto& [c, k] : counts) all.push_back({c, k});
+    for (u32 c : sorted) {
+        if (all.empty() || all.back().color != c) all.push_back({c, 0});
+        ++all.back().count;
+    }
     if (all.size() <= n) {
         std::vector<u32> out;
         for (const Entry& e : all) out.push_back(e.color);
         return out;
+    }
+    // A photograph's hundreds of thousands of colors: those alike in their upper bits (5 a channel) as their mean first.
+    if (all.size() > 8192) {
+        struct Cell {
+            u64 sum[4] = {}, count = 0;
+        };
+        std::map<u32, Cell> cells;
+        for (const Entry& e : all) {
+            Cell& cell = cells[e.color & 0xF8F8F8F8u];
+            for (int k = 0; k < 4; ++k) cell.sum[k] += u64(channel(e.color, k)) * e.count;
+            cell.count += e.count;
+        }
+        all.clear();
+        for (const auto& [key, cell] : cells) {
+            u32 c = 0;
+            for (int k = 0; k < 4; ++k) c |= u32((cell.sum[k] + cell.count / 2) / cell.count) << (8 * k);
+            all.push_back({c, cell.count});
+        }
     }
     // Median cut: the box with the widest channel (times its weight) split at its weighted median.
     std::vector<std::vector<Entry>> boxes{all};

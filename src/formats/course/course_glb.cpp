@@ -3,8 +3,12 @@
 #include "formats/course/course_file.h"
 #include "formats/course/course_model.h"
 #include "formats/course/course_native.h"
+#include "formats/course/road_glb.h"
+#include "formats/course/road_layout.h"
 #include "formats/model/gltf_export.h"
 #include "formats/model/gtm1.h"
+#include "formats/model/gtm1_writer.h"
+#include "formats/texture_pack.h"
 
 #include <algorithm>
 #include <cmath>
@@ -250,6 +254,7 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
     GlbExportOptions eo;
     eo.lod = -1;
     eo.passes = true;
+    eo.exact_colors = true;
     if (ini) {
         ini->clear();
         const ByteSpan reflection = file.section(course, 9);
@@ -266,7 +271,14 @@ Bytes export_course_glb(ByteSpan course, const std::string& name, std::string* i
             continue;
         blobs.push_back({"slot " + std::to_string(sec.slot), file.section(course, sec.slot)});
     }
-    return export_glb_layers(layers, eo, blobs);
+    // The road's triangles, their surfaces and light values to edit (the section itself is among the blobs).
+    std::vector<GlbPlainLayer> plain;
+    const ByteSpan road = file.section(course, kSlotRoad);
+    if (has_magic(road, "GTRW") && road.size() >= 0x60) {
+        plain.push_back(road_glb_layer(gtrw_road_mesh(road), gt3_road_surfaces()));
+        plain.push_back(layout_glb_layer(road, file.section(course, kSlotAiLines)));
+    }
+    return export_glb_layers(layers, eo, blobs, plain);
 }
 
 float road_reflectivity(float r) { return std::clamp((0.5f - r) / 0.5f, 0.0f, 1.0f); }
@@ -398,6 +410,67 @@ RoadReflectionModels make_road_reflection(const scene::Model& scenery, const std
     out.mirror.compute_bounds();
     out.mask.compute_bounds();
     return out;
+}
+
+std::vector<int> node_list_slots(int model_slot) {
+    switch (model_slot) {
+    case kSlotScenery: return {2, 3, 4, 7, 29}; // the view's, the mirror's and the 2P halves' lists; the lamp glows' per node
+    case kSlotScenery2: return {6};
+    case 9: return {10};
+    case 13: return {14};
+    default: return {};
+    }
+}
+
+std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::vector<int>& slots,
+                                                       std::array<scene::Model, kSlotCount>* models, ByteSpan plain_like) {
+    auto wanted = [&](int slot) { return slots.empty() || std::find(slots.begin(), slots.end(), slot) != slots.end(); };
+    std::array<Bytes, kSlotCount> sections;
+    for (auto& [name, data] : glb_blobs(glb)) {
+        if (name.rfind("slot ", 0) != 0) continue;
+        const int slot = std::atoi(name.c_str() + 5);
+        if (slot >= 0 && slot < int(kSlotCount) && wanted(slot)) sections[size_t(slot)] = std::move(data);
+    }
+    if (!sections[kSlotRoad].empty()) {
+        // The road, then its layout (walls, start grid, checkpoints) and the AI lines on it.
+        sections[kSlotRoad] = gtrw_from_glb(glb, sections[kSlotRoad]);
+        LayoutFromGlb layout = layout_from_glb(glb, sections[kSlotRoad], wanted(kSlotAiLines) ? ByteSpan(sections[kSlotAiLines]) : ByteSpan());
+        sections[kSlotRoad] = std::move(layout.gtrw);
+        if (wanted(kSlotAiLines) && !sections[kSlotAiLines].empty()) sections[kSlotAiLines] = std::move(layout.ai);
+    }
+    const std::vector<std::string> present = glb_layers(glb);
+    for (const CourseLayer& l : kCourseLayers) {
+        if (!wanted(l.slot) || std::find(present.begin(), present.end(), l.name) == present.end()) continue;
+        GlbNative native;
+        gtm1::MovingParts moving;
+        scene::Model m = load_glb_model(glb, l.name, texture_pack::Pack::kMaxSide, nullptr, &moving, nullptr, &native);
+        if (native.layer.is_object()) {
+            sections[size_t(l.slot)] = gtm1::write_gtm1(native_source(m, native.recipes, native.layer, &moving));
+        } else {
+            // A model of its own (made in a 3D program): drawn whole, the lists that name another model's nodes left out.
+            if (plain_like.empty())
+                throw FormatError(std::string("layer \"") + l.name + "\" has no native data: a model of your own is made through a course recipe");
+            std::vector<PlainTexture> placed;
+            sections[size_t(l.slot)] = gtm1::write_gtm1(plain_source(m, plain_like, &placed));
+            if (models) // (its pictures under the names of the textures written: check_ps2_limits)
+                for (const PlainTexture& t : placed) {
+                    scene::Texture copy = m.textures[size_t(t.texture)];
+                    copy.name = "set" + std::to_string(t.set) + "_" + std::to_string(t.record);
+                    m.textures.push_back(std::move(copy));
+                }
+            for (int list : node_list_slots(l.slot)) sections[size_t(list)].clear();
+        }
+        if (models) (*models)[size_t(l.slot)] = std::move(m);
+    }
+    // A layer missing whose model the carried sections name (its visibility lists): refused, not a course without it.
+    for (const CourseLayer& l : kCourseLayers) {
+        if (!wanted(l.slot) || !sections[size_t(l.slot)].empty()) continue;
+        for (int list : node_list_slots(l.slot))
+            if (wanted(list) && !sections[size_t(list)].empty())
+                throw FormatError(std::string("the file has no layer \"") + l.name + "\", and its section " + std::to_string(list) +
+                                  " names that model's nodes (was the layer's root node deleted, or its custom properties lost?)");
+    }
+    return sections;
 }
 
 RoadReflectionModels glb_road_reflection(ByteSpan glb) {

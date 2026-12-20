@@ -6,6 +6,7 @@
 #include "app/online_pickers.h"
 #include "app/screen_race_impl.h"
 #include "base/flight_recorder.h"
+#include "platform/render_scale.h"
 #include "race/course_ahead.h"
 #include "race/suspend_modes.h"
 
@@ -234,6 +235,20 @@ void RaceScreen::start(App& app, const Replay* replay) {
             point_lights_.load(cf.section(*course, course::kSlotRoad)); // night lamp list (point-light courses)
             if (app.gpu()) smoke_.load(*app.gpu(), cf.section(*course, 32), cf.section(*course, 26)); // tyre smoke / dust
             vol_spray_.load(cf.section(*course, 32)); // (the smoke's colors per surface, for the volumetric spray)
+            // A mod course's weather (race/weather.h), at the player's level: the rain's streaks, the lightning's
+            // schedule from the course's label, the sounds made for it.
+            weather_ = db_.course_weather(ce.label);
+            weather_level_ = render::weather_effects_level(render::weather_effects_setting(app.config()), platform::is_mobile());
+            lightning_ = race::LightningSchedule(race::weather_seed(ce.label));
+            if (app.gpu() && weather_on() && weather_.rain > 0)
+                rain_.load(*app.gpu(), weather_level_ == render::WeatherEffects::Full ? race::Rain::kFull : race::Rain::kReduced);
+            else
+                rain_ = {};
+            weather_sound_ = {};
+            if (weather_on()) weather_sound_.load(weather_);
+            if (weather_.any())
+                LOG_INFO("Race: weather rain %.2f, lightning %s, darkness %.2f (%s)", double(weather_.rain),
+                         weather_.lightning ? "on" : "off", double(weather_.darkness), render::weather_effects_word(weather_level_));
             world_lamps_.clear(), world_lamps_ready_ = false;
             // The sparks' glow and a later build's leaves: pictures of one file (race/particle.img).
             if (app.gpu() && (!sparks_.loaded() || !leaves_.loaded())) {
@@ -436,6 +451,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
             const double clock = field_ ? field_->race_time() : tt_hold_ > 0 ? -tt_hold_ : race_time_;
             restart_course_animations(float(std::max(0.0, run - clock)));
             animate_course(float(run));
+            weather_t_ = weather_heard_t_ = run; // (the same strikes as the run's replay; none of the passed ones heard)
         }
         if (box.resume.gearbox_ui == 0 || box.resume.gearbox_ui == 1) controls_.config().automatic = box.resume.gearbox_ui == 0;
         if (box.resume.camera_view < u8(CameraMode::Count)) camera_.set_mode(CameraMode(box.resume.camera_view));
@@ -1378,6 +1394,7 @@ void RaceScreen::reset_run_state() {
     opp_top_kmh_.clear();
     smoke_.clear();
     vol_spray_.clear();
+    weather_t_ = weather_heard_t_ = 0;
     prev_body_frame_.clear();
     // The heat haze lenses as the original's race set-up leaves them (every run, replay and
     // demonstration; presentation §L6).
