@@ -1,11 +1,11 @@
 #include "app/benchmark.h"
 
 #include "app/app.h"
+#include "base/build_info.h"
 #include "base/file.h"
 #include "base/sha256.h"
 #include "disc/disc.h"
 #include "formats/json.h"
-#include "gt3r_git.h"
 #include "gt3r_version.h"
 #include "platform/render_scale.h"
 #include "render/gpu_context.h"
@@ -428,9 +428,17 @@ bool BenchmarkSession::write_result(App& app) const {
 
     json::Value sys = json::Value::empty_object();
     sys.set("version", str(GT3R_VERSION));
-    sys.set("git_commit", str(GT3R_GIT_COMMIT));
-    sys.set("git_dirty", boolean(GT3R_GIT_DIRTY != 0));
-    sys.set("git_dirty_known", boolean(GT3R_GIT_COMMIT[0] != '\0'));
+    const BuildInfo& build = build_info();
+    sys.set("git_commit", str(build.source.revision));
+    sys.set("git_dirty", boolean(build.source.state == TreeState::Modified));
+    sys.set("git_dirty_known", boolean(build.source.state != TreeState::Unknown));
+    sys.set("git_changes", str(build.source.changes));
+    sys.set("source", str(build.source.repository));
+    sys.set("branch", str(build.branch));
+    sys.set("tag", str(build.tag));
+    sys.set("build", str(build.configuration + ", " + build.platform));
+    sys.set("compiler", str(build.compiler));
+    sys.set("built", str(build.built));
     sys.set("platform", str(SDL_GetPlatform()));
     sys.set("windowless", boolean(app.windowless()));
     sys.set("renderer", str(app.renderer() ? SDL_GetRendererName(app.renderer()) : ""));

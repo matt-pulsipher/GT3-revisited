@@ -296,6 +296,54 @@ GT3R_POINTER_SCRIPT="wait:40;click:100 191;wait:15;rclick:5 5;wait:10;click:90 3
 GT3R_SHOT_FRAME=120 GT3R_ONLINE="host" ./build/gt3r.app/Contents/MacOS/gt3r disc.iso --screen online --shot out.png
 ```
 
+## Build information
+
+The log starts with what the game was built from. Benchmark results and suspended races hold it too.
+
+```text
+GT3 Revisited 0.9.7
+Copyright (c) 2026 Matthew Pulsipher and the GT3 Revisited contributors
+
+Source:          github.com/matt-pulsipher/GT3-revisited
+Revision:        8a882f3700000000000000000000000000000000-dirty
+Changes:         sha256 9bcbbfb20778b13c
+Branch:          master
+Tag:             v0.9.7
+Build:           Release, Linux x86_64
+Compiler:        Clang 21.1.0
+Built:           2026-12-19 23:42:00 UTC
+Started:         2026-12-20 10:15:02 on Linux
+```
+
+- The **copyright** line is the project's in `LICENSE`. A fork adds its own beside it; up to two more are shown.
+- **Source** is the `origin` remote as host/owner/repository (on GitHub Actions the run's repository). Credentials,
+  ports and queries are dropped; a local path, an IP address or a private host name shows as Unknown.
+- **Upstream**, when the source is another repository or Unknown, is the project's own.
+- **Revision** is the checked-out commit: `-dirty` when tracked files differ from it, `(unverified)` when nothing says
+  whether they do. A pull request's CI build is the merge commit in the base repository; **Branch** then names the
+  commit merged: `pull/7/merge (someone/GT3-revisited fix at 0123456789ab)`.
+- **Changes**, only with `-dirty`: the start of the changes' SHA-256, the same for the same changes to the same commit.
+  `git diff HEAD --binary --full-index | shasum -a 256` gives it with git's default settings.
+- **Branch** is Unknown on a detached HEAD; **Tag** is None when the commit has none.
+- **Built** is when any of this last changed, not each incremental build's time. `SOURCE_DATE_EPOCH` sets it.
+
+An app built on the engine from a checkout of its own adds **Engine**, **Engine upstream**, **Engine revision**, **Engine changes**, and
+**Engine recorded** when the engine's commit isn't the one its submodule records.
+
+`cmake/BuildInfo.cmake` runs `cmake/ResolveBuildInfo.cmake` on every build; it writes one source file, and only when
+something changed (`src/base/build_info.h` reads it). The game's program file holds it too
+(`strings gt3r | grep build-info`). The build fails when the program doesn't (`cmake/CheckBuildInfo.cmake`), or when a
+tree's copyright line and upstream address aren't the ones its digest was made of (`GT3R_NOTICE_SHA256` in
+`cmake/BuildInfo.cmake`: the line, a newline and the address). Changing either means a new digest.
+
+**Building without git** (a source archive): the fields are Unknown unless the packager gives them, as CMake
+variables or in the environment. In a git checkout the checkout's own revision counts.
+
+```bash
+cmake -S . -B build -DGT3R_SOURCE_REPOSITORY=https://github.com/owner/repository \
+      -DGT3R_SOURCE_REVISION=<commit> -DGT3R_SOURCE_BRANCH=<branch> -DGT3R_SOURCE_TAG=<tag>
+```
+
 ## CI
 
 `.github/workflows/build.yml`:

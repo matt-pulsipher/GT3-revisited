@@ -12,6 +12,8 @@
 //   console keeps the real paths.
 // - At most kSoftLimit bytes of every level, then warnings and errors only up to kHardLimit,
 //   then nothing (LogLimiter); a line repeated straight after itself is counted, not written.
+// - The file starts with the build information (base/build_info.h) and when the session started;
+//   no limit cuts it, and gt3r.prev.log keeps its own.
 // - Lines are buffered and written out on a warning or an error, once a second, and when the
 //   buffer fills; a crash writes what is buffered and why the game closed (crash_note).
 
@@ -89,7 +91,8 @@ void crash_note(const char* text);
 // More lines after crash_note (a backtrace), the same way.
 void crash_append(const char* text);
 
-// For tests: the sink's formatting of one line ("12.345 WARN  text\n").
+// For tests: what the file starts with, and the sink's formatting of one line ("12.345 WARN  text\n").
+std::string session_header();
 std::string format_line(double seconds, LogLevel level, std::string_view text);
 
 } // namespace log_file
