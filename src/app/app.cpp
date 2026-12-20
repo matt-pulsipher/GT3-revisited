@@ -290,8 +290,7 @@ bool App::init(int argc, char** argv) {
     bool use_gpu = gpu_cfg != "0" && gpu_cfg != "off";
     gpu_opts.gles = gpu_cfg == "gles" || gpu_cfg == "gles_driver";
     gpu_opts.angle = gpu_cfg != "gles_driver";
-    gpu_opts.msaa = platform::default_msaa(platform::is_mobile());
-    if (auto v = config_.get("video", "msaa")) gpu_opts.msaa = std::atoi(v->c_str());
+    gpu_opts.msaa = render::msaa_setting(config_, platform::is_mobile());
     if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy = std::atoi(v->c_str());
     gpu_opts.texture_compression = texture_compression();
     gpu_opts.scenery_sort = render::scenery_sort_on(scenery_sort(), platform::is_mobile());
@@ -352,7 +351,7 @@ bool App::init(int argc, char** argv) {
         // pipeline is built.
         device_text_ = gpu_->device_text();
         load_device_result();
-        if (!device_test && !config_.get("video", "msaa"))
+        if (!device_test)
             if (const auto v = device_value("msaa")) gpu_->set_msaa(std::atoi(v->c_str()));
         // ~65 ms each on Mali, up to ~190 ms on a desktop driver without its shader cache: not mid-race
         gpu_->warm_pipelines();

@@ -51,8 +51,10 @@ struct VideoSettings {
 
 VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile);
 
-// [video] car_detail as the game reads it: the value, else the earlier key full_car_detail (on: full, off: original), else
-// default_car_detail.
+// [video] msaa as the game reads it: 1 | 2 | 4 | 8; auto, or missing: platform::default_msaa (App::msaa has the benchmark's).
+int msaa_setting(const IniDocument& config, bool mobile);
+// [video] car_detail as the game reads it: the value (auto: default_car_detail), else the earlier key full_car_detail
+// (on: full, off: original), else default_car_detail.
 CarDetail car_detail_setting(const IniDocument& config, bool mobile);
 // [video] car_reflection_method = auto | pixel | triangle (default auto; an unknown word: auto): how the cars' reflections
 // are weighted (render/car_reflections.h).
