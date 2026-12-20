@@ -505,6 +505,19 @@ std::optional<std::string> result_value(const FileState& s, const std::string& d
     return std::nullopt;
 }
 
+bool set_by_hand(const IniDocument& config, const std::string& key) {
+    const std::optional<std::string> v = config.get("video", key);
+    return v && to_lower(trim(*v)) != "auto";
+}
+
+int hand_set_count(const IniDocument& config, const Result& r) {
+    return int(std::count_if(r.values.begin(), r.values.end(), [&](const auto& kv) { return set_by_hand(config, kv.first); }));
+}
+
+void clear_hand_set(IniDocument& config, const Result& r) {
+    for (const auto& [k, v] : r.values) config.remove("video", k);
+}
+
 bool result_low_floor(const FileState& s, const std::string& device) {
     return s.status == FileState::Status::Done && s.result && s.device == device && s.result->low_floor;
 }

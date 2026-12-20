@@ -2205,6 +2205,10 @@ private:
         else if (st.failed || st.stopped) info(st.text, "");
         if (f && !st.running) {
             const render::device_test::Result& r = *f->result;
+            if (const int n = app.device_test_hand_set())
+                action("Use the benchmark's settings", "Settings it chose replace the ones you set by hand. Your 3D resolution stays.",
+                       "Replaces " + std::to_string(n) + " set by you",
+                       [a] { a->use_device_result(); });
             info("Graphics", app.device_test_gpu());
             for (const render::device_test::ResultRow& row : render::device_test::measured_rows(*f, "Ray tracing")) {
                 if (row.heading) heading(row.label);

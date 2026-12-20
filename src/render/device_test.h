@@ -233,6 +233,12 @@ void keep_offered(Plan& plan, const std::string& key, const std::vector<std::str
 
 // The test's result for `key` when it applies to this device (same device text), else nullopt.
 std::optional<std::string> result_value(const FileState& s, const std::string& device, const std::string& key);
+// Whether the player chose [video] `key` by hand ("auto" is no choice): it then wins over the test's result.
+bool set_by_hand(const IniDocument& config, const std::string& key);
+// How many of the result's settings the player chose by hand, and taking those choices out of [video], so the result's
+// values count. Settings the result does not name (the 3D resolution) stay as they are.
+int hand_set_count(const IniDocument& config, const Result& r);
+void clear_hand_set(IniDocument& config, const Result& r);
 // Whether dynamic resolution may go down to platform::kMinRenderScale on this device: its test missed 60 frames a second
 // with every setting lowered.
 bool result_low_floor(const FileState& s, const std::string& device);

@@ -569,6 +569,8 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
 Settings → Display → **Performance benchmark** measures the device for about half a minute and picks what the Automatic
 settings mean on it: anti-aliasing (`msaa`), `car_detail`, `car_reflections`, `lighting_shading` and `ray_tracing`
 (where the optional passes run), and how low dynamic resolution may go. A key the player set in `config.ini` keeps its value; only a missing one takes the test's.
+The results page's *Use the benchmark's settings* (shown when some are hand-set) takes out the hand-set values of the settings
+the result names (`device_test::clear_hand_set`); the 3D resolution stays.
 The engine (`render/device_test.h`, `render/device_test_run.h`, `platform/device_test_process.h`) has the search, the
 timing, the result file and the process; each game has its scene and its list of settings (`app/device_test.cpp`).
 

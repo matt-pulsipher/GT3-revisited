@@ -245,6 +245,22 @@ std::string App::device_test_gpu() const {
     return colon == std::string::npos ? device_text_ : device_text_.substr(colon + 2);
 }
 
+int App::device_test_hand_set() const {
+    const dt::FileState* f = device_test_result();
+    if (!f) return 0;
+    const bool old_detail = !config_.get("video", "car_detail") && config_.get("video", "full_car_detail");
+    return dt::hand_set_count(config_, *f->result) + (old_detail ? 1 : 0);
+}
+
+void App::use_device_result() {
+    const dt::FileState* f = device_test_result();
+    if (!f) return;
+    LOG_INFO("Performance benchmark: its settings in place of %d set by hand", device_test_hand_set());
+    dt::clear_hand_set(config_, *f->result);
+    config_.remove("video", "full_car_detail"); // (car_detail's older key)
+    apply_device_result();
+}
+
 void App::load_device_result() {
     device_result_ = {};
     if (std::optional<IniDocument> doc = IniDocument::load(result_path(data_dir_))) device_result_ = dt::read_file(*doc);
