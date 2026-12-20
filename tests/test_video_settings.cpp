@@ -99,6 +99,18 @@ TEST(video_settings_car_detail) {
     CHECK(read("[video]\ncar_detail = ultra\nfull_car_detail = off\n", false) == CarDetail::Original); // (unknown: the old key)
 }
 
+// "auto" is the same as a missing key for the settings the performance benchmark chooses, also over car_detail's older key.
+TEST(video_settings_automatic_words) {
+    for (const bool mobile : {false, true})
+        for (const char* key : {"msaa", "car_detail", "car_reflections", "lighting_shading", "ray_tracing"}) {
+            const IniDocument c = IniDocument::parse(std::string("[video]\n") + key + " = Auto\n");
+            CHECK(render::describe_video_settings(c, mobile) == render::describe_video_settings(IniDocument{}, mobile));
+        }
+    CHECK(render::msaa_setting(IniDocument::parse("[video]\nmsaa = auto\n"), true) == 2);
+    CHECK(render::msaa_setting(IniDocument::parse("[video]\nmsaa = 1\n"), false) == 1);
+    CHECK(render::car_detail_setting(IniDocument::parse("[video]\nfull_car_detail = off\ncar_detail = auto\n"), false) == render::CarDetail::Full);
+}
+
 TEST(video_settings_texture_compression) {
     CHECK(!render::texture_compression_setting(IniDocument{}));
     CHECK(render::texture_compression_setting(IniDocument::parse("[video]\ntexture_compression = ON\n")));
