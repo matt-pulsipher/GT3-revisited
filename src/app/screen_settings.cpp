@@ -665,9 +665,9 @@ private:
             const App::DeviceTestStatus st = app.device_test_status();
             const bool results = app.device_test_result() != nullptr;
             Row& test = action("Performance benchmark",
-                               "Runs a short race scene and sets the Automatic graphics settings for this device. "
-                               "Settings you changed yourself are kept.",
-                               st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : "",
+                               "Runs a short, heavy race scene and sets the Automatic graphics settings for this device. It tries its "
+                               "own settings, high ones first, so your races can run faster. Settings you changed yourself are kept.",
+                               st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : st.stopped ? "Stopped" : "",
                                [this, a, results] {
                                    if (results) open_bench_page();
                                    else a->start_device_test();
@@ -2202,7 +2202,7 @@ private:
         const render::device_test::FileState* f = app.device_test_result();
         page_title_ = "Performance benchmark";
         if (st.running) info("Running", "");
-        else if (st.failed) info("The benchmark could not finish.", "");
+        else if (st.failed || st.stopped) info(st.text, "");
         if (f && !st.running) {
             const render::device_test::Result& r = *f->result;
             info("Graphics", app.device_test_gpu());

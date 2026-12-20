@@ -587,8 +587,9 @@ timing, the result file and the process; each game has its scene and its list of
   flight from the step before. Without SDL_GPU's fences (OpenGL ES), and with `GT3R_DEVICE_TEST_WAIT=1` for
   comparisons, each frame waits for the GPU (reading a pixel back) before it is shown instead. Without vsync, no display
   cap hides costs under 16.7 ms. On an M1 Max both ways give the same frame (GT3's scene with ray tracing Full: 8.9 and
-  9.8 ms average over 120 frames). The player's input never reaches its race; Esc, Back or closing
-  its window stops it, which the file records as a failure that names no values. A copy that ends without a result (a driver crash,
+  9.8 ms average over 120 frames). The player's input never reaches its race; Esc, Back, closing
+  its window or, on a phone, switching to another app stops it, which the file records as `stopped` with no values blamed
+  (Settings then shows Stopped). A copy that ends without a result (a driver crash,
   a lost GPU) or names no new step for 20 s (a hang: the game ends it) has the values of the step it was on written to the
   file's `[unsafe]` section; they are never used on that GPU again, and the test starts again without them (twice at most).
   iOS has no second process: there the button is not offered yet.

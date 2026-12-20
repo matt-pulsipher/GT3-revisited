@@ -218,7 +218,7 @@ public:
     // start_device_test: Settings -> Display -> Performance benchmark.
     void start_device_test();
     struct DeviceTestStatus {
-        bool running = false, done = false, failed = false;
+        bool running = false, done = false, failed = false, stopped = false;
         std::string text; // what it is doing, or how it ended
     };
     DeviceTestStatus device_test_status() const;

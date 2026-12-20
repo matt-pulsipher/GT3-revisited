@@ -208,7 +208,8 @@ private:
 // The result file (<user data>/device_test.ini): written by the test process as it goes (the step it is on, so a test
 // that dies names the values it was trying) and at its end; read by the game.
 struct FileState {
-    enum class Status { None, Running, Done, Failed } status = Status::None;
+    enum class Status { None, Running, Done, Failed, Stopped } status = Status::None;
+    // (Stopped: the player ended the test before its result)
     std::string device;      // the GPU and driver the result is for
     std::string version;     // the game's version that ran it
     int step = 0;            // the sample being taken (running) or taken (done)

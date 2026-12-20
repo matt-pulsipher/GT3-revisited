@@ -1374,6 +1374,11 @@ void App::idle_cursor(Uint64 now) {
 
 SDL_AppResult App::event(const SDL_Event& e) {
     if (e.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    // The device test's copy left for another app: the test is over (Android ends its activity, perhaps without a quit).
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND && device_runner_ && !device_runner_->done()) {
+        device_runner_->stop();
+        return SDL_APP_SUCCESS;
+    }
     // Android may end a backgrounded app without a quit.
     if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
         flight_recorder::record("app", "background");

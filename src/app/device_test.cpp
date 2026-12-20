@@ -223,6 +223,7 @@ App::DeviceTestStatus App::device_test_status() const {
         s.running = true;
         break;
     case S::Failed: s.failed = true, s.text = "The benchmark could not finish."; break;
+    case S::Stopped: s.stopped = true, s.text = "The benchmark was stopped before it finished."; break;
     case S::Done:
     case S::Idle:
         if (f.status == dt::FileState::Status::Done && f.result && f.device == device_text_) {

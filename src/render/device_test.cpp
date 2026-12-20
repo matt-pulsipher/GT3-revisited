@@ -61,6 +61,7 @@ const char* status_word(FileState::Status s) {
     case FileState::Status::Running: return "running";
     case FileState::Status::Done: return "done";
     case FileState::Status::Failed: return "failed";
+    case FileState::Status::Stopped: return "stopped";
     case FileState::Status::None: break;
     }
     return "none";
@@ -368,6 +369,7 @@ FileState read_file(const IniDocument& doc) {
     if (st == "running") s.status = FileState::Status::Running;
     else if (st == "done") s.status = FileState::Status::Done;
     else if (st == "failed") s.status = FileState::Status::Failed;
+    else if (st == "stopped") s.status = FileState::Status::Stopped;
     s.device = doc.get("device_test", "device").value_or("");
     s.version = doc.get("device_test", "version").value_or("");
     s.step = int(to_number(doc.get("device_test", "step"), 0));
