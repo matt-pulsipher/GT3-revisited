@@ -140,6 +140,7 @@ struct MenuState {
     GtData::Reader reader;
     std::string lang = "US"; // the menus' language folder (the name entry's characters)
     std::unique_ptr<GtModeSession> session;
+    bool keep_session_once = false; // a validated cold resume: the next control attach must not reload it away
     // Races (races.cpp): the last request (the next championship round repeats it), the free
     // run's course, whether the last result was a championship round with more to come, and
     // the last attract demo picked.

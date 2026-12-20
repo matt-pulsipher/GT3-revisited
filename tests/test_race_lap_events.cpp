@@ -109,6 +109,37 @@ TEST(race_passing_order_gaps) {
     CHECK(po.take_gaps().empty());
 }
 
+TEST(race_passing_order_suspend_seed) {
+    PassingOrder po;
+    PassingOrder::PointState state;
+    state.lead_lap = 0;
+    state.ms = {10000, 11500};
+    state.car = {4, -1};
+    po.seed_point(0, state);
+    CHECK(po.take_gaps().empty()); // the checkpoint's already posted gaps are not reposted
+    CHECK(po.pass(2, 0, 0, 14000) == 0);
+    std::vector<PassingOrder::Gap> g = po.take_gaps();
+    CHECK(g.size() == 1 && g[0].car == 2 && g[0].ms == 4000);
+    CHECK(po.pass(3, 0, 0, 15000) == 0);
+    g = po.take_gaps();
+    CHECK(g.size() == 1 && g[0].car == 3 && g[0].ms == 5000);
+    CHECK(po.pass(4, 1, 0, 100000) == 0);
+    CHECK(po.pass(2, 0, 0, 101000) == 1); // the seeded order starts again on the new lead lap
+}
+
+TEST(race_best_lap_splits_suspend_seed) {
+    BestLapSplits b;
+    b.seed({30000, 61000, -1, -1}, 91000, {29500, -1, -1, -1});
+    CHECK(b.best_lap() == 91000);
+    CHECK(b.split_gap(0, 29000) == std::optional<long long>(-1000));
+    b.split(1, 59000);
+    b.lap_done(89000);
+    CHECK(b.best_lap() == 89000);
+    CHECK(b.split_gap(0, 30000) == std::optional<long long>(500));
+    CHECK(b.split_gap(1, 61000) == std::optional<long long>(2000));
+    CHECK(!b.split_gap(2, 70000));
+}
+
 TEST(race_best_lap_splits) {
     // presentation §D6: the session starts with no best lap (no stored record seeds it), so
     // the first lap and its split points show no gap.
@@ -483,6 +514,34 @@ TEST(race_machine_test_marks) {
     CHECK(r.marks.size() == 6 && !short_course.done());
     for (size_t i = 0; i < r.marks.size(); ++i)
         CHECK(!r.marks[i].c.goal && r.marks[i].c.point == int(i % 2) && r.marks[i].lap == int(i / 2));
+}
+
+
+TEST(race_machine_test_restore_mid_run) {
+    const double L = 10342.26, dt = 1.0 / 60.0;
+
+    // Mid-split: nothing has passed, so the 400 m split still fires.
+    MachineTest mid(2);
+    mid.restore(250, L);
+    std::vector<MachineTest::Crossing> c = mid.update(399, 401, L, 10, 10 + dt);
+    CHECK(!mid.done() && c.size() == 1 && c[0].point == 0 && !c[0].goal);
+
+    // After the first split but before the goal: the first split is not reposted, the goal still ends the run.
+    MachineTest post(2);
+    post.restore(650, L);
+    c = post.update(399, 401, L, 10, 10 + dt);
+    CHECK(c.empty());
+    c = post.update(999.5, 1000.5, L, 20, 20 + dt);
+    CHECK(c.size() == 1 && c[0].point == 1 && c[0].goal && post.done());
+
+    // In a later lap the split order has started again; past the goal the run is already done.
+    MachineTest later(3);
+    later.restore(2 * L + 650, L);
+    c = later.update(2 * L + 999.5, 2 * L + 1000.5, L, 30, 30 + dt);
+    CHECK(c.size() == 1 && !c[0].goal && c[0].point == 1);
+    MachineTest done(2);
+    done.restore(1001, L);
+    CHECK(done.done() && done.update(1001, 1100, L, 30, 30 + dt).empty());
 }
 
 TEST(race_machine_test_popups) {

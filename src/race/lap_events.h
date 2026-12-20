@@ -76,6 +76,15 @@ public:
     // The gaps of the passes kept since the last call; call once per tick after every pass.
     std::vector<Gap> take_gaps();
 
+    struct PointState {
+        int lead_lap = -1;
+        std::vector<long long> ms;
+        std::vector<int> car; // parallel to ms, in time order
+    };
+    // A validated mid-race suspend adoption: the order already correct at the checkpoint, with its gaps treated as posted.
+    // Live updates still come from pass()/take_gaps(); this is not a general save-state interface.
+    void seed_point(int point, const PointState& state);
+
 private:
     struct Point {
         int lead_lap = -1;
@@ -99,7 +108,12 @@ public:
     std::optional<long long> lap_gap(long long lap_ms) const;
     void split(int point, long long split_ms); // the current lap's split time
     void lap_done(long long lap_ms);            // kept, with its split times, when faster
+    // A suspended session restored mid-lap: the visit's best lap/splits plus the current lap's splits already crossed.
+    // Use -1 for an unknown time. This is not a general save-state interface.
+    void seed(const std::array<long long, kPoints>& best, long long best_lap, const std::array<long long, kPoints>& current);
+    void seed_best(const std::array<long long, kPoints>& best, long long best_lap) { best_ = best, best_lap_ = best_lap; }
     long long best_lap() const { return best_lap_; }
+    const std::array<long long, kPoints>& best_splits() const { return best_; } // the best lap's, < 0: none
 
 private:
     std::array<long long, kPoints> best_{}, cur_{};

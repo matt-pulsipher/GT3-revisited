@@ -338,6 +338,17 @@ sim::ControlInputs ReplayRecorder::record(const sim::ControlInputs& in) {
     return q;
 }
 
+void ReplayRecorder::adopt_prefix(std::vector<sim::ControlInputs> inputs, std::vector<u8> reverse, double best_lap,
+                                  u32 best_lap_begin, u32 best_lap_end) {
+    if (!active_ || !replay_.inputs.empty()) return;
+    replay_.inputs.reserve(inputs.size());
+    for (const sim::ControlInputs& in : inputs) replay_.inputs.push_back(quantize(in));
+    reverse.resize(replay_.inputs.size(), 0);
+    replay_.reverse = std::move(reverse);
+    replay_.driver_kind.assign(replay_.inputs.size(), 0);
+    if (best_lap > 0) replay_.best_lap = best_lap, replay_.best_lap_begin = best_lap_begin, replay_.best_lap_end = best_lap_end;
+}
+
 void ReplayRecorder::set_driver_kind(int kind) {
     if (!active_ || replay_.inputs.empty()) return;
     replay_.driver_kind.resize(replay_.inputs.size(), 0);

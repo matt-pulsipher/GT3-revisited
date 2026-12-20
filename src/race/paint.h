@@ -77,5 +77,10 @@ struct PaintEntry {
 // Assigns every unset entry a colour (in list order) and returns the paint
 // index per entry (-1 when the model has no colour list or the id is not in it).
 std::vector<int> assign_paints(const CarColors& colors, std::vector<PaintEntry> entries, PaintRng& rng);
+// Cold-resume fallback paint assignment: no race RNG is consumed. For each unset entry the initial index is a stable
+// hash of model + identity key; collisions already taken for that model advance deterministically through its list.
+// `keys` has one identity string per entry (empty is allowed, but should not be the production cold-resume shape).
+std::vector<int> assign_paints_deterministic(const CarColors& colors, std::vector<PaintEntry> entries,
+                                             const std::vector<std::string>& keys);
 
 } // namespace gt3r::race

@@ -120,6 +120,14 @@ RaceScreen::RaceScreen(MenuLaunch l, bool debug_preset) : preset_(debug_preset ?
     }
 }
 
+RaceScreen::RaceScreen(SuspendedLaunch l) : RaceScreen(MenuLaunch{l.request}, false) {
+    suspended_ = std::move(l.restored);
+    no_result_ = l.request.practice; // (Quick race's screen, which takes it, is not under a resumed race)
+    // Scripted runs: the steps of GT3R_RACE that apply to a race already going.
+    const DebugPreset script = read_preset();
+    preset_.pause_at = script.pause_at, preset_.exit_laps = script.exit_laps, preset_.leave = script.leave;
+}
+
 // Online battle (docs/dev/ONLINE.md): the session's race; leaving returns to the lobby.
 RaceScreen::RaceScreen(const OnlineLaunch& l) : preset_(read_preset()) {
     online_ = true;
@@ -266,8 +274,22 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
     if (stage_ == Stage::Drive && !quick_ && !paused_ && scrub_allowed() && scrubber_.timeline().shown())
         scrub_pointer_.event(e);
     else scrub_pointer_.clear();
-    // Mobile: going to the background pauses the race, like the console.
-    if (e.type == SDL_EVENT_DID_ENTER_BACKGROUND && stage_ == Stage::Drive && !paused_) open_pause(app);
+    // Mobile: going to the background pauses the race, like the console, and saves it once, as well as it can,
+    // in the background save (race/suspend_saves.h): the system may close the app there. The game being closed
+    // (a computer's window, App::event) saves it the same way. SDL dispatches
+    // lifecycle events synchronously inside event processing, never mid exact-race tick; on Android WILL/DID
+    // arrive back-to-back in one call stack, after which the process blocks and can be killed with no further
+    // frames, so the capture runs here, whichever of the two events arrives first.
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_BACKGROUND || e.type == SDL_EVENT_QUIT) {
+        if (stage_ == Stage::Drive && !paused_) open_pause(app);
+        suspend_ux::BackgroundCaptureFacts facts;
+        facts.eligible = suspend_capture_eligible();
+        facts.exit_transition = exit_transition_ >= 0;
+        facts.writing = suspend_writing_;
+        if (bg_suspend_episode_.take_capture(facts)) suspend_for_background(app);
+    }
+    if (e.type == SDL_EVENT_WILL_ENTER_FOREGROUND || e.type == SDL_EVENT_DID_ENTER_FOREGROUND)
+        bg_suspend_episode_.foreground();
     // Ours, computers: another window in front (race::focus_loss). Only while the player drives (replays,
     // demonstrations and the menus over the race play no rumble); the pause stays on when the window is back.
     if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) focus_quiet_ = false;
@@ -408,7 +430,8 @@ void RaceScreen::init(App& app) {
             if (cars_[i].label == l || cars_[i].model == l) return int(i);
         return -1;
     };
-    if (from_menu_) resolve_launch();
+    if (suspended_) resolve_suspended_launch();
+    else if (from_menu_) resolve_launch();
     if (online_) resolve_online();
     if (!preset_.tt_event.empty())
         if (const data::Event* te = db_.event(preset_.tt_event)) { // the event's own layout (licence sections)
@@ -605,6 +628,11 @@ std::unique_ptr<Screen> make_online_race_screen(const OnlineLaunch& l) { return 
 
 std::unique_ptr<Screen> make_menu_race_screen(const menu::flow::GameRequest& r) {
     return std::make_unique<RaceScreen>(MenuLaunch{r});
+}
+
+std::unique_ptr<Screen> make_suspended_race_screen(const menu::flow::GameRequest& request,
+                                                   race::suspend::RestoredCheckpoint restored) {
+    return std::make_unique<RaceScreen>(race_screen::SuspendedLaunch{request, std::move(restored)});
 }
 
 std::unique_ptr<Screen> make_benchmark_race_screen(const menu::flow::GameRequest& r, BenchmarkSession* benchmark) {
