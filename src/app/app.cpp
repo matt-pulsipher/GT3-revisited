@@ -43,6 +43,8 @@
 #include "race/replay_library.h"
 #include "render/video_settings.h"
 
+#include "vfs/mod_archive.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -215,6 +217,7 @@ bool App::init(int argc, char** argv) {
     data_dir_ = game::user_data_dir();
     SDL_CreateDirectory(data_dir_.c_str());
     SDL_CreateDirectory(mods_dir().c_str());
+    delete_removed_mods(mods_dir()); // (what a game closed meanwhile left)
     config_path_ = data_dir_ + "config.ini";
     if (auto cfg = IniDocument::load(config_path_)) config_ = std::move(*cfg);
     // iOS: the remembered disc images, music folder and save folder readable again (another

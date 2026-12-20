@@ -97,8 +97,13 @@ bool install_mod_archive(const ZipArchive& zip, const ModArchivePlan& plan, cons
 // event (app/screen_event_creator.cpp).
 Bytes write_zip(const std::vector<std::pair<std::string, Bytes>>& files);
 
-// Deletes mods/<id>/ and everything in it.
+// Takes mods/<id>/ out of the mods folder, at once whatever its size: it moves to removed_mods_dir, where a thread of its
+// own deletes it (a texture pack's tens of thousands of files take a phone many seconds). Deleted in place where it cannot move.
 bool remove_mod_folder(const std::string& mods_dir, const std::string& id, std::string* error = nullptr);
+// Where removed mods wait to be deleted: "<mods_dir>-removed", gone once it is empty.
+std::string removed_mods_dir(const std::string& mods_dir);
+// Deletes, on a thread of its own, what a game that closed meanwhile left there (at the game's start).
+void delete_removed_mods(const std::string& mods_dir);
 
 // A folder name made from `s`: letters, digits, '.', '_' and '-' only, at most 48 characters,
 // no leading dot; empty when nothing usable is left. (Exposed for tests.)
