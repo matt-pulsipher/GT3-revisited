@@ -68,7 +68,7 @@ packages `master` for testers, as the prerelease **nightly**
   the next nightly made closes it.
 - **Version.** `CMakeLists.txt`'s x.y.z, with the patch one higher once `vx.y.z` is tagged,
   plus `-nightly.YYYYMMDD`: after 0.9.2 is released, 0.9.3-nightly.20261201
-  (`tools/release/nightly-version.sh` sets it in the CI checkout; never committed). The
+  (`tools/release/nightly-version.sh` gives it to CMake and Gradle; the checkout stays as it is). The
   game, the window, the log and Android's versionName show it. Android's versionCode is
   that x.y.z's, so a nightly APK installs over the release before it, and the release
   that matches its x.y.z installs over it.

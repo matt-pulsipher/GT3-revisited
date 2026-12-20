@@ -21,8 +21,10 @@ if (!file("${sdlDir}/android-project").exists()) {
 // The game's version comes from the top-level CMakeLists.txt (project(... VERSION x.y.z)),
 // the single source: versionName is "x.y.z", versionCode x*10000 + y*100 + z (minor and
 // patch stay below 100), so every release has a higher code than the one before.
+// A nightly's x.y.z comes from GT3R_VERSION_NUMBER instead (tools/release/nightly-version.sh), as CMake's does.
+def gt3rVersionNumber = System.getenv('GT3R_VERSION_NUMBER') ?: ''
 def gt3rVersion = {
-    def m = file('../../CMakeLists.txt').text =~ /project\(GT3Revisited VERSION (\d+)\.(\d+)\.(\d+)/
+    def m = (gt3rVersionNumber ? "project(GT3Revisited VERSION ${gt3rVersionNumber}" : file('../../CMakeLists.txt').text) =~ /project\(GT3Revisited VERSION (\d+)\.(\d+)\.(\d+)/
     if (!m.find()) throw new GradleException('No project(GT3Revisited VERSION x.y.z) in CMakeLists.txt')
     def v = [m.group(1) as int, m.group(2) as int, m.group(3) as int]
     if (v[1] > 99 || v[2] > 99) throw new GradleException("Version ${v.join('.')}: minor and patch must stay below 100")
@@ -53,6 +55,7 @@ android {
                           // 16 KB page devices (Android 15+): 16 KB-aligned LOAD segments
                           '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
                           "-DGT3R_XR=${quest ? 'ON' : 'OFF'}",
+                          "-DGT3R_VERSION_NUMBER=${gt3rVersionNumber}",
                           "-DGT3R_VERSION_SUFFIX=${gt3rVersionSuffix}"
                 if (compilerLauncher)
                     arguments "-DCMAKE_C_COMPILER_LAUNCHER=${compilerLauncher}", "-DCMAKE_CXX_COMPILER_LAUNCHER=${compilerLauncher}"
