@@ -114,7 +114,7 @@
     {
       "id": "ray-tracing",
       "label": "Ray tracing",
-      "help": "Needs Lighting & shading at Full.",
+      "help": "Needs Lighting & shading set to Full.",
       "choices": [
         { "label": "Automatic", "set": { "video/ray_tracing": "auto" } },
         { "label": "Off", "set": { "video/ray_tracing": "off" } },
@@ -122,6 +122,7 @@
         { "label": "Standard", "set": { "video/ray_tracing": "standard" } },
         { "label": "Full", "set": { "video/ray_tracing": "full" } }
       ],
+      "when": { "video/lighting_shading": "full" },
       "defaults": { "video/ray_tracing": "auto" }
     },
     {
