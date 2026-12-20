@@ -22,6 +22,10 @@ struct SourceInfo {
 
     // This tree came from another repository than the project's own, or nothing says from which.
     bool elsewhere() const;
+    // It is known to come from another repository: a fork's build (Settings names both).
+    bool fork() const { return !repository.empty() && elsewhere(); }
+    // Who made it, from the copyright line: "Matthew Pulsipher and the GT3 Revisited contributors".
+    std::string made_by() const;
     // "<commit>", "<commit>-dirty", "<commit> (unverified)" when the state is unknown, "Unknown".
     std::string revision_text() const;
 };

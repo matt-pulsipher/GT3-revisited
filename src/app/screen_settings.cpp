@@ -15,6 +15,7 @@
 #include "app/presence.h"
 #include "app/updates.h"
 
+#include "base/build_info.h"
 #include "base/file.h"
 #include "disc/region.h"
 #include "base/log.h"
@@ -2872,6 +2873,20 @@ private:
                    a->save_config();
                });
         info("Settings file", app.data_dir() + "config.ini");
+        build_about();
+    }
+
+    // Where the game comes from (base/build_info.h). A fork's build names its own repository, then the project's.
+    void build_about() {
+        const SourceInfo& src = build_info().source;
+        heading("About");
+        info("Made by", src.made_by());
+        auto page = [this](const char* label, const std::string& address) {
+            const std::string url = "https://" + address;
+            action(label, "Opens " + url + " in your browser.", address, [url] { open_web_page(url); });
+        };
+        if (src.fork()) page("This version", src.repository);
+        page(src.fork() ? "Based on" : "Project page", src.upstream);
     }
 
     // --- behaviour ---------------------------------------------------------

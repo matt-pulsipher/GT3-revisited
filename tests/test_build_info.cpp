@@ -102,3 +102,18 @@ TEST(build_info_heads_the_log) {
     CHECK(embedded.rfind("build-info|app-notice=" + b.source.copyright + "|app-upstream=" + b.source.upstream + "|engine-notice=" +
                              b.source.copyright + "|engine-upstream=" + b.source.upstream + "|app=" + b.source.repository + "|app-revision=" + b.source.revision + "|", 0) == 0);
 }
+
+TEST(build_info_credit) {
+    SourceInfo s = sample().source;
+    CHECK(s.made_by() == "Someone");
+    s.copyright = "Copyright (c) 2026-2027 Someone and the 3 others";
+    CHECK(s.made_by() == "Someone and the 3 others");
+    s.copyright = "Someone";
+    CHECK(s.made_by() == "Someone");
+    CHECK(!s.fork()); // (letter case aside, the project's own repository)
+    s.repository = "github.com/other/app";
+    CHECK(s.fork());
+    s.repository = ""; // nothing says where the tree came from
+    CHECK(s.elsewhere() && !s.fork());
+    CHECK(build_info().source.made_by().find("GT3 Revisited contributors") != std::string::npos);
+}

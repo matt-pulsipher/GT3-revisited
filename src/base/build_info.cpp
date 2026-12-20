@@ -23,6 +23,13 @@ void changes_row(std::string& out, const char* label, const SourceInfo& s) {
 
 bool SourceInfo::elsewhere() const { return to_lower(repository) != to_lower(upstream); }
 
+std::string SourceInfo::made_by() const {
+    // "Copyright (c) <years> <who>"
+    size_t at = copyright.find_first_of("0123456789");
+    if (at != std::string::npos) at = copyright.find_first_not_of("0123456789-, ", at);
+    return at == std::string::npos ? copyright : copyright.substr(at);
+}
+
 std::string SourceInfo::revision_text() const {
     if (revision.empty()) return "Unknown";
     switch (state) {
