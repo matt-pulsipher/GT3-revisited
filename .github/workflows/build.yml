@@ -447,7 +447,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then extra="-DGT3R_SDL_SHARED=ON -DGT3R_ANGLE_DIR=$GITHUB_WORKSPACE/angle"; fi
           if [ "$RUNNER_OS" = "macOS" ]; then extra="-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"; fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGT3R_FETCH_SDL=ON -DGT3R_BUILD_TESTS=OFF \
-            "-DGT3R_VERSION_SUFFIX=${GT3R_VERSION_SUFFIX:-}" $extra ${{ matrix.cmake }}
+            "-DGT3R_VERSION_NUMBER=${GT3R_VERSION_NUMBER:-}" "-DGT3R_VERSION_SUFFIX=${GT3R_VERSION_SUFFIX:-}" $extra ${{ matrix.cmake }}
       - name: Build
         run: cmake --build build --config Release --parallel 4 --target gt3r gt3tool
       - name: Install

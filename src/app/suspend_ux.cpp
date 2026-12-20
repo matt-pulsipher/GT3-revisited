@@ -1,8 +1,8 @@
 #include "app/suspend_ux.h"
 
+#include "base/build_info.h"
 #include "formats/text/charset.h"
 #include "game/data/car_database.h"
-#include "gt3r_git.h"
 #include "gt3r_version.h"
 
 #include <SDL3/SDL.h>
@@ -31,8 +31,9 @@ std::array<u8, 32> sha256_array(const std::string& hex) {
 sim::exact::suspend::Identity identity(App& app, const sim::exact::ProgramData& program, u64 data_fingerprint) {
     sim::exact::suspend::Identity id;
     id.app_version = GT3R_VERSION;
-    id.git_commit = GT3R_GIT_COMMIT;
-    id.git_dirty = GT3R_GIT_DIRTY ? 1 : 0;
+    const SourceInfo& source = build_info().source;
+    id.git_commit = source.revision;
+    id.git_dirty = source.state == TreeState::Unknown ? 2 : source.state == TreeState::Modified ? 1 : 0;
     id.platform = SDL_GetPlatform();
     id.created_unix_seconds = u64(std::time(nullptr));
     id.tick_hz = u32(sim::exact::steps_per_second(program.behaviour()));

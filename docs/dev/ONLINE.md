@@ -1121,7 +1121,8 @@ The game's version has one source: `project(GT3Revisited VERSION x.y.z)` in
 `CMakeLists.txt`. CMake writes it to `gt3r_version.h` (the window and app
 metadata, the main menu, Settings, the online checks, the macOS bundle).
 Android's `build.gradle` reads the same line: versionName `x.y.z`, versionCode
-x·10000 + y·100 + z. A local build may add `-DGT3R_VERSION_SUFFIX=-dev`.
+x·10000 + y·100 + z. A local build may add `-DGT3R_VERSION_SUFFIX=-dev`;
+a nightly's x.y.z comes from `GT3R_VERSION_NUMBER` ([RELEASE](RELEASE.md#nightly-builds)).
 
 **Comparison rules** (`net::GameVersion`, tested in `net_version_compare`):
 - Online play needs x.y.z ≥ the relay's **min_online**. The suffix does not

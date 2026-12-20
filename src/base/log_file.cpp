@@ -1,6 +1,7 @@
 #include "base/log_file.h"
 
 #include "base/app_identity.h"
+#include "base/build_info.h"
 #include "base/log.h"
 #include "platform/crash_handlers.h"
 
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <ctime>
 #include <mutex>
+#include <utility>
 
 #ifdef SDL_PLATFORM_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
@@ -265,7 +267,19 @@ std::string format_line(double seconds, LogLevel level, std::string_view text) {
 
 std::string file_name(bool previous) { return app_identity().file_stem + (previous ? ".prev.log" : ".log"); }
 
+std::string session_header() {
+    std::string started = "Started:";
+    started.resize(17, ' ');
+    return build_info_text() + started + timestamp() + " on " + SDL_GetPlatform() + "\n\n";
+}
+
 bool open(const std::string& dir) {
+    const std::string header = session_header();
+    // The console (logcat) too, and before the file: it is there when the file can't be opened.
+    if (static bool shown = false; !std::exchange(shown, true)) {
+        for (size_t at = 0, end; (end = header.find('\n', at)) != std::string::npos; at = end + 1)
+            if (end > at) LOG_INFO("%s", header.substr(at, end - at).c_str());
+    }
     if (dir.empty()) return false;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -278,9 +292,7 @@ bool open(const std::string& dir) {
         g_last_flush = SDL_GetTicks();
         SDL_GetLogOutputFunction(&g_default, &g_default_data);
         SDL_SetLogOutputFunction(output, nullptr);
-        const std::string head = app_identity().name + " " + app_identity().version + " on " + SDL_GetPlatform() +
-                                 ", started " + timestamp() + "\n";
-        append_locked(head, true);
+        append_locked(header, true); // (not through the limiter: always whole)
     }
     platform::install_crash_handlers();
     return true;
