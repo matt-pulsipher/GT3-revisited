@@ -665,8 +665,8 @@ private:
             const App::DeviceTestStatus st = app.device_test_status();
             const bool results = app.device_test_result() != nullptr;
             Row& test = action("Performance benchmark",
-                               "Runs a short, heavy race scene and sets the Automatic graphics settings for this device. It tries its "
-                               "own settings, high ones first, so your races can run faster. Settings you changed yourself are kept.",
+                               "Runs a short race scene with its own settings and sets the Automatic graphics settings for this device. "
+                               "Settings you changed yourself are kept.",
                                st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : st.stopped ? "Stopped" : "",
                                [this, a, results] {
                                    if (results) open_bench_page();
@@ -2205,10 +2205,8 @@ private:
         else if (st.failed || st.stopped) info(st.text, "");
         if (f && !st.running) {
             const render::device_test::Result& r = *f->result;
-            if (const int n = app.device_test_hand_set())
-                action("Use the benchmark's settings", "Settings it chose replace the ones you set by hand. Your 3D resolution stays.",
-                       "Replaces " + std::to_string(n) + " set by you",
-                       [a] { a->use_device_result(); });
+            if (app.device_test_hand_set())
+                action("Use the benchmark's settings", "Replaces your choices for the settings below, except 3D resolution.", "", [a] { a->use_device_result(); });
             info("Graphics", app.device_test_gpu());
             for (const render::device_test::ResultRow& row : render::device_test::measured_rows(*f, "Ray tracing")) {
                 if (row.heading) heading(row.label);
