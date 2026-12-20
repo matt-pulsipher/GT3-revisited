@@ -1034,7 +1034,11 @@ SDL_AppResult App::iterate() {
     // not running, e.g. the headset is off).
     if (xr_) {
         xr_->poll();
-        if (xr_->exit_requested()) return SDL_APP_SUCCESS;
+        if (xr_->exit_requested()) {
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            return event(quit);
+        }
         if (xr_->take_focus_lost() && !screens_.empty()) { // the system menu: races pause
             SDL_Event bg{};
             bg.type = SDL_EVENT_DID_ENTER_BACKGROUND;
@@ -1373,7 +1377,10 @@ void App::idle_cursor(Uint64 now) {
 }
 
 SDL_AppResult App::event(const SDL_Event& e) {
-    if (e.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    if (e.type == SDL_EVENT_QUIT) { // the window closed: a race still running is saved (RaceScreen::on_event)
+        for (const auto& s : screens_) s->on_event(*this, e);
+        return SDL_APP_SUCCESS;
+    }
     // Android may end a backgrounded app without a quit.
     if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
         flight_recorder::record("app", "background");
@@ -1697,6 +1704,29 @@ void App::pointer_script() {
             pushing_scripted_ = true; // (past a windowless run's filter of the player's input)
             SDL_PushEvent(&e);
             pushing_scripted_ = false;
+        } else if (verb == "keydown" || verb == "keyup") { // a keyboard key by its SDL name, through App::event
+            const SDL_Scancode code = SDL_GetScancodeFromName(step.c_str() + std::min(colon, step.size() - 1) + 1);
+            if (code == SDL_SCANCODE_UNKNOWN) {
+                LOG_WARN("GT3R_POINTER_SCRIPT: unknown key in '%s'", step.c_str());
+                continue;
+            }
+            SDL_Event e{};
+            e.type = verb == "keydown" ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+            e.key.windowID = SDL_GetWindowID(window_);
+            e.key.scancode = code;
+            e.key.key = SDL_GetKeyFromScancode(code, SDL_KMOD_NONE, false);
+            e.key.down = verb == "keydown";
+            pushing_scripted_ = true; // (as blur and focus)
+            SDL_PushEvent(&e);
+            pushing_scripted_ = false;
+        } else if (verb == "quit") { // the window's close button
+            SDL_Event e{};
+            e.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&e);
+        } else if (verb == "background" || verb == "foreground") { // a phone's app switch, as the race screen hears of it
+            SDL_Event e{};
+            e.type = verb == "background" ? SDL_EVENT_WILL_ENTER_BACKGROUND : SDL_EVENT_DID_ENTER_FOREGROUND;
+            dispatch(e);
         } else {
             LOG_WARN("GT3R_POINTER_SCRIPT: unknown step '%s'", step.c_str());
         }

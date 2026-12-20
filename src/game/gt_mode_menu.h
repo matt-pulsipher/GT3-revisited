@@ -76,8 +76,16 @@ void save_race_run(const menu::flow::GameResult& r);
 // False without a session.
 bool begin_race_game_save(const menu::flow::GameResult& r);
 void end_race_game_save();
+// The arcade's records entered from the race screen so far, saved now (as its result would save them).
+void save_arcade_records();
+// Restores the launch request of a validated suspended race for championship chaining and
+// the free-run course fact prepare_request() normally leaves in menu state.
+void restore_suspended_race_request(const menu::flow::GameRequest& r);
 // The running session (nullptr until the GT-mode menus opened with disc data).
 GtModeSession* gt_mode_session();
+// Validated suspend/resume reconstruction installs capture-time career state before the cold menu shell
+// exists. Its first GT-mode control attach must keep that session once instead of reloading the base save.
+void retain_gt_mode_session_once();
 // The car a "car_render_*" widget shows on a page: the dealer's focus car with
 // the chosen paint, the focused garage car, or the ride car (shops). False = none.
 // `dirt` (0..0.8): the car's dirt (the showroom floor reflects 1 - dirt of it); during a car

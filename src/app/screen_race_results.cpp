@@ -98,6 +98,20 @@ void RaceScreen::latch_result() {
     LOG_INFO("Race: result latched: finished %d position %d", int(r.finished), r.position);
     if (from_menu_ && r.mode == "go_race" && r.finished && !championship() && !launch_.request.practice)
         game::save_race_run(r);
+    end_suspended_run(); // (once the result is kept)
+}
+
+// The run is over: finished, left or started over. Its suspended saves go, so it cannot be resumed and counted again; they
+// stay as long as it goes on, for a race the app did not get to finish.
+void RaceScreen::end_suspended_run() {
+    if (!run_id_ || replaying_ || demo_ || backdrop_) return;
+    if (suspend_saves().remove_run(run_id_)) LOG_INFO("Suspend: the run is over; its suspended saves are removed");
+    else LOG_WARN("Suspend: a suspended save of the finished run could not be removed");
+    run_id_ = 0;
+}
+
+race::suspend::SuspendSaves RaceScreen::suspend_saves() const {
+    return race::suspend::SuspendSaves(game::user_data_dir(), app_ && app_->vfs() ? app_->vfs()->disc_key() : std::string());
 }
 
 menu::flow::GameResult RaceScreen::build_result() const {
@@ -198,6 +212,17 @@ menu::flow::GameResult RaceScreen::build_result() const {
     return r;
 }
 
+void RaceScreen::leave_after_suspend(App& app) {
+    silence(app);
+    music_.stop(app.audio());
+    ambience_.reset(app.audio().voices());
+    log_perf(true);
+    replaying_ = false;
+    paused_ = false;
+    LOG_INFO("Suspend: race exited after checkpoint write");
+    app.pop();
+}
+
 void RaceScreen::leave(App& app) {
     if (free_run_) {
         end_free_run(app);
@@ -226,7 +251,9 @@ void RaceScreen::leave(App& app) {
     if (from_menu_) {
         if (!was_replay) latch_result(); // left from the live race
         // The latched live run (also when left from a replay); a licence keeps its judged run.
-        if (!was_replay || result_latch_.has() || !license_event_.empty()) post_result();
+        end_suspended_run(); // (left from a replay of an unfinished run too)
+        if (no_result_) LOG_INFO("Race: no result posted (a resumed Quick race)");
+        else if (!was_replay || result_latch_.has() || !license_event_.empty()) post_result();
         else LOG_INFO("Race: no result posted (left from a replay)");
         app.pop(); // back to the menus
     }

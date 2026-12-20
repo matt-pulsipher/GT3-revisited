@@ -187,4 +187,34 @@ std::vector<int> assign_paints(const CarColors& colors, std::vector<PaintEntry> 
     return out;
 }
 
+
+std::vector<int> assign_paints_deterministic(const CarColors& colors, std::vector<PaintEntry> entries,
+                                             const std::vector<std::string>& keys) {
+    std::map<std::string, std::vector<bool>> used;
+    for (size_t e = 0; e < entries.size(); ++e) {
+        if (entries[e].id != 0xFFFFFFFFu) {
+            const int index = colors.index_of(entries[e].model, entries[e].id);
+            if (index >= 0) {
+                std::vector<bool>& u = used[entries[e].model];
+                if (u.size() < size_t(index) + 1) u.resize(size_t(index) + 1);
+                u[size_t(index)] = true;
+            }
+            continue;
+        }
+        const std::vector<u32>* own = colors.ids(entries[e].model);
+        if (!own || own->empty()) continue;
+        const std::string key = entries[e].model + '\n' + (e < keys.size() ? keys[e] : std::string()) + '\n' + std::to_string(e);
+        const u64 h = record_hash(ByteSpan(reinterpret_cast<const u8*>(key.data()), key.size()));
+        std::vector<bool>& u = used[entries[e].model];
+        if (u.size() < own->size()) u.resize(own->size());
+        size_t index = size_t(h % own->size());
+        for (size_t step = 0; step < own->size() && u[index]; ++step) index = (index + 1) % own->size();
+        u[index] = true;
+        entries[e].id = (*own)[index];
+    }
+    std::vector<int> out;
+    for (const PaintEntry& p : entries) out.push_back(p.id == 0xFFFFFFFFu ? -1 : colors.index_of(p.model, p.id));
+    return out;
+}
+
 } // namespace gt3r::race

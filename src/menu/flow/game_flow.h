@@ -143,7 +143,14 @@ public:
     bool switch_due() const { return switch_frames_ == 1; }
     // Gameplay started by a request has returned: reopen the menu.
     void game_finished();
+    // A suspended race resumed over this menu, as if it had just started it: when the race ends, its result is taken and
+    // the menu opens where that race's request would have (GameRequest::menu_return_*).
+    void arm_suspended_game(const GameRequest& r);
     bool waiting_for_game() const { return waiting_game_; }
+    // Ours: asked when the title's GT Mode item is chosen. True: the caller has something to ask the player first; the title
+    // stays up, and enter_gt_mode() goes on.
+    std::function<bool()> hold_gt_mode;
+    void enter_gt_mode();
     // Messages for actions this reimplementation does not support yet
     // (memory card, replays, movies...). Unknown actions are logged too.
     std::vector<std::string> take_log();

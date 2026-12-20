@@ -8,6 +8,7 @@
 #include "game/gt_mode.h"
 #include "game/language_rules.h"
 #include "race/pool_draw.h"
+#include "race/suspend_paint.h"
 
 namespace gt3r::race_screen {
 
@@ -107,6 +108,91 @@ void RaceScreen::resolve_online() {
     }
 }
 
+
+// A suspended race resumed: the launch it was asked for with (resolve_launch: the car with its parts and tires, its
+// condition, the event, the options that apply), then what the race itself decides (its course, car and field) and what the
+// screen knew of the run. A restart, the race after a free practice and the result are then those of the race suspended.
+// What start() clears for a new visit is put back once the race is in place (restore_suspended_shell).
+void RaceScreen::resolve_suspended_launch() {
+    resolve_launch();
+    const race::suspend::RestoredCheckpoint& box = *suspended_;
+    const sim::exact::RaceRecord& rec = box.record;
+    const race::suspend::ShellState shell = race::suspend::shell_from_launch_metadata(*box.launch);
+    const size_t player = std::min<size_t>(box.context.player_entry_index, rec.entries.size() - 1);
+    preset_.course = rec.course;
+    bool listed = false;
+    for (const CourseEntry& c : courses_) listed = listed || c.label == preset_.course;
+    if (!listed) courses_.push_back({preset_.course, preset_.course});
+    const std::string exact_car = db_.label(rec.entries[player].eq.car);
+    if (const std::string base = race::exact_base_car(db_, exact_car); !base.empty()) preset_.car = base;
+    race_opponents_ = shell.field_opponents;
+    race_opponent_color_ids_ = shell.field_colors;
+    if (race_opponent_color_ids_.size() != race_opponents_.size()) race_opponent_color_ids_.clear();
+    run_condition_ = shell.run_condition;
+    free_run_ = shell.pre_race_free_practice;
+
+    restored_visible_paints_.reset();
+    if (box.paint) {
+        using K = sim::exact::Conductor;
+        const std::shared_ptr<const race::CustomPaints> custom = race::custom_paints();
+        std::optional<std::vector<int>> visible = race::suspend::resolve_visible_paints(
+            db_, colors_, custom.get(), rec, box.context.player_entry_index, box.paint->entries);
+        const size_t expected = rec.kind == K::SinglePlayer ? race_opponents_.size() + 1 : 1;
+        if (visible && visible->size() == expected) {
+            preset_.paint = (*visible)[0];
+            restored_visible_paints_ = *visible;
+            if (rec.kind == K::SinglePlayer) race_opponent_paints_.assign(visible->begin() + 1, visible->end());
+        } else {
+            LOG_INFO("Race: the suspended race's paints are not in the current paint lists; the cars' first paints");
+        }
+    }
+    LOG_INFO("Race: resuming a suspended %s on %s, car %s, event %s", sim::exact::conductor_name(rec.kind),
+             preset_.course.c_str(), exact_car.c_str(), box.context.event_label.c_str());
+}
+
+// The visit's facts a new visit's start() clears, and the run's a restart() does, as they were at the suspend.
+void RaceScreen::restore_suspended_shell(const race::suspend::RestoredCheckpoint& box) {
+    const race::suspend::ShellState shell = race::suspend::shell_from_launch_metadata(*box.launch);
+    practice_best_ = shell.practice_best;
+    practice_entry_best_ = shell.practice_entry_best;
+    practice_grid_ = shell.practice_grid;
+    shuffle_grid_seed_ = shell.shuffle_grid_seed;
+    run_recorded_ = shell.run_recorded;
+    any_run_recorded_ = shell.any_run_recorded;
+    best_license_.reset();
+    if (shell.license_best_valid) best_license_ = BestLicense{shell.license_best_medal, shell.license_best_time};
+    run_id_ = box.resume.run_id;
+    lap_times_ = shell.lap_times;
+    lap_lists_ = {};
+    for (double t : lap_times_) lap_lists_[0].add(t);
+    if (!lap_times_.empty() && exact_field()) race::exact_set_last_lap(*exact_field(), lap_times_.back());
+    lap_begin_tick_ = shell.lap_begin_step, lap_ticks_ = shell.lap_steps;
+    race_time_ = shell.clock, license_clock_start_ = shell.license_start, flying_go_t_ = shell.flying_go;
+    odometer_m_ = shell.trip_m, opp_trip_m_ = shell.opponent_trips_m;
+    top_speed_kmh_ = shell.top_speed_kmh, hud_top_kmh_ = shell.hud_top_kmh;
+    // The visit's fastest times, earlier runs included (the race itself knows its own run's).
+    std::array<long long, race::BestLapSplits::kPoints> splits{};
+    for (size_t k = 0; k < splits.size(); ++k) splits[k] = shell.session_best_ms[k];
+    best_splits_.seed_best(splits, shell.session_best_ms[4]);
+    session_best_ms_ = shell.session_best_ms[5];
+    // The visit's best run and its ghost. Without them the race is whole all the same: the next runs start without a ghost.
+    try {
+        if (!box.best_run.empty()) {
+            best_run_replay_ = race::Replay::parse(box.best_run);
+            qm_items_.session_record = true; // (SAVE GHOST)
+            if (whole_run_ghost()) best_run_record_ = best_run_replay_->exact, best_run_time_ = shell.best_run_time;
+        }
+        if (whole_run_ghost() && shell.ghost_time > 0) {
+            ghost_record_ = box.ghost.empty() ? best_run_record_
+                                              : std::make_shared<const sim::exact::RaceRecord>(sim::exact::RaceRecord::parse(box.ghost));
+            if (ghost_record_) ghost_time_ = shell.ghost_time;
+        }
+    } catch (const std::exception& e) {
+        LOG_WARN("Suspend: the visit's ghost cannot be read: %s", e.what());
+    }
+    update_dirt(0); // (the car as the race has it, also when the player leaves before another step)
+}
+
 // Maps the menu's identifiers to a course label and a database car label:
 // course = course label (or taken from the race code's event), car = car
 // label or an arcade/opponent variant label (-> its base car).
@@ -184,12 +270,13 @@ void RaceScreen::resolve_launch() {
         // (Ours: Expert mode > Opponents, from the arcade menu: that many, pool cars repeating.)
         const int draws =
             game::career_opponents(std::max(int(ev->cars_in_race), 1) - 1, rq.mode, code, rq.expert_opponents);
-        race_opponents_ = mr && mr->grid == 1
-                              ? race::listed_opponents(db_, *ev, draws, &race_opponent_color_ids_)
-                              : race::draw_opponents(db_, *ev, draws, race_info_random(), &race_opponent_color_ids_);
+        if (!suspended_) // (a suspended race keeps the field it drew)
+            race_opponents_ = mr && mr->grid == 1
+                                  ? race::listed_opponents(db_, *ev, draws, &race_opponent_color_ids_)
+                                  : race::draw_opponents(db_, *ev, draws, race_info_random(), &race_opponent_color_ids_);
         if (mr) {
             race_grid_by_power_ = mr->grid != 1;
-            race_player_slot_ = mr->place > 0 ? std::min(mr->place - 1, int(race_opponents_.size())) : -1;
+            race_player_slot_ = mr->place > 0 ? std::min(mr->place - 1, suspended_ ? draws : int(race_opponents_.size())) : -1;
         }
     }
     // The arcade time trial: one timed lap, whatever the event's lap count (presentation §B7).

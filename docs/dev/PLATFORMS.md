@@ -271,7 +271,7 @@ gamepad keeps the touch controls hidden until the screen is touched.
 routed as the VR controller's pointer is (`App::pointer_script`). It tests mouse and
 touch handling without a person at the machine, and `--shot` shows the pointer's arrow. Such a run
 has no window and takes none of the player's own input ([TESTING.md](TESTING.md#scripted-runs));
-the script's `blur` and `focus` still reach the app.
+the script's keys, `blur` and `focus` still reach the app.
 Steps are separated by `;`:
 
 | Step | Event |
@@ -285,6 +285,8 @@ Steps are separated by `;`:
 | `tap:<x> <y>` | a finger's tap (no hover) |
 | `pinch:<x> <y> <from> <to>` | two fingers centred on the point, moving from `from` to `to` units apart in 8 steps |
 | `blur`, `focus` | the window loses / gets back the focus (queued as SDL's window events, so the whole app sees them: a race pauses, rumble is sent again) |
+| `keydown:<key>`, `keyup:<key>` | a keyboard key by SDL's name (`Return`, `Tab`, `Down`), queued the same way; leave a few frames between the two |
+| `background`, `foreground` | a phone's app switch, sent to the screen: a race pauses and is saved ([RACE.md](RACE.md#suspend-and-resume)) |
 
 The log names each step with its frame. Example (the online lobby's car page, then the
 classes, then Class B):

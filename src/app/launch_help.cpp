@@ -61,7 +61,8 @@ Testing variables (in the environment, or --env NAME=value):
   GT3R_POINTER_SCRIPT=<steps>  mouse and touch in 640x360 UI units, steps split by ';':
                                wait:<frames> move:<x> <y> click:<x> <y> rclick:<x> <y>
                                drag:<x0> <y0> <x1> <y1> wheel:<n> <x> <y> tap:<x> <y>
-                               pinch:<x> <y> <from> <to>
+                               pinch:<x> <y> <from> <to> keydown:<key> keyup:<key>
+                               blur focus background foreground
   GT3R_FILE_DIALOG=<path>      answer file dialogs with this path ("-": cancel)
   GT3R_UPDATE_CHECK=1          scripted runs check for updates too (otherwise the cached answer)
   GT3R_VISIBLE=1               scripted runs show the window (--visible)
