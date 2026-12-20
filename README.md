@@ -7,6 +7,8 @@ modern platforms: **Windows, macOS, Linux, Android, iOS, Meta Quest and PC VR**.
 [Installing](#installing) · [FAQ](#faq) · [Modding](docs/MODDING.md) ·
 [Controllers](docs/INPUT.md) · [Discussions](../../discussions)
 
+[Join the official GT Revisited Discord](https://discord.gg/BaxPA5DRA7)
+
 You need a disc image (`.iso` or `.chd`) of your own copy of the game. Nothing
 from the game is included here. Cars, courses, menus, movies and music are
 loaded from your image at runtime and never extracted to disk.
