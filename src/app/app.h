@@ -230,6 +230,11 @@ public:
     void use_device_result();
     // The test's choice for a [video] key on this device; nullopt when the player set the key or there is no result.
     std::optional<std::string> device_value(const std::string& key) const;
+    // Whether the player chose [video] `key` (missing or "auto": Automatic), and what Automatic is here: the test's value, else
+    // `otherwise`.
+    bool set_by_hand(const std::string& key) const;
+    std::string automatic_value(const std::string& key, const std::string& otherwise) const;
+    int msaa() const;
     // [video] car_reflections = on | off (default on, or the device test's choice): the cars' reflection map.
     bool car_reflections_on() const;
     // This process is the test's copy (--device-test <file>).

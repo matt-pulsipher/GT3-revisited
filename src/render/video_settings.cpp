@@ -2,6 +2,7 @@
 
 #include "platform/aspect.h"
 #include "platform/render_scale.h"
+#include "render/device_test.h"
 #include "render/gamma_pass.h"
 
 #include <cmath>
@@ -10,9 +11,15 @@
 
 namespace gt3r::render {
 
+int msaa_setting(const IniDocument& config, bool mobile) {
+    return device_test::set_by_hand(config, "msaa") ? std::atoi(config.get("video", "msaa")->c_str()) : platform::default_msaa(mobile);
+}
+
 CarDetail car_detail_setting(const IniDocument& config, bool mobile) {
-    if (const auto w = config.get("video", "car_detail"))
+    if (const auto w = config.get("video", "car_detail")) {
         if (const auto d = parse_car_detail(*w)) return *d;
+        if (!device_test::set_by_hand(config, "car_detail")) return default_car_detail(mobile); // ("auto": not the old key's)
+    }
     if (const auto old = config.get("video", "full_car_detail")) return to_lower(*old) == "on" ? CarDetail::Full : CarDetail::Original;
     return default_car_detail(mobile);
 }
@@ -66,7 +73,7 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     s.fullscreen = mobile || low("fullscreen", "off") == "on";
     s.vsync = raw("vsync", "1") != "0";
     s.limit_60fps = low("limit_60fps", "off") == "on";
-    s.msaa = number("msaa", platform::default_msaa(mobile));
+    s.msaa = msaa_setting(config, mobile);
     s.anisotropy = number("anisotropy", 4);
     s.texture_compression = texture_compression_setting(config);
     if (const std::optional<float> scale = platform::parse_render_scale(raw("render_scale", "auto"))) {

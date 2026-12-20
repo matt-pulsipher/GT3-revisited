@@ -387,11 +387,15 @@ system or Homebrew SDL.
 Every desktop package also has `recomplauncher.json` at its top, beside `gt3r.exe` or `gt3r.app`
 (Linux: above `bin/gt3r`), copied from the repository root by job `package`. A third-party launcher
 that installs and updates the game from these releases reads it: which program starts the game, how
-the disc image is passed (`gt3r <disc image>`), the discs' serials, and the save folders under its
-data folder. Its format is `docs/recomplauncher.schema.json` in `elripalda/RecompLauncher`; under that
-launcher the game keeps all its data in `RECOMPLAUNCHER_DATA` and shows only updates online play
-needs (README, "Started from a launcher"). Change the file when the program's name, its command line, the supported
-discs or the save folders change.
+the disc image is passed (`gt3r <disc image>`), the discs' serials, the save folders under its data
+folder, and the display settings it shows on its own page of the game (`config` and `settings`: a
+choice writes its key in `config.ini`'s `[video]`, as Settings does). The launcher can write a key
+but not take it out, so a setting the performance benchmark chooses has `auto` there as its default
+and first choice. The format is `docs/recomplauncher.schema.json` in `elripalda/RecompLauncher`; under that launcher the
+game keeps all its data in `RECOMPLAUNCHER_DATA` and shows only updates online play needs (README,
+"Started from a launcher"). Change the file when the program's name, its command line, the supported
+discs, the save folders, or a listed setting's key, values or default change (test
+`launcher_settings_page`).
 
 CI jobs `package`, `package-android` and `package-quest` build these on `v*` tags and manual
 runs (`workflow_dispatch`) and upload them as artifacts. The macOS app is
