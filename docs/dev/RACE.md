@@ -2242,6 +2242,73 @@ screen, `screen_race_license.cpp` the flow. The rules (presentation §A):
   there is no rear-view mirror or rumble, the menu touch controls and the replay sound views. The
   menus resume on the entry page's PREVIEW, nothing counted (no day, the ride car untouched).
 
+## Suspend and resume
+
+Ours, not GT3's (what the player sees: [presentation
+§C6](../behaviour/presentation.md#c6-suspending-a-race)). A suspended race is the exact race itself:
+the resumed run steps on bit for bit as the uninterrupted one would have (tests `suspend_*`).
+
+**The file.** A `GT3SUSP1` container (`sim/exact/suspend_container.h`) of checksummed chunks
+(`sim/exact/suspend_chunks.h`):
+
+| Chunk | What it holds |
+|---|---|
+| `GTID` | the program, the disc's data and the build the race ran on |
+| `GCTX` | a short summary, readable without the rest, and the save's generation |
+| `GRCP` | the race record so far: setup and every input, as a replay's |
+| `GSNP` | the race's exact state at the suspend, with its hash |
+| `GRTX` | what the list shows, and the run's id (`run_id`) |
+| `GPNT` | the cars' paints (optional) |
+| `GLCH` | the launch: the menus' request and what the race screen knows beyond the race |
+| `GBRN` | the visit's best run, as a replay (optional) |
+| `GGHO` | the ghost's race record, when the ghost is not that best run (optional) |
+
+`race::suspend::restore_checkpoint` builds the race from the record's setup, installs the snapshot
+and checks its hash; nothing changes in the app if any of it fails. The record is kept because the
+replay, the ghosts and the results need the whole run.
+
+**The launch.** A resumed race starts through the same `resolve_launch` as the race it was
+(`RaceScreen::resolve_suspended_launch`), and the chunk then settles what the launch drew or chose:
+the opponents and their paints, the grid, the player's settings and the condition the car started
+in. So the finish goes the way of any finish: result, prize, mileage, wear, records.
+`restore_suspended_shell` puts back what the screen itself counted (laps, best lap, top speed,
+distances, and the best times, best run and ghost of the visit's earlier runs). A value that the screen counts and the result or the HUD uses belongs in `ShellState`
+(`race/suspend_gt_mode.h`).
+
+**Races that belong to a saved game** (`career_launch`: GT Mode's, and an arcade race in a garage
+car) also keep the hash of the save file and what the running game had changed since
+(`fill_career_capture`). `restore_career` rebuilds that state on a copy, checks its hash and only
+then installs it. With another or a newer save the race stays on the list and is refused with the
+reason: a resume must not undo a day. The hash leaves out what the arcade changes by itself (its
+progress, cups and records, the other garage cars' mileage), so arcade races in between neither
+block the resume nor are undone by it.
+
+**The question before the game moves on** (`SuspendPrompt`, `app/suspend_resume.h`): the GT3 menus
+ask as GT Mode is opened (`GameFlow::hold_gt_mode`), and as an arcade race starts in the suspended
+race's own garage car (`moves_career_on`), whose mileage and wear that race changes. They ask only
+about a race that can still be resumed (`career_unchanged`), and once for a race while the menus
+are open.
+
+**The saves** (`race/suspend_saves.h`): `<user data>/suspend/[<disc key>/]race.gt3suspend` from the
+pause menu and `background.gt3suspend` from a phone's app switch or the game being closed, so the second never replaces the
+first. A file is written next to the old one and renamed over it, with one backup
+(`race/suspend_store.h`); one that cannot be read is put aside. Every run has a random id that it
+keeps through any number of suspends: the list shows the newest save of each run, and when the run
+ends, restarts or is left, all of its saves go (`end_suspended_run`). They stay if the app is closed
+or crashes, so the race can be resumed again.
+
+**What can be suspended** (`RaceScreen::suspend_capture_eligible`): a race with one player started
+from the menus, not finished yet: arcade races, time trials, free runs, license tests, GT Mode
+races, championship rounds, free practice, and Quick race. Not: online and 2-player races, GT Mode's
+machine tests, demonstrations, previews and replays, and the runs `race::exact_suspendable` refuses
+(the Concept license's pace car).
+
+**Limits.** Cones knocked over stand again after a resume (they are the picture's, not the race's).
+
+**For another game on this engine**: `ContainerFormat` (the file's magic), `slot_paths` and the
+store's `Probe` are parameters, so it can use the container and the file handling with chunks of its
+own.
+
 ## Pit stops and tyre wear
 
 - **Wear** (physics §8): endurance events carry the wear bytes
@@ -2532,6 +2599,40 @@ filling the options each frame:
 - Not reproduced: the original copies its 640 × 448 picture into 640 × 224 interlaced fields,
   with a vertical 2-tap filter on the fields of one parity; our original-resolution frame is
   progressive (filtering every other frame would flicker).
+
+## Weather
+
+A mod course's `[weather]` (MODDING.md "Weather", `formats/course/course_weather.h`: `rain`,
+`lightning`, `darkness`) is read with the course into `CarDatabase::course_weather`, beside the
+course file, and set up with the course in `RaceScreen::start` at `[video] weather_effects`'s level
+([RENDERING](RENDERING.md#configuration)). Visual and audio only: the race's steps never read it.
+
+- **Clock**: `weather_t_`, the run's ticks from its start (`reset_run_state` sets it to 0; every
+  tick adds its step), kept in a replay keyframe (`GT3R_SCRUB_STATE`). A run and its replay share
+  it, so the flashes fall on the same moments; drawn at the tick's interpolation (`frame_alpha`).
+- **Rain** (`race::Rain`, `RaceScreen::add_rain` from `collect_items`): every view but the mirrors
+  (the 1P view, the 2P halves, the menus' race behind them, photo mode, video export). The streaks
+  hold their places in a lattice repeating every 24 m across and 12 m up, so the camera moves
+  through them; each falls at 7.5–10 m/s. Each frame the lattice is wrapped around the camera,
+  streaks under 1 m in front of it or past 13 m are left out and those past 7.8 m fade. A streak is
+  a quad from its head to its tail along the fall less 0.6 of the camera's velocity (at most 40 m/s
+  of it; measured from the camera's last place, none across a cut), 0.045 s of that movement long
+  (0.35–2.2 m), about 1.5 pixels wide at its distance, clear at its tail and grey-blue at its head
+  (brighter in a flash). One `DrawItem::late` item: after the scene and the tyre smoke's pass, with
+  its depth.
+- **Lightning** (`race::LightningSchedule`): strikes from the course label's FNV-1a hash: the first
+  4–10 s into the run, then one every 8–22 s; each 0.55–1 bright, of 1–3 pulses (0.06–0.24 s
+  apart, each 3/4 of the last), a pulse rising in 20 ms and dying away with a 70 ms time constant.
+- **Overlay** (`race::add_weather_overlay`, first in `DrawOptions::overlay`, so the sun glare and
+  the lamp glows draw over it): a black layer at `darkness` (less 70% of it at a flash's peak),
+  then the flash added: pale blue-white, 0.65 of its brightness at the top of the picture, 0.22 at
+  the middle, 0.10 at the bottom. In both 2P halves; not in the mirror.
+- **Sound** (`race::WeatherSound`, `RaceScreen::update_weather_sound`): made in the game as
+  PS-ADPCM voices, nothing from a disc: a 2 s rain loop (band-limited noise, about 100 Hz to 3 kHz,
+  with short drop ticks) at half the rain's share while the race is not paused; a 5 s peal of
+  thunder (noise low-passed near 150 and 400 Hz, a short crack, swells over its first 2.5 s) for
+  each strike whose thunder time the clock passes, at 0.45 + 0.55 x its strength, its pitch
+  stepping through four values. A seek skips the thunder of the strikes it passes.
 
 ## Known gaps
 

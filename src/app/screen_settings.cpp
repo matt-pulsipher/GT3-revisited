@@ -545,6 +545,23 @@ private:
         return r;
     }
 
+    // A [video] setting the performance benchmark also chooses: Automatic first, with what it is on this device, then `names` of
+    // `words`. `otherwise`: Automatic without a benchmark.
+    Row& automatic_choice(App& app, const char* key, std::string label, std::string desc, const std::vector<const char*>& words,
+                          std::vector<std::string> names, int now, int otherwise, std::function<void()> changed = {}) {
+        const std::string word = app.automatic_value(key, words[size_t(otherwise)]);
+        int at = otherwise;
+        for (size_t i = 0; i < words.size(); ++i)
+            if (word == words[i]) at = int(i);
+        names.insert(names.begin(), "Automatic (" + names[size_t(at)] + ")");
+        return choice(std::move(label), std::move(desc), std::move(names), app.set_by_hand(key) ? now + 1 : 0,
+                      [a = &app, key, words, changed](int i) {
+                          a->config().set("video", key, i ? words[size_t(i) - 1] : "auto");
+                          a->save_config();
+                          if (changed) changed();
+                      });
+    }
+
     Row& slider(std::string label, std::string desc, float v, float lo, float hi, float step, std::string text,
                 std::function<void(float)> set) {
         Row& r = add(Row::Kind::Slider, std::move(label), std::move(desc));
@@ -665,9 +682,9 @@ private:
             const App::DeviceTestStatus st = app.device_test_status();
             const bool results = app.device_test_result() != nullptr;
             Row& test = action("Performance benchmark",
-                               "Runs a short race scene and sets the Automatic graphics settings for this device. "
+                               "Runs a short race scene with its own settings and sets the Automatic graphics settings for this device. "
                                "Settings you changed yourself are kept.",
-                               st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : "",
+                               st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : st.stopped ? "Stopped" : "",
                                [this, a, results] {
                                    if (results) open_bench_page();
                                    else a->start_device_test();
@@ -678,19 +695,25 @@ private:
 
         // The levels this GPU offers (Mali: off, 4x, 8x), the one in use selected.
         const std::vector<int> levels = app.gpu() ? app.gpu()->msaa_levels() : std::vector<int>{1, 2, 4, 8};
-        const int in_use = app.gpu() ? app.gpu()->msaa()
-                           : cfg.get("video", "msaa") ? std::atoi(cfg.get("video", "msaa")->c_str())
-                                                      : platform::default_msaa(platform::is_mobile());
-        int idx = 0;
-        std::vector<std::string> names;
+        const int in_use = app.gpu() ? app.gpu()->msaa() : app.msaa();
+        const auto level_name = [](int n) { return n > 1 ? std::to_string(n) + "x" : std::string("Off"); };
+        // (a level the GPU lacks is drawn as the next lower; 2x as 4x: GpuContext::set_msaa)
+        const int automatic = std::atoi(app.automatic_value("msaa", std::to_string(platform::default_msaa(platform::is_mobile()))).c_str());
+        const bool no_2x = automatic == 2 && std::find(levels.begin(), levels.end(), 2) == levels.end() &&
+                           std::find(levels.begin(), levels.end(), 4) != levels.end();
+        int idx = 0, automatic_level = 1;
+        std::vector<std::string> names{""};
         for (size_t i = 0; i < levels.size(); ++i) {
-            names.push_back(levels[i] > 1 ? std::to_string(levels[i]) + "x" : "Off");
-            if (in_use >= levels[i]) idx = int(i);
+            names.push_back(level_name(levels[i]));
+            if (in_use >= levels[i]) idx = int(i) + 1;
+            if ((no_2x ? 4 : automatic) >= levels[i]) automatic_level = levels[i];
         }
+        names[0] = "Automatic (" + level_name(automatic_level) + ")";
+        if (!app.set_by_hand("msaa")) idx = 0;
         Row& msaa = choice("Anti-aliasing (MSAA)", "Smooths jagged edges of 3D models. Higher costs more GPU time.", names, idx,
                            [a, levels](int i) {
-                               a->config().set("video", "msaa", std::to_string(levels[i]));
-                               if (a->gpu()) a->gpu()->set_msaa(levels[i]);
+                               a->config().set("video", "msaa", i ? std::to_string(levels[size_t(i) - 1]) : "auto");
+                               if (a->gpu()) a->gpu()->set_msaa(a->msaa());
                                a->save_config();
                            });
         msaa.enabled = app.gpu() != nullptr;
@@ -773,13 +796,11 @@ private:
         dyn.enabled = scale.enabled;
         if (!dyn.enabled) dyn.desc = msaa.desc;
 
-        Row& detail = choice("Car detail in races",
-                             "Original: distant cars switch to GT3's simpler models. High: more cars keep their sharpest "
-                             "model and textures while your device holds 60 fps. Full: every car, however far away.",
-                             {"Original", "High", "Full"}, int(app.car_detail()), [a](int i) {
-                                 a->config().set("video", "car_detail", render::car_detail_word(render::CarDetail(i)));
-                                 a->save_config();
-                             });
+        Row& detail = automatic_choice(app, "car_detail", "Car detail in races",
+                                       "Original: distant cars switch to GT3's simpler models. High: more cars keep their sharpest "
+                                       "model and textures while your device holds 60 fps. Full: every car, however far away.",
+                                       {"original", "high", "full"}, {"Original", "High", "Full"}, int(app.car_detail()),
+                                       int(render::default_car_detail(platform::is_mobile())));
         detail.enabled = scale.enabled;
         if (!detail.enabled) detail.desc = msaa.desc;
 
@@ -893,36 +914,45 @@ private:
         focus.enabled = scale.enabled;
         if (!focus.enabled) focus.desc = msaa.desc;
 
+        // [video] weather_effects = auto | full | reduced | off (race/weather.h): mod courses' weather, from the next race
+        {
+            static const char* const kWeather[] = {"auto", "full", "reduced", "off"};
+            Row& weather = choice("Weather effects",
+                                  "Rain, lightning and storm light on mod courses that ask for them. Full: heavy rain as "
+                                  "the course asks. Reduced: fewer raindrops, for phones and tablets. Off: no rain, no "
+                                  "flashes, no thunder, the course's own light. Automatic: full on computers, reduced on "
+                                  "phones and tablets. From the next race.",
+                                  {platform::is_mobile() ? "Automatic (reduced)" : "Automatic (full)", "Full", "Reduced", "Off"},
+                                  int(render::weather_effects_setting(cfg)), [a](int i) {
+                                      a->config().set("video", "weather_effects", kWeather[i]);
+                                      a->save_config();
+                                  });
+            weather.enabled = scale.enabled;
+            if (!weather.enabled) weather.desc = msaa.desc;
+        }
+
         // [video] lighting_shading = original | hdr | full, tire_spray = original | volumetric (race/cinema_scene.h):
         // the optional passes, which need Vulkan or Metal. Their pipelines are built in the background as one is
         // switched on (App::prepare_rendering_passes); a race started before they are ready shows GT3's picture until then.
         const bool passes_run = app.gpu() && app.gpu()->cinema_supported();
-        static const char* const kLighting[] = {"original", "hdr", "full"};
         const race::RenderingPasses passes = app.rendering_passes(); // (with the benchmark's Automatic choice)
         const bool passes_on = scale.enabled && passes_run;
         const std::string passes_off = !scale.enabled ? msaa.desc : "Needs Vulkan or Metal (not OpenGL ES).";
-        Row& lighting = choice("Lighting & shading",
-                               "Original: GT3's own lighting. HDR & bloom: a wider range of brightness, with bright "
-                               "lights and the sky glowing softly. Full: also shaded paint and road, headlamps and "
-                               "street lamps that light what is around them, soft car shadows and motion blur. For "
-                               "fast graphics hardware.",
-                               {"Original", "HDR & bloom", "Full"}, int(passes.lighting), [a](int i) {
-                                   a->config().set("video", "lighting_shading", kLighting[i]);
-                                   a->save_config();
-                                   a->prepare_rendering_passes();
-                               });
+        Row& lighting = automatic_choice(app, "lighting_shading", "Lighting & shading",
+                                         "Original: GT3's own lighting. HDR & bloom: a wider range of brightness, with bright "
+                                         "lights and the sky glowing softly. Full: also shaded paint and road, headlamps and "
+                                         "street lamps that light what is around them, soft car shadows and motion blur. For "
+                                         "fast graphics hardware.",
+                                         {"original", "hdr", "full"}, {"Original", "HDR & bloom", "Full"}, int(passes.lighting), 0,
+                                         [a] { a->prepare_rendering_passes(); });
         lighting.enabled = passes_on;
         if (!passes_on) lighting.desc = passes_off;
-        static const char* const kRayTracing[] = {"off", "shadows", "standard", "full"};
-        Row& rt = choice("Ray tracing",
-                         "Off: rasterized shadows and reflections. Shadows only: ray-traced sun and headlight shadows. "
-                         "Standard: adds ray-traced reflections on car paint, glass and wet roads. Full: full-resolution "
-                         "shadows and reflections plus 1-bounce global illumination and contact occlusion.",
-                         {"Off", "Shadows only", "Standard", "Full"}, int(passes.ray_tracing), [a](int i) {
-                             a->config().set("video", "ray_tracing", kRayTracing[i]);
-                             a->save_config();
-                             a->prepare_rendering_passes();
-                         });
+        Row& rt = automatic_choice(app, "ray_tracing", "Ray tracing",
+                                   "Off: rasterized shadows and reflections. Shadows only: ray-traced sun and headlight shadows. "
+                                   "Standard: adds ray-traced reflections on car paint, glass and wet roads. Full: full-resolution "
+                                   "shadows and reflections plus 1-bounce global illumination and contact occlusion.",
+                                   {"off", "shadows", "standard", "full"}, {"Off", "Shadows only", "Standard", "Full"}, int(passes.ray_tracing), 0,
+                                   [a] { a->prepare_rendering_passes(); });
         rt.enabled = passes_on && passes.full();
         if (!passes_on) rt.desc = passes_off;
         else if (!passes.full()) rt.desc = "Needs Lighting & shading set to Full.";
@@ -2202,9 +2232,11 @@ private:
         const render::device_test::FileState* f = app.device_test_result();
         page_title_ = "Performance benchmark";
         if (st.running) info("Running", "");
-        else if (st.failed) info("The benchmark could not finish.", "");
+        else if (st.failed || st.stopped) info(st.text, "");
         if (f && !st.running) {
             const render::device_test::Result& r = *f->result;
+            if (app.device_test_hand_set())
+                action("Use the benchmark's settings", "Replaces your choices for the settings below, except 3D resolution.", "", [a] { a->use_device_result(); });
             info("Graphics", app.device_test_gpu());
             for (const render::device_test::ResultRow& row : render::device_test::measured_rows(*f, "Ray tracing")) {
                 if (row.heading) heading(row.label);
@@ -2218,7 +2250,7 @@ private:
             };
             // (a setting chosen by hand keeps its value)
             const auto row = [&](const char* label, const char* key, const std::string& shown) {
-                info(label, shown, app.config().get("video", key) ? "Set by you: your setting is kept." : "");
+                info(label, shown, app.set_by_hand(key) ? "Set by you: your setting is kept." : "");
             };
             const std::string msaa = value("msaa");
             row("Anti-aliasing (MSAA)", "msaa", msaa.empty() || msaa == "1" ? "Off" : msaa + "x");
@@ -2236,7 +2268,7 @@ private:
                 const char* why = r.trials.empty() ? "Tried only when the highest settings hold 60 fps."
                                   : r.trial < 0    ? "No tier held 60 fps."
                                                    : "";
-                info("Ray tracing", rt_word, app.config().get("video", "ray_tracing") ? "Set by you: your setting is kept." : why);
+                info("Ray tracing", rt_word, app.set_by_hand("ray_tracing") ? "Set by you: your setting is kept." : why);
             }
             // (the 3D resolution is dynamic resolution's to move; the benchmark only lets it go lower)
             row("3D resolution", "render_scale", "Automatic");

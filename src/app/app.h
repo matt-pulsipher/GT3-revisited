@@ -218,15 +218,23 @@ public:
     // start_device_test: Settings -> Display -> Performance benchmark.
     void start_device_test();
     struct DeviceTestStatus {
-        bool running = false, done = false, failed = false;
+        bool running = false, done = false, failed = false, stopped = false;
         std::string text; // what it is doing, or how it ended
     };
     DeviceTestStatus device_test_status() const;
     // The last result for this GPU (null: none), and the GPU it names ("Apple M1 Max"; the driver's word left out).
     const render::device_test::FileState* device_test_result() const;
     std::string device_test_gpu() const;
+    // The result's settings the player chose by hand, which win over it: how many, and using the result's instead.
+    int device_test_hand_set() const;
+    void use_device_result();
     // The test's choice for a [video] key on this device; nullopt when the player set the key or there is no result.
     std::optional<std::string> device_value(const std::string& key) const;
+    // Whether the player chose [video] `key` (missing or "auto": Automatic), and what Automatic is here: the test's value, else
+    // `otherwise`.
+    bool set_by_hand(const std::string& key) const;
+    std::string automatic_value(const std::string& key, const std::string& otherwise) const;
+    int msaa() const;
     // [video] car_reflections = on | off (default on, or the device test's choice): the cars' reflection map.
     bool car_reflections_on() const;
     // This process is the test's copy (--device-test <file>).
@@ -491,6 +499,7 @@ std::unique_ptr<Screen> make_setup_screen();
 std::unique_ptr<Screen> make_file_browser_screen(platform::FileWindowRequest request, platform::FileWindowAnswer answer);
 std::unique_ptr<Screen> make_hub_screen();       // home menu under the game
 std::unique_ptr<Screen> make_developer_screen(); // Developer options (tools)
+std::unique_ptr<Screen> make_suspended_screen(); // the suspended races, to resume or delete
 std::unique_ptr<Screen> make_browser_screen(const std::string& open_path = "");
 std::unique_ptr<Screen> make_jukebox_screen();
 std::unique_ptr<Screen> make_mods_screen();

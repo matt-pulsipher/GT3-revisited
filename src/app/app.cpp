@@ -43,6 +43,8 @@
 #include "race/replay_library.h"
 #include "render/video_settings.h"
 
+#include "vfs/mod_archive.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -215,6 +217,7 @@ bool App::init(int argc, char** argv) {
     data_dir_ = game::user_data_dir();
     SDL_CreateDirectory(data_dir_.c_str());
     SDL_CreateDirectory(mods_dir().c_str());
+    delete_removed_mods(mods_dir()); // (what a game closed meanwhile left)
     config_path_ = data_dir_ + "config.ini";
     if (auto cfg = IniDocument::load(config_path_)) config_ = std::move(*cfg);
     // iOS: the remembered disc images, music folder and save folder readable again (another
@@ -287,8 +290,7 @@ bool App::init(int argc, char** argv) {
     bool use_gpu = gpu_cfg != "0" && gpu_cfg != "off";
     gpu_opts.gles = gpu_cfg == "gles" || gpu_cfg == "gles_driver";
     gpu_opts.angle = gpu_cfg != "gles_driver";
-    gpu_opts.msaa = platform::default_msaa(platform::is_mobile());
-    if (auto v = config_.get("video", "msaa")) gpu_opts.msaa = std::atoi(v->c_str());
+    gpu_opts.msaa = render::msaa_setting(config_, platform::is_mobile());
     if (auto v = config_.get("video", "anisotropy")) gpu_opts.anisotropy = std::atoi(v->c_str());
     gpu_opts.texture_compression = texture_compression();
     gpu_opts.scenery_sort = render::scenery_sort_on(scenery_sort(), platform::is_mobile());
@@ -349,7 +351,7 @@ bool App::init(int argc, char** argv) {
         // pipeline is built.
         device_text_ = gpu_->device_text();
         load_device_result();
-        if (!device_test && !config_.get("video", "msaa"))
+        if (!device_test)
             if (const auto v = device_value("msaa")) gpu_->set_msaa(std::atoi(v->c_str()));
         // ~65 ms each on Mali, up to ~190 ms on a desktop driver without its shader cache: not mid-race
         gpu_->warm_pipelines();
@@ -1034,7 +1036,11 @@ SDL_AppResult App::iterate() {
     // not running, e.g. the headset is off).
     if (xr_) {
         xr_->poll();
-        if (xr_->exit_requested()) return SDL_APP_SUCCESS;
+        if (xr_->exit_requested()) {
+            SDL_Event quit{};
+            quit.type = SDL_EVENT_QUIT;
+            return event(quit);
+        }
         if (xr_->take_focus_lost() && !screens_.empty()) { // the system menu: races pause
             SDL_Event bg{};
             bg.type = SDL_EVENT_DID_ENTER_BACKGROUND;
@@ -1373,7 +1379,15 @@ void App::idle_cursor(Uint64 now) {
 }
 
 SDL_AppResult App::event(const SDL_Event& e) {
-    if (e.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    if (e.type == SDL_EVENT_QUIT) { // the window closed: a race still running is saved (RaceScreen::on_event)
+        for (const auto& s : screens_) s->on_event(*this, e);
+        return SDL_APP_SUCCESS;
+    }
+    // The device test's copy left for another app: the test is over (Android ends its activity, perhaps without a quit).
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND && device_runner_ && !device_runner_->done()) {
+        device_runner_->stop();
+        return SDL_APP_SUCCESS;
+    }
     // Android may end a backgrounded app without a quit.
     if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
         flight_recorder::record("app", "background");
@@ -1697,6 +1711,29 @@ void App::pointer_script() {
             pushing_scripted_ = true; // (past a windowless run's filter of the player's input)
             SDL_PushEvent(&e);
             pushing_scripted_ = false;
+        } else if (verb == "keydown" || verb == "keyup") { // a keyboard key by its SDL name, through App::event
+            const SDL_Scancode code = SDL_GetScancodeFromName(step.c_str() + std::min(colon, step.size() - 1) + 1);
+            if (code == SDL_SCANCODE_UNKNOWN) {
+                LOG_WARN("GT3R_POINTER_SCRIPT: unknown key in '%s'", step.c_str());
+                continue;
+            }
+            SDL_Event e{};
+            e.type = verb == "keydown" ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+            e.key.windowID = SDL_GetWindowID(window_);
+            e.key.scancode = code;
+            e.key.key = SDL_GetKeyFromScancode(code, SDL_KMOD_NONE, false);
+            e.key.down = verb == "keydown";
+            pushing_scripted_ = true; // (as blur and focus)
+            SDL_PushEvent(&e);
+            pushing_scripted_ = false;
+        } else if (verb == "quit") { // the window's close button
+            SDL_Event e{};
+            e.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&e);
+        } else if (verb == "background" || verb == "foreground") { // a phone's app switch, as the race screen hears of it
+            SDL_Event e{};
+            e.type = verb == "background" ? SDL_EVENT_WILL_ENTER_BACKGROUND : SDL_EVENT_DID_ENTER_FOREGROUND;
+            dispatch(e);
         } else {
             LOG_WARN("GT3R_POINTER_SCRIPT: unknown step '%s'", step.c_str());
         }

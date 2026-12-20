@@ -6,6 +6,7 @@
 #include "game/data/mod_events.h"
 #include "disc/volume.h"
 #include "formats/course/course_file.h"
+#include "formats/course/course_recipe.h"
 #include "formats/model/gtm1.h"
 #include "formats/text/charset.h"
 #include "track/track.h"
@@ -293,22 +294,53 @@ bool CarDatabase::load_mod_course_file(const std::string& file, const Reader& re
         add_mod_car_error(file + ": " + why);
         return false;
     };
-    const std::optional<IniDocument> ini = IniDocument::load(file);
+    const std::optional<IniDocument> ini = course::load_course_ini(file);
     if (!ini) return fail("cannot read");
     std::string id = file.substr(file.find_last_of('/') + 1);
     id.resize(id.size() - 4);
     const u64 key = db::id_hash(id);
     if (record(TableId::Course, key)) return fail("there is already a course '" + id + "'");
-    const std::string surface = ini->get("course", "surface").value_or("tarmac");
+    const std::optional<std::string> own_surface = ini->get("course", "surface");
+    const std::string surface = own_surface.value_or("tarmac");
     if (surface != "tarmac" && surface != "dirt") return fail("surface is tarmac or dirt, not '" + surface + "'");
     if (table(TableId::Course).records.empty()) return fail("this disc has no course table");
     if (id.starts_with("L_")) return fail("a label starting L_ is a license section's, which the course lists leave out");
-    // The course file: found where a race looks for it, and loaded as a race loads it.
+    // The mod's folder (the parent of courses/): its pictures and a recipe's files are relative to it.
+    const std::string root = file.substr(0, file.find_last_of('/', file.find_last_of('/') - 1) + 1);
+    // The course file: found where a race looks for it, and loaded as a race loads it; a recipe's built as the Vfs
+    // builds it for the race (vfs.h).
     std::optional<Bytes> data;
     std::string path;
-    for (const char* dir : {"courses/US/", "courses/", "courses/UK/", "courses/EU/", "courses/JP/"})
-        if ((data = read(path = dir + id))) break;
-    if (!data) return fail("no course file: put it at files/courses/US/" + id);
+    const bool recipe = course::is_course_recipe(*ini);
+    course::CourseConditions conditions;
+    course::CourseWeather weather;
+    try {
+        weather = course::course_weather(*ini);
+    } catch (const std::exception& e) {
+        return fail(e.what());
+    }
+    if (recipe) {
+        try {
+            conditions = course::course_conditions(*ini);
+            data = build_mod_course_recipe(*ini, id, root.empty() ? "." : root.substr(0, root.size() - 1), read);
+            path = "the recipe";
+        } catch (const std::exception& e) {
+            return fail(std::string("recipe: ") + e.what());
+        }
+    } else {
+        for (const char* dir : {"courses/US/", "courses/", "courses/UK/", "courses/EU/", "courses/JP/"})
+            if ((data = read(path = dir + id))) break;
+        if (!data) return fail("no course file: put it at files/courses/US/" + id);
+    }
+    // The course's category (its tires; Course::surface): 0 tarmac, 1 wet, 2 dirt. Its own surface, else its base
+    // course's, else tarmac; then the road's condition (a dry road makes a wet course tarmac).
+    u8 category = surface == "dirt" ? 2 : 0;
+    if (const std::optional<std::string> base = ini->get("course", "base"); recipe && base && !own_surface && !course::recipe_value_is_file(*base))
+        if (const ByteSpan* b = record(TableId::Course, db::id_hash(*base)); b && b->size() > 8) category = (*b)[8];
+    if (conditions.wet && *conditions.wet) {
+        if (category == 2) return fail(own_surface ? "surface = dirt and road = wet: a course is one or the other" : "road = wet on a dirt course: a course is one or the other");
+        category = 1;
+    } else if (conditions.wet && category == 1) category = 0;
     try {
         track::Track::from_course_file(*data, id);
         const course::CourseFile cf = course::CourseFile::parse(*data);
@@ -324,24 +356,29 @@ bool CarDatabase::load_mod_course_file(const std::string& file, const Reader& re
     Bytes r(first.begin(), first.end());
     if (r.size() < 14) r.resize(14, 0);
     for (size_t k = 0; k < 8; ++k) r[k] = u8(key >> (8 * k));
-    r[8] = surface == "dirt" ? 2 : 0;
+    r[8] = category;
     const u16 label_at = add_string(id), name_at = add_unistring(name);
     r[10] = u8(label_at), r[11] = u8(label_at >> 8);
     r[12] = u8(name_at), r[13] = u8(name_at >> 8);
     add_label(id);
     put_record(TableId::Course, std::move(r));
-    // Pictures: relative to the mod folder (the parent of courses/).
-    const std::string root = file.substr(0, file.find_last_of('/', file.find_last_of('/') - 1) + 1);
+    // Pictures: relative to the mod folder.
     auto picture = [&](const char* field) {
         const std::string p = ini->get("course", field).value_or("");
         return p.empty() || p[0] == '/' || p.find("://") != std::string::npos ? p : root + p;
     };
-    mod_courses_.push_back({id, name, picture("icon"), picture("logo"), picture("map"), picture("picture")});
+    mod_courses_.push_back({id, name, picture("icon"), picture("logo"), picture("map"), picture("picture"), weather});
     return true;
 }
 
 bool CarDatabase::mod_course(const std::string& label) const {
     return std::any_of(mod_courses_.begin(), mod_courses_.end(), [&](const ModCourse& c) { return c.label == label; });
+}
+
+course::CourseWeather CarDatabase::course_weather(const std::string& label) const {
+    for (const ModCourse& c : mod_courses_)
+        if (c.label == label) return c.weather;
+    return {};
 }
 
 void CarDatabase::add_mod_event(ModEvent e) {

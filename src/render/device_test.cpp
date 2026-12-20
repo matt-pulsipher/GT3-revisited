@@ -61,6 +61,7 @@ const char* status_word(FileState::Status s) {
     case FileState::Status::Running: return "running";
     case FileState::Status::Done: return "done";
     case FileState::Status::Failed: return "failed";
+    case FileState::Status::Stopped: return "stopped";
     case FileState::Status::None: break;
     }
     return "none";
@@ -368,6 +369,7 @@ FileState read_file(const IniDocument& doc) {
     if (st == "running") s.status = FileState::Status::Running;
     else if (st == "done") s.status = FileState::Status::Done;
     else if (st == "failed") s.status = FileState::Status::Failed;
+    else if (st == "stopped") s.status = FileState::Status::Stopped;
     s.device = doc.get("device_test", "device").value_or("");
     s.version = doc.get("device_test", "version").value_or("");
     s.step = int(to_number(doc.get("device_test", "step"), 0));
@@ -501,6 +503,19 @@ std::optional<std::string> result_value(const FileState& s, const std::string& d
     for (const auto& [k, v] : s.result->values)
         if (k == key) return v;
     return std::nullopt;
+}
+
+bool set_by_hand(const IniDocument& config, const std::string& key) {
+    const std::optional<std::string> v = config.get("video", key);
+    return v && to_lower(trim(*v)) != "auto";
+}
+
+int hand_set_count(const IniDocument& config, const Result& r) {
+    return int(std::count_if(r.values.begin(), r.values.end(), [&](const auto& kv) { return set_by_hand(config, kv.first); }));
+}
+
+void clear_hand_set(IniDocument& config, const Result& r) {
+    for (const auto& [k, v] : r.values) config.remove("video", k);
 }
 
 bool result_low_floor(const FileState& s, const std::string& device) {

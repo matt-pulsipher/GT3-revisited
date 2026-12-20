@@ -17,6 +17,7 @@
 // here take as they are.
 
 #include "disc/region.h"
+#include "formats/course/course_weather.h"
 #include "formats/db/gt_db.h"
 #include "game/data/mod_event_def.h"
 
@@ -277,7 +278,7 @@ struct CarVariant { // tables 31 and 35
 struct Course {
     std::string label; // e.g. "rome", "r_rome" (reverse), "L_rome1" (license section)
     std::string name;  // e.g. "Rome Circuit"
-    u8 surface = 0;    // 0 tarmac, 2 dirt (1 = ? on 6 courses)
+    u8 surface = 0;    // the course category: 0 tarmac, 1 a wet road (wet tyres; the wet Route 5 family), 2 dirt
 };
 
 // A mod's own course (courses/<label>.ini): its name and pictures (PNG paths, "" = none) in the menus.
@@ -287,6 +288,7 @@ struct ModCourse {
     std::string logo;    // the course picker's logo
     std::string map;     // the course picker's map
     std::string picture; // the still behind the course picker (4:3)
+    course::CourseWeather weather; // [weather]: drawn and played over the course (race/weather.h), not in its file
 };
 
 struct Regulation {
@@ -474,10 +476,14 @@ public:
     const ModCar* mod_car(const std::string& label) const;
     // A course of a mod's own, from <mod>/courses/<label>.ini ([course] name, surface = tarmac | dirt, pictures): a record
     // in the course table, and its menu art in mod_courses(). Its course file is <label> in the disc's course folder
-    // (the mod's files/courses/US/<label>). A label the disc has is refused. Call rebuild() afterwards.
+    // (the mod's files/courses/US/<label>), or the one its recipe builds (formats/course/course_recipe.h; [conditions]
+    // road = wet makes the course's category the wet road's). A label the disc has is refused. Call rebuild()
+    // afterwards.
     bool load_mod_course_file(const std::string& file, const Reader& read);
     const std::vector<ModCourse>& mod_courses() const { return mod_courses_; }
     bool mod_course(const std::string& label) const;
+    // A mod course's [weather] (none for the disc's courses).
+    course::CourseWeather course_weather(const std::string& label) const;
     // --- mod events (game/data/mod_events.h) ---
     void add_mod_event(ModEvent e);
     const std::vector<ModEvent>& mod_events() const { return mod_events_; }

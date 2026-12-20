@@ -205,21 +205,12 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     // are the ones whose frame (exact_inputs_frame) is the one it read (the handbrake and the back axis as on / off).
     if (!replaying_)
         if (const std::vector<sim::exact::PadFrame>* fr = exact_frames_of(*exact_field()); fr && !fr->empty()) {
-            auto inputs = [](const sim::exact::PadFrame& f, sim::ControlInputs r) {
-                r.steer = -float(f.steer) / 4096.0f;
-                r.throttle = float(f.throttle) / 4096.0f;
-                r.brake = float(f.brake) / 4096.0f;
-                r.handbrake = f.third > 0;
-                r.shift_up = f.shift > 0, r.shift_down = f.shift < 0;
-                r.controller_kind = f.kind;
-                return r;
-            };
             if (live_pad) {
-                last_in_ = recorder_.replace_last(inputs((*fr)[0], in));
+                last_in_ = recorder_.replace_last(race::exact_control_inputs((*fr)[0], in));
                 recorder_.set_reverse((*fr)[0].back > 0);
             }
             if (live_pad2 && fr->size() > 1) {
-                last_in2_ = recorder_.replace_last_second(inputs((*fr)[1], last_in2_));
+                last_in2_ = recorder_.replace_last_second(race::exact_control_inputs((*fr)[1], last_in2_));
                 recorder_.set_second_reverse((*fr)[1].back > 0);
             }
         }
@@ -344,6 +335,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     update_gear_hint(s);
     update_dirt(dt);
     update_smoke(dt);
+    weather_t_ += dt; // (the weather's clock: the run's ticks)
     // The heat haze lenses drift every frame, whatever the camera (presentation §L6). Live views
     // never show them and a replay sets them up again, so live runs skip the work.
     if (!live_view()) haze_.step();
@@ -543,6 +535,7 @@ void RaceScreen::update_drive(App& app, double dt) {
         if (++exit_transition_ > kExitHold + kExitWash) {
             exit_transition_ = -1;
             if (exit_then_ == ExitThen::Menu) return_to_menu(app);
+            else if (exit_then_ == ExitThen::Suspend) leave_after_suspend(app);
             else after_run(app);
         }
         return;
@@ -852,6 +845,7 @@ void RaceScreen::update_drive(App& app, double dt) {
     if (!scrub_muted_) {
         update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
         update_course_ambience(app);
+        update_weather_sound(app);
     }
     // Controller force feedback (triggers, wheels) while someone is driving.
     if (!replaying_ && !demo_ && !race_preview_ && !focus_quiet_) {

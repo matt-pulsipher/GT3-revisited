@@ -100,7 +100,7 @@ body:
       label: Screenshots, video, logs
       description: |
         Drag files here. F12 saves a screenshot to the `screenshots` folder in the game's user data folder.
-        Attach the game's log: Settings → Disc & saves → Show the log opens its folder. After a crash, attach both `gt3r.log` and `gt3r.prev.log` (the session that crashed, if you started the game again since). Your user name is left out of the folders they list, but look them over before you attach them.
+        Attach the game's log: Settings → Disc & saves → Show the log opens its folder. After a crash, attach both `gt3r.log` and `gt3r.prev.log` (the session that crashed, if you started the game again since). Your user name is left out of the folders they list, but look them over before you attach them. For a problem with the performance benchmark, add `gt3r-device-test.log` from the same folder.
         A save or replay that shows the problem helps too: zip it first.
     validations:
       required: false

@@ -77,6 +77,8 @@ PS2.
 - Extra views: bumper with no mirror, far chase, free look on the right stick,
   and the driver's view of any car in replays
 - mph or km/h on any disc
+- Suspend a race from the pause menu and finish it later, even after closing
+  the game
 - Skip songs from the pause menu, or with a button combo mid-race
 - Full detail on distant cars, and the showroom's detailed wheels in races
 - Replay effects (blur, heat haze, vignette) on or off
@@ -308,12 +310,12 @@ are only there:
 | `[video] vsync` | `1` / `0` | wait for the display refresh |
 | `[video] limit_60fps` | `on` / `off` | on 120 Hz and faster displays, draw about 60 frames a second (every Nth refresh) |
 | `[video] show_fps` | `on` / `off` | the frame rate in a corner of the screen (default off) |
-| `[video] msaa` | `1` `2` `4` `8` | 3D anti-aliasing (clamped to the GPU); default 4, 2 on phones, tablets and the Quest (Android, iOS) |
+| `[video] msaa` | `auto` `1` `2` `4` `8` | 3D anti-aliasing (clamped to the GPU); default `auto`: the performance benchmark's choice, else 4, 2 on phones, tablets and the Quest (Android, iOS) |
 | `[video] anisotropy` | `1` `2` `4` `8` `16` | anisotropic texture filtering (`1` = off); default 4 |
 | `[video] texture_compression` | `on` / `off` | large textures (512 x 512 and up, without transparency: high-resolution mod cars, texture packs) take a quarter of the video memory, for a slight loss of quality; default `off`. Each GPU is tested before it is used, and stays uncompressed if it draws them wrong |
 | `[video] render_scale` | `auto`, `0.5`..`4.0` | 3D resolution vs. the screen; above `1.0` the 3D views render larger and are scaled down (supersampling), up to 16384 pixels a side |
 | `[video] dynamic_resolution` | `on` / `off` | lower the 3D resolution (to 50% at most) when the GPU can't keep up and raise it while it keeps up, up to `render_scale`; with `auto`, up to the screen's full resolution (at most 1440 lines), starting where the last race ended (kept in `dynamic_start`). Default on for phones and tablets |
-| `[video] car_detail` | `original` / `high` / `full` | the cars' models in races: `original` GT3's, distant cars switching to simpler models; `high` more cars keep their full detail while your device holds 60 fps; `full` every car in full detail at any distance. Default `full`, `high` for phones and tablets (an earlier `full_car_detail = on` reads as `full`, `off` as `original`) |
+| `[video] car_detail` | `auto` / `original` / `high` / `full` | the cars' models in races: `original` GT3's, distant cars switching to simpler models; `high` more cars keep their full detail while your device holds 60 fps; `full` every car in full detail at any distance. Default `full`, `high` for phones and tablets (an earlier `full_car_detail = on` reads as `full`, `off` as `original`) |
 | `[video] generate_mod_lods` | `on` / `off` | with `car_detail` at `original` or `high`: simpler far models made as a race loads for mod cars of more than 20,000 triangles that bring none of their own; default `off` |
 | `[video] showroom_wheels` | `on` / `off` | close cars in races get the car menus' detailed rims and tires; `off`: GT3's race wheels. Default on, off for phones and tablets |
 | `[video] car_reflection_method` | `auto` / `pixel` / `triangle` | how strongly each spot of a car's paint and glass reflects: `pixel` spot by spot as GT3 weighs it (a little more GPU time; needs Vulkan or Metal, else drawn as `triangle`), `triangle` estimated over each triangle as the car loads. `auto`: `pixel` on computers, `triangle` on phones and tablets. Cars take it as they load; changing to `pixel` from a start without it takes effect at the next start |

@@ -94,6 +94,9 @@ struct ExactFieldOptions {
     // A replay: the race as recorded (sim/exact/race_record.h), built from its setup and stepped from its frames and changes
     // (the cars, grid, laps and words above are not used; the players' pads and inputs are ignored).
     std::shared_ptr<const sim::exact::RaceRecord> playback;
+    // A fresh live shell for a validated suspended race: built from the canonical record's setup, then replaced through
+    // exact_install_suspended_race. Not a playback and not a general save-state input.
+    std::shared_ptr<const sim::exact::RaceRecord> suspended_shell;
     // A whole-run ghost (time trial, licence test, machine test): car 0 of that run's record, as GT3 races it: a car of this
     // race after the players (its entry the run's car 0's; the solo conductors' virtual 24 flags it a ghost), its device
     // playing the run's recording (RaceRecord::run_recording: every frame but the last, then empty ones). The screen draws it

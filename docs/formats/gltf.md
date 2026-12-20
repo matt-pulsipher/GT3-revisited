@@ -9,22 +9,53 @@ this on every course file of the disc. A
 `extras`, which Blender shows as custom properties on the object or material.
 
 **In Blender**, the custom properties come back into the file only with **Include > Custom
-Properties** ticked in the glTF export dialog (and a moving part's second key frame only with
-**Data > Mesh > Attributes**). Without it the file keeps what glTF itself holds
+Properties** ticked in the glTF export dialog. Without it the file keeps what glTF itself holds
 (geometry, UVs, vertex colors, textures, alpha mode and cutoff, double-sided, unlit), and the
 rest of the draw state falls back to glTF's meaning (see "Files without the extras").
 
 ### Through Blender
 
-Opened in Blender 5.2 and exported again with **Include > Custom Properties**, **Data > Mesh >
-Attributes** and **Data > Mesh > Use Vertex Color: Active**, a course reads back with the same
-triangles, draw state and textures; checked on Trial Mountain (every layer, about 105,000
-triangles): no triangle lost or changed, vertex colors and their alpha within 2 / 255, the same
-normals and texture coordinates, and wherever two passes draw in one place, the same one first.
-What Blender changes is how the meshes are laid out: it merges the primitives that share a
-material, splits and reorders vertices, and starts triangles at other corners. With the
-default **Use Vertex Color** (Material), Blender writes white or drops the alpha for many
-surfaces' colors (about a fifth of Trial Mountain's triangles), and the course reads back so.
+The export settings a course (or any model going back into the game's data) needs, in Blender's
+glTF export dialog:
+
+| Setting | What it keeps |
+|---|---|
+| **Format: glTF Binary (.glb)** (the default) | the game reads `.glb` only |
+| **Include > Custom Properties** | the extras: draw state, native data, the course's other sections, the layout's numbers |
+| **Data > Mesh > Attributes** | the attributes of our own: the moving parts' second key frames (`_KEY1_*`), the exact vertex values (`_RGB`, `_ALPHA`, `_TEXCOORD`, `_NORMAL`, `_NEGATIVE_ZERO`, `_VERTEX`), the road's and layout's numbers (`_GT3R_*`) |
+| **Data > Mesh > Use Vertex Color: Active** | the vertex colors (the default, Material, writes white or drops the alpha for many surfaces) |
+| **Data > Mesh > Loose Edges** | the layout's walls, checkpoint lines and AI lines (glTF lines, which Blender keeps as edges and leaves out of the file without it) |
+
+`tools/blender_course_round_trip.py` opens a course .glb in Blender, makes any of a few edits
+(retype faces, raise an object, move one) and exports it with these settings; the test
+`blender_course_round_trip_disc` (with `GT3R_BLENDER` naming the Blender program) runs it on disc
+courses. Opened in Blender 5.3 and exported again so, a course reads back as `course-import` of
+the exported file itself, byte for byte, every section (checked on Trial Mountain, Laguna Seca,
+Route 5, a licence test of Trial Mountain with its course line, Tahiti dirt and Seattle).
+
+What Blender changes, and what reading back undoes:
+
+- It merges the primitives of one material and reorders and splits vertices. A primitive drawing
+  a material an earlier primitive of its mesh draws gets a material of its own (named `..._2`,
+  the same fields), so the passes drawn over others keep their order.
+- It stores vertex colors as 8-bit sRGB (up to 2 / 255 off when written back), keeps texture
+  coordinates as 1 − v (small ones come back a little off), keeps each corner's normal a little
+  apart (splitting the vertex), and drops the sign of a zero in attributes. A course's meshes
+  carry the exact values as attributes of their own (`GlbExportOptions::exact_colors`):
+  `_RGB` and `_ALPHA` (floats, 1.0 for 0xFF), `_TEXCOORD`, `_NORMAL` (when the mesh has normals),
+  `_NEGATIVE_ZERO` (when one of those is −0: bits 0–2 the normal's x, y, z, 3–4 u and v) and
+  `_VERTEX` (the vertex's number). Reading back takes each where Blender's value is within its
+  rounding of it (3 / 255, 1e-5, 0.02 for normals), so an edit beyond that wins; a mesh with
+  `_VERTEX` and no `_NORMAL` had no normals (Blender's own are dropped); and the vertices of one
+  number alike in every value are one vertex again.
+- A custom property holds no list mixing kinds (numbers, texts, true/false, objects, lists), no
+  null in a list, no whole number outside 32 bits and no name over 63 bytes: Blender keeps an
+  object's whole `gt3r` as text then. The exporters write none of those (`glb_extras_problems`
+  lists them; `gltf_course_round_trip_disc` checks every course of the disc), and every reader
+  refuses a file whose `gt3r` is text, naming the object.
+- Without Loose Edges the layout's lines are gone: `course-import` refuses a layout layer with
+  none of its lines when the course has some (deleting some of them is an edit), and a file
+  missing a layer whose model the carried sections name (the scenery, for its visibility lists).
 
 ## Axes and geometry
 
@@ -148,6 +179,8 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
   | `sky_object` | 23 | the reflection map's sky dome |
   | `road_reflection` | 9 | the scenery mirrored below the road |
   | `road_reflection_mask` | 13 | where the reflection shows: texel alpha × vertex alpha |
+  | `road` | 28 | nothing: the road surface's triangles, to retype (see "Road") |
+  | `layout` | 28, 31 | nothing: the walls, start grid, checkpoints and AI lines (see "Layout") |
 
 - Every primitive is kept, the passes drawn over other surfaces included: the road sheen
   (`sheen_` materials, `addByFrameAlpha`, lighting with `localViewer`), the environment passes,
@@ -165,9 +198,191 @@ course: `<course>.glb`, and `<course>.ini` with its road reflection's settings w
   (slot 32), the visibility lists, the road surface, the AI lines, the replay cameras, the map.
 - load_glb, by default, reads the nodes outside any layer and the `scenery` layer
   (`GlbOptions::layer` picks another); load_glb_model reads one layer back exactly.
+- **A model of your own**: a layer whose root carries no native data (made in a 3D program,
+  not exported) is made into a model block as a whole (`course::plain_source`): a node per mesh
+  in the file's order, then one more per mesh with blended faces (so they are drawn after
+  everything solid). Each primitive is drawn pre-lit: its base color picture times its vertices'
+  colors, or the colors alone (COLOR_0 times the base color, glTF's linear values sRGB-encoded);
+  both faces when the material is double-sided; OPAQUE without its alpha, MASK cut out at
+  `alphaCutoff` (the GS's test: alpha > cutoff x 128 - 1), BLEND without depth writes. The
+  picture's `texCoord` and `KHR_texture_transform` are worked into the vertices' texture
+  coordinates. Passes copied from an exported model that work over its other draws (environment,
+  sheen, masks) are left out.
+  - **Textures**: T8 (T4 with 16 colors or fewer) with a CT32 palette made from the picture, no
+    mipmaps, bilinear, as the disc's scenery textures mostly are; each side the power of two at or
+    below the picture's, at most 1024; REGION_CLAMP where the sampler clamps. They are put into
+    sets no larger in GS memory than the base scenery's largest; a picture that is larger has a set
+    of its own, which a PS2 may not load (1024 x 1024 takes 4,096 blocks; the disc's largest set
+    takes 1,217). A JPEG is refused, naming it.
+  - The packet settings and the block's material records are those of a pre-lit draw of the course
+    it goes on. Textured and untextured draws differ in the GIF tag's PRIM.TME, the chunk flag
+    0x100 (the colors' scale) and the packet's texture number, blended ones in PRIM.ABE, so any
+    course with a pre-lit draw serves.
+
+  As the settings come from the course it goes on, such a layer is read in a course recipe only. The sections that
+  name the replaced model's nodes are left out: for `scenery` the visibility lists (slots 2, 3,
+  4, 7) and the lamp glows (29); for `scenery2` slot 6; for `road_reflection` 10; for
+  `road_reflection_mask` 14. Without its lists the race draws a model whole (every node, in
+  order), as it does on a course file without them.
 
 - A layer's **moving parts** and **color animations** (below) are under its root as well: the
   nodes "moving parts" and "color animations".
+
+### Road
+
+The `road` layer (`course::road_glb_layer`, `src/formats/course/road_glb.h`) holds the road
+surface's triangles (docs/formats/course.md "GTRW: road surface"): a mesh per road segment,
+"segment <n>", its triangles in the order the section holds them, a primitive per surface.
+
+- **Materials**: one per (material, flags) combination, named `surface <material>` and a word
+  per flag bit set, unlit, a flat base color per material (flags shift it):
+
+  | Word | Value |
+  |---|---|
+  | `tarmac`, `curb` (or `kerb`), `grass`, `gravel`, `sand`, `dirt`, `paved` | material 0, 1, 2, 3, 4, 5, 7 |
+  | a number (`surface 8`) | any other material |
+  | `pit`, `wet`, `covered`, `stripes` | flag 0x01, 0x02, 0x08, 0x10 |
+  | `0x<bit>` (`0x4`) | any other flag bit |
+
+  For example `surface tarmac`, `surface grass wet`, `surface tarmac pit stripes`,
+  `surface 8 0x4`. The material's extras `gt3r` → `surface` hold the numbers (`material`,
+  `flags`).
+- **Vertex attributes** (floats): `_GT3R_VERTEX`, the vertex's index in the road (every
+  segment's vertices in order), and `_GT3R_LIGHT`, its two light values (attribute A and B,
+  0 to 65535).
+
+Reading back (`course::gtrw_from_glb`, which `gt3tool course-import` runs on the carried road
+section):
+
+- A primitive's surface comes from its material's name when the name reads as one (case aside,
+  words apart by spaces or underscores, a `.001`-style suffix ignored), else from the extras;
+  a material with neither is refused. A material copied and renamed therefore takes its new
+  name's surface.
+- Each triangle is found again by its corners (`_GT3R_VERTEX`; without the attribute, by their
+  positions to the millimeter), whichever corner it starts from and however the meshes are
+  split, joined or reordered. Its material and flag words (+0x08, +0x0C) take the surface; each
+  vertex its light values. When the file holds the road's triangles and no others, every other
+  byte of the section stays as it was, the unknown bits of the flags with it.
+- Triangles on the same three corners (504 on the US disc's 320 course files) may come back as
+  one: those the file lacks take the surface the file changed one of them to, else keep theirs.
+- When every triangle is the road's own, the section is written in place as above.
+
+**Reshaping.** When the file moves a corner (by more than 5 mm), adds a triangle or leaves one
+out, the road section is made again around the file's road (`course::gtrw_build`,
+`src/formats/course/road_build.h`). The walls, checkpoints, start grid, markers, placements,
+lamps, the wall grid and the header's values stay as they were (docs/formats/course.md "GTRW:
+road surface").
+
+- **Vertices.** A vertex with `_GT3R_VERTEX` (or, in a mesh without the attribute, at a road
+  vertex's position to the millimeter) is that road vertex: where the file puts it first (a copy
+  elsewhere is a new vertex). Any other is new; new vertices at the same place (to the
+  millimeter) are one. A new vertex takes its `_GT3R_LIGHT` values, else the light values of the
+  road's nearest vertex (on a lamp-lit course its lamp index, on a day course its sun and sky
+  masks).
+- **Triangles** keep their order; new ones follow in file order. A new triangle with a corner
+  twice is dropped. Triangles on the same three corners that a 3D program merged come back as
+  before.
+- **Segments.** A triangle goes into the segment its mesh is named for: `segment <n>` (case
+  aside, a `.001`-style suffix ignored). A number past the road's last segment makes a new
+  segment, numbered on from the last in the order of the names (`segment 500` and `segment 900`
+  on a 114-segment road are segments 114 and 115). A triangle in a mesh of another name stays in
+  its own segment if it is the road's, else goes into the segment of the road vertex nearest its
+  center. Segments keep their numbers (the AI lines name them); one whose triangles are all gone
+  stays, empty.
+- **Neighbor lists.** Between two segments that keep their shape (the same vertex positions and
+  triangle corners), the road's own lists. Otherwise two segments are neighbors if they were, or
+  if they share a vertex position (to the millimeter). The ground query only takes triangles of
+  the car's segment and its neighbors, so a stretch that joins another must share its edge
+  vertices with it (exactly where they meet), and a bridge must not touch the road below it.
+- **Checkpoint lists** (the checkpoints the race progress tries in a segment): the road's own
+  for a segment that keeps its shape; otherwise its own list (if it had one) and every
+  checkpoint whose stretch to the next checkpoint the segment's triangles overlap seen from
+  above, with the stretch before and after it. A segment past the checkpoints has none (the
+  progress then comes from its neighbors').
+- **Triangle grid**: the road's own breakpoints, widened in 8 m steps where a reshaped segment
+  reaches past them; each triangle is listed in every cell its bounds overlap.
+
+Rebuilding every disc course from its own road this way gives its section byte for byte (US 320
+files, PAL 319, NTSC-J 80); rebuilt with every segment taken as reshaped, the ground query finds
+the same height, surface and segment at 1,571,184 points over each disc's courses (with and
+without the segment hint).
+
+### Layout
+
+The `layout` layer (`course::layout_glb_layer`, `src/formats/course/road_layout.h`) holds what
+the race reads of a course besides its road surface: the walls, the start grid and the
+checkpoints of the road block (slot 28), and the AI lines (slot 31). Each is an object a 3D
+program shows and edits (Blender keeps glTF lines as edges, and empties as empties; it writes
+the edges back only with **Data > Mesh > Loose Edges**); unlit colors only (walls red,
+checkpoints blue, AI lines green). Reading back refuses a layout layer that has none of its
+lines when the course has some (`layout_require_lines`): every line gone, the places kept, is a
+file exported without loose edges; deleting some lines is an edit.
+
+| Object | glTF | Per point (float attributes) |
+|---|---|---|
+| `wall <n>` | a mesh of lines: one loop through the wall's points, in order | `_GT3R_WALL_POINT` (its index in the wall table), `_GT3R_WALL_FLAGS` (the tag's upper 16 bits) |
+| `grid <n>` | an empty per start grid place, 1 the pole: its place and heading the car's (it faces the empty's -z, Blender's +y); extras `gt3r` `x`, `y`, `z`, `yaw` exactly | |
+| `checkpoints` | a mesh of lines: one line across the road per checkpoint, its ends at the road's height | `_GT3R_CHECKPOINT` (its index), `_GT3R_END` (0 the record's first end, 1 its second), `_GT3R_DISTANCE` (its track distance) |
+| `ai line <n>` | a mesh of lines through line n's control points (n = 0 to 6; course.md "AI lines"), at the road's height | `_GT3R_AI_POINT` (its index), `_GT3R_AI_RADIUS` (the radius of the arc starting there in metres, > 0 turning left; 0 a straight) |
+
+Reading back (`course::layout_from_glb`, run by `gt3tool course-import` and course recipes after
+the road layer):
+
+- An object as it was exported gives its data back byte for byte. Points, lines and places keep
+  their records where they are (to the float's value) and carry their numbers; untouched
+  objects leave their section's bytes as they were (every course file of the US, PAL and NTSC-J
+  discs reads back identical).
+- **Walls.** Each mesh named `wall ...` (numbered ones in number order, then the rest by name)
+  gives a wall per chain or loop of its lines; a chain is closed into a loop (the game's walls
+  are loops). It starts at its lowest numbered point and runs toward the next number; without
+  numbers it starts at its first vertex in the file and runs with the road on its left (on the
+  side where more of its lines have road 1 m beside them; a wall with road on both sides, an
+  island, keeps the file's order). A point joining more than two lines is refused. Tags: the
+  first point's low 16 bits the count, the last's -count, the flags above. The wall grid is made
+  again on the triangle grid's breakpoints: each point in the cell holding it (clamped into the
+  grid), under its road segment: a point where it was keeps its own; any other the segment of
+  the road triangle nearest it (3D).
+- **Start grid.** The empties named `grid <n>` in number order make the grid's places: where an
+  empty is within a millimeter of its extras' place it takes them exactly, and its heading
+  within 1e-4 rad of the extras' yaw takes that. More places than the table has room for grow
+  it (16 bytes at a time) before the segment table. The race reads places 1 to 8 from the table
+  whatever its count, so a place taken away leaves the old one's bytes to a ninth car's reader.
+- **Checkpoints.** Each line of the mesh `checkpoints` is a checkpoint. Order: by
+  `_GT3R_CHECKPOINT`; lines without one go after the checkpoint whose stretch to the next passes
+  nearest their middle; with no line numbered, by `_GT3R_DISTANCE` when every line has one, else
+  a chain of nearest line middles from the line nearest the pole place ahead of it (the start
+  line), the first step the way the pole faces. A line where it was (by number, to the value of
+  its ends) keeps its record; any other gets the measured record: its ends turned so its normal
+  points against the direction of travel, the normal (-(z1 − z0), x1 − x0) / length and the
+  plane offset −(normal · first end). When any checkpoint changed, every distance is measured
+  again along the line middles (seen from above) from the first checkpoint that is where it
+  was with its distance (else the first with a distance, else the first at 0), around the ring
+  (a lap course) with the lap length its sum; every segment's checkpoint list is then made by
+  the rule of "Road" (the stretches over it with the one before and after), and the markers
+  (sector splits, data logger marks) keep their share of the lap at the new length.
+- **AI lines.** Mesh `ai line <n>` replaces line n (a missing mesh leaves the line present and
+  empty; the main racing line is line 5). Its points run as one chain or loop from the lowest
+  numbered point (else the first vertex in the file). A point where it was keeps its record; a
+  moved one its words but its place (1/4096 m), its road segment (the highest road triangle
+  under it, else the nearest) and the headings it changes; a new one: flags 0 or 1 (arc), its
+  radius from `_GT3R_AI_RADIUS`, its segment. Headings (the direction the line arrives at the
+  point, 4096 a turn): from a straight its direction; from an arc of a radius the file gives,
+  the shorter arc's end; from an arc whose radius the file leaves as it was, the start tangent
+  mirrored about the chord, and the radius made again so the arc leaves the point before along
+  its heading. A point's heading word keeps the 4096-step value nearest its old one.
+- **A new road.** A road layer keeping none of the course's own triangles is a new road (Road
+  above, `gtrw_build`): its segments, lists and triangle grid come from it alone, and walls the
+  file does not give keep their points with segments by the nearest-triangle rule.
+
+The rules made again from the objects alone (`LayoutFromGlbOptions::always_rebuilt`: numbers and
+extras ignored), on the US disc's 320 course files: walls identical on 296 files (the others
+have islands, whose direction the road does not show); wall points' segments 87.2% the disc's;
+the walls the collision step looks at for a box at every wall point and every 7th triangle
+centre the same at 97.6% of 1,271,648 probes; checkpoint normals bitwise 81.2% (the rest within
+a float's rounding), plane offsets within 1e-3 100%; distances within 10.6 m of the disc's (the
+rule's step is the middles' distance: 0.018 m from the disc's on average, 0.64 m at most);
+AI points' segments 90.4%, headings within 2 steps 93.9% (the same word 36.9%), arcs 94.9%;
+grid places within 3e-5 rad.
 
 ### Moving parts
 
@@ -286,7 +501,7 @@ packet):
 | `attributes` | the vertex data it has besides positions: `key1Position`, `normal`, `key1Normal`, `color`, `key1Color`, `uv`, `key1Uv`, `envNormal` |
 | `set` | the texture set number its node program selects (an index into the LOD 0 set table) |
 | `alpha` | the GS ALPHA mode and FIX byte |
-| `fbMask` | the frame buffer mask |
+| `fbMask` | the frame buffer mask (8 hex digits) |
 | `alphaTest` | on, method, reference, fail action |
 | `destAlphaTest`, `depthWrite`, `depthTest`, `cull` | 1 or 0 |
 | `fog` | the fog color, when the program sets one |
@@ -296,7 +511,8 @@ packet):
 A layer root's extras `gt3r` → `native`: `nodes` (the node count), `materials` (the 0x50-byte
 lighting material records, base64), `texsets` (the texture sets as stored, base64), `texsetTable`
 and `lodTables` (the set tables), and for the moving parts `moving`: `nodes` (per moving node its
-`node`, bounding `sphere` and `program`, each op `[code, operands (base64), skip]`) and
+`node`, bounding `sphere` and `program`, each op an object `code`, `operands` (base64) and
+`skipTo`; a file of an older form has `[code, operands, skip]`, read the same) and
 `animators` (per animator its `targets`, `[node, op]` pairs).
 
 Reading a layer back (load_glb_model with `native`), every mesh becomes the program of its node:

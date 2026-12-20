@@ -223,6 +223,7 @@ App::DeviceTestStatus App::device_test_status() const {
         s.running = true;
         break;
     case S::Failed: s.failed = true, s.text = "The benchmark could not finish."; break;
+    case S::Stopped: s.stopped = true, s.text = "The benchmark was stopped."; break;
     case S::Done:
     case S::Idle:
         if (f.status == dt::FileState::Status::Done && f.result && f.device == device_text_) {
@@ -244,15 +245,44 @@ std::string App::device_test_gpu() const {
     return colon == std::string::npos ? device_text_ : device_text_.substr(colon + 2);
 }
 
+int App::device_test_hand_set() const {
+    const dt::FileState* f = device_test_result();
+    if (!f) return 0;
+    const bool old_detail = !config_.get("video", "car_detail") && config_.get("video", "full_car_detail");
+    return dt::hand_set_count(config_, *f->result) + (old_detail ? 1 : 0);
+}
+
+void App::use_device_result() {
+    const dt::FileState* f = device_test_result();
+    if (!f) return;
+    LOG_INFO("Performance benchmark: its settings in place of %d set by hand", device_test_hand_set());
+    dt::clear_hand_set(config_, *f->result);
+    config_.remove("video", "full_car_detail"); // (car_detail's older key)
+    apply_device_result();
+}
+
 void App::load_device_result() {
     device_result_ = {};
     if (std::optional<IniDocument> doc = IniDocument::load(result_path(data_dir_))) device_result_ = dt::read_file(*doc);
 }
 
 std::optional<std::string> App::device_value(const std::string& key) const {
-    if (config_.get("video", key)) return std::nullopt; // chosen by hand
-    if (key == "car_detail" && config_.get("video", "full_car_detail")) return std::nullopt;
+    if (set_by_hand(key)) return std::nullopt;
     return dt::result_value(device_result_, device_text_, key);
+}
+
+bool App::set_by_hand(const std::string& key) const {
+    if (key == "car_detail" && !config_.get("video", key) && config_.get("video", "full_car_detail")) return true; // (its older key)
+    return dt::set_by_hand(config_, key);
+}
+
+std::string App::automatic_value(const std::string& key, const std::string& otherwise) const {
+    return dt::result_value(device_result_, device_text_, key).value_or(otherwise);
+}
+
+int App::msaa() const {
+    if (const auto v = device_value("msaa")) return std::atoi(v->c_str());
+    return render::msaa_setting(config_, platform::is_mobile());
 }
 
 race::RenderingPasses App::rendering_passes() const {

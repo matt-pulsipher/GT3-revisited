@@ -592,6 +592,32 @@ TEST(device_test_runner_pairs_late_gpu_times) {
     CHECK(st.result->stats.frames > 1200 && st.result->stats.frames < 1400);
 }
 
+TEST(device_test_result_takes_the_place_of_hand_set_values) {
+    IniDocument c = IniDocument::parse("[video]\nray_tracing = full\nlighting_shading = full\nsmoke_picture = auto\nrender_scale = 0.50\n"
+                                       "anisotropy = 16\n");
+    Result r;
+    r.values = {{"msaa", "1"}, {"smoke_picture", "smaller"}, {"lighting_shading", "original"}, {"ray_tracing", "off"}};
+    CHECK(set_by_hand(c, "ray_tracing") && !set_by_hand(c, "msaa") && !set_by_hand(c, "smoke_picture"));
+    CHECK(hand_set_count(c, r) == 2);
+    clear_hand_set(c, r);
+    CHECK(hand_set_count(c, r) == 0);
+    CHECK(!c.get("video", "ray_tracing") && !c.get("video", "lighting_shading"));
+    CHECK(c.get("video", "render_scale").value_or("") == "0.50" && c.get("video", "anisotropy").value_or("") == "16");
+}
+
+TEST(device_test_runner_stopped_by_the_player_is_not_a_failure) {
+    RunnerRig rig(plan(), "device_test_runner_stopped.ini");
+    rig.runner->frame(1, 3, {});
+    rig.runner->stop();
+    CHECK(rig.runner->done());
+    const std::optional<IniDocument> doc = IniDocument::load(rig.file);
+    CHECK(doc);
+    if (!doc) return;
+    const FileState st = read_file(*doc);
+    CHECK(st.status == FileState::Status::Stopped);
+    CHECK(!st.result && st.step_values.empty() && st.unsafe.empty());
+}
+
 TEST(device_test_runner_keeps_searching_into_another_pass) {
     Plan p = plan();
     RunnerRig rig(p, "device_test_runner_passes.ini");

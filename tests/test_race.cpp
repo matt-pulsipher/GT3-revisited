@@ -1251,6 +1251,19 @@ TEST(race_paint_assignment) {
     CHECK(same_as_player <= 1); // the draw avoids the player's colour
     PaintRng rng2;
     CHECK(assign_paints(colors, e, rng2) == p); // deterministic
+
+    // Cold-resume fallback: stable for the same canonical identities, distinct where one model has enough paints, and
+    // independent of the race module's paint RNG.
+    std::vector<PaintEntry> cold(4, PaintEntry{"ni0137"});
+    const std::vector<std::string> keys{"player#entry0", "car-a#entry1#grid0", "car-b#entry2#grid1", "car-c#entry3#grid2"};
+    const std::vector<int> first = assign_paints_deterministic(colors, cold, keys);
+    CHECK(first == assign_paints_deterministic(colors, cold, keys));
+    CHECK(first.size() == cold.size());
+    for (int paint : first) CHECK(paint >= 0 && size_t(paint) < r34->size());
+    if (r34->size() >= cold.size()) {
+        std::set<int> unique(first.begin(), first.end());
+        CHECK(unique.size() == cold.size());
+    }
 }
 
 // Licence tests drive the event's entry 0 in the event's slot-0 colour (+0x110): every set id
@@ -2230,6 +2243,45 @@ TEST(race_replay_driver_kind) {
     int kinds[6];
     for (int& k : kinds) p.next_inputs(), k = p.driver_kind();
     CHECK(kinds[0] == 1 && kinds[1] == 1 && kinds[2] == 0 && kinds[3] == 0 && kinds[4] == 5 && kinds[5] == 5);
+}
+
+// A cold-resume replay prefix keeps the canonical pad stream's tick count and HUD echo, then appends post-resume inputs.
+TEST(race_replay_adopt_prefix) {
+    ReplayRecorder rec;
+    rec.begin("trialmt", "r34_gtr_v_99", true, 0, {}, 60.0);
+    std::vector<sim::ControlInputs> prefix;
+    std::vector<u8> reverse;
+    for (int i = 0; i < 3; ++i) {
+        sim::exact::PadFrame f;
+        f.kind = 2;
+        f.steer = s16(1024 * (i + 1));
+        f.throttle = u16(1024 * (i + 1));
+        f.brake = u16(512 * i);
+        f.third = i == 1 ? 4096 : 0;
+        f.shift = i == 2 ? 1 : 0;
+        f.back = i == 1 ? 4096 : 0;
+        sim::ControlInputs base;
+        base.automatic = i != 2;
+        prefix.push_back(race::exact_control_inputs(f, base));
+        reverse.push_back(f.back ? 1 : 0);
+    }
+    rec.adopt_prefix(prefix, reverse, 61.25);
+    sim::ControlInputs post;
+    post.throttle = 0.5f;
+    rec.record(post);
+    rec.set_reverse(false);
+    CHECK(rec.tick() == 4 && rec.replay().inputs.size() == 4 && rec.replay().reverse.size() == 4);
+    CHECK(rec.replay().inputs[0].steer < -0.24f && rec.replay().inputs[0].steer > -0.26f);
+    CHECK(rec.replay().inputs[0].throttle > 0.24f && rec.replay().inputs[0].throttle < 0.26f);
+    CHECK(rec.replay().inputs[1].handbrake && rec.replay().reverse[1] == 1);
+    CHECK(rec.replay().inputs[2].shift_up && !rec.replay().inputs[2].automatic);
+    CHECK(rec.replay().inputs[3].throttle > 0.49f && rec.replay().inputs[3].throttle < 0.51f);
+    CHECK(rec.replay().best_lap == 61.25);
+
+    Replay recorded = rec.replay();
+    recorded.exact = test::race_record_stub();
+    const Replay round = Replay::parse(recorded.serialize());
+    CHECK(round.inputs.size() == 4 && round.reverse.size() == 4 && round.reverse[1] == 1);
 }
 
 // The players' reverse requests survive a file round trip (format v10); a file of a version before

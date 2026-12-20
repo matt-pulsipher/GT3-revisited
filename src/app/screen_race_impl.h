@@ -35,6 +35,10 @@
 #include "race/h_shifter.h"
 #include "race/custom_paints.h"
 #include "race/field.h"
+#include "race/suspend_checkpoint.h"
+#include "race/suspend_gt_mode.h"
+#include "race/suspend_saves.h"
+#include "app/suspend_ux.h"
 #include "race/scenery_fade.h"
 #include "race/exact_field.h"
 #include "race/exact_setup.h"
@@ -82,6 +86,8 @@
 #include "race/sparks.h"
 #include "race/tyre_smoke.h"
 #include "race/volumetric_spray.h"
+#include "race/weather.h"
+#include "render/video_settings.h"
 #include "race/wet_road.h"
 #include "race/road_shade.h"
 #include "race/replay.h"
@@ -237,6 +243,10 @@ struct BrakeLamps {
 struct MenuLaunch {
     menu::flow::GameRequest request;
 };
+struct SuspendedLaunch {
+    menu::flow::GameRequest request;
+    race::suspend::RestoredCheckpoint restored;
+};
 
 // The speedometer's top speed estimate for a car (presentation §D1; 0 without gears).
 float hud_top_speed_kmh(const CarSetup& c);
@@ -245,6 +255,7 @@ class RaceScreen : public Screen {
 public:
     RaceScreen() : preset_(read_preset()) {}
     explicit RaceScreen(MenuLaunch l, bool debug_preset = true);
+    explicit RaceScreen(SuspendedLaunch l);
     // Online battle (docs/dev/ONLINE.md): the session's race; leaving returns to the lobby.
     explicit RaceScreen(const OnlineLaunch& l);
     // Settings -> Cameras: the camera editor over the request's race (screen_race_camera_editor.cpp).
@@ -296,11 +307,36 @@ private:
     // the "still loading" square after 3 s; black when no menu frame was handed over.
     void render_loading(App& app, Ui& ui);
     void toast(std::string s);
+    bool suspend_capture_eligible() const;
+    void suspend_race(App& app);
+    void keep_suspended();
+    void suspend_for_background(App& app);
+    struct SuspendWriteOutcome {
+        bool written = false;
+        std::string problem; // why not, for the player ("": no more to say)
+        size_t bytes = 0;
+        u64 generation = 0;
+        double encode_ms = 0;
+        double write_ms = 0;
+    };
+    // Shared by the pause menu's save and the quiet one as a phone puts the game in the background. The caller checks
+    // suspend_capture_eligible() first.
+    SuspendWriteOutcome write_suspend_checkpoint(App& app, race::suspend::SaveKind kind);
+    race::suspend::SuspendSaves suspend_saves() const;
+    void end_suspended_run();
+    u64 run_id_ = 0;              // this run in its suspended saves (0: it has none)
+    bool suspend_confirm_ = false; // the pause list asks before replacing another suspended race
+    bool suspend_from_window_ = false; // asked from GT3's window, not from the list
+    bool no_result_ = false;      // a resumed Quick race: no menu under it takes a result
+    bool suspend_writing_ = false;
+    suspend_ux::BackgroundSuspendEpisode bg_suspend_episode_;
     void log_perf(bool force);
 
     // Launching (screen_race_launch.cpp)
     void resolve_online();
     void resolve_launch();
+    void resolve_suspended_launch();
+    void restore_suspended_shell(const race::suspend::RestoredCheckpoint& box);
 
     // Run setup (screen_race_setup.cpp)
     void start(App& app, const Replay* replay = nullptr);
@@ -397,6 +433,7 @@ private:
     void update_dirt(double dt);
     void update_pylons(double dt);
     void update_smoke(double dt);
+    void update_weather_sound(App& app);
 
 #if GT3R_XR
     // VR headsets (screen_race_vr.cpp): while driving, the race in stereo from the head pose,
@@ -869,12 +906,13 @@ private:
     void pause_exit();
     void exit_as_finish(double overlay_delay);
     // The race-exit transition over the frame on screen; `then` runs at its end.
-    enum class ExitThen { RunEnd, Menu };
+    enum class ExitThen { RunEnd, Menu, Suspend };
     void begin_exit_transition(ExitThen then);
     void after_run(App& app);        // the live run's transition is over
     void solo_run_ghost();           // the best run and the ghost after a live solo run
     void start_auto_replay(App& app); // the run's replay, by itself
     void return_to_menu(App& app);   // a replay's (or the quick menu's demonstration's) transition is over
+    void leave_after_suspend(App& app);
     // The quick menu's backdrop (race::menu_backdrop): the race in play mode 2, the licence
     // preview box, or nothing.
     void start_menu_backdrop(bool before_run);
@@ -986,6 +1024,7 @@ private:
     bool exact_solo() const { return solo_field_ != nullptr; }
     RaceField* exact_field() const { return field_ ? field_.get() : solo_field_.get(); }
     std::string solo_event_;     // the solo run's event (the licence test's, the machine test's, the time attack's)
+    std::optional<race::suspend::RestoredCheckpoint> suspended_; // validated cold resume until installed once
     // The visit's session best (race info + 0x8AC: the sector times and the lap, ms), carried from run to run.
     std::array<u32, 5> exact_session_{0x157529FF, 0x157529FF, 0x157529FF, 0x157529FF, 0x157529FF};
     // The visit's free run recorders (its best lap and the ghost's playback), carried from run to run (ExactFieldOptions::free_run).
@@ -1179,6 +1218,22 @@ private:
     std::vector<u64> prev_body_frame_;    // ... and the frame it was (frame_serial_; 0: none)
     VolumetricSpray vol_spray_;           // tier4's input, stepped with the tyre smoke (update_smoke)
     bool vol_spray_active_ = false;
+    // A mod course's weather (race/weather.h): what [weather] asks for, at [video] weather_effects' level. weather_t_
+    // is the run's clock for it (its ticks from the run's start: the same in the replay), weather_heard_t_ where the
+    // thunder has been played to; the cameras' last places and velocities by seat, for the streaks' slant.
+    course::CourseWeather weather_;
+    render::WeatherEffects weather_level_ = render::WeatherEffects::Off;
+    race::LightningSchedule lightning_;
+    race::Rain rain_;
+    race::WeatherSound weather_sound_;
+    double weather_t_ = 0, weather_heard_t_ = 0;
+    struct WeatherEye {
+        render::Vec3 eye, velocity;
+        u64 frame = 0;
+    } weather_eye_[2];
+    bool weather_on() const { return weather_level_ != render::WeatherEffects::Off && weather_.any(); }
+    float weather_flash();
+    void add_rain(const render::Vec3& eye, const render::Vec3& right, const TyreSmoke::View& v, int seat);
     render::CinemaFluidFrame fluid_frame_;
     std::vector<render::CinemaLight> cinema_lights_; // tier3's lights this frame
     std::vector<LampGlows::WorldLamp> world_lamps_;  // the course's lamps (collected on first use)
@@ -1354,6 +1409,11 @@ private:
     std::vector<PaintEntry> drawn_paint_entries_;
     std::vector<int> drawn_paints_;
     u32 drawn_paint_seed_ = GameRandom::kBootSeed;
+    // The paints actually used for the current build's visuals, player first and then opponents. Unlike
+    // drawn_paints_, this is post custom-paint resolution and is what a suspend checkpoint's GPNT rows describe.
+    std::vector<int> visible_paints_;
+    // Validated GPNT rows of a cold-resumed checkpoint in the same screen order, before the first shell is built.
+    std::optional<std::vector<int>> restored_visible_paints_;
     SDL_FRect frame_rect_{0, 0, 0, 0}; // the 3D frame's rectangle last drawn (UI units)
 
     CarSetup car_;

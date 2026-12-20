@@ -271,7 +271,7 @@ gamepad keeps the touch controls hidden until the screen is touched.
 routed as the VR controller's pointer is (`App::pointer_script`). It tests mouse and
 touch handling without a person at the machine, and `--shot` shows the pointer's arrow. Such a run
 has no window and takes none of the player's own input ([TESTING.md](TESTING.md#scripted-runs));
-the script's `blur` and `focus` still reach the app.
+the script's keys, `blur` and `focus` still reach the app.
 Steps are separated by `;`:
 
 | Step | Event |
@@ -285,6 +285,8 @@ Steps are separated by `;`:
 | `tap:<x> <y>` | a finger's tap (no hover) |
 | `pinch:<x> <y> <from> <to>` | two fingers centred on the point, moving from `from` to `to` units apart in 8 steps |
 | `blur`, `focus` | the window loses / gets back the focus (queued as SDL's window events, so the whole app sees them: a race pauses, rumble is sent again) |
+| `keydown:<key>`, `keyup:<key>` | a keyboard key by SDL's name (`Return`, `Tab`, `Down`), queued the same way; leave a few frames between the two |
+| `background`, `foreground` | a phone's app switch, sent to the screen: a race pauses and is saved ([RACE.md](RACE.md#suspend-and-resume)) |
 
 The log names each step with its frame. Example (the online lobby's car page, then the
 classes, then Class B):
@@ -335,11 +337,15 @@ system or Homebrew SDL.
 Every desktop package also has `recomplauncher.json` at its top, beside `gt3r.exe` or `gt3r.app`
 (Linux: above `bin/gt3r`), copied from the repository root by job `package`. A third-party launcher
 that installs and updates the game from these releases reads it: which program starts the game, how
-the disc image is passed (`gt3r <disc image>`), the discs' serials, and the save folders under its
-data folder. Its format is `docs/recomplauncher.schema.json` in `elripalda/RecompLauncher`; under that
-launcher the game keeps all its data in `RECOMPLAUNCHER_DATA` and shows only updates online play
-needs (README, "Started from a launcher"). Change the file when the program's name, its command line, the supported
-discs or the save folders change.
+the disc image is passed (`gt3r <disc image>`), the discs' serials, the save folders under its data
+folder, and the display settings it shows on its own page of the game (`config` and `settings`: a
+choice writes its key in `config.ini`'s `[video]`, as Settings does). The launcher can write a key
+but not take it out, so a setting the performance benchmark chooses has `auto` there as its default
+and first choice. The format is `docs/recomplauncher.schema.json` in `elripalda/RecompLauncher`; under that launcher the
+game keeps all its data in `RECOMPLAUNCHER_DATA` and shows only updates online play needs (README,
+"Started from a launcher"). Change the file when the program's name, its command line, the supported
+discs, the save folders, or a listed setting's key, values or default change (test
+`launcher_settings_page`).
 
 CI jobs `package`, `package-android` and `package-quest` build these on `v*` tags and manual
 runs (`workflow_dispatch`) and upload them as artifacts. The macOS app is

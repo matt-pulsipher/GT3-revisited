@@ -104,6 +104,16 @@ void IniDocument::set(std::string_view section, std::string_view key, std::strin
     s.entries.emplace_back(std::string(key), std::string(value));
 }
 
+void IniDocument::drop_value_comments() {
+    for (Section& s : sections_)
+        for (auto& [k, v] : s.entries)
+            for (size_t i = 0; i < v.size(); ++i)
+                if ((v[i] == ';' || v[i] == '#') && (i == 0 || v[i - 1] == ' ' || v[i - 1] == '\t')) {
+                    v = std::string(trim(std::string_view(v).substr(0, i)));
+                    break;
+                }
+}
+
 void IniDocument::remove(std::string_view section, std::string_view key) {
     for (Section& s : sections_)
         if (s.name == section) std::erase_if(s.entries, [&](const auto& e) { return e.first == key; });
