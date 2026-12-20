@@ -820,10 +820,15 @@ std::vector<PipelineKey> warm_keys() {
             k.blend = b, k.cull = CullMode::None, k.depth_write = false, k.single = one_sample, k.post = true;
             keys.push_back(k);
         }
-    // Frame-alpha fill quads (View3D::alpha_quad, PipelineKey::alpha_fill).
+    // Frame-alpha fill quads (View3D::alpha_quad, PipelineKey::alpha_fill / alpha_zero).
     for (u8 st : {u8(2), u8(4)}) {
         PipelineKey k;
         k.cull = CullMode::None, k.depth_write = false, k.alpha = AlphaWrite::Only, k.alpha_fill = true, k.stencil = st;
+        keys.push_back(k);
+    }
+    {
+        PipelineKey k;
+        k.cull = CullMode::None, k.depth_write = false, k.alpha = AlphaWrite::Only, k.alpha_zero = true, k.stencil = 4;
         keys.push_back(k);
     }
     // Car reflection passes (PipelineKey::env_refl).
@@ -1268,7 +1273,10 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     if (key.cover_alpha) {
         b.enable_blend = true;
         b.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO, b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        b.src_alpha_blendfactor = key.cover_alpha == 1 ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE;
+        // Coverage mode: 1 clears alpha to 0, 2 blends As + Ad*(1-As).
+        // Transmission mode: 1 resets alpha to 1 (View3D forces o_color.a = 1), 2 multiplies Ad*(1-As).
+        b.src_alpha_blendfactor = key.transmission ? (key.cover_alpha == 1 ? SDL_GPU_BLENDFACTOR_ONE : SDL_GPU_BLENDFACTOR_ZERO)
+                                                   : (key.cover_alpha == 1 ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE);
         b.dst_alpha_blendfactor = key.cover_alpha == 1 ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
         b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
         b.color_write_mask = SDL_GPU_COLORCOMPONENT_A;
@@ -1371,7 +1379,9 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     // (render::perspective: 1 near, 0 far), so second passes over the same vertices (decals,
     // reflections) pass on equal depth.
     info.depth_stencil_state.compare_op =
-        key.depth_reset || key.alpha_fill ? SDL_GPU_COMPAREOP_ALWAYS : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+        key.depth_reset || key.alpha_fill || (key.alpha_zero && key.stencil == 4)
+            ? SDL_GPU_COMPAREOP_ALWAYS
+            : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
     info.target_info.color_target_descriptions = &color;
     info.target_info.num_color_targets = 1;
     // (The reference: 1, or with cover 2 where the full bit is cleared or untouched and 3 where it is set; stencil 4's 2,
