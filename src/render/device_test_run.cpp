@@ -58,7 +58,7 @@ void Runner::stop() {
     if (phase_ == Phase::Done) return;
     LOG_INFO("Device test: stopped at step %d", step_no_);
     phase_ = Phase::Done;
-    write(FileState::Status::Failed);
+    write(FileState::Status::Stopped);
 }
 
 void Runner::write(FileState::Status status) {
@@ -340,6 +340,12 @@ Launcher::State Launcher::poll() {
         read_ms_ = now;
         if (std::optional<IniDocument> doc = IniDocument::load(path_)) file_ = read_file(*doc);
         if (file_.step != step_ || file_.step_what != step_what_) step_ = file_.step, step_what_ = file_.step_what, changed_ms_ = now;
+    }
+    // The player stopped it: no value is to blame, and it does not start again.
+    if (file_.status == FileState::Status::Stopped && (ended || now - changed_ms_ > kStallMs)) {
+        if (!ended) process_.kill();
+        LOG_INFO("Device test: stopped by the player");
+        return state_ = State::Stopped;
     }
     bool failed = false;
     if (!ended && now - changed_ms_ > kStallMs) {

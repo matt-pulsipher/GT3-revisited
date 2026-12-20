@@ -43,6 +43,8 @@
 #include "race/replay_library.h"
 #include "render/video_settings.h"
 
+#include "vfs/mod_archive.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -215,6 +217,7 @@ bool App::init(int argc, char** argv) {
     data_dir_ = game::user_data_dir();
     SDL_CreateDirectory(data_dir_.c_str());
     SDL_CreateDirectory(mods_dir().c_str());
+    delete_removed_mods(mods_dir()); // (what a game closed meanwhile left)
     config_path_ = data_dir_ + "config.ini";
     if (auto cfg = IniDocument::load(config_path_)) config_ = std::move(*cfg);
     // iOS: the remembered disc images, music folder and save folder readable again (another
@@ -1379,6 +1382,11 @@ void App::idle_cursor(Uint64 now) {
 SDL_AppResult App::event(const SDL_Event& e) {
     if (e.type == SDL_EVENT_QUIT) { // the window closed: a race still running is saved (RaceScreen::on_event)
         for (const auto& s : screens_) s->on_event(*this, e);
+        return SDL_APP_SUCCESS;
+    }
+    // The device test's copy left for another app: the test is over (Android ends its activity, perhaps without a quit).
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND && device_runner_ && !device_runner_->done()) {
+        device_runner_->stop();
         return SDL_APP_SUCCESS;
     }
     // Android may end a backgrounded app without a quit.

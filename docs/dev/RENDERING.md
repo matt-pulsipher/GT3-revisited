@@ -569,6 +569,8 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
 Settings → Display → **Performance benchmark** measures the device for about half a minute and picks what the Automatic
 settings mean on it: anti-aliasing (`msaa`), `car_detail`, `car_reflections`, `lighting_shading` and `ray_tracing`
 (where the optional passes run), and how low dynamic resolution may go. A key the player set in `config.ini` keeps its value; only a missing one takes the test's.
+The results page's *Use the benchmark's settings* (shown when some are hand-set) takes out the hand-set values of the settings
+the result names (`device_test::clear_hand_set`); the 3D resolution stays.
 The engine (`render/device_test.h`, `render/device_test_run.h`, `platform/device_test_process.h`) has the search, the
 timing, the result file and the process; each game has its scene and its list of settings (`app/device_test.cpp`).
 
@@ -587,8 +589,9 @@ timing, the result file and the process; each game has its scene and its list of
   flight from the step before. Without SDL_GPU's fences (OpenGL ES), and with `GT3R_DEVICE_TEST_WAIT=1` for
   comparisons, each frame waits for the GPU (reading a pixel back) before it is shown instead. Without vsync, no display
   cap hides costs under 16.7 ms. On an M1 Max both ways give the same frame (GT3's scene with ray tracing Full: 8.9 and
-  9.8 ms average over 120 frames). The player's input never reaches its race; Esc, Back or closing
-  its window stops it, which the file records as a failure that names no values. A copy that ends without a result (a driver crash,
+  9.8 ms average over 120 frames). The player's input never reaches its race; Esc, Back, closing
+  its window or, on a phone, switching to another app stops it, which the file records as `stopped` with no values blamed
+  (Settings then shows Stopped). A copy that ends without a result (a driver crash,
   a lost GPU) or names no new step for 20 s (a hang: the game ends it) has the values of the step it was on written to the
   file's `[unsafe]` section; they are never used on that GPU again, and the test starts again without them (twice at most).
   iOS has no second process: there the button is not offered yet.
