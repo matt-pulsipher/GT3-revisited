@@ -19,7 +19,12 @@ fi
 if [ ! -d third_party/SDL ]; then
   git clone --depth 1 --branch "$TAG" https://github.com/libsdl-org/SDL.git third_party/SDL
 fi
-# SDL's Vulkan device with a pipeline cache file (sdl-pipeline-cache.patch, GpuOptions::pipeline_cache).
-if ! git -C third_party/SDL apply --reverse --check ../../sdl-pipeline-cache.patch 2>/dev/null; then
-  git -C third_party/SDL apply ../../sdl-pipeline-cache.patch
+# SDL's Vulkan device with a pipeline cache file (sdl-pipeline-cache.patch, GpuOptions::pipeline_cache), and counts of the
+# frames that did and did not reach the screen (sdl-frame-counts.patch, render/screen_watch.h). The second changes
+# the tree the first leaves, so a tree that has the second has both.
+if ! git -C third_party/SDL apply --reverse --check ../../sdl-frame-counts.patch 2>/dev/null; then
+  if ! git -C third_party/SDL apply --reverse --check ../../sdl-pipeline-cache.patch 2>/dev/null; then
+    git -C third_party/SDL apply ../../sdl-pipeline-cache.patch
+  fi
+  git -C third_party/SDL apply ../../sdl-frame-counts.patch
 fi

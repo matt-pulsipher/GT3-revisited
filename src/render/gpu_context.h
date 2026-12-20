@@ -18,6 +18,7 @@
 #include "base/bytes.h"
 #include "render/block_compress.h"
 #include "render/gpu_gles.h" // the OpenGL ES fallback (GT3R_GLES): routes the SDL_GPU calls
+#include "render/screen_watch.h"
 #include "xr/xr_session.h"   // VR builds (GT3R_XR)
 
 #include <algorithm>
@@ -479,6 +480,7 @@ private:
     std::unordered_map<u64, SDL_GPUGraphicsPipeline*> pipelines_;
     bool keep_msaa_pipelines_ = false;
     u64 frame_serial_ = 0, frame_first_submit_ns_ = 0, ray_traced_frames_ = 0;
+    ScreenWatch screen_watch_; // whether the frames reach the screen
     // time_frames: the fences waited on by timing_thread_, and the frames it timed.
     struct FrameFence {
         u64 serial = 0, start_ns = 0, done_ns = 0;

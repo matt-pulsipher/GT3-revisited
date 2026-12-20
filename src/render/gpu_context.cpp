@@ -276,6 +276,8 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
 }
 
 GpuContext::~GpuContext() {
+    if (const std::optional<ScreenFrames> frames = renderer_ ? screen_frames(SDL_GetRenderWindow(renderer_)) : std::nullopt)
+        LOG_INFO("%s", ScreenWatch::totals(*frames).c_str());
     if (device_) {
         time_frames(false);
         stop_cinema();
@@ -1568,6 +1570,8 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
 void GpuContext::frame_presented() {
     pending_gpu_work().frame_presented();
     ++frame_serial_;
+    if (const std::optional<ScreenFrames> frames = screen_frames(SDL_GetRenderWindow(renderer_)))
+        for (const ScreenWatch::Line& l : screen_watch_.frame(SDL_GetTicksNS(), *frames)) log_message(l.level, "%s", l.text.c_str());
     if (!timing_) return;
     const u64 now = SDL_GetTicksNS();
     FrameFence f{frame_serial_, frame_first_submit_ns_ ? frame_first_submit_ns_ : now, 0, nullptr};

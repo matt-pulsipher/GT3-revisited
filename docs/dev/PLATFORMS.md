@@ -117,6 +117,21 @@ cd android && ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
+The fetched SDL gets two patches: the Vulkan pipeline cache in a file (`android/sdl-pipeline-cache.patch`) and counts of
+the window's frames (`android/sdl-frame-counts.patch`): handed to the system, with no screen image to draw into (SDL
+reports no error for that), refused by `vkQueuePresentKHR`, and displayed, from `VK_GOOGLE_display_timing` where the
+system has it. `render/screen_watch.h` reads them after each frame and writes to the log, in the benchmark's log too:
+
+- `Screen: the first 10.0 s …`, once, with the counts: the frames are watched;
+- `Screen: no new picture for 1.0 s while the game runs: …` with the counts since the last picture, and
+  `Screen: new pictures again after …` or `… until the game was left or loading` when it ends;
+- `Screen: not every frame arrives; in 10.0 s …`, at most once a minute;
+- `Screen: in all …`, when the game closes normally.
+
+"It has told of none displayed": a system with the extension and no times (the emulator's display has none), so only the
+frames handed over are watched. 0 displayed with every frame handed over: the system took the frames and did not show them. Frames with no image: SDL
+could not get one of the screen's. The computers' and the Quest's SDL keep no counts, and the log has none of these lines.
+
 Meta Quest (VR): `android/fetch-sdl.sh --xr`, then `./gradlew assembleDebug -Pquest`
 (writes `app-quest-debug.apk`); building, testing over adb and the design are in
 [VR](VR.md).

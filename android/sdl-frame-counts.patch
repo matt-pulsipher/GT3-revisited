@@ -1,0 +1,191 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 572f69d..99ff3b0 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -61,6 +61,8 @@ typedef struct VulkanExtensions
+     Uint8 MSFT_layered_driver;
+     // Only required for decoding HDR ASTC textures
+     Uint8 EXT_texture_compression_astc_hdr;
++    // Only for the frame counts (FRAMES_*_PROPERTY)
++    Uint8 GOOGLE_display_timing;
+ } VulkanExtensions;
+ 
+ // Defines
+@@ -704,6 +706,15 @@ typedef struct WindowData
+     SDL_GPUFence *inFlightFences[MAX_FRAMES_IN_FLIGHT];
+ 
+     Uint32 frameCounter;
++
++    // What became of the window's frames (VULKAN_INTERNAL_ReportFrames)
++    Sint64 framesPresented;
++    Sint64 framesSkipped;
++    Sint64 framesRefused;
++    Sint64 framesDisplayed;
++    Sint64 swapchainsMade;
++    Uint32 presentID;
++    VkResult lastFault;
+ } WindowData;
+ 
+ typedef struct SwapchainSupportDetails
+@@ -4945,6 +4956,7 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+     }
+ 
+     windowData->needsSwapchainRecreate = false;
++    windowData->swapchainsMade += 1;
+     return true;
+ }
+ 
+@@ -10238,6 +10250,53 @@ static bool VULKAN_WaitForSwapchain(
+     return true;
+ }
+ 
++// What became of each frame, as number properties of the window: presented (the system took it), skipped (no swapchain
++// image to draw into: SDL calls that no error), refused (vkQueuePresentKHR failed), displayed (the system says it reached the
++// screen: VK_GOOGLE_display_timing, about a frame or more late; without the extension the property is not there),
++// the swapchains made, and the last VkResult that kept a frame from the screen.
++#define FRAMES_PRESENTED_PROPERTY "SDL.window.gpu.vulkan.frames_presented"
++#define FRAMES_SKIPPED_PROPERTY   "SDL.window.gpu.vulkan.frames_skipped"
++#define FRAMES_REFUSED_PROPERTY   "SDL.window.gpu.vulkan.frames_refused"
++#define FRAMES_DISPLAYED_PROPERTY "SDL.window.gpu.vulkan.frames_displayed"
++#define SWAPCHAINS_MADE_PROPERTY  "SDL.window.gpu.vulkan.swapchains_made"
++#define LAST_FAULT_PROPERTY       "SDL.window.gpu.vulkan.last_fault"
++
++static void VULKAN_INTERNAL_ReportFrames(VulkanRenderer *renderer, WindowData *windowData)
++{
++    SDL_PropertiesID props = SDL_GetWindowProperties(windowData->window);
++    if (renderer->supports.GOOGLE_display_timing && renderer->vkGetPastPresentationTimingGOOGLE) {
++        VkPastPresentationTimingGOOGLE timings[16];
++        Uint32 count = SDL_arraysize(timings);
++        VkResult result = VK_NOT_READY;
++        if (windowData->swapchain != VK_NULL_HANDLE) {
++            result = renderer->vkGetPastPresentationTimingGOOGLE(renderer->logicalDevice, windowData->swapchain, &count, timings);
++        }
++        if (result == VK_SUCCESS || result == VK_INCOMPLETE) {
++            for (Uint32 i = 0; i < count; i += 1) {
++                // (no time, or Android's negative "pending" and "invalid": not on the screen)
++                if ((Sint64)timings[i].actualPresentTime > 0) {
++                    windowData->framesDisplayed += 1;
++                }
++            }
++        }
++        SDL_SetNumberProperty(props, FRAMES_DISPLAYED_PROPERTY, windowData->framesDisplayed);
++    }
++    SDL_SetNumberProperty(props, FRAMES_PRESENTED_PROPERTY, windowData->framesPresented);
++    SDL_SetNumberProperty(props, FRAMES_SKIPPED_PROPERTY, windowData->framesSkipped);
++    SDL_SetNumberProperty(props, FRAMES_REFUSED_PROPERTY, windowData->framesRefused);
++    SDL_SetNumberProperty(props, SWAPCHAINS_MADE_PROPERTY, windowData->swapchainsMade);
++    SDL_SetNumberProperty(props, LAST_FAULT_PROPERTY, windowData->lastFault);
++}
++
++static void VULKAN_INTERNAL_FrameSkipped(SDL_GPUCommandBuffer *commandBuffer, SDL_Window *window)
++{
++    WindowData *windowData = VULKAN_INTERNAL_FetchWindowData(window);
++    if (windowData) {
++        windowData->framesSkipped += 1;
++        VULKAN_INTERNAL_ReportFrames(((VulkanCommandBuffer *)commandBuffer)->renderer, windowData);
++    }
++}
++
+ static bool VULKAN_INTERNAL_AcquireSwapchainTexture(
+     bool block,
+     SDL_GPUCommandBuffer *commandBuffer,
+@@ -10354,6 +10413,7 @@ static bool VULKAN_INTERNAL_AcquireSwapchainTexture(
+         if (acquireResult == VK_SUCCESS || acquireResult == VK_SUBOPTIMAL_KHR) {
+             break;  // we got the next image!
+         }
++        windowData->lastFault = acquireResult;
+ 
+         // Surface lost — flag for surface + swapchain recreation on next call
+         if (acquireResult == VK_ERROR_SURFACE_LOST_KHR) {
+@@ -10478,13 +10538,17 @@ static bool VULKAN_WaitAndAcquireSwapchainTexture(
+     Uint32 *swapchain_texture_width,
+     Uint32 *swapchain_texture_height
+ ) {
+-    return VULKAN_INTERNAL_AcquireSwapchainTexture(
++    bool result = VULKAN_INTERNAL_AcquireSwapchainTexture(
+         true,
+         command_buffer,
+         window,
+         swapchain_texture,
+         swapchain_texture_width,
+         swapchain_texture_height);
++    if (*swapchain_texture == NULL) {
++        VULKAN_INTERNAL_FrameSkipped(command_buffer, window);
++    }
++    return result;
+ }
+ 
+ static SDL_GPUTextureFormat VULKAN_GetSwapchainTextureFormat(
+@@ -11016,10 +11080,31 @@ static bool VULKAN_Submit(
+         presentInfo.pImageIndices = &presentData->swapchainImageIndex;
+         presentInfo.pResults = NULL;
+ 
++        VkPresentTimeGOOGLE presentTime;
++        VkPresentTimesInfoGOOGLE presentTimes;
++        if (renderer->supports.GOOGLE_display_timing) {
++            // The frame's number, and no wish for when it is shown
++            presentTime.presentID = ++presentData->windowData->presentID;
++            presentTime.desiredPresentTime = 0;
++            presentTimes.sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE;
++            presentTimes.pNext = NULL;
++            presentTimes.swapchainCount = 1;
++            presentTimes.pTimes = &presentTime;
++            presentInfo.pNext = &presentTimes;
++        }
++
+         presentResult = renderer->vkQueuePresentKHR(
+             renderer->unifiedQueue,
+             &presentInfo);
+ 
++        if (presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR) {
++            presentData->windowData->framesPresented += 1;
++        } else {
++            presentData->windowData->framesRefused += 1;
++            presentData->windowData->lastFault = presentResult;
++        }
++        VULKAN_INTERNAL_ReportFrames(renderer, presentData->windowData);
++
+         if (presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR || presentResult == VK_ERROR_OUT_OF_DATE_KHR) {
+             // If presenting, the swapchain is using the in-flight fence
+             presentData->windowData->inFlightFences[presentData->windowData->frameCounter] = (SDL_GPUFence *)vulkanCommandBuffer->inFlightFence;
+@@ -11394,7 +11479,7 @@ static inline Uint8 CheckDeviceExtensions(
+         supports->ext = 1;                   \
+     }
+         CHECK(KHR_swapchain)
+-        else CHECK(KHR_maintenance1) else CHECK(KHR_driver_properties) else CHECK(KHR_portability_subset) else CHECK(MSFT_layered_driver) else CHECK(EXT_texture_compression_astc_hdr)
++        else CHECK(KHR_maintenance1) else CHECK(KHR_driver_properties) else CHECK(KHR_portability_subset) else CHECK(MSFT_layered_driver) else CHECK(EXT_texture_compression_astc_hdr) else CHECK(GOOGLE_display_timing)
+ #undef CHECK
+     }
+ 
+@@ -11410,7 +11495,8 @@ static inline Uint32 GetDeviceExtensionCount(VulkanExtensions *supports)
+         supports->KHR_driver_properties +
+         supports->KHR_portability_subset +
+         supports->MSFT_layered_driver +
+-        supports->EXT_texture_compression_astc_hdr);
++        supports->EXT_texture_compression_astc_hdr +
++        supports->GOOGLE_display_timing);
+ }
+ 
+ static inline void CreateDeviceExtensionArray(
+@@ -11428,6 +11514,7 @@ static inline void CreateDeviceExtensionArray(
+     CHECK(KHR_portability_subset)
+     CHECK(MSFT_layered_driver)
+     CHECK(EXT_texture_compression_astc_hdr)
++    CHECK(GOOGLE_display_timing)
+ #undef CHECK
+ }
+ 
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan_vkfuncs.h b/src/gpu/vulkan/SDL_gpu_vulkan_vkfuncs.h
+index a56beff..1a0e0c7 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan_vkfuncs.h
++++ b/src/gpu/vulkan/SDL_gpu_vulkan_vkfuncs.h
+@@ -171,6 +171,9 @@ VULKAN_DEVICE_FUNCTION(vkDestroySwapchainKHR)
+ VULKAN_DEVICE_FUNCTION(vkQueuePresentKHR)
+ VULKAN_DEVICE_FUNCTION(vkGetSwapchainImagesKHR)
+ 
++// VK_GOOGLE_display_timing, optional (NULL without it)
++VULKAN_DEVICE_FUNCTION(vkGetPastPresentationTimingGOOGLE)
++
+ /*
+  * Redefine these every time you include this header!
+  */
