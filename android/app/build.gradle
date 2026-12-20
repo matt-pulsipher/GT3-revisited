@@ -36,6 +36,24 @@ def gt3rVersionSuffix = System.getenv('GT3R_VERSION_SUFFIX') ?: ''
 if (gt3rVersionSuffix && !(gt3rVersionSuffix ==~ /-[A-Za-z0-9.]+/))
     throw new GradleException("GT3R_VERSION_SUFFIX must look like -dev (got '${gt3rVersionSuffix}')")
 
+// The notices the other packages carry (cmake/Packaging.cmake), in the APK under assets/licenses/.
+def notices = layout.buildDirectory.dir('generated/notices').get().asFile
+def noticeFiles = ['LICENSE'                              : 'LICENSE',
+                   'THIRD-PARTY-NOTICES.md'               : 'THIRD-PARTY-NOTICES.md',
+                   'README.md'                            : 'README.md',
+                   'third_party/fonts/barlow/OFL.txt'     : 'Barlow-OFL.txt',
+                   'third_party/fonts/promptfont/OFL.txt' : 'PromptFont-OFL.txt']
+if (quest) noticeFiles['third_party/openxr/LICENSE'] = 'LICENSE-OpenXR.txt'
+def copyNotices = tasks.register('copyNotices', Sync) {
+    into "${notices}/licenses"
+    noticeFiles.each { path, name ->
+        def source = file("../../${path}")
+        if (!source.exists()) throw new GradleException("${source} is missing: the APK carries it")
+        from(source) { rename { name } }
+    }
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn copyNotices }
+
 android {
     namespace 'org.gt3revisited.gt3r'
     compileSdk 35
@@ -76,6 +94,7 @@ android {
     }
 
     sourceSets.main.java.srcDirs += "${sdlDir}/android-project/app/src/main/java"
+    sourceSets.main.assets.srcDirs += notices
     if (quest) sourceSets.main.manifest.srcFile 'src/quest/AndroidManifest.xml'
 
     // The Quest APK under its own name (app-quest-debug.apk, app-quest-release.apk).
