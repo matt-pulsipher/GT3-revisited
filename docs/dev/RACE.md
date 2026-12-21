@@ -149,7 +149,10 @@ right) one, each motor also playing 0.35 of the other's level, or 0.7 on a DualS
 (`InputManager::dualsense`), whose motors play in separate grips where a split reads
 as a side; elsewhere the large motor shakes the whole pad. A DualSense also plays its
 small motor (the right grip) much lighter than the large one, so `set_rumble` sends
-it 1.75 times stronger (`dualsense_rumble`), whatever the rumble. The body: a wall or car
+it 1.75 times stronger (`dualsense_rumble`), whatever the rumble. `set_rumble` keeps the
+unscaled request for focus-gain resends (`resend_rumble`) and scales both motors by
+`[playerN] rumble_strength` (`scale_rumble`, 0..2, default 1) before phone vibration and
+`dualsense_rumble`, leaving triggers and wheel force feedback on at 0. The body: a wall or car
 hit (`RaceVehicle::last_impact`, the stronger impulse over the car's mass, over
 1.5 m/s) holds speed change / 8 m/s for 0.25 s; off-road (`RaceTrack::is_offroad`
 under the car, above 3 m/s) 0.18 plus the speed / 150 m/s (up to 0.2 more). The

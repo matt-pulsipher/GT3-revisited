@@ -32,7 +32,7 @@ generic HID joysticks, wheels and pedals. Devices hot-plug at any time.
 
 | Feature | How it is used |
 |---|---|
-| Rumble | DS2 large motor → low-frequency motor, small motor → high-frequency motor. In races, each player's **Rumble** (Settings → Rumble & FFB, `[playerN] rumble`) picks how the motors run: **GT3 original** (`gt3`) follows GT3's own vibration: each step's level (suspension movement, curbs under the front wheels, the front tires' drive and brake forces, wall hits) on the large motor as GT3 sends it (at most half strength), never the small motor; most controllers play its low levels much stronger than a DualShock 2, so it runs all the time there. **Modern** (`modern`) rumbles for what the car meets on both motors, so it is felt in both grips, with a lean: the body stronger on the large motor (the left grip), the tires on the small one (the right grip), the other motor at 35%, or 70% on a DualSense, whose motors play in separate grips where a split feels like a side. A wall or car hit pulses for 0.25 s by its speed change and off-road holds, leaning left; wheelspin, a slide (the tire squeal) and locked wheels hold, and curbs pulse at a rate that follows the speed, leaning right. **Auto** (`auto`, the default) is Modern on every controller. Either way, a car the AI drives, as after the finish, does not vibrate |
+| Rumble | DS2 large motor → low-frequency motor, small motor → high-frequency motor. In races, each player's **Rumble** (Settings → Rumble & FFB, `[playerN] rumble`) picks how the motors run: **GT3 original** (`gt3`) follows GT3's own vibration: each step's level (suspension movement, curbs under the front wheels, the front tires' drive and brake forces, wall hits) on the large motor as GT3 sends it (at most half strength), never the small motor; most controllers play its low levels much stronger than a DualShock 2, so it runs all the time there. **Modern** (`modern`) rumbles for what the car meets on both motors, so it is felt in both grips, with a lean: the body stronger on the large motor (the left grip), the tires on the small one (the right grip), the other motor at 35%, or 70% on a DualSense, whose motors play in separate grips where a split feels like a side. A wall or car hit pulses for 0.25 s by its speed change and off-road holds, leaning left; wheelspin, a slide (the tire squeal) and locked wheels hold, and curbs pulse at a rate that follows the speed, leaning right. **Auto** (`auto`, the default) is Modern on every controller. Each player's **Rumble strength** (`[playerN] rumble_strength`, 0..2, default 100%) scales both motors after shaping (and phone vibration on Android; on a DualSense, before the small motor's boost); 0% silences rumble while leaving trigger effects and wheel force feedback on. Either way, a car the AI drives, as after the finish, does not vibrate |
 | Phone vibration (Android, off by default) | `[player1] phone_vibration = on` (Settings → Rumble & FFB → Phone vibration): player 1's rumble on the device's own motor, only while the controls driving them have no rumble motor (built-in handheld controls, touch, a controller without motors). A controller that rumbles keeps it; the phone stays still |
 | Impulse triggers (Xbox One/Series) | See Force feedback: the ABS on the brake's trigger, the edge of grip on the throttle's. On Windows only through SDL's RAWINPUT driver (see Xbox controllers) |
 | Player LEDs / light bars | Set to the player number |
@@ -229,7 +229,7 @@ an action (Reverse, say) takes it off the one it had (shift); clearing Shift up
 or down, or rebinding it to another button, takes shift off the paddle.
 
 The **Settings** screen (Controls, Rumble & FFB and Touch pages) edits the
-`[playerN]` controller/keyboard/race/rumble/steering curve keys and bindings (and `[player1]
+`[playerN]` controller/keyboard/race/rumble/rumble_strength/steering curve keys and bindings (and `[player1]
 phone_vibration` on Android), every `[ffb]` key and every `[touch]` key
 described below, and applies them immediately.
 
@@ -250,6 +250,7 @@ controller = auto      ; auto, part of a device name ("DualSense", "G29"), or ke
 keyboard = on
 race = modern          ; race layout (modern | gt3), used when there is no [player1.race]
 rumble = auto          ; race rumble: auto (modern) | modern | gt3 (see Native features)
+rumble_strength = 1.00 ; race rumble strength, 0..2 (0: off; triggers and wheels stay on)
 steering_curve = 1.00  ; race steering = |x|^curve, 0.5..2.5 (see Race controls)
 wheel_steering_curve = 1.00 ; the same for a wheel
 steering_deadzone = 0.08 ; race steering's dead zone, 0..0.3 (see Race controls)
@@ -582,7 +583,7 @@ hidden with Song on the pause screen off).
 
 ## Force feedback (`ffb`)
 
-**Settings → Rumble & FFB** holds each player's **Rumble**, **Phone
+**Settings → Rumble & FFB** holds each player's **Rumble**, **Rumble strength**, **Phone
 vibration** (Android, player 1) and **Test rumble**, then these effects for all
 players under **Triggers and wheels**.
 

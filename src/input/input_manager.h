@@ -26,6 +26,7 @@ class IniDocument;
 //   keyboard = on            ; the keyboard also drives the player
 //   phone_vibration = off    ; Android: rumble on the device's own motor (see below)
 //   rumble = auto            ; race rumble: auto | modern | gt3 (see gt3_rumble)
+//   rumble_strength = 1.00   ; race rumble strength: 0..2 (0: off; see scale_rumble)
 //
 //   race = modern            ; race controls layout: modern | gt3 (the original)
 //
@@ -55,6 +56,8 @@ float phone_vibration_strength(const PadRumble& r);
 // The rumble a DualSense is sent: it plays the small motor (the right grip) much lighter than the large one, so
 // the small motor's level is raised 1.75 times (at most full).
 PadRumble dualsense_rumble(const PadRumble& r);
+// Scales both motors by [playerN] rumble_strength (clamped to 0..kRumbleStrengthMax, each motor to 0..255).
+PadRumble scale_rumble(const PadRumble& r, float strength);
 
 // The race rumble ([playerN] rumble; race::RumbleModel): "gt3" GT3 original, "modern" ours, "auto"
 // (the default, or anything else) Modern on every controller.
@@ -143,10 +146,14 @@ public:
     static bool phone_vibration_available();
     bool phone_vibration() const { return phone_vibration_; }
     void set_phone_vibration(bool on);
-    // [playerN] rumble (auto | modern | gt3), whether the player's device is a DualSense (Modern's mix
-    // for it), and whether their race rumble is GT3 original (gt3_rumble).
+    // [playerN] rumble (auto | modern | gt3), [playerN] rumble_strength (0..2, applied in set_rumble
+    // to both motors after shaping, leaving triggers and wheel force feedback on at 0), whether the
+    // player's device is a DualSense (Modern's mix for it), and whether their race rumble is GT3 original.
+    static constexpr float kRumbleStrengthMax = 2.0f;
     const std::string& rumble_mode(int player) const { return players_[player].rumble_mode; }
     void set_rumble_mode(int player, std::string mode) { players_[player].rumble_mode = std::move(mode); }
+    float rumble_strength(int player) const { return players_[player].rumble_strength; }
+    void set_rumble_strength(int player, float strength);
     bool dualsense(int player) const;
     bool gt3_rumble(int player) const { return gt3r::gt3_rumble(players_[player].rumble_mode); }
     // Driving feedback for this frame (call every frame while driving):
@@ -356,6 +363,7 @@ private:
         std::string wheel_device; // [playerN] wheel_device: a named device that is a wheel (0.3 preset = wheel)
         bool keyboard = true;
         std::string rumble_mode = "auto"; // [playerN] rumble
+        float rumble_strength = 1.0f;     // [playerN] rumble_strength
         float steering_curve = 1.0f, wheel_steering_curve = 1.0f; // [playerN]
         float steering_deadzone = kStickDeadzone, wheel_steering_deadzone = 0.0f; // [playerN]
         float clutch_engaged = 0.0f, clutch_grip = 1.0f;                          // [playerN]
