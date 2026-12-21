@@ -595,6 +595,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
     save_config();
     vfs_->set_mod_enabled(id, enabled);
     apply_mod_shaders();
+    pcsx2_relister_.start(*vfs_); // (a registered pack turned on: listed now from its mod's listing)
     texture_pack::set_pack(vfs_->textures());
     race::set_custom_paints(race::load_custom_paints(*vfs_));
     game::reload_gt_mode_data();
