@@ -40,6 +40,9 @@ const char* scenery_sort_word(ScenerySort s) {
 bool scenery_sort_on(ScenerySort s, bool mobile) { return s == ScenerySort::Automatic ? mobile : s == ScenerySort::On; }
 
 bool limit_60fps_setting(const IniDocument& config, bool mobile) {
+#if defined(SDL_PLATFORM_IOS)
+    mobile = false; // (iPhones and iPads: off by default, as on a computer)
+#endif
     return to_lower(config.get("video", "limit_60fps").value_or(mobile ? "on" : "off")) == "on";
 }
 

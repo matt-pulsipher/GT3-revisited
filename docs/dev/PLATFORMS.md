@@ -466,7 +466,7 @@ passed every test):
   direction may need `[ffb] invert = on` on some wheels.
 - Real Linux desktop sessions are unverified (see the table).
 - **High-refresh displays:** desktops draw every display refresh by
-  default; phones and tablets are limited to 60 fps. Settings → Display → Limit to 60 fps (`[video] limit_60fps = on`)
+  default, and so do iPhones and iPads; Android phones and tablets are limited to 60 fps. Settings → Display → Limit to 60 fps (`[video] limit_60fps = on`)
   draws every Nth refresh on 120 Hz and faster displays (120 Hz → 60 fps,
   144 → 72) through SDL's main loop rate; checked on a 120 Hz Mac display.
   A 90 Hz display draws every refresh that way, so on Android the limit also asks
