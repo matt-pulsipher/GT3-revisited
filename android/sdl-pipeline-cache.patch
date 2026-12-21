@@ -191,6 +191,14 @@ index ae19a13..d056bd7 100644
          1,
          &vkShaderCreateInfo,
          NULL,
+@@ -6759,6 +6898,7 @@ static SDL_GPUComputePipeline *VULKAN_CreateComputePipeline(
+     }
+ 
+     SDL_SetAtomicInt(&vulkanComputePipeline->referenceCount, 0);
++    VULKAN_INTERNAL_PipelineCreated(renderer);
+ 
+     if (renderer->debugMode && renderer->supportsDebugUtils && SDL_HasProperty(createinfo->props, SDL_PROP_GPU_COMPUTEPIPELINE_CREATE_NAME_STRING)) {
+         VkDebugUtilsObjectNameInfoEXT nameInfo;
 @@ -10803,6 +10942,8 @@ static bool VULKAN_Submit(
  {
      VulkanCommandBuffer *vulkanCommandBuffer = (VulkanCommandBuffer *)commandBuffer;

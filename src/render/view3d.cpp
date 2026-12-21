@@ -2609,11 +2609,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         key.depth_write = !(p.flags & scene::kNoDepthWrite) && !background && half != 2;
         key.depth_bias = (p.flags & scene::kCoplanarOverlay) != 0;
         key.coverage = opt.clear[3] < 1.0f || opt.transmission;
-        // A car on the frame alpha in a picture over a transparent clear (a showroom's): its passes on the frame alpha
-        // as in a race, its glass's alpha blended as coverage, and the stencil's cover bit where it covers the picture
-        // (afterwards the alpha 1 there: View3D's cover pass).
-        const bool cover_fa = (p.flags & scene::kFrameAlpha) && ctx_.stencil() && opt.clear[3] < 1.0f &&
-                              !opt.transmission && !spin_mask;
+        // A car on the frame alpha in a picture over a transparent clear or a transmission picture (a showroom's): its
+        // passes on the frame alpha as in a race, its glass's alpha blended as coverage/transmission, and the stencil's
+        // cover bit where it covers the picture (afterwards alpha 1, or 0 for transmission, there: View3D's cover pass).
+        const bool cover_fa = (p.flags & scene::kFrameAlpha) && ctx_.stencil() &&
+                              (opt.clear[3] < 1.0f || opt.transmission) && !spin_mask;
         if (cover_fa && !((p.flags & scene::kAlphaBlend) && !(p.flags & scene::kAdditive))) key.coverage = false;
         key.spin_copy = v.copies > 0;
         key.plain = !v.item->wheel_blur && !key.spin_copy && plain_pass(*v.item, p, opt);
@@ -2650,6 +2650,10 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         // off, too) and by a glass's fragments at full alpha. Not by an alpha-only pass: that alpha is the reflections'
         // weight, not what covers (a glass's coverage is laid again at the end, halves 7 and 8).
         const bool glass = cover_fa && key.blend == BlendMode::Alpha && key.coverage && !key.depth_only;
+        if (glass && opt.transmission && half == 0 && !(p.flags & scene::kKeepAlpha)) {
+            key.alpha = AlphaWrite::Write;
+            key.stencil = (p.flags & scene::kDestAlphaTest) ? 3 : (p.flags & scene::kFullAlphaAll) ? 2 : 1;
+        }
         if (half == 6) {
             if (key.stencil != 1 && !glass) return;
             key.stencil = key.stencil == 1 ? 2 : 0, key.depth_only = true, key.depth_write = false, key.blend = BlendMode::Opaque;
@@ -2660,7 +2664,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             if (!glass) return;
             key.depth_write = false, key.stencil = 5, key.cover = false, key.cover_alpha = u8(half - 6);
         }
-        key.transmission = opt.transmission && !key.depth_only;
+        key.transmission = opt.transmission && !key.depth_only && !(glass && (half == 0 || half == 2));
         // DrawItem::half_samples: every pass of the item (its depth-only ones too) in model.frag's HALF_SAMPLES
         // variant, which covers the plain and rare sampling paths; without sample masks the fade's dither instead.
         const bool half_samples = v.item->half_samples && !spin_mask && !key.spin_copy && !key.single && ctx_.half_samples();
@@ -2777,7 +2781,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 const bool full_cut = (p.flags & (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll)) ==
                                           (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll) &&
                                       key.alpha == AlphaWrite::Write && !blended_p;
-                const bool force_a1 = ((opt.clear[3] < 1.0f && !cover_fa) || full_cut) && !blended_p;
+                const bool force_a1 = (((opt.clear[3] < 1.0f && !cover_fa) || full_cut) && !blended_p) ||
+                                      (key.cover_alpha == 1 && opt.transmission);
                 const bool tint_id = v.item->alpha == 1.0f && v.item->tint == 1.0f;
                 if (!is_sheen && !force_a1 && tint_id && !opt.quantize_rgb5 && v.item->fade >= 1.0f && half <= 2) {
                     key.fast_plain = true;
@@ -2987,7 +2992,10 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         const bool full_cut = (p.flags & (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll)) ==
                                   (scene::kFrameAlpha | scene::kAlphaTest | scene::kFullAlphaAll) &&
                               key.alpha == AlphaWrite::Write && !blended_prim;
-        fu.grade2[3] = (((opt.clear[3] < 1.0f && !cover_fa) || full_cut) && !blended_prim) ? 1.0f : 0.0f;
+        fu.grade2[3] = ((((opt.clear[3] < 1.0f && !cover_fa) || full_cut) && !blended_prim) ||
+                        (key.cover_alpha == 1 && opt.transmission))
+                           ? 1.0f
+                           : 0.0f;
         fu.params[0] = !alpha_test_active ? -1.0f
                        : p.alpha_ref >= 0 ? p.alpha_ref
                        : blended_prim     ? opt.blend_alpha_ref
@@ -3231,13 +3239,15 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     bool alpha_filled = false;
     auto& glass_drawn = glass_drawn_; // (draw_prim_one's halves 7 and 8)
     glass_drawn.clear();
-    // The alpha 1 over the viewport, the colour untouched, with PipelineKey::stencil `stencil` (2: the full bit set;
-    // 4: only where the cover bit is set).
-    auto alpha_quad = [&](u8 stencil) {
+    // The alpha 1 (or 0 when `zero`, for transmission pictures) over the viewport, the colour untouched, with
+    // PipelineKey::stencil `stencil` (2: the full bit set; 4: only where the cover bit is set).
+    auto alpha_quad = [&](u8 stencil, bool zero = false) {
         if (!ensure_quad()) return;
         PipelineKey key;
         key.cull = CullMode::None, key.depth_write = false;
-        key.alpha = AlphaWrite::Only, key.alpha_fill = true, key.stencil = stencil;
+        key.alpha = AlphaWrite::Only, key.stencil = stencil;
+        if (zero) key.alpha_zero = true;
+        else key.alpha_fill = true;
         if (!bind(key)) return;
         flush();
         SDL_GPUBufferBinding vb{quad_vb_, 0}, ib{quad_ib_, 0};
@@ -3277,8 +3287,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             alpha_filled = true, alpha_quad(2);
         draw_prim_one(v, p, half);
         if ((half == 0 || half == 2) && (p.flags & scene::kFrameAlpha) && (p.flags & scene::kAlphaBlend) &&
-            !(p.flags & (scene::kAdditive | scene::kAlphaOnly | scene::kDepthOnly)) && ctx_.stencil() && opt.clear[3] < 1.0f &&
-            !opt.transmission && !spin_mask)
+            !(p.flags & (scene::kAdditive | scene::kAlphaOnly | scene::kDepthOnly)) && ctx_.stencil() &&
+            (opt.clear[3] < 1.0f || opt.transmission) && !spin_mask)
             glass_drawn.push_back({&v, &p});
         constexpr u32 kSome = scene::kFrameAlpha | scene::kFullAlphaSome;
         if ((half == 0 || half == 1) && ctx_.stencil() && (p.flags & (kSome | scene::kFullAlphaAll)) == kSome)
@@ -3527,11 +3537,11 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                          [](const Visible* a, const Visible* b) { return a->dist > b->dist; });
     for (const Visible* v : blended) draw_blended(*v);
     // The glasses' coverage where nothing covers the picture (the frame alpha the reflections were weighed by
-    // there: what is behind shows through the glass), then the cover pass: the alpha 1 where a car on the frame
-    // alpha covers the picture (PipelineKey::cover).
+    // there: what is behind shows through the glass), then the cover pass: the alpha 1 (or 0 in transmission
+    // pictures) where a car on the frame alpha covers the picture (PipelineKey::cover).
     for (int half : {7, 8})
         for (const auto& [v, p] : glass_drawn) draw_prim_one(*v, *p, half);
-    if (covered) alpha_quad(4);
+    if (covered) alpha_quad(4, opt.transmission);
     flush();
     // Wireframe.
     if (opt.wire != WireMode::Off)

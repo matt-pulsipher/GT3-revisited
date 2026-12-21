@@ -124,7 +124,8 @@ struct PipelineKey {
     // stencil untouched.
     bool cover = false;
     // The alpha alone, the glass's coverage again after the frame alpha's passes (View3D, in a picture over a
-    // transparent clear): 1 set to 0, 2 the source alpha laid over it (As + Ad x (1 - As)).
+    // transparent clear or a transmission picture): 1 set to 0 (or 1 with transmission), 2 the source alpha laid over
+    // it (As + Ad x (1 - As), or Ad x (1 - As) with transmission).
     u8 cover_alpha = 0;
     // Off-screen particles (DrawOptions::offscreen_particles), one sample with a depth target: 1 the scene's depth alone
     // (no colour target), 2 the particles' colour (from black), 3 their transmittance (from white: the colour times
