@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(GT3Revisited VERSION 0.9.6 LANGUAGES C CXX)
+project(GT3Revisited VERSION 0.9.7 LANGUAGES C CXX)
 
 # GT3 Revisited: an open reimplementation of the Gran Turismo 3 engine.
 # No game data is part of this project; everything is read at runtime from
@@ -50,7 +50,7 @@ file(GLOB_RECURSE GT3R_ENGINE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/
 list(FILTER GT3R_ENGINE_SOURCES EXCLUDE REGEX "/src/app/")
 add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES})
 target_include_directories(gt3r_engine PUBLIC src)
-target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB chdr-static)
+target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB libzstd_static chdr-static)
 if(GT3R_LIBTOOL_QUIET)
   set_target_properties(gt3r_engine PROPERTIES STATIC_LIBRARY_OPTIONS ${GT3R_LIBTOOL_QUIET})
 endif()
@@ -102,9 +102,24 @@ set(GT3R_VERSION_SUFFIX "" CACHE STRING "Suffix for local builds, e.g. -dev (emp
 if(NOT GT3R_VERSION_SUFFIX STREQUAL "" AND NOT GT3R_VERSION_SUFFIX MATCHES "^-[A-Za-z0-9.]+$")
   message(FATAL_ERROR "GT3R_VERSION_SUFFIX must look like -dev (got '${GT3R_VERSION_SUFFIX}')")
 endif()
+# A nightly is the next release's x.y.z (tools/release/nightly-version.sh), without a change to this file.
+set(GT3R_VERSION_NUMBER "" CACHE STRING "x.y.z instead of project()'s (nightly builds; empty: project()'s)")
+if(GT3R_VERSION_NUMBER MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
+  set(PROJECT_VERSION ${GT3R_VERSION_NUMBER})
+  set(PROJECT_VERSION_MAJOR ${CMAKE_MATCH_1})
+  set(PROJECT_VERSION_MINOR ${CMAKE_MATCH_2})
+  set(PROJECT_VERSION_PATCH ${CMAKE_MATCH_3})
+elseif(NOT GT3R_VERSION_NUMBER STREQUAL "")
+  message(FATAL_ERROR "GT3R_VERSION_NUMBER must be x.y.z (got '${GT3R_VERSION_NUMBER}')")
+endif()
 set(GT3R_VERSION "${PROJECT_VERSION}${GT3R_VERSION_SUFFIX}")
 configure_file(${CMAKE_SOURCE_DIR}/cmake/gt3r_version.h.in ${CMAKE_BINARY_DIR}/generated/gt3r_version.h @ONLY)
 target_include_directories(gt3r_engine PUBLIC ${CMAKE_BINARY_DIR}/generated)
+
+# The source, commit and compiler of this build (src/base/build_info.h), refreshed on every build.
+include(cmake/BuildInfo.cmake)
+gt3r_add_build_info(APP_DIR ${CMAKE_SOURCE_DIR} APP_PREFIX GT3R)
+target_link_libraries(gt3r_engine PUBLIC gt3r_build_info)
 
 # ---------------------------------------------------------------------------
 # Game executable.
@@ -161,15 +176,8 @@ else()
   endif()
 endif()
 
-# gt3r_git.h (src/app/benchmark.cpp): this source tree's commit, refreshed on every build.
-find_package(Git QUIET)
-add_custom_target(gt3r_git_stamp
-  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/generated/gt3r_git.h
-          "-DGIT=${GIT_EXECUTABLE}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GitStamp.cmake
-  BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/gt3r_git.h
-  COMMENT "Stamping the git commit" VERBATIM)
-add_dependencies(${GT3R_APP_TARGET} gt3r_git_stamp)
 target_link_libraries(${GT3R_APP_TARGET} PRIVATE gt3r_engine)
+gt3r_check_build_info(${GT3R_APP_TARGET})
 
 # Windows: ANGLE (OpenGL ES on Direct3D 11) for the OpenGL ES renderer, copied next to gt3r.exe
 # and packaged with it: libEGL.dll, libGLESv2.dll and LICENSE-ANGLE.txt, built with vcpkg by
@@ -253,13 +261,18 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
   # (tests/test_replay_scrub.cpp); the video export (tests/test_video_export.cpp).
   target_sources(gt3r_tests PRIVATE src/app/ui.cpp src/app/ui_font.cpp src/app/button_prompts.cpp src/app/menu_widgets.cpp
                  src/app/online_lobby.cpp src/app/text_keyboard.cpp src/app/screen_touch_overlay.cpp
-                 src/app/replay_timeline.cpp src/app/replay_scrubber.cpp src/app/video_export.cpp)
+                 src/app/replay_timeline.cpp src/app/replay_scrubber.cpp src/app/video_export.cpp src/app/suspend_probe.cpp
+                 src/app/suspend_ux.cpp)
   target_link_libraries(gt3r_tests PRIVATE gt3r_ui_fonts)
   target_include_directories(gt3r_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
   # Disc tests that load files from the source tree (examples/mods/...).
   target_compile_definitions(gt3r_tests PRIVATE GT3R_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
   # (its shares in processes of their own, one per processor: tests/test_main.cpp)
   add_test(NAME unit COMMAND gt3r_tests -j auto)
+  if(GIT_EXECUTABLE)
+    add_test(NAME build_info COMMAND ${CMAKE_COMMAND} "-DGIT=${GIT_EXECUTABLE}" -DWORK=${CMAKE_BINARY_DIR}/build_info_test
+             -P ${CMAKE_SOURCE_DIR}/tests/cmake/test_build_info.cmake)
+  endif()
 endif()
 
 # Fuzz targets for untrusted input (downloaded mod cars, network data): tests/fuzz/fuzz.cpp.

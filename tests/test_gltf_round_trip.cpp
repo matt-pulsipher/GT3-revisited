@@ -9,6 +9,7 @@
 #include "formats/course/course_file.h"
 #include "formats/course/course_glb.h"
 #include "formats/course/course_model.h"
+#include "formats/course/road_glb.h"
 #include "formats/json.h"
 #include "formats/model/gltf.h"
 #include "formats/model/gltf_export.h"
@@ -16,6 +17,7 @@
 #include "formats/model/gtm1.h"
 
 #include <cmath>
+#include <functional>
 #include <cstdlib>
 #include <cstdio>
 #include <algorithm>
@@ -462,7 +464,7 @@ size_t course_glb_failures(const Bytes& data, ByteSpan glb, const std::string& p
 } // namespace
 
 // Every course on the disc, exported whole and read back: each layer's model as the course file decodes it, every
-// other section byte for byte, and the road reflection's layers and settings.
+// other section byte for byte, the road layer, and the road reflection's layers and settings.
 TEST(gltf_course_round_trip_disc) {
     Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
@@ -482,6 +484,12 @@ TEST(gltf_course_round_trip_disc) {
         const Bytes glb = course::export_course_glb(data, name, &ini);
         ++courses;
         failed += course_glb_failures(data, glb, e.path, layers);
+        // Every custom property one a 3D program keeps (Blender: docs/formats/gltf.md "Through Blender").
+        for (const std::string& p : glb_extras_problems(glb)) std::printf("  %s: %s\n", e.path.c_str(), p.c_str()), ++failed;
+        // The road layer read back into the road section: the section as it is.
+        const ByteSpan road = file.section(data, course::kSlotRoad);
+        if (has_magic(road, "GTRW") && course::gtrw_from_glb(glb, road) != Bytes(road.begin(), road.end()))
+            std::printf("  %s: the road layer reads back different\n", e.path.c_str()), ++failed;
         // The road reflection: the file's own layers, and its settings as Env0 holds them.
         if (!ini.empty()) {
             const course::RoadReflectionModels r = course::glb_road_reflection(glb);
@@ -554,6 +562,154 @@ Bytes export_moving(const gtm1::MovingParts& mp) {
 }
 
 } // namespace
+
+namespace {
+
+// `glb` with its JSON changed by `edit` (the binary chunk as it is).
+Bytes glb_with_json(const Bytes& glb, const std::function<void(json::Value&)>& edit) {
+    json::Value doc = json::Value::parse(json_of(glb));
+    edit(doc);
+    const size_t bin_at = 20 + rd32(glb, 12);
+    std::string js = doc.dump();
+    while (js.size() % 4) js += ' ';
+    Bytes out;
+    auto u32le = [&](u32 v) {
+        for (int k = 0; k < 4; ++k) out.push_back(u8(v >> (8 * k)));
+    };
+    const Bytes bin(glb.begin() + long(bin_at), glb.end());
+    u32le(0x46546C67), u32le(2), u32le(u32(12 + 8 + js.size() + bin.size()));
+    u32le(u32(js.size())), u32le(0x4E4F534A);
+    out.insert(out.end(), js.begin(), js.end());
+    out.insert(out.end(), bin.begin(), bin.end());
+    return out;
+}
+
+} // namespace
+
+// What a 3D program's custom properties cannot hold: none in what the exporter writes, each kind found when there.
+TEST(gltf_extras_blender_safe) {
+    const Bytes glb = export_moving(test_moving_parts());
+    for (const std::string& p : glb_extras_problems(glb)) std::printf("  %s\n", p.c_str());
+    CHECK(glb_extras_problems(glb).empty());
+    const scene::Model a = every_field();
+    CHECK(glb_extras_problems(export_glb(a, everything())).empty());
+    const Bytes bad = glb_with_json(glb, [](json::Value& doc) {
+        json::Value* x = doc.member("nodes")->item(0)->member("extras")->member("gt3r");
+        json::Value mixed, nulls;
+        mixed.push(json::Value::of_number(10)), mixed.push(json::Value::of_string("AA==")), mixed.push(json::Value::of_number(2));
+        nulls.push(json::Value::of_number(1)), nulls.push(json::Value());
+        x->set("mixed", mixed);
+        x->set("nulls", nulls);
+        x->set("big", json::Value::of_number(4294967295.0));
+        x->set(std::string(64, 'k'), json::Value::of_number(1));
+        json::Value lists, inner;
+        inner.push(json::Value::of_number(1)), inner.push(json::Value::of_number(2.5)); // (numbers of both kinds: fine)
+        lists.push(inner), lists.push(inner);
+        x->set("lists", lists);
+    });
+    const std::vector<std::string> found = glb_extras_problems(bad);
+    for (const std::string& p : found) std::printf("  %s\n", p.c_str());
+    CHECK(found.size() == 4);
+}
+
+// A "gt3r" a 3D program wrote back as text (it could not keep it as data): refused, naming the object.
+TEST(gltf_extras_as_text_refused) {
+    const Bytes glb = export_moving(test_moving_parts());
+    const Bytes text = glb_with_json(glb, [](json::Value& doc) {
+        json::Value* n = doc.member("nodes")->item(0);
+        const std::string was = (*n)["extras"]["gt3r"].dump();
+        n->member("extras")->set("gt3r", json::Value::of_string(was));
+    });
+    bool refused = false;
+    try {
+        (void)glb_layers(text);
+    } catch (const FormatError& e) {
+        refused = std::string(e.what()).find("custom property") != std::string::npos;
+        std::printf("  %s\n", e.what());
+    }
+    CHECK(refused);
+}
+
+// What a 3D program can lose of a course .glb, on Trial Mountain: refused when it is lost, not a course without it.
+// And the forms of older files read as the new ones.
+TEST(course_glb_losses_refused_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    const Volume::Entry* e = nullptr;
+    for (const Volume::Entry& x : disc->volume().entries())
+        if (x.path.size() > 8 && x.path.compare(x.path.size() - 8, 8, "/trialmt") == 0 && x.path.rfind("courses/", 0) == 0) e = &x;
+    CHECK(e != nullptr);
+    if (!e) return;
+    const Bytes data = disc->volume().read(*e);
+    const Bytes glb = course::export_course_glb(data, "trialmt");
+    const std::array<Bytes, course::kSlotCount> want = course::course_sections_from_glb(glb);
+    auto refusal = [](const Bytes& file) -> std::string {
+        try {
+            (void)course::course_sections_from_glb(file);
+        } catch (const FormatError& x) {
+            return x.what();
+        }
+        return {};
+    };
+    auto node_named = [](json::Value& doc, const std::string& name) -> json::Value* {
+        for (size_t i = 0; i < doc["nodes"].size(); ++i)
+            if (doc["nodes"][i]["name"].string() == name) return doc.member("nodes")->item(i);
+        return nullptr;
+    };
+    // The scenery's root custom properties as text: refused, naming it.
+    std::string why = refusal(glb_with_json(glb, [&](json::Value& doc) {
+        json::Value* n = node_named(doc, "scenery");
+        n->member("extras")->set("gt3r", json::Value::of_string((*n)["extras"]["gt3r"].dump()));
+    }));
+    std::printf("  text: %s\n", why.c_str());
+    CHECK(why.find("node \"scenery\"") != std::string::npos);
+    // The scenery layer gone (its root no longer one): refused, for its visibility lists.
+    why = refusal(glb_with_json(glb, [&](json::Value& doc) { node_named(doc, "scenery")->member("extras")->member("gt3r")->erase("layer"); }));
+    std::printf("  no scenery: %s\n", why.c_str());
+    CHECK(why.find("no layer \"scenery\"") != std::string::npos);
+    // Every line of the layout gone (exported without loose edges): refused, naming the setting; one wall gone: an edit.
+    auto without_lines = [&](const std::function<bool(const std::string&)>& which) {
+        return glb_with_json(glb, [&](json::Value& doc) {
+            for (size_t i = 0; i < doc["nodes"].size(); ++i) {
+                json::Value* n = doc.member("nodes")->item(i);
+                if (!n->has("mesh") || !which((*n)["name"].string())) continue;
+                const json::Value& mesh = doc["meshes"][size_t((*n)["mesh"].integer())];
+                if (mesh["primitives"].size() && mesh["primitives"][0]["mode"].integer(4) == 1) n->erase("mesh");
+            }
+        });
+    };
+    why = refusal(without_lines([](const std::string&) { return true; }));
+    std::printf("  no lines: %s\n", why.c_str());
+    CHECK(why.find("Loose Edges") != std::string::npos);
+    CHECK(refusal(without_lines([](const std::string& n) { return n == "wall 0"; })).empty());
+    // Older files: the moving parts' program ops as [code, operands, skip], the frame buffer masks as numbers.
+    const Bytes old = glb_with_json(glb, [&](json::Value& doc) {
+        for (size_t i = 0; i < doc["nodes"].size(); ++i) {
+            json::Value* mv = doc.member("nodes")->item(i)->member("extras");
+            mv = mv ? mv->member("gt3r") : nullptr;
+            mv = mv ? mv->member("native") : nullptr;
+            mv = mv ? mv->member("moving") : nullptr;
+            if (!mv) continue;
+            for (size_t k = 0; k < (*mv)["nodes"].size(); ++k) {
+                json::Value* prog = mv->member("nodes")->item(k)->member("program");
+                for (size_t j = 0; j < prog->size(); ++j) {
+                    json::Value* op = prog->item(j);
+                    json::Value a;
+                    a.push((*op)["code"]), a.push((*op)["operands"]), a.push((*op)["skipTo"]);
+                    *op = a;
+                }
+            }
+        }
+        for (size_t i = 0; i < doc["materials"].size(); ++i) {
+            json::Value* x = doc.member("materials")->item(i)->member("extras");
+            x = x ? x->member("gt3r") : nullptr;
+            x = x ? x->member("native") : nullptr;
+            if (x && x->has("fbMask")) x->set("fbMask", json::Value::of_number(double(std::strtoul((*x)["fbMask"].string().c_str(), nullptr, 16))));
+        }
+    });
+    CHECK(old != glb);
+    CHECK(course::course_sections_from_glb(old) == want);
+}
 
 TEST(gltf_moving_parts_round_trip) {
     const gtm1::MovingParts mp = test_moving_parts();

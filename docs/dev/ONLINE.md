@@ -961,9 +961,10 @@ game datagram.
   previous window. A request with a missing or stale cookie gets only a
   16-byte Challenge (request type, cookie), and the game resends the request
   with it. The first request of a session costs one extra round trip, and so
-  does the first request after the cookie expires (30–60 s). Unregister and Release are not
-  checked: they create nothing and send nothing, and the session token authorizes them.
-  Neither is VersionQuery: it creates nothing, and its answer is smaller than it.
+  does the first request after the cookie expires (30–60 s). A Keepalive or Bind with the
+  previous window's cookie is served and also gets a Challenge with the current one, so a
+  host or player that keeps talking always holds a valid cookie. VersionQuery is not
+  checked: it creates nothing, and its answer is smaller than it.
 - **Slots** (below): Reserve (host: code, token, number of links) is answered
   with Reservation: granted, queued (position, estimated wait in seconds or
   unknown), released, or refused (with a fixed reason). The server also answers
@@ -1055,10 +1056,19 @@ The server is public, so it must not be usable to aim traffic at anyone, and
 no table may grow without bound.
 
 - **Return routability.** Every request that creates state or makes the server
-  send to someone else (Register, Keepalive, Lookup, Bind) needs a valid
+  send to someone else, or ends something, needs a valid
   cookie. A spoofed source gets one Challenge per request, never larger than
   the request. Both ends of a relay channel have therefore proved their
   address, so a channel cannot be pointed at a victim.
+- **The host's word.** Every player in a lobby knows its session token (their
+  relay channels are made with it). Keepalive, Reserve, Release, Unregister and
+  a repeated Register therefore count only from the host's own address. A host
+  whose address changed (its NAT mapping moved) is heard again once the old
+  address has been silent for 15 s (`host_move_ms`), within its new address's
+  session cap.
+- **Reported addresses.** The local addresses a game reports are passed on only
+  when they are numeric and private, or the address it sends from. The game
+  itself never looks up a name another player sent.
 - **Replies to unverified sources.** These are only Challenge, Error(Version)
   and VersionInfo, each no larger than the request (a VersionQuery shorter
   than 160 bytes gets nothing). Every other Error comes after the cookie check
@@ -1073,13 +1083,16 @@ no table may grow without bound.
   |---|---|---|
   | Control datagrams per source IP (IPv6: per /64; keyed-hash buckets, fixed memory) | 10/s, burst 40 | `--ip-rate`, `--ip-burst` |
   | Control datagrams, all sources (a CPU guard) | 20000/s | |
+  | Both again, separately, for datagrams without a valid cookie (forged sources cannot use up the real ones' share) | the same | |
   | Lookups of unknown codes per source IP | 10/min | `--misses-per-min` |
   | Lookups of unknown codes, all sources | 200/s | `--misses-per-s` |
   | Joins (Incoming to the host) per session | burst 10, then 1 per 2 s | |
-  | Pending joins (nonces): per session / total | 16 / 8192 | `--max-pending` |
+  | Pending joins (nonces): per session and source IP (more replace its own oldest) / per session / total | 8 / 32 / 8192 | `--max-pending` |
   | Sessions: total / per source IP | 4000 / 8 | `--max-sessions`, `--sessions-per-ip` |
   | Relay channels: total / per session | 20000 / 120 pairs + its joins | `--max-channels` |
   | Racing links (link slots) / lobbies waiting for them | 1200 / 100 | `--relay-links`, `--max-queue` |
+  | Racing links held or waited for by one source IP's lobbies | 120 | |
+  | Links a race over a minute old keeps | those with traffic in the last 10 s (the others return with their traffic) | |
   | Racing channel, per direction (a flood guard) | 3 Mbit/s | `--channel-mbit` |
   | Lobby channel, per direction / all lobby channels | 256 kbit/s / 20 Mbit/s | `--idle-channel-kbit`, `--idle-mbit` |
 
@@ -1121,7 +1134,8 @@ The game's version has one source: `project(GT3Revisited VERSION x.y.z)` in
 `CMakeLists.txt`. CMake writes it to `gt3r_version.h` (the window and app
 metadata, the main menu, Settings, the online checks, the macOS bundle).
 Android's `build.gradle` reads the same line: versionName `x.y.z`, versionCode
-x·10000 + y·100 + z. A local build may add `-DGT3R_VERSION_SUFFIX=-dev`.
+x·10000 + y·100 + z. A local build may add `-DGT3R_VERSION_SUFFIX=-dev`;
+a nightly's x.y.z comes from `GT3R_VERSION_NUMBER` ([RELEASE](RELEASE.md#nightly-builds)).
 
 **Comparison rules** (`net::GameVersion`, tested in `net_version_compare`):
 - Online play needs x.y.z ≥ the relay's **min_online**. The suffix does not

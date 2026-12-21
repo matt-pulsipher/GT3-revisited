@@ -7,6 +7,8 @@ modern platforms: **Windows, macOS, Linux, Android, iOS, Meta Quest and PC VR**.
 [Installing](#installing) · [FAQ](#faq) · [Modding](docs/MODDING.md) ·
 [Controllers](docs/INPUT.md) · [Discussions](../../discussions)
 
+[Join the official GT Revisited Discord](https://discord.gg/BaxPA5DRA7)
+
 You need a disc image (`.iso` or `.chd`) of your own copy of the game. Nothing
 from the game is included here. Cars, courses, menus, movies and music are
 loaded from your image at runtime and never extracted to disk.
@@ -75,6 +77,8 @@ PS2.
 - Extra views: bumper with no mirror, far chase, free look on the right stick,
   and the driver's view of any car in replays
 - mph or km/h on any disc
+- Suspend a race from the pause menu and finish it later, even after closing
+  the game
 - Skip songs from the pause menu, or with a button combo mid-race
 - Full detail on distant cars, and the showroom's detailed wheels in races
 - Replay effects (blur, heat haze, vignette) on or off
@@ -271,7 +275,7 @@ play needs a newer version ([Updates](#online)). A release package says how to s
 | `music_playlist.txt` | your songs' playlist (their order and check marks) |
 | `music_songs.txt` | your songs as the last scan found them, and how loud each is (so the next start has them at once) |
 | `screenshots/` | F12 screenshots |
-| `gt3r.log` | this session's log, for bug reports (Settings → Disc & saves → **Show the log**); after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
+| `gt3r.log` | this session's log, for bug reports (Settings → Disc & saves → **Show the log**); it starts with the version and what it was built from; after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
 | `gt3r.prev.log` | the session before this one's log (the one that crashed, once you start the game again) |
 | `vulkan_pipelines.cache` | the graphics driver's compiled shaders, so races start sooner (safe to delete; `cache/` under a launcher) |
 
@@ -306,12 +310,12 @@ are only there:
 | `[video] vsync` | `1` / `0` | wait for the display refresh |
 | `[video] limit_60fps` | `on` / `off` | on 120 Hz and faster displays, draw about 60 frames a second (every Nth refresh); on by default on phones and tablets, where Android is also asked for the display's 60 Hz mode (`off`: its fastest) |
 | `[video] show_fps` | `on` / `off` | the frame rate in a corner of the screen (default off) |
-| `[video] msaa` | `1` `2` `4` `8` | 3D anti-aliasing (clamped to the GPU); default 4, 2 on phones, tablets and the Quest (Android, iOS) |
+| `[video] msaa` | `auto` `1` `2` `4` `8` | 3D anti-aliasing (clamped to the GPU); default `auto`: the performance benchmark's choice, else 4, 2 on phones, tablets and the Quest (Android, iOS) |
 | `[video] anisotropy` | `1` `2` `4` `8` `16` | anisotropic texture filtering (`1` = off); default 4 |
 | `[video] texture_compression` | `on` / `off` | large textures (512 x 512 and up, without transparency: high-resolution mod cars, texture packs) take a quarter of the video memory, for a slight loss of quality; default `off`. Each GPU is tested before it is used, and stays uncompressed if it draws them wrong |
 | `[video] render_scale` | `auto`, `0.5`..`4.0` | 3D resolution vs. the screen; above `1.0` the 3D views render larger and are scaled down (supersampling), up to 16384 pixels a side |
 | `[video] dynamic_resolution` | `on` / `off` | lower the 3D resolution (to 50% at most) when the GPU can't keep up and raise it while it keeps up, up to `render_scale`; with `auto`, up to the screen's full resolution (at most 1440 lines), starting where the last race ended (kept in `dynamic_start`). Default on for phones and tablets |
-| `[video] car_detail` | `original` / `high` / `full` | the cars' models in races: `original` GT3's, distant cars switching to simpler models; `high` more cars keep their full detail while your device holds 60 fps; `full` every car in full detail at any distance. Default `full`, `high` for phones and tablets (an earlier `full_car_detail = on` reads as `full`, `off` as `original`) |
+| `[video] car_detail` | `auto` / `original` / `high` / `full` | the cars' models in races: `original` GT3's, distant cars switching to simpler models; `high` more cars keep their full detail while your device holds 60 fps; `full` every car in full detail at any distance. Default `full`, `high` for phones and tablets (an earlier `full_car_detail = on` reads as `full`, `off` as `original`) |
 | `[video] generate_mod_lods` | `on` / `off` | with `car_detail` at `original` or `high`: simpler far models made as a race loads for mod cars of more than 20,000 triangles that bring none of their own; default `off` |
 | `[video] showroom_wheels` | `on` / `off` | close cars in races get the car menus' detailed rims and tires; `off`: GT3's race wheels. Default on, off for phones and tablets |
 | `[video] car_reflection_method` | `auto` / `pixel` / `triangle` | how strongly each spot of a car's paint and glass reflects: `pixel` spot by spot as GT3 weighs it (a little more GPU time; needs Vulkan or Metal, else drawn as `triangle`), `triangle` estimated over each triangle as the car loads. `auto`: `pixel` on computers, `triangle` on phones and tablets. Cars take it as they load; changing to `pixel` from a start without it takes effect at the next start |
@@ -612,9 +616,10 @@ read [CONTRIBUTING](CONTRIBUTING.md) before sending changes.
 ```text
 gt3r [disc.iso] [--hub] [--host | --join <code>] [--screen <id>] [--browse <vol path>] [--shot <out.png>]
      [--visible] [--headless] [--pace <n>|display|off]
-     [--msaa <n>] [--render-scale <s>] [--no-gpu] [--gles] [--gles-driver] [--help]
+     [--msaa <n>] [--render-scale <s>] [--no-gpu] [--gles] [--gles-driver] [--version] [--help]
 ```
 
+- `--version` prints the version and what it was built from ([PLATFORMS](docs/dev/PLATFORMS.md#build-information)).
 - `--help` lists the options, every screen id and the testing variables (`GT3R_*`).
 - `--hub` starts in Developer options (or set `start = hub` under `[app]`).
 - `--host` starts in Online battle with a session created, and prints its code

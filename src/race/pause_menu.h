@@ -10,7 +10,8 @@
 //   Retry  (pause3, time trials, licence tests, machine tests): CONTINUE, EXIT, RETRY
 //   Replay (pause2): CONTINUE, EXIT, REPLAY OPTIONS
 // EXIT in a race asks "Exit race?" with OK / CANCEL (CANCEL focused); the replay's
-// EXIT leaves at once. Left / Right (auto-repeat 30 / 3 frames) move the cursor and
+// EXIT leaves at once. Ours: a race that can be suspended has SUSPEND & EXIT (its button made from the disc's
+// OK button), EXIT and CANCEL there, each saying what it does, in a wider window. Left / Right (auto-repeat 30 / 3 frames) move the cursor and
 // clamp at the ends (a disabled button cannot be reached from the left); Circle /
 // Cross choose; Triangle / Square = CONTINUE in the button row, CANCEL in the
 // question. SE "cursor" on a move, "ok" on a choice, "cancel" on Triangle / Square.
@@ -41,7 +42,7 @@ namespace gt3r::race {
 class PauseMenu {
 public:
     enum class Kind : u8 { Race, Retry, Replay };
-    enum class Result : u8 { None, Continue, Exit, Retry, ReplayOptions };
+    enum class Result : u8 { None, Continue, Exit, Retry, ReplayOptions, Suspend };
 
     bool load(const Vfs& vfs, SDL_Renderer* r, text::GameFonts& fonts, const std::string& lang = "US");
     bool loaded(Kind k) const { return scenes_[int(k)].has_value(); }
@@ -51,6 +52,8 @@ public:
     // RETRY greyed out and unselectable (presentation §E3: a run that set a record, until
     // the next run starts).
     void set_retry_enabled(bool on) { retry_enabled_ = on; }
+    // "Exit race?" offers SUSPEND & EXIT too (ours), for this opening of the window.
+    void set_suspend_offered(bool on) { suspend_offered_ = on; }
     bool retry_enabled() const { return retry_enabled_; }
 
     // One 60 Hz frame with the logical menu keys held (menu::flow::MenuKeys bits).
@@ -75,10 +78,12 @@ public:
 private:
     struct Button {
         std::string name; // "continue", "exit", ...
-        int id = 0;       // the original's button ids: 3 continue, 1 exit (ask) / cancel / replay options, 4 exit / ok, 5 retry
+        int id = 0;       // the original's button ids: 3 continue, 1 exit (ask) / cancel / replay options, 4 exit / ok, 5 retry; ours: 6 suspend
         bool enabled = true;
     };
     std::vector<Button> row() const;
+    bool asks_suspend() const { return confirm_ && suspend_offered_; }
+    std::optional<SDL_FRect> button_box(int i) const; // menu units, x / y bottom left
     int button_at(float x, float y) const; // -1 = none (a disabled one counts as none)
     Result choose();                       // the cursor's button, as Circle / Cross
 
@@ -86,7 +91,7 @@ private:
     std::unique_ptr<menu::MenuRenderer> renderer_;
     Kind kind_ = Kind::Race;
     bool confirm_ = false;
-    bool retry_enabled_ = true;
+    bool retry_enabled_ = true, suspend_offered_ = false;
     int cursor_ = 0;
     float blink_ = 1.0f;
     u16 ignore_ = 0xFFFF, held_ = 0;

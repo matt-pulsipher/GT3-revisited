@@ -1,3 +1,93 @@
+# GT3 Revisited 0.9.7
+
+GT3 Revisited 0.9.7 adds replay scrubbing, optional modern lighting with ray tracing, a benchmark that picks the graphics settings for your device, and packages for the Steam Frame and other arm64 Linux devices. Races also draw faster, most of all on phones and tablets.
+
+As always, you need a disc image (`.iso` or `.chd`) made from your own copy of *Gran Turismo 3 A-Spec*, or of a *Gran Turismo Concept* release for Concept support.
+
+## New
+
+- Replays: pause, step and jump through any replay (#737, thanks @aozerbe; #751):
+  - Square pauses with a timeline; L2 / R2 step a frame, L1 / R1 jump 10 s back or 5 s on
+  - Triangle changes the speed: 1x, 2x, 4x, 1/4x, 1/2x
+  - Drag along the timeline with a mouse, a finger or the VR pointer
+  - R3 while paused opens Photo mode on that frame
+- Lighting & shading (Settings → Display, Original by default; needs Vulkan or Metal and fast graphics hardware) (#724, thanks @keylimesoda; #739, #763):
+  - HDR & bloom: a wider range of brightness, with bright lights and the sky glowing softly
+  - Full: also shaded paint and road, headlamps and street lamps that light what is around them, soft car shadows and motion blur
+  - For the single-player view; split screen, VR, photos and video exports keep the original look
+- Ray tracing (Settings → Display, off by default; needs Lighting & shading at Full) (#746, thanks @keylimesoda):
+  - Shadows only: sun and headlight shadows
+  - Standard: also reflections on car paint, glass and wet roads
+  - Full: sharper shadows and reflections, and light bounced from the surroundings
+- Tire spray & dust: Volumetric spray, dust and snow that swirl in the cars' wake (Settings → Display, Original by default) (#724, thanks @keylimesoda; #739)
+- Performance benchmark (Settings → Display; not on iOS): runs a short race and sets the Automatic graphics settings for 60 fps on your device; settings you changed yourself are kept (#759)
+- Car reflection method (Settings → Display): per pixel, as GT3 weighs it, or per triangle, which is lighter; Automatic picks per pixel on computers and per triangle on phones and tablets (#749)
+- Scenery draw order (Settings → Display): grouped for speed, or the game's own order; Automatic groups on phones and tablets (#759)
+- Linux: `gt3r-linux-arm64-vr.AppImage` for the Steam Frame and other arm64 devices, in VR or on a screen (#725), and `gt3r-x86_64.AppImage` beside the x86_64 archive (#755)
+- The game's own file browser for discs, saves, mods and music, in VR and where the system's file window can't open (#725)
+- PC VR: the computer's window is centered where your head looks (Settings → VR → Window view centered) (#742, from an idea and code by @NMabel)
+- Video export (#754):
+  - The video's length matches its sound, and 8 samples is a new choice
+  - Depth of field blurs as much as the replay does
+  - A name already taken gets `-2`, `-3`; a tap on the progress panel stops the export
+- Photos and video exports blend motion blur and depth of field in linear light, so highlights stay bright (#744, thanks @gtpdz)
+
+## Faster
+
+- Races and menus take less GPU and driver time, most of all on phones, tablets and integrated graphics (#743, #750, thanks @keylimesoda)
+- Android: a PCSX2 texture pack in a picked folder is listed much faster at start-up (#726, reported by @thefirefox12537)
+
+## Mods
+
+- Mod events (#727, from ideas by @MrGarapablo):
+  - `time_limit`: races that run for a set time, up to 255 minutes
+  - `tires = dirt`: only cars with dirt tires enter, on any course
+  - Both are in the Event creator
+  - Event files made for GT4 Revisited load; limits GT3 doesn't have are left out
+- The Mods screen lists each mod's events and races, with a warning for anything left out of them (#727)
+- Mod cars with a tuner as their `maker` (NISMO, Spoon, MUGEN, Mine's, Tom's) carry the tuner's name and are sold at its maker's dealer (#728, #734, suggested by @MrGarapablo)
+- Mod cars with an unknown `maker` are sold at their donor's dealer, with a warning on the Mods screen (#728)
+- How-tos: [Modding guide](https://github.com/matt-pulsipher/GT3-revisited/blob/master/docs/MODDING.md) (Adding events, Adding cars) and [Input guide](https://github.com/matt-pulsipher/GT3-revisited/blob/master/docs/INPUT.md) (replay controls)
+
+## Fixes
+
+- Lamp glows and the sun's glare fade smoothly behind posts, trees and buildings; cars hide the sun, and light passes through fences and leaves (#731, thanks @gtpdz; #736)
+- Distant textures that share one picture, such as guardrails, no longer show seams or flipped edges (#733, thanks @keylimesoda)
+- No more light and dark sawtooth bands on some cars' glass with per-triangle reflections (#732, thanks @keylimesoda)
+- Movies: no more combing in the Tokyo-Geneva ending and parts of the Concept openings (#752)
+- Screens close in a safe order when the game ends or the disc changes (#770)
+- Crash logs list the last screens, menu pages and races, and the render scale (#738, thanks @aozerbe; #745)
+
+## Online
+
+0.9.7 plays online with 0.9.0 to 0.9.6. Players join hosts on their own version line (0.9.x with 0.9.x).
+
+- A lobby whose host drops off the relay for a while comes back under the same code (#767, thanks @sxdot)
+- Long-lived lobbies no longer fill up with the relay channels of players who left (#768, thanks @sxdot)
+
+## For developers
+
+- `--benchmark <replay>` measures a replay frame by frame and writes the result as JSON; `GT3R_PROFILE=1` logs where each frame's time went (#748, thanks @aozerbe)
+- Tests run in parallel (`gt3r_tests -j auto`), and CI builds are cached (#723)
+- Nightly builds always take the newest commit on `master` (#765); scripted runs on macOS no longer hang after a killed run (#756)
+- Engine work that [GT4 Revisited](https://github.com/matt-pulsipher/GT4-revisited) uses: off-screen particles (#729), models uploaded in steps (#740) and smoother cut-out edges (#753), all thanks to @gtpdz; smoke blending (#735); the optional lighting in VR (#769)
+
+## Thanks
+
+Code in this release: @aozerbe, @gtpdz, @keylimesoda, @NMabel and @sxdot. Ideas and reports: @MrGarapablo and @thefirefox12537. Thank you also to everyone who tested the nightly builds and reported problems.
+
+## Downloads
+
+| Platform | File |
+|---|---|
+| Windows (x64) | `gt3r-windows-x64.zip` |
+| Windows PC VR (Quest Link, SteamVR) | `gt3r-windows-x64-vr.zip` |
+| macOS (Apple Silicon, macOS 12+) | `gt3r-macos-arm64.zip` |
+| Linux (x86_64, Vulkan or OpenGL ES) | `gt3r-x86_64.AppImage` or `gt3r-linux-x86_64.tar.gz` |
+| Steam Frame and other arm64 Linux | `gt3r-linux-arm64-vr.AppImage` |
+| Android (7.0+) | `gt3r-android.apk` |
+| Meta Quest | `gt3r-quest.apk` |
+
 # GT3 Revisited 0.9.6
 
 GT3 Revisited 0.9.6 adds H-pattern shifters and a clutch pedal, point-to-point races in mod events, automatic car detail, join links for online battles, and much lighter high-detail mod cars.

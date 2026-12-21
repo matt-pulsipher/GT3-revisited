@@ -51,7 +51,7 @@ public:
     // The final passes have begun: the game runs its dynamic resolution.
     bool as_game() const { return phase_ == Phase::Settle || phase_ == Phase::Pass; }
     bool done() const { return phase_ == Phase::Done; }
-    // The player stopped the test before its end: the file says it failed and names no values (none is unsafe).
+    // The player stopped the test before its end: the file says so and names no values (none is unsafe).
     void stop();
     const Search& search() const { return search_; }
     const Result& result() const { return result_; }
@@ -140,7 +140,7 @@ private:
 // the step it was on marked unsafe, and starts again from there, up to kMaxRestarts times.
 class Launcher {
 public:
-    enum class State { Idle, Running, Done, Failed };
+    enum class State { Idle, Running, Done, Failed, Stopped }; // Stopped: by the player, in the copy
     // `args`: the copy's arguments (the disc and the game's own); --device-test <file> is added.
     void start(std::vector<std::string> args, std::string file);
     State poll(); // each frame

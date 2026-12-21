@@ -27,6 +27,10 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
         gt3r::print_launch_help();
         return SDL_APP_SUCCESS;
     }
+    if (gt3r::wants_version(argc, argv)) {
+        gt3r::print_version();
+        return SDL_APP_SUCCESS;
+    }
     if (std::optional<bool> opens = gt3r::run_gles_probe(argc, argv)) // a copy trying OpenGL ES: no window
         return *opens ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     // A join link (net/join_link.h) when a copy is already running: that copy opens it, and this one ends here.

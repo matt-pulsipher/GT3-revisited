@@ -1,6 +1,7 @@
 #include "app/launch_help.h"
 
 #include "app/screen_registry.h"
+#include "base/build_info.h"
 #include "gt3r_version.h"
 
 #include <algorithm>
@@ -46,6 +47,7 @@ const char kOptions[] = R"(Usage: gt3r [disc.iso|disc.chd] [options]
   --gles-driver          Windows: --gles with the driver's, not ANGLE ([video] gpu = gles_driver)
   --no-vr                VR builds: the window, not the headset ([vr] enabled = off)
   --env NAME=value       set one of the variables below
+  --version              the version and what it was built from
   -h, --help             this text
 
 Android and iOS: one argument per line in args.txt in the user data folder.
@@ -61,7 +63,8 @@ Testing variables (in the environment, or --env NAME=value):
   GT3R_POINTER_SCRIPT=<steps>  mouse and touch in 640x360 UI units, steps split by ';':
                                wait:<frames> move:<x> <y> click:<x> <y> rclick:<x> <y>
                                drag:<x0> <y0> <x1> <y1> wheel:<n> <x> <y> tap:<x> <y>
-                               pinch:<x> <y> <from> <to>
+                               pinch:<x> <y> <from> <to> keydown:<key> keyup:<key>
+                               blur focus background foreground
   GT3R_FILE_DIALOG=<path>      answer file dialogs with this path ("-": cancel)
   GT3R_UPDATE_CHECK=1          scripted runs check for updates too (otherwise the cached answer)
   GT3R_VISIBLE=1               scripted runs show the window (--visible)
@@ -143,6 +146,16 @@ void print_screens(bool player) {
     for (const ScreenEntry* e : list) std::printf("  %-12s %s%s\n", e->id, e->help, e->needs_disc ? "" : " *");
 }
 
+// Windows: a GUI program has no console of its own: write to the one it was started from, if any.
+void to_console() {
+#ifdef _WIN32
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE* f = nullptr;
+        freopen_s(&f, "CONOUT$", "w", stdout);
+    }
+#endif
+}
+
 } // namespace
 
 bool wants_launch_help(int argc, char** argv) {
@@ -151,14 +164,20 @@ bool wants_launch_help(int argc, char** argv) {
     return false;
 }
 
+bool wants_version(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--version") == 0) return true;
+    return false;
+}
+
+void print_version() {
+    to_console();
+    std::fputs(build_info_text().c_str(), stdout);
+    std::fflush(stdout);
+}
+
 void print_launch_help() {
-#ifdef _WIN32
-    // A GUI program has no console of its own: write to the one it was started from, if any.
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        FILE* f = nullptr;
-        freopen_s(&f, "CONOUT$", "w", stdout);
-    }
-#endif
+    to_console();
     std::printf("GT3 Revisited %s\n\n", GT3R_VERSION);
     std::fputs(kOptions, stdout);
     std::printf("\nScreens (--screen <id>; * needs no disc):\n On the home menu\n");

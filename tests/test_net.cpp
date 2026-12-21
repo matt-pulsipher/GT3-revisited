@@ -2458,6 +2458,191 @@ TEST(net_relay_restored_session_races) {
     CHECK(srv.links_of(c.code) == 1);
 }
 
+// --- players and strangers who would take over, block or use up what is not theirs ---
+
+namespace {
+SlotHost slot_host_at(net::RelayServer& srv, const std::string& address) {
+    SlotHost h(srv);
+    net::resolve(address, 0, h.addr);
+    return h;
+}
+bool slot_join(SlotHost& p, const std::string& code, double now, const std::vector<std::string>& eps = {}) {
+    p.send(net::Rv::Lookup, now, [&](net::Writer& w) {
+        w.str(code);
+        w.u16_(net::kProtocolVersion);
+        net::put_endpoints(w, eps);
+    });
+    return p.reply(net::Rv::HostInfo);
+}
+} // namespace
+
+TEST(net_relay_only_the_host_speaks_for_a_session) {
+    // Every player in a lobby knows its token (their relay channels are made with it): from another address it neither
+    // takes the host's place nor closes the lobby, nor takes or frees its slots.
+    net::RelayServer srv;
+    use_mailboxes(srv);
+    double t = 1e6;
+    SlotHost host = slot_host_at(srv, "10.1.0.1:5"), guest = slot_host_at(srv, "10.2.0.1:5"), joiner = slot_host_at(srv, "10.3.0.1:5");
+    CHECK(host.reg(77, t));
+    guest.code = host.code, guest.token = host.token;
+    guest.keepalive(t);
+    CHECK(!guest.reg(77, t) || guest.code.empty()); // Register with the token: no answer
+    guest.code = host.code;
+    CHECK(slot_join(joiner, host.code, t) && host.reply(net::Rv::Incoming) && !guest.reply(net::Rv::Incoming));
+    CHECK(host.reserve(2, t) && host.state == net::RvSlot::Granted);
+    guest.release(t);
+    CHECK(!guest.reserve(1, t) && srv.links_of(host.code) == 2);
+    guest.send(net::Rv::Unregister, t, [&](net::Writer& w) { w.str(guest.code), net::put_u64(w, guest.token); });
+    CHECK(srv.stats().sessions == 1);
+    // Unregister and Release need the cookie too: the host's address alone can be forged.
+    net::Writer forged = net::rv_request(net::Rv::Unregister, 0);
+    forged.str(host.code), net::put_u64(forged, host.token), net::rv_pad(forged);
+    srv.receive(host.addr, forged.data, t);
+    CHECK(srv.stats().sessions == 1);
+    // The host's own address changed (its NAT mapping moved): heard again once the old one has been silent.
+    SlotHost moved = slot_host_at(srv, "10.1.0.9:6");
+    moved.code = host.code, moved.token = host.token;
+    for (int i = 0; i < 4; ++i) moved.keepalive(t += 5000);
+    SlotHost late = slot_host_at(srv, "10.4.0.1:5");
+    CHECK(slot_join(late, host.code, t) && moved.reply(net::Rv::Incoming));
+}
+
+TEST(net_relay_session_cap_follows_moves) {
+    // Moving sessions to another address does not get it past its own cap.
+    net::RelayServer srv;
+    use_mailboxes(srv);
+    double t = 1e6;
+    u64 token = 1;
+    std::vector<SlotHost> made;
+    for (int round = 0; round < 4; ++round) {
+        for (int i = 0; i < 8; ++i) {
+            SlotHost h = slot_host_at(srv, "10.1.0.1:" + std::to_string(100 + i));
+            if (h.reg(token++, t += 500)) made.push_back(h);
+        }
+        t += 20000;
+        for (SlotHost& h : made) {
+            net::resolve("10.2.0.1:7", 0, h.addr);
+            h.keepalive(t += 200);
+        }
+    }
+    CHECK(srv.stats().sessions <= 16);
+}
+
+TEST(net_relay_slots_not_hoarded) {
+    net::RelayServer srv;
+    use_mailboxes(srv);
+    double t = 1e6;
+    // One address's lobbies hold a full lobby's slots at most, together.
+    SlotHost a = slot_host_at(srv, "10.1.0.1:1"), b = slot_host_at(srv, "10.1.0.1:2"), real = slot_host_at(srv, "10.2.0.1:1");
+    CHECK(a.reg(1, t) && b.reg(2, t) && real.reg(3, t));
+    CHECK(a.reserve(net::kMaxLinks, t) && a.state == net::RvSlot::Granted);
+    CHECK(b.reserve(1, t) && b.state == net::RvSlot::Refused);
+    CHECK(real.reserve(1, t) && real.state == net::RvSlot::Granted);
+    // A race keeps the slots its channels use. The others go back after a minute, and return when they carry traffic.
+    SlotHost peer = slot_host_at(srv, "10.1.0.1:3");
+    auto channel = [&](u8 x, u8 y) {
+        const u64 key = net::pair_key(a.token, x, y);
+        for (SlotHost* end : {&a, &peer})
+            end->send(net::Rv::Bind, t, [&](net::Writer& w) { fill_bind(w, key, a.code, a.token, x, y); });
+        net::Writer d;
+        d.bytes(ByteSpan(reinterpret_cast<const u8*>(net::kRelayMagic), 4));
+        net::put_u64(d, key);
+        d.bytes(ByteSpan(reinterpret_cast<const u8*>("GT3N"), 4));
+        return d.data;
+    };
+    const Bytes first = channel(0, 1);
+    for (int s = 0; s < 70; ++s) {
+        t += 1000;
+        srv.receive(peer.addr, first, t);
+        if (s % 5 == 0) a.keepalive(t);
+        srv.tick(t);
+    }
+    CHECK(srv.links_of(a.code) == 1);
+    const Bytes second = channel(0, 2);
+    srv.receive(peer.addr, second, t);
+    CHECK(srv.links_of(a.code) == 2 && srv.stats().links_used == 2); // (the real lobby's went idle)
+    a.release(t);
+    CHECK(srv.stats().links_used == 0);
+}
+
+TEST(net_relay_forged_floods_spare_real_hosts) {
+    // Datagrams with forged sources have no valid cookie: neither many sources nor the host's own address, forged, use up
+    // what real hosts' requests need.
+    for (bool own_address : {false, true}) {
+        net::RelayServer srv;
+        use_mailboxes(srv);
+        double t = 1e6;
+        SlotHost host = slot_host_at(srv, "10.1.0.1:5");
+        CHECK(host.reg(5, t));
+        u64 cookie = srv.cookie_for(host.addr, t); // the real one's: only what the server sends it
+        const Bytes junk{'G', 'T', '3', 'S', 3, 0, 3};
+        net::Address forged;
+        net::resolve("10.1.0.1:999", 0, forged);
+        for (int ms = 1; ms <= 120000; ++ms) {
+            const double now = t + ms;
+            for (int i = 0; i < (own_address ? (ms % 10 == 0) : 25); ++i) {
+                if (!own_address) {
+                    const u32 ip = u32(ms * 25 + i) * 2654435761u;
+                    std::memcpy(forged.storage + 4, &ip, 4);
+                }
+                srv.receive(forged, junk, now);
+            }
+            if (ms % 5000 == 0) { // a keepalive as the game sends it
+                net::Writer w = net::rv_request(net::Rv::Keepalive, cookie);
+                w.str(host.code), net::put_u64(w, host.token), net::rv_pad(w);
+                g_mail.clear();
+                srv.receive(host.addr, w.data, now);
+                if (Bytes c; host.reply(net::Rv::Challenge, &c)) {
+                    net::Reader r(c);
+                    r.bytes(net::kRvHeader + 1);
+                    cookie = net::get_u64(r);
+                }
+            }
+            if (ms % 1000 == 0) srv.tick(now);
+        }
+        CHECK(srv.stats().sessions == 1 && srv.stats().limited > 1000);
+    }
+}
+
+TEST(net_relay_one_address_cannot_block_joins) {
+    net::RelayServer srv;
+    use_mailboxes(srv);
+    double t = 1e6;
+    SlotHost host = slot_host_at(srv, "10.1.0.1:5"), p = slot_host_at(srv, "10.2.0.1:5"), q = slot_host_at(srv, "10.3.0.1:5");
+    CHECK(host.reg(5, t));
+    // A player who keeps trying is let in each time; only its own oldest tries go.
+    for (int i = 0; i < 40; ++i) CHECK(slot_join(p, host.code, t += 5000));
+    CHECK(srv.stats().pending == 8);
+    // Trying as fast as it can, it still leaves joins for the others.
+    for (int i = 0; i < 600; ++i) slot_join(p, host.code, t += 100);
+    CHECK(srv.stats().pending == 8);
+    for (int round = 0; round < 4; ++round) {
+        CHECK(slot_join(q, host.code, t));
+        for (int i = 0; i < 25; ++i) slot_join(p, host.code, t += 100);
+    }
+}
+
+TEST(net_relay_passes_on_local_addresses_only) {
+    // What a joining player's game reports as its own addresses reaches the host's game: numbers on a local network only.
+    net::RelayServer srv;
+    use_mailboxes(srv);
+    double t = 1e6;
+    SlotHost host = slot_host_at(srv, "10.1.0.1:5"), p = slot_host_at(srv, "8.8.4.4:5");
+    CHECK(host.reg(5, t));
+    CHECK(slot_join(p, host.code, t, {"192.168.1.4:47630", "example.org:80", "9.9.9.9:53", "8.8.4.4:47630"}));
+    Bytes b;
+    CHECK(host.reply(net::Rv::Incoming, &b));
+    net::Rv type;
+    net::Reader r(b);
+    CHECK(net::rv_parse(b, type, r));
+    net::get_u64(r);
+    const std::vector<std::string> want{"8.8.4.4:5", "192.168.1.4:47630", "8.8.4.4:47630"};
+    CHECK(net::get_endpoints(r) == want);
+    net::Address a;
+    CHECK(!net::parse_address("localhost:5", 1, a) && !net::parse_address("example.org", 1, a));
+    CHECK(net::parse_address("1.2.3.4", 7, a) && a.to_string() == "1.2.3.4:7" && net::parse_address("[::1]:5", 1, a));
+}
+
 TEST(net_relay_queue_order_and_skip) {
     // FIFO, but a smaller lobby may start ahead of the head when the head still starts within
     // a minute (estimated from the running races' expected ends).
@@ -2465,7 +2650,7 @@ TEST(net_relay_queue_order_and_skip) {
     net::RelayServer::Limits lim;
     lim.relay_links = 10;
     lim.race_estimate_ms = 240000;
-    lim.reservation_idle_ms = 1e9; // no channels in this test
+    lim.reservation_idle_ms = lim.slot_trim_ms = 1e9; // no channels in this test
     srv.set_limits(lim);
     use_mailboxes(srv); // never opened: driven by receive / tick with the test clock `t`
     double t0 = 1e6, t = t0;

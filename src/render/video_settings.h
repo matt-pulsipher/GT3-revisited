@@ -47,6 +47,7 @@ struct VideoSettings {
     bool gpu_debug = false;
     std::string lighting_shading;
     std::string tire_spray;
+    std::string weather_effects;
 };
 
 VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile);
@@ -54,8 +55,10 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile);
 // [video] limit_60fps: on by default on phones and tablets (the game runs at 60 Hz).
 bool limit_60fps_setting(const IniDocument& config, bool mobile);
 
-// [video] car_detail as the game reads it: the value, else the earlier key full_car_detail (on: full, off: original), else
-// default_car_detail.
+// [video] msaa as the game reads it: 1 | 2 | 4 | 8; auto, or missing: platform::default_msaa (App::msaa has the benchmark's).
+int msaa_setting(const IniDocument& config, bool mobile);
+// [video] car_detail as the game reads it: the value (auto: default_car_detail), else the earlier key full_car_detail
+// (on: full, off: original), else default_car_detail.
 CarDetail car_detail_setting(const IniDocument& config, bool mobile);
 // [video] car_reflection_method = auto | pixel | triangle (default auto; an unknown word: auto): how the cars' reflections
 // are weighted (render/car_reflections.h).
@@ -67,6 +70,13 @@ ScenerySort scenery_sort_setting(const IniDocument& config);
 const char* scenery_sort_word(ScenerySort s);
 // The setting as the renderer takes it on this kind of device.
 bool scenery_sort_on(ScenerySort s, bool mobile);
+// [video] weather_effects = auto | full | reduced | off (default auto; an unknown word: auto): how much of a course's
+// weather (race/weather.h) is drawn and played. Automatic: full on computers, reduced on phones and tablets.
+enum class WeatherEffects { Automatic, Full, Reduced, Off };
+WeatherEffects weather_effects_setting(const IniDocument& config);
+const char* weather_effects_word(WeatherEffects w);
+// The level the race uses on this kind of device: Full, Reduced or Off.
+WeatherEffects weather_effects_level(WeatherEffects w, bool mobile);
 // [video] texture_compression = on | off (default off): GPU block-compress large (>= 512x512) model textures.
 bool texture_compression_setting(const IniDocument& config);
 // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.

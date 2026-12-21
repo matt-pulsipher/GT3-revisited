@@ -29,6 +29,8 @@ public:
     void set(std::string_view section, std::string_view key, std::string_view value);
     // Drops every `key` line of `section` (nothing when there is none).
     void remove(std::string_view section, std::string_view key);
+    // Cuts the comment after each value ("wet  ; or dry": a ; or # after a space), which parse() keeps as part of it.
+    void drop_value_comments();
 
     std::vector<Section>& sections() { return sections_; }
     const std::vector<Section>& sections() const { return sections_; }

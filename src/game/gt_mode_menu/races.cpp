@@ -302,3 +302,13 @@ std::optional<GameRequest> attract_demo() {
 }
 
 } // namespace gt3r::game::gt_menu
+
+namespace gt3r::game {
+
+void restore_suspended_race_request(const menu::flow::GameRequest& r) {
+    gt_menu::MenuState& ms = gt_menu::menu_state();
+    ms.last_request = r;
+    if (r.mode == "go_free_run") ms.free_run_course = r.course;
+}
+
+} // namespace gt3r::game

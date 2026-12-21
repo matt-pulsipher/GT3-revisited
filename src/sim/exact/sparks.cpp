@@ -444,4 +444,32 @@ void Sparks::update(F dt, Vu0Random& rng) {
     }
 }
 
+namespace {
+static_assert(Sparks::kPool == 128, "spark persistent state pool size");
+}
+
+SparksPersistentState capture_sparks_state(const Sparks& s) {
+    SparksPersistentState out;
+    out.pool = s.pool_;
+    out.active = s.active_;
+    out.free = s.free_;
+    out.serial = s.serial_;
+    out.leaves_on = s.leaves_on_;
+    out.leaf = s.leaf_;
+    out.leaves = s.leaves_;
+    out.leaf_serial = s.leaf_serial_;
+    return out;
+}
+
+void install_sparks_state(Sparks& s, const SparksPersistentState& state) {
+    s.pool_ = state.pool;
+    s.active_ = state.active;
+    s.free_ = state.free;
+    s.serial_ = state.serial;
+    s.leaves_on_ = state.leaves_on;
+    s.leaf_ = state.leaf;
+    s.leaves_ = state.leaves;
+    s.leaf_serial_ = state.leaf_serial;
+}
+
 } // namespace gt3r::sim::exact

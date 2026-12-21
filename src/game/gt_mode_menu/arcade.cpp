@@ -55,6 +55,10 @@ std::string arcade_entry_car(const std::string& entry) {
     return gt.db().car(entry) ? entry : std::string();
 }
 
+void save_arcade_records() {
+    if (GtModeSession* s = S(); s && saving_enabled()) s->save();
+}
+
 int add_time_trial_record(const std::string& code, double seconds) {
     GtModeSession* s = S();
     const int i = GtMode::time_trial_index(code);

@@ -6,6 +6,8 @@
 #include "base/file.h"
 #include "vfs/mod_archive.h"
 
+#include <chrono>
+#include <thread>
 #include <zlib.h>
 
 #include <filesystem>
@@ -313,6 +315,17 @@ TEST(mod_archive_names_not_in_utf8) {
     CHECK(safe_archive_path("a/\xF0\x9F\x8F\x8E.png"));
 }
 
+namespace {
+// Waits for the removed mods' thread to finish (their folder goes last).
+bool removed_mods_deleted(const Scratch& s) {
+    for (int i = 0; i < 2000; ++i) {
+        if (!fs::exists(removed_mods_dir(s.mods()))) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+} // namespace
+
 TEST(mod_archive_remove) {
     Scratch s;
     fs::create_directories(s.root / "mods" / "gone" / "files");
@@ -322,6 +335,30 @@ TEST(mod_archive_remove) {
     CHECK(!remove_mod_folder(s.mods(), ".."));
     CHECK(!remove_mod_folder(s.mods(), "a/b"));
     CHECK(fs::exists(s.root / "mods"));
+    CHECK(removed_mods_deleted(s));
+}
+
+TEST(mod_archive_remove_the_same_name_twice) {
+    Scratch s;
+    for (int i = 0; i < 2; ++i) {
+        fs::create_directories(s.root / "mods" / "pack");
+        write_host_file(str(s.root / "mods" / "pack" / "a.bin"), Bytes{1});
+        CHECK(remove_mod_folder(s.mods(), "pack"));
+        CHECK(!s.exists("pack"));
+    }
+    CHECK(removed_mods_deleted(s));
+}
+
+TEST(mod_archive_removed_mods_left_by_a_closed_game) {
+    Scratch s;
+    delete_removed_mods(s.mods()); // (none: nothing to do)
+    const fs::path left = fs::path(removed_mods_dir(s.mods())) / "pack-0" / "files";
+    fs::create_directories(left);
+    write_host_file(str(left / "a.bin"), Bytes{1});
+    fs::create_directories(s.root / "mods" / "kept");
+    delete_removed_mods(s.mods());
+    CHECK(removed_mods_deleted(s));
+    CHECK(s.exists("kept"));
 }
 
 TEST(mod_archive_pcsx2_replacements_without_manifest) {

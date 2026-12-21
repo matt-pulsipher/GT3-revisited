@@ -136,7 +136,7 @@ std::string Updates::status_text() const {
     return "Up to date";
 }
 
-static bool open_url(const std::string& url) {
+bool open_web_page(const std::string& url) {
     if (url.empty()) return false;
     if (platform::windowless()) { // a scripted run opens no browser
         LOG_INFO("Windowless run: not opening %s", url.c_str());
@@ -150,9 +150,9 @@ static bool open_url(const std::string& url) {
     return true;
 }
 
-bool Updates::open_download() const { return open_url(links().download); }
+bool Updates::open_download() const { return open_web_page(links().download); }
 
-bool Updates::open_notes() const { return open_url(links().notes); }
+bool Updates::open_notes() const { return open_web_page(links().notes); }
 
 void Updates::note_required(App& app, const net::UpdateRequired& u) {
     // The relay's own word: our version is below its min_online (it does not say which).

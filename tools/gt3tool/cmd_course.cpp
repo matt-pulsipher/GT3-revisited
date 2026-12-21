@@ -7,6 +7,7 @@
 //   course-import <course.glb> <out> [textures=D]  a course .glb (course-obj glb) back to a course file, warning of
 //                                                  what passes the PS2's limits; pictures bigger than their textures
 //                                                  to D (default: textures/ beside <out>)
+//   course-recipe <recipe.ini> <out>               a mod course's recipe (courses/<label>.ini) built into a course file
 //
 // Options: top | persp (shot view), road, lines, sky, scenery2, reflections, noscenery, courseline, size=N, glb.
 
@@ -15,6 +16,9 @@
 #include "formats/course/course_limits.h"
 #include "formats/course/course_glb.h"
 #include "formats/course/course_native.h"
+#include "formats/course/course_recipe.h"
+#include "vfs/vfs.h"
+#include "formats/course/road_glb.h"
 #include "formats/model/gltf.h"
 #include "formats/model/gtm1_writer.h"
 #include "formats/texture_pack.h"
@@ -362,25 +366,12 @@ int cmd_course_import(Disc& disc, const Args& a) {
     for (size_t i = 2; i < a.size(); ++i)
         if (a[i].rfind("textures=", 0) == 0) textures = a[i].substr(9);
     try {
-        // The sections carried as they are, then each layer made again from its meshes and native data.
-        std::array<Bytes, kSlotCount> sections;
-        for (auto& [name, data] : glb_blobs(glb)) {
-            if (name.rfind("slot ", 0) != 0) continue;
-            const int slot = std::atoi(name.c_str() + 5);
-            if (slot >= 0 && slot < int(kSlotCount)) sections[size_t(slot)] = std::move(data);
-        }
-        const std::vector<std::string> present = glb_layers(glb);
-        std::vector<scene::Model> models(std::size(kCourseLayers));
+        // The sections carried as they are, the road with its road layer's surfaces, each layer made again.
+        std::array<scene::Model, kSlotCount> models;
+        const std::array<Bytes, kSlotCount> sections = course_sections_from_glb(glb, {}, &models);
         std::array<const scene::Model*, kSlotCount> sources{};
-        for (size_t i = 0; i < std::size(kCourseLayers); ++i) {
-            const CourseLayer& l = kCourseLayers[i];
-            if (std::find(present.begin(), present.end(), l.name) == present.end()) continue;
-            GlbNative native;
-            gtm1::MovingParts moving;
-            models[i] = load_glb_model(glb, l.name, texture_pack::Pack::kMaxSide, nullptr, &moving, nullptr, &native);
-            sections[size_t(l.slot)] = gtm1::write_gtm1(native_source(models[i], native.recipes, native.layer, &moving));
-            sources[size_t(l.slot)] = &models[i];
-        }
+        for (const CourseLayer& l : kCourseLayers)
+            if (!sections[size_t(l.slot)].empty() && !models[size_t(l.slot)].meshes.empty()) sources[size_t(l.slot)] = &models[size_t(l.slot)];
         // Measured against the disc's own courses.
         Ps2Limits limits;
         for (const Volume::Entry& e : disc.volume().entries()) {
@@ -404,8 +395,34 @@ int cmd_course_import(Disc& disc, const Args& a) {
     return 0;
 }
 
+int cmd_course_recipe(Disc& disc, const Args& a) {
+    const std::optional<IniDocument> ini = course::load_course_ini(a[0]);
+    if (!ini) {
+        std::fprintf(stderr, "cannot read %s\n", a[0].c_str());
+        return 1;
+    }
+    // The label is the INI's name; the mod's folder the parent of its courses/ folder (else the INI's own folder).
+    const std::filesystem::path path = std::filesystem::absolute(a[0]);
+    std::filesystem::path root = path.parent_path();
+    if (root.filename() == "courses") root = root.parent_path();
+    const std::string label = path.stem().string();
+    Vfs vfs(&disc.volume());
+    try {
+        const Bytes course = build_mod_course_recipe(*ini, label, root.generic_string(),
+                                                     [&](const std::string& p) { return vfs.read(p); });
+        if (!save(a[1], course)) return 1;
+        std::printf("%s: %zu bytes\n", a[1].c_str(), course.size());
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s: %s\n", a[0].c_str(), e.what());
+        return 1;
+    }
+    return 0;
+}
+
 } // namespace
 
+GT3TOOL_COMMAND(course_recipe, "course-recipe", "<recipe.ini> <out>",
+                "a mod course's recipe (base, [parts], [conditions]) built into a course file", 2, cmd_course_recipe);
 GT3TOOL_COMMAND(course_info, "course-info", "<vol-path>", "course sections, road and AI line stats", 1,
                 cmd_course_info);
 GT3TOOL_COMMAND(course_obj, "course-obj", "<vol-path> <outdir> [road] [lines] [sky] [scenery2] [glb]",

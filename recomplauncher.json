@@ -27,5 +27,146 @@
     "program": ["gt3r.exe", "gt3r.app", "bin/gt3r"],
     "args": ["{input:game}"]
   },
+  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/config.ini" }] }],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "choices": [
+        { "label": "Off", "set": { "video/fullscreen": "off" } },
+        { "label": "On", "set": { "video/fullscreen": "on" } }
+      ],
+      "defaults": { "video/fullscreen": "off" }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "help": "Fill screen: races use the whole screen; menus and movies stay 4:3.",
+      "choices": [
+        { "label": "16:9", "set": { "video/aspect": "16:9" } },
+        { "label": "4:3", "set": { "video/aspect": "4:3" } },
+        { "label": "Fill screen", "set": { "video/aspect": "fill" } }
+      ],
+      "defaults": { "video/aspect": "16:9" }
+    },
+    {
+      "id": "resolution",
+      "label": "3D resolution",
+      "help": "The size the 3D picture is drawn at, beside the screen's. Lower is faster; above 100% is smoother and much slower.",
+      "choices": [
+        { "label": "Auto", "set": { "video/render_scale": "auto" } },
+        { "label": "50%", "set": { "video/render_scale": "0.50" } },
+        { "label": "75%", "set": { "video/render_scale": "0.75" } },
+        { "label": "100%", "set": { "video/render_scale": "1.00" } },
+        { "label": "125%", "set": { "video/render_scale": "1.25" } },
+        { "label": "150%", "set": { "video/render_scale": "1.50" } },
+        { "label": "200%", "set": { "video/render_scale": "2.00" } }
+      ],
+      "defaults": { "video/render_scale": "auto" }
+    },
+    {
+      "id": "dynamic-resolution",
+      "label": "Dynamic resolution",
+      "help": "Lowers the 3D resolution in heavy scenes to keep the frame rate.",
+      "choices": [
+        { "label": "Off", "set": { "video/dynamic_resolution": "off" } },
+        { "label": "On", "set": { "video/dynamic_resolution": "on" } }
+      ],
+      "defaults": { "video/dynamic_resolution": "off" }
+    },
+    {
+      "id": "anti-aliasing",
+      "label": "Anti-aliasing",
+      "help": "Automatic: what the game's performance benchmark chose for your computer.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/msaa": "auto" } },
+        { "label": "Off", "set": { "video/msaa": "1" } },
+        { "label": "2x", "set": { "video/msaa": "2" } },
+        { "label": "4x", "set": { "video/msaa": "4" } },
+        { "label": "8x", "set": { "video/msaa": "8" } }
+      ],
+      "defaults": { "video/msaa": "auto" }
+    },
+    {
+      "id": "car-detail",
+      "label": "Car detail in races",
+      "help": "How far away cars keep their detailed models.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/car_detail": "auto" } },
+        { "label": "Original", "set": { "video/car_detail": "original" } },
+        { "label": "High", "set": { "video/car_detail": "high" } },
+        { "label": "Full", "set": { "video/car_detail": "full" } }
+      ],
+      "defaults": { "video/car_detail": "auto" }
+    },
+    {
+      "id": "lighting",
+      "label": "Lighting & shading",
+      "help": "For fast graphics hardware. Needs Vulkan or Metal.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/lighting_shading": "auto" } },
+        { "label": "Original", "set": { "video/lighting_shading": "original" } },
+        { "label": "HDR & bloom", "set": { "video/lighting_shading": "hdr" } },
+        { "label": "Full", "set": { "video/lighting_shading": "full" } }
+      ],
+      "defaults": { "video/lighting_shading": "auto" }
+    },
+    {
+      "id": "ray-tracing",
+      "label": "Ray tracing",
+      "help": "Needs Lighting & shading set to Full.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/ray_tracing": "auto" } },
+        { "label": "Off", "set": { "video/ray_tracing": "off" } },
+        { "label": "Shadows only", "set": { "video/ray_tracing": "shadows" } },
+        { "label": "Standard", "set": { "video/ray_tracing": "standard" } },
+        { "label": "Full", "set": { "video/ray_tracing": "full" } }
+      ],
+      "when": { "video/lighting_shading": "full" },
+      "defaults": { "video/ray_tracing": "auto" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "help": "On: no tearing. Off: lower input latency.",
+      "choices": [
+        { "label": "Off", "set": { "video/vsync": "0" } },
+        { "label": "On", "set": { "video/vsync": "1" } }
+      ],
+      "defaults": { "video/vsync": "1" }
+    },
+    {
+      "id": "limit-60",
+      "label": "Limit to 60 fps",
+      "help": "For displays faster than 60 Hz.",
+      "choices": [
+        { "label": "Off", "set": { "video/limit_60fps": "off" } },
+        { "label": "On", "set": { "video/limit_60fps": "on" } }
+      ],
+      "defaults": { "video/limit_60fps": "off" }
+    },
+    {
+      "id": "anisotropic",
+      "label": "Anisotropic filtering",
+      "help": "Keeps the road ahead sharp.",
+      "choices": [
+        { "label": "Off", "set": { "video/anisotropy": "1" } },
+        { "label": "2x", "set": { "video/anisotropy": "2" } },
+        { "label": "4x", "set": { "video/anisotropy": "4" } },
+        { "label": "8x", "set": { "video/anisotropy": "8" } },
+        { "label": "16x", "set": { "video/anisotropy": "16" } }
+      ],
+      "defaults": { "video/anisotropy": "4" }
+    },
+    {
+      "id": "fps-counter",
+      "label": "FPS counter",
+      "choices": [
+        { "label": "Off", "set": { "video/show_fps": "off" } },
+        { "label": "On", "set": { "video/show_fps": "on" } }
+      ],
+      "defaults": { "video/show_fps": "off" }
+    }
+  ],
   "saves": ["{data}/saves", "{data}/replays", "{data}/config.ini"]
 }

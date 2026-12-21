@@ -7,7 +7,8 @@
 // Requests (-> S) carry a u64 cookie and the game's version (u16 major, minor, patch) first
 // and are zero-padded to kMinRequest bytes. The cookie proves the sender receives at its
 // source address: a request with a missing / stale cookie only gets a Challenge (smaller
-// than the request) back. Requests that create state (Register, Lookup, Bind of a new
+// than the request) back. Keepalive, Reserve, Release and Unregister count only from the host's own address: every
+// player in the lobby knows its token. A host whose address changed is heard again after a silence (RelayServer::Limits). Requests that create state (Register, Lookup, Bind of a new
 // channel end, Reserve) from a game older than the server's min_online get
 // Error(UpdateRequired) instead (after the cookie check).
 //   Register   host -> S   u64 cookie, ver, u64 token, u8 n, {str endpoint} (LAN)       -> Registered / Error
@@ -20,17 +21,18 @@
 //              (a join pair: key = the Lookup nonce, token 0; two players: key =
 //              pair_key(token, a, b) with the session token the host registered)
 //   Bound      S -> *      u64 key
-//   Unregister host -> S   u64 cookie (not checked: it creates nothing), ver, str code, u64 token
+//   Unregister host -> S   u64 cookie, ver, str code, u64 token
 //   Error      S -> *      u8 code, str text (fixed server text; never echoes the request)
 //              [UpdateRequired: then ver latest, str release page URL]
-//   Challenge  S -> *      u8 request type, u64 cookie (resend that request with it)
+//   Challenge  S -> *      u8 request type, u64 cookie (resend that request with it; also sent ahead of the answer to a
+//              Keepalive or Bind whose cookie is about to go stale)
 //   Reserve    host -> S   u64 cookie, ver, str code, u64 token, u8 links -> Reservation / Error
 //              (race start: link slots for the lobby's relayed pairs; granted or queued)
 //   Reservation S -> host  u8 RvSlot state, u8 links, u16 position (queued: 1 = next), u16 wait s
 //              (0xFFFF: unknown) [, str text: why, when Refused]. Also the reply to a Keepalive
 //              while the session holds slots or waits for them, and sent unasked when queued
 //              slots are granted.
-//   Release    host -> S   u64 cookie (not checked: it frees, creates nothing), ver, str code, u64 token
+//   Release    host -> S   u64 cookie, ver, str code, u64 token
 //              (race over, or the host cancels its place in the queue)
 //   VersionQuery game -> S u64 cookie (not checked: it creates nothing), ver, u8 RvPlatform;
 //              zero-padded to kVersionQuerySize                                        -> VersionInfo

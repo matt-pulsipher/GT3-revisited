@@ -331,7 +331,7 @@ in `src/game/gt_mode.cpp` and described in [../dev/GT_MODE.md](../dev/GT_MODE.md
 
 ### Course (table 34, 16 bytes) [data]
 
-u8 +0x08 surface/category (0 tarmac, 2 dirt, 1 on six courses), u16 +0x0A
+u8 +0x08 surface/category (0 tarmac, 2 dirt, 1 a wet road: the race fits wet tyres; six courses), u16 +0x0A
 label (paramstr), u16 +0x0C display name (paramunistr, `"Rome Circuit"`,
 `-` for hidden), u16 +0x0E constant. Label prefixes: `r_` reverse, `L_`
 license sections, `render_` rendering/test variants.

@@ -2,6 +2,7 @@
 
 #include "platform/aspect.h"
 #include "platform/render_scale.h"
+#include "render/device_test.h"
 #include "render/gamma_pass.h"
 
 #include <cmath>
@@ -10,9 +11,15 @@
 
 namespace gt3r::render {
 
+int msaa_setting(const IniDocument& config, bool mobile) {
+    return device_test::set_by_hand(config, "msaa") ? std::atoi(config.get("video", "msaa")->c_str()) : platform::default_msaa(mobile);
+}
+
 CarDetail car_detail_setting(const IniDocument& config, bool mobile) {
-    if (const auto w = config.get("video", "car_detail"))
+    if (const auto w = config.get("video", "car_detail")) {
         if (const auto d = parse_car_detail(*w)) return *d;
+        if (!device_test::set_by_hand(config, "car_detail")) return default_car_detail(mobile); // ("auto": not the old key's)
+    }
     if (const auto old = config.get("video", "full_car_detail")) return to_lower(*old) == "on" ? CarDetail::Full : CarDetail::Original;
     return default_car_detail(mobile);
 }
@@ -36,6 +43,21 @@ bool limit_60fps_setting(const IniDocument& config, bool mobile) {
     return to_lower(config.get("video", "limit_60fps").value_or(mobile ? "on" : "off")) == "on";
 }
 
+WeatherEffects weather_effects_setting(const IniDocument& config) {
+    const std::string w = to_lower(config.get("video", "weather_effects").value_or("auto"));
+    return w == "full" ? WeatherEffects::Full : w == "reduced" ? WeatherEffects::Reduced : w == "off" ? WeatherEffects::Off
+                                                                                                         : WeatherEffects::Automatic;
+}
+
+const char* weather_effects_word(WeatherEffects w) {
+    return w == WeatherEffects::Full ? "full" : w == WeatherEffects::Reduced ? "reduced" : w == WeatherEffects::Off ? "off" : "auto";
+}
+
+WeatherEffects weather_effects_level(WeatherEffects w, bool mobile) {
+    if (w != WeatherEffects::Automatic) return w;
+    return mobile ? WeatherEffects::Reduced : WeatherEffects::Full;
+}
+
 bool texture_compression_setting(const IniDocument& config) {
     return to_lower(config.get("video", "texture_compression").value_or("off")) == "on";
 }
@@ -55,7 +77,7 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     s.fullscreen = mobile || low("fullscreen", "off") == "on";
     s.vsync = raw("vsync", "1") != "0";
     s.limit_60fps = limit_60fps_setting(config, mobile);
-    s.msaa = number("msaa", platform::default_msaa(mobile));
+    s.msaa = msaa_setting(config, mobile);
     s.anisotropy = number("anisotropy", 4);
     s.texture_compression = texture_compression_setting(config);
     if (const std::optional<float> scale = platform::parse_render_scale(raw("render_scale", "auto"))) {
@@ -87,6 +109,7 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     const std::string lighting = low("lighting_shading", "original");
     s.lighting_shading = lighting == "hdr" || lighting == "full" ? lighting : "original";
     s.tire_spray = low("tire_spray", "original") == "volumetric" ? "volumetric" : "original";
+    s.weather_effects = weather_effects_word(weather_effects_setting(config));
     return s;
 }
 
@@ -96,18 +119,19 @@ std::string describe_video_settings(const IniDocument& config, bool mobile) {
     char scale_text[16] = "auto", gamma_text[16];
     if (!s.render_scale_auto) std::snprintf(scale_text, sizeof scale_text, "%.2f", double(s.render_scale));
     std::snprintf(gamma_text, sizeof gamma_text, "%.2f", double(s.gamma));
-    char b[832];
+    char b[896];
     std::snprintf(b, sizeof b,
                   "fullscreen %s, vsync %s, limit_60fps %s, msaa %d, anisotropy %d, texture_compression %s, render_scale %s, dynamic_resolution %s, "
                   "aspect %s, gamma %s, car_detail %s, generate_mod_lods %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, car_reflection_method %s, scenery_sort %s, "
                   "car_shadows %s, heat_haze %s, replay_vignette %s, replay_trail %s, depth_of_field %s, super_sampled_ps2 %s, "
-                  "original_res %s, original_filter %s, gpu %s, gpu_debug %s, lighting_shading %s, tire_spray %s",
+                  "original_res %s, original_filter %s, gpu %s, gpu_debug %s, lighting_shading %s, tire_spray %s, weather_effects %s",
                   on(s.fullscreen), on(s.vsync), on(s.limit_60fps), s.msaa, s.anisotropy,
                   on(s.texture_compression), scale_text, on(s.dynamic_resolution),
                   s.aspect.c_str(), gamma_text, s.car_detail.c_str(), on(s.generate_mod_lods), on(s.showroom_wheels),
                   on(s.sharp_menu_models), on(s.car_reflections), s.car_reflection_method.c_str(), s.scenery_sort.c_str(), on(s.car_shadows), on(s.heat_haze), on(s.replay_vignette),
                   on(s.replay_trail), s.depth_of_field.c_str(), s.super_sampled_ps2.c_str(), on(s.original_res),
-                  s.original_filter.c_str(), s.gpu.c_str(), on(s.gpu_debug), s.lighting_shading.c_str(), s.tire_spray.c_str());
+                  s.original_filter.c_str(), s.gpu.c_str(), on(s.gpu_debug), s.lighting_shading.c_str(), s.tire_spray.c_str(),
+                  s.weather_effects.c_str());
     return b;
 }
 
