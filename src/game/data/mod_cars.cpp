@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <cstring>
 #include <map>
 #include <set>
@@ -87,7 +88,8 @@ std::vector<std::string> words(std::string_view s) {
 // A path in a definition file: relative to the mod folder (the parent of cars/ or
 // makers/), else to the file's own folder; absolute paths as they are.
 std::string mod_path(const std::string& def_file, const std::string& p) {
-    if (p.empty() || p[0] == '/') return p;
+    // (C:/... on Windows; the text as UTF-8 on every platform, not the system's code page)
+    if (p.empty() || p[0] == '/' || std::filesystem::path(std::u8string(p.begin(), p.end())).is_absolute()) return p;
     std::string dir = def_file.substr(0, def_file.find_last_of('/') + 1);
     for (const char* sub : {"/cars/", "/makers/"}) {
         size_t n = std::strlen(sub);

@@ -1075,14 +1075,14 @@ TEST(example_mod_car) {
         // of day the other.
         const std::filesystem::path dir2 = test::temp_path("scene_models");
         std::filesystem::create_directories(dir2 / "cars");
-        const std::string race_glb = (dir2 / "race.glb").string();
+        const std::string race_glb = (dir2 / "race.glb").generic_string();
         CHECK(write_host_file(race_glb, *glb));
         std::string ini(text->begin(), text->end());
         const size_t at = ini.find("\nfile = ");
         CHECK(at != std::string::npos);
         if (at == std::string::npos) return;
         ini.replace(at, ini.find('\n', at + 1) - at, "\nmenu = " + m->model_files[0] + "\nrace = race.glb");
-        const std::string file2 = (dir2 / "cars" / (label + ".ini")).string();
+        const std::string file2 = (dir2 / "cars" / (label + ".ini")).generic_string();
         CHECK(write_host_file(file2, Bytes(ini.begin(), ini.end())));
         data::CarDatabase db2;
         CHECK(db2.load(disc->volume()));
