@@ -55,8 +55,7 @@ PS2.
   skill, and your grid slot.
 - Custom cameras: build your own race views in the camera editor (chase, hood,
   cockpit) with your own field of view and mirror, and share them
-- NTSC-U, PAL and NTSC-J discs, the *Gran Turismo Concept* discs, and modded
-  discs
+- NTSC-U, PAL and NTSC-J discs, and the *Gran Turismo Concept* discs
 - Playable on budget phones, 90 fps on the Quest 3, and an OpenGL ES renderer
   for old PCs without Vulkan
 
