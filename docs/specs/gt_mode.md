@@ -1789,7 +1789,7 @@ the paint colours:
   (`0x176FD0`) fills every entry still at 0xFFFFFFFF, in entry order: in the attract demo and
   the Preview (no player car) entry 0, the followed car, as well (H: the loop starts at entry 0
   and tests only +0x08). No GT-mode or arcade event
-  sets one on the US, PAL, NTSC-J or GT3 Concept mod data; 31 licence tests and the course / F1
+  sets one on the US, PAL or NTSC-J data; 31 licence tests and the course / F1
   attract demos do (US: demo_tm, demo_stl, demo_ss11 with one entry unset, demo_f1_monac,
   demo_f1_stl).
 - With region-locked entries and more cars than free entries the original
