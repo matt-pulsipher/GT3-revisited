@@ -39,6 +39,13 @@ const char* scenery_sort_word(ScenerySort s) {
 
 bool scenery_sort_on(ScenerySort s, bool mobile) { return s == ScenerySort::Automatic ? mobile : s == ScenerySort::On; }
 
+bool limit_60fps_setting(const IniDocument& config, bool mobile) {
+#if defined(SDL_PLATFORM_IOS)
+    mobile = false; // (iPhones and iPads: off by default, as on a computer)
+#endif
+    return to_lower(config.get("video", "limit_60fps").value_or(mobile ? "on" : "off")) == "on";
+}
+
 WeatherEffects weather_effects_setting(const IniDocument& config) {
     const std::string w = to_lower(config.get("video", "weather_effects").value_or("auto"));
     return w == "full" ? WeatherEffects::Full : w == "reduced" ? WeatherEffects::Reduced : w == "off" ? WeatherEffects::Off
@@ -72,7 +79,7 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     VideoSettings s;
     s.fullscreen = mobile || low("fullscreen", "off") == "on";
     s.vsync = raw("vsync", "1") != "0";
-    s.limit_60fps = low("limit_60fps", "off") == "on";
+    s.limit_60fps = limit_60fps_setting(config, mobile);
     s.msaa = msaa_setting(config, mobile);
     s.anisotropy = number("anisotropy", 4);
     s.texture_compression = texture_compression_setting(config);

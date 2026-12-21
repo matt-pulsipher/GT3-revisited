@@ -52,6 +52,9 @@ struct VideoSettings {
 
 VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile);
 
+// [video] limit_60fps: on by default on Android phones and tablets (the game runs at 60 Hz); off elsewhere.
+bool limit_60fps_setting(const IniDocument& config, bool mobile);
+
 // [video] msaa as the game reads it: 1 | 2 | 4 | 8; auto, or missing: platform::default_msaa (App::msaa has the benchmark's).
 int msaa_setting(const IniDocument& config, bool mobile);
 // [video] car_detail as the game reads it: the value (auto: default_car_detail), else the earlier key full_car_detail

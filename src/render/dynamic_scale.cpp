@@ -13,10 +13,13 @@ void DynamicScale::reset(float max_scale, float refresh_hz, float start_scale, f
     min_ = std::clamp(min_scale, platform::kMinRenderScale, kMin);
     max_ = std::clamp(max_scale, min_, platform::kMaxRenderScale);
     scale_ = start_scale > 0 ? std::clamp(start_scale, min_, max_) : max_;
-    if (refresh_hz > 1) {
-        refresh_ms_ = 1000.0 / refresh_hz;
-        target_ms_ = std::ceil(1000.0 / 60.0 / refresh_ms_ - 0.05) * refresh_ms_;
-    }
+    set_refresh(refresh_hz);
+}
+
+void DynamicScale::set_refresh(float refresh_hz) {
+    if (refresh_hz <= 1) return;
+    refresh_ms_ = 1000.0 / refresh_hz;
+    target_ms_ = std::ceil(1000.0 / 60.0 / refresh_ms_ - 0.05) * refresh_ms_;
 }
 
 float DynamicScale::frame(double frame_ms, double present_ms) {

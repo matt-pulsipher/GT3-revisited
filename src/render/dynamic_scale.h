@@ -34,6 +34,7 @@ public:
     // down to, 50% unless a device test found a lower one for this device (render/device_test.h; at least
     // platform::kMinRenderScale).
     void reset(float max_scale, float refresh_hz, float start_scale = 0, float min_scale = kMin);
+    void set_refresh(float refresh_hz); // the display's rate changed (0: unknown, kept): the scale stays
     float min_scale() const { return min_; }
     // One frame: its wall time and the part spent presenting (waiting for the GPU or the
     // display). Returns the scale to render at.
