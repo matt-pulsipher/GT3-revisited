@@ -20,10 +20,13 @@ checkout supplies both SDL's Java glue (`org.libsdl.app`) and the native
 library, so the two always match. The engine's root `CMakeLists.txt` builds
 `libmain.so`, which `GT3Activity` loads.
 
-It applies one change to SDL, `sdl-pipeline-cache.patch`: the Vulkan device
+It applies two changes to SDL. `sdl-pipeline-cache.patch`: the Vulkan device
 keeps the pipelines it builds in a file in the user data folder
 (`vulkan_pipelines.cache`), so later starts skip building them again. A file
-from another GPU or driver version is not used.
+from another GPU or driver version is not used. `../cmake/patches/sdl-gpu-render-direct.patch`
+(the desktop builds' too): SDL's GPU renderer draws a frame straight into the
+swapchain when nothing reads it back, without the copy from its backbuffer. A
+checkout made before is patched when the script runs again.
 
 The APK carries the license, the third-party notices and the licenses for the fonts, glslang and SPIRV-Cross under
 `assets/licenses/` (`copyNotices` in `app/build.gradle`).

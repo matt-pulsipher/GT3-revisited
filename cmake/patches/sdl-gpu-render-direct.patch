@@ -1,0 +1,85 @@
+SDL 3.4: the GPU renderer draws a frame straight into the swapchain texture, without its backbuffer
+and the blit from it at present, while the application sets the hint SDL_GPU_RENDER_DIRECT (read at
+each frame's first draw to the window). SDL_RenderReadPixels cannot run in such a frame (it would
+submit, so present, the frame unfinished): it fails, and the application turns the hint off for a
+frame it reads back (App::render_direct). Only when the swapchain texture has the backbuffer's size
+and format; otherwise the frame goes through the backbuffer as before. Applied by
+cmake/Dependencies.cmake and android/fetch-sdl.sh.
+
+diff --git a/src/render/gpu/SDL_render_gpu.c b/src/render/gpu/SDL_render_gpu.c
+index 3c87204..e8e3e2d 100644
+--- a/src/render/gpu/SDL_render_gpu.c
++++ b/src/render/gpu/SDL_render_gpu.c
+@@ -103,6 +103,13 @@ typedef struct GPU_RenderData
+         SDL_GPUPresentMode present_mode;
+     } swapchain;
+ 
++    // GT3R patch (hint "SDL_GPU_RENDER_DIRECT", read at each frame's first draw to the window): the frame is drawn
++    // straight into the swapchain texture, without the backbuffer and its blit at present. acquired: the swapchain
++    // texture taken at that first draw; direct: drawn into (the backbuffer's size and format).
++    SDL_GPUTexture *acquired;
++    Uint32 acquired_w, acquired_h;
++    bool direct;
++
+     struct
+     {
+         SDL_GPUTransferBuffer *transfer_buf;
+@@ -1179,7 +1186,21 @@ static bool GPU_RunCommandQueue(SDL_Renderer *renderer, SDL_RenderCommand *cmd,
+         GPU_TextureData *tdata = renderer->target->internal;
+         data->state.color_attachment.texture = tdata->texture;
+     } else {
+-        data->state.color_attachment.texture = data->backbuffer.texture;
++        // GT3R patch: SDL_GPU_RENDER_DIRECT, read at each frame's first draw to the window (the app turns it off for a
++        // frame it reads back with SDL_RenderReadPixels, which cannot run once the swapchain texture is taken).
++        static bool said = false;
++        const bool direct_on = !data->acquired && SDL_GetHintBoolean("SDL_GPU_RENDER_DIRECT", false);
++        if (direct_on && !said) said = true, SDL_Log("SDL_GPU_RENDER_DIRECT: the renderer draws straight into the swapchain");
++        if (direct_on && renderer->window) {
++            SDL_GPUTexture *sc = NULL;
++            Uint32 w = 0, h = 0;
++            if (SDL_WaitAndAcquireGPUSwapchainTexture(data->state.command_buffer, renderer->window, &sc, &w, &h) && sc) {
++                data->acquired = sc, data->acquired_w = w, data->acquired_h = h;
++                data->direct = w == data->backbuffer.width && h == data->backbuffer.height &&
++                               SDL_GetGPUSwapchainTextureFormat(data->device, renderer->window) == data->backbuffer.format;
++            }
++        }
++        data->state.color_attachment.texture = data->direct ? data->acquired : data->backbuffer.texture;
+     }
+ 
+     if (!data->state.color_attachment.texture) {
+@@ -1357,6 +1378,10 @@ static SDL_Surface *GPU_RenderReadPixels(SDL_Renderer *renderer, const SDL_Rect
+     SDL_GPUTexture *gpu_tex;
+     SDL_PixelFormat pixfmt;
+ 
++    if (data->acquired) { // GT3R patch: submitting the command buffer now would present the frame unfinished
++        SDL_SetError("SDL_GPU_RENDER_DIRECT: no read back during a frame drawn into the swapchain");
++        return NULL;
++    }
+     if (data->state.render_target) {
+         SDL_Texture *texture = data->state.render_target;
+         GPU_TextureData *texdata = texture->internal;
+@@ -1487,7 +1512,14 @@ static bool GPU_RenderPresent(SDL_Renderer *renderer)
+     if (renderer->window) {
+         SDL_GPUTexture *swapchain;
+         Uint32 swapchain_texture_width, swapchain_texture_height;
+-        bool result = SDL_WaitAndAcquireGPUSwapchainTexture(data->state.command_buffer, renderer->window, &swapchain, &swapchain_texture_width, &swapchain_texture_height);
++        bool result = true;
++        const bool was_direct = data->direct;
++        if (data->acquired) { // GT3R patch: taken at the frame's first draw to the window (SDL_GPU_RENDER_DIRECT)
++            swapchain = data->acquired, swapchain_texture_width = data->acquired_w, swapchain_texture_height = data->acquired_h;
++        } else {
++            result = SDL_WaitAndAcquireGPUSwapchainTexture(data->state.command_buffer, renderer->window, &swapchain, &swapchain_texture_width, &swapchain_texture_height);
++        }
++        data->acquired = NULL, data->direct = false;
+ 
+         if (!result) {
+             SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Failed to acquire swapchain texture: %s", SDL_GetError());
+@@ -1506,7 +1538,7 @@ static bool GPU_RenderPresent(SDL_Renderer *renderer)
+             blit_info.load_op = SDL_GPU_LOADOP_DONT_CARE;
+             blit_info.filter = SDL_GPU_FILTER_LINEAR;
+ 
+-            SDL_BlitGPUTexture(data->state.command_buffer, &blit_info);
++            if (!was_direct) SDL_BlitGPUTexture(data->state.command_buffer, &blit_info);
+ 
+             SDL_SubmitGPUCommandBuffer(data->state.command_buffer);
+ 

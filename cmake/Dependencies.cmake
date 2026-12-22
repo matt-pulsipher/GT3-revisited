@@ -90,7 +90,8 @@ if(NOT SDL3_FOUND)
   # Our fixes to SDL (cmake/patches; the VR builds' pinned commit has its own copy). A source tree
   # given with FETCHCONTENT_SOURCE_DIR_SDL3 is used as it is.
   find_package(Git REQUIRED)
-  set(_sdl_patches sdl-vulkan-amd-fullscreen.patch sdl-haptic-infinite.patch sdl-hidapi-reopen.patch)
+  set(_sdl_patches sdl-vulkan-amd-fullscreen.patch sdl-haptic-infinite.patch sdl-hidapi-reopen.patch
+                   sdl-gpu-render-direct.patch)
   if(GT3R_XR)
     set(_sdl_patches sdl-main-vulkan-amd-fullscreen.patch sdl-haptic-infinite.patch sdl-hidapi-reopen.patch)
   endif()

@@ -23,3 +23,7 @@ fi
 if ! git -C third_party/SDL apply --reverse --check ../../sdl-pipeline-cache.patch 2>/dev/null; then
   git -C third_party/SDL apply ../../sdl-pipeline-cache.patch
 fi
+# SDL's GPU renderer drawing a frame straight into the swapchain (the desktop builds' patch; App::render_direct).
+if ! git -C third_party/SDL apply --reverse --check --ignore-whitespace ../../../cmake/patches/sdl-gpu-render-direct.patch 2>/dev/null; then
+  git -C third_party/SDL apply --ignore-whitespace ../../../cmake/patches/sdl-gpu-render-direct.patch
+fi
