@@ -1220,6 +1220,7 @@ SDL_AppResult App::iterate() {
     const Uint64 render_start = SDL_GetTicksNS();
     std::optional<ProfileScope> render_scope;
     render_scope.emplace("Render", "Render");
+    render_direct();
     begin_gamma_frame();
     ui_->clear();
     Uint64 h_r0 = SDL_GetTicksNS();
@@ -1373,6 +1374,25 @@ void App::wait_for_gpu() {
     SDL_Surface* px = SDL_RenderReadPixels(renderer_, &middle);
     if (!px) px = SDL_RenderReadPixels(renderer_, nullptr); // (outside a letterboxed viewport: the whole picture)
     if (px) SDL_DestroySurface(px);
+}
+
+// A frame nothing reads back from the window is drawn straight into the swapchain, without SDL's GPU renderer drawing
+// it into its backbuffer and copying that at present (cmake/patches/sdl-gpu-render-direct.patch: the hint
+// SDL_GPU_RENDER_DIRECT, read at the frame's first draw to the window; an SDL without the patch, or another renderer,
+// ignores it). Not for a frame read back with SDL_RenderReadPixels (--shot runs, F12, windowless runs, the device test
+// without the GPU's fences: wait_for_gpu) nor in VR (the frame goes into the virtual screen). Photos and video exports
+// read View3D's own pictures, not the window. GT3R_RENDER_DIRECT=0: never (to compare).
+void App::render_direct() {
+    static const bool allowed = [] {
+        const char* e = SDL_getenv("GT3R_RENDER_DIRECT");
+        return !(e && *e == '0');
+    }();
+    const bool fences = device_testing() && gpu_ && gpu_->timing_frames(); // (as in iterate)
+    bool direct = allowed && !windowless_ && auto_shot_path_.empty() && !screenshot_requested_ && !(device_testing() && !fences);
+#if GT3R_XR
+    if (xr_) direct = false;
+#endif
+    if (direct != render_direct_) SDL_SetHint("SDL_GPU_RENDER_DIRECT", direct ? "1" : "0"), render_direct_ = direct;
 }
 
 // Windowless: --pace <n> | display | off paces the frames (default 60: a --shot frame's 1/60 s of

@@ -464,6 +464,9 @@ private:
     std::atomic<bool> pushing_scripted_{false}; // a scripted event on its way through SDL_PushEvent
     static bool SDLCALL on_event_filter(void* app, SDL_Event* e);
     void wait_for_gpu(); // the frame's GPU work finished without a present
+    // Whether the frame goes straight into the swapchain (App::render_direct, each frame before it is drawn).
+    void render_direct();
+    bool render_direct_ = false;
     void apply_pace(const std::vector<std::string>& args);
     void pace_frame(); // sleeps until the next frame's time
     Uint64 pace_ns_ = 0, pace_next_ = 0; // a frame's time with --pace (0: unpaced), the next frame's start
