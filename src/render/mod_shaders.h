@@ -1,0 +1,94 @@
+#pragma once
+
+// Shader mods (docs/MODDING.md "Shader mods"): the players' own post-process passes over each 3D view's finished picture,
+// written in GLSL and compiled when the game loads them (render/shader_compiler.h).
+//
+// A pass is a fragment shader body. The prelude before it (mod_shader_prelude) declares what it reads and writes: gt_uv
+// (0..1 over the picture, from the top left), gt_out (the colour it writes; its alpha is not used), gt_input() and
+// gt_scene() (the picture the pass before left, and the view's own picture: the same for the first pass, sampled
+// linearly and clamped to the picture), gt_input_texel() and gt_scene_texel() (one texel, clamped), gt_resolution,
+// gt_texel_size, gt_time, gt_frame, gt_frame_seconds, and the mod's parameters by their names. The passes run in order,
+// each mod's own in the order it lists them, the mods from the lowest priority up, at the size the view draws at.
+//
+// set() compiles them on a thread, and on SDL_GPU creates their pipelines there too. On OpenGL ES, whose objects belong
+// to the context on the main thread, ready() creates them the first time it is asked. A pass that does not compile is
+// left out (its messages logged and kept: errors()), the others are drawn.
+
+#include "render/gpu_context.h"
+#include "render/mod_shader_source.h"
+
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace gt3r::render {
+
+// The uniforms of a pass (the prelude's GtModUniforms).
+struct ModShaderUniforms {
+    float size[4];      // picture width, height, 1 / width, 1 / height (pixels)
+    float uv[4];        // the picture's corner of its texture: u and v at its far edge, half a texel in u and v
+    float time[4];      // seconds since the passes were loaded, frames since then, the last frame's seconds, 0
+    float params[kModShaderMaxParams];
+};
+
+class ModShaders {
+public:
+    explicit ModShaders(GpuContext& ctx);
+    ~ModShaders();
+    ModShaders(const ModShaders&) = delete;
+    ModShaders& operator=(const ModShaders&) = delete;
+
+    // The passes to draw, replacing those before (none: nothing drawn). The same list again changes nothing.
+    void set(std::vector<ModShaderPass> passes);
+    // How far the work on them is: a pass counts once compiled (and on SDL_GPU, its pipeline built).
+    WarmProgress progress() const;
+    // Main thread: the passes are ready to draw (none: false). On OpenGL ES the first call after they compiled creates them.
+    bool ready();
+    // The passes drawn (after ready()).
+    size_t chain_size() const { return chain_.size(); }
+    // The passes that are not drawn: they do not compile, or the GPU did not take them.
+    struct Error {
+        std::string mod, path; // ModShaderPass's
+        std::string message;   // the compiler's messages, or why the GPU did not take it
+    };
+    std::vector<Error> errors() const;
+
+    // Draws the passes over `src` (its top-left w x h texels of a tex_w x tex_h texture) into `a` and `b` (textures as
+    // large), in turn, and returns the one holding the last pass's picture (null: nothing drawn). `cycle`: as the view's
+    // targets. Call only when ready().
+    SDL_GPUTexture* encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b, int w,
+                           int h, int tex_w, int tex_h, bool cycle);
+
+private:
+    struct Pass {
+        ModShaderPass source;
+        CompiledShader compiled;
+        SDL_GPUShader* fs = nullptr;
+        SDL_GPUGraphicsPipeline* pipeline = nullptr;
+    };
+    void stop();
+    void release();
+    bool create_objects(Pass& p);   // the pass's shader and pipeline (vs_ and indices_ made first)
+    bool create_common();           // vs_, indices_
+
+    GpuContext& ctx_;
+    std::vector<ModShaderPass> wanted_;
+    std::vector<Pass> passes_;          // filled by the thread; the main thread reads them once built_
+    std::thread thread_;
+    std::atomic<bool> stop_{false}, built_{false};
+    std::atomic<int> done_{0}, total_{0};
+    bool objects_ = false;              // OpenGL ES: created on the main thread
+    CompiledShader vs_code_;
+    SDL_GPUShader* vs_ = nullptr;
+    SDL_GPUBuffer* indices_ = nullptr;
+    std::vector<SDL_GPUGraphicsPipeline*> chain_; // the pipelines to draw, in order
+    mutable std::mutex errors_mutex_;
+    std::vector<Error> errors_;
+    u64 start_ns_ = 0, last_ns_ = 0, frames_ = 0;
+    u64 frame_serial_ = ~0ull; // GpuContext::frame_serial() of the last frame drawn
+    float frame_seconds_ = 0;
+};
+
+} // namespace gt3r::render

@@ -39,6 +39,8 @@
 namespace gt3r::render {
 
 struct CinemaPipelines;
+class ModShaders;     // render/mod_shaders.h
+struct ModShaderPass;
 
 enum class BlendMode : u8 {
     Opaque,
@@ -168,6 +170,14 @@ struct PipelineKey {
 // pack() keeps every field, in the values each takes (blend up to 5, stencil up to 6, cull, alpha and cover_alpha up to
 // 2, offscreen up to 5): one added to the key needs its bits there too.
 static_assert(sizeof(PipelineKey) == 34, "PipelineKey has a new field: give it bits in pack()");
+
+struct WarmDevice; // render/warm_keys.h
+
+// How far warm_pipelines is with its list.
+struct WarmProgress {
+    int done = 0, total = 0;
+    bool ready() const { return done >= total; }
+};
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -331,8 +341,15 @@ public:
     // Creates the pipelines races and menus draw with on a background thread, ahead of their
     // first use: one takes ~65 ms on a Galaxy A15 (Mali), a stutter the first time each blend /
     // cull / write combination appears in a session. Not on OpenGL ES (its objects belong to
-    // the context, on the main thread).
+    // the context, on the main thread). The list is render/warm_keys.h's. A new sample count builds it again.
     void warm_pipelines();
+    // (ready when nothing is built ahead). The shader mods' passes (set_mod_shaders) count with them.
+    WarmProgress warm_progress() const;
+    // Shader mods (render/mod_shaders.h): the passes drawn over each 3D view's finished picture, from now on. They are
+    // compiled on a thread (on SDL_GPU their pipelines built there too); the same list again changes nothing.
+    void set_mod_shaders(std::vector<ModShaderPass> passes);
+    ModShaders* mod_shaders() { return mod_shaders_.get(); }
+    static int warm_test_delay_ms(); // GT3R_SHADER_WAIT (testing): each pipeline built ahead takes this long at least
     // no_mips: the full-size image only (GS MXL 0), linear, no anisotropy.
     SDL_GPUSampler* sampler(bool clamp_u, bool clamp_v, bool no_mips = false) const {
         return samplers_[(clamp_u ? 1 : 0) | (clamp_v ? 2 : 0) | (no_mips ? 4 : 0)];
@@ -425,6 +442,7 @@ private:
     void release_samplers();
     SDL_GPUGraphicsPipeline* create_pipeline(const PipelineKey& key);
     bool build_pipeline(const PipelineKey& key); // into pipelines_ unless there; true when built
+    WarmDevice warm_device() const;
     void stop_warming();
     void release_pipelines();
 
@@ -498,8 +516,10 @@ private:
     std::atomic<u64> pipelines_gen_{1};
     std::thread warm_thread_;
     std::atomic<bool> warm_stop_{false};
+    std::atomic<int> warm_done_{0}, warm_total_{0}; // warm_progress
     bool warm_ = false; // warm_pipelines was asked for (again after an MSAA change)
     std::unique_ptr<CinemaPipelines> cinema_; // prepare_cinema's, built by cinema_thread_
+    std::unique_ptr<ModShaders> mod_shaders_; // set_mod_shaders
     std::thread cinema_thread_;
     std::atomic<bool> cinema_ready_{false}, cinema_stop_{false};
     void stop_cinema(); // waits for cinema_thread_ (stopping it) and releases cinema_

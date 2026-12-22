@@ -652,7 +652,8 @@ inline void add_gcf(std::map<std::string, Bytes>& files) {
             p16(e, sub + 8, 1);
         });
     };
-    g.section(14, {cls("CLASS_B", {"syn_wagon_02_180"}), cls("CLASS_C", {"syn_coupe_01_250", "syn_wagon_02_180"})});
+    // (CLASS_A as a modified game may write it: plain car labels beside an arcade car's.)
+    g.section(14, {cls("CLASS_A", {world::kWagon, world::kRacer, "syn_coupe_01_250"}), cls("CLASS_B", {"syn_wagon_02_180"}), cls("CLASS_C", {"syn_coupe_01_250", "syn_wagon_02_180"})});
     // Prize sets: {s32 id, u32 car, s32 colour id, s32 weight}.
     auto prize = [](const std::string& set, const std::string& car, s32 color) {
         return GcfWriter::group(set, 1, [&](Bytes& e, size_t sub, size_t, auto strings) {

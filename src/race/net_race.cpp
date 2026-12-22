@@ -26,16 +26,6 @@ sim::Quat quat_from_rotvec(const sim::Vec3& w) {
 
 sim::Quat conj(const sim::Quat& q) { return {q.w, -q.x, -q.y, -q.z}; }
 
-// A fixed-unit value of the snapshot: v x scale, rounded, within s16 (scale a power of two: exact both ways).
-s16 fixed(F v, float scale) {
-    const double x = double(v.host()) * double(scale);
-    if (!(std::fabs(x) < 32767.0)) return x > 0 ? s16(32767) : s16(-32768); // (out of range, or not a number)
-    return s16(std::lround(x));
-}
-F unfixed(s16 v, float scale) { return F(float(v) / scale); }
-
-constexpr float kRate = 1024.0f, kRim = 128.0f, kSusp = 65536.0f;
-
 // The road segment under a moved car (the collision step's and the race progress's hint): among the old one's neighbours,
 // else anywhere; kept when the car is off the road.
 void move_hint(ex::Car& c, const sim::CourseCollision& course) {
@@ -62,13 +52,14 @@ net::CarMotion car_motion(const ex::Car& c) {
     m.omega = c.omega.bits;
     m.steer_cmd = c.steer_cmd.bits;
     m.axle_speed = {c.axle_speed[0].bits, c.axle_speed[1].bits};
-    m.pitch_rate = fixed(c.pitch_rate, kRate), m.roll_rate = fixed(c.roll_rate, kRate);
-    for (size_t i = 0; i < 4; ++i) m.rim_speed[i] = fixed(c.w[i].rim_speed, kRim), m.susp[i] = fixed(c.w[i].susp, kSusp);
+    m.pitch_rate = c.pitch_rate.bits, m.roll_rate = c.roll_rate.bits;
+    for (size_t i = 0; i < 4; ++i) m.rim_speed[i] = c.w[i].rim_speed.bits, m.susp[i] = c.w[i].susp.bits;
     m.gear = c.gear, m.clutch = c.clutch;
     return m;
 }
 
-void sync_motion(ex::Car& c, const net::CarMotion& m) {
+void sync_motion(ex::Car& c, const net::CarMotion& sent) {
+    const net::CarMotion m = net::bounded(sent);
     // The wheels' ground points move with the car (until its next step queries the ground again).
     const ex::Vec3 old = c.pos;
     c.pos = {F::raw(m.pos[0]), F::raw(m.pos[1]), F::raw(m.pos[2])};
@@ -84,8 +75,8 @@ void sync_motion(ex::Car& c, const net::CarMotion& m) {
     c.omega = F::raw(m.omega);
     c.steer_cmd = F::raw(m.steer_cmd);
     c.axle_speed = {F::raw(m.axle_speed[0]), F::raw(m.axle_speed[1])};
-    c.pitch_rate = unfixed(m.pitch_rate, kRate), c.roll_rate = unfixed(m.roll_rate, kRate);
-    for (size_t i = 0; i < 4; ++i) c.w[i].rim_speed = unfixed(m.rim_speed[i], kRim), c.w[i].susp = unfixed(m.susp[i], kSusp);
+    c.pitch_rate = F::raw(m.pitch_rate), c.roll_rate = F::raw(m.roll_rate);
+    for (size_t i = 0; i < 4; ++i) c.w[i].rim_speed = F::raw(m.rim_speed[i]), c.w[i].susp = F::raw(m.susp[i]);
     c.gear = m.gear, c.clutch = m.clutch;
     ex::body_axes(c);
     ex::hub_offsets(c);

@@ -15,6 +15,9 @@
 namespace gt3r {
 
 class IniDocument;
+namespace render {
+struct ModShaderPass;
+}
 
 // A mod is a directory under <user data>/mods/<id>/ containing:
 //   mod.ini   [mod] name, version, author, description, priority, discs
@@ -51,8 +54,15 @@ struct ModInfo {
     std::vector<std::string> liveries; // host paths of liveries/*.ini and liveries/*/livery.ini (race/custom_paints.h)
     std::string pcsx2_folder; // PCSX2 replacements: the registered pack's folder, or mods/<id>/replacements
     std::vector<std::pair<std::string, std::string>> pcsx2_pictures; // their PCSX2 names and host paths
+    // A registered pack (mod.ini's pcsx2_folder) whose pictures came from the listing its folder keeps
+    // (texture_pack::kPcsx2ListingFile), not from the pack: it is to be listed again (vfs/pcsx2_relister.h).
+    bool pcsx2_from_listing = false;
     std::vector<std::pair<u64, std::string>> textures; // textures/: key and host path of each picture
     std::vector<std::string> wheels; // host paths of wheels/*.ini (vfs/mod_wheels.h)
+    // Shader mods (render/mod_shaders.h): host paths of its passes in shaders/, in the order drawn ([shader] passes, else
+    // every shaders/*.glsl by name), and their parameters ([shader.parameters]: name = number, at most 16).
+    std::vector<std::string> shaders;
+    std::vector<std::pair<std::string, float>> shader_params;
 };
 
 // Layered read-only filesystem: enabled mods (by priority) over GT3.VOL.
@@ -93,7 +103,13 @@ public:
     // this disc, else [mods] (the choices before discs had their own).
     void scan_mods(const std::string& mods_dir, const IniDocument* config);
     const std::vector<ModInfo>& mods() const { return mods_; }
+    // The active mods' shader passes, in the order drawn: the mods from the lowest priority up, each mod's in its own order.
+    std::vector<render::ModShaderPass> shader_passes() const;
     void set_mod_enabled(const std::string& id, bool enabled);
+    // A registered pack listed again (texture_pack::pcsx2_pictures_in(folder)): the pictures of the mod `id` while its
+    // pack is still `folder`, kept in its folder's listing. True when they changed (textures() then has them).
+    bool set_pcsx2_pictures(const std::string& id, const std::string& folder,
+                            std::vector<std::pair<std::string, std::string>> pictures);
 
     bool exists(const std::string& path) const;
     std::optional<Bytes> read(const std::string& path) const;
@@ -150,6 +166,7 @@ public:
 
 private:
     void rebuild_index();
+    void rebuild_textures();
     Volume* base_;
     WheelDirs wheel_dirs_;
     std::optional<Language> language_;

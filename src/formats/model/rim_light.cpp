@@ -303,12 +303,24 @@ double ring_light_one_sidedness(const scene::Texture& t, const RimTexelPlaces& p
     return all > 0 ? std::hypot(dx / n, dy / n) / (all / n) : 0;
 }
 
+bool is_modelled_rim(const scene::Model& wheel) {
+    constexpr size_t kMostRaceRimTriangles = 512;
+    size_t triangles = 0;
+    for (const scene::Mesh& mesh : wheel.meshes)
+        for (const scene::Primitive& p : mesh.primitives) triangles += p.index_count / 3;
+    return triangles > kMostRaceRimTriangles;
+}
+
 int even_rim_light(scene::Model& wheel) {
     int n = 0;
     for (const auto& [tex, corners] : lit_corners(wheel)) {
         scene::Texture& t = wheel.textures[size_t(tex)];
         const std::vector<u32> before = t.rgba;
-        even_ring_light(t, places_from_corners(t.width, t.height, corners));
+        const RimTexelPlaces places = places_from_corners(t.width, t.height, corners);
+        const double was = ring_light_one_sidedness(t, places);
+        even_ring_light(t, places);
+        // (An image laid out so that few of its texels can be placed may come out more one-sided: kept as it was.)
+        if (ring_light_one_sidedness(t, places) > was) t.rgba = before;
         n += t.rgba != before;
     }
     return n;

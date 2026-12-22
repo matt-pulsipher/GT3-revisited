@@ -415,7 +415,7 @@ double Session::clock_offset_ms() const {
 }
 
 double Session::race_start_ms() const {
-    if (start_host_ms_ <= 0) return 0;
+    if (phase_ != Phase::Racing || start_host_ms_ <= 0) return 0;
     return start_host_ms_ - clock_offset_ms();
 }
 
@@ -492,6 +492,7 @@ Writer Session::settings_msg() const {
         w.u8_(c.skill);
         w.bytes(c.driver);
     }
+    w.u8_(settings_.favorites_only ? 1 : 0);
     return w;
 }
 
@@ -1190,10 +1191,11 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
     case Msg::Pong: {
         double t0 = r.f64_(), t1 = r.f64_(), t1s = r.f64_(), t2 = arrived;
         double sample = (t2 - t0) - (t1s - t1); // time on the wire (the other side's hold removed)
-        if (!r.ok() || sample < 0 || sample > 10000 || t1s < t1) return;
+        if (!r.ok() || !std::isfinite(sample) || sample < 0 || sample > 10000 || t1s < t1) return;
         c.rtt = c.rtt <= 0 ? sample : c.rtt * 0.8 + sample * 0.2;
         c.clock.emplace_back(sample, ((t1 - t0) + (t1s - t2)) * 0.5);
         if (c.clock.size() > kClockSamples) c.clock.pop_front();
+        if (!host_ && !c.peer && c.clock.size() == 1) client_countdown(c);
         if (host_ && c.player >= 0)
             if (Player* p = player_mut(u8(c.player))) p->ping_ms = u16(std::min(c.rtt, 65535.0));
         return;
@@ -1595,6 +1597,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             }
             s.cpu_place = u8(std::min<size_t>(s.cpu_place, s.cpu.size()));
         }
+        if (r.remaining() >= 1) s.favorites_only = r.u8_() & 1; // (a host without it: any car)
         if (!r.ok()) break;
         settings_ = s;
         Event e;
@@ -1620,14 +1623,10 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         break;
     }
     case Msg::Go: {
-        double start = r.f64_(); // host clock
-        if (!r.ok()) break;
+        const double start = r.f64_(); // host clock
+        if (!r.ok() || !std::isfinite(start) || start <= 0 || phase_ != Phase::Loading) break;
         start_host_ms_ = start;
-        Event e;
-        e.kind = Event::Kind::Go;
-        e.start_at_ms = race_start_ms();
-        phase_ = Phase::Racing;
-        push(std::move(e));
+        client_countdown(c);
         break;
     }
     case Msg::Finish:
@@ -1905,6 +1904,18 @@ bool Session::all_loaded() const {
     for (const Player& p : players_)
         if (!p.loaded) return false;
     return !players_.empty();
+}
+
+// Go can arrive before the first Pong. A zero offset is a valid measurement, but
+// assuming it without a sample can start a client a whole countdown early. Keep the
+// host's target so the first sample translates the original instant, even over a relay.
+void Session::client_countdown(const Conn& host) {
+    if (phase_ != Phase::Loading || start_host_ms_ <= 0 || host.clock.empty()) return;
+    phase_ = Phase::Racing;
+    Event e;
+    e.kind = Event::Kind::Go;
+    e.start_at_ms = race_start_ms();
+    push(std::move(e));
 }
 
 void Session::go(u32 delay_ms) {

@@ -420,7 +420,7 @@ private:
         for (const data::Course& c : db_.courses())
             if (c.label.rfind("L_", 0) != 0 && has_course(app, c.label))
                 courses_.push_back({c.label, ascii(c.name.empty() ? c.label : c.name)});
-        grid_.attach(cars_, art_, car_picker_, [this](const std::string& l) { return grid_car(l); });
+        grid_.attach(cars_, car_picker_.side(app, art_), [this](const std::string& l) { return grid_car(l); });
         // A Gran Turismo Concept disc: its single-race levels for skills, each car's own race (game::concept_car_race).
         grid_.set_concept_levels(concept_);
         const bool custom_race = concept_ ? !game::concept_car_race(gt_->data(), "", "", 0, false).empty()
@@ -852,8 +852,10 @@ private:
             else if (ev->laps) laps = std::to_string(ev->laps) + (ev->laps == 1 ? " lap" : " laps");
             if (!laps.empty()) line(e.kind == Kind::Race || e.kind == Kind::Arcade || e.kind == Kind::Pod ? "Race" : "Run", laps);
             std::optional<game::EventRules> r = gt_ ? gt_->rules(code) : std::nullopt;
-            if (e.kind == Kind::Race || e.kind == Kind::Arcade || e.kind == Kind::Pod)
-                line("Field", std::to_string(r && r->cars ? r->cars : int(ev->cars_in_race)) + " cars");
+            if (e.kind == Kind::Race || e.kind == Kind::Arcade || e.kind == Kind::Pod) {
+                const int field = r && r->cars ? r->cars : int(ev->cars_in_race);
+                line("Field", field == 1 ? std::string("you alone") : std::to_string(field) + " cars");
+            }
             if (r && e.kind == Kind::License && r->license_ms[0]) {
                 std::string t = "gold " + lap_time(r->license_ms[0] / 1000.0);
                 if (r->license_ms[1]) t += "  silver " + lap_time(r->license_ms[1] / 1000.0);
@@ -1123,7 +1125,7 @@ private:
             custom_.paint = 0;
         }
         const data::Event* ev = db_.event(custom_event());
-        grid_.fill(app, ev ? ev->entries : std::vector<std::string>{}, custom_.car, OpponentGrid::kDefaultCount);
+        grid_.fill(ev ? ev->entries : std::vector<std::string>{}, custom_.car, OpponentGrid::kDefaultCount);
         grid_.set_limit(course_grid_limit(app, custom_.course));
         grid_.set_player(custom_.car, custom_.paint);
     }
@@ -1511,7 +1513,7 @@ private:
             const bool f = int(i) == custom_sel_;
             if (r.kind == CRow::Grid) {
                 if (b.y >= kGridY - 0.5f && b.y + b.h <= kGridBottom + 0.5f) // (the rows scrolled out of the column: not drawn)
-                    grid_.render_row(app, ui, r.grid, b, f, {hits_, pointer_, kHitRow, kHitLeft, kHitRight, int(i)});
+                    grid_.render_row(ui, r.grid, b, f, {hits_, pointer_, kHitRow, kHitLeft, kHitRight, int(i)});
                 continue;
             }
             if (r.kind == CRow::Save || r.kind == CRow::Delete || r.kind == CRow::Start) {

@@ -1263,6 +1263,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
                 hud_.draw(ui.renderer(), d);
             }
             draw_event_icons(app, 0);
+            if (online_) draw_online_field(ui, rect);
         }
         if (show_perf_) {
             char line[160];

@@ -45,16 +45,22 @@ public:
     // Lists the mod cars' paints under their paint_key, so a mod car's chosen paint and the opponents' draw work
     // as for disc cars: their own ([paints]), with mod_paint_id ids and the files' colours, else their body's.
     void add_mod_cars(const data::CarDatabase& db);
+    // A game without carcolor.db: lists a model's paints by their colours (bytes R, G, B in paint order), with
+    // kListedPaint ids. Replaces the model's list.
+    void add_model(const std::string& model, const std::vector<u32>& rgb);
 
 private:
     std::map<u64, std::vector<u32>> models_;
     std::map<u32, u32> rgb_;
+    u32 listed_ = 0; // add_model's ids so far
 };
 
 // Mod cars' own paints ([paints]) get ids of their own: kModPaint | car << 12 | paint, car = the
 // car's place in CarDatabase::mod_cars(). GT Mode gives them the same ids (GtData::color_id).
 constexpr u32 kModPaint = 0xF0000000u;
 u32 mod_paint_id(size_t mod_car, int paint);
+// The ids of paints a game lists itself (CarColors::add_model): kListedPaint | n.
+constexpr u32 kListedPaint = 0xE0000000u;
 
 // The name a car's colour list is kept under (its custom colours and liveries too, race/custom_paints.h): its
 // model (the disc's carcolor.db), or for a mod car "mod:<car label>" (mod cars may share a body with a disc car

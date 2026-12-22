@@ -255,6 +255,58 @@ std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::st
     return found;
 }
 
+// kPcsx2ListingFile: "gt3r-pcsx2-pictures 1", the pack folder, then "<name>\t<path below the folder>" a picture, and
+// "end <pictures>" (a file cut short has none).
+namespace {
+constexpr std::string_view kListingHeader = "gt3r-pcsx2-pictures 1";
+}
+
+std::optional<std::vector<std::pair<std::string, std::string>>> read_pcsx2_listing(const std::string& root,
+                                                                                    const std::string& dir) {
+    const std::optional<Bytes> data = read_host_file(root + "/" + kPcsx2ListingFile);
+    if (!data) return std::nullopt;
+    const std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
+    std::vector<std::pair<std::string, std::string>> out;
+    size_t at = 0, line_no = 0;
+    while (at < text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string_view::npos) return std::nullopt; // (cut short)
+        const std::string_view line = text.substr(at, end - at);
+        at = end + 1;
+        if (line_no++ == 0) {
+            if (line != kListingHeader) return std::nullopt;
+        } else if (line_no == 2) {
+            if (line != dir) return std::nullopt;
+        } else if (line.substr(0, 4) == "end ") {
+            const auto count = std::string(line.substr(4));
+            if (count != std::to_string(out.size()) || at != text.size()) return std::nullopt;
+            return out;
+        } else {
+            const size_t tab = line.find('\t');
+            if (tab == 0 || tab == std::string_view::npos || tab + 1 == line.size()) return std::nullopt;
+            out.emplace_back(std::string(line.substr(0, tab)), dir + "/" + std::string(line.substr(tab + 1)));
+        }
+    }
+    return std::nullopt;
+}
+
+bool write_pcsx2_listing(const std::string& root, const std::string& dir,
+                         const std::vector<std::pair<std::string, std::string>>& pictures) {
+    const std::string path = root + "/" + kPcsx2ListingFile;
+    if (pictures.empty()) return !host_path_exists(path) || host_remove(path);
+    if (dir.find('\n') != std::string::npos) return false;
+    std::string text = std::string(kListingHeader) + "\n" + dir + "\n";
+    const std::string prefix = dir + "/";
+    for (const auto& [name, picture] : pictures) {
+        if (picture.compare(0, prefix.size(), prefix) != 0 || name.find_first_of("\t\n") != std::string::npos ||
+            picture.find('\n') != std::string::npos)
+            return false;
+        text += name + "\t" + picture.substr(prefix.size()) + "\n";
+    }
+    text += "end " + std::to_string(pictures.size()) + "\n";
+    return write_host_file(path, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
+}
+
 std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
                                std::string& error) {
     std::string root = picked;

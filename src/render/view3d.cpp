@@ -5,6 +5,7 @@
 #include "formats/png_writer.h"
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
+#include "render/mod_shaders.h"
 
 #include <algorithm>
 #include <cmath>
@@ -526,15 +527,16 @@ View3D::~View3D() {
 }
 
 void View3D::release_target() {
-    for (SDL_Texture** w : {&wrapper_, &half_wrapper_}) {
+    for (SDL_Texture** w : {&wrapper_, &half_wrapper_, &mod_a_wrapper_, &mod_b_wrapper_}) {
         if (*w) SDL_DestroyTexture(*w);
         *w = nullptr;
     }
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&color_, &msaa_, &depth_, &hdr_color_, &hdr_msaa_, &hdr_tmp_, &scene_, &last_, &snap_, &half_, &haze_src_, &dof_, &spin_mask_, &accum_}) {
+    for (SDL_GPUTexture** t : {&color_, &msaa_, &depth_, &hdr_color_, &hdr_msaa_, &hdr_tmp_, &scene_, &last_, &snap_, &half_, &haze_src_, &dof_, &spin_mask_, &accum_, &mod_a_, &mod_b_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
+    shown_ = nullptr;
     last_valid_ = snap_valid_ = false;
     last_pending_ = false;
     accum_count_ = 0;
@@ -646,6 +648,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         draw(renderer, rect, view, proj, eye, items, plain);
         return;
     }
+    mods_this_draw_ = mods_wanted(opt);
     // Logical (UI) rectangle -> physical pixels.
     float sx = 1, sy = 1;
     int lw = 0, lh = 0;
@@ -737,7 +740,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     const bool vignette = screen.ok && opt.vignette && !opt.vignette->empty();
     const bool want_grade_only = !cinema_hdr && opt.post_grade.on && !vignette &&
                                  !(opt.dissolve > 0 && snap_valid_) && !(opt.trail > 0 && last_valid_);
-    const bool fused_grade = want_grade_only && !ctx_.gles() && !opt.cinema.any() &&
+    const bool fused_grade = want_grade_only && !ctx_.gles() && !opt.cinema.any() && !mods_this_draw_ &&
                              opt.accumulate == DrawOptions::Accumulate::Off && !opt.keep_last &&
                              !opt.transmission && opt.clear[3] >= 1.0f && opt.composite_alpha >= 1.0f &&
                              opt.fixed_width <= 0 && capture_.count == 0 &&
@@ -1006,17 +1009,30 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
 
 void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOptions& opt, SDL_GPUCommandBuffer* cmd,
                      int pw, int ph, float out_w, float out_h, bool cycle, bool fused_grade) {
+    // The shader mods' passes over the finished picture: their last picture is the one shown.
+    SDL_GPUTexture* picture = color_;
+    SDL_Texture* shown = wrapper_;
+    if (mods_this_draw_ && !fused_grade) {
+        ModShaders& mods = *ctx_.mod_shaders();
+        if (ensure_mod_target(renderer, mod_a_, mod_a_wrapper_) &&
+            (mods.chain_size() < 2 || ensure_mod_target(renderer, mod_b_, mod_b_wrapper_)))
+            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle)) {
+                picture = out;
+                shown = out == mod_a_ ? mod_a_wrapper_ : mod_b_wrapper_;
+                SDL_SetTextureScaleMode(shown, opt.nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+            }
+    }
+    shown_ = picture;
     if (capture_.count > 0) capture_frame(cmd);
     // Supersampled past twice the on-screen size: halved first by a linear blit (each pixel the
     // mean of 2 x 2), so the 2D renderer's linear scaling, which reads 2 x 2 texels per pixel,
     // still takes in every one (4x: a 4 x 4 box in all).
-    SDL_Texture* shown = wrapper_;
     int sw = pw, sh = ph, tw = width_, th = height_;
     if (opt.fixed_width <= 0 && (float(pw) > 2.0f * out_w + 0.5f || float(ph) > 2.0f * out_h + 0.5f) &&
         ensure_half(renderer)) {
         sw = (pw + 1) / 2, sh = (ph + 1) / 2;
         SDL_GPUBlitInfo bi{};
-        bi.source.texture = color_, bi.source.w = u32(pw), bi.source.h = u32(ph);
+        bi.source.texture = picture, bi.source.w = u32(pw), bi.source.h = u32(ph);
         bi.destination.texture = half_, bi.destination.w = u32(sw), bi.destination.h = u32(sh);
         bi.load_op = SDL_GPU_LOADOP_DONT_CARE;
         bi.filter = SDL_GPU_FILTER_LINEAR;
@@ -1032,9 +1048,9 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
     // a transparent clear or a partial composite blends over it.
     bool over = opt.clear[3] < 1.0f || opt.composite_alpha < 1.0f;
     SDL_SetTextureBlendMode(shown, over ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
-    // DrawItem::frame_alpha left the PS2-style frame alpha in the target: copy the colour only
-    // (the 2D frame keeps its own opaque alpha).
-    if (!over && frame_alpha_written_) {
+    // DrawItem::frame_alpha left the PS2-style frame alpha in the target, or a shader mod wrote an alpha of its own:
+    // copy the colour only (the 2D frame keeps its own opaque alpha).
+    if (!over && (frame_alpha_written_ || picture != color_)) {
         static const SDL_BlendMode kColourOnly =
             SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ZERO, SDL_BLENDOPERATION_ADD,
                                        SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
@@ -1120,6 +1136,24 @@ bool View3D::ensure_grade_state(SDL_Renderer* renderer, SDL_GPUCommandBuffer* cm
     (void)g;
     return false;
 #endif
+}
+
+bool View3D::mods_wanted(const DrawOptions& o) {
+    ModShaders* mods = ctx_.mod_shaders();
+    return mods && o.mod_shaders && !o.repeated && !o.transmission && o.clear[3] >= 1.0f && o.composite_alpha >= 1.0f &&
+           mods->ready();
+}
+
+// A picture of the shader mods' passes, target-sized (made when first needed).
+bool View3D::ensure_mod_target(SDL_Renderer* renderer, SDL_GPUTexture*& t, SDL_Texture*& wrapper) {
+    if (wrapper) return true;
+    if (!ensure_post(&t)) return false;
+    wrapper = wrap_texture(renderer, t, width_, height_);
+    if (!wrapper) {
+        SDL_ReleaseGPUTexture(ctx_.device(), t);
+        t = nullptr;
+    }
+    return wrapper != nullptr;
 }
 
 bool View3D::post_wanted(const DrawOptions& o) const {
@@ -3591,7 +3625,7 @@ void View3D::capture_frame(SDL_GPUCommandBuffer* cmd) {
     if (!t) return;
     SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureLocation src{}, dst{};
-    src.texture = color_;
+    src.texture = shown_ ? shown_ : color_;
     dst.texture = t;
     SDL_CopyGPUTextureToTexture(cp, &src, &dst, u32(used_w_), u32(used_h_), 1, false);
     SDL_EndGPUCopyPass(cp);
@@ -3610,7 +3644,7 @@ bool View3D::read_picture(std::vector<u32>& rgba, int& w, int& h) {
     if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(dev)) {
         SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTextureRegion src{};
-        src.texture = color_; // (the picture's corner of the target)
+        src.texture = shown_ ? shown_ : color_; // (the picture's corner of the target)
         src.w = pw, src.h = ph, src.d = 1;
         SDL_GPUTextureTransferInfo dst{};
         dst.transfer_buffer = tb;

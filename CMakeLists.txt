@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(GT3Revisited VERSION 0.9.7 LANGUAGES C CXX)
+project(GT3Revisited VERSION 0.10.0 LANGUAGES C CXX)
 
 # GT3 Revisited: an open reimplementation of the Gran Turismo 3 engine.
 # No game data is part of this project; everything is read at runtime from
@@ -51,6 +51,9 @@ list(FILTER GT3R_ENGINE_SOURCES EXCLUDE REGEX "/src/app/")
 add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES})
 target_include_directories(gt3r_engine PUBLIC src)
 target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB libzstd_static chdr-static)
+if(TARGET gt3r_shader_mods)
+  target_link_libraries(gt3r_engine PUBLIC gt3r_shader_mods) # shader mods (cmake/Dependencies.cmake)
+endif()
 if(GT3R_LIBTOOL_QUIET)
   set_target_properties(gt3r_engine PROPERTIES STATIC_LIBRARY_OPTIONS ${GT3R_LIBTOOL_QUIET})
 endif()
@@ -256,13 +259,13 @@ if(GT3R_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
   file(GLOB GT3R_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/*.cpp)
   add_executable(gt3r_tests ${GT3R_TEST_SOURCES})
   target_link_libraries(gt3r_tests PRIVATE gt3r_engine)
-  # Our screens' text and button prompts (tests/test_button_prompts.cpp), with the embedded fonts; the online lobby without
-  # a game (tests/test_online_lobby.cpp: it builds without the app's App); the replays' scrubbing and timeline
+  # Our screens' text and button prompts (tests/test_button_prompts.cpp), with the embedded fonts; the online lobby and
+  # its car, course and CPU pages without a game (tests/test_online_lobby.cpp: they build without the app's App); the replays' scrubbing and timeline
   # (tests/test_replay_scrub.cpp); the video export (tests/test_video_export.cpp).
   target_sources(gt3r_tests PRIVATE src/app/ui.cpp src/app/ui_font.cpp src/app/button_prompts.cpp src/app/menu_widgets.cpp
-                 src/app/online_lobby.cpp src/app/text_keyboard.cpp src/app/screen_touch_overlay.cpp
-                 src/app/replay_timeline.cpp src/app/replay_scrubber.cpp src/app/video_export.cpp src/app/suspend_probe.cpp
-                 src/app/suspend_ux.cpp)
+                 src/app/online_lobby.cpp src/app/online_lobby_pages.cpp src/app/lobby_pickers.cpp src/app/opponent_grid.cpp src/app/online_race_ui.cpp src/app/text_keyboard.cpp
+                 src/app/screen_touch_overlay.cpp src/app/replay_timeline.cpp src/app/replay_scrubber.cpp
+                 src/app/video_export.cpp src/app/suspend_probe.cpp src/app/suspend_ux.cpp src/app/shader_wait.cpp)
   target_link_libraries(gt3r_tests PRIVATE gt3r_ui_fonts)
   target_include_directories(gt3r_tests SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
   # Disc tests that load files from the source tree (examples/mods/...).

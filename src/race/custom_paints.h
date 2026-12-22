@@ -10,6 +10,7 @@
 //   name = Sunday Cup Blue
 //   author = you
 //   model = am0006      ; the body it is for: every car on it (carcolor.db's model), or "mod:<label>", a mod car
+//                       ; (a game with lists of its own, load_custom_paints(vfs, paints_of): its name for the car)
 //   color = #1E3A8A
 //   finish = 4          ; the car's paint (0 = its first) whose finish it takes; none = the nearest in colour
 //
@@ -33,6 +34,7 @@
 #include "formats/model/gtm1.h"
 #include "race/paint.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -82,6 +84,8 @@ public:
     bool add(CustomPaint p, std::string* error = nullptr, int* index = nullptr);
 
     const CarColors& colors() const { return colors_; }
+    // A game's own list of a model's paints (bytes R, G, B in paint order), for a game without carcolor.db.
+    void add_model(const std::string& model, const std::vector<u32>& rgb) { colors_.add_model(model, rgb); }
     // carcolor.db's colours of a model's paints, in paint order (empty: unknown model).
     std::vector<u32> paint_rgb(const std::string& model) const;
     int disc_count(const std::string& model) const;
@@ -109,6 +113,12 @@ private:
 
 // The enabled mods' colours on this disc (mods in ascending priority, files by name).
 std::shared_ptr<CustomPaints> load_custom_paints(const Vfs& vfs);
+// The same for a game without carcolor.db: the paints of each model a definition names come from `paints_of`
+// (bytes R, G, B in paint order; empty when the model has none on this disc). `computed` false: a game that draws
+// no computed colours refuses a colour alone, and a livery's colour gives only its paint (the nearest, when it
+// names none).
+using PaintsOf = std::function<std::vector<u32>(const std::string& model)>;
+std::shared_ptr<CustomPaints> load_custom_paints(const Vfs& vfs, const PaintsOf& paints_of, bool computed = true);
 
 // The app's current colours (an empty set before a disc opens), and setting them: that also
 // makes load_car_model draw paint indices past a model's disc colours in them.

@@ -6,10 +6,12 @@
 #include "disc/disc.h"
 #include "formats/course/course_recipe.h"
 #include "platform/ios_files.h"
+#include "render/mod_shader_source.h"
 
 #include <SDL3/SDL_filesystem.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <set>
@@ -69,6 +71,49 @@ void collect_files(const std::string& root, const std::string& rel, std::vector<
     }
 }
 
+// mod.ini's [shader] passes (file names in shaders/, in the order drawn, separated by commas) and [shader.parameters]
+// (name = number). True when it lists the passes: then only those are drawn.
+bool read_mod_shaders(const IniDocument& ini, const std::string& root, ModInfo& mod) {
+    if (const IniDocument::Section* params = ini.find("shader.parameters")) {
+        for (const auto& [key, value] : params->entries) {
+            const std::string name(trim(key));
+            const std::string text(trim(value));
+            char* end = nullptr;
+            const float v = std::strtof(text.c_str(), &end);
+            if (!render::mod_shader_param_name_ok(name) || end == text.c_str() || !std::isfinite(v)) {
+                LOG_WARN("Mod %s: shader parameter '%s = %s' left out (a name of letters, digits and _, and a number)",
+                         mod.id.c_str(), name.c_str(), text.c_str());
+                continue;
+            }
+            if (mod.shader_params.size() == size_t(render::kModShaderMaxParams)) {
+                LOG_WARN("Mod %s: more than %d shader parameters; '%s' left out", mod.id.c_str(), render::kModShaderMaxParams,
+                         name.c_str());
+                continue;
+            }
+            mod.shader_params.emplace_back(name, v);
+        }
+    }
+    std::optional<std::string> list = ini.get("shader", "passes");
+    if (!list) return false;
+    for (const char* comment : {" ;", "\t;", " #", "\t#"}) // (a comment after the list)
+        if (const size_t at = list->find(comment); at != std::string::npos) list->erase(at);
+    for (std::string_view item : split(*list, ',')) {
+        const std::string name(trim(item));
+        if (name.empty()) continue;
+        if (name.find("..") != std::string::npos || name.find(':') != std::string::npos || name[0] == '/' || name[0] == '\\') {
+            LOG_WARN("Mod %s: shader pass '%s' left out (a file in shaders/)", mod.id.c_str(), name.c_str());
+            continue;
+        }
+        const std::string path = root + "/shaders/" + name;
+        if (!host_path_exists(path)) {
+            LOG_WARN("Mod %s: shader pass %s not found", mod.id.c_str(), path.c_str());
+            continue;
+        }
+        mod.shaders.push_back(path);
+    }
+    return true;
+}
+
 } // namespace
 
 bool mod_for_disc(const std::vector<std::string>& discs, std::string_view key, std::string_view serial) {
@@ -96,12 +141,15 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         mod.root = root;
         mod.name = mod.id;
         mod.pcsx2_folder = root + "/replacements";
+        bool shader_list = false;
+        bool registered = false; // (a pack at its own place: listed once, then from the listing the mod keeps)
         if (auto ini = IniDocument::load(root + "/mod.ini")) {
             mod.name = ini->get("mod", "name").value_or(mod.id);
             mod.version = ini->get("mod", "version").value_or("");
             mod.author = ini->get("mod", "author").value_or("");
             mod.description = ini->get("mod", "description").value_or("");
             if (auto folder = ini->get("mod", "pcsx2_folder"); folder && !folder->empty()) {
+                registered = true;
                 const auto slash = mods_dir.find_last_of("/\\");
                 const auto parent = slash == std::string::npos ? std::string() : mods_dir.substr(0, slash + 1);
                 if (platform::restore_folder_access(*ini, "mod", "pcsx2_folder", parent) && !ini->save(root + "/mod.ini"))
@@ -111,6 +159,7 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
                 mod.pcsx2_folder = rel == "." ? *folder : *folder + "/" + rel;
             }
             mod.priority = std::atoi(ini->get("mod", "priority").value_or("0").c_str());
+            shader_list = read_mod_shaders(*ini, root, mod);
             const std::string discs = ini->get("mod", "discs").value_or("");
             for (std::string_view d : split(discs, ','))
                 if (!trim(d).empty()) mod.discs.emplace_back(trim(d));
@@ -140,11 +189,21 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         std::sort(mod.liveries.begin(), mod.liveries.end());
         for (const std::string& name : list_host_dir(root + "/wheels"))
             if (name.size() > 4 && to_lower(name.substr(name.size() - 4)) == ".ini") mod.wheels.push_back(root + "/wheels/" + name);
+        if (mod.shaders.empty() && !shader_list) // (every shaders/*.glsl by name)
+            for (const std::string& name : list_host_dir(root + "/shaders"))
+                if (name.size() > 5 && to_lower(name.substr(name.size() - 5)) == ".glsl") mod.shaders.push_back(root + "/shaders/" + name);
         mod.textures = texture_pack::pictures_in(root + "/textures");
-        mod.pcsx2_pictures = texture_pack::pcsx2_pictures_in(mod.pcsx2_folder);
-        LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %zu textures, priority %d, %s",
+        if (auto listed = registered ? texture_pack::read_pcsx2_listing(root, mod.pcsx2_folder) : std::nullopt) {
+            mod.pcsx2_pictures = std::move(*listed);
+            mod.pcsx2_from_listing = true;
+        } else {
+            mod.pcsx2_pictures = texture_pack::pcsx2_pictures_in(mod.pcsx2_folder);
+            if (registered && !texture_pack::write_pcsx2_listing(root, mod.pcsx2_folder, mod.pcsx2_pictures))
+                LOG_WARN("Could not save %s/%s", root.c_str(), texture_pack::kPcsx2ListingFile);
+        }
+        LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %zu textures, %zu shader passes, priority %d, %s",
                  mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(),
-                 mod.wheels.size(), mod.texture_count(), mod.priority,
+                 mod.wheels.size(), mod.texture_count(), mod.shaders.size(), mod.priority,
                  !mod.for_disc ? "for other discs" : mod.enabled ? "enabled" : "disabled");
         mods_.push_back(std::move(mod));
     }
@@ -155,10 +214,33 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
     rebuild_index();
 }
 
+std::vector<render::ModShaderPass> Vfs::shader_passes() const {
+    std::vector<render::ModShaderPass> out;
+    for (const ModInfo& m : mods_) // (sorted by priority, then id)
+        if (m.active())
+            for (const std::string& path : m.shaders) out.push_back({m.name, path, m.shader_params});
+    return out;
+}
+
 void Vfs::set_mod_enabled(const std::string& id, bool enabled) {
     for (ModInfo& m : mods_)
         if (m.id == id) m.enabled = enabled;
     rebuild_index();
+}
+
+bool Vfs::set_pcsx2_pictures(const std::string& id, const std::string& folder,
+                             std::vector<std::pair<std::string, std::string>> pictures) {
+    for (ModInfo& m : mods_) {
+        if (m.id != id || m.pcsx2_folder != folder) continue;
+        m.pcsx2_from_listing = false;
+        if (pictures == m.pcsx2_pictures) return false;
+        m.pcsx2_pictures = std::move(pictures);
+        if (!texture_pack::write_pcsx2_listing(m.root, folder, m.pcsx2_pictures))
+            LOG_WARN("Could not save %s/%s", m.root.c_str(), texture_pack::kPcsx2ListingFile);
+        rebuild_textures();
+        return true;
+    }
+    return false;
 }
 
 void Vfs::rebuild_index() {
@@ -236,6 +318,10 @@ void Vfs::rebuild_index() {
             rims_[p] = r;
         }
     }
+    rebuild_textures();
+}
+
+void Vfs::rebuild_textures() {
     auto pack = std::make_shared<texture_pack::Pack>();
     // Descending priority: the first file of a name stays. Each picture carries its mod's place
     // in the load order, which decides between a native and a PCSX2 picture of one texture.

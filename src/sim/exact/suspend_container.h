@@ -28,18 +28,20 @@ using ChunkTag = std::array<char, 4>;
 constexpr ChunkTag tag(const char (&s)[5]) { return {s[0], s[1], s[2], s[3]}; }
 std::string tag_string(ChunkTag t);
 
-// A game's container: its eight-byte marks at the file's start and end, and the chunks that may be large (kMaxLargeChunkBytes;
-// every other chunk is held to kMaxSmallChunkBytes).
+// A game's container: its eight-byte marks at the file's start and end, the chunks that may be large, and how large they may
+// be decoded (`large_bytes`; every other chunk is held to kMaxSmallChunkBytes). The file itself stays within kMaxContainerBytes.
 struct ContainerFormat {
     std::array<char, 8> magic{};
     std::array<char, 8> end_magic{};
     std::span<const ChunkTag> large_chunks;
+    u64 large_bytes = kMaxLargeChunkBytes;
 
     bool large(ChunkTag t) const {
         for (ChunkTag x : large_chunks)
             if (x == t) return true;
         return false;
     }
+    u64 decoded_limit(ChunkTag t) const { return large(t) ? large_bytes : kMaxSmallChunkBytes; }
 };
 inline constexpr std::array<ChunkTag, 2> kGt3LargeChunks = {tag("GRCP"), tag("GSNP")};
 inline constexpr ContainerFormat kGt3Container{{'G', 'T', '3', 'S', 'U', 'S', 'P', '1'},

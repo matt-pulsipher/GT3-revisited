@@ -1,33 +1,16 @@
 #pragma once
 
-// The online lobby's car and course pickers (docs/dev/ONLINE.md "Pickers"), after
-// GT3's arcade pickers with the disc's own art:
+// GT3's side of the car and course pages (app/lobby_pickers.h; docs/dev/ONLINE.md "Pickers"), with the disc's own art:
 //
-//   Car: a maker page (GT Mode's dealers: the makers' logos and flags by region, as
-//   cd/cd_<region> shows them; the GT Mode garage first) or a class page (the arcade's
-//   classes C, B, A, S and rally cars with ar/select_class's logos, then the garage), then
-//   the group's cars as the arcade car page shows them: the strip of "<car>_mini" icons
-//   (ar/select_car), the car turning in the arcade showroom (menu/showroom_single.fbi, the
-//   page's reflection map) and the paint column with each paint's colour and name
-//   (carcolor.db / carcolor.sdb). With an `allowed` test (the lobby's rules) the pages can
-//   list only the cars allowed. Opened on a car, the car page's back leaves the picker; a car page
-//   reached from the maker or class page goes back there. Either way a button above the colours
-//   goes to that page (Up from the first colour, or Circle).
-//   Course: the arcade course page: the course's still behind (stream/course.ipic),
-//   its logo and map, the strip of "<course>_mini" icons.
+//   Car: the maker page has GT Mode's dealers (the makers' logos and flags by region, as cd/cd_<region> shows them), the class
+//   page the arcade's classes C, B, A, S and rally cars with ar/select_class's logos; the cars are shown as the arcade car page
+//   shows them: the strip of "<car>_mini" icons (ar/select_car), the car turning in the arcade showroom
+//   (menu/showroom_single.fbi, the page's reflection map) and the paints (carcolor.db / carcolor.sdb).
+//   Course: the arcade course page: the course's still (stream/course.ipic), its logo and map, the "<course>_mini" icons.
 //
-// Entries without disc art (courses the arcade lists lack, mod cars outside arcade
-// mode) are drawn as text.
-//
-// Pointer input (mouse, touch, the VR pointer; the owner forwards Screen::on_event to
-// event()): the maker / class tiles focus under a hovering pointer and open on a click; a
-// click on a strip icon moves the cursor there and a second chooses (as the arcade pickers);
-// the wheel and drags move along the strip; the paint chips, the strip's arrows, the tabs
-// and the footer's actions are buttons; the right button goes back.
+// Entries without disc art (courses the arcade lists lack, mod cars outside arcade mode) are drawn as text.
 
-#include "app/menu_widgets.h"
-#include "app/online_lobby.h"
-#include "app/ui.h"
+#include "app/lobby_pickers.h"
 #include "base/bytes.h"
 
 #include <SDL3/SDL_gpu.h>
@@ -51,23 +34,6 @@ struct CarFacts;
 class GtData;
 }
 
-struct PickerCar {
-    std::string label, name, model;
-    int garage = -1; // GT Mode garage index (the car with its parts and settings)
-    bool mod = false;
-    std::string maker; // database maker ("NISSAN"); garage cars are listed under the garage
-    int paint = 0;     // garage cars: their own paint
-    std::string wheel; // garage cars: the fitted wheel ("" = stock)
-    // Arcade class cars: the arcade car (table 35 label; `label` is its base car), listed
-    // only on the class page.
-    std::string arcade;
-    int arcade_class = 0;   // the class page it is on, 1..5 (game::arcade_class_tag); 0 = none
-    std::string class_text; // its class on the car page ("Class A, 4.6 kg/PS"); "" = none shown
-};
-
-// A car's id on a list, in config files and in a race request: an arcade car's label, else its car's.
-inline const std::string& car_key(const PickerCar& c) { return c.arcade.empty() ? c.label : c.arcade; }
-
 // How many cars a course's start grid holds (its road's grid slots, as the race reads them), 0 when it cannot be read.
 int course_grid_size(const Vfs& vfs, const std::string& course);
 // The most cars one of our own races (Quick race's custom race, mod events, online) holds on a course: kMaxFieldCars where
@@ -86,13 +52,6 @@ void add_arcade_cars(App& app, const data::CarDatabase& db, const game::GtData& 
 // weight per power, a rally car on dirt), each car once: the stock car of an arcade car is there as that arcade car (and
 // under its maker). `facts(i)`: car i's.
 void assign_car_classes(std::vector<PickerCar>& cars, bool dirt, const std::function<const game::CarFacts&(int)>& facts);
-
-using PickerCourse = LobbyCourse;
-
-struct PaintInfo {
-    u32 rgb = 0; // bytes R, G, B
-    std::string name;
-};
 
 // The disc art the lobby and the pickers draw, uploaded on first use.
 class PickerArt {
@@ -156,111 +115,62 @@ private:
     std::unique_ptr<State> s_;
 };
 
+// The car page (app/lobby_pickers.h CarPages) with GT3's side.
 class CarPicker {
 public:
     CarPicker();
     ~CarPicker();
-    enum class Result { None, Chosen, Cancelled };
-    // `art`, `cars` and `db` must outlive the picker while it is open. `note(i, paint)` gives a
-    // warning for a car (the lobby's rules), "" when fine. `allowed(i)` (optional): whether the
-    // car may be chosen; the pages then offer to list only those.
+    using Result = CarPages::Result;
+    // `art`, `cars` and `db` must outlive the picker while it is open (CarPages::open).
     void open(App& app, PickerArt& art, const data::CarDatabase& db, const std::vector<PickerCar>& cars, int selected,
               int paint, std::function<std::string(int, int)> note, std::function<bool(int)> allowed = {});
+    // The player's favorite cars: whether a car is one, and changing it (the car page's Select).
+    void set_favorites(std::function<bool(const PickerCar&)> is, std::function<void(const PickerCar&, bool)> set);
     // The cars' database, for paints() before the picker is opened.
-    void set_database(const data::CarDatabase& db) { db_ = &db; }
+    void set_database(const data::CarDatabase& db);
+    // GT3's side for the other pages (the CPU cars' lineup), with `art`; it lives as long as the picker.
+    PickerSide& side(App& app, PickerArt& art);
     Result update(App& app);
     void render(App& app, Ui& ui);
-    void event(const SDL_Event& e) { pointer_.event(e); }
-    bool clickable(float x, float y) const { return hits_.at(x, y) != nullptr; } // Screen::clickable
-    // The cars allowed changed (the lobby's rules or course): lists them again.
-    void refresh(App& app) {
-        if (cars_) regroup(app);
-    }
-    void show_groups() { in_group_ = false; } // the maker / class page instead of the car's own
-    int car() const { return car_; }
-    int paint() const { return paint_; }
-    // The class page instead of the maker page; only the allowed cars. Kept between opens.
-    bool by_class() const { return by_class_; }
-    void set_by_class(bool on) { by_class_ = on; }
-    bool allowed_only() const { return allowed_only_; }
-    void set_allowed_only(bool on) { allowed_only_ = on; }
+    void event(const SDL_Event& e) { pages_.event(e); }
+    bool clickable(float x, float y) const { return pages_.clickable(x, y); }
+    void refresh(App& app);
+    void show_groups() { pages_.show_groups(); }
+    int car() const { return pages_.car(); }
+    int paint() const { return pages_.paint(); }
+    bool by_class() const { return pages_.by_class(); }
+    void set_by_class(bool on) { pages_.set_by_class(on); }
+    bool allowed_only() const { return pages_.allowed_only(); }
+    void set_allowed_only(bool on) { pages_.set_allowed_only(on); }
 
     // The paints of a car: its own for a garage car, else its model's list (one unnamed
     // grey paint when unknown).
     std::vector<PaintInfo> paints(App& app, const PickerCar& c) const;
 
 private:
-    struct Group {
-        std::string maker, title; // maker "" = the garage (or a class)
-        std::vector<int> cars;    // indices into cars_
-        int region = -1;          // dealer region (PickerArt::maker_region)
-        int cls = -1;             // class page: 1..5, 0 = the garage; -1 on the maker page
-    };
-    enum Hit { kTile, kTab, kFilter, kStrip, kStripArrow, kPaint, kGroupsButton, kFooter };
-    enum Footer { kChoose, kBack, kToggleFilter, kSwitchView, kGroups };
-    void build_groups(App& app);
-    // Rebuilds the groups (view or filter changed) and finds the focused car again.
-    void regroup(App& app);
-    void enter_group(int g, int pos);
-    bool filtering() const { return allowed_ && allowed_only_; }
-    void set_pos(App& app, int pos);
-    void set_paint(App& app, int paint);
-    Result pointer_actions(App& app);
-    Result footer_action(App& app, int which);
-    void render_groups(App& app, Ui& ui);
-    void render_cars(App& app, Ui& ui);
-    void render_tabs(App& app, Ui& ui, float y);
-
-    const data::CarDatabase* db_ = nullptr;
-    const std::vector<PickerCar>* cars_ = nullptr;
-    std::function<std::string(int, int)> note_;
-    std::function<bool(int)> allowed_;
-    std::vector<Group> groups_;
-    bool by_class_ = false, allowed_only_ = true;
-    bool has_classes_ = false; // a car in a class list: the class page is offered
-    bool in_group_ = false;
-    bool from_groups_ = false; // the car page was reached from the maker / class page: back returns there (else it leaves)
-    bool on_groups_button_ = false; // the pad's cursor is on the button above the colours
-    int group_ = 0, pos_ = 0; // focused group, focused car within it
-    int car_ = 0, paint_ = 0;
-    int group_scroll_ = 0;  // first row of tiles shown
-    float strip_x_ = 0;     // eased strip scroll (UI units)
-    float paint_y_ = 0;     // eased paint column scroll (slots)
-    int pulse_ = 0;         // frames since the last move (the focused icon's pulse)
-    int drag_pos_ = -1;     // the strip's position when a drag along it began (-1: no drag)
-    float wheel_ = 0;       // mouse wheel steps not yet used (trackpads scroll in fractions)
-    PickerArt* art_ = nullptr;
-    CarTurntable turntable_;
-    PointerInput pointer_;
-    HitList hits_;
+    struct Side;
+    std::unique_ptr<Side> side_;
+    CarPages pages_;
 };
 
+// The course page (CoursePages) with GT3's side.
 class CoursePicker {
 public:
-    enum class Result { None, Chosen, Cancelled };
-    // `length_m(label)`: the course length in metres (0 = unknown).
+    CoursePicker();
+    ~CoursePicker();
+    using Result = CoursePages::Result;
     void open(const std::vector<PickerCourse>& courses, int selected, std::function<u32(const std::string&)> length_m);
     Result update(App& app);
     void render(App& app, Ui& ui, PickerArt& art);
-    void event(const SDL_Event& e) { pointer_.event(e); }
-    bool clickable(float x, float y) const { return hits_.at(x, y) != nullptr; } // Screen::clickable
-    int course() const { return sel_; }
-    // The header's hint and the footer's way back.
-    void set_labels(std::string hint, std::string back) { hint_ = std::move(hint), back_ = std::move(back); }
+    void event(const SDL_Event& e) { pages_.event(e); }
+    bool clickable(float x, float y) const { return pages_.clickable(x, y); }
+    int course() const { return pages_.course(); }
+    void set_labels(std::string hint, std::string back) { pages_.set_labels(std::move(hint), std::move(back)); }
 
 private:
-    enum Hit { kStrip, kStripArrow, kFooter };
-    void select(App& app, int to);
-    const std::vector<PickerCourse>* courses_ = nullptr;
-    std::function<u32(const std::string&)> length_m_;
-    std::string hint_ = "The host chooses the course", back_ = "{Triangle}: back to the lobby";
-    int sel_ = 0, prev_ = -1;
-    float strip_x_ = 0;
-    int pulse_ = 0, fade_ = 0; // frames since the last move
-    int drag_sel_ = -1;        // the selection when a drag along the strip began
-    float wheel_ = 0;
-    PointerInput pointer_;
-    HitList hits_;
+    struct Side;
+    std::unique_ptr<Side> side_;
+    CoursePages pages_;
 };
 
 // The name of a car's strip icon ("<name>_mini" on ar/select_car): an arcade car's picture

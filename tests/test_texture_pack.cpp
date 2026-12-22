@@ -14,6 +14,7 @@
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
 #include "formats/texture_pack.h"
+#include "vfs/pcsx2_relister.h"
 #include "vfs/vfs.h"
 
 #define XXH_INLINE_ALL
@@ -742,4 +743,67 @@ TEST(texture_pack_pcsx2_registration_and_priority) {
     vfs.set_mod_enabled(id, false);
     for (const ModInfo& m : vfs.mods())
         if (m.id == id) CHECK(m.texture_count() == 1);
+}
+
+TEST(texture_pack_pcsx2_saved_listing) {
+    const auto root = test::temp_dir("tp-pcsx2-listing");
+    const auto mods = root / "mods";
+    const auto replacements = root / "external" / "textures" / "SCUS-97328" / "replacements";
+    const std::vector<u32> pixels(64, 0x80112233u);
+    write_png(replacements / "1a2b-00000014.png", 8, 8, pixels);
+    write_png(mods / "own" / "replacements" / "3c4d-00000014.png", 8, 8, pixels);
+    std::string error;
+    const std::string id = texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error);
+    CHECK(!id.empty());
+    if (id.empty()) return;
+    const std::string mod_root = (mods / id).string(), folder = (root / "external").string() + "/textures/SCUS-97328/replacements";
+    auto mod = [&](const Vfs& v, const std::string& which) -> const ModInfo* {
+        for (const ModInfo& m : v.mods())
+            if (m.id == which) return &m;
+        return nullptr;
+    };
+
+    // The first scan lists the pack and keeps the list; a mod's own replacements folder keeps none.
+    Vfs vfs(nullptr);
+    vfs.scan_mods(mods.string(), nullptr);
+    const ModInfo* m = mod(vfs, id);
+    CHECK(m && m->pcsx2_folder == folder && m->pcsx2_pictures.size() == 1 && !m->pcsx2_from_listing);
+    const auto kept = texture_pack::read_pcsx2_listing(mod_root, folder);
+    CHECK(kept && m && *kept == m->pcsx2_pictures);
+    CHECK(!texture_pack::read_pcsx2_listing(mod_root, folder + "/other"));
+    CHECK(!host_path_exists((mods / "own" / texture_pack::kPcsx2ListingFile).string()));
+    CHECK(mod(vfs, "own") && mod(vfs, "own")->pcsx2_pictures.size() == 1 && !mod(vfs, "own")->pcsx2_from_listing);
+
+    // A picture added: the next scan uses the list; the pack listed again brings it in and keeps the new list.
+    write_png(replacements / "sub" / "5e6f-00000014.png", 8, 8, pixels);
+    vfs.scan_mods(mods.string(), nullptr);
+    m = mod(vfs, id);
+    CHECK(m && m->pcsx2_pictures.size() == 1 && m->pcsx2_from_listing);
+    Pcsx2Relister relister;
+    relister.start(vfs);
+    relister.wait();
+    CHECK(relister.finish(vfs));
+    m = mod(vfs, id);
+    CHECK(m && m->pcsx2_pictures.size() == 2 && !m->pcsx2_from_listing);
+    CHECK(m && m->pcsx2_pictures.back().second == folder + "/sub/5e6f-00000014.png");
+    CHECK(vfs.textures() && vfs.textures()->size() == 3);
+    const auto again = texture_pack::read_pcsx2_listing(mod_root, folder);
+    CHECK(again && again->size() == 2);
+    CHECK(!relister.finish(vfs) && !relister.running());
+
+    // Unchanged: nothing to hand over.
+    vfs.scan_mods(mods.string(), nullptr);
+    relister.start(vfs);
+    relister.wait();
+    CHECK(!relister.finish(vfs));
+    CHECK(mod(vfs, id) && !mod(vfs, id)->pcsx2_from_listing);
+
+    // A list cut short is not used: the pack is listed in full.
+    const std::string cut = "gt3r-pcsx2-pictures 1\n" + folder + "\n1a2b-00000014\t1a2b-00000014.png\n";
+    CHECK(write_host_file(mod_root + "/" + texture_pack::kPcsx2ListingFile, ByteSpan(reinterpret_cast<const u8*>(cut.data()), cut.size())));
+    CHECK(!texture_pack::read_pcsx2_listing(mod_root, folder));
+    vfs.scan_mods(mods.string(), nullptr);
+    m = mod(vfs, id);
+    CHECK(m && m->pcsx2_pictures.size() == 2 && !m->pcsx2_from_listing);
+    CHECK(texture_pack::read_pcsx2_listing(mod_root, folder));
 }

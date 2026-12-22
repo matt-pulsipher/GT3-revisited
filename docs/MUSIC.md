@@ -21,8 +21,7 @@ converted or uploaded.
 **Windows, macOS, Linux.** **Music folder** opens a folder dialog: pick a
 folder you already have (your Music folder, say). **Open music folder** shows
 the game's own `music/` folder, in the [user data
-folder](../README.md#user-data-folder), in the file manager. **Use the game's
-music folder** goes back to it after you chose another one.
+folder](../README.md#user-data-folder), in the file manager. **Use default music folder** goes back to it after you chose another one.
 
 **Android.** Either:
 
@@ -40,7 +39,7 @@ iCloud Drive or another location in Files), or copy songs into **On My iPhone
 (the device's Files tab).
 
 **New songs** are found when the game starts, when it comes back to the
-front, and with **Look for new songs** (Settings → Audio).
+front, and with **Rescan music folder** (Settings → Audio).
 
 ## Choosing what plays
 
@@ -67,9 +66,10 @@ works like GT3's own:
 - **L2 / R2** jump a screen of songs at a time; a drag or the mouse wheel
   scrolls.
 
-**Settings → Audio → Next race starts with**: **The next song** (default) takes
-a new song every time, as GT3 does; **The same song** starts each race, restart
-or replay with the song the last one ended on.
+In **Settings → Audio → Music at race start**, choose **Next track** (the
+default) to advance the playlist each time a race or replay starts.
+**Repeat last track** restarts the previous song from the beginning, including
+when you restart a race.
 
 ## Skipping songs
 
@@ -121,7 +121,7 @@ starts), and the next one in your list while it plays, and remembers both.
 
 | Songs says | |
 |---|---|
-| None yet | no MP3, FLAC, WAV or Ogg files in the folder: add some, then Look for new songs |
+| None yet | no MP3, FLAC, WAV or Ogg files in the folder: add some, then Rescan music folder |
 | Folder not found | the folder was moved or deleted, or its drive is unplugged |
 | Music access is off | Android: Allow music access |
 | *n* files skipped | files in other formats, or damaged ones |

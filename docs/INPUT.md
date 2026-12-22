@@ -572,13 +572,13 @@ again before new ones come from the playlist. They work three ways:
 - **The pause screen** shows the song (title and artist) under the pause window,
   with the menu pad's L1 / R1 to skip, labelled with the inputs they are on. The
   music stays paused, as in GT3: a song chosen there starts when the race goes on.
-  Settings → Audio → **Song on the pause screen** (`[music] show_song = off`)
+  Settings → Audio → **Show track on pause** (`[music] show_song = off`)
   hides it, and L1 / R1 then do nothing there.
 - **Touch**: the driving layout's song buttons (`drive.music`, above), hidden until shown in
   Settings → Touch → Customize layout (to keep the driving layout to the race's controls).
 
 A skip while driving shows the new song under the mirror for four seconds (also
-hidden with Song on the pause screen off).
+hidden with Show track on pause off).
 
 ## Force feedback (`ffb`)
 

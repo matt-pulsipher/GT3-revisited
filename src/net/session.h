@@ -73,6 +73,7 @@ struct Settings {
     };
     std::vector<CpuCar> cpu;
     u8 cpu_place = 0;
+    bool favorites_only = false; // game::CarRules::favorites_only
 };
 
 // How this player reaches another one.
@@ -213,7 +214,7 @@ public:
     Link link(u8 id) const;
     // Host clock - our clock in ms (0 on the host), from the best ping exchange so far.
     double clock_offset_ms() const;
-    // Our clock (now()) at the countdown start of the current race; 0 before Go.
+    // Our clock (now()) at the countdown start of the current race. Zero until Go and clock sync.
     double race_start_ms() const;
     double now() const; // now_ms() (+ the test skew)
 
@@ -336,6 +337,7 @@ private:
     void send_punch(const Address& to, u8 target, bool heard);
     void report_link(u8 peer, bool up, bool relayed = false);
     void start_load();    // host: the Load itself
+    void client_countdown(const Conn& host); // client: after both Go and a clock sample
     void release_slots(); // host: tells the relay server the race's link slots are free
     bool direct_pair(u8 a, u8 b) const; // host: both report a direct link
     Writer roster_msg() const;

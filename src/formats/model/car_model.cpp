@@ -304,8 +304,10 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
                 from_menus = opt.even_menu_rim_light; // (races stand the menus' rim in, the menus the race's)
             }
         if (wheel.meshes.empty() && !rim_error.empty()) throw FormatError(rim_error);
-        // (A glTF rim, a mod wheel's, is lit by its materials, not by light painted into its images.)
-        if (opt.even_menu_rim_light && from_menus && !is_glb_rim(unwrap_rim(rim))) even_rim_light(wheel);
+        // (A glTF rim, a mod wheel's, is lit by its materials, not by light painted into its images. A modified
+        // game's race rims can be the menus' models: is_modelled_rim.)
+        if (opt.even_menu_rim_light && (from_menus || is_modelled_rim(wheel)) && !is_glb_rim(unwrap_rim(rim)))
+            even_rim_light(wheel);
         int tyre_tex = -1;
         TyreShape tyre;
         if (!tyre_set(src.tire).empty()) {

@@ -2305,9 +2305,9 @@ machine tests, demonstrations, previews and replays, and the runs `race::exact_s
 
 **Limits.** Cones knocked over stand again after a resume (they are the picture's, not the race's).
 
-**For another game on this engine**: `ContainerFormat` (the file's magic), `slot_paths` and the
-store's `Probe` are parameters, so it can use the container and the file handling with chunks of its
-own.
+**For another game on this engine**: `ContainerFormat` (the file's magic, its large chunks and how
+large they may be), `slot_paths` and the store's `Probe` are parameters, so it can use the container
+and the file handling with chunks of its own.
 
 ## Pit stops and tyre wear
 

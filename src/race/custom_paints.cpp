@@ -81,7 +81,7 @@ std::optional<CustomPaint> parse_custom_paint(std::string_view ini_text, std::st
     const bool mod = p.model.rfind(prefix, 0) == 0;
     const std::string body = mod ? p.model.substr(prefix.size()) : p.model;
     if (body.empty()) return fail("[livery] model: missing");
-    if (body.size() > (mod ? 40u : 16u)) return fail("model: not a model name: " + p.model);
+    if (body.size() > 40u) return fail("model: not a model name: " + p.model);
     for (char c : body)
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return fail("model: not a model name: " + p.model);
     p.colour = has_rgb;
@@ -192,15 +192,10 @@ size_t CustomPaints::size() const {
     return n;
 }
 
-std::shared_ptr<CustomPaints> load_custom_paints(const Vfs& vfs) {
-    CarColors colors;
-    colors.load(vfs);
-    // Mod cars' paints (colours and liveries for "mod:<label>").
-    if (std::any_of(vfs.mods().begin(), vfs.mods().end(), [](const ModInfo& m) { return m.active() && !m.cars.empty(); })) {
-        data::CarDatabase db;
-        if (db.load(vfs)) colors.add_mod_cars(db);
-    }
-    auto out = std::make_shared<CustomPaints>(std::move(colors));
+namespace {
+
+// The enabled mods' definitions, added to `out` (a model's paints first from `paints_of`, when given and it has none yet).
+void add_mod_paints(CustomPaints& out, const Vfs& vfs, const PaintsOf* paints_of, bool computed) {
     for (const ModInfo& m : vfs.mods()) {
         if (!m.active()) continue;
         for (const std::string& f : m.liveries) {
@@ -220,14 +215,45 @@ std::shared_ptr<CustomPaints> load_custom_paints(const Vfs& vfs) {
                     if (pack->size()) p->pictures = std::move(pack);
                     p->id = m.id + "/" + dir.substr(dir.rfind('/') + 1);
                 }
+                if (paints_of && !out.disc_count(p->model))
+                    if (std::vector<u32> rgb = (*paints_of)(p->model); !rgb.empty()) out.add_model(p->model, rgb);
+                if (!computed && p->colour) {
+                    if (!p->pictures) {
+                        err = "a color alone is not drawn in this game (a livery folder with pictures is)";
+                        p.reset();
+                    } else {
+                        if (p->finish < 0) p->finish = nearest_paint(out.paint_rgb(p->model), p->rgb);
+                        p->colour = false;
+                    }
+                }
             }
-            if (!p || !out->add(std::move(*p), &err)) {
+            if (!p || !out.add(std::move(*p), &err)) {
                 LOG_WARN("Custom paint %s: %s", f.c_str(), err.c_str());
-                out->add_error(f + ": " + err);
+                out.add_error(f + ": " + err);
             }
         }
     }
-    if (out->size()) LOG_INFO("Custom paints: %zu colours and liveries", out->size());
+    if (out.size()) LOG_INFO("Custom paints: %zu colours and liveries", out.size());
+}
+
+} // namespace
+
+std::shared_ptr<CustomPaints> load_custom_paints(const Vfs& vfs) {
+    CarColors colors;
+    colors.load(vfs);
+    // Mod cars' paints (colours and liveries for "mod:<label>").
+    if (std::any_of(vfs.mods().begin(), vfs.mods().end(), [](const ModInfo& m) { return m.active() && !m.cars.empty(); })) {
+        data::CarDatabase db;
+        if (db.load(vfs)) colors.add_mod_cars(db);
+    }
+    auto out = std::make_shared<CustomPaints>(std::move(colors));
+    add_mod_paints(*out, vfs, nullptr, true);
+    return out;
+}
+
+std::shared_ptr<CustomPaints> load_custom_paints(const Vfs& vfs, const PaintsOf& paints_of, bool computed) {
+    auto out = std::make_shared<CustomPaints>();
+    add_mod_paints(*out, vfs, &paints_of, computed);
     return out;
 }
 

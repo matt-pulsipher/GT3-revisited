@@ -56,6 +56,18 @@ std::optional<std::string> pcsx2_lookup_name(std::string_view filename);
 // The PNGs under `dir` (any depth) named the way PCSX2 names replacements: each one's canonical
 // name (pcsx2_lookup_name) and path, sorted by path within each folder.
 std::vector<std::pair<std::string, std::string>> pcsx2_pictures_in(const std::string& dir);
+// A registered pack's pictures as its mod's folder keeps them, in this file, so that reading the mods folder need not
+// list the pack again: a folder picked on Android is listed through its documents provider, which takes long for a
+// pack of tens of thousands of pictures. Vfs::scan_mods uses it; Pcsx2Relister (vfs/pcsx2_relister.h) lists the
+// pack again on a thread of its own and brings it up to date.
+inline constexpr const char* kPcsx2ListingFile = "pcsx2-pictures.txt";
+// The pictures (as pcsx2_pictures_in gives them) that the mod folder `root` keeps for the pack folder `dir`; nullopt
+// when it keeps none for that folder, or the file is cut short.
+std::optional<std::vector<std::pair<std::string, std::string>>> read_pcsx2_listing(const std::string& root,
+                                                                                    const std::string& dir);
+// Keeps `pictures` (pcsx2_pictures_in(dir)) in the mod folder `root`; none: removes the file.
+bool write_pcsx2_listing(const std::string& root, const std::string& dir,
+                         const std::vector<std::pair<std::string, std::string>>& pictures);
 // Register a selected folder in place. Returns the mod id, or an empty id and an error.
 std::string register_pcsx2_pack(const std::string& mods, const std::string& picked, const std::string& serial,
                                std::string& error);

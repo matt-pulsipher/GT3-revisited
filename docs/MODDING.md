@@ -26,7 +26,7 @@ What a .zip may hold:
 
 - One mod or several. A mod is a folder with a `mod.ini`. A .zip without any
   `mod.ini` is one mod when its top level, or its only top folder, has
-  `files/`, `cars/`, `makers/`, `events/`, `textures/` or `replacements/`.
+  `files/`, `cars/`, `makers/`, `events/`, `textures/`, `shaders/` or `replacements/`.
 - A copy of PCSX2's `textures` folder, without any `mod.ini`: each
   `textures/<serial>/` holding a `replacements/` folder installs as the mod
   `mods/<serial>/` (see "PCSX2 texture packs"), and so does a `<serial>/`
@@ -74,6 +74,8 @@ mods/
       music/dealer-01.flac         <- your own recording of a menu tune (see "Menu music")
     textures/
       tyres/tread-0123456789abcdef.png  <- replaces the texture with this key (see "Texture packs")
+    shaders/
+      look.glsl                    <- a post-process pass over the 3D picture (see "Shader mods")
 ```
 
 Paths under `files/` mirror the paths inside GT3.VOL, which you can see with
@@ -208,7 +210,10 @@ while the mod is enabled. Removing the registration leaves the source files in p
 Both PCSX2's current picture names and its older ones (a packed region field) are
 recognized. The game lists the pack's pictures when it reads the mods folder (at
 start, and on coming back to the Mods screen) and reads each picture the first
-time its texture loads. Where two mods replace the same texture, the higher
+time its texture loads. A registered pack is listed in full once; its mod's folder
+then keeps the list (`pcsx2-pictures.txt`), which later starts use straight away
+while the pack is listed again in the background. Pictures added to or removed
+from the pack are used once that listing is done. Where two mods replace the same texture, the higher
 priority wins, whichever kind of picture each has; within one mod, a native
 picture wins. A PCSX2 picture that does not fit its texture gives way to the next
 one down. Pictures of what the game draws or changes while it runs may have no
@@ -231,6 +236,87 @@ PCSX2's alpha (128 = opaque) is converted. A picture of part of a texture (PCSX2
 `r<width>x<height>` names) is placed into a picture of the whole texture at the same scale.
 
 From the command line: `gt3tool tex-pcsx2 <iso> <PCSX2 textures/<serial> folder> <mod dir>`.
+
+## Shader mods
+
+A shader mod draws its own passes over the finished 3D picture: a colour grade, a
+sharpen, a glow, a vignette. Each pass is a fragment shader in GLSL, compiled when
+the game loads it, so the same file works on every platform (Vulkan, Metal and
+OpenGL ES). Nothing else is needed: no injector and no tools.
+
+```
+mods/
+  vivid_look/
+    mod.ini
+    shaders/
+      vivid.glsl
+```
+
+```ini
+[mod]
+name = Vivid look
+version = 1.0
+
+[shader]
+passes = vivid.glsl          ; in shaders/, drawn in this order
+
+[shader.parameters]
+saturation = 1.25            ; any number; the passes read it by name
+vignette = 0.25
+```
+
+Without a `passes` line, every `shaders/*.glsl` is drawn, in file-name order. A pass
+reads the picture the pass before it drew, so several passes make one effect (a blur
+across, then down). With several shader mods on, their passes run one after another,
+the mods from the lowest `priority` up.
+
+A pass is the body of a fragment shader: write `main()` and the functions it uses,
+without a `#version` line or any `in`, `out` or `uniform` declaration. The game puts
+these before it:
+
+| Name | What it is |
+|---|---|
+| `gt_uv` | `vec2`: where the pixel is in the picture, 0..1, (0, 0) at the top left |
+| `gt_out` | `vec4`: the colour the pass writes (its alpha is not used) |
+| `gt_input(uv)` | the picture the pass before drew (for the first pass: the game's), filtered, `uv` 0..1 |
+| `gt_scene(uv)` | the game's own picture, before any pass |
+| `gt_input_texel(ivec2)`, `gt_scene_texel(ivec2)` | one pixel of those, unfiltered (clamped to the edges) |
+| `gt_resolution` | `vec2`: the picture's size in pixels |
+| `gt_texel_size` | `vec2`: 1 / `gt_resolution` |
+| `gt_time` | `float`: seconds since the passes were loaded |
+| `gt_frame` | `int`: frames since then |
+| `gt_frame_seconds` | `float`: how long the last frame took |
+| each parameter | `float`: its value from `[shader.parameters]` (up to 16 a mod) |
+
+```glsl
+// vivid.glsl
+void main() {
+    vec3 c = gt_input(gt_uv).rgb;
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(luma), c, saturation);
+    vec2 d = (gt_uv - 0.5) * vec2(gt_resolution.x / gt_resolution.y, 1.0);
+    c *= 1.0 - vignette * smoothstep(0.35, 1.0, length(d));
+    gt_out = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+```
+
+The full examples (`vivid_look` with one pass, `soft_glow` with two) are in
+`examples/mods/`.
+
+- The passes go over each 3D view: the race, its mirror, the replays and the 3D
+  menus. The HUD, the menus' 2D pages and the car pictures drawn over them are
+  not touched. Photos and exported videos show the passes; so do screenshots.
+- A parameter's name is letters, digits and `_`, not starting with a digit,
+  `gl_` or `gt_`. In the pass it stands for the value, so don't declare a
+  variable of the same name.
+- A pass that does not compile is left out and the others are drawn. The Mods
+  screen shows its first error (the log has all of them), with the file's own
+  line numbers.
+- The passes are compiled while the game opens, with the other shaders ("Building
+  shaders"); turning a shader mod on or off on the Mods screen compiles them again.
+- Each pass costs a draw over the whole picture, plus what its own code does: a
+  simple grade is a fraction of a millisecond on a computer, more on a phone. A
+  blur that reads many pixels for each one costs more.
 
 ## Exporting models
 
@@ -1246,7 +1332,7 @@ with entry rules, prize money and a prize car.
   the league's own races' driving or the arcade's Easy, Normal, Hard or
   Professional. As in GT3, one skill drives the whole field of a race. A race
   draws its opponents from a pool of up to 32 cars, as GT3's races do: as many
-  as it sets (up to 31, as the course's start grid has room), in the draw's
+  as it sets (none, to race alone, or up to 31, as the course's start grid has room), in the draw's
   order, so a bigger pool gives a different field each time; you start behind
   them. It can draw more cars than the pool has: once every car was drawn, the
   rest are picked from the pool at random, so a pool of one car makes a
@@ -1330,7 +1416,7 @@ parts = sus_semi_racing, nat_2, wtr_1, tir_soft
 course = trialmt
 laps = 2
 skill = league         ; league, easy, normal, hard, professional
-cars = 3               ; opponents it draws, 1 to 31, repeating the pool's cars when it has fewer (default: as many as the pool has, at most 5)
+cars = 3               ; opponents it draws, 0 to 31 (0: you race alone), repeating the pool's cars when it has fewer (default: as many as the pool has, at most 5)
 start = rolling        ; league, standing, rolling (default: league, the base race's)
 tire_wear = on         ; league, off, on (default: league, the base race's)
 catch_up = off         ; league, off, on (default: league, the base race's)
@@ -1649,6 +1735,7 @@ tune playing (the log says why).
 | GT Mode events (`events/*.ini`) | Works now: your own series and championships on the disc's courses, with entry rules, prizes, prize cars (with the roulette), starts, time limits, tire wear and points, listed on a league page; made with the Event creator or by hand (see "Adding events") |
 | Course edits | Works now: a course exported to `.glb`, edited and turned back into a course file of the game's own format with `gt3tool course-import`, warning where it passes the PS2's limits, its larger pictures as a texture pack (see "Exporting models") |
 | New courses (`courses/*.ini`) | Works now: a course file of your own listed next to the disc's courses (see "Adding courses") |
+| Shader mods (`shaders/*.glsl`) | Works now: GLSL post-process passes over the 3D picture, with parameters, on every platform (see "Shader mods") |
 | Any other file | Overrides are loaded wherever the game reads the file (menus, models, courses, sounds, databases, movies) |
 
 ## Planned

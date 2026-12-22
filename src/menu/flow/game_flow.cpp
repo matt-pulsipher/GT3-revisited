@@ -1841,12 +1841,18 @@ std::string GameFlow::strip_icon(const std::string& id) const {
     return image + "_mini";
 }
 
+const Element* GameFlow::first_strip_icon(const Layer* hidden) const {
+    for (const std::string& id : carousel_.entries)
+        if (const Element* icon = find_element(hidden, strip_icon(id))) return icon;
+    return nullptr;
+}
+
 bool GameFlow::carousel_strip_window(SDL_FRect& window) const {
     const Carousel& c = carousel_;
     if (c.entries.empty() || !ctl_ || !ctl_->page()) return false;
     const Layer* hidden = find_layer(ctl_->page().layout(), "hidden");
     const Element* strip = find_element(hidden, strip_name(c.page));
-    const Element* icon = find_element(hidden, strip_icon(c.entries.front()));
+    const Element* icon = first_strip_icon(hidden);
     if (!strip || !icon) return false;
     // (Concept's course icons, 100 px with their badge, run past the strip with ten courses; GT3's fit.)
     if (float(c.entries.size()) * (icon->w + 4.0f) - 4.0f <= strip->w) return false;
@@ -1883,7 +1889,7 @@ void GameFlow::animate_carousel(int move, int prev_index) {
     if (ctl_ && ctl_->page()) {
         const Layer* hidden = find_layer(ctl_->page().layout(), "hidden");
         const Element* strip = find_element(hidden, strip_name(c.page));
-        const Element* icon = find_element(hidden, strip_icon(c.entries.front()));
+        const Element* icon = first_strip_icon(hidden);
         if (strip && icon) {
             float W = strip->w, step = icon->w + 4.0f, n = float(c.entries.size()), r = float(c.index);
             float total = n * step - 4.0f, left = r * step, right = (n - r - 1) * step;

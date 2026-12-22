@@ -83,15 +83,15 @@ same pad frames compute the same race. That would allow, later:
 
 Not built.
 
-## State (protocol 6)
+## State (protocol 7)
 
-A car's state is 113 bytes on the wire with three frames of history when one repeats,
-116 while steering (every frame different), at most 125. A race datagram carrying it is
-about 132 bytes while steering (144 through the relay, plus 28 bytes of IP/UDP header),
-sent 60 times a second: about 69 kbit/s per stream, 70 kbit/s at the busiest second; a host still
-forwarding four other players' states sends up to 0.30 Mbit/s on one channel (measured in
+A car's state is 133 bytes on the wire with three frames of history when one repeats,
+136 while steering (every frame different), at most 145. A race datagram carrying it is
+about 152 bytes while steering (164 through the relay, plus 28 bytes of IP/UDP header),
+sent 60 times a second: about 79 kbit/s per stream, 80 kbit/s at the busiest second; a host still
+forwarding four other players' states sends up to 0.35 Mbit/s on one channel (measured in
 `net_relay_traffic_per_link`, with pings and contacts). A full field forwarded on one channel (31 other cars) is
-about 2.2 Mbit/s; the relay's racing guard is 3 Mbit/s.
+about 2.5 Mbit/s; the relay's racing guard is 3 Mbit/s.
 
 | field | encoding |
 |---|---|
@@ -102,12 +102,14 @@ about 2.2 Mbit/s; the relay's racing guard is 3 Mbit/s.
 | position, velocity | 3 × f32 each, the record's floats bit for bit (physics frame, Z up) |
 | heading, pitch, roll, yaw rate | f32 each, bit for bit |
 | engine speed, steering command, axle speeds | f32, f32, 2 × f32, bit for bit |
-| pitch and roll rates | s16 each, 1/1024 rad/s |
-| wheels | rim speed s16 (1/128 m/s), suspension coordinate s16 (1/65536 m) |
+| pitch and roll rates | f32 each, bit for bit |
+| wheels | rim speed and suspension coordinate, f32 each, bit for bit |
 | gear, clutch state | u8, u8 |
 | pad frames | count + up to 3 frames, newest first: flags u8, kind / shift / back / third bits u8, steer s16, throttle u16, brake u16, back u16 and third u16 when not 0; a frame equal to the one before it is one byte (0xFF) |
 
-A state whose floats include an infinity or NaN (exponent 255) is refused.
+A state whose floats include an infinity or NaN (exponent 255) is refused. A car takes the pitch and roll
+rates within 32 rad/s, the rim speeds within 256 m/s and the suspension within 0.5 m either way (`net::bounded`):
+no car comes near them, and a forged value past them would run a step without end.
 
 Not sent; the receiver derives them (`race::complete_snapshot`): the race time, the
 course-frame CoG and velocity, the heading's rotation and the speed (the cheat checks
@@ -134,16 +136,20 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
     other protocol), Roster, Settings, Car (each player's car, colour,
     ready). The host's Load carries course, laps and grid. Each race screen
     sends Loaded once its scene is built. Go carries the countdown start in
-    the host's clock.
+    the host's clock. When Go arrives before the first ping reply, the client
+    waits for that measurement and translates the original start time. Each
+    subsequent reply can refine the estimate without starting a second countdown.
   - **Settings:** course, laps, *ghost above* a round trip (default 150 ms;
     0 = always contact), the car rules ("Lobby car rules" below), then the allowed
     tire types (u16), tire wear (u8) and the car settings rule (u8), then the CPU cars
-    ("CPU cars" below). An older host's message without the tire fields reads as every
-    tire type allowed, no wear and any settings.
+    ("CPU cars" below), then the favorites rule (u8). An older host's message without the
+    tire fields reads as every tire type allowed, no wear and any settings; without the
+    last byte, as any car.
   - **Capabilities.** Hello ends with a byte of what the game supports
-    (`net::kCaps`; bit 1 tire wear). Older games send none, which reads as 0. The host
-    refuses the start with tire wear on while a player's game lacks it ("Bob's game is
-    too old for tire wear"): that game would race its car without wear.
+    (`net::kCaps`; bit 1 tire wear, bit 2 the favorites rule). Older games send none,
+    which reads as 0. The host refuses the start with tire wear on while a player's game
+    lacks it ("Bob's game is too old for tire wear"): that game would race its car without
+    wear. The same with the favorites rule on: that game would not hold its player to it.
   - **Race traffic (mesh).** Each Hello lists the client's LAN endpoints. The
     roster gives every player's endpoints: the address the host sees, then
     the LAN ones. Clients send "punch" datagrams (`"GT3P"` + session token) to
@@ -456,6 +462,7 @@ A game's screen derives from it and fills in its side (virtuals in `online_lobby
 
 - the app's config, its window and keyboard, leaving the screen, and the update window;
 - the start page's rows of its own (GT3: ASM and TCS);
+- the local network's lobbies it lists and answers for (`lan`, "Finding a lobby on the LAN");
 - its courses (`set_courses`), its course page, and what a guest sees of the host's settings (default: the session's);
 - the ids of its rows by panel (`lobby_layout`: under the grid, after Ghost cars in RACE RULES, YOUR CAR), each row's
   text (`lobby_row`), its action (`row_action`) and anything drawn on it (the paint chip);
@@ -466,9 +473,30 @@ A game's screen derives from it and fills in its side (virtuals in `online_lobby
 - its own pages (page numbers from `kFirstSidePage`) and a window over the pages (GT3: a download asked for);
 - the race on `Load` (or `begin_race` for a race that comes another way), and the way back.
 
+`online_lobby_pages.cpp` holds the pages every game has alike, as plain data in and the player's choice out: a page of
+rows with values and notes (the race rules, the allowed tires), a list to choose from (the car's settings), the CPU cars'
+page, the question before a download and its progress. The side gives the rows and does what they ask.
+
 `src/app/screen_online.cpp` is GT3's side: its car list, rules, tires, settings, CPU cars, mod and livery downloads,
 pickers and the `GT3R_ONLINE` script. `menu_widgets.*` holds the small pieces both draw with (footer buttons, value
 arrows, hover, paint chips).
+
+## Finding a lobby on the LAN (`src/net/discovery.*`)
+
+While the start page is open it lists up to three lobbies of the local network under the relay server: "Join Anna's
+lobby", with the players in it and the most it holds ("2 of 16", and ", racing" during a race). Cross joins one by its
+address. Only lobbies of the same disc id are listed. A lobby on a relay server is not listed: its code is what joins it.
+
+- A session hosted by address answers on the first free UDP port of 47644 .. 47647, for as long as it is open.
+- The start page asks once a second: a 10-byte question to each of those four ports on 127.0.0.1 and on every network's
+  broadcast address. An answer names the host, the disc id, the session's port, the players and whether it races. A lobby
+  not heard from for 4 s leaves the list.
+- Nothing is sent but the answer to a question, and nothing to a relay server.
+- Each game has its own first four bytes and its own ports (`DiscoveryWire`; GT3 `GT3L`), so two games on this engine
+  do not hear each other.
+- A scripted run (`GT3R_ONLINE`) asks and answers on 127.0.0.1 only.
+
+The cursor stays on its row when a lobby comes or goes above it. The rows stand closer together when the page is full.
 
 ## Join links (`src/net/join_link.*`)
 
@@ -508,7 +536,12 @@ forwards to the game's link (for example `https://example.org/join/gt3r/ABCD-234
 On Android the page should use Chrome's `intent://join/ABCD-2345#Intent;scheme=gt3r;end`
 form, as Chrome opens a custom scheme only from a tap.
 
-## Pickers (`src/app/online_pickers.cpp`)
+## Pickers (`src/app/lobby_pickers.*`, `src/app/online_pickers.*`)
+
+The car page and the course page (`CarPages`, `CoursePages` in `lobby_pickers.*`) and the CPU cars' rows
+(`opponent_grid.*`) know no game: their pictures, paints, names, facts and sounds come from a `PickerSide`, so every game
+on this engine shows the same pages. A game without classes (`classes()` 0) has the makers' page alone. `online_pickers.*`
+is GT3's side, described here.
 
 Cross on the lobby's Change car row (or its car picture) opens the car page, on the Course row (host) the course
 page; Left / Right on the rows still step through the lists. Both follow GT3's arcade
@@ -803,6 +836,11 @@ Each rule is "any" by default (`game::CarRules`, `game::car_meets_rules`; tested
   (`sim::stock_settings`). A garage car tuned in GT Mode's settings menu, or any car whose
   settings were changed in the lobby, breaks it; the lobby's settings page has "Stock
   settings" to go back.
+- **Cars:** any, or favorites only: each player's own favorite cars, and garage cars
+  always. Select on the car page (or the button above its specs) adds the car to the
+  player's favorites or takes it away (`[online] favorite_cars`, in the order added).
+  Each player's lobby checks its own car; the host cannot see the others' favorites. The
+  CPU cars are not held to it.
 - **Tires:** the tire types players may choose ("Tires and settings"), all by default; the
   host ticks them on a page of their own. Every tire type the car races on must be allowed
   ("Racing Soft tires are not allowed"). On a dirt course every car races on dirt tires (GT3
@@ -864,6 +902,10 @@ False positives:
   nothing.
 
 ## Race screen (online mode)
+
+- `src/app/online_race_ui.*` draws the players' names over their cars (within 150 m, fading over the last 40; none over our own car or one
+  that left) and the list of the players in race order at the right: place, name, "finished", "out", or "(slow link)" for a car that is a ghost because of
+  its round trip. The list shows twelve rows, ours always among them. It takes plain rows, so both games draw the same; GT3's side is `draw_online_field`.
 
 - The step count comes from the wall clock since the synchronised start, not
   the frame accumulator, so a stalled frame catches up instead of leaving the
@@ -1018,7 +1060,7 @@ never use one.
 - **Which channels.** After the grant, each of the session's channels takes a
   slot when it first carries data, up to the granted number, and gets the
   racing flood guard (3 Mbit/s each way: a host forwarding a full 32-car field's
-  states to one player, about 2.2 Mbit/s, with room). A
+  states to one player, about 2.5 Mbit/s, with room). A
   channel beyond the reservation (a pair that lost its direct link mid-race)
   keeps the lobby rate, which still carries a race link.
 - **Release.** The host sends Release when the race ends (back to the lobby).
@@ -1256,7 +1298,7 @@ The relay's `release_url` may hold an `{asset}` placeholder
 - Every released game shows the relay's text when a join fails ("Disconnected:
   ..."), so the rule needs no game update.
 - So min_online stays at the oldest release of the current online protocol
-  (0.8.0 for protocol 6). After a new x.y, players who have not updated keep
+  (protocol 6: 0.8.0; protocol 7: the first release with it). After a new x.y, players who have not updated keep
   racing each other; they are only kept out of lobbies of the other x.y.
 - An unknown version (0.0.0) matches any, like min_online 0.0.0.
 
@@ -1388,12 +1430,12 @@ a relayed pair, and nothing on direct pairs. Any small Linux VPS works (1 vCPU
 **Capacity and cost, rule of thumb** (measured; IP/UDP headers included):
 
 - One link (a relayed pair, both directions): 60 datagrams/s each way,
-  0.15 Mbit/s into the relay and 0.15 Mbit/s out.
-- A fully relayed 2-player race is 1 link: 0.15 Mbit/s each way. A fully
-  relayed 6-player race is 15 links: 2.2 Mbit/s each way.
-- 300 slots in use: 45 Mbit/s each way, 36,000 datagrams/s relayed.
-- Traffic: each slot in use around the clock is about 100 GB a month (in
-  plus out; half of it each way): about $1 at a typical $0.01/GB beyond a
+  0.18 Mbit/s into the relay and 0.18 Mbit/s out.
+- A fully relayed 2-player race is 1 link: 0.18 Mbit/s each way. A fully
+  relayed 6-player race is 15 links: 2.8 Mbit/s each way.
+- 300 slots in use: 55 Mbit/s each way, 36,000 datagrams/s relayed.
+- Traffic: each slot in use around the clock is about 120 GB a month (in
+  plus out; half of it each way): about $1.20 at a typical $0.01/GB beyond a
   plan's included transfer. Real use is far lower: slots are only held while racing.
 - CPU: measure the server with the benchmark below. On an M-series Mac the
   relay used about 8.4 µs of CPU per relayed datagram, so 300 links took

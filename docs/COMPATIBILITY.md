@@ -27,11 +27,18 @@ Discs... in the main menu; up to 32), which remembers what each one is: its
 release, region and version. Picking another disc there goes straight to its
 title menu.
 
-Each disc is recognised by a fingerprint of its files: its program
-(`CORE.GT3`) and the list of files in its game volume, with their places and
-sizes. A disc with a release's serial and version whose fingerprint isn't that
-release's is a modified copy: the library and Settings say "modified". It
-counts as that release for saves, replays and mod choices.
+In **Settings → Disc & saves**, **Known release** means the serial,
+version, program (`CORE.GT3`) and archive indexes match a tested release.
+**Modified release** means the serial and version match but the program
+or file index differs. Both use the same saves, replays and mod settings.
+**Reported working** identifies a version confirmed by players. For Gran
+Turismo Concept, the app can recognize the disc ID without a reference
+fingerprint.
+
+**Missing data** means the image ends before the size declared on the
+disc. The warning shows how many bytes are missing or, for larger gaps,
+the actual and expected sizes in GB. Create a new image from the disc.
+Neither the size check nor release identification verifies every file.
 
 Saves, replays and mod choices go by disc key:
 
@@ -139,11 +146,6 @@ there:
   (Tokyo-Geneva, Asia), `BKSCPS-56005GAMEDATA` (Tokyo-Seoul),
   `BISCPS-15010GAMEDATA` (2001 Tokyo). Medals, record times and names, race
   results, prizes, car settings and the options travel both ways.
-
-A disc image that is shorter than the disc says it should be (a dump that
-stopped early) opens with the message "This disc image is incomplete (2.47 of
-3.67 GB). Make the image again from your disc." on the start screen and under
-Settings > Disc & saves.
 
 ## Regions
 

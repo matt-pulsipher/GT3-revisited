@@ -196,6 +196,41 @@ add D3D12 later:
 2. Compile with `dxc -T vs_6_0/ps_6_0` and add `SDL_GPU_SHADERFORMAT_DXIL`
    to the device and `make_shader`.
 
+## Shader mods
+
+Players' own post-process passes (docs/MODDING.md "Shader mods") are the one place shaders are
+compiled while the game runs. `render/shader_compiler.*` does at runtime what `compile_shaders.py`
+does at build time: glslang (GLSL 450, Vulkan rules) to SPIR-V 1.0, then SPIRV-Cross to MSL 2.0
+(entry point `main0`, bindings renumbered to SDL_GPU's Metal slots) and GLSL ES 3.00 (high
+precision, its block and sampler names in slot order). No SPIRV-Tools optimizer: the passes are
+small. Both libraries are fetched by `cmake/Dependencies.cmake` (`GT3R_SHADER_MODS`, on except for
+the web build); without them the passes are listed but not drawn.
+
+- **Sources.** `Vfs::scan_mods` reads `[shader] passes` and `[shader.parameters]` from `mod.ini`
+  (`ModInfo::shaders`, `shader_params`; `render/mod_shader_source.h`), and `Vfs::shader_passes()`
+  lists the active mods' passes, lowest priority first. The app hands them to
+  `GpuContext::set_mod_shaders` when a disc opens and whenever the mods change.
+- **Prelude.** `mod_shader_prelude` declares the pass's inputs (`gt_uv`), output (`gt_out`), the
+  two pictures it samples (set 2: the previous pass's, the view's own), its uniform block (set 3:
+  `ModShaderUniforms`, 112 bytes) and a `#define` naming each parameter's slot. A `#line 1` before
+  the body keeps the compiler's messages on the file's own lines; a `#version` of the body's own
+  is blanked.
+- **Building.** `ModShaders` compiles the passes on a thread and, on SDL_GPU, creates their
+  shaders and pipelines there too; on OpenGL ES (`gles::active()`: objects on the main thread)
+  `ready()` creates them on the first frame after. `GpuContext::warm_progress()` counts the passes
+  with the warm-up's pipelines, so the "Building shaders" page waits for them. The vertex shader is
+  a triangle from the vertex index (as `gamma.vert`), drawn with a three-index buffer, which both
+  backends take.
+- **Drawing.** `View3D::present` draws the chain over the finished picture (`color_`, after the
+  post passes, `CinemaPass` and photo mode's mean) into `mod_a_` and `mod_b_` in turn (target-sized,
+  made on first use; `mod_b_` only for two passes or more), at the picture's used size, and
+  composites the last one, colour only. The fused grade is off on those frames, so `color_` is
+  graded before the passes. Only opaque pictures get them (`DrawOptions::mod_shaders`, not
+  `repeated`, `transmission`, a transparent clear or composite). `read_picture` and the
+  `GT3R_CAPTURE3D` capture read the picture shown, so photos and exported videos include the passes.
+- **Cost.** Off: nothing. On: one full-picture draw a pass and up to two picture-sized RGBA8
+  targets a view, plus the pass's own work.
+
 ## OpenGL ES
 
 PCs whose GPU SDL_GPU cannot drive (no Vulkan driver: NVIDIA GeForce 400/500,
@@ -452,12 +487,27 @@ cache, and a pipeline takes ~65 ms to create on a Galaxy A15 (Mali), a stutter t
 combination appears mid-race (~200 ms on a Moto G Power 2024, Imagination BXM). Desktop drivers
 are as slow without their own shader cache (the first runs after an update or a driver install:
 50-190 ms per pipeline on an RTX 3080, a 190 ms stall at a race's GO). So everywhere
-`GpuContext::warm_pipelines` creates the ~175 combinations races and menus use on a
-background thread at start-up (about 16 s on the A15 and a Nokia G50, ~37 s on the Moto, 0.4 s on an M4 Pro,
-while the opening movie and title play): the frame's own combinations, then the same for
-transparent pictures (coverage: car models on the race's gap pop-ups and results bar, the
-online pickers' cars), whose first mid-race pop-up otherwise stalled the Moto for 0.5 s. Others
-are still created on first use, and the log names each one ("3D pipeline built on first use").
+`GpuContext::warm_pipelines` creates the combinations races and menus use on a background thread
+at start-up: the races' passes first, with the shaders of rare passes and the smaller targets
+(off-screen particles, the reflection cube), then the transparent pictures (car models on the race's
+gap pop-ups and results bar, the pickers' cars).
+The list is `render/warm_keys.*`. It names each pass once (blend, cull, depth and alpha writes,
+stencil, target), and `add_draw_variants` adds every way View3D can draw that pass, which changes
+with the camera and the settings: clipped at the guard band, as a coplanar overlay, with or without
+the alpha test, on the plain or a fast path, its cut-outs smoothed with MSAA. A new way to draw goes
+there, and a new pass in the list. It is about 1,200 pipelines without MSAA and 1,600 with it.
+`canonical_key` folds the keys whose pipelines are equal on the device. A combination the list lacks
+is created on first use, and the log names it with its packed key ("3D pipeline built on first use").
+
+The "Building shaders" page (`app/shader_wait.*`) holds the game as it opens while the list
+is built: a bar, the count, and Skip (Cross, Circle, Triangle, Start or a tap), which opens the game
+with the rest built behind it. The first 0.4 s measure the pace, with the screen black: when under
+5 s of work is left, as on a start whose pipelines the driver kept, the game opens without the page
+and the rest is built while the opening movie and title play. It comes once a run, with a disc open,
+so the first-run screen is never held; not on OpenGL ES, which builds nothing ahead, nor in the
+device test, benchmarks and scripted runs. `GT3R_SHADER_WAIT=<ms>` (testing) makes each pipeline
+take at least that long and shows the page in scripted runs too.
+
 On Android the compiling thread is named after the key while the driver works ("pipe" + blend,
 cull, depth write, lines, coverage, alpha, "x" MSAA, e.g. `pipe100000x4`), so a crash report
 names the pipeline, and the start-up log line "3D renderer: GPU …, driver …" gives the device

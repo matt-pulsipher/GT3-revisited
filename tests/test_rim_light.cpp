@@ -101,6 +101,7 @@ TEST(rim_light_evens_one_sided_light) {
 
     const double one_sided = *rim_light_one_sidedness(rim);
     CHECK(one_sided > 0.1);
+    CHECK(is_modelled_rim(rim)); // (2,820 triangles)
     CHECK(even_rim_light(rim) == 1);
     CHECK(*rim_light_one_sidedness(rim) < 0.005);
     CHECK(*rim_light_one_sidedness(reference) < 0.005);
@@ -278,4 +279,30 @@ TEST(rim_light_race_car_disc) {
     plain.wheel_override = evened.wheel_override = race_wheel;
     CHECK(images(load_car_model(race_file, plain, "mb0007"), "wheel_fl", 0) ==
           images(load_car_model(race_file, evened, "mb0007"), "wheel_fl", 0));
+    // A modified game's race rim that is the menus' model, without showroom wheels: evened too.
+    const Bytes menu_rim_file = *menu_rim([&](const std::string& p) { return std::optional<Bytes>(vol.read(*vol.find(p))); }, "mb0007");
+    CHECK(is_modelled_rim(load_wheel_model(menu_rim_file, {}, "rim")));
+    plain.showroom_car = evened.showroom_car = {};
+    plain.wheel_override = evened.wheel_override = menu_rim_file;
+    CHECK(images(load_car_model(race_file, plain, "mb0007"), "wheel_fl", 0) !=
+          images(load_car_model(race_file, evened, "mb0007"), "wheel_fl", 0));
+}
+
+// No race rim of the disc's counts as a menus' model: GT3's own keep their images.
+TEST(rim_light_race_rims_not_modelled_disc) {
+    Disc* disc = test::any_region_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    auto& vol = disc->volume();
+    int rims = 0, modelled = 0;
+    for (const auto& e : vol.entries()) {
+        const bool car = e.path.rfind("cars/day/", 0) == 0;
+        if (!car && e.path.rfind("wheel/", 0) != 0) continue;
+        const Bytes file = vol.read(e);
+        if (file.size() < 64) continue; // (PAL has an empty one)
+        const ByteSpan rim = car ? CarFile::parse(file).wheel : ByteSpan(file);
+        if (!WheelFile::is_wheel(rim)) continue;
+        ++rims, modelled += is_modelled_rim(load_wheel_model(rim, {}, "rim"));
+    }
+    std::printf("  %d race rims\n", rims);
+    CHECK(rims > 400 && modelled == 0);
 }

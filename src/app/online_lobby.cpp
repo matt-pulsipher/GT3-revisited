@@ -133,6 +133,7 @@ void OnlineLobby::lobby_update(MenuInput& m) {
     }
     poll_session();
     if (in_race_) return; // the race began
+    lan_frame();
     side_frame();
     // Another player's car that cannot race here (another region's disc): not ready while
     // it is in the lobby.
@@ -438,8 +439,63 @@ void OnlineLobby::to_start() {
     pointer_.clear();
 }
 
+// The lobbies of the local network: asked for while the start page is open, answered for while a session hosted by address is.
+void OnlineLobby::lan_frame() {
+    const std::optional<Lan> side = lan();
+    const net::Session& ns = net::online();
+    const bool answers = side && ns.is_host() && ns.active() && !ns.via_server(), asks = side && page_ == kPageStart && !ns.active();
+    if (!answers) lan_answer_.reset();
+    else {
+        if (!lan_answer_) {
+            lan_answer_ = std::make_unique<net::Discovery>(side->wire);
+            lan_answer_->host(side->loopback);
+        }
+        net::Discovery::Answer a;
+        a.port = ns.port(), a.name = name_, a.disc = side->disc;
+        a.players = int(ns.players().size()), a.limit = side->limit, a.open = ns.in_lobby();
+        lan_answer_->poll(a);
+    }
+    const size_t before = lan_found_.size();
+    std::vector<net::FoundLobby> found;
+    if (!asks) lan_search_.reset();
+    else {
+        if (!lan_search_) {
+            lan_search_ = std::make_unique<net::Discovery>(side->wire);
+            lan_search_->search(side->loopback);
+        }
+        lan_search_->poll();
+        for (net::FoundLobby& f : lan_search_->found())
+            if (f.disc == side->disc && found.size() < size_t(kLanRows)) found.push_back(std::move(f));
+    }
+    lan_found_ = std::move(found);
+    // The cursor keeps its row when the rows above it come and go.
+    if (page_ == kPageStart && lan_found_.size() != before && sel_ > kServer) {
+        if (sel_ > kServer + int(before)) sel_ += int(lan_found_.size()) - int(before);
+        else sel_ = std::min(sel_, kServer + int(lan_found_.size()));
+    }
+}
+
+std::vector<LobbyRow> OnlineLobby::extra_rows() {
+    std::vector<LobbyRow> rows;
+    for (size_t i = 0; i < lan_found_.size(); ++i) {
+        const net::FoundLobby& f = lan_found_[i];
+        rows.push_back(lobby_row_of(kLanRowId - int(i), "Join " + f.name + "'s lobby",
+                                    std::to_string(f.players) + " of " + std::to_string(f.limit) + (f.open ? "" : ", racing"), true, false));
+    }
+    for (LobbyRow& r : start_rows()) rows.push_back(std::move(r));
+    return rows;
+}
+
+void OnlineLobby::extra_action(int id, int h) {
+    if (id > kLanRowId) return start_row_action(id, h);
+    const size_t i = size_t(kLanRowId - id);
+    if (h || i >= lan_found_.size()) return;
+    address_ = lan_found_[i].address;
+    join();
+}
+
 void OnlineLobby::update_start(MenuInput& m) {
-    const std::vector<LobbyRow> extra = start_rows();
+    const std::vector<LobbyRow> extra = extra_rows();
     const int rows = start_row_count(extra);
     bool changed = false;
     row_pointer(sel_, [&](int row, int, bool) {
@@ -456,7 +512,7 @@ void OnlineLobby::update_start(MenuInput& m) {
     }
     const int k = sel_ - (kServer + 1);
     if (int h = m.horizontal(); h && k >= 0 && k < int(extra.size()) && extra[size_t(k)].arrows) {
-        start_row_action(extra[size_t(k)].id, h);
+        extra_action(extra[size_t(k)].id, h);
         remember();
         return;
     }
@@ -474,7 +530,7 @@ void OnlineLobby::start_action(int row, bool circle) {
         open_update_dialog();
         return;
     }
-    const std::vector<LobbyRow> extra = start_rows();
+    const std::vector<LobbyRow> extra = extra_rows();
     switch (sel_) {
     case kCreate:
         if (server_.empty()) begin_edit(Edit::Server);
@@ -490,8 +546,9 @@ void OnlineLobby::start_action(int row, bool circle) {
     }
     const int k = sel_ - (kServer + 1);
     if (k >= 0 && k < int(extra.size())) {
-        start_row_action(extra[size_t(k)].id, 0);
-        remember();
+        const int id = extra[size_t(k)].id;
+        extra_action(id, 0);
+        if (id > kLanRowId) remember(); // (a lobby's own row: join keeps what it changes)
         return;
     }
     leave_screen();
@@ -660,10 +717,11 @@ void OnlineLobby::to_lobby(int from, bool host) {
 
 void OnlineLobby::render_start(Ui& ui) {
     themed_header(ui, "ONLINE BATTLE", start_hint(), kBlue);
-    const std::vector<LobbyRow> extra = start_rows();
+    const std::vector<LobbyRow> extra = extra_rows();
     const int rows = start_row_count(extra);
+    const float step = std::min(24.0f, 230.0f / float(rows - 1)); // (closer together when the page is full)
     for (int i = 0; i < rows; ++i) {
-        float y = 46 + i * 24.0f + (i >= kName ? 10 : 0);
+        float y = 46 + i * step + (i >= kName ? 10 : 0);
         bool f = i == sel_;
         if (f) ui.fill_round(40, y - 6, 560, 21, 4, colors::kHighlight);
         else if (hovering(pointer_, {40, y - 6, 560, 21})) ui.frame_round(40, y - 6, 560, 21, 4, 1, colors::kOutline);
@@ -1022,7 +1080,7 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
 
     const std::vector<Row> all = rows();
     const Layout layout = lobby_layout();
-    constexpr float row_height = 14;
+    const float row_height = layout.rules.size() + layout.car.size() > 10 ? 13 : 14; // (a side with more rows: closer together)
     constexpr float rules_top = 30;
     const float rules_h = 18 + row_height * float(3 + layout.rules.size()) - 1;
     const float car_top = rules_top + rules_h + 6;

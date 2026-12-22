@@ -145,8 +145,8 @@ public:
 };
 
 // The record fields a snapshot carries (net::CarMotion) from a car, and back into a car (the shadow's sync): the motion bit
-// for bit, the rates, wheel speeds and suspension in their fixed units; the wheels' ground points moved with the car; then
-// the body axes and hub offsets from the attitude.
+// for bit; the wheels' ground points moved with the car; then
+// the body axes and hub offsets from the attitude. The rates, rim speeds and suspension are taken within net::bounded's limits.
 net::CarMotion car_motion(const sim::exact::Car& c);
 void sync_motion(sim::exact::Car& c, const net::CarMotion& m);
 // The race entry flags of a car for its snapshots (asm / tcs: the race entry's Options).

@@ -42,6 +42,7 @@
 #include "race/custom_paints.h"
 #include "race/exact_setup.h"
 #include "race/replay_library.h"
+#include "render/mod_shader_source.h"
 #include "render/video_settings.h"
 
 #include "vfs/mod_archive.h"
@@ -566,9 +567,15 @@ void App::set_language(const std::string& code) {
     game::close_gt_mode(); // its data follows the language (units, money, names)
 }
 
+void App::apply_mod_shaders() {
+    if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<render::ModShaderPass>{});
+}
+
 void App::rescan_mods() {
     if (!vfs_) return;
     vfs_->scan_mods(mods_dir(), &config_);
+    apply_mod_shaders();
+    pcsx2_relister_.start(*vfs_);
     texture_pack::set_pack(vfs_->textures()); // for what loads from now on
     race::set_custom_paints(race::load_custom_paints(*vfs_));
     game::reload_gt_mode_data(); // loaded at the first title menu, with the mods of then
@@ -581,6 +588,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
     config_.set(vfs_->mods_section(), id, enabled ? "on" : "off"); // this disc's choice
     save_config();
     vfs_->set_mod_enabled(id, enabled);
+    apply_mod_shaders();
     texture_pack::set_pack(vfs_->textures());
     race::set_custom_paints(race::load_custom_paints(*vfs_));
     game::reload_gt_mode_data();
@@ -614,6 +622,8 @@ std::string App::open_disc(const std::string& path) {
         // (the Vfs keeps its disc: readers hold the Vfs, which reads the disc's volume)
         vfs_ = std::shared_ptr<Vfs>(new Vfs(&disc_->volume()), [disc = disc_](Vfs* v) { delete v; });
         vfs_->scan_mods(mods_dir(), &config_);
+        apply_mod_shaders(); // (compiled on a thread: the Building shaders page counts them)
+        pcsx2_relister_.start(*vfs_);
         race::prepare_program_data(*vfs_); // on a thread, while the menus open
         texture_pack::set_pack(vfs_->textures());
         race::set_custom_paints(race::load_custom_paints(*vfs_));
@@ -995,6 +1005,7 @@ void App::close_disc() {
     race::forget_program_data();
     race::forget_course_ahead(); // its thread reads this disc and uses the GPU context
     vfs_.reset();
+    apply_mod_shaders(); // (none without a disc)
     disc_.reset();
 }
 
@@ -1119,6 +1130,7 @@ SDL_AppResult App::iterate() {
     }
 
     updates().poll(*this);
+    if (vfs_ && pcsx2_relister_.finish(*vfs_)) texture_pack::set_pack(vfs_->textures()); // (for what loads from now on)
     poll_device_test();
     music_.poll();
     apply_screen_changes();
@@ -1126,12 +1138,13 @@ SDL_AppResult App::iterate() {
     discord_status().frame(*this, top && top->update_prompts());
     updates().frame(*this, top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
-    TouchLayout touch_layout = modal ? TouchLayout::None : top ? top->touch_layout() : TouchLayout::None;
+    // (held: the screen on top waits behind the "Building shaders" page, which is tapped)
+    TouchLayout touch_layout = modal || shader_wait_.active() ? TouchLayout::None : top ? top->touch_layout() : TouchLayout::None;
     if (device_testing()) touch_layout = TouchLayout::None; // (the benchmark plays itself: nothing to press)
 #if GT3R_XR
     if (xr_) {
         // The menus' pointer, except while driving (the right trigger is the throttle there).
-        const bool pointer = modal || (top && top->touch_layout() != TouchLayout::Driving);
+        const bool pointer = modal || shader_wait_.active() || (top && top->touch_layout() != TouchLayout::Driving);
         touch_layout = TouchLayout::None; // the controllers, never on-screen controls
         xr_->update_input(dt, pointer);
         SDL_UpdateJoysticks(); // the virtual gamepad's new state, this frame
@@ -1148,14 +1161,16 @@ SDL_AppResult App::iterate() {
         for (int p = 0; p < InputManager::kMaxPlayers; ++p)
             if (input_->action_pressed(p, PadAction::RecenterView)) xr_->recenter();
 #endif
-    if (modal || (top && top->wants_menu_input()))
+    if (modal || shader_wait_.active() || (top && top->wants_menu_input()))
         menu_.update(!modal && top->menu_input_any_device() ? input_->any_device_pad() : input_->menu_pad(), dt);
     else menu_.update(PadState{}, dt);
 
     Uint64 h_u0 = SDL_GetTicksNS();
     {
         PROFILE_SCOPE("Update", "Update");
+        const bool holds = ShaderWait::test_delay_ms() > 0 || (auto_shot_path_.empty() && !windowless_ && !device_testing() && !benchmark_);
         if (modal) updates().dialog_update(*this);
+        else if (gpu_ && shader_wait_.frame(holds && disc_ && top, gpu_->warm_progress(), menu_, dt)) {}
         else if (top) top->update(*this, dt);
     }
     Uint64 h_u1 = SDL_GetTicksNS();
@@ -1175,7 +1190,8 @@ SDL_AppResult App::iterate() {
     if (xr_) SDL_SetRenderTarget(renderer_, xr_->canvas()); // the frame goes into the canvas
 #endif
     const Screen* shown = screens_.empty() ? nullptr : screens_.back().get(); // (after this frame's changes)
-    layout_ui(shown && shown->adaptive_ui(), shown && shown->follows_aspect());
+    const bool held = shader_wait_.active();
+    layout_ui(held || (shown && shown->adaptive_ui()), !held && shown && shown->follows_aspect());
     Ui::set_prompts(button_prompts(*input_, touch_.controls().visible(), touch_ui_)); // "{Cross}" in our hints
     // Render (the profiler's and a benchmark's): the whole composition, through gamma and screenshots.
     // GT3R_HITCH's render column (h_r0..h_r1) is the screen's own drawing only.
@@ -1185,12 +1201,13 @@ SDL_AppResult App::iterate() {
     begin_gamma_frame();
     ui_->clear();
     Uint64 h_r0 = SDL_GetTicksNS();
-    if (!screens_.empty()) screens_.back()->render(*this, *ui_);
+    if (held) shader_wait_.render(*ui_, ui_->touch());
+    else if (!screens_.empty()) screens_.back()->render(*this, *ui_);
     updates().dialog_render(*ui_);
     Uint64 h_r1 = SDL_GetTicksNS();
     touch_.set_safe_area(safe_area_window());
     touch_.render(*ui_);
-    draw_fps(shown && shown->adaptive_ui());
+    draw_fps(held || (shown && shown->adaptive_ui()));
     if (phone_sim_) draw_phone_mask();
     if (pointer_shown_) { // a scripted pointer's arrow (screenshots)
         const float x = pointer_x_, y = pointer_y_;
@@ -1282,7 +1299,7 @@ SDL_AppResult App::iterate() {
     // Automatic car detail first: a slow frame takes the added detail away before the resolution, and the detail grows
     // before the resolution does. One of them at a time judges the frames.
     detail_.frame(frame_s * 1000.0);
-    if (const double ms = detail_.for_resolution(frame_s * 1000.0); dyn_on_ && !hold_scale_ && ms >= 0) {
+    if (const double ms = detail_.for_resolution(frame_s * 1000.0); dyn_on_ && !hold_scale_ && !shader_wait_.active() && ms >= 0) {
         float s = dyn_.frame(ms, present_ms);
         if (const double c = dyn_cycle_s(); c > 0) { // testing: down to 50% and back up every c seconds
             const double t = std::fmod(double(SDL_GetTicksNS()) / 1e9 / c, 1.0);
@@ -1472,8 +1489,13 @@ SDL_AppResult App::event(const SDL_Event& e) {
     }
     static const std::vector<UiRect> kNone;
     if (touch_.event(local, ui_ ? ui_->touch_first() : kNone)) return SDL_APP_CONTINUE; // a touch on the on-screen controls
-    if (!screens_.empty()) screens_.back()->on_event(*this, local);
+    screen_event(local);
     return SDL_APP_CONTINUE;
+}
+
+void App::screen_event(const SDL_Event& e) {
+    if (shader_wait_.active()) shader_wait_.on_event(e);
+    else if (!screens_.empty()) screens_.back()->on_event(*this, e);
 }
 
 SDL_FRect App::safe_area_window() const {
@@ -1650,7 +1672,7 @@ void App::pointer_script() {
     (void)parsed;
     auto dispatch = [this](const SDL_Event& e) {
         if (updates().dialog_open()) updates().dialog_event(*this, e);
-        else if (!screens_.empty()) screens_.back()->on_event(*this, e);
+        else screen_event(e);
     };
     auto motion = [&](float x, float y, bool held) {
         SDL_Event e{};
@@ -1772,7 +1794,7 @@ void App::xr_pointer() {
     // Already in UI coordinates: routed like App::event's pointer events after their conversion.
     auto dispatch = [this](const SDL_Event& e) {
         if (updates().dialog_open()) updates().dialog_event(*this, e);
-        else if (!screens_.empty()) screens_.back()->on_event(*this, e);
+        else screen_event(e);
     };
     float u = 0, v = 0;
     bool pressed = false;

@@ -61,6 +61,16 @@ u32 CarColors::id_at(const std::string& model, int index) const {
     return l && index >= 0 && size_t(index) < l->size() ? (*l)[size_t(index)] : 0xFFFFFFFFu;
 }
 
+void CarColors::add_model(const std::string& model, const std::vector<u32>& rgb) {
+    std::vector<u32>& ids = models_[db::id_hash(model)];
+    ids.clear();
+    for (u32 c : rgb) {
+        const u32 id = kListedPaint | (listed_++ & 0x0FFFFFFFu);
+        ids.push_back(id);
+        rgb_[id] = c;
+    }
+}
+
 u32 mod_paint_id(size_t mod_car, int paint) {
     return kModPaint | (u32(mod_car) & 0xFFFFu) << 12 | (u32(paint) & 0xFFFu);
 }

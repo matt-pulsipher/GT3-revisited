@@ -1,0 +1,304 @@
+#include "render/mod_shaders.h"
+
+#include "base/file.h"
+#include "base/log.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+
+namespace gt3r::render {
+
+namespace {
+
+// A triangle over the whole viewport from the vertex index alone (as gamma.vert): gt_uv 0..1 from the top left.
+constexpr const char* kVertex = R"(#version 450
+layout(location = 0) out vec2 gt_uv;
+void main() {
+    vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
+    gt_uv = p;
+    gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+})";
+
+constexpr const char* kPrelude = R"(#version 450
+// Shader mod prelude (GT3 Revisited's render/mod_shaders.h; docs/MODDING.md "Shader mods").
+layout(location = 0) in vec2 gt_uv;
+layout(location = 0) out vec4 gt_out;
+layout(set = 2, binding = 0) uniform sampler2D gt_input_tex;
+layout(set = 2, binding = 1) uniform sampler2D gt_scene_tex;
+layout(set = 3, binding = 0) uniform GtModUniforms {
+    vec4 gt_size_;
+    vec4 gt_uv_;
+    vec4 gt_time_;
+    vec4 gt_params_[4];
+};
+#define gt_resolution (gt_size_.xy)
+#define gt_texel_size (gt_size_.zw)
+#define gt_time (gt_time_.x)
+#define gt_frame (int(gt_time_.y))
+#define gt_frame_seconds (gt_time_.z)
+vec2 gt_tex_uv_(vec2 uv) { return clamp(uv * gt_uv_.xy, gt_uv_.zw, gt_uv_.xy - gt_uv_.zw); }
+vec4 gt_input(vec2 uv) { return texture(gt_input_tex, gt_tex_uv_(uv)); }
+vec4 gt_scene(vec2 uv) { return texture(gt_scene_tex, gt_tex_uv_(uv)); }
+ivec2 gt_texel_at_(ivec2 p) { return clamp(p, ivec2(0), ivec2(gt_size_.xy) - 1); }
+vec4 gt_input_texel(ivec2 p) { return texelFetch(gt_input_tex, gt_texel_at_(p), 0); }
+vec4 gt_scene_texel(ivec2 p) { return texelFetch(gt_scene_tex, gt_texel_at_(p), 0); }
+)";
+
+} // namespace
+
+bool mod_shader_param_name_ok(std::string_view name) {
+    if (name.empty() || name.size() > 64) return false;
+    if (std::isdigit(static_cast<unsigned char>(name[0]))) return false;
+    for (char c : name)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') return false;
+    const std::string lower = [&] {
+        std::string s(name.substr(0, 3));
+        for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    }();
+    return lower != "gl_" && lower != "gt_";
+}
+
+std::string mod_shader_prelude(const ModShaderParams& params) {
+    std::string s = kPrelude;
+    const size_t n = std::min(params.size(), size_t(kModShaderMaxParams));
+    for (size_t i = 0; i < n; ++i) {
+        if (!mod_shader_param_name_ok(params[i].first)) continue;
+        char line[160];
+        std::snprintf(line, sizeof(line), "#define %s (gt_params_[%zu].%c)\n", params[i].first.c_str(), i / 4, "xyzw"[i % 4]);
+        s += line;
+    }
+    return s;
+}
+
+std::string mod_shader_body(std::string_view text) {
+    std::string s(text);
+    // (a UTF-8 byte order mark first: not GLSL)
+    if (s.size() >= 3 && u8(s[0]) == 0xEF && u8(s[1]) == 0xBB && u8(s[2]) == 0xBF) s.erase(0, 3);
+    size_t at = 0;
+    while (at < s.size()) {
+        size_t end = s.find('\n', at);
+        if (end == std::string::npos) end = s.size();
+        size_t p = at;
+        while (p < end && (s[p] == ' ' || s[p] == '\t')) ++p;
+        if (s.compare(p, 1, "#") == 0) {
+            size_t q = p + 1;
+            while (q < end && (s[q] == ' ' || s[q] == '\t')) ++q;
+            if (s.compare(q, 7, "version") == 0) {
+                s.replace(at, end - at, std::string(end - at, ' ')); // (blank: the lines keep their numbers)
+                break;
+            }
+        }
+        if (p < end && s.compare(p, 2, "//") != 0) break; // (#version comes first, after comments and blank lines alone)
+        at = end + 1;
+    }
+    return s;
+}
+
+CompiledShader compile_mod_pass(const ModShaderPass& pass) {
+    const size_t slash = pass.path.find_last_of("/\\");
+    const std::string name = slash == std::string::npos ? pass.path : pass.path.substr(slash + 1);
+    const std::optional<Bytes> data = read_host_file(pass.path);
+    if (!data) {
+        CompiledShader out;
+        out.error = "cannot read " + pass.path;
+        return out;
+    }
+    return compile_glsl(mod_shader_prelude(pass.params), mod_shader_body(std::string_view(reinterpret_cast<const char*>(data->data()), data->size())),
+                        ShaderStage::Fragment, name);
+}
+
+ModShaders::ModShaders(GpuContext& ctx) : ctx_(ctx) {}
+
+ModShaders::~ModShaders() {
+    stop();
+    release();
+}
+
+void ModShaders::stop() {
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
+    stop_ = false;
+}
+
+void ModShaders::release() {
+    SDL_GPUDevice* dev = ctx_.device();
+    for (Pass& p : passes_) {
+        if (p.pipeline) SDL_ReleaseGPUGraphicsPipeline(dev, p.pipeline);
+        if (p.fs) SDL_ReleaseGPUShader(dev, p.fs);
+    }
+    passes_.clear();
+    chain_.clear();
+    if (vs_) SDL_ReleaseGPUShader(dev, vs_), vs_ = nullptr;
+    if (indices_) SDL_ReleaseGPUBuffer(dev, indices_), indices_ = nullptr;
+    objects_ = false;
+    built_ = false;
+    done_ = 0, total_ = 0;
+    std::lock_guard lock(errors_mutex_);
+    errors_.clear();
+}
+
+bool ModShaders::create_common() {
+    if (vs_ && indices_) return true;
+    if (!vs_code_.ok()) return false;
+    if (!vs_) vs_ = ctx_.create_shader(vs_code_.code(), true, 0, 0);
+    if (!indices_) {
+        Uploader up(ctx_.device());
+        static const Uint16 kTriangle[4] = {0, 1, 2, 0}; // (a multiple of 4 bytes)
+        indices_ = up.buffer(SDL_GPU_BUFFERUSAGE_INDEX, kTriangle, sizeof(kTriangle));
+        if (!up.submit() && indices_) SDL_ReleaseGPUBuffer(ctx_.device(), indices_), indices_ = nullptr;
+    }
+    if (!vs_ || !indices_) LOG_WARN("Shader mods: no vertex shader or index buffer: %s", SDL_GetError());
+    return vs_ && indices_;
+}
+
+bool ModShaders::create_objects(Pass& p) {
+    if (!p.compiled.ok() || !create_common()) return false;
+    p.fs = ctx_.create_shader(p.compiled.code(), false, p.compiled.samplers, p.compiled.uniform_buffers);
+    if (!p.fs) return false;
+    SDL_GPUColorTargetDescription target{};
+    target.format = GpuContext::kColorFormat;
+    SDL_GPUGraphicsPipelineCreateInfo pi{};
+    pi.vertex_shader = vs_;
+    pi.fragment_shader = p.fs;
+    pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pi.target_info.color_target_descriptions = &target;
+    pi.target_info.num_color_targets = 1;
+    p.pipeline = SDL_CreateGPUGraphicsPipeline(ctx_.device(), &pi);
+    if (!p.pipeline) {
+        LOG_WARN("Shader mod '%s' (%s): no pipeline: %s", p.source.mod.c_str(), p.source.path.c_str(), SDL_GetError());
+        std::lock_guard lock(errors_mutex_);
+        errors_.push_back({p.source.mod, p.source.path, std::string("the GPU did not take it: ") + SDL_GetError()});
+    }
+    return p.pipeline != nullptr;
+}
+
+static bool same_passes(const std::vector<ModShaderPass>& a, const std::vector<ModShaderPass>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].mod != b[i].mod || a[i].path != b[i].path || a[i].params != b[i].params) return false;
+    return true;
+}
+
+void ModShaders::set(std::vector<ModShaderPass> passes) {
+    if (same_passes(passes, wanted_)) return;
+    stop();
+    release();
+    wanted_ = passes;
+    if (passes.empty()) return;
+    if (!shader_compiler_available()) {
+        LOG_WARN("Shader mods: this build has no shader compiler; %zu passes not drawn", passes.size());
+        std::lock_guard lock(errors_mutex_);
+        for (const ModShaderPass& pass : passes) errors_.push_back({pass.mod, pass.path, "this build has no shader compiler"});
+        return;
+    }
+    total_ = int(passes.size());
+    done_ = 0;
+    const bool on_thread = !ctx_.gles(); // (OpenGL ES: its objects on the main thread, in ready())
+    thread_ = std::thread([this, passes = std::move(passes), on_thread] {
+        const u64 t0 = SDL_GetTicksNS();
+        if (!vs_code_.ok()) vs_code_ = compile_glsl(kVertex, "", ShaderStage::Vertex, "mod pass vertex shader");
+        if (!vs_code_.ok()) LOG_WARN("Shader mods: the vertex shader does not compile: %s", vs_code_.error.c_str());
+        std::vector<Pass> built;
+        for (const ModShaderPass& source : passes) {
+            if (stop_) return;
+            Pass p;
+            p.source = source;
+            p.compiled = compile_mod_pass(source);
+            if (!p.compiled.ok()) {
+                LOG_WARN("Shader mod '%s': %s does not compile:\n%s", source.mod.c_str(), source.path.c_str(),
+                         p.compiled.error.c_str());
+                std::lock_guard lock(errors_mutex_);
+                errors_.push_back({source.mod, source.path, p.compiled.error});
+            } else if (on_thread) {
+                create_objects(p);
+            }
+            if (const int ms = GpuContext::warm_test_delay_ms()) SDL_Delay(Uint32(ms));
+            built.push_back(std::move(p));
+            ++done_;
+        }
+        passes_ = std::move(built);
+        LOG_INFO("Shader mods: %zu passes compiled in %.0f ms", passes_.size(), double(SDL_GetTicksNS() - t0) / 1e6);
+        built_.store(true, std::memory_order_release);
+    });
+}
+
+WarmProgress ModShaders::progress() const { return {std::min(done_.load(), total_.load()), total_.load()}; }
+
+bool ModShaders::ready() {
+    if (!built_.load(std::memory_order_acquire)) return false;
+    if (!objects_) {
+        objects_ = true;
+        if (thread_.joinable()) thread_.join();
+        for (Pass& p : passes_) {
+            if (ctx_.gles() && p.compiled.ok()) create_objects(p);
+            if (p.pipeline) chain_.push_back(p.pipeline);
+        }
+        start_ns_ = last_ns_ = SDL_GetTicksNS();
+        frames_ = 0;
+        frame_serial_ = ~0ull;
+        frame_seconds_ = 0;
+        if (!chain_.empty()) LOG_INFO("Shader mods: drawing %zu of %zu passes", chain_.size(), passes_.size());
+    }
+    return !chain_.empty();
+}
+
+std::vector<ModShaders::Error> ModShaders::errors() const {
+    std::lock_guard lock(errors_mutex_);
+    return errors_;
+}
+
+SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b,
+                                   int w, int h, int tex_w, int tex_h, bool cycle) {
+    if (chain_.empty() || !cmd || !src || !a || w <= 0 || h <= 0 || tex_w <= 0 || tex_h <= 0) return nullptr;
+    if (chain_.size() > 1 && !b) return nullptr;
+    const u64 now = SDL_GetTicksNS();
+    const u64 serial = ctx_.frame_serial();
+    if (serial != frame_serial_) { // (several views a frame: one frame)
+        if (frame_serial_ != ~0ull) ++frames_, frame_seconds_ = float(double(now - last_ns_) / 1e9);
+        frame_serial_ = serial;
+        last_ns_ = now;
+    }
+    ModShaderUniforms u{};
+    u.size[0] = float(w), u.size[1] = float(h), u.size[2] = 1.0f / float(w), u.size[3] = 1.0f / float(h);
+    u.uv[0] = float(w) / float(tex_w), u.uv[1] = float(h) / float(tex_h);
+    u.uv[2] = 0.5f / float(tex_w), u.uv[3] = 0.5f / float(tex_h);
+    u.time[0] = float(double(now - start_ns_) / 1e9);
+    u.time[1] = float(frames_);
+    u.time[2] = frame_seconds_;
+    const SDL_GPUViewport viewport{0, 0, float(w), float(h), 0, 1};
+    const SDL_Rect scissor{0, 0, w, h};
+    SDL_GPUSampler* sampler = ctx_.sampler(true, true, true);
+    SDL_GPUTexture* in = src;
+    size_t k = 0;
+    for (const Pass& p : passes_) {
+        if (!p.pipeline) continue;
+        SDL_GPUTexture* out = (k++ & 1) ? b : a;
+        // (the pass's own parameters: each mod gives its own)
+        std::fill(std::begin(u.params), std::end(u.params), 0.0f);
+        for (size_t i = 0; i < p.source.params.size() && i < size_t(kModShaderMaxParams); ++i) u.params[i] = p.source.params[i].second;
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = out;
+        ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.cycle = cycle;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        if (!pass) return nullptr;
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(pass, p.pipeline);
+        const SDL_GPUBufferBinding ib{indices_, 0};
+        SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+        const SDL_GPUTextureSamplerBinding sb[2] = {{in, sampler}, {src, sampler}};
+        SDL_BindGPUFragmentSamplers(pass, 0, sb, 2);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
+        SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        in = out;
+    }
+    return in == src ? nullptr : in;
+}
+
+} // namespace gt3r::render

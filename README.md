@@ -112,7 +112,7 @@ Mods screen, and import saves or PCSX2 memory cards from the Load game page
 original are [listed below](#differences-from-the-original).
 
 **Found a bug?** Open an [issue](../../issues) and attach the log (Settings →
-Disc & saves → Show the log).
+Disc & saves → Open log folder).
 
 **Is it free?** Yes. It's open source, with no account and nothing to buy.
 
@@ -274,7 +274,7 @@ play needs a newer version ([Updates](#online)). A release package says how to s
 | `music_playlist.txt` | your songs' playlist (their order and check marks) |
 | `music_songs.txt` | your songs as the last scan found them, and how loud each is (so the next start has them at once) |
 | `screenshots/` | F12 screenshots |
-| `gt3r.log` | this session's log, for bug reports (Settings → Disc & saves → **Show the log**); it starts with the version and what it was built from; after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
+| `gt3r.log` | this session's log, for bug reports (Settings → Disc & saves → **Open log folder**); it starts with the version and what it was built from; after a crash it ends with why the game closed. Your home folder shows as `~` and your user name as `<user>`; it stops at a few MB |
 | `gt3r.prev.log` | the session before this one's log (the one that crashed, once you start the game again) |
 | `vulkan_pipelines.cache` | the graphics driver's compiled shaders, so races start sooner (safe to delete; `cache/` under a launcher) |
 
@@ -333,7 +333,7 @@ are only there:
 | `[music] folder` | path | your music folder (absent: the user data folder's `music/`; Settings → Audio) |
 | `[saves] folder` | path | the save folder for `saves/` and `replays/` (absent: the user data folder; Settings → Disc & saves). On Android, a folder picked there (not a path) |
 | `[music] show_song` | `on` / `off` | the race song on the pause screen, with L1 / R1 to skip (default on) |
-| `[music] next_race` | `next` / `same` | next (default): a new song every time, as GT3 does; same: a race, restart or replay starts with the song the last one ended on, from its start (Settings → Audio → Next race starts with) |
+| `[music] next_race` | `next` / `same` | Music at race start. Advance the playlist (default) or restart the last track at the start of a race or replay. (Settings → Audio → Next race starts with) |
 | `[music] race_song` | text | the race song playing last (`disc:` or `yours:` and its id), for `next_race = same` |
 | `[race] views` | `all` / `gt3` | race views: GT3's plus bumper without mirror and far chase, or GT3's only (Settings → Cameras); your own cameras follow either |
 | `[race] camera_shake` | `on` / `off` | GT3's in-car vibration (Settings → Cameras) |
@@ -361,14 +361,14 @@ new name or over a save, rename, copy and delete. The game being played
 autosaves after every race and continues at the next launch. A save that
 cannot be read (damaged, or from a newer version) is never written over.
 
-**Settings → Disc & saves → Save folder** keeps the saves and replays in another
-folder, for example one that Syncthing, Nextcloud or a cloud drive keeps the
-same on your phone and tablet. On Android it can be any folder the system's
-folder picker offers. A folder without saves gets a copy of yours; a folder
-that already has saves (from your other device) is used as it is, so that
-device's game continues. The game's own folder keeps its saves, and **Use the
-game's save folder** goes back to them. Play on one device at a time: two
-devices saving the same game at once leave the sync app two copies of it.
+Choose **Settings → Disc & saves → Save folder** to store saves and replays
+in another folder, including one synced across devices. On Android you can use
+any folder the system picker supports. If the folder already contains saves,
+the game uses those. Otherwise it copies your saves there. Your original saves
+stay in place. Select **Use default save folder** to switch back.
+
+Let your files finish syncing before you switch devices. Playing the same
+save on two devices at once can create conflicting copies.
 
 **Save editor** (main menu) changes a save of the disc's region: credits,
 prize money, the day, races, wins and trophies, the endings seen; the garage
@@ -435,13 +435,15 @@ players, each on their own machine, with CPU cars up to 32 cars in all:
   under **Relay server** in the lobby.
 - **Host by address / Join by address** works without any server, on a LAN
   or with UDP port 47630 forwarded to the host.
+  Online battles on your local network are listed under the relay server:
+  choose one to join it.
 - Every car of the game can race, none locked: chosen by maker, by class, or from
   your GT Mode garage. The classes are the arcade's C, B, A, S and rally cars: its
   class lists' cars (raced as the arcade does), and every other car by its weight
   per power, as GT3 classes garage cars.
-- The host's **Car rules** limit the cars: class, production or race cars,
-  drivetrain, NA or turbo, stock cars only, stock settings only, which tires, a
-  power limit, mod cars. The car page can list only the cars allowed. The host can also turn on
+- The host's **Car rules** limit the cars: each player's favorites (Select on the
+  car page marks one), class, production or race cars, drivetrain, NA or turbo,
+  stock cars only, stock settings only, which tires, a power limit, mod cars. The car page can list only the cars allowed. The host can also turn on
   **Tire wear**.
 - Each player chooses their car's **My tires** (the sets the tune shop sells for it;
   an arcade car's racing or drift tires too) and can change its **Car setup** in

@@ -54,6 +54,7 @@ TEST(ui_font_borrowed_letters) {
     const float em = Ui::kBodyEm;
     const std::string ka = "\xE3\x82\xAB", star = "\xE2\x98\x86"; // U+30AB, U+2606
     const auto width = [&](const std::string& s) { return ui_font::width(FontFace::Body, em, s); };
+    ui_font::set_system_letters(false);
     ui_font::set_borrowed_font({});
     CHECK(!ui_font::can_draw("GT-R " + ka) && ui_font::can_draw("Citro\xC3\xABn '02") && width(ka) == width("?"));
     CHECK(ui_font::can_draw("\xEF\xBC\xA7\xEF\xBD\xA5") && width("\xEF\xBC\xA7") == width("G")); // (full-width G, U+FF65: plain)
@@ -71,6 +72,33 @@ TEST(ui_font_borrowed_letters) {
     CHECK(!ui_font::can_draw(ka)); // (a picture of the wrong size)
     ui_font::set_borrowed_font({});
     CHECK(!ui_font::can_draw(ka));
+    ui_font::set_system_letters(true);
+}
+
+// Letters neither the embedded fonts nor the app's have come from the system's fonts, on the text's line; the app's come first.
+TEST(ui_font_system_letters) {
+    if (!ui_font::available()) SKIP("UI fonts not embedded");
+    const float em = Ui::kBodyEm;
+    const std::string ka = "\xE3\x82\xAB", han = "\xE5\xB1\xB1", ya = "\xD0\xAF", ga = "\xEA\xB0\x80"; // U+30AB, U+5C71, U+042F, U+AC00
+    const auto width = [&](const std::string& s) { return ui_font::width(FontFace::Body, em, s); };
+    ui_font::set_borrowed_font({});
+    ui_font::set_system_letters(true);
+    if (!ui_font::can_draw(ka + han)) SKIP("no system font with kana and kanji here");
+    CHECK(width(ka) > em * 0.6f && width(ka) < em * 1.3f && width(ka) != width("?")); // (about an em wide)
+    CHECK(std::fabs(width("A" + ka + "B") - width("A") - width(ka) - width("B")) < 1e-3f); // (never kerned against the text)
+    CHECK(ui_font::can_draw("\xEF\xBC\xA7") && width("\xEF\xBC\xA7") == width("G")); // (full-width G: still its plain form)
+    if (ui_font::can_draw(ya)) CHECK(width(ya) > em * 0.3f && width(ya) < em);
+    if (ui_font::can_draw(ga)) CHECK(width(ga) > em * 0.6f && width(ga) < em * 1.3f);
+    ui_font::set_borrowed_font([](u32 cp) -> std::optional<ui_font::BorrowedGlyph> {
+        if (cp != 0x30AB) return std::nullopt;
+        return ui_font::BorrowedGlyph{22, 11, std::vector<u8>(22 * 11, 255)};
+    });
+    CHECK(std::fabs(width(ka) - 2 * em) < 1e-3f); // (the app's, twice as wide as tall)
+    ui_font::set_borrowed_font({});
+    ui_font::set_system_letters(false);
+    CHECK(!ui_font::can_draw(ka) && width(han) == width("?"));
+    ui_font::set_system_letters(true);
+    CHECK(ui_font::can_draw(ka + han));
 }
 
 // A borrowed letter at another size: a bar keeps its place and its weight, and its edge stays about a pixel wide.

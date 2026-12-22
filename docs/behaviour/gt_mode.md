@@ -1085,6 +1085,11 @@ dirt tires. Road classes are refused on dirt courses and the Dirt class on road
 courses, and a garage class without cars is refused. Mod cars with an arcade class join
 the end of that class's list (`docs/MODDING.md`).
 
+**Class lists.** A class page lists every open car of its class, in the class's order. An
+entry's picture and strip icon go by its base car's label: the arcade-car or car-variant
+record's, or the entry's own when it is a car's plain label, as a modified game may list them.
+A car the page has no picture of is listed without one (`gtmode_synth_hook_branches`).
+
 ### §16.1 Garage cars in arcade races
 
 A garage car races as it is in the garage: its parts, settings, paint and wheel, and in

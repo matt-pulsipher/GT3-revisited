@@ -174,3 +174,61 @@ if(NOT ZLIB_FOUND)
   add_library(ZLIB::ZLIB ALIAS zlibstatic)
   target_include_directories(zlibstatic INTERFACE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
 endif()
+
+# --- glslang + SPIRV-Cross: shader mods (src/render/shader_compiler.*) -----
+# A mod's GLSL post-process passes are compiled when the game loads them: glslang to SPIR-V
+# (Vulkan), SPIRV-Cross from that to MSL (Metal) and GLSL ES (OpenGL ES). Off: shader mods are
+# listed but not drawn. gt3r_shader_mods links them and defines GT3R_SHADER_MODS for the engine.
+if(EMSCRIPTEN)
+  set(_gt3r_shader_mods_default OFF)
+else()
+  set(_gt3r_shader_mods_default ON)
+endif()
+option(GT3R_SHADER_MODS "Compile shader mods' GLSL at runtime (glslang, SPIRV-Cross)" ${_gt3r_shader_mods_default})
+if(GT3R_SHADER_MODS AND NOT TARGET gt3r_shader_mods)
+  set(ENABLE_OPT OFF CACHE BOOL "" FORCE)                 # no SPIRV-Tools optimizer
+  set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+  set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+  set(ENABLE_SPVREMAPPER OFF CACHE BOOL "" FORCE)
+  set(ENABLE_CTEST OFF CACHE BOOL "" FORCE)
+  set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+  set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+  set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(glslang
+    GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+    GIT_TAG 16.6.0
+    GIT_SHALLOW TRUE
+    EXCLUDE_FROM_ALL)
+  set(SPIRV_CROSS_CLI OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_ENABLE_CPP OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_ENABLE_REFLECT OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_ENABLE_UTIL OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_SHARED OFF CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_STATIC ON CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_SKIP_INSTALL ON CACHE BOOL "" FORCE)
+  set(SPIRV_CROSS_EXCEPTIONS_TO_ASSERTIONS OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(spirv_cross
+    GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Cross.git
+    GIT_TAG vulkan-sdk-1.4.363.0
+    GIT_SHALLOW TRUE
+    EXCLUDE_FROM_ALL)
+  if(CMAKE_VERSION VERSION_LESS 3.28)
+    foreach(_dep glslang spirv_cross)
+      FetchContent_GetProperties(${_dep})
+      if(NOT ${_dep}_POPULATED)
+        FetchContent_Populate(${_dep})
+        add_subdirectory(${${_dep}_SOURCE_DIR} ${${_dep}_BINARY_DIR} EXCLUDE_FROM_ALL)
+      endif()
+    endforeach()
+  else()
+    FetchContent_MakeAvailable(glslang spirv_cross)
+  endif()
+  add_library(gt3r_shader_mods INTERFACE)
+  target_link_libraries(gt3r_shader_mods INTERFACE glslang glslang-default-resource-limits
+    spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+  target_include_directories(gt3r_shader_mods SYSTEM INTERFACE ${glslang_SOURCE_DIR} ${spirv_cross_SOURCE_DIR})
+  target_compile_definitions(gt3r_shader_mods INTERFACE GT3R_SHADER_MODS=1)
+endif()

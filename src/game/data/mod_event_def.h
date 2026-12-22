@@ -44,8 +44,8 @@ struct ModEventRace {
     // order), the player behind them.
     std::vector<ModEventCar> opponents;
     // How many opponents it draws from its pool (event +0x1B5 less the player's car), up to 31: more than the
-    // pool has repeats its cars (GT3's draw); 0 = as many as the pool has, at most 5.
-    int cars = 0;
+    // pool has repeats its cars (GT3's draw); 0 = none, the player alone; -1 (no `cars`) = as many as the pool has, at most 5.
+    int cars = -1;
     // How the opponents drive: the race record's own driver percentages (event +0x19C .. +0x1B3, every
     // CPU car of a driveline class alike, ai §9.2), -1 the base race's, 0 .. 3 the arcade race of that
     // difficulty's (Easy .. Professional: A{E,N,H,P}ST0001, on dirt A?AD0001).

@@ -280,13 +280,17 @@ function(build_info_notice p dir prefix)
     string(SHA256 _digest "${_line}\n${${prefix}_UPSTREAM}")
     if(_digest STREQUAL "${${prefix}_NOTICE_SHA256}")
       set(_notice "${_line}")
+      string(SHA256 _identity "1\n${prefix}\npreserve-authorship\n${_line}\n${${prefix}_UPSTREAM}")
+      set(${p}_ATTRIBUTION "{1, \"${prefix}\", true, \"${_identity}\"}" PARENT_SCOPE)
+      set(${p}_POLICY "1:${prefix}:preserve-authorship:${_identity}" PARENT_SCOPE)
     elseif(_count LESS 2)
       math(EXPR _count "${_count} + 1")
       string(APPEND _also "\n${_line}")
     endif()
   endforeach()
   if(_notice STREQUAL "")
-    message(FATAL_ERROR "${dir}/LICENSE needs the project's copyright line, and ${prefix}_UPSTREAM its repository "
+    message(FATAL_ERROR "Project policy preserves original authorship across rebranding. "
+                        "${dir}/LICENSE needs the project's copyright line, and ${prefix}_UPSTREAM its repository "
                         "(cmake/BuildInfo.cmake). Other copyright lines go beside it.")
   endif()
   foreach(_f NOTICE ALSO)
@@ -311,6 +315,7 @@ build_info_notice(APP "${APP_DIR}" ${APP_PREFIX})
 build_info_tree(APP "${APP_DIR}" ${APP_PREFIX})
 set(APP_UPSTREAM "${${APP_PREFIX}_UPSTREAM}")
 set(_engine "{}")
+set(ENGINE_ATTRIBUTION "{}")
 set(_recorded "")
 set(_has_engine false)
 if(ENGINE_DIR)
@@ -341,6 +346,10 @@ if(ENGINE_DIR)
 else()
   string(APPEND _embedded "|engine-notice=${APP_NOTICE}|engine-upstream=${APP_UPSTREAM}")
 endif()
+string(APPEND _embedded "|app-attribution=${APP_POLICY}")
+if(ENGINE_DIR)
+  string(APPEND _embedded "|engine-attribution=${ENGINE_POLICY}")
+endif()
 foreach(_p APP ENGINE)
   if(_p STREQUAL "APP" OR ENGINE_DIR)
     string(TOLOWER ${_p} _k)
@@ -369,6 +378,8 @@ const BuildInfo& build_info() {
         build_environment::compiler(),
         \"${_built}\", // built
         \"build-info|${_embedded}|\",
+        ${APP_ATTRIBUTION},
+        ${ENGINE_ATTRIBUTION},
     };
     return info;
 }

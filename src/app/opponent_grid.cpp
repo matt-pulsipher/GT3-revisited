@@ -1,8 +1,5 @@
 #include "app/opponent_grid.h"
 
-#include "game/data/car_database.h"
-#include "sim/exact/race_inputs.h"
-
 #include <cstdlib>
 
 namespace gt3r {
@@ -16,18 +13,9 @@ const char* OpponentGrid::skill_name(int skill, bool concept_levels) {
 
 void OpponentGrid::set_concept_levels(bool on) {
     concept_ = on;
+    names_.clear();
+    for (int k = 0; k < (on ? kConceptSkills : kSkills); ++k) names_.push_back(skill_name(k, on));
     for (Car& c : cars_) c.skill = std::clamp(c.skill, 0, skills() - 1);
-}
-
-std::string OpponentGrid::skill_race(int skill, bool dirt) {
-    static const char kLevel[] = "ENHP";
-    return std::string("A") + kLevel[std::clamp(skill, 0, kSkills - 1)] + (dirt ? "AD" : "ST") + "0001";
-}
-
-std::optional<std::array<u8, 16>> OpponentGrid::skill_driver(const data::CarDatabase& db, int skill, bool dirt) {
-    const data::Event* ev = db.event(skill_race(skill, dirt));
-    if (!ev || ev->bytes.size() < 0x1F4) return std::nullopt;
-    return sim::exact::driver_overrides(sim::exact::race_config(ev->bytes));
 }
 
 std::string OpponentGrid::ordinal(int n) {
@@ -35,9 +23,13 @@ std::string OpponentGrid::ordinal(int n) {
     return std::to_string(n) + suf;
 }
 
-void OpponentGrid::attach(const std::vector<PickerCar>& cars, PickerArt& art, CarPicker& picker,
-                          std::function<int(const std::string&)> find) {
-    list_ = &cars, art_ = &art, picker_ = &picker, find_ = std::move(find);
+void OpponentGrid::attach(const std::vector<PickerCar>& cars, PickerSide& side, std::function<int(const std::string&)> find) {
+    list_ = &cars, side_ = &side, find_ = std::move(find);
+}
+
+void OpponentGrid::set_skill_names(std::vector<std::string> names, int default_skill) {
+    names_ = std::move(names);
+    for (Car& c : cars_) c.skill = std::clamp(default_skill, 0, skills() - 1);
 }
 
 OpponentGrid::Car OpponentGrid::parse(const std::string& text) {
@@ -76,7 +68,7 @@ int OpponentGrid::place_in(const IniDocument& cfg, const std::string& section) {
     return std::clamp(std::atoi(cfg.get(section, "place").value_or(std::to_string(kMaxCars)).c_str()), 0, kMaxCars);
 }
 
-void OpponentGrid::fill(App& app, const std::vector<std::string>& entries, int fallback, int count) {
+void OpponentGrid::fill(const std::vector<std::string>& entries, int fallback, int count) {
     if (count_ <= 0) count_ = std::clamp(count, min_, kMaxCars);
     for (int k = 0; k < kMaxCars; ++k) {
         if (cars_[size_t(k)].car >= 0) continue;
@@ -87,7 +79,7 @@ void OpponentGrid::fill(App& app, const std::vector<std::string>& entries, int f
             c.label = car_key((*list_)[size_t(fallback)]);
             set_place(k, c);
         }
-        cars_[size_t(k)].paint = k % paint_count(app, cars_[size_t(k)].car);
+        cars_[size_t(k)].paint = k % paint_count(cars_[size_t(k)].car);
     }
 }
 
@@ -106,9 +98,9 @@ void OpponentGrid::set_car(int k, int car, int paint) {
 
 int OpponentGrid::shown() const { return limit_ > 0 ? std::clamp(count_, min_, limit_) : 0; }
 
-int OpponentGrid::paint_count(App& app, int car) const {
+int OpponentGrid::paint_count(int car) const {
     if (car < 0 || size_t(car) >= list_->size()) return 1;
-    return std::max(1, int(picker_->paints(app, (*list_)[size_t(car)]).size()));
+    return std::max(1, int(side_->paints((*list_)[size_t(car)]).size()));
 }
 
 int OpponentGrid::who(int row) const {
@@ -142,7 +134,7 @@ int OpponentGrid::action(int row, int h, bool cross) {
     return kNobody;
 }
 
-void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool focused, const Hits& h,
+void OpponentGrid::render_row(Ui& ui, int row, const UiRect& r, bool focused, const Hits& h,
                               const RowTheme* theme) {
     const int n = shown();
     if (theme) {
@@ -168,7 +160,7 @@ void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool f
         if (row == kSkillRow) {
             const int skill = cars_[0].skill;
             const bool same = std::all_of(cars_.begin(), cars_.begin() + n, [&](const Car& c) { return c.skill == skill; });
-            label = "Skill for all", value = same ? skill_name(skill, concept_) : "Mixed";
+            label = "Skill for all", value = same ? skill_text(skill) : "Mixed";
         }
         ui.text(r.x + 6, r.y + (r.h - 2 - Ui::kChar) / 2, label, focused ? colors::kAccent : colors::kText);
         if (read_only_) ui.text_right(r.right() - 10, r.y + (r.h - 2 - Ui::kChar) / 2, value, colors::kText);
@@ -186,7 +178,7 @@ void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool f
     const int car = you ? player_car_ : cars_[size_t(k)].car, paint = you ? player_paint_ : cars_[size_t(k)].paint;
     auto skill_value = [&] {
         if (you) return;
-        const char* v = skill_name(cars_[size_t(k)].skill, concept_);
+        const std::string& v = skill_text(cars_[size_t(k)].skill);
         if (read_only_) ui.text_right(r.right() - 10, r.y + 12, v, colors::kText);
         else arrows({r.right() - 156, r.y + 4, 152, r.h - 10}, v);
     };
@@ -199,10 +191,10 @@ void OpponentGrid::render_row(App& app, Ui& ui, int row, const UiRect& r, bool f
     const PickerCar& c = (*list_)[size_t(car)];
     if (you && !focused && !theme) ui.fill_round(r.x, r.y, r.w, r.h - 2, 4, colors::kPanel);
     ui.text(r.x + 6, r.y + 12, std::to_string(row - kLineup + 1), focused ? colors::kAccent : colors::kDim);
-    art_->car_icon(app, car_icon_name(c), SDL_FRect{r.x + 20, r.y + 2, 58, 31});
+    side_->car_icon(c, SDL_FRect{r.x + 20, r.y + 2, 58, 31});
     const float tx = r.x + 84, room = (you ? r.right() - 6 : r.right() - 160) - tx;
     ui.text(tx, r.y + 4, Ui::clip(you ? "You: " + c.name : c.name, room), focused || you ? colors::kAccent : colors::kText);
-    std::vector<PaintInfo> pal = picker_->paints(app, c);
+    std::vector<PaintInfo> pal = side_->paints(c);
     if (pal.size() > 1) { // (a race car has its one livery)
         const PaintInfo& p = pal[size_t(std::clamp(paint, 0, int(pal.size()) - 1))];
         draw_paint_chip(ui, tx, r.y + 18, 18, 9, p.rgb, false);

@@ -52,7 +52,12 @@ void even_ring_light(scene::Texture& t, const RimTexelPlaces& places);
 // stock menu rims of NTSC-U 1.10 measure about 0.04, the wheel shop's about 0.01.
 double ring_light_one_sidedness(const scene::Texture& t, const RimTexelPlaces& places);
 
-// even_ring_light on every image `wheel`'s lit triangles draw. Returns how many it changed.
+// Whether a race file's rim is a menus' kind of model, its light painted in: more triangles than any
+// race rim of GT3 (at most 472 on NTSC-U 1.10, PAL and NTSC-J) or GT Concept (512) has. A modified game
+// may put menu rims (596 and up) in its race files.
+bool is_modelled_rim(const scene::Model& wheel);
+
+// even_ring_light on every image `wheel`'s lit triangles draw, but those it would leave more one-sided. Returns how many it changed.
 int even_rim_light(scene::Model& wheel);
 
 // The one-sidedness of the image `wheel`'s lit triangles draw the most of; nullopt when none.

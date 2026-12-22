@@ -266,12 +266,14 @@ struct CarRules {
     int drive = 0;           // as GT3's events count it: 1 FF, 2 FR, 3 4WD, 4 MR, 5 RR
     int aspiration = 0;      // 1 NA, 2 turbo
     bool stock_settings = false; // every car on the stock settings its parts give (no settings changed)
+    // Only each player's favorite cars, garage cars always (each player's lobby checks its own; car_meets_rules does not).
+    bool favorites_only = false;
     u16 tires = kAllTires;   // the tire types allowed (bit n: type n, kTireTypes)
     bool dirt_course = false; // the course is dirt: the arcade's class page refuses the road
                               // classes there, and the rally class on road courses (and every car
                               // races on dirt tires there: the tire rule does not apply)
     bool any() const {
-        return allow_mods && !stock_only && !stock_settings && !max_ps && !car_class && !category && !drive && !aspiration &&
+        return allow_mods && !stock_only && !stock_settings && !favorites_only && !max_ps && !car_class && !category && !drive && !aspiration &&
                (tires & kAllTires) == kAllTires;
     }
 };

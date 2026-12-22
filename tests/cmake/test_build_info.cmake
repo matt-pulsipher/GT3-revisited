@@ -174,13 +174,22 @@ function(check_program what text want)
   set(failures ${failures} PARENT_SCOPE)
 endfunction()
 check_program("a program with its line" "code ${line} code" 0)
+check_program("ignore an unrelated diagnostic" "error |app-notice=X|app-upstream=Y|app=Z|app-revision=0\n${line}" 0)
 check_program("a program without the line" "code code" 1)
 string(REPLACE "${one}" "${eng_one}" other "${line}")
 check_program("a program with another commit's line" "code ${other} code" 1)
-foreach(text "A \"B\" C" "2026 D" "app-upstream=github.com/example" "engine-upstream=github.com/example")
+foreach(text "app-attribution=1:APP" "engine-attribution=1:ENG" "preserve-authorship" "A \"B\" C" "2026 D" "app-upstream=github.com/example" "engine-upstream=github.com/example")
   string(REPLACE "${text}" "X" other "${line}")
   check_program("a program without ${text}" "code ${other} code" 1)
 endforeach()
+
+# Rebuild the generated records from source after deletion or modification.
+file(REMOVE "${WORK}/info.cpp")
+resolve("${app}" "${sub}")
+check_has("recreated app attribution" "|app-attribution=1:APP:preserve-authorship:")
+file(WRITE "${WORK}/info.cpp" "stale")
+resolve("${app}" "${sub}")
+check_has("restored engine attribution" "|engine-attribution=1:ENG:preserve-authorship:")
 
 # The trees' notices: the project's line is needed, other ones go beside it.
 function(check_notice what dir text want)

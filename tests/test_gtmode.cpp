@@ -1795,6 +1795,16 @@ TEST(gtmode_disc_arcade_data) {
     CHECK(b.back().label == "arm_tt_00" && b.back().level == 2 && b.back().image() == "tt_00");
     CHECK(b[0].label == "s2000_typev_00_247" && b[0].image() == "s2000_typev_00" && b[0].level == 0);
     CHECK(data->arcade_classes.at("CLASS_COMPULSORY")[0].race_code == "AT010001");
+    // The pictures named by the entries' base cars are the ones GT3's own labels spell out, but for the Oreca
+    // Viper's: its record's car is the Dodge, and the label alone would say the Chrysler.
+    for (const auto& [cls, cars] : data->arcade_classes)
+        for (const GtData::ArcadeCar& c : cars) {
+            if (c.car.empty() || cls == "CLASS_PREVIEW") continue; // (no car record; plain and event labels)
+            GtData::ArcadeCar spelled = c;
+            spelled.car.clear();
+            if (c.label == "viper_gtsr_oreca_00_597") CHECK(c.image() == "dodge_viper_gtsr_oreca_00");
+            else CHECK(c.image() == spelled.image());
+        }
     GtMode gt(data);
     // New game: group 0 of the courses, the level-0 cars minus the region-hidden ones.
     CHECK(gt.arcade_courses("SINGLE_RACE").size() == 6);

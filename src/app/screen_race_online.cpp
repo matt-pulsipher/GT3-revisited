@@ -3,6 +3,7 @@
 // reports and ghosting.
 // (Race screen code map: docs/dev/RACE.md.)
 
+#include "app/online_race_ui.h"
 #include "app/screen_race_impl.h"
 
 #include "sim/exact/race.h"
@@ -19,6 +20,7 @@ constexpr u32 kGoDelayMs = 1500;          // host: Go -> countdown start
 constexpr double kClockEase = 0.05;       // racing: a start-time correction runs our race clock at most 5% fast or slow
 constexpr double kContactWindow = 0.2;    // s: our own contact this recent makes theirs a duplicate
 constexpr double kStartGhost = 3.0;       // s after the start signal
+constexpr float kOnlineListTop = 150;     // the players' list: under the lap times (UI units)
 
 } // namespace
 
@@ -32,6 +34,7 @@ void RaceScreen::configure_online_field(FieldConfig& cfg) {
     cfg.made_grid = true; // (up to net::kMaxRaceCars cars: the places past the course's grid made along its main line)
     cfg.event.clear();
     cfg.battle_wear = ns.settings().tire_wear; // the host's (the lobby refuses the start while a player's game lacks it)
+    if (const net::Player* me = ns.joined() ? ns.player(u8(ns.my_id())) : nullptr) net_.my_name = me->name;
     net_.player.clear(), net_.paint.clear(), net_.names.clear(), net_.top_speed.clear(), net_.wheel.clear();
     net_.cpu.clear(), net_.local.clear(), net_.cpu_tick.clear(), net_.cpu_finish_sent.clear();
     // The field's opponents: the CPU cars we run (the host's), then the other cars (players' and, for everyone but the host,
@@ -462,6 +465,39 @@ int RaceScreen::online_finish_position() const {
     for (size_t i = 0; i < st.size(); ++i)
         if (st[i].car == -1) return int(i) + 1;
     return 1;
+}
+
+void RaceScreen::draw_online_field(Ui& ui, const SDL_FRect& rect) {
+    if (!field_ || net_.left) return;
+    const net::Session& ns = net::online();
+    const u16 limit = ns.settings().ghost_ping_ms;
+    const std::vector<RaceField::Standing> st = field_->standings();
+    // Ours first, then the opponents by their index.
+    std::vector<OnlineRaceCar> cars(1 + size_t(field_->opponents()));
+    cars[0].name = net_.my_name, cars[0].ours = true;
+    std::vector<OnlineRaceLabel> labels;
+    const render::Mat4 view = camera_.view(), proj = camera_.projection(rect.w / rect.h);
+    for (int i = 0; i < field_->opponents(); ++i) {
+        const size_t k = size_t(i);
+        OnlineRaceCar& c = cars[k + 1];
+        if (k < net_.names.size()) c.name = net_.names[k];
+        c.retired = field_->opponent_retired(i);
+        c.ghost = k < net_.ghost.size() && net_.ghost[k];
+        if (c.ghost && limit > 0 && k < net_.player.size() && !net_.cpu[k]) {
+            const net::Link l = ns.link(u8(net_.player[k]));
+            if (l.known && l.rtt_ms > double(limit)) c.note = "slow link";
+        }
+        const sim::VehicleState s = opponent_view_state(i);
+        labels.push_back(online_race_label(k + 1, {s.position.x, s.position.y + 1.6f, s.position.z}, view, proj, rect));
+    }
+    std::vector<size_t> order;
+    for (const RaceField::Standing& s : st) {
+        if (s.car < -1 || size_t(s.car + 1) >= cars.size()) continue;
+        cars[size_t(s.car + 1)].finished = s.finished;
+        order.push_back(size_t(s.car + 1));
+    }
+    draw_online_names(ui, cars, std::move(labels));
+    draw_online_list(ui, cars, order, ui.width() - 8, kOnlineListTop);
 }
 
 } // namespace gt3r::race_screen

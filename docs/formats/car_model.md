@@ -677,6 +677,10 @@ are. Measured as the first harmonic of luminance against each ring's mean, over
 the mean luminance, NTSC-U 1.10's 287 stock rims go from 0.044 to 0.003 on
 average (277 at or under 0.015) and the wheel shop's 181 from 0.015 to 0.002. A
 rim standing still in a race looks a little flatter than in the menus.
+A modified game can put the menus' rims in its race files (596 triangles and up,
+one-sidedness 0.050 on average; GT3's race rims 0.009). A race rim of more than
+512 triangles is evened out as a menus' rim is (`is_modelled_rim`); no rim of GT3
+(at most 472) or GT Concept (512) has more.
 
 ## Brake parts (menus)
 

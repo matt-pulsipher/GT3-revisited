@@ -2,6 +2,7 @@
 
 #include "base/app_identity.h"
 #include "base/config.h"
+#include "base/sha256.h"
 
 namespace gt3r {
 
@@ -20,6 +21,12 @@ void changes_row(std::string& out, const char* label, const SourceInfo& s) {
 }
 
 } // namespace
+
+bool Attribution::verifies(const SourceInfo& source) const {
+    if (schema != 1 || !preserve_authorship || project.empty() || source.copyright.empty() || source.upstream.empty()) return false;
+    const std::string data = "1\n" + project + "\npreserve-authorship\n" + source.copyright + "\n" + source.upstream;
+    return digest == sha256_hex({reinterpret_cast<const u8*>(data.data()), data.size()});
+}
 
 bool SourceInfo::elsewhere() const { return to_lower(repository) != to_lower(upstream); }
 

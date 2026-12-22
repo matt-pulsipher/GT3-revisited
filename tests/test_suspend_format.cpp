@@ -703,6 +703,17 @@ TEST(suspend_container_caps_and_duplicates) {
     }};
     const Bytes file = xs::write_container(dup);
     CHECK(throws_format([&] { xs::parse_container(file); }));
+    // A game's own cap on its large chunks (ContainerFormat::large_bytes), written and read.
+    xs::ContainerFormat tight = xs::kGt3Container;
+    tight.large_bytes = 4096;
+    xs::WriteChunk record{xs::tag("GRCP"),1,true,true,Bytes(4096,0x5A)};
+    CHECK(xs::parse_container(xs::write_container(std::span<const xs::WriteChunk>(&record,1), 6, xs::Compression::Zstd, tight), tight)
+              .require(xs::tag("GRCP")).payload == record.decoded);
+    record.decoded.push_back(0);
+    CHECK(throws_format([&] { xs::write_container(std::span<const xs::WriteChunk>(&record,1), 6, xs::Compression::Zstd, tight); }));
+    const Bytes over = xs::write_container(std::span<const xs::WriteChunk>(&record,1), 6, xs::Compression::Zstd);
+    CHECK(xs::parse_container(over).chunks.size() == 1);
+    CHECK(throws_format([&] { xs::parse_container(over, tight); }));
 }
 
 TEST(suspend_car_field_schema) {

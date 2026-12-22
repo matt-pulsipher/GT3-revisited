@@ -61,11 +61,11 @@ concurrency:
 # the prerelease `nightly` (its tag moved to that commit) once every package is built. A
 # prerelease is never .../releases/latest, so released games are never told about a nightly.
 #
-# Self-hosted runners: with the repository variable GT3R_SELF_HOSTED=true, the macOS and iOS builds
-# and the Android/Quest APKs of trusted runs (push to master, v* tags, manual runs) go to the project's own
-# runners, a fresh macOS VM per job (the Android SDK and NDK run natively there). Pull requests,
-# other branches and the nightly always use GitHub's runners (the nightly must finish on its own,
-# not wait for a free VM). Unset the variable to use GitHub's runners everywhere.
+# Runners: in a public repository every job runs on GitHub's runners, so the release packages and
+# their attestations always come from GitHub's own machines. In a private repository the checks
+# (changes, desktop, android, ios) run on the project's own runners instead, a fresh VM or container
+# per job: gt3r-linux and gt3r-android (x86_64 Linux), gt3r-macos (macOS and iOS) and gt3r-windows.
+# The release and nightly jobs don't run there at all: releases are made from the public repository.
 #
 # Gradle: the APK jobs keep Gradle's downloads (the Gradle distribution and the Maven
 # dependencies) in GRADLE_USER_HOME=.gradle-home inside the workspace, cached by actions/cache.
@@ -79,7 +79,7 @@ jobs:
   # (Markdown files anywhere, anything under docs/) doesn't; every other run does.
   changes:
     if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "gt3r-linux"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
       pull-requests: read # the pull request's files
@@ -112,7 +112,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
-    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
+    runs-on: ${{ github.event.repository.private && fromJSON(format('["self-hosted", "{0}"]', matrix.os == 'macos-15' && 'gt3r-macos' || matrix.os == 'windows-2022' && 'gt3r-windows' || 'gt3r-linux')) || matrix.os }}
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -160,6 +160,9 @@ jobs:
       # master's out of the repository's 10 GB).
       - name: Compiler cache (save)
         if: github.ref == 'refs/heads/master'
+        # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: .ccache
@@ -170,7 +173,7 @@ jobs:
   android:
     needs: changes
     if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && needs.changes.outputs.code == 'true' # (the nightly's and a tag's commit passed them in its push run)
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "gt3r-android"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -224,6 +227,9 @@ jobs:
           ccache -s
       - name: Compiler cache (save)
         if: github.ref == 'refs/heads/master'
+        # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: .ccache
@@ -231,6 +237,9 @@ jobs:
       # Saved from master only: a pull request's cache would be visible to that pull request alone.
       - name: Gradle cache (save)
         if: github.ref == 'refs/heads/master' && steps.gradle-cache.outputs.cache-hit != 'true'
+        # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: |
@@ -250,7 +259,7 @@ jobs:
     needs: changes
     if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && needs.changes.outputs.code == 'true' # (the nightly's and a tag's commit passed them in its push run)
     # The self-hosted macOS image has Xcode 27.1.
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -281,6 +290,9 @@ jobs:
           ccache -s
       - name: Compiler cache (save)
         if: github.ref == 'refs/heads/master'
+        # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: .ccache
@@ -297,7 +309,7 @@ jobs:
   # script or the triplets change; every other push just restores it, which also keeps it from
   # expiring (7 days unused).
   angle-cache:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: ${{ !github.event.repository.private && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -323,7 +335,7 @@ jobs:
   # nightly's players, and the nightly plays online with its x.y's releases (docs/dev/ONLINE.md
   # "Versions and updates").
   nightly:
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly)
+    if: ${{ !github.event.repository.private && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -374,7 +386,7 @@ jobs:
     needs: [nightly]
     timeout-minutes: 60 # (a hung build fails instead of holding the nightly back)
     if: >-
-      !cancelled() && needs.nightly.result != 'failure' &&
+      !cancelled() && !github.event.repository.private && needs.nightly.result != 'failure' &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
     strategy:
       fail-fast: false
@@ -400,7 +412,7 @@ jobs:
           - os: ubuntu-22.04-arm
             name: linux-arm64-vr
             cmake: -DGT3R_XR=ON
-    runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
       id-token: write     # sign this package's provenance attestation
@@ -473,8 +485,8 @@ jobs:
           out="$PKG.AppImage"
           if [ "${{ matrix.name }}" = linux-x86_64 ]; then out="${PKG%-linux-x86_64}-x86_64.AppImage"; fi
           APPIMAGE_CACHE="$RUNNER_TEMP/appimage" tools/release/appimage.sh "dist/$PKG" "$out"
-      # Attested where it was built, so the attestation names the runner that built it
-      # (GitHub's or self-hosted). Tag runs only: manual runs are not releases.
+      # Attested where it was built, so the attestation names the runner that built it.
+      # Tag runs only: manual runs are not releases.
       - uses: actions/attest-build-provenance@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
@@ -497,9 +509,9 @@ jobs:
     needs: [nightly]
     timeout-minutes: 60 # (a hung build fails instead of holding the nightly back)
     if: >-
-      !cancelled() && needs.nightly.result != 'failure' &&
+      !cancelled() && !github.event.repository.private && needs.nightly.result != 'failure' &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-android
@@ -572,9 +584,9 @@ jobs:
     needs: [nightly]
     timeout-minutes: 60 # (a hung build fails instead of holding the nightly back)
     if: >-
-      !cancelled() && needs.nightly.result != 'failure' &&
+      !cancelled() && !github.event.repository.private && needs.nightly.result != 'failure' &&
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
-    runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
       PKG: gt3r-${{ needs.nightly.outputs.build == 'true' && format('{0}{1}', needs.nightly.outputs.version, needs.nightly.outputs.suffix) || github.ref_name }}-quest
@@ -643,7 +655,7 @@ jobs:
   # fails this job, which names the runs to re-run; re-running this job after them lets `release`
   # finish. The packages don't wait for it.
   checked:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !github.event.repository.private && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     permissions:
@@ -790,7 +802,7 @@ jobs:
   nightly-alert:
     needs: [nightly, package, package-android, package-quest, nightly-release]
     if: >-
-      always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) &&
+      always() && !github.event.repository.private && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly)) &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.nightly-release.result == 'success')
     runs-on: ubuntu-24.04
     permissions:

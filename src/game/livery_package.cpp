@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <functional>
 #include <map>
 
 namespace gt3r::game {
@@ -52,12 +53,17 @@ std::string livery_ini(const race::CustomPaint& p, const std::string& from) {
 
 std::optional<Bytes> build_livery_package(const race::CustomPaint& p, const Vfs& vfs, std::string* error,
                                           const data::CarDatabase* db) {
+    return build_livery_package(
+        p, [&](const std::string& model, int paint) { return race::livery_textures(vfs, db, model, paint); }, error);
+}
+
+std::optional<Bytes> build_livery_package(const race::CustomPaint& p, const LiveryTexturesOf& textures_of, std::string* error) {
     const size_t slash = p.file.rfind('/');
     if (!p.pictures || slash == std::string::npos) {
         fail(error, "not a livery");
         return std::nullopt;
     }
-    const std::map<u64, scene::Texture> textures = race::livery_textures(vfs, db, p.model, p.finish);
+    const std::map<u64, scene::Texture> textures = textures_of(p.model, p.finish);
     if (textures.empty()) {
         fail(error, p.model + "'s textures cannot be read");
         return std::nullopt;
@@ -86,9 +92,13 @@ std::optional<Bytes> build_livery_package(const race::CustomPaint& p, const Vfs&
             any = any || cover[i];
         }
         if (!any) continue;
+        if (pkg.files.size() >= kMaxLiveryFiles) { // one file is livery.ini
+            fail(error, "more than " + std::to_string(kMaxLiveryFiles - 1) + " pictures");
+            return std::nullopt;
+        }
         Bytes out = encode_png(pic.width, pic.height, pic.rgba);
         total += out.size();
-        if (pkg.files.size() >= kMaxLiveryFiles || total > kMaxLiveryBytes) {
+        if (total > kMaxLiveryBytes) {
             fail(error, "more than " + std::to_string(kMaxLiveryBytes >> 20) + " MB of pictures");
             return std::nullopt;
         }
@@ -150,8 +160,10 @@ std::optional<LiveryPackage> parse_livery_package(ByteSpan blob, std::string* er
     return p;
 }
 
-bool validate_livery_package(const LiveryPackage& p, const Vfs& vfs, const std::string& model, std::string* error,
-                             const data::CarDatabase* db) {
+namespace {
+// `has_paint`: whether the car has the paint the livery names (none: its textures in that paint are found).
+bool validate(const LiveryPackage& p, const LiveryTexturesOf& textures_of, const std::function<bool(const std::string&, int)>& has_paint,
+              const std::string& model, std::string* error) {
     const LiveryPackage::File* ini = nullptr;
     std::vector<std::pair<u64, const LiveryPackage::File*>> pictures;
     for (const LiveryPackage::File& f : p.files) {
@@ -173,12 +185,10 @@ bool validate_livery_package(const LiveryPackage& p, const Vfs& vfs, const std::
     if (!cp) return fail(error, "livery.ini: " + err);
     if (!model.empty() && cp->model != model) return fail(error, "livery.ini names " + cp->model + ", not " + model);
     const int paint = cp->finish < 0 ? 0 : cp->finish;
-    race::CarColors colors;
-    colors.load(vfs);
-    if (db) colors.add_mod_cars(*db);
-    const std::vector<u32>* ids = colors.ids(cp->model);
-    if (!ids || size_t(paint) >= ids->size()) return fail(error, cp->model + " has no paint " + std::to_string(paint) + " here");
-    const std::map<u64, scene::Texture> textures = race::livery_textures(vfs, db, cp->model, paint);
+    const std::string no_paint = cp->model + " has no paint " + std::to_string(paint) + " here";
+    if (has_paint && !has_paint(cp->model, paint)) return fail(error, no_paint);
+    const std::map<u64, scene::Texture> textures = textures_of(cp->model, paint);
+    if (!has_paint && textures.empty()) return fail(error, no_paint);
     for (const auto& [key, f] : pictures) {
         if (!textures.count(key)) return fail(error, f->name + ": not one of " + cp->model + "'s textures here");
         const std::optional<std::pair<u32, u32>> size = png_size(f->data);
@@ -193,6 +203,25 @@ bool validate_livery_package(const LiveryPackage& p, const Vfs& vfs, const std::
         }
     }
     return true;
+}
+} // namespace
+
+bool validate_livery_package(const LiveryPackage& p, const Vfs& vfs, const std::string& model, std::string* error,
+                             const data::CarDatabase* db) {
+    race::CarColors colors;
+    colors.load(vfs);
+    if (db) colors.add_mod_cars(*db);
+    return validate(
+        p, [&](const std::string& m, int paint) { return race::livery_textures(vfs, db, m, paint); },
+        [&](const std::string& m, int paint) {
+            const std::vector<u32>* ids = colors.ids(m);
+            return ids && size_t(paint) < ids->size();
+        },
+        model, error);
+}
+
+bool validate_livery_package(const LiveryPackage& p, const LiveryTexturesOf& textures, const std::string& model, std::string* error) {
+    return validate(p, textures, {}, model, error);
 }
 
 std::string downloaded_livery_id(const std::string& hash) {

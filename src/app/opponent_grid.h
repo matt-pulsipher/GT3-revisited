@@ -11,7 +11,7 @@
 // The online lobby's CPU cars page uses it too (set_min(0), set_texts: the players' place as a block of the grid, no car of its
 // own), read-only for everyone but the host (set_read_only).
 
-#include "app/online_pickers.h"
+#include "app/lobby_pickers.h"
 #include "base/config.h"
 
 #include <algorithm>
@@ -28,7 +28,7 @@ class CarDatabase;
 
 class OpponentGrid {
 public:
-    static constexpr int kMaxCars = kMaxFieldCars - 1; // (a field of our own has up to 32 cars, the player's included)
+    static constexpr int kMaxCars = 31; // (a field of our own has up to 32 cars, the player's included)
     static constexpr int kDefaultCount = 5;             // the opponents of a lineup not set up yet (GT3's six-car races)
     static constexpr int kPlayer = kMaxCars; // who: the player, as against opponents 0 .. kMaxCars - 1
     static constexpr int kNobody = -1;
@@ -50,9 +50,11 @@ public:
         int paint = 0, skill = kDefaultSkill;
     };
 
-    // `cars` (the car page's list), `art` and `picker` (the cars' colours) must outlive the grid. `find`: a car's index in `cars`
-    // from its label or an entry's, -1 = none.
-    void attach(const std::vector<PickerCar>& cars, PickerArt& art, CarPicker& picker, std::function<int(const std::string&)> find);
+    // `cars` (the car page's list) and `side` (the cars' pictures and colours) must outlive the grid. `find`: a car's index in
+    // `cars` from its label or an entry's, -1 = none.
+    void attach(const std::vector<PickerCar>& cars, PickerSide& side, std::function<int(const std::string&)> find);
+    // Another game's skills, easiest first (2 .. 4; the default: skill_name's), and its default.
+    void set_skill_names(std::vector<std::string> names, int default_skill);
 
     // In config.ini, among a section's keys: opponents = <n>, opponent<k> = <car>:<paint>:<skill>, place = <player's, 0 pole>.
     void read(const IniDocument& cfg, const std::string& section);
@@ -65,7 +67,7 @@ public:
 
     // The places not chosen yet: `entries` in turn (none: the car at `fallback`), each with a colour of its own; `count`
     // opponents when no number was chosen yet.
-    void fill(App& app, const std::vector<std::string>& entries, int fallback, int count);
+    void fill(const std::vector<std::string>& entries, int fallback, int count);
     void set_limit(int limit) { limit_ = std::clamp(limit, 0, kMaxCars); } // 0: no room, no rows
     int limit() const { return limit_; }
     void set_min(int n) { min_ = std::clamp(n, 0, 1); } // the fewest opponents (Quick race 1; the online lobby none)
@@ -78,7 +80,8 @@ public:
     // A Gran Turismo Concept disc: the skills are its three single-race levels (concept_cpu_driver).
     void set_concept_levels(bool on);
     bool concept_levels() const { return concept_; }
-    int skills() const { return concept_ ? kConceptSkills : kSkills; }
+    int skills() const { return int(names_.size()); }
+    const std::string& skill_text(int skill) const { return names_[size_t(std::clamp(skill, 0, skills() - 1))]; }
     int count() const { return count_; }
     void set_count(int n) { count_ = n; }
     void set_place(int k, Car c); // (finds its car)
@@ -92,7 +95,7 @@ public:
     int shown() const; // the opponents racing: those chosen, as many as the limit allows (0 with no room, or none chosen)
     int player_place() const { return std::min(place_, shown()); } // 0 pole; `shown()` last
     const Car& car(int k) const { return cars_[size_t(k)]; }
-    int paint_count(App& app, int car) const;
+    int paint_count(int car) const;
 
     // The rows: the number of opponents, the player's place, every opponent's skill, the lineup. (The place is a row of its own:
     // on the player's lineup row its arrows would move away under the finger.)
@@ -112,7 +115,7 @@ public:
         Color background, selection, edge;
         ValueArrowStyle left, right;
     };
-    void render_row(App& app, Ui& ui, int row, const UiRect& r, bool focused, const Hits& h,
+    void render_row(Ui& ui, int row, const UiRect& r, bool focused, const Hits& h,
                     const RowTheme* theme = nullptr);
 
 private:
@@ -121,11 +124,11 @@ private:
     int count_ = 0, limit_ = kMaxCars, place_ = kMaxCars, min_ = 1;
     bool read_only_ = false;
     bool concept_ = false;
+    std::vector<std::string> names_{"Easy", "Normal", "Hard", "Professional"};
     std::string count_text_ = "Opponents", place_text_ = "Your place", players_text_;
     int player_car_ = 0, player_paint_ = 0;
     const std::vector<PickerCar>* list_ = nullptr;
-    PickerArt* art_ = nullptr;
-    CarPicker* picker_ = nullptr;
+    PickerSide* side_ = nullptr;
     std::function<int(const std::string&)> find_;
 };
 

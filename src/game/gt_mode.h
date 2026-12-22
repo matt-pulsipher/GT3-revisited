@@ -133,7 +133,9 @@ public:
         int level = 0;         // unlock level 0..12 (0 = always)
         int variant = 0;       // added to the last character of the class race code
         bool enabled = true;
-        // The car's picture on the arcade car page ("nsx_s_zero_97", "tt_00").
+        std::string car;       // the base car's label, as GT3 names the car's picture ("" when no table has it)
+        // The car's picture on the arcade car page ("nsx_s_zero_97", "tt_00"): the base car's label, else
+        // what the entry's own label says. A modified game's classes may list cars by their plain labels.
         std::string image() const;
     };
     std::map<std::string, std::vector<ArcadeCar>> arcade_classes;

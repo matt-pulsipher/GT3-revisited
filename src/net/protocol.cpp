@@ -94,6 +94,20 @@ const char* flag_text(FlagKind k) {
     return "unusual driving";
 }
 
+CarMotion bounded(const CarMotion& m) {
+    auto within = [](u32 b, float limit) {
+        float v;
+        std::memcpy(&v, &b, 4);
+        v = std::clamp(v, -limit, limit);
+        std::memcpy(&b, &v, 4);
+        return b;
+    };
+    CarMotion r = m;
+    r.pitch_rate = within(m.pitch_rate, 32.0f), r.roll_rate = within(m.roll_rate, 32.0f);
+    for (size_t i = 0; i < 4; ++i) r.rim_speed[i] = within(m.rim_speed[i], 256.0f), r.susp[i] = within(m.susp[i], 0.5f);
+    return r;
+}
+
 void write_snapshot(Writer& w, const CarSnapshot& s) {
     w.u8_(s.player);
     w.u32_(s.tick);
@@ -109,9 +123,9 @@ void write_snapshot(Writer& w, const CarSnapshot& s) {
     w.u32_(m.heading), w.u32_(m.pitch), w.u32_(m.roll), w.u32_(m.yaw_rate);
     w.u32_(m.omega), w.u32_(m.steer_cmd);
     for (u32 v : m.axle_speed) w.u32_(v);
-    s16_(w, m.pitch_rate), s16_(w, m.roll_rate);
-    for (s16 v : m.rim_speed) s16_(w, v);
-    for (s16 v : m.susp) s16_(w, v);
+    w.u32_(m.pitch_rate), w.u32_(m.roll_rate);
+    for (u32 v : m.rim_speed) w.u32_(v);
+    for (u32 v : m.susp) w.u32_(v);
     w.u8_(m.gear), w.u8_(m.clutch);
     // The frames, newest first; one the same as the frame before it in the list is a single 0xFF.
     const u8 n = std::min<u8>(s.input_count, kInputHistory);
@@ -154,9 +168,9 @@ bool read_snapshot(Reader& r, CarSnapshot& s) {
     m.heading = f32(), m.pitch = f32(), m.roll = f32(), m.yaw_rate = f32();
     m.omega = f32(), m.steer_cmd = f32();
     for (u32& v : m.axle_speed) v = f32();
-    m.pitch_rate = s16_(r), m.roll_rate = s16_(r);
-    for (s16& v : m.rim_speed) v = s16_(r);
-    for (s16& v : m.susp) v = s16_(r);
+    m.pitch_rate = f32(), m.roll_rate = f32();
+    for (u32& v : m.rim_speed) v = f32();
+    for (u32& v : m.susp) v = f32();
     m.gear = r.u8_(), m.clutch = r.u8_();
     const u8 n = r.u8_();
     if (n > kInputHistory) return false;

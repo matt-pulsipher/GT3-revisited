@@ -156,6 +156,13 @@ TEST(mod_event_parse) {
     CHECK(data::parse_mod_event("[event]\ntitle = x\n[entry]\nlicense = q\n[race1]\ncourse = rome\n", "x", &err, &warns));
     CHECK(warns.size() == 1);
     CHECK(!data::parse_mod_event("[event]\ntitle = x\n", "x", &err) && !err.empty());
+    // A race's count of opponents: none without `cars` (as many as the pool has), 0 the player alone; both read back.
+    auto solo = data::parse_mod_event("[event]\ntitle = x\n[race1]\ncourse = rome\ncars = 0\n[race2]\ncourse = rome\n", "x", &err);
+    CHECK(solo && solo->races.size() == 2 && solo->races[0].cars == 0 && solo->races[1].cars == -1);
+    if (solo) {
+        auto back = data::parse_mod_event(data::format_mod_event(*solo), "x", &err);
+        CHECK(back && back->races.size() == 2 && back->races[0].cars == 0 && back->races[1].cars == -1);
+    }
 }
 
 TEST(mod_event_series_names) {
@@ -562,7 +569,9 @@ TEST(mod_event_disc_one_make) {
     two.course = "midfield", two.laps = 1, two.cars = 5; // the field's two cars
     data::ModEventRace plain;
     plain.course = "midfield", plain.laps = 1; // no count: as many as the pool has
-    def.races = {one, two, plain};
+    data::ModEventRace alone;
+    alone.course = "midfield", alone.laps = 1, alone.cars = 0; // the player alone
+    def.races = {one, two, plain, alone};
     std::string err;
     CHECK(data::add_mod_event(w.data->db, def, &err));
     w.data->db.rebuild();
@@ -570,6 +579,11 @@ TEST(mod_event_disc_one_make) {
     CHECK(gt.rules("Xmy_events_one_make_0001")->cars == 6);
     CHECK(gt.rules("Xmy_events_one_make_0002")->cars == 6);
     CHECK(gt.rules("Xmy_events_one_make_0003")->cars == 3);
+    CHECK(gt.rules("Xmy_events_one_make_0004")->cars == 1);
+    {
+        GameRandom rng{1};
+        CHECK(gt.pick_opponents("Xmy_events_one_make_0004", "go_race", rng).empty());
+    }
     for (u32 seed = 1; seed < 50; ++seed) {
         GameRandom rng{seed};
         std::vector<int> paints;

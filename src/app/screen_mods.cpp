@@ -20,6 +20,7 @@
 #include "platform/windowless.h"
 #include "platform/music_folder.h"
 #include "platform/user_files.h"
+#include "render/mod_shaders.h"
 #include "vfs/mod_archive.h"
 
 #include <algorithm>
@@ -720,6 +721,8 @@ private:
                 right = std::to_string(mod.wheels.size()) + (mod.wheels.size() == 1 ? " wheel" : " wheels");
             else if (mod.texture_count() != 0)
                 right = std::to_string(mod.texture_count()) + (mod.texture_count() == 1 ? " texture" : " textures");
+            else if (!mod.shaders.empty())
+                right = std::to_string(mod.shaders.size()) + (mod.shaders.size() == 1 ? " shader pass" : " shader passes");
             const float rw = right.empty() ? 0 : Ui::text_width(right) + 10;
             ui.text(x, std::floor(cy - 10), Ui::clip(with_version(mod.name, mod.version), r.right() - x - 8 - rw),
                     s ? colors::kAccent : mod.active() ? colors::kText : colors::kDim);
@@ -766,6 +769,7 @@ private:
         count(mod.events.size(), " event", " events");
         count(mod.texture_count(), " texture", " textures");
         count(mod.liveries.size(), " paint or livery", " paints and liveries");
+        count(mod.shaders.size(), " shader pass", " shader passes");
         line((what.empty() ? std::string("Nothing to load") : what) + "   priority " + std::to_string(mod.priority) +
                  (!mod.for_disc ? "" : mod.enabled ? "" : "   (off on this disc)"),
              colors::kDim);
@@ -773,6 +777,15 @@ private:
                                : "For " + discs_text(mod) + (mod.for_disc ? "" : " (not this disc)"),
              mod.for_disc ? colors::kDim : colors::kBad);
         line("Folder: mods/" + mod.id, colors::kDim);
+        // Its shader passes that are not drawn, each with the first of the compiler's messages (all of them in the log).
+        if (render::ModShaders* shaders = app.gpu() ? app.gpu()->mod_shaders() : nullptr; shaders && mod.active())
+            for (const render::ModShaders::Error& e : shaders->errors()) {
+                if (std::find(mod.shaders.begin(), mod.shaders.end(), e.path) == mod.shaders.end()) continue;
+                const size_t slash = e.path.find_last_of("/\\");
+                const std::string file = slash == std::string::npos ? e.path : e.path.substr(slash + 1);
+                line(file + " is not drawn:", colors::kBad);
+                line(e.message.substr(0, e.message.find('\n')), colors::kBad);
+            }
         if (!mod.cars.empty()) {
             y += 5;
             render_cars(app, ui, mod, x, w, y, bottom);

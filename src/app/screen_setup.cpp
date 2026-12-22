@@ -146,7 +146,7 @@ public:
             if (it.kind == Item::Quit) rects_[i] = {lx + std::floor((lw - 8) / 2) + 8, y + bh + 8, std::floor((lw - 8) / 2), sh};
         }
 #if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS)
-        if (!touch) ui.text(lx, y + bh + 8 + sh + 10, "or drop the .iso or .chd onto this window", colors::kDim);
+        if (!touch) ui.text(lx, y + bh + 8 + sh + 10, "You can also drag an ISO or CHD file here.", colors::kDim);
 #endif
 
         // Right column (or below): a disc that could not be opened, recent discs.
@@ -290,7 +290,7 @@ public:
         if (developer) {
             items_.push_back({"Back", "Return to the main menu.", Item::Back});
         } else {
-            items_.push_back({"Discs...", "Your disc library: switch to another disc, or add one.", Item::Disc});
+            items_.push_back({"Discs...", "Open a new disc image or switch to a disc in your library.", Item::Disc});
             items_.push_back({"Developer options", "Viewers, test screens and other tools for working on GT3 Revisited.",
                               Item::Developer});
             if (kCanQuit) items_.push_back({"Quit", "Leave GT3 Revisited.", Item::Quit});

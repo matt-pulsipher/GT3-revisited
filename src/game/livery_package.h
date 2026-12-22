@@ -24,7 +24,10 @@
 // `livery_package`), and the reason other players' liveries are asked about first by default.
 
 #include "base/bytes.h"
+#include "scene/model.h"
 
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -71,6 +74,14 @@ bool validate_livery_package(const LiveryPackage& p, const Vfs& vfs, const std::
 // missing), its livery.ini noting who it came from. Returns the folder.
 std::optional<std::string> install_livery_package(const LiveryPackage& p, const std::string& hash, const std::string& mods_dir,
                                                   const std::string& from, std::string* error = nullptr);
+// A game with cars of its own (its liveries loaded with race::load_custom_paints(vfs, paints_of)): the textures a
+// livery for `model` can cover in `paint`, by key, as the car shows them (race::livery_textures gives this disc's);
+// empty when the car or that paint is not here. Built and checked as above, against these.
+using LiveryTexturesOf = std::function<std::map<u64, scene::Texture>(const std::string& model, int paint)>;
+std::optional<Bytes> build_livery_package(const race::CustomPaint& p, const LiveryTexturesOf& textures, std::string* error = nullptr);
+bool validate_livery_package(const LiveryPackage& p, const LiveryTexturesOf& textures, const std::string& model,
+                             std::string* error = nullptr);
+
 // The livery id (race::CustomPaint::id) a package with this hash installs as.
 std::string downloaded_livery_id(const std::string& hash);
 

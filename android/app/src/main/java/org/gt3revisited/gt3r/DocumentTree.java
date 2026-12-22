@@ -123,32 +123,43 @@ final class DocumentTree {
      * The children of the folder `dir` (document `id`), remembered in place of those listed
      * before; null when the folder cannot be read.
      */
-    private ArrayList<Child> children(Path dir, String id) {
+    private synchronized ArrayList<Child> children(Path dir, String id) {
+        ArrayList<Child> out = listChildren(dir, id);
+        remember(dir, out);
+        return out;
+    }
+
+    /** The children of the folder `dir` (document `id`) as its provider lists them; null when it cannot be read. */
+    private ArrayList<Child> listChildren(Path dir, String id) {
         String[] cols = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
                          Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE};
         Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(dir.treeUri, id);
-        String key = dir.key(dir.names.length);
         try (Cursor c = resolver.query(uri, cols, null, null, null)) {
-            if (c == null) {
-                folders.remove(key);
-                return null;
-            }
+            if (c == null) return null;
             ArrayList<Child> out = new ArrayList<>();
-            HashMap<String, String> kids = new HashMap<>();
             while (c.moveToNext()) {
                 String child = c.getString(0), name = c.getString(1), mime = c.getString(2);
                 if (child == null || name == null || name.isEmpty() || name.indexOf('/') >= 0) continue;
-                kids.put(name, child);
                 out.add(new Child(child, name, Document.MIME_TYPE_DIR.equals(mime), c.isNull(3) ? 0 : c.getLong(3),
                                   c.isNull(4) ? 0 : c.getLong(4)));
             }
-            folders.put(key, kids);
             return out;
         } catch (RuntimeException e) {
-            Log.w(TAG, "Cannot list " + key + ": " + e);
-            folders.remove(key);
+            Log.w(TAG, "Cannot list " + dir.key(dir.names.length) + ": " + e);
             return null;
         }
+    }
+
+    /** Remembers the children of the folder `dir` in place of those listed before (none: forgets them). */
+    private synchronized void remember(Path dir, ArrayList<Child> children) {
+        String key = dir.key(dir.names.length);
+        if (children == null) {
+            folders.remove(key);
+            return;
+        }
+        HashMap<String, String> kids = new HashMap<>();
+        for (Child k : children) kids.put(k.name, k.id);
+        folders.put(key, kids);
     }
 
     /** The document id of the first `n` names of `p`, or null when one is missing. */
@@ -222,11 +233,16 @@ final class DocumentTree {
     /**
      * The files under the folder `dir`, down to `depth` folders below it, as list() gives them
      * but named by their paths below `dir` ("a/b.png"), each folder's in the order of its names;
-     * null when `dir` cannot be read. One listing per folder, all in one call.
+     * null when `dir` cannot be read. One listing per folder, all in one call. The provider is
+     * asked without holding this object, so other threads' files are not held up by a long walk
+     * (a texture pack listed again in the background).
      */
-    synchronized String[] walk(String dir, int depth) {
+    String[] walk(String dir, int depth) {
         Path p = split(dir);
-        String id = p != null ? find(p) : null;
+        String id;
+        synchronized (this) {
+            id = p != null ? find(p) : null;
+        }
         if (id == null) return null;
         ArrayList<String> out = new ArrayList<>();
         if (!walk(p, id, "", depth, out)) return null;
@@ -234,7 +250,8 @@ final class DocumentTree {
     }
 
     private boolean walk(Path dir, String id, String rel, int depth, ArrayList<String> out) {
-        ArrayList<Child> kids = children(dir, id);
+        ArrayList<Child> kids = listChildren(dir, id);
+        remember(dir, kids);
         if (kids == null) return false;
         Collections.sort(kids, (a, b) -> a.name.compareTo(b.name));
         for (Child k : kids) {

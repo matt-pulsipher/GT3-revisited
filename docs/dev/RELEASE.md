@@ -75,7 +75,7 @@ packages `master` for testers, as the prerelease **nightly**
 - **Files.** The packages under the releases' stable names, `SHA256SUMS` and attestations,
   replaced only when every package job passed (one failure keeps the previous nightly
   whole). The release is made again each night (same tag, same links), so its date is
-  the build's. The nightly builds on GitHub's runners only, never the self-hosted ones.
+  the build's. The nightly, like every release package, builds on GitHub's runners.
   The tag `nightly` moves to the nightly's commit. Direct links:
   `.../releases/download/nightly/<name>`. The notes list the commits since the newest
   release.

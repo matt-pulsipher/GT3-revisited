@@ -5,7 +5,7 @@ What to run for a change, and about how long it takes on the development Mac. Th
 
 ## Tiers
 
-A merge to the private master needs only the change's own tier. The whole suite runs on no disc and US 1.10 only;
+Run the tier that matches your change before merging. The whole suite runs on no disc and US 1.10 only;
 the other discs run the changed area's tests, picked by a name filter, not whole suites:
 
 | Change | Run | Time |

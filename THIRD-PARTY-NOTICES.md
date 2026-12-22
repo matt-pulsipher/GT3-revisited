@@ -10,10 +10,13 @@ also include the components below; their notices follow.
 | miniz (vendored by libchdr) | 3.1.1 | MIT, parts Unlicense | Deflate-compressed CHD hunks |
 | zstd (vendored by libchdr) | 1.5.7 | BSD-3-Clause | Zstandard-compressed CHD hunks, suspended-race saves |
 | dr_flac (vendored by libchdr) | — | Public domain or MIT-0 | FLAC-compressed CHD hunks |
+| [glslang](https://github.com/KhronosGroup/glslang) | 16.6.0 | BSD-3-Clause, with BSD-2-Clause, MIT and Apache-2.0 parts | compiling shader mods' GLSL |
+| [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | vulkan-sdk-1.4.363.0 | Apache-2.0 | shader mods' passes for Metal and OpenGL ES |
 
 libchdr and its dependencies are fetched at build time from the pinned tag and
 are not committed to this repository; the texts below are those of the pinned
-versions. The other third-party components (SDL 3, zlib, Barlow, PromptFont, stb_truetype,
+versions. glslang and SPIRV-Cross are fetched the same way; their own license files
+ship beside this one as `LICENSE-glslang.txt` and `LICENSE-SPIRV-Cross.txt`. The other third-party components (SDL 3, zlib, Barlow, PromptFont, stb_truetype,
 stb_vorbis, dr_mp3/dr_wav, xxHash, the Khronos headers, ANGLE on Windows, and the OpenXR loader in the
 VR packages: PC VR and Linux arm64) are credited in `README.md` and ship with their own license files.
 

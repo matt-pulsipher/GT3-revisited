@@ -220,6 +220,7 @@ std::string record_date_text(u32 stamp, Language lang) {
 // GtData
 
 std::string GtData::ArcadeCar::image() const {
+    if (!car.empty()) return car;
     // "arm_tt_00" -> "tt_00"; "nsx_s_zero_97_290" -> "nsx_s_zero_97" (the power suffix).
     if (label.rfind("arm_", 0) == 0) return label.substr(4);
     // Gran Turismo Concept's entries: "gtcmr_sl500_02" -> "sl500_02" (the car's label; no GT3 label starts "gtc").
@@ -552,6 +553,19 @@ bool GtData::load(const Reader& read) {
             c.level = m.arcade_level;
             c.variant = m.arcade_variant;
             arcade_classes[m.arcade_class].push_back(std::move(c));
+        }
+        // Each entry's base car: the arcade-car (35) or car-variant (31) record's, else the label is a
+        // car's own. (Concept's lists name their pictures by the entry: concept_menu.cpp.)
+        if (game != GameKind::Concept) {
+            std::map<std::string, std::string> base;
+            for (const data::CarVariant& v : db.variants()) base[v.label] = v.car;
+            for (const data::CarVariant& v : db.arcade_cars()) base[v.label] = v.car;
+            for (auto& [cls, cars] : arcade_classes)
+                for (ArcadeCar& c : cars) {
+                    const auto it = base.find(c.label);
+                    const std::string& label = it != base.end() ? it->second : c.label;
+                    if (db.car(label)) c.car = label;
+                }
         }
         race_codes.clear();
         unlock_level.clear();

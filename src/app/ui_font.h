@@ -22,6 +22,7 @@ enum class FontFace : u8 {
     Title,  // Barlow Condensed SemiBold
     Prompt, // PromptFont (SIL OFL 1.1): controller and keyboard button glyphs, see prompt_glyph()
     Borrowed, // the app's own letters, see set_borrowed_font(); not for draw() or width()
+    System,   // the system's fonts, see set_system_letters(); not for draw() or width()
 };
 
 namespace ui_font {
@@ -46,11 +47,15 @@ struct BorrowedGlyph {
     std::vector<u8> alpha;     // coverage, row by row; empty for a blank
 };
 // Asked once for each code point that is drawn or measured, when no embedded glyph has it; nullopt: it draws as
-// its plain form (full-width Latin, the Japanese middle dots) or as '?'.
+// its plain form (full-width Latin, the Japanese middle dots), as the system's letter (set_system_letters) or as '?'.
 using BorrowedFont = std::function<std::optional<BorrowedGlyph>(u32 cp)>;
 // Null takes it away. From the thread that draws, as everything here.
 void set_borrowed_font(BorrowedFont font);
-// Whether every character of `s` (UTF-8) has a glyph, embedded or borrowed.
+// Letters neither the embedded fonts nor the borrowed one have (a song's title in Japanese, Chinese, Korean, Cyrillic, ...)
+// come from the system's fonts: known font files of Windows, macOS, Linux and Android, each read when a letter of the
+// scripts it is listed for is first asked for. On by default; off, those letters draw as their plain form or as '?'.
+void set_system_letters(bool on);
+// Whether every character of `s` (UTF-8) has a glyph, embedded, borrowed or the system's.
 bool can_draw(std::string_view s);
 // The coverage of a borrowed glyph at `w` x `h` px: enlarged with its edges kept sharp, or averaged down.
 std::vector<u8> resize_glyph(const BorrowedGlyph& g, int w, int h);

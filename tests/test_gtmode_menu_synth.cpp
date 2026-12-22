@@ -3034,6 +3034,12 @@ TEST(gtmode_synth_hook_branches) {
     std::vector<std::string> entries;
     h.arcade_entries("ar/select_car", "single_race", "home_garage", entries);
     CHECK((entries == std::vector<std::string>{"hg0", "hg1"}));
+    // A class listing cars by their plain labels: the year stays in the picture's name, and a car the page has no
+    // picture of is listed all the same, in the class's order; never the page's other cars.
+    entries = {w::kCoupe, "syn_other_99", w::kWagon};
+    h.arcade_entries("ar/select_car", "single_race", "class_a", entries);
+    CHECK((entries == std::vector<std::string>{w::kWagon, w::kRacer, w::kCoupe}));
+    CHECK(game::arcade_entry_car(w::kWagon) == w::kWagon && game::arcade_entry_car(w::kRacer) == w::kRacer);
     CHECK(h.arcade_disabled("ar/select_class", "syn_dirt", "class_c") == "disable_road_doc");
     CHECK(h.arcade_disabled("ar/select_class", "syn_dirt", "class_dirt").empty());
     CHECK(h.arcade_disabled("ar/select_class", "syn_ring", "guest_garage") == "disable_no_car_doc");

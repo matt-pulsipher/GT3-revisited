@@ -1,5 +1,6 @@
 #include "app/ui_font.h"
 
+#include "base/file.h"
 #include "base/log.h"
 #include "render/gamma_pass.h"
 
@@ -7,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -112,14 +114,120 @@ Borrowed& borrowed() {
     return b;
 }
 
+// The system's fonts (set_system_letters): font files in the places each system keeps them, each tried for the scripts it is
+// listed for, in order, and read when it is first tried. A system without one of them leaves it out.
+enum Script : u8 { kHan = 1, kHangul = 2, kOther = 4 }; // (kHan: kana and the full-width forms too)
+
+u8 script(u32 cp) {
+    if ((cp >= 0x1100 && cp <= 0x11FF) || (cp >= 0x3130 && cp <= 0x318F) || (cp >= 0xA960 && cp <= 0xA97F) ||
+        (cp >= 0xAC00 && cp <= 0xD7FF))
+        return kHangul;
+    if ((cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE4F) ||
+        (cp >= 0xFF00 && cp <= 0xFFEF) || (cp >= 0x20000 && cp <= 0x3FFFF))
+        return kHan;
+    return kOther;
+}
+
+struct SystemFont {
+    std::string path;
+    u8 scripts = 0;
+    bool tried = false;
+    Bytes data;
+    Face face;
+};
+
+std::deque<SystemFont> system_font_list() {
+    std::deque<SystemFont> l;
+    const auto add = [&](std::string path, u8 scripts) {
+        l.emplace_back().path = std::move(path);
+        l.back().scripts = scripts;
+    };
+#if defined(SDL_PLATFORM_WINDOWS)
+    const char* windir = SDL_getenv("WINDIR");
+    const std::string dir = std::string(windir && *windir ? windir : "C:\\Windows") + "\\Fonts\\";
+    add(dir + "segoeui.ttf", kOther);
+    add(dir + "YuGothM.ttc", kHan), add(dir + "meiryo.ttc", kHan), add(dir + "msgothic.ttc", kHan);
+    add(dir + "msyh.ttc", kHan), add(dir + "msjh.ttc", kHan);
+    add(dir + "malgun.ttf", kHangul);
+    add(dir + "Nirmala.ttf", kOther), add(dir + "LeelawUI.ttf", kOther), add(dir + "seguisym.ttf", kOther);
+#elif defined(SDL_PLATFORM_ANDROID)
+    add("/system/fonts/Roboto-Regular.ttf", kOther);
+    add("/system/fonts/NotoSansCJK-Regular.ttc", kHan | kHangul);
+#elif defined(SDL_PLATFORM_MACOS)
+    add("/System/Library/Fonts/Helvetica.ttc", kOther);
+    add("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", kHan | kHangul | kOther);
+    add("/System/Library/Fonts/Hiragino Sans GB.ttc", kHan);
+#elif defined(SDL_PLATFORM_LINUX) || defined(SDL_PLATFORM_FREEBSD)
+    for (const char* d : {"/usr/share/fonts/truetype/dejavu/", "/usr/share/fonts/TTF/", "/usr/share/fonts/dejavu/",
+                          "/usr/share/fonts/dejavu-sans-fonts/"})
+        add(std::string(d) + "DejaVuSans.ttf", kOther);
+    for (const char* d : {"/usr/share/fonts/opentype/noto/", "/usr/share/fonts/noto-cjk/", "/usr/share/fonts/google-noto-cjk/"})
+        add(std::string(d) + "NotoSansCJK-Regular.ttc", kHan | kHangul);
+    add("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", kHan | kHangul);
+#endif
+    return l;
+}
+
+struct SystemLetters {
+    bool on = true;
+    std::deque<SystemFont> fonts = system_font_list(); // (a deque: each face keeps pointing at its font's bytes)
+    std::unordered_map<u32, std::pair<int, int>> found; // code point -> its font's place in `fonts` (-1: none) and glyph
+
+    // The font and glyph for `cp`, or null.
+    const std::pair<int, int>* find(u32 cp) {
+        if (!on) return nullptr;
+        auto it = found.find(cp);
+        if (it == found.end()) {
+            std::pair<int, int> at{-1, 0};
+            const u8 s = script(cp);
+            for (size_t i = 0; i < fonts.size() && at.first < 0; ++i) {
+                SystemFont& f = fonts[i];
+                if (!(f.scripts & s)) continue;
+                if (!f.tried) load(f);
+                if (f.face.ok)
+                    if (const int g = stbtt_FindGlyphIndex(&f.face.info, int(cp))) at = {int(i), g};
+            }
+            it = found.emplace(cp, at).first;
+        }
+        return it->second.first >= 0 ? &it->second : nullptr;
+    }
+
+    static void load(SystemFont& f) {
+        f.tried = true;
+        if (!host_path_exists(f.path)) return;
+        std::optional<Bytes> b = read_host_file(f.path);
+        const int offset = b && b->size() >= 12 ? stbtt_GetFontOffsetForIndex(b->data(), 0) : -1;
+        if (offset < 0) return LOG_WARN("UI text: the system font %s could not be read", f.path.c_str());
+        f.data = std::move(*b);
+        if (!stbtt_InitFont(&f.face.info, f.data.data(), offset)) {
+            f.data = {};
+            return LOG_WARN("UI text: the system font %s is of a kind not read", f.path.c_str());
+        }
+        f.face.ok = true;
+        LOG_INFO("UI text: letters from %s", f.path.c_str());
+    }
+};
+
+SystemLetters& system_letters() {
+    static SystemLetters s;
+    return s;
+}
+
+// A system glyph's key in its atlas: its font's place and its glyph.
+int system_key(int font, int glyph) { return font << 16 | glyph; }
+
 // Where `cp` comes from in text set in `f`: PromptFont for prompt_glyph()s (when it loaded), the app's font for letters the
-// embedded one lacks.
+// embedded one lacks, then the plain form, then the system's fonts.
 struct Source {
     const Face* face; // null: borrowed
     FontFace which;
     int glyph; // its index; borrowed: the code point
     float scale = 1; // of the em (button glyphs)
     float mid = 0;   // button glyphs: the middle of the glyph's box above the baseline, in its em
+    int system = -1; // the system's: its font's place (system_letters)
+
+    // Its glyph in its atlas.
+    int key() const { return which == FontFace::System ? system_key(system, glyph) : glyph; }
 };
 Source source(FontFace f, u32 cp);
 
@@ -167,7 +275,12 @@ Source source(FontFace f, u32 cp) {
     const Face& t = face(f);
     if (cp >= 0x80 && !stbtt_FindGlyphIndex(&t.info, int(cp))) {
         if (borrowed().find(cp)) return {nullptr, FontFace::Borrowed, int(cp)};
-        cp = plain_form(cp);
+        if (const u32 plain = plain_form(cp); plain != cp) return {&t, f, glyph_index(t, plain)};
+        if (const std::pair<int, int>* s = system_letters().find(cp)) {
+            Source src{&system_letters().fonts[size_t(s->first)].face, FontFace::System, s->second};
+            src.system = s->first;
+            return src;
+        }
     }
     return {&t, f, glyph_index(t, cp)};
 }
@@ -183,8 +296,11 @@ float other_advance(const Source& src, float em) {
     return float(adv) * stbtt_ScaleForMappingEmToPixels(&src.face->info, em * src.scale);
 }
 
-// Lift of button glyph `src`'s baseline above the text's, in units at `em`; a borrowed one's: its cell's middle.
-float prompt_lift(FontFace f, float em, const Source& src) { return face(f).cap * em / 2 - src.mid * src.scale * em; }
+// Lift of button glyph `src`'s baseline above the text's, in units at `em`; a borrowed one's: its cell's middle. The system's
+// letters sit on the text's baseline.
+float prompt_lift(FontFace f, float em, const Source& src) {
+    return src.which == FontFace::System ? 0 : face(f).cap * em / 2 - src.mid * src.scale * em;
+}
 
 // Catmull-Rom's weights for the four samples round a place `t` (0 .. 1) between the middle two.
 std::array<float, 4> cubic(float t) {
@@ -225,6 +341,12 @@ std::string prompt_glyph(u32 cp) {
     return {char(0xF0 | (c >> 18)), char(0x80 | ((c >> 12) & 0x3F)), char(0x80 | ((c >> 6) & 0x3F)), char(0x80 | (c & 0x3F))};
 }
 
+void set_system_letters(bool on) {
+    SystemLetters& s = system_letters();
+    s.on = on;
+    s.found.clear();
+}
+
 void set_borrowed_font(BorrowedFont font) {
     Borrowed& b = borrowed();
     b.font = std::move(font);
@@ -238,7 +360,7 @@ bool can_draw(std::string_view s) {
     for (size_t i = 0; i < s.size();) {
         const u32 cp = next_cp(s, i);
         if (cp < 0x20 || is_prompt(cp) || stbtt_FindGlyphIndex(&f.info, int(cp))) continue;
-        if (!borrowed().find(cp) && !stbtt_FindGlyphIndex(&f.info, int(plain_form(cp)))) return false;
+        if (!borrowed().find(cp) && !stbtt_FindGlyphIndex(&f.info, int(plain_form(cp))) && !system_letters().find(cp)) return false;
     }
     return true;
 }
@@ -325,7 +447,7 @@ struct UiFontRenderer::Impl {
     }
 
     static constexpr int kMaxSide = 2048;
-    static constexpr size_t kMaxAtlases = 12; // the faces' sizes, the button glyphs' and the borrowed letters'
+    static constexpr size_t kMaxAtlases = 14; // the faces' sizes, the button glyphs', the borrowed letters' and the system's
 
     Atlas& atlas(FontFace f, int px) {
         ++tick;
@@ -344,7 +466,7 @@ struct UiFontRenderer::Impl {
         }
         auto a = std::make_unique<Atlas>();
         a->face = f, a->px = px, a->last_used = tick, a->generation = borrowed().generation;
-        if (f != FontFace::Borrowed) a->scale = stbtt_ScaleForMappingEmToPixels(&face(f).info, float(px));
+        if (f != FontFace::Borrowed && f != FontFace::System) a->scale = stbtt_ScaleForMappingEmToPixels(&face(f).info, float(px));
         int w = 256;
         while (w < px * 12 && w < kMaxSide) w *= 2;
         int h = 64;
@@ -355,6 +477,18 @@ struct UiFontRenderer::Impl {
         return *atlases.back();
     }
 
+    // The outline glyph `g` of `a` stands for: its font, its index and its scale (the system's: font and glyph in `g`).
+    struct Outline {
+        const stbtt_fontinfo* info;
+        int glyph;
+        float scale;
+    };
+    static Outline outline(const Atlas& a, int g) {
+        if (a.face != FontFace::System) return {&face(a.face).info, g, a.scale};
+        const stbtt_fontinfo* info = &system_letters().fonts[size_t(g >> 16)].face.info;
+        return {info, g & 0xFFFF, stbtt_ScaleForMappingEmToPixels(info, float(a.px))};
+    }
+
     // Packs glyph `g` into `a`; grows the atlas (or starts it over) when full.
     const Glyph& glyph(Atlas& a, int g) {
         if (auto it = a.glyphs.find(g); it != a.glyphs.end()) return it->second;
@@ -363,7 +497,8 @@ struct UiFontRenderer::Impl {
         if (letter) { // the cell `px` tall, its middle on the baseline (prompt_lift)
             if (!letter->alpha.empty()) x1 = std::max(1, int(std::lround(float(a.px * letter->width) / float(letter->height)))), y0 = -a.px / 2, y1 = y0 + a.px;
         } else if (a.face != FontFace::Borrowed) {
-            stbtt_GetGlyphBitmapBox(&face(a.face).info, g, a.scale, a.scale, &x0, &y0, &x1, &y1);
+            const Outline o = outline(a, g);
+            stbtt_GetGlyphBitmapBox(o.info, o.glyph, o.scale, o.scale, &x0, &y0, &x1, &y1);
         }
         Glyph gl;
         gl.w = std::min(x1 - x0, a.w - 2), gl.h = std::min(y1 - y0, kMaxSide - 2);
@@ -388,7 +523,8 @@ struct UiFontRenderer::Impl {
                 const std::vector<u8> px = ui_font::resize_glyph(*letter, gl.w, gl.h);
                 for (int y = 0; y < gl.h; ++y) std::copy_n(&px[size_t(y) * size_t(gl.w)], gl.w, at + size_t(y) * size_t(a.w));
             } else {
-                stbtt_MakeGlyphBitmap(&face(a.face).info, at, gl.w, gl.h, a.w, a.scale, a.scale, g);
+                const Outline o = outline(a, g);
+                stbtt_MakeGlyphBitmap(o.info, at, gl.w, gl.h, a.w, o.scale, o.scale, o.glyph);
             }
             a.shelf_x += gl.w + 1;
             a.shelf_h = std::max(a.shelf_h, gl.h);
@@ -462,8 +598,8 @@ bool UiFontRenderer::draw(FontFace which, float em, float x, float baseline, std
     const float by = std::round(oy + baseline * ppu);
     const SDL_FColor col = c;
     // Each glyph's face and pixel size, index, pen x in output pixels and baseline lift. Button
-    // glyphs (prompt_glyph) come from PromptFont's atlases at their own sizes, borrowed letters from
-    // theirs at the text's, and neither is kerned against the text.
+    // glyphs (prompt_glyph) come from PromptFont's atlases at their own sizes, borrowed and system letters from
+    // theirs at the text's, and none is kerned against the text.
     struct Placed {
         FontFace face;
         int px;
@@ -479,7 +615,7 @@ bool UiFontRenderer::draw(FontFace which, float em, float x, float baseline, std
         const float pen = std::round(ox + (x + float(units) * k + prompts) * ppu);
         if (src.face != &f) {
             const int gpx = std::clamp(int(std::lround(em * src.scale * ppu)), 4, 512);
-            placed.push_back({src.which, gpx, src.glyph, pen, std::round(prompt_lift(which, em, src) * ppu)});
+            placed.push_back({src.which, gpx, src.key(), pen, std::round(prompt_lift(which, em, src) * ppu)});
             prompts += other_advance(src, em);
             prev = 0;
             continue;
@@ -491,7 +627,7 @@ bool UiFontRenderer::draw(FontFace which, float em, float x, float baseline, std
         units += adv;
         prev = src.glyph;
     }
-    // One batch per atlas: the text's, then the borrowed letters' and each button glyph size's.
+    // One batch per atlas: the text's, then the borrowed and system letters' and each button glyph size's.
     std::vector<std::pair<FontFace, int>> parts{{which, px}};
     for (const Placed& p : placed)
         if (std::find(parts.begin(), parts.end(), std::pair{p.face, p.px}) == parts.end()) parts.emplace_back(p.face, p.px);

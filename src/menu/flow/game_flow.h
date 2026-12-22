@@ -316,6 +316,8 @@ private:
     void animate_carousel(int move, int prev = -1);
     int carousel_icon_at(float x, float y) const; // the strip icon under a point, or -1
     // The strip's window when its icons are wider than it (they scroll and are cut at its ends), else false.
+    // The strip's first icon, which sets its spacing (an entry may have none: a car without a picture).
+    const Element* first_strip_icon(const Layer* hidden) const;
     bool carousel_strip_window(SDL_FRect& window) const;
     // A strip entry's icon: "<image>_mini"; Concept's course page outside Single Race has the small "<image>_mini1"
     // (no place badge), as the original's Free Run and 2P Battle.

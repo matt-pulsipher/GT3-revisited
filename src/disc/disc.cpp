@@ -58,8 +58,14 @@ std::string disc_key(const DiscInfo& info) {
 std::string incomplete_image(u64 file_bytes, u64 volume_bytes) {
     if (volume_bytes == 0 || file_bytes >= volume_bytes) return {};
     char b[160];
-    std::snprintf(b, sizeof b, "This disc image is incomplete (%.2f of %.2f GB). Make the image again from your disc.",
-                  double(file_bytes) / 1e9, double(volume_bytes) / 1e9);
+    // Rounding both sizes to hundredths of a GB can hide a small shortfall.
+    const u64 missing = volume_bytes - file_bytes;
+    if (missing < 10000000)
+        std::snprintf(b, sizeof b, "The disc image is missing %llu %s at the end. Create a new image from your disc.",
+                      static_cast<unsigned long long>(missing), missing == 1 ? "byte" : "bytes");
+    else
+        std::snprintf(b, sizeof b, "The disc image is incomplete (%.2f GB of %.2f GB). Create a new image from your disc.",
+                      double(file_bytes) / 1e9, double(volume_bytes) / 1e9);
     return b;
 }
 

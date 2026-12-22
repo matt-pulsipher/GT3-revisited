@@ -3,6 +3,7 @@
 
 #include "test_framework.h"
 
+#include "net/discovery.h"
 #include "net/protocol.h"
 #include "base/file.h"
 #include "base/sha256.h"
@@ -128,8 +129,30 @@ u32 fbits(float v) {
 }
 } // namespace
 
+// The microsecond count has passed 2^32. The low bits still distinguish successive lobby searches.
+TEST(net_discovery_long_uptime) {
+    FakeClock time(4294967.5);
+    net::UdpSocket receiver;
+    if (!receiver.open_local(0)) SKIP("no loopback UDP socket");
+    net::DiscoveryWire wire;
+    wire.port = receiver.local_port();
+    for (u32 expected : {205u, 1205u}) {
+        net::Discovery search(wire);
+        CHECK(search.search(true));
+        search.poll();
+        net::Address from;
+        u8 data[64];
+        const size_t n = receiver.wait_readable(1000) ? receiver.recv_from(from, data, sizeof data) : 0;
+        CHECK(n == 10);
+        if (n != 10) return;
+        net::Reader r(ByteSpan(data + 6, 4)); // magic, version and query type precede the search number
+        CHECK(r.u32_() == expected);
+        FakeClock::advance(1.0);
+    }
+}
+
 TEST(net_wire_roundtrip) {
-    // An exact car state: the record's floats bit for bit, the fixed-unit fields, the entry and the pad frames.
+    // An exact car state: the record's floats bit for bit, the entry and the pad frames.
     net::CarSnapshot s;
     s.player = 3;
     s.tick = 12345;
@@ -139,9 +162,9 @@ TEST(net_wire_roundtrip) {
     m.vel = {fbits(55.55f), fbits(-20.04f), fbits(-1.2f)};
     m.heading = fbits(-1.25f), m.pitch = fbits(0.01f), m.roll = 0x80000000u, m.yaw_rate = fbits(-0.5f);
     m.omega = fbits(745.6f), m.steer_cmd = fbits(0.11f), m.axle_speed = {fbits(180.3f), fbits(181.0f)};
-    m.pitch_rate = -321, m.roll_rate = 77;
-    m.rim_speed = {7000, 7001, -12, 32767};
-    m.susp = {-6000, -6100, 200, -32768};
+    m.pitch_rate = fbits(-0.3135f), m.roll_rate = fbits(0.0752f);
+    m.rim_speed = {fbits(54.69f), fbits(54.7f), fbits(-0.094f), fbits(255.99f)};
+    m.susp = {fbits(-0.0916f), fbits(-0.0931f), fbits(0.00305f), fbits(-0.5f)};
     m.gear = 3, m.clutch = 2;
     s.entry = {1, 1, false, true, 1, 1};
     s.laps = 2;
@@ -153,7 +176,7 @@ TEST(net_wire_roundtrip) {
     net::Writer w;
     net::write_snapshot(w, s);
     std::printf("  state: %zu bytes with %d frames of history (one repeated)\n", w.data.size(), net::kInputHistory);
-    CHECK(w.data.size() <= 125);
+    CHECK(w.data.size() <= 145);
     net::Reader r(w.data);
     net::CarSnapshot t;
     CHECK(net::read_snapshot(r, t));
@@ -172,10 +195,16 @@ TEST(net_wire_roundtrip) {
     net::Writer wd;
     net::write_snapshot(wd, d);
     std::printf("  state while steering: %zu bytes\n", wd.data.size());
-    CHECK(wd.data.size() <= 118);
+    CHECK(wd.data.size() <= 138);
     // Truncated input fails cleanly.
     net::Reader cut(ByteSpan(w.data.data(), w.data.size() - 3));
     CHECK(!net::read_snapshot(cut, t));
+    // A car takes another machine's rates, rim speeds and suspension within their limits; those within them as sent.
+    net::CarMotion wild = s.motion;
+    wild.pitch_rate = fbits(-1e30f), wild.rim_speed[2] = fbits(3e9f), wild.susp[1] = fbits(1e20f), wild.susp[3] = fbits(-7.0f);
+    const net::CarMotion held = net::bounded(wild);
+    CHECK(held.pitch_rate == fbits(-32.0f) && held.rim_speed[2] == fbits(256.0f) && held.susp[1] == fbits(0.5f) && held.susp[3] == fbits(-0.5f));
+    CHECK(net::bounded(s.motion) == s.motion);
     // A float a peer sends as infinity or NaN is refused (the exact core would carry it; the host's floats would not).
     net::CarSnapshot bad = s;
     bad.motion.vel[1] = 0x7FC00000u;
@@ -577,6 +606,41 @@ TEST(net_mesh_relay_fallback) {
     CHECK(pump({&host, &c1, &c2}, [&] { return c2.remote(1) && c2.remote(1)->snap.tick == 10; }));
 }
 
+// Load and Go can beat the first successful ping, especially over the relay. Before the
+// first clock sample a raw host timestamp is meaningless on a client with a different clock.
+TEST(net_clock_sync_before_first_pong) {
+    FakeClock clock(50); // both clocks below the first 250 ms ping
+    net::Session host, client;
+    client.set_clock_skew(150);
+    if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
+    client.join("127.0.0.1:" + std::to_string(host.port()), "One", "b", 0);
+    auto poll = [&] { host.poll(), client.poll(); };
+    CHECK(settle([&] { poll(); return client.my_id() == 1; }));
+    host.load();
+    CHECK(settle([&] { poll(); return !client.in_lobby(); }));
+    host.loaded(), client.loaded();
+    CHECK(settle([&] { poll(); return host.all_loaded(); }));
+    drain(client);
+    host.go(1500);
+    host.set_car_info({42}); // a reliable message after Go, proving that Go arrived
+    CHECK(settle([&] { poll(); return client.car_info(0) && *client.car_info(0) == Bytes{42}; }));
+    CHECK(!has(drain(client), net::Event::Kind::Go));
+    CHECK(client.race_start_ms() == 0);
+    clock.advance(300);
+    CHECK(settle([&] { poll(); return client.clock_offset_ms() == -150; }));
+    CHECK(client.race_start_ms() == host.race_start_ms() + 150);
+    int starts = 0;
+    for (auto& e : drain(client))
+        if (e.kind == net::Event::Kind::Go) {
+            ++starts;
+            CHECK(e.start_at_ms == host.race_start_ms() + 150);
+        }
+    CHECK(starts == 1);
+    clock.advance(300);
+    CHECK(pump({&host, &client}, [&] { return FakeClock::read() >= 1000; }));
+    CHECK(!has(drain(client), net::Event::Kind::Go));
+}
+
 TEST(net_clock_sync) {
     // A client whose clock is 5 s ahead: the offset is measured, and the countdown starts at the
     // same real instant on both (within a few ms over loopback).
@@ -598,9 +662,8 @@ TEST(net_clock_sync) {
     CHECK(std::fabs(real_client - real_host) < 5);
 }
 
-TEST(net_old_protocol_told_to_update) {
-    // A game of the previous online protocol (3: another physics' states) joins: the host refuses it with a text that
-    // tells it to update (it shows the host's text as it is), instead of a race whose states it cannot read.
+// The old peer must see the reason for the refusal in a format it can read.
+static void check_old_protocol(u16 version, const char* build) {
     FakeClock clock;
     net::Session host;
     if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
@@ -608,14 +671,14 @@ TEST(net_old_protocol_told_to_update) {
     CHECK(net::resolve("127.0.0.1:" + std::to_string(host.port()), 0, ha));
     net::UdpSocket old;
     CHECK(old.open_for(ha));
-    // Its first datagram: "GT3N", protocol 3, ack 0, one reliable message (seq 0: Hello), no unreliable ones.
+    // One reliable Hello on the old protocol, sequence and acknowledgement both zero.
     net::Writer hello;
     hello.u8_(u8(net::Msg::Hello));
-    hello.u16_(3);
-    hello.str("Old"), hello.str("r34_gtr_v_99"), hello.u8_(0), hello.str("0.3.0"), hello.u8_(0);
+    hello.u16_(version);
+    hello.str("Old"), hello.str("r34_gtr_v_99"), hello.u8_(0), hello.str(build), hello.u8_(0);
     net::Writer w;
     w.bytes(ByteSpan(reinterpret_cast<const u8*>("GT3N"), 4));
-    w.u16_(3), w.u16_(0), w.u8_(1), w.u16_(0), w.u16_(u16(hello.data.size()));
+    w.u16_(version), w.u16_(0), w.u8_(1), w.u16_(0), w.u16_(u16(hello.data.size()));
     w.bytes(hello.data);
     w.u8_(0);
     CHECK(old.send_to(ha, w.data));
@@ -627,8 +690,13 @@ TEST(net_old_protocol_told_to_update) {
         return reply.find("update") != std::string::npos;
     }));
     CHECK(reply.find("update required: the host has a newer version of the game (online protocol " +
-                     std::to_string(net::kProtocolVersion) + ", yours 3)") != std::string::npos);
+                     std::to_string(net::kProtocolVersion) + ", yours " + std::to_string(version) + ")") != std::string::npos);
     CHECK(host.players().size() == 1); // not let in
+}
+
+TEST(net_old_protocol_told_to_update) {
+    check_old_protocol(3, "0.3.0");
+    check_old_protocol(6, "0.9.7"); // the last protocol with rounded car states
     // The other way round: a newer game is told the host must update.
     CHECK(net::protocol_mismatch(net::kProtocolVersion + 1).find("the host needs to update") != std::string::npos);
 }
@@ -1867,9 +1935,10 @@ TEST(net_settings_carry_rules) {
     st.tires = 0x0083;
     st.tire_wear = true;
     st.stock_settings = true;
+    st.favorites_only = true;
     host.set_settings(st);
     CHECK(pump({&host, &c1}, [&] { return c1.settings().max_ps == 350; }));
-    CHECK(c1.settings().tires == 0x0083 && c1.settings().tire_wear && c1.settings().stock_settings);
+    CHECK(c1.settings().tires == 0x0083 && c1.settings().tire_wear && c1.settings().stock_settings && c1.settings().favorites_only);
     CHECK(c1.settings().stock_only && !c1.settings().allow_mods && c1.settings().ghost_ping_ms == 0);
     CHECK(c1.settings().car_class == 2 && c1.settings().category == 1 && c1.settings().drive == 4 &&
           c1.settings().aspiration == 2);
@@ -1886,7 +1955,7 @@ TEST(net_hello_caps) {
     c2.join(addr, "Two", "c", 0);
     CHECK(pump({&host, &c1, &c2}, [&] { return host.player(1) && host.player(2); }));
     CHECK(host.player(0) && (host.player(0)->caps & net::kCapTireWear));
-    CHECK(host.player(1) && host.player(1)->caps == net::kCaps);
+    CHECK(host.player(1) && host.player(1)->caps == net::kCaps && (net::kCaps & net::kCapFavorites));
     CHECK(host.player(2) && host.player(2)->caps == 0);
 }
 
@@ -2162,8 +2231,8 @@ net::CarSnapshot race_state(u32 tick, int player) {
     m.heading = fbits(t * 0.1f), m.pitch = fbits(0.01f * std::sin(t)), m.roll = fbits(0.02f * std::cos(t));
     m.yaw_rate = fbits(0.1f), m.omega = fbits(600 + 50 * std::sin(t)), m.steer_cmd = fbits(0.1f * std::sin(t));
     m.axle_speed = {fbits(90), fbits(91)};
-    m.pitch_rate = s16(100 * std::sin(t)), m.roll_rate = s16(50 * std::cos(t));
-    for (size_t w = 0; w < 4; ++w) m.rim_speed[w] = s16(3840 + w), m.susp[w] = s16(-6000 + 100 * std::sin(t));
+    m.pitch_rate = fbits(float(0.1 * std::sin(t))), m.roll_rate = fbits(float(0.05 * std::cos(t)));
+    for (size_t w = 0; w < 4; ++w) m.rim_speed[w] = fbits(30.0f + float(w) / 128), m.susp[w] = fbits(float(-0.0916 + 0.0015 * std::sin(t)));
     m.gear = 4, m.clutch = 1;
     s.laps = 1;
     s.input_count = net::kInputHistory;

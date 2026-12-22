@@ -78,7 +78,7 @@ Bytes write_container(std::span<const WriteChunk> chunks, int compression_level,
     u64 total = header_bytes + kTrailerBytes;
     for (const WriteChunk& c : chunks) {
         require(ascii_tag(c.type), "non-ASCII suspend chunk tag");
-        require(c.decoded.size() <= (format.large(c.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
+        require(c.decoded.size() <= format.decoded_limit(c.type),
                 "suspend chunk decoded payload too large");
         Bytes stored;
         if (!c.compress) stored = c.decoded;
@@ -167,7 +167,7 @@ std::vector<DirectoryEntry> parse_container_directory(ByteSpan file, const Conta
         require((flags & ~1u) == 0, "unknown suspend chunk flags");
         require(get32(directory, e + 12) == 0 && get32(directory, e + 44) == 0, "suspend reserved directory field nonzero");
         require(compression != 0 || x.stored_bytes == x.decoded_bytes, "uncompressed suspend chunk length mismatch");
-        require(x.decoded_bytes <= (format.large(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
+        require(x.decoded_bytes <= format.decoded_limit(x.type),
                 "suspend decoded chunk too large");
         require(x.payload_offset >= header_bytes, "suspend chunk overlaps header");
         require(x.stored_bytes <= total_bytes, "suspend chunk length wraps");
@@ -196,7 +196,7 @@ std::vector<DirectoryEntry> parse_container_directory(ByteSpan file, const Conta
 
 Bytes decode_container_chunk(ByteSpan file, const DirectoryEntry& x, const ContainerFormat& format) {
     require(ascii_tag(x.type), "non-ASCII suspend chunk tag");
-    require(x.decoded_bytes <= (format.large(x.type) ? kMaxLargeChunkBytes : kMaxSmallChunkBytes),
+    require(x.decoded_bytes <= format.decoded_limit(x.type),
             "suspend decoded chunk too large");
     require(x.compressed || x.stored_bytes == x.decoded_bytes, "uncompressed suspend chunk length mismatch");
     require(x.payload_offset <= file.size(), "suspend chunk outside file");

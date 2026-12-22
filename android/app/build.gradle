@@ -41,6 +41,8 @@ def notices = layout.buildDirectory.dir('generated/notices').get().asFile
 def noticeFiles = ['LICENSE'                              : 'LICENSE',
                    'THIRD-PARTY-NOTICES.md'               : 'THIRD-PARTY-NOTICES.md',
                    'README.md'                            : 'README.md',
+                   'third_party/glslang/LICENSE.txt'      : 'LICENSE-glslang.txt',
+                   'third_party/spirv-cross/LICENSE'      : 'LICENSE-SPIRV-Cross.txt',
                    'third_party/fonts/barlow/OFL.txt'     : 'Barlow-OFL.txt',
                    'third_party/fonts/promptfont/OFL.txt' : 'PromptFont-OFL.txt']
 if (quest) noticeFiles['third_party/openxr/LICENSE'] = 'LICENSE-OpenXR.txt'

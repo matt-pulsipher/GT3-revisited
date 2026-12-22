@@ -1239,7 +1239,7 @@ private:
             if (missing) shown[size_t(idx)] += " (not connected)";
             choice("Output device",
                    missing ? "Not connected: playing on the system default until it is."
-                           : "Speakers or headphones for all sound. System default follows the system's choice.",
+                           : "Select the speakers or headphones to use for game audio.",
                    shown, idx, [a, devs](int i) {
                        a->audio().set_output_device(devs[size_t(i)]);
                        a->save_config();
@@ -1281,7 +1281,7 @@ private:
             int li = 0;
             for (int k = 0; k < 5; ++k)
                 if (limits[k] <= lim) li = k;
-            choice("Sound voices",
+            choice("Simultaneous sounds",
                    "How many sounds can play at once. 46 is the PS2's limit: in a full field, quieter sounds are cut "
                    "to make room. More keep them; only sounds actually playing cost CPU, so the limit itself is free.",
                    {"46 (PS2)", "64", "96", "128", "256"}, li, [a](int i) {
@@ -1293,10 +1293,9 @@ private:
         if (!au.ok()) info("Audio device", "Not available", "No audio output device was found.");
         // Ours ([music] next_race; race/race_audio.h RaceMusic::set_first_song).
         const bool same = race::same_song_next_race(app.config().get("music", "next_race").value_or(""));
-        choice("Next race starts with",
-               "The next song: a new song from the list every time, as GT3 does. The same song: a race, a restart or "
-               "a replay starts with the song the last one ended on, from its start.",
-               {"The next song", "The same song"}, same ? 1 : 0, [a](int i) {
+        choice("Music at race start",
+               "Play the next track or restart the last track when a race or replay begins.",
+               {"Next track", "Repeat last track"}, same ? 1 : 0, [a](int i) {
                    a->config().set("music", "next_race", i == 1 ? "same" : "next");
                    a->save_config();
                });
@@ -1310,18 +1309,18 @@ private:
         const race::MusicLibrary& lib = app.music_library();
         const std::string folder = app.music_folder();
         const bool chosen = app.music_folder_chosen();
-        const char* formats = "MP3, FLAC, WAV and Ogg files in it (and its folders) play as race songs in place of the game's. "
-                              "Change that on the Options page's Favorite Music List: Original, Custom or Both.";
+        const char* formats = "Supported formats include MP3, FLAC, WAV and Ogg. Select Original, Custom or Both "
+                              "in Options > Favorite Music List.";
         // Phones and tablets: the chosen folder by its name (its path is long), the game's as the
         // Files app shows it.
         const bool mobile = platform::is_mobile();
         std::string shown = folder;
         while (shown.size() > 1 && (shown.back() == '/' || shown.back() == '\\')) shown.pop_back();
         if (mobile) shown = shown.substr(shown.find_last_of("/\\") + 1);
-        action("Music folder", std::string("{Cross}: choose another folder; its songs play where they are. ") + formats,
-               chosen ? shown : mobile ? "GT3 Revisited > music" : "Game's music folder", [this, a] { choose_music_folder(*a); });
+        action("Music folder", std::string("Choose a folder. Music plays directly from it. ") + formats,
+               chosen ? shown : mobile ? "GT3 Revisited > music" : "Default", [this, a] { choose_music_folder(*a); });
         if (chosen)
-            action("Use the game's music folder", "Back to the music folder in the game's user data folder.", "",
+            action("Use default music folder", "Use the music folder in the app data directory.", "",
                    [a] { a->set_music_folder(""); });
         // Phones and tablets open only the game's folder (in the Files app).
         if (!mobile || !chosen)
@@ -1345,15 +1344,15 @@ private:
         if (!lib.scanning()) {
             if (chosen && !app.music_access()) songs = "Music access is off";
             else if (!lib.folder_found() && !app.music_folder().empty()) songs = "Folder not found";
-            else if (lib.capped()) songs += " (the first ones kept)";
+            else if (lib.capped()) songs += " (library limit reached)";
             const size_t skipped = lib.unplayable() + lib.broken();
             if (skipped)
                 songs += " (" + std::to_string(skipped) + (skipped == 1 ? " file" : " files") + " skipped: " +
                          (lib.broken() ? "damaged, or not MP3, FLAC, WAV or Ogg)" : "not MP3, FLAC, WAV or Ogg)");
         }
         info("Songs", songs);
-        action("Look for new songs", "Reads the music folder again.", "", [a] { a->music_library().rescan(); });
-        toggle("Song on the pause screen",
+        action("Rescan music folder", "Reads the music folder again.", "", [a] { a->music_library().rescan(); });
+        toggle("Show track on pause",
                "The race song's title and artist on the pause screen, with {L1}/{R1} to skip, and for a moment after "
                "a skip while driving.",
                app.show_song(), [a](bool v) {
@@ -1378,35 +1377,32 @@ private:
             while (shown.size() > 1 && (shown.back() == '/' || shown.back() == '\\')) shown.pop_back();
 #if defined(SDL_PLATFORM_ANDROID)
             if (picked) shown = platform::document_tree_name(platform::document_tree_of(shown));
-            if (picked && shown.empty()) shown = "Picked folder";
+            if (picked && shown.empty()) shown = "Selected folder";
 #endif
             // Phones and tablets: the chosen folder by its name, the game's as the Files app shows it.
             if (mobile && !picked) shown = shown.substr(shown.find_last_of("/\\") + 1);
-            if (!chosen) shown = mobile ? "GT3 Revisited" : "Game's user data folder";
+            if (!chosen) shown = mobile ? "GT3 Revisited" : "Default";
             saves_view_.shown = std::move(shown);
         }
         Row& r = action("Save folder",
-                        to_game_ ? std::string("Change it in Settings from GT3 Revisited's main menu.")
-                                 : std::string("{Cross}: choose another folder for GT Mode saves and replays, such as one a sync "
-                                               "app keeps the same on your other devices. A folder without saves gets a copy "
-                                               "of yours; one with saves is used as it is."),
+                        to_game_ ? "Return to the main menu to change your save folder."
+                                 : "Choose a folder for GT Mode saves and replays. The game uses any existing saves in that "
+                                   "folder. If it has none, the game copies your saves there.",
                         saves_view_.shown, [this, a] { choose_save_folder(*a); });
         r.enabled = !to_game_;
         if (chosen && !saves_view_.reachable)
-            info("", "Can't be reached",
-                 "The folder is gone, its drive or memory card is out, or the game no longer has access to it. "
-                 "Choose it again, or go back to the game's folder.");
+            info("Folder access", "Unavailable",
+                 "Check the drive and folder permissions. Choose the folder again or restore the default.");
         if (chosen) {
-            Row& back = action("Use the game's save folder",
-                               "Back to the game's user data folder: its saves and replays are used as they are (a copy of "
-                               "yours goes there if it has none).",
+            Row& back = action("Use default save folder",
+                               "Use the default folder. If it has no saves, the game copies yours there.",
                                "", [this, a] { use_save_folder(*a, ""); });
             back.enabled = !to_game_;
         }
         // Phones and tablets open only the game's folder (in the Files app).
         if (!picked && (!mobile || !chosen))
             action("Open save folder",
-                   mobile ? "Opens it in the Files app (GT3 Revisited > saves)." : "Shows it in the file manager.", "",
+                   mobile ? "Opens it in the Files app (GT3 Revisited > saves)." : "Open the folder in your file manager.", "",
                    [this, a] {
                        const std::string dir = a->save_folder() + "saves";
                        host_make_dir(dir);
@@ -1415,11 +1411,9 @@ private:
                        note_left_ = 4;
                    });
         // The log file (base/log_file.h), in the user data folder.
-        action("Show the log",
-               std::string(mobile ? "Opens the game's folder in the Files app (GT3 Revisited). "
-                                  : "Shows the game's folder in the file manager. ") +
-                   "Attach gt3r.log to a bug report, and gt3r.prev.log too after a crash: it holds the session before "
-                   "this one. Your user name is left out of the folders they list.",
+        action("Open log folder",
+               "Include gt3r.log with bug reports. After a crash, also include gt3r.prev.log from the previous session. "
+               "The logs omit your username from file paths.",
                "", [this, a] {
                    if (platform::open_user_folder(a->data_dir(), a->data_dir())) return;
                    note_ = "Could not open " + a->data_dir();
@@ -1431,7 +1425,7 @@ private:
         if (folder_picking_ || to_game_) return;
         if (!platform::start_folder_pick(app.window(), app.save_folder_chosen() ? app.save_folder() : std::string(),
                                          platform::FolderUse::Saves)) {
-            note_ = "Could not show a folder picker";
+            note_ = "Could not open the folder picker";
             note_left_ = 4;
             return;
         }
@@ -1443,12 +1437,12 @@ private:
     void use_save_folder(App& app, const std::string& path) {
         game::SaveFolderCopy copied;
         if (!app.set_save_folder(path, &copied)) {
-            note_ = "Could not copy your saves and replays into that folder (nothing changed)";
+            note_ = "Could not copy saves and replays. The save folder has not changed.";
         } else if (copied.saves || copied.replays) {
-            note_ = "Copied in: " + std::to_string(copied.saves) + (copied.saves == 1 ? " save, " : " saves, ") +
+            note_ = "Copied " + std::to_string(copied.saves) + (copied.saves == 1 ? " save, " : " saves, ") +
                     std::to_string(copied.replays) + (copied.replays == 1 ? " replay" : " replays");
         } else {
-            note_ = path.empty() ? "Saves and replays are in the game's folder again" : "Saves and replays now go to this folder";
+            note_ = path.empty() ? "Restored the default save folder" : "Save folder changed";
         }
         note_left_ = 6;
     }
@@ -1462,7 +1456,7 @@ private:
     void choose_music_folder(App& app) {
         if (folder_picking_) return;
         if (!platform::start_folder_pick(app.window(), app.music_folder())) {
-            note_ = "Could not show a folder picker";
+            note_ = "Could not open the folder picker";
             note_left_ = 4;
             return;
         }
@@ -1483,7 +1477,7 @@ private:
             case Kind::Picked: use_save_folder(app, answer->path); return;
             case Kind::Cancelled: return;
             case Kind::NotKept: note_ = "That folder's app doesn't let the game keep using it: choose another"; break;
-            default: note_ = "Could not show a folder picker"; break;
+            default: note_ = "Could not open the folder picker"; break;
             }
             note_left_ = 6;
             return;
@@ -1495,7 +1489,7 @@ private:
         case Kind::NoAccess: note_ = "Music access not allowed: Allow music access opens Android's settings"; break;
         case Kind::Elsewhere: note_ = "Choose a folder on this device or its memory card (not in a cloud drive)"; break;
         case Kind::NotKept: // (save folders only)
-        case Kind::Failed: note_ = "Could not show a folder picker"; break;
+        case Kind::Failed: note_ = "Could not open the folder picker"; break;
         }
         if (answer->kind != Kind::Cancelled) note_left_ = 6;
         app.follow_music_folder(false); // access may have been allowed before a cancel
@@ -2071,15 +2065,14 @@ private:
         for (const race::CustomCamera& c : cams) {
             const int id = c.id;
             if (select_camera_ == id) sel_ = int(rows_.size()), select_camera_ = 0, follow_sel_ = true;
-            action(c.name, "Rename it, enable or disable it, place it, change its order, or delete it.",
+            action(c.name, "Edit this camera, change its position in the list or delete it.",
                    c.enabled ? "Enabled" : "Disabled", [this, id] { open_camera_page(id); });
         }
         const bool disc = app.vfs() != nullptr, room = int(cams.size()) < race::CustomCamera::kMaxCameras;
         Row& add = action("New camera...",
-                          !disc   ? "Needs a disc: you place the camera around your car in a moment of a race."
-                          : room ? "Place a camera of your own around your car in a moment of a race. Saved, the camera "
-                                   "button comes to it after the views above."
-                                 : "That's as many cameras as there can be.",
+                          !disc  ? "Open a disc first."
+                          : room ? "Position a new camera in a paused race. It will follow the built-in views."
+                                 : "Camera limit reached.",
                           "", [a, this, cams] {
                               race::CustomCamera c;
                               c.id = race::new_custom_camera_id(cams);
@@ -2089,13 +2082,11 @@ private:
                           });
         add.enabled = disc && room;
         Row& in = action("Import cameras...",
-                         room ? "Add the cameras in a camera file: one exported here, on another device or by a friend. "
-                                "Yours stay as they are."
-                              : "That's as many cameras as there can be.",
+                         room ? "Add cameras from a file without replacing your existing cameras." : "Camera limit reached.",
                          "", [a, this] { open_camera_file(*a, true, {}, {}); });
         in.enabled = room && !camera_file_.waiting;
         Row& out = action("Export all cameras...",
-                          "Save all your cameras in a file, to keep or to share; Import cameras adds them anywhere.", "",
+                          "Save all custom cameras to a file.", "",
                           [a, this, cams] { open_camera_file(*a, false, cams, "GT3R cameras.ini"); });
         out.enabled = !cams.empty() && !camera_file_.waiting;
     }
@@ -2158,10 +2149,10 @@ private:
         };
         page_title_ = c.name;
         if (select_first_) sel_ = int(rows_.size()), select_first_ = false, follow_sel_ = true;
-        action("Name", "Its name on the pause screen and in the race's options. Type a new one here.", c.name,
+        action("Name", "Enter a name for the pause menu and race options.", c.name,
                [a, this, c] { begin_naming(*a, c.id, c.name); })
             .field = true;
-        choice("Status", "Enabled: the camera button comes to it after the built-in views, in the list's order.",
+        choice("Status", "Enabled cameras follow the built-in views in the order shown here.",
                {"Disabled", "Enabled"}, c.enabled ? 1 : 0, [cams, i, store](int v) {
                    std::vector<race::CustomCamera> n = cams;
                    n[i].enabled = v == 1;
@@ -2169,25 +2160,24 @@ private:
                });
         const bool disc = app.vfs() != nullptr;
         Row& edit = action("Edit view...",
-                           disc ? "Place the camera around your car in a moment of a race: rotate, move, zoom, field of "
-                                  "view, roll, and its rear-view mirror."
-                                : "Needs a disc: you place the camera in a moment of a race.",
+                           disc ? "Adjust camera position, zoom, field of view, roll and mirror in a paused race."
+                                : "Open a disc first.",
                            "", [a, c] { a->push(make_camera_editor_screen(*a, c, false)); });
         edit.enabled = disc;
         info("Order", std::to_string(i + 1) + " of " + std::to_string(cams.size()) + ", after the built-in views");
-        Row& up = action("Move earlier", "The camera button comes to it sooner.", "", [cams, i, store] {
+        Row& up = action("Move earlier", "Move this view earlier in the camera cycle.", "", [cams, i, store] {
                              std::vector<race::CustomCamera> n = cams;
                              std::swap(n[i], n[i - 1]);
                              store(n);
                          });
         up.enabled = i > 0;
-        Row& down = action("Move later", "The camera button comes to it later.", "", [cams, i, store] {
+        Row& down = action("Move later", "Move this view later in the camera cycle.", "", [cams, i, store] {
             std::vector<race::CustomCamera> n = cams;
             std::swap(n[i], n[i + 1]);
             store(n);
         });
         down.enabled = i + 1 < cams.size();
-        Row& copy = action("Duplicate", "A copy of it after it, to make a variation.", "", [this, cams, i, store] {
+        Row& copy = action("Duplicate", "Create an editable copy after this camera.", "", [this, cams, i, store] {
             std::vector<race::CustomCamera> n = cams;
             race::CustomCamera k = n[i];
             k.id = race::new_custom_camera_id(n);
@@ -2197,7 +2187,7 @@ private:
             camera_page_ = k.id, select_first_ = true;
         });
         copy.enabled = int(cams.size()) < race::CustomCamera::kMaxCameras;
-        Row& out = action("Export this camera...", "Save this camera in a file, to keep or to share; Import cameras adds it anywhere.",
+        Row& out = action("Export this camera...", "Save this camera to a file.",
                           "", [a, this, c] { open_camera_file(*a, false, {c}, race::camera_file_name(c.name)); });
         out.enabled = !camera_file_.waiting;
         action("Delete", "Removes the camera.", "", [this, cams, i, store] {
@@ -2531,8 +2521,8 @@ private:
                    n.steering = TouchConfig::Steering(i);
                    apply(n);
                });
-        choice("Pedals", "Position: higher = more pressure. Touch area: screen pressure. Full: 100%.",
-               {"Position", "Touch area", "Full"}, int(c.pedals), [apply, c](int i) {
+        choice("Pedals", "Use touch position, touch pressure or full input for braking and acceleration.",
+               {"Touch position", "Touch pressure", "Full input"}, int(c.pedals), [apply, c](int i) {
                    TouchConfig n = c;
                    n.pedals = TouchConfig::Pedals(i);
                    apply(n);
@@ -2616,17 +2606,16 @@ private:
         // The race physics (race_physics: the disc's own, or GT3's standing in for a program it does not know).
         std::string why;
         if (const auto exact = race::exact_program_data(*app.vfs(), &why); !exact) {
-            v.physics = "Unavailable", v.physics_desc = "This disc's program can't be read (details in the log).";
+            v.physics = "Unavailable", v.physics_desc = "Could not read the game program. See the log for details.";
         } else if (const race::RacePhysics how = race::race_physics(*exact); how.own && exact->changed()) {
-            v.physics = std::string(race::race_core_name(how.core)) + " (with this disc's changes)";
-            v.physics_desc = "This disc changes some of Gran Turismo 3's physics values, and its races use them. Online "
-                             "races and the game's demos use Gran Turismo 3's own values (details in the log).";
+            v.physics = std::string(race::race_core_name(how.core)) + " (modified)";
+            v.physics_desc = "Offline races use the modified physics values from this disc. Online races and demos "
+                             "use the original Gran Turismo 3 values.";
         } else if (how.own) {
             v.physics = race::race_core_name(how.core);
         } else {
-            v.physics = std::string(race::race_core_name(how.core)) + " (this disc's own physics isn't supported yet)";
-            v.physics_desc = "Races on this disc use Gran Turismo 3's physics: parts of its program are not like Gran "
-                             "Turismo 3's (details in the log).";
+            v.physics = std::string(race::race_core_name(how.core)) + " (fallback)";
+            v.physics_desc = "This disc uses an unsupported physics model. Races use Gran Turismo 3 physics instead.";
         }
     }
 
@@ -2638,25 +2627,28 @@ private:
         if (app.disc()) {
             const DiscInfo& d = app.disc()->info();
             info("Current disc", d.description);
-            if (!d.problem.empty()) info("Disc image", "Incomplete", d.problem);
-            info("", d.serial + "  v" + d.version + "  " + region_name(d.region));
-            if (d.modified)
-                info("Files", "Modified",
-                     "This disc's files are not the release's own: a patched copy. Its saves, replays and mod choices "
-                     "are the release's.");
-            // A disc of its own (disc_key): another serial than the releases'.
+            info("Disc ID", short_serial(d.serial) + "  v" + d.version + "  " + region_name(d.region));
+            if (!d.problem.empty()) info("Disc status", "Missing data");
+            else if (d.modified) info("Disc status", "Modified release");
+            else if (d.verified) info("Disc status", "Known release");
+            else if (d.reported) info("Disc status", "Reported working");
+            else if (d.data.game == GameKind::Concept && concept_release(d.serial))
+                info("Disc status", "Recognized by disc ID");
+            else info("Disc status", "Unknown release");
             if (d.key != region_key(d.region))
-                info("Saves and replays", "Its own (" + d.key + ")",
-                     "This disc keeps its GT Mode games, replays and mod choices apart from other discs' (saves/" + d.key +
-                         ", replays/" + d.key + "). It started with copies of the " + region_name(d.region) + " ones.");
+                info("Saves and replays", "Separate (" + d.key + ")",
+                     "This disc has separate saves, replays and mod settings. Find the files in saves/" + d.key +
+                         " and replays/" + d.key + ".");
             info("Race physics", disc_view_.physics, disc_view_.physics_desc);
-            info("File", platform::disc_file_name(current), "");
+            info("File name", platform::disc_file_name(current), "");
         } else {
             info("Current disc", "None");
         }
-        action("Add a disc image...",
-               "Pick a .iso or .chd made from your own disc: it joins the disc library below and opens.", "",
-               [a] { a->show_open_dialog(); });
+        // Info rows cannot receive focus. Show the size warning on the first action as well.
+        const bool incomplete = app.disc() && !app.disc()->info().problem.empty();
+        action("Open disc image",
+               incomplete ? app.disc()->info().problem : "Choose an ISO or CHD file to open it and add it to your disc library.",
+               "", [a] { a->show_open_dialog(); });
         if (!app.last_error().empty() && !app.failed_disc_path().empty())
             info("Last error", app.last_error(), elide_middle(app.failed_disc_path(), 77));
 
@@ -2675,9 +2667,9 @@ private:
                 (rec && !rec->description.empty() ? rec->description + (rec->modified ? ", modified" : "") + ": " : "") +
                 elide_middle(p, 72) + ". ";
             Row& r = action(platform::disc_file_name(p),
-                            where + (is_current ? "This disc is open. {Square}: remove from the library."
-                                     : ok       ? "{Cross}: switch to this disc (back to its title menu). {Square}: remove."
-                                                : "Not found (moved or drive not connected). {Square}: remove."),
+                            where + (is_current ? "Current disc. {Square}: remove from library."
+                                     : ok       ? "{Cross}: switch discs and return to the title screen. {Square}: remove from library."
+                                                : "File not found. Check the drive or press {Square} to remove the entry."),
                             is_current ? "In use" : !ok ? "Missing" : what, [a, p, is_current] {
                                 if (!is_current) a->request_disc(p);
                             });
@@ -2824,31 +2816,32 @@ private:
         // needs a newer version: no Download update or Release notes (the player updates in the launcher).
         const bool launcher = up.launcher();
         toggle(launcher ? "Online version check" : "Check for updates at startup",
-               launcher ? "Sends one small message with this game's version and platform to the relay server when the "
-                          "game starts, to learn whether online play needs a newer version. Your launcher installs "
-                          "updates. Off: only when you choose Check now."
-                        : "Sends one small message with this game's version and platform to the relay server when the "
-                          "game starts. Off: only when you choose Check now.",
+               launcher ? "Send your game version and platform to the relay server at startup to check online compatibility. "
+                          "Your launcher installs updates."
+                        : "Send your game version and platform to the relay server at startup to check for updates. "
+                          "You can also select Check now.",
                up.enabled(app), [a](bool v) { updates().set_enabled(*a, v); });
         action("Check now",
-               launcher ? "Asks the relay server which version online play needs (a few seconds at most)."
-                        : "Asks the relay server for the latest release (a few seconds at most).",
+               launcher ? "Check the minimum version needed for online play."
+                        : "Check for updates now.",
                up.status_text(), [a] { updates().check_now(*a); });
-        info("This version", net::this_game_version().to_string());
-        info("Latest release", (up.latest().known() ? up.latest().number() : std::string("Unknown")) +
+        info("Installed version", net::this_game_version().to_string());
+        info("Latest version", (up.latest().known() ? up.latest().number() : std::string("Unknown")) +
                                    (up.checked().empty() ? "" : "  (as of " + up.checked() + ")"));
         // Sessions through the relay server need it; offline play and Host / Join by address never do.
-        info("Online play needs", up.min_online().known() ? "Version " + up.min_online().number() + " or later" : "Any version");
+        info("Minimum version for online play", up.min_online().known() ? up.min_online().number()
+                                                                      : up.checked().empty() ? "Unknown" : "None");
         if (!launcher) {
             net::UpdateLinks links = up.links();
+            const bool due = up.prompt() != net::UpdatePrompt::None;
             Row& dl = action("Download update",
-                             up.prompt() == net::UpdatePrompt::None ? "This version is up to date (as far as the last check knows)."
-                                                                    : "Opens the update dialog: " + links.download,
-                             up.prompt() == net::UpdatePrompt::None ? "Up to date" : "Version " + up.latest().number(),
+                             due ? "View the available update." : "Select Check now to look for updates.",
+                             due ? "Version " + net::prompt_version(up.latest(), up.min_online()).number()
+                                 : up.latest().known() ? "Up to date" : "Unavailable",
                              [] { updates().open_dialog(); });
-            dl.enabled = up.prompt() != net::UpdatePrompt::None;
-            Row& notes = action("Release notes", links.notes.empty() ? "The relay server has not named a release page yet." : links.notes,
-                                links.notes.empty() ? "Unknown" : "", [] { updates().open_notes(); });
+            dl.enabled = due;
+            Row& notes = action("Release notes", links.notes.empty() ? "Release notes are unavailable." : links.notes,
+                                links.notes.empty() ? "Unavailable" : "", [] { updates().open_notes(); });
             notes.enabled = !links.notes.empty();
         }
         if (Presence::supported()) { // app/presence.h

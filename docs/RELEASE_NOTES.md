@@ -1,3 +1,21 @@
+# GT3 Revisited 0.10.0
+
+Online battle now lists lobbies on your local network. You can see drivers’ names over their cars and host a race limited to favorites and garage cars.
+
+**Playing online?** Update everyone in the lobby. Version 0.10 sends more precise car motion data and cannot race with 0.9 clients. For direct connections, use the same game version on each device.
+
+## Other changes
+
+- The **Building shaders** screen shows when the game prepares the graphics pipelines for menus and races.
+- [Shader mods](MODDING.md#shader-mods) can apply custom effects to the 3D picture.
+- The lobby identifies the mod it offers to download and explains what happens if you skip it.
+- The game waits for the host’s clock before starting a network race. LAN discovery also works after long sessions.
+- The car selection screen displays more characters in manufacturer names.
+- The log and `--version` identify the build and its original project. Include the log when reporting a problem.
+- The Mazda 787B in GT3: Concept has more even wheel lighting and a fix for the black wedge on its roof (#784).
+- Suspend a race from the pause menu and resume it later. Thanks to @aozerbe (#766), who also fixed showroom reflections and Android pipeline caching (#785).
+- Android requests the display’s fastest refresh rate, and Windows handles full paths in mod car files. Thanks to @Alexun78 (#757, #775).
+
 # GT3 Revisited 0.9.7
 
 GT3 Revisited 0.9.7 adds replay scrubbing, optional modern lighting with ray tracing, a benchmark that picks the graphics settings for your device, and packages for the Steam Frame and other arm64 Linux devices. Races also draw faster, most of all on phones and tablets.

@@ -373,12 +373,12 @@ void arcade_entries(const std::string& page, const std::string& game, const std:
             for (size_t i = 0; i < g->state().garage.size(); ++i)
                 entries.push_back((car_class == "home_garage" ? "hg" : "gg") + std::to_string(i));
     } else if (page == "ar/select_car" && starts(car_class, "class_")) {
-        std::vector<std::string> imgs;
-        for (const GtData::ArcadeCar* c : gt.arcade_cars(car_class)) imgs.push_back(c->image());
-        keep_in_order(imgs);
-        // Mod cars have no picture on the page (the showroom draws them): listed by label.
+        // Every open car of the class, whether or not the page has a picture of it (mod cars, and some of
+        // a modified game's): the showroom draws the car itself.
+        entries.clear();
         for (const GtData::ArcadeCar* c : gt.arcade_cars(car_class))
-            if (gt.db().mod_car(c->label)) entries.push_back(c->label);
+            if (const std::string image = c->image(); std::find(entries.begin(), entries.end(), image) == entries.end())
+                entries.push_back(image);
     }
     // (ar/select_car_2p: each player's class row asks for that class's cars as
     // "ar/select_car", GameFlow::two_player_step.)

@@ -488,6 +488,73 @@ TEST(livery_package_disc) {
     CHECK(kept && *kept == encode_png(sent.width, sent.height, sent.rgba));
 }
 
+// The package header counts livery.ini as one file. Small pictures can hit the file limit well before the byte limit.
+TEST(livery_package_picture_count) {
+    const std::filesystem::path dir = test::temp_dir("livery_package_picture_count");
+    scene::Texture body;
+    body.width = body.height = 8;
+    body.rgba.assign(64, 0xFF808080u);
+    const Bytes png = encode_png(8, 8, std::vector<u32>(64, 0xFF0000FFu));
+    std::map<u64, scene::Texture> textures;
+    const auto add = [&](u64 key) {
+        textures[key] = body;
+        CHECK(write_host_file((dir / ("part-" + texture_pack::key_name(key) + ".png")).string(), png));
+    };
+    const game::LiveryTexturesOf source = [&](const std::string&, int) { return textures; };
+    race::CustomPaint paint;
+    paint.model = "test_car";
+    paint.file = (dir / "livery.ini").generic_string();
+    paint.pictures = std::make_shared<texture_pack::Pack>();
+    std::string err;
+    for (size_t i = 1; i < game::kMaxLiveryFiles; ++i) add(i);
+    const auto blob = game::build_livery_package(paint, source, &err);
+    CHECK(blob.has_value());
+    if (blob) {
+        const auto pkg = game::parse_livery_package(*blob, &err);
+        CHECK(pkg && pkg->files.size() == game::kMaxLiveryFiles);
+    }
+    add(game::kMaxLiveryFiles);
+    CHECK(!game::build_livery_package(paint, source, &err));
+    CHECK(err == "more than " + std::to_string(game::kMaxLiveryFiles - 1) + " pictures");
+}
+
+// A game with cars of its own gives the textures: its liveries' packages are built and checked against those.
+TEST(livery_package_own_textures) {
+    scene::Texture body;
+    body.width = body.height = 8;
+    body.rgba.assign(64, 0xFF808080u);
+    const u64 kKey = 0x1122334455667788ull;
+    int asked_paint = -1;
+    const game::LiveryTexturesOf textures = [&](const std::string& model, int paint) {
+        asked_paint = paint;
+        std::map<u64, scene::Texture> out;
+        if (model == "my_car" && paint == 3) out[kKey] = body;
+        return out;
+    };
+    const std::filesystem::path dir = test::temp_dir("livery_package_own");
+    std::vector<u32> pic(64, 0xFF808080u);
+    for (u32 i = 0; i < 16; ++i) pic[i] = 0xFF0000FFu; // (two rows painted red)
+    CHECK(write_host_file((dir / ("side-" + texture_pack::key_name(kKey) + ".png")).string(), encode_png(8, 8, pic)));
+    CHECK(write_host_file((dir / "other-0123456789abcdef.png").string(), encode_png(8, 8, pic))); // (no texture of this car)
+    race::CustomPaint lp;
+    lp.name = "Own", lp.model = "my_car", lp.finish = 3, lp.colour = false, lp.id = "m/own";
+    lp.file = (dir / "livery.ini").generic_string();
+    lp.pictures = std::make_shared<texture_pack::Pack>();
+    std::string err;
+    std::optional<Bytes> blob = game::build_livery_package(lp, textures, &err);
+    CHECK(blob.has_value() && asked_paint == 3);
+    if (!blob) return;
+    std::optional<game::LiveryPackage> pkg = game::parse_livery_package(*blob, &err);
+    CHECK(pkg && pkg->files.size() == 2); // livery.ini and the picture of this car's texture
+    if (!pkg) return;
+    CHECK(game::validate_livery_package(*pkg, textures, "my_car", &err));
+    CHECK(!game::validate_livery_package(*pkg, textures, "another_car", &err));
+    const game::LiveryTexturesOf none = [](const std::string&, int) { return std::map<u64, scene::Texture>{}; };
+    CHECK(!game::validate_livery_package(*pkg, none, "my_car", &err) && err == "my_car has no paint 3 here");
+    lp.model = "another_car";
+    CHECK(!game::build_livery_package(lp, textures, &err) && err == "another_car's textures cannot be read");
+}
+
 TEST(livery_online_car) {
     game::OnlineCar c;
     c.kind = game::OnlineCar::Kind::Disc;
@@ -784,4 +851,45 @@ TEST(livery_mod_car_disc) {
     const CarBodyMod b2 = body_mod_for_car(db, "livery_car", colour, data::CarScene::Day);
     CHECK(colour >= 4 && b2.paint && std::abs((*b2.paint)[2] - 30 / 255.0f) < 1e-6f && !b2.livery);
     race::set_custom_paints(nullptr);
+}
+
+// A game without carcolor.db names its own paint lists; a livery folder on a long car name finds its paints there.
+TEST(custom_paints_listed_by_game) {
+    auto text_bytes = [](std::string_view t) { return Bytes(t.begin(), t.end()); };
+    const std::filesystem::path mods = test::temp_dir("listed_paints");
+    const std::filesystem::path livery = mods / "team" / "liveries" / "stripes";
+    std::vector<u32> px(4 * 4, rgb(255, 0, 255) | 0xFF000000u);
+    std::filesystem::create_directories(livery);
+    CHECK(write_host_file((livery / "livery.ini").string(), text_bytes("[livery]\nname = Stripes\nmodel = _147_20_twinspark_02\npaint = 1\n")));
+    CHECK(write_host_file((livery / "body-0123456789abcdef.png").string(), encode_png(4, 4, px)));
+    CHECK(write_host_file((mods / "team" / "liveries" / "blue.ini").string(), text_bytes("[livery]\nmodel = no_such_car\ncolor = #0000FF\n")));
+    Vfs vfs(nullptr);
+    vfs.scan_mods(mods.string(), nullptr);
+    std::vector<std::string> asked;
+    std::shared_ptr<race::CustomPaints> paints = race::load_custom_paints(vfs, [&](const std::string& model) {
+        asked.push_back(model);
+        return model == "_147_20_twinspark_02" ? std::vector<u32>{rgb(200, 0, 0), rgb(0, 0, 200), rgb(0, 200, 0)} : std::vector<u32>{};
+    });
+    CHECK(paints && paints->size() == 1 && paints->errors().size() == 1); // (no_such_car: no paints on this disc)
+    CHECK(asked.size() == 2);
+    if (!paints || paints->size() != 1) return;
+    CHECK(paints->disc_count("_147_20_twinspark_02") == 3);
+    CHECK(paints->paint_rgb("_147_20_twinspark_02") == (std::vector<u32>{rgb(200, 0, 0), rgb(0, 0, 200), rgb(0, 200, 0)}));
+    const race::CustomPaint* p = paints->at("_147_20_twinspark_02", 3);
+    CHECK(p && p->name == "Stripes" && p->rgb == rgb(0, 0, 200) && p->id == "team/stripes" && p->pictures && p->pictures->size() == 1);
+    auto r = paints->resolved("_147_20_twinspark_02", 3);
+    CHECK(r && r->paint == 1 && !r->computed && r->livery);
+    CHECK(paints->colors().id_at("_147_20_twinspark_02", 0) >= race::kListedPaint);
+    // A game that draws no computed colours: a colour alone is refused, a livery's colour gives its nearest paint.
+    CHECK(write_host_file((mods / "team" / "liveries" / "red.ini").string(), text_bytes("[livery]\nmodel = _147_20_twinspark_02\ncolor = #FF0000\n")));
+    CHECK(write_host_file((livery / "livery.ini").string(), text_bytes("[livery]\nmodel = _147_20_twinspark_02\ncolor = #00C800\n")));
+    vfs.scan_mods(mods.string(), nullptr);
+    const auto rgb_of = [](const std::string& model) {
+        return model == "_147_20_twinspark_02" ? std::vector<u32>{rgb(200, 0, 0), rgb(0, 0, 200), rgb(0, 200, 0)} : std::vector<u32>{};
+    };
+    std::shared_ptr<race::CustomPaints> drawn = race::load_custom_paints(vfs, rgb_of, false);
+    CHECK(drawn && drawn->size() == 1 && drawn->errors().size() == 2);
+    auto g = drawn ? drawn->resolved("_147_20_twinspark_02", 3) : std::nullopt;
+    CHECK(g && g->paint == 2 && !g->computed && g->livery);
+    CHECK(race::load_custom_paints(vfs, rgb_of)->size() == 2); // (computed colours: both)
 }

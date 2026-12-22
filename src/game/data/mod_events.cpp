@@ -323,7 +323,7 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
             r.section = false;
         }
         r.opponents = parse_lineup(get(sec.c_str(), "opponents"));
-        r.cars = int(std::clamp<long>(integer(get(sec.c_str(), "cars")).value_or(0), 0, ModEventDef::kMaxOpponents));
+        if (const std::optional<long> cars = integer(get(sec.c_str(), "cars"))) r.cars = int(std::clamp<long>(*cars, 0, ModEventDef::kMaxOpponents));
         r.skill = keyword(get(sec.c_str(), "skill"), kSkills, "skill", "[" + sec + "] skill", warnings) - 1;
         r.start = keyword(get(sec.c_str(), "start"), kStarts, "start", "[" + sec + "] start", warnings) - 1;
         r.wear = keyword(get(sec.c_str(), "tire_wear"), kWears, "tire wear", "[" + sec + "] tire_wear", warnings) - 1;
@@ -433,7 +433,7 @@ std::string format_mod_event(const ModEventDef& d) {
         if (r.catch_up >= 0) ini.set(sec, "catch_up", kCatchUps[std::clamp(r.catch_up, -1, 1) + 1]);
         if (r.grid > 0) ini.set(sec, "grid", kGrids[std::clamp(r.grid, 0, 1)]);
         if (r.place > 0) ini.set(sec, "place", std::to_string(r.place));
-        if (r.cars > 0) ini.set(sec, "cars", std::to_string(r.cars));
+        if (r.cars >= 0) ini.set(sec, "cars", std::to_string(r.cars));
         if (!r.opponents.empty() && !d.championship) ini.set(sec, "opponents", format_lineup(r.opponents));
     }
     for (const ModEventTune& t : d.tunes) {
@@ -536,7 +536,7 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
         const std::string& course = ev.def.races[k].course;
         if (std::none_of(db.courses().begin(), db.courses().end(), [&](const Course& c) { return c.label == course; }))
             return fail("race " + std::to_string(k + 1) + ": no course '" + course + "' on this disc");
-        if (ev.lineup(k).empty()) return fail("race " + std::to_string(k + 1) + ": no opponents");
+        if (ev.def.races[k].cars != 0 && ev.lineup(k).empty()) return fail("race " + std::to_string(k + 1) + ": no opponents");
     }
 
     // The regulation: the cars it names (those this disc has).
@@ -608,9 +608,9 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
         put8(b, kLicense, u8(std::clamp(ev.def.license, 0, 6)));
         // The cars it draws: the player and as many opponents as it asks for (cars =, up to 31), more than the pool
         // holds too (GT3's draw repeats cars once every entry is taken: a one-make race from a pool of one); when it
-        // does not say, as many as the pool has, at most five (as GT3's races).
-        const int n = r.cars > 0 ? r.cars : std::min<int>(int(lineup.size()), ModEventDef::kDefaultOpponents);
-        put8(b, kCars, u8(std::clamp(n, 1, ModEventDef::kMaxOpponents) + 1));
+        // does not say, as many as the pool has, at most five (as GT3's races); none, the player alone.
+        const int n = r.cars >= 0 ? r.cars : std::min<int>(int(lineup.size()), ModEventDef::kDefaultOpponents);
+        put8(b, kCars, u8(std::clamp(n, 0, ModEventDef::kMaxOpponents) + 1));
         // Dirt tires: on a dirt course (as the disc's rally races), or for `tires = dirt`.
         put8(b, kSpecial, course->surface == kSurfaceDirt || ev.def.limits.tires == kModEventTireDirt ? kDirtTires : 0);
         for (size_t p = 0; p < 6; ++p) put16(b, kPrize + 2 * p, hundreds(ev.def.prizes[p]));

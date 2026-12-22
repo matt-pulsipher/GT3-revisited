@@ -30,6 +30,8 @@
 	<true/>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>GT3 Revisited finds and joins online battles on your local network.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

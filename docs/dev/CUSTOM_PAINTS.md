@@ -106,6 +106,21 @@ database for them when an enabled mod has cars (5 ms on the US disc).
 The app's **New livery** (Mods screen, `app/screen_new_livery.cpp`) writes the template into the
 mod `my_liveries`. Online: `game/livery_package.h`, docs/dev/ONLINE.md "Liveries".
 
+### A game's own paint lists (`load_custom_paints(vfs, paints_of)`)
+
+A game without carcolor.db loads the same definitions with `paints_of`: for each model a
+definition names that has no list yet, the game gives its paints' colours (bytes R, G, B in paint
+order), and `CarColors::add_model` lists them with ids of their own (`kListedPaint | n`). A
+model name is up to 40 characters (`[a-z0-9_]`), so a game's car names fit. A game that draws no
+computed colours passes `computed` false: a colour alone is refused, and a livery's colour only
+picks its paint (the nearest to it when the livery names none). GT4 Revisited names its cars by
+their labels and draws liveries only.
+
+Such a game's liveries travel online in the same packages (`game/livery_package.h`): it gives
+`build_livery_package` and `validate_livery_package` its cars' textures (`LiveryTexturesOf`: the
+textures a livery for a model can cover in a paint, by key; none when the car or the paint is not
+there) in place of this disc's `race::livery_textures`, and the checks are the same.
+
 ## Paint indices
 
 Paint index disc count + k of a model (a mod car's own paints + k) is its custom colour k (`race::CustomPaints`): installed

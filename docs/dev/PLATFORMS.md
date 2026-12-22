@@ -165,7 +165,9 @@ remove, rename, copy, exists, modification time) take those paths on Android and
 among its folder's children (exact name first, else ignoring case) and remembers the ids folder
 by folder (a listing replaces only its own folder's), checked before each use because a sync app
 changes the folder too. A whole folder tree (a PCSX2 texture pack's pictures) is listed in one
-call, `docWalk`: one provider query per folder, with no check per folder. SDL then reads and writes the
+call, `docWalk`: one provider query per folder, with no check per folder, made without holding
+`DocumentTree` (a registered texture pack is listed again on a thread of its own,
+`vfs/pcsx2_relister.h`, while the game reads other files). SDL then reads and writes the
 document's own `content://` URI. Writing a save keeps the write-then-rename of other platforms:
 the `.tmp` file is written, the old file deleted and the `.tmp` renamed (`renameDocument` does not
 replace); a provider that renames nothing gets a copy and a delete. Every file is created as
@@ -346,9 +348,26 @@ cmake -S . -B build -DGT3R_SOURCE_REPOSITORY=https://github.com/owner/repository
       -DGT3R_SOURCE_REVISION=<commit> -DGT3R_SOURCE_BRANCH=<branch> -DGT3R_SOURCE_TAG=<tag>
 ```
 
+### Verifying attribution
+
+Include `base/build_info.h` and read `const auto& b = gt3r::build_info()`. The application record is
+`b.attribution` with `b.source`. When `b.has_engine` is true, use `b.engine_attribution` with `b.engine` for the
+separate engine. A standalone GT3 Revisited build uses the application record.
+
+- `SourceInfo::upstream` and `copyright` identify the original repository and notice. `made_by()` gives the author
+  credit. `repository` identifies the distribution's source checkout when known.
+- `Attribution::project` is the stable project identifier (GT3R for this engine). Schema 1 sets
+  `preserve_authorship` to true. This project policy keeps original credits when a distribution changes its branding.
+- `b.attribution.verifies(b.source)` checks the schema, policy and SHA-256 digest of the original identity.
+  The check is independent of release name, version, Git remote and revision. For an independent comparison, check
+  `digest` against the value from a trusted build of the same project with the same notice and schema.
+  A matching digest alone cannot authenticate the publisher or the rest of the executable.
+
 ## CI
 
-`.github/workflows/build.yml`:
+`.github/workflows/build.yml`. In a public repository every job runs on GitHub's runners; in a private one the
+checks below run on the project's own runners, a fresh VM or container per job (`gt3r-linux` and `gt3r-android` on
+x86_64 Linux, `gt3r-macos` for macOS and iOS, `gt3r-windows`), and the release and nightly jobs don't run.
 
 - **changes**: on a pull request, whether it changes anything but documentation (Markdown files, `docs/`); one that
   doesn't runs none of the jobs below.
@@ -357,7 +376,7 @@ cmake -S . -B build -DGT3R_SOURCE_REPOSITORY=https://github.com/owner/repository
   skip).
 - **android**: JDK 21, installs NDK 27.0.12077973 + CMake 3.22.1 with
   sdkmanager, fetches SDL, `assembleDebug` (a pull request's: `-Pabis=arm64-v8a`), uploads the APK.
-- **ios** (macos-15, or the self-hosted Xcode image on trusted runs): configures with Ninja and builds the app for
+- **ios** (macos-15; in a private repository, the self-hosted Xcode image): configures with Ninja and builds the app for
   devices, unsigned (no artifact: an unsigned app installs nowhere); master's push runs also configure and build it with
   the Xcode generator.
 

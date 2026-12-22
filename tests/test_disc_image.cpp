@@ -33,9 +33,14 @@ TEST(disc_image_incomplete) {
     const Iso9660 iso(*f);
     CHECK(iso.volume_bytes() == u64(sectors) * 2048);
     CHECK(incomplete_image(f->size(), iso.volume_bytes()) ==
-          "This disc image is incomplete (0.00 of 3.67 GB). Make the image again from your disc.");
+          "The disc image is incomplete (0.00 GB of 3.67 GB). Create a new image from your disc.");
     CHECK(incomplete_image(2470000000ull, iso.volume_bytes()) ==
-          "This disc image is incomplete (2.47 of 3.67 GB). Make the image again from your disc.");
+          "The disc image is incomplete (2.47 GB of 3.67 GB). Create a new image from your disc.");
+    CHECK(incomplete_image(iso.volume_bytes() - 2048, iso.volume_bytes()) ==
+          "The disc image is missing 2048 bytes at the end. Create a new image from your disc.");
+    CHECK(incomplete_image(iso.volume_bytes() - 1, iso.volume_bytes()) ==
+          "The disc image is missing 1 byte at the end. Create a new image from your disc.");
+    CHECK(incomplete_image(iso.volume_bytes() + 2048, iso.volume_bytes()).empty());
     CHECK(incomplete_image(iso.volume_bytes(), iso.volume_bytes()).empty() && incomplete_image(f->size(), 0).empty());
     f.reset();
     std::filesystem::remove(path);

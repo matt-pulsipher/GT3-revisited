@@ -722,6 +722,7 @@ const char* aspiration_rule_name(int aspiration) {
 std::string car_rules_summary(const CarRules& r) {
     std::string out;
     auto add = [&](const std::string& s) { out += (out.empty() ? "" : ", ") + s; };
+    if (r.favorites_only) add("favorites");
     if (r.car_class) add(arcade_class_name(r.car_class));
     if (r.category) add(r.category == 1 ? "production" : "race and rally");
     if (r.drive) add(drive_rule_name(r.drive));

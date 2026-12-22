@@ -77,6 +77,15 @@ if(TARGET gt3tool)
   set(_tools gt3tool)
 endif()
 
+# The shader mods' compilers (cmake/Dependencies.cmake, GT3R_SHADER_MODS): their own license files, from the fetched
+# sources, beside the notices.
+function(gt3r_install_shader_compiler_licenses dest)
+  if(TARGET gt3r_shader_mods)
+    install(FILES ${glslang_SOURCE_DIR}/LICENSE.txt DESTINATION ${dest} RENAME LICENSE-glslang.txt)
+    install(FILES ${spirv_cross_SOURCE_DIR}/LICENSE DESTINATION ${dest} RENAME LICENSE-SPIRV-Cross.txt)
+  endif()
+endfunction()
+
 if(APPLE)
   install(TARGETS gt3r BUNDLE DESTINATION .)
   if(_tools)
@@ -86,6 +95,7 @@ if(APPLE)
           ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.md DESTINATION .)
   install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/barlow/OFL.txt DESTINATION . RENAME Barlow-OFL.txt)
   install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/promptfont/OFL.txt DESTINATION . RENAME PromptFont-OFL.txt)
+  gt3r_install_shader_compiler_licenses(.)
   # Seal the finished bundle with an ad-hoc signature (no Apple account needed). The
   # linker signs only the executable; without sealing the bundle's resources the
   # signature is invalid and macOS calls a downloaded copy "damaged" instead of
@@ -109,6 +119,7 @@ elseif(WIN32)
           ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.md DESTINATION .)
   install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/barlow/OFL.txt DESTINATION . RENAME Barlow-OFL.txt)
   install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/promptfont/OFL.txt DESTINATION . RENAME PromptFont-OFL.txt)
+  gt3r_install_shader_compiler_licenses(.)
 else()
   include(GNUInstallDirs)
   install(TARGETS gt3r ${_tools} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -125,4 +136,5 @@ else()
           RENAME Barlow-OFL.txt)
   install(FILES ${CMAKE_SOURCE_DIR}/third_party/fonts/promptfont/OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/gt3r
           RENAME PromptFont-OFL.txt)
+  gt3r_install_shader_compiler_licenses(${CMAKE_INSTALL_DATADIR}/doc/gt3r)
 endif()

@@ -994,10 +994,10 @@ private:
         // As many as the grid holds, more than the pool has too (its cars come up more than once).
         const int most = std::min(data::ModEventDef::kMaxOpponents, grid_limit(app, r.course));
         const int n = racing_you(r, most);
-        rows.push_back(value_row("Racing you", std::to_string(n) + (n == 1 ? " car" : " cars"),
-                                 "How many cars it draws; fewer cars to draw from come up more than once (" +
+        rows.push_back(value_row("Racing you", n == 0 ? std::string("None") : std::to_string(n) + (n == 1 ? " car" : " cars"),
+                                 "How many cars it draws (none: you race alone); fewer cars to draw from come up more than once (" +
                                      course_name(r.course) + "'s grid has room for " + std::to_string(grid_limit(app, r.course)) + ")",
-                                 [this, &r, n, most](int h) { r.cars = std::clamp(n + (h < 0 ? -1 : 1), 1, std::max(most, 1)), dirty_ = true; },
+                                 [this, &r, n, most](int h) { r.cars = std::clamp(n + (h < 0 ? -1 : 1), 0, std::max(most, 1)), dirty_ = true; },
                                  x, y, w));
         static const char* const kStarts[] = {"Standing", "Rolling"};
         const bool league_rolling = league_rule(0x1F3) == 3;
@@ -1016,27 +1016,33 @@ private:
         rows.push_back(value_row("Catch-up", r.catch_up < 0 ? std::string(kCatchUps[league_band]) + " (league's)" : kCatchUps[r.catch_up],
                                  "Catch-up: cars far ahead of you slow down, cars far behind you speed up",
                                  [this, &r](int h) { r.catch_up = (r.catch_up + 1 + (h < 0 ? -1 : 1) + 3) % 3 - 1, dirty_ = true; }, x, y, w));
-        // The grid (ours, not GT3's: see data::ModEventRace::grid) and the player's place on it.
-        rows.push_back(value_row("Grid", r.grid == 1 ? "As listed" : "By power (GT3's)",
-                                 ed_.championship ? "By power: lightest per power on pole, as GT3. As listed: the opponents in the order the first round lined them up"
-                                                  : "By power: drawn from its cars, lightest per power on pole, as GT3. As listed: its cars in their list's order from pole",
-                                 [this, &r](int) { r.grid = r.grid == 1 ? 0 : 1, dirty_ = true; }, x, y, w));
-        const int places = n + 1, place = r.place > 0 && r.place < places ? r.place : 0;
-        rows.push_back(value_row("Your place", place == 0 ? "Last (GT3's)" : ordinal(place) + (place == 1 ? " (pole)" : ""),
-                                 "Where you start: behind the opponents, as GT3, or any place on the grid",
-                                 [this, &r, place, places](int h) { r.place = (place + (h < 0 ? -1 : 1) + places) % places, dirty_ = true; },
-                                 x, y, w));
+        // The grid (ours, not GT3's: see data::ModEventRace::grid) and the player's place on it, when others race.
+        if (n > 0) {
+            rows.push_back(value_row("Grid", r.grid == 1 ? "As listed" : "By power (GT3's)",
+                                     ed_.championship ? "By power: lightest per power on pole, as GT3. As listed: the opponents in the order the first round lined them up"
+                                                      : "By power: drawn from its cars, lightest per power on pole, as GT3. As listed: its cars in their list's order from pole",
+                                     [this, &r](int) { r.grid = r.grid == 1 ? 0 : 1, dirty_ = true; }, x, y, w));
+            const int places = n + 1, place = r.place > 0 && r.place < places ? r.place : 0;
+            rows.push_back(value_row("Your place", place == 0 ? "Last (GT3's)" : ordinal(place) + (place == 1 ? " (pole)" : ""),
+                                     "Where you start: behind the opponents, as GT3, or any place on the grid",
+                                     [this, &r, place, places](int h) { r.place = (place + (h < 0 ? -1 : 1) + places) % places, dirty_ = true; },
+                                     x, y, w));
+        }
         rows.push_back(button(armed_ ? "Press again" : "Remove race", {kLeftX, kButtonY, 120, kButtonH}, [this, &app] { remove_race(app); },
                               false, "Takes the race out of the event (press twice)"));
         editing_buttons(rows);
         return rows;
     }
 
-    // How many opponents a race draws: its own count, else as many as its pool has, at most five (the loader's
-    // default); at most `most`.
+    // How many opponents a race draws: its own count (0: none), else as many as its pool has, at most five (the
+    // loader's default); at most `most`.
     int racing_you(const data::ModEventRace& r, int most) const {
-        const int n = r.cars > 0 ? r.cars : std::min(int(race_pool(r).size()), data::ModEventDef::kDefaultOpponents);
-        return std::clamp(n, 1, std::max(most, 1));
+        const int n = r.cars >= 0 ? r.cars : std::min(int(race_pool(r).size()), data::ModEventDef::kDefaultOpponents);
+        return std::clamp(n, 0, std::max(most, 1));
+    }
+    // Whether a race draws opponents from an empty pool (a race with none needs no cars).
+    bool lacks_opponents() const {
+        return std::any_of(ed_.races.begin(), ed_.races.end(), [this](const data::ModEventRace& r) { return r.cars != 0 && race_pool(r).empty(); });
     }
 
     // The pool a race draws from: its own cars, else the event's.
@@ -1717,7 +1723,7 @@ private:
     // --- saving ---------------------------------------------------------------------------------
 
     bool check(App&) {
-        if (ed_.field.empty()) return note("Choose its opponents first"), false;
+        if (lacks_opponents()) return note("Choose its opponents first"), false;
         return true;
     }
 
@@ -2007,7 +2013,7 @@ private:
                 ui.text(tx, y, l, colors::kDim), y += 11;
             if (!ed_.prize_cars.empty())
                 for (const std::string& l : Ui::wrap(prize_line(ed_), tw)) ui.text(tx, y, l, colors::kDim), y += 11;
-            if (ed_.field.empty()) ui.text(tx, pic.y + pic.h - 10, "No opponents yet", colors::kBad);
+            if (lacks_opponents()) ui.text(tx, pic.y + pic.h - 10, "No opponents yet", colors::kBad);
             return;
         }
         if (page_ == Page::Race) {

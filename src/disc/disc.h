@@ -39,8 +39,7 @@ std::string disc_key(const DiscInfo& info);
 // A serial the way PCSX2 names its folders: "PBPX_955.03" -> "PBPX-95503".
 std::string short_serial(std::string_view serial);
 
-// The player's message for an image shorter than its volume says (a dump that stopped early), none when it is whole:
-// "This disc image is incomplete (2.47 of 3.67 GB). Make the image again from your disc."
+// Warn if the image ends before the declared volume size. This only checks the length.
 std::string incomplete_image(u64 file_bytes, u64 volume_bytes);
 
 // A user-supplied Gran Turismo 3 disc image. Owns the open file and the

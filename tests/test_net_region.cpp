@@ -290,6 +290,10 @@ TEST(net_car_tire_rules) {
     f.settings_changed = false, f.tuned = true;
     CHECK(!game::car_meets_rules(c, f, r, &why) && why == "tuned garage cars are not allowed (stock cars only)");
     CHECK(std::string(game::tire_type_name(0)) == "Stock tires" && std::string(game::tire_type_name(11)) == "Arcade Drift tires");
+    // The favorites rule is each player's own lobby's to check: not the shared test's.
+    r = {};
+    r.favorites_only = true;
+    CHECK(!r.any() && game::car_meets_rules(c, f, r, &why) && game::car_rules_summary(r) == "favorites");
 }
 
 TEST(net_car_params_digest) {

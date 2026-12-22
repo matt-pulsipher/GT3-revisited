@@ -30,6 +30,18 @@ struct SourceInfo {
     std::string revision_text() const;
 };
 
+// Attribution for one SourceInfo. Distribution name, repository and revision may change independently.
+struct Attribution {
+    unsigned schema = 0;
+    std::string project;
+    bool preserve_authorship = false;
+    std::string digest;
+
+    // Checks consistency with the original notice and upstream. For authenticity, also compare
+    // digest against a value from a trusted build of this project.
+    bool verifies(const SourceInfo& source) const;
+};
+
 struct BuildInfo {
     std::string also; // other copyright lines in LICENSE, each after a '\n'
     SourceInfo source;
@@ -45,6 +57,8 @@ struct BuildInfo {
     // All of the above but the build's, as one string in the program file: `strings gt3r | grep build-info`.
     // Each build checks that its program has it (gt3r_check_build_info, cmake/BuildInfo.cmake).
     const char* embedded = "";
+    Attribution attribution;
+    Attribution engine_attribution; // when has_engine
 };
 
 const BuildInfo& build_info(); // generated

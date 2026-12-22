@@ -16,7 +16,7 @@
 
 namespace gt3r::net {
 
-constexpr u16 kProtocolVersion = 6; // 4: races on the exact core (exact car states, pad frames); 5: CPU cars; 6: 32-car fields
+constexpr u16 kProtocolVersion = 7; // 4: races on the exact core (exact car states, pad frames); 5: CPU cars; 6: 32-car fields; 7: every float of the motion bit for bit
 constexpr int kMaxPlayers = 16; // players in a lobby (the original's i.LINK battle: 6)
 constexpr int kMaxRaceCars = 32; // a race's cars, the players' and the CPU cars (sim::exact::kMaxCars)
 // The host's CPU cars on the grid's empty places (docs/dev/ONLINE.md "CPU cars"): ids of their own, never a player's. The
@@ -25,9 +25,10 @@ constexpr u8 kCpuId = 0x80;  // CPU car k is kCpuId + k
 constexpr int kMaxCpuCars = kMaxRaceCars - 1; // (the host alone and a full field)
 constexpr bool is_cpu_id(u8 id) { return id >= kCpuId && id < kCpuId + kMaxCpuCars; }
 constexpr size_t kMaxDatagram = 1200;
-// What a game supports beyond its protocol (Hello's last byte; older games send none): races with tyre wear.
-constexpr u8 kCapTireWear = 1;
-constexpr u8 kCaps = kCapTireWear;
+// What a game supports beyond its protocol (Hello's last byte; older games send none): races with tyre wear, the favorite
+// cars rule.
+constexpr u8 kCapTireWear = 1, kCapFavorites = 2;
+constexpr u8 kCaps = kCapTireWear | kCapFavorites;
 
 enum class Msg : u8 {
     Hello = 1,    // C->H  u16 version, str name, str car, u8 paint, str build, u8 n, {str endpoint}, u8 caps,
@@ -42,7 +43,7 @@ enum class Msg : u8 {
     Car = 6,      // C->H  str car, u8 paint, u8 ready
     Load = 7,     // H->*  str course, u8 laps, u8 n, {u8 id} grid order (pole first; CPU cars' ids too)
     Loaded = 8,   // C->H  (the race scene is ready)
-    Go = 9,       // H->*  u32 delay ms (start the countdown that long after the host sent it)
+    Go = 9,       // H->*  f64 countdown start in milliseconds on the host clock
     State = 10,   // *     CarSnapshot (unreliable; the host relays clients' states and sends its CPU cars')
     Finish = 11,  // *     u8 id, f64 race time, f64 best lap (reliable; relayed; the host's for its CPU cars)
     Ping = 12,    // *     f64 sender time (unreliable)
@@ -116,7 +117,7 @@ constexpr int kInputHistory = 3; // frames of the last steps in every state (a l
 
 // What a car's record holds of its motion, as its owner's machine sends it after each step (docs/dev/ONLINE.md "State"):
 // the receiver poses the car in its own race and syncs its prediction from it (race::sync_motion). The physics frame of
-// sim::exact (Z up); `pos` .. `axle_speed` are the record's single floats bit for bit, the rest in fixed units.
+// sim::exact (Z up); its single floats bit for bit.
 struct CarMotion {
     std::array<u32, 3> pos{}, vel{};      // F +0x00 CoG, F +0x44C velocity
     u32 heading = 0, pitch = 0, roll = 0; // F +0x470 / +0x468 / +0x46C
@@ -124,9 +125,9 @@ struct CarMotion {
     u32 omega = 0;                        // F +0x448 engine speed (rad/s)
     u32 steer_cmd = 0;                    // F +0x41C the steering command (rad)
     std::array<u32, 2> axle_speed{};      // F +0x458 (rad/s)
-    s16 pitch_rate = 0, roll_rate = 0;    // F +0x480 / +0x484, 1/1024 rad/s
-    std::array<s16, 4> rim_speed{};       // wheel +0x20, 1/128 m/s
-    std::array<s16, 4> susp{};            // wheel +0x18 the suspension coordinate, 1/65536 m
+    u32 pitch_rate = 0, roll_rate = 0;    // F +0x480 / +0x484 (rad/s)
+    std::array<u32, 4> rim_speed{};       // wheel +0x20 (m/s)
+    std::array<u32, 4> susp{};            // wheel +0x18 the suspension coordinate (m)
     u8 gear = 0, clutch = 0;              // F +0x436 / +0x437
     bool operator==(const CarMotion&) const = default;
 };
@@ -142,7 +143,7 @@ struct CarEntry {
     bool operator==(const CarEntry&) const = default;
 };
 
-// One car's state at the end of a step, as its owner ran it on the exact core: 90 to 125 bytes on the wire. What the
+// One car's state at the end of a step, as its owner ran it on the exact core: 110 to 145 bytes on the wire. What the
 // receiver needs besides (the course-frame position and velocity the checks read) it derives (race::complete_snapshot).
 struct CarSnapshot {
     u8 player = 0;
@@ -175,5 +176,8 @@ const char* flag_text(FlagKind k);
 
 void write_snapshot(Writer& w, const CarSnapshot& s);
 bool read_snapshot(Reader& r, CarSnapshot& s);
+// Another machine's motion as a car takes it: its pitch and roll rates within 32 rad/s, its rim speeds within 256 m/s and
+// its suspension within 0.5 m either way (no car comes near them; a forged value past them would run a step without end).
+CarMotion bounded(const CarMotion& m);
 
 } // namespace gt3r::net

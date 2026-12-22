@@ -476,6 +476,7 @@ bool GpuModel::update_geometry(const std::vector<scene::Mesh>& meshes) {
     scratch_indices_.clear();
     meshes_.clear();
     index_baked_ = false;
+    index16_ = false; // (these buffers hold u32 indices, whatever the model was built with)
     assemble(meshes, textures().size(), false, scratch_verts_, scratch_indices_, meshes_);
     index_nodes();
     vertex_count_ = scratch_verts_.size();
@@ -500,6 +501,7 @@ bool GpuModel::update_geometry_raw(const std::vector<scene::Vertex>& verts, cons
                                    std::vector<MeshInfo>&& meshes) {
     meshes_ = std::move(meshes);
     index_baked_ = false;
+    index16_ = false; // (u32 indices, as update_geometry)
     index_nodes();
     vertex_count_ = verts.size();
     const u32 vsize = u32(verts.size() * sizeof(scene::Vertex));

@@ -96,11 +96,13 @@ TEST(build_info_heads_the_log) {
     CHECK(std::count(s.begin(), s.end(), '\n') <= 20);
     const BuildInfo& b = build_info();
     CHECK(!b.platform.empty() && !b.compiler.empty() && b.built.size() == 23);
+    CHECK(b.attribution.project == "GT3R" && b.attribution.verifies(b.source));
     CHECK(!b.has_engine); // (the engine's own game)
     CHECK(&b == &build_info());
     const std::string embedded = b.embedded;
     CHECK(embedded.rfind("build-info|app-notice=" + b.source.copyright + "|app-upstream=" + b.source.upstream + "|engine-notice=" +
-                             b.source.copyright + "|engine-upstream=" + b.source.upstream + "|app=" + b.source.repository + "|app-revision=" + b.source.revision + "|", 0) == 0);
+                             b.source.copyright + "|engine-upstream=" + b.source.upstream + "|app-attribution=1:GT3R:preserve-authorship:" +
+                             b.attribution.digest + "|app=" + b.source.repository + "|app-revision=" + b.source.revision + "|", 0) == 0);
 }
 
 TEST(build_info_credit) {

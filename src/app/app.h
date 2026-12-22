@@ -2,6 +2,7 @@
 
 #include "app/benchmark.h"
 #include "app/screen_touch_overlay.h"
+#include "app/shader_wait.h"
 #include "app/ui.h"
 #include "audio/audio_engine.h"
 #include "base/config.h"
@@ -22,6 +23,7 @@
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
 #include "render/video_settings.h"
+#include "vfs/pcsx2_relister.h"
 #include "vfs/vfs.h"
 #include "xr/xr_session.h"
 
@@ -327,6 +329,8 @@ public:
     // or turns a mod on or off and keeps that in the config; the game's next start (title menu,
     // GT Mode, arcade) has the mods as they are now.
     void rescan_mods();
+    // The active mods' shader passes to the 3D renderer (render/mod_shaders.h), after the mods change.
+    void apply_mod_shaders();
     void set_mod_enabled(const std::string& id, bool enabled);
     // Set by the async file dialog callback; consumed on the main thread.
     void set_dialog_result(std::string path);
@@ -420,8 +424,11 @@ private:
     std::string data_dir_;
     std::string config_path_;
     MenuInput menu_;
+    ShaderWait shader_wait_;                     // holds the game as it opens until its 3D pipelines are built
+    void screen_event(const SDL_Event& e);       // to the screen on top, or the page that holds it (UI units)
     TouchOverlay touch_;
     race::MusicLibrary music_;
+    Pcsx2Relister pcsx2_relister_; // (registered PCSX2 packs listed again after a scan of the mods)
     bool music_access_ = true;
     // The disc's race songs (with mods) to the library, to measure their loudness.
     void measure_disc_music();
