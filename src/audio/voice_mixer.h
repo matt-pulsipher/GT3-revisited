@@ -212,9 +212,14 @@ private:
     void apply(const Change& c);
     void render_block(s16* out, size_t frames);
     void render(s16* out, size_t frames, const BlockParams& p);
-    static s32 next_sample(Voice& v);
+    static bool next_frame(Voice& v);
     static void step_envelope(Voice& v);
     static bool env_tick(Voice& v, int rate, int rate_mask, bool exponential, bool decrease);
+    static size_t run_envelope(Voice& v, s32* env, size_t frames);
+    static size_t pull_samples(Voice& v, s16* dst, size_t want);
+    // Renders up to kChunk frames of one voice into the bus sums; false once the voice stops.
+    bool render_voice(Voice& v, size_t frames, const BlockParams& p, s32* const sum[4]);
+    static constexpr size_t kChunk = 1024; // frames a voice renders at a time (render_voice)
 
     mutable std::mutex mutex_;
     std::array<Voice, kAllVoices> voices_;
@@ -223,6 +228,8 @@ private:
     int sounding_count_ = 0;
     bool rendering_ = false;             // a block renders: block_ and reverb_ are the mixing thread's
     std::vector<Change> changes_;        // made while it renders, replayed after it
+    std::vector<s32> sums_;              // the block's bus sums (VoiceMixer::render; the mixing thread's)
+    std::vector<s32> scratch_;           // render_voice's work area (the mixing thread's)
     std::mutex mix_mutex_;               // one mix() at a time
     u64 clock_ = 0;
     float master_ = kOutputTrim;
