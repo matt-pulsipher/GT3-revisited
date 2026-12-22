@@ -60,6 +60,11 @@ public:
     struct Geometry {
         std::vector<scene::Vertex> vertices;
         std::vector<u32> indices;
+        // The vertices' positions in three runs (every x, then every y, then every z): all that
+        // the guard band's clipping reads of them (View3D::upload_clipped), a third of the bytes.
+        // Made by GpuModel with every change of `vertices` (fill_positions).
+        std::vector<float> positions;
+        void fill_positions();
     };
     const Geometry* geometry() const { return keep_ ? &geometry_ : nullptr; }
     void keep_geometry() { keep_ = true; }

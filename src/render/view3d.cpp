@@ -234,20 +234,69 @@ bool reaches_past_far(const DrawItem& item, const DrawOptions& opt, const Mat4& 
     return past;
 }
 
+// inside_guard_band's planes, made once for one view and pair of planes (upload_clipped tests many
+// spheres against them): the same values, the same test.
+struct GuardBand {
+    float p[6][4];
+    float l[6];
+    int n = 0;
+    GuardBand(const Mat4& vp, float near_w, float far_w) {
+        // The planes w - near, 2 w - x, 2 w + x, 2 w - y, 2 w + y, far - w (positive inside).
+        const float kw[6] = {1, 2, 2, 2, 2, -1}, kx[6] = {0, -1, 1, 0, 0, 0}, ky[6] = {0, 0, 0, -1, 1, 0};
+        n = far_w > 0 ? 6 : 5;
+        for (int k = 0; k < n; ++k) {
+            float* q = p[k];
+            for (int i = 0; i < 4; ++i) q[i] = kw[k] * vp.at(3, i) + kx[k] * vp.at(0, i) + ky[k] * vp.at(1, i);
+            if (k == 0) q[3] -= near_w;
+            if (k == 5) q[3] += far_w;
+            l[k] = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+        }
+    }
+    bool inside(const Vec3& c, float r) const {
+        for (int k = 0; k < n; ++k) {
+            const float* q = p[k];
+            if (q[0] * c.x + q[1] * c.y + q[2] * c.z + q[3] < r * l[k]) return false;
+        }
+        return true;
+    }
+};
 // Whether a sphere is past the near plane, before the far plane (far_w > 0) and inside the guard
 // band (|x|, |y| <= 2 w) of `vp`: none of its triangles is clipped.
 bool inside_guard_band(const Mat4& vp, const Vec3& c, float r, float near_w, float far_w) {
-    // The planes w - near, 2 w - x, 2 w + x, 2 w - y, 2 w + y, far - w (positive inside).
-    const float kw[6] = {1, 2, 2, 2, 2, -1}, kx[6] = {0, -1, 1, 0, 0, 0}, ky[6] = {0, 0, 0, -1, 1, 0};
-    for (int k = 0; k < (far_w > 0 ? 6 : 5); ++k) {
-        float p[4];
-        for (int i = 0; i < 4; ++i) p[i] = kw[k] * vp.at(3, i) + kx[k] * vp.at(0, i) + ky[k] * vp.at(1, i);
-        if (k == 0) p[3] -= near_w;
-        if (k == 5) p[3] += far_w;
-        const float l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
-        if (p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] < r * l) return false;
+    return GuardBand(vp, near_w, far_w).inside(c, r);
+}
+
+// upload_clipped's vertices in clip space (x, y, w) and GT3's VU flags for them: 0x40 outside the
+// guard band (with a margin), then bits 0-5 the planes the vertex is beyond (+x, -x, +y, -y, far,
+// near); 0 inside. Over vertices [lo, end) of positions in runs (px, py, pz), written in runs too,
+// without branches so the compiler makes it a vector loop. Each vertex's arithmetic is the same
+// expression as ever (the same rounding, and the same FMA contraction where the compiler makes one).
+struct ClipXform {
+    float m00, m01, m02, m03, m10, m11, m12, m13, m30, m31, m32, m33;
+    float near_w, far_w, near_guard, far_guard;
+};
+void clip_transform(const ClipXform& x, const float* __restrict px, const float* __restrict py,
+                    const float* __restrict pz, float* __restrict cxs, float* __restrict cys, float* __restrict cws,
+                    u8* __restrict flags, size_t lo, size_t end) {
+    const float m00 = x.m00, m01 = x.m01, m02 = x.m02, m03 = x.m03;
+    const float m10 = x.m10, m11 = x.m11, m12 = x.m12, m13 = x.m13;
+    const float m30 = x.m30, m31 = x.m31, m32 = x.m32, m33 = x.m33;
+    const float near_w = x.near_w, far_w = x.far_w, near_guard = x.near_guard, far_guard = x.far_guard;
+    const u32 far_on = far_w > 0 ? 1 : 0;
+    for (size_t k = lo; k < end; ++k) {
+        const float q0 = px[k], q1 = py[k], q2 = pz[k];
+        const float cx = m00 * q0 + m01 * q1 + m02 * q2 + m03;
+        const float cy = m10 * q0 + m11 * q1 + m12 * q2 + m13;
+        const float cw = m30 * q0 + m31 * q1 + m32 * q2 + m33;
+        cxs[k] = cx, cys[k] = cy, cws[k] = cw;
+        const float w2 = 2.0f * cw * (1.0f - 1e-4f);
+        const float aw = std::fabs(cw);
+        const u32 out = u32(cw < near_guard) | u32(std::fabs(cx) > w2) | u32(std::fabs(cy) > w2) |
+                        (far_on & u32(cw > far_guard));
+        const u32 bits = u32(cx > aw) | u32(cx < -aw) << 1 | u32(cy > aw) << 2 | u32(cy < -aw) << 3 |
+                         (far_on & u32(cw > far_w)) << 4 | u32(cw < near_w) << 5;
+        flags[k] = u8((0x40 | bits) & (0u - out));
     }
-    return true;
 }
 
 } // namespace
@@ -1376,7 +1425,7 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
     frustum_planes(view_proj, planes);
     auto& corners = clip_corners_;
     auto& tris = clip_tris_;
-    auto& clip = clip_pos_;
+    auto& soa = clip_soa_;
     auto& outside = clip_outside_;
     corners.clear();
     tris.clear();
@@ -1387,12 +1436,13 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
         const float near_w = opt.guard_near / clip_scale(item);
         const float far_w = item_far(item, opt);
         const int lod = item_lod(item, opt);
+        const GuardBand band(view_proj, near_w, far_w);
         const std::vector<GpuModel::MeshInfo>& meshes = model->meshes();
         for_each_mesh(item, [&](size_t mi) {
             const GpuModel::MeshInfo& mesh = meshes[mi];
             if (lod >= 0 && mesh.lod != lod) return;
             const Placed m = place(item, mesh, eye);
-            if (culled(item, m, opt, planes, view) || inside_guard_band(view_proj, m.center, m.radius, near_w, far_w))
+            if (culled(item, m, opt, planes, view) || band.inside(m.center, m.radius))
                 return;
             // The mesh's vertices in clip space, and whether GT3's VU clips them: with a margin, so
             // every vertex model.vert finds outside is (a triangle the static draw leaves out is
@@ -1401,38 +1451,44 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             const size_t end = mi + 1 < meshes.size() ? size_t(meshes[mi + 1].vertex_offset) : g->vertices.size();
             if (end < first || end > g->vertices.size()) return;
             const Mat4 mvp = view_proj * m.world;
-            clip.resize(end - first);
-            outside.assign(end - first, 0xFF); // 0xFF: not transformed yet; else 0x40 outside the guard band, with bits
-                                               // 0-5 the planes the vertex is beyond (+x, -x, +y, -y, far, near)
-            const float m00 = mvp.m[0], m01 = mvp.m[4], m02 = mvp.m[8],  m03 = mvp.m[12];
-            const float m10 = mvp.m[1], m11 = mvp.m[5], m12 = mvp.m[9],  m13 = mvp.m[13];
-            const float m30 = mvp.m[3], m31 = mvp.m[7], m32 = mvp.m[11], m33 = mvp.m[15];
+            const size_t nv = end - first;
+            // The vertices in clip space (x, y, w, in runs), and their positions: the geometry's own
+            // runs (Geometry::positions), else copied here as the vertices are reached.
+            const size_t all = g->vertices.size();
+            const bool runs = g->positions.size() == 3 * all;
+            soa.resize(runs ? 3 * nv : 6 * nv);
+            outside.assign(nv, 0xFF); // 0xFF: not transformed yet; else clip_transform's flags
+            float* const cx = soa.data();
+            float* const cy = cx + nv;
+            float* const cw = cy + nv;
+            float* const own = cw + nv; // (without the geometry's runs)
+            const float* const px = runs ? g->positions.data() + first : own;
+            const float* const py = runs ? px + all : own + nv;
+            const float* const pz = runs ? py + all : own + 2 * nv;
             const float near_guard = near_w * (1.0f + 1e-4f) + 1e-6f;
             const float far_guard = far_w * (1.0f - 1e-4f);
+            const ClipXform xf{mvp.m[0], mvp.m[4], mvp.m[8],  mvp.m[12], // x row
+                               mvp.m[1], mvp.m[5], mvp.m[9],  mvp.m[13], // y row
+                               mvp.m[3], mvp.m[7], mvp.m[11], mvp.m[15], // w row
+                               near_w,   far_w,    near_guard, far_guard};
             const scene::Vertex* vbase = g->vertices.data() + first;
-            auto vertex = [&](u32 k) {
-                if (outside[k] != 0xFF) return;
-                const float* q = vbase[k].pos;
-                ClipPos& c = clip[k];
-                const float cx = m00 * q[0] + m01 * q[1] + m02 * q[2] + m03;
-                const float cy = m10 * q[0] + m11 * q[1] + m12 * q[2] + m13;
-                const float cw = m30 * q[0] + m31 * q[1] + m32 * q[2] + m33;
-                c.x = cx, c.y = cy, c.w = cw;
-                const float w2 = 2.0f * cw * (1.0f - 1e-4f);
-                u8 f = (cw < near_guard || std::fabs(cx) > w2 || std::fabs(cy) > w2 || (far_w > 0 && cw > far_guard))
-                           ? 0x40
-                           : 0;
-                if (f) {
-                    const float aw = std::fabs(cw);
-                    if (cx > aw) f |= 0x01;
-                    if (cx < -aw) f |= 0x02;
-                    if (cy > aw) f |= 0x04;
-                    if (cy < -aw) f |= 0x08;
-                    if (cw < near_w) f |= 0x20;
-                    if (far_w > 0 && cw > far_w) f |= 0x10;
-                }
-                outside[k] = f;
+            // Vertices [lo, end): their positions in runs, then into clip space (doing a vertex
+            // again gives the same result).
+            auto transform = [&](size_t lo, size_t end) {
+                if (!runs)
+                    for (size_t k = lo; k < end; ++k)
+                        own[k] = vbase[k].pos[0], own[nv + k] = vbase[k].pos[1], own[2 * nv + k] = vbase[k].pos[2];
+                clip_transform(xf, px, py, pz, cx, cy, cw, outside.data(), lo, end);
             };
+            auto vertex = [&](u32 k) {
+                if (outside[k] == 0xFF) transform(k, size_t(k) + 1);
+            };
+            // The primitives to walk (those their spheres leave open), each with the run of vertices
+            // its triangles use when that run is about its own size: GT3's packets own their
+            // vertices, so neighbours' runs join and the vertices are transformed a run at a time.
+            auto& walk = clip_walk_;
+            walk.clear();
+            const size_t isz = g->indices.size();
             for (size_t pi = 0; pi < mesh.primitives.size(); ++pi) {
                 const scene::Primitive& p = mesh.primitives[pi];
                 // A primitive wholly inside (none of its triangles clipped) or wholly past the far
@@ -1442,18 +1498,44 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     const Vec3 c = m.world.transform_point(ps.center);
                     const float r = ps.radius * m.scale;
                     if (opt.frustum_cull && sphere_outside_frustum(planes, c, r)) continue;
-                    if (inside_guard_band(view_proj, c, r, near_w, far_w)) continue;
+                    if (band.inside(c, r)) continue;
                     if (far_w > 0 && eye_depth(view, c) - r > far_w) continue;
                 }
+                ClipWalk w{u32(pi), 0, 0};
+                const size_t base = size_t(mesh.index_offset) + p.first_index;
+                const size_t nidx = (base < isz ? std::min<size_t>(p.index_count, isz - base) : 0) / 3 * 3;
+                if (nidx && nv) {
+                    const u32* ix = g->indices.data() + base;
+                    u32 lo = ix[0], hi = ix[0];
+                    for (size_t i = 1; i < nidx; ++i) lo = std::min(lo, ix[i]), hi = std::max(hi, ix[i]);
+                    hi = u32(std::min<size_t>(hi, nv - 1));
+                    if (lo <= hi && size_t(hi - lo) < nidx + 32) w.lo = lo, w.end = hi + 1;
+                }
+                walk.push_back(w);
+            }
+            size_t run_lo = 0, run_end = 0;
+            for (const ClipWalk& w : walk) {
+                if (w.end == 0) continue; // (vertex by vertex, as its triangles reach them)
+                if (run_end && w.lo >= run_lo && w.lo <= run_end + 16) {
+                    run_end = std::max<size_t>(run_end, w.end);
+                    continue;
+                }
+                if (run_end) transform(run_lo, run_end);
+                run_lo = w.lo, run_end = w.end;
+            }
+            if (run_end) transform(run_lo, run_end);
+            for (const ClipWalk& w : walk) {
+                const size_t pi = w.prim;
+                const scene::Primitive& p = mesh.primitives[pi];
                 const u32 tri_first = u32(tris.size());
                 bool had_outside = false;
                 const size_t base = size_t(mesh.index_offset) + p.first_index;
-                const u32 clip_sz = u32(clip.size());
+                const u32 clip_sz = u32(nv);
                 for (u32 t = 0; t + 2 < p.index_count && base + t + 2 < g->indices.size(); t += 3) {
                     const u32* abc = &g->indices[base + t];
                     const u32 a0 = abc[0], a1 = abc[1], a2 = abc[2];
                     if (a0 >= clip_sz || a1 >= clip_sz || a2 >= clip_sz) continue;
-                    vertex(a0), vertex(a1), vertex(a2);
+                    if (!w.end) vertex(a0), vertex(a1), vertex(a2); // (else all done above)
                     const u8 o0 = outside[a0], o1 = outside[a1], o2 = outside[a2];
                     if (((o0 | o1 | o2) & 0x40) == 0) continue; // (all inside the guard band: drawn whole)
                     if ((o0 & o1 & o2 & 0x3F) != 0) {           // (all beyond one plane: not seen)
@@ -1474,7 +1556,8 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     const u32 s[3] = {abc[order[0]], abc[order[1]], abc[order[2]]};
                     const bool even = (abc[0] == s[0] && abc[1] == s[1]) || (abc[0] == s[1] && abc[1] == s[2]) ||
                                       (abc[0] == s[2] && abc[1] == s[0]);
-                    const ClipPos v[3] = {clip[s[0]], clip[s[1]], clip[s[2]]};
+                    const ClipPos v[3] = {{cx[s[0]], cy[s[0]], cw[s[0]]}, {cx[s[1]], cy[s[1]], cw[s[1]]},
+                                          {cx[s[2]], cy[s[2]], cw[s[2]]}};
                     ClipCorner out[kMaxClipCorners];
                     const int n = guard_clip(v, near_w, far_w, out);
                     if (n < 3) continue;
