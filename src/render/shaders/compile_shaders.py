@@ -138,7 +138,11 @@ def metal_bindings(spv: str, stage: str) -> bytes:
     def by_binding(kind, wanted_set):
         return sorted((r for r in refl.get(kind, []) if r["set"] == wanted_set), key=lambda r: r["binding"])
 
-    textures = by_binding("textures", res_set) + by_binding("images", res_set)
+    # SDL_GPU binds read-only storage textures as VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE.
+    # A readonly image still needs a storage image descriptor, even for imageLoad alone.
+    if by_binding("images", res_set):
+        raise SystemExit(f"{spv}: SDL_GPU read-only storage textures need samplerless texture types and texelFetch")
+    textures = by_binding("textures", res_set) + by_binding("separate_images", res_set)
     buffers = by_binding("ubos", ubo_set) + by_binding("ssbos", res_set)
     if rw_set is not None:
         textures += by_binding("images", rw_set)
@@ -147,7 +151,7 @@ def metal_bindings(spv: str, stage: str) -> bytes:
     for slots in (textures, buffers):
         for slot, r in enumerate(slots):
             remap[(r["set"], r["binding"])] = slot
-    every = sum((refl.get(k, []) for k in ("textures", "images", "ubos", "ssbos")), [])
+    every = sum((refl.get(k, []) for k in ("textures", "separate_images", "images", "ubos", "ssbos")), [])
     if len(remap) != len(every):
         raise SystemExit(f"{spv}: resources outside SDL_GPU's descriptor sets for a {stage} shader")
 

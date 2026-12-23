@@ -5,6 +5,7 @@
 #include "base/app_identity.h"
 #include "base/config.h"
 #include "base/log.h"
+#include "render/graphics_pipeline.h"
 #include "render/shaders/generated/present_frag.h"
 #include "render/shaders/generated/present_vert.h"
 
@@ -406,12 +407,7 @@ SDL_GPUGraphicsPipeline* Session::Impl::canvas_pipeline(SDL_GPUTextureFormat tar
             b.dst_color_blendfactor = b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
             b.color_blend_op = b.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
         }
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs;
-        pi.fragment_shader = fs;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        auto pi = render::triangle_pipeline_info(vs, fs);
         pi.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
         pi.target_info.color_target_descriptions = &color;
         pi.target_info.num_color_targets = 1;

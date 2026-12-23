@@ -1,0 +1,91 @@
+// Optional, no disc. Run with GT3R_TEST_GPU=1 (or debug for SDL's GPU checks).
+#include "render/test_models.h"
+#include "render/view3d.h"
+#include "test_framework.h"
+
+#include <algorithm>
+#include <memory>
+#include <vector>
+
+using namespace gt3r;
+using namespace gt3r::render;
+
+TEST(render_gpu_cinema_spray) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.msaa = 1;
+    gpu.vsync = false;
+
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Render test", 320, 180, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx && ctx->cinema_supported());
+    if (!ctx || !ctx->cinema_supported()) return;
+    ctx->prepare_cinema();
+    const Uint64 start = SDL_GetTicks();
+    while (!ctx->cinema_ready() && SDL_GetTicks() - start < 120000) SDL_Delay(5);
+    CHECK(ctx->cinema_ready());
+    if (!ctx->cinema_ready()) return;
+
+    const auto scene = make_test_model(0);
+    GpuModel model(*ctx, scene);
+    CHECK(model.valid());
+    if (!model.valid()) return;
+    OrbitCamera camera;
+    camera.frame(scene.bounds_min, scene.bounds_max);
+    std::vector<DrawItem> items(1);
+    items[0].model = &model;
+    items[0].transform = Mat4::identity();
+
+    // A wheel must actually throw spray to run the grid's compute shaders.
+    CinemaFluidFrame spray;
+    spray.car_count = spray.wheel_count = 1;
+    spray.wheels[0].intensity = 1.0f;
+    spray.wheels[0].spin_speed = 25.0f;
+    spray.sim_dt = 1.0f / 60.0f;
+    spray.has_focus = true;
+    std::vector<CinemaLight> lights(1);
+    lights[0].pos = {0, 1, 0};
+    DrawOptions options;
+    auto& c = options.cinema;
+    c.tier1 = c.tier2 = c.tier3 = c.tier4 = true;
+    c.lights = &lights;
+    // Keep the reference frame and the later frames identical except for the spray.
+    c.auto_exposure = c.motion_blur = false;
+
+    // Same internal size, with both cycled and reused targets. Leave several frames in flight.
+    SDL_Renderer* renderer = ctx->renderer2d();
+    for (float scale : {1.0f, 2.0f}) {
+        ctx->set_render_ceiling(scale);
+        ctx->set_render_scale(scale);
+        View3D view(*ctx);
+        std::vector<u32> dry, wet;
+        int w = 0, h = 0;
+        for (int i = 0; i < 5; ++i) {
+            c.fluid = i == 0 ? nullptr : &spray;
+            SDL_PumpEvents();
+            CHECK(SDL_RenderClear(renderer));
+            view.draw(renderer, {0, 0, 320 / scale, 180 / scale}, camera, items, options);
+            CHECK(SDL_RenderPresent(renderer));
+            ctx->frame_presented();
+            if (i == 0) CHECK(view.read_picture(dry, w, h));
+        }
+        CHECK(view.read_picture(wet, w, h));
+        CHECK(w == 320 && h == 180 && wet.size() == 320 * 180);
+        CHECK(std::any_of(wet.begin(), wet.end(), [&](u32 p) { return p != wet.front(); }));
+        CHECK(dry.size() == wet.size() && dry != wet);
+    }
+    CHECK(SDL_WaitForGPUIdle(ctx->device()));
+}

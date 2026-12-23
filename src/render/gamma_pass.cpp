@@ -2,6 +2,7 @@
 
 #include "base/log.h"
 #include "render/gpu_context.h"
+#include "render/graphics_pipeline.h"
 #include "render/shaders/generated/gamma_frag.h"
 #include "render/shaders/generated/gamma_vert.h"
 
@@ -56,11 +57,7 @@ bool GammaPass::create_shaders() {
     if (!vs_) return false;
     SDL_GPUColorTargetDescription target{};
     target.format = GpuContext::kColorFormat;
-    SDL_GPUGraphicsPipelineCreateInfo pi{};
-    pi.vertex_shader = vs_;
-    pi.fragment_shader = fs_;
-    pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    auto pi = triangle_pipeline_info(vs_, fs_);
     pi.target_info.color_target_descriptions = &target;
     pi.target_info.num_color_targets = 1;
     pipeline_ = SDL_CreateGPUGraphicsPipeline(ctx_.device(), &pi);
