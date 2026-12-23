@@ -96,6 +96,49 @@ public class GT3Activity extends SDLActivity {
         return true;
     }
 
+    /**
+     * Called from native code (src/platform/display_rate.cpp, the thermal governor): the display's refresh rates at its
+     * current size, the fastest first.
+     */
+    public float[] refreshRates() {
+        Display d = getWindowManager().getDefaultDisplay();
+        if (d == null) return null;
+        Display.Mode now = d.getMode();
+        java.util.TreeSet<Float> rates = new java.util.TreeSet<>(java.util.Collections.reverseOrder());
+        for (Display.Mode m : d.getSupportedModes())
+            if (m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight())
+                rates.add(m.getRefreshRate());
+        float[] out = new float[rates.size()];
+        int i = 0;
+        for (Float r : rates) out[i++] = r;
+        return out;
+    }
+
+    /**
+     * Called from native code (src/platform/display_rate.cpp, the thermal governor): asks for the display mode at
+     * {@code hz} at its current size (0: the system's choice), and tells SDL when the rate changes, as preferRefreshRate.
+     */
+    public void preferRefreshRateHz(float hz) {
+        runOnUiThread(() -> {
+            Display d = getWindowManager().getDefaultDisplay();
+            if (d == null || isDestroyed()) return;
+            followRefreshRate();
+            Display.Mode now = d.getMode(), best = null;
+            for (Display.Mode m : d.getSupportedModes()) {
+                if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight()) continue;
+                if (hz > 0 && Math.abs(m.getRefreshRate() - hz) < 1
+                    && (best == null || Math.abs(m.getRefreshRate() - hz) < Math.abs(best.getRefreshRate() - hz)))
+                    best = m;
+            }
+            WindowManager.LayoutParams p = getWindow().getAttributes();
+            p.preferredDisplayModeId = best != null ? best.getModeId() : 0;
+            p.preferredRefreshRate = best != null ? best.getRefreshRate() : 0;
+            getWindow().setAttributes(p);
+            Log.i("GT3R", "Display mode asked: " + (best != null ? best.getRefreshRate() + " Hz" : "the system's choice")
+                  + " (" + d.getRefreshRate() + " Hz now)");
+        });
+    }
+
     private void followRefreshRate() {
         if (refreshListener != null) return;
         refreshListener = new DisplayManager.DisplayListener() {
