@@ -13,6 +13,7 @@
 #include "platform/display_insets.h"
 #include "platform/file_window.h"
 #include "platform/recent_discs.h"
+#include "platform/thermal.h"
 #include "race/cinema_scene.h"
 #include "race/custom_music.h"
 #include "race/interp.h"
@@ -22,6 +23,7 @@
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
+#include "render/thermal_governor.h"
 #include "render/video_settings.h"
 #include "vfs/pcsx2_relister.h"
 #include "vfs/vfs.h"
@@ -132,6 +134,8 @@ public:
     // On Android it also picks the display mode asked for (platform/display_rate.h).
     bool limit_60fps() const;
     void set_limit_60fps(bool on);
+    void set_thermal_control(bool on);
+    void set_vsync(bool on);
     // [video] show_fps = on | off (default off): the frame rate in a corner of the screen, over
     // every screen (App::draw_fps).
     bool show_fps() const { return show_fps_; }
@@ -208,9 +212,9 @@ public:
     // Races: the dynamic scale a race reaches is where the next launch starts ([video]
     // dynamic_start), so a phone that holds full resolution starts there and a slow one does
     // not start too high. Only with 3D resolution on Auto (a manual setting starts at its own
-    // value); cleared when 3D resolution or dynamic resolution change. note_race_scale: every
-    // race frame; remember_race_scale: when a race ends and when the app goes to the background.
-    void note_race_scale();
+    // value); cleared when 3D resolution or dynamic resolution change. note_race_frame: every race frame,
+    // with whether to judge its pace. remember_race_scale: when a race ends and when the app goes to the background.
+    void note_race_frame(bool playing);
     void remember_race_scale();
     // Applies [video] render_scale (after the setting changed).
     void apply_render_scale();
@@ -477,7 +481,7 @@ private:
     bool hold_scale_ = false; // hold_render_scale
     std::string display_logged_; // log_display's last line
     void reset_dynamic_scale();
-    float race_scale_ = 0; // note_race_scale: the dynamic scale in the last race frame (0: none)
+    float race_scale_ = 0; // note_race_frame: the dynamic scale in the last race frame (0: none)
     static double dyn_cycle_s();
     // The main loop rate set by App::apply_frame_limit (0: as fast as vsync allows).
     double frame_limit_rate_ = 0;
@@ -486,6 +490,21 @@ private:
     std::optional<platform::Aspect> aspect_override_; // set_aspect_override
     void apply_frame_limit();
     void follow_refresh_rate();
+    // Android phones and tablets. The player's refresh request stays in effect until a slower step needs another.
+    bool thermal_allowed_ = false;
+    std::optional<render::ThermalGovernor> thermal_;
+    platform::ThermalMonitor thermal_monitor_;
+    bool thermal_race_frame_ = false; // the frame whose wall time arrives at the start of the next iteration
+    float thermal_top_hz_ = 0;
+    std::optional<float> thermal_vote_hz_;
+    void* thermal_surface_ = nullptr;
+    std::atomic<bool> thermal_resumed_{false};
+    double thermal_poll_s_ = 0, thermal_trace_s_ = 0;
+    void start_thermal_control();
+    void reset_thermal_steps(float hz);
+    void thermal_frame(double now_s, double frame_ms);
+    double thermal_limit(float hz);
+    void thermal_vote(std::optional<float> hz);
     // [video] gamma, and its pass while it is not 1 (destroyed before gpu_).
     float gamma_ = 1.0f;
     std::unique_ptr<render::GammaPass> gamma_pass_;

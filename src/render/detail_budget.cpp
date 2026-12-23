@@ -34,10 +34,15 @@ void DetailBudget::reset(float refresh_hz) {
     set_refresh(refresh_hz);
 }
 
-void DetailBudget::set_refresh(float refresh_hz) {
-    if (refresh_hz <= 1) return;
-    refresh_ms_ = 1000.0 / refresh_hz;
+void DetailBudget::set_refresh(float refresh_hz, float cap_fps) {
+    const double previous = target_ms_;
+    if (refresh_hz > 1) refresh_ms_ = 1000.0 / refresh_hz;
     target_ms_ = std::ceil(1000.0 / 60.0 / refresh_ms_ - 0.05) * refresh_ms_;
+    if (cap_fps > 1) target_ms_ = std::max(target_ms_, 1000.0 / cap_fps);
+    if (target_ms_ != previous) { // A partial second at the old cap says nothing about misses at the new one.
+        start_window();
+        late_ms_ = 0, since_miss_ms_ = 1e9, slow_ = 0;
+    }
 }
 
 size_t DetailBudget::room(size_t last_total) {

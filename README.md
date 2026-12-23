@@ -308,6 +308,7 @@ are only there:
 | `[video] gamma` | `0.5`..`2.0` | the whole picture lighter (higher) or darker (lower) in its shadows and middle tones, black and white unchanged; default `1`, GT3's colors (Settings → Display → Gamma, with a row to reset it). Screenshots keep GT3's colors |
 | `[video] vsync` | `1` / `0` | wait for the display refresh |
 | `[video] limit_60fps` | `on` / `off` | on 120 Hz and faster displays, draw about 60 frames a second (every Nth refresh); on by default on Android phones and tablets, where it is also asked for the display's 60 Hz mode (`off`: its fastest) |
+| `[video] thermal` | `auto` / `off` | Settings → Display → Thermal control (Android phones and tablets). Automatic, the default, can lower the frame rate as the device warms up or a race falls behind. It tries faster rates again as the device cools. Your Limit to 60 fps setting stays the same. |
 | `[video] show_fps` | `on` / `off` | the frame rate in a corner of the screen (default off) |
 | `[video] msaa` | `auto` `1` `2` `4` `8` | 3D anti-aliasing (clamped to the GPU); default `auto`: the performance benchmark's choice, else 4, 2 on phones, tablets and the Quest (Android, iOS) |
 | `[video] anisotropy` | `1` `2` `4` `8` `16` | anisotropic texture filtering (`1` = off); default 4 |

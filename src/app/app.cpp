@@ -5,6 +5,7 @@
 #include "app/button_prompts.h"
 #include "app/online_lobby.h"
 #include "app/screen_registry.h"
+#include "app/thermal_pacing.h"
 #include "base/app_identity.h"
 #include "app/presence.h"
 #include "app/updates.h"
@@ -373,8 +374,13 @@ bool App::init(int argc, char** argv) {
     }
     layout_ui(false);
     LOG_INFO("Renderer: %s", SDL_GetRendererName(renderer_));
-    platform::prefer_refresh_rate(limit_60fps());
-    if (limit_60fps()) apply_frame_limit();
+    // The Settings benchmark's copy measures its frames without the player's frame limit.
+    if (!device_test) platform::prefer_refresh_rate(limit_60fps());
+#if defined(SDL_PLATFORM_ANDROID) && !GT3R_XR
+    thermal_allowed_ = thermal_control_allowed(args, [](const char* n) { return SDL_getenv(n); }, device_test);
+    start_thermal_control();
+#endif
+    if (thermal_ || limit_60fps()) apply_frame_limit();
     if (windowless_) apply_pace(args);
     ui_ = std::make_unique<Ui>(renderer_);
 
@@ -706,7 +712,7 @@ void App::set_unpaced(bool on) {
     } else {
         SDL_SetRenderVSync(renderer_, config_.get("video", "vsync").value_or("1") != "0" ? 1 : 0);
         frame_limit_rate_ = -1; // (apply_frame_limit sets the rate again)
-        if (limit_60fps() || frame_cap_ > 0) apply_frame_limit();
+        if (thermal_ || limit_60fps() || frame_cap_ > 0) apply_frame_limit();
         else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
         LOG_INFO("Recording done: vsync and frame limit restored");
     }
@@ -716,7 +722,7 @@ void App::set_frame_cap(double hz) {
     if (hz == frame_cap_) return;
     frame_cap_ = hz;
     frame_limit_rate_ = -1; // (set again)
-    if (hz <= 0 && !limit_60fps()) SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
+    if (hz <= 0 && !thermal_ && !limit_60fps()) SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE), frame_limit_rate_ = 0;
     apply_frame_limit();
 }
 
@@ -726,23 +732,29 @@ void App::apply_frame_limit() {
     // for a 72 Hz headset) made it miss frames, a judder.
     if (xr_) return;
 #endif
-    if (windowless_) return; // --pace sets the rate
-    if (unpaced_) return;    // (set_unpaced: no limit while a video records)
+    if (windowless_ || device_testing()) return; // --pace, or the Settings benchmark running uncapped
+    if (unpaced_) return; // (set_unpaced: no limit while a video records)
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
     const double hz = mode ? mode->refresh_rate : 0;
-    if (hz <= 0 && frame_cap_ <= 0) return; // (no refresh rate known: as fast as vsync allows)
-    const int interval = hz > 0 && limit_60fps() ? std::max(1, int(std::floor(hz / 60.0 + 0.25))) : 1;
+    const int interval = frame_interval(hz, limit_60fps());
     double rate = interval > 1 ? hz / interval : 0; // 0: as fast as vsync allows
     // set_frame_cap: every Nth refresh nearest the cap (144 Hz: every 5th, 28.8 a second), so
     // each frame is shown as long as the next; no refresh rate known (the web, some phones): the
     // cap itself.
     const double cap = frame_cap_ <= 0 ? 0 : hz > 0 ? hz / std::max(1.0, std::round(hz / frame_cap_)) : frame_cap_;
     if (cap > 0 && (rate <= 0 || rate > cap)) rate = cap;
+    // Film replays have their own shutter and frame rate. Keep the governor out of that calculation.
+    const bool governed = thermal_ && cap <= 0;
+    if (governed) rate = thermal_limit(float(hz));
+    // A change of mode can leave the SDL limit unchanged. Keep the learned values and judge the new cadence.
+    const float target = governed ? float(rate) : 0;
+    detail_.set_refresh(float(hz), target);
+    dyn_.set_refresh(float(hz), target);
     if (rate == frame_limit_rate_) return;
     frame_limit_rate_ = rate;
     if (rate > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
     else SDL_ResetHint(SDL_HINT_MAIN_CALLBACK_RATE);
-    if (cap > 0) LOG_INFO("Display %.0f Hz: %.1f frames a second", hz, rate);
+    if (cap > 0 || target > 0) LOG_INFO("Display %.0f Hz: %.1f frames a second", hz, rate);
     else LOG_INFO("Display %.0f Hz: drawing every %s", hz,
                   interval == 1 ? "refresh" : (std::to_string(interval) + " refreshes").c_str());
 }
@@ -754,11 +766,7 @@ void App::follow_refresh_rate() {
     if (xr_) return; // the headset's refresh rate
 #endif
     if (windowless_ || !window_) return;
-    if (limit_60fps() || frame_cap_ > 0) apply_frame_limit();
-    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_));
-    const float hz = mode ? mode->refresh_rate : 0;
-    detail_.set_refresh(hz);
-    dyn_.set_refresh(hz);
+    apply_frame_limit();
 }
 
 double App::frame_rate_cap() const {
@@ -771,8 +779,16 @@ bool App::limit_60fps() const { return render::limit_60fps_setting(config_, plat
 void App::set_limit_60fps(bool on) {
     config_.set("video", "limit_60fps", on ? "on" : "off");
     save_config();
-    platform::prefer_refresh_rate(on);
+    if (!thermal_vote_hz_) platform::prefer_refresh_rate(on); // clearing a thermal request also restores this setting
+    if (thermal_) start_thermal_control();
     apply_frame_limit();
+}
+
+void App::set_vsync(bool on) {
+    config_.set("video", "vsync", on ? "1" : "0");
+    if (!windowless_) SDL_SetRenderVSync(renderer_, on ? 1 : 0);
+    if (thermal_) apply_frame_limit();
+    save_config();
 }
 
 void App::set_show_fps(bool on) {
@@ -935,8 +951,9 @@ void App::apply_render_scale() {
     reset_dynamic_scale();
 }
 
-void App::note_race_scale() {
+void App::note_race_frame(bool playing) {
     if (dyn_on_) race_scale_ = dyn_.scale();
+    thermal_race_frame_ = playing && frame_cap_ <= 0 && !unpaced_;
 }
 
 void App::remember_race_scale() {
@@ -989,6 +1006,10 @@ void App::reset_dynamic_scale() {
                 LOG_INFO("Dynamic resolution: starting at %d%% (the last race's)", int(std::lround(start * 100)));
             }
     dyn_.reset(ceiling, mode ? mode->refresh_rate : 0, start, lowest);
+    if (thermal_ && frame_cap_ <= 0 && frame_limit_rate_ > 0) {
+        detail_.set_refresh(mode ? mode->refresh_rate : 0, float(frame_limit_rate_));
+        dyn_.set_refresh(mode ? mode->refresh_rate : 0, float(frame_limit_rate_));
+    }
     if (dyn_on_) gpu_->set_render_scale(dyn_.scale()), gpu_->set_render_ceiling(ceiling); // targets sized once
 }
 
@@ -1108,6 +1129,7 @@ SDL_AppResult App::iterate() {
     idle_cursor(now);
     ++fps_frames_, fps_time_ += frame_s;
     if (fps_time_ >= 0.5) fps_shown_ = fps_frames_ / fps_time_, fps_frames_ = 0, fps_time_ = 0;
+    if (thermal_) thermal_frame(double(now) / 1e9, frame_s * 1000.0);
     if (dt > 0.1) dt = 0.1;
     // --shot: step exactly one 60 Hz frame per iteration, so a shot of frame N shows the same
     // simulation time on every run (comparison screenshots are repeatable).
@@ -1431,6 +1453,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
         remember_race_scale();
     } else if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
         flight_recorder::record("app", "foreground");
+        thermal_resumed_ = true; // the same surface address can now refer to a new window
     }
     input_->handle_event(e);
     // Back in front on a computer: the controllers' motors as they should be now (a stop sent while away can be lost).
@@ -1465,6 +1488,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
         }
         log_display(); // (the window's new size)
     }
+    if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && thermal_) start_thermal_control();
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) follow_refresh_rate();
     // Songs copied in while the game was away (the Files app on phones), and music access
     // allowed or taken back in Android's settings meanwhile.
@@ -1962,6 +1986,7 @@ void App::shutdown() {
     clear_screens(pending_); // (above the stack's: first)
     clear_screens(screens_);
     close_disc();
+    thermal_monitor_.close();
     audio_.reset();
     input_.reset();
     ui_.reset();
