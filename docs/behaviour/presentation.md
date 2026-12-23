@@ -1259,6 +1259,10 @@ whatever the items say. Each part is drawn only while its item is on:
 | tires | the tire gauge (§D7) | the same |
 | accel / brake | two gauges standing on y 435: brake (`brake_gage`) at x 68, accel (`accel_gage`) at x 88, pushed left | the same |
 
+- **Outside replay meter.** The speed, unit, gear, panel and pedal gauges move
+  left together by 106 whole frame units in 16:9 (§K3 of the presentation spec).
+  At 4:3 they stay at the table positions. Fill screen uses the same whole-unit
+  rounding for the extra width.
 - **Steering monitor.** A light gray tick from 24 to 43 units above the pivot, and
   the `steering` mark on the circle of radius 43 about the pivot, moved round it
   and turned with the steering input, up to 90 degrees either side.
