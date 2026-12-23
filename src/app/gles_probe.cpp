@@ -9,6 +9,11 @@
 #include <cstring>
 #include <string>
 
+#ifdef SDL_PLATFORM_WINDOWS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 namespace gt3r {
 
 namespace {
@@ -67,6 +72,11 @@ std::optional<bool> run_gles_probe(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; ++i)
         if (std::strcmp(argv[i], "--probe-3d") == 0) {
 #if GT3R_GLES
+#ifdef SDL_PLATFORM_WINDOWS
+            // Either probe can load ANGLE (SDL falls back to EGL). Let missing DLL imports
+            // like WakeByAddressSingle on Windows 7 fail without a dialog in this child.
+            SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
+#endif
             return render::gles::probe(std::strcmp(argv[i + 1], "angle") == 0);
 #else
             return false;
