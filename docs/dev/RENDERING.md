@@ -112,6 +112,7 @@ game with a message.
 | `aspect` | | 16:9 | Settings → Display → Aspect ratio: the game area of the game's own screens (`Screen::follows_aspect`: its menus, races, movies), 360 UI units tall and 640 (`16:9`), 480 (`4:3`) or the window's shape (`fill`, 480 to 1440 wide) across, letterboxed into the window (`App::layout_ui`, `platform::game_width`). Our own screens keep the 640×360 space or the whole window. 3D views are Hor+ (the vertical FOV is fixed). The race HUD keeps GT3's 640×448 layout in the middle and pushes the elements GT3 pushes in its 16:9 option to the game area's sides: 106.667 frame units on 16:9, more with `fill`, none at 4:3 (GT3's 4:3 layout). Always 16:9 in VR, where Settings has no such row |
 | `gamma` | | 1 | Settings → Display → Gamma, 0.50..2.00 in steps of 0.05 (`render::parse_gamma` clamps the file's value): the whole picture through `out = in ^ (1 / gamma)`, higher brighter ("Frame structure"). 1 removes the key, and Settings shows a "Reset gamma to 1.00" row while it is not 1. The pass costs a window-sized target (SDL keeps one per frame in flight) and a full-window draw a frame |
 | `limit_60fps` | | on (Android phones, tablets), off elsewhere | `on` (Settings → Display → Limit to 60 fps): on 120 Hz and faster displays draw every Nth refresh (120 Hz → 60 fps, 144 → 72) through SDL's main loop rate (`App::apply_frame_limit`; not in VR, where the headset paces the frames); off: every refresh. On Android it also asks for the display's 60 Hz mode (`on`; every Nth refresh if it has none) or its fastest (`off`): `platform::prefer_refresh_rate`, `App::follow_refresh_rate` |
+| `thermal` | | auto | `auto` or `off` on Android phones and tablets (Settings → Display → Thermal control). See [Thermal control](#thermal-control). |
 | `show_fps` | | off | `on` (Settings → Display → FPS counter): the frames drawn per second, averaged over about half a second, at the top left of the window over everything; on our own screens (`Screen::adaptive_ui`), whose header runs along the top, at the bottom right (`App::draw_fps`). In the safe area on phones, on the virtual screen in VR |
 | `car_detail` | | auto: the benchmark's, else full (desktop), high (Android, iOS) | Settings → Display → Car detail in races (`App::car_detail`, `render::car_detail_setting`; without it, an earlier `full_car_detail = on` reads as full, `off` as original): `original` the LODs by size on screen (`race::car_lod`); `high` LOD 0 for more cars than GT3's rule gives it while the frame rate holds ([Automatic car detail](#automatic-car-detail)); `full` every car at LOD 0 in every view, the mirrors and the wet road's reflection too. On a Galaxy A15 (Trial Mountain, 6 cars) every car at LOD 0 drew 32% more triangles and 25% more draw calls: +1.4 ms a frame at a fixed 70% scale with `gpusync=1` (+0.7 ms of it CPU) |
 | `showroom_wheels` | | on (desktop), off (Android, iOS) | Settings → Display → Showroom wheels in races: race cars' LOD 0 wheels are the menus' (`menu/cars` rim and 256x128 tyre texture, a fitted wheel's `menu/wheel/<label>`, 30-segment tyres; `CarModelOptions::showroom_car`, `App::showroom_wheels`); a spinning rim is blurred by turned copies of itself (`DrawItem::spin_turn`, [RACE](RACE.md)); off: GT3's race wheels. About 5,200 more triangles a car at LOD 0 (median rim 1,413 triangles against 112), more while the rims spin (a six-car grid at Trial Mountain, 2560x1440: 96K to 400K triangles, about 0.4 ms of GPU and 0.3 ms of CPU a frame on an M4 Pro), and each car reads its `menu/cars` file when the race loads |
@@ -617,9 +618,20 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
 
 ## Thermal control
 
-GT4 uses the engine's `render::ThermalGovernor` on Android phones and tablets. GT3 keeps its own frame rate setting.
+GT3 and GT4 use the engine's `render::ThermalGovernor` on Android phones and tablets.
 The governor takes Android's thermal status and forecast from `platform::ThermalMonitor` and frame times from races and
 replays. The app chooses when to run it and applies the result. A phone without thermal readings can still use frame times.
+
+GT3 (`app/app_thermal.cpp`) builds its steps from the refresh the display actually reaches and the frame rate
+the player chose. With Limit to 60 fps on, the 60 Hz request stays in place. With it off, a slower step can ask
+for a lower mode or leave the choice to Android. GT3 asks for the fastest mode again when the governor reaches
+the top step or the player turns thermal control off. With VSync off the game keeps a numeric frame limit even
+when the requested mode is active.
+
+GT3 judges the wall time of each race or replay frame at the start of the next iteration. Pauses, menu backdrops,
+previews and photo mode do not count. Film replays fill a deliberate 30 fps slot with several renders and video
+export draws without pacing. Both suspend the governor until ordinary playback resumes. Screenshots, windowless
+runs, `--benchmark` and the Settings benchmark run without it. Use `--visible` with `GT3R_RACE` to test it.
 
 Android can delay or decline a request to change refresh rate. Use `render::thermal_paced_rate` with the actual refresh
 both to limit the game and to judge its pace. For example, 45 fps takes two refreshes at 90 Hz. If the screen stays at

@@ -927,7 +927,8 @@ void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect
 }
 
 void RaceScreen::render_drive(App& app, Ui& ui) {
-    app.note_race_scale();
+    app.note_race_frame(!paused_ && !quick_ && !photo_ && !export_setup_ && !scrub_muted_ && !editor_ && !logger_mode_ &&
+                        !preview_ && !backdrop_ && !demo_ && !attract_);
     // A replay's seek in flight: the picture before it held (frozen at the first frame drawn while it runs) until it lands.
     const bool picture_held = scrubber_.picture_held(), picture_freeze = scrubber_.take_freeze();
     // Once per frame; photo mode's renders upload their own times' (photo_animate), and its

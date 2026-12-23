@@ -12,6 +12,7 @@
 #include "app/screen_race.h"
 #include "app/screen_registry.h"
 #include "app/text_keyboard.h"
+#include "app/thermal_pacing.h"
 #include "app/presence.h"
 #include "app/updates.h"
 
@@ -663,11 +664,8 @@ private:
         if (vr) // (App::apply_frame_limit)
             info("VSync", "Set by the headset", "The headset draws a frame for each of its refreshes.");
         else
-            toggle("VSync", "Wait for the display refresh: no tearing. Off: lower input latency.", vsync, [a](bool v) {
-                a->config().set("video", "vsync", v ? "1" : "0");
-                if (!a->windowless()) SDL_SetRenderVSync(a->renderer(), v ? 1 : 0); // (windowless: --pace)
-                a->save_config();
-            });
+            toggle("VSync", "Wait for the display refresh: no tearing. Off: lower input latency.", vsync,
+                   [a](bool v) { a->set_vsync(v); });
         if (vr)
             info("Limit to 60 fps", "Not in VR", "The headset draws a frame for each of its refreshes.");
         else
@@ -676,6 +674,11 @@ private:
                                          : "On 120 Hz and faster displays, draw about 60 frames a second (the game runs at 60 Hz). "
                                            "Steadier when the computer is busy.",
                    app.limit_60fps(), [a](bool v) { a->set_limit_60fps(v); });
+#if defined(SDL_PLATFORM_ANDROID) && !GT3R_XR
+        choice("Thermal control", "Lower the frame rate if the device gets hot or a race can't keep up. "
+               "Try faster rates again as it cools.", {"Automatic", "Off"}, thermal_control_setting(cfg) ? 0 : 1,
+               [a](int i) { a->set_thermal_control(i == 0); });
+#endif
         toggle("FPS counter", "Show the frames drawn per second in a corner of the screen.", app.show_fps(),
                [a](bool v) { a->set_show_fps(v); });
 
