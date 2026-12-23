@@ -29,7 +29,7 @@ namespace gt3r::render {
 struct ModShaderUniforms {
     float size[4];      // picture width, height, 1 / width, 1 / height (pixels)
     float uv[4];        // the picture's corner of its texture: u and v at its far edge, half a texel in u and v
-    float time[4];      // seconds since the passes were loaded, frames since then, the last frame's seconds, 0
+    float time[4];      // seconds since the passes were loaded, frames since then, the last frame's seconds, final pass Alpha
     float params[kModShaderMaxParams];
 };
 
@@ -58,8 +58,9 @@ public:
     // Draws the passes over `src` (its top-left w x h texels of a tex_w x tex_h texture) into `a` and `b` (textures as
     // large), in turn, and returns the one holding the last pass's picture (null: nothing drawn). `cycle`: as the view's
     // targets. Call only when ready().
+    enum class Alpha { Ignore = 0, Coverage = 1, Transmission = 2 };
     SDL_GPUTexture* encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b, int w,
-                           int h, int tex_w, int tex_h, bool cycle);
+                           int h, int tex_w, int tex_h, bool cycle, Alpha alpha);
 
 private:
     struct Pass {

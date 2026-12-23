@@ -304,8 +304,9 @@ The full examples (`vivid_look` with one pass, `soft_glow` with two) are in
 `examples/mods/`.
 
 - The passes go over each 3D view: the race, its mirror, the replays and the 3D
-  menus. The HUD, the menus' 2D pages and the car pictures drawn over them are
-  not touched. Photos and exported videos show the passes; so do screenshots.
+  menus, including the cars in the garage and showrooms. You can preview a
+  shader there without starting a race. The HUD and 2D menu pages keep their
+  original colours. Photos, exported videos and screenshots show the passes.
 - A parameter's name is letters, digits and `_`, not starting with a digit,
   `gl_` or `gt_`. In the pass it stands for the value, so don't declare a
   variable of the same name.

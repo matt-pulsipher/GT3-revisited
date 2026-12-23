@@ -7,6 +7,7 @@
 #include "base/file.h"
 #include "render/gpu_context.h"
 #include "render/mod_shader_source.h"
+#include "render/view3d.h"
 #include "vfs/vfs.h"
 
 #include <cstdio>
@@ -62,6 +63,37 @@ bool gles_compiles(const std::string& source, bool vertex, std::string* log) {
 #endif
 
 } // namespace
+
+TEST(mod_shader_menu_cars_keep_their_mask) {
+    DrawOptions o;
+    CHECK(o.allows_mod_shaders());
+    o.clear[3] = 0;
+    CHECK(!o.allows_mod_shaders());
+    o.mod_shaders = DrawOptions::ShaderMods::MenuCar;
+    o.composite_alpha = 0.5f;
+    CHECK(o.allows_mod_shaders()); // fading over a page
+    o.clear[3] = o.composite_alpha = 1;
+    o.transmission = o.repeated = true;
+    CHECK(o.allows_mod_shaders()); // a showroom's jittered passes
+    o.mod_shaders = DrawOptions::ShaderMods::Opaque;
+    CHECK(!o.allows_mod_shaders());
+    o.transmission = o.repeated = false;
+    o.mod_shaders = DrawOptions::ShaderMods::Off;
+    CHECK(!o.allows_mod_shaders()); // additive floor mirror
+
+    // A mod can ignore the scene and return early with opaque alpha. The final
+    // pass must still read the original picture for the car's mask.
+    if (!shader_compiler_available()) return;
+    const CompiledShader c = compile_glsl(mod_shader_prelude({}),
+        "void main() { gt_out = vec4(1.0); if (gt_uv.x < 0.5) return; gt_out.rgb = gt_input(gt_uv).rgb; }",
+        ShaderStage::Fragment, "overlay.glsl");
+    CHECK_NOTE(c.ok(), c.error);
+    CHECK(c.msl.find("[[texture(1)]]") != std::string::npos);
+#if GT3R_SHADER_MODS
+    std::string log;
+    CHECK_NOTE(gles_compiles(c.gles, false, &log), log);
+#endif
+}
 
 TEST(mod_shader_compiles_for_every_backend) {
     if (!shader_compiler_available()) SKIP("built without GT3R_SHADER_MODS");

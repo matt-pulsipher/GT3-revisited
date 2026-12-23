@@ -245,9 +245,14 @@ struct DrawOptions {
     bool accumulate_quiet = false;
     // The optional rendering passes (render/cinema_pass.h), all off by default.
     CinemaOptions cinema;
-    // The shader mods' passes (render/mod_shaders.h) over the finished picture, when there are any. Only over an
-    // opaque picture: not a repeated one, a transmission picture or one with a transparent clear or composite.
-    bool mod_shaders = true;
+    // Menu cars opt in even when drawn several times for antialiasing or fading over a page.
+    // Other intermediate pictures (e.g. the additive floor mirror) stay out of the shader chain.
+    enum class ShaderMods : u8 { Off, Opaque, MenuCar };
+    ShaderMods mod_shaders = ShaderMods::Opaque;
+    bool allows_mod_shaders() const {
+        return mod_shaders == ShaderMods::MenuCar ||
+               (mod_shaders == ShaderMods::Opaque && !repeated && !transmission && clear[3] >= 1 && composite_alpha >= 1);
+    }
 };
 
 // The grade pass's arithmetic on one 8-bit pixel: model.frag's gt3_grade on the CPU (tests).
