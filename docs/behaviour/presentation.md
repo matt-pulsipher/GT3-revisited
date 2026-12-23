@@ -1312,9 +1312,11 @@ centered in the top quarter push its top down, the others its left or right
 side. While the controls are hidden nothing moves. Distances here are in units
 of the 640 x 360 UI.
 
-- **Meters.** The cluster moves into the area's bottom-right corner. When the
-  area is narrow it is also scaled by clamp(width / 560, 0.7, 1) about its
-  bottom-right corner.
+- **Meters.** The full cluster moves into the area's bottom-right corner. It
+  scales about that corner by the area's width divided by the smaller of 560
+  and the screen width minus 80, clamped to 0.7–1. In outside replay views,
+  the speed and gear stay at their normal size beside the pedal gauges (§D9)
+  as the touch buttons appear and fade (test `hud_replay_meter_beside_pedals`).
 - **Tire gauge.** It moves up to the area's bottom; it does not move sideways.
 - **Laps / times, rank, mini-map** (`Hud::draw`, `HudData::touch_controls`,
   the controls' drawn boxes from `TouchControls::control_bounds`; test

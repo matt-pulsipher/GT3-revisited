@@ -1651,6 +1651,42 @@ TEST(race_replay_mark_timer) {
     CHECK(step - back >= 1799 && step - back <= 1803); // 30 s hidden before it comes back
 }
 
+// The outside replay meter sits beside the pedals, even when the menu buttons reserve
+// space on the right after fading out (presentation §D9, §D11).
+TEST(hud_replay_meter_beside_pedals) {
+    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    Hud hud;
+    HudData d;
+    d.mode = HudMode::Replay;
+    d.items = kItemMeters;
+    d.speed_kmh = 136;
+    d.gear = 3;
+    auto meter = [&](SDL_FRect area) {
+        d.safe_area = area;
+        SDL_SetRenderDrawColor(r, 64, 64, 64, 255);
+        SDL_RenderClear(r);
+        hud.draw(r, d);
+        SDL_FlushRenderer(r);
+        const auto* pixels = static_cast<const u8*>(surface->pixels);
+        return std::vector<u8>(pixels + 320 * surface->pitch, pixels + 360 * surface->pitch);
+    };
+    for (float width : {480.f, 640.f, 800.f}) {
+        hud.set_screen({0, 0, width, 360});
+        const auto normal = meter({0, 0, width, 360});
+        // The gear panel spans x 157.5..210 in UI units at every width.
+        CHECK(normal[16 * surface->pitch + 180 * 4] < 64);
+        CHECK(meter({100, 34, width - 200, 326}) == normal);
+    }
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+}
+
 // Touch controls (presentation §D11): the top corner blocks stay in their corners beside the
 // controls (and over one that only comes up under their bottom line), move sideways just clear
 // of a control that would cover them, and go inside the safe area when that is further than its

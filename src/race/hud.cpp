@@ -859,17 +859,12 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     SDL_BlendMode prev_blend = SDL_BLENDMODE_BLEND;
     SDL_GetRenderDrawBlendMode(r, &prev_blend);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    // Touch controls: the meters move inside the uncovered area, the top blocks only where a
-    // control would cover them (full screen, no controls = no shift).
+    // Touch controls: the full meter clusters move inside the uncovered area, the top blocks
+    // only where a control would cover them (full screen, no controls = no shift).
     const SDL_FRect& sa = d.safe_area;
     const float sr = g_screen.x + g_screen.w, sb = g_screen.y + g_screen.h;
     float left = std::max(0.0f, sa.x), right = std::min(0.0f, sa.x + sa.w - sr),
           bottom = std::min(0.0f, sa.y + sa.h - sb), top = std::max(0.0f, sa.y);
-    // Meter cluster: bottom right of the safe area, smaller when the controls leave a
-    // narrow area (16:9 / 16:10 with the right-hand cluster on screen; a 4:3 screen is
-    // narrower without them).
-    g_dx = right, g_dy = bottom;
-    g_s = std::clamp(sa.w / std::min(560.0f, g_screen.w - 80.0f), 0.7f, 1.0f), g_px = sr, g_py = sb;
     // The mode's rows for this camera view (0 in-car, 1 outside; presentation §D4).
     const int view = d.onboard ? 0 : 1;
     auto row = [&](HudPart p, int sub = -1) { return hud_row(d.mode, p, sub, view); };
@@ -877,9 +872,14 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     char buf[64];
     if (d.items & kItemMeters) {
         if (row(HudPart::Meters, view)) {
+            // Fit the full cluster to the safe area's bottom right, shrinking it on narrow layouts.
+            g_dx = right, g_dy = bottom;
+            g_s = std::clamp(sa.w / std::min(560.0f, g_screen.w - 80.0f), 0.7f, 1.0f), g_px = sr, g_py = sb;
             draw_meters(r, d);
         } else if (const HudRow* panel = row(HudPart::Meters, 64)) {
-            // The replay's outside view: the speed and the gear on a small back panel (§D9).
+            // The outside replay's speed and gear share the pedals' left anchor (§D9).
+            // The menu buttons reserve space on the right even after they fade out.
+            g_dx = g_dy = 0, g_s = 1;
             draw_panel(r, anchor(panel->x, panel->w, panel->align), anchor(panel->y, panel->h, panel->valign), panel->w,
                        panel->h);
             if (const HudRow* s = row(HudPart::DigitalSpeed)) {
