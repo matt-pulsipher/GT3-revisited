@@ -1,10 +1,11 @@
 #version 450
+#extension GL_EXT_samplerless_texture_functions : require
 // The spray's fluid grid (tier4), pass 6 of 6: the projection that leaves the flow divergence-free (u -= grad p).
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
-layout(set = 0, binding = 0, rgba16f) uniform readonly image3D u_vel_in;
-layout(set = 0, binding = 1, r32f) uniform readonly image3D u_pres;
+layout(set = 0, binding = 0) uniform texture3D u_vel_in;
+layout(set = 0, binding = 1) uniform texture3D u_pres;
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image3D u_vel_out;
 
 const ivec3 GRID_N = ivec3(128, 24, 128);
@@ -24,7 +25,7 @@ void main() {
 
     ivec3 g = u.org.xyz + lid;
     ivec3 tex = wrap_coord(g);
-    vec4 vc = imageLoad(u_vel_in, tex);
+    vec4 vc = texelFetch(u_vel_in, tex, 0);
 
     if (vc.w > 0.5 ||
         lid.x == 0 || lid.x == GRID_N.x - 1 ||
@@ -34,7 +35,7 @@ void main() {
         return;
     }
 
-    float pc = imageLoad(u_pres, tex).r;
+    float pc = texelFetch(u_pres, tex, 0).r;
     ivec3 txp = wrap_coord(g + ivec3(1, 0, 0));
     ivec3 txm = wrap_coord(g - ivec3(1, 0, 0));
     ivec3 typ = wrap_coord(g + ivec3(0, 1, 0));
@@ -42,12 +43,12 @@ void main() {
     ivec3 tzp = wrap_coord(g + ivec3(0, 0, 1));
     ivec3 tzm = wrap_coord(g - ivec3(0, 0, 1));
 
-    float pxp = (imageLoad(u_vel_in, txp).w > 0.5) ? pc : imageLoad(u_pres, txp).r;
-    float pxm = (imageLoad(u_vel_in, txm).w > 0.5) ? pc : imageLoad(u_pres, txm).r;
-    float pyp = (imageLoad(u_vel_in, typ).w > 0.5) ? pc : imageLoad(u_pres, typ).r;
-    float pym = (imageLoad(u_vel_in, tym).w > 0.5) ? pc : imageLoad(u_pres, tym).r;
-    float pzp = (imageLoad(u_vel_in, tzp).w > 0.5) ? pc : imageLoad(u_pres, tzp).r;
-    float pzm = (imageLoad(u_vel_in, tzm).w > 0.5) ? pc : imageLoad(u_pres, tzm).r;
+    float pxp = (texelFetch(u_vel_in, txp, 0).w > 0.5) ? pc : texelFetch(u_pres, txp, 0).r;
+    float pxm = (texelFetch(u_vel_in, txm, 0).w > 0.5) ? pc : texelFetch(u_pres, txm, 0).r;
+    float pyp = (texelFetch(u_vel_in, typ, 0).w > 0.5) ? pc : texelFetch(u_pres, typ, 0).r;
+    float pym = (texelFetch(u_vel_in, tym, 0).w > 0.5) ? pc : texelFetch(u_pres, tym, 0).r;
+    float pzp = (texelFetch(u_vel_in, tzp, 0).w > 0.5) ? pc : texelFetch(u_pres, tzp, 0).r;
+    float pzm = (texelFetch(u_vel_in, tzm, 0).w > 0.5) ? pc : texelFetch(u_pres, tzm, 0).r;
 
     vec3 inv2h = 0.5 / u.cell_dt.xyz;
     vec3 grad_p = vec3((pxp - pxm) * inv2h.x,

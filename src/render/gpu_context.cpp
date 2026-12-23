@@ -1,5 +1,6 @@
 #include "render/gpu_context.h"
 #include "render/cinema_pass.h"
+#include "render/graphics_pipeline.h"
 #include "render/warm_keys.h"
 #include "base/texel_hash.h"
 
@@ -471,11 +472,7 @@ bool GpuContext::check_block_format(BlockFormat format) {
     if (vs && fs) {
         SDL_GPUColorTargetDescription color{};
         color.format = kColorFormat;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs;
-        pi.fragment_shader = fs;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        auto pi = triangle_pipeline_info(vs, fs);
         pi.target_info.color_target_descriptions = &color;
         pi.target_info.num_color_targets = 1;
         pipeline = SDL_CreateGPUGraphicsPipeline(device_, &pi);

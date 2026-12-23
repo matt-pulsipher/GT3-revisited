@@ -1,10 +1,11 @@
 #version 450
+#extension GL_EXT_samplerless_texture_functions : require
 // The spray's fluid grid (tier4), pass 3 of 6: vorticity confinement, which keeps the eddies from smoothing out.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
-layout(set = 0, binding = 0, rgba16f) uniform readonly image3D u_vel_in;
-layout(set = 0, binding = 1, rgba16f) uniform readonly image3D u_curl;
+layout(set = 0, binding = 0) uniform texture3D u_vel_in;
+layout(set = 0, binding = 1) uniform texture3D u_curl;
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image3D u_vel_out;
 
 const ivec3 GRID_N = ivec3(128, 24, 128);
@@ -24,7 +25,7 @@ void main() {
 
     ivec3 g = u.org.xyz + lid;
     ivec3 tex = wrap_coord(g);
-    vec4 vc = imageLoad(u_vel_in, tex);
+    vec4 vc = texelFetch(u_vel_in, tex, 0);
 
     if (vc.w > 0.5 ||
         lid.x <= 1 || lid.x >= GRID_N.x - 2 ||
@@ -34,12 +35,12 @@ void main() {
         return;
     }
 
-    float cxp = imageLoad(u_curl, wrap_coord(g + ivec3(1, 0, 0))).w;
-    float cxm = imageLoad(u_curl, wrap_coord(g - ivec3(1, 0, 0))).w;
-    float cyp = imageLoad(u_curl, wrap_coord(g + ivec3(0, 1, 0))).w;
-    float cym = imageLoad(u_curl, wrap_coord(g - ivec3(0, 1, 0))).w;
-    float czp = imageLoad(u_curl, wrap_coord(g + ivec3(0, 0, 1))).w;
-    float czm = imageLoad(u_curl, wrap_coord(g - ivec3(0, 0, 1))).w;
+    float cxp = texelFetch(u_curl, wrap_coord(g + ivec3(1, 0, 0)), 0).w;
+    float cxm = texelFetch(u_curl, wrap_coord(g - ivec3(1, 0, 0)), 0).w;
+    float cyp = texelFetch(u_curl, wrap_coord(g + ivec3(0, 1, 0)), 0).w;
+    float cym = texelFetch(u_curl, wrap_coord(g - ivec3(0, 1, 0)), 0).w;
+    float czp = texelFetch(u_curl, wrap_coord(g + ivec3(0, 0, 1)), 0).w;
+    float czm = texelFetch(u_curl, wrap_coord(g - ivec3(0, 0, 1)), 0).w;
 
     vec3 inv2h = 0.5 / u.cell_dt.xyz;
     vec3 eta = vec3((cxp - cxm) * inv2h.x, (cyp - cym) * inv2h.y, (czp - czm) * inv2h.z);
@@ -47,7 +48,7 @@ void main() {
     vec3 vel = vc.xyz;
     if (eta_len > 1e-4) {
         vec3 N = eta / eta_len;
-        vec3 omega = imageLoad(u_curl, tex).xyz;
+        vec3 omega = texelFetch(u_curl, tex, 0).xyz;
         // Strong enough for lively eddies and wake roll-up, not so strong that the energy grows without bound.
         const float eps = 2.35;
         vec3 f_vc = eps * u.cell_dt.x * cross(N, omega);

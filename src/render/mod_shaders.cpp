@@ -2,6 +2,7 @@
 
 #include "base/file.h"
 #include "base/log.h"
+#include "render/graphics_pipeline.h"
 
 #include <algorithm>
 #include <cctype>
@@ -159,11 +160,7 @@ bool ModShaders::create_objects(Pass& p) {
     if (!p.fs) return false;
     SDL_GPUColorTargetDescription target{};
     target.format = GpuContext::kColorFormat;
-    SDL_GPUGraphicsPipelineCreateInfo pi{};
-    pi.vertex_shader = vs_;
-    pi.fragment_shader = p.fs;
-    pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    auto pi = triangle_pipeline_info(vs_, p.fs);
     pi.target_info.color_target_descriptions = &target;
     pi.target_info.num_color_targets = 1;
     p.pipeline = SDL_CreateGPUGraphicsPipeline(ctx_.device(), &pi);

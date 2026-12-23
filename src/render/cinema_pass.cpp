@@ -3,6 +3,7 @@
 #include "base/log.h"
 #include "render/gpu_context.h"
 #include "render/gpu_model.h"
+#include "render/graphics_pipeline.h"
 #include "render/rt_bvh.h"
 #include "render/view3d.h"
 
@@ -353,11 +354,7 @@ SDL_GPUGraphicsPipeline* make_quad_pipe(SDL_GPUDevice* dev, SDL_GPUShader* vs, S
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     }
-    SDL_GPUGraphicsPipelineCreateInfo pi{};
-    pi.vertex_shader = vs;
-    pi.fragment_shader = fs;
-    pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    auto pi = triangle_pipeline_info(vs, fs);
     pi.target_info.color_target_descriptions = &ct;
     pi.target_info.num_color_targets = 1;
     return SDL_CreateGPUGraphicsPipeline(dev, &pi);
@@ -628,16 +625,11 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         cts[0].format = dn_fmt_;
         cts[1].format = kHdr;
         cts[2].format = kCol;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_aux_;
-        pi.fragment_shader = fs;
+        auto pi = triangle_pipeline_info(vs_aux_, fs, cull);
         pi.vertex_input_state.vertex_buffer_descriptions = &vb;
         pi.vertex_input_state.num_vertex_buffers = 1;
         pi.vertex_input_state.vertex_attributes = attrs;
         pi.vertex_input_state.num_vertex_attributes = 4;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = cull;
-        pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         pi.depth_stencil_state.enable_depth_test = true;
         pi.depth_stencil_state.enable_depth_write = true;
         pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // reversed-Z
@@ -674,16 +666,11 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_emissive_;
-        pi.fragment_shader = fs_emissive_;
+        auto pi = triangle_pipeline_info(vs_emissive_, fs_emissive_);
         pi.vertex_input_state.vertex_buffer_descriptions = &vb;
         pi.vertex_input_state.num_vertex_buffers = 1;
         pi.vertex_input_state.vertex_attributes = attrs;
         pi.vertex_input_state.num_vertex_attributes = 4;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         pi.depth_stencil_state.enable_depth_test = true;
         pi.depth_stencil_state.enable_depth_write = false;
         pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // reversed-Z against aux_depth_
@@ -705,16 +692,11 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, normal))};
         attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, Uint32(offsetof(scene::Vertex, uv))};
         attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, Uint32(offsetof(scene::Vertex, color))};
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_shadow_;
-        pi.fragment_shader = fs_shadow_;
+        auto pi = triangle_pipeline_info(vs_shadow_, fs_shadow_, cull);
         pi.vertex_input_state.vertex_buffer_descriptions = &vb;
         pi.vertex_input_state.num_vertex_buffers = 1;
         pi.vertex_input_state.vertex_attributes = attrs;
         pi.vertex_input_state.num_vertex_attributes = 4;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = cull;
-        pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         pi.rasterizer_state.enable_depth_bias = true;
         pi.rasterizer_state.depth_bias_constant_factor = 1.25f;
         pi.rasterizer_state.depth_bias_slope_factor = 2.0f;
@@ -750,16 +732,11 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_aux_;
-        pi.fragment_shader = fs_veil_;
+        auto pi = triangle_pipeline_info(vs_aux_, fs_veil_);
         pi.vertex_input_state.vertex_buffer_descriptions = &vb;
         pi.vertex_input_state.num_vertex_buffers = 1;
         pi.vertex_input_state.vertex_attributes = attrs;
         pi.vertex_input_state.num_vertex_attributes = 4;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         pi.target_info.color_target_descriptions = &ct;
         pi.target_info.num_color_targets = 1;
         pipe_veil_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
@@ -789,12 +766,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         cts[1].blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
         cts[1].blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
 
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_spray_;
-        pi.fragment_shader = fs_spray_;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        auto pi = triangle_pipeline_info(vs_spray_, fs_spray_);
         pi.target_info.color_target_descriptions = cts;
         pi.target_info.num_color_targets = 2;
         pipe_spray_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
@@ -810,12 +782,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_spray_;
-        pi.fragment_shader = fs_spray_drop_;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        auto pi = triangle_pipeline_info(vs_spray_, fs_spray_drop_);
         pi.target_info.color_target_descriptions = &ct;
         pi.target_info.num_color_targets = 1;
         pipe_spray_drops_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
@@ -831,11 +798,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_quad_;
-        pi.fragment_shader = fs_spray_comp_;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        auto pi = triangle_pipeline_info(vs_quad_, fs_spray_comp_);
         pi.target_info.color_target_descriptions = &ct;
         pi.target_info.num_color_targets = 1;
         pipe_spray_comp_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
@@ -862,11 +825,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         cts[0].format = kHdr;
         cts[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
         cts[2].format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_quad_;
-        pi.fragment_shader = fs_half_prep_;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        auto pi = triangle_pipeline_info(vs_quad_, fs_half_prep_);
         pi.target_info.color_target_descriptions = cts;
         pi.target_info.num_color_targets = 3;
         pipe_half_prep_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
@@ -892,11 +851,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         ct.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        SDL_GPUGraphicsPipelineCreateInfo pi{};
-        pi.vertex_shader = vs_quad_;
-        pi.fragment_shader = fs_dof_;
-        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        auto pi = triangle_pipeline_info(vs_quad_, fs_dof_);
         pi.target_info.color_target_descriptions = &ct;
         pi.target_info.num_color_targets = 1;
         pipe_dof_comp_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);

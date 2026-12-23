@@ -94,6 +94,7 @@ if(NOT SDL3_FOUND)
   if(GT3R_XR)
     set(_sdl_patches sdl-main-vulkan-amd-fullscreen.patch sdl-haptic-infinite.patch sdl-hidapi-reopen.patch)
   endif()
+  list(APPEND _sdl_patches sdl-vulkan-compute-sampling.patch)
   set(GT3R_SDL_PATCH PATCH_COMMAND)
   foreach(_sdl_patch IN LISTS _sdl_patches) # (a command each: PATCHES' own semicolons wouldn't survive here)
     list(APPEND GT3R_SDL_PATCH COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"

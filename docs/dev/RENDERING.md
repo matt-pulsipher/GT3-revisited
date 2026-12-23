@@ -6,6 +6,24 @@ get it through our own implementation of the SDL_GPU calls we use on OpenGL ES
 3.0 ([OpenGL ES](#opengl-es)). The 2D UI (`Ui`, `SDL_Renderer`) keeps working
 unchanged on top of it.
 
+## Checking the GPU without a disc
+
+`GT3R_TEST_GPU=1 build/gt3r_tests render_gpu_cinema_spray` draws a procedural model with
+Full lighting in a hidden window. It compares the dry picture with one showing spray at
+native resolution and at 200%. Use `GT3R_TEST_GPU=debug` with the bundled SDL for SDL's
+GPU checks. On a Linux machine with Mesa's software Vulkan driver and the Khronos
+validation layers installed, the same test runs under Xvfb.
+
+```bash
+GT3R_TEST_GPU=debug SDL_ASSERT=abort SDL_GPU_DRIVER=vulkan \
+  VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+  VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
+  xvfb-run -a build/gt3r_tests render_gpu_cinema_spray
+```
+
+Check the output for validation errors as well as the test result. The Vulkan layer can
+report an invalid binding or missing barrier even when the driver finishes the frame.
+
 ## Frame structure
 
 ```
@@ -164,6 +182,12 @@ has no binding qualifiers, so `gpu_gles.cpp` binds them by name). The GLSL ES
 vertex shader flips y and remaps depth to GL's clip space. `model_{vert,frag}_copy.h`
 are the same sources built with `SPIN_COPIES` (`DrawItem::spin_turn`, `PipelineKey::spin_copy`);
 their GLSL ES fragment shader also has `NO_SAMPLE_MASK` (GLSL ES 3.00 has no `gl_SampleMask`).
+
+SDL_GPU binds read-only storage textures as sampled images in Vulkan. The spray grid
+reads them with `texelFetch` on a samplerless `texture3D` in set 0. Its writable
+`image3D` is in set 1. On Metal the output texture follows the inputs in the same
+texture slot list. CMake patches the fetched SDL to include compute shaders in the
+Vulkan barriers for textures changing to or from sampler use (`sdl-vulkan-compute-sampling.patch`).
 
 `model.frag` builds in several sizes. `model_frag_plain.h` (`PLAIN`, `PipelineKey::plain`) draws
 most of a race's pixels: the texel, GT3's per-vertex lighting and fog, and the road sheen, with the
