@@ -18,4 +18,4 @@ std::vector<float> display_refresh_rates();
 // the switch as for prefer_refresh_rate.
 void prefer_refresh_hz(float hz, void* native_window);
 
-}// namespace gt3r::platform
+} // namespace gt3r::platform

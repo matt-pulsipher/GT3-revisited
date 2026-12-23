@@ -123,18 +123,13 @@ public class GT3Activity extends SDLActivity {
             Display d = getWindowManager().getDefaultDisplay();
             if (d == null || isDestroyed()) return;
             followRefreshRate();
-            Display.Mode now = d.getMode(), best = null;
-            for (Display.Mode m : d.getSupportedModes()) {
-                if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight()) continue;
-                if (hz > 0 && Math.abs(m.getRefreshRate() - hz) < 1
-                    && (best == null || Math.abs(m.getRefreshRate() - hz) < Math.abs(best.getRefreshRate() - hz)))
-                    best = m;
-            }
+            // Keep the choice of mode with Android. A forced mode ID could require a visible switch in mid-race.
             WindowManager.LayoutParams p = getWindow().getAttributes();
-            p.preferredDisplayModeId = best != null ? best.getModeId() : 0;
-            p.preferredRefreshRate = best != null ? best.getRefreshRate() : 0;
+            if (p.preferredDisplayModeId == 0 && p.preferredRefreshRate == hz) return;
+            p.preferredDisplayModeId = 0;
+            p.preferredRefreshRate = hz;
             getWindow().setAttributes(p);
-            Log.i("GT3R", "Display mode asked: " + (best != null ? best.getRefreshRate() + " Hz" : "the system's choice")
+            Log.i("GT3R", "Display refresh asked: " + (hz > 0 ? hz + " Hz" : "the system's choice")
                   + " (" + d.getRefreshRate() + " Hz now)");
         });
     }

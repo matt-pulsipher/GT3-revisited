@@ -49,6 +49,10 @@ float display_for_rate(const std::vector<float>& refresh_rates, float fps);
 // slowness by it. Nothing over `top_fps` (0: no cap): the rate the game would draw without the governor. Never empty.
 std::vector<ThermalStep> thermal_ladder(std::vector<float> refresh_rates, float top_fps);
 
+// The highest rate up to the step's that gives each frame a whole number of refreshes on the current display.
+// Android can delay or decline a mode change. A 45 fps step on a display still at 120 Hz gives 40, for example.
+float thermal_paced_rate(float fps, float refresh_hz);
+
 // The thermal governor's thresholds and times (ThermalGovernor::Tuning).
 struct ThermalTuning {
     float warm = 0.80f, hot = 0.95f, cool = 0.65f; // the forecast headroom's thresholds
@@ -75,7 +79,8 @@ public:
     void thermal(double now_s, float headroom, int status);
     // A frame of `frame_ms` that ended at `now_s`; `race`: a race's frame, judged for the frame rate (one over 250 ms is a
     // load: the next grace_s not judged).
-    void frame(double now_s, double frame_ms, bool race);
+    // When the display has not taken the requested mode, judge against the rate it can actually show.
+    void frame(double now_s, double frame_ms, bool race, float refresh_hz = 0);
     // Frames not judged for the frame rate until `grace_s` after `now_s`.
     void hold(double now_s, double grace_s);
 
@@ -114,7 +119,8 @@ private:
     bool probing_ = false; // the last change was a step up, not yet held for probe_s
     double grace_until_s_ = -1;
     // The frame rate: a window of a race's frames.
-    double win_start_s_ = -1, win_time_ms_ = 0;
+    float win_rate_ = 0; // the pace these frames were meant to keep (0 starts a new window)
+    double win_time_ms_ = 0;
     int win_frames_ = 0;
     int slow_windows_ = 0, kept_windows_ = 0;
     std::vector<double> blocked_until_s_; // a rate not kept: not tried until then

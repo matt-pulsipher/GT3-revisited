@@ -615,6 +615,17 @@ copies for turning showroom rims (`DrawItem::spin_turn`).
   runs and the race behind a menu keep the game's LODs. Photo mode and the video export draw every car at LOD 0 on any device
   and setting.
 
+## Thermal control
+
+GT4 uses the engine's `render::ThermalGovernor` on Android phones and tablets. GT3 keeps its own frame rate setting.
+The governor takes Android's thermal status and forecast from `platform::ThermalMonitor` and frame times from races and
+replays. The app chooses when to run it and applies the result. A phone without thermal readings can still use frame times.
+
+Android can delay or decline a request to change refresh rate. Use `render::thermal_paced_rate` with the actual refresh
+both to limit the game and to judge its pace. For example, 45 fps takes two refreshes at 90 Hz. If the screen stays at
+120 Hz, the game can instead draw 40 fps at three refreshes per frame. Give `DynamicScale` and `DetailBudget` the same
+refresh and frame limit through `set_refresh` so they keep their settings across the switch and count only genuine misses.
+
 ## Device test
 
 Settings → Display → **Performance benchmark** measures the device for about half a minute and picks what the Automatic

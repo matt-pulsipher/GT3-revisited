@@ -3,10 +3,10 @@
 #include "platform/android_activity.h"
 
 #if defined(SDL_PLATFORM_ANDROID) && !GT3R_XR
+#include <android/native_window.h>
 #include <dlfcn.h>
 
 #include <cstdint>
-#include <utility>
 #endif
 
 namespace gt3r::platform {
@@ -42,21 +42,14 @@ void prefer_refresh_hz([[maybe_unused]] float hz, [[maybe_unused]] void* native_
         env->CallVoidMethod(act, m, jfloat(hz));
         return 0;
     });
-    using SetRate = int32_t (*)(void*, float, int8_t);
-    using SetRateStrategy = int32_t (*)(void*, float, int8_t, int8_t);
-    static const auto calls = [] {
-        std::pair<SetRate, SetRateStrategy> c{nullptr, nullptr};
-        if (void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL)) {
-            c.first = reinterpret_cast<SetRate>(dlsym(lib, "ANativeWindow_setFrameRate"));
-            c.second = reinterpret_cast<SetRateStrategy>(dlsym(lib, "ANativeWindow_setFrameRateWithChangeStrategy"));
-        }
-        return c;
-    }();
     if (!native_window) return;
-    // (compatibility: fixed source, a game's frames at a steady rate; strategy: always, even when the switch is not seamless)
-    constexpr int8_t kFixedSource = 1, kAlways = 1;
-    if (calls.second) calls.second(native_window, hz > 0 ? hz : 0, kFixedSource, kAlways);
-    else if (calls.first) calls.first(native_window, hz > 0 ? hz : 0, kFixedSource);
+    // Android 11's call permits only seamless switches. A game can adapt if the requested mode is unavailable.
+    using SetRate = int32_t (*)(ANativeWindow*, float, int8_t);
+    static const auto set_rate = []() -> SetRate {
+        void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+        return lib ? reinterpret_cast<SetRate>(dlsym(lib, "ANativeWindow_setFrameRate")) : nullptr;
+    }();
+    if (set_rate) set_rate(static_cast<ANativeWindow*>(native_window), hz > 0 ? hz : 0, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
 #endif
 }
 

@@ -62,6 +62,13 @@ std::vector<ThermalStep> thermal_ladder(std::vector<float> rates, float top_fps)
     return out;
 }
 
+float thermal_paced_rate(float fps, float refresh_hz) {
+    if (!(fps > 1 && refresh_hz > 1)) return fps;
+    // A nominal 60 Hz mode can be 59.94, and a 120 Hz mode a little over 120.
+    const float every = std::max(1.0f, std::ceil(refresh_hz / (fps + 0.5f)));
+    return refresh_hz / every;
+}
+
 const char* heat_word(ThermalGovernor::Heat h) {
     switch (h) {
     case ThermalGovernor::Heat::Cool: return "cool";
@@ -83,6 +90,10 @@ void ThermalGovernor::reset(std::vector<ThermalStep> ladder, const Tuning& tunin
     ladder_ = std::move(ladder);
     tune_ = tuning;
     step_ = 0;
+    heat_ = Heat::Unknown;
+    status_ = -1;
+    headroom_ = headroom_at_down_ = std::nanf("");
+    headroom_at_s_ = -1e9;
     up_wait_s_ = tune_.up_wait_s;
     blocked_for_s_ = tune_.blocked_s;
     blocked_until_s_.assign(ladder_.size(), -1e9);
@@ -90,14 +101,14 @@ void ThermalGovernor::reset(std::vector<ThermalStep> ladder, const Tuning& tunin
     last_down_s_ = last_up_s_ = last_trouble_s_ = -1e9;
     cool_since_s_ = -1;
     probing_ = false;
-    win_start_s_ = -1, win_time_ms_ = 0, win_frames_ = 0, slow_windows_ = 0, kept_windows_ = 0;
+    win_rate_ = 0, win_time_ms_ = 0, win_frames_ = 0, slow_windows_ = 0, kept_windows_ = 0;
     grace_until_s_ = -1;
     changed_ = false;
 }
 
 void ThermalGovernor::hold(double now_s, double grace_s) {
     grace_until_s_ = std::max(grace_until_s_, now_s + grace_s);
-    win_start_s_ = -1, win_time_ms_ = 0, win_frames_ = 0;
+    win_rate_ = 0;
 }
 
 float ThermalGovernor::floor_rate() const {
@@ -169,21 +180,23 @@ void ThermalGovernor::thermal(double now_s, float headroom, int status) {
         move_to(now_s, step_ - 1, "cool", 0);
 }
 
-void ThermalGovernor::frame(double now_s, double frame_ms, bool race) {
+void ThermalGovernor::frame(double now_s, double frame_ms, bool race, float refresh_hz) {
     if (race && frame_ms > 250) hold(now_s, tune_.grace_s); // (a load, a pause: its first frames are not the pace either)
     if (!race || !(frame_ms > 0) || frame_ms > 250 || now_s < grace_until_s_) {
-        win_start_s_ = -1, win_time_ms_ = 0, win_frames_ = 0;
+        win_rate_ = 0;
         return;
     }
-    if (win_start_s_ < 0) { // (the window's first frame: its time may go back over what came before)
-        win_start_s_ = now_s, win_time_ms_ = 0, win_frames_ = 0;
+    // A delayed mode change can arrive after the grace period. The old frames kept a different pace.
+    const float rate = thermal_paced_rate(current().fps, refresh_hz);
+    if (!same_rate(win_rate_, rate)) {
+        win_rate_ = rate, win_time_ms_ = 0, win_frames_ = 0;
         return;
     }
     win_time_ms_ += frame_ms, ++win_frames_;
     if (win_time_ms_ < tune_.perf_window_s * 1000) return;
     const double fps = win_frames_ * 1000.0 / win_time_ms_;
-    win_start_s_ = now_s, win_time_ms_ = 0, win_frames_ = 0;
-    if (fps >= tune_.keep_share * current().fps) {
+    win_time_ms_ = 0, win_frames_ = 0;
+    if (fps >= tune_.keep_share * win_rate_) {
         slow_windows_ = 0;
         ++kept_windows_;
         return;

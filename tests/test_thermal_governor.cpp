@@ -3,6 +3,8 @@
 
 #include "test_framework.h"
 
+#include "render/detail_budget.h"
+#include "render/dynamic_scale.h"
 #include "render/thermal_governor.h"
 
 #include <algorithm>
@@ -11,6 +13,7 @@
 
 using gt3r::render::display_for_rate;
 using gt3r::render::thermal_ladder;
+using gt3r::render::thermal_paced_rate;
 using gt3r::render::ThermalGovernor;
 using gt3r::render::ThermalStep;
 
@@ -72,6 +75,98 @@ TEST(thermal_display_for_rate_is_a_multiple) {
         const int k = int(std::lround(s.display_hz / s.fps));
         CHECK(k >= 1 && std::abs(s.display_hz - float(k) * s.fps) < 0.01f * s.display_hz && s.display_hz >= 55);
     }
+}
+
+TEST(thermal_restart_forgets_the_previous_drop) {
+    ThermalGovernor g;
+    g.reset(thermal_ladder({120, 90, 60}, 60));
+    g.thermal(0, 0.96f, 3);
+    CHECK(g.current().fps == 45);
+
+    // The player chooses Match display while the phone is still warm.
+    g.reset(phone_ladder());
+    CHECK(g.heat() == ThermalGovernor::Heat::Unknown && g.status() == -1 && std::isnan(g.headroom()));
+    g.thermal(10, 0.86f, 2);
+    CHECK(g.current().fps == 90);
+    g.thermal(30, 0.86f, 2);
+    CHECK(g.current().fps == 60);
+
+    // The first forecast on the new setting can be missing even when the last one was recent.
+    g.reset(phone_ladder());
+    g.thermal(31, kNone, 0);
+    CHECK(g.current().fps == 120 && g.heat() == ThermalGovernor::Heat::Cool);
+}
+
+TEST(thermal_display_keeps_its_own_mode) {
+    CHECK(thermal_paced_rate(120, 60) == 60);
+    CHECK(thermal_paced_rate(90, 120) == 60);
+    CHECK(thermal_paced_rate(45, 120) == 40);
+    CHECK(thermal_paced_rate(45, 90) == 45);
+    CHECK(thermal_paced_rate(45, 0) == 45);
+    CHECK(close_to(thermal_paced_rate(60, 119.88f), 59.94f));
+    CHECK(close_to(thermal_paced_rate(59.94f, 120), 60));
+
+    ThermalGovernor g;
+    g.reset(phone_ladder());
+    // Android stays at 60 Hz. Meeting that rate is fine. Slowing down well below it is still judged.
+    for (int i = 1; i <= 1200; ++i) g.frame(i / 60.0, 1000.0 / 60, true, 60);
+    CHECK(g.current().fps == 120);
+    for (int i = 1; i <= 700; ++i) g.frame(20 + i / 35.0, 1000.0 / 35, true, 60);
+    CHECK(g.current().fps == 45);
+}
+
+TEST(thermal_delayed_switch_keeps_the_new_rate) {
+    ThermalGovernor g;
+    g.reset(phone_ladder());
+    g.thermal(0, 0.86f, 2);
+    // Android takes longer than grace_s to grant 90 Hz. The game keeps both rates exactly.
+    for (int i = 1; i <= 300; ++i) g.frame(i / 60.0, 1000.0 / 60, true, 120);
+    for (int i = 1; i <= 360; ++i) g.frame(5 + i / 90.0, 1000.0 / 90, true, 90);
+    CHECK(g.current().fps == 90);
+}
+
+TEST(thermal_frame_cap_keeps_resolution_and_detail) {
+    gt3r::render::DynamicScale scale;
+    gt3r::render::DetailBudget detail;
+    scale.reset(1, 120);
+    detail.reset(120);
+    for (int i = 0; i < 600; ++i) {
+        detail.room(120000);
+        detail.planned(0, true);
+        detail.frame(1000.0 / 120);
+    }
+    const size_t budget = detail.budget();
+    CHECK(budget > 0);
+    // The 90 Hz mode never arrives. Count three 120 Hz refreshes per frame instead.
+    const float cap = thermal_paced_rate(45, 120);
+    scale.set_refresh(120, cap);
+    detail.set_refresh(120, cap);
+    CHECK(detail.budget() == budget);
+    CHECK(scale.target_ms() == 25 && detail.target_ms() == 25);
+    for (int i = 0; i < 480; ++i) scale.frame(25, 8);
+    CHECK(scale.scale() == 1);
+    // Lift the cap partway through a sample. Those 25 ms frames were on time and should cost no detail or resolution.
+    const auto frame = [&](double ms) {
+        scale.frame(ms, 8);
+        detail.room(120000);
+        detail.planned(12000, false);
+        detail.frame(ms);
+    };
+    for (int i = 0; i < 35; ++i) frame(25);
+    scale.set_refresh(120);
+    detail.set_refresh(120);
+    for (int i = 0; i < 23; ++i) frame(1000.0 / 120);
+    CHECK(scale.scale() == 1 && detail.budget() == budget);
+    scale.set_refresh(90, 45);
+    detail.set_refresh(90, 45);
+    CHECK(std::abs(scale.target_ms() - 1000.0 / 45) < 0.01 && scale.target_ms() == detail.target_ms());
+    scale.set_refresh(120);
+    detail.set_refresh(120);
+    CHECK(std::abs(scale.target_ms() - 1000.0 / 60) < 0.01 && scale.target_ms() == detail.target_ms());
+    // Between surfaces the refresh can be unknown. Keep the last refresh and still honor the frame limit.
+    scale.set_refresh(0, 40);
+    detail.set_refresh(0, 40);
+    CHECK(scale.target_ms() == 25 && detail.target_ms() == 25);
 }
 
 TEST(thermal_governor_warm_steps_down_with_holds) {

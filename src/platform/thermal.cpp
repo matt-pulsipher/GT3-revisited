@@ -19,12 +19,12 @@ namespace {
 
 // libandroid's thermal calls (android/thermal.h): API 30, the headroom API 31.
 struct ThermalCalls {
-    void* (*acquire)() = nullptr;
-    void (*release)(void*) = nullptr;
-    int (*status)(void*) = nullptr;
-    int (*listen)(void*, void (*)(void*, int), void*) = nullptr;
-    int (*unlisten)(void*, void (*)(void*, int), void*) = nullptr;
-    float (*headroom)(void*, int) = nullptr;
+    AThermalManager* (*acquire)() = nullptr;
+    void (*release)(AThermalManager*) = nullptr;
+    AThermalStatus (*status)(AThermalManager*) = nullptr;
+    int (*listen)(AThermalManager*, AThermal_StatusCallback, void*) = nullptr;
+    int (*unlisten)(AThermalManager*, AThermal_StatusCallback, void*) = nullptr;
+    float (*headroom)(AThermalManager*, int) = nullptr;
 };
 
 const ThermalCalls& thermal_calls() {
@@ -45,13 +45,19 @@ const ThermalCalls& thermal_calls() {
 
 } // namespace
 
-ThermalMonitor::~ThermalMonitor() {
+ThermalMonitor::~ThermalMonitor() { close(); }
+
+void ThermalMonitor::close() {
     if (!manager_) return;
-    if (unregister_) unregister_(manager_, &ThermalMonitor::on_status, this);
-    if (release_) release_(manager_);
+    const ThermalCalls& c = thermal_calls();
+    if (listening_) c.unlisten(manager_, &ThermalMonitor::on_status, this);
+    c.release(manager_);
+    manager_ = nullptr;
+    listening_ = false;
+    status_ = -1;
 }
 
-void ThermalMonitor::on_status(void* self, int status) { // (on a binder thread)
+void ThermalMonitor::on_status(void* self, AThermalStatus status) { // (on a binder thread)
     auto* m = static_cast<ThermalMonitor*>(self);
     if (m->status_.exchange(status) != status) LOG_INFO("Thermal: the system's status is now %d (%s)", status, thermal_status_word(status));
 }
@@ -68,26 +74,31 @@ bool ThermalMonitor::open() {
         LOG_INFO("Thermal: the thermal service could not be opened");
         return false;
     }
-    release_ = c.release;
     status_ = c.status(manager_);
-    if (c.listen && c.unlisten && c.listen(manager_, &ThermalMonitor::on_status, this) == 0) unregister_ = c.unlisten;
-    headroom_call_ = c.headroom;
-    LOG_INFO("Thermal: status %d (%s)%s, forecast headroom %s", status_.load(), thermal_status_word(status_.load()), unregister_ ? " (listened to)" : "",
-             headroom_call_ ? "offered" : "not offered (Android 12 and later)");
+    listening_ = c.listen && c.unlisten && c.listen(manager_, &ThermalMonitor::on_status, this) == 0;
+    LOG_INFO("Thermal: status %d (%s) (%s), forecast headroom %s", status_.load(), thermal_status_word(status_.load()), listening_ ? "listened to" : "polled",
+             c.headroom ? "offered" : "not offered (Android 12 and later)");
     return true;
 }
 
+int ThermalMonitor::status() const {
+    // A failed listener registration must not freeze the first reading, especially on Android 11 (no forecast).
+    if (manager_ && !listening_) return thermal_calls().status(manager_);
+    return status_.load();
+}
+
 float ThermalMonitor::headroom(int forecast_s) {
-    if (!manager_ || !headroom_call_) return std::nanf("");
-    const float h = headroom_call_(manager_, forecast_s < 0 ? 0 : forecast_s > 60 ? 60 : forecast_s);
+    if (!manager_ || !thermal_calls().headroom) return std::nanf("");
+    const float h = thermal_calls().headroom(manager_, forecast_s < 0 ? 0 : forecast_s > 60 ? 60 : forecast_s);
     return h >= 0 ? h : std::nanf("");
 }
 
 #else
 
 ThermalMonitor::~ThermalMonitor() = default;
-void ThermalMonitor::on_status(void*, int) {}
 bool ThermalMonitor::open() { return false; }
+void ThermalMonitor::close() {}
+int ThermalMonitor::status() const { return -1; }
 float ThermalMonitor::headroom(int) { return std::nanf(""); }
 
 #endif

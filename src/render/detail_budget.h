@@ -36,7 +36,8 @@ public:
     static constexpr float kRimPixels = 32; // a rim copy's pixels that count as a triangle (a guess at a phone's GPU)
 
     void reset(float refresh_hz); // (0: unknown)
-    void set_refresh(float refresh_hz); // the display's rate changed (0: unknown, kept): the budget stays
+    // Keep the budget across a change of mode. Judge slow frames against the cap too, when it is lower.
+    void set_refresh(float refresh_hz, float cap_fps = 0);
     // The picture about to be drawn: the triangles there are for more than the game's own detail, `last_total` the last
     // picture's triangles with its rims' pixels.
     size_t room(size_t last_total);
