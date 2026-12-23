@@ -539,6 +539,7 @@ void View3D::release_target() {
     shown_ = nullptr;
     last_valid_ = snap_valid_ = false;
     last_pending_ = false;
+    trail_small_valid_ = false;
     accum_count_ = 0;
     width_ = height_ = 0;
     release_osp();
@@ -710,7 +711,11 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     }
     // The last picture is copied only when this frame reads it (the snapshot below, the trail pass) or, a quiet
     // draw not being kept as the last one, before this one writes color_.
-    if (opt.snapshot || opt.trail > 0 || opt.accumulate_quiet) flush_last(cmd);
+    // With DrawOptions::effects_share or effects_cap the trail reads its own smaller picture, made here from the last one
+    // (no whole copy of it then, unless the snapshot below takes one).
+    const bool small_trail = opt.trail > 0 && small_effects(opt);
+    if (opt.snapshot || (opt.trail > 0 && !small_trail) || opt.accumulate_quiet) flush_last(cmd);
+    trail_small_valid_ = small_trail && keep_trail_small(cmd, opt, cycle);
     // The dissolve's frozen picture: the last one shown.
     if (opt.snapshot) {
         snap_valid_ = last_valid_ && ensure_post(&snap_);
@@ -931,7 +936,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         // The passes' quads cover the whole picture, so every sample of a multisampled target gets the same
         // colour: without a vignette (a shape with edges) they draw straight into the one-sample picture,
         // with no resolve and no depth.
-        const bool single = !vignette;
+        const bool single = !vignette || small_effects(opt);
         SDL_GPUColorTargetInfo pt{};
         pt.load_op = SDL_GPU_LOADOP_DONT_CARE;
         if (msaa_ && !single) {
@@ -950,11 +955,16 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         pass = SDL_BeginGPURenderPass(cmd, &pt, 1, single ? nullptr : &pd);
         if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
         encode_post(cmd, pass, staged, pw, ph, 1.0f, opt.post_grade.on ? &opt.post_grade : nullptr, table, single);
-        if (vignette) encode_screen(cmd, pass, *opt.vignette, screen.vignette, false);
+        if (vignette) encode_screen(cmd, pass, *opt.vignette, screen.vignette, false, single);
         if (opt.dissolve > 0 && snap_valid_)
             encode_post(cmd, pass, snap_, snap_w_, snap_h_, std::min(opt.dissolve, 1.0f), nullptr, nullptr, single);
-        if (opt.trail > 0 && last_valid_ && !(opt.cinema.tier2 && opt.cinema.motion_blur))
-            encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr, nullptr, single);
+        if (opt.trail > 0 && last_valid_ && !(opt.cinema.tier2 && opt.cinema.motion_blur)) {
+            if (small_trail) {
+                if (trail_small_valid_) encode_trail_small(cmd, pass, std::min(opt.trail, 1.0f));
+            } else {
+                encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr, nullptr, single);
+            }
+        }
         SDL_EndGPURenderPass(pass);
     }
     if (opt.cinema.any()) {
@@ -979,8 +989,13 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         if (vignette) encode_screen(cmd, pass, *opt.vignette, screen.vignette, false, true);
         if (opt.dissolve > 0 && snap_valid_)
             encode_post(cmd, pass, snap_, snap_w_, snap_h_, std::min(opt.dissolve, 1.0f), nullptr, nullptr, true);
-        if (opt.trail > 0 && last_valid_ && !(opt.cinema.tier2 && opt.cinema.motion_blur))
-            encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr, nullptr, true);
+        if (opt.trail > 0 && last_valid_ && !(opt.cinema.tier2 && opt.cinema.motion_blur)) {
+            if (small_trail) {
+                if (trail_small_valid_) encode_trail_small(cmd, pass, std::min(opt.trail, 1.0f));
+            } else {
+                encode_post(cmd, pass, last_, last_w_, last_h_, std::min(opt.trail, 1.0f), nullptr, nullptr, true);
+            }
+        }
         SDL_EndGPURenderPass(pass);
     }
     if (opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet) {
@@ -1257,6 +1272,65 @@ void View3D::flush_last(SDL_GPUCommandBuffer* cmd) {
     if (!last_pending_) return;
     last_pending_ = false;
     if (last_valid_ && last_ && color_) copy_picture(cmd, color_, last_, last_w_, last_h_, last_cycle_);
+}
+
+// DrawOptions::effects_share of a pw x ph picture's width and height, with at most effects_cap pixels (> 0).
+void View3D::small_effects_size(const DrawOptions& o, int pw, int ph, int& w, int& h) {
+    float k = std::clamp(o.effects_share, 0.05f, 1.0f);
+    const float pixels = float(std::max(pw, 1)) * float(std::max(ph, 1));
+    const bool capped = o.effects_cap > 0 && std::sqrt(float(o.effects_cap) / pixels) < k;
+    if (capped) k = std::sqrt(float(o.effects_cap) / pixels);
+    // (under a cap, rounded down: never more than effects_cap pixels)
+    const auto side = [&](int p) { return std::clamp(int(capped ? std::floor(float(p) * k) : std::lround(float(p) * k)), 1, std::max(p, 1)); };
+    w = side(pw), h = side(ph);
+}
+
+// The trail's smaller picture from the last one shown (still in color_ when it is pending, else in last_): each texel the
+// mean of the picture's texels under it (bilinear taps, as the heat haze's field-sized copy), drawn in one pass that reads
+// the picture once and writes a fraction of it, in place of the whole copy (a full read and write of the picture).
+bool View3D::keep_trail_small(SDL_GPUCommandBuffer* cmd, const DrawOptions& o, bool cycle) {
+    if (!last_valid_ || last_w_ <= 0 || last_h_ <= 0) return false;
+    SDL_GPUTexture* src = last_pending_ ? color_ : last_;
+    if (!src) return false;
+    int w = 0, h = 0;
+    small_effects_size(o, last_w_, last_h_, w, h);
+    if (!ensure_quad() || !ensure_dof_texture(trail_small_, w, h)) return false;
+    SDL_GPUColorTargetInfo t{};
+    t.texture = trail_small_.tex;
+    t.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    t.store_op = SDL_GPU_STOREOP_STORE;
+    t.cycle = cycle;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &t, 1, nullptr);
+    const SDL_GPUViewport vp{0, 0, float(w), float(h), 0, 1};
+    const SDL_Rect sc{0, 0, w, h};
+    SDL_SetGPUViewport(pass, &vp);
+    SDL_SetGPUScissor(pass, &sc);
+    const float W = float(width_), H = float(height_);
+    const float fx = float(last_w_) / float(w), fy = float(last_h_) / float(h);
+    Resample r;
+    r.scale[0] = float(last_w_) / W, r.scale[1] = float(last_h_) / H;
+    r.clamp[0] = 0.5f / W, r.clamp[1] = 0.5f / H;
+    r.clamp[2] = (float(last_w_) - 0.5f) / W, r.clamp[3] = (float(last_h_) - 0.5f) / H;
+    r.taps[0] = std::clamp(std::ceil(fx * 0.5f), 1.0f, 8.0f), r.taps[1] = std::clamp(std::ceil(fy * 0.5f), 1.0f, 8.0f);
+    r.step[0] = fx / r.taps[0] / W, r.step[1] = fy / r.taps[1] / H;
+    encode_resample(cmd, pass, src, r, 1.0f, 0.0f, true);
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+// The trail's smaller picture stretched over this frame's (bilinearly) at `alpha`, in an open one-sample pass.
+void View3D::encode_trail_small(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, float alpha) {
+    if (!trail_small_.tex || !ensure_quad()) return;
+    const SDL_GPUViewport vp{0, 0, float(used_w_), float(used_h_), 0, 1};
+    const SDL_Rect sc{0, 0, used_w_, used_h_};
+    SDL_SetGPUViewport(pass, &vp);
+    SDL_SetGPUScissor(pass, &sc);
+    const float cw = float(trail_small_.cap_w), ch = float(trail_small_.cap_h);
+    Resample r;
+    r.scale[0] = float(trail_small_.w) / cw, r.scale[1] = float(trail_small_.h) / ch;
+    r.clamp[0] = 0.5f / cw, r.clamp[1] = 0.5f / ch;
+    r.clamp[2] = (float(trail_small_.w) - 0.5f) / cw, r.clamp[3] = (float(trail_small_.h) - 0.5f) / ch;
+    encode_resample(cmd, pass, trail_small_.tex, r, alpha, 0.0f, true);
 }
 
 void View3D::copy_picture(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, SDL_GPUTexture* to, int w, int h,
@@ -1791,7 +1865,7 @@ bool View3D::ensure_quad() {
 }
 
 void View3D::release_dof_levels() {
-    for (DofLevel* set : {dof_level_, dof_tmp_, &haze_low_, &glow_})
+    for (DofLevel* set : {dof_level_, dof_tmp_, &haze_low_, &glow_, &trail_small_})
         for (int k = 0; k < (set == dof_level_ ? 5 : set == dof_tmp_ ? 2 : 1); ++k) {
             if (set[k].tex) SDL_ReleaseGPUTexture(ctx_.device(), set[k].tex);
             set[k] = {};

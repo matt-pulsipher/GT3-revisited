@@ -169,6 +169,14 @@ struct DrawOptions {
     bool snapshot = false;
     float dissolve = 0, trail = 0;
     bool keep_last = false;
+    // The trail and the vignette made cheaper (GT4R's [video] replay_effects_size): with effects_share 1 and no
+    // effects_cap, as above (the whole last picture copied every frame of a trail, the passes after the grade over every
+    // sample with a vignette). Else the trail's picture is kept at effects_share of the picture's width and height,
+    // with at most effects_cap pixels (> 0), drawn from the picture by a downsampling pass and stretched back over it
+    // bilinearly; and those passes draw one sample a pixel (the vignette's edges not multisampled). The dissolve's
+    // frozen picture stays whole.
+    float effects_share = 1;
+    int effects_cap = 0;
     // The replay depth of field (presentation §G17), before the passes above and below: the picture
     // rebuilt from itself and blurred copies of it by the scene's depth (dof_layers), for a lens
     // of `focal_mm` (a film 1.333 times as wide as high whose diagonal is the focal length; its
@@ -563,6 +571,11 @@ public:
     void begin_batch() { batch_ = true; }
     void flush_batch();
 
+    // DrawOptions::effects_share and effects_cap: whether they ask for the smaller trail picture (and the one-sample
+    // passes after the grade), and that picture's size for a pw x ph picture.
+    static bool small_effects(const DrawOptions& o) { return o.effects_share < 0.999f || o.effects_cap > 0; }
+    static void small_effects_size(const DrawOptions& o, int pw, int ph, int& w, int& h);
+
     // Physical size of the last picture (the part of the target drawn), for stats overlays.
     int pixel_width() const { return used_w_; }
     int pixel_height() const { return used_h_; }
@@ -838,6 +851,11 @@ private:
     // flush_last when a draw reads last_ or is about to overwrite color_); last_cycle_ is that draw's.
     bool last_pending_ = false, last_cycle_ = true;
     void flush_last(SDL_GPUCommandBuffer* cmd);
+    // DrawOptions::effects_share and effects_cap: the trail's smaller picture (trail_small_, its corner), kept at the
+    // start of a frame with a trail from the last picture (in color_ still, or last_); valid while trail_small_valid_.
+    bool keep_trail_small(SDL_GPUCommandBuffer* cmd, const DrawOptions& o, bool cycle);
+    void encode_trail_small(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, float alpha);
+    bool trail_small_valid_ = false;
     // Photo mode's running mean (DrawOptions::accumulate): accum_count_ pictures of
     // accum_w_ x accum_h_ in the corner of a target-sized texture.
     SDL_GPUTexture* accum_ = nullptr;
@@ -875,6 +893,7 @@ private:
     // displace that picture and keep this one's finer detail (encode_screen).
     DofLevel haze_low_;
     DofLevel glow_; // DrawOptions::glow's picture
+    DofLevel trail_small_; // DrawOptions::effects_share's picture of the trail
     bool haze_low_valid_ = false;
     // Off-screen particles (DrawOptions::offscreen_particles): the particles' colour (from black) and transmittance
     // (from white) and the scene's depth, each 1 / osp_div_ of the targets' size; the passes into them
