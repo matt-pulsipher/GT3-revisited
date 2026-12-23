@@ -1014,9 +1014,11 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
     SDL_Texture* shown = wrapper_;
     if (mods_this_draw_ && !fused_grade) {
         ModShaders& mods = *ctx_.mod_shaders();
+        const auto alpha = opt.transmission ? ModShaders::Alpha::Transmission
+                         : opt.clear[3] < 1 ? ModShaders::Alpha::Coverage : ModShaders::Alpha::Ignore;
         if (ensure_mod_target(renderer, mod_a_, mod_a_wrapper_) &&
             (mods.chain_size() < 2 || ensure_mod_target(renderer, mod_b_, mod_b_wrapper_)))
-            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle)) {
+            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle, alpha)) {
                 picture = out;
                 shown = out == mod_a_ ? mod_a_wrapper_ : mod_b_wrapper_;
                 SDL_SetTextureScaleMode(shown, opt.nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
@@ -1140,8 +1142,7 @@ bool View3D::ensure_grade_state(SDL_Renderer* renderer, SDL_GPUCommandBuffer* cm
 
 bool View3D::mods_wanted(const DrawOptions& o) {
     ModShaders* mods = ctx_.mod_shaders();
-    return mods && o.mod_shaders && !o.repeated && !o.transmission && o.clear[3] >= 1.0f && o.composite_alpha >= 1.0f &&
-           mods->ready();
+    return mods && o.allows_mod_shaders() && mods->ready();
 }
 
 // A picture of the shader mods' passes, target-sized (made when first needed).

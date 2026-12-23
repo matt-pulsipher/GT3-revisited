@@ -255,10 +255,14 @@ the web build); without them the passes are listed but not drawn.
 - **Drawing.** `View3D::present` draws the chain over the finished picture (`color_`, after the
   post passes, `CinemaPass` and photo mode's mean) into `mod_a_` and `mod_b_` in turn (target-sized,
   made on first use; `mod_b_` only for two passes or more), at the picture's used size, and
-  composites the last one, colour only. The fused grade is off on those frames, so `color_` is
-  graded before the passes. Only opaque pictures get them (`DrawOptions::mod_shaders`, not
-  `repeated`, `transmission`, a transparent clear or composite). `read_picture` and the
-  `GT3R_CAPTURE3D` capture read the picture shown, so photos and exported videos include the passes.
+  composites the last one. The fused grade is off on those frames, so `color_` is graded before
+  the passes. `read_picture` and the `GT3R_CAPTURE3D` capture read the picture shown, so photos
+  and exported videos include the passes.
+- **Menu cars.** By default only opaque views drawn once get the passes, with the final alpha
+  ignored. `DrawOptions::ShaderMods::MenuCar` also runs them on each showroom sample and during
+  fades. The prelude wraps the mod's `main` so the last pass can restore the view's coverage or
+  transmission from `gt_scene_tex`. A transmission picture adds its colour directly to the page,
+  so the shader's change to the colour is weighted by coverage. The floor mirror stays separate.
 - **Cost.** Off: nothing. On: one full-picture draw a pass and up to two picture-sized RGBA8
   targets a view, plus the pass's own work.
 

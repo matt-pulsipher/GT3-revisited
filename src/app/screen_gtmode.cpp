@@ -348,6 +348,7 @@ private:
             o.repeated = canvas_ != nullptr;
             o.clear[0] = o.clear[1] = o.clear[2] = 0;
             o.clear[3] = 1;
+            o.mod_shaders = render::DrawOptions::ShaderMods::Off;
             // The game mirrors with (1, -1, 1); we use (-1, -1, 1), a rotation, so the faces
             // keep their winding and lighting (the body is left / right symmetric).
             render::DrawItem it{m.model.get(), render::scale({-1, -1, 1}), 0};
@@ -664,6 +665,7 @@ private:
         o.clear[0] = o.clear[1] = o.clear[2] = 0;
         o.clear[3] = 1;
         o.transmission = true;
+        o.mod_shaders = render::DrawOptions::ShaderMods::MenuCar;
     }
     // The render target before a picture goes in: black, alpha 1 (a transmission picture's alpha
     // lands as 1 x what it lets through, inverted: DrawOptions::transmission).

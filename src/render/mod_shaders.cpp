@@ -44,6 +44,20 @@ vec4 gt_scene(vec2 uv) { return texture(gt_scene_tex, gt_tex_uv_(uv)); }
 ivec2 gt_texel_at_(ivec2 p) { return clamp(p, ivec2(0), ivec2(gt_size_.xy) - 1); }
 vec4 gt_input_texel(ivec2 p) { return texelFetch(gt_input_tex, gt_texel_at_(p), 0); }
 vec4 gt_scene_texel(ivec2 p) { return texelFetch(gt_scene_tex, gt_texel_at_(p), 0); }
+
+// Only the last pass on a menu car restores the original mask. Transmission
+// pictures add their colour directly, so let the page through at clear pixels
+// and scale the change by coverage at the edges.
+void gt_pass_();
+void main() {
+    gt_pass_();
+    if (gt_time_.w != 0.0) {
+        vec4 scene = gt_scene_texel(ivec2(gt_uv * gt_resolution));
+        if (gt_time_.w == 2.0) gt_out.rgb = mix(gt_out.rgb, scene.rgb, scene.a);
+        gt_out.a = scene.a;
+    }
+}
+#define main gt_pass_
 )";
 
 } // namespace
@@ -248,7 +262,7 @@ std::vector<ModShaders::Error> ModShaders::errors() const {
 }
 
 SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b,
-                                   int w, int h, int tex_w, int tex_h, bool cycle) {
+                                   int w, int h, int tex_w, int tex_h, bool cycle, Alpha alpha) {
     if (chain_.empty() || !cmd || !src || !a || w <= 0 || h <= 0 || tex_w <= 0 || tex_h <= 0) return nullptr;
     if (chain_.size() > 1 && !b) return nullptr;
     const u64 now = SDL_GetTicksNS();
@@ -273,6 +287,7 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     for (const Pass& p : passes_) {
         if (!p.pipeline) continue;
         SDL_GPUTexture* out = (k++ & 1) ? b : a;
+        u.time[3] = k == chain_.size() ? float(alpha) : 0.0f;
         // (the pass's own parameters: each mod gives its own)
         std::fill(std::begin(u.params), std::end(u.params), 0.0f);
         for (size_t i = 0; i < p.source.params.size() && i < size_t(kModShaderMaxParams); ++i) u.params[i] = p.source.params[i].second;
