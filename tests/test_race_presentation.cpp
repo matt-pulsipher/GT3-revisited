@@ -1651,6 +1651,48 @@ TEST(race_replay_mark_timer) {
     CHECK(step - back >= 1799 && step - back <= 1803); // 30 s hidden before it comes back
 }
 
+// The outside replay meter sits beside the pedals, even when the menu buttons reserve
+// space on the right after fading out (presentation §D9, §D11).
+TEST(hud_replay_meter_beside_pedals) {
+    // Two pixels per UI unit make the half-unit difference between the original
+    // integer push and the floating-point widescreen margin visible.
+    SDL_Surface* surface = SDL_CreateSurface(1600, 720, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    SDL_SetRenderScale(r, 2, 2);
+    Hud hud;
+    HudData d;
+    d.mode = HudMode::Replay;
+    d.items = kItemMeters;
+    d.speed_kmh = 136;
+    d.gear = 3;
+    auto meter = [&](SDL_FRect area) {
+        d.safe_area = area;
+        SDL_SetRenderDrawColor(r, 64, 64, 64, 255);
+        SDL_RenderClear(r);
+        hud.draw(r, d);
+        SDL_FlushRenderer(r);
+        const auto* pixels = static_cast<const u8*>(surface->pixels);
+        return std::vector<u8>(pixels + 640 * surface->pitch, pixels + 720 * surface->pitch);
+    };
+    for (float width : {480.f, 640.f, 800.f}) {
+        hud.set_screen({0, 0, width, 360});
+        const auto normal = meter({0, 0, width, 360});
+        // The original panel starts at frame x 210 in 4:3 and 104 in 16:9
+        // (presentation spec §K3). Check the straight left edge above the text.
+        const auto* line = normal.data() + 32 * surface->pitch;
+        if (width == 480) CHECK(line[314 * 4] == 64 && line[315 * 4] < 64);
+        if (width == 640) CHECK(line[315 * 4] == 64 && line[316 * 4] < 64);
+        CHECK(meter({100, 34, width - 200, 326}) == normal);
+    }
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+}
+
 // Touch controls (presentation §D11): the top corner blocks stay in their corners beside the
 // controls (and over one that only comes up under their bottom line), move sideways just clear
 // of a control that would cover them, and go inside the safe area when that is further than its

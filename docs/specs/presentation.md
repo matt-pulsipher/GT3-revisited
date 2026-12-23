@@ -2509,6 +2509,14 @@ becomes the loading object (`RacePS2Base::vf42` 0x17D3D8: `vf9` start, `vf44` ca
   Ours: `race::TitleClock` (`RaceScreen::start_hud_clocks`, `long_title`; stopped live once the
   countdown or FINISH shows), the course table's name (`title_name_`), drawn by `Hud::draw_title`
   live and in replays whatever ITEM says (2P halves: none [?]).
+- **Outside replay meter** [C]. Digital speed, gear, the octagonal back panel (0x198730)
+  and the pedal gauges all use the integer alignment routine (0x19A790, PAL 0x19B698,
+  NTSC-J 0x198FB0). For align 4 it subtracts 106 in 16:9, zero in 4:3. Running the four
+  draw routines with the replay rows in the EE interpreter gives the same x positions
+  before projection on all three programs. From left to right, brake,
+  accelerator, speed's right edge, unit, panel's left edge and gear centre are
+  68, 88, 170, 175, 210, 250 in 4:3 and -38, -18, 64, 69, 104, 144 in 16:9.
+  The pedal gauges end at y 435, the text baselines are at 433 and the panel spans 406–436.
 - **Digital speed** (0x1970E0): "%3d" right-aligned at the pushed x, the unit (sw_12) at (+w,
   +h). **Gear** (0x196E98): centred in its box, pen at the cell's top. **Accel / brake**
   (0x198940): `brake_gage` at the pushed x, `accel_gage` at the pushed x + w (16 x 50), each a

@@ -1259,6 +1259,10 @@ whatever the items say. Each part is drawn only while its item is on:
 | tires | the tire gauge (§D7) | the same |
 | accel / brake | two gauges standing on y 435: brake (`brake_gage`) at x 68, accel (`accel_gage`) at x 88, pushed left | the same |
 
+- **Outside replay meter.** The speed, unit, gear, panel and pedal gauges move
+  left together by 106 whole frame units in 16:9 (§K3 of the presentation spec).
+  At 4:3 they stay at the table positions. Fill screen uses the same whole-unit
+  rounding for the extra width.
 - **Steering monitor.** A light gray tick from 24 to 43 units above the pivot, and
   the `steering` mark on the circle of radius 43 about the pivot, moved round it
   and turned with the steering input, up to 90 degrees either side.
@@ -1312,9 +1316,11 @@ centered in the top quarter push its top down, the others its left or right
 side. While the controls are hidden nothing moves. Distances here are in units
 of the 640 x 360 UI.
 
-- **Meters.** The cluster moves into the area's bottom-right corner. When the
-  area is narrow it is also scaled by clamp(width / 560, 0.7, 1) about its
-  bottom-right corner.
+- **Meters.** The full cluster moves into the area's bottom-right corner. It
+  scales about that corner by the area's width divided by the smaller of 560
+  and the screen width minus 80, clamped to 0.7–1. In outside replay views,
+  the speed and gear stay at their normal size beside the pedal gauges (§D9)
+  as the touch buttons appear and fade (test `hud_replay_meter_beside_pedals`).
 - **Tire gauge.** It moves up to the area's bottom; it does not move sideways.
 - **Laps / times, rank, mini-map** (`Hud::draw`, `HudData::touch_controls`,
   the controls' drawn boxes from `TouchControls::control_bounds`; test

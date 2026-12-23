@@ -60,13 +60,19 @@ float ux(float x) { return g_vp.x + (x + margin()) * vsx() + (1 - g_s) * (g_px -
 float uy(float y) { return g_vp.y + y * vsy() + (1 - g_s) * (g_py - g_vp.y) + g_dy; }
 
 // Game alignment: 0 left/top, 1 right/bottom, 2 centre; +4 = pushed outward in 16:9.
-float anchor(float pos, float size, int align) {
-    float margin = (align & 4) ? ::gt3r::race::margin() : 0.0f;
+float anchor(float pos, float size, int align, float push = margin()) {
+    if (!(align & 4)) push = 0;
     switch (align & 3) {
-    case 0: return pos - margin;
-    case 1: return pos + margin - size;
+    case 0: return pos - push;
+    case 1: return pos + push - size;
     default: return pos - size / 2;
     }
+}
+
+// The replay meter and pedals use the integer alignment routine (0x19A790, presentation §D9).
+// Only the outward shift is truncated (106 in 16:9). The frame itself stays centered.
+float replay_anchor(float pos, float size, int align) {
+    return anchor(pos, size, align, std::trunc(margin()));
 }
 
 SDL_Texture* make_texture(SDL_Renderer* r, u32 w, u32 h, const std::vector<u32>& rgba) {
@@ -859,17 +865,12 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     SDL_BlendMode prev_blend = SDL_BLENDMODE_BLEND;
     SDL_GetRenderDrawBlendMode(r, &prev_blend);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    // Touch controls: the meters move inside the uncovered area, the top blocks only where a
-    // control would cover them (full screen, no controls = no shift).
+    // Touch controls: the full meter clusters move inside the uncovered area, the top blocks
+    // only where a control would cover them (full screen, no controls = no shift).
     const SDL_FRect& sa = d.safe_area;
     const float sr = g_screen.x + g_screen.w, sb = g_screen.y + g_screen.h;
     float left = std::max(0.0f, sa.x), right = std::min(0.0f, sa.x + sa.w - sr),
           bottom = std::min(0.0f, sa.y + sa.h - sb), top = std::max(0.0f, sa.y);
-    // Meter cluster: bottom right of the safe area, smaller when the controls leave a
-    // narrow area (16:9 / 16:10 with the right-hand cluster on screen; a 4:3 screen is
-    // narrower without them).
-    g_dx = right, g_dy = bottom;
-    g_s = std::clamp(sa.w / std::min(560.0f, g_screen.w - 80.0f), 0.7f, 1.0f), g_px = sr, g_py = sb;
     // The mode's rows for this camera view (0 in-car, 1 outside; presentation §D4).
     const int view = d.onboard ? 0 : 1;
     auto row = [&](HudPart p, int sub = -1) { return hud_row(d.mode, p, sub, view); };
@@ -877,20 +878,25 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     char buf[64];
     if (d.items & kItemMeters) {
         if (row(HudPart::Meters, view)) {
+            // Fit the full cluster to the safe area's bottom right, shrinking it on narrow layouts.
+            g_dx = right, g_dy = bottom;
+            g_s = std::clamp(sa.w / std::min(560.0f, g_screen.w - 80.0f), 0.7f, 1.0f), g_px = sr, g_py = sb;
             draw_meters(r, d);
         } else if (const HudRow* panel = row(HudPart::Meters, 64)) {
-            // The replay's outside view: the speed and the gear on a small back panel (§D9).
-            draw_panel(r, anchor(panel->x, panel->w, panel->align), anchor(panel->y, panel->h, panel->valign), panel->w,
-                       panel->h);
+            // The outside replay's speed and gear share the pedals' left anchor (§D9).
+            // The menu buttons reserve space on the right even after they fade out.
+            g_dx = g_dy = 0, g_s = 1;
+            draw_panel(r, replay_anchor(panel->x, panel->w, panel->align), anchor(panel->y, panel->h, panel->valign),
+                       panel->w, panel->h);
             if (const HudRow* s = row(HudPart::DigitalSpeed)) {
-                const float sx = anchor(s->x, 0, s->align);
+                const float sx = replay_anchor(s->x, 0, s->align);
                 std::snprintf(buf, sizeof(buf), "%3d", int(d.imperial ? d.speed_kmh / 1.609344f : d.speed_kmh));
                 text(r, ux(sx), uy(s->y), buf, "speed", 1, kAmber, text::HAlign::Right, true);
                 text(r, ux(sx + s->w), uy(float(s->y + s->h)), d.imperial ? "mph" : "km/h", "sw_12", 1, kAmber,
                      text::HAlign::Left, true);
             }
             if (const HudRow* g = row(HudPart::Gear))
-                draw_gear(r, d, anchor(g->x, g->w, g->align), anchor(g->y, g->h, g->valign), g->w, g->h,
+                draw_gear(r, d, replay_anchor(g->x, g->w, g->align), anchor(g->y, g->h, g->valign), g->w, g->h,
                           (g->sub & 1) ? -4.0f : -35.0f, (g->sub & 1) ? -12.0f : 0.0f);
         }
     }
@@ -1125,7 +1131,8 @@ void Hud::draw_pedals_row(SDL_Renderer* r, const HudData& d, const HudRow& row, 
     }
     auto gauge = [&](float x0, const char* art, float v, SDL_Color c) {
         const Image* im = image(art);
-        const float w = im ? im->w : 8, h = im ? im->h : 64, x = anchor(x0, 0, row.align) + dx, y = row.y - h;
+        const float w = im ? im->w : 8, h = im ? im->h : 64;
+        const float x = replay_anchor(x0, 0, row.align) + dx, y = row.y - h;
         fill(r, ux(x), uy(y), w * vsx(), h * vsy(), SDL_Color{32, 32, 32, 255});
         const float fh = std::floor(h * std::clamp(v, 0.0f, 1.0f));
         fill(r, ux(x), uy(row.y - fh), w * vsx(), fh * vsy(), c);
