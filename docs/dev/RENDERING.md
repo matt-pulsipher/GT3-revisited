@@ -55,7 +55,7 @@ renderer then composites the view as an ordinary texture
   matches one drawn to the window exactly. Screenshots are read before the pass, so they keep
   GT3's colours (`GT3R_SHOT_GAMMA=1`: after it, as shown). There is none in VR (the canvases go to the headset as they are) or without the 3D
   renderer.
-- The dynamic scale allocates nothing: the targets are sized for its ceiling
+- The main view's targets are sized for the dynamic scale's ceiling
   (`GpuContext::render_ceiling`) and each frame draws its picture into their
   top-left corner (viewport and scissor), which the 2D renderer upscales with a
   source rectangle half a texel short of the unused part. The post passes map
@@ -65,6 +65,12 @@ renderer then composites the view as an ordinary texture
   target for every frame in flight); with the fixed size, 15 steps in one race
   had a worst frame of 29 ms. `GT3R_DYN_CYCLE=<seconds>` sweeps the scale from
   its ceiling to 50% and back (also in `--shot` runs) for checking.
+- A view allocated above 100% reuses its color and depth targets across frames. Its optional
+  lighting and post-processing passes (`CinemaPass`) follow the same rule, including their
+  half-resolution targets. This keeps SDL from allocating another set for each frame in flight.
+  The rule follows the allocation even when dynamic resolution drops below 100%. Native, smaller
+  and fixed-size views still allow cycling when overwriting a target. A pass that loads the
+  previous contents always keeps the same texture.
 - Photo mode's motion blur (ours; RACE.md "Pause"): `DrawOptions::accumulate` = Add lays the
   finished picture over a running mean at 1 / k (the k-th since `View3D::reset_accumulation`;
   `encode_resample` into a target-sized texture of `GpuContext::accum_format`: RGBA16F where the

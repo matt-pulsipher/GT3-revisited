@@ -234,6 +234,40 @@ struct CinemaPipelines {
     SDL_GPUTextureFormat dn_fmt_ = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;      // the normal/depth target's
 };
 
+// Bindings for the optional passes. Follow View3D's decision for the whole view, including the
+// half-resolution targets: cycling them at supersampled sizes can cost several GiB per frame in flight.
+// A pass that loads the previous contents must always use the same backing texture.
+struct CinemaTargets {
+    bool cycle;
+
+    SDL_GPUColorTargetInfo color(SDL_GPUTexture* texture, SDL_GPULoadOp load = SDL_GPU_LOADOP_DONT_CARE,
+                                 SDL_FColor clear = {}) const {
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = texture;
+        ct.load_op = load;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+        ct.clear_color = clear;
+        ct.cycle = cycle && load != SDL_GPU_LOADOP_LOAD;
+        return ct;
+    }
+
+    SDL_GPUDepthStencilTargetInfo depth(SDL_GPUTexture* texture, float clear) const {
+        SDL_GPUDepthStencilTargetInfo dt{};
+        dt.texture = texture;
+        dt.load_op = SDL_GPU_LOADOP_CLEAR;
+        dt.store_op = SDL_GPU_STOREOP_STORE;
+        dt.clear_depth = clear;
+        dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+        dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+        dt.cycle = cycle;
+        return dt;
+    }
+
+    SDL_GPUStorageTextureReadWriteBinding storage(SDL_GPUTexture* texture) const {
+        return {texture, 0, 0, cycle, 0, 0, 0};
+    }
+};
+
 // The shaders and pipelines (the base) are copies of GpuContext::cinema_pipelines(), not owned.
 class CinemaPass : private CinemaPipelines {
 public:
@@ -269,12 +303,13 @@ private:
     void release_pipelines();
 
     void encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
-                    std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp, const Mat4& prev_vp);
+                    std::span<const DrawItem> items, const DrawOptions& opt, bool has_prev_vp,
+                    const Mat4& prev_vp, CinemaTargets targets);
     void encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_target, const Mat4& view, const Mat4& proj,
                          const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt);
     void encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Vec3& eye, const Vec3& sun_dir,
                     std::span<const DrawItem> items, const DrawOptions& opt, Mat4 out_vp[2],
-                    float out_texel[2], float out_inv_z[2]);
+                    float out_texel[2], float out_inv_z[2], CinemaTargets targets);
 
     GpuContext& ctx_;
     int w_ = 0, h_ = 0;
