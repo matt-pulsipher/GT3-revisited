@@ -9,8 +9,8 @@
 //   every player can check the car.
 // - Mod car: its label plus the SHA-256 of its package (game/mod_package.h) and its donor
 //   car; a player who lacks the car, and has its donor, is offered the package from its
-//   owner. A mod car bought in GT Mode travels as a garage car that carries its package and
-//   donor too (online_car_is_mod).
+//   owner. Garage and arcade entries for a mod carry the same package and donor while
+//   keeping their own equipment (online_car_is_mod).
 // - Arcade car: a car of the arcade's class lists (database table 35): its label. It races
 //   as the arcade does: the base car with the variant's parts and arcade tyres.
 //
@@ -54,8 +54,7 @@ struct OnlineCar {
     sim::CarSettings settings;
     float engine_wear_m = 0, oil_m = 0; // CarCondition (engine output factor)
     std::string wheel;                  // fitted wheel (wheel/<label>), "" = stock
-    // Mod car (a garage mod car too). A garage car's package and every donor travel after the digest, only with it; older
-    // games' descriptors have none.
+    // Mod car. Garage and arcade packages and every donor travel after the digest, only with it.
     std::string package; // lower-case hex SHA-256 of the car's package
     u32 package_size = 0;
     std::string donor;   // the disc car under it (data::ModCar::donor); "" = not known
@@ -96,9 +95,10 @@ struct OnlineCarExtra {
 Bytes encode_online_car_extra(const OnlineCarExtra& e);
 std::optional<OnlineCarExtra> decode_online_car_extra(ByteSpan data); // nullopt on malformed input
 
-// A mod car another player can download: one from the lobby's car list, or a garage mod car with its package.
+// A mod car from the maker list, or a garage or arcade car carrying a mod package.
 inline bool online_car_is_mod(const OnlineCar& c) {
-    return c.kind == OnlineCar::Kind::Mod || (c.kind == OnlineCar::Kind::Garage && !c.package.empty());
+    return c.kind == OnlineCar::Kind::Mod ||
+           ((c.kind == OnlineCar::Kind::Garage || c.kind == OnlineCar::Kind::Arcade) && !c.package.empty());
 }
 // Whether this machine offers another player's mod car for download: a mod car with its package that is not installed
 // here, whose donor is a disc car of this database. One whose donor is not known (an older game's descriptor) is not
