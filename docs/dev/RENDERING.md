@@ -614,6 +614,12 @@ fragments, `no_color.frag` would write their depth). Six cars together under a l
 Adreno 650: 49-50 fps without it, 56-57 with it. `View3D::stats()`
 returns meshes drawn/culled, draw calls and triangles of the last draw.
 
+On Metal, rounding vertex positions differently in the depth and color passes can leave
+black gaps on cars. Depth bias cannot fix a pixel only the pre-pass covers. The Metal
+variants of `model.vert` mark `gl_Position` as invariant (MSL 2.1). The bundled SDL also
+sets [`preserveInvariance`](https://developer.apple.com/documentation/metal/mtlcompileoptions/preserveinvariance)
+so the Metal compiler guarantees matching positions across passes.
+
 `View3D::encode` sets the pipeline, buffers, textures and uniforms only when they differ from
 what the pass has, and a primitive whose indices continue the previous one's in the same mesh,
 with nothing changed in between, joins its draw: the same triangles in the same order, so the
