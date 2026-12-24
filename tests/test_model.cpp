@@ -5,6 +5,7 @@
 #include "disc/disc.h"
 #include "formats/course/course_model.h"
 #include "formats/model/car_model.h"
+#include "formats/model/gltf_export.h"
 #include "formats/model/gtm1.h"
 #include "formats/model/tyre_model.h"
 #include "formats/model/wheel_model.h"
@@ -1657,6 +1658,61 @@ TEST(showroom_wheels_in_race_disc) {
     const scene::Model no_menu_model = load_car_model(race_file, sf, "mb0007");
     CHECK(verts(no_menu_model, "wheel_fl", 0) == verts(race_fitted, "wheel_fl", 0));
     CHECK(verts(no_menu_model, "wheel_fl_tyre", 0) == verts(menu, "wheel_fl_tyre", 0));
+}
+
+// Race spin effects follow the rim that drew, including a substitution across formats.
+TEST(wheel_stand_in_rim_format) {
+    const Bytes model = make_gtm1();
+    Bytes gttw(0x20, 0);
+    std::memcpy(gttw.data(), "GTTW", 4);
+    wr32(gttw, 0x1C, u32(gttw.size()));
+    gttw.insert(gttw.end(), model.begin(), model.end());
+    wr32(gttw, 0x0C, u32(gttw.size()));
+    Bytes empty = gttw;
+    empty[0x20 + 0x50] = 0; // end node 0 without drawing
+    const Bytes glb = export_glb(load_wheel_model(gttw)), empty_glb = export_glb(scene::Model{});
+    const Bytes shaped = wrap_shaped_rim(glb, RimShape{1.5f, 0, 1});
+
+    Bytes car(0x20, 0);
+    wr32(car, 4, u32(car.size()));
+    car.insert(car.end(), {'G', 'T', 'C', 'I'});
+    wr32(car, 8, u32(car.size()));
+    car.insert(car.end(), model.begin(), model.end());
+    wr32(car, 12, u32(car.size()));
+    car.insert(car.end(), {'G', 'T', 'T', 'R'});
+    wr32(car, 16, u32(car.size()));
+    car.insert(car.end(), empty.begin(), empty.end());
+
+    CarModelOptions opt;
+    opt.wheel_spec = WheelSpec{};
+    opt.body = false;
+    opt.even_menu_rim_light = true;
+    int reads = 0;
+    opt.stand_in_rim = [&] { ++reads; return shaped; };
+    auto drawn = [&](int lod) {
+        Bytes file;
+        CarModelOptions o = opt;
+        o.lod = lod;
+        o.on_race_rim = [&](int level, ByteSpan rim) {
+            CHECK(level == lod && file.empty());
+            file.assign(rim.begin(), rim.end());
+        };
+        const scene::Model m = load_car_model(car, o);
+        CHECK(std::any_of(m.meshes.begin(), m.meshes.end(), [](const scene::Mesh& x) { return x.name == "wheel_fl"; }));
+        return file;
+    };
+    CHECK(drawn(0) == glb && reads == 1);
+    opt.wheel_override = empty_glb;
+    opt.stand_in_rim = [&] { ++reads; return gttw; };
+    CHECK(drawn(0) == gttw && reads == 2);
+
+    // Showroom LOD 0 uses geometry copies. At LOD 1 the menu file can stand in directly.
+    opt.showroom_car = car;
+    opt.showroom_wheel = shaped;
+    opt.wheel_override = empty;
+    CHECK(drawn(0).empty() && drawn(1) == glb && reads == 2);
+    opt.wheel_override = gttw;
+    CHECK(drawn(1) == gttw && reads == 2);
 }
 
 // A rim with nothing to draw (a modified game's wheels that one kind of model lacks): in races the menus' rim stands in at

@@ -267,6 +267,8 @@ TEST(wheel_rim_blur) {
     CHECK(race::rim_blur(false, false, true, 0.06f) == 2 && race::rim_blur(false, false, true, 0.01f) == 0);
     CHECK(race::rim_blur(false, false, false, 0.06f) == 0);
     CHECK(race::rim_blur(true, true, false, 0.06f) == 0 && race::rim_blur(false, true, false, 0.06f) == 0);
+    // A spinning image available at another LOD never replaces a glTF stand-in.
+    CHECK(race::rim_blur(false, true, true, 0.06f) == 0);
 }
 
 // Showroom wheels: the disc a spinning rim's filter mask draws, measured from the rim in the hub frame.
