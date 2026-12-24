@@ -648,8 +648,12 @@ private:
     std::unordered_map<ClipKey, ClipRange, ClipKeyHash> clipped_;
     std::vector<ClipVertex> clip_corners_;
     std::vector<u32> clip_tris_;
-    std::vector<ClipPos> clip_pos_;
+    std::vector<float> clip_soa_; // upload_clipped's scratch: a mesh's vertices in clip space and positions, in runs
     std::vector<u8> clip_outside_;
+    struct ClipWalk {
+        u32 prim, lo, end; // a primitive upload_clipped walks; end > 0: its triangles' vertices lie in [lo, end)
+    };
+    std::vector<ClipWalk> clip_walk_;
     struct Visible {
         const DrawItem* item;
         const GpuModel::MeshInfo* mesh;
