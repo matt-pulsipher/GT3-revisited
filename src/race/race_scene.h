@@ -319,6 +319,7 @@ private:
     // index in rims_ (-1: the wheel file has none).
     u32 rim_width_ = 0;
     int rim_spin_texture_ = -1;
+    bool glb_rim_ = false; // a glTF rim (a mod wheel's): no rim blur (rim_blur)
     // Showroom wheels: LOD 0's rims are the menus' modelled ones (CarModelOptions::showroom_car),
     // blurred by turned copies of their geometry (add_body_items).
     bool showroom_rims_ = false;

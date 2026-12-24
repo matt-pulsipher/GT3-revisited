@@ -524,7 +524,8 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan car_file, const std::stri
         // (A mod wheel's glTF rim has no texture table: no spinning picture, its turned copies blur it.)
         const ByteSpan rim_file = unwrap_rim(wheel_file.empty() ? f.wheel : ByteSpan(wheel_file)); // (a reshaped rim's own)
         const gtm1::Gtm1 none;
-        const gtm1::Gtm1& g = is_glb_rim(rim_file) ? none : cache.model(WheelFile::parse(rim_file).gtm1);
+        glb_rim_ = is_glb_rim(rim_file);
+        const gtm1::Gtm1& g = glb_rim_ ? none : cache.model(WheelFile::parse(rim_file).gtm1);
         auto set_image = [&](size_t entry) -> std::optional<scene::Texture> {
             if (g.texset_tables.empty() || g.texset_tables[0].size() <= entry) return std::nullopt;
             const u32 k = g.texset_tables[0][entry];
@@ -839,8 +840,8 @@ CarVisual::WheelLook CarVisual::wheel_look(int i, const render::Mat4& at, const 
     }
     if (detail < 3) out.turn = turn;
     if (outer && detail < 3) {
-        if (look.focus) out.rim = 1, out.rim_angles = rim_blur_angles(turn, right);
-        else if (rim_spin_texture_ >= 0 && rim_spinning_image(turn)) out.rim = 2;
+        out.rim = rim_blur(look.focus, glb_rim_, rim_spin_texture_ >= 0, turn);
+        if (out.rim == 1) out.rim_angles = rim_blur_angles(turn, right);
     }
     return out;
 }

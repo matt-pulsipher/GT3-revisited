@@ -86,4 +86,11 @@ scene::Model spin_mask_shape(const RimDisc& rim, const TyreRing& tyre, bool minu
 // The other cars' rims show the wheel's spinning image when the blur's turn passes 3 degrees.
 bool rim_spinning_image(float turn);
 
+// The rim's blur for a wheel whose outer face is in view (CarVisual::WheelLook::rim): the camera's
+// car's rim the rim blur (1), the other cars' rims the wheel file's spinning image (2) when it has
+// one and the turn passes 3 degrees, else none (0). A glTF rim (a mod wheel's) gets none: the rim
+// blur turns the rim image about its centre, and a model's textures are an atlas, not one round
+// image; it spins sharp, as on the other cars (Showroom wheels blur it at LOD 0 by turned copies).
+int rim_blur(bool camera_car, bool glb_rim, bool spinning_image, float turn);
+
 } // namespace gt3r::race

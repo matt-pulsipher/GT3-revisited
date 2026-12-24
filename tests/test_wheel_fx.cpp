@@ -261,6 +261,12 @@ TEST(wheel_rim_blur) {
     CHECK(race::rim_blur_lod(256) == 2.0f);
     // The other cars' spinning image: past 3 degrees of turn either way.
     CHECK(!race::rim_spinning_image(0.052f) && race::rim_spinning_image(0.0524f) && race::rim_spinning_image(-0.06f));
+    // Which blur: the camera's car's rim image turned (whatever the turn), the other cars' spinning
+    // image past 3 degrees when the wheel file has one; a glTF rim neither (its textures are an atlas).
+    CHECK(race::rim_blur(true, false, false, 0.01f) == 1 && race::rim_blur(true, false, true, 0.06f) == 1);
+    CHECK(race::rim_blur(false, false, true, 0.06f) == 2 && race::rim_blur(false, false, true, 0.01f) == 0);
+    CHECK(race::rim_blur(false, false, false, 0.06f) == 0);
+    CHECK(race::rim_blur(true, true, false, 0.06f) == 0 && race::rim_blur(false, true, false, 0.06f) == 0);
 }
 
 // Showroom wheels: the disc a spinning rim's filter mask draws, measured from the rim in the hub frame.
