@@ -13,8 +13,8 @@
 //   wheel    = on      ; wheel force feedback (spring + steering force)
 //   strength = 1.0     ; overall wheel force (0..2)
 //   spring   = 0.6     ; self-centring spring at speed (0..1)
-//   trigger_force = 0.6 ; DualSense brake resistance (0..1)
-//   throttle_buzz = 0.5 ; DualSense throttle buzz at the edge of grip (0..1, 0: none)
+//   trigger_force = 0.6 ; DualSense brake resistance, Xbox brake trigger's ABS throb (0..1, 0: none)
+//   throttle_buzz = 0.5 ; the throttle trigger's buzz at the edge of grip, DualSense and Xbox (0..1, 0: none)
 //   invert   = off     ; flip the wheel's steering force direction
 
 #include "base/bytes.h"
@@ -108,9 +108,10 @@ constexpr double kWheelRerunSeconds = 5.0;
 bool wheel_rerun_due(double started, double now);
 
 // Xbox impulse trigger strengths 0..1, from a level the motors can play: the brake's at time `t` seconds (the ABS
-// level, throbbing at 10 Hz), the throttle's (the traction level).
-float impulse_brake(const ForceFeedbackState& s, double t);
-float impulse_throttle(const ForceFeedbackState& s);
+// level, throbbing at 10 Hz), the throttle's (the traction level). Scaled by trigger_force and throttle_buzz over their
+// defaults, so the default settings play the levels as they are.
+float impulse_brake(const ForceFeedbackState& s, const ForceFeedbackConfig& c, double t);
+float impulse_throttle(const ForceFeedbackState& s, const ForceFeedbackConfig& c);
 
 } // namespace ffb
 
