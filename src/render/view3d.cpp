@@ -1449,7 +1449,7 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             // always here; the clipped draw drops what the GPU keeps itself).
             const size_t first = size_t(mesh.vertex_offset);
             const size_t end = mi + 1 < meshes.size() ? size_t(meshes[mi + 1].vertex_offset) : g->vertices.size();
-            if (end < first || end > g->vertices.size()) return;
+            if (end <= first || end > g->vertices.size()) return; // (no vertices: no triangle to clip)
             const Mat4 mvp = view_proj * m.world;
             const size_t nv = end - first;
             // The vertices in clip space (x, y, w, in runs), and their positions: the geometry's own
