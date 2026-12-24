@@ -2395,6 +2395,14 @@ private:
                            a->save_config();
                        });
             }
+            slider("Rumble strength",
+                   "How strongly this player's controller rumbles (100% = default, 0% = off, up to 200%). "
+                   "Trigger effects and wheel force feedback stay on.",
+                   in.rumble_strength(p), 0, InputManager::kRumbleStrengthMax, 0.05f, percent(in.rumble_strength(p)),
+                   [a, p](float v) {
+                       a->input().set_rumble_strength(p, v);
+                       a->save_config();
+                   });
             if (p == 0 && InputManager::phone_vibration_available())
                 toggle("Phone vibration",
                        "Rumble on this device's own motor when the controls in use have none (built-in controls, "
@@ -2403,7 +2411,7 @@ private:
                            a->input().set_phone_vibration(v);
                            a->save_config();
                        });
-            action("Test rumble", "Rumbles this player's controller for half a second.", "", [this, p] {
+            action("Test rumble", "Rumbles this player's controller for half a second at the strength above.", "", [this, p] {
                 rumble_player_ = p;
                 rumble_left_ = 0.5;
             });

@@ -74,6 +74,12 @@ std::string format_hundredths(float v) {
     return b;
 }
 
+// [playerN] rumble_strength as stored: rounded to hundredths, 0..kRumbleStrengthMax, 1 when not a number.
+float rumble_strength_value(float v) {
+    if (!std::isfinite(v)) return 1.0f;
+    return std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, InputManager::kRumbleStrengthMax);
+}
+
 bool contains_ci(const std::string& hay, const std::string& needle) {
     return to_lower(hay).find(to_lower(needle)) != std::string::npos;
 }
@@ -157,6 +163,7 @@ void InputManager::load(const IniDocument& cfg) {
         if (auto kb = cfg.get(sec, "keyboard")) p.keyboard = to_lower(*kb) == "on" || *kb == "1";
         if (i == 0) set_phone_vibration(to_lower(cfg.get(sec, "phone_vibration").value_or("off")) == "on");
         p.rumble_mode = to_lower(cfg.get(sec, "rumble").value_or("auto"));
+        p.rumble_strength = rumble_strength_value(parse_range(cfg.get(sec, "rumble_strength"), 1.0f, -HUGE_VALF, HUGE_VALF));
         p.steering_curve = parse_curve(cfg.get(sec, "steering_curve"));
         p.wheel_steering_curve = parse_curve(cfg.get(sec, "wheel_steering_curve"));
         p.steering_deadzone = parse_deadzone(cfg.get(sec, "steering_deadzone"), kStickDeadzone);
@@ -193,6 +200,7 @@ void InputManager::save(IniDocument& cfg) const {
         cfg.set(sec, "keyboard", p.keyboard ? "on" : "off");
         if (i == 0) cfg.set(sec, "phone_vibration", phone_vibration_ ? "on" : "off");
         cfg.set(sec, "rumble", p.rumble_mode);
+        cfg.set(sec, "rumble_strength", format_hundredths(p.rumble_strength));
         cfg.set(sec, "steering_curve", format_hundredths(p.steering_curve));
         cfg.set(sec, "wheel_steering_curve", format_hundredths(p.wheel_steering_curve));
         cfg.set(sec, "steering_deadzone", format_hundredths(p.steering_deadzone));
@@ -1137,6 +1145,16 @@ PadRumble dualsense_rumble(const PadRumble& r) {
     return out;
 }
 
+PadRumble scale_rumble(const PadRumble& r, float strength) {
+    const float k = std::isfinite(strength) ? std::clamp(strength, 0.0f, InputManager::kRumbleStrengthMax) : 1.0f;
+    auto scale = [k](u8 v) { return u8(std::lround(std::clamp(v * k, 0.0f, 255.0f))); };
+    return {scale(r.small), scale(r.large)};
+}
+
+void InputManager::set_rumble_strength(int player, float strength) {
+    players_[player].rumble_strength = rumble_strength_value(strength);
+}
+
 bool gt3_rumble(std::string_view mode) { return mode == "gt3"; }
 
 bool InputManager::dualsense(int player) const {
@@ -1228,16 +1246,18 @@ PadState merge_pads(const std::vector<PadState>& pads) {
 
 void InputManager::set_rumble(int player, const PadRumble& r) {
     Player& p = players_[player];
-    p.rumble = r;
+    p.rumble = r; // kept unscaled so resend_rumble() never scales it twice
+    const PadRumble s = scale_rumble(r, p.rumble_strength);
     const Device* d = find_device(p.device);
     // Android reports a vibrator on the controller's input device as the rumble capability.
     const bool rumbles = d && SDL_GetBooleanProperty(SDL_GetJoystickProperties(d->joystick),
                                                      SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false);
     if (player == 0)
-        vibrate_phone(use_phone_vibrator(phone_vibration_, player, rumbles) ? phone_vibration_strength(r) : 0.0f);
+        vibrate_phone(use_phone_vibrator(phone_vibration_, player, rumbles) ? phone_vibration_strength(s) : 0.0f);
     if (!d) return;
     // Large motor -> low-frequency rumble (the left grip), small -> high frequency (the right grip).
-    const PadRumble m = d->dualsense ? dualsense_rumble(r) : r;
+    // Scale before the DualSense's right-grip boost so lower strengths don't clip small first.
+    const PadRumble m = d->dualsense ? dualsense_rumble(s) : s;
     Uint16 low = Uint16(m.large * 257);
     Uint16 high = Uint16(m.small * 257);
     // None to a wheel whose force effects are ours (ForceFeedback::drives_wheel): it would reset them.
