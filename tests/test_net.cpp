@@ -1666,6 +1666,19 @@ TEST(net_mod_package_validation_disc) {
         p.files.push_back({"models/body.glb", tiny_glb()});
         refuses(p, "online_test_ev", "body no scene draws");
     }
+    // A tire picture ([model] tire) goes with the car, as a PNG like the dealer's pictures.
+    {
+        game::ModPackage p = ev_package("[model]\ntire = models/tire.png\n");
+        p.files.push_back({"models/tire.png", encode_png(64, 32, std::vector<u32>(64 * 32, 0xFF00FFFFu))});
+        ok = game::validate_mod_package(p, db, "online_test_ev", &err);
+        if (!ok) std::printf("  tire package refused: %s\n", err.c_str());
+        CHECK(ok);
+        p.files.pop_back();
+        refuses(p, "online_test_ev", "tire picture missing");
+        p = ev_package("[model]\ntire = models/tire.glb\n");
+        p.files.push_back({"models/tire.glb", tiny_glb()});
+        refuses(p, "online_test_ev", "tire picture not a PNG");
+    }
     // Install: the files land in mods/dl-<hash>/ and nowhere else.
     std::string dir = test::temp_path("mods").string();
     std::string hash = sha256_hex(game::serialize_mod_package(good));

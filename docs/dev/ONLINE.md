@@ -626,7 +626,7 @@ through the pages (docs/dev/PLATFORMS.md "Pointer scripts").
 ## Mod cars
 
 A mod car is shared as a **package** (`src/game/mod_package.*`). That is its
-`cars/<label>.ini` plus the files it references (glTF body, pictures), with
+`cars/<label>.ini` plus the files it references (glTF body, pictures, tire picture), with
 mod-relative paths, as one blob whose SHA-256 is its identity. The owner's
 lobby builds and validates its own package when the car is chosen (a car
 that would not pass is shown to the others as a stand-in, with a note to its
@@ -674,8 +674,8 @@ sends a garage mod car without its package: a player without the mod sees
   `net_mod_package_validation_disc`; fuzz `glb`, `json`.
 
 **Validation** (everything checked before anything is written or loaded):
-- **Structure:** magic, at most 8 files and 32 MB (the definition, up to
-  four bodies: the ones its menus and races draw, and three pictures), per-type caps (`.ini`
+- **Structure:** magic, at most 9 files and 32 MB (the definition, up to
+  four bodies: the ones its menus and races draw, three pictures and a tire picture), per-type caps (`.ini`
   64 KB, `.glb` 16 MB, `.png` 4 MB).
 - **Paths:** plain relative (letters, digits, `. _ -`, at most 3 levels, no
   `..`, absolute or hidden parts, no duplicates even by case).

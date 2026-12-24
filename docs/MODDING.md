@@ -730,6 +730,7 @@ A car can bring a body of its own instead, as a binary glTF file:
 [model]
 file = models/my_car.glb       ; relative to the mod folder
 wheel = ozw004_b               ; optional: a rim from the disc (gt3r --browse wheel/) or a mod wheel's label
+tire = models/tire.png         ; optional: the tires' own picture (see "The tires' picture")
 lower_mm = 10                  ; optional: move the body down (negative = up) to fine-tune ride height
 
 [paints]                       ; in menu order; applied to the paint materials (pictures: "Liveries")
@@ -787,7 +788,7 @@ mode is **Mask** (Blender: "Alpha Clip") is cut out where its texture's alpha
 is under the cutoff, for grilles and spokes.
 
 The body is lit with GT3's car lighting and gets GT3's reflection pass on paint
-and glass. Wheels, tyres, the ground shadow and camera points still come from
+and glass. Wheels, tyres (but for their picture: "The tires' picture"), the ground shadow and camera points still come from
 the donor's car file; the shadow is stretched to the car's size. The lamp glows
 (the flares round the lamps at night and on the brake lamps) are the donor's
 too, unless the car file places them:
@@ -927,6 +928,50 @@ move, or to compare against.
 ```bash
 gt3tool car-lamps game.iso r34_gtr_v_99
 ```
+
+#### The tires' picture
+
+The game builds every car's tires itself, sized from `[tires]`, and paints them
+with the donor's tire picture. A car can bring a picture of its own instead
+(grooved treads, lettered sidewalls, rally tires), whether it has a body of
+its own or the donor's shell:
+
+```ini
+[model]
+tire = models/tire.png         ; relative to the mod folder
+```
+
+To see the layout on the donor's tires, choose **Save textures** on the Mods
+screen. Search `texture-dump/<serial>/textures.txt` for `menu/cars/<model>`
+(256 x 128 tires) or `cars/day/<model>` (128 x 64). Many cars share the same
+picture. The game saves it only once, under the first file that uses it.
+Use the key in the first column to find the PNG in the dump.
+
+Save your own picture at the path in `[model] tire`. To try an edit, leave the
+Mods screen open while you edit and return to the game. The next time you
+load the car it will use the updated picture.
+
+- **Down the picture**, across the tire: the top half is the tread, from its
+  inner edge (the top row) to the outer shoulder (the middle row); the next
+  eighth is the shoulder; the bottom three eighths are the outer sidewall, from
+  the shoulder down to the rim (the bottom row).
+- **Across the picture**, round the tire: it repeats as many times round as
+  the donor's picture does (twice for most of the disc's cars, once for
+  others, many of the race cars among them). The tread runs one way round the left
+  tires and the other way round the right ones; the sidewall reads the same
+  way on both. Each wheel starts at a different point in the picture.
+- It is drawn without mipmaps, as the disc's are (256 x 128 in the menus,
+  128 x 64 in races): a picture much larger than that shimmers. At most
+  2048 x 2048, PNG only.
+- The tire's shape, shine and lighting stay the donor's: a picture brings no
+  relief, only its colours.
+- Every tire of the car wears it: the menus', the race's at every distance,
+  and showroom wheels in races. It takes the place of a texture pack's picture
+  for the donor's tire.
+
+A picture the game cannot draw (missing, not a PNG, too large) leaves the
+donor's tires; the Mods screen says so under the car, and so does the log.
+Online, the picture goes with the car to players who download it.
 
 ## Adding wheels
 
