@@ -31,6 +31,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -212,9 +213,29 @@ private:
     void apply(const Change& c);
     void render_block(s16* out, size_t frames);
     void render(s16* out, size_t frames, const BlockParams& p);
-    static s32 next_sample(Voice& v);
+    static bool next_frame(Voice& v);
     static void step_envelope(Voice& v);
     static bool env_tick(Voice& v, int rate, int rate_mask, bool exponential, bool decrease);
+    static size_t run_envelope(Voice& v, s32* env, size_t frames);
+    static size_t pull_samples(Voice& v, s16* dst, size_t want);
+    // Renders up to kChunk frames of one voice into the bus sums; false once the voice stops.
+    bool render_voice(Voice& v, size_t frames, const BlockParams& p, s32* const sum[4]);
+    static constexpr size_t kChunk = 1024; // frames a voice renders at a time (render_voice)
+    // render_voice's work area, each part its own type. The parts follow one another with no
+    // padding (each a multiple of 4 bytes) and are spaced apart by more than a multiple of
+    // 4 KB, so loads from one are not held up by stores to another.
+    struct alignas(16) RenderScratch {
+        s32 env[kChunk + 40];          // the envelope's level after each frame
+        s32 smp[kChunk + 40];          // each frame's interpolated sample
+        s16 src[4 * kChunk + 208];     // the window (16), the pulled samples and the end's 0
+        s16 gauss_taps[kChunk + 20][4]; // Gaussian: each frame's four weights
+        s16 gauss_win[kChunk + 16][4];  // and its window's newest four samples
+    };
+    static_assert(offsetof(RenderScratch, smp) == sizeof(s32) * (kChunk + 40));
+    static_assert(offsetof(RenderScratch, src) == sizeof(s32) * (2 * kChunk + 80));
+    static_assert(offsetof(RenderScratch, gauss_taps) == sizeof(s32) * (4 * kChunk + 184));
+    static_assert(offsetof(RenderScratch, gauss_win) == sizeof(s32) * (6 * kChunk + 224));
+    static_assert(sizeof(RenderScratch) == sizeof(s32) * (8 * kChunk + 256));
 
     mutable std::mutex mutex_;
     std::array<Voice, kAllVoices> voices_;
@@ -223,6 +244,8 @@ private:
     int sounding_count_ = 0;
     bool rendering_ = false;             // a block renders: block_ and reverb_ are the mixing thread's
     std::vector<Change> changes_;        // made while it renders, replayed after it
+    std::vector<s32> sums_;              // the block's bus sums (VoiceMixer::render; the mixing thread's)
+    std::unique_ptr<RenderScratch> scratch_; // render_voice's work area, made at the first block (the mixing thread's)
     std::mutex mix_mutex_;               // one mix() at a time
     u64 clock_ = 0;
     float master_ = kOutputTrim;
