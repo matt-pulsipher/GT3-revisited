@@ -26,7 +26,7 @@ float parse_float(const std::optional<std::string>& v, float def, float lo, floa
     if (!v) return def;
     char* end = nullptr;
     float f = std::strtof(v->c_str(), &end);
-    return end == v->c_str() ? def : std::clamp(f, lo, hi);
+    return end == v->c_str() || !std::isfinite(f) ? def : std::clamp(f, lo, hi);
 }
 
 std::string fmt(float v) {

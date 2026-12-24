@@ -269,6 +269,18 @@ TEST(ffb_config_roundtrip) {
     CHECK(ForceFeedbackConfig::load(IniDocument::parse("[ffb]\nwheel_mode = modern\n")).wheel_mode == "modern");
 }
 
+TEST(ffb_nonfinite_trigger_settings_use_defaults) {
+    const ForceFeedbackConfig defaults;
+    for (const char* value : {"nan", "inf", "-inf"}) {
+        IniDocument ini;
+        ini.set("ffb", "trigger_force", value);
+        ini.set("ffb", "throttle_buzz", value);
+        const auto c = ForceFeedbackConfig::load(ini);
+        CHECK(c.trigger_force == defaults.trigger_force);
+        CHECK(c.throttle_buzz == defaults.throttle_buzz);
+    }
+}
+
 TEST(ffb_input_manager_without_devices) {
     InputManager input; // no devices: must be a harmless no-op
     ForceFeedbackState s;
