@@ -9,10 +9,12 @@
 #include "formats/sound/inst.h"
 #include "vfs/vfs.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <thread>
 #include <utility>
 
@@ -352,6 +354,77 @@ TEST(sound_mixer_pitch) {
     CHECK(VoiceMixer::hardware_pitch(0x1000) == 0x0EB3);
     // 3095 samples / 60.95 per period * 2 crossings per period.
     CHECK(std::abs(crossings - int(3095 * 2 / 60.95)) <= 2);
+}
+
+TEST(sound_mixer_block_size_keeps_output) {
+    // One long mix() call (each voice rendered in several chunks) and the same frames mixed in
+    // calls of many sizes (chunks and blocks ending in other places) give the same samples:
+    // every voice's state carries across a chunk or a block as it does across a frame. Voices
+    // at several pitches, a one-shot that ends mid-block, a held sustain, a moving sustain,
+    // a release that ends mid-block, a volume change being eased, on both buses and the reverb.
+    Bytes wave; // a varied loop: filter 0, shift 0, each frame one level
+    for (int i = 0; i < 48; ++i) put_frame(wave, u8((i * 5 + 3) & 15), i == 0 ? 0x06 : i == 47 ? 0x03 : 0x02);
+    Bytes shot;
+    for (int i = 0; i < 40; ++i) put_frame(shot, u8((i * 7 + 1) & 15), i == 39 ? 0x01 : 0x00);
+    const auto wave_data = std::make_shared<const Bytes>(wave), shot_data = std::make_shared<const Bytes>(shot);
+    constexpr size_t kFirst = 5000, kSecond = 4000;
+    const size_t pieces[] = {1, 2, 1023, 1024, 1025, 5, 700, 333, 2047, 64};
+    const VoiceMixer::Interpolation modes[3] = {VoiceMixer::Interpolation::Gaussian, VoiceMixer::Interpolation::Cubic,
+                                                VoiceMixer::Interpolation::Sinc};
+    for (const auto mode : modes)
+        for (bool ramp : {true, false}) {
+            // split = false: each part in one call; true: in calls of the sizes above.
+            auto run = [&](bool split, std::vector<int>& playing) {
+                VoiceMixer m;
+                m.set_interpolation(mode);
+                m.set_volume_ramp(ramp);
+                m.set_reverb(SpuReverb::Hall, 0x2000, 0x1800);
+                VoiceParams p;
+                p.data = wave_data;
+                std::vector<VoiceId> ids;
+                const u16 pitches[] = {0x1000, 0x0777, 0x2A3B, 0x4C00, 0x0001};
+                for (int i = 0; i < 5; ++i) {
+                    p.pitch = pitches[i];
+                    p.reverb = i % 2 == 0;
+                    p.bus = i == 3 ? VoiceBus::Music : VoiceBus::Effects;
+                    p.vol_l = s16(0x3FFF - i * 0x900);
+                    p.vol_r = s16(-0x2000 + i * 0xA00);
+                    ids.push_back(m.key_on(p));
+                }
+                p.pitch = 0x1800;
+                p.reverb = true;
+                p.bus = VoiceBus::Effects;
+                p.adsr2 = 0xC000 | (60 << 6) | 0x0A; // a sustain that moves down, then a release of ~2000 frames
+                ids.push_back(m.key_on(p));
+                p.data = shot_data;
+                p.pitch = 0x2200; // the one-shot's 1,120 samples end about 570 frames in
+                p.adsr2 = 0x0003;
+                ids.push_back(m.key_on(p));
+                std::vector<s16> out(2 * (kFirst + kSecond));
+                auto mix = [&](size_t from, size_t frames) {
+                    for (size_t done = 0, k = 0; done < frames; ++k) {
+                        const size_t n = split ? std::min(pieces[k % std::size(pieces)], frames - done) : frames - done;
+                        m.mix(out.data() + 2 * (from + done), n);
+                        done += n;
+                    }
+                };
+                mix(0, kFirst);
+                m.key_off(ids[5]);
+                m.set_volume(ids[0], 0x0400, 0x3800);
+                m.set_pitch(ids[1], 0x3000);
+                mix(kFirst, kSecond);
+                for (const VoiceId id : ids) playing.push_back(m.playing(id) ? 1 : 0);
+                return out;
+            };
+            std::vector<int> whole_playing, split_playing;
+            const std::vector<s16> whole = run(false, whole_playing), split = run(true, split_playing);
+            size_t differ = 0, loud = 0;
+            for (size_t i = 0; i < whole.size(); ++i) differ += whole[i] != split[i], loud += whole[i] != 0;
+            CHECK(differ == 0);
+            CHECK(loud > whole.size() / 2); // (the voices were heard)
+            CHECK(whole_playing == split_playing);
+            CHECK(whole_playing[5] == 0 && whole_playing[6] == 0); // the release and the one-shot ended
+        }
 }
 
 TEST(sound_banks_on_disc) {

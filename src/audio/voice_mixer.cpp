@@ -605,11 +605,11 @@ bool sinc_fits_s32() {
     return fits;
 }
 
-// out[n] = the sum of taps[n][k] * near[n][k] >> 15 over the four k (each product scaled on its own).
-void gauss_rows(size_t count, const s16 (*__restrict taps)[4], const s16 (*__restrict near)[4], s32* __restrict out) {
+// out[n] = the sum of taps[n][k] * win4[n][k] >> 15 over the four k (each product scaled on its own).
+void gauss_rows(size_t count, const s16 (*__restrict taps)[4], const s16 (*__restrict win4)[4], s32* __restrict out) {
     for (size_t n = 0; n < count; ++n)
-        out[n] = ((taps[n][0] * near[n][0]) >> 15) + ((taps[n][1] * near[n][1]) >> 15) +
-                 ((taps[n][2] * near[n][2]) >> 15) + ((taps[n][3] * near[n][3]) >> 15);
+        out[n] = ((taps[n][0] * win4[n][0]) >> 15) + ((taps[n][1] * win4[n][1]) >> 15) +
+                 ((taps[n][2] * win4[n][2]) >> 15) + ((taps[n][3] * win4[n][3]) >> 15);
 }
 
 // Adds a voice's frames to its bus sums: e = sample * envelope, then each side's
@@ -652,12 +652,12 @@ void add_voice(size_t count, const s32* __restrict smp, const s32* __restrict en
 // whose envelope ends stops after adding that frame. The voice's state afterwards is
 // what frame by frame leaves.
 bool VoiceMixer::render_voice(Voice& v, size_t frames, const BlockParams& p, s32* const sum[4]) {
-    s32* const env = scratch_.data();
-    // (Spaced apart by more than a multiple of 4 KB, so loads from one are not held up by stores to another.)
-    s32* const smp = env + kChunk + 40;
-    s16* const src = reinterpret_cast<s16*>(smp + kChunk + 40); // window (16) + pulled samples + the end's 0
-    s16(*const taps)[4] = reinterpret_cast<s16(*)[4]>(smp + 3 * kChunk + 144); // Gaussian: each frame's four
-    s16(*const near)[4] = reinterpret_cast<s16(*)[4]>(smp + 5 * kChunk + 184); // weights and four samples
+    RenderScratch& s = *scratch_;
+    s32* const env = s.env;
+    s32* const smp = s.smp;
+    s16* const src = s.src;
+    s16(*const taps)[4] = s.gauss_taps;
+    s16(*const win4)[4] = s.gauss_win;
 
     const Phase phase0 = v.phase;
     const s32 env0 = v.env;
@@ -703,10 +703,10 @@ bool VoiceMixer::render_voice(Voice& v, size_t frames, const BlockParams& p, s32
         // plain rows the compiler can vectorize.
         for (size_t n = 0; n < count; ++n) {
             x += pitch;
-            std::memcpy(near[n], src + (x >> 12) + 12, sizeof near[n]);
+            std::memcpy(win4[n], src + (x >> 12) + 12, sizeof win4[n]);
             std::memcpy(taps[n], kGaussTaps.t[(x >> 4) & 0xFF].data(), sizeof taps[n]);
         }
-        gauss_rows(count, taps, near, smp);
+        gauss_rows(count, taps, win4, smp);
         break;
     case Interpolation::Cubic:
         // 4-point Catmull-Rom between hist[1] and hist[2].
@@ -783,7 +783,7 @@ void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
     const size_t stride = frames + 40; // planes apart by more than a multiple of 4 KB (see render_voice)
     if (sums_.size() < stride * kSums) sums_.resize(stride * kSums);
     std::fill_n(sums_.begin(), stride * kSums, 0);
-    if (scratch_.empty()) scratch_.resize(8 * kChunk + 256); // env, samples, the source, the Gaussian's rows (s16)
+    if (!scratch_) scratch_ = std::make_unique<RenderScratch>();
     s32* const plane = sums_.data();
     for (int k = 0; k < sounding_count_; ++k) {
         Voice& v = block_[sounding_[size_t(k)]];
