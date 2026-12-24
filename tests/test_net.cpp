@@ -1503,7 +1503,7 @@ TEST(net_mod_package_structure) {
     { game::ModPackage m = p; m.files[0].path = "cars/other_car.ini"; rejects(m, "definition for another label"); }
     { game::ModPackage m = p; m.files.erase(m.files.begin()); rejects(m, "no definition"); }
     { game::ModPackage m = p; m.files[1].data.assign((4u << 20) + 1, 0); rejects(m, "oversized png"); }
-    { game::ModPackage m = p; for (int i = 0; i < 9; ++i) m.files.push_back({"images/x" + std::to_string(i) + ".png", Bytes(4, 0)}); rejects(m, "too many files"); }
+    { game::ModPackage m = p; for (size_t i = 0; i < game::kMaxPackageFiles; ++i) m.files.push_back({"images/x" + std::to_string(i) + ".png", Bytes(4, 0)}); rejects(m, "too many files"); }
     Bytes trailing = blob;
     trailing.push_back(0);
     CHECK(!game::parse_mod_package(trailing));

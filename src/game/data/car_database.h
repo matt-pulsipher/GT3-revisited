@@ -336,6 +336,8 @@ struct ModCar {
     const std::string& model_file(CarScene s) const { return model_files[size_t(s)]; }
     std::string wheel; // rim (wheel/<label> on the disc); empty = the donor's
     std::string tire;  // host path of the tires' picture ([model] tire, a PNG); empty = the donor's
+    // Host paths of one axle's own picture ([model] tire_front, tire_rear), in place of `tire` there; empty: `tire`
+    std::string tire_front, tire_rear;
     std::optional<DriverSide> driver_side; // the side its file gives (CarDatabase::driver_side)
     float model_lower = 0; // metres to move a glTF body down from its own ground line
     std::shared_ptr<const race::ModLamps> lamps; // [lamps]: a body of its own's lamp glows (race/car_lamp_list.h)
@@ -472,15 +474,18 @@ public:
     u16 add_unistring(std::string_view s) { return u16(unistr_.add(s)); }
     u16 add_string(std::string_view s) { return u16(paramstr_.add(s)); }
     void add_label(std::string_view l) { names_.add(l); }
-    // tire_name is the [model] tire value as written, for the Mods screen (ModCar::tire is its host path).
-    void add_mod_car(ModCar m, const std::string& tire_name = {});
+    // tire_names: the [model] tire, tire_front and tire_rear values as written, for the Mods screen (ModCar::tire,
+    // tire_front and tire_rear are their host paths).
+    void add_mod_car(ModCar m, const std::array<std::string, 3>& tire_names = {});
     void rebuild() { decode(); }
     const std::vector<ModCar>& mod_cars() const { return mod_cars_; }
     const std::vector<ModMaker>& mod_makers() const { return mod_makers_; }
     void add_mod_maker(ModMaker m);
     const ModCar* mod_car(const std::string& label) const;
     // Loaded on the first draw or when the Mods screen asks for warnings. Cars sharing a PNG share its pixels.
-    std::shared_ptr<const scene::Texture> mod_car_tire(const ModCar& car) const;
+    // `axle`: -1 the picture of [model] tire (ModCar::tire), 0 and 1 the front and rear axles' own (tire_front,
+    // tire_rear: null when not given).
+    std::shared_ptr<const scene::Texture> mod_car_tire(const ModCar& car, int axle = -1) const;
     // A course of a mod's own, from <mod>/courses/<label>.ini ([course] name, surface = tarmac | dirt, pictures): a record
     // in the course table, and its menu art in mod_courses(). Its course file is <label> in the disc's course folder
     // (the mod's files/courses/US/<label>), or the one its recipe builds (formats/course/course_recipe.h; [conditions]

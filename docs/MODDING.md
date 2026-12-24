@@ -730,7 +730,7 @@ A car can bring a body of its own instead, as a binary glTF file:
 [model]
 file = models/my_car.glb       ; relative to the mod folder
 wheel = ozw004_b               ; optional: a rim from the disc (gt3r --browse wheel/) or a mod wheel's label
-tire = models/tire.png         ; optional: the tires' own picture (see "The tires' picture")
+tire = models/tire.png         ; optional: the tires' own picture (see "The tires' picture"; also tire_front, tire_rear)
 lower_mm = 10                  ; optional: move the body down (negative = up) to fine-tune ride height
 
 [paints]                       ; in menu order; applied to the paint materials (pictures: "Liveries")
@@ -969,9 +969,25 @@ load the car it will use the updated picture.
   and showroom wheels in races. It takes the place of a texture pack's picture
   for the donor's tire.
 
+Each axle can wear a picture of its own, so the front and rear tires can have
+different treads (a 1998 Formula 1 car's three grooves in front and four at
+the rear, slicks on one axle, a wet-weather block pattern...):
+
+```ini
+[model]
+tire_front = models/tire_front.png ; the front tires
+tire_rear = models/tire_rear.png   ; the rear tires
+```
+
+`tire` still covers both axles; `tire_front` or `tire_rear` takes its place on
+that axle only, so a car can give `tire` and one of the two. Each picture
+follows the layout above. The tread is painted, not modelled: every tire keeps
+the donor's round shape, sized from `[tires]`, whatever its picture shows.
+
 A picture the game cannot draw (missing, not a PNG, too large) leaves the
-donor's tires; the Mods screen says so under the car, and so does the log.
-Online, the picture goes with the car to players who download it.
+donor's tires (for `tire_front` or `tire_rear`: that axle on `tire`'s picture
+when the car gives one, else on the donor's); the Mods screen says so under the
+car, and so does the log. Online, the pictures go with the car to players who download it.
 
 ## Adding wheels
 

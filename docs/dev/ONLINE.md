@@ -679,8 +679,9 @@ who lack the mod see "is not on this disc".
   `net_mod_package_validation_disc`; fuzz `glb`, `json`.
 
 **Validation** (everything checked before anything is written or loaded):
-- **Structure:** magic, at most 9 files and 32 MB (the definition, up to
-  four bodies: the ones its menus and races draw, three pictures and a tire picture), per-type caps (`.ini`
+- **Structure:** magic, at most 11 files and 32 MB (the definition, up to
+  four bodies: the ones its menus and races draw, three pictures and up to three tire pictures: `tire`,
+  `tire_front`, `tire_rear`), per-type caps (`.ini`
   64 KB, `.glb` 16 MB, `.png` 4 MB).
 - **Paths:** plain relative (letters, digits, `. _ -`, at most 3 levels, no
   `..`, absolute or hidden parts, no duplicates even by case).

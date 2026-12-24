@@ -1660,6 +1660,35 @@ TEST(showroom_wheels_in_race_disc) {
     CHECK(verts(no_menu_model, "wheel_fl_tyre", 0) == verts(menu, "wheel_fl_tyre", 0));
 }
 
+namespace {
+
+// A GTTW wheel of make_gtm1()'s model, and a car file around a wheel (that model for a body, a GTTR without a tyre set).
+Bytes synthetic_wheel() {
+    const Bytes model = make_gtm1();
+    Bytes gttw(0x20, 0);
+    std::memcpy(gttw.data(), "GTTW", 4);
+    wr32(gttw, 0x1C, u32(gttw.size()));
+    gttw.insert(gttw.end(), model.begin(), model.end());
+    wr32(gttw, 0x0C, u32(gttw.size()));
+    return gttw;
+}
+
+Bytes synthetic_car(ByteSpan wheel) {
+    const Bytes model = make_gtm1();
+    Bytes car(0x20, 0);
+    wr32(car, 4, u32(car.size()));
+    car.insert(car.end(), {'G', 'T', 'C', 'I'});
+    wr32(car, 8, u32(car.size()));
+    car.insert(car.end(), model.begin(), model.end());
+    wr32(car, 12, u32(car.size()));
+    car.insert(car.end(), {'G', 'T', 'T', 'R'});
+    wr32(car, 16, u32(car.size()));
+    car.insert(car.end(), wheel.begin(), wheel.end());
+    return car;
+}
+
+} // namespace
+
 // Race spin effects follow the rim that drew, including a substitution across formats.
 TEST(wheel_stand_in_rim_format) {
     const Bytes model = make_gtm1();
@@ -1776,3 +1805,52 @@ TEST(wheel_stand_ins_disc) {
     CHECK(rim_verts(load_car_model(menu_file, ms, "mb0007"), 0) == rim_verts(menu, 0) && !asked);
 }
 
+// A mod car's tire pictures per axle (CarBodyMod::tire_front, tire_rear, else tire): the front tires wear the front's,
+// the rear ones the rear's, sampled as tires; one picture for both axles is one texture.
+TEST(mod_car_tire_picture_per_axle_model) {
+    const Bytes car = synthetic_car(synthetic_wheel());
+    // The pixels of the textures a mesh's primitives draw with (one entry per textured primitive).
+    const auto mesh_textures = [](const scene::Model& m, const std::string& name) {
+        std::vector<std::vector<u32>> out;
+        for (const scene::Mesh& mesh : m.meshes)
+            if (mesh.name == name)
+                for (const scene::Primitive& p : mesh.primitives)
+                    if (p.texture >= 0) out.push_back(m.textures.at(size_t(p.texture)).rgba);
+        return out;
+    };
+    const auto picture = [](u32 colour) {
+        scene::Texture t;
+        t.width = 8, t.height = 2;
+        t.rgba = std::vector<u32>(16, colour);
+        return std::make_shared<const scene::Texture>(std::move(t));
+    };
+    const auto all = picture(0xFF808080), front = picture(0xFF0000FF), rear = picture(0xFF00FF00);
+    CarModelOptions opt;
+    opt.wheel_spec = WheelSpec{};
+    opt.body = false;
+    for (int lod : {0, 1}) {
+        opt.lod = lod;
+        opt.body_mod.tire = all;
+        opt.body_mod.tire_front = front, opt.body_mod.tire_rear = rear;
+        scene::Model m = load_car_model(car, opt);
+        for (const char* w : {"wheel_fl_tyre", "wheel_fr_tyre", "wheel_rl_tyre", "wheel_rr_tyre"}) {
+            const auto seen = mesh_textures(m, w);
+            CHECK(!seen.empty());
+            for (const auto& px : seen) CHECK(px == (w[6] == 'f' ? front : rear)->rgba);
+        }
+        for (const scene::Texture& t : m.textures)
+            if (t.rgba == front->rgba || t.rgba == rear->rgba) CHECK(!t.clamp_u && t.clamp_v && t.no_mips);
+        // `tire` alone: every tire, one texture.
+        opt.body_mod.tire_front.reset(), opt.body_mod.tire_rear.reset();
+        m = load_car_model(car, opt);
+        CHECK(std::count_if(m.textures.begin(), m.textures.end(), [&](const scene::Texture& t) { return t.rgba == all->rgba; }) == 1);
+        for (const char* w : {"wheel_fl_tyre", "wheel_rr_tyre"})
+            for (const auto& px : mesh_textures(m, w)) CHECK(px == all->rgba);
+        // One axle's own: the other axle keeps `tire`.
+        opt.body_mod.tire_rear = rear;
+        m = load_car_model(car, opt);
+        for (const auto& px : mesh_textures(m, "wheel_fr_tyre")) CHECK(px == all->rgba);
+        for (const auto& px : mesh_textures(m, "wheel_rl_tyre")) CHECK(px == rear->rgba);
+        opt.body_mod = {};
+    }
+}

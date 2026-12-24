@@ -44,11 +44,11 @@ WheelSpec estimate_wheels(const scene::Model& car) {
 // The wheel GTM1 is unit-sized with its outer face at x = 0 pointing -X (a
 // left wheel). The game scales it by R - 0.75 * sidewall and puts the face at
 // the tyre's outer sidewall; right wheels are rotated 180 degrees about Y.
-// Each wheel gets its tyre (tyre_model.h): "wheel_<x>_tyre" and, at the highest
+// Each wheel gets its tyre (tyre_model.h; `tyre_texture` per axle): "wheel_<x>_tyre" and, at the highest
 // detail, "wheel_<x>_band", the arch shade, which does not turn with the wheel.
 // `brakes` (menu cars): the front and rear axles' brake disc and caliper, meshes of
 // `car` itself, drawn in each wheel's frame like its rim: "wheel_<x>_brake".
-void add_wheels(scene::Model& car, const scene::Model& wheel, int tyre_texture, const TyreShape& tyre,
+void add_wheels(scene::Model& car, const scene::Model& wheel, const std::array<int, 2>& tyre_texture, const TyreShape& tyre,
                 const TyreDetail& detail, const WheelSpec& ws, const std::array<std::vector<scene::Mesh>, 2>& brakes) {
     static const char* names[4] = {"wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"};
     int tex_base = int(car.textures.size());
@@ -93,7 +93,7 @@ void add_wheels(scene::Model& car, const scene::Model& wheel, int tyre_texture, 
         // Where the texture starts round each tyre: the game draws it at random; a fixed
         // spread here (fractions of the golden ratio).
         const float phase = std::fmod(0.618034f * float(i + 1), 1.0f);
-        for (scene::Mesh& t : build_tyre(shape, detail, tyre_texture, right, phase)) {
+        for (scene::Mesh& t : build_tyre(shape, detail, tyre_texture[size_t(axle)], right, phase)) {
             t.name = std::string(names[i]) + (t.name == "band" ? "_band" : "_tyre");
             for (scene::Vertex& v : t.vertices) place(v, 1.0f, 0.0f);
             car.meshes.push_back(std::move(t));
@@ -314,36 +314,49 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
             if (opt.even_menu_rim_light && !is_glb_rim(file) && (from_menus || is_modelled_rim(wheel)))
                 even_rim_light(wheel);
         }
-        int tyre_tex = -1;
+        // Each axle's tyre picture: a mod car's own ([model] tire, tire_front, tire_rear: in place of the car file's,
+        // and of a texture pack's picture for it), else the car file's.
+        std::array<int, 2> tyre_tex{-1, -1};
         TyreShape tyre;
-        const std::shared_ptr<const scene::Texture>& own_tyre = opt.body_mod.tire; // a mod car's ([model] tire)
-        if (!tyre_set(src.tire).empty() || own_tyre) {
-            size_t first = m.textures.size();
-            if (own_tyre) { // (in place of the car file's, and of a texture pack's picture for it)
-                tyre_tex = int(first);
-                m.textures.push_back(*own_tyre);
-            } else {
-                tyre_tex = cache.texture_set(tyre_set(src.tire), m.textures, "tyre_", 0, nullptr, false, nullptr, nullptr, false);
-                // The car's other file's tyre, when it is at hand (showroom wheels) or can be read.
-                replace_tyre(m.textures, first, tyre_set(src.tire), [&]() -> std::optional<Bytes> {
-                    if (menu_car) {
-                        const ByteSpan t = showroom ? f.tire : CarFile::parse(opt.showroom_car).tire;
-                        return Bytes(t.begin(), t.end());
-                    }
-                    return opt.other_tyre ? opt.other_tyre() : std::nullopt;
-                });
-            }
-            // The game samples it repeating round the tyre, clamped across, without mipmaps.
+        const std::array<std::shared_ptr<const scene::Texture>, 2> own_tyre = {opt.body_mod.tire_of(0), opt.body_mod.tire_of(1)};
+        // The game samples it repeating round the tyre, clamped across, without mipmaps.
+        const auto sample_as_tyre = [&](size_t first) {
             for (size_t t = first; t < m.textures.size(); ++t) {
                 m.textures[t].clamp_u = false, m.textures[t].clamp_v = true;
                 m.textures[t].no_mips = true;
             }
-            if (!tyre_set(src.tire).empty()) { // (the car file's shape and material, whichever picture it wears)
-                tyre.repeats = float(std::clamp<u32>(rd32(src.tire, 0x10), 1, 8));
-                tyre.flags = rd32(src.tire, 0x14);
-                u32 s = rd32(src.tire, 0x18);
-                std::memcpy(&tyre.shininess, &s, 4);
+        };
+        if (!tyre_set(src.tire).empty() && (!own_tyre[0] || !own_tyre[1])) {
+            const size_t first = m.textures.size();
+            const int donor = cache.texture_set(tyre_set(src.tire), m.textures, "tyre_", 0, nullptr, false, nullptr, nullptr, false);
+            // The car's other file's tyre, when it is at hand (showroom wheels) or can be read.
+            replace_tyre(m.textures, first, tyre_set(src.tire), [&]() -> std::optional<Bytes> {
+                if (menu_car) {
+                    const ByteSpan t = showroom ? f.tire : CarFile::parse(opt.showroom_car).tire;
+                    return Bytes(t.begin(), t.end());
+                }
+                return opt.other_tyre ? opt.other_tyre() : std::nullopt;
+            });
+            sample_as_tyre(first);
+            for (size_t a = 0; a < 2; ++a)
+                if (!own_tyre[a]) tyre_tex[a] = donor;
+        }
+        for (size_t a = 0; a < 2; ++a) {
+            if (!own_tyre[a]) continue;
+            if (a == 1 && own_tyre[1] == own_tyre[0]) {
+                tyre_tex[1] = tyre_tex[0];
+                continue;
             }
+            const size_t first = m.textures.size();
+            tyre_tex[a] = int(first);
+            m.textures.push_back(*own_tyre[a]);
+            sample_as_tyre(first);
+        }
+        if (!tyre_set(src.tire).empty()) { // (the car file's shape and material, whichever picture it wears)
+            tyre.repeats = float(std::clamp<u32>(rd32(src.tire, 0x10), 1, 8));
+            tyre.flags = rd32(src.tire, 0x14);
+            u32 s = rd32(src.tire, 0x18);
+            std::memcpy(&tyre.shininess, &s, 4);
         }
         const TyreDetail detail = opt.menu_tyres || showroom ? menu_tyre_detail() : race_tyre_detail(lod);
         const WheelSpec ws = opt.wheel_spec ? *opt.wheel_spec : estimate_wheels(m);

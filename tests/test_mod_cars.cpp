@@ -1381,6 +1381,71 @@ TEST(modcar_tire_picture_reload) {
     CHECK(repaired && repaired->rgba == green);
 }
 
+// Each axle's own picture ([model] tire_front, tire_rear): in place of `tire` on that axle only, read from the mod
+// folder; a picture that cannot be drawn leaves its axle on `tire`'s (else the donor's), said on the Mods screen.
+TEST(modcar_tire_picture_per_axle) {
+    std::string err;
+    auto def = data::parse_mod_car("[car]\nlabel = axle_test\nname = T\ndonor = x\n[model]\ntire = t.png\n"
+                                   "tire_front = f.png\ntire_rear = r.png\n", &err);
+    CHECK(def && def->tire == "t.png" && def->tire_front == "f.png" && def->tire_rear == "r.png");
+
+    const std::string dir = temp_dir("mod-tire-axles").generic_string();
+    CHECK(host_make_dir(dir + "/cars"));
+    const std::vector<u32> grey(16, 0xFF808080), red(16, 0xFF0000FF), green(16, 0xFF00FF00);
+    CHECK(write_host_file(dir + "/all.png", encode_png(8, 2, grey)));
+    CHECK(write_host_file(dir + "/front.png", encode_png(8, 2, red)));
+    CHECK(write_host_file(dir + "/rear.png", encode_png(8, 2, green)));
+    const auto load = [&](const std::string& model) -> std::pair<std::unique_ptr<data::CarDatabase>, std::string> {
+        const std::string file = dir + "/cars/axles.ini";
+        CHECK(write_file(file, "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\n" + model));
+        auto db = mod_car_donor();
+        if (db) data::load_mod_car_files(*db, {file}, "test");
+        return {std::move(db), file};
+    };
+    const auto pixels = [](const std::shared_ptr<const scene::Texture>& t) { return t ? t->rgba.vec() : std::vector<u32>{}; };
+    {
+        auto [db, file] = load("tire_front = front.png\ntire_rear = rear.png\n");
+        if (!db) return;
+        CHECK(db->mod_car_errors().empty() && db->mod_car_warnings().empty());
+        const data::ModCar* m = db->mod_car("axles");
+        CHECK(m && m->tire.empty() && m->tire_front == dir + "/front.png" && m->tire_rear == dir + "/rear.png");
+        const CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Day);
+        CHECK(!bm.tire && pixels(bm.tire_of(0)) == red && pixels(bm.tire_of(1)) == green);
+    }
+    {
+        // `tire` with one axle's own: the other axle wears `tire`.
+        auto [db, file] = load("tire = all.png\ntire_rear = rear.png\n");
+        if (!db) return;
+        CHECK(db->mod_car_warnings().empty());
+        const CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Menu);
+        CHECK(pixels(bm.tire_of(0)) == grey && pixels(bm.tire_of(1)) == green);
+    }
+    {
+        // Only the front's own: the rear keeps the donor's.
+        auto [db, file] = load("tire_front = front.png\n");
+        if (!db) return;
+        const CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Day);
+        CHECK(pixels(bm.tire_of(0)) == red && !bm.tire_of(1));
+    }
+    {
+        // A missing rear picture: the rear on `tire`'s, and the Mods screen says so.
+        auto [db, file] = load("tire = all.png\ntire_rear = no_such.png\n");
+        if (!db) return;
+        const std::vector<std::string>& w = db->mod_car_warnings();
+        CHECK(w.size() == 1 && w[0].starts_with(file + ": [model] tire_rear no_such.png:") &&
+              w[0].ends_with("that axle's tires wear [model] tire"));
+        const CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Day);
+        CHECK(pixels(bm.tire_of(0)) == grey && pixels(bm.tire_of(1)) == grey);
+    }
+    {
+        auto [db, file] = load("tire_front = no_such.png\n");
+        if (!db) return;
+        const std::vector<std::string>& w = db->mod_car_warnings();
+        CHECK(w.size() == 1 && w[0].ends_with("the donor's front tires are drawn"));
+        CHECK(!body_mod_for_car(*db, "axles", 0, data::CarScene::Day).tire_of(0));
+    }
+}
+
 // A disc car with a mod's tire picture draws it on every tire (the menus', each race LOD's, showroom wheels'), sampled
 // as the car file's (repeating round, clamped across, no mipmaps), ahead of a texture pack's; a mod car's definition
 // gets it to the model, and a picture that cannot be drawn leaves the donor's with a warning on the Mods screen.

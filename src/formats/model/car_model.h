@@ -92,8 +92,13 @@ struct CarBodyMod {
     std::optional<std::array<float, 3>> livery_paint;
     std::string wheel;                         // a rim to fit by default (wheel/<label>), empty = the car file's
     // The tires' picture ([model] tire, tire_picture) in place of the car file's (its GTTR's), on every tire the car
-    // draws, in the menus and races alike; null: the car file's.
-    std::shared_ptr<const scene::Texture> tire;
+    // draws, in the menus and races alike; null: the car file's. `tire_front` and `tire_rear` ([model] tire_front,
+    // tire_rear): one axle's own, in place of `tire` there.
+    std::shared_ptr<const scene::Texture> tire, tire_front, tire_rear;
+    const std::shared_ptr<const scene::Texture>& tire_of(int axle) const {
+        const std::shared_ptr<const scene::Texture>& own = axle ? tire_rear : tire_front;
+        return own ? own : tire;
+    }
     std::shared_ptr<const race::ModLamps> lamps; // a glTF body's lamp glows in place of the car file's ([lamps])
     // A glTF body's lighting and reflections per material ([material.<name>], GlbOptions::materials)
     std::shared_ptr<const std::vector<GlbMaterialSettings>> materials;
