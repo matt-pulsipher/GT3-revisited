@@ -76,6 +76,12 @@ float rim_blur_lod(u32 texture_width) {
 
 bool rim_spinning_image(float turn) { return turn > kSpinningImage || turn < -kSpinningImage; }
 
+int rim_blur(bool camera_car, bool glb_rim, bool spinning_image, float turn) {
+    if (glb_rim) return 0;
+    if (camera_car) return 1;
+    return spinning_image && rim_spinning_image(turn) ? 2 : 0;
+}
+
 namespace {
 
 // Each vertex of `m` in the hub frame (its mesh's transform applied, column-major).

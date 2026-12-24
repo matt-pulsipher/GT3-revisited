@@ -259,9 +259,9 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
         const bool menu_car = CarFile::is_car(opt.showroom_car);
         const bool showroom = lod == 0 && menu_car;
         const CarFile src = showroom ? CarFile::parse(opt.showroom_car) : f;
-        const ByteSpan rim = showroom && !opt.showroom_wheel.empty() ? opt.showroom_wheel
-                             : !opt.wheel_override.empty()           ? opt.wheel_override
-                                                                     : src.wheel;
+        ByteSpan rim = showroom && !opt.showroom_wheel.empty() ? opt.showroom_wheel
+                       : !opt.wheel_override.empty()           ? opt.wheel_override
+                                                               : src.wheel;
         // Whether the rim is a menus' one (menu/cars, menu/wheel): the showroom's, or below, one standing in.
         bool from_menus = showroom && (!opt.showroom_wheel.empty() || opt.wheel_override.empty());
         scene::Model wheel;
@@ -292,7 +292,8 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
             if (!menu_rim.empty()) {
                 gtm1::Options mo = wo;
                 mo.run.lod = 0;
-                wheel = load_wheel_model(menu_rim, mo, "wheel");
+                rim = menu_rim;
+                wheel = load_wheel_model(rim, mo, "wheel");
                 from_menus = true;
             }
         }
@@ -300,14 +301,18 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
             if (const std::optional<Bytes>& other = cache.stand_in(opt.stand_in_rim); other && is_rim(*other)) {
                 gtm1::Options so = wo;
                 so.run.lod = 0;
-                wheel = load_wheel_model(*other, so, "wheel");
+                rim = *other;
+                wheel = load_wheel_model(rim, so, "wheel");
                 from_menus = opt.even_menu_rim_light; // (races stand the menus' rim in, the menus the race's)
             }
         if (wheel.meshes.empty() && !rim_error.empty()) throw FormatError(rim_error);
-        // (A glTF rim, a mod wheel's, is lit by its materials, not by light painted into its images. A modified
-        // game's race rims can be the menus' models: is_modelled_rim.)
-        if (opt.even_menu_rim_light && (from_menus || is_modelled_rim(wheel)) && !is_glb_rim(unwrap_rim(rim)))
-            even_rim_light(wheel);
+        if (!wheel.meshes.empty()) {
+            const ByteSpan file = unwrap_rim(rim);
+            if (opt.on_race_rim && !showroom) opt.on_race_rim(lod, file);
+            // A glTF rim is lit by its materials. A modified game's race rims can be the menus' models.
+            if (opt.even_menu_rim_light && !is_glb_rim(file) && (from_menus || is_modelled_rim(wheel)))
+                even_rim_light(wheel);
+        }
         int tyre_tex = -1;
         TyreShape tyre;
         if (!tyre_set(src.tire).empty()) {

@@ -1016,6 +1016,10 @@ The menus take `menu`, else `model`, else `race`; races take `race`, else
 and reflections of polished rims, and `paint` or `body` for a painted, glossy finish in the colour you give it.
 The tyre comes from the car, as with the disc's wheels.
 
+In races a mod rim spins sharp, or close up with "Showroom wheels in races" on,
+blurred by turned copies of itself (the disc's race rims blur by turning their
+one round picture, which a model's textures are not).
+
 ### Reshaping a rim
 
 A wheel can reshape its rim, its own model's or one of the disc's, with three

@@ -270,7 +270,7 @@ private:
         float turn = 0;         // the blur's turn (radians; 0: none), for showroom rims' copies
         bool eye_minus_x = false; // the eye on the -x side of the rim's middle (a showroom rim's mask faces it)
     };
-    WheelLook wheel_look(int i, const render::Mat4& at, const render::Mat4& hub, const sim::WheelState& w,
+    WheelLook wheel_look(int i, int lod, const render::Mat4& at, const render::Mat4& hub, const sim::WheelState& w,
                          const CarLook& look) const;
     std::unique_ptr<render::GpuModel> body_, body_brake_;
     // The draws the car's callback morphs (mud flaps, aerials, steering, wings) and the draws under its branches (the
@@ -319,6 +319,7 @@ private:
     // index in rims_ (-1: the wheel file has none).
     u32 rim_width_ = 0;
     int rim_spin_texture_ = -1;
+    u32 glb_rim_lods_ = 0; // one bit per car LOD (gtm1_lod_count, at most 8) with a glTF rim
     // Showroom wheels: LOD 0's rims are the menus' modelled ones (CarModelOptions::showroom_car),
     // blurred by turned copies of their geometry (add_body_items).
     bool showroom_rims_ = false;

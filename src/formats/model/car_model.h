@@ -115,7 +115,7 @@ struct CarModelOptions {
     bool wheels = true;        // add wheels + generated tyres
     bool menu_tyres = false;   // the menus' tyres (30 segments) and brake parts; else the race's tyres for each LOD (tyre_model.h)
     // Another wheel to fit instead of the car's own: the contents of a wheel/<label>
-    // file (the same GTTW format as the car file's wheel section). Empty = stock.
+    // file (GTTW or glTF, optionally reshaped). Empty = stock.
     ByteSpan wheel_override;
     // Showroom wheels in races ([video] showroom_wheels): LOD 0's rims and tyres as the menus
     // draw them, from the car's menu/cars file (its GTTW and GTTR) with the menus' tyres. A
@@ -123,10 +123,13 @@ struct CarModelOptions {
     // Empty = the car file's own at every LOD.
     ByteSpan showroom_car;
     ByteSpan showroom_wheel;
-    // A rim (a GTTW file) drawn at its full detail at every LOD when the model's own draws nothing
+    // A rim drawn at its full detail at every LOD when the model's own draws nothing
     // at its full detail (a modified game's wheel that only its other kind of model has), read
     // only then: in races the menus' (menu_rim), in the menus the race's (race_rim).
     std::function<std::optional<Bytes>()> stand_in_rim;
+    // The unwrapped file of each race rim that draws, after any substitution. Showroom LOD 0
+    // has its own spin effect and is omitted. The bytes belong to the inputs or the build cache.
+    std::function<void(int lod, ByteSpan rim)> on_race_rim;
     // The tyre (a GTTR section) of the car's other file: in races the menus' (menu_tyre), in the
     // menus the race's (race_tyre). Both hold the same picture, at two sizes: a texture pack's
     // picture for either one shows on both, unless each has its own. Read only when a pack is set
