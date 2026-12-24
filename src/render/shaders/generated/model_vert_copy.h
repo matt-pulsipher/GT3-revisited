@@ -927,7 +927,7 @@ inline constexpr char model_vert_copy_msl[] =
     "    float3 v_lit_w [[user(locn4)]];\n"
     "    float2 v_fog_w [[user(locn5)]];\n"
     "    int v_copy [[user(locn6)]];\n"
-    "    float4 gl_Position [[position]];\n"
+    "    float4 gl_Position [[position, invariant]];\n"
     "};\n"
     "\n"
     "struct main0_in\n"

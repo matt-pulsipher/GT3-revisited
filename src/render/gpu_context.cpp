@@ -967,10 +967,9 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
         depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT || depth_format_ == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
     if (key.prepass) {
         // Away from the eye on the reversed depth: the item's own passes compute their depth in
-        // other pipelines, which may round it differently. On Metal (Apple M1 Max) 16 and 64 units of a
-        // float buffer were too few: triangles of a car failed against their own pre-pass and stayed black.
+        // other pipelines, which may round it differently.
         info.rasterizer_state.enable_depth_bias = true;
-        info.rasterizer_state.depth_bias_constant_factor = float_depth ? -256.0f : -2.0f;
+        info.rasterizer_state.depth_bias_constant_factor = float_depth ? -16.0f : -2.0f;
     } else if (key.depth_bias) {
         // Towards the eye on the reversed depth. A float buffer's unit is 2^-23 of the face's
         // depth: 64 of them are about 0.5 mm at 60 m, more than the faces' differences and well
