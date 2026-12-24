@@ -100,6 +100,17 @@
       "defaults": { "video/car_detail": "auto" }
     },
     {
+      "id": "car-reflections",
+      "label": "Car reflections",
+      "help": "Reflect the passing scenery on cars in races. Automatic follows the performance benchmark.",
+      "choices": [
+        { "label": "Automatic", "set": { "video/car_reflections": "auto" } },
+        { "label": "On", "set": { "video/car_reflections": "on" } },
+        { "label": "Off", "set": { "video/car_reflections": "off" } }
+      ],
+      "defaults": { "video/car_reflections": "auto" }
+    },
+    {
       "id": "lighting",
       "label": "Lighting & shading",
       "help": "For fast graphics hardware. Needs Vulkan or Metal.",

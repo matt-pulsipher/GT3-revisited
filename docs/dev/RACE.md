@@ -247,8 +247,8 @@ SDL's trigger rumble does nothing there.
   its view-dependent map (`DrawOptions::env_gt3_lookup`: the angle from the
   toward-viewer direction compressed to 2 asin(0.9 sin(theta / 2)), then tilted
   15 degrees up about the camera's x axis). Courses without slot 5 fall back
-  to the drawn course (`[video] car_reflections = off`: a sky / scenery-colour
-  gradient instead). The paint's weight is its texel alpha (CLUT 33..127 on
+  to the drawn course. Settings → Display → Car reflections → Off
+  (`[video] car_reflections = off`) uses a sky and scenery gradient instead. The paint's weight is its texel alpha (CLUT 33..127 on
   the R34); the glass reflection's is the interior behind it (1.0).
   Not reproduced: the per-car reflection dimmer K (meaning open) and the
   destination-alpha rule for overlapping reflection chunks (measured on the

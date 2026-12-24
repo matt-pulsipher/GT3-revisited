@@ -116,8 +116,7 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     return s;
 }
 
-std::string describe_video_settings(const IniDocument& config, bool mobile) {
-    const VideoSettings s = video_settings_snapshot(config, mobile);
+std::string describe_video_settings(const VideoSettings& s) {
     const auto on = [](bool b) { return b ? "on" : "off"; };
     char scale_text[16] = "auto", gamma_text[16];
     if (!s.render_scale_auto) std::snprintf(scale_text, sizeof scale_text, "%.2f", double(s.render_scale));
