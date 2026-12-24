@@ -6,7 +6,6 @@
 #include "base/file.h"
 #include "base/log.h"
 #include "formats/db/gt_db.h"
-#include "formats/model/car_model.h"
 #include "formats/model/gltf.h"
 #include "formats/text/charset.h"
 #include "vfs/vfs.h"
@@ -750,7 +749,7 @@ bool add_exported_car(CarDatabase& db, const ModCarDef& def, std::string* error,
     m.picture = mod_path(def.file, def.picture);
     m.thumb = mod_path(def.file, def.thumb);
     m.logo = mod_path(def.file, def.logo);
-    db.add_mod_car(std::move(m));
+    db.add_mod_car(std::move(m), def.tire);
     return true;
 }
 
@@ -1189,7 +1188,7 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
     if (def.fit_body && def.model.empty()) { // also used for the shadows under a glTF body
         m.fit = {float(d_len), float(d_wb), float(d_width), float(d_height), float(len), float(wb), float(width), float(height)};
     }
-    db.add_mod_car(std::move(m));
+    db.add_mod_car(std::move(m), def.tire);
     return true;
 }
 
@@ -1223,22 +1222,6 @@ void load_mod_car_files(CarDatabase& db, const std::vector<std::string>& files, 
                     LOG_WARN("Mod car %s: %s: %s", f.c_str(), def->model_file.c_str(), w.c_str());
                     db.add_mod_car_warning(f + ": " + w);
                 }
-        // A tire picture the game cannot draw (CarBodyMod::tire): said here too; the donor's tires are drawn.
-        if (!def->tire.empty()) {
-            std::string problem;
-            try {
-                const std::optional<Bytes> png = read_host_file(mod_path(f, def->tire));
-                if (!png) throw FormatError("cannot read it");
-                tire_picture(*png);
-            } catch (const std::exception& e) {
-                problem = e.what();
-            }
-            if (!problem.empty()) {
-                const std::string w = "[model] tire " + def->tire + ": " + problem + "; the donor's tires are drawn";
-                LOG_WARN("Mod car %s: %s", f.c_str(), w.c_str());
-                db.add_mod_car_warning(f + ": " + w);
-            }
-        }
         any = true;
     }
     if (any) db.rebuild();

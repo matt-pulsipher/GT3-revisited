@@ -941,10 +941,15 @@ its own or the donor's shell:
 tire = models/tire.png         ; relative to the mod folder
 ```
 
-It is laid out and drawn as the disc's tire pictures are, so the easiest start
-is the donor's own: **Save textures** on the Mods screen (see "Texture packs")
-saves it with the textures of the donor's car files, the 256 x 128 picture in
-`menu/cars/<model>/` (128 x 64 in `cars/day/<model>/`).
+To see the layout on the donor's tires, choose **Save textures** on the Mods
+screen. Search `texture-dump/<serial>/textures.txt` for `menu/cars/<model>`
+(256 x 128 tires) or `cars/day/<model>` (128 x 64). Many cars share the same
+picture. The game saves it only once, under the first file that uses it.
+Use the key in the first column to find the PNG in the dump.
+
+Save your own picture at the path in `[model] tire`. To try an edit, leave the
+Mods screen open while you edit and return to the game. The next time you
+load the car it will use the updated picture.
 
 - **Down the picture**, across the tire: the top half is the tread, from its
   inner edge (the top row) to the outer shoulder (the middle row); the next
@@ -954,7 +959,7 @@ saves it with the textures of the donor's car files, the 256 x 128 picture in
   the donor's picture does (twice for most of the disc's cars, once for
   others, many of the race cars among them). The tread runs one way round the left
   tires and the other way round the right ones; the sidewall reads the same
-  way on both. Each tire starts at a random point round.
+  way on both. Each wheel starts at a different point in the picture.
 - It is drawn without mipmaps, as the disc's are (256 x 128 in the menus,
   128 x 64 in races): a picture much larger than that shimmers. At most
   2048 x 2048, PNG only.

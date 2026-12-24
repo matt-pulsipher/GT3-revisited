@@ -315,16 +315,16 @@ TEST(modcar_texts_game_text) {
     }
 }
 
-// Issue 413: a mod car's own paints ([paints]) are listed for the race under the car (mod cars may share a body), with
-// the ids GT Mode gives them, so a chosen paint holds and "draw at start" draws from the car's own list, not paint 0.
-TEST(modcar_race_paints) {
+namespace {
+
+std::unique_ptr<data::CarDatabase> mod_car_donor() {
     auto db = cardb::empty_database();
     CHECK(db != nullptr);
-    if (!db) return;
+    if (!db) return {};
     cardb::add_car(*db, "syn_donor", 300, 75, "zz0001");
     const ByteSpan* rec = db->record(data::TableId::Car, "syn_donor");
     CHECK(rec != nullptr);
-    if (!rec) return;
+    if (!rec) return {};
     Bytes car(rec->begin(), rec->end());
     for (const auto& [t, slot, l] : {std::tuple{data::TableId::Drivetrain, 13, "dt_syn_donor"},
                                      std::tuple{data::TableId::Gear, 18, "ge_syn_donor"}}) {
@@ -337,6 +337,16 @@ TEST(modcar_race_paints) {
     }
     db->put_record(data::TableId::Car, car);
     db->rebuild();
+    return db;
+}
+
+} // namespace
+
+// Issue 413: a mod car's own paints ([paints]) are listed for the race under the car (mod cars may share a body), with
+// the ids GT Mode gives them, so a chosen paint holds and "draw at start" draws from the car's own list, not paint 0.
+TEST(modcar_race_paints) {
+    auto db = mod_car_donor();
+    if (!db) return;
     std::string err;
     auto plain = data::parse_mod_car("[car]\nlabel = syn_plain\nname = Plain\ndonor = syn_donor\n", &err);
     auto painted = data::parse_mod_car("[car]\nlabel = syn_painted\nname = Painted\ndonor = syn_donor\n"
@@ -1325,6 +1335,52 @@ TEST(modcar_tire_picture) {
     CHECK(refused(encode_png(4096, 2, std::vector<u32>(4096 * 2, 0xFF000000u))));
 }
 
+// The Mods screen and the next race load the definitions again after a rescan. Cars sharing a file share
+// the decoded picture, but neither its pixels nor a failed read should follow its name into the next load.
+TEST(modcar_tire_picture_reload) {
+    const std::string dir = temp_dir("mod-tire-reload").generic_string();
+    CHECK(host_make_dir(dir + "/cars"));
+    const std::string path = dir + "/tire.png";
+    std::vector<std::string> files;
+    for (const std::string label : {"first", "second"}) {
+        files.push_back(dir + "/cars/" + label + ".ini");
+        CHECK(write_file(files.back(), "[car]\nlabel = " + label +
+                                          "\nname = Test\ndonor = syn_donor\n[model]\ntire = tire.png\n"));
+    }
+    auto load = [&](bool valid) -> std::shared_ptr<const scene::Texture> {
+        auto db = mod_car_donor();
+        if (!db) return {};
+        data::load_mod_car_files(*db, files, "test");
+        CHECK(db->mod_car_errors().empty());
+        const auto& warnings = db->mod_car_warnings();
+        CHECK(warnings.size() == (valid ? 0 : files.size()));
+        if (!valid)
+            for (const std::string& file : files)
+                CHECK(std::count_if(warnings.begin(), warnings.end(), [&](const std::string& w) {
+                    return w.starts_with(file + ": [model] tire tire.png:");
+                }) == 1);
+        auto a = body_mod_for_car(*db, "first", 0, data::CarScene::Menu).tire;
+        auto b = body_mod_for_car(*db, "second", 0, data::CarScene::Day).tire;
+        CHECK(a == b && bool(a) == valid);
+        CHECK(db->mod_car_warnings().size() == (valid ? 0 : files.size()));
+        return a;
+    };
+    const std::vector<u32> red(16, 0xFF0000FF), green(16, 0xFF00FF00);
+    CHECK(write_host_file(path, encode_png(8, 2, red)));
+    const auto old = load(true);
+    CHECK(write_host_file(path, encode_png(8, 2, green)));
+    const auto changed = load(true);
+    CHECK(changed && changed->rgba == green);
+    CHECK(old && old->rgba == red);
+    CHECK(host_remove(path));
+    CHECK(!load(false));
+    CHECK(write_file(path, "not a PNG"));
+    CHECK(!load(false));
+    CHECK(write_host_file(path, encode_png(8, 2, green)));
+    const auto repaired = load(true);
+    CHECK(repaired && repaired->rgba == green);
+}
+
 // A disc car with a mod's tire picture draws it on every tire (the menus', each race LOD's, showroom wheels'), sampled
 // as the car file's (repeating round, clamped across, no mipmaps), ahead of a texture pack's; a mod car's definition
 // gets it to the model, and a picture that cannot be drawn leaves the donor's with a warning on the Mods screen.
@@ -1425,6 +1481,14 @@ TEST(mod_car_tire_picture_disc) {
         CHECK(m && m->tire == png_path);
         const CarBodyMod bm = body_mod_for_car(*db, label, 0, data::CarScene::Day);
         CHECK(bm.tire && bm.tire->width == 64 && bm.tire->rgba == stripes);
+
+        // The Mods screen reuses the same database object after a rescan.
+        CHECK(host_remove(png_path));
+        CHECK(db->load(disc->volume()));
+        data::load_mod_car_files(*db, {(dir / "good" / "cars" / (label + ".ini")).generic_string()}, "good");
+        CHECK(db->mod_car(label) && !body_mod_for_car(*db, label, 0, data::CarScene::Menu).tire);
+        CHECK(db->mod_car_warnings().size() == 1);
+        CHECK(bm.tire && bm.tire->rgba == stripes);
     }
     for (const std::string& bad : {std::string("no_such_tire.png"), (dir / "big.png").generic_string()}) {
         if (bad.find("big") != std::string::npos)
