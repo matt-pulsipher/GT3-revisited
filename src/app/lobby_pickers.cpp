@@ -253,12 +253,6 @@ CarPages::Result CarPages::footer_action(int which) {
         side_->sound("ok");
         break;
     }
-    case kToggleFilter:
-        if (!allowed_) break;
-        allowed_only_ = !allowed_only_;
-        side_->sound("ok");
-        regroup();
-        break;
     case kSwitchView:
         if (!has_classes_) break;
         by_class_ = !by_class_;
@@ -293,8 +287,27 @@ CarPages::Result CarPages::pointer_actions() {
             }
             continue;
         }
-        if (a.kind == K::Drag || a.kind == K::DragEnd) { // along the strip: one car per step
-            if (!in_group_ || a.sy < kStripY - 6 || a.sy > kStripY + kStripIconH + 6) continue;
+        if (a.kind == K::Drag || a.kind == K::DragEnd) {
+            if (!in_group_) { // drag the makers grid up/down: a row of tiles per step
+                if (groups_.empty()) continue;
+                const Grid& gr = by_class_ ? kClassGrid : kMakerGrid;
+                if (drag_group_ < 0) drag_group_ = group_;
+                int rows = int(std::lround((a.sy - a.y) / (gr.h + gr.gap)));
+                int to = std::clamp(drag_group_ + rows * gr.cols, 0, int(groups_.size()) - 1);
+                if (to != group_) group_ = to, side_->sound("cursor");
+                if (a.kind == K::DragEnd) drag_group_ = -1;
+                continue;
+            }
+            if (a.sx < kPaintX + 30 && a.sy > kPaintY - 3 * kPaintPitch && a.sy < kPaintY + 5 * kPaintPitch) {
+                // drag the paint column up/down
+                if (drag_paint_ < 0) drag_paint_ = paint_;
+                int to = drag_paint_ + int(std::lround((a.sy - a.y) / kPaintPitch));
+                if (to != paint_) set_paint(to);
+                if (a.kind == K::DragEnd) drag_paint_ = -1;
+                continue;
+            }
+            // along the strip: one car per step
+            if (a.sy < kStripY - 6 || a.sy > kStripY + kStripIconH + 6) continue;
             if (drag_pos_ < 0) drag_pos_ = pos_;
             int to = std::clamp(drag_pos_ - int(std::lround((a.x - a.sx) / kStripStep)), 0,
                                 int(groups_[size_t(group_)].cars.size()) - 1);
@@ -321,11 +334,14 @@ CarPages::Result CarPages::pointer_actions() {
             footer_action(kChoose);
             pointer_.clear();
             return Result::None; // a new page: its own areas
+        case kSection:
+            if (h->arg > 0 && on_section_) on_section_(h->arg);
+            pointer_.clear();
+            return Result::None;
         case kTab:
             if ((h->arg == 1) != by_class_) footer_action(kSwitchView);
             pointer_.clear();
             return Result::None;
-        case kFilter: footer_action(kToggleFilter); return Result::None;
         case kStrip:
             if (!in_group_) break;
             if (h->arg == pos_) return footer_action(kChoose); // a second click chooses
@@ -359,7 +375,13 @@ CarPages::Result CarPages::update() {
     const MenuInput& m = side_->menu();
     ++pulse_;
     if (Result r = pointer_actions(); r != Result::None) return r;
-    if (allowed_ && m.pressed(PadButton::Square)) footer_action(kToggleFilter);
+    if (m.pressed(PadButton::Square)) {
+        // On a maker's cars Square makes the shown car a favorite (Johan, v7). There is
+        // no allowed/all toggle anywhere: only allowed cars are ever listed.
+        const bool fav_square = in_group_ && cars_ && car_ >= 0 && car_ < int(cars_->size()) &&
+                                (*cars_)[size_t(car_)].garage < 0 && side_->can_change_favorites();
+        if (fav_square) footer_action(kToggleFavorite);
+    }
     if (!in_group_ && (m.pressed(PadButton::L1) || m.pressed(PadButton::R1))) footer_action(kSwitchView);
     if (groups_.empty()) {
         if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return footer_action(kBack);
@@ -407,9 +429,20 @@ void CarPages::render(Ui& ui) {
     else render_groups(ui);
 }
 
-// The Makers / Classes tabs and, with the lobby's rules, the allowed-cars switch.
+// The Makers / Classes tabs. (No allowed-cars switch: only allowed cars are listed.)
 void CarPages::render_tabs(Ui& ui, float y) {
     float x = 12;
+    for (size_t t = 0; t < section_labels_.size(); ++t) { // the old sections, Makers first (this page)
+        // Compact tabs: all eight share the row.
+        const UiRect r{x, y, Ui::text_width(section_labels_[t]) + 10, kTabsH};
+        ui.fill_round(r.x, r.y, r.w, r.h, 4, t == 0 ? colors::kHighlight : Color{30, 33, 44, 230});
+        if (t == 0) ui.frame_round(r.x, r.y, r.w, r.h, 4, 1, colors::kAccent);
+        else if (hovering(pointer_, r)) ui.frame_round(r.x, r.y, r.w, r.h, 4, 1, colors::kOutline);
+        ui.text_center_in(r.x, r.w, r.y + 5, section_labels_[t], t == 0 ? colors::kAccent : colors::kText);
+        hits_.add(r, kSection, int(t));
+        x += r.w + 3;
+    }
+    if (!section_labels_.empty()) x += 2;
     for (int t = 0; t < 2 && has_classes_; ++t) {
         const char* label = t ? "Classes" : "Makers";
         const bool active = (t == 1) == by_class_;
@@ -419,14 +452,6 @@ void CarPages::render_tabs(Ui& ui, float y) {
         x += r.w + 4;
     }
     if (has_classes_) ui.text(x + 6, y + 5, "L1/R1", colors::kDim);
-    if (!allowed_) return;
-    const std::string label = "Only cars this lobby allows";
-    const float w = Ui::text_width(label) + 10 + ui.toggle_width();
-    const UiRect r{Ui::kWidth - 12 - w, y, w, kTabsH};
-    if (hovering(pointer_, r)) ui.fill_round(r.x - 4, r.y, r.w + 8, r.h, 4, colors::kHighlight);
-    ui.text(r.x, y + 5, label, allowed_only_ ? colors::kText : colors::kDim);
-    ui.toggle_pill(r.right() - ui.toggle_width(), y + kTabsH / 2, allowed_only_);
-    hits_.add(r, kFilter);
 }
 
 void CarPages::render_groups(Ui& ui) {
@@ -437,7 +462,6 @@ void CarPages::render_groups(Ui& ui) {
     std::vector<FooterAction> foot;
     if (!groups_.empty()) foot.push_back({"{Cross}: its cars", kChoose});
     if (has_classes_) foot.push_back({by_class_ ? "{L1}/{R1}: makers" : "{L1}/{R1}: classes", kSwitchView});
-    if (allowed_) foot.push_back({allowed_only_ ? "{Square}: all cars" : "{Square}: allowed only", kToggleFilter});
     foot.push_back({"{Triangle}: back", kBack});
     if (groups_.empty()) {
         if (!filtering()) {
@@ -445,10 +469,9 @@ void CarPages::render_groups(Ui& ui) {
         } else {
             ui.text_center(130, by_class_ ? "No class car meets this lobby's rules." : "No maker's car meets this lobby's rules.",
                            colors::kText);
-            ui.text_center(146, !has_classes_ ? "Show all cars ({Square})."
-                                : by_class_   ? "Try the makers ({L1}/{R1}), or show all cars ({Square})."
-                                              : "Try the classes ({L1}/{R1}), or show all cars ({Square}).",
-                           colors::kDim);
+            if (has_classes_)
+                ui.text_center(146, by_class_ ? "Try the makers ({L1}/{R1})." : "Try the classes ({L1}/{R1}).",
+                               colors::kDim);
         }
         footer_actions(ui, "", foot, hits_, kFooter, pointer_);
         return;
@@ -472,7 +495,8 @@ void CarPages::render_groups(Ui& ui) {
             ui.text_center_in(x, gr.w, y + gr.h - 20, g.title + "  -  " + count, f ? colors::kAccent : colors::kDim);
             continue;
         }
-        if (!g.maker.empty()) side_->region_flag(g.region, SDL_FRect{x + 5, y + 4, 15, 12}, f ? 1.0f : 0.7f);
+        if (!g.maker.empty() && !side_->maker_flag(g.maker, SDL_FRect{x + 5, y + 4, 18, 12}, f ? 1.0f : 0.85f))
+            side_->region_flag(g.region, SDL_FRect{x + 5, y + 4, 18, 12}, f ? 1.0f : 0.7f);
         SDL_FRect logo{x + 22, y + 4, gr.w - 44, gr.h - 19};
         bool drawn = !g.maker.empty() && side_->maker_logo(g.maker, logo, f ? 1.0f : 0.8f);
         if (!drawn) {
@@ -490,12 +514,18 @@ void CarPages::render_groups(Ui& ui) {
         UiRect view{Ui::kWidth - 8, gr.y0, 4, float(gr.rows) * (gr.h + gr.gap) - gr.gap};
         ui.scrollbar(view, float(rows) * (gr.h + gr.gap), float(group_scroll_) * (gr.h + gr.gap));
     }
+    group_ = std::clamp(group_, 0, int(groups_.size()) - 1);
     ui.text_center(gr.y0 + float(gr.rows) * (gr.h + gr.gap) + 2, groups_[size_t(group_)].title, colors::kAccent);
-    footer_actions(ui, "{Arrows}: choose", foot, hits_, kFooter, pointer_);
+    footer_actions(ui, "{Arrows}: choose  drag: scroll  {L2}/{R2}: sections", foot, hits_, kFooter, pointer_);
 }
 
 void CarPages::render_cars(Ui& ui) {
+    if (groups_.empty()) return render_groups(ui);
+    group_ = std::clamp(group_, 0, int(groups_.size()) - 1);
     const Group& g = groups_[size_t(group_)];
+    if (g.cars.empty()) return render_groups(ui);
+    pos_ = std::clamp(pos_, 0, int(g.cars.size()) - 1);
+    car_ = g.cars[size_t(pos_)];
     const PickerCar& c = (*cars_)[size_t(car_)];
     ui.clear();
     // The showroom: a dark backdrop with a lit floor.
@@ -531,14 +561,7 @@ void CarPages::render_cars(Ui& ui) {
             ui.fill_round(kPaintX - sz / 2, y - sz / 2, sz, sz, 2, k);
             if (c.garage < 0) hits_.add({kPaintX - 10, y - kPaintPitch / 2, 20, kPaintPitch}, kPaint, i);
         }
-        if (c.garage < 0 && cur > 0) {
-            ui.text_center_in(kPaintX - 10, 20, kPaintY - kPaintPitch * 1.0f - 20, "^", colors::kDim);
-            hits_.add({kPaintX - 10, kPaintY - kPaintPitch - 24, 20, 14}, kPaint, cur - 1);
-        }
-        if (c.garage < 0 && cur + 1 < n) {
-            ui.text_center_in(kPaintX - 10, 20, kPaintY + kPaintPitch * 4.6f, "v", colors::kDim);
-            hits_.add({kPaintX - 10, kPaintY + kPaintPitch * 4.6f - 3, 20, 14}, kPaint, cur + 1);
-        }
+        // No ^/v arrow sliders: drag the paint column (touch is fixed).
         std::string pname = pal[size_t(c.garage >= 0 ? 0 : cur)].name;
         std::string line = c.garage >= 0 ? "the garage car's own paint"
                                          : std::to_string(cur + 1) + " / " + std::to_string(n);
@@ -557,15 +580,15 @@ void CarPages::render_cars(Ui& ui) {
         const bool fav = side_->favorite(c);
         if (side_->can_change_favorites()) {
             const UiRect r{508, 44, 116, 18};
-            ui.button(r, fav ? "{Select}: Favorite" : "{Select}: Add favorite", hovering(pointer_, r), false, fav);
+            ui.button(r, fav ? "{Square}: Favorite" : "{Square}: Add favorite", hovering(pointer_, r), false, fav);
             hits_.add({r.x - 2, r.y - 2, r.w + 4, r.h + 4}, kFavoriteButton);
         } else if (fav) {
             ui.text(512, 48, "Favorite", colors::kAccent);
         }
     }
 
-    // Specs.
-    {
+    // Informations: the Spec II panel (side_->draw_info), else the sparse specs lines.
+    if (!side_->draw_info(ui, c, SDL_FRect{504, 64, 128, 198})) {
         float x = 512, y = 70;
         for (const auto& [label, value] : side_->specs(c)) {
             if (value.empty()) continue;
@@ -600,23 +623,17 @@ void CarPages::render_cars(Ui& ui) {
         if (x1 > x0) hits_.add({x0, kStripY - 2, x1 - x0, kStripIconH + 4}, kStrip, i);
     }
     SDL_SetRenderClipRect(side_->renderer(), nullptr);
-    if (pos_ > 0) {
-        ui.text(6, kStripY + 9, "<", colors::kAccent);
-        hits_.add({0, kStripY - 4, 20, kStripIconH + 8}, kStripArrow, -1);
-    }
-    if (pos_ + 1 < n) {
-        ui.text_right(Ui::kWidth - 6, kStripY + 9, ">", colors::kAccent);
-        hits_.add({Ui::kWidth - 20, kStripY - 4, 20, kStripIconH + 8}, kStripArrow, 1);
-    }
+    // No < > arrow sliders: drag the strip (touch is fixed).
     std::string note = note_ ? note_(car_, paint) : "";
     if (!note.empty()) ui.text_center(kStripY + 38, Ui::clip(note, 600), colors::kBad);
     else ui.text_center(kStripY + 38, std::to_string(pos_ + 1) + " / " + std::to_string(n), colors::kDim);
     std::vector<FooterAction> foot{{"{Cross}: choose", kChoose}};
-    if (allowed_) foot.push_back({allowed_only_ ? "{Square}: all cars" : "{Square}: allowed only", kToggleFilter});
+    if (c.garage < 0 && side_->can_change_favorites())
+        foot.push_back({"{Square}: favorite", kToggleFavorite});
     const char* groups = by_class_ ? "classes" : "makers";
     if (!from_groups_) foot.push_back({std::string("{Circle}: ") + groups, kGroups});
     foot.push_back({from_groups_ ? std::string("{Triangle}: ") + groups : std::string("{Triangle}: back"), kBack});
-    footer_actions(ui, "{Left/Right}: car ({L1}/{R1}: x10)   {Up/Down}: paint", foot, hits_, kFooter, pointer_);
+    footer_actions(ui, "{Left/Right}: car ({L1}/{R1}: x10)  {Up/Down}: paint  drag strip/paint: scroll", foot, hits_, kFooter, pointer_);
 }
 
 // --- course picker ---

@@ -104,6 +104,16 @@ void Ui::text(float x, float y, std::string_view raw, Color c) {
     SDL_RenderDebugText(r_, x, y, str.c_str());
 }
 
+void Ui::text_fit(float x, float y, std::string_view raw, float max_w, Color c) {
+    const float w = text_width(raw);
+    if (w <= max_w || w <= 0) return text(x, y, raw, c);
+    std::string e;
+    const std::string_view s = expanded(raw, e);
+    const float em = kBodyEm * max_w / w; // smaller font, whole line visible
+    if (font_ && font_->draw(FontFace::Body, em, x, y + baseline(FontFace::Body, em, kChar), s, to_f(c))) return;
+    text(x, y, raw, c); // no font renderer: full line, unclipped
+}
+
 void Ui::text_mono(float x, float y, std::string_view raw, Color c) {
     if (!font_) return text(x, y, raw, c);
     std::string e;

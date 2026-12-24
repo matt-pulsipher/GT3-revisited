@@ -5,8 +5,8 @@
 //
 //   Car: a maker page (the makers' logos, with flags by region where the game has them; the garage first) or a class page (a
 //   game with classes: their logos, then the garage), then the group's cars: the strip of the cars' icons, the car, the paint
-//   column with each paint's color and name, and its facts. With an `allowed` test (the lobby's rules) the pages can list only
-//   the cars allowed. Opened on a car, the car page's back leaves the picker; a car page reached from the maker or class page
+//   column with each paint's color and name, and its facts. With an `allowed` test (the lobby's rules) the pages list only
+//   the cars allowed (no switch to show cars that do not satisfy the limit). Opened on a car, the car page's back leaves the picker; a car page reached from the maker or class page
 //   goes back there. Either way a button above the colors goes to that page (Up from the first color, or Circle).
 //   Course: the course's still behind, its logo and map, the strip of the courses' icons.
 //
@@ -80,6 +80,10 @@ public:
     virtual bool maker_logo(const std::string&, const SDL_FRect&, float alpha = 1) { return false; }
     virtual int maker_region(const std::string&) { return -1; }
     virtual bool region_flag(int, const SDL_FRect&, float alpha = 1) { return false; }
+    // The maker's real country flag, small at the tile's top-left (Johan's addition).
+    virtual bool maker_flag(const std::string&, const SDL_FRect&, float alpha = 1) { return false; }
+    // The car page's informations panel (Spec II look), drawn into `dst`; false: specs() lines.
+    virtual bool draw_info(Ui&, const PickerCar&, const SDL_FRect&) { return false; }
     virtual std::string garage_of() const { return "GT Mode"; }
     // The class page's classes 1 .. classes() (none: no class page), 0 the garage.
     virtual int classes() const { return 0; }
@@ -93,7 +97,7 @@ public:
     virtual bool course_still(const std::string&, const SDL_FRect&, bool cover, float alpha = 1) { return false; }
 
     // The player's favorite cars (a lobby's "Favorites only" rule; a garage car is none). `can_change_favorites`: the car
-    // page's Select (or its button) adds the car or takes it away; else a favorite is only marked.
+    // page's Square (or its button) adds the car or takes it away; else a favorite is only marked.
     virtual bool favorite(const PickerCar&) { return false; }
     virtual bool can_change_favorites() const { return false; }
     virtual void set_favorite(const PickerCar&, bool) {}
@@ -103,7 +107,7 @@ class CarPages {
 public:
     enum class Result { None, Chosen, Cancelled };
     // `side` and `cars` must outlive the pages while they are open. `note(i, paint)` gives a warning for a car (the lobby's
-    // rules), "" when fine. `allowed(i)` (optional): whether the car may be chosen; the pages then offer to list only those.
+    // rules), "" when fine. `allowed(i)` (optional): whether the car may be chosen; only those are listed.
     void open(PickerSide& side, const std::vector<PickerCar>& cars, int selected, int paint,
               std::function<std::string(int, int)> note, std::function<bool(int)> allowed = {});
     Result update();
@@ -120,8 +124,12 @@ public:
     // The class page instead of the maker page; only the allowed cars. Kept between opens.
     bool by_class() const { return by_class_; }
     void set_by_class(bool on) { by_class_ = on; }
-    bool allowed_only() const { return allowed_only_; }
-    void set_allowed_only(bool on) { allowed_only_ = on; }
+    bool in_group() const { return in_group_; }
+    // Old sections tabs over the makers grid (Makers/Garage/Find a car/...): labels in
+    // order, the first is this page; choosing another calls on_section(index).
+    void set_sections(std::vector<std::string> labels, std::function<void(int)> on_section) {
+        section_labels_ = std::move(labels), on_section_ = std::move(on_section);
+    }
 
 private:
     struct Group {
@@ -130,13 +138,13 @@ private:
         int region = -1;          // PickerSide::maker_region
         int cls = -1;             // class page: 1.., 0 = the garage; -1 on the maker page
     };
-    enum Hit { kTile, kTab, kFilter, kStrip, kStripArrow, kPaint, kGroupsButton, kFavoriteButton, kFooter };
-    enum Footer { kChoose, kBack, kToggleFilter, kSwitchView, kGroups, kToggleFavorite };
+    enum Hit { kTile, kTab, kStrip, kStripArrow, kPaint, kGroupsButton, kFavoriteButton, kFooter, kSection };
+    enum Footer { kChoose, kBack, kSwitchView, kGroups, kToggleFavorite };
     void build_groups();
     // Rebuilds the groups (view or filter changed) and finds the focused car again.
     void regroup();
     void enter_group(int g, int pos);
-    bool filtering() const { return allowed_ && allowed_only_; }
+    bool filtering() const { return bool(allowed_); } // always only allowed cars; no switch
     void set_pos(int pos);
     void set_paint(int paint);
     Result pointer_actions();
@@ -150,7 +158,7 @@ private:
     std::function<std::string(int, int)> note_;
     std::function<bool(int)> allowed_;
     std::vector<Group> groups_;
-    bool by_class_ = false, allowed_only_ = true;
+    bool by_class_ = false;
     bool has_classes_ = false; // a car in a class list: the class page is offered
     bool in_group_ = false;
     bool from_groups_ = false; // the car page was reached from the maker / class page: back returns there (else it leaves)
@@ -162,6 +170,10 @@ private:
     float paint_y_ = 0;     // eased paint column scroll (slots)
     int pulse_ = 0;         // frames since the last move (the focused icon's pulse)
     int drag_pos_ = -1;     // the strip's position when a drag along it began (-1: no drag)
+    int drag_group_ = -1;   // the grid's focus when a vertical drag began (-1: no drag)
+    int drag_paint_ = -1;   // the paint when a vertical drag on the colours began (-1: no drag)
+    std::vector<std::string> section_labels_;
+    std::function<void(int)> on_section_;
     float wheel_ = 0;       // mouse wheel steps not yet used (trackpads scroll in fractions)
     PointerInput pointer_;
     HitList hits_;

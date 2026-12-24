@@ -100,6 +100,8 @@ public:
 
     void clear();
     void text(float x, float y, std::string_view s, Color c = colors::kText);
+    // text() at a reduced font size when needed so the whole line fits `max_w` (never clipped).
+    void text_fit(float x, float y, std::string_view s, float max_w, Color c = colors::kText);
     void text_right(float right, float y, std::string_view s, Color c = colors::kText);
     void text_center(float y, std::string_view s, Color c = colors::kText);       // centred in width()
     void text_center_in(float x, float w, float y, std::string_view s, Color c = colors::kText);
