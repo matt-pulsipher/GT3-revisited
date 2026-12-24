@@ -29,10 +29,9 @@ struct RaceTime {
 
 class Runner {
 public:
-    // Applies a mix of values from the next frame on. `as_game` unset: at the plan's 3D scale (the search). Set: the 3D
-    // resolution as the game runs it, from where Automatic starts, with dynamic resolution down to its usual lowest, or
-    // to platform::kMinRenderScale with `low_floor` (the final passes).
-    using Apply = std::function<void(const Values& values, bool as_game, bool low_floor)>;
+    // The search freezes the scale across each comparison. The passes start there and can move it down to the usual
+    // floor or, with low_floor, to platform::kMinRenderScale.
+    using Apply = std::function<void(const Values& values, float scale, bool as_game, bool low_floor)>;
     // The frame just drawn drew what the step tries (a trial: ray tracing traced, its trees built), for trial steps.
     using Drawn = std::function<bool()>;
     Runner(Search search, std::string file, std::string device, std::string version, Values unsafe, Apply apply);
@@ -69,8 +68,7 @@ public:
     static constexpr double kMinMs = 80, kMaxMs = 600;
     static constexpr int kLongDiscard = 4, kLongFrames = 20;
     static constexpr double kLongMinMs = 400, kLongMaxMs = 800;
-    // Before the final passes the dynamic scale has to stay put this long (its lowest: as soon as it is there), waited for
-    // at most kSettleMostMs.
+    // Wait until the scale stays put for longer than a one-second probe, up to kSettleMostMs.
     static constexpr double kSettledMs = 2200, kSettleMostMs = 10000;
     // Without vsync a frame a little over 1/60 s is only that much late, where the display would show it a refresh late:
     // dynamic resolution is given frames this much longer, so it settles where it does with vsync.
@@ -101,6 +99,7 @@ private:
     std::string file_, device_, version_;
     Values unsafe_;
     Apply apply_;
+    float scale_; // the search's scale, or the scale reached before a last-resort comparison
     Drawn drawn_;
     std::function<void()> rewind_;
     std::function<float()> dynamic_;
@@ -125,7 +124,7 @@ private:
     Step step_;
     Values done_values_; // the last finished block's mix
     int step_no_ = 0, search_passes_ = 1;
-    double search_start_ = 0, final_start_ = 0, search_ms_ = 0;
+    double search_start_ = 0, search_ms_ = 0;
     // The final passes.
     Passes passes_;
     float settle_scale_ = 0;
@@ -133,6 +132,7 @@ private:
     int scale_frames_ = 0;
     std::vector<std::pair<double, int>> halves_; // a pass's frame times by half second: the sum and the frames
     Result result_; // the search's, with the final passes' frame times
+    std::optional<Result> before_last_resort_; // keep the better picture unless the whole section confirms a saving
 };
 
 // The game's side: starts the copy that runs the test and follows it through its result file. A copy that ends
@@ -142,7 +142,7 @@ class Launcher {
 public:
     enum class State { Idle, Running, Done, Failed, Stopped }; // Stopped: by the player, in the copy
     // `args`: the copy's arguments (the disc and the game's own); --device-test <file> is added.
-    void start(std::vector<std::string> args, std::string file);
+    void start(std::vector<std::string> args, std::string file, Mode mode = Mode::Recommend);
     State poll(); // each frame
     State state() const { return state_; }
     const FileState& file_state() const { return file_; } // as last read
@@ -156,9 +156,10 @@ private:
     bool launch();
     platform::DeviceTestProcess process_;
     std::vector<std::string> args_;
-    std::string path_;
+    std::string path_, result_path_; // in-progress file and the last completed result
     FileState file_;
     State state_ = State::Idle;
+    Mode mode_ = Mode::Recommend;
     unsigned long long changed_ms_ = 0, read_ms_ = 0;
     int step_ = -1, restarts_ = 0;
     std::string step_what_;

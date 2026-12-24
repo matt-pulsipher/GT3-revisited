@@ -123,6 +123,8 @@ public:
     // Desktop window mode, remembered as [video] fullscreen (F11 toggles).
     bool fullscreen() const;
     void set_fullscreen(bool on);
+    // The display log and replay benchmark use the same settings as a race, including this GPU's Automatic choices.
+    render::VideoSettings video_settings() const;
     // A "Display:" log line: the window, the 3D scale and the [video] settings that change the
     // picture or its cost (render/video_settings.h), when it differs from the last one written.
     // At the start, after the fullscreen mode changes, from Settings' Display page and as a race
@@ -190,8 +192,8 @@ public:
     // The size in pixels of the menus' page on the screen, for the models; 0 x 0 when they stay
     // in the page.
     SDL_Point menu_model_size() const;
-    // [video] dynamic_resolution = on | off (default on phones and tablets): the 3D resolution
-    // drops (to 50% at most) when the GPU cannot keep up and climbs while it does, up to [video]
+    // [video] dynamic_resolution = on | off (default on phones, tablets and calibrated Auto): the 3D resolution
+    // drops (down to 50%, or 35% if the benchmark allows it) when the GPU cannot keep up and climbs up to [video]
     // render_scale, or with auto the screen's full resolution (render::DynamicScale). Fixed for
     // --shot and --render-scale runs.
     bool dynamic_resolution() const;
@@ -209,7 +211,7 @@ public:
     // the settings say). frame_rate_cap: the rate they are held to (0: none).
     void set_frame_cap(double hz);
     double frame_rate_cap() const;
-    // Races: the dynamic scale a race reaches is where the next launch starts ([video]
+    // Races: the dynamic scale a race reaches is where the next launch or calibrated race starts ([video]
     // dynamic_start), so a phone that holds full resolution starts there and a slow one does
     // not start too high. Only with 3D resolution on Auto (a manual setting starts at its own
     // value); cleared when 3D resolution or dynamic resolution change. note_race_frame: every race frame,
@@ -218,19 +220,21 @@ public:
     void remember_race_scale();
     // Applies [video] render_scale (after the setting changed).
     void apply_render_scale();
+    float automatic_render_scale() const;
 
     // The device test (render/device_test.h, docs/dev/RENDERING.md "Device test"): a copy of the game measures this
     // device on a section of a race and picks what the Automatic graphics settings mean on it (MSAA, car detail, car
-    // reflections, lighting and ray tracing, and how low dynamic resolution may go); a setting chosen by hand always wins.
+    // reflections, lighting, ray tracing, and the start and floor of dynamic resolution). A manual setting always wins.
     // start_device_test: Settings -> Display -> Performance benchmark.
-    void start_device_test();
+    void start_device_test(render::device_test::Mode mode = render::device_test::Mode::Recommend);
     struct DeviceTestStatus {
         bool running = false, done = false, failed = false, stopped = false;
         std::string text; // what it is doing, or how it ended
     };
     DeviceTestStatus device_test_status() const;
     // The last result for this GPU (null: none), and the GPU it names ("Apple M1 Max"; the driver's word left out).
-    const render::device_test::FileState* device_test_result() const;
+    const render::device_test::FileState* device_test_result(
+        render::device_test::Mode mode = render::device_test::Mode::Recommend) const;
     std::string device_test_gpu() const;
     // The result's settings the player chose by hand, which win over it: how many, and using the result's instead.
     int device_test_hand_set() const;
@@ -242,7 +246,7 @@ public:
     bool set_by_hand(const std::string& key) const;
     std::string automatic_value(const std::string& key, const std::string& otherwise) const;
     int msaa() const;
-    // [video] car_reflections = on | off (default on, or the device test's choice): the cars' reflection map.
+    // [video] car_reflections = auto | on | off (Automatic uses the device test's choice, else on).
     bool car_reflections_on() const;
     // This process is the test's copy (--device-test <file>).
     bool device_testing() const { return !device_test_file_.empty(); }
@@ -371,6 +375,8 @@ private:
     std::unique_ptr<render::device_test::Runner> device_runner_;
     render::device_test::Launcher device_launcher_;
     render::device_test::FileState device_result_; // the last result, read at start and when a test ends
+    render::device_test::FileState device_current_; // a measurement for comparison, never used to choose settings
+    render::device_test::Mode device_mode_ = render::device_test::Mode::Recommend;
     std::string device_text_;            // this GPU and driver, as results name them
     bool device_test_rt_ = false;        // the test's copy: ray tracing is tried (the device runs the passes)
     u64 device_rt_seen_ = 0;             // the test's copy: GpuContext::ray_traced_frames at the frame before

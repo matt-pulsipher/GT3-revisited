@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -65,6 +66,7 @@ struct Row {
     enum class Kind { Toggle, Choice, Slider, Action, Info, Heading, Preview, Binding };
     Kind kind = Kind::Info;
     std::string label, desc, value;
+    std::string comparison; // Info: a second value beside the first on the benchmark page
     bool on = false;       // Toggle
     float frac = 0;        // Slider position 0..1
     bool enabled = true;   // false: shown greyed, changes ignored
@@ -266,7 +268,7 @@ public:
         poll_folder_pick(app);
         // (a benchmark that ends with a result while this page is open: its results)
         const bool bench_running = app.device_test_status().running;
-        if (bench_running_ && !bench_running && app.device_test_result() && tab_ == kDisplay) open_bench_page();
+        if (bench_running_ && !bench_running && tab_ == kDisplay) open_bench_page();
         bench_running_ = bench_running;
         poll_camera_file(app);
         if (!script_editor_.empty() && app.vfs()) { // (GT3R_CAMERA_EDITOR)
@@ -378,6 +380,7 @@ public:
             float top = row_top(sel_), bot = top + row_h(sel_);
             // Keep a heading visible with its first row.
             if (sel_ > 0 && rows_[sel_ - 1].kind == Row::Kind::Heading) top = row_top(sel_ - 1);
+            if (bench_columns_ >= 0 && sel_ > bench_columns_ && sel_ < bench_end_) top -= row_h(bench_columns_);
             if (top < scroll_) scroll_ = top;
             if (bot > scroll_ + L.h) scroll_ = bot - L.h;
         }
@@ -389,6 +392,13 @@ public:
             float y = L.y + row_top(i) - scroll_;
             if (y + row_h(i) < L.y || y > L.bottom()) continue;
             draw_row(app, ui, rows_[i], y, row_h(i), i == sel_ && !focus_tabs_, i == press_.row && gesture_.active());
+        }
+        // Keep the two results identifiable while scrolling through the comparison.
+        if (bench_columns_ >= 0 && scroll_ > row_top(bench_columns_) && scroll_ < row_top(bench_end_)) {
+            const float h = row_h(bench_columns_);
+            const float y = L.y + std::min(0.0f, row_top(bench_end_) - scroll_ - h);
+            ui.fill(L.x, y, L.w, h, colors::kPanel);
+            draw_row(app, ui, rows_[bench_columns_], y, h, false, false);
         }
         SDL_SetRenderClipRect(ui.renderer(), nullptr);
         ui.scrollbar({L.x, L.y, S.right() - L.x - 1, L.h}, content, scroll_);
@@ -592,7 +602,7 @@ private:
     void build(App& app) {
         rows_.clear();
         page_title_.clear();
-        expert_row_ = bench_row_ = -1;
+        expert_row_ = bench_row_ = bench_columns_ = -1;
         switch (tab_) {
         case kGeneral: build_general(app); break;
         case kDisplay:
@@ -612,7 +622,7 @@ private:
         }
         if (select_bench_ && bench_row_ >= 0) sel_ = bench_row_, follow_sel_ = true;
         select_bench_ = false;
-        if (sel_ < 0 || sel_ >= int(rows_.size()) || !rows_[sel_].selectable()) sel_ = first_selectable();
+        if (sel_ < 0 || sel_ >= int(rows_.size()) || !can_focus(rows_[sel_])) sel_ = first_selectable();
         // Opened on a row (make_settings_screen's focus): selected once, the list scrolled to it.
         if (focus_ == kSettingsFocusExpert && tab_ == kGeneral && expert_row_ >= 0)
             sel_ = expert_row_, follow_sel_ = true, focus_ = 0;
@@ -685,16 +695,11 @@ private:
         // The device test (App::start_device_test, app/device_test.cpp): what the settings below start at on this device.
         if (!vr && platform::device_test_available()) {
             const App::DeviceTestStatus st = app.device_test_status();
-            const bool results = app.device_test_result() != nullptr;
             Row& test = action("Performance benchmark",
-                               "Runs a short race scene with its own settings and sets the Automatic graphics settings for this device. "
-                               "Settings you changed yourself are kept.",
-                               st.running ? "Running" : st.done ? "Done" : st.failed ? "Failed" : st.stopped ? "Stopped" : "",
-                               [this, a, results] {
-                                   if (results) open_bench_page();
-                                   else a->start_device_test();
-                               });
-            test.enabled = app.gpu() != nullptr && !st.running;
+                               "Find recommended graphics settings or measure your current settings on the same race.",
+                               st.running ? "Running" : st.done ? "Results" : st.failed ? "Failed" : st.stopped ? "Stopped" : "",
+                               [this] { open_bench_page(); });
+            test.enabled = app.gpu() && !st.running;
             bench_row_ = int(rows_.size()) - 1;
         }
 
@@ -753,10 +758,7 @@ private:
         // Auto sits among the fixed sizes at the scale it picks, so Left is always lower.
         int win_w = 0, win_h = 0;
         SDL_GetWindowSizeInPixels(app.window(), &win_w, &win_h);
-        const float auto_scale = platform::auto_render_scale(win_w, win_h, platform::is_mobile());
-        // With dynamic resolution, Auto climbs to the screen's full resolution when the GPU keeps up.
-        const float auto_top = app.dynamic_resolution() ? std::max(auto_scale, platform::dynamic_ceiling(win_w, win_h))
-                                                        : auto_scale;
+        const float auto_scale = app.automatic_render_scale();
         // Above 100% (supersampling): the sizes this screen allows (platform::supersample_limit).
         static const char* const kScales[] = {"0.5", "0.6", "0.7", "0.75", "0.8", "0.9",
                                               "1.0", "1.25", "1.5", "2.0", "3.0", "4.0"};
@@ -766,9 +768,7 @@ private:
             const float f = std::strtof(v, nullptr);
             if (f > limit + 1e-3f) break;
             if (auto_scale <= f && std::find(svalues.begin(), svalues.end(), "auto") == svalues.end())
-                svalues.push_back("auto"), snames.push_back(auto_top > auto_scale + 0.001f
-                                                                ? "Auto (up to " + percent(auto_top) + ")"
-                                                                : "Auto (" + percent(auto_scale) + ")");
+                svalues.push_back("auto"), snames.push_back("Auto (" + percent(auto_scale) + ")");
             svalues.push_back(v), snames.push_back(percent(f));
         }
         std::optional<float> rs = platform::parse_render_scale(cfg.get("video", "render_scale").value_or("auto"));
@@ -792,9 +792,8 @@ private:
         scale.enabled = app.gpu() != nullptr;
         if (!scale.enabled) scale.desc = msaa.desc;
 
-        std::string dyn_desc = "Lowers the 3D resolution in heavy scenes (to 50% at most) to keep the frame rate and "
-                               "raises it while the GPU keeps up: to 3D resolution above, or with Auto the screen's "
-                               "full resolution.";
+        std::string dyn_desc = "Adjusts 3D resolution to keep the frame rate steady. Auto starts at the recommended size "
+                               "and can rise to the full screen resolution. A fixed size sets the upper limit.";
         if (const render::DynamicScale* d = app.dynamic_scale()) dyn_desc += " Now " + percent(d->scale()) + ".";
         Row& dyn = toggle("Dynamic resolution", dyn_desc, app.dynamic_resolution(),
                           [a](bool v) { a->set_dynamic_resolution(v); });
@@ -829,6 +828,13 @@ private:
                            });
         rims.enabled = scale.enabled;
         if (!rims.enabled) rims.desc = msaa.desc;
+
+        Row& reflections = automatic_choice(app, "car_reflections", "Car reflections",
+                                            "Reflect passing scenery on cars in races. Off uses sky and ground colors for better "
+                                            "performance. Automatic follows the benchmark.",
+                                            {"on", "off"}, {"On", "Off"}, app.car_reflections_on() ? 0 : 1, 0);
+        reflections.enabled = scale.enabled;
+        if (!reflections.enabled) reflections.desc = msaa.desc;
 
         // [video] car_reflection_method = auto | pixel | triangle (App::car_reflections; render/car_reflections.h)
         {
@@ -2224,53 +2230,108 @@ private:
     void build_bench(App& app) {
         App* a = &app;
         const App::DeviceTestStatus st = app.device_test_status();
-        const render::device_test::FileState* f = app.device_test_result();
+        using namespace render::device_test;
+        const FileState* recommended = app.device_test_result();
+        const FileState* measured = app.device_test_result(Mode::Current);
         page_title_ = "Performance benchmark";
         if (st.running) info("Running", "");
         else if (st.failed || st.stopped) info(st.text, "");
-        if (f && !st.running) {
-            const render::device_test::Result& r = *f->result;
-            if (app.device_test_hand_set())
-                action("Use the benchmark's settings", "Replaces your choices for the settings below, except 3D resolution.", "", [a] { a->use_device_result(); });
-            info("Graphics", app.device_test_gpu());
-            for (const render::device_test::ResultRow& row : render::device_test::measured_rows(*f, "Ray tracing")) {
+        const bool ready = app.gpu() && app.disc() && !st.running;
+        if (!app.disc()) info("Open a disc to run the benchmark", "");
+        const auto rate = [](const FileState* f) {
+            return f && f->result->stats.frames ? tested_rate(*f->result) : std::string();
+        };
+        const bool legacy = recommended && !recommended->result->calibrated();
+        action("Find recommended settings",
+               "Tunes Automatic settings for 60 fps with dynamic resolution on. Your manual choices stay until you "
+               "apply the recommendations.",
+               legacy ? "Run again to tune resolution" : rate(recommended),
+               [a] { a->start_device_test(Mode::Recommend); }).enabled = ready;
+        action("Test current settings",
+               "Measures the same race with your graphics settings. Saves the result for comparison and leaves "
+               "your settings alone.",
+               rate(measured), [a] { a->start_device_test(Mode::Current); }).enabled = ready;
+        const int overrides = app.device_test_hand_set();
+        const bool can_apply = !st.running && overrides > 0;
+        const std::string status = st.running ? "Running" : !recommended || legacy ? "Find recommendations first"
+                                 : !overrides ? "Already in use"
+                                 : std::to_string(overrides) + (overrides == 1 ? " manual choice" : " manual choices");
+        const std::string help = can_apply ? "Replaces manual choices for the settings below. Sets 3D resolution to "
+                                             "Auto and turns on dynamic resolution."
+                                           : status;
+        Row& apply = action("Apply recommended settings", help, status, [a] { a->use_device_result(); });
+        apply.enabled = can_apply;
+        apply.dim = !can_apply;
+        if (!recommended && !measured) return;
+        info("Graphics", app.device_test_gpu());
+
+        // The tested column is a saved measurement. Editing a setting afterwards must not relabel the old numbers.
+        const auto compare = [&](const char* label, const auto& format, const char* key = nullptr) -> Row& {
+            const auto show = [&](const FileState* f) { return f ? std::string(format(*f->result)) : std::string("-"); };
+            Row& row = info(label, show(recommended));
+            row.comparison = show(measured);
+            if (key && app.set_by_hand(key)) row.desc = "You chose this setting manually.";
+            return row;
+        };
+        bench_columns_ = int(rows_.size());
+        info("Results", legacy ? "Older run" : "Recommended").comparison = "Last test";
+        compare("Frame rate", [](const Result& r) {
+            if (r.stats.frame_avg <= 0) return std::string("-");
+            char b[32];
+            std::snprintf(b, sizeof b, "%.1f fps", 1000.0 / r.stats.frame_avg);
+            return std::string(b);
+        });
+        compare("Screen size", [](const Result& r) {
+            return r.run.width > 0 ? std::to_string(r.run.width) + " x " + std::to_string(r.run.height) : std::string("-");
+        });
+        compare("3D resolution", [](const Result& r) { return percent(r.ran_scale); }, "render_scale");
+        compare("Dynamic resolution", [](const Result& r) { return !r.run.width ? "-" : r.run.dynamic ? "On" : "Off"; });
+        const auto value = [](const Result& r, const char* key) {
+            for (const auto& [k, v] : r.values)
+                if (k == key) return v;
+            return std::string();
+        };
+        compare("Car reflections", [&](const Result& r) {
+            const std::string v = value(r, "car_reflections");
+            return v.empty() ? "-" : v == "off" ? "Off" : "On";
+        }, "car_reflections");
+        compare("Anti-aliasing (MSAA)", [&](const Result& r) {
+            const std::string v = value(r, "msaa");
+            return v.empty() ? "-" : v == "1" ? "Off" : v + "x";
+        }, "msaa");
+        compare("Car detail in races", [&](const Result& r) {
+            const std::string v = value(r, "car_detail");
+            return v.empty() ? "-" : v == "full" ? "Full" : v == "high" ? "High" : "Original";
+        }, "car_detail");
+        compare("Lighting & shading", [&](const Result& r) {
+            const std::string v = value(r, "lighting_shading");
+            return v.empty() ? "-" : v == "full" ? "Full" : v == "hdr" ? "HDR & bloom" : "Original";
+        }, "lighting_shading");
+        Row& rt = compare("Ray tracing", [&](const Result& r) {
+            const std::string v = value(r, "ray_tracing");
+            if (v.empty()) return "Not tried";
+            return v == "full" ? "Full" : v == "standard" ? "Standard" : v == "shadows" ? "Shadows only" : "Off";
+        }, "ray_tracing");
+        if (recommended && rt.desc.empty()) {
+            const Result& r = *recommended->result;
+            if (value(r, "ray_tracing").empty()) rt.desc = "Ray tracing needs Vulkan or Metal.";
+            else if (r.trials.empty()) rt.desc = "Tried only when the highest settings hold 60 fps.";
+            else if (r.trial < 0) rt.desc = "No ray tracing tier held 60 fps.";
+        }
+        bench_end_ = int(rows_.size());
+        if (recommended && !legacy)
+            info("Dynamic resolution's lowest on Auto", recommended->result->low_floor ? "35%" : "50%");
+
+        const auto details = [&](const char* title, const FileState* f) {
+            if (!f) return;
+            heading(title);
+            for (const ResultRow& row : measured_rows(*f, "Ray tracing")) {
                 if (row.heading) heading(row.label);
                 else info(row.label, row.value);
             }
-            heading("Automatic settings");
-            const auto value = [&](const char* key) {
-                for (const auto& [k, v] : r.values)
-                    if (k == key) return v;
-                return std::string();
-            };
-            // (a setting chosen by hand keeps its value)
-            const auto row = [&](const char* label, const char* key, const std::string& shown) {
-                info(label, shown, app.set_by_hand(key) ? "Set by you: your setting is kept." : "");
-            };
-            const std::string msaa = value("msaa");
-            row("Anti-aliasing (MSAA)", "msaa", msaa.empty() || msaa == "1" ? "Off" : msaa + "x");
-            const std::string detail = value("car_detail");
-            row("Car detail in races", "car_detail", detail == "full" ? "Full" : detail == "high" ? "High" : "Original");
-            row("Car reflections", "car_reflections", value("car_reflections") == "off" ? "Off" : "On");
-            // Lighting and ray tracing: tried where the passes run, when the highest settings hold 60 fps.
-            const std::string lighting = value("lighting_shading"), rt = value("ray_tracing");
-            if (lighting.empty()) {
-                info("Lighting & shading", "Original", "Ray tracing needs Vulkan or Metal (not OpenGL ES).");
-                info("Ray tracing", "Not tried");
-            } else {
-                row("Lighting & shading", "lighting_shading", lighting == "full" ? "Full" : lighting == "hdr" ? "HDR & bloom" : "Original");
-                const std::string rt_word = rt == "full" ? "Full" : rt == "standard" ? "Standard" : rt == "shadows" ? "Shadows only" : "Off";
-                const char* why = r.trials.empty() ? "Tried only when the highest settings hold 60 fps."
-                                  : r.trial < 0    ? "No tier held 60 fps."
-                                                   : "";
-                info("Ray tracing", rt_word, app.set_by_hand("ray_tracing") ? "Set by you: your setting is kept." : why);
-            }
-            // (the 3D resolution is dynamic resolution's to move; the benchmark only lets it go lower)
-            row("3D resolution", "render_scale", "Automatic");
-            if (app.dynamic_resolution())
-                info("Dynamic resolution's lowest", r.low_floor ? "35%" : "50%");
-        }
-        action("Run again", "", "", [a] { a->start_device_test(); }).enabled = app.gpu() != nullptr && !st.running;
+        };
+        details("Last test", measured);
+        details(legacy ? "Older run" : "Recommended settings", recommended);
     }
 
     void close_camera_page() {
@@ -2917,6 +2978,10 @@ private:
         return -1;
     }
 
+    // A benchmark page can end with several screenfuls of results. A pad or keyboard must be able to scroll
+    // through those rows without making them clickable.
+    bool can_focus(const Row& row) const { return row.selectable() || (bench_page_ && row.kind == Row::Kind::Info); }
+
     void move(int dir) {
         if (focus_tabs_) {
             if (dir > 0) {
@@ -2927,7 +2992,7 @@ private:
         }
         int n = int(rows_.size());
         for (int i = sel_ + dir; i >= 0 && i < n; i += dir)
-            if (rows_[i].selectable()) {
+            if (can_focus(rows_[i])) {
                 sel_ = i;
                 return;
             }
@@ -3007,6 +3072,7 @@ private:
                                                                    : "    {Triangle}: back";
         if (sel_ < 0 || sel_ >= int(rows_.size()) || focus_tabs_) return "{Left/Right}: section" + back;
         const Row& r = rows_[sel_];
+        if (bench_page_ && (r.kind == Row::Kind::Info || !r.enabled)) return "{Up/Down}: scroll" + back;
         switch (r.kind) {
         case Row::Kind::Toggle: return "{Left/Right}: switch" + back;
         case Row::Kind::Choice: return "{Left/Right}: change" + back;
@@ -3094,10 +3160,16 @@ private:
                 ui.text_right(vx + vw - 8, ty, edit, selected ? colors::kAccent : colors::kDim);
                 break;
             }
-            ui.text(vx, ty, Ui::elide(r.value, vw - 16), r.enabled ? colors::kDim : colors::kBad);
+            ui.text(vx, ty, Ui::elide(r.value, vw - 16), r.enabled || r.dim ? colors::kDim : colors::kBad);
             if (r.enabled && !r.dim) ui.text_right(vx + vw, ty, ">", selected ? colors::kAccent : colors::kOutline);
             break;
-        case Row::Kind::Info: ui.text(vx, ty, Ui::elide(r.value, vw), colors::kText); break;
+        case Row::Kind::Info:
+            if (r.comparison.empty()) ui.text(vx, ty, Ui::elide(r.value, vw), colors::kText);
+            else {
+                ui.text(vx, ty, Ui::elide(r.value, vw / 2 - 4), colors::kText);
+                ui.text(vx + vw / 2, ty, Ui::elide(r.comparison, vw / 2), colors::kText);
+            }
+            break;
         case Row::Kind::Binding: {
             const InputManager& in = app.input();
             const PadState& pad = r.race ? in.race_pad(r.player) : in.pad(r.player);
@@ -3133,7 +3205,7 @@ private:
         }
     }
 
-    std::vector<Row> rows_;
+    std::deque<Row> rows_; // Page builders keep references to earlier rows while adding more.
     int tab_ = 0;
     bool to_game_ = false;
     int focus_ = 0;        // make_settings_screen's focus, until the first build shows it
@@ -3168,6 +3240,7 @@ private:
     bool bench_page_ = false, bench_running_ = false; // Display: the benchmark's results page; a run seen going
     bool select_bench_ = false; // Display: select the benchmark's row when the page is built next (back from its results)
     int bench_row_ = -1;        // Display: the benchmark's row (-1: none)
+    int bench_columns_ = -1, bench_end_ = 0; // the comparison's column labels and first row after the table
     std::string page_title_;    // a sub-page's name, after the title (sub_page)
     int select_camera_ = 0; // Cameras: the list's row to highlight when it is built next (a camera's id)
     bool select_first_ = false; // a camera's page: its first row highlighted when it is built next
