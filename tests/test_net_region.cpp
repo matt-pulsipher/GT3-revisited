@@ -16,6 +16,7 @@
 #include "game/gt_parts.h"
 #include "game/gt_setting.h"
 #include "game/gt_state.h"
+#include "game/mod_package.h"
 #include "game/net_car.h"
 #include "base/sha256.h"
 #include "disc/core_image.h"
@@ -157,11 +158,12 @@ TEST(net_car_digest_wire) {
     ml.digest.reset();
     CHECK(game::encode_online_car(ml) == Bytes(ml_old.begin(), ml_old.end() - 32)); // no digest: no donor
 
-    // The other kinds send nothing after the digest.
+    // A disc car and a distinct arcade variant of it cannot carry a package for the base car.
     for (game::OnlineCar c : {a, d}) {
         c.digest = gm.digest;
         const Bytes b = game::encode_online_car(c);
         c.package = std::string(64, 'e');
+        c.package_size = 4321;
         c.donor = "syn_a";
         CHECK(game::encode_online_car(c) == b);
     }
@@ -704,6 +706,58 @@ std::unique_ptr<data::CarDatabase> donor_db(const char* mod = nullptr) {
 }
 
 } // namespace
+
+TEST(net_car_arcade_mod_car) {
+    // Give the mod loader an arcade record to build the mod's variant from, as on a disc.
+    auto owner = donor_db(), guest = donor_db();
+    if (!owner || !guest) SKIP("in-memory database did not load");
+    for (auto* db : {owner.get(), guest.get()}) {
+        cardb::add_arcade_car(*db, "syn_d_100", "syn_d");
+        db->rebuild();
+    }
+    CHECK(add_mod(*owner, kSynMod));
+    game::OnlineCar car = game::online_car_from_arcade(*owner, "syn_mod", 1);
+    CHECK(car.kind == game::OnlineCar::Kind::Arcade && car.car == "syn_mod" && car.donor == "syn_d");
+    const auto all = models({"zz0001"});
+    const auto old = announced(*owner, car); // an older lobby sends the arcade variant alone
+    CHECK(old.digest && old.package.empty() && !game::online_car_is_mod(old));
+    CHECK(here_on(*guest, old, all) == CarHere::Unknown && !game::mod_download_offered(*guest, old));
+
+    // The package alone must trigger the extra fields even with default tires and paint.
+    car.package = std::string(64, 'e');
+    car.package_size = 4321;
+    const auto sent = announced(*owner, car);
+    CHECK(sent.kind == game::OnlineCar::Kind::Arcade && sent.arcade == car.arcade && sent.digest == old.digest);
+    CHECK(sent.package == car.package && sent.package_size == 4321 && sent.donor == "syn_d" && game::online_car_is_mod(sent));
+    CHECK(here_on(*guest, sent, all) == CarHere::ModMissing && game::mod_download_offered(*guest, sent));
+    game::CarRules rules;
+    rules.allow_mods = false;
+    CHECK(!game::car_meets_rules(sent, game::online_car_facts(*guest, nullptr, sent), rules));
+    auto other = sent;
+    other.donor = "missing";
+    CHECK(here_on(*guest, other, all) == CarHere::Unknown && !game::mod_download_offered(*guest, other));
+    CHECK(add_mod(*guest, kSynMod));
+    CHECK(here_on(*guest, sent, all) == CarHere::Ok && !game::mod_download_offered(*guest, sent));
+    CHECK(here_on(*guest, old, all) == CarHere::Ok);
+
+    // A chosen tire, paint and livery keep their places before the package.
+    auto custom = sent;
+    custom.tires = 11;
+    custom.color = 0x123456;
+    custom.livery = std::string(64, 'a');
+    custom.livery_size = 789;
+    const auto painted = wire(custom);
+    CHECK(painted.tires == 11 && painted.color == custom.color && painted.livery == custom.livery && painted.livery_size == 789);
+    CHECK(painted.package == car.package && painted.donor == car.donor);
+    Bytes truncated = game::encode_online_car(custom);
+    truncated.pop_back();
+    CHECK(!game::decode_online_car(truncated));
+    custom.package_size = game::kMaxPackageBytes + 1;
+    CHECK(!game::decode_online_car(game::encode_online_car(custom)));
+    custom.package_size = 4321;
+    custom.package = "bad";
+    CHECK(!game::decode_online_car(game::encode_online_car(custom)));
+}
 
 TEST(net_car_garage_mod_car) {
     // A mod car bought in GT Mode races from the garage as a garage car that carries its package and donor

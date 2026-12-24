@@ -31,6 +31,7 @@ namespace gt3r::game {
 namespace {
 
 constexpr u8 kVersion = 1;
+constexpr u8 kArcadePackage = 32; // lobby flag, after the colour and livery
 
 // Every CarSettings value in a fixed order (encode / decode walk the same list).
 template <class F>
@@ -102,8 +103,11 @@ Bytes encode_online_car(const OnlineCar& c) {
     const bool paintable = c.kind != OnlineCar::Kind::Garage;
     const bool color = c.color && paintable;
     const bool livery = paintable && package_hash(c.livery);
-    const bool lobby =
-        c.kind != OnlineCar::Kind::Garage && (c.tires >= 0 || (c.tune && c.kind != OnlineCar::Kind::Arcade) || color || livery);
+    // add_mod_car builds the arcade record under the mod's own label. A disc variant with a
+    // different label cannot be installed from a package for its base car.
+    const bool arcade_package = c.kind == OnlineCar::Kind::Arcade && c.arcade == c.car && !c.package.empty();
+    const bool tune = c.tune && c.kind != OnlineCar::Kind::Arcade;
+    const bool lobby = paintable && (c.tires >= 0 || tune || color || livery || arcade_package);
     if (c.kind == OnlineCar::Kind::Garage && !c.package.empty()) {
         w.str(c.package);
         w.u32_(c.package_size);
@@ -113,8 +117,8 @@ Bytes encode_online_car(const OnlineCar& c) {
     }
     if (lobby) {
         w.u8_(c.tires >= 0 ? u8(c.tires) : u8(0xFF));
-        const bool tune = c.tune && c.kind != OnlineCar::Kind::Arcade;
-        w.u8_((tune ? 1 : 0) | (color ? (mod ? 8 : 2) : 0) | (livery ? (mod ? 16 : 4) : 0));
+        w.u8_((tune ? 1 : 0) | (color ? (mod ? 8 : 2) : 0) | (livery ? (mod ? 16 : 4) : 0) |
+              (arcade_package ? kArcadePackage : 0));
         if (tune) {
             sim::CarSettings t = *c.tune;
             each_setting(t, [&](int& v) { w.u32_(u32(s32(v))); });
@@ -124,6 +128,12 @@ Bytes encode_online_car(const OnlineCar& c) {
         if (livery) {
             w.str(c.livery);
             w.u32_(c.livery_size);
+        }
+        // Older lobbies still read the arcade variant and its tire choice, then ignore the offer.
+        if (arcade_package) {
+            w.str(c.package);
+            w.u32_(c.package_size);
+            w.str(c.donor);
         }
     }
     return w.data;
@@ -187,8 +197,7 @@ std::optional<OnlineCar> decode_online_car(ByteSpan data) {
         c.digest.emplace();
         std::copy(d.begin(), d.end(), c.digest->begin());
     }
-    // A garage mod car's package, a mod car's donor (absent from older games' descriptors: no package, the donor not
-    // known). Anything after them is ignored.
+    // A garage mod car's package and a mod car's donor precede the optional lobby fields.
     if (c.digest && c.kind == OnlineCar::Kind::Garage && r.remaining() > 0) {
         c.package = r.str();
         c.package_size = r.u32_();
@@ -219,6 +228,13 @@ std::optional<OnlineCar> decode_online_car(ByteSpan data) {
             c.livery = r.str();
             c.livery_size = r.u32_();
             if (!package_hash(c.livery) || c.livery_size == 0 || c.livery_size > kMaxLiveryBytes + 64 * 1024) return std::nullopt;
+        }
+        if (c.kind == OnlineCar::Kind::Arcade && (flags & kArcadePackage)) {
+            if (c.arcade != c.car) return std::nullopt;
+            c.package = r.str();
+            c.package_size = r.u32_();
+            c.donor = r.str();
+            if (!package_hash(c.package) || c.package_size == 0 || c.package_size > kMaxPackageBytes) return std::nullopt;
         }
     }
     if (!r.ok() || c.car.empty()) return std::nullopt;
@@ -746,7 +762,7 @@ CarFacts online_car_facts(const data::CarDatabase& db, const GtData* gd, const O
     if (c.kind == OnlineCar::Kind::Arcade && gd) f.arcade_class = arcade_class_of(*gd, c.arcade);
     if (c.kind == OnlineCar::Kind::Mod) // a mod car's own [arcade] class
         if (const data::ModCar* m = db.mod_car(c.car)) f.arcade_class = arcade_class_index(m->arcade_class);
-    f.mod = online_car_is_mod(c) || db.mod_car(c.car); // (a garage mod car before its package is filled in)
+    f.mod = online_car_is_mod(c) || db.mod_car(c.car); // (a garage or arcade mod car before its package is filled in)
     if (!car) return f;
     f.known = true;
     f.category = car->bytes.size() > 0xF1 ? car->bytes[0xF1] : 0;

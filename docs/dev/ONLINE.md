@@ -197,7 +197,8 @@ Each player's car travels as a `game::OnlineCar` descriptor (`src/game/net_car.*
   races it (`race::arcade_car_on`): the variant's parts with its arcade tyres for the
   course (stage 10 "racing"; dirt courses stage 12). Road cars' arcade tyres
   (`arc_normal`) equal their stock `normal` ones; race cars' `arc_racing` grip more
-  than their stock tyres (GT-One: μ 1.70 against 1.59).
+  than their stock tyres (GT-One: μ 1.70 against 1.59). A mod car chosen from an
+  arcade class keeps the variant's settings and tyres when shared.
 
 ### Discs
 
@@ -328,6 +329,9 @@ players' cars from its own disc, so a car races only where it is the same car.
   garage mod car's package (its hash and size, as a mod car's) and donor. 0.5.0 ignores
   what follows the digest and reads the same car. A descriptor that ends at the digest
   (an older game's) has no garage package and no donor (`net_car_digest_wire`).
+  For an arcade mod car, lobby flag 32 adds the package hash, size and donor after
+  any custom colour and livery. Older games ignore the offer and can still race
+  the arcade variant if they already have it (`net_car_arcade_mod_car`).
 
 What the discs build differently (`net_car_params_regions` with `GT3R_COMPARE_DISC`: every
 car, every arcade car, and every car with each of its upgrade parts alone, 9,962 builds):
@@ -651,14 +655,15 @@ is a disc car here (`game::mod_download_offered`, tested in
 **Download.** When the lobby allows mod cars and another player races one this
 machine lacks, over a donor it has, the lobby asks once per package: "Download it? It is checked,
 then added to your mods" (Cross / Circle; Circle = a stand-in car). This holds
-for a mod car from the car list and for one from the player's GT Mode garage,
-whose garage descriptor carries the package ("Cars" above). An older game
-sends a garage mod car without its package: a player without the mod sees
-"is not on this disc".
+for a mod car chosen by maker, by arcade class or from the player's GT Mode
+garage. Each choice carries the package in its own descriptor ("Cars" above).
+If an older game sends a garage or arcade car without its package, players
+who lack the mod see "is not on this disc".
 - The request goes to the host, which serves the package if it has it, or
   fetches it from the owner, verifies it, and keeps a copy for the next player.
 - Chunks are 1 KB on the reliable channel, at most 24 in flight per
-  connection. They only flow in the lobby, never during a race.
+  connection. They only flow in the lobby. Once a player accepts a car
+  download, Ready and Start wait for it while that car is on the grid.
 - On arrival: hash check, `parse_mod_package` and `validate_mod_package`
   against this machine's database. Then `install_mod_package` writes
   `mods/dl-<12 hash digits>/` (mod.ini with priority −100, so the user's own
@@ -1599,6 +1604,13 @@ GT3R_RACE="auto=1,cam=1" GT3R_ONLINE="join=127.0.0.1,car=supra_rz_97,name=Two" g
 #   host: GT3R_ONLINE="host,...,server=127.0.0.1:47751,codefile=/tmp/code.txt"
 #   join: GT3R_ONLINE="server=127.0.0.1:47751,codefile=/tmp/code.txt,car=supra_rz_97,name=Two"
 ```
+
+  To check arcade car downloads, install `examples/mods/example_coupe` only
+  on the host. In the commands above use `mods=1,car=gt3r_concept_coupe_24`
+  on the host and add `accept=1` on the guest. The guest logs the install
+  before the race starts. The host logs `arcade car gt3r_concept_coupe_24,
+  tyre stage 10`. Swap the cars and the installed mod to check the other
+  direction, with `accept=1` on the host.
 
   Measured on an M-series Mac with `auto=1` (the race's AI drives both cars),
   through the relay, two laps of Trial Mountain: both finished (207.809 s and 210.766 s)
