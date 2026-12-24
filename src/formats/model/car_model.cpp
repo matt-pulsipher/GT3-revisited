@@ -6,6 +6,7 @@
 #include "formats/model/rim_light.h"
 #include "formats/model/tyre_model.h"
 #include "formats/model/wheel_model.h"
+#include "formats/png_reader.h"
 #include "formats/texture_pack.h"
 #include "formats/pcsx2_textures.h"
 #include "formats/gs_memory.h"
@@ -310,26 +311,34 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
             even_rim_light(wheel);
         int tyre_tex = -1;
         TyreShape tyre;
-        if (!tyre_set(src.tire).empty()) {
+        const std::shared_ptr<const scene::Texture>& own_tyre = opt.body_mod.tire; // a mod car's ([model] tire)
+        if (!tyre_set(src.tire).empty() || own_tyre) {
             size_t first = m.textures.size();
-            tyre_tex = cache.texture_set(tyre_set(src.tire), m.textures, "tyre_", 0, nullptr, false, nullptr, nullptr, false);
-            // The car's other file's tyre, when it is at hand (showroom wheels) or can be read.
-            replace_tyre(m.textures, first, tyre_set(src.tire), [&]() -> std::optional<Bytes> {
-                if (menu_car) {
-                    const ByteSpan t = showroom ? f.tire : CarFile::parse(opt.showroom_car).tire;
-                    return Bytes(t.begin(), t.end());
-                }
-                return opt.other_tyre ? opt.other_tyre() : std::nullopt;
-            });
+            if (own_tyre) { // (in place of the car file's, and of a texture pack's picture for it)
+                tyre_tex = int(first);
+                m.textures.push_back(*own_tyre);
+            } else {
+                tyre_tex = cache.texture_set(tyre_set(src.tire), m.textures, "tyre_", 0, nullptr, false, nullptr, nullptr, false);
+                // The car's other file's tyre, when it is at hand (showroom wheels) or can be read.
+                replace_tyre(m.textures, first, tyre_set(src.tire), [&]() -> std::optional<Bytes> {
+                    if (menu_car) {
+                        const ByteSpan t = showroom ? f.tire : CarFile::parse(opt.showroom_car).tire;
+                        return Bytes(t.begin(), t.end());
+                    }
+                    return opt.other_tyre ? opt.other_tyre() : std::nullopt;
+                });
+            }
             // The game samples it repeating round the tyre, clamped across, without mipmaps.
             for (size_t t = first; t < m.textures.size(); ++t) {
                 m.textures[t].clamp_u = false, m.textures[t].clamp_v = true;
                 m.textures[t].no_mips = true;
             }
-            tyre.repeats = float(std::clamp<u32>(rd32(src.tire, 0x10), 1, 8));
-            tyre.flags = rd32(src.tire, 0x14);
-            u32 s = rd32(src.tire, 0x18);
-            std::memcpy(&tyre.shininess, &s, 4);
+            if (!tyre_set(src.tire).empty()) { // (the car file's shape and material, whichever picture it wears)
+                tyre.repeats = float(std::clamp<u32>(rd32(src.tire, 0x10), 1, 8));
+                tyre.flags = rd32(src.tire, 0x14);
+                u32 s = rd32(src.tire, 0x18);
+                std::memcpy(&tyre.shininess, &s, 4);
+            }
         }
         const TyreDetail detail = opt.menu_tyres || showroom ? menu_tyre_detail() : race_tyre_detail(lod);
         const WheelSpec ws = opt.wheel_spec ? *opt.wheel_spec : estimate_wheels(m);
@@ -469,6 +478,19 @@ std::optional<Bytes> race_tyre(const FileReader& read, const std::string& model)
 
 std::optional<Bytes> menu_tyre(const FileReader& read, const std::string& model) {
     return car_section(read, "menu/cars/" + model, &CarFile::tire);
+}
+
+scene::Texture tire_picture(ByteSpan png) {
+    const std::optional<std::pair<u32, u32>> size = png_size(png);
+    if (!size) throw FormatError("not a PNG");
+    if (size->first > kMaxTirePicture || size->second > kMaxTirePicture)
+        throw FormatError("larger than " + std::to_string(kMaxTirePicture) + " x " + std::to_string(kMaxTirePicture));
+    PngImage img = decode_png(png, kMaxTirePicture);
+    scene::Texture t;
+    t.name = "tyre_mod";
+    t.width = img.width, t.height = img.height;
+    t.rgba = std::move(img.rgba);
+    return t;
 }
 
 void mark_car_glass(scene::Model& model) {

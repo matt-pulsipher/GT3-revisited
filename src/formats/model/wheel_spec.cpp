@@ -72,6 +72,22 @@ CarBodyMod body_mod_for_car(const data::CarDatabase& db, const std::string& car_
     }
     if (!out.glb && f.active()) out.fit = fit;
     out.wheel = m->wheel;
+    if (!m->tire.empty()) {
+        // Its tires' picture, read once per file as the bodies are; none when it cannot be drawn (the Mods screen says
+        // why): the donor's.
+        static std::map<std::string, std::shared_ptr<const scene::Texture>> tires;
+        auto [slot, added] = tires.try_emplace(m->tire);
+        if (added) {
+            try {
+                const std::optional<Bytes> png = read_host_file(m->tire);
+                if (!png) throw FormatError("cannot read it");
+                slot->second = std::make_shared<const scene::Texture>(tire_picture(*png));
+            } catch (const std::exception& e) {
+                LOG_WARN("Mod car %s: tire picture %s: %s; using the donor's", car_label.c_str(), m->tire.c_str(), e.what());
+            }
+        }
+        out.tire = slot->second;
+    }
     return out;
 }
 

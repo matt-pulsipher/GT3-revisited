@@ -105,7 +105,7 @@ std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& v
         p.files.push_back({rel, std::move(*data)});
         return true;
     };
-    if (!add(m->file) || !add(m->picture) || !add(m->thumb) || !add(m->logo)) return std::nullopt;
+    if (!add(m->file) || !add(m->picture) || !add(m->thumb) || !add(m->logo) || !add(m->tire)) return std::nullopt;
     for (const std::string& body : m->model_files)
         if (!add(body)) return std::nullopt;
     return serialize_mod_package(p);
@@ -232,7 +232,7 @@ bool validate_mod_package(const ModPackage& p, const data::CarDatabase& db, cons
     for (const std::string& b : data::model_files_of(*def))
         if (!safe_package_path(b)) return fail(error, "unsafe reference '" + b + "'");
     const std::array<std::string, data::kCarScenes> bodies = data::resolve_model_files(*def);
-    std::vector<const std::string*> named = {&def->picture, &def->thumb, &def->logo};
+    std::vector<const std::string*> named = {&def->picture, &def->thumb, &def->logo, &def->tire};
     for (const std::string& b : bodies) named.push_back(&b);
     for (const std::string* s : named)
         if (!s->empty()) {
@@ -245,7 +245,7 @@ bool validate_mod_package(const ModPackage& p, const data::CarDatabase& db, cons
     if (refs != others) return fail(error, "the package's files do not match what the definition references");
     for (const std::string& b : bodies)
         if (!b.empty() && ext_of(b) != "glb") return fail(error, "the body must be a .glb file");
-    for (const std::string* s : {&def->picture, &def->thumb, &def->logo})
+    for (const std::string* s : {&def->picture, &def->thumb, &def->logo, &def->tire})
         if (!s->empty() && ext_of(*s) != "png") return fail(error, "pictures must be .png files");
     return check_package_contents(p, error);
 }
