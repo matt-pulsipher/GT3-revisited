@@ -105,12 +105,13 @@ TEST(ffb_dualsense_packet_keeps_rumble) {
 
 TEST(ffb_xbox_impulse_throbs_only_with_abs) {
     ForceFeedbackState s;
-    CHECK(ffb::impulse_brake(s, 0.01) == 0.0f && ffb::impulse_throttle(s) == 0.0f);
+    const ForceFeedbackConfig c;
+    CHECK(ffb::impulse_brake(s, c, 0.01) == 0.0f && ffb::impulse_throttle(s, c) == 0.0f);
     s.abs_level = 1;
     int high = 0;
     float peak = 0, low = 1;
     for (int i = 0; i < 100; ++i) {
-        const float v = ffb::impulse_brake(s, i / 100.0);
+        const float v = ffb::impulse_brake(s, c, i / 100.0);
         high += v > 0.5f ? 1 : 0;
         peak = std::max(peak, v), low = std::min(low, v);
     }
@@ -118,13 +119,28 @@ TEST(ffb_xbox_impulse_throbs_only_with_abs) {
     CHECK(std::fabs(low - 0.4f) < 1e-6f);                            // the motor never stops
     s.abs_level = 0.05f;
     peak = 0;
-    for (int i = 0; i < 100; ++i) peak = std::max(peak, ffb::impulse_brake(s, i / 100.0));
+    for (int i = 0; i < 100; ++i) peak = std::max(peak, ffb::impulse_brake(s, c, i / 100.0));
     CHECK(peak > 0.3f && peak < 0.4f); // a faint ABS still turns the motor
     s.traction = 0.05f;
-    const float faint = ffb::impulse_throttle(s);
+    const float faint = ffb::impulse_throttle(s, c);
     CHECK(faint > 0.3f && faint < 0.4f);
     s.traction = 1;
-    CHECK(std::fabs(ffb::impulse_throttle(s) - 1.0f) < 1e-6f);
+    CHECK(std::fabs(ffb::impulse_throttle(s, c) - 1.0f) < 1e-6f);
+}
+
+TEST(ffb_xbox_impulse_follows_trigger_settings) {
+    ForceFeedbackConfig c;
+    ForceFeedbackState s;
+    s.abs_level = s.traction = 1;
+    c.trigger_force = 0.3f, c.throttle_buzz = 0.25f; // half the defaults
+    CHECK(std::fabs(ffb::impulse_brake(s, c, 0) - 0.5f) < 1e-6f);
+    CHECK(std::fabs(ffb::impulse_throttle(s, c) - 0.5f) < 1e-6f);
+    c.trigger_force = c.throttle_buzz = 1; // never past full
+    CHECK(ffb::impulse_brake(s, c, 0) == 1.0f && ffb::impulse_throttle(s, c) == 1.0f);
+    s.abs_level = s.traction = 0.05f; // a faint level grows above the default
+    CHECK(ffb::impulse_brake(s, c, 0) > 0.5f && ffb::impulse_throttle(s, c) > 0.6f);
+    c.trigger_force = c.throttle_buzz = 0;
+    CHECK(ffb::impulse_brake(s, c, 0) == 0.0f && ffb::impulse_throttle(s, c) == 0.0f);
 }
 
 TEST(ffb_wheel_spring_and_force) {
@@ -210,10 +226,10 @@ TEST(ffb_options_switch_wheel_and_triggers_apart) {
     s.triggers_on = false;
     CHECK(ffb::wheel_constant_level(s, c) != 0 && ffb::wheel_spring_coefficient(s, c) != 0);
     CHECK(ffb::brake_trigger_effect(s, c) == ffb::trigger_off() && ffb::throttle_trigger_effect(s, c) == ffb::trigger_off());
-    CHECK(ffb::impulse_brake(s, 0) == 0 && ffb::impulse_throttle(s) == 0);
+    CHECK(ffb::impulse_brake(s, c, 0) == 0 && ffb::impulse_throttle(s, c) == 0);
     s.triggers_on = true, s.wheel_on = false;
     CHECK(ffb::wheel_constant_level(s, c) == 0 && ffb::wheel_spring_coefficient(s, c) == 0);
-    CHECK(ffb::brake_trigger_effect(s, c) != ffb::trigger_off() && ffb::impulse_throttle(s) > 0);
+    CHECK(ffb::brake_trigger_effect(s, c) != ffb::trigger_off() && ffb::impulse_throttle(s, c) > 0);
 }
 
 TEST(ffb_indicators_eased) {
@@ -251,6 +267,18 @@ TEST(ffb_config_roundtrip) {
     CHECK(std::fabs(d.throttle_buzz - 0.2f) < 1e-3f);
     CHECK(ForceFeedbackConfig::load(IniDocument::parse("[ffb]\nwheel_mode = sideways\n")).wheel_mode == "auto");
     CHECK(ForceFeedbackConfig::load(IniDocument::parse("[ffb]\nwheel_mode = modern\n")).wheel_mode == "modern");
+}
+
+TEST(ffb_nonfinite_trigger_settings_use_defaults) {
+    const ForceFeedbackConfig defaults;
+    for (const char* value : {"nan", "inf", "-inf"}) {
+        IniDocument ini;
+        ini.set("ffb", "trigger_force", value);
+        ini.set("ffb", "throttle_buzz", value);
+        const auto c = ForceFeedbackConfig::load(ini);
+        CHECK(c.trigger_force == defaults.trigger_force);
+        CHECK(c.throttle_buzz == defaults.throttle_buzz);
+    }
 }
 
 TEST(ffb_input_manager_without_devices) {

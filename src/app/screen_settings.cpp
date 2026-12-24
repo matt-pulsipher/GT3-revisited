@@ -2434,13 +2434,13 @@ private:
                               n.triggers = v;
                               apply(n);
                           });
-        slider("Trigger resistance", "How hard the DualSense brake trigger pushes back.", c.trigger_force, 0, 1,
-                          0.05f, percent(c.trigger_force), [apply, c](float v) {
+        slider("Trigger resistance", "The brake trigger: how hard a DualSense's pushes back, how strongly an Xbox pad's throbs.",
+                          c.trigger_force, 0, 1, 0.05f, percent(c.trigger_force), [apply, c](float v) {
                               ForceFeedbackConfig n = c;
                               n.trigger_force = v;
                               apply(n);
                           });
-        slider("Throttle buzz", "How strongly the DualSense throttle trigger buzzes at the edge of grip (0: not at all).",
+        slider("Throttle buzz", "How strongly the throttle trigger buzzes at the edge of grip (0: not at all).",
                           c.throttle_buzz, 0, 1, 0.05f, percent(c.throttle_buzz), [apply, c](float v) {
                               ForceFeedbackConfig n = c;
                               n.throttle_buzz = v;

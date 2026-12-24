@@ -26,7 +26,7 @@ float parse_float(const std::optional<std::string>& v, float def, float lo, floa
     if (!v) return def;
     char* end = nullptr;
     float f = std::strtof(v->c_str(), &end);
-    return end == v->c_str() ? def : std::clamp(f, lo, hi);
+    return end == v->c_str() || !std::isfinite(f) ? def : std::clamp(f, lo, hi);
 }
 
 std::string fmt(float v) {
@@ -38,7 +38,10 @@ std::string fmt(float v) {
 u8 byte01(float v) { return u8(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); }
 
 // An impulse trigger's small motor hardly turns at the bottom of its range, so a level starts above that.
-float impulse_level(float level) { return level > 0 ? 0.3f + 0.7f * std::min(level, 1.0f) : 0.0f; }
+// `strength`: the trigger's setting over its default (1: the level as it is).
+float impulse_level(float level, float strength) {
+    return level > 0 ? std::min((0.3f + 0.7f * std::min(level, 1.0f)) * strength, 1.0f) : 0.0f;
+}
 
 // DualSense output report effects block (SDL_SendGamepadEffect payload for
 // PS5 controllers; same layout as SDL's test/testcontroller.c DS5EffectsState_t).
@@ -216,13 +219,15 @@ Ds5Packet ds5_trigger_packet(const TriggerEffect& left, const TriggerEffect& rig
 
 // A throb, not on and off: the motor needs longer than a short pulse to spin up, and stopped it would start again from
 // nothing. (Nor does SDL's Raw Input driver then move the pad's motors between XInput and WGI at every pulse.)
-float impulse_brake(const ForceFeedbackState& s, double t) {
+float impulse_brake(const ForceFeedbackState& s, const ForceFeedbackConfig& c, double t) {
     if (!s.triggers_on) return 0.0f;
-    const float level = impulse_level(s.abs_level);
+    const float level = impulse_level(s.abs_level, c.trigger_force / ForceFeedbackConfig{}.trigger_force);
     return std::fmod(t * 10.0, 1.0) < 0.5 ? level : 0.4f * level;
 }
 
-float impulse_throttle(const ForceFeedbackState& s) { return s.triggers_on ? impulse_level(s.traction) : 0.0f; }
+float impulse_throttle(const ForceFeedbackState& s, const ForceFeedbackConfig& c) {
+    return s.triggers_on ? impulse_level(s.traction, c.throttle_buzz / ForceFeedbackConfig{}.throttle_buzz) : 0.0f;
+}
 
 } // namespace ffb
 
@@ -281,8 +286,8 @@ void ForceFeedback::apply(SDL_JoystickID id, SDL_Gamepad* gamepad, SDL_Joystick*
             // Xbox One/Series impulse triggers (no-op on pads without them): the ABS on the brake's trigger, the
             // edge of grip on the throttle's.
             auto level = [&](int axis) {
-                if (axis == brake_trigger) return ffb::impulse_brake(s, time);
-                if (axis == throttle_trigger) return ffb::impulse_throttle(s);
+                if (axis == brake_trigger) return ffb::impulse_brake(s, cfg_, time);
+                if (axis == throttle_trigger) return ffb::impulse_throttle(s, cfg_);
                 return 0.0f;
             };
             const float l = level(SDL_GAMEPAD_AXIS_LEFT_TRIGGER), r = level(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
