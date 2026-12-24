@@ -96,6 +96,9 @@ if(NOT SDL3_FOUND)
   endif()
   list(APPEND _sdl_patches sdl-vulkan-compute-sampling.patch)
   set(GT3R_SDL_PATCH PATCH_COMMAND)
+  if(APPLE)
+    list(APPEND _sdl_patches sdl-metal-invariance.patch)
+  endif()
   foreach(_sdl_patch IN LISTS _sdl_patches) # (a command each: PATCHES' own semicolons wouldn't survive here)
     list(APPEND GT3R_SDL_PATCH COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
         "-DPATCHES=${CMAKE_CURRENT_LIST_DIR}/patches/${_sdl_patch}"

@@ -227,9 +227,14 @@ def main():
             spv = os.path.join(tmp, name + ".spv")
             flags = [f"-D{d}" for d in defines]
             run("glslangValidator", "-V", "--quiet", *flags, str(HERE / src), "-o", spv)
+            # Only Metal's model shaders need invariant positions, available in MSL 2.1.
+            msl_input, msl_version = spv, "20000"
+            if src == "model.vert":
+                msl_input, msl_version = spv + ".metal", "20100"
+                run("glslangValidator", "-V", "--quiet", *flags, "-DMETAL", str(HERE / src), "-o", msl_input)
             msl_spv = spv + ".msl"
-            pathlib.Path(msl_spv).write_bytes(metal_bindings(spv, src.rsplit(".", 1)[1]))
-            msl = subprocess.run(["spirv-cross", msl_spv, "--msl", "--msl-version", "20000", "--msl-decoration-binding"],
+            pathlib.Path(msl_spv).write_bytes(metal_bindings(msl_input, src.rsplit(".", 1)[1]))
+            msl = subprocess.run(["spirv-cross", msl_spv, "--msl", "--msl-version", msl_version, "--msl-decoration-binding"],
                                  check=True, capture_output=True, text=True).stdout
             # (Phone drivers do not make up for an unoptimised module: 28 -> 22 ms a frame on an
             # Adreno 619. The MSL and GLSL ES come from the plain module, as readable as before.)

@@ -2,6 +2,12 @@
 // Model vertex shader. SDL_GPU binding rules for SPIR-V vertex shaders:
 // uniform buffers live in descriptor set 1.
 
+#ifdef METAL
+// The depth pre-pass and the color pass must cover the same pixels. Even a subpixel
+// difference can leave black gaps along a car's edges, where depth bias cannot help.
+invariant gl_Position;
+#endif
+
 #ifdef DEPTH_ONLY
 // Minimal vertex shader for depth-only / prepass / depth-reset / alpha-fill / alpha-zero draws
 // (paired with no_color_frag / alpha_fill_frag / alpha_zero_frag): zero varyings, 1 UBO.
