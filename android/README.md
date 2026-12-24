@@ -20,8 +20,12 @@ checkout supplies both SDL's Java glue (`org.libsdl.app`) and the native
 library, so the two always match. The engine's root `CMakeLists.txt` builds
 `libmain.so`, which `GT3Activity` loads.
 
-It applies one change to SDL, `sdl-pipeline-cache.patch`: the Vulkan device
-keeps the pipelines it builds in a file in the user data folder
+Both the phone and Quest builds apply `sdl-vulkan-compute-sampling.patch` so
+Vulkan synchronizes texture sampling in compute shaders. Gradle supplies SDL
+directly to CMake, so `fetch-sdl.sh` applies the patch even for an existing checkout.
+
+The phone and tablet build also applies `sdl-pipeline-cache.patch`. The Vulkan
+device keeps the pipelines it builds in the user data folder
 (`vulkan_pipelines.cache`), so later starts skip building them again. A file
 from another GPU or driver version is not used.
 
