@@ -1,5 +1,6 @@
 #include "race/camera_rig.h"
 
+#include "base/config.h"
 #include "race/interp.h"
 
 #include <algorithm>
@@ -12,6 +13,16 @@ namespace gt3r::race {
 namespace {
 
 constexpr float kPi = 3.14159265f;
+
+// Stable config values, independent of the mode numbers and menu labels. Roof and
+// orbit are selectable in the quick menu. The two bumper views differ by the mirror.
+constexpr struct {
+    const char* name;
+    CameraMode mode;
+    bool mirror = true;
+} kDrivingViews[] = {{"bumper", CameraMode::Bumper}, {"bumper_no_mirror", CameraMode::Bumper, false},
+                     {"chase", CameraMode::Chase}, {"chase_far", CameraMode::ChaseFar},
+                     {"roof", CameraMode::Roof}, {"orbit", CameraMode::Orbit}};
 
 render::Vec3 rv(const sim::Vec3& v) { return {v.x, v.y, v.z}; }
 
@@ -97,6 +108,31 @@ void CameraRig::set_view(CameraMode m, bool mirror, int custom_id) {
     }
     set_mode(m);
     mirror_ = mirror;
+}
+
+void CameraRig::load_view(const IniDocument& cfg, int player) {
+    const std::string name = cfg.get("race", kDrivingViewKeys[player]).value_or("");
+    for (const auto& v : kDrivingViews)
+        if (name == v.name) return set_view(v.mode, v.mirror);
+    for (const CustomCamera& c : customs_)
+        if (name == c.view_setting()) return set_view(CameraMode::Custom, true, c.id);
+    set_view(CameraMode::Bumper, true); // first run, invalid setting, or a removed camera
+}
+
+bool CameraRig::save_view(IniDocument& cfg, int player) const {
+    std::string name;
+    if (const CustomCamera* c = custom()) name = c->view_setting();
+    else {
+        for (const auto& v : kDrivingViews)
+            if (v.mode == mode_ && (mode_ != CameraMode::Bumper || v.mirror == mirror())) {
+                name = v.name;
+                break;
+            }
+    }
+    const char* key = kDrivingViewKeys[player];
+    if (name.empty() || cfg.get("race", key) == name) return false;
+    cfg.set("race", key, name);
+    return true;
 }
 
 std::string CameraRig::view_name() const {

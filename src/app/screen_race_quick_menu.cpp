@@ -511,7 +511,9 @@ void RaceScreen::change_option(App& app, int row, int dir) {
         i = i < n ? (i + dir + n) % n : 0;
         drive_camera_ = views[size_t(i)].first;
         if (drive_camera_ == CameraMode::Custom) camera_.set_custom_id(views[size_t(i)].second);
-        if (!replaying_) camera_.set_mode(drive_camera_);
+        // This selects the driver's view even when the licence menu is replaying the last run in its preview.
+        camera_.set_mode(drive_camera_);
+        if (camera_.save_view(app.config(), 0)) app.save_config();
         break;
     }
     case 2:

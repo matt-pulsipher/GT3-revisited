@@ -380,8 +380,10 @@ right keeps them.
 Change view cycles in-car (with mirror), in-car without mirror, chase and far
 chase; `[race] views = gt3` (Settings: Race views) keeps GT3's own two, in-car
 and chase. Your own cameras (Settings > Cameras) that are enabled come next,
-in their list's order, before the cycle starts again. Races start in the view
-last used, in-car at first.
+in their list's order, before the cycle starts again. Your first race starts
+in-car with the mirror. The game remembers each player's last driving view
+across races and app restarts. Changing the camera in a replay leaves that
+choice alone.
 
 The camera editor (Settings > Cameras > a camera's Edit view, or New camera):
 the left mouse button or one finger rotates the camera (round the car or in

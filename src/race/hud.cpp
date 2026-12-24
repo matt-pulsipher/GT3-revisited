@@ -567,6 +567,15 @@ void Hud::draw_meters(SDL_Renderer* r, const HudData& d) {
         boost = Meter{image("boost"), anchor(on ? 530.0f : 475.0f, 72, on ? 0 : 5), anchor(436, 64, 1), 72, 64, 0, 0,
                       32, -45.0f, 200.32f, -0.1f, 0.95f, 2.0f, 0, 0, 3};
     }
+    if (spd) {
+        // The gear panel stays on the centre line between the two dials. Move the whole
+        // cluster only as far as a control requires, counting the optional boost dial too.
+        const Meter& last = boost ? *boost : *tach;
+        const float lo = d.safe_area.x - ux(spd->x);
+        const float hi = d.safe_area.x + d.safe_area.w - ux(last.x + last.w);
+        // Even the smallest cluster can be wider than the gap on a custom touch layout.
+        g_dx = lo <= hi ? std::clamp(0.0f, lo, hi) : (lo + hi) / 2;
+    }
     draw_meter_face(r, *tach);
     const SDL_FPoint tp = transmission_pen(tach->x + tach->w / 2, tach->y + tach->h / 2, d.onboard);
     text(r, ux(tp.x), uy(tp.y), d.automatic ? ">" : "=", "meter#1", 1, kTransmission, text::HAlign::Left, true);
@@ -878,9 +887,10 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     char buf[64];
     if (d.items & kItemMeters) {
         if (row(HudPart::Meters, view)) {
-            // Fit the full cluster to the safe area's bottom right, shrinking it on narrow layouts.
-            g_dx = right, g_dy = bottom;
-            g_s = std::clamp(sa.w / std::min(560.0f, g_screen.w - 80.0f), 0.7f, 1.0f), g_px = sr, g_py = sb;
+            // Shrink about the bottom centre in-car, the bottom right in the outside view.
+            g_px = d.onboard ? g_vp.x + g_vp.w / 2 : sr, g_py = sb;
+            g_dx = d.onboard ? 0 : right, g_dy = bottom;
+            g_s = std::clamp(sa.w / std::min(560.0f, g_screen.w - 80.0f), 0.7f, 1.0f);
             draw_meters(r, d);
         } else if (const HudRow* panel = row(HudPart::Meters, 64)) {
             // The outside replay's speed and gear share the pedals' left anchor (§D9).

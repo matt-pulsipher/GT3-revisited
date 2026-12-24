@@ -67,8 +67,6 @@ std::optional<u64> benchmark_fixed_song(App& app, BenchmarkSession* benchmark) {
 
 } // namespace
 
-LastView g_last_view[2];
-
 // The menus' logical keys from a pad (menus §2): confirm = Circle or Cross,
 // cancel = Triangle or Square, the left stick doubles the D-pad.
 u16 menu_keys(const PadState& pad) {
@@ -539,8 +537,8 @@ void RaceScreen::init(App& app) {
         camera_.set_custom_cameras(cams);
         camera2_.set_custom_cameras(std::move(cams));
     }
-    camera_.set_view(g_last_view[0].mode, g_last_view[0].mirror, g_last_view[0].custom);
-    camera2_.set_view(g_last_view[1].mode, g_last_view[1].mirror, g_last_view[1].custom);
+    camera_.load_view(app.config(), 0);
+    camera2_.load_view(app.config(), 1);
     drive_camera_ = camera_.mode();
     if (preset_.cam >= 0) camera_.set_mode(CameraMode(std::clamp(preset_.cam, 0, int(CameraMode::Count) - 1)));
     if (from_menu_ || online_) begin_pending_ = true; // the course and cars on the next frame

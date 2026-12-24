@@ -139,6 +139,13 @@ std::vector<CustomCamera> load_custom_cameras(const IniDocument& cfg) {
 }
 
 void save_custom_cameras(IniDocument& cfg, const std::vector<CustomCamera>& cams) {
+    // A new camera can reuse a deleted one's id. A disabled camera still owns its id.
+    for (const char* key : kDrivingViewKeys) {
+        const auto view = cfg.get("race", key);
+        if (view && view->starts_with("custom:") &&
+            std::none_of(cams.begin(), cams.end(), [&](const CustomCamera& c) { return c.view_setting() == *view; }))
+            cfg.remove("race", key);
+    }
     std::vector<IniDocument::Section>& all = cfg.sections();
     std::erase_if(all, [](const IniDocument::Section& s) { return camera_section(s.name); });
     for (size_t i = 0; i < cams.size(); ++i) {

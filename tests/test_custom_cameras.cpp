@@ -261,6 +261,75 @@ TEST(race_camera_custom_views) {
     CHECK(f.custom_id() == 5);
 }
 
+// A fresh app has no camera rig left from the previous run. Each player gets their
+// own driving view back from config.ini, including a custom camera by id (issue 653).
+TEST(race_camera_remember_view) {
+    IniDocument cfg;
+    CameraRig car;
+    car.load_view(cfg, 0);
+    CHECK(car.mode() == CameraMode::Bumper && car.mirror());
+    car.next_mode(); // in-car without the mirror
+    CHECK(car.save_view(cfg, 1));
+    CHECK(!car.save_view(cfg, 1));
+    car.set_custom_cameras({camera(5, "A"), camera(2, "B")});
+    for (int i = 0; i < 5; ++i) { // chase, far chase, A, B, back to in-car
+        car.next_mode();
+        CHECK(car.save_view(cfg, 0));
+        const IniDocument restart = IniDocument::parse(cfg.serialize());
+        CameraRig first, second;
+        first.set_custom_cameras({camera(2, "B"), camera(5, "A")}); // reordered
+        first.load_view(restart, 0);
+        second.load_view(restart, 1);
+        CHECK(first.mode() == car.mode() && first.mirror() == car.mirror());
+        if (car.custom()) CHECK(first.custom() && first.custom_id() == car.custom_id());
+        CHECK(second.mode() == CameraMode::Bumper && !second.mirror());
+    }
+    // Quick menu choices outside the button cycle. TV shots never replace a player's choice.
+    for (CameraMode m : {CameraMode::Roof, CameraMode::Orbit}) {
+        car.set_mode(m);
+        CHECK(car.save_view(cfg, 0));
+        car.set_mode(CameraMode::Tv);
+        CHECK(!car.save_view(cfg, 0));
+        car.load_view(IniDocument::parse(cfg.serialize()), 0);
+        CHECK(car.mode() == m);
+    }
+    // Missing, disabled or malformed custom cameras fall back to the in-car view with its mirror.
+    car.set_custom_cameras({camera(2, "B")});
+    for (const char* value : {"custom:5", "custom:2x", "custom:", "tv", "unknown"}) {
+        cfg.set("race", "view_1p", value);
+        car.load_view(cfg, 0);
+        CHECK(car.mode() == CameraMode::Bumper && car.mirror());
+    }
+}
+
+// Disabling a camera can be undone. Deleting one frees its id for an unrelated camera.
+TEST(race_camera_remember_view_delete) {
+    IniDocument cfg;
+    CustomCamera c = camera(1, "Hood");
+    save_custom_cameras(cfg, {c});
+    CameraRig car;
+    car.set_custom_cameras({c});
+    car.set_view(CameraMode::Custom, true, 1);
+    CHECK(car.save_view(cfg, 0));
+    car.set_mode(CameraMode::Chase);
+    CHECK(car.save_view(cfg, 1));
+
+    c.enabled = false;
+    save_custom_cameras(cfg, {c});
+    CHECK(cfg.get("race", "view_1p") == "custom:1");
+    car.set_custom_cameras({});
+    car.load_view(cfg, 0);
+    CHECK(car.mode() == CameraMode::Bumper && car.mirror());
+
+    save_custom_cameras(cfg, {});
+    save_custom_cameras(cfg, {camera(new_custom_camera_id({}), "Seat")});
+    car.set_custom_cameras(load_custom_cameras(cfg));
+    car.load_view(cfg, 0);
+    CHECK(car.mode() == CameraMode::Bumper && car.mirror());
+    car.load_view(cfg, 1);
+    CHECK(car.mode() == CameraMode::Chase);
+}
+
 // A custom camera made from a built-in view is that view; the HUD, the car, the mirror and the
 // sounds follow the camera's choices; look back turns it round.
 TEST(race_camera_custom_pose) {
