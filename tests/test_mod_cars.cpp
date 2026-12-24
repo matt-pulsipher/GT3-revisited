@@ -1566,3 +1566,40 @@ TEST(mod_car_tire_picture_disc) {
         CHECK(!body_mod_for_car(*db, label, 0, data::CarScene::Day).tire);
     }
 }
+
+// A rim per axle ([model] wheel_front, wheel_rear): each takes the place of `wheel` on its axle, the other axle keeping
+// `wheel` (else the donor's rim).
+TEST(modcar_wheel_per_axle) {
+    const std::string dir = temp_dir("mod-wheel-axles").generic_string();
+    CHECK(host_make_dir(dir + "/cars"));
+    const auto load = [&](const std::string& model) {
+        const std::string file = dir + "/cars/axles.ini";
+        CHECK(write_file(file, "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\n" + model));
+        auto db = mod_car_donor();
+        if (db) {
+            data::load_mod_car_files(*db, {file}, "test");
+            CHECK(db->mod_car_errors().empty());
+        }
+        return db;
+    };
+    struct Case {
+        const char* model;
+        const char* front;
+        const char* rear;
+    };
+    for (const Case& c : {Case{"wheel = all_rim\n", "all_rim", "all_rim"},
+                          Case{"wheel_front = f_rim\nwheel_rear = r_rim\n", "f_rim", "r_rim"},
+                          Case{"wheel = all_rim\nwheel_rear = r_rim\n", "all_rim", "r_rim"},
+                          Case{"wheel_front = f_rim\n", "f_rim", ""},
+                          Case{"", "", ""}}) {
+        auto db = load(c.model);
+        if (!db) return;
+        const data::ModCar* m = db->mod_car("axles");
+        CHECK(m && m->wheel == c.front && m->wheel_rear == c.rear);
+        CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Day);
+        CHECK(bm.wheel == c.front && bm.wheel_rear == c.rear);
+        CHECK(bm.own_rear_wheel() == (std::string(c.front) != c.rear));
+        bm.fit_wheel("bought");
+        CHECK(bm.wheel == "bought" && !bm.own_rear_wheel());
+    }
+}

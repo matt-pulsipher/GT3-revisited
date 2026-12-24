@@ -91,6 +91,17 @@ struct CarBodyMod {
     std::shared_ptr<const texture_pack::Pack> livery;
     std::optional<std::array<float, 3>> livery_paint;
     std::string wheel;                         // a rim to fit by default (wheel/<label>), empty = the car file's
+    // The rear axle's rim when it is not `wheel` ([model] wheel_front, wheel_rear; empty = the car file's). The callers
+    // that read `wheel`'s file read this one's into `rear_rim` (wheel/<label>) and, for showroom wheels, `rear_menu_rim`
+    // (menu/wheel/<label>); load_car_model fits them to the rear wheels.
+    std::string wheel_rear;
+    std::shared_ptr<const Bytes> rear_rim, rear_menu_rim;
+    bool own_rear_wheel() const { return wheel_rear != wheel; }
+    // Another rim on all four wheels (a garage car's fitted wheel, another player's): the car's own rims set aside.
+    void fit_wheel(const std::string& label) {
+        wheel = wheel_rear = label;
+        rear_rim.reset(), rear_menu_rim.reset();
+    }
     // The tires' picture ([model] tire, tire_picture) in place of the car file's (its GTTR's), on every tire the car
     // draws, in the menus and races alike; null: the car file's. `tire_front` and `tire_rear` ([model] tire_front,
     // tire_rear): one axle's own, in place of `tire` there.
@@ -135,9 +146,10 @@ struct CarModelOptions {
     // at its full detail (a modified game's wheel that only its other kind of model has), read
     // only then: in races the menus' (menu_rim), in the menus the race's (race_rim).
     std::function<std::optional<Bytes>()> stand_in_rim;
-    // The unwrapped file of each race rim that draws, after any substitution. Showroom LOD 0
-    // has its own spin effect and is omitted. The bytes belong to the inputs or the build cache.
-    std::function<void(int lod, ByteSpan rim)> on_race_rim;
+    // The unwrapped file of each race rim that draws, after any substitution, for each axle (0 front, 1 rear: the same
+    // file unless body_mod gives the rear its own). Showroom LOD 0 has its own spin effect and is omitted. The bytes
+    // belong to the inputs or the build cache.
+    std::function<void(int lod, int axle, ByteSpan rim)> on_race_rim;
     // The tyre (a GTTR section) of the car's other file: in races the menus' (menu_tyre), in the
     // menus the race's (race_tyre). Both hold the same picture, at two sizes: a texture pack's
     // picture for either one shows on both, unless each has its own. Read only when a pack is set

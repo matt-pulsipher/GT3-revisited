@@ -962,12 +962,14 @@ bool RaceScreen::build_vehicle(App& app) {
                     WheelSpec ws2;
                     if (auto w = wheel_spec_for_car(db_, car2)) ws2 = *w;
                     CarBodyMod bm2 = body_mod_for_car(db_, car2, paint2, car_scene());
-                    if (!wheel2.empty()) bm2.wheel = wheel2;
+                    if (!wheel2.empty()) bm2.fit_wheel(wheel2);
                     const std::shared_ptr<const Bytes> w2 = bm2.wheel.empty() ? nullptr : read_once(app, "wheel/" + bm2.wheel);
+                    read_rear_rims(app, bm2);
                     // The last build's model, when it was of the same car, paint and wheels (as the opponents').
                     const auto custom = race::custom_paints();
                     const auto pack = texture_pack::current_pack();
-                    const race::KeptModels<CarVisual>::Key key{car2 + "/" + m2 + "/" + bm2.wheel, paint2};
+                    const race::KeptModels<CarVisual>::Key key{
+                        car2 + "/" + m2 + "/" + bm2.wheel + (bm2.own_rear_wheel() ? "/rear:" + bm2.wheel_rear : ""), paint2};
                     car2_visual_ = kept_second_.take(custom, pack, {key})[key];
                     if (car2_visual_) {
                         car2_visual_->reset_looks();
@@ -1058,8 +1060,10 @@ void RaceScreen::build_player_visual(App& app, const std::string& model, ByteSpa
                     wheel_file = read_once(app, "wheel/" + rq.car_wheel), wheel_label = rq.car_wheel;
         }(launch_.request);
     CarBodyMod body_mod = body_mod_for_car(db_, car_.label, preset_.paint, car_scene());
+    if (wheel_file) body_mod.fit_wheel(wheel_label); // (on all four)
     if (!wheel_file && !body_mod.wheel.empty())
         wheel_file = read_once(app, "wheel/" + body_mod.wheel), wheel_label = body_mod.wheel;
+    read_rear_rims(app, body_mod);
     const ShowroomFiles showroom = read_showroom(app, model, wheel_file ? wheel_label : "");
     car_visual_ = std::make_unique<CarVisual>(*app.gpu(), car_file, model, car_.wheels, preset_.paint,
                                               wheel_file ? ByteSpan(*wheel_file) : ByteSpan{}, body_mod,
@@ -1216,11 +1220,14 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
         // Online: another player's garage car on its fitted wheels (a mod wheel's when installed here; else its own).
         if (online_ && size_t(i) < net_.wheel.size() && !net_.wheel[size_t(i)].empty()) {
             const bool here = app.vfs()->exists("wheel/" + net_.wheel[size_t(i)]);
-            if (here) o.bm.wheel = net_.wheel[size_t(i)];
+            if (here && net_.wheel[size_t(i)] != o.bm.wheel) o.bm.fit_wheel(net_.wheel[size_t(i)]); // (a mod car's own: as it is)
             LOG_INFO("Online: %s's car on wheels %s%s", net_.names[size_t(i)].c_str(), net_.wheel[size_t(i)].c_str(),
                      here ? "" : " (not here: its own)");
         }
-        o.key = {(o.mod_car.empty() ? o.model : base) + (o.bm.wheel.empty() ? "" : "/" + o.bm.wheel), o.paint};
+        read_rear_rims(app, o.bm);
+        o.key = {(o.mod_car.empty() ? o.model : base) + (o.bm.wheel.empty() ? "" : "/" + o.bm.wheel) +
+                     (o.bm.own_rear_wheel() ? "/rear:" + o.bm.wheel_rear : ""),
+                 o.paint};
         keys.insert(o.key);
     }
     // The last build's models this field draws again (the others let go before any is built), each starting its looks
@@ -1455,6 +1462,13 @@ RaceScreen::ShowroomFiles RaceScreen::read_showroom(App& app, const std::string&
     s.car = read_once(app, "menu/cars/" + model);
     if (s.car && !wheel.empty()) s.wheel = read_once(app, "menu/wheel/" + wheel);
     return s;
+}
+
+void RaceScreen::read_rear_rims(App& app, CarBodyMod& bm) const {
+    bm.rear_rim.reset(), bm.rear_menu_rim.reset();
+    if (!bm.own_rear_wheel() || bm.wheel_rear.empty()) return;
+    bm.rear_rim = read_once(app, "wheel/" + bm.wheel_rear);
+    if (showroom_wheels_) bm.rear_menu_rim = read_once(app, "menu/wheel/" + bm.wheel_rear);
 }
 
 std::vector<sim::exact::SparkPoint> RaceScreen::car_spark_points(App& app, const std::string& model) const {

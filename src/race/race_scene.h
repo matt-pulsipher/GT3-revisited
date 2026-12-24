@@ -315,11 +315,11 @@ private:
     std::array<float, 2> wheel_width_{}, wheel_bound_{};
     u32 tyre_flags_ = 0, tyre_repeats_ = 1; // GTTR +0x14 / +0x10
     float tyre_shininess_ = 8;              // GTTR +0x18
-    // The rim image's width (the blur's mip level) and the wheel's spinning image: the texture
+    // Per axle: the rim image's width (the blur's mip level) and the wheel's spinning image: the texture
     // index in rims_ (-1: the wheel file has none).
-    u32 rim_width_ = 0;
-    int rim_spin_texture_ = -1;
-    u32 glb_rim_lods_ = 0; // one bit per car LOD (gtm1_lod_count, at most 8) with a glTF rim
+    std::array<u32, 2> rim_width_{};
+    std::array<int, 2> rim_spin_texture_{-1, -1};
+    std::array<u32, 2> glb_rim_lods_{}; // per axle, one bit per car LOD (gtm1_lod_count, at most 8) with a glTF rim
     // Showroom wheels: LOD 0's rims are the menus' modelled ones (CarModelOptions::showroom_car),
     // blurred by turned copies of their geometry (add_body_items).
     bool showroom_rims_ = false;

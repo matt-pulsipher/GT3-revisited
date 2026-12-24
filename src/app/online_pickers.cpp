@@ -520,6 +520,11 @@ bool CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase&
                 if (!car.wheel.empty()) wheel_file = app.vfs()->read("wheel/" + car.wheel);
                 else if (!opt.body_mod.wheel.empty()) wheel_file = app.vfs()->read("wheel/" + opt.body_mod.wheel);
                 if (wheel_file) opt.wheel_override = *wheel_file;
+                // A fitted wheel goes on all four; else a mod car's own rear rim, when it has one.
+                if (!car.wheel.empty()) opt.body_mod.fit_wheel(car.wheel);
+                else if (opt.body_mod.own_rear_wheel() && !opt.body_mod.wheel_rear.empty())
+                    if (auto rear = app.vfs()->read("wheel/" + opt.body_mod.wheel_rear))
+                        opt.body_mod.rear_rim = std::make_shared<const Bytes>(std::move(*rear));
                 // A menu rim with nothing to draw: the race car's.
                 if (menu_model && !wheel_file)
                     opt.stand_in_rim = [&app, model = car.model] {

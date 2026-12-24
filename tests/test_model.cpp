@@ -1722,12 +1722,15 @@ TEST(wheel_stand_in_rim_format) {
         Bytes file;
         CarModelOptions o = opt;
         o.lod = lod;
-        o.on_race_rim = [&](int level, ByteSpan rim) {
-            CHECK(level == lod && file.empty());
-            file.assign(rim.begin(), rim.end());
+        Bytes rear;
+        o.on_race_rim = [&](int level, int axle, ByteSpan rim) {
+            Bytes& got = axle ? rear : file;
+            CHECK(level == lod && got.empty());
+            got.assign(rim.begin(), rim.end());
         };
         const scene::Model m = load_car_model(car, o);
         CHECK(std::any_of(m.meshes.begin(), m.meshes.end(), [](const scene::Mesh& x) { return x.name == "wheel_fl"; }));
+        CHECK(rear == file); // (one rim for all four)
         return file;
     };
     CHECK(drawn(0) == glb && reads == 1);
@@ -1742,6 +1745,65 @@ TEST(wheel_stand_in_rim_format) {
     CHECK(drawn(0).empty() && drawn(1) == glb && reads == 2);
     opt.wheel_override = gttw;
     CHECK(drawn(1) == gttw && reads == 2);
+}
+
+// A mod car's own rear rim (CarBodyMod::wheel_rear): the rear wheels wear it, the front ones `wheel`'s, each axle's
+// race rim reported for the spin effects; an empty rear label is the car file's own rim; a fitted wheel goes on all four.
+TEST(mod_car_rim_per_axle) {
+    const Bytes gttw = synthetic_wheel();
+    const Bytes car = synthetic_car(gttw);
+    const Bytes glb = export_glb(load_wheel_model(gttw));
+    const Bytes deep = wrap_shaped_rim(glb, RimShape{2.0f, 0, 1});
+    CarModelOptions opt;
+    opt.wheel_spec = WheelSpec{};
+    opt.body = false;
+    std::array<Bytes, 2> files;
+    opt.on_race_rim = [&](int, int axle, ByteSpan rim) { files[size_t(axle)].assign(rim.begin(), rim.end()); };
+    // The rim of a wheel in its hub frame (the vertices less the hub's place).
+    const auto hub_rim = [](const scene::Model& m, const char* name, int axle) {
+        const WheelSpec ws;
+        std::vector<std::array<float, 3>> out;
+        for (const scene::Mesh& mesh : m.meshes)
+            if (mesh.name == name)
+                for (const scene::Vertex& v : mesh.vertices)
+                    out.push_back({v.pos[0] + 0.5f * ws.track[axle], v.pos[1] - ws.radius[axle],
+                                   v.pos[2] - (axle ? 0.5f : -0.5f) * ws.wheelbase});
+        return out;
+    };
+    for (int lod : {0, 1}) {
+        opt.lod = lod;
+        files = {};
+        opt.wheel_override = glb;
+        opt.body_mod.wheel = opt.body_mod.wheel_rear = "front_rim"; // (one rim for all four)
+        const scene::Model same = load_car_model(car, opt);
+        CHECK(files[0] == glb && files[1] == glb);
+        CHECK(hub_rim(same, "wheel_fl", 0) == hub_rim(same, "wheel_rl", 1));
+
+        files = {};
+        opt.body_mod.wheel_rear = "rear_rim";
+        opt.body_mod.rear_rim = std::make_shared<const Bytes>(deep);
+        const scene::Model own = load_car_model(car, opt);
+        CHECK(files[0] == glb && files[1] == glb); // (the rim inside the shaped one)
+        CHECK(hub_rim(own, "wheel_fl", 0) == hub_rim(same, "wheel_fl", 0));
+        CHECK(!hub_rim(own, "wheel_rl", 1).empty() && hub_rim(own, "wheel_rl", 1) != hub_rim(same, "wheel_rl", 1));
+        CHECK(hub_rim(own, "wheel_rr", 1).size() == hub_rim(own, "wheel_rl", 1).size());
+
+        // No rear rim of its own: the car file's.
+        files = {};
+        opt.body_mod.wheel_rear.clear(), opt.body_mod.rear_rim.reset();
+        load_car_model(car, opt);
+        CHECK(files[0] == glb && files[1] == gttw);
+
+        // A fitted wheel: on all four.
+        files = {};
+        opt.body_mod.wheel_rear = "rear_rim";
+        opt.body_mod.rear_rim = std::make_shared<const Bytes>(deep);
+        opt.body_mod.fit_wheel("fitted");
+        CHECK(!opt.body_mod.own_rear_wheel() && !opt.body_mod.rear_rim);
+        load_car_model(car, opt);
+        CHECK(files[0] == glb && files[1] == glb);
+        opt.body_mod = {};
+    }
 }
 
 // A rim with nothing to draw (a modified game's wheels that one kind of model lacks): in races the menus' rim stands in at

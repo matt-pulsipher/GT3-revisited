@@ -334,7 +334,8 @@ struct ModCar {
     // (name, RGB 0..1) in menu order.
     std::array<std::string, kCarScenes> model_files;
     const std::string& model_file(CarScene s) const { return model_files[size_t(s)]; }
-    std::string wheel; // rim (wheel/<label> on the disc); empty = the donor's
+    std::string wheel; // rim (wheel/<label> on the disc): the front's ([model] wheel_front, else wheel); empty = the donor's
+    std::string wheel_rear; // the rear's ([model] wheel_rear, else wheel); empty = the donor's
     std::string tire;  // host path of the tires' picture ([model] tire, a PNG); empty = the donor's
     // Host paths of one axle's own picture ([model] tire_front, tire_rear), in place of `tire` there; empty: `tire`
     std::string tire_front, tire_rear;

@@ -729,7 +729,7 @@ A car can bring a body of its own instead, as a binary glTF file:
 ```ini
 [model]
 file = models/my_car.glb       ; relative to the mod folder
-wheel = ozw004_b               ; optional: a rim from the disc (gt3r --browse wheel/) or a mod wheel's label
+wheel = ozw004_b               ; optional: a rim from the disc (gt3r --browse wheel/) or a mod wheel's label (also wheel_front, wheel_rear)
 tire = models/tire.png         ; optional: the tires' own picture (see "The tires' picture"; also tire_front, tire_rear)
 lower_mm = 10                  ; optional: move the body down (negative = up) to fine-tune ride height
 
@@ -737,6 +737,22 @@ lower_mm = 10                  ; optional: move the body down (negative = up) to
 Pearl White = #E9E9E6
 Ultra Red = #9B1B22
 ```
+
+`wheel` puts one rim on all four wheels. A car whose axles wear different rims
+(a Formula 1 car's narrow front and wide rear rims) gives each axle its own:
+
+```ini
+[model]
+wheel_front = my_front_rim     ; the front wheels
+wheel_rear = my_rear_rim       ; the rear wheels
+```
+
+Either one takes the place of `wheel` on its axle only; an axle with neither
+keeps the donor's rim. Each rim is sized to its own axle's tires (`[tires]
+front` and `rear`). A wheel bought at the wheel shop goes on all four wheels,
+as on any car. Online, the front's mod wheel is offered to players who lack it
+(as `wheel` is); a rear mod wheel they lack leaves their copy of the car on the
+donor's rear rims.
 
 GT3 keeps two kinds of model for each car: the menus' (dealers, garage, arcade
 car select) with an empty cockpit, and the races' with the driver in, one for
@@ -1019,7 +1035,8 @@ picture = pictures/mesh_racer.png ; its 52 x 52 tile in the shop and the garage
   ```
 
 - **For sale:** `for_sale = no` keeps a wheel out of the shop, for a mod car
-  that wears it (`[model] wheel = mesh_racer` in the car's file). Such a wheel
+  that wears it (`[model] wheel = mesh_racer` in the car's file, or
+  `wheel_front` / `wheel_rear` for one axle). Such a wheel
   needs no brand.
 - **Price:** every wheel costs what the disc's do (500 Cr).
 
