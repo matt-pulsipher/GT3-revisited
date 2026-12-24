@@ -56,7 +56,8 @@ float phone_vibration_strength(const PadRumble& r);
 // The rumble a DualSense is sent: it plays the small motor (the right grip) much lighter than the large one, so
 // the small motor's level is raised 1.75 times (at most full).
 PadRumble dualsense_rumble(const PadRumble& r);
-// Scales both motors by [playerN] rumble_strength (clamped to 0..kRumbleStrengthMax, each motor to 0..255).
+// Scales both motors by [playerN] rumble_strength (clamped to 0..kRumbleStrengthMax, not a number: 1; each
+// motor to 0..255).
 PadRumble scale_rumble(const PadRumble& r, float strength);
 
 // The race rumble ([playerN] rumble; race::RumbleModel): "gt3" GT3 original, "modern" ours, "auto"

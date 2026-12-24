@@ -74,6 +74,12 @@ std::string format_hundredths(float v) {
     return b;
 }
 
+// [playerN] rumble_strength as stored: rounded to hundredths, 0..kRumbleStrengthMax, 1 when not a number.
+float rumble_strength_value(float v) {
+    if (!std::isfinite(v)) return 1.0f;
+    return std::clamp(std::round(v * 100.0f) / 100.0f, 0.0f, InputManager::kRumbleStrengthMax);
+}
+
 bool contains_ci(const std::string& hay, const std::string& needle) {
     return to_lower(hay).find(to_lower(needle)) != std::string::npos;
 }
@@ -157,7 +163,7 @@ void InputManager::load(const IniDocument& cfg) {
         if (auto kb = cfg.get(sec, "keyboard")) p.keyboard = to_lower(*kb) == "on" || *kb == "1";
         if (i == 0) set_phone_vibration(to_lower(cfg.get(sec, "phone_vibration").value_or("off")) == "on");
         p.rumble_mode = to_lower(cfg.get(sec, "rumble").value_or("auto"));
-        p.rumble_strength = parse_range(cfg.get(sec, "rumble_strength"), 1.0f, 0.0f, kRumbleStrengthMax);
+        p.rumble_strength = rumble_strength_value(parse_range(cfg.get(sec, "rumble_strength"), 1.0f, -HUGE_VALF, HUGE_VALF));
         p.steering_curve = parse_curve(cfg.get(sec, "steering_curve"));
         p.wheel_steering_curve = parse_curve(cfg.get(sec, "wheel_steering_curve"));
         p.steering_deadzone = parse_deadzone(cfg.get(sec, "steering_deadzone"), kStickDeadzone);
@@ -1140,13 +1146,13 @@ PadRumble dualsense_rumble(const PadRumble& r) {
 }
 
 PadRumble scale_rumble(const PadRumble& r, float strength) {
-    const float k = std::clamp(strength, 0.0f, InputManager::kRumbleStrengthMax);
+    const float k = std::isfinite(strength) ? std::clamp(strength, 0.0f, InputManager::kRumbleStrengthMax) : 1.0f;
     auto scale = [k](u8 v) { return u8(std::lround(std::clamp(v * k, 0.0f, 255.0f))); };
     return {scale(r.small), scale(r.large)};
 }
 
 void InputManager::set_rumble_strength(int player, float strength) {
-    players_[player].rumble_strength = std::clamp(std::round(strength * 100.0f) / 100.0f, 0.0f, kRumbleStrengthMax);
+    players_[player].rumble_strength = rumble_strength_value(strength);
 }
 
 bool gt3_rumble(std::string_view mode) { return mode == "gt3"; }

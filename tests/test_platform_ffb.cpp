@@ -332,6 +332,8 @@ TEST(race_rumble_strength) {
     CHECK(neg.small == 0 && neg.large == 0);
     const PadRumble hi = scale_rumble(PadRumble{100, 100}, 5.0f);
     CHECK(hi.small == 200 && hi.large == 200);
+    const PadRumble nan = scale_rumble(PadRumble{100, 200}, std::nanf(""));
+    CHECK(nan.small == 100 && nan.large == 200);
     // Scaling happens before phone vibration and before DualSense's 1.75x right-grip boost so lower strengths keep the ratio.
     CHECK(std::fabs(phone_vibration_strength(scale_rumble(PadRumble{160, 200}, 0.5f)) - 100 / 255.0f) < 1e-6f);
     CHECK(phone_vibration_strength(off) == 0.0f);
@@ -345,6 +347,13 @@ TEST(race_rumble_strength) {
     CHECK(std::fabs(input.rumble_strength(0) - 0.35f) < 1e-6f && input.rumble_strength(1) == 2.0f);
     input.load(IniDocument::parse("[player1]\nrumble_strength = -1\n[player2]\nrumble_strength = loud\n"));
     CHECK(input.rumble_strength(0) == 0.0f && input.rumble_strength(1) == 1.0f);
+    // Loaded like the slider sets it: rounded to hundredths; not a number (nan, inf) falls back to 1.00.
+    input.load(IniDocument::parse("[player1]\nrumble_strength = 0.354\n[player2]\nrumble_strength = nan\n"));
+    CHECK(input.rumble_strength(0) == std::round(0.354f * 100.0f) / 100.0f && input.rumble_strength(1) == 1.0f);
+    input.load(IniDocument::parse("[player1]\nrumble_strength = inf\n[player2]\nrumble_strength = -inf\n"));
+    CHECK(input.rumble_strength(0) == 1.0f && input.rumble_strength(1) == 1.0f);
+    input.set_rumble_strength(0, std::nanf(""));
+    CHECK(input.rumble_strength(0) == 1.0f);
     input.set_rumble_strength(0, 0.354f);
     input.set_rumble_strength(1, 3.0f);
     IniDocument out;
