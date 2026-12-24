@@ -68,6 +68,10 @@ public:
     // The player's view (mode + mirror, the custom camera's id), e.g. restored from the last race.
     // A custom camera no longer in set_custom_cameras' list: the in-car view.
     void set_view(CameraMode m, bool mirror, int custom_id = 0);
+    // The last driving view in config.ini, per player (0, 1). Load after installing the
+    // enabled cameras. Save only on a player's choice, never for a replay or a preset.
+    void load_view(const IniDocument& cfg, int player);
+    bool save_view(IniDocument& cfg, int player) const; // true when the setting changed
     // The player's own cameras that are enabled, in rotation order (the Custom mode shows custom_id's).
     void set_custom_cameras(std::vector<CustomCamera> cams) { customs_ = std::move(cams); }
     const std::vector<CustomCamera>& custom_cameras() const { return customs_; }

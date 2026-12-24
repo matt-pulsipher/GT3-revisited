@@ -1651,6 +1651,61 @@ TEST(race_replay_mark_timer) {
     CHECK(step - back >= 1799 && step - back <= 1803); // 30 s hidden before it comes back
 }
 
+// The in-car gear panel sits between the two dials, even with touch controls (issue 653).
+// Read its dark top edge on a light background without loading any disc artwork.
+TEST(hud_incar_meters_beside_touch_controls) {
+    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(r != nullptr);
+    if (!r) {
+        SDL_DestroySurface(surface);
+        return;
+    }
+    Hud hud;
+    HudData d;
+    d.items = kItemMeters;
+    d.onboard = true;
+    auto centre = [&](float width, float left, float right, bool turbo, const SDL_FRect* viewport = nullptr) {
+        hud.set_screen({0, 0, width, 360});
+        d.four_three = viewport != nullptr;
+        d.safe_area = {left, 44, right - left, 316};
+        d.has_turbo = turbo;
+        SDL_SetRenderDrawColor(r, 240, 240, 240, 255);
+        SDL_RenderClear(r);
+        hud.draw(r, d, viewport);
+        SDL_FlushRenderer(r);
+        for (int y = 260; y < 315; ++y) {
+            const auto* line = static_cast<const u8*>(surface->pixels) + y * surface->pitch;
+            int first = 800, last = -1;
+            for (int x = 0; x < 800; ++x) {
+                const u8* p = line + x * 4;
+                if (p[0] < 180 && p[0] == p[1] && p[1] == p[2]) first = std::min(first, x), last = x;
+            }
+            if (last - first >= 30) return (first + last + 1) * 0.5f;
+        }
+        return -1.0f;
+    };
+    // 20:9 phone, with and without the steering buttons. The extra boost dial sits to the right.
+    for (bool turbo : {false, true}) {
+        CHECK(near(centre(800, 0, 800, turbo), 400, 1));
+        CHECK(near(centre(800, 176, 630, turbo), 400, 1));
+        CHECK(near(centre(800, 0, 630, turbo), 400, 1));
+        CHECK(near(centre(800, 190, 800, turbo), 400, 1));
+        const SDL_FRect classic{160, 0, 480, 360};
+        CHECK(near(centre(800, 176, 630, turbo, &classic), 400, 1));
+    }
+    // At 16:9 the dials fit at the centre. The turbo's extra dial needs a small shift
+    // to clear the handbrake (282 frame units from the centre, at 70% scale).
+    CHECK(near(centre(640, 192, 446, false), 320, 1));
+    CHECK(near(centre(640, 192, 446, true), 446 - 282 * 0.75f * 0.7f, 1));
+    // A steering button further in from the left, then a custom gap narrower
+    // than the two dials at their minimum size (210 units).
+    CHECK(near(centre(640, 225, 445, false), 330, 1));
+    CHECK(near(centre(640, 240, 420, false), 330, 1));
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(surface);
+}
+
 // The outside replay meter sits beside the pedals, even when the menu buttons reserve
 // space on the right after fading out (presentation §D9, §D11).
 TEST(hud_replay_meter_beside_pedals) {
