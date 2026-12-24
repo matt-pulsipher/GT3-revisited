@@ -527,3 +527,41 @@ TEST(mod_wheel_disc_car_wears_glb) {
         CHECK(std::fabs(a.bounds_max[i] - b.bounds_max[i]) < 1e-3f);
     }
 }
+
+// A turning rim ([wheel] race_blur, Gran Turismo 4 Revisited's key): its host path, read from the mod folder as the
+// rims are; it travels in the wheel's package and installs with it.
+TEST(mod_wheel_race_blur) {
+    const std::filesystem::path base = temp_dir("mod_wheel_race_blur");
+    const std::filesystem::path mod = base / "mods" / "my_wheels";
+    write_bytes(mod / "models" / "race.glb", export_glb(synthetic_rim()));
+    write_bytes(mod / "models" / "blur.glb", export_glb(synthetic_rim()));
+    write_text(mod / "wheels" / "spun.ini", "[wheel]\nrace = models/race.glb\nrace_blur = models/blur.glb\nfor_sale = no\n");
+    write_text(mod / "wheels" / "plain.ini", "[wheel]\nrace = models/race.glb\nfor_sale = no\n");
+    const ModWheelDef d = load_mod_wheel((mod / "wheels" / "spun.ini").generic_string(), "my_wheels", mod.generic_string());
+    CHECK(d.error.empty() && d.race_blur == mod.generic_string() + "/models/blur.glb");
+    CHECK(load_mod_wheel((mod / "wheels" / "plain.ini").generic_string(), "my_wheels", mod.generic_string()).race_blur.empty());
+
+    Vfs vfs(nullptr);
+    vfs.scan_mods((base / "mods").generic_string(), nullptr);
+    std::string err;
+    std::optional<Bytes> blob = game::build_wheel_package(vfs, "spun", &err);
+    CHECK(blob.has_value());
+    if (!blob) return;
+    std::optional<game::ModPackage> p = game::parse_wheel_package(*blob, &err);
+    CHECK(p && p->files.size() == 3); // (the definition, the race rim, the turning rim)
+    if (!p) return;
+    CHECK(game::validate_wheel_package(*p, vfs, "spun", &err));
+    game::ModPackage less = *p;
+    std::erase_if(less.files, [](const game::ModPackage::File& f) { return f.path == "models/blur.glb"; });
+    CHECK(!game::validate_wheel_package(less, vfs, "spun", &err));
+    const std::filesystem::path other = base / "other_mods";
+    std::filesystem::create_directories(other);
+    CHECK(game::install_mod_package(*p, std::string(64, 'd'), other.generic_string(), "Wheel spun", "One", &err));
+    Vfs there(nullptr);
+    there.scan_mods(other.generic_string(), nullptr);
+    CHECK(there.mod_wheels().size() == 1);
+    if (there.mod_wheels().size() == 1) {
+        const ModWheelDef& w = there.mod_wheels()[0];
+        CHECK(w.error.empty() && !w.race_blur.empty() && read_host_file(w.race_blur).has_value());
+    }
+}

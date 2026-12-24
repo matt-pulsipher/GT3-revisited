@@ -97,10 +97,15 @@ struct CarBodyMod {
     std::string wheel_rear;
     std::shared_ptr<const Bytes> rear_rim, rear_menu_rim;
     bool own_rear_wheel() const { return wheel_rear != wheel; }
+    // Races: each axle's turning rim (a mod wheel's [wheel] race_blur, a .glb: front, rear), read by the race's callers
+    // for the rim each axle wears and drawn in place of a glTF race rim while the wheel turns fast; null: none.
+    // load_car_model leaves them aside.
+    std::array<std::shared_ptr<const Bytes>, 2> rim_blur;
     // Another rim on all four wheels (a garage car's fitted wheel, another player's): the car's own rims set aside.
     void fit_wheel(const std::string& label) {
         wheel = wheel_rear = label;
         rear_rim.reset(), rear_menu_rim.reset();
+        rim_blur = {};
     }
     // The tires' picture ([model] tire, tire_picture) in place of the car file's (its GTTR's), on every tire the car
     // draws, in the menus and races alike; null: the car file's. `tire_front` and `tire_rear` ([model] tire_front,

@@ -1098,6 +1098,26 @@ In races a mod rim spins sharp, or close up with "Showroom wheels in races" on,
 blurred by turned copies of itself (the disc's race rims blur by turning their
 one round picture, which a model's textures are not).
 
+A glTF race rim can have a turning rim of its own, drawn in its place once the
+wheel turns fast (from the same speed at which the disc's rims on the other
+cars switch to their spinning picture), on every car, yours included (in the
+main view; the mirrors show the race rim):
+
+```ini
+[wheel]
+race = models/rim_race.glb
+race_blur = models/rim_race_blur.glb ; relative to the mod folder
+```
+
+Make it as the race rim (the same unit size, axle and outer face), with its
+spokes smeared round the wheel as a fast-turning rim looks: for example the
+race rim with its spokes replaced by a see-through disc of their blurred
+colours. A `[shape]` does not reshape it. It is drawn in races only, not close
+up with "Showroom wheels in races" on (the turned copies blur that rim), and
+not when the race rim is one of the disc's (`disc:`): those turn their own
+spinning picture. Gran Turismo 4 Revisited reads the same key. A turning rim
+the game cannot read leaves the race rim turning as it is (the log says so).
+
 ### Reshaping a rim
 
 A wheel can reshape its rim, its own model's or one of the disc's, with three

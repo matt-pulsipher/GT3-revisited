@@ -98,6 +98,7 @@ ModWheelDef parse_mod_wheel(std::string_view text, const std::string& file, cons
     number("lip", d.shape.lip);
     const std::array<const std::string*, 3> rims = {&d.model, &d.menu, &d.race};
     d.picture = path("wheel", "picture");
+    d.race_blur = path("wheel", "race_blur");
     d.brand_logo = path("brand", "logo");
     const std::string sale = to_lower(value_of(*ini, "wheel", "for_sale"));
     d.for_sale = !(sale == "no" || sale == "false" || sale == "off" || sale == "0");

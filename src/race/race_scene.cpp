@@ -611,6 +611,36 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan car_file, const std::stri
         scene::Model band = hub_model(n + "_band");
         if (!band.meshes.empty()) bands_[size_t(i)] = parts.of(std::move(band));
     }
+    // The turning rims (CarBodyMod::rim_blur), for the axles whose glTF race rim has one: built as the race rims are,
+    // in the same place, at the LODs the axle's rim is a glTF one at.
+    const auto& blur = body_mod.rim_blur;
+    if (blur[0] || blur[1]) try {
+            CarModelOptions bo;
+            bo.cache = &cache;
+            bo.lod = -1;
+            bo.body = false;
+            bo.wheel_spec = ws;
+            bo.frame_alpha_reflection = build.frame_alpha_reflection;
+            bo.wheel_override = *(blur[0] ? blur[0] : blur[1]);
+            if (blur[0] && blur[1] && blur[0] != blur[1]) {
+                bo.body_mod.wheel = "front", bo.body_mod.wheel_rear = "rear";
+                bo.body_mod.rear_rim = blur[1];
+            }
+            const scene::Model turning = load_car_model(car_file, bo, model + "_turning");
+            for (int i = 0; i < 4; ++i) {
+                const size_t axle = size_t(i >> 1);
+                if (!blur[axle]) continue;
+                const render::Vec3 c = wheel_center_[size_t(i)];
+                scene::Model rim = scene::extract(turning, [&](const scene::Mesh& m) {
+                    return m.name == kWheelNames[i] && m.lod >= 0 && m.lod < 32 && (glb_rim_lods_[axle] >> m.lod & 1u);
+                });
+                for (scene::Mesh& m : rim.meshes)
+                    for (scene::Vertex& v : m.vertices) v.pos[0] -= c.x, v.pos[1] -= c.y, v.pos[2] -= c.z;
+                if (!rim.meshes.empty()) turning_rims_[size_t(i)] = parts.of(std::move(rim));
+            }
+        } catch (const std::exception& e) {
+            LOG_WARN("Car %s: turning rim: %s; the rims turn as they are", model.c_str(), e.what());
+        }
 }
 
 void CarVisual::set_brake_parts(const BrakeParts& bin) {
@@ -855,7 +885,7 @@ CarVisual::WheelLook CarVisual::wheel_look(int i, int lod, const render::Mat4& a
     if (detail < 3) out.turn = turn;
     if (outer && detail < 3) {
         const bool glb = (glb_rim_lods_[axle] & (1u << lod)) != 0;
-        out.rim = rim_blur(look.focus, glb, rim_spin_texture_[axle] >= 0, turn);
+        out.rim = rim_blur(look.focus, glb, rim_spin_texture_[axle] >= 0, turn, turning_rims_[size_t(i)] != nullptr);
         if (out.rim == 1) out.rim_angles = rim_blur_angles(turn, right);
     }
     return out;
@@ -941,6 +971,7 @@ void CarVisual::add_body_items(std::vector<render::DrawItem>& items, const sim::
         }
         if (const render::GpuModel* rim = rims_[k].get()) {
             const int rim_fx = modelled ? 0 : wl.rim;
+            if (rim_fx == 3) rim = turning_rims_[k].get(); // (a glTF rim's turning rim)
             render::DrawItem it = styled({rim, spun, lod});
             if (modelled && look.spin_copies) it.spin_turn = wl.turn;
             if (rim_fx == 1) {

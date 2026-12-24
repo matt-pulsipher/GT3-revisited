@@ -265,7 +265,7 @@ private:
         float glow = 0;         // the rotor glow's weight (0: none)
         bool tread = false;     // the tread blur, by tread_shifts
         std::array<float, 3> tread_shifts{};
-        int rim = 0;            // 1: the rim blur by rim_angles, 2: the wheel's spinning image
+        int rim = 0;            // 1: the rim blur by rim_angles, 2: the wheel's spinning image, 3: the turning rim (turning_rims_)
         std::array<float, 4> rim_angles{};
         float turn = 0;         // the blur's turn (radians; 0: none), for showroom rims' copies
         bool eye_minus_x = false; // the eye on the -x side of the rim's middle (a showroom rim's mask faces it)
@@ -303,6 +303,9 @@ private:
     // spinning) and the rotor's glow (spinning).
     // (Wheels whose parts draw the same share a model.)
     std::array<std::shared_ptr<render::GpuModel>, 4> tyres_, rims_;
+    // A glTF rim's turning rim (CarBodyMod::rim_blur: a mod wheel's [wheel] race_blur), drawn in its place while the
+    // wheel turns fast (WheelLook::rim 3); null: none.
+    std::array<std::shared_ptr<render::GpuModel>, 4> turning_rims_;
     std::array<std::shared_ptr<render::GpuModel>, 4> bands_;
     std::array<std::shared_ptr<render::GpuModel>, 4> brakes_, glows_;
     // Showroom wheels: LOD 0's brake parts, moved in behind the menus' rim (brake_record_behind_rim;

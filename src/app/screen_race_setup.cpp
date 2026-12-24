@@ -965,6 +965,7 @@ bool RaceScreen::build_vehicle(App& app) {
                     if (!wheel2.empty()) bm2.fit_wheel(wheel2);
                     const std::shared_ptr<const Bytes> w2 = bm2.wheel.empty() ? nullptr : read_once(app, "wheel/" + bm2.wheel);
                     read_rear_rims(app, bm2);
+                    read_turning_rims(app, bm2);
                     // The last build's model, when it was of the same car, paint and wheels (as the opponents').
                     const auto custom = race::custom_paints();
                     const auto pack = texture_pack::current_pack();
@@ -1064,6 +1065,7 @@ void RaceScreen::build_player_visual(App& app, const std::string& model, ByteSpa
     if (!wheel_file && !body_mod.wheel.empty())
         wheel_file = read_once(app, "wheel/" + body_mod.wheel), wheel_label = body_mod.wheel;
     read_rear_rims(app, body_mod);
+    read_turning_rims(app, body_mod);
     const ShowroomFiles showroom = read_showroom(app, model, wheel_file ? wheel_label : "");
     car_visual_ = std::make_unique<CarVisual>(*app.gpu(), car_file, model, car_.wheels, preset_.paint,
                                               wheel_file ? ByteSpan(*wheel_file) : ByteSpan{}, body_mod,
@@ -1225,6 +1227,7 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
                      here ? "" : " (not here: its own)");
         }
         read_rear_rims(app, o.bm);
+        read_turning_rims(app, o.bm);
         o.key = {(o.mod_car.empty() ? o.model : base) + (o.bm.wheel.empty() ? "" : "/" + o.bm.wheel) +
                      (o.bm.own_rear_wheel() ? "/rear:" + o.bm.wheel_rear : ""),
                  o.paint};
@@ -1469,6 +1472,23 @@ void RaceScreen::read_rear_rims(App& app, CarBodyMod& bm) const {
     if (!bm.own_rear_wheel() || bm.wheel_rear.empty()) return;
     bm.rear_rim = read_once(app, "wheel/" + bm.wheel_rear);
     if (showroom_wheels_) bm.rear_menu_rim = read_once(app, "menu/wheel/" + bm.wheel_rear);
+}
+
+void RaceScreen::read_turning_rims(App& app, CarBodyMod& bm) const {
+    for (size_t a = 0; a < 2; ++a) {
+        bm.rim_blur[a].reset();
+        const std::string& label = a ? bm.wheel_rear : bm.wheel;
+        if (label.empty()) continue;
+        for (const ModWheelDef& d : app.vfs()->mod_wheels())
+            if (d.label == label && d.error.empty() && !d.race_blur.empty()) {
+                const auto [it, fresh] = read_files_.try_emplace("host:" + d.race_blur); // (read once, as read_once)
+                if (fresh) {
+                    if (std::optional<Bytes> f = read_host_file(d.race_blur)) it->second = std::make_shared<const Bytes>(std::move(*f));
+                    else LOG_WARN("Race: wheel %s: cannot read its turning rim %s", label.c_str(), d.race_blur.c_str());
+                }
+                bm.rim_blur[a] = it->second;
+            }
+    }
 }
 
 std::vector<sim::exact::SparkPoint> RaceScreen::car_spark_points(App& app, const std::string& model) const {

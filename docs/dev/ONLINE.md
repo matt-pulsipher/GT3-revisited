@@ -719,8 +719,9 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
   label, its package's hash and size), relayed and kept as `CarInfo` is. Older games ignore the
   message: their players see the car on its own wheels, as before.
 - **The package:** `wheels/<label>.ini` written afresh (label, brand, rims, tile, sale, the
-  maker's logo, its `[shape]`) and the files it names: at most two `.glb` rims and two `.png`
-  pictures, 5 files and 32 MB in all. A rim that is the disc's own (`disc:<wheel>`) travels as
+  maker's logo, its `[shape]`, its turning rim `race_blur`) and the files it names: at most two `.glb` rims, a
+  `.glb` turning rim and two `.png` pictures, 6 files and 32 MB in all (older games refuse a
+  package with a turning rim: their players see the car on its own wheels). A rim that is the disc's own (`disc:<wheel>`) travels as
   its name only, and the receiver's disc must have it.
 - **Validation** (before anything is written): the structure as a car package's
   (`safe_package_path`, per-type caps, exactly one definition); the definition parses and names
