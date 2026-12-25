@@ -384,7 +384,7 @@ private:
             }
         }
         titles_ = game_menu_titles(*app.vfs(), app.language());
-        add_mod_event_titles(titles_, data_->catalog, data_->db); // (mod events: their own titles)
+        add_mod_event_titles(titles_, data_->catalog, data_->db, app.language()); // (mod events: their own titles)
         series_ = ordered_series(*app.vfs(), data_->catalog);
         refresh_saves();
     }

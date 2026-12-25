@@ -75,6 +75,7 @@ int keyword(const std::string& v, const char* const (&names)[N], const char* wha
 }
 
 const char* const kLicenses[] = {"none", "b", "a", "ib", "ia", "s", "r"};
+const char* const kLevels[] = {"", "easy", "normal", "hard"};
 const char* const kDrives[] = {"any", "ff", "fr", "4wd", "mr", "rr"};
 const char* const kAspirations[] = {"any", "na", "turbo"};
 const char* const kClasses[] = {"any", "race", "tuned", "stock"};
@@ -217,6 +218,19 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
     auto get = [&](const char* sec, const char* key) { return value_text(ini.get(sec, key).value_or("")); };
     d.title = get("event", "title");
     d.description = get("event", "description");
+    if (const IniDocument::Section* ev = ini.find("event"))
+        for (const auto& [key, raw] : ev->entries) {
+            const std::string k = to_lower(key);
+            const bool title = k.rfind("title.", 0) == 0;
+            if (!title && k.rfind("description.", 0) != 0) continue;
+            const std::string v = value_text(raw);
+            if (v.empty()) continue;
+            const std::string code(trim(std::string_view(key).substr(title ? 6 : 12)));
+            if (const std::string lang = mod_event_language(code); !lang.empty()) (title ? d.titles : d.descriptions)[lang] = v;
+            else if (warnings)
+                warnings->push_back("[event] " + key + ": unknown language '" + code + "' (JP, US, GB, FR, DE, IT, ES, PT, KR, CN, TW)");
+        }
+    d.level = kLevels[keyword(get("event", "level"), kLevels, "level", "[event] level", warnings)];
     d.picture = get("event", "picture");
     d.icon = get("event", "icon");
     d.league = get("event", "league");
@@ -375,6 +389,11 @@ std::string format_mod_event(const ModEventDef& d) {
     IniDocument ini;
     ini.set("event", "title", d.title);
     if (!d.description.empty()) ini.set("event", "description", d.description);
+    for (const auto& [lang, t] : d.titles)
+        if (!t.empty()) ini.set("event", "title." + lang, t);
+    for (const auto& [lang, t] : d.descriptions)
+        if (!t.empty()) ini.set("event", "description." + lang, t);
+    if (!d.level.empty()) ini.set("event", "level", d.level);
     if (!d.picture.empty()) ini.set("event", "picture", d.picture);
     if (!d.icon.empty()) ini.set("event", "icon", d.icon);
     if (!d.league.empty()) ini.set("event", "league", d.league);
@@ -446,6 +465,28 @@ std::string format_mod_event(const ModEventDef& d) {
     return ini.serialize();
 }
 
+std::string mod_event_language(std::string_view code) {
+    static constexpr const char* kCodes[][2] = {{"JP", "JP"}, {"US", "US"}, {"GB", "GB"}, {"BR", "GB"}, {"FR", "FR"}, {"DE", "DE"},
+                                                {"GR", "DE"}, {"IT", "IT"}, {"ES", "ES"}, {"SP", "ES"}, {"PT", "PT"}, {"KR", "KR"},
+                                                {"CN", "CN"}, {"TW", "TW"}};
+    std::string c(trim(code));
+    for (char& ch : c) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    for (const auto& [file, lang] : kCodes)
+        if (c == file) return lang;
+    return {};
+}
+
+const std::string& mod_event_text(const std::map<std::string, std::string>& localized, const std::string& fallback,
+                                  std::string_view language) {
+    if (localized.empty()) return fallback;
+    const std::string lang = mod_event_language(language);
+    if (lang.empty()) return fallback;
+    if (const auto t = localized.find(lang); t != localized.end()) return t->second;
+    if (lang == "GB" || lang == "US")
+        if (const auto t = localized.find(lang == "GB" ? "US" : "GB"); t != localized.end()) return t->second;
+    return fallback;
+}
+
 std::string mod_event_series(const std::string& mod, const std::string& id) {
     std::string s(1, kModEventPrefix);
     for (char c : to_lower(mod.empty() ? id : mod + "_" + id))
@@ -479,6 +520,11 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
     ModEvent ev;
     ev.def = def;
     ev.series = mod_event_series(def.mod, def.id);
+    // Another file's codes stay its own (a save's results and a replay keep them).
+    for (const ModEvent& x : db.mod_events())
+        if (x.series == ev.series && !x.def.file.empty() && !def.file.empty() && x.def.file != def.file)
+            return fail("its race codes (" + ev.series + ") are those of " + x.def.file + " already: rename one of the files");
+    if (!def.level.empty()) warn("[event] level: this game shows no difficulty level (kept in the file)");
     // The tunes: variant records of their cars with their parts, as the disc's opponents are.
     std::map<std::string, std::string> tuned; // "tune:<name>" -> its variant's label
     for (const ModEventTune& t : ev.def.tunes) {
