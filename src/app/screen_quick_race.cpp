@@ -1073,8 +1073,8 @@ private:
             case Row::Course: label = "Course"; value = course_name(event_course()); break;
             case Row::SimTires:
                 disabled = dirt_course(event_course());
-                label = "Sim tyres";
-                value = disabled ? "Off" : (sim_tires_ ? "On" : "Off");
+                label = "Tyre type";
+                value = disabled ? "Default tyres" : (sim_tires_ ? "Simulation tyres" : "Default tyres");
                 break;
             case Row::Start: label = "Start race"; break;
             }
@@ -1567,8 +1567,8 @@ private:
             case CRow::Order: label = "Grid order", value = custom_.fastest_first ? "Fastest first" : "As listed"; break;
             case CRow::SimTires:
                 disabled = dirt_course(custom_.course);
-                label = "Sim tyres";
-                value = disabled ? "Off" : (custom_.sim_tires ? "On" : "Off");
+                label = "Tyre type";
+                value = disabled ? "Default tyres" : (custom_.sim_tires ? "Simulation tyres" : "Default tyres");
                 break;
             default: label = "Catch-up", value = custom_.catch_up ? "On" : "Off"; break;
             }
