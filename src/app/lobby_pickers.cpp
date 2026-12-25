@@ -63,11 +63,13 @@ constexpr Color kStripBack{0, 0, 0, 150};
 
 } // namespace
 
-// "ASTON MARTIN", "aston_martin" -> "astonmartin".
+// "ASTON MARTIN", "aston_martin" -> "astonmartin". Letters past ASCII are kept as they are (a Japanese disc's makers: without
+// them every one of those names is the same empty key).
 std::string maker_key(const std::string& s) {
     std::string out;
     for (char c : s)
-        if (std::isalnum(u8(c))) out.push_back(char(std::tolower(u8(c))));
+        if (u8(c) >= 0x80) out.push_back(c);
+        else if (std::isalnum(u8(c))) out.push_back(char(std::tolower(u8(c))));
     return out;
 }
 
