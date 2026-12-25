@@ -163,7 +163,7 @@ struct FieldConfig {
     // ("" or past the list: the race's), and the race without its event's rubber band.
     std::vector<std::string> opponent_skills;
     bool no_rubber_band = false;
-    bool sim_tires = false; // Quick race: fit Simulation tyres (stage 11) to every car on tarmac
+    bool sim_tires = false; // Quick race: fit Simulation tyres (stage 9) to every car on tarmac
     // Each opponent's car as raced (an online race's CPU car: as every machine builds it, exact_online_source); an empty label
     // or past the list: its label in `opponents`.
     std::vector<ExactCarSource> opponent_sources;

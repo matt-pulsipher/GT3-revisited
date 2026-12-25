@@ -68,7 +68,7 @@ constexpr u32 kSpecSize = 0x3E2;
 using Spec = std::array<u8, kSpecSize>;
 
 // 0x1DA308: the spec from the equipment [physics §6.2-6.3], with the program's default curves and surface classes from `d`. `mode` is the conductor's game mode byte (2 = the mode without
-// stability / traction aids); with `tire_override` (the program's t0) the tyre parts are replaced by the car's stage 11 (`flag`
+// stability / traction aids); with `tire_override` (the program's t0) the tyre parts are replaced by the car's stage 0 (`flag`
 // set) or stage 12 (mode 2) tyres when the database has them, written back into `eq` as the program does. The race passes
 // tire_override = false.
 void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq, int flag, int mode, bool tire_override, Spec& spec);

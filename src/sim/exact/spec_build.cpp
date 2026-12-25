@@ -410,6 +410,7 @@ bool force_tire_stage(const data::CarDatabase& db, Equipment& eq, s32 stage) {
     return true;
 }
 
+
 void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq, int flag, int mode, bool tire_override, Spec& spec) {
     spec.fill(0);
     S s{spec};

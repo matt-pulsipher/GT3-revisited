@@ -391,10 +391,10 @@ public:
         auto human = [&](const ExactHuman& h, int slot, std::string* err) -> std::optional<ex::StartEntry> {
             std::optional<ex::Equipment> eq = exact_equipment(db, h.car, err);
             if (!eq) return std::nullopt;
-            ex::StartEntry e;
-            e.eq = *eq;
-            ex::course_tires(db, e.eq, rs.course_category);
-            if (cfg_.sim_tires && rs.course_category != 2) ex::force_tire_stage(db, e.eq, 11);
+			ex::StartEntry e;
+			e.eq = *eq;
+			ex::course_tires(db, e.eq, rs.course_category);
+			if (cfg_.sim_tires && rs.course_category != 2) ex::force_tire_stage(db, e.eq, 9);
             e.human = 1;
             e.player = true;
             e.grid_slot = slot;
@@ -440,12 +440,12 @@ public:
             rs.ghost_switch = opts_.ghost_shown ? 1 : 0;
             ghost_entry = true;
         }
-        for (size_t i = 0; i < opps.size(); ++i) {
-            ex::StartEntry e;
-            e.eq = opps[i].eq;
-            ex::course_tires(db, e.eq, rs.course_category);
-            if (cfg_.sim_tires && rs.course_category != 2) ex::force_tire_stage(db, e.eq, 11);
-            e.grid_slot = slot_of[i];
+		 for (size_t i = 0; i < opps.size(); ++i) {
+			ex::StartEntry e;
+			e.eq = opps[i].eq;
+			ex::course_tires(db, e.eq, rs.course_category);
+			if (cfg_.sim_tires && rs.course_category != 2) ex::force_tire_stage(db, e.eq, 9);
+			e.grid_slot = slot_of[i];
             e.best_lap = seeded ? cfg_.entry_best[i + 1] : 0x157529FF;
             e.driver = opps[i].driver;
             rs.entries.push_back(e);

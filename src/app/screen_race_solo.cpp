@@ -28,6 +28,7 @@ bool RaceScreen::build_exact_solo(App& app) {
         return false;
     }
     FieldConfig cfg;
+	cfg.sim_tires = from_menu_ && launch_.request.sim_tires;
     cfg.event = !solo_event_.empty() ? solo_event_ : race_event_;
     cfg.max_opponents = 0;
     // Free practice: GT3 runs it with the race's field (0x1330E0: the race information with every entry; car 0 in its pit box,
