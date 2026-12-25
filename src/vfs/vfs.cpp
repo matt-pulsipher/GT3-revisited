@@ -114,6 +114,22 @@ bool read_mod_shaders(const IniDocument& ini, const std::string& root, ModInfo& 
     return true;
 }
 
+// A mod's textures/ (keys and paths) and its PCSX2 pictures, once: a registered pack's from the listing its mod keeps
+// when there is one (Pcsx2Relister lists the pack again), else from the pack, then kept in that listing.
+void list_mod_textures(ModInfo& m) {
+    if (m.textures_listed) return;
+    m.textures = texture_pack::pictures_in(m.root + "/textures");
+    if (auto listed = m.pcsx2_registered ? texture_pack::read_pcsx2_listing(m.root, m.pcsx2_folder) : std::nullopt) {
+        m.pcsx2_pictures = std::move(*listed);
+        m.pcsx2_from_listing = true;
+    } else {
+        m.pcsx2_pictures = texture_pack::pcsx2_pictures_in(m.pcsx2_folder);
+        if (m.pcsx2_registered && !texture_pack::write_pcsx2_listing(m.root, m.pcsx2_folder, m.pcsx2_pictures))
+            LOG_WARN("Could not save %s/%s", m.root.c_str(), texture_pack::kPcsx2ListingFile);
+    }
+    m.textures_listed = true;
+}
+
 } // namespace
 
 bool mod_for_disc(const std::vector<std::string>& discs, std::string_view key, std::string_view serial) {
@@ -142,14 +158,13 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         mod.name = mod.id;
         mod.pcsx2_folder = root + "/replacements";
         bool shader_list = false;
-        bool registered = false; // (a pack at its own place: listed once, then from the listing the mod keeps)
         if (auto ini = IniDocument::load(root + "/mod.ini")) {
             mod.name = ini->get("mod", "name").value_or(mod.id);
             mod.version = ini->get("mod", "version").value_or("");
             mod.author = ini->get("mod", "author").value_or("");
             mod.description = ini->get("mod", "description").value_or("");
             if (auto folder = ini->get("mod", "pcsx2_folder"); folder && !folder->empty()) {
-                registered = true;
+                mod.pcsx2_registered = true;
                 const auto slash = mods_dir.find_last_of("/\\");
                 const auto parent = slash == std::string::npos ? std::string() : mods_dir.substr(0, slash + 1);
                 if (platform::restore_folder_access(*ini, "mod", "pcsx2_folder", parent) && !ini->save(root + "/mod.ini"))
@@ -192,18 +207,10 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
         if (mod.shaders.empty() && !shader_list) // (every shaders/*.glsl by name)
             for (const std::string& name : list_host_dir(root + "/shaders"))
                 if (name.size() > 5 && to_lower(name.substr(name.size() - 5)) == ".glsl") mod.shaders.push_back(root + "/shaders/" + name);
-        mod.textures = texture_pack::pictures_in(root + "/textures");
-        if (auto listed = registered ? texture_pack::read_pcsx2_listing(root, mod.pcsx2_folder) : std::nullopt) {
-            mod.pcsx2_pictures = std::move(*listed);
-            mod.pcsx2_from_listing = true;
-        } else {
-            mod.pcsx2_pictures = texture_pack::pcsx2_pictures_in(mod.pcsx2_folder);
-            if (registered && !texture_pack::write_pcsx2_listing(root, mod.pcsx2_folder, mod.pcsx2_pictures))
-                LOG_WARN("Could not save %s/%s", root.c_str(), texture_pack::kPcsx2ListingFile);
-        }
-        LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %zu textures, %zu shader passes, priority %d, %s",
-                 mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(),
-                 mod.wheels.size(), mod.texture_count(), mod.shaders.size(), mod.priority,
+        if (mod.active()) list_mod_textures(mod); // (one that is off: when it is turned on, or the mods page counts them)
+        LOG_INFO("Mod '%s' (%s): %zu files, %zu cars, %zu events, %zu wheels, %s textures, %zu shader passes, priority %d, %s",
+                 mod.name.c_str(), mod.id.c_str(), mod.files.size(), mod.cars.size(), mod.events.size(), mod.wheels.size(),
+                 mod.textures_listed ? std::to_string(mod.texture_count()).c_str() : "unlisted", mod.shaders.size(), mod.priority,
                  !mod.for_disc ? "for other discs" : mod.enabled ? "enabled" : "disabled");
         mods_.push_back(std::move(mod));
     }
@@ -241,6 +248,10 @@ bool Vfs::set_pcsx2_pictures(const std::string& id, const std::string& folder,
         return true;
     }
     return false;
+}
+
+void Vfs::list_textures() {
+    for (ModInfo& m : mods_) list_mod_textures(m);
 }
 
 void Vfs::rebuild_index() {
@@ -327,6 +338,7 @@ void Vfs::rebuild_textures() {
     // in the load order, which decides between a native and a PCSX2 picture of one texture.
     for (auto m = mods_.rbegin(); m != mods_.rend(); ++m) {
         if (!m->active()) continue;
+        list_mod_textures(*m); // (one turned on since the load)
         const size_t priority = size_t(m.base() - mods_.begin());
         for (const auto& [key, path] : m->textures) pack->add_file(key, path, m->id, priority);
         for (const auto& [name, path] : m->pcsx2_pictures) pack->add_pcsx2_file(name, path, m->id, priority);

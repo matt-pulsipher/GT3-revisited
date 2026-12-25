@@ -133,9 +133,10 @@ For textures, a texture pack (below) is easier: plain PNG pictures at any size, 
 A mod's `textures/` folder holds PNG pictures that replace the game's textures as the game
 loads them: car bodies and wheels, courses, prize models, menus, the race HUD and course map,
 the game's fonts and the race effects (sparks, tyre smoke, the sun's glare, wet-road streaks,
-course billboards). A picture can be any size up to 4096 x 4096: draw it at 2x or 4x the
-original for sharper textures. A texture keeps its place and size on screen; only its pixels
-change.
+course billboards). Each replacement can be up to 8192 pixels on either side and contain up to
+16,777,216 pixels in total. Both 8192 × 2048 and 4096 × 4096 fit. For a PCSX2 replacement of
+part of a texture, these limits also apply to the whole texture at the replacement's scale.
+A texture keeps its place and size on screen.
 
 **Quick start.**
 
@@ -1484,6 +1485,8 @@ or the game's completion.
 [event]
 title = Hot Hatch Cup
 description = Three rounds for front-wheel-drive hatchbacks.
+title.SP = Copa Hot Hatch                ; optional: the title in one language of the menus (see below)
+description.SP = Tres carreras para compactos de tracción delantera.
 picture = pictures/hot_hatch_cup.png   ; relative to the mod folder; 640x448 shown
 icon = pictures/hot_hatch_cup_icon.png ; the strip button, 51x27 shown (default: the picture)
 league = r/beginner/beginner           ; the league page on the race map (see below)
@@ -1537,6 +1540,22 @@ skill = hard
 opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
 ```
 
+- `title.<code>` and `description.<code>` are the title and description in one
+  language of the menus: `JP`, `US`, `GB` (or `BR`), `FR`, `DE` (or `GR`), `IT`,
+  `ES` (or `SP`), `PT`, `KR`, `CN` or `TW`, in any case. The menus show their
+  translation when available. US and British English can fall back to each
+  other. A missing translation uses `title` or `description`. Save the file as
+  UTF-8. GT Mode can only show characters supported by the disc's fonts.
+  The Mods screen warns about unknown language codes.
+- Gran Turismo 4 Revisited reads the same keys and uses `level` (`easy`,
+  `normal`, `hard`) for rally tickets. GT3 keeps the key without displaying
+  a difficulty label. The Event creator edits `title` and `description` and
+  preserves the translations and difficulty when it saves.
+- An event's race codes come from its mod's and file's names (`X<mod>_<file>`,
+  letters and digits kept, the rest `_`), and its results in the save go by
+  them: renaming the file starts the event afresh. Two files whose codes come
+  out the same (`cup-1.ini` and `cup_1.ini` in one mod) are not both loaded: the
+  first keeps its codes, and the Mods screen gives the other's reason.
 - Up to 10 races, `[race1]` to `[race10]`, and up to 31 opponents per race (32
   cars with yours; a pool holds up to 32 cars). The original's races have 6 cars;
   a bigger field lines up behind the course's own grid, two by two along its

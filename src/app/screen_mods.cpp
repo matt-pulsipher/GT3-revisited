@@ -14,6 +14,7 @@
 #include "formats/text/charset.h"
 #include "formats/texture_pack.h"
 #include "game/data/car_database.h"
+#include "game/data/mod_events.h"
 #include "game/gt_mode_mods.h"
 #include "platform/file_window.h"
 #include "platform/ios_files.h"
@@ -259,6 +260,7 @@ public:
         layout(ui);
         const UiRect& S = ui.safe();
         const bool touch = ui.touch();
+        app.vfs()->list_textures(); // (the ones that are off: their count on this page; listed once)
         const auto& mods = app.vfs()->mods();
         sel_ = std::clamp(sel_, 0, std::max(0, int(mods.size()) - 1));
 
@@ -824,7 +826,7 @@ private:
             Color c = colors::kDim;
             if (db_ok_ && ev) {
                 const size_t n = ev->races.size();
-                text = ev->def.title + ": " + (ev->def.championship ? "championship, " : "") + std::to_string(n) + (n == 1 ? " race" : " races");
+                text = data::mod_event_title(ev->def, app.language()) + ": " + (ev->def.championship ? "championship, " : "") + std::to_string(n) + (n == 1 ? " race" : " races");
                 c = colors::kGood;
             } else if (db_ok_ && !err.empty()) {
                 text = base + ": " + err, c = colors::kBad;

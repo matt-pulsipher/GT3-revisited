@@ -4,6 +4,7 @@
 
 #include "test_framework.h"
 
+#include "base/config.h"
 #include "base/file.h"
 #include "formats/clut_animation.h"
 #include "formats/model/car_model.h"
@@ -633,6 +634,14 @@ TEST(texture_pack_pcsx2_pack_import_by_name) {
         PngImage img = decode_png(*data);
         CHECK(img.width == 8 && img.height == 8 && img.rgba[2] == 0xFF112233u && img.rgba[0] == full[0].rgba[0]);
     }
+    // The region covers half the width. Its imported texture can reach the full side limit.
+    write_png(pack / "replacements" / "sub" / (name + ".png"), 4096, 8, ramp(4096, 8));
+    const auto wide = texture_pack::import_pcsx2_pack(pack.string(), index, out.string(), read);
+    CHECK(wide.converted == 1 && wide.failed.empty());
+    texture_pack::Pack imported;
+    imported.add_folder(out.string());
+    const auto image = imported.find(key);
+    CHECK(image && image->width == 8192 && image->height == 8);
 }
 
 TEST(texture_pack_pcsx2_direct_legacy_region) {
@@ -690,6 +699,45 @@ TEST(texture_pack_pcsx2_direct_legacy_region) {
     CHECK(picture && picture->rgba.front() == 0xff112233u);
 }
 
+TEST(texture_pack_panorama_limits) {
+    using texture_pack::Pack;
+    CHECK(Pack::fits_replacement(8192, 2048));
+    CHECK(Pack::fits_replacement(2048, 8192));
+    CHECK(Pack::fits_replacement(4096, 4096));
+    CHECK(!Pack::fits_replacement(8192, 2049));
+    CHECK(!Pack::fits_replacement(1, 8193));
+
+    const auto dir = test::temp_dir("tp-panorama");
+    Pack native;
+    native.add_file(1, write_png(dir / "wide.png", 8192, 8, ramp(8192, 8)));
+    const auto wide = native.find(1);
+    CHECK(wide && wide->width == 8192 && wide->height == 8);
+
+    // A small pixel limit exercises the PNG decoder without allocating a full-size image.
+    const Bytes png = encode_png(8, 4, ramp(8, 4));
+    CHECK(decode_png(png, 8, 32).width == 8);
+    bool refused = false;
+    try {
+        decode_png(png, 8, 31);
+    } catch (const FormatError&) {
+        refused = true;
+    }
+    CHECK(refused);
+
+    // A 1x1 region of a 4x4 texture. The PNG fits, but its 4100x4096 canvas exceeds the pixel budget.
+    const Bytes bytes = synthetic_set(false, 2 | (2ull << 2));
+    const Tex1 set = Tex1::parse(bytes);
+    GsMemory gs;
+    set.upload(bytes, gs);
+    const auto name = texture_pack::pcsx2_name(set, gs, 0);
+    CHECK(name.part.width == 1 && name.part.height == 1);
+    Pack pack;
+    pack.add_pcsx2_file(name.name, write_png(dir / "part.png", 1025, 1024, ramp(1025, 1024)), "test");
+    CHECK(pack.find_pcsx2(name.name));
+    const auto base = gs.decode_rgba(set.textures[0].tex0, 4, 4);
+    CHECK(!texture_pack::replacement_for_set(pack, set, 0, &gs, base.data(), 0));
+}
+
 TEST(texture_pack_pcsx2_registration_and_priority) {
     const auto root = test::temp_dir("tp-pcsx2-priority");
     const auto mods = root / "mods";
@@ -713,15 +761,15 @@ TEST(texture_pack_pcsx2_registration_and_priority) {
     write_png(mods / "native" / "textures" / (texture_pack::key_name(key) + ".png"), 8, 8,
               std::vector<u32>(64, 0xff556677u));
     Vfs vfs(nullptr);
-    auto check = [&](u32 expected) {
+    auto check = [&](u32 expected, u32 width = 8) {
         vfs.scan_mods(mods.string(), nullptr);
         texture_pack::set_pack(vfs.textures());
         auto image = base;
         CHECK(texture_pack::replace_decoded(bytes, 0, image));
-        CHECK(image.width == 8 && image.rgba.front() == expected);
+        CHECK(image.width == width && image.rgba.front() == expected);
         std::vector<scene::Texture> model;
         gtm1::decode_texture_set(bytes, model, "", 0, nullptr, true);
-        CHECK(model.size() == 1 && model[0].rgba[0] == expected);
+        CHECK(model.size() == 1 && model[0].width == width && model[0].rgba[0] == expected);
         texture_pack::set_pack(nullptr);
     };
     check(0xff112233u); // IDs break equal mod priorities, so pcsx2_external wins.
@@ -730,12 +778,13 @@ TEST(texture_pack_pcsx2_registration_and_priority) {
                           ByteSpan(reinterpret_cast<const u8*>(order.data()), order.size())));
     check(0xff556677u);
 
-    // A PCSX2 picture that cannot replace the texture (too wide once fitted to it) gives way to
-    // the native one below it.
+    // A panorama at the limit wins. Oversized pictures fall back to the native one below it.
     const std::string lower = "[mod]\npriority = -1\n";
     CHECK(write_host_file((mods / "native" / "mod.ini").string(),
                           ByteSpan(reinterpret_cast<const u8*>(lower.data()), lower.size())));
     write_png(external / "replacements" / (name + ".png"), 8192, 8, std::vector<u32>(8192 * 8, 0x80112233u));
+    check(0xff112233u, 8192);
+    write_png(external / "replacements" / (name + ".png"), 8193, 8, std::vector<u32>(8193 * 8, 0x80112233u));
     check(0xff556677u);
 
     // A pack keeps its picture count while it is off.
@@ -806,4 +855,63 @@ TEST(texture_pack_pcsx2_saved_listing) {
     m = mod(vfs, id);
     CHECK(m && m->pcsx2_pictures.size() == 2 && !m->pcsx2_from_listing);
     CHECK(texture_pack::read_pcsx2_listing(mod_root, folder));
+}
+
+TEST(texture_pack_mod_off_listed_when_turned_on) {
+    const auto root = test::temp_dir("tp-off-mods");
+    const auto mods = root / "mods";
+    const std::vector<u32> pixels(64, 0x80112233u);
+    write_png(mods / "own" / "textures" / "00000000000000aa.png", 8, 8, pixels);
+    write_png(mods / "own" / "replacements" / "3c4d-00000014.png", 8, 8, pixels);
+    write_png(root / "external" / "textures" / "SCUS-97328" / "replacements" / "1a2b-00000014.png", 8, 8, pixels);
+    std::string error;
+    const std::string id = texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error);
+    CHECK(!id.empty());
+    if (id.empty()) return;
+    auto mod = [&](const Vfs& v, const std::string& which) -> const ModInfo* {
+        for (const ModInfo& m : v.mods())
+            if (m.id == which) return &m;
+        return nullptr;
+    };
+    IniDocument config;
+    config.set("mods", "own", "off");
+    config.set("mods", id, "off");
+
+    // Off at the start: neither is listed, and the registered pack keeps no listing yet.
+    Vfs vfs(nullptr);
+    vfs.scan_mods(mods.string(), &config);
+    CHECK(!vfs.textures());
+    CHECK(mod(vfs, "own") && !mod(vfs, "own")->textures_listed && mod(vfs, "own")->texture_count() == 0);
+    CHECK(mod(vfs, id) && !mod(vfs, id)->textures_listed && !mod(vfs, id)->pcsx2_from_listing);
+    CHECK(!host_path_exists((mods / id / texture_pack::kPcsx2ListingFile).string()));
+
+    // Turned on: its textures are in the pack at once.
+    vfs.set_mod_enabled("own", true);
+    CHECK(mod(vfs, "own") && mod(vfs, "own")->textures_listed && mod(vfs, "own")->texture_count() == 2);
+    CHECK(vfs.textures() && vfs.textures()->size() == 2 && vfs.textures()->has_pcsx2());
+    vfs.set_mod_enabled(id, true);
+    CHECK(mod(vfs, id) && mod(vfs, id)->texture_count() == 1 && !mod(vfs, id)->pcsx2_from_listing);
+    CHECK(texture_pack::read_pcsx2_listing((mods / id).string(), mod(vfs, id)->pcsx2_folder));
+
+    // Off again, then on after a new start: from the listing it keeps, listed again in the background.
+    config.set("mods", id, "off");
+    vfs.scan_mods(mods.string(), &config);
+    CHECK(mod(vfs, id) && !mod(vfs, id)->textures_listed);
+    Pcsx2Relister relister;
+    relister.start(vfs);
+    CHECK(!relister.running()); // (nothing to list while it is off)
+    vfs.set_mod_enabled(id, true);
+    CHECK(mod(vfs, id) && mod(vfs, id)->texture_count() == 1 && mod(vfs, id)->pcsx2_from_listing);
+    relister.start(vfs);
+    relister.wait();
+    CHECK(!relister.finish(vfs)); // (unchanged)
+    CHECK(mod(vfs, id) && !mod(vfs, id)->pcsx2_from_listing);
+
+    // The mods page counts the ones that are off.
+    config.set("mods", "own", "off");
+    vfs.scan_mods(mods.string(), &config);
+    CHECK(mod(vfs, "own") && mod(vfs, "own")->texture_count() == 0);
+    vfs.list_textures();
+    CHECK(mod(vfs, "own") && mod(vfs, "own")->texture_count() == 2 && mod(vfs, "own")->textures_listed);
+    CHECK(mod(vfs, id) && mod(vfs, id)->texture_count() == 1);
 }

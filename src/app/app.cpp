@@ -603,6 +603,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
     save_config();
     vfs_->set_mod_enabled(id, enabled);
     apply_mod_shaders();
+    pcsx2_relister_.start(*vfs_); // (a registered pack turned on: listed now from its mod's listing)
     texture_pack::set_pack(vfs_->textures());
     race::set_custom_paints(race::load_custom_paints(*vfs_));
     game::reload_gt_mode_data();
@@ -1332,6 +1333,7 @@ SDL_AppResult App::iterate() {
         if (windowless_ || (device_testing() && !fences)) wait_for_gpu(); // nothing shown: the frame's GPU work finished instead
         gpu_done = SDL_GetTicksNS();
         if (!windowless_) SDL_RenderPresent(renderer_);
+        else if (gpu_) gpu_->release_unpresented_memory();
         if (gpu_) gpu_->frame_presented();
     }
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
@@ -1396,9 +1398,8 @@ SDL_AppResult App::iterate() {
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
 
-// A windowless frame: nothing presented, so one pixel read back (SDL_RenderReadPixels submits the
-// frame and waits for it) lets the GPU finish the frame and SDL recycle what finished frames held,
-// as a present would; frames don't pile up. Screenshots read the same picture before this.
+// Reading one pixel submits the frame and waits for it, so windowless frames don't pile up.
+// Vulkan also needs release_unpresented_memory() to free empty allocations after this wait.
 void App::wait_for_gpu() {
     int w = 0, h = 0;
     SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
