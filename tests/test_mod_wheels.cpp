@@ -14,6 +14,7 @@
 #include "formats/png_writer.h"
 #include "game/gt_mode_mods.h"
 #include "game/mod_package.h"
+#include "game/net_car.h"
 #include "game/wheel_package.h"
 #include "menu/flow/menu_set.h"
 #include "formats/text/mltx.h"
@@ -564,4 +565,42 @@ TEST(mod_wheel_race_blur) {
         const ModWheelDef& w = there.mod_wheels()[0];
         CHECK(w.error.empty() && !w.race_blur.empty() && read_host_file(w.race_blur).has_value());
     }
+}
+
+// The one wheel a car shares online (game::wheel_to_share): a bought wheel wins, even a disc wheel (then none); else a mod
+// car's own front mod wheel, else its own rear one. The garage's wheel travels only once one is bought, so the receiver
+// tells a stock front from a bought wheel of the same label.
+TEST(mod_wheel_shared_online) {
+    const std::filesystem::path base = temp_dir("mod_wheel_shared_online");
+    const std::filesystem::path mod = base / "mods" / "axle_wheels";
+    write_bytes(mod / "models" / "rim.glb", export_glb(synthetic_rim()));
+    write_text(mod / "wheels" / "front_m.ini", "[wheel]\nrace = models/rim.glb\nfor_sale = no\n");
+    write_text(mod / "wheels" / "rear_m.ini", "[wheel]\nrace = models/rim.glb\nfor_sale = no\n");
+    Vfs vfs(nullptr);
+    vfs.scan_mods((base / "mods").generic_string(), nullptr);
+    CHECK(vfs.exists("wheel/front_m") && vfs.exists("wheel/rear_m") && !vfs.exists("wheel/stock_rim"));
+    using game::wheel_to_share;
+    CHECK(wheel_to_share(vfs, "", "front_m", "rear_m") == "front_m");   // both mod wheels: the front's
+    CHECK(wheel_to_share(vfs, "", "stock_rim", "rear_m") == "rear_m");  // a stock front: the rear's
+    CHECK(wheel_to_share(vfs, "", "", "rear_m") == "rear_m");           // the donor's front
+    CHECK(wheel_to_share(vfs, "", "front_m", "") == "front_m");
+    CHECK(wheel_to_share(vfs, "", "stock_rim", "").empty() && wheel_to_share(vfs, "", "", "").empty());
+    CHECK(wheel_to_share(vfs, "front_m", "stock_rim", "rear_m") == "front_m"); // a bought wheel wins
+    CHECK(wheel_to_share(vfs, "stock_rim", "front_m", "rear_m").empty());      // ... even a disc one
+    // A garage car carries its wheel only once one is bought: empty for its own rims, the label for a bought one.
+    for (const std::string& bought : {std::string(), std::string("front_m")}) {
+        game::OnlineCar c;
+        c.car = "axles";
+        c.kind = game::OnlineCar::Kind::Garage;
+        c.wheel = bought;
+        const std::optional<game::OnlineCar> d = game::decode_online_car(game::encode_online_car(c));
+        CHECK(d && d->wheel == bought);
+    }
+    // On the receiver: a bought wheel goes on all four; none leaves the car's own rims on each axle.
+    CarBodyMod own;
+    own.wheel = "front_m", own.wheel_rear = "rear_m";
+    CHECK(own.own_rear_wheel());
+    CarBodyMod fitted = own;
+    fitted.fit_wheel("front_m");
+    CHECK(!fitted.own_rear_wheel() && fitted.wheel == "front_m" && fitted.wheel_rear == "front_m");
 }

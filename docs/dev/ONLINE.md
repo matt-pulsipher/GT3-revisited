@@ -664,6 +664,11 @@ who lack the mod see "is not on this disc".
 - Chunks are 1 KB on the reliable channel, at most 24 in flight per
   connection. They only flow in the lobby. Once a player accepts a car
   download, Ready and Start wait for it while that car is on the grid.
+- Before offering its own car, a machine builds and validates the package as
+  a receiver would (`build_mod_package`, then `validate_mod_package`); a car
+  that fails is not shared and the lobby says why (for example "[model]
+  tire_rear tires/rear.png: not a PNG of at most 2048 x 2048", or two names
+  that differ only in capitals), while the car still drives on its own copy.
 - On arrival: hash check, `parse_mod_package` and `validate_mod_package`
   against this machine's database. Then `install_mod_package` writes
   `mods/dl-<12 hash digits>/` (mod.ini with priority −100, so the user's own
@@ -693,7 +698,13 @@ who lack the mod see "is not on this disc".
   0.2–20 (EV reductions are ~9), aero, grip 50–150 %, at most 64 raw pokes
   (whose offsets `add_mod_car` already bounds-checks).
 - **References:** the files it references are exactly the package's other
-  files.
+  files, no two of them differing only in capitals. A `[model] tire` beside
+  both `tire_front` and `tire_rear` is drawn by no tire, so it neither travels
+  nor counts.
+- **Older games** read neither `tire_front` nor `tire_rear`: a package with
+  either picture is one whose files they find the definition does not
+  reference, so they refuse it and their players see a substitute car. A car
+  without them builds the same package as before, with the same hash.
 - **Content:** PNGs at most 2048 × 2048, checked from the header before
   decoding, then decoded. The GLB must load, with embedded textures at most
   2048 × 2048 and at most 500,000 vertices.
@@ -718,6 +729,15 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
   the car, so the wheel goes in its own message, `CarExtra` (`game::OnlineCarExtra`: the wheel's
   label, its package's hash and size), relayed and kept as `CarInfo` is. Older games ignore the
   message: their players see the car on its own wheels, as before.
+- **One wheel per car** (`game::wheel_to_share`). `CarExtra` names one wheel: the garage car's
+  fitted wheel (none when that is a disc wheel), else the mod car's own front rim (`[model]
+  wheel_front`, else `wheel`) when it is a mod wheel, else its own rear rim (`[model]
+  wheel_rear`) when that is. When both are mod wheels the front's is offered, and a player
+  without the rear's draws the donor's rear rims. `CarExtra` only offers the download: the race
+  draws a mod car's own rims from the receiver's copy of the car, and a fitted wheel
+  (`OnlineCar::wheel`, which a garage car carries only once one is bought) on all four, as its
+  owner sees it, even when it is the car's own front rim. Older games download a rear wheel
+  offered this way but draw the car's rims as they read them.
 - **The package:** `wheels/<label>.ini` written afresh (label, brand, rims, tile, sale, the
   maker's logo, its `[shape]`, its turning rim `race_blur`) and the files it names: at most two `.glb` rims, a
   `.glb` turning rim and two `.png` pictures, 6 files and 32 MB in all (older games refuse a

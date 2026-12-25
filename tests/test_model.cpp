@@ -1791,8 +1791,28 @@ TEST(mod_car_rim_per_axle) {
         // No rear rim of its own: the car file's.
         files = {};
         opt.body_mod.wheel_rear.clear(), opt.body_mod.rear_rim.reset();
-        load_car_model(car, opt);
+        const scene::Model donor_rear = load_car_model(car, opt);
         CHECK(files[0] == glb && files[1] == gttw);
+
+        // A rear rim of its own that cannot be read (a truncated glTF, bytes of no format): the car file's rim there,
+        // the rest of the car as it is.
+        for (const Bytes& bad : {Bytes(glb.begin(), glb.begin() + 40), Bytes(64, 0x5A)}) {
+            files = {};
+            opt.body_mod.wheel_rear = "broken_rim";
+            opt.body_mod.rear_rim = std::make_shared<const Bytes>(bad);
+            scene::Model fell;
+            bool threw = false;
+            try {
+                fell = load_car_model(car, opt);
+            } catch (const std::exception&) {
+                threw = true;
+            }
+            CHECK(!threw && files[0] == glb && files[1] == gttw);
+            CHECK(hub_rim(fell, "wheel_fl", 0) == hub_rim(same, "wheel_fl", 0));
+            CHECK(hub_rim(fell, "wheel_rl", 1) == hub_rim(donor_rear, "wheel_rl", 1));
+            CHECK(hub_rim(fell, "wheel_rr", 1) == hub_rim(donor_rear, "wheel_rr", 1));
+        }
+        opt.body_mod.wheel_rear.clear(), opt.body_mod.rear_rim.reset();
 
         // A fitted wheel: on all four.
         files = {};

@@ -750,9 +750,14 @@ wheel_rear = my_rear_rim       ; the rear wheels
 Either one takes the place of `wheel` on its axle only; an axle with neither
 keeps the donor's rim. Each rim is sized to its own axle's tires (`[tires]
 front` and `rear`). A wheel bought at the wheel shop goes on all four wheels,
-as on any car. Online, the front's mod wheel is offered to players who lack it
-(as `wheel` is); a rear mod wheel they lack leaves their copy of the car on the
-donor's rear rims.
+as on any car. A rear rim the game cannot read leaves the donor's rim on the rear
+wheels, and the log says so.
+
+Online, a car shares one mod wheel: a bought wheel (which goes on all four for
+every player, even when it is the car's own front rim), else the front's mod
+wheel, else the rear's. When both axles' rims are mod wheels, players who lack
+the rear's race their copy of the car on the donor's rear rims; players who have
+it see it.
 
 GT3 keeps two kinds of model for each car: the menus' (dealers, garage, arcade
 car select) with an empty cockpit, and the races' with the driver in, one for
@@ -1003,7 +1008,16 @@ the donor's round shape, sized from `[tires]`, whatever its picture shows.
 A picture the game cannot draw (missing, not a PNG, too large) leaves the
 donor's tires (for `tire_front` or `tire_rear`: that axle on `tire`'s picture
 when the car gives one, else on the donor's); the Mods screen says so under the
-car, and so does the log. Online, the pictures go with the car to players who download it.
+car, and so does the log. With both `tire_front` and `tire_rear` given, `tire`
+covers no axle: the game neither reads nor shares it.
+
+Online, the pictures go with the car to players who download it. A car whose
+tire picture the game cannot draw, or which names one file twice in different
+capitals (`Tire.png` and `tire.png`, also with a dealer picture or body), keeps
+its fallback on your own copy but is not shared: the lobby says which picture
+and why, and the other players see a substitute car. Games older than
+`tire_front` and `tire_rear` refuse a car that uses either, and their players
+also see a substitute car.
 
 ## Adding wheels
 

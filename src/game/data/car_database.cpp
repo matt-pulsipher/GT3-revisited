@@ -347,7 +347,7 @@ void CarDatabase::add_mod_car(ModCar m, const std::array<std::string, 3>& tire_n
     const std::pair<const char*, const std::string*> keys[3] = {{"tire", &m.tire}, {"tire_front", &m.tire_front}, {"tire_rear", &m.tire_rear}};
     for (size_t k = 0; k < 3; ++k) {
         const std::string& path = *keys[k].second;
-        if (path.empty() || (k == 0 && !m.tire_front.empty() && !m.tire_rear.empty())) continue; // (an unused `tire`)
+        if (path.empty()) continue; // (an unused `tire` has no path: add_mod_car leaves it out)
         if (!mod_tires_) mod_tires_ = std::make_shared<TirePictures>();
         // What the tires it was for wear instead: an axle's own picture leaves that axle on `tire`'s when there is one,
         // and `tire` covers only the axles without their own.

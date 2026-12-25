@@ -68,6 +68,17 @@ Bytes serialize_wheel_package(const ModPackage& in) {
     return w.data;
 }
 
+std::string wheel_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear) {
+    const auto mod_wheel = [&](const std::string& w) {
+        if (w.empty()) return false;
+        const std::string from = vfs.source_of("wheel/" + w);
+        return !from.empty() && from != "disc";
+    };
+    if (!fitted.empty()) return mod_wheel(fitted) ? fitted : std::string();
+    if (mod_wheel(front)) return front;
+    return mod_wheel(rear) ? rear : std::string();
+}
+
 std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& label, std::string* error) {
     const ModWheelDef* d = nullptr;
     for (const ModWheelDef& w : vfs.mod_wheels())
