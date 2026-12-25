@@ -10,7 +10,7 @@ namespace gt3r::sim::exact {
 namespace {
 
 const F kZero{}, kOne = F::raw(0x3F800000), kHalf = F::raw(0x3F000000);
-const F kMinusHalf = F::raw(0xBF000000), kMinusOne = F::raw(0xBF800000), kMinusTwo = F::raw(0xC0000000);
+const F kQuarter = F::raw(0x3E800000), kMinusHalf = F::raw(0xBF000000), kMinusOne = F::raw(0xBF800000), kMinusTwo = F::raw(0xC0000000);
 // The look-ahead: the stop line, leaving the pit (kind 4), reversing out, turning round; the start's long look ahead.
 const F kLookStop = F::raw(0x40A00000), kLookLeave = F::raw(0x41A00000), kLookReverse = F::raw(0x41200000);
 const F kLookTurn = F::raw(0x42200000), kStartLook = F::raw(0x42200000), kStartMs = F::raw(0x44FA0000);
@@ -167,6 +167,37 @@ void ai_traffic(Car& c, AiPlan& plan) {
     }
 }
 
+bool ai_company(std::span<const Car> cars, size_t i) {
+    const F one = kOne, reach = F::raw(0x41200000), side = F::raw(0x40400000); // 10 m ahead, 3 m beside
+    const F edge = F::raw(0x3E99999A), soon = F::raw(0x3F333333);              // 0.3 m of overlap, 0.7 s
+    const Car& a = cars[i];
+    for (size_t j = 0; j < cars.size(); ++j) {
+        const Car& b = cars[j];
+        PairView v;
+        if (j == i || !pair_view(a, b, v)) continue;
+        const F w = (a.p.body_width + b.p.body_width) * kHalf, across = v.va < kZero ? -v.va : v.va;
+        const F gap = v.ua - a.p.body_front - b.p.body_rear;
+        if (kZero < gap && gap < reach && across < w + edge) return true;
+        if (!(gap < one) || !(across < w + side)) continue;
+        F faster = a.fwd.x * (b.vel.x - a.vel.x) + a.fwd.y * (b.vel.y - a.vel.y) + a.fwd.z * (b.vel.z - a.vel.z);
+        if (faster < kZero) faster = kZero;
+        if (-v.ua - a.p.body_rear - b.p.body_front < one + faster * soon) return true;
+    }
+    return false;
+}
+
+// AiRoom::speed: the throttle at most 0.8 at it, 0.2 less for each m/s over it, and the brake from 1 m/s over.
+static void ai_follow(Car& c, F speed) {
+    Driver& d = c.ai;
+    const F over = c.speed - speed;
+    F throttle = F::raw(0x3F4CCCCD) - over * F::raw(0x3E4CCCCD);
+    if (throttle < kZero) throttle = kZero;
+    if (throttle < d.throttle) d.throttle = throttle;
+    F brake = (over - kOne) * F::raw(0x3ECCCCCD);
+    if (kOne < brake) brake = kOne;
+    if (d.brake < brake) d.brake = brake;
+}
+
 void ai_decide(Car& c, const AiInputs& in, AiPlan& plan) {
     Driver& d = c.ai;
     const DecideK k(toward_zero(c.behaviour));
@@ -208,6 +239,14 @@ void ai_decide(Car& c, const AiInputs& in, AiPlan& plan) {
         const F w = d.blend;
         x = x + (xo - x) * w;
         y = y + (yo - y) * w;
+    }
+    if (in.field != AiField::Off && d.state == 0) { // (ours, AiField: back towards the line from inside it)
+        const F out = plan.inside(c);
+        x = x + c.lat.x * out, y = y + c.lat.y * out;
+        if (!(in.room.shift == kZero)) { // (AiRoom)
+            const F aside = plan.road_shift(c, x, y, look, in.room.shift);
+            x = x + c.lat.x * aside, y = y + c.lat.y * aside;
+        }
     }
     const F eps = angle_diff(atan2(c.behaviour, -x, y), c.heading, c.behaviour.rule(Rule::AngleWrap));
     F aeps = eps;
@@ -377,7 +416,7 @@ void ai_decide(Car& c, const AiInputs& in, AiPlan& plan) {
             thr = d.throttle;
             d.arc_ticks = u16(d.arc_ticks + 1);
         } else { // the arc modes 1 / 2: the corner bonus after its delay (not on the pit surface)
-            if (!(c.x535 & 0x10) && !(s32(d.arc_ticks) < d.bonus_ticks)) aim = aim + d.corner_bonus;
+            if (!(c.x535 & 0x10) && !(s32(d.arc_ticks) < d.bonus_ticks)) aim = aim + (in.field == AiField::Company ? d.corner_bonus * kQuarter : d.corner_bonus);
             plan.speed_control(c, aim, kMinusHalf);
             thr = d.throttle;
             if (d.status == 0) d.status = !(thr == kOne) ? 5 : mode == 1 ? 4 : 3;
@@ -386,6 +425,7 @@ void ai_decide(Car& c, const AiInputs& in, AiPlan& plan) {
         if (!skip_clamp && d.arc_ticks >= (pal_rate(c) ? 5001 : 6001)) d.arc_ticks = pal_rate(c) ? 5000 : 6000; // 100 s
         d.throttle = thr * scale;
         if (s32(5000 + 100 * s32(c.rank)) < s32(in.clock / 3u)) ai_traffic(c, plan);
+        if (in.room.behind) ai_follow(c, in.room.speed);
     } else {
         if (drive != -1) d.throttle = kZero;
         else {
@@ -477,6 +517,8 @@ F CoursePlan::braking(Car& c) { return ai_braking(c, k_, cp_, zone_, course_); }
 F CoursePlan::target(const Car& c, int line, int hint, F look, F& dx, F& dy) { return ai_target(c, k_, line, hint, look, dx, dy); }
 F CoursePlan::line_heading(const Car&, int line, int hint, F s) { return ai_line_heading(k_, line, hint, s); }
 void CoursePlan::speed_control(Car& c, F target, F gain) { ai_speed_control(c, target, gain); }
+F CoursePlan::inside(const Car& c) { return ai_inside(c, k_); }
+F CoursePlan::road_shift(const Car& c, F x, F y, F look, F shift) { return course_ ? ai_road_shift(c, k_, *course_, x, y, look, shift) : F(); }
 bool CoursePlan::request_line(Car& c, int line, bool at_once) { return ai_request_line(c, k_, cp_, line, at_once); }
 void CoursePlan::replan(Car& c) { ai_replan(c, k_, cp_); }
 s32 CoursePlan::lane_left(int line, int hint, F s) { return k_.lane_left(line, hint, s); }

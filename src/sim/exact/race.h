@@ -120,6 +120,9 @@ struct RaceSetup {
     // Grid places past the course's table made along its main line (start.h StartRace::made_grid): our own bigger fields
     // (Quick race's custom race, mod events, online), never one of GT3's races.
     MadeGrid made_grid = MadeGrid::Off;
+    // Ours: the computer's drivers of a field bigger than GT3's six cars take care of each other (tick.h AiField, AiRoom). No
+    // effect in a field of six or fewer, which races as GT3's.
+    bool field_traffic = false;
     // Ours (a mod event race's point-to-point section, issue 707): the single race runs from `section_start` to
     // `section_finish` (fractions of the lap from the start line; a finish below the start runs over the line). The grid
     // is made along the main line behind the start, the clock runs from the green light and each car finishes at the
@@ -374,6 +377,7 @@ private:
     std::vector<u8> hit_, hit_43c_;
     std::vector<u8> posed_;
     std::vector<CarContact> car_contacts_;
+    bool field_traffic_ = false; // RaceSetup::field_traffic, in a field bigger than GT3's six
     std::vector<CarInputs> inputs_; // run()'s per-car inputs (kept for their storage)
 };
 

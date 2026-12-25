@@ -214,8 +214,24 @@ struct AiPlan {
     virtual F lap_length() = 0;                                         // 0x18FA10
     virtual s32 stop_count() = 0;                                       // the pit stop line's (game line 4) point count
     virtual F stop_distance(s32 k) = 0;                                 // and its point k's distance as the loader left it
+    virtual F inside(const Car&) { return F(); }                        // not GT3's (AiField): ai_inside
+    virtual F road_shift(const Car&, F, F, F, F) { return F(); }        // not GT3's (AiRoom): ai_road_shift
 };
 // What the AI's step reads outside the car record.
+// Ours, for the computer's drivers of a field bigger than GT3's six cars (RaceSetup::field_traffic). Two of GT3's habits only
+// show in a crowd or with wide cars: a driver adds 20 km/h to every corner's speed from its start, so a touch from a neighbour
+// sends it off the road; and its aim, up to 40 m ahead, cuts tight corners by 2 to 3 m, into the inside wall where the line
+// runs close to it. In such a field a driver with another car near takes a quarter of the 20 km/h, and one inside its line
+// in a corner aims to the outside by what it is past 1 m (AiPlan::inside).
+enum class AiField : u8 { Off, Alone, Company };
+// Ours too: what a driver leaves the cars around it. GT3's drivers lift only for a car they will reach
+// within 3 s or that is less than 2 m ahead, by half their throttle at most when it is not closing fast, and two cars side by
+// side on the same line both aim at that line's next point.
+struct AiRoom {
+    bool behind = false; // a car ahead on the path:
+    F speed;             // ... no faster than this (m/s)
+    F shift;             // the aim point this far to the right (m) for the cars alongside
+};
 struct AiInputs {
     s32 start_count = 0;    // the race's start countdown (race info + 0x5C, 0x1F2B98)
     u32 clock = 0;          // the race clock (conductor + 0x8000 + 0x6380; / 3 = ms)
@@ -225,6 +241,8 @@ struct AiInputs {
     u8 course_category = 0; // the course category byte (0x1F2F90: 2 dirt, where the wanted slip angle is not clamped)
     u8 start_speed = 0;     // the race-rule block's byte 0 (conductor + 0xE340), the start speed: 2002 Tokyo-Geneva's long
                             // start look-ahead is for a standing or slow start only
+    AiField field = AiField::Off;
+    AiRoom room;
 };
 // 0x1F77B8: the steering command D +0x9C towards target by at most the steering rate times dt.
 void ai_steer(Car& c, F target);
@@ -239,6 +257,14 @@ void ai_hold(Car& c, s32 n);
 // 0x1F6D70: the traffic step: the lane-change cooldown, a lane change when closing on a car ahead or with a car alongside, the
 // return to the main line, the throttle lift behind a car [ai §14.1].
 void ai_traffic(Car& c, AiPlan& plan);
+// Not GT3's (AiField::Company): another car alongside car i, about to be, or less than 10 m ahead of it on its path.
+bool ai_company(std::span<const Car> cars, size_t i);
+// Not GT3's (AiRoom): the room car i leaves the others. Behind a car on its path: the speed from which it can slow to
+// that car's within the gap, less 0.8 m and a hundredth of its speed. For a car alongside, or about to be: a metre
+// between them, now and where they both aim, each giving way.
+AiRoom ai_room(std::span<const Car> cars, size_t i, const AiCourse& k);
+// Not GT3's: as much of `shift` as keeps the car on the road at its aim (x, y) from it, `look` ahead on its line.
+F ai_road_shift(const Car& c, const AiCourse& k, const CourseQuery& course, F x, F y, F look, F shift);
 // 0x1F7AE0: the AI's decision: the aim point and heading error, the recovery state, steering, throttle and brake by mode,
 // traffic, the steering saturation's cut [ai §3, §5-§7].
 void ai_decide(Car& c, const AiInputs& in, AiPlan& plan);
@@ -702,6 +728,9 @@ bool ai_request_line(Car& c, const AiCourse& k, const WearParams& cp, int line, 
 F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone = nullptr, const CourseQuery* course = nullptr);
 // 0x1F7948: the look-ahead distance at forward speed v [ai §3] (the driver's look_min, look_max and look_speed).
 F ai_lookahead(const Driver& d, F v);
+// Not GT3's (AiField): how far the car is inside its line in an arc past 1 m (at most 3 m), signed as the way out: positive
+// to the car's right; 0 on a straight, on the line or outside it.
+F ai_inside(const Car& c, const AiCourse& k);
 // 0x1F7658: the target point of line `line` at the car's race distance + look (the stop line 4 by its own evaluation),
 // the look-ahead growing by 1 m while the target is nearer than 5 m (at most 9 times); (dx, dy) the target less the car's
 // position. Returns the look-ahead used. `missed` (optional) is set when a line evaluation found no span (the program then
@@ -727,6 +756,8 @@ public:
     void replan(Car& c) override;
     s32 lane_left(int line, int hint, F s) override;
     s32 lane_right(int line, int hint, F s) override;
+    F inside(const Car& c) override;
+    F road_shift(const Car& c, F x, F y, F look, F shift) override;
     F lap_length() override;
     s32 stop_count() override;
     F stop_distance(s32 k) override;
