@@ -1452,10 +1452,15 @@ TEST(net_car_extra_both_rims) {
     CHECK(received == e);
     if (!received) return;
     for (const auto& w : received->wheels) guest.request_package(w.hash, 1);
+    // The host says yes during the relay for one wheel, after the relay for the other.
+    CHECK(pump({&host, &guest}, [&] { return host.download(a) != nullptr; }));
+    host.request_package(a, 1);
     CHECK(pump({&host, &owner, &guest}, [&] {
         return guest.download(a) && guest.download(a)->done && guest.download(b) && guest.download(b)->done;
     }));
     CHECK(guest.take_package(a) == front && guest.take_package(b) == rear);
+    host.request_package(b, 1);
+    CHECK(host.take_package(a) == front && host.take_package(b) == rear);
 }
 
 TEST(net_garage_car_spec_disc) {
@@ -1576,8 +1581,9 @@ TEST(net_package_transfer) {
     CHECK(got && *got == blob);
     // The host kept it: the host itself can now be served without asking c1.
     c1.close();
-    host.request_package(hash, 1); // already offered -> no-op
-    CHECK(!host.download(hash));
+    host.request_package(hash, 1);
+    CHECK(has(drain(host), net::Event::Kind::PackageDone));
+    CHECK(host.take_package(hash) == blob);
     // A forged package (the bytes do not hash to the advertised value).
     net::Session h2, a, b;
     if (!three(h2, a, b)) SKIP("no UDP sockets here");

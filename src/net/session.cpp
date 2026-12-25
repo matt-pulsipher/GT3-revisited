@@ -321,6 +321,7 @@ void Session::close() {
     links_.clear();
     car_info_.clear();
     car_extra_.clear();
+    my_car_extra_.clear(); // offers belong to the session that registered their packages
     flag_log_.clear();
     offers_.clear();
     downloads_.clear();
@@ -2134,9 +2135,26 @@ void Session::pump_transfers(Conn& c) {
 }
 
 void Session::request_package(const std::string& hash, u8 owner) {
-    if (offers_.count(hash)) return; // we have it
+    // A guest can accept an offer before the host does. The host may already have
+    // relayed it, or still be waiting for it on the guest's behalf.
+    if (const auto it = offers_.find(hash); it != offers_.end()) {
+        if (!host_ || owner == 0) return;
+        Incoming& cached = downloads_[hash];
+        if (cached.d.done) return;
+        cached.data = *it->second;
+        cached.d = {u32(cached.data.size()), u32(cached.data.size()), true, false};
+        Event e;
+        e.kind = Event::Kind::PackageDone;
+        e.text = hash;
+        push(std::move(e));
+        return;
+    }
     Incoming& in = downloads_[hash];
-    if (in.d.done || (in.asked && !in.d.failed)) return;
+    if (in.d.done) return;
+    if (in.asked && !in.d.failed) {
+        if (host_ && std::find(in.waiting.begin(), in.waiting.end(), 0) == in.waiting.end()) in.waiting.push_back(0);
+        return;
+    }
     in = Incoming{};
     in.asked = true;
     Writer w;

@@ -248,6 +248,12 @@ private:
     std::string roster_label() const override { return car_label(); }
     u8 roster_paint() const override { return u8(paint_); }
     void session_opened(bool host) override {
+        // Session::close forgets offers and pending transfers, even when the lobby screen stays open.
+        wheel_cache_.clear();
+        own_packages_.clear();
+        prompts_.clear();
+        asked_.clear();
+        downloading_.clear();
         if (host) push_settings();
         announce_car();
     }

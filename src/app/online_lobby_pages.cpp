@@ -200,7 +200,7 @@ void OnlineLobby::render_download_question(Ui& ui, const DownloadQuestion& q) {
     const std::string action = livery ? "Save " : "Install ";
     const std::string item = livery ? "'s livery?" : q.pair ? "'s wheel mods?" : wheels ? "'s wheel mod?" : "'s car mod?";
     const char* fallback = livery ? "If you skip, you'll see the base paint color."
-                         : wheels ? "Skip to keep the wheels available here."
+                         : wheels ? "Skip to use local wheels."
                                   : "If you skip, you'll see the stock car.";
     const std::string amount = "  (" + std::string(size) + ")";
     // Keep the item type and size visible even with a long player or mod name.
