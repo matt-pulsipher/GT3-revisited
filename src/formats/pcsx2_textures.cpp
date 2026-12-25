@@ -396,7 +396,7 @@ std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& s
     if (alpha == 3) return native();
     const double sx = double(raw->width) / region.width, sy = double(raw->height) / region.height;
     const auto w = std::max(1l, std::lround(width * sx)), h = std::max(1l, std::lround(height * sy));
-    if (w > Pack::kMaxSide || h > Pack::kMaxSide) return native();
+    if (!Pack::fits_replacement(w, h)) return native();
     auto out = std::make_shared<Image>();
     out->width = u32(w), out->height = u32(h);
     const u32 ox = u32(std::lround(region.x * sx)), oy = u32(std::lround(region.y * sy));
@@ -604,7 +604,7 @@ Pcsx2Import import_pcsx2_pack(const std::string& pack, const Pcsx2Index& index, 
             }
             std::optional<Bytes> r = read_host_file(path);
             if (!r) throw FormatError("cannot read it");
-            pic = decode_png(*r, Pack::kMaxSide);
+            pic = decode_png(*r, Pack::kMaxReplacementSide, Pack::kMaxReplacementPixels);
         } catch (const std::exception& e) {
             out.failed.push_back(name + " (" + e.what() + ")");
             continue;
@@ -625,7 +625,7 @@ Pcsx2Import import_pcsx2_pack(const std::string& pack, const Pcsx2Index& index, 
             const scene::Texture& t = w->second;
             const double sx = double(pic.width) / m->part.width, sy = double(pic.height) / m->part.height;
             const u32 cw = u32(std::max(1.0, std::round(t.width * sx))), ch = u32(std::max(1.0, std::round(t.height * sy)));
-            if (cw > Pack::kMaxSide || ch > Pack::kMaxSide) {
+            if (!Pack::fits_replacement(cw, ch)) {
                 out.failed.push_back(name + " (too large for the whole texture)");
                 continue;
             }

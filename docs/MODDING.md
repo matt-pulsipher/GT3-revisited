@@ -133,9 +133,10 @@ For textures, a texture pack (below) is easier: plain PNG pictures at any size, 
 A mod's `textures/` folder holds PNG pictures that replace the game's textures as the game
 loads them: car bodies and wheels, courses, prize models, menus, the race HUD and course map,
 the game's fonts and the race effects (sparks, tyre smoke, the sun's glare, wet-road streaks,
-course billboards). A picture can be any size up to 4096 x 4096: draw it at 2x or 4x the
-original for sharper textures. A texture keeps its place and size on screen; only its pixels
-change.
+course billboards). Each replacement can be up to 8192 pixels on either side and contain up to
+16,777,216 pixels in total. Both 8192 × 2048 and 4096 × 4096 fit. For a PCSX2 replacement of
+part of a texture, these limits also apply to the whole texture at the replacement's scale.
+A texture keeps its place and size on screen.
 
 **Quick start.**
 

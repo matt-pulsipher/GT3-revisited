@@ -46,8 +46,16 @@ struct Image {
 // Replacement pictures by key.
 class Pack {
 public:
-    // Largest picture side that loads (bigger ones are skipped with a warning).
+    // UI scaling, liveries and imported models keep their square limit.
     static constexpr u32 kMaxSide = 4096;
+    // Replacement pictures can be panoramic. The full texture, including any area
+    // outside a PCSX2 region, still fits in 64 MiB of RGBA8.
+    static constexpr u32 kMaxReplacementSide = 8192;
+    static constexpr u64 kMaxReplacementPixels = 4096ull * 4096;
+    static constexpr bool fits_replacement(u64 width, u64 height) {
+        return width && height && width <= kMaxReplacementSide && height <= kMaxReplacementSide &&
+               width * height <= kMaxReplacementPixels;
+    }
 
     // `path` replaces `key` unless an earlier file already does; true when added. `source`
     // names where it came from (a mod's id).
@@ -74,7 +82,7 @@ private:
     };
     std::unordered_map<u64, File> files_;
     std::unordered_map<std::string, File> pcsx2_files_;
-    std::shared_ptr<const Image> load(const File& file, bool pcsx2 = false) const;
+    std::shared_ptr<const Image> load(const File& file) const;
     // Decoded pictures, most recently used first, up to kCacheBytes (one always stays).
     static constexpr u64 kCacheBytes = 128ull << 20;
     struct Cached {
