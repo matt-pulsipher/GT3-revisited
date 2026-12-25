@@ -1069,3 +1069,65 @@ time_limit = 30
     g.owned.set(66);
     CHECK(gt.check_entry("Xmy_events_timed_0002", g).ok());
 }
+
+// A title and description per language, and Gran Turismo 4 Revisited's difficulty label: read, kept when the creator
+// writes the file, and chosen for a language with the English and default fallbacks.
+TEST(mod_event_parse_localized_level) {
+    std::string err;
+    std::vector<std::string> warns;
+    auto d = data::parse_mod_event("[event]\ntitle = Edge\ntitle.es = Borde ; a comment\nTITLE.Gr = Rand\ntitle.US = \n"
+                                   "title.xx = Nope\ndescription = Plain\ndescription.BR = British\nlevel = Hard\n"
+                                   "[race1]\ncourse = rome\n",
+                                   "edge", &err, &warns);
+    CHECK(d.has_value());
+    if (!d) return;
+    CHECK(d->titles.size() == 2 && d->titles.at("ES") == "Borde" && d->titles.at("DE") == "Rand");
+    CHECK(d->descriptions.size() == 1 && d->descriptions.at("GB") == "British");
+    CHECK(d->level == "hard");
+    CHECK(warns.size() == 1 && warns[0].find("unknown language 'xx'") != std::string::npos);
+    // Either game's code finds its language; English falls back to the other English, then the default.
+    CHECK(data::mod_event_title(*d, "SP") == "Borde" && data::mod_event_title(*d, "es") == "Borde");
+    CHECK(data::mod_event_title(*d, "GR") == "Rand" && data::mod_event_title(*d, "DE") == "Rand");
+    CHECK(data::mod_event_title(*d, "FR") == "Edge" && data::mod_event_title(*d, "") == "Edge" && data::mod_event_title(*d, "US") == "Edge");
+    CHECK(data::mod_event_description(*d, "US") == "British" && data::mod_event_description(*d, "BR") == "British");
+    CHECK(data::mod_event_description(*d, "JP") == "Plain");
+    auto again = data::parse_mod_event(data::format_mod_event(*d), "edge", &err, &warns);
+    CHECK(again && again->titles == d->titles && again->descriptions == d->descriptions && again->level == "hard");
+    // An unknown level is left out with a warning; a file without the keys writes none of them.
+    warns.clear();
+    auto bad = data::parse_mod_event("[event]\ntitle = x\nlevel = extreme\n[race1]\ncourse = rome\n", "x", &err, &warns);
+    CHECK(bad && bad->level.empty() && warns.size() == 1 && warns[0].find("unknown level 'extreme'") != std::string::npos);
+    if (bad) {
+        const std::string text = data::format_mod_event(*bad);
+        CHECK(text.find("level") == std::string::npos && text.find("title.") == std::string::npos && text.find("description") == std::string::npos);
+    }
+    CHECK(data::mod_event_language("br") == "GB" && data::mod_event_language("SP") == "ES" && data::mod_event_language("EN").empty());
+}
+
+// Two files of one mod with the same codes ("dup_a" and "dup-a"): the first keeps them, the second is refused. A
+// localized title shows on the league page in the menus' language.
+TEST(mod_event_disc_duplicate_localized) {
+    Disc* disc = test_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    const char* kOne = "[event]\ntitle = First\ntitle.US = First (US)\ntitle.SP = Primero\nlevel = easy\n[field]\nopponents = vitz_euro_00\n[race1]\ncourse = trialmt\nlaps = 1\n";
+    const char* kTwo = "[event]\ntitle = Second\n[field]\nopponents = vitz_euro_00\n[race1]\ncourse = midfield\nlaps = 1\n";
+    EventWorld w = event_world(*disc, {{"dup_a", kOne}, {"dup-a", kTwo}});
+    CHECK(w.error.empty());
+    const data::ModEvent* ev = w.data->db.mod_event("Xmy_events_dup_a_0001");
+    CHECK(ev && ev->def.title == "First" && ev->def.file.find("dup_a.ini") != std::string::npos && ev->def.level == "easy");
+    CHECK(std::any_of(w.data->db.mod_car_errors().begin(), w.data->db.mod_car_errors().end(), [](const std::string& e) {
+        return e.find("dup-a.ini") != std::string::npos && e.find("Xmy_events_dup_a") != std::string::npos;
+    }));
+    CHECK(std::any_of(w.data->db.mod_car_warnings().begin(), w.data->db.mod_car_warnings().end(),
+                      [](const std::string& e) { return e.find("dup_a.ini") != std::string::npos && e.find("level") != std::string::npos; }));
+    menu::flow::MenuSet set(w.read, "gt_mode", "US");
+    const menu::flow::MenuSet::PageRef cu = set.page("r/custom/custom");
+    CHECK(cu);
+    bool us = false, plain = false;
+    if (cu)
+        for (const menu::Layer& l : cu.layout().layers)
+            for (const std::vector<menu::Element>* v : {&l.elements, &l.widgets})
+                for (const menu::Element& e : *v)
+                    if (e.text) us |= e.text->text == "First (US)", plain |= e.text->text == "First";
+    CHECK(us && !plain);
+}

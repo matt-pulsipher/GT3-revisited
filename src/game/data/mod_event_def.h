@@ -7,6 +7,7 @@
 // a championship scores past GT3's own table).
 
 #include <array>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -104,6 +105,12 @@ struct ModEventDef {
 
     // [event]
     std::string title, description;
+    // The title and description in a language of the menus (title.<code>, description.<code>), by mod_event_language's
+    // code ("GB", "ES"); `title` and `description` serve the other languages (mod_event_title).
+    std::map<std::string, std::string> titles, descriptions;
+    // The difficulty label Gran Turismo 4 Revisited gives its rally tickets: "easy", "normal", "hard" or "" (none). This
+    // game shows none and keeps it in the file.
+    std::string level;
     std::string picture; // host path of the event's picture (PNG, 640x448 shown), "" = none
     std::string icon;    // host path of its strip icon on the league page (PNG, 51x27 shown), "" = the picture
     // The league page it is listed on, as the disc's race map links it ("r/beginner/beginner");

@@ -39,7 +39,8 @@ std::string league_title(const std::string& page);
 
 // The titles of mod events' series (data::ModEventDef::title, keyed by their pages as
 // game_menu_titles keys the disc's) added to `titles`.
-void add_mod_event_titles(std::map<std::string, std::string>& titles, const game::Catalog& cat, const data::CarDatabase& db);
+void add_mod_event_titles(std::map<std::string, std::string>& titles, const game::Catalog& cat, const data::CarDatabase& db,
+                          const std::string& language = {});
 
 // The catalog's series in the order of their league pages (gt_mode.mbl), then any the pages do
 // not name.

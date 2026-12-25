@@ -634,7 +634,7 @@ private:
     // The disc's variants of each car, named after a race that fields them (the menus' titles).
     void index_versions(App& app) {
         std::map<std::string, std::string> titles = game_menu_titles(*app.vfs(), app.language());
-        add_mod_event_titles(titles, data_->catalog, db_);
+        add_mod_event_titles(titles, data_->catalog, db_, app.language());
         std::map<std::string, std::string> where; // variant -> a series title
         for (const game::RaceSeries& sr : data_->catalog.series) {
             auto t = titles.find(sr.page);

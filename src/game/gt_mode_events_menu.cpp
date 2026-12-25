@@ -16,6 +16,7 @@
 // picture, and the strip icon (the picture when the event has none); without a picture the
 // event's title is drawn in the menu font.
 
+#include "game/data/mod_events.h"
 #include "game/gt_mode_mods.h"
 
 #include "base/log.h"
@@ -59,6 +60,13 @@ struct EventPlan {
     std::string map;         // the race map page
     std::string map_from;    // the map item the Custom Events item copies
 };
+
+// The language of a layout's menus, from its file (menu/<code>/gt_mode<N>.pmb): "US", "BR", ...; "" for another path.
+std::string scene_language(const MenuScene& scene) {
+    const std::string& p = scene.path();
+    const size_t end = p.rfind("menu/", 0) == 0 ? p.find('/', 5) : std::string::npos;
+    return end == std::string::npos ? std::string() : p.substr(5, end - 5);
+}
 
 EventPlan& event_plan() {
     static EventPlan p;
@@ -296,6 +304,7 @@ void header_text(Page& pg, const std::string& text) {
 }
 
 void patch_series_pages(MenuScene& scene, const EventAdd& a, const MblFile& mbl) {
+    const std::string title = data::mod_event_title(a.ev->def, scene_language(scene));
     const data::ModEvent& ev = *a.ev;
     int image = -2;
     // The series page.
@@ -318,7 +327,7 @@ void patch_series_pages(MenuScene& scene, const EventAdd& a, const MblFile& mbl)
             for (Layer& l : pg.layers)
                 if (l.name == "defaultLayer") {
                     shown = picture_backdrop(scene, l.elements, ev, image);
-                    if (!shown && !l.elements.empty()) l.elements.push_back(title_text(l.elements.front(), ev.def.title, 300));
+                    if (!shown && !l.elements.empty()) l.elements.push_back(title_text(l.elements.front(), title, 300));
                 }
             if (!a.own_league_header) header_text(pg, a.league == kCustomLeague ? kCustomTitle : "");
             scene.mutable_file().pages.push_back(std::move(pg));
@@ -331,7 +340,7 @@ void patch_series_pages(MenuScene& scene, const EventAdd& a, const MblFile& mbl)
             for (Layer& l : pg.layers)
                 if (l.name == "defaultLayer") {
                     bool shown = picture_backdrop(scene, l.elements, ev, image);
-                    if (!shown && !l.elements.empty()) l.elements.push_back(title_text(l.elements.front(), ev.def.title, 300));
+                    if (!shown && !l.elements.empty()) l.elements.push_back(title_text(l.elements.front(), title, 300));
                 }
             if (!a.own_league_header) header_text(pg, a.league == kCustomLeague ? kCustomTitle : "");
             scene.mutable_file().pages.push_back(std::move(pg));
@@ -343,6 +352,9 @@ void patch_series_pages(MenuScene& scene, const EventAdd& a, const MblFile& mbl)
 // (m_ layer) and the title and result marks (s_ layer), copied from the page's first series.
 void add_league_item(MenuScene& scene, Page& pg, const Page& from, const MblPage& from_flow, const EventAdd& a) {
     const data::ModEvent& ev = *a.ev;
+    const std::string lang = scene_language(scene);
+    const std::string& title = data::mod_event_title(ev.def, lang);
+    const std::string& description = data::mod_event_description(ev.def, lang);
     if (find_item(pg, ev.item())) return;
     const MblItem& first = from_flow.items.front();
     const Element* item = find_item(from, first.name);
@@ -373,8 +385,8 @@ void add_league_item(MenuScene& scene, Page& pg, const Page& from, const MblPage
         each_backdrop(l.elements, put);
         each_backdrop(l.widgets, put);
         const Element& ref = !l.widgets.empty() ? l.widgets.front() : !l.elements.empty() ? l.elements.front() : Element{};
-        if (flyer && image < 0) l.elements.push_back(title_text(ref, ev.def.title, 300));
-        if (!ev.def.description.empty()) l.elements.push_back(description_text(ref, ev.def.description, 150));
+        if (flyer && image < 0) l.elements.push_back(title_text(ref, title, 300));
+        if (!description.empty()) l.elements.push_back(description_text(ref, description, 150));
         pg.layers.push_back(std::move(l));
     }
     if (s) {
@@ -384,10 +396,10 @@ void add_league_item(MenuScene& scene, Page& pg, const Page& from, const MblPage
         for (Element& w : l.widgets) {
             if (w.widget_class && *w.widget_class == "event_status") w.name = "event_status" + tag;
             else if (w.widget_class && *w.widget_class == "need_license") w.name = "need_license" + tag;
-            else if (w.text) set_text(w, ev.def.title);
+            else if (w.text) set_text(w, title);
         }
         for (Element& e : l.elements)
-            if (e.text) set_text(e, ev.def.title);
+            if (e.text) set_text(e, title);
         pg.layers.push_back(std::move(l));
     }
 }

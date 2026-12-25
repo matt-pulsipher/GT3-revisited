@@ -1437,6 +1437,8 @@ or the game's completion.
 [event]
 title = Hot Hatch Cup
 description = Three rounds for front-wheel-drive hatchbacks.
+title.SP = Copa Hot Hatch                ; optional: the title in one language of the menus (see below)
+description.SP = Tres carreras para compactos de traccion delantera.
 picture = pictures/hot_hatch_cup.png   ; relative to the mod folder; 640x448 shown
 icon = pictures/hot_hatch_cup_icon.png ; the strip button, 51x27 shown (default: the picture)
 league = r/beginner/beginner           ; the league page on the race map (see below)
@@ -1490,6 +1492,20 @@ skill = hard
 opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
 ```
 
+- `title.<code>` and `description.<code>` are the title and description in one
+  language of the menus: `JP`, `US`, `GB` (or `BR`), `FR`, `DE` (or `GR`), `IT`,
+  `ES` (or `SP`), `PT`, `KR`, `CN` or `TW`, in any case. The menus show their
+  language's; British and US English stand in for each other; every other
+  language shows `title` and `description`. An unknown code is left out, with a
+  warning on the Mods screen. Gran Turismo 4 Revisited reads the same keys, and
+  its `level` (`easy`, `normal`, `hard`: its rally tickets' difficulty label);
+  this game shows no level and keeps the key in the file. The Event creator
+  edits `title` and `description` and keeps the other keys when it saves.
+- An event's race codes come from its mod's and file's names (`X<mod>_<file>`,
+  letters and digits kept, the rest `_`), and its results in the save go by
+  them: renaming the file starts the event afresh. Two files whose codes come
+  out the same (`cup-1.ini` and `cup_1.ini` in one mod) are not both loaded: the
+  first keeps its codes, and the Mods screen gives the other's reason.
 - Up to 10 races, `[race1]` to `[race10]`, and up to 31 opponents per race (32
   cars with yours; a pool holds up to 32 cars). The original's races have 6 cars;
   a bigger field lines up behind the course's own grid, two by two along its

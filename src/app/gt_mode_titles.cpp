@@ -1,6 +1,7 @@
 #include "app/gt_mode_titles.h"
 
 #include "game/data/car_database.h"
+#include "game/data/mod_events.h"
 
 #include "base/log.h"
 #include "formats/menu/mbl.h"
@@ -96,10 +97,11 @@ std::string league_title(const std::string& page) {
     return t;
 }
 
-void add_mod_event_titles(std::map<std::string, std::string>& titles, const game::Catalog& cat, const data::CarDatabase& db) {
+void add_mod_event_titles(std::map<std::string, std::string>& titles, const game::Catalog& cat, const data::CarDatabase& db,
+                          const std::string& language) {
     for (const game::RaceSeries& s : cat.series)
         if (!s.races.empty())
-            if (const data::ModEvent* m = db.mod_event(s.races.front())) titles[s.page] = ascii(m->def.title);
+            if (const data::ModEvent* m = db.mod_event(s.races.front())) titles[s.page] = ascii(data::mod_event_title(m->def, language));
 }
 
 std::string license_test_label(const std::string& code) {

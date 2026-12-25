@@ -14,6 +14,7 @@
 #include "base/config.h"
 #include "game/data/car_database.h"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -29,6 +30,20 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
 // (the creator passes them relative to the mod folder).
 std::string format_mod_event(const ModEventDef& def);
 
+// The language of a file's title.<code> or description.<code> key, as either game's menus name it (any case): "JP",
+// "US", "GB" (GT3's "BR"), "FR", "DE" ("GR"), "IT", "ES" ("SP"), "PT", "KR", "CN" or "TW". "" for any other code.
+std::string mod_event_language(std::string_view code);
+// The text for the menus of `language` (either game's code): its own of `localized`, else the other English's (US for GB,
+// GB for US), else `fallback`.
+const std::string& mod_event_text(const std::map<std::string, std::string>& localized, const std::string& fallback,
+                                  std::string_view language);
+inline const std::string& mod_event_title(const ModEventDef& d, std::string_view language) {
+    return mod_event_text(d.titles, d.title, language);
+}
+inline const std::string& mod_event_description(const ModEventDef& d, std::string_view language) {
+    return mod_event_text(d.descriptions, d.description, language);
+}
+
 // The race codes' stem for an event of a mod ("X" + the mod and file names).
 std::string mod_event_series(const std::string& mod, const std::string& id);
 
@@ -37,7 +52,8 @@ std::string mod_event_series(const std::string& mod, const std::string& id);
 // run on this disc (a course or every opponent missing). What it leaves out or changes goes to *warnings.
 bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, std::vector<std::string>* warnings = nullptr);
 
-// Loads definition files, in order (a later file with the same codes replaces an earlier one).
+// Loads definition files, in order (a file loaded again replaces its event; another file whose codes are an event's
+// already is refused, the first keeping them).
 // CarDatabase::load does this for every enabled mod after the mod cars, from the VFS's mod list
 // (Vfs::kModCarsList). Errors are logged and kept in db.mod_car_errors(), warnings in db.mod_car_warnings(), each
 // "<file>: <text>".
