@@ -2,6 +2,13 @@
 
 #include "base/file.h"
 
+#if defined(SDL_PLATFORM_ANDROID)
+#include "base/log.h"
+#include "platform/android_activity.h"
+
+#include <optional>
+#endif
+
 #include <SDL3/SDL.h>
 
 #if defined(_WIN32)
@@ -18,6 +25,39 @@
 #include <mutex>
 
 namespace gt3r::platform {
+
+#if defined(SDL_PLATFORM_ANDROID)
+void AndroidDiscPicker::start(std::string& error) {
+    if (pending_) return;
+    LOG_INFO("Opening the Android disc picker");
+    pending_ = with_activity_method("pickDisc", "()Z", [](JNIEnv* env, jobject act, jmethodID m) {
+        return bool(env->CallBooleanMethod(act, m));
+    });
+    if (!pending_) {
+        error = "Cannot open the Android file picker.";
+        LOG_WARN("%s", error.c_str());
+    }
+}
+
+void AndroidDiscPicker::take(std::string& path, std::string& error) {
+    auto answer = with_activity_method("takeDiscPick", "()Ljava/lang/String;", [](JNIEnv* env, jobject act, jmethodID m) -> std::optional<std::string> {
+        auto result = static_cast<jstring>(env->CallObjectMethod(act, m));
+        if (!result) return std::nullopt;
+        return take_java_string(env, result);
+    });
+    if (!answer) return;
+    pending_ = false;
+    if (answer->empty()) LOG_INFO("Disc picker canceled");
+    else if (answer->starts_with("content://")) {
+        LOG_INFO("Disc picker returned an image, opening it");
+        path = std::move(*answer);
+    } else {
+        error = *answer == "unavailable" ? "Cannot open the Android file picker. Check that Files is enabled."
+                                         : "The file picker did not return a file. Choose the image again in Files.";
+        LOG_WARN("%s", error.c_str());
+    }
+}
+#endif
 
 namespace {
 

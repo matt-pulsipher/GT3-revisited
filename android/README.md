@@ -71,6 +71,13 @@ and the system file picker. On real devices: menus and races on a Galaxy A15
 5G (the low-end baseline) and other Android devices. Status and testing tips:
 [docs/dev/PLATFORMS.md](../docs/dev/PLATFORMS.md).
 
+To test the disc picker, cancel once, then pick an image and check that it opens again on
+the next launch. To test process recovery, leave Files in front, run
+`adb shell am kill org.gt3revisited.gt3r` and check that
+`adb shell pidof org.gt3revisited.gt3r` returns nothing. Choose an image in Files.
+The new process should log `Disc picker returned an image` once. A text file named
+`Test.iso` should show a disc error and let you choose again.
+
 ## Meta Quest (VR)
 
 The same game as an immersive VR app for Meta Quest headsets: menus on a virtual

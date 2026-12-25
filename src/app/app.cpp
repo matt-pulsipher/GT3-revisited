@@ -87,10 +87,12 @@ void set_window_icon(SDL_Window* window) {
 #endif
 }
 
+#if !defined(SDL_PLATFORM_ANDROID)
 const SDL_DialogFileFilter kDiscFilters[] = {
     {"PS2 disc images", "iso;chd"},
     {"All files", "*"},
 };
+#endif
 
 // Saved disc paths must survive launches from a different working directory
 // (e.g. the app icon), so a relative path is made absolute. URIs such as
@@ -433,6 +435,10 @@ bool App::init(int argc, char** argv) {
         else if (a == "--hub") hub = true;
         else if (!a.empty() && a[0] != '-') disc_path = a;
     }
+#if defined(SDL_PLATFORM_ANDROID)
+    // Files may have returned to a fresh process. Its answer takes priority over the remembered disc.
+    if (disc_path.empty() && !device_test) disc_picker_.take(disc_path, last_error_);
+#endif
     if (!disc_path.empty()) last_error_ = open_disc(disc_path);
     else open_saved_disc(config_.get("game", "disc").value_or(""));
     // The game's own file browser, where the system's file window cannot be used (platform/file_window.h): first in a headset,
@@ -1069,6 +1075,11 @@ void App::show_open_dialog() {
         LOG_INFO("Windowless run: no file dialog");
         return;
     }
+#if defined(SDL_PLATFORM_ANDROID)
+    failed_disc_path_.clear();
+    last_error_.clear();
+    disc_picker_.start(last_error_);
+#else
     // iOS: SDL has no file dialog there; the system's document picker opens the image in place.
     if (platform::show_document_picker(window_, kDiscFilters, SDL_arraysize(kDiscFilters), [this](std::string path) {
             if (!path.empty()) set_dialog_result(std::move(path));
@@ -1082,6 +1093,7 @@ void App::show_open_dialog() {
     platform::show_file_window(window_, request, kDiscFilters, int(SDL_arraysize(kDiscFilters)), [this](std::string path, std::string) {
         if (!path.empty()) set_dialog_result(std::move(path));
     });
+#endif
 }
 
 void App::set_dialog_result(std::string path) {
@@ -1175,6 +1187,9 @@ SDL_AppResult App::iterate() {
     SDL_LockMutex(dialog_mutex_);
     chosen.swap(dialog_result_);
     SDL_UnlockMutex(dialog_mutex_);
+#if defined(SDL_PLATFORM_ANDROID)
+    if (disc_picker_.pending()) disc_picker_.take(chosen, last_error_);
+#endif
     if (!chosen.empty()) {
         const bool switching = disc_ != nullptr; // from the library: straight to the title menu
         last_error_ = open_disc(chosen);

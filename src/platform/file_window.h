@@ -13,6 +13,20 @@
 
 namespace gt3r::platform {
 
+#if defined(SDL_PLATFORM_ANDROID)
+// Files can outlive the process that launched it. Take the activity's answer once
+// at startup, then only while waiting for a selection on the game thread.
+class AndroidDiscPicker {
+public:
+    void start(std::string& error);
+    bool pending() const { return pending_; }
+    void take(std::string& path, std::string& error);
+
+private:
+    bool pending_ = false;
+};
+#endif
+
 struct FileWindowRequest {
     enum class Kind { OpenFile, OpenFolder, SaveFile } kind = Kind::OpenFile;
     std::vector<std::string> extensions; // a file's, lower case without the dot; empty: any file
