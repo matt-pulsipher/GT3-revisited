@@ -4,6 +4,7 @@
 
 #include "test_framework.h"
 
+#include "base/config.h"
 #include "base/file.h"
 #include "formats/clut_animation.h"
 #include "formats/model/car_model.h"
@@ -806,4 +807,63 @@ TEST(texture_pack_pcsx2_saved_listing) {
     m = mod(vfs, id);
     CHECK(m && m->pcsx2_pictures.size() == 2 && !m->pcsx2_from_listing);
     CHECK(texture_pack::read_pcsx2_listing(mod_root, folder));
+}
+
+TEST(texture_pack_mod_off_listed_when_turned_on) {
+    const auto root = test::temp_dir("tp-off-mods");
+    const auto mods = root / "mods";
+    const std::vector<u32> pixels(64, 0x80112233u);
+    write_png(mods / "own" / "textures" / "00000000000000aa.png", 8, 8, pixels);
+    write_png(mods / "own" / "replacements" / "3c4d-00000014.png", 8, 8, pixels);
+    write_png(root / "external" / "textures" / "SCUS-97328" / "replacements" / "1a2b-00000014.png", 8, 8, pixels);
+    std::string error;
+    const std::string id = texture_pack::register_pcsx2_pack(mods.string(), (root / "external").string(), "SCUS-97328", error);
+    CHECK(!id.empty());
+    if (id.empty()) return;
+    auto mod = [&](const Vfs& v, const std::string& which) -> const ModInfo* {
+        for (const ModInfo& m : v.mods())
+            if (m.id == which) return &m;
+        return nullptr;
+    };
+    IniDocument config;
+    config.set("mods", "own", "off");
+    config.set("mods", id, "off");
+
+    // Off at the start: neither is listed, and the registered pack keeps no listing yet.
+    Vfs vfs(nullptr);
+    vfs.scan_mods(mods.string(), &config);
+    CHECK(!vfs.textures());
+    CHECK(mod(vfs, "own") && !mod(vfs, "own")->textures_listed && mod(vfs, "own")->texture_count() == 0);
+    CHECK(mod(vfs, id) && !mod(vfs, id)->textures_listed && !mod(vfs, id)->pcsx2_from_listing);
+    CHECK(!host_path_exists((mods / id / texture_pack::kPcsx2ListingFile).string()));
+
+    // Turned on: its textures are in the pack at once.
+    vfs.set_mod_enabled("own", true);
+    CHECK(mod(vfs, "own") && mod(vfs, "own")->textures_listed && mod(vfs, "own")->texture_count() == 2);
+    CHECK(vfs.textures() && vfs.textures()->size() == 2 && vfs.textures()->has_pcsx2());
+    vfs.set_mod_enabled(id, true);
+    CHECK(mod(vfs, id) && mod(vfs, id)->texture_count() == 1 && !mod(vfs, id)->pcsx2_from_listing);
+    CHECK(texture_pack::read_pcsx2_listing((mods / id).string(), mod(vfs, id)->pcsx2_folder));
+
+    // Off again, then on after a new start: from the listing it keeps, listed again in the background.
+    config.set("mods", id, "off");
+    vfs.scan_mods(mods.string(), &config);
+    CHECK(mod(vfs, id) && !mod(vfs, id)->textures_listed);
+    Pcsx2Relister relister;
+    relister.start(vfs);
+    CHECK(!relister.running()); // (nothing to list while it is off)
+    vfs.set_mod_enabled(id, true);
+    CHECK(mod(vfs, id) && mod(vfs, id)->texture_count() == 1 && mod(vfs, id)->pcsx2_from_listing);
+    relister.start(vfs);
+    relister.wait();
+    CHECK(!relister.finish(vfs)); // (unchanged)
+    CHECK(mod(vfs, id) && !mod(vfs, id)->pcsx2_from_listing);
+
+    // The mods page counts the ones that are off.
+    config.set("mods", "own", "off");
+    vfs.scan_mods(mods.string(), &config);
+    CHECK(mod(vfs, "own") && mod(vfs, "own")->texture_count() == 0);
+    vfs.list_textures();
+    CHECK(mod(vfs, "own") && mod(vfs, "own")->texture_count() == 2 && mod(vfs, "own")->textures_listed);
+    CHECK(mod(vfs, id) && mod(vfs, id)->texture_count() == 1);
 }

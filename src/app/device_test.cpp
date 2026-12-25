@@ -2,6 +2,7 @@
 // may lower and how they change live, the copy of the game that runs it, and the Automatic settings its result sets.
 
 #include "app/app.h"
+#include "app/device_test_plan.h"
 #include "app/screen_registry.h"
 
 #include "base/app_identity.h"
@@ -25,24 +26,8 @@ namespace dt = render::device_test;
 // chase view (the section after its lead-in is the heaviest part of the race's first 50 s, its load even within 5%); no HUD or music, and nothing heard (the copy has no sound device).
 constexpr const char* kScene = "event=ANST0001,course=route5,auto=1,warp=9,cam=1,section=1,hud=0,music=0,ghost=0";
 
-std::string result_path(const std::string& data_dir) { return data_dir + "device_test.ini"; }
-
-// GT3's settings, best first, and the order they come down in: anti-aliasing costs the GPU most for the least
-// difference, then car detail (the game's own LODs: CPU and GPU), then no anti-aliasing, then the cars' reflection map.
-// `ray_tracing`: the device runs the optional passes (Vulkan, Metal): the best mix has the default lighting and no ray
-// tracing, and when it holds 60 frames a second, Full lighting with each ray tracing tier is tried, the highest first.
-dt::Plan gt3_plan(float scale, bool ray_tracing) {
-    dt::Plan p;
-    p.best = {{"msaa", "4"}, {"car_detail", "full"}, {"car_reflections", "on"}};
-    p.levers = {{"msaa", "2", false}, {"car_detail", "high", true}, {"msaa", "1", false}, {"car_reflections", "off", true}};
-    if (ray_tracing) {
-        p.best.emplace_back("lighting_shading", "original");
-        p.best.emplace_back("ray_tracing", "off");
-        for (const char* tier : {"full", "standard", "shadows"})
-            p.trials.push_back({std::string("ray tracing ") + tier, {{"lighting_shading", "full"}, {"ray_tracing", tier}}});
-    }
-    p.scale = scale;
-    return p;
+std::string result_path(const std::string& data_dir, dt::Mode mode) {
+    return data_dir + (mode == dt::Mode::Current ? "device_test_current.ini" : "device_test.ini");
 }
 
 } // namespace
@@ -55,6 +40,7 @@ bool App::device_test_args(const std::vector<std::string>& args) {
             device_test_at_ = std::sscanf(args[i + 1].c_str(), "%d,%d", &device_test_x_, &device_test_y_) == 2;
     }
     if (device_test_file_.empty()) return false;
+    if (std::find(args.begin(), args.end(), "--device-test-current") != args.end()) device_mode_ = dt::Mode::Current;
     // The scene, unless a run asks for another (GT3R_RACE in the environment, for measuring other courses).
     if (const char* env = SDL_getenv("GT3R_RACE"); !env || !*env)
         SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "GT3R_RACE", kScene, true);
@@ -77,13 +63,12 @@ void App::device_test_setup() {
         SDL_SyncWindow(window_);
     }
     SDL_SetWindowTitle(window_, "GT3 Revisited: performance benchmark");
-    gpu_->keep_msaa_pipelines(true);
+    if (device_mode_ == dt::Mode::Recommend) gpu_->keep_msaa_pipelines(true);
     // Ray tracing is tried where the passes run (Vulkan, Metal): the race's models keep their triangles for it, and the
     // passes' pipelines are built from the start (GT3R_DEVICE_TEST_RT=0 leaves it out).
     const char* rt = SDL_getenv("GT3R_DEVICE_TEST_RT");
-    device_test_rt_ = gpu_->cinema_supported() && !(rt && std::string_view(rt) == "0");
+    device_test_rt_ = device_mode_ == dt::Mode::Recommend && gpu_->cinema_supported() && !(rt && std::string_view(rt) == "0");
     if (device_test_rt_) gpu_->prepare_cinema();
-    render_scale_arg_ = true; // a fixed 3D scale: the test sets it
     for (const ScreenEntry& entry : screen_registry())
         if (std::string_view(entry.id) == "race") push(entry.factory());
 }
@@ -92,21 +77,22 @@ void App::device_test_ready(std::function<void()> rewind) {
     if (!device_testing() || device_runner_) return;
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(window_, &pw, &ph);
-    // The settings are measured where Automatic 3D resolution starts; the final passes run as a race does with it, dynamic
-    // resolution (where the game has it on) moving the scale from there.
-    const float start = platform::auto_render_scale(pw, ph, platform::is_mobile());
-    // (GT3R_DEVICE_TEST_DYNAMIC=0, checks: the final passes at the scale the settings were measured at.)
-    const char* dyn = SDL_getenv("GT3R_DEVICE_TEST_DYNAMIC");
-    device_test_dynamic_ = dynamic_resolution() && !(dyn && std::string_view(dyn) == "0");
-    const bool dynamic = device_test_dynamic_;
-    const float ceiling = dynamic ? std::max(start, platform::dynamic_ceiling(pw, ph)) : start;
+    const bool current = device_mode_ == dt::Mode::Current;
+    const bool dynamic = device_test_dynamic_ = dynamic_resolution();
+    // A comparison inherits the race's start, ceiling and floor (including an explicit resolution). The tuner starts
+    // independently of the previous run and the player's settings. Keep each pair of samples at the same scale.
+    const float start = current ? gpu_->render_scale() : platform::auto_render_scale(pw, ph, platform::is_mobile());
+    const float ceiling = !dynamic ? start : current ? dyn_.max_scale() : std::max(start, platform::dynamic_ceiling(pw, ph));
+    const float floor = current ? dyn_.min_scale() : render::DynamicScale::kMin;
     dt::Values unsafe;
     if (std::optional<IniDocument> doc = IniDocument::load(device_test_file_)) {
         const dt::FileState old = dt::read_file(*doc);
         if (old.device == device_text_) unsafe = old.unsafe;
     }
     gpu_->set_render_ceiling(ceiling); // targets sized once for every scale
-    dt::Plan plan = gt3_plan(start, device_test_rt_);
+    const int current_rt = current && gpu_->cinema_supported() ? rendering_passes().rt_mode() : 0;
+    dt::Plan plan = current ? current_plan(start, video_settings(), current_rt) : gt3_plan(start, device_test_rt_);
+    plan.run = {device_mode_, pw, ph, dynamic};
     // (an MSAA level the GPU does not offer is not tried: Mali's 2x is its 4x)
     std::vector<std::string> levels;
     for (int l : gpu_->msaa_levels()) levels.push_back(std::to_string(l));
@@ -117,31 +103,34 @@ void App::device_test_ready(std::function<void()> rewind) {
     dt::Search search(std::move(plan), unsafe);
     device_runner_ = std::make_unique<dt::Runner>(
         std::move(search), device_test_file_, device_text_, app_identity().version, unsafe,
-        [this, start, dynamic, ceiling](const dt::Values& values, bool as_game, bool low_floor) {
+        [this, current, dynamic, ceiling, floor](const dt::Values& values, float scale, bool as_game, bool low_floor) {
+            gpu_->set_render_scale(scale);
+            if (as_game && dynamic) dyn_.reset(ceiling, 0, scale, low_floor ? platform::kMinRenderScale : floor);
+            if (current) return; // the values describe the race as it loaded
             for (const auto& [k, v] : values) {
                 if (k == "msaa") gpu_->set_msaa(std::atoi(v.c_str()));
                 else config_.set("video", k, v); // (never saved in the test's copy)
             }
-            gpu_->set_render_scale(start);
-            if (as_game && dynamic) dyn_.reset(ceiling, 0, start, low_floor ? platform::kMinRenderScale : render::DynamicScale::kMin);
             if (!screens_.empty()) screens_.back()->video_settings_changed(*this);
         });
     device_runner_->set_rewind(std::move(rewind));
     if (dynamic) device_runner_->set_dynamic_scale([this] { return gpu_->render_scale(); });
-    // A ray tracing trial's frames: those the passes traced (their trees built).
-    device_rt_seen_ = gpu_->ray_traced_frames();
-    device_runner_->set_drawn([this] {
-        const u64 n = gpu_->ray_traced_frames();
-        const bool traced = n != device_rt_seen_;
-        device_rt_seen_ = n;
-        return traced;
-    });
+    // Count a ray tracing trial or a measurement with ray tracing only once the scene is tracing.
+    if (device_test_rt_ || current_rt) {
+        device_rt_seen_ = gpu_->ray_traced_frames();
+        device_runner_->set_drawn([this] {
+            const u64 n = gpu_->ray_traced_frames();
+            const bool traced = n != device_rt_seen_;
+            device_rt_seen_ = n;
+            return traced;
+        });
+    }
     // The frames overlap as in the game; their GPU times come from fences (GpuContext::time_frames; not OpenGL ES).
     // GT3R_DEVICE_TEST_WAIT=1 (checks): each frame waited for instead, as OpenGL ES does.
     const char* wait = SDL_getenv("GT3R_DEVICE_TEST_WAIT");
     gpu_->time_frames(!(wait && std::string_view(wait) == "1"));
-    LOG_INFO("Device test: scene ready (%dx%d pixels); 3D at %d%%, dynamic resolution %s", pw, ph,
-             int(std::lround(start * 100)), dynamic ? "on" : "off");
+    LOG_INFO("Device test: scene ready (%dx%d pixels); 3D at %d%%, dynamic resolution %s, %s", pw, ph,
+             int(std::lround(start * 100)), dynamic ? "on" : "off", current ? "current settings" : "finding recommendations");
 }
 
 void App::device_test_frame(double cpu_ms, double gpu_ms) {
@@ -171,7 +160,7 @@ bool SDLCALL App::on_device_test_event(void* app, SDL_Event* e) {
     return !platform::is_real_input(e->type);
 }
 
-void App::start_device_test() {
+void App::start_device_test(dt::Mode mode) {
     if (!disc_ || device_launcher_.state() == dt::Launcher::State::Running) return;
     // The copy is shown (over the game's window on a computer), unless the game itself has no window.
     std::vector<std::string> args{config_.get("game", "disc").value_or(""), windowless_ ? "--headless" : "--visible",
@@ -184,7 +173,8 @@ void App::start_device_test() {
         args.push_back("--device-test-at");
         args.push_back(std::to_string(x) + "," + std::to_string(y));
     }
-    device_launcher_.start(std::move(args), result_path(data_dir_));
+    device_mode_ = mode;
+    device_launcher_.start(std::move(args), result_path(data_dir_, mode), mode);
 }
 
 void App::poll_device_test() {
@@ -200,24 +190,25 @@ void App::poll_device_test() {
     }
     if (now != S::Done) return;
     load_device_result();
-    apply_device_result();
+    const bool current = device_mode_ == dt::Mode::Current;
+    if (!current && device_test_result()) apply_device_result();
     // The result in the game's log (the copy's own log, gt3r-device-test.log, has every sample).
-    if (const dt::FileState* f = device_test_result()) {
+    if (const dt::FileState* f = device_test_result(device_mode_)) {
         const dt::Result& r = *f->result;
         std::string values;
         for (const auto& [k, v] : r.values)
-            values += (values.empty() ? "" : ", ") + k + " " + v + (config_.get("video", k) ? " (set by hand: kept)" : "");
-        LOG_INFO("Performance benchmark: %s, %.1f s, %d samples, %d final passes%s; %.1f ms a frame at %d%% (%s-bound)%s; %s",
-                 device_text_.c_str(), f->seconds, r.samples, r.passes, r.varied ? " (the frame rate kept varying)" : "",
+            values += (values.empty() ? "" : ", ") + k + " " + v + (!current && set_by_hand(k) ? " (set by hand: kept)" : "");
+        LOG_INFO("Performance benchmark: %s, %s, %.1f s, %d samples, %d final passes%s; %.1f ms a frame at %d%% (%s-bound)%s; %s",
+                 current ? "current settings" : "recommendations", device_text_.c_str(), f->seconds, r.samples, r.passes,
+                 r.varied ? " (the frame rate kept varying)" : "",
                  r.frame_ms, int(std::lround(r.ran_scale * 100)), r.gpu_bound ? "GPU" : "CPU",
-                 r.misses_60 ? ", 60 fps not reached with every setting lowered that helps" : "", values.c_str());
+                 r.misses_60 ? ", 60 fps not reached" : "", values.c_str());
     }
 }
 
 App::DeviceTestStatus App::device_test_status() const {
     DeviceTestStatus s;
     using S = dt::Launcher::State;
-    const dt::FileState& f = device_launcher_.state() == S::Idle ? device_result_ : device_launcher_.file_state();
     switch (device_launcher_.state()) {
     case S::Running:
         s.running = true;
@@ -226,17 +217,14 @@ App::DeviceTestStatus App::device_test_status() const {
     case S::Stopped: s.stopped = true, s.text = "The benchmark was stopped."; break;
     case S::Done:
     case S::Idle:
-        if (f.status == dt::FileState::Status::Done && f.result && f.device == device_text_) {
-            s.done = true;
-            s.text = dt::tested_rate(*f.result);
-        }
+        s.done = device_test_result() || device_test_result(dt::Mode::Current);
         break;
     }
     return s;
 }
 
-const dt::FileState* App::device_test_result() const {
-    const dt::FileState& f = device_result_;
+const dt::FileState* App::device_test_result(dt::Mode mode) const {
+    const dt::FileState& f = mode == dt::Mode::Current ? device_current_ : device_result_;
     return f.status == dt::FileState::Status::Done && f.result && f.device == device_text_ ? &f : nullptr;
 }
 
@@ -248,22 +236,28 @@ std::string App::device_test_gpu() const {
 int App::device_test_hand_set() const {
     const dt::FileState* f = device_test_result();
     if (!f) return 0;
-    const bool old_detail = !config_.get("video", "car_detail") && config_.get("video", "full_car_detail");
-    return dt::hand_set_count(config_, *f->result) + (old_detail ? 1 : 0);
+    return device_override_count(config_, *f->result);
 }
 
 void App::use_device_result() {
     const dt::FileState* f = device_test_result();
-    if (!f) return;
-    LOG_INFO("Performance benchmark: its settings in place of %d set by hand", device_test_hand_set());
-    dt::clear_hand_set(config_, *f->result);
-    config_.remove("video", "full_car_detail"); // (car_detail's older key)
+    const int overrides = device_test_hand_set();
+    if (!f || !overrides || device_launcher_.state() == dt::Launcher::State::Running) return;
+    LOG_INFO("Performance benchmark: its settings in place of %d set by hand", overrides);
+    apply_recommendation(config_, *f->result);
+    scale_auto_ = true, render_scale_arg_ = false;
     apply_device_result();
 }
 
 void App::load_device_result() {
-    device_result_ = {};
-    if (std::optional<IniDocument> doc = IniDocument::load(result_path(data_dir_))) device_result_ = dt::read_file(*doc);
+    const auto load = [&](dt::Mode mode) {
+        const auto doc = IniDocument::load(result_path(data_dir_, mode));
+        dt::FileState f = doc ? dt::read_file(*doc) : dt::FileState{};
+        if (f.result && f.result->run.mode != mode) return dt::FileState{};
+        return f;
+    };
+    device_result_ = load(dt::Mode::Recommend);
+    device_current_ = load(dt::Mode::Current);
 }
 
 std::optional<std::string> App::device_value(const std::string& key) const {

@@ -619,11 +619,11 @@ void add_arcade_cars(App& app, const data::CarDatabase& db, const game::GtData& 
         for (const game::GtData::ArcadeCar& a : list->second) {
             game::OnlineCar oc = game::online_car_from_arcade(db, a.label, 0);
             const data::Car* c = oc.car.empty() ? nullptr : db.car(oc.car);
-            if (!c) continue; // mod cars and labels this region lacks
+            if (!c) continue; // labels this region lacks
             std::string model = db.model_of(*c);
             if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue;
-            cars.push_back(PickerCar{c->label, ascii(c->latin_name.empty() ? c->label : c->latin_name), model, -1, false, c->maker, 0,
-                                     {}, a.label, k, {}});
+            cars.push_back(PickerCar{c->label, ascii(c->latin_name.empty() ? c->label : c->latin_name), model, -1,
+                                     db.mod_car(c->label) != nullptr, c->maker, 0, {}, a.label, k, {}});
         }
     }
 }

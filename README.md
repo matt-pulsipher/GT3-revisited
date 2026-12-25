@@ -267,6 +267,7 @@ play needs a newer version ([Updates](#online)). A release package says how to s
 | In the folder | |
 |---|---|
 | `config.ini` | settings (below) |
+| `device_test.ini`, `device_test_current.ini` | the last completed recommendation and the last test of your own settings, respectively |
 | `saves/` | GT Mode saves (below), unless Settings chooses another save folder; a folder per region and per disc of its own ([COMPATIBILITY](docs/COMPATIBILITY.md#the-disc-library)) |
 | `replays/` | saved replays (`.gt3replay`), listed by the Replay Theater and Time trial; in the save folder too, by disc as `saves/` |
 | `mods/` | installed mods ([MODDING](docs/MODDING.md)) |
@@ -293,8 +294,25 @@ everything with a pad, keyboard, mouse or touch: Up/Down picks an option,
 Left/Right changes it, Cross toggles or opens, Triangle/Esc goes back, L1/R1
 or Tab switches page. Changes are saved immediately; all but the 3D renderer
 switch apply at once. The game's own Options menu (title menu) works as in
-the original. `config.ini` can also be edited by hand; keys marked *(file)*
-are only there:
+the original.
+
+**Settings → Display → Car reflections** lets you turn reflections of the
+passing scenery on or off. Automatic shows which one the game will use.
+**Car reflection method** controls how strongly the paint and glass reflect.
+
+On Android and desktop, open a disc and go to **Settings → Display → Performance benchmark**.
+
+- **Find recommended settings** runs a wet Route 5 race with dynamic resolution on.
+  It tries a lower resolution before giving up car reflections. Automatic settings
+  use the result right away. Your manual choices stay in place.
+- **Test current settings** runs the same race with your choices, including
+  resolution. You can compare the two runs side by side without changing anything.
+- **Apply recommended settings** replaces manual choices for the settings the
+  benchmark tested, sets 3D resolution to Auto and turns on dynamic resolution.
+  It stays gray until there is a recommendation to apply. Run **Find** again
+  after upgrading from an older benchmark that did not tune resolution.
+
+You can also edit `config.ini` by hand. Keys marked *(file)* appear only there.
 
 | Section / key | Values | |
 |---|---|---|
@@ -313,11 +331,12 @@ are only there:
 | `[video] msaa` | `auto` `1` `2` `4` `8` | 3D anti-aliasing (clamped to the GPU); default `auto`: the performance benchmark's choice, else 4, 2 on phones, tablets and the Quest (Android, iOS) |
 | `[video] anisotropy` | `1` `2` `4` `8` `16` | anisotropic texture filtering (`1` = off); default 4 |
 | `[video] texture_compression` | `on` / `off` | large textures (512 x 512 and up, without transparency: high-resolution mod cars, texture packs) take a quarter of the video memory, for a slight loss of quality; default `off`. Each GPU is tested before it is used, and stays uncompressed if it draws them wrong |
-| `[video] render_scale` | `auto`, `0.5`..`4.0` | 3D resolution vs. the screen; above `1.0` the 3D views render larger and are scaled down (supersampling), up to 16384 pixels a side |
-| `[video] dynamic_resolution` | `on` / `off` | lower the 3D resolution (to 50% at most) when the GPU can't keep up and raise it while it keeps up, up to `render_scale`; with `auto`, up to the screen's full resolution (at most 1440 lines), starting where the last race ended (kept in `dynamic_start`). Default on for phones and tablets |
+| `[video] render_scale` | `auto`, `0.5`..`4.0` | 3D resolution as a fraction of screen size. Auto starts at the benchmark's measured resolution when available. Above `1.0` the 3D views render larger and are scaled down (supersampling), up to 16384 pixels a side |
+| `[video] dynamic_resolution` | `on` / `off` | Adjusts 3D resolution between 50% and `render_scale`. With Auto the benchmark can allow 35%, the upper limit is full resolution (up to 1440 lines on mobile), and the next race starts where the last one ended (`dynamic_start`). Defaults to on for phones, tablets and benchmark-calibrated Auto |
 | `[video] car_detail` | `auto` / `original` / `high` / `full` | the cars' models in races: `original` GT3's, distant cars switching to simpler models; `high` more cars keep their full detail while your device holds 60 fps; `full` every car in full detail at any distance. Default `full`, `high` for phones and tablets (an earlier `full_car_detail = on` reads as `full`, `off` as `original`) |
 | `[video] generate_mod_lods` | `on` / `off` | with `car_detail` at `original` or `high`: simpler far models made as a race loads for mod cars of more than 20,000 triangles that bring none of their own; default `off` |
 | `[video] showroom_wheels` | `on` / `off` | close cars in races get the car menus' detailed rims and tires; `off`: GT3's race wheels. Default on, off for phones and tablets |
+| `[video] car_reflections` | `auto` / `on` / `off` | Reflect passing scenery on cars in races. Auto follows the performance benchmark and defaults to on. Off uses a sky and ground gradient |
 | `[video] car_reflection_method` | `auto` / `pixel` / `triangle` | how strongly each spot of a car's paint and glass reflects: `pixel` spot by spot as GT3 weighs it (a little more GPU time; needs Vulkan or Metal, else drawn as `triangle`), `triangle` estimated over each triangle as the car loads. `auto`: `pixel` on computers, `triangle` on phones and tablets. Cars take it as they load; changing to `pixel` from a start without it takes effect at the next start |
 | `[video] sharp_menu_models` | `on` / `off` | cars and prizes in the menus at the screen's resolution; `off`: at the game's own 640x448, like the menu art. Default on; phones and tablets keep license cards and trophies at 640x448 |
 | `[video] heat_haze` | `on` / `off` | GT3's heat shimmer over some trackside camera shots in replays, on some courses. Default off |
@@ -327,7 +346,7 @@ are only there:
 | `[video] gpu` | `auto` / `gles` / `gles_driver` / `0` | the 3D renderer: `auto` = SDL_GPU (Vulkan, Metal), or OpenGL ES where the GPU has no Vulkan (Windows, Linux); `gles` = OpenGL ES first; `gles_driver` = the same on Windows with the graphics driver's OpenGL ES rather than ANGLE; `0` = 2D-only (restart required). Settings offers only the kinds of OpenGL ES that open on the computer |
 | `[video] original_res` | `on` / `off` | *(file)* races at the PS2's 640×448 in a 4:3 frame |
 | `[video] original_filter` | `nearest` / `bilinear` | *(file)* upscaling filter for `original_res` |
-| `[video] car_reflections`, `car_shadows` | `on` / `off` | *(file)* |
+| `[video] car_shadows` | `on` / `off` | *(file)* |
 | `[audio] device` | device name | output device (Windows, macOS, Linux); absent: the system default. A device that isn't connected plays on the default until it is |
 | `[audio] music_volume`, `sfx_volume` | `0.0`..`1.0` | |
 | `[audio] surround_cue` | `on` / `off` | GT3's rear-channel phase cue for Pro Logic decoders |
@@ -337,6 +356,7 @@ are only there:
 | `[music] next_race` | `next` / `same` | Music at race start. Advance the playlist (default) or restart the last track at the start of a race or replay. (Settings → Audio → Next race starts with) |
 | `[music] race_song` | text | the race song playing last (`disc:` or `yours:` and its id), for `next_race = same` |
 | `[race] views` | `all` / `gt3` | race views: GT3's plus bumper without mirror and far chase, or GT3's only (Settings → Cameras); your own cameras follow either |
+| `[race] view_1p`, `view_2p` | `bumper`, `bumper_no_mirror`, `chase`, `chase_far`, `roof`, `orbit`, `custom:<id>` | Each player's last driving view, remembered across restarts. The first race starts in-car with the mirror. |
 | `[race] camera_shake` | `on` / `off` | GT3's in-car vibration (Settings → Cameras) |
 | `[custom_camera<n>]` | `id`, `name`, `enabled`, `mount`, `x` `y` `z`, `yaw` `pitch` `roll`, `body_roll`, `fov`, `car`, `hud`, `mirror`, `mirror_x` `mirror_y` `mirror_size` | your own race cameras, one section each in the camera button's order (Settings → Cameras; made in its camera editor). `mount` (the editor's Anchor): `follow` / `body` / `hood` (seated by the car's own shape) / `incar` (the driver's seat); `body_roll` 0..100: how much the view rolls with the car's body roll (0 level); `car`: `shown` / `hidden` (shown fades the car out while a camera on or in it looks back across it). Keys: [race/custom_cameras.h](src/race/custom_cameras.h). Export all cameras / Export this camera write the same sections to a camera file (`.ini`) that Import cameras adds from, on any device. In a VR headset a camera sets where you sit and which way you face; you look up, down and around with your head |
 | `[cameras] preview_course`, `preview_car`, `preview_paint` | labels, paint index | the camera editor's race: the course and car of your last race |

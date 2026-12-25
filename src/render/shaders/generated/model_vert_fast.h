@@ -885,7 +885,7 @@ inline constexpr char model_vert_fast_msl[] =
     "    float4 v_color_in [[user(locn2)]];\n"
     "    float3 v_lit_w [[user(locn4)]];\n"
     "    float2 v_fog_w [[user(locn5)]];\n"
-    "    float4 gl_Position [[position]];\n"
+    "    float4 gl_Position [[position, invariant]];\n"
     "};\n"
     "\n"
     "struct main0_in\n"

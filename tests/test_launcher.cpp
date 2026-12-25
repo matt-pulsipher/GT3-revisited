@@ -101,7 +101,7 @@ TEST(launcher_settings_page) {
     CHECK(file["file"][size_t(0)]["path"].string() == "{data}/config.ini");
     for (const char* written : {"ensure", "always", "new"}) CHECK(!file.has(written)); // (only what the player picks)
     CHECK(page["settings"].size() > 0);
-    const std::set<std::string> benchmarks = {"msaa", "car_detail", "car_reflections", "lighting_shading", "ray_tracing"};
+    std::set<std::string> benchmarks = {"msaa", "car_detail", "car_reflections", "lighting_shading", "ray_tracing"};
     const auto drawn = [](const IniDocument& ini) { // (what the display line leaves out, added)
         return render::describe_video_settings(ini, false) + ", ray_tracing " + std::to_string(int(race::RenderingPasses::load(ini).ray_tracing)) +
                (to_lower(ini.get("video", "show_fps").value_or("off")) == "on" ? ", fps shown" : "");
@@ -118,7 +118,7 @@ TEST(launcher_settings_page) {
         CHECK(name.starts_with("video/"));
         const std::string key = name.substr(name.find('/') + 1);
         CHECK(drawn(with(key, fallback)) == drawn(IniDocument{}));
-        if (benchmarks.contains(key)) CHECK(!render::device_test::set_by_hand(with(key, fallback), key));
+        if (benchmarks.erase(key)) CHECK(!render::device_test::set_by_hand(with(key, fallback), key));
         bool offered = false;
         std::set<std::string> seen;
         for (const Value& choice : setting["choices"].items()) {
@@ -130,4 +130,5 @@ TEST(launcher_settings_page) {
         }
         CHECK(offered && seen.size() > 1);
     }
+    CHECK(benchmarks.empty());
 }

@@ -45,6 +45,10 @@ struct ModInfo {
     bool for_disc = true; // the open disc is one of `discs`
     bool active() const { return enabled && for_disc; }
     size_t texture_count() const { return textures.size() + pcsx2_pictures.size(); }
+    // textures/ and the PCSX2 pictures looked through: at load for an active mod; for the others when one is turned on, or
+    // when a screen counts them (Vfs::list_textures). A pack of tens of thousands of pictures that is off is not listed
+    // at every start.
+    bool textures_listed = false;
     std::string root; // absolute path to the mod directory
     std::vector<std::string> files; // VOL-relative paths provided
     std::vector<std::string> cars;  // host paths of cars/*.ini (game/data/mod_cars.h)
@@ -53,6 +57,7 @@ struct ModInfo {
     std::vector<std::string> events; // host paths of events/*.ini (game/data/mod_events.h)
     std::vector<std::string> liveries; // host paths of liveries/*.ini and liveries/*/livery.ini (race/custom_paints.h)
     std::string pcsx2_folder; // PCSX2 replacements: the registered pack's folder, or mods/<id>/replacements
+    bool pcsx2_registered = false; // pcsx2_folder is a registered pack's (mod.ini's pcsx2_folder)
     std::vector<std::pair<std::string, std::string>> pcsx2_pictures; // their PCSX2 names and host paths
     // A registered pack (mod.ini's pcsx2_folder) whose pictures came from the listing its folder keeps
     // (texture_pack::kPcsx2ListingFile), not from the pack: it is to be listed again (vfs/pcsx2_relister.h).
@@ -105,6 +110,8 @@ public:
     const std::vector<ModInfo>& mods() const { return mods_; }
     // The active mods' shader passes, in the order drawn: the mods from the lowest priority up, each mod's in its own order.
     std::vector<render::ModShaderPass> shader_passes() const;
+    // Every mod's textures listed, the ones that are off too (a screen that shows their count).
+    void list_textures();
     void set_mod_enabled(const std::string& id, bool enabled);
     // A registered pack listed again (texture_pack::pcsx2_pictures_in(folder)): the pictures of the mod `id` while its
     // pack is still `folder`, kept in its folder's listing. True when they changed (textures() then has them).

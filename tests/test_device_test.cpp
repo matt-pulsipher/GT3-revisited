@@ -3,9 +3,11 @@
 
 #include "test_framework.h"
 
+#include "app/device_test_plan.h"
 #include "base/config.h"
 #include "render/device_test.h"
 #include "render/device_test_run.h"
+#include "render/dynamic_scale.h"
 
 #include <cmath>
 #include <functional>
@@ -18,13 +20,7 @@ using namespace gt3r::render::device_test;
 
 namespace {
 
-Plan plan() {
-    Plan p;
-    p.best = {{"msaa", "4"}, {"car_detail", "full"}, {"car_reflections", "on"}};
-    p.levers = {{"msaa", "2", false}, {"car_detail", "high", true}, {"msaa", "1", false}, {"car_reflections", "off", true}};
-    p.scale = 0.85f;
-    return p;
-}
+Plan plan() { return gt3_plan(0.85f, false); }
 
 std::string value(const Values& v, const std::string& key) {
     for (const auto& [k, val] : v)
@@ -111,13 +107,17 @@ TEST(device_test_slow_device_lowers_every_setting_that_helps) {
     const Result r = run(s, d);
     CHECK(value(r.values, "msaa") == "1");
     CHECK(value(r.values, "car_detail") == "high");
-    CHECK(value(r.values, "car_reflections") == "off");
-    CHECK(r.low_floor); // (the answer: dynamic resolution may go lower, no other resolution is tried)
+    CHECK(value(r.values, "car_reflections") == "on");
+    CHECK(r.low_floor); // let dynamic resolution try first, even with a slow CPU
+    CHECK(s.final_missed());
+    CHECK(value(run(s, d).values, "car_reflections") == "off");
     CHECK(!s.final_missed()); // nothing left to lower
 
     d.msaa2 = 1.3;                      // a GPU whose 2x is its 4x: msaa 2 saves nothing
     d.refl_gpu = 1.0, d.refl_cpu = 0.0; // nor do the reflections
     Search t(plan());
+    run(t, d);
+    CHECK(t.final_missed());
     const Result k = run(t, d);
     CHECK(value(k.values, "msaa") == "1");
     CHECK(value(k.values, "car_reflections") == "on"); // measured as saving nothing: kept at its best
@@ -133,7 +133,10 @@ TEST(device_test_moving_scene_does_not_pass_for_a_saving) {
         d.msaa2 = 1.3; // (4x for 2x)
         d.refl_gpu = 1.0, d.refl_cpu = 0.0;
         Search s(plan());
-        const Result r = run(s, d, nullptr, [&](int n) { return 1 + change * n; });
+        const auto load = [&](int n) { return 1 + change * n; };
+        run(s, d, nullptr, load);
+        CHECK(s.final_missed());
+        const Result r = run(s, d, nullptr, load);
         CHECK(value(r.values, "car_reflections") == "on");
         CHECK(value(r.values, "car_detail") == "high");
         CHECK(value(r.values, "msaa") == "1");
@@ -203,9 +206,11 @@ TEST(device_test_final_miss_lowers_one_more_setting) {
     CHECK(value(r.values, "car_detail") == "high");
     CHECK(value(r.values, "msaa") == "2");
     CHECK(!r.low_floor);
-    // ... and so on until none is left: then dynamic resolution may go lower, and that is the answer.
-    for (int i = 0; i < 4 && s.final_missed(); ++i) r = run(s, d);
-    CHECK(r.low_floor);
+    // ... and so on until dynamic resolution may go lower. Only a miss there puts reflections at stake.
+    for (int i = 0; i < 4 && !r.low_floor && s.final_missed(); ++i) r = run(s, d);
+    CHECK(r.low_floor && value(r.values, "car_reflections") == "on");
+    CHECK(s.final_missed());
+    r = run(s, d);
     CHECK(value(r.values, "car_reflections") == "off");
     CHECK(!s.final_missed());
 }
@@ -313,6 +318,7 @@ TEST(device_test_file_round_trip) {
     s.unsafe = {{"msaa", "1"}};
     Result r;
     r.values = {{"msaa", "2"}, {"car_detail", "high"}};
+    r.run = {Mode::Recommend, 2400, 1080, true};
     r.misses_60 = r.low_floor = r.varied = true;
     r.ran_scale = 0.4f;
     r.passes = 6;
@@ -328,6 +334,10 @@ TEST(device_test_file_round_trip) {
     CHECK(back.unsafe.size() == 1 && back.unsafe[0].second == "1");
     CHECK(back.result && back.result->misses_60 && back.result->low_floor && back.result->varied);
     CHECK(back.result->passes == 6);
+    CHECK(back.result->run.width == 2400 && back.result->run.height == 1080 && back.result->run.dynamic);
+    CHECK(std::fabs(automatic_scale(&*back.result, 2400, 1080, true) - 0.4f) < 1e-4f);
+    CHECK(std::fabs(automatic_scale(&*back.result, 1200, 540, true) - 0.8f) < 1e-4f);
+    CHECK(automatic_scale(&*back.result, 4800, 2160, true) == 0.35f);
     CHECK(std::fabs(back.result->ran_scale - 0.4f) < 1e-3f);
     CHECK(back.result->stats.frames == 120 && std::fabs(back.result->stats.frame_p99 - 15.25) < 1e-3);
     CHECK(std::fabs(back.result->top.gpu_ms - 40) < 1e-3);
@@ -348,6 +358,7 @@ TEST(device_test_file_reads_older_results) {
                                                 "[values]\nmsaa = 2\n"));
     CHECK(f.result && !f.result->misses_60 && !f.result->low_floor);
     CHECK(std::fabs(f.result->ran_scale - 0.65f) < 1e-3f);
+    CHECK(std::fabs(automatic_scale(&*f.result, 2400, 1080, true) - 900.0f / 1080.0f) < 1e-4f);
     CHECK(result_value(f, "d", "msaa") == std::optional<std::string>("2"));
     // One from before 60 frames a second was the only target: below_60, no lands.
     f = read_file(IniDocument::parse("[device_test]\nstatus = done\ndevice = d\nscale = 0.350\nfloor = 0.350\n"
@@ -383,14 +394,7 @@ TEST(device_test_results_say_what_the_device_reached) {
 namespace {
 
 // The plan with ray tracing's trials: the best mix has no ray tracing; Full lighting with each tier, the highest first.
-Plan rt_plan() {
-    Plan p = plan();
-    p.best.emplace_back("lighting_shading", "original");
-    p.best.emplace_back("ray_tracing", "off");
-    for (const char* tier : {"full", "standard", "shadows"})
-        p.trials.push_back({std::string("ray tracing ") + tier, {{"lighting_shading", "full"}, {"ray_tracing", tier}}});
-    return p;
-}
+Plan rt_plan() { return gt3_plan(0.85f, true); }
 
 // A device whose GPU time grows with the ray tracing tier: Full +rt_full ms, Standard +rt_standard, Shadows +rt_shadows.
 struct RtDevice : Device {
@@ -532,13 +536,15 @@ struct RunnerRig {
     double now = 0, cpu = 3, gpu = 7;
     std::function<double(int)> gpu_at;                // the GPU's time at a final pass (its number), else `gpu`
     std::function<double(const Values&)> gpu_with;    // ... with a mix
+    std::function<void(double)> advance_scale;        // the game's controller, only during settling and final passes
     Values values;
     bool as_game = false, low_floor = false;
+    float scale = 0;
     int place = 0, rewinds = 0, applies = 0;
     std::unique_ptr<Runner> runner;
     explicit RunnerRig(const Plan& p, const char* name) : file(gt3r::test::temp_path(name).string()) {
-        runner = std::make_unique<Runner>(Search(p), file, "test gpu", "1.0", Values{}, [this](const Values& v, bool game, bool low) {
-            values = v, as_game = game, low_floor = low, ++applies;
+        runner = std::make_unique<Runner>(Search(p), file, "test gpu", "1.0", Values{}, [this](const Values& v, float size, bool game, bool low) {
+            values = v, scale = size, as_game = game, low_floor = low, ++applies;
         });
         runner->set_clock([this] { return now; });
         runner->set_rewind([this] { place = Runner::kLeadSteps, ++rewinds; });
@@ -546,10 +552,8 @@ struct RunnerRig {
     FileState run() {
         uint64_t serial = 0;
         double behind = 0;
-        int passes = 0;
         std::vector<std::pair<uint64_t, double>> in_flight;
         for (int i = 0; i < 200000; ++i) {
-            if (as_game && runner->as_game()) passes = std::max(passes, 1);
             const double g = runner->as_game() && gpu_at ? gpu_at(rewinds) : gpu_with ? gpu_with(values) : gpu;
             const double frame = std::max(cpu, g) + 0.5;
             now += frame, behind += frame;
@@ -565,6 +569,7 @@ struct RunnerRig {
                 runner->gpu_time(n, ms);
             }
             if (done || runner->done()) break;
+            if (runner->as_game() && advance_scale) advance_scale(frame);
         }
         CHECK(runner->done());
         const std::optional<IniDocument> doc = IniDocument::load(file);
@@ -655,4 +660,205 @@ TEST(device_test_msaa_levels_not_offered_are_not_tried) {
     Plan q = plan();
     keep_offered(q, "msaa", {"1", "2", "4", "8"});
     CHECK(q.levers.size() == 4);
+}
+
+TEST(device_test_reflections_must_save_frame_time) {
+    // At the lower scale, dropping the map saves 10% CPU but only 1% GPU. The GPU still sets the pace.
+    Device d;
+    d.cpu = 30, d.refl_cpu = 3.5, d.gpu = 60, d.refl_gpu = 0.99;
+    Search s(plan());
+    CHECK(run(s, d).low_floor);
+    CHECK(s.final_missed());
+    CHECK(value(run(s, d).values, "car_reflections") == "on");
+    CHECK(!s.final_missed());
+
+    // When the CPU really is the limit at that scale, saving the same work helps the whole frame.
+    d.gpu = 5;
+    Search t(plan());
+    CHECK(run(t, d).low_floor);
+    CHECK(t.final_missed());
+    CHECK(value(run(t, d).values, "car_reflections") == "off");
+    CHECK(!t.final_missed());
+}
+
+TEST(device_test_reflection_decision_ignores_one_fast_block) {
+    Search s(plan());
+    run(s, Device{40, 4});
+    CHECK(s.final_missed());
+    // One anomalously cheap draw without reflections, then no saving on any adjacent pair.
+    int pairs = 0;
+    while (auto st = s.next()) {
+        const bool off = value(st->values, "car_reflections") == "off";
+        s.measured({5, off && ++pairs == 1 ? 13.0 : 25.0});
+        if (pairs > kMaxPairs) break;
+    }
+    CHECK(pairs >= 5 && pairs <= kMaxPairs);
+    CHECK(value(s.result().values, "car_reflections") == "on");
+}
+
+TEST(device_test_lower_resolution_keeps_reflections) {
+    // A GPU-bound phone drawing a 900-line picture at about 17.5 fps. Let the real controller find the size.
+    Plan p = gt3_plan(900.0f / 1080, false);
+    keep_offered(p, "msaa", {"1", "4", "8"});
+    p.run = {Mode::Recommend, 2400, 1080, true};
+    RunnerRig rig(p, "device_test_resolution.ini");
+    render::DynamicScale dyn;
+    dyn.reset(1, 0, p.scale, 0.35f);
+    rig.runner->set_dynamic_scale([&] { return dyn.scale(); });
+    rig.advance_scale = [&](double ms) { dyn.frame(ms * Runner::kNoVsyncShare, ms * 0.8); };
+    rig.gpu_with = [](const Values& v) {
+        CHECK(value(v, "car_reflections") == "on");
+        return 56.75;
+    };
+    rig.gpu_at = [&](int) {
+        CHECK(value(rig.values, "car_reflections") == "on");
+        const double ratio = dyn.scale() / p.scale;
+        return 56.75 * ratio * ratio;
+    };
+    const FileState st = rig.run();
+    CHECK(st.result && !st.result->misses_60 && st.result->low_floor);
+    CHECK(st.result && value(st.result->values, "car_reflections") == "on");
+    CHECK(st.result && st.result->ran_scale >= 0.35f && st.result->ran_scale < 0.5f);
+    CHECK(st.result && automatic_scale(&*st.result, 2400, 1080, true) == st.result->ran_scale);
+}
+
+TEST(device_test_resolution_probe_is_not_a_settled_size) {
+    Plan p = current_plan(0.8f, render::video_settings_snapshot(IniDocument{}, true), 0);
+    p.run.dynamic = true;
+    RunnerRig rig(p, "device_test_probe.ini");
+    // A CPU-bound device tries its floor for one second and restores the previous size.
+    double start = 0;
+    rig.runner->set_dynamic_scale([&] {
+        if (!start) start = rig.now;
+        return rig.now - start < 1000 ? 0.5f : 0.8f;
+    });
+    const FileState st = rig.run();
+    CHECK(st.result && st.result->ran_scale == 0.8f);
+    CHECK(rig.now >= start + 1000 + Runner::kSettledMs + 10000);
+}
+
+TEST(device_test_last_resort_compared_at_settled_scale) {
+    Plan p = plan();
+    p.run = {Mode::Recommend, 2400, 1080, true};
+    RunnerRig rig(p, "device_test_last_resort.ini");
+    rig.runner->set_dynamic_scale([] { return 0.35f; });
+    bool reached_passes = false, compared_on = false, compared_off = false;
+    rig.gpu_at = [&](int) {
+        reached_passes = true;
+        return value(rig.values, "car_reflections") == "off" ? 12.0 : 20.0;
+    };
+    rig.gpu_with = [&](const Values& v) {
+        if (!reached_passes) return Device{40, 4}(v).gpu_ms;
+        CHECK(rig.scale == 0.35f);
+        if (value(v, "car_reflections") == "off") {
+            compared_off = true;
+            return 12.0;
+        }
+        compared_on = true;
+        return 20.0;
+    };
+    const FileState st = rig.run();
+    CHECK(compared_on && compared_off);
+    CHECK(st.result && value(st.result->values, "car_reflections") == "off");
+    CHECK(st.result && !st.result->misses_60 && st.result->low_floor);
+}
+
+TEST(device_test_reflections_only_dropped_when_full_passes_confirm_a_gain) {
+    for (const bool short_gain : {false, true}) {
+        RunnerRig rig(plan(), "device_test_check_saving.ini");
+        rig.runner->set_dynamic_scale([] { return 0.4f; });
+        bool checked_without = false;
+        int final_runs = 0;
+        rig.gpu_at = [&](int pass) {
+            if (value(rig.values, "car_reflections") == "off") checked_without = true;
+            final_runs = std::max(final_runs, pass);
+            return checked_without ? 19.9 : 20.0;
+        };
+        rig.gpu_with = [&](const Values& v) {
+            if (!final_runs) return Device{40, 4}(v).gpu_ms;
+            return short_gain && value(v, "car_reflections") == "off" ? 14.0 : 20.0;
+        };
+        const FileState st = rig.run();
+        CHECK(checked_without == short_gain);
+        CHECK(st.result && st.result->misses_60 && st.result->low_floor);
+        CHECK(st.result && value(st.result->values, "car_reflections") == "on");
+        CHECK(st.result && st.result->stats.gpu_avg == 20 && st.result->ran_scale == 0.4f);
+    }
+}
+
+TEST(device_test_tuning_ignores_overrides_from_the_start) {
+    IniDocument c = IniDocument::parse("[video]\nrender_scale = 0.5\ndynamic_resolution = off\ndynamic_start = 0.70\n"
+                                       "car_detail = original\nfull_car_detail = on\ncar_reflections = off\nmsaa = 8\n"
+                                       "lighting_shading = full\nray_tracing = full\ncar_reflection_method = triangle\nanisotropy = 16\n");
+    prepare_recommendations(c, true);
+    CHECK(!c.get("video", "render_scale") && !c.get("video", "dynamic_start"));
+    CHECK(c.get("video", "dynamic_resolution") == "on");
+    CHECK(!c.get("video", "full_car_detail"));
+    for (const auto& [key, val] : gt3_plan(1, true).best) CHECK(!c.get("video", key));
+    CHECK(c.get("video", "car_reflection_method") == "triangle" && c.get("video", "anisotropy") == "16");
+}
+
+TEST(device_test_current_settings_measure_only) {
+    IniDocument c = IniDocument::parse("[video]\nrender_scale = 0.5\ndynamic_resolution = off\ncar_detail = original\n"
+                                       "car_reflections = on\nmsaa = 4\nlighting_shading = original\nray_tracing = full\n");
+    const auto before = c.serialize();
+    const auto settings = render::video_settings_snapshot(c, true);
+    Plan p = current_plan(settings.render_scale, settings, 0);
+    p.run.width = 2400, p.run.height = 1080;
+    RunnerRig rig(p, "device_test_current.ini");
+    rig.gpu = 57;
+    const FileState st = rig.run();
+    CHECK(st.result && st.result->run.mode == Mode::Current);
+    if (!st.result) return;
+    const Result& r = *st.result;
+    CHECK(r.misses_60 && !r.low_floor && !r.run.dynamic);
+    CHECK(r.ran_scale == 0.5f && r.passes == 2 && r.samples == 0);
+    CHECK(r.values == p.best && value(r.values, "ray_tracing") == "off");
+    CHECK(value(r.values, "car_reflections") == "on");
+    CHECK(r.trials.empty() && r.top.cpu_ms == 0);
+    CHECK(!result_value(st, st.device, "car_reflections"));
+    CHECK(!device_override_count(c, r));
+    apply_recommendation(c, r);
+    CHECK(c.serialize() == before);
+    CHECK(automatic_scale(&r, 2400, 1080, true) > 0.8f);
+}
+
+TEST(device_test_current_does_not_report_unready_effects) {
+    Plan p = current_plan(1, render::video_settings_snapshot(IniDocument::parse("[video]\nlighting_shading = full\n"), false), 3);
+    RunnerRig rig(p, "device_test_wait_for_effects.ini");
+    rig.runner->set_drawn([] { return false; });
+    const FileState st = rig.run();
+    CHECK(st.status == FileState::Status::Failed && !st.result && st.unsafe.empty());
+    RunnerRig ready(p, "device_test_effects_ready.ini");
+    ready.runner->set_drawn([&] { return ready.now >= 3500; });
+    const FileState finished = ready.run();
+    CHECK(finished.result && value(finished.result->values, "ray_tracing") == "full");
+    CHECK(ready.now > 13500);
+}
+
+TEST(device_test_apply_recommendation_only_replaces_tuned_keys) {
+    IniDocument c = IniDocument::parse("[video]\nrender_scale = 0.50\ndynamic_resolution = off\ncar_detail = original\n"
+                                       "car_reflections = on\ncar_reflection_method = triangle\nmsaa = auto\nanisotropy = 16\n");
+    Result r;
+    r.values = gt3_plan(0.83f, true).best;
+    r.stats.frames = 200;
+    // A previous-version result has no calibrated size. It can still supply Automatic values, but cannot replace
+    // manual choices through Apply. A current-settings measurement cannot enable Apply either.
+    const auto before = c.serialize();
+    CHECK(!device_override_count(c, r));
+    apply_recommendation(c, r);
+    CHECK(c.serialize() == before);
+    r.run = {Mode::Current, 2400, 1080, true};
+    CHECK(!device_override_count(c, r));
+    apply_recommendation(c, r);
+    CHECK(c.serialize() == before);
+    r.run = {Mode::Recommend, 2400, 1080, true};
+    CHECK(!device_override_count(IniDocument{}, r));
+    CHECK(device_override_count(c, r) == 4);
+    apply_recommendation(c, r);
+    CHECK(!device_override_count(c, r));
+    CHECK(!c.get("video", "car_reflections") && !c.get("video", "render_scale"));
+    CHECK(c.get("video", "dynamic_resolution") == "on");
+    CHECK(c.get("video", "car_reflection_method") == "triangle");
+    CHECK(c.get("video", "anisotropy") == "16");
 }

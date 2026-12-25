@@ -6,8 +6,11 @@
 // shrinks as the wheel's centre moves across the screen; the camera's car blurs its tyres
 // (shifted copies of the tread texture) and its rims (rotated copies of the rim image), the
 // other cars' rims switch to the wheel file's spinning image above 3 degrees a frame.
+// GT4 blurs its wheels the same way (its rims by the same 16 turned copies; the other cars'
+// switch at 5 degrees): the helpers take the game's values.
 
 #include "base/bytes.h"
+#include "render/math3d.h"
 
 #include <array>
 
@@ -34,6 +37,11 @@ int wheel_detail(float proj_x, float bound_radius, float depth);
 // i.e. -spin_step x that, from its last step's turn and the distance its centre moved on screen
 // (normalised device coordinates) since the last frame.
 float wheel_blur_turn(float spin_step, float moved, const WheelEnv& env);
+
+// How far a wheel's centre moved on screen since the last frame (normalised device coordinates, x
+// and y), from the view's projection x view matrix and the centre in world space; `last` holds
+// where it was and becomes where it is now (a centre at the eye's plane keeps the last).
+float hub_moved_on_screen(std::array<float, 2>& last, const render::Mat4& view_proj, const render::Vec3& centre);
 
 // Whether the tyre's texture is blurred (GTTR +0x14 flags): bit 0 asks for it; a tyre without
 // bit 1 (its inner side black) only when the wheel's outer face is in view.
@@ -83,7 +91,17 @@ TyreRing tyre_inner_ring(const scene::Model& tyre);
 // ring only across the rim's middle from that face: the disc alone.
 scene::Model spin_mask_shape(const RimDisc& rim, const TyreRing& tyre, bool minus_x, float out, int segments = 48);
 
-// The other cars' rims show the wheel's spinning image when the blur's turn passes 3 degrees.
-bool rim_spinning_image(float turn);
+// The other cars' rims show the wheel's spinning image when the blur's turn passes `limit`
+// (radians): GT3's 3 degrees (0x3509A8), GT4's 5 (0.0873, 0x453E68).
+inline constexpr float kGt3SpinningImage = 0.052359879f;
+inline constexpr float kGt4SpinningImage = 0.087266462f;
+bool rim_spinning_image(float turn, float limit = kGt3SpinningImage);
+
+// The rim's blur for a wheel whose outer face is in view (CarVisual::WheelLook::rim): the camera's
+// car's rim the rim blur (1), the other cars' rims the wheel file's spinning image (2) when it has
+// one and the turn passes 3 degrees, else none (0). A glTF rim (a mod wheel's) gets none: the rim
+// blur turns the rim image about its centre, and a model's textures are an atlas, not one round
+// image; it spins sharp, as on the other cars (Showroom wheels blur it at LOD 0 by turned copies).
+int rim_blur(bool camera_car, bool glb_rim, bool spinning_image, float turn);
 
 } // namespace gt3r::race

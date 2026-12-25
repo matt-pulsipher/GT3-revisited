@@ -556,8 +556,8 @@ private:
     void announce_car() {
         net::Session& ns = net::online();
         game::OnlineCar oc = current_car();
-        const bool mod = oc.kind == game::OnlineCar::Kind::Mod || (oc.kind == game::OnlineCar::Kind::Garage && db_.mod_car(oc.car));
-        if (mod && app_ && app_->vfs()) offer_own_package(oc); // (a garage mod car's package travels after the digest)
+        // The same mod can be chosen from its maker, an arcade class or the garage.
+        if (app_ && app_->vfs() && db_.mod_car(oc.car)) offer_own_package(oc);
         if (oc.kind != game::OnlineCar::Kind::Garage && app_ && app_->vfs() && !cars_.empty()) offer_own_livery(oc, paint_);
         ns.set_car(oc.car, oc.paint);
         ns.set_car_info(game::encode_online_car(oc));
@@ -620,7 +620,7 @@ private:
         }
         oc.package = it->second.hash;
         oc.package_size = it->second.size;
-        // Not shareable: others use a stand-in (a garage car keeps its kind, without a package).
+        // Garage and arcade cars keep their kind even without a package.
         if (oc.package.empty() && oc.kind == game::OnlineCar::Kind::Mod) oc.kind = game::OnlineCar::Kind::Disc;
     }
 
@@ -786,14 +786,15 @@ private:
         }
         LOG_INFO("Online: installed %s from %s in %s", d.label.c_str(), d.from.c_str(), dir->c_str());
         // Mount it and reload the cars (the race screen loads its own database from the VFS).
-        std::string keep = cars_.empty() ? "" : car_key(cars_[size_t(car_sel_)]);
-        int keep_garage = cars_.empty() ? -1 : cars_[size_t(car_sel_)].garage;
+        // A mod's arcade variant and its regular entry share a label. Keep the selected variant too.
+        const Entry keep = cars_.empty() ? Entry{} : cars_[size_t(car_sel_)];
         app.rescan_mods();
         db_ = data::CarDatabase{};
         db_.load(*app.vfs());
         build_car_list(app);
         for (size_t i = 0; i < cars_.size(); ++i)
-            if (car_key(cars_[i]) == keep && cars_[i].garage == keep_garage) car_sel_ = int(i);
+            if (cars_[i].label == keep.label && cars_[i].arcade == keep.arcade && cars_[i].garage == keep.garage)
+                car_sel_ = int(i);
         status("Installed " + d.name + " (from " + d.from + ")", false);
     }
 
@@ -969,11 +970,17 @@ private:
     // ("Bob's car has no model on this disc", "Bob's car is not a legal setup: front spring rate out of range").
     std::string remote_car_problem(const net::Session& ns) const {
         if (!core_problem_.empty()) return core_problem_;
-        for (const net::Player& p : ns.players())
+        for (const net::Player& p : ns.players()) {
+            // Package transfers stop when loading begins. Wait for an accepted car download
+            // while its player is still here and racing that car.
+            for (const auto& [hash, d] : downloading_)
+                if (!d.wheel && !d.livery && d.label == p.car && ns.download(hash))
+                    return "Downloading " + d.name + "...";
             if (car_blocked(ns, p)) {
                 const Here& h = car_here(*ns.car_info(p.id));
                 return p.name + "'s car " + game::car_here_text(h.h) + (h.why.empty() ? "" : ": " + h.why);
             }
+        }
         // The host's CPU cars race here as the host's machine builds them (docs/dev/ONLINE.md "CPU cars").
         if (!ns.is_host())
             for (size_t k = 0; k < ns.settings().cpu.size(); ++k) {
@@ -1987,7 +1994,8 @@ private:
         if (!ns.is_host() && me && !me->ready && ns.in_lobby() && prompts_.empty() && downloading_.empty() &&
             remote_car_problem(ns).empty())
             ns.set_ready(true);
-        if (ns.is_host() && !script_started_ && int(ns.players().size()) >= script_.players && ns.all_ready()) {
+        if (ns.is_host() && !script_started_ && int(ns.players().size()) >= script_.players && ns.all_ready() &&
+            prompts_.empty() && remote_car_problem(ns).empty()) {
             script_started_ = true;
             ns.load();
         }

@@ -1316,9 +1316,14 @@ centered in the top quarter push its top down, the others its left or right
 side. While the controls are hidden nothing moves. Distances here are in units
 of the 640 x 360 UI.
 
-- **Meters.** The full cluster moves into the area's bottom-right corner. It
-  scales about that corner by the area's width divided by the smaller of 560
-  and the screen width minus 80, clamped to 0.7–1. In outside replay views,
+- **Meters.** In-car, the gear panel between the two dials stays centered on
+  the picture. The dials move together just far enough to clear the controls,
+  including room for the boost gauge on turbo cars. If the cluster is wider
+  than the gap at minimum size, it straddles the gap evenly
+  (test `hud_incar_meters_beside_touch_controls`). The outside driving view
+  keeps its meter at the bottom right of the uncovered area. Both layouts
+  scale by the area's width divided by the smaller of 560 and the screen
+  width minus 80, clamped to 0.7–1. In outside replay views,
   the speed and gear stay at their normal size beside the pedal gauges (§D9)
   as the touch buttons appear and fade (test `hud_replay_meter_beside_pedals`).
 - **Tire gauge.** It moves up to the area's bottom; it does not move sideways.
@@ -2394,9 +2399,11 @@ the view does not judder.
     seat. Body roll sets how much of the car's roll the view rolls with (following
     the car: none). Shown, the player's car fades out (0.25 s) while the camera is on
     or in the body looking back across it, and back in after.
-  - A new session starts in-car with the mirror. Each player's last choice (in-car,
-    chase, far chase or one of their own cameras, with the mirror state) carries
-    over to the next race; ours keeps it for the session only.
+  - Each player starts in-car with the mirror until they choose another view.
+    The camera button, pause menu and quick menu save the driving choice across
+    races and app restarts. A deleted or disabled custom camera falls back to
+    in-car with the mirror. Replay and Analyzer camera changes leave the saved
+    choice alone (test `race_camera_remember_view`).
 - **L1 held looks back.**
   - Chase: heading + π, pitch negated.
   - In-car: the forward axis reversed and the eye's z mirrored.

@@ -119,16 +119,6 @@ namespace gt3r::race_screen {
 
 using namespace race;
 
-// GT3 keeps each player's last change-view choice for the next race (the options object,
-// written every frame by the camera manager); a new game starts in the in-car view. Ours: a
-// custom camera by its id (race/custom_cameras.h).
-struct LastView {
-    race::CameraMode mode = race::CameraMode::Bumper;
-    bool mirror = true;
-    int custom = 0;
-};
-extern LastView g_last_view[2];
-
 // The menus' logical keys from a pad (menus §2): confirm = Circle or Cross,
 // cancel = Triangle or Square, the left stick doubles the D-pad.
 u16 menu_keys(const PadState& pad);
@@ -1632,7 +1622,7 @@ private:
     Replay replay_;
     ReplayPlayer player_;
     bool replaying_ = false;
-    CameraMode drive_camera_ = CameraMode::Bumper; // GT3 starts every race in the in-car view
+    CameraMode drive_camera_ = CameraMode::Bumper; // the driver's view to return to after a replay
     // The original's ghosts (presentation §G11). The whole-run ghost (licence tests, time trials, machine tests) is a
     // car of the race (ExactFieldOptions::ghost): its run's record and time; the session's best run (the last run that set
     // the session record; a free run: the run that drove its best lap): its time and recording (what SAVE GHOST writes),

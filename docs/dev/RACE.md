@@ -247,8 +247,8 @@ SDL's trigger rumble does nothing there.
   its view-dependent map (`DrawOptions::env_gt3_lookup`: the angle from the
   toward-viewer direction compressed to 2 asin(0.9 sin(theta / 2)), then tilted
   15 degrees up about the camera's x axis). Courses without slot 5 fall back
-  to the drawn course (`[video] car_reflections = off`: a sky / scenery-colour
-  gradient instead). The paint's weight is its texel alpha (CLUT 33..127 on
+  to the drawn course. Settings → Display → Car reflections → Off
+  (`[video] car_reflections = off`) uses a sky and scenery gradient instead. The paint's weight is its texel alpha (CLUT 33..127 on
   the R34); the glass reflection's is the interior behind it (1.0).
   Not reproduced: the per-car reflection dimmer K (meaning open) and the
   destination-alpha rule for overlapping reflection chunks (measured on the
@@ -267,8 +267,10 @@ SDL's trigger rumble does nothing there.
   last view carries over to the next race (options +0x11C / +0x120). Look back (heading + pi,
   pitch negated, no mirror) is L1 on the race pad. Ours: change view also offers in-car without
   the mirror and a far chase (bumper -> bumper, no mirror -> chase -> far chase); `[race] views =
-  gt3` keeps GT3's two. The last view is remembered for the session only (GT3 keeps it in its
-  options). Ours: the look around (`CameraRig::set_look`, the race pad's RX / RY: the right stick,
+  gt3` keeps GT3's two. `CameraRig::save_view` records the driver's choice under `[race]`
+  `view_1p` or `view_2p` when it changes, so a phone can close the app between races.
+  `load_view` restores it after the enabled cameras are installed. The replay and Analyzer
+  controls leave these keys alone. Ours: the look around (`CameraRig::set_look`, the race pad's RX / RY: the right stick,
   the touch controls' drag on the open screen): the stick's direction turns the view
   (atan2(x, -y), full from half way out), eased at 14/s and back ahead when let go, always the
   short way: the aim is taken nearest the current turn and the turn is kept within +-pi, so
@@ -312,7 +314,7 @@ SDL's trigger rumble does nothing there.
   look around turn the camera round the car's up axis through the driver's eye; a hood
   camera's eye swings with it, ending up behind the seats on a look back, which is why its car
   fades out then. Change view comes to the enabled cameras after the last built-in view, in
-  order; the last one is remembered by id (`LastView::custom`). The camera editor
+  order. The last one is remembered by id (`custom:<id>`). The camera editor
   (`app/camera_editor.h`, `screen_race_camera_editor.cpp`) runs the arcade's Normal race (S
   class, the dirt race on dirt) on the course of the player's last race with its car, the
   computer driving, warps 5 s past the start signal and freezes it: no more steps, no sound.
@@ -2014,13 +2016,13 @@ preset too, which lists the course).
 
 ## Touch controls
 
-On phones the HUD's meter cluster and tyre gauge move inside
-`App::touch().safe_area()` (the part of the game area no visible touch
-control covers; the whole area when the overlay is hidden, so desktop output
-is unchanged). `HudData::safe_area`. When the area is narrow (16:9 / 16:10
-with the right-hand pedal cluster on screen, width 446) the meter cluster is
-also scaled by clamp(width / 560, 0.7, 1) about the area's bottom-right
-corner, so it does not cover the car.
+On phones `HudData::safe_area` comes from `App::touch().safe_area()`, the
+whole game area when the overlay is hidden. On narrow layouts the full
+meters shrink to as little as 70%. The outside tachometer scales about
+the bottom right of the uncovered area. The in-car dials scale about the
+bottom center of the picture. `Hud::draw_meters` uses the speedometer's
+left edge and the tachometer's or boost gauge's right edge to shift the
+group only when it would overlap a control (presentation §D11).
 
 The top corner blocks (laps/times on the right; the rank and the mini-map on
 the left, each on its own) keep their corners, as without controls.

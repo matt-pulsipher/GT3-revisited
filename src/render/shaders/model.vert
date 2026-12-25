@@ -4,6 +4,12 @@
 // Keep the VertexUniforms instance distinct from model.frag's u. Mesa 25.0.7
 // can mistake the two blocks for each other when linking GLSL ES (Mesa #13254).
 
+#ifdef METAL
+// The depth pre-pass and the color pass must cover the same pixels. Even a subpixel
+// difference can leave black gaps along a car's edges, where depth bias cannot help.
+invariant gl_Position;
+#endif
+
 #ifdef DEPTH_ONLY
 // Minimal vertex shader for depth-only / prepass / depth-reset / alpha-fill / alpha-zero draws
 // (paired with no_color_frag / alpha_fill_frag / alpha_zero_frag): zero varyings, 1 UBO.

@@ -1,0 +1,63 @@
+SDL: honor the model vertex shaders' invariant positions so that the depth and color
+passes agree at triangle edges (#808). Keep the default compile options for fragment
+and compute shaders. Applied by cmake/Dependencies.cmake.
+
+diff --git a/src/gpu/metal/SDL_gpu_metal.m b/src/gpu/metal/SDL_gpu_metal.m
+--- a/src/gpu/metal/SDL_gpu_metal.m
++++ b/src/gpu/metal/SDL_gpu_metal.m
+@@ -842,9 +842,10 @@
+     MetalRenderer *renderer,
+     SDL_GPUShaderFormat format,
+     const Uint8 *code,
+     size_t codeSize,
+-    const char *entrypoint)
++    const char *entrypoint,
++    bool vertex)
+ {
+     MetalLibraryFunction libraryFunction = { nil, nil };
+     id<MTLLibrary> library;
+     NSError *error;
+@@ -859,11 +860,18 @@
+         NSString *codeString = [[NSString alloc]
+             initWithBytes:code
+                    length:codeSize
+                  encoding:NSUTF8StringEncoding];
++        MTLCompileOptions *options = nil;
++        if (vertex) {
++            if (@available(macOS 11.0, iOS 14.0, tvOS 14.0, *)) {
++                options = [MTLCompileOptions new];
++                options.preserveInvariance = YES;
++            }
++        }
+         library = [renderer->device
+             newLibraryWithSource:codeString
+-                         options:nil
++                         options:options
+                            error:&error];
+     } else if (format == SDL_GPU_SHADERFORMAT_METALLIB) {
+         if (!METAL_INTERNAL_IsValidMetalLibrary(code, codeSize)) {
+             SET_STRING_ERROR_AND_RETURN(
+@@ -1054,9 +1062,10 @@
+             renderer,
+             createinfo->format,
+             createinfo->code,
+             createinfo->code_size,
+-            createinfo->entrypoint);
++            createinfo->entrypoint,
++            false);
+
+         if (libraryFunction.library == nil || libraryFunction.function == nil) {
+             return NULL;
+         }
+@@ -1403,9 +1412,10 @@
+             (MetalRenderer *)driverData,
+             createinfo->format,
+             createinfo->code,
+             createinfo->code_size,
+-            createinfo->entrypoint);
++            createinfo->entrypoint,
++            createinfo->stage == SDL_GPU_SHADERSTAGE_VERTEX);
+
+         if (libraryFunction.library == nil || libraryFunction.function == nil) {
+             return NULL;
+         }

@@ -84,6 +84,8 @@ struct CustomCamera {
 
     // Every value within its range (a hand-edited config, the editor's moves).
     void clamp();
+    // [race] remembers the id, so renaming or moving the camera preserves the choice.
+    std::string view_setting() const { return "custom:" + std::to_string(id); }
     // The camera's view direction and up in the mount's frame: turned by yaw, then pitched, then rolled.
     void axes(render::Vec3& forward, render::Vec3& up) const;
     float fovy() const { return fov * 3.14159265f / 180.0f; }
@@ -96,9 +98,12 @@ inline constexpr float kSeatLateral = 0.30f;                              // ± 
 inline constexpr float kSeatForward = 0.40f;                              // ± metres fore/aft
 inline constexpr float kSeatHeightMin = -0.15f, kSeatHeightMax = 0.35f;   // metres down/up
 
+// Each player's last driving view in [race] (CameraRig::load_view).
+inline constexpr const char* kDrivingViewKeys[] = {"view_1p", "view_2p"};
+
 // The cameras in rotation order ([custom_camera<n>] sections; nameless or broken ones are skipped).
 std::vector<CustomCamera> load_custom_cameras(const IniDocument& cfg);
-// Writes `cams` as the only [custom_camera<n>] sections.
+// Writes `cams` as the only [custom_camera<n>] sections and forgets deleted views.
 void save_custom_cameras(IniDocument& cfg, const std::vector<CustomCamera>& cams);
 // An id no camera has, and the next "Camera <n>" name not taken.
 int new_custom_camera_id(const std::vector<CustomCamera>& cams);

@@ -1,9 +1,8 @@
 #include "render/device_test_run.h"
 
 #include "base/config.h"
+#include "base/file.h"
 #include "base/log.h"
-#include "platform/render_scale.h"
-#include "render/dynamic_scale.h"
 
 #include <SDL3/SDL.h>
 
@@ -18,22 +17,26 @@ int percent(double s) { return int(s * 100 + 0.5); }
 
 Runner::Runner(Search search, std::string file, std::string device, std::string version, Values unsafe, Apply apply)
     : search_(std::move(search)), file_(std::move(file)), device_(std::move(device)), version_(std::move(version)),
-      unsafe_(std::move(unsafe)), apply_(std::move(apply)) {
-    // Every lever's value alone, then all of them, then the best mix again for the clocks: the pipelines and targets of
-    // every mix the search can reach.
+      unsafe_(std::move(unsafe)), apply_(std::move(apply)), scale_(search_.plan().scale) {
+    // Warm the ordinary settings alone and together, then return to the best mix for the clocks. Keep visible
+    // last-resort effects in place until we actually need to measure the tradeoff.
     const Plan& p = search_.plan();
-    Values all = p.best;
-    warm_.push_back(p.best);
+    // The search has already replaced any unsafe best values. Warm only the actual starting mix.
+    const Values best = search_.result().values;
+    Values all = best;
+    warm_.push_back(best);
     for (const Lever& l : p.levers) {
+        if (p.run.mode == Mode::Current) break;
+        if (l.last_resort) continue;
         bool safe = true;
         for (const auto& [k, val] : unsafe_) safe = safe && !(k == l.key && val == l.value);
         if (!safe) continue;
-        warm_.push_back(with_values(p.best, {{l.key, l.value}}));
+        warm_.push_back(with_values(best, {{l.key, l.value}}));
         all = with_values(all, {{l.key, l.value}});
     }
-    if (warm_.size() > 1) warm_.push_back(all), warm_.push_back(p.best);
+    if (warm_.size() > 1) warm_.push_back(all), warm_.push_back(best);
     write(FileState::Status::Running);
-    apply_(warm_.front(), false, false);
+    apply_(warm_.front(), scale_, false, false);
     warm_left_ = kWarmFrames;
 }
 
@@ -43,11 +46,11 @@ void Runner::finish() {
     phase_ = Phase::Done;
     const Result& r = result_;
     const FrameStats& f = r.stats;
-    LOG_INFO("Device test: done in %.1f s: the search %.1f s (%d blocks, %d passes of the section), the final passes %.1f s "
-             "(%d%s); 3D at %d%%, %s-bound%s",
-             double(SDL_GetTicks()) / 1000.0, search_ms_ / 1000, r.samples, search_passes_, (now_ms() - final_start_) / 1000,
-             r.passes, r.varied ? ", still varying" : "", percent(r.ran_scale), r.gpu_bound ? "GPU" : "CPU",
-             r.misses_60 ? ", 60 fps not reached with every setting lowered that helps" : "");
+    if (r.run.mode == Mode::Recommend)
+        LOG_INFO("Device test: search %.1f s (%d blocks, %d runs of the section)", search_ms_ / 1000, r.samples, search_passes_);
+    LOG_INFO("Device test: done in %.1f s, %d final passes%s; 3D at %d%%, %s-bound%s",
+             double(SDL_GetTicks()) / 1000.0, r.passes, r.varied ? ", still varying" : "", percent(r.ran_scale), r.gpu_bound ? "GPU" : "CPU",
+             r.misses_60 ? ", 60 fps not reached" : "");
     LOG_INFO("Device test: %d frames: frame %.1f ms average, %.1f ms 99th percentile; CPU %.1f / %.1f ms, GPU %.1f / %.1f ms",
              f.frames, f.frame_avg, f.frame_p99, f.cpu_avg, f.cpu_p99, f.gpu_avg, f.gpu_p99);
     for (const auto& [k, v] : r.values) LOG_INFO("Device test: %s = %s", k.c_str(), v.c_str());
@@ -100,7 +103,7 @@ void Runner::switch_ahead() {
     if (!ahead_) return;
     ahead_first_ = serial_ + 1;
     sent_ = 0, sent_ms_ = 0;
-    apply_(ahead_->values, false, false);
+    apply_(ahead_->values, scale_, false, false);
 }
 
 void Runner::start_step() {
@@ -112,7 +115,7 @@ void Runner::start_step() {
     if (!same) write(FileState::Status::Running); // (a change could be the one that fails)
     // (already on its way: switch_ahead)
     const bool going = ahead_ && !step_.absolute && ahead_->values == step_.values;
-    if (!going) apply_(step_.values, false, false);
+    if (!going) apply_(step_.values, scale_, false, false);
     if (step_.absolute) sampler_.begin(kLongDiscard, kLongFrames, kLongMinMs, kLongMaxMs);
     else sampler_.begin(kDiscard, kFrames, kMinMs, kMaxMs);
     phase_ = Phase::Sample;
@@ -130,13 +133,19 @@ void Runner::back_to_start() {
 void Runner::start_final() {
     const double now = now_ms();
     search_ms_ += now - search_start_;
-    if (final_start_ <= 0) final_start_ = now;
-    result_ = search_.result();
+    Result next = search_.result();
+    if (result_.low_floor && result_.stats.frames > 0) {
+        // We already ran the full section at this floor. A rejected last-resort lever needs no repeat passes.
+        result_.samples = next.samples;
+        if (result_.values == next.values) return finish();
+        before_last_resort_ = std::move(result_);
+    }
+    result_ = std::move(next);
     passes_ = {};
     step_ = {result_.values, "the chosen settings"};
     ++step_no_;
     write(FileState::Status::Running);
-    apply_(step_.values, true, result_.low_floor);
+    apply_(step_.values, scale_, true, result_.low_floor);
     phase_ = Phase::Settle;
     first_ = UINT64_MAX, waiting_ = false, pending_.clear();
     settle_scale_ = dynamic_ ? dynamic_() : 0;
@@ -176,18 +185,27 @@ void Runner::end_pass() {
     const Passes::State state = passes_.add(s, scale);
     if (state == Passes::State::More) return start_pass();
     const auto [stats, ran] = passes_.result();
-    if (!Passes::holds(stats, plan.frame_ms()) && search_.final_missed()) {
-        LOG_INFO("Device test: 60 fps not held at the choice: %s", search_.next() ? "more is lowered" : "a lower 3D resolution allowed");
-        search_start_ = now_ms();
-        back_to_start();
-        search_.interrupted();
-        return start_step();
-    }
     result_.stats = stats, result_.ran_scale = ran;
     result_.passes = passes_.count(), result_.varied = state == Passes::State::Varied;
     result_.misses_60 = !Passes::holds(stats, plan.frame_ms());
     result_.frame_ms = stats.frame_avg;
     result_.gpu_bound = stats.gpu_avg >= stats.cpu_avg;
+    if (before_last_resort_ && result_.misses_60 && stats.frame_avg > before_last_resort_->frame_ms * (1 - plan.saving)) {
+        LOG_INFO("Device test: full passes %.2f vs %.2f ms, keeping the previous settings", stats.frame_avg,
+                 before_last_resort_->frame_ms);
+        result_ = std::move(*before_last_resort_);
+        return finish();
+    }
+    if (result_.misses_60 && search_.final_missed()) {
+        // Only after the lowest permitted resolution has had a chance. Compare the next setting at that same size.
+        if (result_.low_floor && dynamic_) scale_ = dynamic_();
+        LOG_INFO("Device test: 60 fps not held: %s at %d%%", search_.next() ? "testing another setting" : "allowing a lower resolution",
+                 percent(scale_));
+        search_start_ = now_ms();
+        back_to_start();
+        search_.interrupted();
+        return start_step();
+    }
     finish();
 }
 
@@ -229,12 +247,20 @@ bool Runner::frame(uint64_t serial, double cpu_ms, const RaceTime& race) {
             break;
         }
         write(FileState::Status::Running);
-        apply_(warm_.front(), false, false);
+        apply_(warm_.front(), scale_, false, false);
         warm_left_ = kWarmFrames;
         break;
     case Phase::Clock:
         // (the section starts where it starts: a fast device waits for the race to get there)
         if (now - clock_start_ < kClockMs || race.place < kLeadSteps) break;
+        if (search_.plan().run.mode == Mode::Current && drawn_ && !drawn_()) {
+            if (now - clock_start_ >= kTrialWaitMs) {
+                LOG_WARN("Device test: current settings not ready in time, no measurement");
+                phase_ = Phase::Done;
+                write(FileState::Status::Failed);
+            } else if (over) back_to_start();
+            break;
+        }
         search_start_ = now;
         start_step();
         break;
@@ -272,8 +298,8 @@ bool Runner::frame(uint64_t serial, double cpu_ms, const RaceTime& race) {
     case Phase::Settle: {
         const float s = dynamic_();
         if (s != settle_scale_) settle_scale_ = s, settled_since_ = now;
-        const float lowest = result_.low_floor ? platform::kMinRenderScale : DynamicScale::kMin;
-        if (s <= lowest + 1e-4f || now - settled_since_ >= kSettledMs || now - settle_start_ >= kSettleMostMs) {
+        // Even the floor can be a one-second probe. Give the controller time to reject it on a CPU-bound device.
+        if (now - settled_since_ >= kSettledMs || now - settle_start_ >= kSettleMostMs) {
             LOG_INFO("Device test: dynamic resolution at %d%% after %.1f s", percent(s), (now - settle_start_) / 1000);
             start_pass();
         } else if (over) back_to_start();
@@ -300,18 +326,32 @@ void Runner::gpu_time(uint64_t serial, double gpu_ms) {
     if (f.serial >= first_) frame_done(f, gpu_ms);
 }
 
-void Launcher::start(std::vector<std::string> args, std::string file) {
+void Launcher::start(std::vector<std::string> args, std::string file, Mode mode) {
     stop();
     args_ = std::move(args);
-    path_ = std::move(file);
+    mode_ = mode;
+    if (mode_ == Mode::Current) args_.push_back("--device-test-current");
+    result_path_ = std::move(file);
+    path_ = result_path_ + ".pending";
     restarts_ = 0;
-    // A fresh test: the last one's result goes, the values that failed on this device stay (the copy keeps them).
-    if (std::optional<IniDocument> doc = IniDocument::load(path_)) {
-        FileState old = read_file(*doc);
-        old.status = FileState::Status::None, old.result.reset(), old.step = 0, old.step_values.clear();
-        IniDocument out;
-        write_file(out, old);
-        out.save(path_);
+    // Keep the last complete result on cancel, a lost GPU or a failed launch. Carry forward failed values, including
+    // any recorded by an unfinished attempt.
+    FileState seed;
+    if (mode == Mode::Recommend) {
+        for (const std::string* source : {&result_path_, &path_}) {
+            if (const auto doc = IniDocument::load(*source)) {
+                const FileState old = read_file(*doc);
+                if (old.unsafe.empty()) continue;
+                seed.device = old.device;
+                seed.unsafe = old.unsafe;
+            }
+        }
+    }
+    IniDocument out;
+    write_file(out, seed);
+    if (!out.save(path_)) {
+        state_ = State::Failed;
+        return;
     }
     state_ = launch() ? State::Running : State::Failed;
 }
@@ -353,7 +393,11 @@ Launcher::State Launcher::poll() {
         process_.kill();
         failed = true;
     } else if (ended) {
-        if (file_.status == FileState::Status::Done) {
+        if (file_.status == FileState::Status::Done && file_.result && file_.result->run.mode == mode_) {
+            if (!host_rename(path_, result_path_)) {
+                LOG_WARN("Device test: cannot save %s", result_path_.c_str());
+                return state_ = State::Failed;
+            }
             state_ = State::Done;
             LOG_INFO("Device test: finished in %.1f s", file_.seconds);
             return state_;
@@ -362,6 +406,8 @@ Launcher::State Launcher::poll() {
         failed = true;
     }
     if (!failed) return state_;
+    // A measurement never changes settings to recover from a failure.
+    if (mode_ == Mode::Current) return state_ = State::Failed;
     // The step's values are unsafe on this device: the next try leaves them out.
     for (const auto& kv : file_.step_values) {
         bool have = false;

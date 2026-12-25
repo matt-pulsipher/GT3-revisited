@@ -259,6 +259,7 @@ public:
         layout(ui);
         const UiRect& S = ui.safe();
         const bool touch = ui.touch();
+        app.vfs()->list_textures(); // (the ones that are off: their count on this page; listed once)
         const auto& mods = app.vfs()->mods();
         sel_ = std::clamp(sel_, 0, std::max(0, int(mods.size()) - 1));
 

@@ -83,7 +83,10 @@ bool texture_compression_setting(const IniDocument& config);
 bool generate_mod_lods_setting(const IniDocument& config);
 
 // The snapshot in config.ini's words ("fullscreen off, vsync on, limit_60fps off, msaa 4, ...").
-std::string describe_video_settings(const IniDocument& config, bool mobile);
+std::string describe_video_settings(const VideoSettings& settings);
+inline std::string describe_video_settings(const IniDocument& config, bool mobile) {
+    return describe_video_settings(video_settings_snapshot(config, mobile));
+}
 
 // The window and the 3D views' share of it: "window 2560x1440 pixels (full screen), 120 Hz, 3D
 // at 100% of it (dynamic)". `hz` 0: the refresh rate is unknown; `render_scale` 0: no 3D

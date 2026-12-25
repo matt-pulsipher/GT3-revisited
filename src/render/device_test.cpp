@@ -1,6 +1,8 @@
 #include "render/device_test.h"
 
 #include "base/config.h"
+#include "platform/render_scale.h"
+#include "render/dynamic_scale.h"
 
 #include <algorithm>
 #include <cctype>
@@ -88,6 +90,10 @@ Verdict judge(const std::vector<Sample>& savings, bool cpu, double cutoff) {
 Search::Search(Plan plan, Values unsafe_values) : plan_(std::move(plan)), unsafe_(std::move(unsafe_values)) {
     applied_.assign(plan_.levers.size(), false);
     tried_.assign(plan_.levers.size(), false);
+    if (plan_.run.mode == Mode::Current) {
+        phase_ = Phase::Done;
+        return;
+    }
     for (size_t i = 0; i < plan_.levers.size(); ++i)
         if (is_unsafe(plan_.levers[i].key, plan_.levers[i].value)) tried_[i] = true;
     // A best value that failed: the setting starts at its first safe lever.
@@ -147,7 +153,8 @@ bool Search::next_lever() {
     const bool cpu_limited = mix_.cpu_ms + plan_.allowance_ms > plan_.target_ms;
     for (int pass = cpu_limited ? 0 : 1; pass < 2; ++pass)
         for (size_t i = 0; i < plan_.levers.size(); ++i) {
-            if (tried_[i] || (pass == 0 && !plan_.levers[i].cpu)) continue;
+            const Lever& l = plan_.levers[i];
+            if (tried_[i] || (pass == 0 && !l.cpu) || (l.last_resort && !low_floor_)) continue;
             // (a setting already lowered further: no step down any more)
             bool superseded = false;
             for (size_t j = i + 1; j < plan_.levers.size(); ++j)
@@ -165,7 +172,7 @@ bool Search::next_lever() {
 void Search::levers() {
     savings_.clear(), with_.reset();
     if (next_lever()) phase_ = Phase::Levers;
-    else low_floor_ = true, phase_ = Phase::Done; // (every lever tried, the target still missed)
+    else low_floor_ = true, phase_ = Phase::Done; // allow the lower floor before any last-resort comparisons
 }
 
 Step Search::lever_step(bool with) const {
@@ -239,11 +246,18 @@ void Search::measured(const Sample& smp) {
         mix_ = smp;
         if (with_) { // a block with the lever between two without it
             const auto saved = [](double a, double b, double with) { return a + b > 1e-9 ? 1 - 2 * with / (a + b) : 0.0; };
-            savings_.push_back({saved(before_->cpu_ms, smp.cpu_ms, with_->cpu_ms), saved(before_->gpu_ms, smp.gpu_ms, with_->gpu_ms)});
+            // A visible compromise must improve the frame. Less CPU work alone can leave a GPU-bound frame unchanged.
+            if (plan_.levers[lever_].last_resort)
+                savings_.push_back({0, saved(cost(*before_), cost(smp), cost(*with_))});
+            else
+                savings_.push_back({saved(before_->cpu_ms, smp.cpu_ms, with_->cpu_ms), saved(before_->gpu_ms, smp.gpu_ms, with_->gpu_ms)});
         }
         before_ = smp;
         const std::optional<Sample> with = std::exchange(with_, std::nullopt);
-        const Verdict v = judge(savings_, plan_.levers[lever_].cpu, plan_.saving);
+        const Lever& lever = plan_.levers[lever_];
+        // Five comparisons let middle_mean discard a single anomalously fast or slow block.
+        if (lever.last_resort && savings_.size() < 5) break;
+        const Verdict v = judge(savings_, lever.cpu && !lever.last_resort, plan_.saving);
         if (v == Verdict::Close) break;
         tried_[lever_] = true;
         if (v == Verdict::Helps) {
@@ -264,6 +278,7 @@ void Search::measured(const Sample& smp) {
 }
 
 bool Search::final_missed() {
+    if (plan_.run.mode == Mode::Current) return false;
     if (phase_ != Phase::Done) return true;
     if (kept_ >= 0) {
         trials_[size_t(kept_)].held = false;
@@ -272,14 +287,15 @@ bool Search::final_missed() {
         next_trial();
         return true;
     }
-    if (low_floor_) return false;
+    const bool at_floor = low_floor_;
     interrupted();
     levers();
-    return true;
+    return !at_floor || phase_ == Phase::Levers;
 }
 
 Result Search::result() const {
     Result r;
+    r.run = plan_.run;
     r.values = with_values(values_for(applied_), trial_values_);
     r.low_floor = low_floor_;
     r.ran_scale = r.top_scale = plan_.scale;
@@ -380,6 +396,10 @@ FileState read_file(const IniDocument& doc) {
         for (const auto& [k, v] : u->entries) s.unsafe.emplace_back(k, v);
     if (s.status == FileState::Status::Done) {
         Result r;
+        if (doc.get("device_test", "mode") == "current") r.run.mode = Mode::Current;
+        r.run.width = int(to_number(doc.get("device_test", "width"), 0));
+        r.run.height = int(to_number(doc.get("device_test", "height"), 0));
+        r.run.dynamic = doc.get("device_test", "dynamic_resolution") == "on";
         if (const IniDocument::Section* v = doc.find("values"))
             for (const auto& [k, val] : v->entries) r.values.emplace_back(k, val);
         // (older files: below_60, their 30 frames a second target; lands, the 3D scale of their last run; no low_floor,
@@ -427,6 +447,10 @@ void write_file(IniDocument& doc, const FileState& s) {
     if (s.seconds > 0) doc.set("device_test", "seconds", number(s.seconds));
     if (s.result) {
         const Result& r = *s.result;
+        doc.set("device_test", "mode", r.run.mode == Mode::Current ? "current" : "recommend");
+        doc.set("device_test", "width", std::to_string(r.run.width));
+        doc.set("device_test", "height", std::to_string(r.run.height));
+        doc.set("device_test", "dynamic_resolution", r.run.dynamic ? "on" : "off");
         doc.set("device_test", "misses_60", r.misses_60 ? "1" : "0");
         doc.set("device_test", "low_floor", r.low_floor ? "1" : "0");
         doc.set("device_test", "ran_scale", number(r.ran_scale));
@@ -499,7 +523,8 @@ void keep_offered(Plan& plan, const std::string& key, const std::vector<std::str
 }
 
 std::optional<std::string> result_value(const FileState& s, const std::string& device, const std::string& key) {
-    if (s.status != FileState::Status::Done || !s.result || s.device != device) return std::nullopt;
+    if (s.status != FileState::Status::Done || !s.result || s.device != device || s.result->run.mode != Mode::Recommend)
+        return std::nullopt;
     for (const auto& [k, v] : s.result->values)
         if (k == key) return v;
     return std::nullopt;
@@ -511,15 +536,26 @@ bool set_by_hand(const IniDocument& config, const std::string& key) {
 }
 
 int hand_set_count(const IniDocument& config, const Result& r) {
+    if (r.run.mode != Mode::Recommend) return 0;
     return int(std::count_if(r.values.begin(), r.values.end(), [&](const auto& kv) { return set_by_hand(config, kv.first); }));
 }
 
 void clear_hand_set(IniDocument& config, const Result& r) {
+    if (r.run.mode != Mode::Recommend) return;
     for (const auto& [k, v] : r.values) config.remove("video", k);
 }
 
 bool result_low_floor(const FileState& s, const std::string& device) {
-    return s.status == FileState::Status::Done && s.result && s.device == device && s.result->low_floor;
+    return s.status == FileState::Status::Done && s.result && s.device == device && s.result->run.mode == Mode::Recommend &&
+           s.result->low_floor;
+}
+
+float automatic_scale(const Result* r, int width, int height, bool mobile) {
+    const float start = platform::auto_render_scale(width, height, mobile);
+    if (!r || !r->calibrated() || width <= 0 || height <= 0) return start;
+    const float floor = r->low_floor ? platform::kMinRenderScale : DynamicScale::kMin;
+    const float ratio = float(std::sqrt(double(r->run.width) * r->run.height / (double(width) * height)));
+    return std::clamp(r->ran_scale * ratio, floor, std::max(start, platform::dynamic_ceiling(width, height)));
 }
 
 namespace {
@@ -549,13 +585,14 @@ std::vector<ResultRow> measured_rows(const FileState& s, const std::string& tria
     rows.push_back({"Target", "60 fps"});
     if (f.frames > 0)
         rows.push_back({"Tested", tested_rate(r)});
-    if (r.misses_60) rows.push_back({"60 fps", "not reached with every setting lowered that helps"});
+    if (r.misses_60) rows.push_back({"60 fps", r.run.mode == Mode::Current ? "not reached with these settings"
+                                                                         : "not reached with every setting lowered that helps"});
     if (r.varied) rows.push_back({"Stability", "the frame rate kept varying"});
     if (r.passes > 0) std::snprintf(b, sizeof b, "%.1f s, %d final passes", s.seconds, r.passes);
     else std::snprintf(b, sizeof b, "%.1f s, %d samples", s.seconds, r.samples);
     rows.push_back({"Benchmark time", b});
     if (f.frames > 0) {
-        std::snprintf(b, sizeof b, "Chosen settings (%d frames)", f.frames);
+        std::snprintf(b, sizeof b, "%s settings (%d frames)", r.run.mode == Mode::Current ? "Tested" : "Chosen", f.frames);
         rows.push_back({b, "", true});
         rows.push_back({"Average frame time", ms_fps(f.frame_avg)});
         rows.push_back({"99th percentile", ms_fps(f.frame_p99)});

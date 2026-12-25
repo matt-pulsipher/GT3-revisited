@@ -380,8 +380,10 @@ right keeps them.
 Change view cycles in-car (with mirror), in-car without mirror, chase and far
 chase; `[race] views = gt3` (Settings: Race views) keeps GT3's own two, in-car
 and chase. Your own cameras (Settings > Cameras) that are enabled come next,
-in their list's order, before the cycle starts again. Races start in the view
-last used, in-car at first.
+in their list's order, before the cycle starts again. Your first race starts
+in-car with the mirror. The game remembers each player's last driving view
+across races and app restarts. Changing the camera in a replay leaves that
+choice alone.
 
 The camera editor (Settings > Cameras > a camera's Edit view, or New camera):
 the left mouse button or one finger rotates the camera (round the car or in
@@ -594,7 +596,7 @@ force, impacts, the edge of grip under throttle) and each player's device turns 
 | Device | Effect |
 |---|---|
 | DualSense (PS5) | Adaptive triggers. The one bound to the brake (Square): resistance after 20 % of travel, lighter at low speed; an 18 Hz vibration while the ABS is working, by its level from zero. The one bound to the throttle (Cross): a 60 Hz buzz as the driven wheels near the edge of their grip, by the traction level in eighths, up to `throttle_buzz` at full (half by default; a higher buzz and a lighter one move the trigger, and so the throttle, less). The level the buzz follows rises in a tenth of a second and falls in a quarter, starts at an eighth, and stays on until the traction level has been zero for 0.3 s: at a tire's best the level flickers on and off tick to tick, and each start of the buzz would kick the trigger. Both sent in one packet with `SDL_SendGamepadEffect`, only when an effect changes (SDL's trigger rumble does nothing on a DualSense). The packet carries the motors' rumble as SDL's own packets do: without it the controller switches back to its audio haptics and the rumble stops until the next change. A DualSense plays the small motor (the right grip) much lighter than the large one, so its level is sent 1.75 times stronger (at most full; `dualsense_rumble`), and Modern's lean is milder there (see Rumble) |
-| Xbox One/Series | Impulse triggers (`SDL_RumbleGamepadTriggers`), each level played as 0.3 + 0.7 × the level: the small motors hardly turn at the bottom of their range. The brake's throbs at 10 Hz while the ABS is working, between that and 40 % of it (not on and off: a short pulse ends before the motor has spun up); the throttle's holds the traction level |
+| Xbox One/Series | Impulse triggers (`SDL_RumbleGamepadTriggers`), each level played as 0.3 + 0.7 × the level: the small motors hardly turn at the bottom of their range. The brake's throbs at 10 Hz while the ABS is working, between that and 40 % of it (not on and off: a short pulse ends before the motor has spun up); the throttle's holds the traction level. `trigger_force` scales the brake's and `throttle_buzz` the throttle's: the defaults play the levels as they are, 0 none |
 | Wheels with force feedback | SDL haptics: GT3's own steering-wheel force as a constant force, sent at each of its 1/127 steps, over a spring, shaped by **Wheel force** (below). The wheel's own autocentre is switched off while driving. Such a wheel gets no DS2 rumble: SDL's joystick rumble on Windows (DirectInput) and macOS resets the wheel's force feedback when it starts, which removed these effects at the start of every race (issue 119) |
 
 The ABS level (`VehicleTelemetry::abs_level`, 0..1, the strongest wheel's) is
@@ -652,8 +654,8 @@ strength = 1.00        ; overall wheel force, 0..2
 steering = 1.00        ; steering force, 0..1
 spring = 0.60          ; centring spring, 0..1 (Modern: at speed)
 understeer = 0.50      ; Modern: force taken off at full understeer, 0..1
-trigger_force = 0.60   ; DualSense brake resistance, 0..1
-throttle_buzz = 0.50   ; DualSense throttle buzz at the edge of grip, 0..1 (0: none)
+trigger_force = 0.60   ; DualSense brake resistance, Xbox brake trigger's ABS throb, 0..1 (0: none)
+throttle_buzz = 0.50   ; the throttle trigger's buzz at the edge of grip, DualSense and Xbox, 0..1 (0: none)
 invert = off           ; flip the wheel's steering force if it pulls the wrong way
 ```
 

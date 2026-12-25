@@ -1190,6 +1190,22 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
 }
 
+void GpuContext::release_unpresented_memory() {
+    const char* driver = gles() ? nullptr : driver_name();
+    if (!driver || std::strcmp(driver, "vulkan") != 0) return;
+    SDL_Window* window = SDL_GetRenderWindow(renderer_);
+    if (!window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN)) return;
+
+    // With a window claimed, SDL 3.4's Vulkan backend frees empty allocations only on a submit
+    // that requested the swapchain. A hidden window marks the submit for cleanup but returns
+    // no texture, so there is nothing to draw and no wait for the display.
+    if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device_)) {
+        SDL_GPUTexture* unused = nullptr;
+        SDL_AcquireGPUSwapchainTexture(cmd, window, &unused, nullptr, nullptr);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+}
+
 void GpuContext::frame_presented() {
     pending_gpu_work().frame_presented();
     ++frame_serial_;

@@ -82,13 +82,12 @@ sim::ControlInputs RaceScreen::line_inputs(int player) const {
     return in;
 }
 
-// Change view (R1), remembered for the player's next race like GT3 does.
+// Save a driving choice at the press itself: on a phone there may be no normal quit.
+// The Analyzer and the replay's pause menu also call this, for their own cameras only.
 void RaceScreen::next_view(CameraRig& cam, int player) {
     cam.next_mode();
     if (player == 0) drive_camera_ = cam.mode();
-    if (cam.mode() == CameraMode::Bumper || cam.mode() == CameraMode::Chase || cam.mode() == CameraMode::ChaseFar ||
-        cam.mode() == CameraMode::Custom)
-        g_last_view[player] = {cam.mode(), cam.mirror(), cam.custom_id()};
+    if (live_view() && !logger_mode_ && cam.save_view(app_->config(), player)) app_->save_config();
 }
 
 // The race pad's right stick (RX / RY as bound in Settings -> Controls; the touch controls' drag on
