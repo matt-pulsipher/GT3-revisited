@@ -19,10 +19,9 @@ float rdf(ByteSpan d, size_t o) {
 }
 
 // The program's constants: the level thresholds (0x350990..0x350998), 1024 / pi (0x3509A4: the
-// tread's travel per radian in 1/16 texels of a 128-texel repeat) and 3 degrees (0x3509A8).
+// tread's travel per radian in 1/16 texels of a 128-texel repeat).
 constexpr float kDetail[3] = {0.09f, 0.03f, 0.015f};
 constexpr float kTreadPerRadian = 325.94931f;
-constexpr float kSpinningImage = 0.052359879f;
 
 } // namespace
 
@@ -42,6 +41,16 @@ int wheel_detail(float proj_x, float bound_radius, float depth) {
 
 float wheel_blur_turn(float spin_step, float moved, const WheelEnv& env) {
     return -spin_step * (env.blur_time * std::exp(env.blur_falloff * moved));
+}
+
+float hub_moved_on_screen(std::array<float, 2>& last, const render::Mat4& view_proj, const render::Vec3& centre) {
+    const render::Vec3 c = view_proj.transform_point(centre);
+    const render::Mat4& m = view_proj;
+    const float cw = m.at(3, 0) * centre.x + m.at(3, 1) * centre.y + m.at(3, 2) * centre.z + m.at(3, 3);
+    const std::array<float, 2> ndc = std::fabs(cw) > 1e-6f ? std::array<float, 2>{c.x / cw, c.y / cw} : last;
+    const float moved = std::hypot(ndc[0] - last[0], ndc[1] - last[1]);
+    last = ndc;
+    return moved;
 }
 
 bool tread_blur_wanted(u32 tyre_flags, bool outer_face_seen) {
@@ -74,7 +83,7 @@ float rim_blur_lod(u32 texture_width) {
     return texture_width > 64 ? std::log2(float(texture_width) / 64.0f) : 0.0f;
 }
 
-bool rim_spinning_image(float turn) { return turn > kSpinningImage || turn < -kSpinningImage; }
+bool rim_spinning_image(float turn, float limit) { return turn > limit || turn < -limit; }
 
 int rim_blur(bool camera_car, bool glb_rim, bool spinning_image, float turn, bool turning_rim) {
     if (glb_rim) return turning_rim && rim_spinning_image(turn) ? 3 : 0;

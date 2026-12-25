@@ -21,23 +21,33 @@
 // every picture and rim our own encoding).
 
 #include "base/bytes.h"
+#include "game/car_extra.h"
 #include "game/mod_package.h"
 
+#include <map>
 #include <optional>
 #include <string>
 
 namespace gt3r {
 class Vfs;
+namespace net { class Session; }
 }
 
 namespace gt3r::game {
 
 constexpr size_t kMaxWheelPackageFiles = 6;
 
-// The one mod wheel a car shares online (docs/dev/ONLINE.md "Mod wheels"): a garage car's fitted wheel (`fitted`) when it
-// has one, even a disc wheel (then none); else a mod car's own front rim (`front`: [model] wheel_front, else wheel) when it
-// is a mod wheel, else its own rear rim (`rear`) when that is. Empty: none (the disc's wheels travel by name).
-std::string wheel_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear);
+// A fitted wheel overrides both axles. Offer each distinct mod rim once, in axle order.
+std::vector<std::string> wheels_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear);
+
+// Cache successful offers and failed builds for this session and mod scan.
+using WheelCache = std::map<std::string, WheelOffer>;
+OnlineCarExtra offer_wheels(net::Session& session, WheelCache& cache, const Vfs& vfs, const std::vector<std::string>& labels,
+                            std::string* error = nullptr);
+
+// The session already checked the hash. Check the offer and contents before installing.
+std::optional<std::string> install_wheel_package(const WheelOffer& offer, ByteSpan blob, const Vfs& vfs,
+                                                const std::string& mods_dir, const std::string& from, std::string* error);
 
 // The package of the enabled mod wheel `label` (nullopt with *error when there is none, or a file is missing).
 std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& label, std::string* error = nullptr);

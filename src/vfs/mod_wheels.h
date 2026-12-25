@@ -51,6 +51,7 @@ struct ModWheelDef {
     std::string race_blur;
     std::string brand_logo;        // host path ([brand] logo; empty: the name in the menu font)
     bool for_sale = true;
+    bool race_texture = false; // GT4 uses the rim texture in the race as well as the menus.
     RimShape shape; // [shape]
     std::string error; // why it does not load (empty: it does)
 

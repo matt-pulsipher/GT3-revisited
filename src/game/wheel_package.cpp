@@ -1,6 +1,9 @@
 #include "game/wheel_package.h"
 
 #include "base/file.h"
+#include "base/sha256.h"
+#include "base/log.h"
+#include "net/session.h"
 #include "net/protocol.h"
 #include "vfs/mod_wheels.h"
 #include "vfs/vfs.h"
@@ -68,15 +71,52 @@ Bytes serialize_wheel_package(const ModPackage& in) {
     return w.data;
 }
 
-std::string wheel_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear) {
-    const auto mod_wheel = [&](const std::string& w) {
-        if (w.empty()) return false;
-        const std::string from = vfs.source_of("wheel/" + w);
-        return !from.empty() && from != "disc";
+std::vector<std::string> wheels_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear) {
+    std::vector<std::string> labels;
+    auto add = [&](const std::string& label) {
+        if (label.empty()) return;
+        const std::string from = vfs.source_of(vfs.wheel_dirs().race + label);
+        if (!from.empty() && from != "disc") labels.push_back(label);
     };
-    if (!fitted.empty()) return mod_wheel(fitted) ? fitted : std::string();
-    if (mod_wheel(front)) return front;
-    return mod_wheel(rear) ? rear : std::string();
+    if (!fitted.empty()) add(fitted);
+    else {
+        add(front);
+        if (rear != front) add(rear);
+    }
+    return labels;
+}
+
+OnlineCarExtra offer_wheels(net::Session& session, WheelCache& cache, const Vfs& vfs, const std::vector<std::string>& labels,
+                            std::string* error) {
+    OnlineCarExtra result;
+    for (const auto& label : labels) {
+        auto [it, fresh] = cache.try_emplace(label);
+        if (fresh) {
+            std::string why;
+            auto blob = build_wheel_package(vfs, label, &why);
+            auto pkg = blob ? parse_wheel_package(*blob, &why) : std::nullopt;
+            if (!pkg || !validate_wheel_package(*pkg, vfs, label, &why)) {
+                LOG_WARN("Online: wheel %s cannot be shared: %s", label.c_str(), why.c_str());
+                if (error) *error = "Can't share " + label + " (" + why + ").";
+                continue;
+            }
+            it->second = {label, sha256_hex(*blob), u32(blob->size())};
+            session.offer_package(it->second.hash, std::move(*blob));
+        }
+        if (!it->second.hash.empty()) result.wheels.push_back(it->second);
+    }
+    return result;
+}
+
+std::optional<std::string> install_wheel_package(const WheelOffer& offer, ByteSpan blob, const Vfs& vfs,
+                                                const std::string& mods_dir, const std::string& from, std::string* error) {
+    if (blob.size() != offer.size) {
+        fail(error, "wheel size differs from the offer");
+        return std::nullopt;
+    }
+    const auto pkg = parse_wheel_package(blob, error);
+    if (!pkg || !validate_wheel_package(*pkg, vfs, offer.label, error)) return std::nullopt;
+    return install_mod_package(*pkg, offer.hash, mods_dir, "Wheel " + offer.label, from, error);
 }
 
 std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& label, std::string* error) {
@@ -120,6 +160,7 @@ std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& labe
     if (!race.empty()) ini += "race = " + race + "\n";
     if (!picture.empty()) ini += "picture = " + picture + "\n";
     if (!blur.empty()) ini += "race_blur = " + blur + "\n";
+    if (d->race_texture) ini += "race_texture = yes\n";
     ini += std::string("for_sale = ") + (d->for_sale ? "yes" : "no") + "\n";
     if (!logo.empty()) ini += "[brand]\nlogo = " + logo + "\n";
     if (d->shape.any()) {

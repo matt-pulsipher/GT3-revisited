@@ -14,6 +14,7 @@
 #include "app/menu_widgets.h"
 #include "app/text_keyboard.h"
 #include "app/ui.h"
+#include "game/car_extra.h"
 #include "net/discovery.h"
 #include "net/session.h"
 
@@ -321,7 +322,9 @@ protected:
         DownloadKind kind;
         std::string player, name;
         u32 bytes;
+        bool pair = false;
     };
+    void render_wheel_question(Ui& ui, const std::string& player, const game::OnlineCarExtra& extra);
     void render_download_question(Ui& ui, const DownloadQuestion& q);
     std::optional<bool> download_answer(const MenuInput& m);
     void render_download_progress(Ui& ui, const std::string& name, u32 received, u32 total);

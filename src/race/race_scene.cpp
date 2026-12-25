@@ -868,13 +868,7 @@ CarVisual::WheelLook CarVisual::wheel_look(int i, int lod, const render::Mat4& a
     // The blur's turn, from the wheel centre's movement on screen since the last frame.
     float turn = 0;
     if (v.blur && look.wheel_track) {
-        const render::Mat4 vp = v.proj * v.view;
-        const render::Vec3 c = vp.transform_point(centre);
-        const float cw = vp.at(3, 0) * centre.x + vp.at(3, 1) * centre.y + vp.at(3, 2) * centre.z + vp.at(3, 3);
-        std::array<float, 2>& last = look.wheel_track->ndc[size_t(i)];
-        const std::array<float, 2> ndc = std::fabs(cw) > 1e-6f ? std::array<float, 2>{c.x / cw, c.y / cw} : last;
-        const float moved = std::hypot(ndc[0] - last[0], ndc[1] - last[1]);
-        last = ndc;
+        const float moved = hub_moved_on_screen(look.wheel_track->ndc[size_t(i)], v.proj * v.view, centre);
         turn = wheel_blur_turn(w.spin_step, moved, v.env);
     }
     if (turn == 0) return out;

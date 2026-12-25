@@ -725,19 +725,14 @@ car's own `[model] wheel`) shares the wheel as a mod car is shared: a **package*
 (`src/game/wheel_package.*`) whose SHA-256 is its identity, offered, requested and served
 through the host with the same calls (`offer_package` / `request_package` / `take_package`).
 
-- **What travels.** The car descriptor's garage layout cannot grow without older games refusing
-  the car, so the wheel goes in its own message, `CarExtra` (`game::OnlineCarExtra`: the wheel's
-  label, its package's hash and size), relayed and kept as `CarInfo` is. Older games ignore the
-  message: their players see the car on its own wheels, as before.
-- **One wheel per car** (`game::wheel_to_share`). `CarExtra` names one wheel: the garage car's
-  fitted wheel (none when that is a disc wheel), else the mod car's own front rim (`[model]
-  wheel_front`, else `wheel`) when it is a mod wheel, else its own rear rim (`[model]
-  wheel_rear`) when that is. When both are mod wheels the front's is offered, and a player
-  without the rear's draws the donor's rear rims. `CarExtra` only offers the download: the race
-  draws a mod car's own rims from the receiver's copy of the car, and a fitted wheel
-  (`OnlineCar::wheel`, which a garage car carries only once one is bought) on all four, as its
-  owner sees it, even when it is the car's own front rim. Older games download a rear wheel
-  offered this way but draw the car's rims as they read them.
+- **Protocol 7.** `CarExtra` keeps its version 1 prefix (u8 version, label and hash strings, u32 size).
+  With two distinct mod rims, byte `W` and another label, hash and size follow. Hosts that know
+  `CarExtra` forward the bytes unchanged, including to late joiners. Older readers stop after
+  the first offer. Hosts predating `CarExtra` cannot relay offers. At the next incompatible
+  protocol revision, move these offers into the car record as a counted list.
+- **Selection.** A fitted wheel overrides both axles. Otherwise each axle offers its mod rim,
+  front first. The car definition and equipment still determine which rim goes where.
+  The receiver asks once for the missing packages together and checks each separately.
 - **The package:** `wheels/<label>.ini` written afresh (label, brand, rims, tile, sale, the
   maker's logo, its `[shape]`, its turning rim `race_blur`) and the files it names: at most two `.glb` rims, a
   `.glb` turning rim and two `.png` pictures, 6 files and 32 MB in all (older games refuse a
@@ -749,9 +744,7 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
   rims are on this disc; the files it names are exactly the
   package's others; rims and pictures pass `check_package_contents` (the car packages' checks:
   PNGs and GLB textures at most 2048 × 2048, at most 500,000 vertices).
-- **Download.** When the lobby allows mods, a player whose car is on a mod wheel this machine
-  lacks is asked about once per package ("…'s car is on mod wheels you don't have"; Circle
-  skips, and the car shows its own wheels). It installs as a car package does
+- **Download.** When the lobby allows mods, each accepted wheel installs as a car package does
   (`install_mod_package`: `mods/dl-<12 hash digits>/`, priority −100, every rim and picture our
   own encoding), so the wheel is then at this machine's wheel shop too.
 - **In the race** every other player's garage car wears its fitted wheel (`net_.wheel`; before,

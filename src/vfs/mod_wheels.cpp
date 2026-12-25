@@ -100,6 +100,8 @@ ModWheelDef parse_mod_wheel(std::string_view text, const std::string& file, cons
     d.picture = path("wheel", "picture");
     d.race_blur = path("wheel", "race_blur");
     d.brand_logo = path("brand", "logo");
+    const std::string texture = to_lower(value_of(*ini, "wheel", "race_texture"));
+    d.race_texture = texture == "yes" || texture == "true" || texture == "on" || texture == "1";
     const std::string sale = to_lower(value_of(*ini, "wheel", "for_sale"));
     d.for_sale = !(sale == "no" || sale == "false" || sale == "off" || sale == "0");
     if (!shape_error.empty())

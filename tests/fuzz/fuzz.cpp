@@ -351,10 +351,10 @@ std::vector<Target> targets() {
          [](ByteSpan d) { game::decode_online_car_extra(d); },
          [] {
              game::OnlineCarExtra e;
-             e.wheel = "fuzz_rim";
-             e.wheel_package = std::string(64, 'd');
-             e.wheel_package_size = 5000;
-             return std::vector<Bytes>{game::encode_online_car_extra(e), game::encode_online_car_extra({})};
+             e.wheels.push_back({"fuzz_rim", std::string(64, 'd'), 5000});
+             const Bytes single = game::encode_online_car_extra(e);
+             e.wheels.push_back({"rear", std::string(64, 'e'), 6000});
+             return std::vector<Bytes>{single, game::encode_online_car_extra(e), game::encode_online_car_extra({})};
          }},
         {"snapshot",
          [](ByteSpan d) {

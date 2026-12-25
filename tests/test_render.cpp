@@ -8,8 +8,15 @@
 #include "render/gpu_model.h"
 #include "render/guard_band.h"
 #include "render/math3d.h"
+#include "render/shaders/generated/model_clip_vert.h"
 #include "render/shaders/generated/model_frag.h"
+#include "render/shaders/generated/model_frag_copy.h"
+#include "render/shaders/generated/model_frag_fast.h"
+#include "render/shaders/generated/model_frag_filter.h"
 #include "render/shaders/generated/model_frag_plain.h"
+#include "render/shaders/generated/model_vert.h"
+#include "render/shaders/generated/model_vert_copy.h"
+#include "render/shaders/generated/model_vert_fast.h"
 #include "render/test_models.h"
 #include "render/view3d.h"
 #include "test_framework.h"
@@ -17,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 using namespace gt3r;
 using namespace gt3r::render;
@@ -348,6 +356,42 @@ TEST(render_perspective_depth_range) {
     Mat4 f = frustum(-0.8f, 1.1f, -0.9f, 0.7f, 0.5f, 100.0f); // VR eyes: the same depth
     CHECK(near(depth(f, -0.5f), 1.0f));
     CHECK(near(depth(f, -100.0f), 0.0f));
+}
+
+TEST(render_car_emission) {
+    for (bool rt : {false, true}) {
+        DrawItem car;
+        car.cinema_class = 3; // mark_car_items marks the whole car, including the body and rims.
+        scene::Primitive p;
+        p.flags = scene::kAdditive | scene::kNoDepthWrite;
+        p.material.valid = true;
+        p.material.specular[0] = 0.5f;
+        // Both the MR-S's lit overlays and the 240SX's specular-only rim glints (#816).
+        CHECK(car_emission(car, p, rt).mode == CarEmission::None);
+        p.material.specular_local = true;
+        CHECK(car_emission(car, p, rt).mode == CarEmission::None);
+
+        // The RX-8's additive brake-lamp rings follow the lamp factor.
+        p.material = {};
+        p.material.valid = true;
+        p.material.lamp_emission[0] = 1.0f;
+        CHECK(car_emission(car, p, rt).mode == CarEmission::None);
+        car.lamp = 0.75f;
+        const auto lamp = car_emission(car, p, rt);
+        CHECK(lamp.mode == CarEmission::Lamp && lamp.rgb.x == 0.75f);
+
+        p.material = {};
+        p.flags |= scene::kUnlit | scene::kDoubleSided; // hot brake rotor
+        CHECK(car_emission(car, p, rt).mode == CarEmission::Glow);
+        p.flags |= scene::kEnvironmentMap;
+        CHECK(car_emission(car, p, rt).mode == CarEmission::None);
+
+        // A steady running light uses the lower threshold with ray tracing.
+        p.flags = 0;
+        p.material.valid = true;
+        p.material.emission[0] = 0.35f;
+        CHECK(car_emission(car, p, rt).mode == (rt ? CarEmission::Lamp : CarEmission::None));
+    }
 }
 
 // A pixel's place from its depth, as the optional passes work it out (cinema_pass.cpp, the cinema_* shaders): the lens's
@@ -927,6 +971,27 @@ TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
     CHECK(f.pack() != a.pack() && f.pack() != b.pack() && f.pack() != fo.pack() && f.pack() != fu.pack());
     CHECK(fo.pack() != a.pack() && fo.pack() != b.pack() && fo.pack() != fuo.pack());
     CHECK(fu.pack() != fuo.pack() && az.pack() != a.pack() && st6.pack() != a.pack());
+}
+
+TEST(render_gles_model_uniform_instances_are_distinct) {
+    // Mesa 25.0.7 can merge unrelated blocks by instance name when linking road reflections and spinning rims.
+    using namespace gt3r::render::shaders;
+    auto instance = [](std::string_view shader, std::string_view block) {
+        const auto end = shader.find("} ", shader.find(block));
+        if (end == shader.npos) return std::string_view{};
+        return shader.substr(end + 2, shader.find(';', end) - (end + 2));
+    };
+    auto check_pair = [&](const char* vs, const char* fs, const char* block) {
+        const auto vertex = instance(vs, "uniform VertexUniforms");
+        const auto fragment = instance(fs, block);
+        CHECK(!vertex.empty());
+        CHECK(!fragment.empty());
+        CHECK(vertex != fragment);
+    };
+    check_pair(model_vert_gles, model_frag_filter_gles, "uniform FragmentUniforms");
+    check_pair(model_clip_vert_gles, model_frag_filter_gles, "uniform FragmentUniforms");
+    check_pair(model_vert_copy_gles, model_frag_copy_gles, "uniform FragmentUniforms");
+    check_pair(model_vert_fast_gles, model_frag_fast_gles, "uniform FastFragmentUniforms");
 }
 
 TEST(render_region_uv_border_and_anisotropy) {
