@@ -26,6 +26,10 @@
 #else
 #include <dlfcn.h>
 #include <unistd.h>
+#if defined(SDL_PLATFORM_ANDROID) && defined(__aarch64__)
+#include <ucontext.h>
+#define GT3R_HAS_FRAME_WALK 1
+#endif
 #if defined(SDL_PLATFORM_APPLE) || (defined(SDL_PLATFORM_LINUX) && !defined(SDL_PLATFORM_ANDROID))
 #include <execinfo.h>
 #define GT3R_HAS_BACKTRACE 1
@@ -204,7 +208,58 @@ const char* base_name(const char* path) {
     return b;
 }
 
-void on_signal(int sig, siginfo_t* info, void*) {
+#if defined(GT3R_HAS_BACKTRACE) || defined(GT3R_HAS_FRAME_WALK)
+// One line of the trace: "  #<n> <module>+<offset>  <nearest exported symbol>".
+void append_frame(const char* label, uintptr_t address) {
+    Text f;
+    f.add("  ").add(label).add(" ");
+    Dl_info dl{};
+    if (address && dladdr(reinterpret_cast<const void*>(address), &dl) && dl.dli_fname) {
+        // The module's file name only: its folder could name the player.
+        f.add(base_name(dl.dli_fname)).add("+").hex(address - reinterpret_cast<uintptr_t>(dl.dli_fbase));
+        if (dl.dli_sname) f.add("  ").add(dl.dli_sname);
+    } else {
+        f.hex(address);
+    }
+    log_file::crash_append(f.buf);
+}
+
+void append_frame(int n, uintptr_t address) {
+    const char label[4] = {'#', char('0' + n / 10), char('0' + n % 10), 0};
+    append_frame(label, address);
+}
+#endif
+
+#ifdef GT3R_HAS_FRAME_WALK
+// A return address without its signature: code built with pointer authentication (a system library or a driver may be)
+// signs the ones it keeps on the stack.
+uintptr_t unsigned_return(uintptr_t address) {
+    register uintptr_t x30 __asm__("x30") = address;
+    __asm__("hint 0x7" : "+r"(x30)); // (xpaclri, which older processors take as a no-op)
+    return x30;
+}
+
+// Android has no backtrace() before 13: where the thread stopped (pc), the return address it held (lr: the caller, when
+// pc is 0 after a call through a null pointer), then the return addresses in the frame records x29 chains up the stack.
+// Code built without them ends the walk early. Only records within 1 MB above the stack pointer are read, each above the
+// one before: an x29 that holds something else ends the walk instead of making the handler crash.
+void append_frames(const mcontext_t& m) {
+    append_frame("pc ", m.pc);
+    append_frame("lr ", unsigned_return(m.regs[30]));
+    uintptr_t record = m.regs[29], low = m.sp;
+    const uintptr_t top = m.sp + 1024 * 1024;
+    for (int n = 0; n < 48 && record >= low && record < top && (record & 7) == 0; ++n) {
+        const uintptr_t* r = reinterpret_cast<const uintptr_t*>(record); // {the caller's record, the return address}
+        const uintptr_t from = unsigned_return(r[1]);
+        if (!from) break; // (the thread's first function)
+        append_frame(n, from);
+        low = record + 16;
+        record = r[0];
+    }
+}
+#endif
+
+void on_signal(int sig, siginfo_t* info, [[maybe_unused]] void* context) {
     Text t;
     t.add("Crashed: ").add(signal_name(sig));
     if (sig != SIGABRT && info) t.add(" at address ").hex(reinterpret_cast<uintptr_t>(info->si_addr));
@@ -214,24 +269,10 @@ void on_signal(int sig, siginfo_t* info, void*) {
     if (sig != SIGABRT) {
         void* frames[48];
         const int n = backtrace(frames, 48);
-        for (int i = 0; i < n; ++i) {
-            Text f;
-            f.add("  #");
-            const char d[3] = {char('0' + i / 10), char('0' + i % 10), 0};
-            f.add(d).add(" ");
-            Dl_info dl{};
-            if (dladdr(frames[i], &dl) && dl.dli_fname) {
-                // The module's file name only: its folder could name the player.
-                f.add(base_name(dl.dli_fname))
-                    .add("+")
-                    .hex(reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(dl.dli_fbase));
-                if (dl.dli_sname) f.add("  ").add(dl.dli_sname);
-            } else {
-                f.hex(reinterpret_cast<uintptr_t>(frames[i]));
-            }
-            log_file::crash_append(f.buf);
-        }
+        for (int i = 0; i < n; ++i) append_frame(i, reinterpret_cast<uintptr_t>(frames[i]));
     }
+#elif defined(GT3R_HAS_FRAME_WALK)
+    if (sig != SIGABRT && context) append_frames(static_cast<const ucontext_t*>(context)->uc_mcontext);
 #endif
     dump_flight_once();
     // The handler from before (Android's tombstones) or the default: the process ends as it
