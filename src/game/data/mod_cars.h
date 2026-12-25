@@ -188,6 +188,9 @@ void load_mod_maker_file(CarDatabase& db, const std::string& file, const std::st
 std::array<std::string, kCarScenes> resolve_model_files(const ModCarDef& d);
 // Every distinct body file the definition names (the package's .glb files).
 std::vector<std::string> model_files_of(const ModCarDef& d);
+// Whether [model] tire is drawn: not when both axles have a picture of their own (tire_front and tire_rear), and then it
+// is neither read nor shared.
+inline bool tire_used(const ModCarDef& d) { return d.tire_front.empty() || d.tire_rear.empty(); }
 
 // "255/35R21" <-> the stored size. nullopt on malformed text or sizes the
 // disc format cannot hold (width and aspect must be multiples of 5).
