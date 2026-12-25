@@ -53,6 +53,7 @@ struct RosterCar {
     std::string text;
     std::optional<u32> rgb; // its paint chip
     bool blocked = false;   // it cannot race on this machine (drawn in red)
+    std::string figures{}; // the grid's second line (OnlineLobby::roster_two_lines): the car's figures, at the right
 };
 
 // A row of the grid after the players (the host's CPU cars).
@@ -60,6 +61,7 @@ struct RosterExtra {
     std::string name, car, status;
     std::optional<u32> rgb;
     bool blocked = false;
+    std::string figures{}; // as RosterCar's
 };
 
 // The online pages' colors: a highlight's fill and its edge.
@@ -201,6 +203,8 @@ protected:
     virtual std::string roster_extra_title() const { return ""; } // after "GRID / 2 players"
     virtual int roster_extra_count() const { return 0; }
     virtual std::vector<RosterExtra> roster_extras(int first, int end) { return {}; }
+    // Two lines a player: the driver, the status and the link above; the car and its figures below.
+    virtual bool roster_two_lines() const { return false; }
 
     // Readiness and the start (the default: the session's own).
     virtual bool my_ready() const;
@@ -385,6 +389,8 @@ private:
     std::vector<Row> rows() const;
     int row_of(Slot s, int id = 0) const;
     static int roster_rows(const OnlineLobby& l);
+    float roster_row_h() const;   // a player's height on the grid
+    int roster_visible() const;   // the players the grid's view holds
     void clamp_roster_scroll();
     void update_lobby(MenuInput& m);
     void lobby_action(int row, int h, bool cross);
