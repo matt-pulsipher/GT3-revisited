@@ -459,6 +459,9 @@ private:
 
     SDL_Mutex* dialog_mutex_ = nullptr;
     std::string dialog_result_;
+#if defined(SDL_PLATFORM_ANDROID)
+    platform::AndroidDiscPicker disc_picker_;
+#endif
     std::string last_error_;
     std::string failed_disc_path_;
 

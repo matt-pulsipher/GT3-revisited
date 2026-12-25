@@ -2721,7 +2721,7 @@ private:
         action("Open disc image",
                incomplete ? app.disc()->info().problem : "Choose an ISO or CHD file to open it and add it to your disc library.",
                "", [a] { a->show_open_dialog(); });
-        if (!app.last_error().empty() && !app.failed_disc_path().empty())
+        if (!app.last_error().empty())
             info("Last error", app.last_error(), elide_middle(app.failed_disc_path(), 77));
 
         build_saves(app);

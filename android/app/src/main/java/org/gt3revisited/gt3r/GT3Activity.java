@@ -3,6 +3,7 @@ package org.gt3revisited.gt3r;
 import android.Manifest;
 import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -30,6 +31,7 @@ import org.libsdl.app.SDLActivity;
 
 import java.io.File;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Hosts the native engine. SDL is statically linked into libmain.so. */
 public class GT3Activity extends SDLActivity {
@@ -39,7 +41,7 @@ public class GT3Activity extends SDLActivity {
     }
 
     // Join links (gt3r://join/<code>, src/net/join_link.h) from the browser or Discord: at launch
-    // (onCreate) or while the game runs (onNewIntent, the activity being singleInstance). The
+    // (onCreate) or while the game runs (onNewIntent, the activity being singleTask). The
     // game asks for them with takeJoinLink. SDL would hand a launch intent's path to the game as
     // a dropped file, so the link's intent is replaced before SDL reads it.
     private static volatile String joinLink;
@@ -244,11 +246,67 @@ public class GT3Activity extends SDLActivity {
         if (mSDLMainFinished) android.os.Process.killProcess(android.os.Process.myPid());
     }
 
-    // The disc image comes from the system file picker as a content:// URI.
-    // Keep read access across app restarts so the remembered disc (and the
-    // recent-discs list) still opens next launch.
+    // Android can reclaim the game while Files is open. A fixed request code lets the new
+    // activity accept the answer even when SDL's original dialog callback is gone.
+    private static final int REQUEST_DISC = 0x6736;
+    private final AtomicReference<String> discPick = new AtomicReference<>();
+
+    /** Called on the game thread. ISO and CHD files can have no known MIME type. */
+    public boolean pickDisc() {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try {
+                startActivityForResult(intent, REQUEST_DISC);
+            } catch (ActivityNotFoundException | SecurityException e) {
+                Log.w("GT3R", "Cannot open the disc picker", e);
+                discPick.set("unavailable");
+            }
+        });
+        return true;
+    }
+
+    private void onDiscPicked(int resultCode, Intent data) {
+        if (resultCode == RESULT_CANCELED) {
+            discPick.set("");
+            return;
+        }
+        Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        if (resultCode == RESULT_OK && data != null && uri == null) {
+            ClipData clip = data.getClipData();
+            if (clip != null && clip.getItemCount() == 1) uri = clip.getItemAt(0).getUri();
+        }
+        if (uri == null || !"content".equals(uri.getScheme())) {
+            discPick.set("missing");
+            return;
+        }
+        keepReadAccess(data, uri);
+        discPick.set(uri.toString());
+    }
+
+    /** Called at startup and while a pick is pending. Null means no answer, empty means canceled. */
+    public String takeDiscPick() {
+        return discPick.getAndSet(null);
+    }
+
+    // Keep the chosen image and recent discs readable on subsequent launches.
+    private void keepReadAccess(Intent data, Uri uri) {
+        if ((data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) == 0) return;
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException e) {
+            Log.w("GT3R", "Could not keep access to " + uri, e);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_DISC) {
+            onDiscPicked(resultCode, data);
+            return;
+        }
         if (requestCode == REQUEST_MUSIC_FOLDER) {
             Uri tree = resultCode == RESULT_OK && data != null ? data.getData() : null;
             String path = tree != null ? treePath(tree) : null;
@@ -263,15 +321,7 @@ public class GT3Activity extends SDLActivity {
             folderPick = tree == null ? "C" : own != null ? "P" + own : documents().keep(tree) ? "T" + tree : "K";
             return;
         }
-        if (resultCode == RESULT_OK && data != null && data.getData() != null
-                && (data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
-            Uri uri = data.getData();
-            try {
-                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (SecurityException e) {
-                Log.w("GT3R", "Could not keep access to " + uri, e);
-            }
-        }
+        if (resultCode == RESULT_OK && data != null && data.getData() != null) keepReadAccess(data, data.getData());
         super.onActivityResult(requestCode, resultCode, data);
     }
 
