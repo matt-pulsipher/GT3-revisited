@@ -99,6 +99,10 @@ player's keyboard, mouse, touch, pens or controllers (they are never opened), cl
 focus. It opens no file dialog (answered as cancelled; `GT3R_FILE_DIALOG` still answers them), browser, folder or
 message box, and leaves Discord and the update server alone (`GT3R_DISCORD=1`, `GT3R_UPDATE_CHECK=1`). Each frame
 is drawn as with a window and read back instead of presented, so the pictures are the same.
+On Vulkan the game then submits an empty command buffer requesting the hidden window's swapchain.
+This lets SDL release unused transfer memory without showing a frame. When updating SDL, check a long
+windowless race on Linux with Vulkan. On AMD the process's `drm-memory-gtt` in `/proc/<pid>/fdinfo/`
+should settle after loading instead of growing with each frame.
 
 - `--visible` (or `GT3R_VISIBLE=1`) shows the window; `--headless` (or `GT3R_HEADLESS=1`) hides any run. The
   command line comes before the environment. Phones, tablets and VR builds always show theirs.
