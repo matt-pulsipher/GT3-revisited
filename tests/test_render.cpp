@@ -8,8 +8,15 @@
 #include "render/gpu_model.h"
 #include "render/guard_band.h"
 #include "render/math3d.h"
+#include "render/shaders/generated/model_clip_vert.h"
 #include "render/shaders/generated/model_frag.h"
+#include "render/shaders/generated/model_frag_copy.h"
+#include "render/shaders/generated/model_frag_fast.h"
+#include "render/shaders/generated/model_frag_filter.h"
 #include "render/shaders/generated/model_frag_plain.h"
+#include "render/shaders/generated/model_vert.h"
+#include "render/shaders/generated/model_vert_copy.h"
+#include "render/shaders/generated/model_vert_fast.h"
 #include "render/test_models.h"
 #include "render/view3d.h"
 #include "test_framework.h"
@@ -17,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 using namespace gt3r;
 using namespace gt3r::render;
@@ -927,6 +935,27 @@ TEST(render_pipeline_key_pack_no_discard_and_offscreen) {
     CHECK(f.pack() != a.pack() && f.pack() != b.pack() && f.pack() != fo.pack() && f.pack() != fu.pack());
     CHECK(fo.pack() != a.pack() && fo.pack() != b.pack() && fo.pack() != fuo.pack());
     CHECK(fu.pack() != fuo.pack() && az.pack() != a.pack() && st6.pack() != a.pack());
+}
+
+TEST(render_gles_model_uniform_instances_are_distinct) {
+    // Mesa 25.0.7 can merge unrelated blocks by instance name when linking road reflections and spinning rims.
+    using namespace gt3r::render::shaders;
+    auto instance = [](std::string_view shader, std::string_view block) {
+        const auto end = shader.find("} ", shader.find(block));
+        if (end == shader.npos) return std::string_view{};
+        return shader.substr(end + 2, shader.find(';', end) - (end + 2));
+    };
+    auto check_pair = [&](const char* vs, const char* fs, const char* block) {
+        const auto vertex = instance(vs, "uniform VertexUniforms");
+        const auto fragment = instance(fs, block);
+        CHECK(!vertex.empty());
+        CHECK(!fragment.empty());
+        CHECK(vertex != fragment);
+    };
+    check_pair(model_vert_gles, model_frag_filter_gles, "uniform FragmentUniforms");
+    check_pair(model_clip_vert_gles, model_frag_filter_gles, "uniform FragmentUniforms");
+    check_pair(model_vert_copy_gles, model_frag_copy_gles, "uniform FragmentUniforms");
+    check_pair(model_vert_fast_gles, model_frag_fast_gles, "uniform FastFragmentUniforms");
 }
 
 TEST(render_region_uv_border_and_anisotropy) {
