@@ -2334,7 +2334,8 @@ TEST(race_record_v4_entries) {
         return std::search(b.begin(), b.end(), p, p + 8) - b.begin();
     };
     const auto first = start(ids[0]), second = start(ids[1]);
-    b.erase(b.end() - 10, b.end() - 8); // (version 7's made grid byte and version 10's section byte, before the final hash)
+    // (version 7's made grid byte, version 10's section byte and version 11's traffic byte, before the final hash)
+    b.erase(b.end() - 11, b.end() - 8);
     b.erase(b.begin() + second + (second - first) - 1); // (each entry's last byte: whether it has overrides)
     b.erase(b.begin() + second - 1);
     const u32 v4 = 4;

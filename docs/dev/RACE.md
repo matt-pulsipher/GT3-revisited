@@ -1619,6 +1619,13 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
   its times set the race's grid only when every car of the race ran it. Past what the lap holds at GT3's 200 m a car
   (300 m + 200 m a car behind the line), the cars start it closer together. The quick menus' six-row lists show the
   player's own row, with its place, in the sixth when they are further down.
+- **Drivers** (`RaceSetup::field_traffic`, kept in the race record from version 11; never online). With more than six
+  cars, a computer driver with another car alongside, or less than 10 m ahead on its path, takes a quarter of GT3's
+  corner bonus (`ai_company`), and one more than a metre inside its line in a corner aims as far to the outside of
+  it, at most 3 m (`ai_inside`). It also leaves the others room (`ai_room`). Behind a car on its path, a driver goes no faster than it can slow from to that car's speed within the
+  gap (0.8 m and a hundredth of its speed kept). For a car alongside, it moves its aim aside, as far as the road
+  goes (`ai_road_shift`), to keep a metre between the two, now and where both aim. Six cars or fewer drive as
+  GT3's.
 - **Pit boxes.** A stop line has boxes for six cars, counted back from its end by the car's index. The cars past them
   share the boxes behind the player's, in turn (GT3's count gives them points before the boxes, and no stop).
 - **HUD place.** GT3's rank strings stop at "12th"; past it the place is made of the same rank-font glyphs
