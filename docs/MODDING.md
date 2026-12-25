@@ -754,11 +754,10 @@ front` and `rear`). A wheel bought at the wheel shop goes on all four wheels,
 as on any car. A rear rim the game cannot read leaves the donor's rim on the rear
 wheels, and the log says so.
 
-Online, a car shares one mod wheel: a bought wheel (which goes on all four for
-every player, even when it is the car's own front rim), else the front's mod
-wheel, else the rear's. When both axles' rims are mod wheels, players who lack
-the rear's race their copy of the car on the donor's rear rims; players who have
-it see it.
+Online, a fitted wheel goes on all four wheels. Otherwise the car offers
+both mod rims, front first. One prompt lists the rims you lack and their
+combined download size. You can skip them and keep the rims available
+locally. Older games that support only one download see the first offer.
 
 GT3 keeps two kinds of model for each car: the menus' (dealers, garage, arcade
 car select) with an empty cockpit, and the races' with the driver in, one for

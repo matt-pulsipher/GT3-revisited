@@ -529,26 +529,41 @@ TEST(mod_wheel_disc_car_wears_glb) {
     }
 }
 
-// The one wheel a car shares online (game::wheel_to_share): a bought wheel wins, even a disc wheel (then none); else a mod
-// car's own front mod wheel, else its own rear one. The garage's wheel travels only once one is bought, so the receiver
-// tells a stock front from a bought wheel of the same label.
+// A fitted wheel overrides both axles, even when its label matches the default front rim.
 TEST(mod_wheel_shared_online) {
     const std::filesystem::path base = temp_dir("mod_wheel_shared_online");
     const std::filesystem::path mod = base / "mods" / "axle_wheels";
     write_bytes(mod / "models" / "rim.glb", export_glb(synthetic_rim()));
     write_text(mod / "wheels" / "front_m.ini", "[wheel]\nrace = models/rim.glb\nfor_sale = no\n");
-    write_text(mod / "wheels" / "rear_m.ini", "[wheel]\nrace = models/rim.glb\nfor_sale = no\n");
+    write_text(mod / "wheels" / "rear_m.ini", "[wheel]\nrace = models/rim.glb\nrace_texture = yes\nfor_sale = no\n");
     Vfs vfs(nullptr);
     vfs.scan_mods((base / "mods").generic_string(), nullptr);
     CHECK(vfs.exists("wheel/front_m") && vfs.exists("wheel/rear_m") && !vfs.exists("wheel/stock_rim"));
-    using game::wheel_to_share;
-    CHECK(wheel_to_share(vfs, "", "front_m", "rear_m") == "front_m");   // both mod wheels: the front's
-    CHECK(wheel_to_share(vfs, "", "stock_rim", "rear_m") == "rear_m");  // a stock front: the rear's
-    CHECK(wheel_to_share(vfs, "", "", "rear_m") == "rear_m");           // the donor's front
-    CHECK(wheel_to_share(vfs, "", "front_m", "") == "front_m");
-    CHECK(wheel_to_share(vfs, "", "stock_rim", "").empty() && wheel_to_share(vfs, "", "", "").empty());
-    CHECK(wheel_to_share(vfs, "front_m", "stock_rim", "rear_m") == "front_m"); // a bought wheel wins
-    CHECK(wheel_to_share(vfs, "stock_rim", "front_m", "rear_m").empty());      // ... even a disc one
+    using game::wheels_to_share;
+    using Labels = std::vector<std::string>;
+    CHECK(wheels_to_share(vfs, "", "front_m", "rear_m") == (Labels{"front_m", "rear_m"}));
+    CHECK(wheels_to_share(vfs, "", "stock_rim", "rear_m") == Labels{"rear_m"});
+    CHECK(wheels_to_share(vfs, "", "", "rear_m") == Labels{"rear_m"});
+    CHECK(wheels_to_share(vfs, "", "front_m", "") == Labels{"front_m"});
+    CHECK(wheels_to_share(vfs, "", "front_m", "front_m") == Labels{"front_m"});
+    CHECK(wheels_to_share(vfs, "", "stock_rim", "").empty() && wheels_to_share(vfs, "", "", "").empty());
+    CHECK(wheels_to_share(vfs, "front_m", "front_m", "rear_m") == Labels{"front_m"});
+    CHECK(wheels_to_share(vfs, "stock_rim", "front_m", "rear_m").empty());
+    // GT4 mounts wheels in different directories and preserves the race texture flag.
+    Vfs gt4(nullptr);
+    gt4.set_wheel_dirs({"wheel/lod/", "wheel/menu/"});
+    gt4.scan_mods((base / "mods").generic_string(), nullptr);
+    CHECK(wheels_to_share(gt4, "", "front_m", "rear_m") == (Labels{"front_m", "rear_m"}));
+    const auto blob = game::build_wheel_package(gt4, "rear_m");
+    CHECK(blob);
+    if (blob) {
+        const auto pkg = game::parse_wheel_package(*blob);
+        CHECK(pkg && game::validate_wheel_package(*pkg, gt4, "rear_m"));
+        if (pkg) {
+            const auto& ini = pkg->files.front().data;
+            CHECK(std::string(ini.begin(), ini.end()).find("race_texture = yes") != std::string::npos);
+        }
+    }
     // A garage car carries its wheel only once one is bought: empty for its own rims, the label for a bought one.
     for (const std::string& bought : {std::string(), std::string("front_m")}) {
         game::OnlineCar c;

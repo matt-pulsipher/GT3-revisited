@@ -178,6 +178,16 @@ std::optional<bool> OnlineLobby::download_answer(const MenuInput& m) {
     return std::nullopt;
 }
 
+void OnlineLobby::render_wheel_question(Ui& ui, const std::string& player, const game::OnlineCarExtra& extra) {
+    DownloadQuestion q{DownloadKind::Wheels, player, {}, 0, extra.wheels.size() == 2};
+    for (const auto& wheel : extra.wheels) {
+        if (!q.name.empty()) q.name += " + ";
+        q.name += wheel.label;
+        q.bytes += wheel.size;
+    }
+    render_download_question(ui, q);
+}
+
 void OnlineLobby::render_download_question(Ui& ui, const DownloadQuestion& q) {
     const float w = 440, h = 112, x = (Ui::kWidth - w) / 2, y = 116;
     ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, Color{0, 0, 0, 120}); // modal
@@ -188,9 +198,9 @@ void OnlineLobby::render_download_question(Ui& ui, const DownloadQuestion& q) {
     else std::snprintf(size, sizeof size, "%.1f MB", q.bytes / (1024.0 * 1024.0));
     const bool livery = q.kind == DownloadKind::Livery, wheels = q.kind == DownloadKind::Wheels;
     const std::string action = livery ? "Save " : "Install ";
-    const std::string item = livery ? "'s livery?" : wheels ? "'s wheel mod?" : "'s car mod?";
+    const std::string item = livery ? "'s livery?" : q.pair ? "'s wheel mods?" : wheels ? "'s wheel mod?" : "'s car mod?";
     const char* fallback = livery ? "If you skip, you'll see the base paint color."
-                         : wheels ? "If you skip, you'll see the stock wheels."
+                         : wheels ? "Skip to keep the wheels available here."
                                   : "If you skip, you'll see the stock car.";
     const std::string amount = "  (" + std::string(size) + ")";
     // Keep the item type and size visible even with a long player or mod name.
