@@ -566,15 +566,16 @@ private:
 
     // --- mod wheels (docs/dev/ONLINE.md "Mod wheels") ---
 
-    // The mod wheel our car wears (a garage car's fitted one, a mod car's own) with its package, built once per wheel and
-    // offered to the session; none when it wears a disc wheel (or its wheel cannot be shared: others see the car's own).
+    // The mod wheel our car wears (a garage car's fitted one, else a mod car's own front rim, else its own rear rim:
+    // game::wheel_to_share) with its package, built once per wheel and offered to the session; none when it wears disc
+    // wheels (or its wheel cannot be shared: others see the car's own).
     game::OnlineCarExtra own_wheel(const game::OnlineCar& oc) {
         game::OnlineCarExtra e;
-        std::string wheel = oc.kind == game::OnlineCar::Kind::Garage ? oc.wheel : std::string();
-        if (wheel.empty())
-            if (const data::ModCar* m = db_.mod_car(oc.car)) wheel = m->wheel;
+        const data::ModCar* m = db_.mod_car(oc.car);
         const Vfs& vfs = *app_->vfs();
-        if (wheel.empty() || vfs.source_of("wheel/" + wheel) == "disc" || vfs.source_of("wheel/" + wheel).empty()) return e;
+        const std::string wheel = game::wheel_to_share(vfs, oc.kind == game::OnlineCar::Kind::Garage ? oc.wheel : std::string(),
+                                                       m ? m->wheel : std::string(), m ? m->wheel_rear : std::string());
+        if (wheel.empty()) return e;
         auto it = own_packages_.find("wheel:" + wheel);
         if (it == own_packages_.end()) {
             std::string err;

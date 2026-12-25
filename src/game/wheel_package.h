@@ -34,6 +34,11 @@ namespace gt3r::game {
 
 constexpr size_t kMaxWheelPackageFiles = 5;
 
+// The one mod wheel a car shares online (docs/dev/ONLINE.md "Mod wheels"): a garage car's fitted wheel (`fitted`) when it
+// has one, even a disc wheel (then none); else a mod car's own front rim (`front`: [model] wheel_front, else wheel) when it
+// is a mod wheel, else its own rear rim (`rear`) when that is. Empty: none (the disc's wheels travel by name).
+std::string wheel_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear);
+
 // The package of the enabled mod wheel `label` (nullopt with *error when there is none, or a file is missing).
 std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& label, std::string* error = nullptr);
 Bytes serialize_wheel_package(const ModPackage& p);

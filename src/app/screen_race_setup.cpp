@@ -1217,10 +1217,12 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
         if (base.empty())
             if (const data::CarVariant* cv = db_.variant(l)) base = cv->car;
         if (db_.mod_car(base)) o.bm = body_mod_for_car(db_, base, o.paint, car_scene()), o.mod_car = base;
-        // Online: another player's garage car on its fitted wheels (a mod wheel's when installed here; else its own).
+        // Online: another player's garage car on its fitted wheels (a mod wheel's when installed here; else its own). The
+        // fitted wheel is the garage's (OnlineCar::wheel, never a mod car's own), so it goes on all four, as its owner sees
+        // it, even when it is the car's own front rim.
         if (online_ && size_t(i) < net_.wheel.size() && !net_.wheel[size_t(i)].empty()) {
             const bool here = app.vfs()->exists("wheel/" + net_.wheel[size_t(i)]);
-            if (here && net_.wheel[size_t(i)] != o.bm.wheel) o.bm.fit_wheel(net_.wheel[size_t(i)]); // (a mod car's own: as it is)
+            if (here) o.bm.fit_wheel(net_.wheel[size_t(i)]);
             LOG_INFO("Online: %s's car on wheels %s%s", net_.names[size_t(i)].c_str(), net_.wheel[size_t(i)].c_str(),
                      here ? "" : " (not here: its own)");
         }

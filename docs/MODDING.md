@@ -750,9 +750,14 @@ wheel_rear = my_rear_rim       ; the rear wheels
 Either one takes the place of `wheel` on its axle only; an axle with neither
 keeps the donor's rim. Each rim is sized to its own axle's tires (`[tires]
 front` and `rear`). A wheel bought at the wheel shop goes on all four wheels,
-as on any car. Online, the front's mod wheel is offered to players who lack it
-(as `wheel` is); a rear mod wheel they lack leaves their copy of the car on the
-donor's rear rims.
+as on any car. A rear rim the game cannot read leaves the donor's rim on the rear
+wheels, and the log says so.
+
+Online, a car shares one mod wheel: a bought wheel (which goes on all four for
+every player, even when it is the car's own front rim), else the front's mod
+wheel, else the rear's. When both axles' rims are mod wheels, players who lack
+the rear's race their copy of the car on the donor's rear rims; players who have
+it see it.
 
 GT3 keeps two kinds of model for each car: the menus' (dealers, garage, arcade
 car select) with an empty cockpit, and the races' with the driver in, one for

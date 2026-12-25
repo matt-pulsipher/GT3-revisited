@@ -1,4 +1,5 @@
 #include "formats/model/car_model.h"
+#include "base/log.h"
 #include "formats/model/build_cache.h"
 #include "formats/model/gltf.h"
 #include "formats/model/livery_transfer.h"
@@ -336,9 +337,24 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
         const scene::Model wheel = axle_rim(0, opt.wheel_override, opt.showroom_wheel, true);
         std::optional<scene::Model> rear_wheel;
         if (opt.body_mod.own_rear_wheel()) {
+            // A rear rim of its own that cannot be read, or draws nothing at full detail: the car file's rim there, the rest
+            // of the car as it is.
             const CarBodyMod& bm = opt.body_mod;
-            rear_wheel = axle_rim(1, bm.rear_rim ? ByteSpan(*bm.rear_rim) : ByteSpan{},
-                                  bm.rear_menu_rim ? ByteSpan(*bm.rear_menu_rim) : ByteSpan{}, false);
+            const ByteSpan fitted = bm.rear_rim ? ByteSpan(*bm.rear_rim) : ByteSpan{};
+            const ByteSpan fitted_menu = bm.rear_menu_rim ? ByteSpan(*bm.rear_menu_rim) : ByteSpan{};
+            std::string problem;
+            if (!fitted.empty() || !fitted_menu.empty()) try {
+                    rear_wheel = axle_rim(1, fitted, fitted_menu, false);
+                    if (lod == 0 && rear_wheel->meshes.empty()) problem = "it draws nothing";
+                } catch (const std::exception& e) {
+                    problem = e.what();
+                }
+            if (!rear_wheel || !problem.empty()) {
+                if (!problem.empty())
+                    LOG_WARN("Car %s: rear rim %s: %s; the car's own rear rims are drawn", name.c_str(), bm.wheel_rear.c_str(),
+                             problem.c_str());
+                rear_wheel = axle_rim(1, {}, {}, false);
+            }
         }
         // Each axle's tyre picture: a mod car's own ([model] tire, tire_front, tire_rear: in place of the car file's,
         // and of a texture pack's picture for it), else the car file's.

@@ -718,6 +718,15 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
   the car, so the wheel goes in its own message, `CarExtra` (`game::OnlineCarExtra`: the wheel's
   label, its package's hash and size), relayed and kept as `CarInfo` is. Older games ignore the
   message: their players see the car on its own wheels, as before.
+- **One wheel per car** (`game::wheel_to_share`). `CarExtra` names one wheel: the garage car's
+  fitted wheel (none when that is a disc wheel), else the mod car's own front rim (`[model]
+  wheel_front`, else `wheel`) when it is a mod wheel, else its own rear rim (`[model]
+  wheel_rear`) when that is. When both are mod wheels the front's is offered, and a player
+  without the rear's draws the donor's rear rims. `CarExtra` only offers the download: the race
+  draws a mod car's own rims from the receiver's copy of the car, and a fitted wheel
+  (`OnlineCar::wheel`, which a garage car carries only once one is bought) on all four, as its
+  owner sees it, even when it is the car's own front rim. Older games download a rear wheel
+  offered this way but draw the car's rims as they read them.
 - **The package:** `wheels/<label>.ini` written afresh (label, brand, rims, tile, sale, the
   maker's logo, its `[shape]`) and the files it names: at most two `.glb` rims and two `.png`
   pictures, 5 files and 32 MB in all. A rim that is the disc's own (`disc:<wheel>`) travels as
