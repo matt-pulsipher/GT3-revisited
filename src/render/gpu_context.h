@@ -376,6 +376,9 @@ public:
     // False when others hold it too: the caller needs a texture of its own.
     bool take_texture(SDL_GPUTexture* texture);
 
+    // For a windowless frame, after readback and before frame_presented().
+    void release_unpresented_memory();
+
     // After each presented frame: SDL has recycled the finished GPU work (see PendingGpuWork). With time_frames on, a
     // fence follows the frame's work.
     void frame_presented();
