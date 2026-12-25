@@ -13,6 +13,7 @@
 #include "race/exact_demo.h"
 #include "formats/db/gt_db.h"
 #include "game/gt_save.h"
+#include "sim/exact/params_build.h"
 #include "race/backend.h"
 #include "race/billboards.h"
 #include "race/camera_rig.h"
@@ -2181,6 +2182,53 @@ TEST(race_arcade_drift_tyres_disc) {
     std::optional<race::ArcadeCar> dirt = race::arcade_car(db, rq.car, 1, "tahitidirt");
     CHECK(dirt && dirt->stage == 12);
     CHECK(!race::arcade_car(db, "r34_gtr_v_99", 0, "trialmt")); // a catalogue car, not an arcade entry
+}
+
+// Quick Race Simulation tyres option: force_tire_stage equips the car's stage-9 (Simulation)
+// front and rear tyre records when present, leaves equipment untouched when missing, and
+// preserves dirt tyres (stage 12) on dirt courses (category 2).
+TEST(race_quick_race_sim_tyres) {
+    auto db = test::cardb::empty_database();
+    CHECK(db != nullptr);
+    if (!db) return;
+    test::cardb::add_car(*db, "syn_car", 300);
+    const u64 car_id = db::id_hash("syn_car");
+
+    auto add_tire = [&](data::TableId table, const char* label, u8 stage) {
+        Bytes rec(0x18, 0);
+        test::cardb::put64(rec, 0, db::id_hash(label));
+        test::cardb::put64(rec, 8, car_id);
+        rec[0x10] = stage;
+        db->put_record(table, rec);
+    };
+    add_tire(data::TableId::FrontTire, "ft_syn_stock", 0);
+    add_tire(data::TableId::RearTire, "rt_syn_stock", 0);
+    add_tire(data::TableId::FrontTire, "ft_syn_sim", 9);
+    add_tire(data::TableId::RearTire, "rt_syn_sim", 9);
+    add_tire(data::TableId::FrontTire, "ft_syn_dirt", 12);
+    add_tire(data::TableId::RearTire, "rt_syn_dirt", 12);
+    db->rebuild();
+
+    namespace ex = sim::exact;
+    ex::Equipment eq;
+    eq.car = car_id;
+    eq.part[size_t(data::TableId::FrontTire)] = db::id_hash("ft_syn_stock");
+    eq.part[size_t(data::TableId::RearTire)] = db::id_hash("rt_syn_stock");
+
+    // Tarmac course (category 0): stage 9 overrides stock tyres for both axles.
+    CHECK(ex::force_tire_stage(*db, eq, 9));
+    CHECK(eq.part[size_t(data::TableId::FrontTire)] == db::id_hash("ft_syn_sim"));
+    CHECK(eq.part[size_t(data::TableId::RearTire)] == db::id_hash("rt_syn_sim"));
+
+    // Dirt course (category 2): course_tires fits stage 12 dirt tyres and sim_tires does not override them.
+    CHECK(ex::course_tires(*db, eq, 2));
+    CHECK(eq.part[size_t(data::TableId::FrontTire)] == db::id_hash("ft_syn_dirt"));
+    CHECK(eq.part[size_t(data::TableId::RearTire)] == db::id_hash("rt_syn_dirt"));
+
+    // Missing stage record: leaves existing tyres unchanged and returns false.
+    CHECK(!ex::force_tire_stage(*db, eq, 99));
+    CHECK(eq.part[size_t(data::TableId::FrontTire)] == db::id_hash("ft_syn_dirt"));
+    CHECK(eq.part[size_t(data::TableId::RearTire)] == db::id_hash("rt_syn_dirt"));
 }
 
 // 2P battle from the arcade 2P car page: player 2's own arcade car with DRIFT tyres (the request's

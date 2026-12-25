@@ -1432,7 +1432,9 @@ theater's demonstrations, the licence preview) follow NTSC-U's on every disc
   car (table 31: the opponents, a licence test's car) or an arcade car (table 35) from its record, parts and
   settings (`variant_equipment`; an arcade car's tyres switched to the car page's stage), a database car with
   its parts; then every entry on the course's tyres (`sim::exact::course_tires`: dirt stage 12, wet the front's
-  stage + 13; a replay's and a whole-run ghost's cars as recorded); the screen keeps the launch's source
+  stage + 13; a replay's and a whole-run ghost's cars as recorded); with `FieldConfig::sim_tires` set (Quick race's 
+  Tyre type = Simulation tyres), every entry on a non-dirt course is switched to its stage-9 Simulation tyres (`sim::exact::force_tire_stage`);
+  the screen keeps the launch's source
   (`launch_source_`). A player's entry: pedal style 0
   (automatic) or 1 (manual; the pause menu's AT / MT changes it on the record while the pad drives), the
   steering-wheel type 1 when the player's controller is a wheel (`DeviceKind::Wheel`), ASM / TCS from the Options (arcade single race,
@@ -1548,7 +1550,10 @@ lineup's order, or with Grid order set to Fastest first GT mode's (`GameRequest:
 the opponents by whole kg per whole power, the player on the place chosen; replays keep the rule). The page's lineup
 shows that grid, worked out with the race's own `exact_grid_figure` and `gt_grid_places` (`OpponentGrid::set_order`). Replays keep the
 overrides in the race record (version 5) and the paints in the file (format v13). A custom race can be saved under a name:
-`[quickrace_race<n>]` in config.ini, the same keys as the last one in `[quickrace_custom]`.
+`[quickrace_race<n>]` in config.ini, the same keys as the last one in `[quickrace_custom]`. Both Quick race's setup page and its custom 
+race page offer a Tyre type option (sim_tires = on | off in `[quickrace]`, `[quickrace_custom]` and `[quickrace_race<n>]`; 
+disabled on dirt courses) that fits stage-9 Simulation tyres to every car in the race.
+
 
 ### Starts and event fields
 
