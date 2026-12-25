@@ -2023,7 +2023,7 @@ private:
         std::string name, label, from;
         bool livery = false;
         std::string model; // a livery's: the body it must be for
-        std::optional<game::WheelOffer> wheel;
+        std::optional<game::WheelOffer> wheel{};
     };
     std::map<std::string, Download> downloading_; // by package hash
     game::CarRules rules_; // the host's rules (as set here; without dirt_course)

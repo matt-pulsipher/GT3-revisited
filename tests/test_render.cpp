@@ -358,6 +358,42 @@ TEST(render_perspective_depth_range) {
     CHECK(near(depth(f, -100.0f), 0.0f));
 }
 
+TEST(render_car_emission) {
+    for (bool rt : {false, true}) {
+        DrawItem car;
+        car.cinema_class = 3; // mark_car_items marks the whole car, including the body and rims.
+        scene::Primitive p;
+        p.flags = scene::kAdditive | scene::kNoDepthWrite;
+        p.material.valid = true;
+        p.material.specular[0] = 0.5f;
+        // Both the MR-S's lit overlays and the 240SX's specular-only rim glints (#816).
+        CHECK(car_emission(car, p, rt).mode == CarEmission::None);
+        p.material.specular_local = true;
+        CHECK(car_emission(car, p, rt).mode == CarEmission::None);
+
+        // The RX-8's additive brake-lamp rings follow the lamp factor.
+        p.material = {};
+        p.material.valid = true;
+        p.material.lamp_emission[0] = 1.0f;
+        CHECK(car_emission(car, p, rt).mode == CarEmission::None);
+        car.lamp = 0.75f;
+        const auto lamp = car_emission(car, p, rt);
+        CHECK(lamp.mode == CarEmission::Lamp && lamp.rgb.x == 0.75f);
+
+        p.material = {};
+        p.flags |= scene::kUnlit | scene::kDoubleSided; // hot brake rotor
+        CHECK(car_emission(car, p, rt).mode == CarEmission::Glow);
+        p.flags |= scene::kEnvironmentMap;
+        CHECK(car_emission(car, p, rt).mode == CarEmission::None);
+
+        // A steady running light uses the lower threshold with ray tracing.
+        p.flags = 0;
+        p.material.valid = true;
+        p.material.emission[0] = 0.35f;
+        CHECK(car_emission(car, p, rt).mode == (rt ? CarEmission::Lamp : CarEmission::None));
+    }
+}
+
 // A pixel's place from its depth, as the optional passes work it out (cinema_pass.cpp, the cinema_* shaders): the lens's
 // offset counts, so a VR eye's off-center lens gives the place the point was drawn from.
 TEST(render_off_center_lens_place_from_depth) {
