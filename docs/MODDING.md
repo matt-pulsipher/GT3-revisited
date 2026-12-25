@@ -987,7 +987,16 @@ the donor's round shape, sized from `[tires]`, whatever its picture shows.
 A picture the game cannot draw (missing, not a PNG, too large) leaves the
 donor's tires (for `tire_front` or `tire_rear`: that axle on `tire`'s picture
 when the car gives one, else on the donor's); the Mods screen says so under the
-car, and so does the log. Online, the pictures go with the car to players who download it.
+car, and so does the log. With both `tire_front` and `tire_rear` given, `tire`
+covers no axle: the game neither reads nor shares it.
+
+Online, the pictures go with the car to players who download it. A car whose
+tire picture the game cannot draw, or which names one file twice in different
+capitals (`Tire.png` and `tire.png`, also with a dealer picture or body), keeps
+its fallback on your own copy but is not shared: the lobby says which picture
+and why, and the other players see a substitute car. Games older than
+`tire_front` and `tire_rear` refuse a car that uses either, and their players
+also see a substitute car.
 
 ## Adding wheels
 

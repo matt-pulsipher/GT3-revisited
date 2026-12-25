@@ -747,7 +747,7 @@ bool add_exported_car(CarDatabase& db, const ModCarDef& def, std::string* error,
     choose_arcade_class(def, float(weight), ps, m);
     m.driver_side = def.driver_side;
     m.wheel = def.wheel;
-    m.tire = mod_path(def.file, def.tire);
+    m.tire = tire_used(def) ? mod_path(def.file, def.tire) : std::string(); // (unused beside both axles' own)
     m.tire_front = mod_path(def.file, def.tire_front);
     m.tire_rear = mod_path(def.file, def.tire_rear);
     m.picture = mod_path(def.file, def.picture);
@@ -1155,7 +1155,7 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
         choose_arcade_class(def, float(weight), peak_kw * 1.35962f * float(output_pct) / 100.0f, m);
     }
     m.wheel = def.wheel;
-    m.tire = mod_path(def.file, def.tire);
+    m.tire = tire_used(def) ? mod_path(def.file, def.tire) : std::string(); // (unused beside both axles' own)
     m.tire_front = mod_path(def.file, def.tire_front);
     m.tire_rear = mod_path(def.file, def.tire_rear);
     m.driver_side = def.driver_side;
