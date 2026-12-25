@@ -9,6 +9,7 @@
 #include "disc/volume.h"
 #include "formats/menu/mbl.h"
 #include "formats/png_writer.h"
+#include "formats/text/charset.h"
 #include "game/data/car_database.h"
 #include "game/data/mod_events.h"
 #include "game/gt_mode.h"
@@ -1109,7 +1110,7 @@ TEST(mod_event_parse_localized_level) {
 TEST(mod_event_disc_duplicate_localized) {
     Disc* disc = test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    const char* kOne = "[event]\ntitle = First\ntitle.US = First (US)\ntitle.SP = Primero\nlevel = easy\n[field]\nopponents = vitz_euro_00\n[race1]\ncourse = trialmt\nlaps = 1\n";
+    const char* kOne = "[event]\ntitle = First\ntitle.US = Coupé (US)\ndescription.US = Nürburgring\ntitle.SP = Primero\nlevel = easy\n[field]\nopponents = vitz_euro_00\n[race1]\ncourse = trialmt\nlaps = 1\n";
     const char* kTwo = "[event]\ntitle = Second\n[field]\nopponents = vitz_euro_00\n[race1]\ncourse = midfield\nlaps = 1\n";
     EventWorld w = event_world(*disc, {{"dup_a", kOne}, {"dup-a", kTwo}});
     CHECK(w.error.empty());
@@ -1123,11 +1124,17 @@ TEST(mod_event_disc_duplicate_localized) {
     menu::flow::MenuSet set(w.read, "gt_mode", "US");
     const menu::flow::MenuSet::PageRef cu = set.page("r/custom/custom");
     CHECK(cu);
-    bool us = false, plain = false;
+    CHECK(ev && data::mod_event_title(ev->def, "US") == "Coupé (US)");
+    bool us = false, description = false, plain = false;
     if (cu)
         for (const menu::Layer& l : cu.layout().layers)
             for (const std::vector<menu::Element>* v : {&l.elements, &l.widgets})
                 for (const menu::Element& e : *v)
-                    if (e.text) us |= e.text->text == "First (US)", plain |= e.text->text == "First";
-    CHECK(us && !plain);
+                    if (e.text) {
+                        const std::string decoded = text::game_text_to_utf8(e.text->text, nullptr);
+                        us |= decoded == "Coupé (US)";
+                        description |= decoded == "Nürburgring";
+                        plain |= decoded == "First";
+                    }
+    CHECK(us && description && !plain);
 }

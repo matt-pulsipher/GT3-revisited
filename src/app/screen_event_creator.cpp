@@ -834,7 +834,7 @@ private:
         for (size_t i = 0; i < events_.size(); ++i) {
             const data::ModEventDef& d = events_[i];
             const std::string races = std::to_string(d.races.size()) + (d.races.size() == 1 ? " race" : " races");
-            rows.push_back(action_row(d.title, d.championship ? "Championship, " + races : races,
+            rows.push_back(action_row(data::mod_event_title(d, app.language()), d.championship ? "Championship, " + races : races,
                                       "{Cross}: edit   In GT Mode: " + league_title(league_on_disc(d.league)),
                                       [this, &app, i] { edit_event(app, i); }, kLeftX, y));
         }
@@ -2108,7 +2108,7 @@ private:
         float y = kTopY;
         if (!d.races.empty()) art_.course_still(app, d.races.front().course, SDL_FRect{x, y, w, 110}, true);
         y += 116;
-        ui.text(x, y, Ui::clip(d.title, w), colors::kAccent), y += 14;
+        ui.text(x, y, Ui::clip(data::mod_event_title(d, app.language()), w), colors::kAccent), y += 14;
         auto line = [&](std::string label, const std::string& value) {
             for (const std::string& l : Ui::wrap(value, w - 76)) {
                 ui.text(x, y, label, colors::kDim);
@@ -2117,7 +2117,7 @@ private:
                 label.clear();
             }
         };
-        if (!d.description.empty()) line("About", d.description);
+        if (const auto& about = data::mod_event_description(d, app.language()); !about.empty()) line("About", about);
         line("GT Mode", league_title(league_on_disc(d.league)));
         line("Format", d.championship ? "Championship" : "Single races");
         std::string races;

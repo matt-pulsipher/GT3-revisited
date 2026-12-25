@@ -20,7 +20,7 @@ namespace {
 
 bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 
-// Menu text may hold non-ASCII bytes; the UI font is ASCII.
+// This conversion is for the disc's encoded strings. Mod files already contain UTF-8.
 std::string ascii(const std::string& s) {
     std::string out;
     for (unsigned char c : s)
@@ -101,7 +101,7 @@ void add_mod_event_titles(std::map<std::string, std::string>& titles, const game
                           const std::string& language) {
     for (const game::RaceSeries& s : cat.series)
         if (!s.races.empty())
-            if (const data::ModEvent* m = db.mod_event(s.races.front())) titles[s.page] = ascii(data::mod_event_title(m->def, language));
+            if (const data::ModEvent* m = db.mod_event(s.races.front())) titles[s.page] = data::mod_event_title(m->def, language);
 }
 
 std::string license_test_label(const std::string& code) {
