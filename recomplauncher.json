@@ -25,7 +25,8 @@
   ],
   "start": {
     "program": ["gt3r.exe", "gt3r.app", "bin/gt3r"],
-    "args": ["{input:game}"]
+    "args": ["{input:game}"],
+    "opens": "game"
   },
   "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/config.ini" }] }],
   "settings": [
@@ -179,5 +180,21 @@
       "defaults": { "video/show_fps": "off" }
     }
   ],
-  "saves": ["{data}/saves", "{data}/replays", "{data}/config.ini"]
+  "saves": ["{data}/saves", "{data}/replays", "{data}/config.ini"],
+  "system": {
+    "windows": {
+      "minimum": { "gpu": "3D runs on Vulkan, or on GPUs without it (e.g. GeForce 400/500, Intel HD 2000–4000) on OpenGL ES through ANGLE, which the package includes" }
+    },
+    "linux": {
+      "minimum": {
+        "os": "x86_64",
+        "gpu": "3D needs a Vulkan driver (Mesa's mesa-vulkan-drivers on AMD / Intel, or your GPU vendor's), or on older GPUs without Vulkan, OpenGL ES 3.0"
+      }
+    },
+    "macos": {
+      "version": "12",
+      "minimum": { "os": "macOS 12 or later", "cpu": "Apple Silicon" }
+    },
+    "notes": "Most PCs from the last 15 years."
+  }
 }
