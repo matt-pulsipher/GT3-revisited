@@ -17,12 +17,23 @@
 #include <span>
 #include <vector>
 
+namespace gt3r::scene {
+struct Primitive;
+}
+
 namespace gt3r::render {
 
 class GpuContext;
 class RtScene;
 struct DrawItem;
 struct DrawOptions;
+
+// What the HDR emissive pass adds over a car's normally shaded surface.
+struct CarEmission {
+    enum Mode { None, Lamp, Glow } mode = None;
+    Vec3 rgb{}; // Lamp only. Glow uses the texture and vertex colors.
+};
+CarEmission car_emission(const DrawItem& item, const scene::Primitive& prim, bool rt_on);
 
 struct CinemaLight {
     Vec3 pos;

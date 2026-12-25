@@ -1399,6 +1399,26 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
     SDL_EndGPURenderPass(pass);
 }
 
+CarEmission car_emission(const DrawItem& item, const scene::Primitive& prim, bool rt_on) {
+    if ((prim.flags & (scene::kEnvironmentMap | scene::kDestAlphaAdd | scene::kGlass |
+                       scene::kDepthOnly | scene::kAlphaOnly | scene::kMultiplyDest)) || prim.env_kind != 0)
+        return {};
+
+    // Per-triangle reflections leave the body and rim glints as plain additive draws (#816).
+    // Only pre-lit effects like hot rotors can glow from their texture and vertex colors alone.
+    if (prim.flags & scene::kUnlit) {
+        if (item.cinema_class == 3 && (prim.flags & scene::kAdditive)) return {CarEmission::Glow};
+        return {};
+    }
+    const auto& m = prim.material;
+    if (!m.valid) return {};
+    const Vec3 rgb{m.emission[0] + m.lamp_emission[0] * item.lamp,
+                   m.emission[1] + m.lamp_emission[1] * item.lamp,
+                   m.emission[2] + m.lamp_emission[2] * item.lamp};
+    if (std::max({rgb.x, rgb.y, rgb.z}) <= (rt_on ? 0.25f : 0.45f)) return {};
+    return {CarEmission::Lamp, rgb};
+}
+
 void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_target, const Mat4& view,
                                  const Mat4& proj, const Vec3& eye, std::span<const DrawItem> items,
                                  const DrawOptions& opt) {
@@ -1456,20 +1476,9 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
             int pushed_vert = -1; // is_add of the uniforms pushed for this mesh
             for (const scene::Primitive& prim : mesh.primitives) {
                 if (prim.index_count == 0) continue;
-                // Reflection, clearcoat, depth-only, alpha-only, and multiply passes are not emissive.
-                if ((prim.flags & (scene::kEnvironmentMap | scene::kDestAlphaAdd | scene::kGlass |
-                                   scene::kDepthOnly | scene::kAlphaOnly | scene::kMultiplyDest)) ||
-                    prim.env_kind != 0)
-                    continue;
-                // Additive glows (brake rotors, exhaust flames) come from accessory items (cinema_class 3), not bodies.
-                const bool is_add = (item.cinema_class == 3) && (prim.flags & scene::kAdditive) != 0;
-                float er = 0.0f, eg = 0.0f, eb = 0.0f;
-                if (!is_add && prim.material.valid && !(prim.flags & scene::kUnlit)) {
-                    er = prim.material.emission[0] + prim.material.lamp_emission[0] * item.lamp;
-                    eg = prim.material.emission[1] + prim.material.lamp_emission[1] * item.lamp;
-                    eb = prim.material.emission[2] + prim.material.lamp_emission[2] * item.lamp;
-                }
-                if (!is_add && std::max({er, eg, eb}) <= (rt_on ? 0.25f : 0.45f)) continue;
+                const CarEmission emission = car_emission(item, prim, rt_on);
+                if (emission.mode == CarEmission::None) continue;
+                const bool is_add = emission.mode == CarEmission::Glow;
 
                 begin_if_needed();
                 if (item.model != bound_model) {
@@ -1517,9 +1526,9 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                 fu.cam_pos[1] = eye.y;
                 fu.cam_pos[2] = eye.z;
                 fu.cam_pos[3] = is_add ? 1.0f : 0.0f;
-                fu.emission[0] = er;
-                fu.emission[1] = eg;
-                fu.emission[2] = eb;
+                fu.emission[0] = emission.rgb.x;
+                fu.emission[1] = emission.rgb.y;
+                fu.emission[2] = emission.rgb.z;
                 fu.emission[3] = (prim.flags & scene::kAlphaTest) ? (prim.alpha_ref >= 0.0f ? prim.alpha_ref : opt.alpha_ref) : -1.0f;
                 fu.params[0] = item.tint;
                 fu.params[1] = item.alpha;
