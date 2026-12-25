@@ -815,6 +815,7 @@ bool RaceScreen::build_vehicle(App& app) {
         cfg.no_rubber_band =
             race_no_rubber_band_ ||
             game::career_no_rubber_band(launch_.request.mode, launch_.request.expert_catch_up);
+        cfg.sim_tires = from_menu_ && launch_.request.sim_tires;
         cfg.player_slot = race_player_slot_;
         // The event's start (standing / rolling), car count and time limit.
         rolling_ = false;

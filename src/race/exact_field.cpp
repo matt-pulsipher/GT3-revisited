@@ -394,6 +394,7 @@ public:
             ex::StartEntry e;
             e.eq = *eq;
             ex::course_tires(db, e.eq, rs.course_category);
+            if (cfg_.sim_tires && rs.course_category != 2) ex::force_tire_stage(db, e.eq, 11);
             e.human = 1;
             e.player = true;
             e.grid_slot = slot;
@@ -443,6 +444,7 @@ public:
             ex::StartEntry e;
             e.eq = opps[i].eq;
             ex::course_tires(db, e.eq, rs.course_category);
+            if (cfg_.sim_tires && rs.course_category != 2) ex::force_tire_stage(db, e.eq, 11);
             e.grid_slot = slot_of[i];
             e.best_lap = seeded ? cfg_.entry_best[i + 1] : 0x157529FF;
             e.driver = opps[i].driver;

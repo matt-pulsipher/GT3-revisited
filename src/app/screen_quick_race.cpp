@@ -251,7 +251,7 @@ public:
 
 private:
     enum class Page { Events, Setup, Cars, Courses, Custom };
-    enum class Row { Car, Colour, Gearbox, Level, Course, Start };
+    enum class Row { Car, Colour, Gearbox, Level, Course, SimTires, Start };
 
     static constexpr float kListY = 26, kRowH = 16, kListW = 318;
     static constexpr int kListRows = 19;
@@ -441,6 +441,7 @@ private:
         manual_ = cfg.get("quickrace", "gearbox").value_or("at") == "mt";
         level_ = std::clamp(std::atoi(cfg.get("quickrace", "level").value_or("1").c_str()), 0, levels() - 1);
         arcade_course_ = cfg.get("quickrace", "course").value_or("");
+        sim_tires_ = cfg.get("quickrace", "sim_tires").value_or("off") == "on";
         select_event(cfg.get("quickrace", "event").value_or(""));
         center_row();
     }
@@ -936,9 +937,12 @@ private:
         if (own_car_) rows.push_back(Row::Colour);
         rows.push_back(Row::Gearbox);
         if (event().kind == Kind::Arcade) rows.push_back(Row::Level), rows.push_back(Row::Course);
+        rows.push_back(Row::SimTires);
         rows.push_back(Row::Start);
         return rows;
     }
+
+    bool effective_sim_tires() const { return sim_tires_ && !dirt_course(event_course()); }
 
     int paint_count(App& app) { return std::max(1, int(car_picker_.paints(app, cars_[size_t(car_)]).size())); }
 
@@ -997,6 +1001,13 @@ private:
             arcade_course_ = list[size_t((i + (h < 0 ? -1 : 1) + int(list.size())) % int(list.size()))];
             break;
         }
+        case Row::SimTires:
+            if (dirt_course(event_course())) {
+                picker_sound(app, "disable");
+                return;
+            }
+            sim_tires_ = !sim_tires_;
+            break;
         case Row::Start:
             if (cross) start_race(app);
             return;
@@ -1038,6 +1049,7 @@ private:
             const float vx = arrows.x + 30; // (where value_arrows puts the value)
             std::string label, value;
             float indent = 0;
+            bool disabled = false;
             switch (rows[i]) {
             case Row::Car:
                 label = "Car";
@@ -1059,10 +1071,17 @@ private:
             case Row::Gearbox: label = "Transmission"; value = manual_ ? "Manual" : "Automatic"; break;
             case Row::Level: label = concept_ ? "Level" : "Difficulty"; value = OpponentGrid::skill_name(level_, concept_); break;
             case Row::Course: label = "Course"; value = course_name(event_course()); break;
+            case Row::SimTires:
+                disabled = dirt_course(event_course());
+                label = "Sim tyres";
+                value = disabled ? "Off" : (sim_tires_ ? "On" : "Off");
+                break;
             case Row::Start: label = "Start race"; break;
             }
-            ui.text(kSetupX + 4, y + 4, label, f ? colors::kAccent : rows[i] == Row::Start ? colors::kGood : colors::kText);
-            if (rows[i] != Row::Start) value_arrows(ui, arrows, value, colors::kText, hits_, kHitLeft, kHitRight, int(i), pointer_, indent);
+            const Color label_c = disabled ? colors::kDim : f ? colors::kAccent : rows[i] == Row::Start ? colors::kGood : colors::kText;
+            const Color val_c = disabled ? colors::kDim : colors::kText;
+            ui.text(kSetupX + 4, y + 4, label, label_c);
+            if (rows[i] != Row::Start) value_arrows(ui, arrows, value, val_c, hits_, kHitLeft, kHitRight, int(i), pointer_, indent);
         }
         if (!last_result_.empty()) ui.text(330, Ui::kHeight - 30, Ui::clip(last_result_, 302), colors::kGood);
         footer_actions(ui, "{Up/Down}: choose   {Left/Right}: change", {{"{Cross}: choose", kFootChoose}, {"{Triangle}: events", kFootBack}}, hits_,
@@ -1100,6 +1119,7 @@ private:
         custom_.manual = cfg.get(section, "gearbox").value_or("at") == "mt";
         custom_.catch_up = cfg.get(section, "catch_up").value_or("off") == "on";
         custom_.fastest_first = cfg.get(section, "grid_order").value_or("listed") == "fastest";
+        custom_.sim_tires = cfg.get(section, "sim_tires").value_or("off") == "on";
         grid_.read(cfg, section);
     }
 
@@ -1111,6 +1131,7 @@ private:
         cfg.set(section, "gearbox", custom_.manual ? "mt" : "at");
         cfg.set(section, "catch_up", custom_.catch_up ? "on" : "off");
         cfg.set(section, "grid_order", custom_.fastest_first ? "fastest" : "listed");
+        cfg.set(section, "sim_tires", custom_.sim_tires ? "on" : "off");
         grid_.write(cfg, section);
     }
 
@@ -1353,7 +1374,7 @@ private:
     }
 
     // The page's rows: the race at the left, the lineup (OpponentGrid's rows) at the right, then what to do with it.
-    enum class CRow { Course, Laps, Gearbox, CatchUp, Order, Grid, Save, Delete, Start };
+    enum class CRow { Course, Laps, Gearbox, CatchUp, Order, SimTires, Grid, Save, Delete, Start };
     struct CustomRow {
         CRow kind;
         int grid; // Grid: the grid's row
@@ -1362,7 +1383,7 @@ private:
     std::vector<CustomRow> custom_rows() const {
         std::vector<CustomRow> rows;
         float y = kLeftY;
-        for (CRow k : {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order}) {
+        for (CRow k : {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order, CRow::SimTires}) {
             rows.push_back({k, -1, {kLeftX, y, kLeftW, kLeftH}});
             y += kLeftH;
         }
@@ -1376,6 +1397,8 @@ private:
         rows.push_back({CRow::Start, -1, {kGridR - 200, kButtonY, 200, kButtonH}});
         return rows;
     }
+
+    bool effective_custom_sim_tires() const { return custom_.sim_tires && !dirt_course(custom_.course); }
 
     // The lineup in the race's grid order: with Fastest first, the race's own figures and ranking (race::exact_grid_figure,
     // race::gt_grid_places), so the page shows the grid the race will have; else as chosen. Worked out again only when a car
@@ -1452,6 +1475,13 @@ private:
         case CRow::Gearbox: custom_.manual = !custom_.manual; break;
         case CRow::CatchUp: custom_.catch_up = !custom_.catch_up; break;
         case CRow::Order: custom_.fastest_first = !custom_.fastest_first; break;
+        case CRow::SimTires:
+            if (dirt_course(custom_.course)) {
+                picker_sound(app, "disable");
+                return;
+            }
+            custom_.sim_tires = !custom_.sim_tires;
+            break;
         case CRow::Grid:
             if (const int who = grid_.action(row.grid, h, cross); who == OpponentGrid::kPlayer) {
                 open_car_page(app, kCustomCar, custom_.car, custom_.paint);
@@ -1489,6 +1519,9 @@ private:
         if (row.kind == CRow::Order)
             return custom_.fastest_first ? "Opponents start by weight per " + power_unit() + ", the best on pole, as in GT Mode"
                                          : "Opponents start in the lineup's order";
+        if (row.kind == CRow::SimTires)
+            return dirt_course(custom_.course) ? "Simulation tyres are not available on dirt courses"
+                                               : "Fit Simulation tyres to every car in the race";
         if (row.kind != CRow::Grid) return "{Up/Down}: choose   {Left/Right}: change";
         if (row.grid == OpponentGrid::kSkillRow) return "Sets every opponent's skill at once";
         if (row.grid == OpponentGrid::kPlaceRow) return "Where you start, 1st on pole";
@@ -1526,16 +1559,24 @@ private:
             if (f) ui.fill_round(b.x, b.y, b.w, b.h - 2, 4, colors::kHighlight);
             hits_.add({b.x, b.y, b.w, b.h - 2}, kHitRow, int(i));
             std::string label, value;
+            bool disabled = false;
             switch (r.kind) {
             case CRow::Course: value = course_name(custom_.course); break;
             case CRow::Laps: label = "Laps", value = std::to_string(custom_.laps); break;
             case CRow::Gearbox: label = "Transmission", value = custom_.manual ? "Manual" : "Automatic"; break;
             case CRow::Order: label = "Grid order", value = custom_.fastest_first ? "Fastest first" : "As listed"; break;
+            case CRow::SimTires:
+                disabled = dirt_course(custom_.course);
+                label = "Sim tyres";
+                value = disabled ? "Off" : (custom_.sim_tires ? "On" : "Off");
+                break;
             default: label = "Catch-up", value = custom_.catch_up ? "On" : "Off"; break;
             }
-            if (!label.empty()) ui.text(b.x + 6, b.y + (b.h - 2 - Ui::kChar) / 2, label, f ? colors::kAccent : colors::kText);
+            const Color label_c = disabled ? colors::kDim : f ? colors::kAccent : colors::kText;
+            const Color val_c = disabled ? colors::kDim : colors::kText;
+            if (!label.empty()) ui.text(b.x + 6, b.y + (b.h - 2 - Ui::kChar) / 2, label, label_c);
             const float vx = label.empty() ? b.x + 2 : b.x + 78;
-            value_arrows(ui, {vx, b.y + 1, b.right() - vx - 2, b.h - 4}, value, colors::kText, hits_, kHitLeft, kHitRight, int(i), pointer_);
+            value_arrows(ui, {vx, b.y + 1, b.right() - vx - 2, b.h - 4}, value, val_c, hits_, kHitLeft, kHitRight, int(i), pointer_);
         }
         if (const float content = grid_content(); content > kGridBottom - kGridY)
             ui.scrollbar(UiRect{kGridX, kGridY, kGridR - kGridX + 6, kGridBottom - kGridY}, content, grid_scroll_);
@@ -1545,7 +1586,7 @@ private:
         const int who = at.kind == CRow::Grid ? grid_.who(at.grid) : OpponentGrid::kNobody;
         const bool opponent = who >= 0 && who < OpponentGrid::kPlayer;
         const PickerCar& shown = cars_[size_t(opponent ? grid_.car(who).car : custom_.car)];
-        const SDL_FRect stage{kLeftX, kLeftY + 5 * kLeftH + 2, kLeftW, kGridBottom - (kLeftY + 5 * kLeftH + 2)};
+        const SDL_FRect stage{kLeftX, kLeftY + 6 * kLeftH + 2, kLeftW, kGridBottom - (kLeftY + 6 * kLeftH + 2)};
         ui.fill_round(stage.x, stage.y, stage.w, stage.h, 6, colors::kPanel);
         turntable_.draw(app, stage, db_, shown, opponent ? grid_.car(who).paint : custom_.paint, art_);
         ui.text(stage.x + 8, stage.y + 6, Ui::clip(shown.name, stage.w - 16), colors::kText);
@@ -1590,6 +1631,7 @@ private:
         rq.grid_by_power = custom_.fastest_first;
         rq.player_slot = grid_.player_place();
         rq.big_field = true;
+        rq.sim_tires = effective_custom_sim_tires();
         LOG_INFO("Quick race: custom race at %s, %d laps, with %s", custom_.course.c_str(), custom_.laps, rq.car.c_str());
         remember(app);
         (void)menu::flow::take_game_result(); // nothing stale from earlier races
@@ -1634,6 +1676,7 @@ private:
         else if (e.kind == Kind::TimeAttack || e.kind == Kind::Pod || (concept_ && e.kind == Kind::License)) rq.car = e.test_car;
         rq.car_color = own_car_ ? paint_ : 0;
         rq.transmission = manual_ ? 1 : 0;
+        rq.sim_tires = effective_sim_tires();
         LOG_INFO("Quick race: %s (%s) with %s, paint %d, %s", e.name.c_str(), rq.event.c_str(),
                  rq.car.empty() ? "the test's car" : rq.car.c_str(), rq.car_color, manual_ ? "MT" : "AT");
         remember(app);
@@ -1673,6 +1716,7 @@ private:
         cfg.set("quickrace", "gearbox", manual_ ? "mt" : "at");
         cfg.set("quickrace", "level", std::to_string(level_));
         if (!arcade_course_.empty()) cfg.set("quickrace", "course", arcade_course_);
+        cfg.set("quickrace", "sim_tires", sim_tires_ ? "on" : "off");
     }
 
     // GT3R_QUICKRACE: once, on the first frame.
@@ -1744,13 +1788,13 @@ private:
     std::string order_key_; // the lineup refresh_grid_order last ordered
     bool power_hp_ = false; // the language's power unit is HP (BHP, CV), as the race's grid order reads it (FieldConfig::grid_hp)
     std::string power_unit() const { return power_hp_ ? "HP" : "PS"; }
-    bool own_car_ = true, manual_ = false;
+    bool own_car_ = true, manual_ = false, sim_tires_ = false;
     std::string arcade_course_;
     // The custom race on the page (the last one or a saved one, in config.ini).
     struct CustomRace {
         std::string course;
         int laps = 3, car = -1, paint = 0;
-        bool manual = false, catch_up = false, fastest_first = false;
+        bool manual = false, catch_up = false, fastest_first = false, sim_tires = false;	
     };
     bool has_custom_ = false; // (a disc without the arcade's races has none)
     CustomRace custom_;
