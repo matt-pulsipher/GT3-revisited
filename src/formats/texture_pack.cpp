@@ -113,7 +113,7 @@ bool Pack::add_pcsx2_file(std::string name, std::string path, std::string source
 
 std::shared_ptr<const Image> Pack::find_pcsx2(const std::string& name) const {
     const auto file = pcsx2_files_.find(name);
-    return file == pcsx2_files_.end() ? nullptr : load(file->second, true);
+    return file == pcsx2_files_.end() ? nullptr : load(file->second);
 }
 
 std::shared_ptr<const Image> Pack::find_best(u64 native, const std::string& name, bool& pcsx2) const {
@@ -121,7 +121,7 @@ std::shared_ptr<const Image> Pack::find_best(u64 native, const std::string& name
     const auto b = pcsx2_files_.find(name);
     const bool has_native = a != files_.end();
     if (b != pcsx2_files_.end() && (!has_native || b->second.priority > a->second.priority)) {
-        if (auto image = load(b->second, true)) {
+        if (auto image = load(b->second)) {
             pcsx2 = true;
             return image;
         }
@@ -131,10 +131,10 @@ std::shared_ptr<const Image> Pack::find_best(u64 native, const std::string& name
         if (auto image = load(a->second)) return image;
     if (b == pcsx2_files_.end()) return nullptr;
     pcsx2 = true;
-    return load(b->second, true);
+    return load(b->second);
 }
 
-std::shared_ptr<const Image> Pack::load(const File& file, bool pcsx2) const {
+std::shared_ptr<const Image> Pack::load(const File& file) const {
     const File* key = &file;
     {
         std::lock_guard lock(mutex_);
@@ -149,9 +149,7 @@ std::shared_ptr<const Image> Pack::load(const File& file, bool pcsx2) const {
     const std::string& path = file.path;
     if (std::optional<Bytes> data = read_host_file(path)) {
         try {
-            const auto dims = pcsx2 ? png_size(*data) : std::nullopt;
-            const bool bounded = dims && u64(dims->first) * dims->second <= u64(kMaxSide) * kMaxSide;
-            PngImage png = decode_png(*data, bounded ? 2 * kMaxSide : kMaxSide);
+            PngImage png = decode_png(*data, kMaxReplacementSide, kMaxReplacementPixels);
             img = std::make_shared<Image>();
             img->width = png.width, img->height = png.height, img->rgba = std::move(png.rgba);
         } catch (const std::exception& e) {

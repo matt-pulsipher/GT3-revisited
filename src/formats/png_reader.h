@@ -20,6 +20,8 @@ struct PngImage {
 // Throws FormatError on unsupported or corrupt files, or images wider or taller than
 // max_dim (decoding allocates width x height x 4 bytes).
 PngImage decode_png(ByteSpan file, u32 max_dim = 8192);
+// Also limit the pixel count before inflating or allocating the image.
+PngImage decode_png(ByteSpan file, u32 max_dim, u64 max_pixels);
 // The image size from the header, without decoding (nullopt when it is no PNG).
 std::optional<std::pair<u32, u32>> png_size(ByteSpan file);
 

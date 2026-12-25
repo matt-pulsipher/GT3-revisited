@@ -17,6 +17,10 @@ u8 paeth(int a, int b, int c) {
 } // namespace
 
 PngImage decode_png(ByteSpan d, u32 max_dim) {
+    return decode_png(d, max_dim, u64(max_dim) * max_dim);
+}
+
+PngImage decode_png(ByteSpan d, u32 max_dim, u64 max_pixels) {
     static const u8 kSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     if (d.size() < 33 || std::memcmp(d.data(), kSig, 8) != 0) throw FormatError("PNG: bad signature");
     u32 w = 0, h = 0;
@@ -42,7 +46,7 @@ PngImage decode_png(ByteSpan d, u32 max_dim) {
         }
         o += 12 + len;
     }
-    if (!w || !h || w > max_dim || h > max_dim) throw FormatError("PNG: bad size");
+    if (!w || !h || w > max_dim || h > max_dim || u64(w) * h > max_pixels) throw FormatError("PNG: bad size");
     if (interlace) throw FormatError("PNG: interlaced images are not supported");
     int channels = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
     if (!channels) throw FormatError("PNG: unknown colour type");
