@@ -414,6 +414,88 @@ TEST(opponent_grid_skill_names) {
     CHECK(again.count() == 2 && again.car(1).label == "b" && again.car(1).skill == grid.car(1).skill);
 }
 
+// The choices' two boxes: the kinds a car has (Default first), a kind's sets, a stage not among them read as Default, none on
+// a dirt course; and a custom race's lineup keeping each car's choice in config.ini with "Tires for all" giving each car the
+// choice where it has it.
+TEST(quick_race_tire_choices) {
+    namespace tc = tire_choice;
+    const std::vector<int> ch = tc::choices({0, 2, 5, 8, 9, 10, 11, 12}, false);
+    CHECK((ch == std::vector<int>{0, 2, 5, 8, 9, 10, 11}));
+    CHECK(tc::choices({0, 9, 12}, true).empty());
+    CHECK(tc::valid(1, ch) == -1 && tc::valid(9, ch) == 9);
+    // Left / right: Default, Stock, Racing (on its first set), Simulation, Arcade, back to Default.
+    std::vector<int> seen;
+    for (int t = -1, k = 0; k < 6; ++k) seen.push_back(t = tc::step_kind(t, 1, ch));
+    CHECK((seen == std::vector<int>{0, 2, 9, 10, -1, 0}));
+    CHECK(tc::step_kind(-1, -1, ch) == 10);
+    // L1 / R1: the compound or the arcade set; nothing for a kind of one set.
+    CHECK(tc::step_set(2, 1, ch) == 5 && tc::step_set(8, 1, ch) == 2 && tc::step_set(2, -1, ch) == 8);
+    CHECK(tc::step_set(10, 1, ch) == 11 && tc::step_set(9, 1, ch) == 9);
+    CHECK(tc::text(-1) == "Default" && tc::text(7) == "Racing Soft" && tc::text(11) == "Arcade Drift" && tc::text(9) == "Simulation");
+
+    // The lineup: a Tires row under every car; car "a" has Simulation and the arcade sets, "b" Stock alone.
+    TestPictures side;
+    const std::vector<PickerCar> cars = {picker_car("a", "ONE"), picker_car("b", "TWO")};
+    auto find = [](const std::string& l) { return l == "a" ? 0 : l == "b" ? 1 : -1; };
+    auto stages = [](const std::string& l) { return l == "a" ? std::vector<int>{0, 9, 10, 11, 12} : std::vector<int>{0}; };
+    OpponentGrid grid;
+    grid.attach(cars, side, find);
+    grid.set_tires(stages);
+    grid.fill({"a", "b"}, 0, 2);
+    grid.set_player(0, 0);
+    grid.set_player_place(0);
+    CHECK(grid.shown() == 2 && grid.rows() == OpponentGrid::kLineup + 6);
+    CHECK(grid.who(OpponentGrid::kLineup) == OpponentGrid::kPlayer && grid.tire_row(OpponentGrid::kLineup + 1));
+    CHECK(grid.who(OpponentGrid::kLineup + 3) == 0 && grid.tire_row(OpponentGrid::kLineup + 3));
+    CHECK(grid.who_at(0) == OpponentGrid::kPlayer && grid.who_at(1) == 0 && grid.who_at(2) == 1);
+    // Opponent 0 (car a): right twice, Stock then Simulation; R1 does nothing on a kind of one set. The others untouched.
+    grid.action(OpponentGrid::kLineup + 3, 1, false);
+    grid.action(OpponentGrid::kLineup + 3, 1, false);
+    grid.action(OpponentGrid::kLineup + 3, 10, false);
+    CHECK(grid.race_tires(0) == 9 && grid.race_tires(1) == -1 && grid.race_tires(OpponentGrid::kPlayer) == -1);
+    CHECK(!grid.all_tires());
+    // A shoulder button on Mixed must not reset the grid. Skip unavailable kinds, and keep cycling
+    // past Simulation even though car b lacks it. The player can also be the one without that set.
+    grid.step_all_tires(10);
+    CHECK(grid.race_tires(0) == 9 && !grid.all_tires());
+    grid.step_all_tires(1);
+    CHECK(grid.all_tires() == 0);
+    grid.step_all_tires(1);
+    CHECK(grid.all_tires() == 9 && grid.race_tires(1) == -1);
+    grid.set_player(1, 0);
+    CHECK(grid.all_tires() == 9);
+    grid.step_all_tires(1);
+    CHECK(grid.all_tires() == 10 && grid.race_tires(OpponentGrid::kPlayer) == -1);
+    grid.set_player(0, 0);
+    grid.set_all_tires(10);
+    grid.step_all_tires(10);
+    CHECK(grid.all_tires() == 11);
+    CHECK(grid.race_tires(OpponentGrid::kPlayer) == 11 && grid.race_tires(0) == 11 && grid.race_tires(1) == -1);
+    // A dirt course: every car on the course's tires, nothing to choose; the choices come back on tarmac.
+    grid.set_dirt(true);
+    CHECK(grid.race_tires(0) == -1 && grid.tire_choices("a").empty());
+    grid.set_dirt(false);
+    CHECK(grid.race_tires(0) == 11);
+    // Kept in the race's section: each opponent's choice after its skill, the player's as `tires`.
+    IniDocument cfg;
+    grid.write(cfg, "quickrace_custom");
+    CHECK(cfg.get("quickrace_custom", "opponent1").value_or("") == "a:0:1:11");
+    CHECK(cfg.get("quickrace_custom", "opponent2").value_or("") == "b:1:1");
+    CHECK(cfg.get("quickrace_custom", "tires").value_or("") == "11");
+    OpponentGrid again;
+    again.attach(cars, side, find);
+    again.set_tires(stages);
+    again.read(cfg, "quickrace_custom");
+    again.set_player(0, 0);
+    CHECK(again.race_tires(OpponentGrid::kPlayer) == 11 && again.race_tires(0) == 11 && again.race_tires(1) == -1);
+    CHECK(OpponentGrid::parse("a:2:3").tires == -1 && OpponentGrid::parse("a:2:3:9").tires == 9);
+    // Without set_tires (the online lobby's CPU cars) the lineup has no Tires rows.
+    OpponentGrid plain;
+    plain.attach(cars, side, find);
+    plain.fill({"a", "b"}, 0, 2);
+    CHECK(plain.rows() == OpponentGrid::kLineup + 3 && !plain.tire_row(OpponentGrid::kLineup + 1));
+}
+
 // The race's list of players keeps ours in sight however many cars race, and a name is placed over its car.
 TEST(online_race_list_and_names) {
     CHECK(gt3r::online_list_first(6, 5, 12) == 0);

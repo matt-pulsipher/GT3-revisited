@@ -52,7 +52,8 @@ PS2.
   triggers, and every control remappable
 - Quick race: any event with any car, nothing to unlock. In a custom race you
   pick the track, the laps, up to 31 opponents with their cars, colors and
-  skill, and your grid slot.
+  skill, and your grid slot. Any car can race on any tires it has: stock,
+  sports, a racing compound, simulation or the arcade's racing and drift sets.
 - Custom cameras: build your own race views in the camera editor (chase, hood,
   cockpit) with your own field of view and mirror, and share them
 - NTSC-U, PAL and NTSC-J discs, and the *Gran Turismo Concept* discs

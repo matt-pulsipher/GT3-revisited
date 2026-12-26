@@ -38,6 +38,7 @@ bool RaceScreen::build_exact_solo(App& app) {
         cfg.made_grid = field_made_grid_; // (as big as the race's: our own fields, Expert mode > Opponents)
         cfg.opponent_skills = race_opponent_skills_;
         cfg.no_rubber_band = race_no_rubber_band_;
+        cfg.opponent_tires = race_opponent_tires_;
         cfg.grid_by_power = field_grid_by_power_;
         cfg.grid_hp = app.vfs() && language_units(app.vfs()->language()).power_hp;
         cfg.grid_slots = practice_grid_;

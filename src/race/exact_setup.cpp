@@ -259,6 +259,11 @@ u8 exact_course_category(const data::CarDatabase& db, const std::string& course)
     return r && r->size() >= 9 ? ex::race_course_category(*r) : 0; // (the database's course records are 9 bytes or more)
 }
 
+void fit_chosen_tires(const data::CarDatabase& db, ex::Equipment& eq, int stage, u8 category) {
+    if (stage >= 0 && category != 2) ex::force_tire_stage(db, eq, stage);
+    ex::course_tires(db, eq, category);
+}
+
 namespace {
 // Mixed into the fingerprint for an electric mod car on the electric drive. Change it when the drive changes how such a
 // car races, so replays recorded with the old drive are refused rather than played differently.

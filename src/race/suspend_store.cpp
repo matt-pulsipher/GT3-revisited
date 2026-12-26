@@ -82,7 +82,7 @@ void validate_checkpoint_envelope(const xs::Container& box) {
                            chunk.type == xs::tag("GSNP") || chunk.type == xs::tag("GRTX") || chunk.type == xs::tag("GLCH") ||
                            chunk.type == xs::tag("GPNT") || chunk.type == xs::tag("GBRN") || chunk.type == xs::tag("GGHO");
         need(!chunk.mandatory || known, "unknown mandatory checkpoint chunk");
-        if (known) need(chunk.version == 1, "unsupported checkpoint chunk schema");
+        if (known) need(chunk.version == 1 || (chunk.type == xs::tag("GLCH") && chunk.version == 2), "unsupported checkpoint chunk schema");
     }
     for (xs::ChunkTag tag : required) {
         unsigned count = 0;
@@ -197,7 +197,7 @@ CheckpointProbe probe_checkpoint_bytes(ByteSpan bytes) {
         for (const xs::ReadChunk& c : box.chunks) {
             if (c.type == xs::tag("GTID")) out.identity = xs::parse_identity(c.payload);
             if (c.type == xs::tag("GRTX")) out.resume = xs::parse_resume_metadata(c.payload);
-            if (c.type == xs::tag("GLCH")) out.launch = xs::parse_launch_metadata(c.payload);
+            if (c.type == xs::tag("GLCH")) out.launch = xs::parse_launch_metadata(c.payload, c.version);
         }
         out.state = CheckpointFileState::StructurallyValid;
         out.error.clear();

@@ -84,6 +84,10 @@ int exact_grid_figure(const data::CarDatabase& db, const ex::ProgramData& d, con
 std::string exact_base_car(const data::CarDatabase& db, const std::string& label);
 // The course category byte of a course (the course record's +8; 0 when the database has no record).
 u8 exact_course_category(const data::CarDatabase& db, const std::string& course);
+// A car's tyres for the race with a chosen tyre stage (Quick race, ExactHuman::tires; -1: the car's own): both tyres to the
+// car's records of that stage when it has them, then the course's (sim::exact::course_tires): a dirt course's dirt tyres
+// whatever was chosen, on a wet course the chosen stage's wet set (its stage + 13: Simulation, 9, races on 22).
+void fit_chosen_tires(const data::CarDatabase& db, ex::Equipment& eq, int stage, u8 category);
 // A hash of the game data a race on the exact core is built from besides the program's tables: the course file and, for
 // every entry, the database records its equipment names (the car, each part, the tyre parts' compound, force and size
 // records). A replay keeps it and is refused on data that differ (another disc's cars or courses, a changed mod car).

@@ -254,6 +254,7 @@ void RaceScreen::resolve_launch() {
         race_opponents_ = rq.opponents;
         race_opponent_paints_ = rq.opponent_paints;
         race_opponent_skills_ = rq.opponent_skills;
+        race_opponent_tires_ = rq.opponent_tires;
         race_no_rubber_band_ = rq.no_rubber_band;
         race_grid_by_power_ = rq.grid_by_power;
         race_listed_grid_ = rq.listed_grid;

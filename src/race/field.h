@@ -66,6 +66,8 @@ struct ExactHuman {
     bool asm_on = true, tcs_on = true; // the Options' ASM / TCS (entry + 0x20F0 / + 0x20F4)
     sim::EngineCondition condition;    // the run's start
     float dirt = 0;                    // the car's dirt (condition word 3)
+    // Quick race: the tyre stage chosen for the car (game::kTireTypes' stages, fit_chosen_tires), -1 its own tyres.
+    int tires = -1;
 };
 
 // A race on the exact core (exact_field.h): GT3's own race step, cars and race flow.
@@ -163,6 +165,8 @@ struct FieldConfig {
     // ("" or past the list: the race's), and the race without its event's rubber band.
     std::vector<std::string> opponent_skills;
     bool no_rubber_band = false;
+    // Quick race: each opponent's chosen tyre stage (fit_chosen_tires), -1 or past the list: its own tyres.
+    std::vector<int> opponent_tires;
     // Each opponent's car as raced (an online race's CPU car: as every machine builds it, exact_online_source); an empty label
     // or past the list: its label in `opponents`.
     std::vector<ExactCarSource> opponent_sources;

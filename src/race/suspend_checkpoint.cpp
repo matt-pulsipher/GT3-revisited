@@ -225,7 +225,8 @@ Bytes write_checkpoint(const ex::ExactRace& race, const ex::RaceRecord& record, 
     if (meta.launch) {
         // GLCH is mandatory by design: a reader that does not understand career context must reject the
         // checkpoint rather than silently resume it as a contextless arcade run.
-        chunks.push_back({ex::suspend::tag("GLCH"),1,true,false,xs::encode_launch_metadata(*meta.launch)});
+        chunks.push_back({ex::suspend::tag("GLCH"),xs::launch_metadata_version(*meta.launch),true,false,
+                          xs::encode_launch_metadata(*meta.launch)});
     }
     if (!meta.best_run.empty()) chunks.push_back({ex::suspend::tag("GBRN"),1,false,true,meta.best_run});
     if (!meta.ghost.empty()) chunks.push_back({ex::suspend::tag("GGHO"),1,false,true,meta.ghost});
@@ -244,7 +245,8 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
                            chunk.type == ex::suspend::tag("GPNT") || chunk.type == ex::suspend::tag("GBRN") ||
                            chunk.type == ex::suspend::tag("GGHO");
         if (chunk.mandatory) need(known, "unknown mandatory checkpoint chunk");
-        if (known) need(chunk.version == 1, "unsupported checkpoint chunk schema");
+        if (known) need(chunk.version == 1 || (chunk.type == ex::suspend::tag("GLCH") && chunk.version == 2),
+                        "unsupported checkpoint chunk schema");
     }
     const auto& gtid = one(box,ex::suspend::tag("GTID"));
     const auto& gctx = one(box,ex::suspend::tag("GCTX"));
@@ -256,7 +258,7 @@ RestoredCheckpoint restore_checkpoint(ByteSpan file, const Environment& env) {
     out.identity = xs::parse_identity(gtid.payload);
     out.context = xs::parse_context(gctx.payload);
     out.paint = parse_paint_chunk(box, out.context.car_count);
-    if (const xs::ReadChunk* glch = box.find(xs::tag("GLCH"))) out.launch = xs::parse_launch_metadata(glch->payload);
+    if (const xs::ReadChunk* glch = box.find(xs::tag("GLCH"))) out.launch = xs::parse_launch_metadata(glch->payload, glch->version);
     if (const xs::ReadChunk* run = box.find(xs::tag("GBRN"))) out.best_run = run->payload;
     if (const xs::ReadChunk* run = box.find(xs::tag("GGHO"))) out.ghost = run->payload;
     out.resume = xs::parse_resume_metadata(grtx.payload);
