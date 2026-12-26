@@ -17,7 +17,7 @@ void OcclusionHistory::begin(const render::Vec3& eye, const render::Mat4& view) 
     const render::Vec3 d = eye - eye_;
     const bool cut = !started_ || dot(d, d) > 10.0f * 10.0f || dot(fwd, forward_) < 0.866f;
     eye_ = eye, forward_ = fwd, started_ = true;
-    ++frame_;
+    ++frame_, ahead_ = 0;
     if (cut) lights_.clear();
     else if (frame_ % kCycle == 0) // the lights out of the test a while
         for (auto it = lights_.begin(); it != lights_.end();)

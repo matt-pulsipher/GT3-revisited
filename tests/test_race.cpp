@@ -3148,6 +3148,16 @@ TEST(race_occlusion_history) {
         CHECK(h.test(&light, 3, edge) < 0.5f);
         CHECK(h.test(&light, 4, open) == 1.0f);
     }
+    // More lights covered at once than kAhead: the first go out in that frame, the others in the next.
+    const int many = race::OcclusionHistory::kAhead + 3;
+    for (int i = 0; i < 10; ++i) {
+        h.begin({0, 0, 0}, view);
+        for (int c = 0; c < many; ++c) CHECK(h.test(&other, 10 + c, open) == 1.0f);
+    }
+    h.begin({0, 0, 0}, view);
+    for (int c = 0; c < many; ++c) CHECK((h.test(&other, 10 + c, covered) == 0.0f) == (c < race::OcclusionHistory::kAhead));
+    h.begin({0, 0, 0}, view);
+    for (int c = 0; c < many; ++c) CHECK(h.test(&other, 10 + c, covered) == 0.0f);
 }
 
 // The course occluder's tree answers as a test of every triangle: random rays and segments
