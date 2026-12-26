@@ -23,6 +23,7 @@
 #include "render/dynamic_scale.h"
 #include "render/gamma_pass.h"
 #include "render/gpu_context.h"
+#include "render/race_timing.h"
 #include "render/thermal_governor.h"
 #include "render/video_settings.h"
 #include "vfs/pcsx2_relister.h"
@@ -217,6 +218,7 @@ public:
     // value); cleared when 3D resolution or dynamic resolution change. note_race_frame: every race frame,
     // with whether to judge its pace. remember_race_scale: when a race ends and when the app goes to the background.
     void note_race_frame(bool playing);
+    std::string race_perf_details();
     void remember_race_scale();
     // Applies [video] render_scale (after the setting changed).
     void apply_render_scale();
@@ -501,6 +503,7 @@ private:
     void follow_refresh_rate();
     // Android phones and tablets. The player's refresh request stays in effect until a slower step needs another.
     bool thermal_allowed_ = false;
+    render::RaceDiagnostics race_diagnostics_;
     std::optional<render::ThermalGovernor> thermal_;
     platform::ThermalMonitor thermal_monitor_;
     bool thermal_race_frame_ = false; // the frame whose wall time arrives at the start of the next iteration

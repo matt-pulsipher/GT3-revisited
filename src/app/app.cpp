@@ -1176,6 +1176,7 @@ SDL_AppResult App::iterate() {
     ++fps_frames_, fps_time_ += frame_s;
     if (fps_time_ >= 0.5) fps_shown_ = fps_frames_ / fps_time_, fps_frames_ = 0, fps_time_ = 0;
     if (thermal_) thermal_frame(double(now) / 1e9, frame_s * 1000.0);
+    else thermal_race_frame_ = false;
     if (dt > 0.1) dt = 0.1;
     // --shot: step exactly one 60 Hz frame per iteration, so a shot of frame N shows the same
     // simulation time on every run (comparison screenshots are repeatable).
@@ -1349,9 +1350,13 @@ SDL_AppResult App::iterate() {
         gpu_done = SDL_GetTicksNS();
         if (!windowless_) SDL_RenderPresent(renderer_);
         else if (gpu_) gpu_->release_unpresented_memory();
-        if (gpu_) gpu_->frame_presented();
+        if (gpu_) {
+            // Device tests time every frame. Only interactive Android races sample.
+            gpu_->frame_presented(!thermal_allowed_ || (thermal_race_frame_ && gpu_->timing_frames() && race_diagnostics_.sample(now)));
+        }
     }
     const double present_ms = double(SDL_GetTicksNS() - present_start) / 1e6;
+    if (thermal_allowed_ && thermal_race_frame_) race_diagnostics_.present(gpu_.get(), present_ms);
     if (device_runner_) device_test_frame(double(present_start - now) / 1e6, double(gpu_done - present_start) / 1e6);
     device_test_scale(frame_s * 1000.0, present_ms);
     if (device_testing() && device_test_stop_) quit_ = true; // (shutdown tells the game it was stopped)
