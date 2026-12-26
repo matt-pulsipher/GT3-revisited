@@ -24,8 +24,8 @@ void OcclusionHistory::begin(const render::Vec3& eye, const render::Mat4& view) 
             it = frame_ - it->second.seen > uint32_t(kCycle) ? lights_.erase(it) : std::next(it);
 }
 
-std::array<float, 2> OcclusionHistory::shift() const {
-    const int* s = kShift[frame_ % kCycle];
+std::array<float, 2> OcclusionHistory::shift(int ahead) const {
+    const int* s = kShift[(frame_ + uint32_t(ahead)) % kCycle];
     return {float(s[0]) / 16.0f, float(s[1]) / 16.0f};
 }
 

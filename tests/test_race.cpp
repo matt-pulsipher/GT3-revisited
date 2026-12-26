@@ -3063,15 +3063,42 @@ TEST(race_car_occluder_wheels) {
     CHECK(!lamp(turned, 100.7f, 0.05f, 5));
 }
 
-// The lamps' occlusion history is one for each car that shares the lamps' records.
+// The lamps' occlusion history: the mean of a cycle of grids while the light's surroundings hold still, this frame's
+// at once when a car covers or uncovers it whole, and one history for each car that shares the lamps' records.
 TEST(race_occlusion_history) {
     race::OcclusionHistory h;
     const render::Mat4 view; // (an eye that holds still)
-    const int light = 0;
-    for (int i = 0; i < 10; ++i) { // two cars of one model, one hidden and one in sight: neither takes the other's
+    const int light = 0, other = 0;
+    const auto frame = [&](const auto& grid) {
         h.begin({0, 0, 0}, view);
-        CHECK(h.add(&light, 0, 2) == 0.0f);
-        CHECK(h.add(&light, 1, 3) == 1.0f);
+        return h.test(&light, 0, grid);
+    };
+    // An edge that only the grids shifted to the right pass: the mean of the cycle, the same every frame, though some
+    // frames' own grids are all covered.
+    const auto edge = [](const std::array<float, 2>& s) { return s[0] > 0 ? 1.0f / 3 : 0.0f; };
+    float mean = 0;
+    const int cycle = race::OcclusionHistory::kCycle;
+    for (int i = 0; i < cycle; ++i) mean += edge(h.shift(i)) / float(cycle);
+    CHECK(mean > 0 && mean < 1.0f / 3);
+    for (int i = 0; i < 24; ++i) {
+        const float f = frame(edge);
+        if (i >= cycle) CHECK(std::fabs(f - mean) < 1e-4f);
+    }
+    const auto open = [](const std::array<float, 2>&) { return 1.0f; };
+    const auto covered = [](const std::array<float, 2>&) { return 0.0f; };
+    CHECK(frame(covered) == 0.0f); // a car comes in front: hidden in the same frame
+    CHECK(frame(open) == 1.0f);    // and gone: back in the same frame
+    // The sun's (add): the cycle's mean.
+    h.begin({0, 0, 0}, view);
+    CHECK(h.add(&other, 1) == 1.0f);
+    h.begin({0, 0, 0}, view);
+    CHECK(h.add(&other, 0) == 0.5f);
+    // Two cars of one model, one hidden and one in sight: neither takes the other's.
+    for (int i = 0; i < 10; ++i) {
+        h.begin({0, 0, 0}, view);
+        CHECK(h.test(&light, 2, covered) == 0.0f);
+        CHECK(h.test(&light, 3, edge) < 0.5f);
+        CHECK(h.test(&light, 4, open) == 1.0f);
     }
 }
 
