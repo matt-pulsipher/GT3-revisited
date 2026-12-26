@@ -89,3 +89,39 @@ TEST(render_gpu_cinema_spray) {
     }
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
+
+// A model made with prepare() gets its ray tracing tree as one made directly does (without it, it casts no traced shadow).
+TEST(render_gpu_prepared_model_rt_tree) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Render test", 320, 180, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx && ctx->cinema_supported());
+    if (!ctx || !ctx->cinema_supported()) return;
+
+    const auto scene = make_test_model(0);
+    for (bool on : {false, true}) {
+        ctx->set_ray_tracing(on);
+        const GpuModel direct(*ctx, scene);
+        const GpuModel prepared(*ctx, GpuModel::prepare(*ctx, scene));
+        for (const GpuModel* m : {&direct, &prepared}) {
+            const Uint64 start = SDL_GetTicks();
+            while (m->rt_blas_pending() && SDL_GetTicks() - start < 10000) SDL_Delay(1);
+            CHECK((m->rt_blas() != nullptr) == on);
+        }
+    }
+}
