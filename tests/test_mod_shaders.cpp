@@ -1,12 +1,13 @@
 // Shader mods (render/mod_shaders.h, render/shader_compiler.h): a pass's GLSL compiled to SPIR-V, MSL and GLSL ES, the
-// compiler's messages numbered as the file is, and the mods' scan reading [shader] and [shader.parameters]. No GPU and no
-// disc needed.
+// compiler's messages numbered as the file is, and the mods' scan reading [shader] and [shader.parameters].
+// No disc needed. GT3R_TEST_GPU=1 also checks depth values on a GPU.
 
 #include "test_framework.h"
 
 #include "base/file.h"
 #include "render/gpu_context.h"
 #include "render/mod_shader_source.h"
+#include "render/test_models.h"
 #include "render/view3d.h"
 #include "vfs/vfs.h"
 
@@ -123,6 +124,160 @@ TEST(mod_shader_compiles_for_every_backend) {
     const ShaderCode code = c.code();
     CHECK(code.spv_size == c.spv.size() * 4);
     CHECK(std::string(code.gles_samplers) == c.gles_samplers);
+}
+
+TEST(mod_shader_depth_reflects_only_active_samples) {
+    if (!shader_compiler_available()) SKIP("built without GT3R_SHADER_MODS");
+    auto compile = [](const char* body) {
+        auto c = compile_glsl(mod_shader_prelude({}), body, ShaderStage::Fragment, "depth.glsl");
+        CHECK_NOTE(c.ok(), c.error.c_str());
+#if GT3R_SHADER_MODS
+        std::string log;
+        CHECK_NOTE(gles_compiles(c.gles, false, &log), log.c_str());
+#endif
+        return c;
+    };
+    const auto unused = compile(R"(
+        float unused() { return gt_depth(gt_uv); }
+        void main() { gt_out = gt_input(gt_uv); } // gt_depth_raw(gt_uv)
+    )");
+    // The menu mask wrapper always reads the original scene in slot 1.
+    CHECK(unused.samplers == 2);
+    CHECK(compile("void main() { gt_out = vec4(float(gt_has_depth)); }").samplers == 2);
+    const auto depth = compile(R"(
+        #define READ_Z(uv) gt_depth(uv)
+        float distance_at(vec2 uv) { return READ_Z(uv); }
+        void main() { gt_out = vec4(distance_at(gt_uv)); }
+    )");
+    CHECK(depth.samplers == 3);
+    CHECK(depth.gles_samplers == "gt_input_tex,gt_scene_tex,gt_depth_tex");
+    CHECK(depth.gles.find("highp sampler2D gt_depth_tex") != std::string::npos);
+    CHECK(depth.msl.find("[[texture(2)]]") != std::string::npos);
+    CHECK(compile("void main() { gt_out = vec4(gt_depth_raw(gt_uv)); }").samplers == 3);
+}
+
+TEST(mod_shader_gpu_depth) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0)) SKIP("needs GT3R_TEST_GPU");
+    if (!shader_compiler_available()) SKIP("built without GT3R_SHADER_MODS");
+    const auto dir = temp_dir("shader_depth");
+    CHECK(write_text(dir / "depth.glsl", R"(
+        void main() {
+            gt_out = vec4(gt_depth(gt_uv) / 8.0, gt_depth_raw(gt_uv), float(gt_has_depth), 1.0);
+        }
+    )"));
+    CHECK(write_text(dir / "check.glsl", R"(
+        void main() {
+            gt_out = gt_input(gt_uv);
+            if (abs(gt_out.g - gt_depth_raw(gt_uv)) > 0.005) gt_out = vec4(0.0);
+        }
+    )"));
+    CHECK(write_text(dir / "copy.glsl", "void main() { gt_out = gt_input(gt_uv); }"));
+    const ModShaderPass depth{"test", (dir / "depth.glsl").string(), {}};
+    const ModShaderPass verify{"test", (dir / "check.glsl").string(), {}};
+    const ModShaderPass copy{"test", (dir / "copy.glsl").string(), {}};
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    constexpr int width = 160, height = 120;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Shader depth test", width, height, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE),
+        SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.msaa = 1;
+    gpu.stencil = true;
+    gpu.vsync = false;
+    auto ctx = GpuContext::create(window.get(), gpu);
+    CHECK(ctx);
+    if (!ctx) return;
+    auto load = [&](std::vector<ModShaderPass> passes) {
+        ctx->set_mod_shaders(std::move(passes));
+        auto& mods = *ctx->mod_shaders();
+        const auto end = SDL_GetTicks() + 10000;
+        while (!mods.ready() && mods.errors().empty() && SDL_GetTicks() < end) SDL_Delay(1);
+        CHECK(mods.ready());
+        CHECK(mods.errors().empty());
+        return mods.needs_depth();
+    };
+    CHECK(load({depth, copy, verify}));
+    ctx->set_render_ceiling(1.0f);
+    ctx->set_render_scale(0.75f);
+    scene::Model geometry;
+    auto& mesh = geometry.meshes.emplace_back();
+    append_box(mesh, 0, 0, 0, 1, 1, 1, 0xffffffffu);
+    auto& prim = mesh.primitives.emplace_back();
+    prim.index_count = u32(mesh.indices.size());
+    prim.flags = scene::kUnlit;
+    geometry.compute_bounds();
+    GpuModel model(*ctx, geometry);
+    CHECK(model.valid());
+    std::vector<DrawItem> items(1);
+    items[0].model = &model;
+    DrawOptions opt;
+    opt.offscreen_far = 0; // particle depth culling must not affect the mod pass
+    const Vec3 eye{0, 0, 5};
+    const Mat4 camera = look_at(eye, {}, {0, 1, 0});
+    const Mat4 projection = perspective(0.8f, float(width) / height, 1, 100);
+    SDL_Renderer* renderer = ctx->renderer2d();
+    View3D view(*ctx);
+    auto draw = [&] {
+        SDL_PumpEvents();
+        CHECK(SDL_RenderClear(renderer));
+        view.draw(renderer, {0, 0, width, height}, camera, projection, eye, items, opt);
+        CHECK(SDL_RenderPresent(renderer));
+        ctx->frame_presented();
+        std::vector<u32> pixels;
+        int w = 0, h = 0;
+        const bool ok = view.read_picture(pixels, w, h) && w == 120 && h == 90;
+        CHECK(ok);
+        if (!ok) return;
+        // Front face four units away. Linear 4/8, reversed Z = 24/99, depth available.
+        const u32 center = pixels[(h / 2) * w + w / 2];
+        CHECK(std::abs(int(center & 255) - 128) <= 2);
+        CHECK(std::abs(int((center >> 8) & 255) - 62) <= 2);
+        CHECK(((center >> 16) & 255) == 255);
+        // At the far plane the effect writes magenta. On a menu car the final pass must
+        // restore the black clear there so the page shows through.
+        CHECK((pixels[0] & 0xffffff) == (opt.transmission ? 0u : 0xff00ffu));
+    };
+    draw();
+    // A depth effect that writes opaque alpha must leave the menu background transparent.
+    opt.mod_shaders = DrawOptions::ShaderMods::MenuCar;
+    opt.clear[0] = opt.clear[1] = opt.clear[2] = 0;
+    opt.transmission = opt.repeated = true;
+    draw();
+    opt.mod_shaders = DrawOptions::ShaderMods::Opaque;
+    opt.transmission = opt.repeated = false;
+    opt.glow.on = true;
+    opt.glow.gain = 0.5f;
+    opt.glow.radius = 0.01f;
+    draw();
+    ctx->set_msaa(4);
+    draw();
+    if (ctx->cinema_supported()) {
+        ctx->prepare_cinema();
+        const auto end = SDL_GetTicks() + 120000;
+        while (!ctx->cinema_ready() && SDL_GetTicks() < end) SDL_Delay(1);
+        CHECK(ctx->cinema_ready());
+        if (!ctx->cinema_ready()) return;
+        opt.cinema.tier2 = true;
+        draw();
+    }
+    // Switching away from Cinema must use fresh scene depth, including for a redisplayed photo.
+    opt.cinema = {};
+    opt.accumulate = DrawOptions::Accumulate::Add;
+    draw();
+    opt.accumulate = DrawOptions::Accumulate::Show;
+    draw();
+    CHECK(!load({copy}));
+    CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
 
 TEST(mod_shader_messages_number_the_files_lines) {

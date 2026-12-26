@@ -17,6 +17,7 @@
 #include "render/gpu_context.h"
 #include "render/gpu_model.h"
 #include "render/guard_band.h"
+#include "render/mod_shaders.h"
 #include "render/screen_batch.h"
 
 #include <algorithm>
@@ -604,8 +605,9 @@ private:
     // Records the draws of one view into an open render pass: every item, those without
     // DrawItem::late, or only those; SpinMask: only the early items' shapes across the spinning rims
     // (DrawItem::spin_mask_shape), as their filter's mask (PipelineKey::spin_mask, for spin_resolve).
-    // The other passes leave the shapes out.
-    enum class Items : u8 { All, Early, Late, SpinMask };
+    // The other passes leave the shapes out. ModDepth uses the particle depth pipelines, with
+    // the full scene's meshes and far plane and one pose for a spinning rim.
+    enum class Items : u8 { All, Early, Late, SpinMask, ModDepth };
     // --- The passes after the scene (presentation §L6): DrawOptions::haze, late items, overlay,
     // vignette. Screen geometry for the frame goes up in one copy pass; each batch's first index.
     struct ScreenUpload {
@@ -827,6 +829,12 @@ private:
     bool mods_this_draw_ = false;
     SDL_GPUTexture *mod_a_ = nullptr, *mod_b_ = nullptr;
     SDL_Texture *mod_a_wrapper_ = nullptr, *mod_b_wrapper_ = nullptr;
+    ModShaderDepth mod_depth_; // this picture's depth, also used when showing a photo again
+    SDL_GPUTexture* mod_depth_target_ = nullptr; // one sample when the scene has MSAA
+    bool depth_sampleable_ = false;
+    bool ensure_mod_depth();
+    bool encode_mod_depth(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                          const std::vector<DrawItem>& items, const DrawOptions& opt, bool cycle);
     bool mods_wanted(const DrawOptions& o);
     bool ensure_mod_target(SDL_Renderer* renderer, SDL_GPUTexture*& t, SDL_Texture*& wrapper);
     // The picture shown last (color_, or the mods' last picture): read_picture's and the capture's.

@@ -27,12 +27,15 @@ layout(location = 0) in vec2 gt_uv;
 layout(location = 0) out vec4 gt_out;
 layout(set = 2, binding = 0) uniform sampler2D gt_input_tex;
 layout(set = 2, binding = 1) uniform sampler2D gt_scene_tex;
+layout(set = 2, binding = 2) uniform sampler2D gt_depth_tex;
 layout(set = 3, binding = 0) uniform GtModUniforms {
     vec4 gt_size_;
     vec4 gt_uv_;
     vec4 gt_time_;
+    vec4 gt_depth_;
     vec4 gt_params_[4];
 };
+#define gt_has_depth (gt_depth_.z != 0.0)
 #define gt_resolution (gt_size_.xy)
 #define gt_texel_size (gt_size_.zw)
 #define gt_time (gt_time_.x)
@@ -44,6 +47,13 @@ vec4 gt_scene(vec2 uv) { return texture(gt_scene_tex, gt_tex_uv_(uv)); }
 ivec2 gt_texel_at_(ivec2 p) { return clamp(p, ivec2(0), ivec2(gt_size_.xy) - 1); }
 vec4 gt_input_texel(ivec2 p) { return texelFetch(gt_input_tex, gt_texel_at_(p), 0); }
 vec4 gt_scene_texel(ivec2 p) { return texelFetch(gt_scene_tex, gt_texel_at_(p), 0); }
+float gt_depth_raw(vec2 uv) {
+    if (!gt_has_depth) return 0.0;
+    return texelFetch(gt_depth_tex, gt_texel_at_(ivec2(uv * gt_resolution)), 0).r;
+}
+float gt_depth(vec2 uv) {
+    return gt_depth_.y / max(gt_depth_raw(uv) + gt_depth_.x, 1e-30);
+}
 
 // Only the last pass on a menu car restores the original mask. Transmission
 // pictures add their colour directly, so let the page through at clear pixels
@@ -120,8 +130,10 @@ CompiledShader compile_mod_pass(const ModShaderPass& pass) {
         out.error = "cannot read " + pass.path;
         return out;
     }
-    return compile_glsl(mod_shader_prelude(pass.params), mod_shader_body(std::string_view(reinterpret_cast<const char*>(data->data()), data->size())),
-                        ShaderStage::Fragment, name);
+    const std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
+    auto out = compile_glsl(mod_shader_prelude(pass.params), mod_shader_body(text), ShaderStage::Fragment, name);
+    if (out.ok() && out.samplers > 3) out.error = "only the built-in samplers can be used";
+    return out;
 }
 
 ModShaders::ModShaders(GpuContext& ctx) : ctx_(ctx) {}
@@ -145,6 +157,8 @@ void ModShaders::release() {
     }
     passes_.clear();
     chain_.clear();
+    needs_depth_ = false;
+    if (nearest_) SDL_ReleaseGPUSampler(dev, nearest_), nearest_ = nullptr;
     if (vs_) SDL_ReleaseGPUShader(dev, vs_), vs_ = nullptr;
     if (indices_) SDL_ReleaseGPUBuffer(dev, indices_), indices_ = nullptr;
     objects_ = false;
@@ -245,7 +259,20 @@ bool ModShaders::ready() {
         if (thread_.joinable()) thread_.join();
         for (Pass& p : passes_) {
             if (ctx_.gles() && p.compiled.ok()) create_objects(p);
-            if (p.pipeline) chain_.push_back(p.pipeline);
+            if (!p.pipeline) continue;
+            chain_.push_back(p.pipeline);
+            needs_depth_ |= p.compiled.samplers == 3;
+        }
+        if (needs_depth_) {
+            SDL_GPUSamplerCreateInfo si{};
+            si.min_filter = si.mag_filter = SDL_GPU_FILTER_NEAREST;
+            si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+            si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            nearest_ = SDL_CreateGPUSampler(ctx_.device(), &si);
+            if (!nearest_) {
+                LOG_WARN("Shader mods: depth sampler unavailable: %s", SDL_GetError());
+                needs_depth_ = false;
+            }
         }
         start_ns_ = last_ns_ = SDL_GetTicksNS();
         frames_ = 0;
@@ -262,7 +289,8 @@ std::vector<ModShaders::Error> ModShaders::errors() const {
 }
 
 SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b,
-                                   int w, int h, int tex_w, int tex_h, bool cycle, Alpha alpha) {
+                                   int w, int h, int tex_w, int tex_h, bool cycle, Alpha alpha,
+                                   const ModShaderDepth& depth) {
     if (chain_.empty() || !cmd || !src || !a || w <= 0 || h <= 0 || tex_w <= 0 || tex_h <= 0) return nullptr;
     if (chain_.size() > 1 && !b) return nullptr;
     const u64 now = SDL_GetTicksNS();
@@ -272,6 +300,7 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         frame_serial_ = serial;
         last_ns_ = now;
     }
+    static_assert(sizeof(ModShaderUniforms) == 128);
     ModShaderUniforms u{};
     u.size[0] = float(w), u.size[1] = float(h), u.size[2] = 1.0f / float(w), u.size[3] = 1.0f / float(h);
     u.uv[0] = float(w) / float(tex_w), u.uv[1] = float(h) / float(tex_h);
@@ -283,6 +312,10 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     const SDL_Rect scissor{0, 0, w, h};
     SDL_GPUSampler* sampler = ctx_.sampler(true, true, true);
     SDL_GPUTexture* in = src;
+    const bool have_depth = depth.texture && nearest_;
+    u.depth[0] = depth.p22;
+    u.depth[1] = depth.p23;
+    u.depth[2] = have_depth ? 1.0f : 0.0f;
     size_t k = 0;
     for (const Pass& p : passes_) {
         if (!p.pipeline) continue;
@@ -303,8 +336,9 @@ SDL_GPUTexture* ModShaders::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_BindGPUGraphicsPipeline(pass, p.pipeline);
         const SDL_GPUBufferBinding ib{indices_, 0};
         SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        const SDL_GPUTextureSamplerBinding sb[2] = {{in, sampler}, {src, sampler}};
-        SDL_BindGPUFragmentSamplers(pass, 0, sb, 2);
+        const SDL_GPUTextureSamplerBinding sb[] = {{in, sampler}, {src, sampler},
+                                                   {have_depth ? depth.texture : src, have_depth ? nearest_ : sampler}};
+        if (p.compiled.samplers) SDL_BindGPUFragmentSamplers(pass, 0, sb, p.compiled.samplers);
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
         SDL_DrawGPUIndexedPrimitives(pass, 3, 1, 0, 0, 0);
         SDL_EndGPURenderPass(pass);

@@ -282,6 +282,9 @@ these before it:
 | `gt_input(uv)` | the picture the pass before drew (for the first pass: the game's), filtered, `uv` 0..1 |
 | `gt_scene(uv)` | the game's own picture, before any pass |
 | `gt_input_texel(ivec2)`, `gt_scene_texel(ivec2)` | one pixel of those, unfiltered (clamped to the edges) |
+| `gt_depth(uv)` | `float`, linear depth along the camera's forward axis in scene units (metres in a race) |
+| `gt_depth_raw(uv)` | `float`, reversed Z from 1 at the near plane to 0 at the far plane or where nothing wrote depth |
+| `gt_has_depth` | `bool`, true when the chain has a depth texture for this view |
 | `gt_resolution` | `vec2`: the picture's size in pixels |
 | `gt_texel_size` | `vec2`: 1 / `gt_resolution` |
 | `gt_time` | `float`: seconds since the passes were loaded |
@@ -301,8 +304,37 @@ void main() {
 }
 ```
 
-The full examples (`vivid_look` with one pass, `soft_glow` with two) are in
-`examples/mods/`.
+See [Vivid look](../examples/mods/vivid_look), [Soft glow](../examples/mods/soft_glow)
+(two passes) and [Distance fog](../examples/mods/distance_fog) for complete examples.
+
+### Scene depth
+
+Call either depth helper to request depth automatically. There is no setting in
+`mod.ini`. Both use the same top-left UVs as `gt_scene` and read the nearest pixel,
+clamped to the picture. For example, to fade distant scenery into fog while leaving
+the sky alone, use
+
+```glsl
+void main() {
+    gt_out = gt_input(gt_uv);
+    if (!gt_has_depth || gt_depth_raw(gt_uv) == 0.0) return;
+    float fog = smoothstep(40.0, 240.0, gt_depth(gt_uv));
+    gt_out.rgb = mix(gt_out.rgb, vec3(0.75, 0.80, 0.85), fog * 0.55);
+}
+```
+
+All passes share the original view's depth. Earlier mods, overlays and effects
+such as motion blur can change the colour without changing depth. Transparent
+surfaces that skip depth writes leave the depth of whatever is behind them.
+If depth is unavailable, `gt_has_depth` is false and `gt_depth_raw` returns 0.
+
+The game checks for depth reads at compile time. A read inside a runtime branch
+still requests depth. Checking `gt_has_depth` alone costs no depth pass. With MSAA,
+depth can cost one extra draw of the scene per view when the built-in effects
+haven't already produced it. At edges, that single depth sample may cover a
+different surface from some of the colour samples.
+
+### Running shader mods
 
 - The passes go over each 3D view: the race, its mirror, the replays and the 3D
   menus, including the cars in the garage and showrooms. You can preview a

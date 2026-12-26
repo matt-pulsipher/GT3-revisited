@@ -6,7 +6,8 @@
 // A pass is a fragment shader body. The prelude before it (mod_shader_prelude) declares what it reads and writes: gt_uv
 // (0..1 over the picture, from the top left), gt_out (the colour it writes; its alpha is not used), gt_input() and
 // gt_scene() (the picture the pass before left, and the view's own picture: the same for the first pass, sampled
-// linearly and clamped to the picture), gt_input_texel() and gt_scene_texel() (one texel, clamped), gt_resolution,
+// linearly and clamped to the picture), gt_depth() and gt_depth_raw() (view depth and reversed Z, nearest,
+// gt_has_depth when available), gt_input_texel() and gt_scene_texel() (one texel, clamped), gt_resolution,
 // gt_texel_size, gt_time, gt_frame, gt_frame_seconds, and the mod's parameters by their names. The passes run in order,
 // each mod's own in the order it lists them, the mods from the lowest priority up, at the size the view draws at.
 //
@@ -25,11 +26,18 @@
 
 namespace gt3r::render {
 
+// Borrowed from this view. Linear depth = p23 / (reversed Z + p22).
+struct ModShaderDepth {
+    SDL_GPUTexture* texture = nullptr;
+    float p22 = 0, p23 = 0;
+};
+
 // The uniforms of a pass (the prelude's GtModUniforms).
 struct ModShaderUniforms {
     float size[4];      // picture width, height, 1 / width, 1 / height (pixels)
     float uv[4];        // the picture's corner of its texture: u and v at its far edge, half a texel in u and v
     float time[4];      // seconds since the passes were loaded, frames since then, the last frame's seconds, final pass Alpha
+    float depth[4];     // projection p22, p23, available, unused
     float params[kModShaderMaxParams];
 };
 
@@ -47,6 +55,7 @@ public:
     // Main thread: the passes are ready to draw (none: false). On OpenGL ES the first call after they compiled creates them.
     bool ready();
     // The passes drawn (after ready()).
+    bool needs_depth() const { return needs_depth_; }
     size_t chain_size() const { return chain_.size(); }
     // The passes that are not drawn: they do not compile, or the GPU did not take them.
     struct Error {
@@ -60,7 +69,7 @@ public:
     // targets. Call only when ready().
     enum class Alpha { Ignore = 0, Coverage = 1, Transmission = 2 };
     SDL_GPUTexture* encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src, SDL_GPUTexture* a, SDL_GPUTexture* b, int w,
-                           int h, int tex_w, int tex_h, bool cycle, Alpha alpha);
+                           int h, int tex_w, int tex_h, bool cycle, Alpha alpha, const ModShaderDepth& depth);
 
 private:
     struct Pass {
@@ -82,6 +91,8 @@ private:
     std::atomic<int> done_{0}, total_{0};
     bool objects_ = false;              // OpenGL ES: created on the main thread
     CompiledShader vs_code_;
+    bool needs_depth_ = false;
+    SDL_GPUSampler* nearest_ = nullptr;
     SDL_GPUShader* vs_ = nullptr;
     SDL_GPUBuffer* indices_ = nullptr;
     std::vector<SDL_GPUGraphicsPipeline*> chain_; // the pipelines to draw, in order

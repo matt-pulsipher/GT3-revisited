@@ -108,7 +108,12 @@ CompiledShader compile_glsl(std::string_view prelude, std::string_view body, Sha
             if (!res.storage_buffers.empty() || !res.storage_images.empty() || !res.separate_images.empty() ||
                 !res.separate_samplers.empty() || !res.push_constant_buffers.empty())
                 return out.error = "only combined samplers (sampler2D) and uniform blocks are bound", out;
-            out.samplers = u32(res.sampled_images.size());
+            // glslang retains unused declarations from the prelude. Only bind through the last
+            // sampler reachable from main, keeping holes (e.g. a depth-only effect still uses slot 2).
+            const auto active = reflect.get_active_interface_variables();
+            for (const auto& r : res.sampled_images)
+                if (active.count(r.id))
+                    out.samplers = std::max(out.samplers, 1u + reflect.get_decoration(r.id, spv::DecorationBinding));
             out.uniform_buffers = u32(res.uniform_buffers.size());
         }
         {
@@ -143,6 +148,7 @@ CompiledShader compile_glsl(std::string_view prelude, std::string_view body, Sha
                 blocks += es.get_name(es.get_type_from_variable(id).self);
             }
             for (const auto& [binding, id] : by_binding(es, res.sampled_images)) {
+                if (binding >= out.samplers) break;
                 if (!samplers.empty()) samplers += ',';
                 samplers += es.get_name(id);
             }
