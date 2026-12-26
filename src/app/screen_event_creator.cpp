@@ -1466,6 +1466,14 @@ private:
         armed_ = false;
     }
 
+    // A new race: the first course, 3 laps, the event's field (the struct's defaults). Named fields, as a brace list
+    // shifts when ModEventRace gains a member (the point-to-point fields took the old list's -1 as section_start).
+    data::ModEventRace new_race() const {
+        data::ModEventRace r;
+        r.course = courses_.front().label;
+        return r;
+    }
+
     void new_event(App& app) {
         ed_ = data::ModEventDef{};
         ed_.title = "My event " + std::to_string(events_.size() + 1);
@@ -1473,7 +1481,7 @@ private:
         ed_.prizes = {5000, 3000, 2000, 1000, 500, 250};
         for (u32& p : ed_.prizes) p = std::min(p, max_prize_);
         ed_.bonus = std::min<u32>(10000, max_bonus_);
-        ed_.races.push_back({courses_.front().label, 3, {}, -1});
+        ed_.races.push_back(new_race());
         for (const PickerCourse& c : courses_)
             if (c.label == "trialmt") ed_.races.front().course = c.label;
         // Its opponents to start with: the pool of the league's first race (the disc's own cars for it).
@@ -1504,7 +1512,7 @@ private:
         std::erase_if(ed_.races, [this](const data::ModEventRace& r) {
             return std::none_of(courses_.begin(), courses_.end(), [&](const PickerCourse& c) { return c.label == r.course; });
         });
-        if (ed_.races.empty()) ed_.races.push_back({courses_.front().label, 3, {}, -1});
+        if (ed_.races.empty()) ed_.races.push_back(new_race());
         dirty_ = false;
         go(Page::Event);
         picker_sound(app, "ok");

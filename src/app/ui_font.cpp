@@ -138,7 +138,7 @@ struct SystemFont {
 
 std::deque<SystemFont> system_font_list() {
     std::deque<SystemFont> l;
-    const auto add = [&](std::string path, u8 scripts) {
+    [[maybe_unused]] const auto add = [&](std::string path, u8 scripts) { // (no system fonts listed on iOS)
         l.emplace_back().path = std::move(path);
         l.back().scripts = scripts;
     };
