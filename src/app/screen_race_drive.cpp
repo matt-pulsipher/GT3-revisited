@@ -714,10 +714,6 @@ void RaceScreen::update_drive(App& app, double dt) {
         ghost_shown_ = !ghost_shown_;
     if (own_race_pad && rpressed(PadButton::R3)) show_perf_ = !show_perf_;
 
-    Uint64 now = SDL_GetPerformanceCounter();
-    if (last_counter_) frame_ms_ = double(now - last_counter_) * 1000.0 / double(SDL_GetPerformanceFrequency());
-    last_counter_ = now;
-
     const double sim_dt = scrub_allowed() ? dt * scrubber_.transport().speed() : dt;
     const int max_ticks = scrub_allowed() && scrubber_.transport().speed() > 1.0 ? std::max(8, int(std::ceil(8.0 * scrubber_.transport().speed()))) : 8;
     int n = step_.advance(sim_dt, max_ticks);

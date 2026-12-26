@@ -148,14 +148,15 @@
       "defaults": { "video/vsync": "1" }
     },
     {
-      "id": "limit-60",
-      "label": "Limit to 60 fps",
-      "help": "For displays faster than 60 Hz.",
+      "id": "frame-rate-target",
+      "label": "Frame rate target",
+      "help": "30 fps can save battery. 60 fps is recommended for driving. Unlimited follows VSync when enabled.",
       "choices": [
-        { "label": "Off", "set": { "video/limit_60fps": "off" } },
-        { "label": "On", "set": { "video/limit_60fps": "on" } }
+        { "label": "30 fps", "set": { "video/frame_rate_target": "30" } },
+        { "label": "60 fps", "set": { "video/frame_rate_target": "60" } },
+        { "label": "Unlimited", "set": { "video/frame_rate_target": "unlimited" } }
       ],
-      "defaults": { "video/limit_60fps": "off" }
+      "defaults": { "video/frame_rate_target": "unlimited" }
     },
     {
       "id": "anisotropic",

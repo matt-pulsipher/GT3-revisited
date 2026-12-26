@@ -9,24 +9,99 @@ using namespace gt3r;
 TEST(video_settings_described_at_defaults) {
     const IniDocument none;
     CHECK(render::describe_video_settings(none, false) ==
-          "fullscreen off, vsync on, limit_60fps off, msaa 4, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution off, "
+          "fullscreen off, vsync on, frame_rate_target unlimited, msaa 4, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution off, "
           "aspect 16:9, gamma 1.00, car_detail full, generate_mod_lods off, showroom_wheels on, sharp_menu_models on, car_reflections on, car_reflection_method auto, scenery_sort auto, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field high, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off, lighting_shading original, tire_spray original, weather_effects auto");
     // A phone's or tablet's defaults: always full screen, 60 fps, 2x MSAA, dynamic resolution, GT3's own
     // car models and wheels far off, no depth of field.
     CHECK(render::describe_video_settings(none, true) ==
-          "fullscreen on, vsync on, limit_60fps on, msaa 2, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution on, "
+          "fullscreen on, vsync on, frame_rate_target 60, msaa 2, anisotropy 4, texture_compression off, render_scale auto, dynamic_resolution on, "
           "aspect 16:9, gamma 1.00, car_detail high, generate_mod_lods off, showroom_wheels off, sharp_menu_models on, car_reflections on, car_reflection_method auto, scenery_sort auto, "
           "car_shadows on, heat_haze off, replay_vignette on, replay_trail on, depth_of_field off, super_sampled_ps2 off, "
           "original_res off, original_filter nearest, gpu auto, gpu_debug off, lighting_shading original, tire_spray original, weather_effects auto");
 }
 
-TEST(video_settings_limit_60fps_default) {
-    const IniDocument none, off = IniDocument::parse("[video]\nlimit_60fps = off\n");
-    CHECK(render::limit_60fps_setting(none, true));
-    CHECK(!render::limit_60fps_setting(none, false));
-    CHECK(!render::limit_60fps_setting(off, true)); // the player's choice
+TEST(video_settings_frame_rate_target) {
+    using enum render::FrameRateTarget;
+    IniDocument c;
+    CHECK(render::frame_rate_target_setting(c, true) == Fps60);
+    CHECK(render::frame_rate_target_setting(c, false) == Unlimited);
+    c.set("video", "limit_60fps", "off");
+    CHECK(render::frame_rate_target_setting(c, true) == Unlimited);
+    c.set("video", "limit_60fps", "ON");
+    CHECK(render::frame_rate_target_setting(c, false) == Fps60);
+    for (const auto target : {Fps30, Fps60, Unlimited}) {
+        c.set("video", "frame_rate_target", render::frame_rate_word(target));
+        CHECK(render::video_settings_snapshot(c, false).frame_rate_target == target);
+        CHECK(render::video_settings_snapshot(c, true).frame_rate_target == target);
+    }
+    c.set("video", "frame_rate_target", "45");
+    CHECK(render::frame_rate_target_setting(c, false) == Unlimited);
+    CHECK(render::frame_rate_target_setting(c, true) == Fps60);
+}
+
+TEST(frame_rate_limits) {
+    using enum render::FrameRateTarget;
+    using render::frame_limit_hz;
+    for (double hz : {0, 60, 90, 120, 144, 240}) {
+        CHECK(frame_limit_hz(Fps30, hz) == 30);
+        CHECK(frame_limit_hz(Fps60, hz) == 60);
+        CHECK(frame_limit_hz(Unlimited, hz) == 0);
+        CHECK(frame_limit_hz(Unlimited, hz, 30) == (hz == 144 ? 28.8 : 30));
+    }
+    CHECK(frame_limit_hz(Fps60, 119.88) == 59.94);
+    CHECK(frame_limit_hz(Fps30, 59.94) == 29.97);
+    CHECK(frame_limit_hz(Fps60, 120, 30) == 30);
+    CHECK(frame_limit_hz(Fps30, 120, 30) == 30);
+}
+
+TEST(frame_rate_update_and_draw_clocks) {
+    using enum render::FrameRateTarget;
+    using render::frame_rates;
+    for (const double hz : {0., 59.94, 60., 90., 120., 144.}) {
+        const auto rates = frame_rates(Fps30, hz, 0, false);
+        CHECK(rates.update == 2 * rates.draw);
+        CHECK(rates.update == frame_rates(Fps60, hz, 0, false).update);
+        CHECK(frame_rates(Unlimited, hz, 0, false).update == 0);
+        CHECK(frame_rates(Fps30, hz, 0, true).update == rates.draw); // --shot
+        const auto film = frame_rates(Fps30, hz, 30, false);
+        CHECK(film.update == film.draw);
+        render::DrawClock clock;
+        int draws = 0;
+        for (int i = 0; i < 600; ++i) {
+            const auto ns = std::uint64_t(i * 1e9 / rates.update + (i % 2 ? 500000 : 0));
+            const auto elapsed = clock.advance(ns, 1 / rates.update, rates);
+            CHECK(elapsed.has_value() == (i % 2 == 0));
+            if (elapsed && draws++ > 0) CHECK(*elapsed == 1 / rates.draw);
+        }
+        CHECK(draws == 300);
+    }
+    const auto hot = frame_rates(Unlimited, 120, 0, false, 40);
+    CHECK(hot.draw == 40 && hot.update == 60);
+    CHECK(frame_rates(Fps30, 120, 0, false, 45).draw == 30);
+    CHECK(frame_rates(Fps60, 120, 30, false, 20).draw == 30);
+    // If the device can only update at 30, don't halve the frame rate again.
+    render::DrawClock clock;
+    const auto rates = frame_rates(Fps30, 60, 0, false);
+    for (int i = 0; i < 60; ++i)
+        CHECK(clock.advance(i * 1000000000ULL / 30, 1.0 / 30, rates).has_value());
+}
+
+TEST(frame_rate_display_link) {
+    for (int hz : {60, 90, 120}) {
+        for (int target : {30, 60, 0}) {
+            render::FrameDeadline pacer;
+            int frames = 0;
+            for (int i = 0; i < hz * 10; ++i) {
+                const std::uint64_t ns = 1000000000ULL * i / hz + (i % 2 ? 500000 : 0);
+                if (pacer.due(ns, target)) ++frames;
+            }
+            CHECK(frames == (target ? target : hz) * 10);
+            CHECK(pacer.due(20000000000ULL, target)); // resume without catching up
+            CHECK(pacer.due(20001000000ULL, target) == (target == 0));
+        }
+    }
 }
 
 TEST(video_settings_described_as_read) {
@@ -62,7 +137,7 @@ TEST(video_settings_described_as_read) {
                                              "show_fps = on\n"
                                              "dynamic_start = 0.85\n");
     CHECK(render::describe_video_settings(c, false) ==
-          "fullscreen on, vsync off, limit_60fps on, msaa 8, anisotropy 16, texture_compression on, render_scale 0.75, dynamic_resolution on, "
+          "fullscreen on, vsync off, frame_rate_target 60, msaa 8, anisotropy 16, texture_compression on, render_scale 0.75, dynamic_resolution on, "
           "aspect fill, gamma 1.20, car_detail high, generate_mod_lods on, showroom_wheels off, sharp_menu_models off, car_reflections off, car_reflection_method triangle, scenery_sort off, "
           "car_shadows off, heat_haze on, replay_vignette off, replay_trail off, depth_of_field standard, super_sampled_ps2 4k, "
           "original_res on, original_filter bilinear, gpu gles, gpu_debug on, lighting_shading original, tire_spray original, weather_effects reduced");

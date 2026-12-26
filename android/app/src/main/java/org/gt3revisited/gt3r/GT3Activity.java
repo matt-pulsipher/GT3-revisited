@@ -64,7 +64,7 @@ public class GT3Activity extends SDLActivity {
         super.onCreate(savedInstanceState);
     }
 
-    // The display's refresh rate ([video] limit_60fps; not in the headset build, which never asks): the mode asked
+    // The display's refresh rate ([video] frame_rate_target; not in the headset build, which never asks): the mode asked
     // for, and SDL told when the rate changes. SDL reads it only when the surface changes, which a switch of the rate
     // alone does not do.
     private DisplayManager.DisplayListener refreshListener;

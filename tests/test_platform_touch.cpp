@@ -10,6 +10,8 @@
 #include "input/input_manager.h"
 #include "input/touch_controls.h"
 #include "race/controls.h"
+#include "race/interp.h"
+#include "render/frame_rate.h"
 #include "sim/exact/pad_read.h"
 
 #include <SDL3/SDL_hints.h>
@@ -863,6 +865,35 @@ TEST(input_race_layout_per_player) {
     input.set_overlay(0, ov);
     input.update(0.016);
     CHECK(input.race_pad(0).press(PadButton::Cross) == 90);
+}
+
+// A throttle tap that starts and ends between pictures must drive one simulation tick.
+TEST(input_30_fps_between_draws) {
+    const auto rates = render::frame_rates(render::FrameRateTarget::Fps30, 60, 0, false);
+    render::DrawClock clock;
+    race::FixedStep step;
+    InputManager input;
+    input.load(IniDocument{});
+    int ticks = 0, pressed = 0, drawn = 0;
+    for (int i = 0; i < 60; ++i) {
+        const double dt = 1.0 / rates.update;
+        PadState pad;
+        pad.connected = true;
+        if (i == 15) {
+            pad.buttons = u16(1u << unsigned(PadButton::Cross));
+            pad.pressure[size_t(PadButton::Cross)] = 255;
+        }
+        input.set_overlay(0, pad);
+        input.update(dt);
+        const int n = step.advance(dt);
+        ticks += n;
+        if (input.race_pad(0).down(PadButton::Cross)) pressed += n;
+        if (clock.advance(i * 1000000000ULL / 60, dt, rates)) {
+            ++drawn;
+            CHECK(!input.race_pad(0).down(PadButton::Cross));
+        }
+    }
+    CHECK(ticks == 60 && pressed == 1 && drawn == 30);
 }
 
 // Keyboard only: no controller drives the player and the keyboard does, whatever the Keyboard

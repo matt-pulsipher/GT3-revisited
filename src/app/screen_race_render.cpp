@@ -927,6 +927,9 @@ void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect
 }
 
 void RaceScreen::render_drive(App& app, Ui& ui) {
+    const Uint64 now = SDL_GetPerformanceCounter();
+    frame_ms_ = last_counter_ ? double(now - last_counter_) * 1000.0 / double(SDL_GetPerformanceFrequency()) : 0;
+    last_counter_ = now;
     app.note_race_frame(!paused_ && !quick_ && !photo_ && !export_setup_ && !scrub_muted_ && !editor_ && !logger_mode_ &&
                         !preview_ && !backdrop_ && !demo_ && !attract_);
     // A replay's seek in flight: the picture before it held (frozen at the first frame drawn while it runs) until it lands.
