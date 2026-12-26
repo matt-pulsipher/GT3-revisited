@@ -42,8 +42,8 @@ PS2.
 - Online races for up to 16 players on PC, Mac, Linux, Android and Quest, with
   a session code and no port forwarding. The host can fill the grid with CPU
   cars up to 32 in all and set car rules, and everyone picks tires and tunes
-  their car in the lobby. Players without someone's mod car can download it
-  from the lobby.
+  their car in the lobby. Players can download mod cars and the host's
+  selected mod course right there.
 - VR on the Meta Quest (standalone, no PC) and PC VR headsets: stereo 3D with
   head tracking, the HUD in front of you, and the menus on a big screen
 - Phones and tablets: touch controls you can move and resize, tilt steering,
@@ -326,7 +326,7 @@ You can also edit `config.ini` by hand. Keys marked *(file)* appear only there.
 | `[video] aspect` | `16:9` / `4:3` / `fill` | the game's picture: 16:9 (default), 4:3 like on a 4:3 TV, or the whole screen (races use its full width; menus and movies stay 4:3) |
 | `[video] gamma` | `0.5`..`2.0` | the whole picture lighter (higher) or darker (lower) in its shadows and middle tones, black and white unchanged; default `1`, GT3's colors (Settings → Display → Gamma, with a row to reset it). Screenshots keep GT3's colors |
 | `[video] vsync` | `1` / `0` | wait for the display refresh |
-| `[video] limit_60fps` | `on` / `off` | on 120 Hz and faster displays, draw about 60 frames a second (every Nth refresh); on by default on Android phones and tablets, where it is also asked for the display's 60 Hz mode (`off`: its fastest) |
+| `[video] frame_rate_target` | `30` / `60` / `unlimited` | Settings → Display → Frame rate target. 30 fps can save battery. Both fixed targets aim for 60 input samples per second. The simulation stays at 60 Hz. Unlimited still respects VSync. Defaults to 60 on Android phones and tablets, unlimited elsewhere. Older `limit_60fps` values map to 60 (on) or unlimited (off). VR follows the headset. |
 | `[video] thermal` | `auto` / `off` | Settings → Display → Thermal control (Android phones and tablets). Automatic, the default, can lower the frame rate as the device warms up or a race falls behind. It tries faster rates again as the device cools. Your Limit to 60 fps setting stays the same. |
 | `[video] show_fps` | `on` / `off` | the frame rate in a corner of the screen (default off) |
 | `[video] msaa` | `auto` `1` `2` `4` `8` | 3D anti-aliasing (clamped to the GPU); default `auto`: the performance benchmark's choice, else 4, 2 on phones, tablets and the Quest (Android, iOS) |
@@ -478,7 +478,16 @@ players, each on their own machine, with CPU cars up to 32 cars in all:
   the Options menu's driver's assist page, so a change in one place applies
   everywhere.
 - Every lobby page works with a mouse, touch or a VR controller's pointer too.
-- Mod cars are offered to the other players as checked downloads.
+- The host can choose a **mod course**. If you need it, the lobby shows the
+  name and size and offers **Download** or **Leave lobby**. Everyone needs
+  the same course before the race can start. The game keeps the download
+  for next time. A different course with the same label stays untouched.
+- Mod car downloads are optional. If you skip one, a stock car stands in.
+- Courses, cars, wheels and liveries can each be **128 MiB on a direct
+  connection** or **32 MiB through the relay**. Joining by code can still
+  give you a direct connection. If a required course is too large for the
+  relay, install the matching mod before joining or connect directly.
+  Optional downloads over the limit are skipped.
 - Players on any Gran Turismo 3 release (NTSC-U, PAL or NTSC-J) race together.
   Any other disc, such as a Gran Turismo Concept release or a modified copy,
   races only against the same disc: the host turns other players away and

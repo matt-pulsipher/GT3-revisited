@@ -83,10 +83,11 @@ TEST(benchmark_core_parse_rejects_missing_or_option_like_values) {
 }
 
 TEST(benchmark_core_canonical_profile) {
-    gt3r::IniDocument c = gt3r::IniDocument::parse("[video]\nrender_scale = 3.5\ndynamic_resolution = on\n"
+    gt3r::IniDocument c = gt3r::IniDocument::parse("[video]\nrender_scale = 3.5\ndynamic_resolution = on\nframe_rate_target = 30\n"
                                        "[options]\nmusic_source = both\nreplay_bgm = off\n"
                                        "[music]\nnext_race = same\nrace_song = disc:123\n");
     apply_canonical_profile(c, MusicMode::Fixed);
+    CHECK(c.get("video", "frame_rate_target").value_or("") == "unlimited");
     CHECK(c.get("video", "render_scale").value_or("") == "1.00");
     CHECK(c.get("video", "dynamic_resolution").value_or("") == "off");
     CHECK(c.get("video", "lighting_shading").value_or("") == "original");

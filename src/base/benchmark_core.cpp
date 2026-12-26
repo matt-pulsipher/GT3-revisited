@@ -135,7 +135,7 @@ void apply_canonical_profile(IniDocument& config, MusicMode music) {
     auto set = [&](const char* section, const char* key, const char* value) { config.set(section, key, value); };
     set("video", "fullscreen", "off");
     set("video", "vsync", "0");
-    set("video", "limit_60fps", "off");
+    set("video", "frame_rate_target", "unlimited");
     set("video", "msaa", "4");
     set("video", "anisotropy", "4");
     set("video", "texture_compression", "off");

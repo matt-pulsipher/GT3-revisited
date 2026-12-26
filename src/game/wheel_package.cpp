@@ -1,6 +1,5 @@
 #include "game/wheel_package.h"
 
-#include "base/file.h"
 #include "base/sha256.h"
 #include "base/log.h"
 #include "net/session.h"
@@ -19,7 +18,6 @@ namespace {
 
 constexpr char kMagic[8] = {'G', 'T', '3', 'P', 'K', 'W', '1', 0};
 constexpr size_t kMaxIni = 16u << 10;
-constexpr size_t kMaxGlb = 16u << 20;
 constexpr size_t kMaxPng = 4u << 20;
 
 std::string ext_of(const std::string& p) {
@@ -51,15 +49,15 @@ std::string clean(std::string s) {
 
 } // namespace
 
-Bytes serialize_wheel_package(const ModPackage& in) {
+Bytes serialize_wheel_package(ModPackage p) {
     // Canonical order (the definition first, then by path) so the same wheel always hashes the same.
-    ModPackage p = in;
     std::stable_sort(p.files.begin(), p.files.end(), [](const ModPackage::File& a, const ModPackage::File& b) {
         const bool ai = ext_of(a.path) == "ini", bi = ext_of(b.path) == "ini";
         if (ai != bi) return ai;
         return a.path < b.path;
     });
     net::Writer w;
+    w.data.reserve(p.serialized_size());
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 8));
     w.str(p.label);
     w.u8_(u8(p.files.size()));
@@ -68,7 +66,7 @@ Bytes serialize_wheel_package(const ModPackage& in) {
         w.u32_(u32(f.data.size()));
         w.bytes(f.data);
     }
-    return w.data;
+    return std::move(w.data);
 }
 
 std::vector<std::string> wheels_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear) {
@@ -86,9 +84,35 @@ std::vector<std::string> wheels_to_share(const Vfs& vfs, const std::string& fitt
     return labels;
 }
 
-OnlineCarExtra offer_wheels(net::Session& session, WheelCache& cache, const Vfs& vfs, const std::vector<std::string>& labels,
+bool write_wheel_offers(net::Writer& w, const WheelOffers& wheels) {
+    if (wheels.size() > 2) return false;
+    w.u8_(u8(wheels.size()));
+    for (const auto& wheel : wheels) {
+        w.str(wheel.label);
+        w.str(wheel.hash);
+        w.u32_(wheel.size);
+    }
+    return true;
+}
+
+bool read_wheel_offers(net::Reader& r, WheelOffers& wheels) {
+    const u8 count = r.u8_();
+    if (!r.ok() || count > 2) return false;
+    wheels.clear();
+    for (u8 i = 0; i < count; ++i) {
+        WheelOffer o{r.str(), r.str(), r.u32_()};
+        if (!r.ok() || !valid_wheel_label(o.label) || !o.size || o.size > net::kMaxPackage ||
+            o.hash.size() != 64 || o.hash.find_first_not_of("0123456789abcdef") != std::string::npos)
+            return false;
+        if (i && (o.label == wheels.front().label || o.hash == wheels.front().hash)) return false;
+        wheels.push_back(std::move(o));
+    }
+    return true;
+}
+
+WheelOffers offer_wheels(net::Session& session, WheelCache& cache, const Vfs& vfs, const std::vector<std::string>& labels,
                             std::string* error) {
-    OnlineCarExtra result;
+    WheelOffers result;
     for (const auto& label : labels) {
         auto [it, fresh] = cache.try_emplace(label);
         if (fresh) {
@@ -103,7 +127,7 @@ OnlineCarExtra offer_wheels(net::Session& session, WheelCache& cache, const Vfs&
             it->second = {label, sha256_hex(*blob), u32(blob->size())};
             session.offer_package(it->second.hash, std::move(*blob));
         }
-        if (!it->second.hash.empty()) result.wheels.push_back(it->second);
+        if (!it->second.hash.empty()) result.push_back(it->second);
     }
     return result;
 }
@@ -145,14 +169,12 @@ std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& labe
             return fail(error, host_path + " is outside the mod folder or has an unusual name");
         for (const ModPackage::File& f : p.files)
             if (f.path == rel) return true;
-        std::optional<Bytes> data = read_host_file(host_path);
-        if (!data) return fail(error, "cannot read " + host_path);
-        p.files.push_back({rel, std::move(*data)});
-        return true;
+        return p.add_file(rel, host_path, error);
     };
-    std::string model, menu, race, picture, logo, blur;
-    if (!add(d->model, model) || !add(d->menu, menu) || !add(d->race, race) || !add(d->picture, picture) ||
-        !add(d->brand_logo, logo) || !add(d->race_blur, blur))
+    std::string model, menu, race, blur, picture, logo;
+    // A separate menu and race rim together supersede the default model.
+    if (((d->menu.empty() || d->race.empty()) && !add(d->model, model)) || !add(d->menu, menu) ||
+        !add(d->race, race) || !add(d->race_blur, blur) || !add(d->picture, picture) || !add(d->brand_logo, logo))
         return std::nullopt;
     std::string ini = "[wheel]\nlabel = " + label + "\nbrand = " + clean(d->brand) + "\n";
     if (!model.empty()) ini += "model = " + model + "\n";
@@ -170,7 +192,11 @@ std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& labe
         ini += shape;
     }
     p.files.push_back({"wheels/" + label + ".ini", Bytes(ini.begin(), ini.end())});
-    return serialize_wheel_package(p);
+    if (p.serialized_size() > kMaxPackageBytes) {
+        fail(error, "package exceeds " + std::to_string(kMaxPackageBytes >> 20) + " MiB");
+        return std::nullopt;
+    }
+    return serialize_wheel_package(std::move(p));
 }
 
 std::optional<ModPackage> parse_wheel_package(ByteSpan blob, std::string* error) {
@@ -202,11 +228,9 @@ std::optional<ModPackage> parse_wheel_package(ByteSpan blob, std::string* error)
             if (f.path != "wheels/" + p.label + ".ini") return bad("the definition must be wheels/" + p.label + ".ini");
             if (size > kMaxIni) return bad("definition too large");
             ++inis;
-        } else if (e == "glb") {
-            if (size > kMaxGlb) return bad(f.path + " is larger than 16 MB");
         } else if (e == "png") {
             if (size > kMaxPng) return bad(f.path + " is larger than 4 MB");
-        } else {
+        } else if (e != "glb") {
             return bad("file type not allowed: " + f.path);
         }
         const ByteSpan d = r.bytes(size);

@@ -14,7 +14,8 @@
 #include "app/menu_widgets.h"
 #include "app/text_keyboard.h"
 #include "app/ui.h"
-#include "game/car_extra.h"
+#include "game/wheel_offer.h"
+#include "game/course_package.h"
 #include "net/discovery.h"
 #include "net/session.h"
 
@@ -176,6 +177,12 @@ protected:
     // The lobby page.
     // The courses are set_courses'; the course page is the side's.
     virtual void open_course_page() {}
+    virtual std::optional<game::CourseLibrary> course_library() { return std::nullopt; }
+    virtual bool accept_course_script() const { return false; }
+    // Host: publish a mod course only together with a checked offer. An unshareable
+    // selection stays visible to the host and cannot start a race.
+    void prepare_course(net::Settings& settings);
+    std::string course_problem() const;
     // The settings the host changed (course, laps, ghost cars, or the side's): sent to everyone.
     virtual void settings_changed() {}
     // What a guest sees of the host's (default: the session's settings).
@@ -317,14 +324,14 @@ protected:
     CpuAction update_cpu_page(const MenuInput& m, OpponentGrid& g);
     void render_cpu_page(Ui& ui, OpponentGrid& g, int room); // `room`: the CPU cars that fit the course's grid
     // Asked before another player's files are downloaded; the answer (none yet: nullopt).
-    enum class DownloadKind { Car, Livery, Wheels };
+    enum class DownloadKind { Car, Livery, Wheels, Course };
     struct DownloadQuestion {
         DownloadKind kind;
         std::string player, name;
         u32 bytes;
         bool pair = false;
     };
-    void render_wheel_question(Ui& ui, const std::string& player, const game::OnlineCarExtra& extra);
+    void render_wheel_question(Ui& ui, const std::string& player, const game::WheelOffers& wheels);
     void render_download_question(Ui& ui, const DownloadQuestion& q);
     std::optional<bool> download_answer(const MenuInput& m);
     void render_download_progress(Ui& ui, const std::string& name, u32 received, u32 total);
@@ -367,6 +374,9 @@ private:
     void discord_frame();
     void update_discord_prompt(MenuInput& m);
     void render_discord_prompt(Ui& ui);
+    void course_frame(MenuInput& m);
+    game::CourseDownload course_download_;
+    std::string course_error_;
     void join_through(const std::string& server, const std::string& code); // another relay server, the player's own kept
 
     static constexpr int kLanRows = 3, kLanRowId = -1000; // (a lobby's row: kLanRowId - its place in lan_found_)

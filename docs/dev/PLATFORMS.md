@@ -484,10 +484,9 @@ passed every test):
   triggers and wheel haptics are untested with real devices; the wheel force
   direction may need `[ffb] invert = on` on some wheels.
 - Real Linux desktop sessions are unverified (see the table).
-- **High-refresh displays:** desktops draw every display refresh by
-  default, and so do iPhones and iPads; Android phones and tablets are limited to 60 fps. Settings → Display → Limit to 60 fps (`[video] limit_60fps = on`)
-  draws every Nth refresh on 120 Hz and faster displays (120 Hz → 60 fps,
-  144 → 72) through SDL's main loop rate; checked on a 120 Hz Mac display.
-  A 90 Hz display draws every refresh that way, so on Android the limit also asks
-  for the display's 60 Hz mode, and turning it off asks for the fastest one
-  (`GT3Activity.preferRefreshRate`; the Quest build never asks).
+- **Frame rate target.** Settings → Display offers 30 fps, 60 fps and Unlimited.
+  Android phones and tablets default to 60 fps. Both fixed targets ask for a 60 Hz
+  display mode and Unlimited asks for the fastest (`GT3Activity.preferRefreshRate`).
+  Desktops, iPhones and iPads default to Unlimited. On iOS the display link calls
+  the app at the system's rate, so the app skips early callbacks. Elsewhere SDL
+  paces the main loop. VR follows the headset.

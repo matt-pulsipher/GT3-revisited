@@ -46,6 +46,15 @@ struct Player {
     u16 ping_ms = 0;                    // the host's round trip to this player
     u8 caps = 0;                        // host: what the player's game supports (kCap*, from its Hello; 0 for older games)
     std::vector<std::string> endpoints; // where peers can reach it: as the host sees it, then its LAN addresses
+    bool course_ready = false;          // host: this guest has confirmed the current mod course
+    bool relayed = false;               // lobby link to the host, independent of the peer links used in a race
+};
+
+struct CourseMod {
+    std::string hash; // the host's package, including the road digest
+    u32 size = 0;
+    std::string name;
+    bool operator==(const CourseMod&) const = default;
 };
 
 // Lobby settings (the host chooses).
@@ -74,6 +83,7 @@ struct Settings {
     std::vector<CpuCar> cpu;
     u8 cpu_place = 0;
     bool favorites_only = false; // game::CarRules::favorites_only
+    std::optional<CourseMod> course_mod; // required independently of the mod car rule
 };
 
 // How this player reaches another one.
@@ -222,13 +232,14 @@ public:
     // Our car descriptor (game::OnlineCar, opaque here; at most 1 KB), sent to everyone.
     void set_car_info(const Bytes& info);
     const Bytes* car_info(u8 id) const; // nullptr until that player sent one
-    // What our car's descriptor does not carry (game::OnlineCarExtra, opaque here; at most 512 bytes): Msg::CarExtra,
-    // which older games ignore. Its arrival is a CarInfo event too.
-    void set_car_extra(const Bytes& extra);
-    const Bytes* car_extra(u8 id) const; // nullptr until that player sent one
     void set_car(const std::string& car, u8 paint);
     void set_ready(bool ready);
     void set_settings(const Settings& s); // host
+    // A guest confirms only after checking the mounted course. The host waits for every guest, even in games
+    // that signal player readiness through their own lobby records.
+    void confirm_course(const std::string& hash);
+    bool course_ready() const; // host: everyone has the course; guest: we have it
+    std::string course_problem() const; // "" when ready
     bool all_ready() const;               // host: everyone (two or more) ready
     // Host: Load with the roster as grid. Through a relay server, when some pairs go through
     // the relay, it first reserves their link slots; the Load goes out once they are granted
@@ -242,17 +253,20 @@ public:
     void go(u32 delay_ms);                // host: start the countdown
     void lobby();                         // host: back to the lobby
 
-    // Mod car packages: blobs addressed by their SHA-256 (lower-case hex). Ours are offered;
+    // Mod packages: blobs addressed by their SHA-256 (lower-case hex). Ours are offered;
     // others' are fetched through the host (which keeps a verified copy for the next player).
     // Transfers only run in the lobby, paced so lobby messages are not held up.
+    u32 package_limit(u8 owner) const; // both legs of an owner -> host -> guest download
     void offer_package(const std::string& hash, Bytes blob);
-    void request_package(const std::string& hash, u8 owner);
+    void offer_package(const std::string& hash, std::shared_ptr<const Bytes> blob);
+    void request_package(const std::string& hash, u8 owner, u32 size = 0);
     struct Download {
         u32 total = 0, received = 0;
         bool done = false, failed = false;
     };
     const Download* download(const std::string& hash) const;
-    std::optional<Bytes> take_package(const std::string& hash); // a finished download (once)
+    // A finished download (once). On the host this shares the verified bytes with the send queue.
+    std::shared_ptr<const Bytes> take_package(const std::string& hash);
 
     // Host: CPU car k's descriptor (game::OnlineCar), sent to everyone as id kCpuId + k (car_info gives it back).
     void set_cpu_car_info(int k, const Bytes& info);
@@ -394,13 +408,14 @@ private:
     std::vector<Player> players_;
     std::map<u8, Remote> remotes_;
     std::map<u8, Bytes> car_info_; // per player (survives roster updates)
-    std::map<u8, Bytes> car_extra_; // per player, as car_info_
     std::vector<FlagRecord> flag_log_;
     void log_flag(const Event& e);
     struct Incoming {
         Download d;
         Bytes data;
+        std::shared_ptr<const Bytes> complete;
         std::vector<int> waiting; // host: players who asked (0 = the host itself)
+        u8 owner = 0;             // host: the guest we asked for this package
         bool asked = false;       // the request went out
     };
     std::map<std::string, std::shared_ptr<const Bytes>> offers_; // packages we can send (ours; host: also cached)
@@ -411,8 +426,6 @@ private:
     void package_finished(const std::string& hash, bool ok, const std::string& why);
     void pump_transfers(Conn& c);
     Bytes my_car_info_;
-    Bytes my_car_extra_;
-    void send_car_extra(Conn* to, u8 id, const Bytes& extra);
     void send_car_info(Conn* to, u8 id, const Bytes& info); // host: to one client, or everyone (nullptr)
     std::map<u8, Punch> punches_;         // client: per other client
     std::set<std::pair<u8, u8>> links_;   // host: (reporter, peer) own links (direct or a relay server channel)
@@ -425,6 +438,7 @@ private:
     void collect_local_endpoints();
     std::deque<Event> events_;
     Settings settings_;
+    bool course_confirmed_ = false; // guest, survives roster updates
     std::vector<u8> grid_;
     double start_host_ms_ = 0;            // host clock at the countdown start
     enum class Phase { Lobby, Loading, Racing } phase_ = Phase::Lobby;

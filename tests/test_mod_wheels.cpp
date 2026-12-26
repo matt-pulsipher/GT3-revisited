@@ -195,10 +195,12 @@ TEST(mod_wheel_package) {
     const std::filesystem::path mod = base / "mods" / "my_wheels";
     write_bytes(mod / "models" / "race.glb", export_glb(synthetic_rim()));
     write_bytes(mod / "models" / "menu.glb", export_glb(synthetic_rim()));
+    write_bytes(mod / "models" / "blur.glb", export_glb(synthetic_rim()));
     write_bytes(mod / "pictures" / "tile.png", encode_png(52, 52, std::vector<u32>(52 * 52, 0xFF0000FFu)));
     write_bytes(mod / "pictures" / "logo.png", encode_png(48, 14, std::vector<u32>(48 * 14, 0xFF00FFFFu)));
     write_bytes(mod / "pictures" / "unused.png", encode_png(4, 4, std::vector<u32>(16, 0xFFFFFFFFu)));
     write_text(mod / "wheels" / "mesh.ini", "[wheel]\nbrand = Claude Forge ; [x]\nrace = models/race.glb\nmenu = models/menu.glb\n"
+                                            "race_texture = yes\nrace_blur = models/blur.glb\n"
                                             "picture = pictures/tile.png\n[brand]\nlogo = pictures/logo.png\n");
     Vfs vfs(nullptr);
     vfs.scan_mods((base / "mods").generic_string(), nullptr);
@@ -209,7 +211,7 @@ TEST(mod_wheel_package) {
     CHECK(game::build_wheel_package(vfs, "mesh") == blob); // (the same bytes every time: its hash is its name)
     CHECK(!game::build_wheel_package(vfs, "nope", &err));
     std::optional<game::ModPackage> p = game::parse_wheel_package(*blob, &err);
-    CHECK(p && p->label == "mesh" && p->files.size() == 5); // (the definition, two rims, two pictures; not the unused one)
+    CHECK(p && p->label == "mesh" && p->files.size() == 6); // the definition, three rims, two pictures
     if (!p) return;
     CHECK(game::validate_wheel_package(*p, vfs, "mesh", &err));
     CHECK(!game::validate_wheel_package(*p, vfs, "other", &err));
@@ -221,6 +223,9 @@ TEST(mod_wheel_package) {
     for (size_t i = 0; i < less.files.size(); ++i)
         if (less.files[i].path == "pictures/logo.png") less.files.erase(less.files.begin() + ptrdiff_t(i));
     CHECK(!game::validate_wheel_package(less, vfs, "mesh", &err));
+    game::ModPackage no_blur = *p;
+    std::erase_if(no_blur.files, [](const auto& f) { return f.path == "models/blur.glb"; });
+    CHECK(!game::validate_wheel_package(no_blur, vfs, "mesh", &err));
     game::ModPackage car = *p;
     for (game::ModPackage::File& f : car.files)
         if (f.path == "wheels/mesh.ini") f.path = "cars/mesh.ini";
@@ -240,6 +245,7 @@ TEST(mod_wheel_package) {
     if (there.mod_wheels().size() == 1) {
         const ModWheelDef& d = there.mod_wheels()[0];
         CHECK(d.error.empty() && d.label == "mesh" && d.brand == "Claude Forge" && d.for_sale && !d.brand_logo.empty());
+        CHECK(d.race_texture && !d.race_blur.empty() && read_host_file(d.race_blur));
     }
     std::optional<Bytes> rim = there.read("wheel/mesh");
     CHECK(rim && !load_wheel_model(*rim, {}, "w").meshes.empty());

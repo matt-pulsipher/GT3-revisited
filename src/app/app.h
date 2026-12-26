@@ -132,11 +132,9 @@ public:
     // draws its first frame.
     void log_display();
 
-    // [video] limit_60fps = on: on high-refresh displays draw about 60 frames a second (the game
-    // runs at 60 Hz); steadier when the device is busy. The default on phones and tablets; off elsewhere: every display refresh.
-    // On Android it also picks the display mode asked for (platform/display_rate.h).
-    bool limit_60fps() const;
-    void set_limit_60fps(bool on);
+    // [video] frame_rate_target = 30 | 60 | unlimited. Android requests a 60 Hz display for either fixed target.
+    render::FrameRateTarget frame_rate_target() const;
+    void set_frame_rate_target(render::FrameRateTarget target);
     void set_thermal_control(bool on);
     void set_vsync(bool on);
     // [video] show_fps = on | off (default off): the frame rate in a corner of the screen, over
@@ -204,7 +202,7 @@ public:
     // The dynamic resolution keeps its scale while on (photo mode's accumulation: every picture of
     // its mean the same size).
     void hold_render_scale(bool on) { hold_scale_ = on; }
-    // Video export: vsync and [video] limit_60fps off while on, so frames are drawn as fast as
+    // Video export: vsync and the frame limit off while on, so frames are drawn as fast as
     // they build; off puts back the settings' vsync and frame limit. (Not with a headset or
     // windowless, whose pacing is their own.)
     void set_unpaced(bool on);
@@ -494,13 +492,15 @@ private:
     void reset_dynamic_scale();
     float race_scale_ = 0; // note_race_frame: the dynamic scale in the last race frame (0: none)
     static double dyn_cycle_s();
-    // The main loop rate set by App::apply_frame_limit (0: as fast as vsync allows).
-    double frame_limit_rate_ = 0;
+    render::FrameRates rates_; // App::apply_frame_limit (0: as fast as vsync allows)
+    render::DrawClock draw_clock_;
+#if defined(SDL_PLATFORM_IOS)
+    render::FrameDeadline display_link_;
+#endif
     bool unpaced_ = false; // set_unpaced
     double frame_cap_ = 0; // set_frame_cap
     std::optional<platform::Aspect> aspect_override_; // set_aspect_override
     void apply_frame_limit();
-    void follow_refresh_rate();
     // Android phones and tablets. The player's refresh request stays in effect until a slower step needs another.
     bool thermal_allowed_ = false;
     render::RaceDiagnostics race_diagnostics_;

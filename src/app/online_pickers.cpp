@@ -152,11 +152,17 @@ struct PickerArt::Art {
 
 PickerArt::PickerArt() = default;
 
-PickerArt::~PickerArt() {
+PickerArt::~PickerArt() { clear(); }
+
+void PickerArt::clear() {
     for (auto& [k, t] : textures_)
         if (t) SDL_DestroyTexture(t);
     for (auto& [k, t] : stills_)
         if (t) SDL_DestroyTexture(t);
+    textures_.clear();
+    stills_.clear();
+    art_.reset();
+    loaded_ = false;
 }
 
 void PickerArt::load(App& app) {

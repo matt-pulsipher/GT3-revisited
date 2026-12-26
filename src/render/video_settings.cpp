@@ -39,11 +39,19 @@ const char* scenery_sort_word(ScenerySort s) {
 
 bool scenery_sort_on(ScenerySort s, bool mobile) { return s == ScenerySort::Automatic ? mobile : s == ScenerySort::On; }
 
-bool limit_60fps_setting(const IniDocument& config, bool mobile) {
+FrameRateTarget frame_rate_target_setting(const IniDocument& config, bool mobile) {
+    if (const auto value = config.get("video", "frame_rate_target")) {
+        if (*value == "30") return FrameRateTarget::Fps30;
+        if (*value == "60") return FrameRateTarget::Fps60;
+        if (to_lower(*value) == "unlimited") return FrameRateTarget::Unlimited;
+    } else if (const auto legacy = config.get("video", "limit_60fps")) {
+        const auto flag = to_lower(trim(*legacy));
+        return flag == "on" || flag == "1" || flag == "true" || flag == "yes" ? FrameRateTarget::Fps60 : FrameRateTarget::Unlimited;
+    }
 #if defined(SDL_PLATFORM_IOS)
     mobile = false; // (iPhones and iPads: off by default, as on a computer)
 #endif
-    return to_lower(config.get("video", "limit_60fps").value_or(mobile ? "on" : "off")) == "on";
+    return mobile ? FrameRateTarget::Fps60 : FrameRateTarget::Unlimited;
 }
 
 WeatherEffects weather_effects_setting(const IniDocument& config) {
@@ -79,7 +87,7 @@ VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile) {
     VideoSettings s;
     s.fullscreen = mobile || low("fullscreen", "off") == "on";
     s.vsync = raw("vsync", "1") != "0";
-    s.limit_60fps = limit_60fps_setting(config, mobile);
+    s.frame_rate_target = frame_rate_target_setting(config, mobile);
     s.msaa = msaa_setting(config, mobile);
     s.anisotropy = number("anisotropy", 4);
     s.texture_compression = texture_compression_setting(config);
@@ -123,11 +131,11 @@ std::string describe_video_settings(const VideoSettings& s) {
     std::snprintf(gamma_text, sizeof gamma_text, "%.2f", double(s.gamma));
     char b[896];
     std::snprintf(b, sizeof b,
-                  "fullscreen %s, vsync %s, limit_60fps %s, msaa %d, anisotropy %d, texture_compression %s, render_scale %s, dynamic_resolution %s, "
+                  "fullscreen %s, vsync %s, frame_rate_target %s, msaa %d, anisotropy %d, texture_compression %s, render_scale %s, dynamic_resolution %s, "
                   "aspect %s, gamma %s, car_detail %s, generate_mod_lods %s, showroom_wheels %s, sharp_menu_models %s, car_reflections %s, car_reflection_method %s, scenery_sort %s, "
                   "car_shadows %s, heat_haze %s, replay_vignette %s, replay_trail %s, depth_of_field %s, super_sampled_ps2 %s, "
                   "original_res %s, original_filter %s, gpu %s, gpu_debug %s, lighting_shading %s, tire_spray %s, weather_effects %s",
-                  on(s.fullscreen), on(s.vsync), on(s.limit_60fps), s.msaa, s.anisotropy,
+                  on(s.fullscreen), on(s.vsync), frame_rate_word(s.frame_rate_target), s.msaa, s.anisotropy,
                   on(s.texture_compression), scale_text, on(s.dynamic_resolution),
                   s.aspect.c_str(), gamma_text, s.car_detail.c_str(), on(s.generate_mod_lods), on(s.showroom_wheels),
                   on(s.sharp_menu_models), on(s.car_reflections), s.car_reflection_method.c_str(), s.scenery_sort.c_str(), on(s.car_shadows), on(s.heat_haze), on(s.replay_vignette),

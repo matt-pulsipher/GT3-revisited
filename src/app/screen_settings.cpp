@@ -677,13 +677,13 @@ private:
             toggle("VSync", "Wait for the display refresh: no tearing. Off: lower input latency.", vsync,
                    [a](bool v) { a->set_vsync(v); });
         if (vr)
-            info("Limit to 60 fps", "Not in VR", "The headset draws a frame for each of its refreshes.");
+            info("Frame rate target", "Set by the headset", "The headset draws a frame for each of its refreshes.");
         else
-            toggle("Limit to 60 fps",
-                   platform::is_mobile() ? "The game runs at 60 Hz. Off: up to the display's fastest rate, for devices that can keep it up."
-                                         : "On 120 Hz and faster displays, draw about 60 frames a second (the game runs at 60 Hz). "
-                                           "Steadier when the computer is busy.",
-                   app.limit_60fps(), [a](bool v) { a->set_limit_60fps(v); });
+            choice("Frame rate target",
+                   "30 fps can save battery. 60 fps is recommended for driving. Unlimited follows VSync when enabled. "
+                   "The simulation always runs at 60 Hz.",
+                   {"30 fps", "60 fps", "Unlimited"}, int(app.frame_rate_target()),
+                   [a](int i) { a->set_frame_rate_target(render::FrameRateTarget(i)); });
 #if defined(SDL_PLATFORM_ANDROID) && !GT3R_XR
         choice("Thermal control", "Lower the frame rate if the device gets hot or a race can't keep up. "
                "Try faster rates again as it cools.", {"Automatic", "Off"}, thermal_control_setting(cfg) ? 0 : 1,

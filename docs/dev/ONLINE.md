@@ -83,7 +83,12 @@ same pad frames compute the same race. That would allow, later:
 
 Not built.
 
-## State (protocol 7)
+## State (protocol 8)
+
+GT3 0.11 and GT4 0.4 use protocol 8. It keeps protocol 7's race motion and changes
+the lobby messages. Both games require confirmation of a mod course. GT3 includes
+the wheel offer in the car descriptor. The relay matches major and minor game
+versions, so protocol 7 players stay on the GT3 0.10 and GT4 0.3 lines.
 
 A car's state is 133 bytes on the wire with three frames of history when one repeats,
 136 while steering (every frame different), at most 145. A race datagram carrying it is
@@ -142,12 +147,11 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
   - **Settings:** course, laps, *ghost above* a round trip (default 150 ms;
     0 = always contact), the car rules ("Lobby car rules" below), then the allowed
     tire types (u16), tire wear (u8) and the car settings rule (u8), then the CPU cars
-    ("CPU cars" below), then the favorites rule (u8). An older host's message without the
-    tire fields reads as every tire type allowed, no wear and any settings; without the
-    last byte, as any car.
-  - **Capabilities.** Hello ends with a byte of what the game supports
-    (`net::kCaps`; bit 1 tire wear, bit 2 the favorites rule). Older games send none,
-    which reads as 0. The host refuses the start with tire wear on while a player's game
+    ("CPU cars" below), then the favorites rule (u8) and the mod course flag (u8).
+    A mod course adds its package hash, size and name ("Mod courses" below).
+  - **Capabilities.** Hello includes a byte of what the game supports
+    (`net::kCaps` with flags 1 for tire wear and 2 for the favorites rule).
+    The host refuses the start with tire wear on while a player's game
     lacks it ("Bob's game is too old for tire wear"): that game would race its car without
     wear. The same with the favorites rule on: that game would not hold its player to it.
   - **Race traffic (mesh).** Each Hello lists the client's LAN endpoints. The
@@ -175,8 +179,8 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
 
 ## Cars
 
-Each player's car travels as a `game::OnlineCar` descriptor (`src/game/net_car.*`;
-`CarInfo` messages, relayed by the host, also to players who join later):
+Each player's car travels as a version 2 `game::OnlineCar` descriptor
+(`src/game/net_car.*`). The host relays `CarInfo` to everyone, including late joiners.
 
 - **Disc car:** its database label.
 - **Garage car (GT Mode):** the base car, its 27 fitted part ids, the user
@@ -195,7 +199,8 @@ Each player's car travels as a `game::OnlineCar` descriptor (`src/game/net_car.*
 - **Arcade car:** a car of the arcade's class lists (database table 35, e.g.
   `nsx_s_zero_97_290`), with its base car. Every machine builds it as the arcade
   races it (`race::arcade_car_on`): the variant's parts with its arcade tyres for the
-  course (stage 10 "racing"; dirt courses stage 12). Road cars' arcade tyres
+  course (stage 10 "racing"; dirt courses stage 12). A variant based on a mod car
+  carries that car's package, donor and wheel offer too. Road cars' arcade tyres
   (`arc_normal`) equal their stock `normal` ones; race cars' `arc_racing` grip more
   than their stock tyres (GT-One: μ 1.70 against 1.59). A mod car chosen from an
   arcade class keeps the variant's settings and tyres when shared.
@@ -269,7 +274,7 @@ unpainted pictures left out, livery.ini written afresh. It travels like a mod ca
 (`offer_package` / `request_package` / `take_package`, through the host, in the lobby). Receiving
 (Settings → General → Other players' liveries, `[online] liveries = show | ask | off`, ask by default): the package is parsed and validated against this disc (its model and paint here, every
 picture keyed by one of that car's textures in that paint, PNGs within `Pack::kMaxSide`, at most
-16 MB and 64 files) and installed as `mods/downloaded_liveries/liveries/dl-<12 hash digits>/`, each
+64 files within the package limit) and installed as `mods/downloaded_liveries/liveries/dl-<12 hash digits>/`, each
 picture written as our own re-encoding of it (never the sender's bytes: the system's thumbnailers
 and media scan then only read our encoder's output).
 A mod car's livery (`mod:<label>`, flag 16) is checked against the installed copy of the car
@@ -323,15 +328,9 @@ players' cars from its own disc, so a car races only where it is the same car.
   `viper_gtsr_oreca_00` on PAL and NTSC-J). A descriptor with a digest builds on this disc's
   base car, and races when the digests match, drawn as this disc's base car
   (`game::online_car_base`); one without a digest is refused.
-- **Wire.** The digest trails the descriptor (32 bytes). Older games stop reading before it;
-  an older game's descriptor has none and is not compared. After the digest, and only
-  with one (without it, these bytes would read as the digest): a mod car's donor, and a
-  garage mod car's package (its hash and size, as a mod car's) and donor. 0.5.0 ignores
-  what follows the digest and reads the same car. A descriptor that ends at the digest
-  (an older game's) has no garage package and no donor (`net_car_digest_wire`).
-  For an arcade mod car, lobby flag 32 adds the package hash, size and donor after
-  any custom colour and livery. Older games ignore the offer and can still race
-  the arcade variant if they already have it (`net_car_arcade_mod_car`).
+- **Wire.** The 32-byte digest follows the wheel offers. A garage mod car's package and
+  donor follow the digest. For an arcade mod car, lobby flag 32 adds its package hash,
+  size and donor after any colour and livery (`net_car_digest_wire`, `net_car_arcade_mod_car`).
 
 What the discs build differently (`net_car_params_regions` with `GT3R_COMPARE_DISC`: every
 car, every arcade car, and every car with each of its upgrade parts alone, 9,962 builds):
@@ -620,12 +619,51 @@ pickers with the disc's own art, loaded from the menu sets:
     column changes the paint.
   - Paint chips and the strip's arrows are buttons.
 - **Course page:** its strip, arrows and wheel work the same way.
-- **The mod car prompt** has Download / No buttons.
+- **Download prompts** offer Download and Skip for cars, wheels and liveries. A course offers Download and Leave lobby.
 
 Scripted screenshots: `GT3R_ONLINE="host,page=cars|makers|classes|courses|rules,..."`
 opens a page; `class=B`, `category=production|race`, `drive=FR`, `aspiration=na|turbo`,
 `maxps=300`, `stock=1` and `mods=0` set the host's rules. `GT3R_POINTER_SCRIPT` clicks
 through the pages (docs/dev/PLATFORMS.md "Pointer scripts").
+
+## Download limits
+
+Courses, cars, wheels and liveries each have a **128 MiB** limit on the complete serialized
+package, including headers. A transfer through the relay is limited to **32 MiB**.
+Joining by code can give a direct connection. Each guest in a lobby can have a different limit.
+
+`Session::package_limit(owner)` checks the guest's link to the host and the owner's link to
+the host (bit 2 of each player's Roster flags). Lobby downloads always go through the host,
+even when players have a direct link for race data. The sender checks the actual outgoing link
+before queuing chunks, and the receiver checks the incoming link and advertised size before
+allocating the download buffer. A relayed guest can confirm a matching installed course of
+any supported size. If a required course exceeds the link limit and is missing, the guest leaves
+with instructions to install it locally or connect directly. Optional packages over the limit
+use the same fallback as Skip.
+
+## Mod courses
+
+Both games advertise the selected mod course in the host's Settings, independently of the
+mod car rule. Every Settings message includes a one-byte mod course flag. When set, the
+next fields carry the SHA-256 of the package (a string), its byte count
+(u32) and its display name (a string). A guest with a matching course confirms it without
+downloading. Otherwise the player can download it from the host or leave the lobby. A local
+conflict or a failed check closes the connection with a reason. `GT3R_ONLINE` scripts can
+answer the prompt with `accept=1`.
+
+`game/course_package.*` uses the car package transport. The blob starts
+with three strings (`GTCRS1`, the label and the road digest), then the normalized course INI
+and its files in reference order, each prefixed with a u32 byte count. Named disc sources
+remain labels. For local sources the host converts glTF, takes only the slots a part uses
+and re-encodes pictures. The receiver assigns the paths under `inputs/` and `courses/` and
+builds the recipe in memory. GT3 checks the road, grid and scenery (`game/gt3_course_package.cpp`).
+GT4 also packages the separate driver data with a local base or road and includes its digest.
+The downloaded mod lives in `mods/dl-<first 12 hash digits>/`.
+
+After the rescan, the guest checks that the mounted course produces the advertised package
+and sends **CourseReady** (24, the hash). The host waits for every guest, including late
+joiners, before Load. Switching the mod course cancels a pending race start, stops sending
+the old course and clears confirmations. Protocol 8 requires this check on every client.
 
 ## Mod cars
 
@@ -649,18 +687,18 @@ is a disc car here (`game::mod_download_offered`, tested in
 `net_car_garage_mod_car`):
 - donor here: the download is offered;
 - donor not here: the car is "not on this disc", and nothing is offered;
-- donor not known (an older game's descriptor): nothing is offered, and the
+- donor not known: nothing is offered, and the
   car races as a stand-in.
 
 **Download.** When the lobby allows mod cars and another player races one this
 machine lacks, over a donor it has, the lobby asks once per package: "Download it? It is checked,
 then added to your mods" (Cross / Circle; Circle = a stand-in car). This holds
-for a mod car chosen by maker, by arcade class or from the player's GT Mode
-garage. Each choice carries the package in its own descriptor ("Cars" above).
-If an older game sends a garage or arcade car without its package, players
-who lack the mod see "is not on this disc".
+for mod cars chosen from the car list, an arcade class or the player's GT Mode
+garage ("Cars" above).
 - The request goes to the host, which serves the package if it has it, or
   fetches it from the owner, verifies it, and keeps a copy for the next player.
+  If the host accepts during or after forwarding, the installer and the send
+  queue share the same verified bytes.
 - Chunks are 1 KB on the reliable channel, at most 24 in flight per
   connection. They only flow in the lobby. Once a player accepts a car
   download, Ready and Start wait for it while that car is on the grid.
@@ -684,10 +722,9 @@ who lack the mod see "is not on this disc".
   `net_mod_package_validation_disc`; fuzz `glb`, `json`.
 
 **Validation** (everything checked before anything is written or loaded):
-- **Structure:** magic, at most 11 files and 32 MB (the definition, up to
-  four bodies: the ones its menus and races draw, three pictures and up to three tire pictures: `tire`,
-  `tire_front`, `tire_rear`), per-type caps (`.ini`
-  64 KB, `.glb` 16 MB, `.png` 4 MB).
+- **Structure:** magic and up to 11 files. The definition can be up to 64 KiB. Each of the
+  three dealer pictures and three tire pictures can be up to 4 MiB. Up to four GLB bodies
+  share the remaining space in the package.
 - **Paths:** plain relative (letters, digits, `. _ -`, at most 3 levels, no
   `..`, absolute or hidden parts, no duplicates even by case).
 - **Allowed files:** exactly one `cars/<label>.ini`, otherwise only `.glb`
@@ -725,18 +762,16 @@ car's own `[model] wheel`) shares the wheel as a mod car is shared: a **package*
 (`src/game/wheel_package.*`) whose SHA-256 is its identity, offered, requested and served
 through the host with the same calls (`offer_package` / `request_package` / `take_package`).
 
-- **Protocol 7.** `CarExtra` keeps its version 1 prefix (u8 version, label and hash strings, u32 size).
-  With two distinct mod rims, byte `W` and another label, hash and size follow. Hosts that know
-  `CarExtra` forward the bytes unchanged, including to late joiners. Older readers stop after
-  the first offer. Hosts predating `CarExtra` cannot relay offers. At the next incompatible
-  protocol revision, move these offers into the car record as a counted list.
+- **Protocol 8.** Before the digest, `CarInfo` carries a count (u8, zero to two) and each
+  wheel's label, package hash and size (u32). A new car record replaces all previous offers.
+  Late joiners receive the same record.
 - **Selection.** A fitted wheel overrides both axles. Otherwise each axle offers its mod rim,
   front first. The car definition and equipment still determine which rim goes where.
   The receiver asks once for the missing packages together and checks each separately.
 - **The package:** `wheels/<label>.ini` written afresh (label, brand, rims, tile, sale, the
-  maker's logo, its `[shape]`, its turning rim `race_blur`) and the files it names: at most two `.glb` rims, a
-  `.glb` turning rim and two `.png` pictures, 6 files and 32 MB in all (older games refuse a
-  package with a turning rim: their players see the car on its own wheels). A rim that is the disc's own (`disc:<wheel>`) travels as
+  maker's logo and shape) and the files it names. The shared format carries the race and
+  menu rims, optional turning rim and two `.png` pictures, up to 6 files in all.
+  A rim that is the disc's own (`disc:<wheel>`) travels as
   its name only, and the receiver's disc must have it.
 - **Validation** (before anything is written): the structure as a car package's
   (`safe_package_path`, per-type caps, exactly one definition); the definition parses and names
@@ -749,7 +784,7 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
   own encoding), so the wheel is then at this machine's wheel shop too.
 - **In the race** every other player's garage car wears its fitted wheel (`net_.wheel`; before,
   others' cars always showed their own wheels), a mod wheel's when it is installed here.
-- Tests: `mod_wheel_package`, `net_online_car_extra_wire`, `net_car_extra_reaches_everyone`.
+- Tests include `mod_wheel_package`, `net_online_car_wheel_wire` and `net_car_info_carries_wheels`.
   Measured on localhost: a garage R34 on a mod wheel (an 87 KB package) hosted, the joiner
   without the mod accepted it, installed it and raced the R34 on it.
 
@@ -1317,8 +1352,8 @@ The relay's `release_url` may hold an `{asset}` placeholder
     0.10.0): the host needs to update".
 - Every released game shows the relay's text when a join fails ("Disconnected:
   ..."), so the rule needs no game update.
-- So min_online stays at the oldest release of the current online protocol
-  (protocol 6: 0.8.0; protocol 7: the first release with it). After a new x.y, players who have not updated keep
+- The first GT3 releases with protocols 6, 7 and 8 are 0.8.0, 0.10.0 and 0.11.0 respectively.
+  With min_online unchanged after a new x.y, players who have not updated keep
   racing each other; they are only kept out of lobbies of the other x.y.
 - An unknown version (0.0.0) matches any, like min_online 0.0.0.
 

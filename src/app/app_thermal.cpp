@@ -54,7 +54,7 @@ void App::reset_thermal_steps(float hz) {
         thermal_poll_s_ = now + kPollS;
     }
     thermal_top_hz_ = hz;
-    thermal_->reset(thermal_steps(platform::display_refresh_rates(), hz, limit_60fps()));
+    thermal_->reset(thermal_steps(platform::display_refresh_rates(), hz, frame_rate_target()));
     std::string steps;
     for (const auto& s : thermal_->ladder()) steps += (steps.empty() ? "" : " | ") + render::describe(s);
     LOG_INFO("Thermal governor: on, steps: %s", steps.c_str());
@@ -67,15 +67,15 @@ void App::thermal_vote(std::optional<float> hz) {
     const bool resumed = thermal_resumed_.exchange(false);
     if (hz == thermal_vote_hz_ && (!hz || (!resumed && surface == thermal_surface_))) return;
     if (hz || thermal_vote_hz_.value_or(0) > 0) platform::prefer_refresh_hz(hz.value_or(0), surface);
-    if (!hz) platform::prefer_refresh_rate(limit_60fps());
+    if (!hz) platform::prefer_refresh_rate(frame_rate_target() != render::FrameRateTarget::Unlimited);
     thermal_vote_hz_ = hz;
     thermal_surface_ = surface;
 }
 
 double App::thermal_limit(float hz) {
-    // The mode requested by Limit to 60 fps can arrive well after startup. Keep the original ladder when it is
+    // The mode requested by a fixed frame rate can arrive well after startup. Keep the original ladder when it is
     // the governor that asked for a change, so cooling down can take it back to the player's rate.
-    const bool limit = limit_60fps();
+    const bool limit = frame_rate_target() != render::FrameRateTarget::Unlimited;
     const bool selected_60 = limit && std::abs(hz - 60) <= 1 && thermal_top_hz_ > 61;
     if (selected_60 || (thermal_->step() == 0 && hz > 1 && hz > thermal_top_hz_ + 0.5f))
         reset_thermal_steps(hz);
@@ -83,7 +83,7 @@ double App::thermal_limit(float hz) {
     SDL_GetRenderVSync(renderer_, &vsync);
     const ThermalPacing pace = thermal_pacing(*thermal_, thermal_top_hz_, hz, limit, vsync != 0);
     thermal_vote(pace.preferred_hz);
-    return pace.limit;
+    return limit && thermal_->step() == 0 ? 0 : pace.limit;
 }
 
 std::string App::race_perf_details() {
