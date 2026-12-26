@@ -1115,7 +1115,7 @@ bool CinemaPass::ensure_targets(int pw, int ph, bool need_aux, bool need_csm, bo
             if (!rt_gi_hist_[1]) rt_gi_hist_[1] = make_tex(dev, kHdr, cs_w, rt_gi_w_, rt_gi_h_);
         }
     }
-    return hdr_a_ && hdr_b_;
+    return hdr_a_ && hdr_b_ && (!need_aux || (aux_dn_ && aux_vm_ && aux_alb_ && aux_depth_));
 }
 
 void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
@@ -1731,12 +1731,13 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
     }
 }
 
-void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color,
-                        bool src_is_hdr, int pw, int ph, int cap_w, int cap_h, const Mat4& view, const Mat4& proj,
-                        const Vec3& eye, std::span<const DrawItem> items, const DrawOptions& opt, bool cycle) {
+SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SDL_GPUTexture* dst_color,
+                                   bool src_is_hdr, int pw, int ph, int cap_w, int cap_h, const Mat4& view,
+                                   const Mat4& proj, const Vec3& eye, std::span<const DrawItem> items,
+                                   const DrawOptions& opt, bool cycle) {
     const CinemaOptions& ci = opt.cinema;
-    if (!ci.any() || pw <= 0 || ph <= 0) return;
-    if (!ensure_pipelines()) return;
+    if (!ci.any() || pw <= 0 || ph <= 0) return nullptr;
+    if (!ensure_pipelines()) return nullptr;
 
     const CinemaTargets targets{cycle};
     const bool do_bloom = ci.tier1 && ci.bloom;
@@ -1771,7 +1772,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
 
     // The bloom mips serve tier1's bloom and tier3 (lights, materials, shadows, SSGI), whose lamps glow through them.
     const bool need_bloom_chain = do_bloom || do_tier3;
-    if (!ensure_targets(pw, ph, need_aux, need_csm, do_ao, do_dof, do_mblur, do_tier3, do_tier4, need_bloom_chain, rt_mode)) return;
+    if (!ensure_targets(pw, ph, need_aux, need_csm, do_ao, do_dof, do_mblur, do_tier3, do_tier4, need_bloom_chain, rt_mode)) return nullptr;
 
     SDL_GPUSampler* lin_clamp = ctx_.sampler(true, true, true);
     SDL_GPUSampler* cube_samp = ctx_.sampler(true, true, false);
@@ -3230,6 +3231,7 @@ void CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* src_color, SD
         SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
         SDL_EndGPURenderPass(p);
     }
+    return need_aux ? aux_depth_ : nullptr;
 }
 
 } // namespace gt3r::render

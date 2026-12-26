@@ -243,8 +243,8 @@ the web build); without them the passes are listed but not drawn.
   lists the active mods' passes, lowest priority first. The app hands them to
   `GpuContext::set_mod_shaders` when a disc opens and whenever the mods change.
 - **Prelude.** `mod_shader_prelude` declares the pass's inputs (`gt_uv`), output (`gt_out`), the
-  two pictures it samples (set 2: the previous pass's, the view's own), its uniform block (set 3:
-  `ModShaderUniforms`, 112 bytes) and a `#define` naming each parameter's slot. A `#line 1` before
+  previous pass's colour, original colour and optional depth (set 2, slots 0–2), its uniform block
+  (set 3, `ModShaderUniforms`, 128 bytes) and a `#define` naming each parameter's slot. A `#line 1` before
   the body keeps the compiler's messages on the file's own lines; a `#version` of the body's own
   is blanked.
 - **Building.** `ModShaders` compiles the passes on a thread and, on SDL_GPU, creates their
@@ -264,8 +264,19 @@ the web build); without them the passes are listed but not drawn.
   fades. The prelude wraps the mod's `main` so the last pass can restore the view's coverage or
   transmission from `gt_scene_tex`. A transmission picture adds its colour directly to the page,
   so the shader's change to the colour is weighted by coverage. The floor mirror stays separate.
-- **Cost.** Off: nothing. On: one full-picture draw a pass and up to two picture-sized RGBA8
-  targets a view, plus the pass's own work.
+- **Depth.** SPIRV-Cross reports the samplers reachable from `main`. Keep the binding numbers
+  through the last active sampler. Slot 2 in any successfully built pass makes the chain request
+  depth. `View3D` reuses the auxiliary depth returned by this draw's `CinemaPass::encode` or,
+  at 1×, keeps the scene depth through the last pass that attaches it. With MSAA and no auxiliary
+  depth, `encode_mod_depth` draws the scene once at one sample using the particle depth pipelines
+  and the full scene's mesh selection. It borrows `mod_a_` as a discarded colour attachment.
+  All passes fetch the same depth by pixel within the used rectangle, regardless of target capacity.
+  `gt_depth` converts reversed Z to positive view depth with the projection's p23 / (Z + p22).
+  Photo mode keeps the last displayed sample's depth when showing the accumulated colour again.
+- **Cost.** Each pass draws one full picture. The chain uses up to two picture-sized RGBA8
+  targets per view and, for the MSAA fallback only, a single-sample depth target. Colour-only
+  chains request no depth work. Run `GT3R_TEST_GPU=debug build/gt3r_tests mod_shader` for a
+  readback check with dynamic resolution, glow, MSAA and Cinema.
 
 ## OpenGL ES
 

@@ -581,10 +581,12 @@ void View3D::release_target() {
         *w = nullptr;
     }
     SDL_GPUDevice* dev = ctx_.device();
-    for (SDL_GPUTexture** t : {&color_, &msaa_, &depth_, &hdr_color_, &hdr_msaa_, &hdr_tmp_, &scene_, &last_, &snap_, &half_, &haze_src_, &dof_, &spin_mask_, &accum_, &mod_a_, &mod_b_}) {
+    for (SDL_GPUTexture** t : {&color_, &msaa_, &depth_, &hdr_color_, &hdr_msaa_, &hdr_tmp_, &scene_, &last_, &snap_, &half_, &haze_src_, &dof_, &spin_mask_, &accum_, &mod_a_, &mod_b_, &mod_depth_target_}) {
         if (*t) SDL_ReleaseGPUTexture(dev, *t);
         *t = nullptr;
     }
+    mod_depth_ = {};
+    depth_sampleable_ = false;
     shown_ = nullptr;
     last_valid_ = snap_valid_ = false;
     last_pending_ = false;
@@ -768,6 +770,9 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
             copy_picture(cmd, last_, snap_, last_w_, last_h_, cycle);
         }
     }
+    // Initialising the cube opens six 1x1 render passes. Do that outside the scene pass
+    // so SDL's debug viewport checks still see this view's dimensions.
+    if (!opt.env_cube && !placeholder_cube_) placeholder_cube();
     // The screen draws of the passes after the scene (presentation §L6), uploaded first.
     sync_pipeline_cache();
     const ScreenUpload screen = upload_screen(cmd, opt, pw, ph);
@@ -780,6 +785,16 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // So are the pieces of the triangles GT3 clips at the guard band.
     guard_on_ = opt.guard_near > 0 && upload_clipped(cmd, view, proj, eye, items, opt);
     if (has_depth_reset(items)) ensure_quad();
+    // Cinema's auxiliary pass already draws a sampleable depth, even with MSAA. Otherwise keep
+    // the scene depth at 1x, or draw it once at one sample for the entire chain.
+    const bool want_depth = mods_this_draw_ && ctx_.mod_shaders()->needs_depth() &&
+                            !(opt.accumulate == DrawOptions::Accumulate::Add && opt.accumulate_quiet);
+    mod_depth_ = {nullptr, proj.at(2, 2), proj.at(2, 3)};
+    if (want_depth && !opt.cinema.needs_aux() && ensure_mod_depth()) {
+        if (!msaa_) mod_depth_.texture = depth_;
+        else if (encode_mod_depth(cmd, view, proj, eye, items, opt, cycle)) mod_depth_.texture = mod_depth_target_;
+    }
+    const bool keep_depth = mod_depth_.texture == depth_;
     // With tier3 (lights, materials, shadows, SSGI) the scene is drawn into the usual 8-bit targets, and CinemaPass
     // lights it in linear HDR and adds the cars' lamps, flames and brake rotors in its own emissive pass. The view's
     // grade, lenses, glow and depth of field are left out then; the vignette, the dissolve and the trail go over
@@ -860,7 +875,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     dt.texture = depth_;
     dt.clear_depth = kFarDepth;
     dt.load_op = SDL_GPU_LOADOP_CLEAR;
-    dt.store_op = (after_pass && after_depth) || spin_mask ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+    dt.store_op = (after_pass && after_depth) || spin_mask || keep_depth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
     dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
     dt.cycle = cycle && !opt.repeated;
@@ -940,7 +955,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         }
         SDL_GPUDepthStencilTargetInfo hd = dt;
         hd.load_op = after_depth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
-        hd.store_op = spin_mask ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
+        hd.store_op = spin_mask || keep_depth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
         hd.cycle = false;
         pass = SDL_BeginGPURenderPass(cmd, &ht, 1, flat ? nullptr : &hd);
         if (ctx_.stencil()) SDL_SetGPUStencilReference(pass, 1);
@@ -962,7 +977,8 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
             r.clamp[2] = (float(glow_.w) - 0.5f) / gw, r.clamp[3] = (float(glow_.h) - 0.5f) / gh;
             r.gain[0] = r.gain[1] = r.gain[2] = opt.glow.gain;
             r.additive = true;
-            encode_resample(cmd, pass, glow_.tex, r, 1.0f, 1.0f, msaa_ == nullptr || flat); // (the pass's samples)
+            // Only the flat pass omits depth. Even at 1x the pipeline must match the attachment.
+            encode_resample(cmd, pass, glow_.tex, r, 1.0f, 1.0f, flat);
         }
         if (lenses) encode_screen(cmd, pass, *opt.haze, screen.haze, true);
         if (!flat) encode_after_scene(cmd, pass, view, proj, eye, items, opt, screen);
@@ -1013,8 +1029,9 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         cmd = SDL_AcquireGPUCommandBuffer(ctx_.device());
         if (!cmd) return;
         if (!cinema_) cinema_ = std::make_unique<CinemaPass>(ctx_);
-        cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_, view, proj, eye,
-                        items, opt, cycle);
+        SDL_GPUTexture* depth = cinema_->encode(cmd, color_, color_, cinema_hdr, pw, ph, width_, height_,
+                                                view, proj, eye, items, opt, cycle);
+        if (want_depth && depth) mod_depth_.texture = depth;
     }
     if (hdr_overlay_post) {
         // The vignette, the frozen picture and the last one over CinemaPass's picture (color_), in one single-sample
@@ -1067,7 +1084,7 @@ void View3D::present(SDL_Renderer* renderer, const SDL_FRect& rect, const DrawOp
                          : opt.clear[3] < 1 ? ModShaders::Alpha::Coverage : ModShaders::Alpha::Ignore;
         if (ensure_mod_target(renderer, mod_a_, mod_a_wrapper_) &&
             (mods.chain_size() < 2 || ensure_mod_target(renderer, mod_b_, mod_b_wrapper_)))
-            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle, alpha)) {
+            if (SDL_GPUTexture* out = mods.encode(cmd, color_, mod_a_, mod_b_, pw, ph, width_, height_, cycle, alpha, mod_depth_)) {
                 picture = out;
                 shown = out == mod_a_ ? mod_a_wrapper_ : mod_b_wrapper_;
                 SDL_SetTextureScaleMode(shown, opt.nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
@@ -1187,6 +1204,61 @@ bool View3D::ensure_grade_state(SDL_Renderer* renderer, SDL_GPUCommandBuffer* cm
     (void)g;
     return false;
 #endif
+}
+
+// Upgrade only the depth attachment, leaving snapshots and the photo accumulation intact.
+bool View3D::ensure_mod_depth() {
+    if (depth_sampleable_ || mod_depth_target_) return true;
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = ctx_.depth_format();
+    ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = u32(width_), ti.height = u32(height_);
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUDevice* dev = ctx_.device();
+    if (!SDL_GPUTextureSupportsFormat(dev, ti.format, ti.type, ti.usage)) return false;
+    SDL_GPUTexture* t = SDL_CreateGPUTexture(dev, &ti);
+    if (!t) return false;
+    if (msaa_) mod_depth_target_ = t;
+    else {
+        SDL_ReleaseGPUTexture(dev, depth_);
+        depth_ = t;
+        depth_sampleable_ = true;
+    }
+    return true;
+}
+
+// SDL resolves colour only. Reuse the particles' single-sample depth pipelines over the whole
+// view, with the scene's own geometry. The first mod target doubles as the unused colour attachment.
+bool View3D::encode_mod_depth(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
+                              const std::vector<DrawItem>& items, const DrawOptions& opt, bool cycle) {
+    if (!ensure_post(&mod_a_)) return false;
+    SDL_GPUColorTargetInfo ct{};
+    ct.texture = mod_a_;
+    ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    ct.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    ct.cycle = cycle;
+    SDL_GPUDepthStencilTargetInfo dt{};
+    dt.texture = mod_depth_target_;
+    dt.clear_depth = kFarDepth;
+    dt.load_op = SDL_GPU_LOADOP_CLEAR;
+    dt.store_op = SDL_GPU_STOREOP_STORE;
+    dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    dt.cycle = cycle;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+    if (!pass) return false;
+    const SDL_GPUViewport vp{0, 0, float(used_w_), float(used_h_), 0, 1};
+    const SDL_Rect sc{0, 0, used_w_, used_h_};
+    SDL_SetGPUViewport(pass, &vp);
+    SDL_SetGPUScissor(pass, &sc);
+    osp_pass_ = 1;
+    encode(cmd, pass, view, proj, eye, items, opt, Items::ModDepth);
+    osp_pass_ = 0;
+    SDL_EndGPURenderPass(pass);
+    return true;
 }
 
 bool View3D::mods_wanted(const DrawOptions& o) {
@@ -2059,7 +2131,7 @@ bool View3D::encode_spin_mask(SDL_GPUCommandBuffer* cmd, const Mat4& view, const
     SDL_GPUDepthStencilTargetInfo dt{};
     dt.texture = depth_;
     dt.load_op = SDL_GPU_LOADOP_LOAD;
-    dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    dt.store_op = mod_depth_.texture == depth_ ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
     dt.stencil_load_op = ctx_.stencil() ? dt.load_op : SDL_GPU_LOADOP_DONT_CARE; // (the frame alpha's full bit: PipelineKey::stencil)
     dt.stencil_store_op = ctx_.stencil() ? dt.store_op : SDL_GPU_STOREOP_DONT_CARE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
@@ -2453,7 +2525,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         if (which == Items::SpinMask ? !item.spin_mask_shape || item.late || !ctx_.spin_copies() : item.spin_mask_shape)
             continue;
         // DrawItem::offscreen_depth: into the off-screen particles' depth alone, or never into it.
-        if (item.offscreen_depth == (osp_pass_ == 1 ? 2 : 1)) continue;
+        const bool particle_depth = osp_pass_ == 1 && which != Items::ModDepth;
+        if (item.offscreen_depth == (particle_depth ? 2 : 1)) continue;
         if (reaches_past_far(item, opt, view, eye)) {
             stats_.meshes_culled += int(model->meshes().size());
             continue;
@@ -2483,13 +2556,13 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             }
             // The off-screen particles' depth: only what may lie in front of them (DrawOptions::offscreen_far). Kept
             // whatever their distance: the backdrop, the depth resets and the models drawn at another depth scale.
-            if (osp_pass_ == 1 && opt.offscreen_far >= 0 && !item.background && !item.depth_reset && clip_scale(item) == 1.0f &&
+            if (particle_depth && opt.offscreen_far >= 0 && !item.background && !item.depth_reset && clip_scale(item) == 1.0f &&
                 m.dist - m.radius > opt.offscreen_far)
                 return;
             ++stats_.meshes_drawn;
-            if (item.spin_turn == 0 || !ctx_.spin_copies()) {
+            if (item.spin_turn == 0 || !ctx_.spin_copies() || which == Items::ModDepth) {
                 vis.push_back({&item, &mesh, m.world, m.dist, m.scale});
-                vis.back().prepass = prepass_ok(item, m);
+                vis.back().prepass = which != Items::ModDepth && prepass_ok(item, m);
                 vis.back().no_clip = no_clip_ok(item, m.center, m.radius);
                 vis.back().is_id = mat4_is_id(m.world);
                 return;
