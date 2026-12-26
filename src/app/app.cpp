@@ -1149,6 +1149,7 @@ SDL_AppResult App::iterate() {
         }
     }
 #endif
+    hitch::work = {};
     global_profiler().begin_frame();
     Uint64 now = SDL_GetTicksNS();
     double frame_s = double(now - last_ticks_) / 1e9;
@@ -1210,6 +1211,7 @@ SDL_AppResult App::iterate() {
     discord_status().frame(*this, top && top->update_prompts());
     updates().frame(*this, top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
+    const Uint64 input_start = SDL_GetTicksNS();
     // (held: the screen on top waits behind the "Building shaders" page, which is tapped)
     TouchLayout touch_layout = modal || shader_wait_.active() ? TouchLayout::None : top ? top->touch_layout() : TouchLayout::None;
     if (device_testing()) touch_layout = TouchLayout::None; // (the benchmark plays itself: nothing to press)
@@ -1338,6 +1340,7 @@ SDL_AppResult App::iterate() {
     const Uint64 render_end = SDL_GetTicksNS();
     render_scope.reset();
     const Uint64 present_start = SDL_GetTicksNS();
+    const hitch::Phases phases{now, input_start, h_u0, h_u1, render_start, present_start};
     // The device test's copy waits for each frame's GPU work before showing it, so the wait is the GPU's time and the
     // display's pace stays out of it (render/device_test_run.h); the player watches the scene being measured.
     Uint64 gpu_done = present_start;
@@ -1412,6 +1415,10 @@ SDL_AppResult App::iterate() {
                                present_ms, gpu_ ? gpu_->render_scale() : 0.0f);
         if (benchmark_->check_timeout(bend)) quit_ = true;
     }
+    if (phases.slow()) LOG_WARN("%s", phases.warning(frame_, hitch::work).c_str());
+    if (present_ms > 250) LOG_WARN("Frame %d: presenting took %.0f ms", frame_, present_ms);
+    if (hitch_prev_end_ && now - hitch_prev_end_ > hitch::kSlowNs)
+        LOG_WARN("Frame %d: %.0f ms between frames", frame_, double(now - hitch_prev_end_) / 1e6);
     if (windowless_ && !quit_) pace_frame(); // (not counted in GT3R_HITCH's frame times)
     hitch_prev_end_ = SDL_GetTicksNS();
     if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
