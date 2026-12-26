@@ -71,15 +71,22 @@ struct UniformGrid {
     template <typename BoxFn>
     void build(size_t count, float bx0, float bz0, float bx1, float bz1, BoxFn box) {
         x0 = bx0 - 1, z0 = bz0 - 1;
-        nx = std::max(1, int(std::ceil((bx1 + 1 - x0) * inv)));
-        nz = std::max(1, int(std::ceil((bz1 + 1 - z0) * inv)));
+        // The size of a course file does not bound the grid implied by its coordinates.
+        const float width = std::ceil((bx1 + 1 - x0) * inv), height = std::ceil((bz1 + 1 - z0) * inv);
+        if (!(width >= 1 && height >= 1 && width * height <= 4 * 1024 * 1024)) throw FormatError("track: invalid grid extent");
+        nx = int(width), nz = int(height);
         std::vector<u32> counts(size_t(nx) * nz + 1, 0);
         auto each = [&](auto&& fn) {
+            size_t entries = 0;
             for (size_t i = 0; i < count; ++i) {
                 float lx, lz, hx, hz;
                 box(i, lx, lz, hx, hz);
+                if (!(lx >= bx0 && lz >= bz0 && hx <= bx1 && hz <= bz1 && lx <= hx && lz <= hz))
+                    throw FormatError("track: invalid grid bounds");
                 int ix0, iz0, ix1, iz1;
                 clamp_range(lx, lz, hx, hz, ix0, iz0, ix1, iz1);
+                entries += size_t(ix1 - ix0 + 1) * size_t(iz1 - iz0 + 1);
+                if (entries > 16u << 20) throw FormatError("track: too many grid entries");
                 for (int iz = iz0; iz <= iz1; ++iz)
                     for (int ix = ix0; ix <= ix1; ++ix) fn(size_t(iz) * nx + ix, u32(i));
             }
@@ -270,6 +277,7 @@ Track::Track(course::Road road, course::AiLines ai, std::string label)
         const course::RoadSegment& seg = road_.segments[si];
         m.tri_base.push_back(u32(m.tris.size()));
         for (const course::Vec3& v : seg.vertices) {
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) throw FormatError("track: invalid vertex");
             m.verts.push_back(to_sim(v));
             bx0 = std::min(bx0, v.x), bz0 = std::min(bz0, v.z);
             bx1 = std::max(bx1, v.x), bz1 = std::max(bz1, v.z);

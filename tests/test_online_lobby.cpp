@@ -7,6 +7,8 @@
 #include "app/online_race_ui.h"
 #include "app/opponent_grid.h"
 #include "base/config.h"
+#include "base/sha256.h"
+#include "vfs/vfs.h"
 #include "net/discovery.h"
 #include "net/rendezvous.h"
 #include "net/session.h"
@@ -137,6 +139,85 @@ void lobby_frame(OnlineLobby& l, MenuInput& m, std::optional<PadButton> b = std:
 }
 
 } // namespace
+
+TEST(online_lobby_required_course) {
+    struct Side : TestSide {
+        Vfs vfs{nullptr};
+        std::string mods = test::temp_dir("lobby_courses").generic_string();
+        std::optional<game::CourseLibrary> course_library() override {
+            return game::CourseLibrary{vfs, game::gt3_course_format(), mods,
+                                       [](const std::string&) { return game::CourseLibrary::Kind::Missing; },
+                                       [] { CHECK(false); }}; // nothing in this test may reach installation
+        }
+        void connect(u16 port) {
+            address_ = "127.0.0.1:" + std::to_string(port);
+            join();
+        }
+    };
+    net::Session host;
+    if (!host.host(0, "Host", "", 0)) SKIP("no UDP sockets here");
+    net::Session& guest = net::online();
+    guest.close();
+    Side side;
+    MenuInput m;
+    auto until = [&](auto done) {
+        for (int i = 0; i < 1500; ++i) {
+            host.poll();
+            lobby_frame(side, m);
+            if (done()) return true;
+            SDL_Delay(2);
+        }
+        return false;
+    };
+    auto select = [&](const std::string& label) {
+        net::Settings st;
+        st.course = label;
+        if (label != "one") {
+            const Bytes bad(2048, u8(label[0])); // the hash is good but the contents are not a course
+            st.course_mod = net::CourseMod{sha256_hex(bad), u32(bad.size()), label};
+            host.offer_package(st.course_mod->hash, bad);
+        }
+        host.set_settings(st);
+    };
+    select("alpha");
+    side.connect(host.port());
+    CHECK(until([&] { return guest.joined() && !guest.course_ready(); }));
+    const std::string first = host.settings().course_mod->hash;
+    CHECK(!guest.download(first) && !host.course_ready());
+    // A new question while one is open replaces it. No input goes through to the lobby.
+    select("bravo");
+    CHECK(until([&] { return guest.course() == "bravo"; }));
+    CHECK(!guest.download(first));
+    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer);
+    if (renderer) {
+        Ui ui(renderer);
+        side.lobby_render(ui);
+        CHECK(side.lobby_clickable(230, 202) && side.lobby_clickable(410, 202));
+        CHECK(!side.lobby_clickable(100, 56));
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+    lobby_frame(side, m, PadButton::Circle);
+    CHECK(!guest.active() && side.page() == OnlineLobby::kPageStart);
+    CHECK(until([&] { return host.players().size() == 1; }));
+
+    // Going back to a disc course takes the question down. A later mod needs fresh consent.
+    side.connect(host.port());
+    CHECK(until([&] { return guest.joined() && !guest.course_ready(); }));
+    select("one");
+    CHECK(until([&] { return guest.course() == "one" && guest.course_ready(); }));
+    CHECK(side.page() == OnlineLobby::kPageLobby && host.course_ready());
+    select("alpha");
+    CHECK(until([&] { return guest.course() == "alpha"; }));
+    CHECK(!guest.download(first));
+    lobby_frame(side, m, PadButton::Cross);
+    CHECK(guest.download(first));
+    CHECK(until([&] { return !guest.active(); }));
+    CHECK(side.page() == OnlineLobby::kPageStart && std::filesystem::is_empty(side.mods));
+    guest.close();
+}
 
 TEST(online_lobby_joins_from_discord) {
     // A Join from Discord: the session through the friend's relay server, the player's own server kept.

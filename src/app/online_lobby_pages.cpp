@@ -178,9 +178,9 @@ std::optional<bool> OnlineLobby::download_answer(const MenuInput& m) {
     return std::nullopt;
 }
 
-void OnlineLobby::render_wheel_question(Ui& ui, const std::string& player, const game::OnlineCarExtra& extra) {
-    DownloadQuestion q{DownloadKind::Wheels, player, {}, 0, extra.wheels.size() == 2};
-    for (const auto& wheel : extra.wheels) {
+void OnlineLobby::render_wheel_question(Ui& ui, const std::string& player, const game::WheelOffers& wheels) {
+    DownloadQuestion q{DownloadKind::Wheels, player, {}, 0, wheels.size() == 2};
+    for (const auto& wheel : wheels) {
         if (!q.name.empty()) q.name += " + ";
         q.name += wheel.label;
         q.bytes += wheel.size;
@@ -194,13 +194,14 @@ void OnlineLobby::render_download_question(Ui& ui, const DownloadQuestion& q) {
     ui.fill_round(x, y, w, h, 8, colors::kPanel);
     ui.frame_round(x, y, w, h, 8, 1, colors::kOutline);
     char size[32];
-    if (q.bytes < 1024.0 * 1024.0) std::snprintf(size, sizeof size, "%.0f KB", std::max(1.0, q.bytes / 1024.0));
-    else std::snprintf(size, sizeof size, "%.1f MB", q.bytes / (1024.0 * 1024.0));
-    const bool livery = q.kind == DownloadKind::Livery, wheels = q.kind == DownloadKind::Wheels;
+    if (q.bytes < 1024.0 * 1024.0) std::snprintf(size, sizeof size, "%.0f KiB", std::max(1.0, q.bytes / 1024.0));
+    else std::snprintf(size, sizeof size, "%.1f MiB", q.bytes / (1024.0 * 1024.0));
+    const bool livery = q.kind == DownloadKind::Livery, wheels = q.kind == DownloadKind::Wheels, course = q.kind == DownloadKind::Course;
     const std::string action = livery ? "Save " : "Install ";
-    const std::string item = livery ? "'s livery?" : q.pair ? "'s wheel mods?" : wheels ? "'s wheel mod?" : "'s car mod?";
-    const char* fallback = livery ? "If you skip, you'll see the base paint color."
-                         : wheels ? "Skip to use local wheels."
+    const std::string item = course ? "'s course mod?" : livery ? "'s livery?" : q.pair ? "'s wheel mods?" : wheels ? "'s wheel mod?" : "'s car mod?";
+    const char* fallback = course ? "You need this course to stay in the lobby."
+                         : livery ? "If you skip, you'll see the base paint color."
+                         : wheels ? "If you skip, you'll see the stock wheels."
                                   : "If you skip, you'll see the stock car.";
     const std::string amount = "  (" + std::string(size) + ")";
     // Keep the item type and size visible even with a long player or mod name.
@@ -209,7 +210,7 @@ void OnlineLobby::render_download_question(Ui& ui, const DownloadQuestion& q) {
     ui.text_center_in(x, w, y + 50, fallback, colors::kDim);
     const UiRect yes{x + w / 2 - 170, y + 74, 160, 24}, no{x + w / 2 + 10, y + 74, 160, 24};
     ui.button(yes, "{Cross}: download", hovering(pointer_, yes), false, true);
-    ui.button(no, "{Circle}: skip", hovering(pointer_, no), false);
+    ui.button(no, course ? "{Circle}: leave lobby" : "{Circle}: skip", hovering(pointer_, no), false);
     hits_.add({0, 0, Ui::kWidth, Ui::kHeight}, -1); // nothing behind the question
     hits_.add(yes, kHitPromptYes);
     hits_.add(no, kHitPromptNo);

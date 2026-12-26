@@ -1239,8 +1239,8 @@ disc's (`disc:`) shows a picture of that rim as its tile.
 
 ## Adding courses
 
-`courses/<label>.ini` lists a course of your own next to the disc's, in the custom race and the
-Event creator:
+`courses/<label>.ini` lists a course of your own next to the disc's in custom races, the
+Event creator and Online battle.
 
 ```ini
 [course]
@@ -1259,8 +1259,22 @@ The course itself is a course file ([formats/course.md](formats/course.md)) at
 would: a course whose file is missing, or whose road, AI lines, driver sets or scenery do not read,
 is left out, and the reason is in the mod's errors. A label the disc already has is refused (put a
 replacement for a disc course in `files/` alone), and so is one starting `L_` (the license
-sections' labels, which the course lists leave out). Online battle does not offer these courses: the
-other players may not have them.
+sections' labels, which the course lists leave out).
+
+In **Online battle**, choose a mod course to offer it to the other players. Anyone missing it
+chooses **Download** or **Leave lobby**. The game checks the installed course before the race.
+If two different courses share a label, disable the conflicting mod before rejoining.
+
+For a shareable course, use a unique label of up to 44 letters, digits, underscores or hyphens.
+Keep your course definition, pictures and custom parts together in one mod. Refer to courses on
+the disc by label so each player reads those parts locally. The package includes only this
+course's recipe and the inputs it uses from your mod. The host builds course files from any
+`.glb` inputs first. The mod car rule has no effect on courses.
+
+The finished package can be up to **128 MiB** for a direct download. Keep it within
+**32 MiB** for guests using the relay. Those guests can still race on a larger course
+if they install the same mod before joining. The same download limits apply to cars,
+wheels and liveries, one package at a time.
 
 ### Course recipes
 

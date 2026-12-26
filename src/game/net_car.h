@@ -19,7 +19,7 @@
 // region's data) can tell.
 
 #include "base/bytes.h"
-#include "game/car_extra.h"
+#include "game/wheel_offer.h"
 #include "disc/region.h"
 #include "net/protocol.h"
 #include "sim/car_spec.h"
@@ -55,6 +55,7 @@ struct OnlineCar {
     sim::CarSettings settings;
     float engine_wear_m = 0, oil_m = 0; // CarCondition (engine output factor)
     std::string wheel;                  // fitted wheel (wheel/<label>), "" = stock
+    WheelOffers wheels; // optional downloads, independent of the car package
     // Mod car. Garage and arcade packages and every donor travel after the digest, only with it.
     std::string package; // lower-case hex SHA-256 of the car's package
     u32 package_size = 0;
@@ -63,8 +64,7 @@ struct OnlineCar {
     std::string arcade; // arcade car label (table 35), e.g. "nsx_s_zero_97_290"
     // Chosen in the lobby (docs/dev/ONLINE.md "Tires and settings"): a disc, mod or arcade car's tires (a tire type,
     // kTireTypes; -1: the car's own) and a disc or mod car's settings (none: its parts' stock settings). A garage car
-    // carries both in its parts and settings. They travel after the digest (older games ignore them, and build another
-    // digest).
+    // carries both in its parts and settings. Lobby choices travel after the digest.
     int tires = -1;
     std::optional<sim::CarSettings> tune;
     // A custom colour (race/custom_paints.h; docs/dev/ONLINE.md "Custom colours"), bytes R, G, B: `paint` is then its finish
@@ -76,8 +76,7 @@ struct OnlineCar {
     // without it see `paint` (and the colour).
     std::string livery;
     u32 livery_size = 0;
-    // The owner's online_car_digest (absent from older games' descriptors; a protocol-3 game's held another digest, but
-    // those games cannot join a protocol-4 lobby).
+    // The owner's online_car_digest when the car's parameter block can be built.
     std::optional<std::array<u8, 32>> digest;
 };
 
@@ -88,9 +87,7 @@ inline bool online_car_is_mod(const OnlineCar& c) {
     return c.kind == OnlineCar::Kind::Mod ||
            ((c.kind == OnlineCar::Kind::Garage || c.kind == OnlineCar::Kind::Arcade) && !c.package.empty());
 }
-// Whether this machine offers another player's mod car for download: a mod car with its package that is not installed
-// here, whose donor is a disc car of this database. One whose donor is not known (an older game's descriptor) is not
-// offered.
+// Offer a missing mod car when its package is known and its donor is a disc car of this database.
 bool mod_download_offered(const data::CarDatabase& db, const OnlineCar& c);
 
 Bytes encode_online_car(const OnlineCar& c);

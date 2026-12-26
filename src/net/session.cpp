@@ -320,11 +320,11 @@ void Session::close() {
     punches_.clear();
     links_.clear();
     car_info_.clear();
-    car_extra_.clear();
-    my_car_extra_.clear(); // offers belong to the session that registered their packages
     flag_log_.clear();
     offers_.clear();
     downloads_.clear();
+    settings_ = {};
+    course_confirmed_ = false;
     host_ = false;
     my_id_ = -1;
     start_host_ms_ = 0;
@@ -458,7 +458,7 @@ Writer Session::roster_msg() const {
         w.str(p.name);
         w.str(p.car);
         w.u8_(p.paint);
-        w.u8_(u8((p.ready ? 1 : 0) | (p.loaded ? 2 : 0)));
+        w.u8_(u8((p.ready ? 1 : 0) | (p.loaded ? 2 : 0) | (p.relayed ? 4 : 0)));
         w.u16_(p.ping_ms);
         w.u8_(u8(std::min<size_t>(p.endpoints.size(), 5)));
         for (size_t i = 0; i < p.endpoints.size() && i < 5; ++i) w.str(p.endpoints[i]);
@@ -494,6 +494,12 @@ Writer Session::settings_msg() const {
         w.bytes(c.driver);
     }
     w.u8_(settings_.favorites_only ? 1 : 0);
+    w.u8_(settings_.course_mod ? 1 : 0);
+    if (const auto& mod = settings_.course_mod) {
+        w.str(mod->hash);
+        w.u32_(mod->size);
+        w.str(mod->name);
+    }
     return w;
 }
 
@@ -1156,7 +1162,6 @@ void Session::drop(Conn& c, const std::string& reason) {
                    players_.end());
     remotes_.erase(u8(pid));
     car_info_.erase(u8(pid));
-    car_extra_.erase(u8(pid));
     for (auto it = links_.begin(); it != links_.end();)
         it = it->first == pid || it->second == pid ? links_.erase(it) : std::next(it);
     for (auto it = relayed_.begin(); it != relayed_.end();)
@@ -1312,7 +1317,9 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             p.paint = paint;
             p.endpoints = eps;
             p.caps = caps;
+            p.relayed = c.relay_key != 0;
             players_.push_back(p);
+            if (settings_.course_mod) cancel_start(); // a new guest needs the course too
             Writer w;
             w.u8_(u8(Msg::Welcome));
             w.u8_(id);
@@ -1321,7 +1328,6 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             send_reliable(c, w);
             send_reliable(c, settings_msg());
             for (const auto& [pid, info] : car_info_) send_car_info(&c, pid, info);
-            for (const auto& [pid, extra] : car_extra_) send_car_extra(&c, pid, extra);
             roster_dirty_ = true;
             LOG_INFO("Online: %s joined from %s as player %u", p.name.c_str(), c.addr.to_string().c_str(), unsigned(id));
             return;
@@ -1357,6 +1363,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
                 return package_finished(hash, false, "not available");
             }
             in.asked = true;
+            in.owner = owner;
             in.d = Download{};
             in.data.clear();
             Writer w;
@@ -1369,7 +1376,8 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         if (type == Msg::PkgChunk) return package_chunk(c, r);
         if (type == Msg::PkgError) {
             std::string hash = r.str(), why = r.str();
-            if (r.ok()) package_finished(hash, false, why);
+            const auto it = downloads_.find(hash);
+            if (r.ok() && it != downloads_.end() && it->second.owner == c.player) package_finished(hash, false, why);
             return;
         }
         if (raw == kMsgLink) {
@@ -1385,6 +1393,12 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             return;
         }
         switch (type) {
+        case Msg::CourseReady: {
+            const std::string hash = r.str();
+            if (r.ok() && r.at_end() && settings_.course_mod && settings_.course_mod->hash == hash)
+                p->course_ready = true;
+            break;
+        }
         case Msg::CarInfo: {
             ByteSpan info = r.bytes(r.remaining());
             if (info.size() > 1024) break;
@@ -1397,22 +1411,11 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             push(std::move(e));
             break;
         }
-        case Msg::CarExtra: {
-            ByteSpan extra = r.bytes(r.remaining());
-            if (extra.size() > 512) break;
-            Bytes b(extra.begin(), extra.end());
-            car_extra_[u8(c.player)] = b;
-            send_car_extra(nullptr, u8(c.player), b);
-            Event e;
-            e.kind = Event::Kind::CarInfo;
-            e.player = u8(c.player);
-            push(std::move(e));
-            break;
-        }
         case Msg::Car:
             p->car = r.str();
             p->paint = r.u8_();
             p->ready = r.u8_() != 0;
+            if (settings_.course_mod && !p->course_ready) p->ready = false;
             roster_dirty_ = true;
             break;
         case Msg::Loaded:
@@ -1482,7 +1485,6 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             return;
         }
         if (!my_car_info_.empty()) set_car_info(my_car_info_);
-        if (!my_car_extra_.empty()) set_car_extra(my_car_extra_);
         push(kind_event(Event::Kind::Joined));
         LOG_INFO("Online: joined as player %d", my_id_);
         break;
@@ -1517,6 +1519,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             u8 f = r.u8_();
             p.ready = f & 1;
             p.loaded = f & 2;
+            p.relayed = f & 4;
             p.ping_ms = r.u16_();
             u8 ne = r.u8_();
             for (u8 k = 0; k < ne && r.ok(); ++k) p.endpoints.push_back(r.str());
@@ -1540,7 +1543,6 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         for (auto it = punches_.begin(); it != punches_.end();) it = player(it->first) ? std::next(it) : punches_.erase(it);
         for (auto it = car_info_.begin(); it != car_info_.end();)
             it = player(it->first) || is_cpu_id(it->first) ? std::next(it) : car_info_.erase(it); // (CPU cars stay)
-        for (auto it = car_extra_.begin(); it != car_extra_.end();) it = player(it->first) ? std::next(it) : car_extra_.erase(it);
         push(kind_event(Event::Kind::Roster));
         break;
     }
@@ -1555,17 +1557,6 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         push(std::move(e));
         break;
     }
-    case Msg::CarExtra: {
-        u8 id = r.u8_();
-        ByteSpan extra = r.bytes(r.remaining());
-        if (!r.ok() || extra.size() > 512) break;
-        car_extra_[id] = Bytes(extra.begin(), extra.end());
-        Event e;
-        e.kind = Event::Kind::CarInfo;
-        e.player = id;
-        push(std::move(e));
-        break;
-    }
     case Msg::Settings: {
         Settings s;
         s.course = r.str();
@@ -1574,32 +1565,42 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         s.ghost_ping_ms = r.u16_();
         s.stock_only = r.u8_() & 1;
         s.max_ps = r.u16_();
-        if (r.remaining() >= 4) { // the further rules (a host without them: any car)
-            s.car_class = r.u8_();
-            s.category = r.u8_();
-            s.drive = r.u8_();
-            s.aspiration = r.u8_();
+        s.car_class = r.u8_();
+        s.category = r.u8_();
+        s.drive = r.u8_();
+        s.aspiration = r.u8_();
+        s.tires = r.u16_();
+        s.tire_wear = r.u8_() & 1;
+        s.stock_settings = r.u8_() & 1;
+        s.cpu_place = r.u8_();
+        const int n = r.u8_();
+        if (n > kMaxCpuCars) return drop(c, "invalid CPU car count");
+        for (int k = 0; k < n && r.ok(); ++k) {
+            Settings::CpuCar car;
+            car.paint = r.u8_();
+            car.skill = r.u8_();
+            ByteSpan d = r.bytes(car.driver.size());
+            if (r.ok()) std::copy(d.begin(), d.end(), car.driver.begin());
+            s.cpu.push_back(car);
         }
-        if (r.remaining() >= 3) { // the tire rule and tire wear (a host without them: any tires, no wear)
-            s.tires = r.u16_();
-            s.tire_wear = r.u8_() & 1;
+        s.cpu_place = u8(std::min<size_t>(s.cpu_place, s.cpu.size()));
+        s.favorites_only = r.u8_() & 1;
+        // Protocol 8 always says whether the course needs a package, even for a disc course.
+        const u8 mod_course = r.u8_();
+        if (!r.ok() || mod_course > 1) return drop(c, "invalid lobby settings");
+        if (mod_course) {
+            CourseMod mod{r.str(), r.u32_(), r.str()};
+            if (!r.ok() || s.course.empty() || mod.hash.size() != 64 ||
+                mod.hash.find_first_not_of("0123456789abcdef") != std::string::npos || !mod.size || mod.size > kMaxPackage ||
+                mod.name.empty() || std::any_of(mod.name.begin(), mod.name.end(), [](unsigned char ch) { return ch < 32; }))
+                return drop(c, "invalid course download");
+            s.course_mod = std::move(mod);
         }
-        if (r.remaining() >= 1) s.stock_settings = r.u8_() & 1; // (a host without it: any settings)
-        if (r.remaining() >= 2) { // the CPU cars
-            s.cpu_place = r.u8_();
-            const int n = std::min<int>(r.u8_(), kMaxCpuCars);
-            for (int k = 0; k < n && r.ok(); ++k) {
-                Settings::CpuCar c;
-                c.paint = r.u8_();
-                c.skill = r.u8_();
-                ByteSpan d = r.bytes(c.driver.size());
-                if (r.ok()) std::copy(d.begin(), d.end(), c.driver.begin());
-                s.cpu.push_back(c);
-            }
-            s.cpu_place = u8(std::min<size_t>(s.cpu_place, s.cpu.size()));
+        if (!r.at_end()) return drop(c, "invalid lobby settings");
+        if (s.course_mod != settings_.course_mod || s.course != settings_.course) {
+            if (settings_.course_mod) downloads_.erase(settings_.course_mod->hash);
+            course_confirmed_ = false;
         }
-        if (r.remaining() >= 1) s.favorites_only = r.u8_() & 1; // (a host without it: any car)
-        if (!r.ok()) break;
         settings_ = s;
         Event e;
         e.kind = Event::Kind::Settings;
@@ -1611,7 +1612,10 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
     case Msg::Load: {
         Event e;
         e.kind = Event::Kind::Load;
-        e.course = settings_.course = r.str();
+        e.course = r.str();
+        if (settings_.course_mod && (!course_confirmed_ || settings_.course != e.course))
+            return drop(c, "the required course is not installed");
+        settings_.course = e.course;
         e.laps = settings_.laps = r.u8_();
         u8 n = r.u8_();
         for (u8 i = 0; i < n && r.ok(); ++i) e.grid.push_back(r.u8_());
@@ -1731,37 +1735,6 @@ void Session::set_car_info(const Bytes& info) {
     }
 }
 
-void Session::send_car_extra(Conn* to, u8 id, const Bytes& extra) {
-    Writer w;
-    w.u8_(u8(Msg::CarExtra));
-    w.u8_(id);
-    w.bytes(extra);
-    if (to) send_reliable(*to, w);
-    else broadcast_reliable(w);
-}
-
-void Session::set_car_extra(const Bytes& extra) {
-    if (extra.size() > 512) return;
-    my_car_extra_ = extra;
-    if (my_id_ >= 0) car_extra_[u8(my_id_)] = extra;
-    if (host_) {
-        send_car_extra(nullptr, 0, extra);
-        push([] { Event e; e.kind = Event::Kind::CarInfo; e.player = 0; return e; }());
-        return;
-    }
-    if (Conn* h = host_conn(); h && my_id_ >= 0) {
-        Writer w;
-        w.u8_(u8(Msg::CarExtra));
-        w.bytes(extra);
-        send_reliable(*h, w);
-    }
-}
-
-const Bytes* Session::car_extra(u8 id) const {
-    auto it = car_extra_.find(id);
-    return it == car_extra_.end() ? nullptr : &it->second;
-}
-
 const Bytes* Session::car_info(u8 id) const {
     auto it = car_info_.find(id);
     return it == car_info_.end() ? nullptr : &it->second;
@@ -1793,6 +1766,7 @@ void Session::set_ready(bool ready) {
     Player* me = my_id_ >= 0 ? player_mut(u8(my_id_)) : nullptr;
     Conn* h = host_conn();
     if (!me || !h) return;
+    if (ready && !course_ready()) return;
     me->ready = ready;
     Writer w;
     w.u8_(u8(Msg::Car));
@@ -1804,20 +1778,59 @@ void Session::set_ready(bool ready) {
 
 void Session::set_settings(const Settings& s) {
     if (!host_) return;
+    if (settings_.course_mod != s.course_mod || (s.course_mod && settings_.course != s.course)) {
+        cancel_start();
+        for (Player& p : players_) p.course_ready = p.ready = false;
+        roster_dirty_ = true;
+        // An abandoned course can be much larger than the next one. Stop sending it. Already queued chunks
+        // precede the new Settings on the reliable channel, so a later selection starts cleanly at offset zero.
+        if (settings_.course_mod && (!s.course_mod || settings_.course_mod->hash != s.course_mod->hash)) {
+            const std::string& old = settings_.course_mod->hash;
+            for (auto& c : conns_) std::erase_if(c->sends, [&](const Conn::Send& send) { return send.hash == old; });
+            offers_.erase(old);
+        }
+    }
     settings_ = s;
     settings_.laps = std::clamp(s.laps, 1, 99);
     broadcast_reliable(settings_msg());
 }
 
+void Session::confirm_course(const std::string& hash) {
+    if (host_ || !joined() || !in_lobby() || course_confirmed_ || !settings_.course_mod || settings_.course_mod->hash != hash) return;
+    if (Conn* h = host_conn()) {
+        Writer w;
+        w.u8_(u8(Msg::CourseReady));
+        w.str(hash);
+        send_reliable(*h, w);
+        course_confirmed_ = true;
+    }
+}
+
+bool Session::course_ready() const {
+    if (!settings_.course_mod) return true;
+    if (!host_) return course_confirmed_;
+    for (const Player& p : players_)
+        if (p.id && !p.course_ready) return false;
+    return true;
+}
+
+std::string Session::course_problem() const {
+    if (course_ready()) return {};
+    if (!host_) return "You need the host's course to race";
+    for (const Player& p : players_)
+        if (p.id && !p.course_ready) return "Waiting for " + p.name + " to install the course";
+    return {};
+}
+
 bool Session::all_ready() const {
-    if (!host_ || players_.size() < 2) return false;
+    if (!host_ || players_.size() < 2 || !course_ready()) return false;
     for (const Player& p : players_)
         if (!p.ready && p.id != 0) return false;
     return true;
 }
 
 void Session::load() {
-    if (!host_) return;
+    if (!host_ || !course_ready()) return;
     if (server_.valid() && registered_ && relay_links_needed() > 0) {
         if (wait_.waiting) return;
         // Link slots first: server_tick asks, the Load goes out once they are granted.
@@ -2076,16 +2089,27 @@ void Session::retire() {
     broadcast_reliable(w);
 }
 
-// --- mod car packages ---
+// --- mod packages ---
 
 namespace {
 constexpr size_t kChunk = 1000;
 constexpr size_t kChunksInFlight = 24;
-constexpr u32 kMaxPackage = 32u << 20;
 } // namespace
 
+u32 Session::package_limit(u8 owner) const {
+    // A join code can yield a direct connection. Only lobby traffic through
+    // the relay is capped, including the owner's upload to the host.
+    const Conn* h = host_conn();
+    const Player* p = player(owner);
+    return package_limit_for_link((h && h->relay_key) || (p && p->relayed));
+}
+
 void Session::offer_package(const std::string& hash, Bytes blob) {
-    offers_[hash] = std::make_shared<const Bytes>(std::move(blob));
+    offer_package(hash, std::make_shared<const Bytes>(std::move(blob)));
+}
+
+void Session::offer_package(const std::string& hash, std::shared_ptr<const Bytes> blob) {
+    if (blob && !blob->empty() && blob->size() <= kMaxPackage) offers_[hash] = std::move(blob);
 }
 
 const Session::Download* Session::download(const std::string& hash) const {
@@ -2093,10 +2117,10 @@ const Session::Download* Session::download(const std::string& hash) const {
     return it == downloads_.end() ? nullptr : &it->second.d;
 }
 
-std::optional<Bytes> Session::take_package(const std::string& hash) {
+std::shared_ptr<const Bytes> Session::take_package(const std::string& hash) {
     auto it = downloads_.find(hash);
-    if (it == downloads_.end() || !it->second.d.done) return std::nullopt;
-    Bytes b = std::move(it->second.data);
+    if (it == downloads_.end() || !it->second.d.done) return {};
+    auto b = std::move(it->second.complete);
     downloads_.erase(it);
     return b;
 }
@@ -2104,6 +2128,8 @@ std::optional<Bytes> Session::take_package(const std::string& hash) {
 void Session::serve_package(Conn& to, const std::string& hash) {
     auto it = offers_.find(hash);
     if (it == offers_.end()) return package_error(to, hash, "not available");
+    if (it->second->size() > package_limit_for_link(to.relay_key != 0))
+        return package_error(to, hash, "exceeds the 32 MiB relay limit");
     for (const Conn::Send& s : to.sends)
         if (s.hash == hash) return; // already on its way
     to.sends.push_back({hash, it->second, 0});
@@ -2134,35 +2160,37 @@ void Session::pump_transfers(Conn& c) {
     }
 }
 
-void Session::request_package(const std::string& hash, u8 owner) {
-    // A guest can accept an offer before the host does. The host may already have
-    // relayed it, or still be waiting for it on the guest's behalf.
-    if (const auto it = offers_.find(hash); it != offers_.end()) {
-        if (!host_ || owner == 0) return;
-        Incoming& cached = downloads_[hash];
-        if (cached.d.done) return;
-        cached.data = *it->second;
-        cached.d = {u32(cached.data.size()), u32(cached.data.size()), true, false};
-        Event e;
-        e.kind = Event::Kind::PackageDone;
-        e.text = hash;
-        push(std::move(e));
-        return;
-    }
+void Session::request_package(const std::string& hash, u8 owner, u32 size) {
     Incoming& in = downloads_[hash];
     if (in.d.done) return;
     if (in.asked && !in.d.failed) {
-        if (host_ && std::find(in.waiting.begin(), in.waiting.end(), 0) == in.waiting.end()) in.waiting.push_back(0);
+        // A guest may already be fetching this through us when we accept.
+        if (host_ && std::find(in.waiting.begin(), in.waiting.end(), 0) == in.waiting.end()) {
+            in.waiting.push_back(0);
+            if (size && in.d.total && size != in.d.total) return package_finished(hash, false, "bad transfer");
+            if (size) in.d.total = size;
+        }
         return;
     }
     in = Incoming{};
     in.asked = true;
+    in.owner = owner;
+    in.d.total = size;
+    if (host_) in.waiting.push_back(0);
+    // The host may also accept after forwarding is complete. A verified
+    // package in the session cache still needs to reach the installer.
+    if (auto it = offers_.find(hash); it != offers_.end()) {
+        if (size && it->second->size() != size) return package_finished(hash, false, "bad transfer");
+        in.complete = it->second;
+        in.d.total = in.d.received = u32(in.complete->size());
+        return package_finished(hash, true, "");
+    }
+    if (size > package_limit(owner)) return package_finished(hash, false, "package too large for this connection");
     Writer w;
     w.u8_(u8(Msg::PkgRequest));
     w.str(hash);
     w.u8_(owner);
     if (host_) {
-        in.waiting.push_back(0);
         for (auto& c : conns_)
             if (c->player == int(owner) && !c->peer) {
                 send_reliable(*c, w);
@@ -2176,18 +2204,16 @@ void Session::request_package(const std::string& hash, u8 owner) {
 
 void Session::package_finished(const std::string& hash, bool ok, const std::string& why) {
     auto it = downloads_.find(hash);
-    if (it == downloads_.end()) return;
+    if (it == downloads_.end() || it->second.d.done) return;
     Incoming& in = it->second;
     in.d.done = ok;
     in.d.failed = !ok;
-    bool self = !host_;
+    if (ok && !in.complete) in.complete = std::make_shared<const Bytes>(std::move(in.data));
+    const bool self = !host_ || std::find(in.waiting.begin(), in.waiting.end(), 0) != in.waiting.end();
     if (host_) {
-        if (ok) offers_[hash] = std::make_shared<const Bytes>(in.data); // a verified copy for later players
+        if (ok) offers_[hash] = in.complete;
         for (int pid : in.waiting) {
-            if (pid == 0) {
-                self = true;
-                continue;
-            }
+            if (pid == 0) continue;
             for (auto& c : conns_)
                 if (c->player == pid && !c->peer) {
                     if (ok) serve_package(*c, hash);
@@ -2202,7 +2228,7 @@ void Session::package_finished(const std::string& hash, bool ok, const std::stri
         e.text = hash;
         e.course = why;
         push(std::move(e));
-        if (!ok) in.data.clear();
+        if (!ok) in.data = Bytes{};
     } else if (host_) {
         downloads_.erase(it); // only relayed for others: the copy is in offers_
     }
@@ -2216,15 +2242,22 @@ void Session::package_chunk(Conn& from, Reader& r) {
     auto it = downloads_.find(hash);
     if (it == downloads_.end() || it->second.d.done || it->second.d.failed) return; // not asked for
     Incoming& in = it->second;
-    if (total == 0 || total > kMaxPackage || (in.d.total && total != in.d.total) || offset != in.data.size() ||
-        data.size() > total - offset)
+    if (host_ && from.player != in.owner) return;
+    if (total == 0 || total > package_limit_for_link(from.relay_key != 0) ||
+        (in.d.total && total != in.d.total) || offset != in.data.size() ||
+        (!host_ && settings_.course_mod && hash == settings_.course_mod->hash && total != settings_.course_mod->size) ||
+        data.empty() || data.size() > total - offset)
         return package_finished(hash, false, "bad transfer");
+    // Reserve the advertised size for a download we accepted. When forwarding
+    // an unknown offer, grow with the bytes received, never past the total.
+    if ((!offset && in.d.total) ||
+        (offset + data.size() > in.data.capacity() && in.data.capacity() > total / 2))
+        in.data.reserve(total);
     in.d.total = total;
     in.data.insert(in.data.end(), data.begin(), data.end());
     in.d.received = u32(in.data.size());
     if (in.data.size() < total) return;
     if (sha256_hex(in.data) != hash) return package_finished(hash, false, "the package does not match its hash");
-    (void)from;
     package_finished(hash, true, "");
 }
 

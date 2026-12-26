@@ -24,6 +24,7 @@
 // `livery_package`), and the reason other players' liveries are asked about first by default.
 
 #include "base/bytes.h"
+#include "net/package_limits.h"
 #include "scene/model.h"
 
 #include <functional>
@@ -52,7 +53,7 @@ struct LiveryPackage {
     std::vector<File> files;
 };
 
-constexpr size_t kMaxLiveryBytes = 16u << 20;
+constexpr size_t kMaxLiveryBytes = net::kMaxPackage;
 constexpr size_t kMaxLiveryFiles = 64;
 // The mod downloaded liveries install into, as liveries/dl-<first 12 hash digits>/.
 inline constexpr const char* kDownloadedLiveriesMod = "downloaded_liveries";

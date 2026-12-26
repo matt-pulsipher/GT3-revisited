@@ -42,8 +42,8 @@ PS2.
 - Online races for up to 16 players on PC, Mac, Linux, Android and Quest, with
   a session code and no port forwarding. The host can fill the grid with CPU
   cars up to 32 in all and set car rules, and everyone picks tires and tunes
-  their car in the lobby. Players without someone's mod car can download it
-  from the lobby.
+  their car in the lobby. Players can download mod cars and the host's
+  selected mod course right there.
 - VR on the Meta Quest (standalone, no PC) and PC VR headsets: stereo 3D with
   head tracking, the HUD in front of you, and the menus on a big screen
 - Phones and tablets: touch controls you can move and resize, tilt steering,
@@ -478,7 +478,16 @@ players, each on their own machine, with CPU cars up to 32 cars in all:
   the Options menu's driver's assist page, so a change in one place applies
   everywhere.
 - Every lobby page works with a mouse, touch or a VR controller's pointer too.
-- Mod cars are offered to the other players as checked downloads.
+- The host can choose a **mod course**. If you need it, the lobby shows the
+  name and size and offers **Download** or **Leave lobby**. Everyone needs
+  the same course before the race can start. The game keeps the download
+  for next time. A different course with the same label stays untouched.
+- Mod car downloads are optional. If you skip one, a stock car stands in.
+- Courses, cars, wheels and liveries can each be **128 MiB on a direct
+  connection** or **32 MiB through the relay**. Joining by code can still
+  give you a direct connection. If a required course is too large for the
+  relay, install the matching mod before joining or connect directly.
+  Optional downloads over the limit are skipped.
 - Players on any Gran Turismo 3 release (NTSC-U, PAL or NTSC-J) race together.
   Any other disc, such as a Gran Turismo Concept release or a modified copy,
   races only against the same disc: the host turns other players away and
