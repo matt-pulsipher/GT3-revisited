@@ -197,7 +197,7 @@ TEST(online_lobby_required_course) {
     if (renderer) {
         Ui ui(renderer);
         side.lobby_render(ui);
-        CHECK(side.lobby_clickable(230, 202) && side.lobby_clickable(410, 202));
+        CHECK(side.lobby_clickable(230, 240) && side.lobby_clickable(410, 240));
         CHECK(!side.lobby_clickable(100, 56));
     }
     SDL_DestroyRenderer(renderer);

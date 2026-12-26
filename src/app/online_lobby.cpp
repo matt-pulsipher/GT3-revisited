@@ -180,10 +180,7 @@ void OnlineLobby::course_frame(MenuInput& m) {
         return;
     }
     if (my_ready()) set_my_ready(false);
-    if (course_download_.prompting() && previous != course_download_.prompt()) {
-        close_side_page();
-        back_to_lobby();
-    }
+    if (course_download_.prompting() && previous != course_download_.prompt()) back_to_lobby();
 }
 
 // ---- Each frame.
@@ -251,6 +248,7 @@ void OnlineLobby::lobby_update(MenuInput& m) {
     if (page_ != kPageStart && course_download_.prompting()) {
         const std::optional<bool> yes = accept_course_script() ? std::optional(true) : download_answer(m);
         if (!yes) return;
+        m.suppress();
         if (*yes) course_download_.accept(ns);
         else leave();
         return;
@@ -1204,7 +1202,7 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
             status("Stopped waiting for the relay server", false);
         } else if (ns.is_host()) {
             if (std::string why = course_problem(); !why.empty()) status(why, true);
-            else if (std::string why = start_problem(); !why.empty()) status(why, true);
+            else if (std::string problem = start_problem(); !problem.empty()) status(problem, true);
             else if (everyone_ready()) start();
             else status(ns.players().size() < 2 ? "Waiting for players to join" : "Not everyone is ready", true);
         } else if (ns.joined()) {
@@ -1323,6 +1321,7 @@ void OnlineLobby::render_room_header(Ui& ui, const net::Session& ns, int waiting
     std::string message;
     if (queued) message = "Relay queue";
     else if (!ns.joined()) message = "Connecting...";
+    else if (!host && !ns.course_ready()) message = "Need course";
     else if (blocked) message = "Check setup";
     else if (host && can_go) message = small ? "All ready" : "Everyone ready";
     else if (host && ns.players().size() < 2) message = small ? "Waiting" : "Waiting for players";
