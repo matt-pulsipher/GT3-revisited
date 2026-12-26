@@ -4,9 +4,9 @@
 #   tools/release/checks-passed.sh <owner/repository> <commit> [<run id to leave out>]
 #
 # The checks are the jobs android, desktop (macos-15), desktop (ubuntu-24.04),
-# desktop (windows-2022) and ios. A version tag's run doesn't run them again: its job `checked`
+# and desktop (windows-2022). The unsigned iOS build is advisory. The version tag job `checked`
 # calls this with the tag's commit, whose push run on master normally ran them.
-# GitHub Mac runner shortages can defer Apple checks. Manual runs and reruns count too.
+# GitHub Mac runner shortages can defer the macOS check. Manual runs and reruns count too.
 # This waits for outstanding runs. When none can pass, it fails and names
 # the runs to re-run. Needs gh, signed in (GH_TOKEN in CI), with read access to Actions and checks.
 set -euo pipefail
@@ -27,7 +27,12 @@ while :; do
     elif [ "$result" != absent ] && [ -z "$candidate" ]; then
       candidate=$id deferred=$result
     fi
-    if [ "$status" = completed ]; then ended+=("$id"); else going=1; fi
+    # A confirmed Mac shortage settles this run's required checks even if iOS is queued.
+    if [ "$status" = completed ]; then
+      ended+=("$id")
+    elif [ "$result" = absent ] || [ "$result" = blocked ]; then
+      going=1
+    fi
   done < <(gh api "repos/$repo/actions/workflows/build.yml/runs?head_sha=$sha&per_page=50" \
              --jq ".workflow_runs[] | select(.id != $self) | \"\(.id) \(.status)\"")
 

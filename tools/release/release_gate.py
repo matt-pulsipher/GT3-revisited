@@ -1,11 +1,11 @@
-"""Classify Apple runner shortages separately from build and test failures on v* tags."""
+"""Classify Mac runner shortages separately from build and test failures on v* tags."""
 
 import json
 import subprocess
 import sys
 
-CHECKS = {"android", "desktop (ubuntu-24.04)", "desktop (windows-2022)", "desktop (macos-15)", "ios"}
-APPLE = {"desktop (macos-15)", "ios"}
+MAC_CHECK = "desktop (macos-15)"
+CHECKS = {"android", "desktop (ubuntu-24.04)", "desktop (windows-2022)", MAC_CHECK}
 MAC_PACKAGE = "package (macos-15, macos-arm64)"
 NO_RUNNER = "The job was not acquired by Runner of type hosted even after multiple attempts"
 CAPACITY = "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
@@ -17,7 +17,7 @@ def api(repo, path):
 
 def capacity_only(repo, job):
     # A notice can also appear on a job that eventually gets a runner and fails.
-    if not (job["name"] in APPLE | {MAC_PACKAGE} and job["labels"] == ["macos-15"]
+    if not (job["name"] in {MAC_CHECK, MAC_PACKAGE} and job["labels"] == ["macos-15"]
             and job["conclusion"] in ("cancelled", "failure") and job["runner_id"] == 0
             and not job["runner_name"] and job["steps"] == []):
         return False
@@ -32,8 +32,10 @@ def check_jobs(repo, jobs):
     if required.keys() != CHECKS:
         return None
     missing = {name for name, job in required.items() if job["conclusion"] != "success"}
-    if missing <= APPLE and all(capacity_only(repo, required[name]) for name in missing):
-        return sorted(missing)
+    if not missing:
+        return []
+    if missing == {MAC_CHECK} and capacity_only(repo, required[MAC_CHECK]):
+        return [MAC_CHECK]
     return None
 
 

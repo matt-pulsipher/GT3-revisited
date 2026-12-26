@@ -22,22 +22,29 @@ SHORTAGE = [dict(annotation_level="failure", message=gate.NO_RUNNER),
 
 
 class GateTests(unittest.TestCase):
+    def test_ios_is_advisory(self):
+        jobs = [dict(name=n, conclusion="success") for n in gate.CHECKS]
+        self.assertEqual(gate.CHECKS, {"android", "desktop (windows-2022)", "desktop (ubuntu-24.04)",
+                                       "desktop (macos-15)"})
+        self.assertEqual(gate.check_jobs("repo", jobs), [])
+        for state in (None, "failure", "cancelled", "skipped", "success"):
+            self.assertEqual(gate.check_jobs("repo", jobs + [dict(name="ios", conclusion=state)]), [])
+
     @patch.object(gate, "api", return_value=SHORTAGE)
     def test_checks(self, api):
-        jobs = [dict(name=n, conclusion="success") for n in gate.CHECKS - gate.APPLE]
+        jobs = [dict(name=n, conclusion="success") for n in gate.CHECKS - {gate.MAC_CHECK}]
         self.assertIsNone(gate.check_jobs("repo", jobs))
-        jobs += [unassigned(n) for n in gate.APPLE]
-        self.assertEqual(gate.check_jobs("repo", jobs), sorted(gate.APPLE))
+        jobs.append(unassigned(gate.MAC_CHECK))
+        self.assertEqual(gate.check_jobs("repo", jobs), [gate.MAC_CHECK])
+        self.assertEqual(gate.check_jobs("repo", jobs + [dict(name="ios", conclusion=None)]), [gate.MAC_CHECK])
         jobs[-1]["conclusion"] = "success"
-        self.assertEqual(gate.check_jobs("repo", jobs), [jobs[-2]["name"]])
-        jobs[-2]["conclusion"] = "success"
         self.assertEqual(gate.check_jobs("repo", jobs), [])
         jobs[0] = unassigned("android")
         self.assertIsNone(gate.check_jobs("repo", jobs))
 
     @patch.object(gate, "api", return_value=SHORTAGE)
     def test_no_exemption_for_other_cancellations_or_failures(self, api):
-        job = unassigned("ios")
+        job = unassigned(gate.MAC_CHECK)
         for change in [dict(steps=[{"conclusion": "failure"}]), dict(runner_id=25),
                        dict(runner_name="studio"), dict(labels=["self-hosted", "gt3r-macos"]),
                        dict(conclusion=None), dict(conclusion="skipped")]:

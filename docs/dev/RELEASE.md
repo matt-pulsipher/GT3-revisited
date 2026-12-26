@@ -19,10 +19,10 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
 4. **Notes.** Write the version's notes in [docs/RELEASE_NOTES.md](../RELEASE_NOTES.md), under the
    heading `# GT3 Revisited x.y.z` (newest first); the draft release takes that section
    (`tools/release/release-notes.sh vx.y.z` prints it).
-5. **Commit and tag** the version on `master` (`git tag vx.y.z`), push the commit and the tag. There
-   is no need to wait for the commit's CI: the tag's run doesn't run the checks (desktop, Android,
-   iOS) again, and its job `checked` waits for the commit's push run to pass them. If that run
-   failed or was cancelled, re-run the failed jobs of the run named by `checked`
+5. **Commit and tag** the version on `master` (`git tag vx.y.z`), push the commit and the tag. The
+   tag's `checked` job waits for desktop and Android checks on the same commit. The unsigned
+   iOS build is advisory and can finish after publication. If a required check fails or is cancelled,
+   re-run the failed jobs of the run named by `checked`
    (`gh run rerun <id> --failed`), then re-run `checked`. The only exception is
    [a confirmed Mac runner shortage](#mac-runner-shortages).
 6. **Relay first, if needed.** If the rendezvous protocol or the relay changed:
@@ -49,13 +49,20 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
    isolated data folder (`portable.ini`) logs "Update check: this is x.y.z;
    latest x.y.z"; an older build shows the update dialog.
 
+## Package provenance
+
+Each public version tag attests the desktop files and both signed APKs in their own build jobs
+before upload. The release job also attests the final downloads under their stable names and
+writes `SHA256SUMS`. To verify an individual package against its tag, run
+`gh attestation verify <file> --repo <owner>/<repository> --source-ref refs/tags/vX.Y.Z`.
+
 ## Mac runner shortages
 
-On a version tag, `checked` can defer the macOS and iOS checks, and `release` can draft without
+On a version tag, `checked` can defer the macOS check, and `release` can draft without
 `gt3r-macos-arm64.zip`, only for jobs GitHub explicitly reports it could not assign because of
 macOS capacity. Each deferred job must have no runner and no steps. Queued jobs still wait.
 Ordinary cancellations, build or test failures and missing files from successful jobs block
-the release. iOS is a build check only. Nightlies still require every package job.
+the release. Nightlies still require every package job.
 
 1. Check the warnings in `checked` and `release`. A cancelled Mac package can leave the tag run
    red even when `release` succeeded. Review the draft as usual. If publishing before the Mac ZIP
@@ -67,8 +74,7 @@ the release. iOS is a build check only. Nightlies still require every package jo
    existing package digests and updates `SHA256SUMS`. It leaves other downloads and release notes
    alone. If the manifest upload fails, re-run `release` alone. Remove any temporary note once
    the ZIP is available.
-3. Re-run deferred desktop or iOS checks separately on the original commit's build run.
-   These checks produce no release downloads.
+3. Re-run a deferred macOS check on the original commit's build run.
 
 For local tests of the decision and upload logic run `python3 tools/release/test_tag_release.py`.
 
