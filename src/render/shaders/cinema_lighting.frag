@@ -41,6 +41,14 @@ layout(set = 3, binding = 0) uniform LightingUBO {
 
 const float kPi = 3.14159265;
 
+// The ray tracing mode. The NO_RT build, for frames without ray tracing, has it fixed at 0: the compiler drops the code
+// for the ray-traced inputs, and the picture is the same as with rt_info.x at 0.
+#ifdef NO_RT
+#define RT_MODE 0.0
+#else
+#define RT_MODE u.rt_info.x
+#endif
+
 vec3 srgb_to_lin(vec3 c) {
     return pow(max(c, vec3(0.0)), vec3(2.2));
 }
@@ -344,7 +352,7 @@ void main() {
     vec3 N_world = normalize(mat3(u.inv_view) * N_view);
 
     // With ray tracing on (rt_info.x >= 0.5) the materials take their ray-traced tuning; off, the pass is as without it.
-    bool rt_on = u.rt_info.x >= 0.5;
+    bool rt_on = RT_MODE >= 0.5;
     vec3 albedo = max(srgb_to_lin(alb_tex.rgb), vec3(rt_on ? 0.008 : 0.03));
     bool is_road      = (mat_class > 0.25 && mat_class < 0.65);
     bool is_car_matte = (mat_class >= 0.65 && mat_class < 0.95);
@@ -381,7 +389,7 @@ void main() {
 
             float raw_sh = smoothstep(0.01, 0.92, 1.0 - sun_vis);
             // In full shade (tunnels, roofs) the sun's shadow fades to 0.08 on course/road; cars keep full RT self-shadowing.
-            float tree_fade = (u.rt_info.x >= 0.5 && is_car) ? 1.0 : mix(0.08, 1.0, smoothstep(0.05, 0.85, sun_atten));
+            float tree_fade = (RT_MODE >= 0.5 && is_car) ? 1.0 : mix(0.08, 1.0, smoothstep(0.05, 0.85, sun_atten));
             float in_shadow = raw_sh * smoothstep(0.02, 0.20, ndl_sun) * tree_fade;
 
             if (in_shadow > 0.001) {
@@ -414,7 +422,7 @@ void main() {
         }
         // Per-pixel back-face shading terminator on cars when RT is active: deepens surfaces facing away from the sun
         // toward cool sky fill so cars read as sculpted per-pixel geometry instead of flat Gouraud vertex lighting.
-        if (u.rt_info.x >= 0.5 && is_car && !is_car_glass && ndl_sun < 0.25) {
+        if (RT_MODE >= 0.5 && is_car && !is_car_glass && ndl_sun < 0.25) {
             float back_w = smoothstep(0.25, -0.35, ndl_sun) * 0.34;
             vec3 sky_tint = clamp(u.sky_color.rgb * 1.1 + vec3(0.14, 0.18, 0.26), vec3(0.20), vec3(0.90));
             float l_sky = max(dot(sky_tint, vec3(0.2126, 0.7152, 0.0722)), 0.1);
@@ -426,7 +434,7 @@ void main() {
     // 3. The sun's specular and environment/RT reflections. The scene already holds the diffuse light and the
     //    game's own reflections, so this adds only a bounded highlight (a sun disc of finite size, a roughness
     //    floor, a colorless clearcoat): bright liveries get a crisp glint, not a glow.
-    bool do_rt_refl = (u.rt_info.x >= 1.5);
+    bool do_rt_refl = (RT_MODE >= 1.5);
     if (u.flags.x > 0.5) {
         float ndv = clamp(dot(N_world, V_world), 0.0, 1.0);
         if (is_car_paint) {
@@ -514,7 +522,7 @@ void main() {
     //    - headlights blocked by the cars between the light and the surface
     int n_lights = int(u.sky_color.w + 0.5);
     int n_cars_occ = int(u.sh_info.z + 0.5);
-    bool do_rt_light_sh = (u.rt_info.x >= 0.5);
+    bool do_rt_light_sh = (RT_MODE >= 0.5);
     if (u.flags.z > 0.5 && n_lights > 0) {
         uvec2 lmask = texelFetch(u_light_mask, ivec2(gl_FragCoord.xy) >> 5, 0).xy;
         if ((lmask.x | lmask.y) != 0u) {
