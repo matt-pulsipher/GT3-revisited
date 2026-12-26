@@ -2455,7 +2455,9 @@ by the course area):
   `race::CarOccluder`: the body's opaque LOD-0 triangles in its own frame, and each wheel a
   closed cylinder where it stands, steered and on its suspension; `RaceScreen::glow_blocked`), as
   GT3's depth test sees them. The grid is shifted each frame and averaged over 8 (`race::OcclusionHistory`,
-  one history per lamp of each car), or this frame's rays alone once the whole box is covered or clear. The halo is the flare system's 14-segment disc
+  one history per lamp of each car), or this frame's rays alone once the whole box is covered or clear. Ours: the lamps of
+  another car show through its windows as that car's body does, their glow times (1 - alpha) of each pane drawn
+  (`Occluder::segment_through`, `RaceScreen::car_glow_through`); GT3's glass leaves its depth, which hides them from its test. The halo is the flare system's 14-segment disc
   (`Flare::disc_mesh`, the sun disc's mesh) in the same batch as the glows, at the pulled
   point's depth (`ScreenBatch::Vertex::depth`), so the view's depth test hides it per pixel
   behind the scenery and the cars, as the GS's does; VR eyes test it with one ray at its centre. Seattle 69 lamps

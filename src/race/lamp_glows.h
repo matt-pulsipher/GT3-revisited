@@ -184,6 +184,12 @@ public:
         int slot = 0;       // which car it is (OcclusionHistory::add's `car`)
     };
     using Blocked = LampGlows::Blocked;
+    // The share of a lamp's light that comes from `lamp` to `eye`, for a lamp of car `slot` (Car::slot): 0 when hidden,
+    // less than 1 through a window. The glow has that share of its strength.
+    using Through = std::function<float(const render::Vec3& eye, const render::Vec3& lamp, int slot)>;
+    void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
+             const render::Frustum& fr, const std::vector<Car>& cars, const Through& through,
+             const render::Mat4* proj = nullptr, OcclusionHistory* hist = nullptr) const;
     // As LampGlows::add / draw.
     void add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
              const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
@@ -193,7 +199,7 @@ public:
         add(b, rect, view, eye, render::Frustum::symmetric(fovy, rect.w / rect.h), cars, blocked);
     }
     void draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-              const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
+              const render::Frustum& fr, const std::vector<Car>& cars, const Through& through,
               OcclusionHistory* hist = nullptr) const;
     // A bar lamp's halo matrix (Flare::add_mesh's columns) for the view-space x and y (ex, ey) of
     // its x axis, its sizes a and b and the halo size.

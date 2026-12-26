@@ -131,7 +131,7 @@ void RaceScreen::render_vr_eyes(App& app, Ui& ui, const render::DrawOptions& o) 
         if (weather_on()) race::draw_weather_overlay(r, full, weather_.darkness, weather_flash());
         sun_.draw(r, full, view, fr, sun_visibility(eye, fovy, glow, hist));
         lamps_.draw(r, full, view, eye, fr, occl, &hist);
-        if (car_lamps_.active()) car_lamps_.draw(r, full, view, eye, fr, glow.lamps, occl, &hist);
+        if (car_lamps_.active()) car_lamps_.draw(r, full, view, eye, fr, glow.lamps, car_through(glow), &hist);
         if (exit_transition_ > kExitHold) { // the race -> menu fade-out, over the whole view (presentation §C1)
             const SDL_FColor w = menu::flow::ScreenTransition::delay_fadeout_cover(exit_transition_);
             SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);

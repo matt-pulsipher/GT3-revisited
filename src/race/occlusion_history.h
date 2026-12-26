@@ -46,9 +46,14 @@ public:
         return add(key, open, car);
     }
 
+    // The share of the light the glass in front of a light just tested lets through, as last set: it lasts while the
+    // light is hidden, so that one that goes behind something solid does not flash as its mean runs out.
+    float& tint(const void* key, int car) { return lights_[{key, car}].tint; }
+
 private:
     struct Entry {
         float open[kCycle] = {};
+        float tint = 1;
         int count = 0;
         uint32_t seen = 0; // the frame it was last added in
     };

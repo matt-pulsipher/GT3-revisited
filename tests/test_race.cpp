@@ -3065,6 +3065,54 @@ TEST(race_car_occluder_wheels) {
 
 // The lamps' occlusion history: the mean of a cycle of grids while the light's surroundings hold still, this frame's
 // at once when a car covers or uncovers it whole, and one history for each car that shares the lamps' records.
+// A car's windows for the lamps behind it: each pane drawn dims them by its alpha, what is solid hides them, and the
+// other tests see the glass as before.
+TEST(race_occluder_panes) {
+    // Across the ray along -z: a pane of alpha 0.75 at z = 1 facing it, one facing away at z = -1, x and y -1 .. 1.
+    auto pane = [](float z, bool towards, u32 flags, u32 alpha) {
+        scene::Mesh m;
+        for (const auto& [x, y] : {std::pair{-1.0f, -1.0f}, std::pair{1.0f, -1.0f}, std::pair{1.0f, 1.0f}, std::pair{-1.0f, 1.0f}}) {
+            scene::Vertex v{};
+            v.pos[0] = towards ? x : -x, v.pos[1] = y, v.pos[2] = z, v.color = alpha << 24 | 0xFFFFFFu;
+            m.vertices.push_back(v);
+        }
+        m.indices = {0, 1, 2, 0, 2, 3};
+        scene::Primitive p;
+        p.index_count = 6, p.flags = flags;
+        m.primitives.push_back(p);
+        return m;
+    };
+    const render::Vec3 eye{0.2f, 0.3f, 10}, lamp{0.2f, 0.3f, -10};
+    auto built = [](std::vector<scene::Mesh> meshes, bool panes) {
+        auto o = std::make_unique<race::Occluder>();
+        o->add(meshes, 0, nullptr, panes);
+        o->build();
+        return o;
+    };
+    const scene::Mesh front = pane(1, true, scene::kAlphaBlend, 0xBF), back = pane(-1, false, scene::kAlphaBlend, 0xBF);
+    const auto car = built({front, back}, true);
+    CHECK(std::fabs(car->segment_through(eye, lamp) - 0.25f) < 0.01f); // the back window's inside is not drawn
+    CHECK(std::fabs(car->segment_through(lamp, eye) - 0.25f) < 0.01f); // from behind: the back window alone
+    CHECK(car->segment_through({3, 0, 10}, {3, 0, -10}) == 1.0f);      // beside it
+    CHECK(car->segment_blocked(eye, lamp));                            // glass that writes depth hides for the others
+    CHECK(built({front, back}, false)->segment_blocked(eye, lamp));    // (as without panes)
+    CHECK(built({front, back}, false)->segment_through(eye, lamp) == 0.0f);
+    // Two-sided panes both dim; one that writes no depth dims without hiding; a depth-only pass over it does nothing more.
+    const auto two = built({front, pane(-1, false, scene::kAlphaBlend | scene::kDoubleSided, 0xBF)}, true);
+    CHECK(std::fabs(two->segment_through(eye, lamp) - 0.0625f) < 0.01f);
+    const auto thin = built({pane(1, true, scene::kAlphaBlend | scene::kNoDepthWrite, 0x80)}, true);
+    CHECK(std::fabs(thin->segment_through(eye, lamp) - 0.5f) < 0.01f && !thin->segment_blocked(eye, lamp));
+    const auto after = built({pane(1, true, scene::kAlphaBlend | scene::kNoDepthWrite, 0x80), pane(1, true, scene::kDepthOnly, 0xFF)}, true);
+    CHECK(std::fabs(after->segment_through(eye, lamp) - 0.5f) < 0.01f && after->segment_blocked(eye, lamp));
+    // A seat behind the glass hides; so does a wheel.
+    CHECK(built({front, pane(0, true, 0, 0xFF)}, true)->segment_through(eye, lamp) == 0.0f);
+    race::CarOccluder placed(*car, render::translate({5, 0, 0}));
+    CHECK(std::fabs(placed.segment_through({5.2f, 0.3f, 10}, {5.2f, 0.3f, -10}) - 0.25f) < 0.01f);
+    CHECK(placed.segment_through({0, 0.3f, 10}, {0, 0.3f, -10}) == 1.0f);
+    placed.add_wheel(render::translate({5.2f, 0.3f, 0}), 0.3f, 0.3f);
+    CHECK(placed.segment_through({5.2f, 0.3f, 10}, {5.2f, 0.3f, -10}) == 0.0f);
+}
+
 TEST(race_occlusion_history) {
     race::OcclusionHistory h;
     const render::Mat4 view; // (an eye that holds still)

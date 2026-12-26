@@ -880,7 +880,7 @@ void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect
         const bool lit = !second && !split && passes_frame_.full;
         lamps_.add(ob, rect, cam.view(), eye, cam.frustum(rect.w / rect.h), occl, &proj, &hist, lit);
         if (car_lamps_.active() && !lit)
-            car_lamps_.add(ob, rect, cam.view(), eye, cam.frustum(rect.w / rect.h), glow->lamps, occl, &proj, &hist);
+            car_lamps_.add(ob, rect, cam.view(), eye, cam.frustum(rect.w / rect.h), glow->lamps, car_through(*glow), &proj, &hist);
     }
     o.overlay = &ob;
     if (weather_on()) { // (under the glare and the glows added above: drawn first)
@@ -1511,7 +1511,7 @@ RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_
         const render::Mat4 m = v->body_matrix(s, su);
         if (!v->lamps().empty())
             out.lamps.push_back({&v->lamps(), m, brake_lamps_.factor(idx), brake_lamps_.now(idx), int(idx)});
-        if (race::CarOccluder o = v->occluder(s, su); !o.empty()) out.bodies.push_back(o);
+        if (race::CarOccluder o = v->occluder(s, su); !o.empty()) out.bodies.emplace_back(int(idx), o);
     };
     if (player) add(car_visual_.get(), render_state_, vehicle_->setup(), 0);
     if (second && field_ && field_->has_second())
@@ -1525,9 +1525,18 @@ RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_
 }
 
 bool RaceScreen::glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const {
-    for (const race::CarOccluder& car : cars.bodies)
+    for (const auto& [idx, car] : cars.bodies)
         if (car.segment_blocked(a, b)) return true;
     return course_scene_ && course_scene_->occluder().segment_blocked(a, b);
+}
+
+float RaceScreen::car_glow_through(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b, int slot) const {
+    float light = 1;
+    for (const auto& [idx, car] : cars.bodies) {
+        light *= idx != slot ? car.segment_through(a, b) : car.segment_blocked(a, b) ? 0.0f : 1.0f;
+        if (light <= 0) return 0;
+    }
+    return course_scene_ && course_scene_->occluder().segment_blocked(a, b) ? 0.0f : light;
 }
 
 // The Analyzer's REPLAY: the logger display (racedetail mode LOGGER) over the race's cars, as the race draws it while the

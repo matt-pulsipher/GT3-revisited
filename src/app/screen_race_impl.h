@@ -523,7 +523,7 @@ private:
     // camera draws: not its own car on board) and their bodies and wheels, which hide glows behind them.
     struct GlowCars {
         std::vector<CarLampGlows::Car> lamps;
-        std::vector<race::CarOccluder> bodies;
+        std::vector<std::pair<int, race::CarOccluder>> bodies;
     };
     GlowCars glow_cars(bool player, bool second, int hidden_opponent) const;
     bool has_glows() const { return lamps_.count() > 0 || car_lamps_.active(); }
@@ -533,6 +533,13 @@ private:
     OcclusionHistory occlusion_[2], vr_occlusion_[2];
     // The glows' ray test: the course's scenery and the bodies of `cars`.
     bool glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const;
+    // The share of a car's lamp's light at `b` that reaches `a` (car `slot`'s, as CarLampGlows::Car's): 0 when hidden, and
+    // through the windows of the other cars dimmed by the glass as it is drawn, as the car behind shows through them.
+    // (Ours: GT3's glass leaves its depth, which its test reads.)
+    float car_glow_through(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b, int slot) const;
+    race::CarLampGlows::Through car_through(const GlowCars& cars) const {
+        return [this, &cars](const render::Vec3& a, const render::Vec3& b, int slot) { return car_glow_through(cars, a, b, slot); };
+    }
     // How much of the sun a view sees (SunParams::visibility): the course and the bodies of `cars`
     // hide it, smoothed over the view's `hist` (begun this frame).
     float sun_visibility(const render::Vec3& eye, float fovy, const GlowCars& cars, OcclusionHistory& hist) const;
