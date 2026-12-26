@@ -1059,10 +1059,11 @@ bool add_mod_car(CarDatabase& db, const ModCarDef& def, std::string* error, cons
             put16(*ge, 0x24, u16(f));
             put16(*ge, 0x26, u16(f));
         }
-        if (def.reverse || def.electric) {
-            s16 old = s16(get16(*ge, 0x12));
+        // The reverse ratio, over 0 as the disc's (0x1E1C98 turns the wheels the other way with it). A donor whose gearbox
+        // GT3 computes (+0x28) holds -999 there: never its sign, and never its value under this car's own gears.
+        if (def.reverse || def.electric || (!gears.empty() && s16(get16(*ge, 0x12)) <= 0)) {
             float rv = def.reverse.value_or(gears.empty() ? 1.0f : gears[0]);
-            put16(*ge, 0x12, u16(clamps16((old < 0 ? -1 : 1) * rv * 1000)));
+            put16(*ge, 0x12, u16(clamps16(std::fabs(rv) * 1000)));
         }
     }
 
