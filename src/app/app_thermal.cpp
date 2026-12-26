@@ -34,14 +34,14 @@ void App::set_thermal_control(bool on) {
 void App::start_thermal_control() {
     thermal_race_frame_ = false;
     if (thermal_vote_hz_) thermal_vote(std::nullopt);
+    // A player can turn pacing off and still report a slowdown.
+    if (thermal_allowed_) thermal_monitor_.open();
     if (!thermal_allowed_ || !thermal_control_setting(config_)) {
         thermal_.reset();
-        thermal_monitor_.close();
         LOG_INFO("Thermal governor: off");
         return;
     }
     if (!thermal_) thermal_.emplace();
-    thermal_monitor_.open();
     reset_thermal_steps(refresh_hz(window_));
 }
 
@@ -84,6 +84,11 @@ double App::thermal_limit(float hz) {
     const ThermalPacing pace = thermal_pacing(*thermal_, thermal_top_hz_, hz, limit, vsync != 0);
     thermal_vote(pace.preferred_hz);
     return pace.limit;
+}
+
+std::string App::race_perf_details() {
+    if (!thermal_allowed_) return {};
+    return race_diagnostics_.finish(gpu_.get(), thermal_monitor_, thermal_ ? &*thermal_ : nullptr);
 }
 
 void App::thermal_frame(double now, double frame_ms) {

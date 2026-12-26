@@ -690,6 +690,18 @@ both to limit the game and to judge its pace. For example, 45 fps takes two refr
 120 Hz, the game can instead draw 40 fps at three refreshes per frame. Give `DynamicScale` and `DetailBudget` the same
 refresh and frame limit through `set_refresh` so they keep their settings across the switch and count only genuine misses.
 
+On Android phones and tablets, check the three-second `Race perf` lines alongside `Thermal:` step changes.
+`present` measures time the CPU spends presenting frames. `GPU fence` gives the mean completion time in ms
+and the sample count in parentheses. Display pacing can contribute to both. Once a second the game samples four
+consecutive frames using the device test’s fence thread. The first establishes a baseline. A gap in the results
+starts a new baseline. OpenGL ES has no fence samples.
+
+The same line includes Android’s thermal status even with thermal control off. Automatic mode also includes the
+governor’s latest forecast headroom when available. CPU and GPU MHz are snapshots taken near the start of the
+interval, for the core running the game thread and the graphics device. Android often restricts access to
+these clocks. Missing measurements are omitted. Compare several intervals at the same resolution and scene
+complexity before attributing a change to throttling.
+
 ## Device test
 
 Settings → Display → **Performance benchmark** offers two runs of the same section of Route 5.
