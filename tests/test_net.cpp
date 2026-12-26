@@ -11,8 +11,11 @@
 #include "disc/volume.h"
 #include "formats/model/gltf.h"
 #include "formats/png_writer.h"
+#include "game/course_package.h"
 #include "game/data/car_database.h"
+#include "game/livery_package.h"
 #include "game/mod_package.h"
+#include "game/wheel_package.h"
 #include "game/gt_mode.h"
 #include "game/gt_state.h"
 #include "game/gt_parts.h"
@@ -697,6 +700,7 @@ static void check_old_protocol(u16 version, const char* build) {
 TEST(net_old_protocol_told_to_update) {
     check_old_protocol(3, "0.3.0");
     check_old_protocol(6, "0.9.7"); // the last protocol with rounded car states
+    check_old_protocol(7, "0.10.0"); // no required courses and separate wheel offers
     // The other way round: a newer game is told the host must update.
     CHECK(net::protocol_mismatch(net::kProtocolVersion + 1).find("the host needs to update") != std::string::npos);
 }
@@ -1369,73 +1373,104 @@ TEST(net_car_info_reaches_everyone) {
     CHECK(pump({&host, &c1, &c2}, [&] { return c2.car_info(1) && *c2.car_info(1) == (Bytes{7, 7}); }));
 }
 
-// The car extras (game::OnlineCarExtra, net::Msg::CarExtra) travel as car descriptors do; a game that does not send
-// them leaves none.
-TEST(net_car_extra_reaches_everyone) {
+TEST(net_car_info_carries_wheels) {
     FakeClock clock;
-    net::Session host, c1, c2;
+    net::Session host, owner, late;
     if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
-    std::string addr = "127.0.0.1:" + std::to_string(host.port());
-    host.set_car_extra(Bytes{1, 2});
-    c1.join(addr, "One", "b", 0);
-    c1.set_car_extra(Bytes{4}); // before the Welcome: sent once joined
-    bool swapped = pump({&host, &c1}, [&] { return host.car_extra(1) && c1.car_extra(0); });
-    CHECK(swapped);
-    if (!swapped) return;
-    CHECK(*host.car_extra(1) == (Bytes{4}) && *c1.car_extra(0) == (Bytes{1, 2}));
-    c2.join(addr, "Two", "c", 0); // (sends none, as an older game)
-    CHECK(pump({&host, &c1, &c2}, [&] { return c2.car_extra(0) && c2.car_extra(1); }));
-    CHECK(c1.car_extra(2) == nullptr && host.car_extra(2) == nullptr);
-    c1.set_car_extra(Bytes{7, 7});
-    CHECK(pump({&host, &c1, &c2}, [&] { return c2.car_extra(1) && *c2.car_extra(1) == (Bytes{7, 7}); }));
+    const std::string addr = "127.0.0.1:" + std::to_string(host.port());
+    game::OnlineCar car;
+    car.kind = game::OnlineCar::Kind::Garage;
+    car.car = "r34_gtr_v_99";
+    car.digest.emplace();
+    car.wheel = "mesh_racer";
+    car.wheels = {{car.wheel, std::string(64, 'a'), 123456}};
+    CHECK(owner.join(addr, "One", car.car, 0));
+    const Bytes fitted = game::encode_online_car(car);
+    owner.set_car_info(fitted); // before Welcome
+    CHECK(pump({&host, &owner}, [&] { return host.car_info(1) && *host.car_info(1) == fitted; }));
+    CHECK(late.join(addr, "Two", "c", 0));
+    CHECK(pump({&host, &owner, &late}, [&] { return late.car_info(1) && *late.car_info(1) == fitted; }));
+    // A single replacement removes the old wheel offer, for both the host and the other guest.
+    car.wheel = "wheel_rays_ce28";
+    car.wheels.clear();
+    const Bytes disc = game::encode_online_car(car);
+    owner.set_car_info(disc);
+    CHECK(pump({&host, &owner, &late}, [&] {
+        return host.car_info(1) && late.car_info(1) && *host.car_info(1) == disc && *late.car_info(1) == disc;
+    }));
+    const auto d = game::decode_online_car(disc);
+    CHECK(d && d->wheel == car.wheel && d->wheels.empty());
 }
 
-TEST(net_online_car_extra_wire) {
-    game::OnlineCarExtra e;
-    std::optional<game::OnlineCarExtra> d = game::decode_online_car_extra(game::encode_online_car_extra(e));
-    CHECK(d && *d == e);
-    CHECK(game::encode_online_car_extra(e) == (Bytes{1, 0, 0, 0, 0, 0, 0}));
-    // The literal v1 writer and reader see the same first wheel, even with a second offer.
-    const game::WheelOffer front{"mesh_racer", std::string(64, 'b'), 123456};
-    const game::WheelOffer rear{"wide_rim", std::string(64, 'c'), 654321};
-    net::Writer legacy;
-    legacy.u8_(1);
-    legacy.str(front.label);
-    legacy.str(front.hash);
-    legacy.u32_(front.size);
-    e.wheels.push_back(front);
-    CHECK(game::encode_online_car_extra(e) == legacy.data);
-    CHECK(game::decode_online_car_extra(legacy.data) == e);
-    e.wheels.push_back(rear);
-    const Bytes b = game::encode_online_car_extra(e);
-    CHECK(b.size() <= 512 && game::decode_online_car_extra(b) == e);
-    net::Reader old(b);
-    CHECK(old.u8_() == 1 && old.str() == front.label && old.str() == front.hash && old.u32_() == front.size && old.ok());
-    CHECK(old.remaining() > 0);
-    Bytes later = legacy.data;
-    later.push_back(42);
-    CHECK(game::decode_online_car_extra(later).has_value());
-    for (size_t n = 0; n < b.size(); ++n)
-        if (n != legacy.data.size()) CHECK(!game::decode_online_car_extra(ByteSpan(b.data(), n)));
-    Bytes v = b;
-    v[0] = 2;
-    CHECK(!game::decode_online_car_extra(v));
-    for (size_t i : {0, 1}) {
-        for (auto bad : {+[](game::WheelOffer& x) { x.label = "../x"; }, +[](game::WheelOffer& x) { x.hash = "zz"; },
-                         +[](game::WheelOffer& x) { x.label.clear(); }, +[](game::WheelOffer& x) { x.size = 0; },
-                         +[](game::WheelOffer& x) { x.size = (32u << 20) + 1; }}) {
-            game::OnlineCarExtra x = e;
-            bad(x.wheels[i]);
-            CHECK(!game::decode_online_car_extra(game::encode_online_car_extra(x)));
-        }
+TEST(net_online_car_wheel_wire) {
+    game::OnlineCar car;
+    car.kind = game::OnlineCar::Kind::Garage;
+    car.car = "r34_gtr_v_99";
+    car.wheel = "mesh_racer";
+    car.wheels = {{car.wheel, std::string(64, 'b'), 123456}};
+    Bytes b = game::encode_online_car(car);
+    CHECK(!game::decode_online_car(ByteSpan(b.data(), b.size() - 2)));
+    b[0] = 1; // protocol 7's car descriptor
+    CHECK(!game::decode_online_car(b));
+    for (auto bad : {+[](game::OnlineCar& x) { x.wheel = "../x"; }, +[](game::OnlineCar& x) { x.wheels[0].hash = "zz"; },
+                     +[](game::OnlineCar& x) { x.wheels[0].label = "../rim"; }, +[](game::OnlineCar& x) { x.wheels[0].size = 0; },
+                     +[](game::OnlineCar& x) { x.wheels[0].size = net::kMaxPackage + 1; }}) {
+        game::OnlineCar x = car;
+        bad(x);
+        CHECK(!game::decode_online_car(game::encode_online_car(x)));
     }
-    e.wheels[1].hash = front.hash;
-    CHECK(!game::decode_online_car_extra(game::encode_online_car_extra(e)));
-    e.wheels[1] = {front.label, rear.hash, rear.size};
-    CHECK(!game::decode_online_car_extra(game::encode_online_car_extra(e)));
+    car.digest.emplace();
+    car.digest->fill(0x33);
+    auto roundtrip = [](const game::OnlineCar& c) {
+        const Bytes wire = game::encode_online_car(c);
+        CHECK(wire.size() <= game::kMaxOnlineCarBytes);
+        auto d = game::decode_online_car(wire);
+        CHECK(d && d->wheel == c.wheel && d->wheels == c.wheels);
+        CHECK(d && d->digest == c.digest && d->donor == c.donor && d->package == c.package && d->livery == c.livery);
+        CHECK(d && game::encode_online_car(*d) == wire);
+    };
+    roundtrip(car); // garage car on a mod wheel
+    car.car = "my_skyline";
+    car.package = std::string(64, 'c');
+    car.package_size = 87654;
+    car.donor = "r34_gtr_v_99";
+    roundtrip(car); // garage mod car, independent car and wheel packages
+    car.wheel.clear(); // distinct rims in the car definition
+    car.wheels.push_back({"rear", std::string(64, 'e'), 321});
+    roundtrip(car);
+    for (auto bad : {+[](game::OnlineCar& x) { x.wheels[1].label = x.wheels[0].label; },
+                     +[](game::OnlineCar& x) { x.wheels[1].hash = x.wheels[0].hash; },
+                     +[](game::OnlineCar& x) { x.wheels[1].size = 0; },
+                     +[](game::OnlineCar& x) { x.wheels.push_back({"third", std::string(64, 'f'), 42}); }}) {
+        auto x = car;
+        bad(x);
+        CHECK(!game::decode_online_car(game::encode_online_car(x)));
+    }
+    car.kind = game::OnlineCar::Kind::Mod;
+    car.livery = std::string(64, 'd');
+    car.livery_size = 93000;
+    car.tune.emplace();
+    roundtrip(car); // a mod car's own wheel with lobby tuning and a livery
+    car.package_size = car.wheels[0].size = car.livery_size = net::kMaxPackage;
+    roundtrip(car);
+    for (auto size : {&game::OnlineCar::package_size, &game::OnlineCar::livery_size}) {
+        game::OnlineCar x = car;
+        ++(x.*size);
+        CHECK(!game::decode_online_car(game::encode_online_car(x)));
+    }
+    game::OnlineCar local = car;
+    local.package.clear(), local.package_size = 0;
+    roundtrip(local); // a stand-in car can still advertise the wheel independently
+    local.wheels[1].label = "../rim";
+    CHECK(!game::decode_online_car(game::encode_online_car(local)));
+    car.kind = game::OnlineCar::Kind::Arcade;
+    car.arcade = car.car;
+    car.tune.reset();
+    car.tires = 11;
+    roundtrip(car); // same mod car selected from an arcade class
 }
 
-TEST(net_car_extra_both_rims) {
+TEST(net_car_info_both_rims) {
     FakeClock clock;
     net::Session host, owner, guest;
     if (!three(host, owner, guest)) SKIP("no UDP sockets here");
@@ -1443,24 +1478,25 @@ TEST(net_car_extra_both_rims) {
     const auto a = sha256_hex(front), b = sha256_hex(rear);
     owner.offer_package(a, front);
     owner.offer_package(b, rear);
-    game::OnlineCarExtra e{{{"front", a, u32(front.size())}, {"rear", b, u32(rear.size())}}};
-    owner.set_car_extra(game::encode_online_car_extra(e));
-    const bool offered = pump({&host, &owner, &guest}, [&] { return guest.car_extra(1) != nullptr; });
-    CHECK(offered);
-    if (!offered) return;
-    const auto received = game::decode_online_car_extra(*guest.car_extra(1));
-    CHECK(received == e);
+    game::OnlineCar car;
+    car.car = "coupe";
+    car.wheels = {{"front", a, u32(front.size())}, {"rear", b, u32(rear.size())}};
+    owner.set_car_info(game::encode_online_car(car));
+    CHECK(pump({&host, &owner, &guest}, [&] { return guest.car_info(1) != nullptr; }));
+    if (!guest.car_info(1)) return;
+    const auto received = game::decode_online_car(*guest.car_info(1));
+    CHECK(received && received->wheels == car.wheels);
     if (!received) return;
-    for (const auto& w : received->wheels) guest.request_package(w.hash, 1);
-    // The host says yes during the relay for one wheel, after the relay for the other.
-    CHECK(pump({&host, &guest}, [&] { return host.download(a) != nullptr; }));
-    host.request_package(a, 1);
+    for (const auto& wheel : received->wheels) guest.request_package(wheel.hash, 1, wheel.size);
+    host.request_package(a, 1, u32(front.size()));
     CHECK(pump({&host, &owner, &guest}, [&] {
         return guest.download(a) && guest.download(a)->done && guest.download(b) && guest.download(b)->done;
     }));
-    CHECK(guest.take_package(a) == front && guest.take_package(b) == rear);
-    host.request_package(b, 1);
-    CHECK(host.take_package(a) == front && host.take_package(b) == rear);
+    host.request_package(b, 1, u32(rear.size()));
+    for (auto* s : {&guest, &host}) {
+        const auto f = s->take_package(a), r = s->take_package(b);
+        CHECK(f && r && *f == front && *r == rear);
+    }
 }
 
 TEST(net_garage_car_spec_disc) {
@@ -1485,6 +1521,13 @@ TEST(net_garage_car_spec_disc) {
     for (float& t : direct->engine.curve_torque) t *= f;
     std::optional<game::OnlineCar> sent = game::decode_online_car(game::encode_online_car(game::online_car_from_garage(db, g)));
     CHECK(sent.has_value());
+    // Disc rims travel as labels alone. All must still fit the inline wheel field.
+    for (const std::string& rim : disc->volume().list_dir("wheel/")) {
+        auto fitted = *sent;
+        fitted.wheel = rim;
+        const auto back = game::decode_online_car(game::encode_online_car(fitted));
+        CHECK(back && back->wheel == rim && back->wheels.empty());
+    }
     std::optional<sim::CarSpec> rebuilt = game::online_car_spec(db, *sent);
     CHECK(rebuilt.has_value());
     CHECK(rebuilt->mass == direct->mass && rebuilt->engine.curve_torque == direct->engine.curve_torque);
@@ -1560,6 +1603,285 @@ TEST(net_mod_package_structure) {
     CHECK(!game::parse_mod_package(notpkg));
 }
 
+TEST(net_package_large_models_and_liveries) {
+    // Structure only. Large bodies and rims are still subject to the model
+    // and texture checks, and a livery still has to decode as pictures.
+    constexpr u32 size = net::kMaxRelayPackage + 1;
+    for (bool wheel : {false, true}) {
+        game::ModPackage p;
+        p.label = "large";
+        p.files.push_back({wheel ? "wheels/large.ini" : "cars/large.ini", Bytes{1}});
+        p.files.push_back({"model.glb", Bytes(size, 2)});
+        const auto n = p.serialized_size();
+        const Bytes blob = wheel ? game::serialize_wheel_package(std::move(p)) : game::serialize_mod_package(std::move(p));
+        CHECK(blob.size() == n);
+        const auto parsed = wheel ? game::parse_wheel_package(blob) : game::parse_mod_package(blob);
+        CHECK(parsed && parsed->files.size() == 2 && parsed->files[1].data.size() == size);
+    }
+    game::LiveryPackage livery;
+    livery.files.push_back({"livery.ini", Bytes{1}});
+    livery.files.push_back({"p-0123456789abcdef.png", Bytes(size, 3)});
+    const Bytes blob = game::serialize_livery_package(livery);
+    livery.files.clear();
+    const auto parsed = game::parse_livery_package(blob);
+    CHECK(parsed && parsed->files.size() == 2 && parsed->files[1].data.size() == size);
+}
+
+TEST(net_required_course) {
+    FakeClock clock;
+    net::Session host, a, b;
+    if (!three(host, a, b)) SKIP("no UDP sockets here");
+    const std::vector<net::Session*> all{&host, &a, &b};
+    a.set_ready(true), b.set_ready(true);
+    CHECK(pump(all, [&] { return host.all_ready(); }));
+    net::Settings st;
+    st.course = "wet_ring";
+    st.allow_mods = false; // the car rule is independent
+    const Bytes blob(40000, 7);
+    const std::string hash = sha256_hex(blob);
+    st.course_mod = net::CourseMod{hash, u32(blob.size()), "Wet Ring"};
+    host.offer_package(hash, blob);
+    host.set_settings(st);
+    host.load(); // a previously ready player cannot start on the old course
+    CHECK(!host.all_ready() && !host.course_ready() && host.in_lobby());
+    CHECK(pump(all, [&] { return a.settings().course_mod == st.course_mod && b.settings().course_mod == st.course_mod; }));
+    CHECK(!a.course_ready() && !b.course_ready() && !a.settings().allow_mods);
+    a.confirm_course(hash); // already installed
+    a.set_ready(true);
+    b.set_ready(true);
+    b.request_package(hash, 0);
+    CHECK(pump(all, [&] { return b.download(hash) && b.download(hash)->done && host.player(1)->ready; }));
+    const auto got = b.take_package(hash);
+    CHECK(got && *got == blob);
+    CHECK(!host.player(2)->ready && !host.course_ready()); // arrival alone does not mean installed
+    b.confirm_course(std::string(64, 'b'));
+    CHECK(!b.course_ready());
+    b.confirm_course(hash);
+    b.set_ready(true);
+    CHECK(pump(all, [&] { return host.all_ready(); }));
+    st.laps = 5;
+    host.set_settings(st);
+    CHECK(pump(all, [&] { return b.settings().laps == 5; }));
+    CHECK(host.all_ready() && a.course_ready() && b.course_ready());
+    // The same label with another package needs fresh confirmations. Stale replies do not count.
+    st.course_mod->hash = std::string(64, 'a');
+    host.set_settings(st);
+    CHECK(pump(all, [&] { return a.settings().course_mod == st.course_mod && b.settings().course_mod == st.course_mod; }));
+    a.confirm_course(hash);
+    CHECK(!a.course_ready() && !host.course_ready());
+    a.confirm_course(st.course_mod->hash), b.confirm_course(st.course_mod->hash);
+    a.set_ready(true), b.set_ready(true);
+    CHECK(pump(all, [&] { return host.all_ready(); }));
+    host.load();
+    CHECK(pump(all, [&] { return !a.in_lobby() && !b.in_lobby(); }));
+    CHECK(a.course() == st.course && b.course() == st.course);
+}
+
+TEST(net_required_course_change_during_download) {
+    FakeClock clock;
+    net::Session host, guest;
+    if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
+    const Bytes blob(180000, 13);
+    const auto hash = sha256_hex(blob);
+    net::Settings mod;
+    mod.course = "wet_ring";
+    mod.course_mod = net::CourseMod{hash, u32(blob.size()), "Wet Ring"};
+    host.offer_package(hash, blob);
+    host.set_settings(mod);
+    CHECK(guest.join("127.0.0.1:" + std::to_string(host.port()), "Guest", "b", 0));
+    const auto selected = [&] { return guest.joined() && guest.settings().course_mod == mod.course_mod; };
+    CHECK(pump({&host, &guest}, selected));
+    guest.request_package(hash, 0);
+    CHECK(pump({&host, &guest}, [&] {
+        auto* d = guest.download(hash);
+        return d && d->received && !d->done;
+    }));
+    net::Settings disc;
+    disc.course = "trialmt";
+    host.set_settings(disc);
+    CHECK(pump({&host, &guest}, [&] { return guest.course() == disc.course; }));
+    CHECK(!guest.download(hash) && guest.course_ready() && host.course_ready());
+
+    // Selecting the same mod again starts at zero and requires fresh consent and confirmation.
+    host.offer_package(hash, blob);
+    host.set_settings(mod);
+    CHECK(pump({&host, &guest}, selected));
+    CHECK(!guest.download(hash) && !guest.course_ready() && !host.course_ready());
+    guest.request_package(hash, 0);
+    CHECK(pump({&host, &guest}, [&] { return guest.download(hash) && guest.download(hash)->done; }));
+    const auto got = guest.take_package(hash);
+    CHECK(got && *got == blob && !host.course_ready());
+}
+
+TEST(net_required_course_install) {
+    auto* disc = test::test_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    FakeClock clock;
+    net::Session host, guest;
+    if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
+    const auto root = test::temp_dir("net_course"), mod = root / "host/mine", mods = root / "guest";
+    std::filesystem::create_directories(mod / "courses");
+    const std::string ini = "[course]\nname = Rain Cup\nbase = trialmt\npicture = art.png\n[conditions]\nroad = wet\n";
+    CHECK(write_host_file((mod / "courses/rain_cup.ini").generic_string(), Bytes(ini.begin(), ini.end())));
+    std::vector<u32> rgba(160 * 120);
+    for (size_t i = 0; i < rgba.size(); ++i) rgba[i] = 0xFF000000u | (u32(i) * 99431u);
+    CHECK(write_host_file((mod / "art.png").generic_string(), encode_png(160, 120, rgba)));
+    Vfs src(&disc->volume()), dst(&disc->volume());
+    src.scan_mods((root / "host").generic_string(), nullptr);
+    using Kind = game::CourseLibrary::Kind;
+    const auto& format = game::gt3_course_format();
+    const game::CourseLibrary host_lib{src, format, {}, [](const std::string&) { return Kind::Mod; }, {}};
+    int rescans = 0;
+    game::CourseLibrary guest_lib{dst, format, mods.generic_string(), [&](const std::string& label) {
+        return course_file_path(dst, label).empty() ? Kind::Missing : Kind::Mod;
+    }, [&] { ++rescans; dst.scan_mods(mods.generic_string(), nullptr); }};
+    net::Settings st;
+    st.course = "rain_cup";
+    CHECK(game::offer_course(host, st, host_lib).empty());
+    CHECK(st.course_mod && st.course_mod->size > 16384);
+    if (!st.course_mod) return;
+    host.set_settings(st);
+    const auto& hash = st.course_mod->hash;
+    const auto join = [&] {
+        CHECK(guest.join("127.0.0.1:" + std::to_string(host.port()), "Guest", "b", 0));
+        CHECK(pump({&host, &guest}, [&] { return guest.joined() && guest.settings().course_mod == st.course_mod; }));
+    };
+    join();
+    game::CourseDownload download;
+    CHECK(download.update(guest, guest_lib).empty() && download.prompting() && !guest.download(hash));
+    download.accept(guest);
+    CHECK(pump({&host, &guest}, [&] { return guest.download(hash) && guest.download(hash)->done; }));
+    CHECK(!host.course_ready() && !std::filesystem::exists(mods));
+    CHECK(download.update(guest, guest_lib).empty() && !download.prompting() && guest.course_ready());
+    CHECK(pump({&host, &guest}, [&] { return host.course_ready(); }));
+    CHECK(rescans == 1 && dst.read("courses/US/rain_cup") == src.read("courses/US/rain_cup"));
+    guest.close();
+    CHECK(pump({&host}, [&] { return host.players().size() == 1; }));
+    join();
+    CHECK(download.update(guest, guest_lib).empty() && !download.prompting() && guest.course_ready());
+    CHECK(rescans == 1 && !guest.download(hash));
+    CHECK(pump({&host, &guest}, [&] { return host.course_ready(); }));
+
+    // An existing but disabled download is still the player's folder. Leave it intact.
+    guest.close();
+    CHECK(pump({&host}, [&] { return host.players().size() == 1; }));
+    const auto folder = mods / ("dl-" + hash.substr(0, 12));
+    const auto marker = (folder / "keep.txt").generic_string();
+    CHECK(write_host_file(marker, Bytes{1, 2, 3}));
+    guest_lib.kind = [](const std::string&) { return Kind::Missing; };
+    join();
+    CHECK(download.update(guest, guest_lib).empty() && download.prompting());
+    download.accept(guest);
+    CHECK(pump({&host, &guest}, [&] { return guest.download(hash) && guest.download(hash)->done; }));
+    CHECK(!download.update(guest, guest_lib).empty());
+    CHECK(!guest.course_ready() && !host.course_ready() && rescans == 1);
+    CHECK(read_host_file(marker) == (Bytes{1, 2, 3}));
+}
+
+TEST(net_required_course_late_guest) {
+    FakeClock clock;
+    net::Session host, guest;
+    if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
+    const std::string addr = "127.0.0.1:" + std::to_string(host.port());
+    net::Settings st;
+    st.course = "wet_ring";
+    st.course_mod = net::CourseMod{std::string(64, 'c'), 500, "Wet Ring"};
+    st.cpu.resize(net::kMaxCpuCars);
+    st.favorites_only = true;
+    host.set_settings(st);
+    guest.set_caps(0); // protocol 8 requires courses independently of optional rules
+    CHECK(guest.join(addr, "Guest", "b", 0));
+    CHECK(pump({&host, &guest}, [&] { return guest.joined() && guest.settings().course_mod == st.course_mod; }));
+    CHECK(guest.settings().cpu.size() == st.cpu.size() && guest.settings().favorites_only);
+    CHECK(!guest.course_ready() && !host.course_ready());
+    host.load();
+    CHECK(host.in_lobby());
+    guest.confirm_course(st.course_mod->hash);
+    CHECK(pump({&host, &guest}, [&] { return host.course_ready(); }));
+    guest.close();
+    CHECK(pump({&host}, [&] { return host.players().size() == 1; }));
+    CHECK(guest.join(addr, "Guest", "b", 0));
+    CHECK(pump({&host, &guest}, [&] { return guest.joined() && guest.settings().course_mod == st.course_mod; }));
+    CHECK(!guest.course_ready() && !host.course_ready());
+    st.course = "trialmt";
+    st.course_mod.reset();
+    host.set_settings(st);
+    CHECK(pump({&host, &guest}, [&] { return guest.course() == "trialmt"; }));
+    CHECK(guest.course_ready() && !guest.settings().course_mod && host.course_ready());
+}
+
+TEST(net_package_mixed_links) {
+    // Both guests use the same code. One needs the relay and one reaches the host directly.
+    RvParty p;
+    if (!p.start(true)) SKIP("no UDP sockets here");
+    CHECK(p.host.package_limit(1) == 32u << 20 && p.host.package_limit(2) == 128u << 20);
+    CHECK(p.c1.package_limit(0) == net::kMaxRelayPackage && p.c2.package_limit(0) == net::kMaxPackage);
+    CHECK(p.c1.package_limit(2) == net::kMaxRelayPackage && p.c2.package_limit(1) == net::kMaxRelayPackage);
+    const u32 size = net::kMaxRelayPackage + 1;
+    Bytes blob(size, 77);
+    const std::string hash = sha256_hex(blob);
+    p.host.offer_package(hash, std::move(blob));
+    net::Settings settings;
+    settings.course = "big_track";
+    settings.course_mod = net::CourseMod{hash, size, "Big Track"};
+    p.host.set_settings(settings);
+    CHECK(pump_rv(p.srv, p.all(), [&] {
+        return p.c1.settings().course_mod == settings.course_mod && p.c2.settings().course_mod == settings.course_mod;
+    }));
+    Vfs empty(nullptr);
+    game::CourseLibrary missing{empty, game::gt3_course_format(), {}, [](const std::string&) {
+        return game::CourseLibrary::Kind::Missing;
+    }, {}};
+    game::CourseDownload relayed, direct;
+    CHECK(relayed.update(p.c1, missing).find("32 MiB") != std::string::npos);
+    CHECK(!relayed.prompting() && !p.c1.download(hash));
+    CHECK(direct.update(p.c2, missing).empty() && direct.prompting());
+    // Even a request without a declared size cannot start an oversized relay transfer.
+    p.c1.request_package(hash, 0);
+    CHECK(pump_rv(p.srv, p.all(), [&] { return p.c1.download(hash)->failed; }));
+    CHECK(!p.c1.download(hash)->received);
+    // Nor can a direct guest fetch a large file through a relayed owner's upload.
+    const std::string other(64, 'b');
+    p.c1.offer_package(other, Bytes(size, 5));
+    p.c2.request_package(other, 1);
+    CHECK(pump_rv(p.srv, p.all(), [&] { return p.c2.download(other)->failed; }));
+    CHECK(!p.c2.download(other)->received && !p.host.download(other));
+
+    // The direct guest can receive the same course in full in this lobby.
+    direct.accept(p.c2);
+    CHECK(settle([&] {
+        p.srv.step(0);
+        for (auto* s : p.all()) s->poll();
+        FakeClock::advance(1);
+        const auto* d = p.c2.download(hash);
+        return d && (d->done || d->failed);
+    }, 30000));
+    auto got = p.c2.take_package(hash);
+    CHECK(got && got->size() == size && got->front() == 77 && got->back() == 77);
+    CHECK(!p.host.course_ready());
+}
+
+TEST(net_package_host_accepts_during_forwarding) {
+    FakeClock clock;
+    net::Session host, owner, guest;
+    if (!three(host, owner, guest)) SKIP("no UDP sockets here");
+    const Bytes blob(150000, 42);
+    const auto hash = sha256_hex(blob);
+    owner.offer_package(hash, blob);
+    guest.request_package(hash, 1, u32(blob.size()));
+    CHECK(pump({&host, &owner, &guest}, [&] {
+        const auto* d = host.download(hash);
+        return d && d->received && !d->done;
+    }));
+    host.request_package(hash, 1, u32(blob.size()));
+    CHECK(pump({&host, &owner, &guest}, [&] { return guest.download(hash)->done; }));
+    const auto local = host.take_package(hash), remote = guest.take_package(hash);
+    CHECK(local && remote && *local == blob && *remote == blob);
+    // Reusing the cache needs neither a transfer nor another copy of the bytes.
+    host.request_package(hash, 1, u32(blob.size()));
+    CHECK(local && host.take_package(hash) == local);
+}
+
 TEST(net_package_transfer) {
     // A client's package reaches another client through the host (which keeps a copy), and a
     // package that does not match its advertised hash is refused.
@@ -1577,13 +1899,17 @@ TEST(net_package_transfer) {
         return has(ev, net::Event::Kind::PackageDone) || has(ev, net::Event::Kind::PackageFailed);
     }));
     CHECK(has(ev, net::Event::Kind::PackageDone));
-    std::optional<Bytes> got = c2.take_package(hash);
+    const auto got = c2.take_package(hash);
     CHECK(got && *got == blob);
-    // The host kept it: the host itself can now be served without asking c1.
+    // The host accepts after forwarding. The cached bytes reach its installer
+    // even if the original owner has left.
+    CHECK(!host.download(hash));
     c1.close();
-    host.request_package(hash, 1);
+    drain(host);
+    host.request_package(hash, 1, u32(blob.size()));
     CHECK(has(drain(host), net::Event::Kind::PackageDone));
-    CHECK(host.take_package(hash) == blob);
+    const auto cached = host.take_package(hash);
+    CHECK(cached && *cached == blob && !host.download(hash));
     // A forged package (the bytes do not hash to the advertised value).
     net::Session h2, a, b;
     if (!three(h2, a, b)) SKIP("no UDP sockets here");
@@ -2985,6 +3311,20 @@ TEST(net_relay_lobby_waits_for_full_relay) {
     p.host.cancel_start();
     CHECK(pump_rv(p.srv, p.all(), [&] { return p.srv.stats().queued == 0 && !p.c1.relay_wait().waiting; }));
     CHECK(!p.host.relay_wait().waiting && p.host.in_lobby());
+    // A host switching to a mod course also leaves the queue. A grant for the
+    // previous course cannot start a race before the guests have the new one.
+    p.host.load();
+    CHECK(pump_rv(p.srv, p.all(), [&] { return p.srv.stats().queued == 1 && p.c1.relay_wait().waiting; }));
+    const auto disc = p.host.settings();
+    auto mod = disc;
+    mod.course = "wet_ring";
+    mod.course_mod = net::CourseMod{std::string(64, 'd'), 200, "Wet Ring"};
+    p.host.set_settings(mod);
+    CHECK(pump_rv(p.srv, p.all(), [&] {
+        return p.srv.stats().queued == 0 && !p.c1.relay_wait().waiting && p.c2.settings().course_mod == mod.course_mod;
+    }));
+    CHECK(!p.host.course_ready() && p.host.in_lobby() && p.c1.in_lobby() && p.c2.in_lobby());
+    p.host.set_settings(disc);
     // A relay that cannot fit the race at all: the host is told, the lobby stays.
     lim.relay_links = 1;
     p.srv.set_limits(lim);
