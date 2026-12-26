@@ -22,7 +22,6 @@ namespace {
 
 constexpr char kMagic[8] = {'G', 'T', '3', 'P', 'K', 'G', '1', 0};
 constexpr size_t kMaxIni = 64u << 10;
-constexpr size_t kMaxGlb = 16u << 20;
 constexpr size_t kMaxPng = 4u << 20;
 constexpr u32 kMaxImageDim = 2048;
 constexpr size_t kMaxVertices = 500000;
@@ -79,6 +78,26 @@ bool safe_package_path(const std::string& path) {
     return true;
 }
 
+size_t ModPackage::serialized_size() const {
+    size_t n = sizeof kMagic + 1 + label.size() + 1;
+    for (const File& f : files) n += 1 + f.path.size() + 4 + f.data.size();
+    return n;
+}
+
+bool ModPackage::add_file(const std::string& path, const std::string& source, std::string* error) {
+    const auto file = gt3r::File::open(source);
+    if (!file) return fail(error, "cannot read " + source);
+    const size_t used = serialized_size() + 1 + path.size() + 4;
+    if (used > kMaxPackageBytes || file->size() > kMaxPackageBytes - used)
+        return fail(error, "package exceeds " + std::to_string(kMaxPackageBytes >> 20) + " MiB");
+    try {
+        files.push_back({path, file->read_at(0, size_t(file->size()))});
+    } catch (const FormatError& e) {
+        return fail(error, e.what());
+    }
+    return true;
+}
+
 std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& vfs, const std::string& label,
                                        std::string* error) {
     const data::ModCar* m = db.mod_car(label);
@@ -105,10 +124,7 @@ std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& v
         if (rel.empty() || !safe_package_path(rel)) return fail(error, host_path + " is outside the mod folder or has an unusual name");
         for (const ModPackage::File& f : p.files)
             if (f.path == rel) return true;
-        std::optional<Bytes> data = read_host_file(host_path);
-        if (!data) return fail(error, "cannot read " + host_path);
-        p.files.push_back({rel, std::move(*data)});
-        return true;
+        return p.add_file(rel, host_path, error);
     };
     // What the definition names, by key, for the messages: a package holds each path once whatever its capitals, so two
     // names that differ only in them cannot both travel.
@@ -146,18 +162,18 @@ std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& v
             }
         }
     }
-    return serialize_mod_package(p);
+    return serialize_mod_package(std::move(p));
 }
 
-Bytes serialize_mod_package(const ModPackage& in) {
+Bytes serialize_mod_package(ModPackage p) {
     // Canonical order (the definition first, then by path) so the same car always hashes the same.
-    ModPackage p = in;
     std::stable_sort(p.files.begin(), p.files.end(), [](const ModPackage::File& a, const ModPackage::File& b) {
         bool ai = a.path.rfind("cars/", 0) == 0 && ext_of(a.path) == "ini", bi = b.path.rfind("cars/", 0) == 0 && ext_of(b.path) == "ini";
         if (ai != bi) return ai;
         return a.path < b.path;
     });
     net::Writer w;
+    w.data.reserve(p.serialized_size());
     w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 8));
     w.str(p.label);
     w.u8_(u8(p.files.size()));
@@ -166,7 +182,7 @@ Bytes serialize_mod_package(const ModPackage& in) {
         w.u32_(u32(f.data.size()));
         w.bytes(f.data);
     }
-    return w.data;
+    return std::move(w.data);
 }
 
 std::optional<ModPackage> parse_mod_package(ByteSpan blob, std::string* error) {
@@ -197,11 +213,9 @@ std::optional<ModPackage> parse_mod_package(ByteSpan blob, std::string* error) {
             if (f.path != "cars/" + p.label + ".ini") return bad("the definition must be cars/" + p.label + ".ini");
             if (size > kMaxIni) return bad("definition too large");
             ++inis;
-        } else if (e == "glb") {
-            if (size > kMaxGlb) return bad(f.path + " is larger than 16 MB");
         } else if (e == "png") {
             if (size > kMaxPng) return bad(f.path + " is larger than 4 MB");
-        } else {
+        } else if (e != "glb") { // the package limit bounds models, check_package_contents checks geometry and textures
             return bad("file type not allowed: " + f.path);
         }
         ByteSpan d = r.bytes(size);

@@ -12,7 +12,7 @@
 //
 // Packages come from other players, so everything is checked before it is written or
 // loaded (validate_mod_package):
-// - structure: magic, at most 11 files, 32 MB total, per-type size caps; plain relative
+// - structure: magic, at most 11 files, kMaxPackageBytes total, per-type size caps; plain relative
 //   paths (letters, digits, '.', '_', '-', at most 3 levels, no "..", no absolute or
 //   hidden names);
 // - only cars/<label>.ini (exactly one), .glb and .png files: a package can only add a
@@ -29,6 +29,7 @@
 // system's media scan) reads only what our encoders wrote.
 
 #include "base/bytes.h"
+#include "net/package_limits.h"
 
 #include <optional>
 #include <string>
@@ -48,11 +49,16 @@ struct ModPackage {
         std::string path; // relative to the mod folder, '/' separated
         Bytes data;
     };
-    std::string label; // the car
+    std::string label; // the car, wheels or course
     std::vector<File> files;
+
+    // The car and wheel formats have the same file headers. Check the remaining
+    // space before reading each model, including its path and the package header.
+    size_t serialized_size() const;
+    bool add_file(const std::string& path, const std::string& source, std::string* error);
 };
 
-constexpr size_t kMaxPackageBytes = 32u << 20;
+constexpr size_t kMaxPackageBytes = net::kMaxPackage;
 constexpr size_t kMaxPackageFiles = 11; // the definition, 4 bodies (one per scene), 3 dealer pictures, 3 tire pictures
 
 // The package of an installed mod car (nullopt with *error when the car is no mod car or a
@@ -60,7 +66,7 @@ constexpr size_t kMaxPackageFiles = 11; // the definition, 4 bodies (one per sce
 std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& vfs, const std::string& label,
                                        std::string* error = nullptr);
 
-Bytes serialize_mod_package(const ModPackage& p);
+Bytes serialize_mod_package(ModPackage p);
 // Structure only (magic, counts, sizes, paths, file types).
 std::optional<ModPackage> parse_mod_package(ByteSpan blob, std::string* error = nullptr);
 // Everything (see above), against this machine's database.
