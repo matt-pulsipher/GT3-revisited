@@ -2238,14 +2238,15 @@ TEST(race_quick_race_tires) {
 // + 13: Simulation on 22); on a dirt course every car as the course fits it whatever was chosen (its dirt set; the arcade
 // GT-One has none and keeps its own).
 TEST(race_quick_race_tires_field_disc) {
-    Disc* disc = test_disc();
+    Disc* disc = test::any_region_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     Vfs vfs(&disc->volume());
     data::CarDatabase db;
     CHECK(db.load(vfs));
     const std::shared_ptr<const sim::exact::ProgramData> data = exact_program_data(vfs);
     CHECK(data != nullptr);
-    if (!data || !db.event("ANST0001")) return;
+    if (!data) return;
+    if (!db.event("ANST0001")) SKIP("needs GT3 Single Race");
     namespace ex = sim::exact;
     const std::string car = "r34_gtr_v_99", arcade = "arm_gt_one_race_99";
     const std::optional<ex::Equipment> base = exact_equipment(db, {car}), arc = exact_equipment(db, {arcade});

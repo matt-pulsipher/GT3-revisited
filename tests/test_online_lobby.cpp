@@ -446,8 +446,22 @@ TEST(quick_race_tire_choices) {
     grid.action(OpponentGrid::kLineup + 3, 10, false);
     CHECK(grid.race_tires(0) == 9 && grid.race_tires(1) == -1 && grid.race_tires(OpponentGrid::kPlayer) == -1);
     CHECK(!grid.all_tires());
-    // Tires for all: Arcade's drift set where a car has it (car a: the player, opponent 0); car b keeps its own.
-    grid.set_all_tires(11);
+    // A shoulder button on Mixed must not reset the grid. Skip unavailable kinds, and keep cycling
+    // past Simulation even though car b lacks it. The player can also be the one without that set.
+    grid.step_all_tires(10);
+    CHECK(grid.race_tires(0) == 9 && !grid.all_tires());
+    grid.step_all_tires(1);
+    CHECK(grid.all_tires() == 0);
+    grid.step_all_tires(1);
+    CHECK(grid.all_tires() == 9 && grid.race_tires(1) == -1);
+    grid.set_player(1, 0);
+    CHECK(grid.all_tires() == 9);
+    grid.step_all_tires(1);
+    CHECK(grid.all_tires() == 10 && grid.race_tires(OpponentGrid::kPlayer) == -1);
+    grid.set_player(0, 0);
+    grid.set_all_tires(10);
+    grid.step_all_tires(10);
+    CHECK(grid.all_tires() == 11);
     CHECK(grid.race_tires(OpponentGrid::kPlayer) == 11 && grid.race_tires(0) == 11 && grid.race_tires(1) == -1);
     // A dirt course: every car on the course's tires, nothing to choose; the choices come back on tarmac.
     grid.set_dirt(true);

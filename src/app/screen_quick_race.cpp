@@ -267,7 +267,7 @@ private:
     static constexpr float kSetupX = 12, kSetupR = 318, kSetupY = 234, kSetupH = 18; // the setup rows (under the car)
     static constexpr float kSetupBottom = Ui::kHeight - 17;                         // (above the footer)
     // The custom race: the course, its rows and the car at the left, the lineup at the right, the buttons along the bottom.
-    static constexpr float kLeftX = 8, kLeftW = 232, kLeftY = 108, kLeftH = 22, kGridX = 248, kGridR = 632, kGridY = 26;
+    static constexpr float kLeftX = 8, kLeftW = 232, kLeftY = 108, kLeftH = 22, kGridX = 248, kGridR = 632, kGridY = 26 + kLeftH;
     static constexpr float kButtonY = 316, kButtonH = 24;
     static constexpr float kGridBottom = kButtonY - 4; // the lineup's rows scroll between kGridY and here
     static constexpr int kSetupCar = -1, kCustomCar = -2; // what the car page chooses, or an opponent's (0 ..)
@@ -1126,8 +1126,8 @@ private:
                 } else {
                     value = tire_choice::kind_name(tire_choice::kind(t));
                     if (tire_choice::has_sets(tire_choice::kind(t))) { // the set's box beside the kind's
-                        const UiRect sets{arrows.x + arrows.w / 2 + 3, arrows.y, arrows.w / 2 - 3, arrows.h};
-                        arrows.w = arrows.w / 2 - 3;
+                        const UiRect sets{arrows.x + 100, arrows.y, arrows.w - 100, arrows.h};
+                        arrows.w = 94;
                         value_arrows(ui, sets, tire_choice::set_name(t), colors::kText, hits_, kHitLeft2, kHitRight2, int(i), pointer_);
                     }
                 }
@@ -1439,10 +1439,12 @@ private:
     std::vector<CustomRow> custom_rows() const {
         std::vector<CustomRow> rows;
         float y = kLeftY;
-        for (CRow k : {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order, CRow::Tires}) {
+        for (CRow k : {CRow::Course, CRow::Laps, CRow::Gearbox, CRow::CatchUp, CRow::Order}) {
             rows.push_back({k, -1, {kLeftX, y, kLeftW, kLeftH}});
             y += kLeftH;
         }
+        // Keep both selectors above the scrollable lineup. The left column clips compound names.
+        rows.push_back({CRow::Tires, -1, {kGridX, kGridY - kLeftH, kGridR - kGridX, kLeftH}});
         y = kGridY - grid_scroll_;
         for (int r = 0; r < grid_.rows(); ++r) {
             rows.push_back({CRow::Grid, r, {kGridX, y, kGridR - kGridX, grid_.row_h(r)}});
@@ -1536,9 +1538,7 @@ private:
                 picker_sound(app, "disable");
                 return;
             }
-            const int t = grid_.all_tires().value_or(-1), every = std::abs(h) > 1 ? tire_choice::step_set(t, h, tire_choice::every())
-                                                                                   : tire_choice::step_kind(t, h, tire_choice::every());
-            grid_.set_all_tires(every);
+            grid_.step_all_tires(h);
             break;
         }
         case CRow::Grid:
@@ -1579,7 +1579,7 @@ private:
             return custom_.fastest_first ? "Opponents start by weight per " + power_unit() + ", the best on pole, as in GT Mode"
                                          : "Opponents start in the lineup's order";
         if (row.kind == CRow::Tires)
-            return dirt_course(custom_.course) ? tires_hint(2) : "Every car's tires at once (a car without that set: its own)";
+            return dirt_course(custom_.course) ? tires_hint(2) : "{Left/Right}: all cars   {L1}/{R1}: set   Unavailable sets use Default";
         if (row.kind != CRow::Grid) return "{Up/Down}: choose   {Left/Right}: change";
         if (grid_.tire_row(row.grid)) return tires_hint(course_surface(custom_.course));
         if (row.grid == OpponentGrid::kSkillRow) return "Sets every opponent's skill at once";
@@ -1637,13 +1637,13 @@ private:
             default: label = "Catch-up", value = custom_.catch_up ? "On" : "Off"; break;
             }
             if (!label.empty()) ui.text(b.x + 6, b.y + (b.h - 2 - Ui::kChar) / 2, label, disabled ? colors::kDim : f ? colors::kAccent : colors::kText);
-            const float vx = label.empty() ? b.x + 2 : b.x + 78;
+            const float vx = r.kind == CRow::Tires ? b.x + 128 : label.empty() ? b.x + 2 : b.x + 78;
             UiRect box{vx, b.y + 1, b.right() - vx - 2, b.h - 4};
             if (disabled) {
                 ui.text(vx + 30, b.y + (b.h - 2 - Ui::kChar) / 2, value, colors::kDim);
                 continue;
             }
-            if (r.kind == CRow::Tires && grid_.all_tires() && tire_choice::has_sets(tire_choice::kind(all))) {
+            if (r.kind == CRow::Tires && tire_choice::has_sets(tire_choice::kind(all))) {
                 const UiRect sets{box.x + box.w / 2 + 2, box.y, box.w / 2 - 2, box.h};
                 box.w = box.w / 2 - 2;
                 value_arrows(ui, sets, tire_choice::set_name(all), colors::kText, hits_, kHitLeft2, kHitRight2, int(i), pointer_);
@@ -1658,7 +1658,7 @@ private:
         const int who = at.kind == CRow::Grid ? grid_.who(at.grid) : OpponentGrid::kNobody;
         const bool opponent = who >= 0 && who < OpponentGrid::kPlayer;
         const PickerCar& shown = cars_[size_t(opponent ? grid_.car(who).car : custom_.car)];
-        const SDL_FRect stage{kLeftX, kLeftY + 6 * kLeftH + 2, kLeftW, kGridBottom - (kLeftY + 6 * kLeftH + 2)};
+        const SDL_FRect stage{kLeftX, kLeftY + 5 * kLeftH + 2, kLeftW, kGridBottom - (kLeftY + 5 * kLeftH + 2)};
         ui.fill_round(stage.x, stage.y, stage.w, stage.h, 6, colors::kPanel);
         turntable_.draw(app, stage, db_, shown, opponent ? grid_.car(who).paint : custom_.paint, art_);
         ui.text(stage.x + 8, stage.y + 6, Ui::clip(shown.name, stage.w - 16), colors::kText);

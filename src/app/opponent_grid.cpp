@@ -69,12 +69,6 @@ int step_set(int stage, int dir, const std::vector<int>& choices) {
     return sets[size_t((at + (dir < 0 ? -1 : 1) + n) % n)];
 }
 
-std::vector<int> every() {
-    std::vector<int> out;
-    for (int s = 0; s < 12; ++s) out.push_back(s);
-    return out;
-}
-
 } // namespace tire_choice
 
 const char* OpponentGrid::skill_name(int skill, bool concept_levels) {
@@ -203,11 +197,32 @@ void OpponentGrid::set_all_tires(int stage) {
     for (int k = 0; k < shown(); ++k) cars_[size_t(k)].tires = tire_choice::valid(stage, tire_choices(cars_[size_t(k)].label));
 }
 
+void OpponentGrid::step_all_tires(int h) {
+    if (!h || dirt_ || !tire_stages_) return;
+    std::vector<int> choices = tire_choices(label_of(kPlayer));
+    for (int k = 0; k < shown(); ++k) {
+        const auto car = tire_choices(label_of(k));
+        choices.insert(choices.end(), car.begin(), car.end());
+    }
+    std::sort(choices.begin(), choices.end());
+    choices.erase(std::unique(choices.begin(), choices.end()), choices.end());
+    const int t = all_tires().value_or(-1);
+    if (std::abs(h) > 1 && !tire_choice::has_sets(tire_choice::kind(t))) return;
+    set_all_tires(std::abs(h) > 1 ? tire_choice::step_set(t, h, choices) : tire_choice::step_kind(t, h, choices));
+}
+
 std::optional<int> OpponentGrid::all_tires() const {
-    const int first = race_tires(kPlayer);
+    // A fallback to Default must not reset the selector to Mixed on every step.
+    int stage = race_tires(kPlayer);
+    for (int k = 0; stage < 0 && k < shown(); ++k) stage = race_tires(k);
+    if (stage < 0) return -1;
+    const auto matches = [&](int who) {
+        return race_tires(who) == tire_choice::valid(stage, tire_choices(label_of(who)));
+    };
+    if (!matches(kPlayer)) return std::nullopt;
     for (int k = 0; k < shown(); ++k)
-        if (race_tires(k) != first) return std::nullopt;
-    return first;
+        if (!matches(k)) return std::nullopt;
+    return stage;
 }
 
 int OpponentGrid::who(int row) const {

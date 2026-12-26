@@ -45,8 +45,6 @@ int valid(int stage, const std::vector<int>& choices); // `stage` when it is one
 // The next kind (`dir` -1 / +1) the choices have, on its first set; the next set of the choice's kind.
 int step_kind(int stage, int dir, const std::vector<int>& choices);
 int step_set(int stage, int dir, const std::vector<int>& choices);
-// Every stage there is to choose (0 .. 11): what "Tires for all" steps through.
-std::vector<int> every();
 } // namespace tire_choice
 
 class OpponentGrid {
@@ -124,9 +122,10 @@ public:
     int race_tires(int who) const; // who: an opponent or kPlayer
     void set_player_tires(int stage) { player_tires_ = stage; }
     int player_tires() const { return player_tires_; }
-    // Every car's (the player's too) to `stage` where it has that choice, else its own tires; the choice they all race on
-    // (nullopt: they differ).
+    // All tires cycles the sets available to at least one car. Cars without the selected set use Default.
+    // A different choice on a car that could take the set makes the row read Mixed (nullopt).
     void set_all_tires(int stage);
+    void step_all_tires(int h);
     std::optional<int> all_tires() const;
     // The order the lineup shows the opponents in, pole first (opponent indices, one per shown opponent: the race's grid when
     // it orders them itself); empty or not one per shown opponent: as chosen. The player's place is kept.
