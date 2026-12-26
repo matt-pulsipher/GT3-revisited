@@ -1175,6 +1175,8 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     if (photo_save_ && photo_ && view_->accumulated() >= race::kPhotoSamples) save_photo(app); // (the mean just drawn)
     remove_wet_road(wet_items); // (the wet road's frame items belong to this view only)
     hitch::draw_ms = double(SDL_GetTicksNS() - h_c1) / 1e6;
+    hitch::work.setup_ms += hitch::env_ms + hitch::collect_ms;
+    hitch::work.draw_ms += hitch::draw_ms;
     hitch::meshes = view_->stats().meshes_drawn;
     if (ss && photo_add && !ss_more(hitch::env_ms + hitch::collect_ms + hitch::draw_ms)) break; // (its count drawn)
     if (export_) export_drawn(app); // (its frame's end: read back and written)

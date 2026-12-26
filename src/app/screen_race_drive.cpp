@@ -729,6 +729,7 @@ void RaceScreen::update_drive(App& app, double dt) {
         if (keyframes_.should_capture(replay_frame()) && scrub_possible() && !export_ && !benchmark_) capture_replay_keyframe();
     }
     hitch::ticks = n, hitch::ticks_ms = double(SDL_GetTicksNS() - h_t0) / 1e6;
+    hitch::work.steps_ms += hitch::ticks_ms;
     if (preset_.section && !replaying_) {
         app.device_test_race({section_place_, n, hitch::ticks_ms});
     }
@@ -820,9 +821,11 @@ void RaceScreen::update_drive(App& app, double dt) {
         camera2_.set_lap(field_->second_laps().laps);
         bind_camera_car(camera2_, camera2_car_, car2_visual_ ? car2_visual_.get() : car_visual_.get());
         camera2_.update(render_state2_, field_->second_setup(), pad2, dt);
+        const Uint64 rumble_start = SDL_GetTicksNS();
         app.input().set_rumble(1, rumble2_on_ && !replaying_ && !focus_quiet_
                                       ? rumble2_.rumble(app.input().gt3_rumble(1), app.input().dualsense(1))
                                       : PadRumble{});
+        hitch::work.feedback_ms += double(SDL_GetTicksNS() - rumble_start) / 1e6;
     }
     // GT3's pre-race shot (presentation §B3): every live view with a standing-start hold plays
     // start.cam until one second before the signal (C >= 60 frames, t = 1 - (C - 60) / 600).
@@ -840,12 +843,17 @@ void RaceScreen::update_drive(App& app, double dt) {
 
     // (A car the computer drives sends nothing, physics §1.2; nor an online race while its window is away, focus_quiet_.)
     bool feel = rumble_on_ && !replaying_ && !demo_ && !race_preview_ && !focus_quiet_;
+    const Uint64 rumble_start = SDL_GetTicksNS();
     app.input().set_rumble(0, feel ? rumble_.rumble(app.input().gt3_rumble(0), app.input().dualsense(0)) : PadRumble{});
+    const Uint64 sound_start = SDL_GetTicksNS();
+    hitch::work.feedback_ms += double(sound_start - rumble_start) / 1e6;
     if (!scrub_muted_) {
         update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
         update_course_ambience(app);
         update_weather_sound(app);
     }
+    const Uint64 force_start = SDL_GetTicksNS();
+    hitch::work.sound_ms += double(force_start - sound_start) / 1e6;
     // Controller force feedback (triggers, wheels) while someone is driving.
     if (!replaying_ && !demo_ && !race_preview_ && !focus_quiet_) {
         if (!finished_ && (rumble_on_ || wheel_force_on_))
@@ -861,6 +869,7 @@ void RaceScreen::update_drive(App& app, double dt) {
                 app.input().set_force_feedback(1, f);
             }
     }
+    hitch::work.feedback_ms += double(SDL_GetTicksNS() - force_start) / 1e6;
     ffb_wall_ = ffb_car_ = ffb_wall2_ = ffb_car2_ = 0;
 }
 
