@@ -381,7 +381,8 @@ public:
 
     // After each presented frame: SDL has recycled the finished GPU work (see PendingGpuWork). With time_frames on, a
     // fence follows the frame's work.
-    void frame_presented();
+    // A sparse timing run skips the fence on frames outside its sample.
+    void frame_presented(bool measure = true);
     // The frames presented so far: the last one's serial.
     u64 frame_serial() const { return frame_serial_; }
 
