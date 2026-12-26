@@ -416,7 +416,7 @@ void ai_decide(Car& c, const AiInputs& in, AiPlan& plan) {
             thr = d.throttle;
             d.arc_ticks = u16(d.arc_ticks + 1);
         } else { // the arc modes 1 / 2: the corner bonus after its delay (not on the pit surface)
-            if (!(c.x535 & 0x10) && !(s32(d.arc_ticks) < d.bonus_ticks)) aim = aim + (in.field == AiField::Company ? d.corner_bonus * kQuarter : d.corner_bonus);
+            if (!(c.x535 & 0x10) && !(s32(d.arc_ticks) < d.bonus_ticks)) aim = aim + (in.field == AiField::Off ? d.corner_bonus : d.corner_bonus * kQuarter);
             plan.speed_control(c, aim, kMinusHalf);
             thr = d.throttle;
             if (d.status == 0) d.status = !(thr == kOne) ? 5 : mode == 1 ? 4 : 3;

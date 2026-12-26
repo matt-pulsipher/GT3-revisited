@@ -221,7 +221,7 @@ struct AiPlan {
 // Ours, for the computer's drivers of a field bigger than GT3's six cars (RaceSetup::field_traffic). Two of GT3's habits only
 // show in a crowd or with wide cars: a driver adds 20 km/h to every corner's speed from its start, so a touch from a neighbour
 // sends it off the road; and its aim, up to 40 m ahead, cuts tight corners by 2 to 3 m, into the inside wall where the line
-// runs close to it. In such a field a driver with another car near takes a quarter of the 20 km/h, and one inside its line
+// runs close to it. In such a field a driver takes a quarter of the 20 km/h, and one inside its line
 // in a corner aims to the outside by what it is past 1 m (AiPlan::inside).
 enum class AiField : u8 { Off, Alone, Company };
 // Ours too: what a driver leaves the cars around it. GT3's drivers lift only for a car they will reach
