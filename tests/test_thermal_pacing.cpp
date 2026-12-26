@@ -6,18 +6,19 @@
 #include "render/video_settings.h"
 
 using namespace gt3r;
+using enum gt3r::render::FrameRateTarget;
 
 TEST(thermal_control_is_separate_from_limit_60fps) {
     IniDocument config;
     CHECK(thermal_control_setting(config));
-    CHECK(render::limit_60fps_setting(config, true));
+    CHECK(render::frame_rate_target_setting(config, true) == Fps60);
     config.set("video", "thermal", "off");
     CHECK(!thermal_control_setting(IniDocument::parse(config.serialize())));
-    CHECK(render::limit_60fps_setting(config, true));
+    CHECK(render::frame_rate_target_setting(config, true) == Fps60);
     config.set("video", "limit_60fps", "off");
     config.set("video", "thermal", "auto");
     CHECK(thermal_control_setting(IniDocument::parse(config.serialize())));
-    CHECK(!render::limit_60fps_setting(config, true));
+    CHECK(render::frame_rate_target_setting(config, true) == Unlimited);
 }
 
 TEST(thermal_control_skips_measurements_even_when_visible) {
@@ -34,27 +35,28 @@ TEST(thermal_control_skips_measurements_even_when_visible) {
 TEST(thermal_control_respects_the_selected_refresh) {
     render::ThermalGovernor g;
     const std::vector<float> rates{120, 90, 60};
-    g.reset(thermal_steps(rates, 60, true));
+    g.reset(thermal_steps(rates, 60, Fps60));
     CHECK(g.ladder().size() == 1);
     g.thermal(0, 0.97f, 3);
     CHECK(g.current().fps == 60);
     CHECK(!thermal_pacing(g, 60, 60, true, true).preferred_hz);
-    // Android has stayed at 120 Hz despite Limit to 60 fps. Keep the usual every-other-refresh limit.
-    g.reset(thermal_steps(rates, 120, true));
+    // Android has stayed at 120 Hz despite the 60 Hz request. Keep the usual every-other-refresh limit.
+    g.reset(thermal_steps(rates, 120, Fps60));
     CHECK(g.current().fps == 60 && thermal_pacing(g, 120, 120, true, true).limit == 60);
     CHECK(!thermal_pacing(g, 120, 120, true, true).preferred_hz);
     g.thermal(0, 0.97f, 3);
     CHECK(g.current().fps == 45);
     const auto hot = thermal_pacing(g, 120, 120, true, true);
     CHECK(!hot.preferred_hz && hot.limit == 40); // leave the 60 Hz request in place even when hot
-    CHECK(thermal_steps({}, 144, true).front().fps == 72);
-    CHECK(thermal_steps({}, 0, false).front().fps == 60);
-    CHECK(thermal_steps({60}, 120, false).front().fps == 120);
+    CHECK(thermal_steps({}, 144, Fps60).front().fps == 60);
+    CHECK(thermal_steps(rates, 120, Fps30).front().fps == 30);
+    CHECK(thermal_steps({}, 0, Unlimited).front().fps == 60);
+    CHECK(thermal_steps({60}, 120, Unlimited).front().fps == 120);
 }
 
 TEST(thermal_control_paces_the_actual_mode_and_restores_the_player_request) {
     render::ThermalGovernor g;
-    g.reset(thermal_steps({120, 90, 60}, 120, false));
+    g.reset(thermal_steps({120, 90, 60}, 120, Unlimited));
     CHECK(!thermal_pacing(g, 120, 120, false, true).preferred_hz);
     g.thermal(0, 0.83f, 2);
     const auto pending = thermal_pacing(g, 120, 120, false, true);
@@ -74,7 +76,7 @@ TEST(thermal_control_paces_the_actual_mode_and_restores_the_player_request) {
 
 TEST(thermal_control_does_not_request_fastest_on_a_second_step_down) {
     render::ThermalGovernor g;
-    g.reset(thermal_steps({120, 90, 60}, 120, false));
+    g.reset(thermal_steps({120, 90, 60}, 120, Unlimited));
     g.thermal(0, 0.83f, 2);
     CHECK(thermal_pacing(g, 120, 120, false, true).preferred_hz == 90);
     g.thermal(20, 0.83f, 2);
@@ -86,7 +88,7 @@ TEST(thermal_control_does_not_request_fastest_on_a_second_step_down) {
 
 TEST(thermal_control_ignores_film_replays_and_video_export) {
     render::ThermalGovernor g;
-    g.reset(thermal_steps({120, 90, 60}, 120, false));
+    g.reset(thermal_steps({120, 90, 60}, 120, Unlimited));
     double now = 0;
     auto frame = [&](double cap, bool exporting) {
         now += 1.0 / 30;

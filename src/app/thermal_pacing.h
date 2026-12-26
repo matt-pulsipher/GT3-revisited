@@ -5,6 +5,7 @@
 
 #include "base/config.h"
 #include "platform/windowless.h"
+#include "render/frame_rate.h"
 #include "render/thermal_governor.h"
 
 #include <algorithm>
@@ -24,16 +25,16 @@ inline bool thermal_control_allowed(const std::vector<std::string>& args, const 
     return !device_test && !platform::scripted_run(args, {}) && !platform::windowless_run(args, env);
 }
 
-// Limit to 60 fps draws every Nth refresh, including on a display without a 60 Hz mode.
-inline int frame_interval(double hz, bool limit_60) {
-    return limit_60 && hz > 0 ? std::max(1, int(std::floor(hz / 60.0 + 0.25))) : 1;
-}
-
-inline std::vector<render::ThermalStep> thermal_steps(std::vector<float> rates, float hz, bool limit_60) {
-    if (!(hz > 1)) return render::thermal_ladder({}, 60);
+inline std::vector<render::ThermalStep> thermal_steps(std::vector<float> rates, float hz, render::FrameRateTarget target) {
+    if (!(hz > 1)) hz = 60;
     std::erase_if(rates, [hz](float r) { return r > hz + 0.5f; });
     rates.push_back(hz); // the active mode can be absent from the list
-    return render::thermal_ladder(std::move(rates), hz / frame_interval(hz, limit_60));
+    const float cap = float(render::frame_limit_hz(target, hz));
+    const float top = cap > 0 ? std::min(hz, cap) : hz;
+    auto steps = render::thermal_ladder(std::move(rates), top);
+    // A fixed target can fall between whole-refresh divisors (60 on 144 Hz).
+    if (steps.front().fps < top - 0.5f) steps.insert(steps.begin(), {top, hz});
+    return steps;
 }
 
 // Film replays fill a fixed frame slot with several renders. Video export builds frames without pacing.

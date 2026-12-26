@@ -73,7 +73,7 @@ them, then the state.
 | `screen_race.cpp` | Core: constructors (menu / online / `--screen race`), `update` / `render` dispatch, `init` / `begin` and the loading picture (`render_loading`), the menu request handler, `make_*_race_screen`, the screen registration |
 | `screen_race_launch.cpp` | GT3R_RACE parsing (`read_preset`), menu requests → course / car / event / options (`resolve_launch`), online launches (`resolve_online`) |
 | `screen_race_setup.cpp` | Loading and (re)starting a run: `start`, `build_vehicle` (the run's `RaceField` on the exact core; a race that cannot be set up becomes the error page), `restart` / `reset_run_state`, warp, TV cameras, LOAD GHOST |
-| `screen_race_drive.cpp` | The race loop: `update_drive` (one frame) and `tick` (one race step), the race's AI taking the player's car (autopilot) and scripted inputs, finish detection, gear hint, dirt, pylons, tyre smoke, force feedback |
+| `screen_race_drive.cpp` | The race loop: `update_drive` (one update) and `tick` (one race step), the race's AI taking the player's car (autopilot) and scripted inputs, finish detection, gear hint, dirt, pylons, tyre smoke, force feedback |
 | `screen_race_render.cpp` | `render_drive`: 3D views (1P, 2P split, 4:3 frame), draw items, reflections, mirrors, sun / lamps, `hud_data`, the results / licence / time-trial overlays |
 | `screen_race_audio.cpp` | Music cues, the song controls (`song_controls`, `skip_song`), course ambience listeners, extra car sound inputs, `silence` |
 | `screen_race_select.cpp` | The standalone selection page: course / car picker and saved-replay list |
@@ -94,9 +94,13 @@ them, then the state.
 
 ## Loop
 
+At the 30 fps target the app still requests 60 updates per second. Each update samples
+controls before the race steps. The render pass runs when the next picture is due.
+If an update arrives late, the ticks it catches up share that update's sample.
+
 ```
 update(dt):
-  FixedStep::advance(dt)          -> n ticks of 1/60 s (sim::kDefaultTickHz), at most 8 per frame
+  FixedStep::advance(dt)          -> n ticks of 1/60 s (sim::kDefaultTickHz), at most 8 per update
                                      (online: FixedStep::follow, by the clock since the synchronised start)
   per tick: prev = state; inputs = ControlMapper(pad) (the race reads the pad itself)
             field.step(inputs, 1/60)     (race::ExactField: one step of GT3's race on the exact core)

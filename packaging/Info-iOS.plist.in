@@ -42,7 +42,7 @@
 	<key>UIStatusBarHidden</key>
 	<true/>
 	<!-- Every refresh of 120 Hz (ProMotion) displays, as on other platforms (Settings → Display →
-	     Limit to 60 fps halves it) -->
+	     Frame rate target can lower it) -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>GCSupportsControllerUserInteraction</key>

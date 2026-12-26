@@ -8,6 +8,7 @@
 #include "base/config.h"
 #include "render/car_reflections.h"
 #include "render/detail_budget.h"
+#include "render/frame_rate.h"
 
 #include <string>
 
@@ -19,7 +20,7 @@ namespace gt3r::render {
 struct VideoSettings {
     bool fullscreen = false;
     bool vsync = true;
-    bool limit_60fps = false;
+    FrameRateTarget frame_rate_target = FrameRateTarget::Unlimited;
     int msaa = 0;
     int anisotropy = 4;
     bool texture_compression = false;
@@ -52,8 +53,8 @@ struct VideoSettings {
 
 VideoSettings video_settings_snapshot(const IniDocument& config, bool mobile);
 
-// [video] limit_60fps: on by default on Android phones and tablets (the game runs at 60 Hz); off elsewhere.
-bool limit_60fps_setting(const IniDocument& config, bool mobile);
+// [video] frame_rate_target: 60 on Android phones and tablets, unlimited elsewhere. Reads the earlier limit_60fps too.
+FrameRateTarget frame_rate_target_setting(const IniDocument& config, bool mobile);
 
 // [video] msaa as the game reads it: 1 | 2 | 4 | 8; auto, or missing: platform::default_msaa (App::msaa has the benchmark's).
 int msaa_setting(const IniDocument& config, bool mobile);
@@ -82,7 +83,7 @@ bool texture_compression_setting(const IniDocument& config);
 // [video] generate_mod_lods = on | off (default off): auto-generate LOD 1/2 for single-LOD high-poly .glb mod cars.
 bool generate_mod_lods_setting(const IniDocument& config);
 
-// The snapshot in config.ini's words ("fullscreen off, vsync on, limit_60fps off, msaa 4, ...").
+// The snapshot in config.ini's words ("fullscreen off, vsync on, frame_rate_target unlimited, msaa 4, ...").
 std::string describe_video_settings(const VideoSettings& settings);
 inline std::string describe_video_settings(const IniDocument& config, bool mobile) {
     return describe_video_settings(video_settings_snapshot(config, mobile));

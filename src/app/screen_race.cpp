@@ -165,9 +165,10 @@ void RaceScreen::video_settings_changed(App& app) {
 }
 
 void RaceScreen::update(App& app, double dt) {
-    // (the scenery's fades, collect_items; a video exporting: its frame's replay time once, below, not the
-    // time the renders take)
-    frame_dt_ = export_ ? 0.0 : dt, ++frame_serial_;
+    // Fades and motion vectors need the time between drawings, including input-only
+    // updates. Video export supplies its own replay time below.
+    if (export_) frame_dt_ = 0;
+    else frame_dt_ += dt;
     if (benchmark_ && stage_ == Stage::Drive && replaying_) {
         step_.reset();
         dt = frame_dt_ = export_tick_dt();
@@ -350,9 +351,11 @@ void RaceScreen::render(App& app, Ui& ui) {
         ui.footer(ui.touch() ? "Tap to return" : "Press any button to return");
         return;
     }
+    ++frame_serial_;
     if (stage_ == Stage::Drive) render_drive(app, ui);
     else if ((from_menu_ || online_) && error_.empty()) render_loading(app, ui);
     else render_select(app, ui);
+    frame_dt_ = 0;
 }
 
 // The loading screen (menus §6): the game keeps drawing the transition it left the menu with

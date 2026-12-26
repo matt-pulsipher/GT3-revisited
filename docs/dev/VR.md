@@ -285,7 +285,7 @@ controllers and a system device as Android gamepads (vendor 0x2833), which the
 input manager ignores in VR builds.
 
 **Frame pacing.** `xrWaitFrame` paces the loop; the step is the difference of
-predicted display times. Nothing else may hold the loop: `[video] limit_60fps` sets
+predicted display times. Nothing else may hold the loop: `[video] frame_rate_target` sets
 SDL's main loop rate, which held a 72 Hz headset to 60 frames a second (every sixth
 frame missed, a judder over Quest Link), so `App::apply_frame_limit` does nothing in VR
 and Settings shows VSync and the limit as the headset's. The runtime starts at CPU / GPU level 2: the session asks

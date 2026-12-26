@@ -52,7 +52,7 @@ json::Value video_json(const render::VideoSettings& v) {
     json::Value o = json::Value::empty_object();
     o.set("fullscreen", boolean(v.fullscreen));
     o.set("vsync", boolean(v.vsync));
-    o.set("limit_60fps", boolean(v.limit_60fps));
+    o.set("frame_rate_target", str(render::frame_rate_word(v.frame_rate_target)));
     o.set("msaa", num(double(v.msaa)));
     o.set("anisotropy", num(double(v.anisotropy)));
     o.set("texture_compression", boolean(v.texture_compression));
