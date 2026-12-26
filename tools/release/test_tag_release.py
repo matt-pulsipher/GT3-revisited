@@ -26,21 +26,45 @@ class GateTests(unittest.TestCase):
         jobs = [dict(name=n, conclusion="success") for n in gate.CHECKS]
         self.assertEqual(gate.CHECKS, {"android", "desktop (windows-2022)", "desktop (ubuntu-24.04)",
                                        "desktop (macos-15)"})
-        self.assertEqual(gate.check_jobs("repo", jobs), [])
+        self.assertEqual(gate.check_jobs("repo", jobs), "passed")
         for state in (None, "failure", "cancelled", "skipped", "success"):
-            self.assertEqual(gate.check_jobs("repo", jobs + [dict(name="ios", conclusion=state)]), [])
+            self.assertEqual(gate.check_jobs("repo", jobs + [dict(name="ios", conclusion=state)]), "passed")
 
     @patch.object(gate, "api", return_value=SHORTAGE)
     def test_checks(self, api):
         jobs = [dict(name=n, conclusion="success") for n in gate.CHECKS - {gate.MAC_CHECK}]
-        self.assertIsNone(gate.check_jobs("repo", jobs))
+        self.assertEqual(gate.check_jobs("repo", jobs), "blocked")
         jobs.append(unassigned(gate.MAC_CHECK))
-        self.assertEqual(gate.check_jobs("repo", jobs), [gate.MAC_CHECK])
-        self.assertEqual(gate.check_jobs("repo", jobs + [dict(name="ios", conclusion=None)]), [gate.MAC_CHECK])
+        self.assertEqual(gate.check_jobs("repo", jobs), "mac-capacity")
+        self.assertEqual(gate.check_jobs("repo", jobs + [dict(name="ios", conclusion=None)]), "mac-capacity")
         jobs[-1]["conclusion"] = "success"
-        self.assertEqual(gate.check_jobs("repo", jobs), [])
+        self.assertEqual(gate.check_jobs("repo", jobs), "passed")
         jobs[0] = unassigned("android")
-        self.assertIsNone(gate.check_jobs("repo", jobs))
+        self.assertEqual(gate.check_jobs("repo", jobs), "blocked")
+
+    @patch.object(gate, "api")
+    def test_pending_mac_needs_its_own_successful_tag_package(self, api):
+        checks = [dict(name=n, conclusion="success") for n in gate.CHECKS - {gate.MAC_CHECK}]
+        mac = unassigned(gate.MAC_CHECK) | dict(status="queued", conclusion=None)
+        package = dict(name=gate.MAC_PACKAGE, conclusion="success")
+        self.assertEqual(gate.check_jobs("repo", checks + [mac]), "blocked")
+        api.assert_not_called()
+        invalid = [[], [package, package], [dict(name="other", conclusion="success")]]
+        invalid.extend([package | dict(conclusion=c)] for c in (None, "skipped", "cancelled", "failure"))
+        for packages in invalid:
+            api.return_value = {"jobs": packages}
+            self.assertEqual(gate.check_jobs("repo", checks + [mac], "42"), "blocked")
+        api.return_value = {"jobs": [package]}
+        for status in ("queued", "in_progress"):
+            jobs = checks + [mac | dict(status=status)]
+            self.assertEqual(gate.check_jobs("repo", jobs, "42"), "mac-pending")
+            api.assert_called_with("repo", "actions/runs/42/jobs?per_page=100")
+        for name in gate.CHECKS:
+            for result in ("failure", "cancelled", "skipped"):
+                jobs = [j | dict(conclusion=result, runner_id=1) if j["name"] == name else j
+                        for j in checks + [mac]]
+                self.assertEqual(gate.check_jobs("repo", jobs, "42"), "blocked")
+        self.assertEqual(gate.check_jobs("repo", checks, "42"), "blocked")
 
     @patch.object(gate, "api", return_value=SHORTAGE)
     def test_no_exemption_for_other_cancellations_or_failures(self, api):

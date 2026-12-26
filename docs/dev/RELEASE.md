@@ -20,8 +20,10 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
    heading `# GT3 Revisited x.y.z` (newest first); the draft release takes that section
    (`tools/release/release-notes.sh vx.y.z` prints it).
 5. **Commit and tag** the version on `master` (`git tag vx.y.z`), push the commit and the tag. The
-   tag's `checked` job waits for desktop and Android checks on the same commit. The unsigned
-   iOS build is advisory and can finish after publication. If a required check fails or is cancelled,
+   tag's `checked` job requires Linux, Windows and Android on the same commit. The unsigned
+   iOS build is advisory. Once the tag's Mac package job succeeds, a queued or running macOS
+   test can finish separately. Before publishing, confirm local Mac tests passed on the tagged
+   revision and check for any late failures. If a required check fails or is cancelled,
    re-run the failed jobs of the run named by `checked`
    (`gh run rerun <id> --failed`), then re-run `checked`. The only exception is
    [a confirmed Mac runner shortage](#mac-runner-shortages).
@@ -60,7 +62,8 @@ writes `SHA256SUMS`. To verify an individual package against its tag, run
 
 On a version tag, `checked` can defer the macOS check, and `release` can draft without
 `gt3r-macos-arm64.zip`, only for jobs GitHub explicitly reports it could not assign because of
-macOS capacity. Each deferred job must have no runner and no steps. Queued jobs still wait.
+macOS capacity. Each deferred job must have no runner and no steps. A queued package still waits.
+The pending test rule above requires a successful Mac package and does not defer the ZIP.
 Ordinary cancellations, build or test failures and missing files from successful jobs block
 the release. Nightlies still require every package job.
 

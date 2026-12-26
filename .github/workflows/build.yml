@@ -41,9 +41,9 @@ concurrency:
 # restores master's newest, so a pull request recompiles only what it changed. The release packages and the nightly
 # build from scratch, without it.
 # Desktop, Android and iOS run on pull requests and master. The unsigned iOS build is advisory.
-# A version tag's `checked` job waits for desktop and Android on the same commit
-# (tools/release/checks-passed.sh) before `release` can run. Only confirmed
-# GitHub Mac runner shortages can defer the macOS check or the macOS package on version tags.
+# The tag waits for Linux, Windows and Android on the same commit. A pending macOS
+# test can finish separately once this tag's Mac package succeeds. Only a confirmed
+# GitHub capacity failure can defer the package itself (tools/release/release_gate.py).
 #
 # SDL 3.4.22 and zlib are fetched by CMake (cmake/Dependencies.cmake) when the
 # runner has no system package. Shaders are compiled offline and committed

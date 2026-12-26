@@ -26,17 +26,25 @@ def capacity_only(repo, job):
     return failures == {NO_RUNNER} and any(a["message"] == CAPACITY for a in annotations)
 
 
-def check_jobs(repo, jobs):
-    """Return the checks deferred for capacity, or None if this run cannot qualify."""
+def check_jobs(repo, jobs, tag_run_id="0"):
+    """Classify a single build of the tagged commit for checks-passed.sh."""
     required = {j["name"]: j for j in jobs if j["name"] in CHECKS}
-    if required.keys() != CHECKS:
-        return None
-    missing = {name for name, job in required.items() if job["conclusion"] != "success"}
-    if not missing:
-        return []
-    if missing == {MAC_CHECK} and capacity_only(repo, required[MAC_CHECK]):
-        return [MAC_CHECK]
-    return None
+    if required.keys() != CHECKS or any(
+            required[name]["conclusion"] != "success" for name in CHECKS - {MAC_CHECK}):
+        return "blocked"
+    mac = required[MAC_CHECK]
+    if mac["conclusion"] == "success":
+        return "passed"
+    if mac["conclusion"] is None and mac.get("status") in ("queued", "in_progress"):
+        # Only the current tag's own package job builds, attests and uploads its ZIP.
+        # Leave the separate test running. Publication still requires local testing.
+        if tag_run_id != "0":
+            tag_jobs = api(repo, f"actions/runs/{tag_run_id}/jobs?per_page=100")["jobs"]
+            packages = [j["conclusion"] for j in tag_jobs if j["name"] == MAC_PACKAGE]
+            if packages == ["success"]:
+                return "mac-pending"
+        return "blocked"
+    return "mac-capacity" if capacity_only(repo, mac) else "blocked"
 
 
 def package_jobs(repo, jobs):
@@ -54,12 +62,11 @@ def package_jobs(repo, jobs):
 
 
 if __name__ == "__main__":
-    repo, run_id = sys.argv[1:]
+    repo, run_id, tag_run_id = sys.argv[1:]
     jobs = api(repo, f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]
     # A nightly or a tag on this commit skips the checks. Never use a capacity
     # exception from another run to override a genuine failure on the same commit.
     if not any(j["name"] in CHECKS and j["conclusion"] != "skipped" for j in jobs):
         print("absent")
     else:
-        deferred = check_jobs(repo, jobs)
-        print("blocked" if deferred is None else ", ".join(deferred) or "passed")
+        print(check_jobs(repo, jobs, tag_run_id))
