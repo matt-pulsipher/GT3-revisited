@@ -165,10 +165,16 @@ struct LaunchMetadata {
     // The visit's fastest times over its runs (ms, -1: none): the player's best lap's splits and that lap, and any car's
     // fastest lap.
     std::array<s32, 6> session_best_ms{-1, -1, -1, -1, -1, -1};
+    // Version 2 (written only when a car has them): Quick race's tyre choices, the player's car's tyre stage and each
+    // opponent's in `opponents` order (GameRequest::tires / opponent_tires; -1 the car's own).
+    s32 tires = -1;
+    std::vector<s32> opponent_tires;
 };
 
+// The GLCH chunk version `v` is written with: 2 when it holds tyre choices, else 1 (as builds without them write it).
+u16 launch_metadata_version(const LaunchMetadata& v);
 Bytes encode_launch_metadata(const LaunchMetadata& v);
-LaunchMetadata parse_launch_metadata(ByteSpan bytes);
+LaunchMetadata parse_launch_metadata(ByteSpan bytes, u16 version = 1);
 
 constexpr u32 kFeatureSoloRecorders = 1u << 0;
 constexpr u32 kFeatureGhostCar = 1u << 1;

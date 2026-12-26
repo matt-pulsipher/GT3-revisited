@@ -125,7 +125,10 @@ struct GameRequest {
     // tests) run as the game runs them, but nothing goes into the GT Mode save (no medals,
     // records, prizes) and the GT Mode garage settings / records menus are not offered.
     bool practice = false;
-    bool sim_tires = false; // Quick race: fit Simulation tyres (stage 9) to every car on tarmac
+    // Quick race: the tyre stage chosen for the player's car and for each opponent in `opponents` (race::fit_chosen_tires);
+    // -1 or past the list: the car's own tyres.
+    int tires = -1;
+    std::vector<int> opponent_tires;
     // Replay Theater / Analyzer: replay files ("" = none) and the Analyzer's view
     // (0 REPLAY, 1 GRAPH).
     std::string replay_file, replay_file2;

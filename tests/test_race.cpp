@@ -2184,51 +2184,129 @@ TEST(race_arcade_drift_tyres_disc) {
     CHECK(!race::arcade_car(db, "r34_gtr_v_99", 0, "trialmt")); // a catalogue car, not an arcade entry
 }
 
-// Quick Race Simulation tyres option: force_tire_stage equips the car's stage-9 (Simulation)
-// front and rear tyre records when present, leaves equipment untouched when missing, and
-// preserves dirt tyres (stage 12) on dirt courses (category 2).
-TEST(race_quick_race_sim_tyres) {
+// Quick race's tire choices on a synthetic car: the stages it has both tires of (sim::exact::tire_stages), a chosen stage
+// fitted to both axles before the course's tires (race::fit_chosen_tires): on tarmac as chosen, on a wet course its wet set
+// (Simulation, 9, on 22), on a dirt course the dirt set whatever was chosen; a stage the car lacks keeps its own tires.
+TEST(race_quick_race_tires) {
     auto db = test::cardb::empty_database();
     CHECK(db != nullptr);
     if (!db) return;
     test::cardb::add_car(*db, "syn_car", 300);
     const u64 car_id = db::id_hash("syn_car");
-
-    auto add_tire = [&](data::TableId table, const char* label, u8 stage) {
+    auto add_tire = [&](data::TableId table, const std::string& label, u8 stage) {
         Bytes rec(0x18, 0);
         test::cardb::put64(rec, 0, db::id_hash(label));
         test::cardb::put64(rec, 8, car_id);
         rec[0x10] = stage;
         db->put_record(table, rec);
     };
-    add_tire(data::TableId::FrontTire, "ft_syn_stock", 0);
-    add_tire(data::TableId::RearTire, "rt_syn_stock", 0);
-    add_tire(data::TableId::FrontTire, "ft_syn_sim", 9);
-    add_tire(data::TableId::RearTire, "rt_syn_sim", 9);
-    add_tire(data::TableId::FrontTire, "ft_syn_dirt", 12);
-    add_tire(data::TableId::RearTire, "rt_syn_dirt", 12);
+    for (u8 stage : {0, 5, 9, 12, 13, 18, 22}) {
+        add_tire(data::TableId::FrontTire, "ft_syn_" + std::to_string(stage), stage);
+        add_tire(data::TableId::RearTire, "rt_syn_" + std::to_string(stage), stage);
+    }
+    add_tire(data::TableId::FrontTire, "ft_syn_10", 10); // (a front set without its rear one: not offered)
     db->rebuild();
-
     namespace ex = sim::exact;
-    ex::Equipment eq;
-    eq.car = car_id;
-    eq.part[size_t(data::TableId::FrontTire)] = db::id_hash("ft_syn_stock");
-    eq.part[size_t(data::TableId::RearTire)] = db::id_hash("rt_syn_stock");
+    CHECK((ex::tire_stages(*db, car_id) == std::vector<s32>{0, 5, 9, 12}));
+    auto fitted = [&](int stage, u8 category) {
+        ex::Equipment eq;
+        eq.car = car_id;
+        eq.part[size_t(data::TableId::FrontTire)] = db::id_hash("ft_syn_0");
+        eq.part[size_t(data::TableId::RearTire)] = db::id_hash("rt_syn_0");
+        race::fit_chosen_tires(*db, eq, stage, category);
+        // Both axles: the records of one stage (-99: front and rear differ).
+        const u64 f = eq.part[size_t(data::TableId::FrontTire)], r = eq.part[size_t(data::TableId::RearTire)];
+        for (int st = 0; st < 25; ++st)
+            if (f == db::id_hash("ft_syn_" + std::to_string(st))) return r == db::id_hash("rt_syn_" + std::to_string(st)) ? st : -99;
+        return -99;
+    };
+    CHECK(fitted(-1, 0) == 0);  // Default: its own
+    CHECK(fitted(9, 0) == 9);   // Simulation on tarmac
+    CHECK(fitted(5, 0) == 5);   // a racing compound
+    CHECK(fitted(9, 1) == 22);  // wet: the chosen set's wet version
+    CHECK(fitted(5, 1) == 18);
+    CHECK(fitted(-1, 1) == 13);
+    CHECK(fitted(9, 2) == 12);  // dirt: the dirt set
+    CHECK(fitted(-1, 2) == 12);
+    CHECK(fitted(10, 0) == 0);  // a stage the car lacks (a front set alone): its own tires
+    CHECK(fitted(11, 1) == 13);
+}
 
-    // Tarmac course (category 0): stage 9 overrides stock tyres for both axles.
-    CHECK(ex::force_tire_stage(*db, eq, 9));
-    CHECK(eq.part[size_t(data::TableId::FrontTire)] == db::id_hash("ft_syn_sim"));
-    CHECK(eq.part[size_t(data::TableId::RearTire)] == db::id_hash("rt_syn_sim"));
-
-    // Dirt course (category 2): course_tires fits stage 12 dirt tyres and sim_tires does not override them.
-    CHECK(ex::course_tires(*db, eq, 2));
-    CHECK(eq.part[size_t(data::TableId::FrontTire)] == db::id_hash("ft_syn_dirt"));
-    CHECK(eq.part[size_t(data::TableId::RearTire)] == db::id_hash("rt_syn_dirt"));
-
-    // Missing stage record: leaves existing tyres unchanged and returns false.
-    CHECK(!ex::force_tire_stage(*db, eq, 99));
-    CHECK(eq.part[size_t(data::TableId::FrontTire)] == db::id_hash("ft_syn_dirt"));
-    CHECK(eq.part[size_t(data::TableId::RearTire)] == db::id_hash("rt_syn_dirt"));
+// Quick race's tires through the race's own set-up (race::make_exact_field, the custom race's field): the player on
+// Simulation, an arcade car on its drift set, a disc car on a racing compound and one left on Default. On tarmac each car's
+// chosen records on both axles, the untouched car as without any choice; on a wet course each chosen set's wet version (stage
+// + 13: Simulation on 22); on a dirt course every car as the course fits it whatever was chosen (its dirt set; the arcade
+// GT-One has none and keeps its own).
+TEST(race_quick_race_tires_field_disc) {
+    Disc* disc = test_disc();
+    if (!disc) SKIP("needs GT3R_DISC");
+    Vfs vfs(&disc->volume());
+    data::CarDatabase db;
+    CHECK(db.load(vfs));
+    const std::shared_ptr<const sim::exact::ProgramData> data = exact_program_data(vfs);
+    CHECK(data != nullptr);
+    if (!data || !db.event("ANST0001")) return;
+    namespace ex = sim::exact;
+    const std::string car = "r34_gtr_v_99", arcade = "arm_gt_one_race_99";
+    const std::optional<ex::Equipment> base = exact_equipment(db, {car}), arc = exact_equipment(db, {arcade});
+    CHECK(base && arc);
+    if (!base || !arc) return;
+    const std::vector<s32> stages = ex::tire_stages(db, base->car), arc_stages = ex::tire_stages(db, arc->car);
+    auto has = [](const std::vector<s32>& v, s32 s) { return std::find(v.begin(), v.end(), s) != v.end(); };
+    int compound = -1;
+    for (int s = 2; s <= 8 && compound < 0; ++s)
+        if (has(stages, s)) compound = s;
+    CHECK(has(stages, 9) && compound >= 0 && has(arc_stages, 11));
+    if (!has(stages, 9) || compound < 0 || !has(arc_stages, 11)) return;
+    auto stage_of = [&](const ex::StartEntry& e, data::TableId t) {
+        const ByteSpan* r = db.record(t, e.eq.part[size_t(t)]);
+        return r && r->size() > 0x10 ? int((*r)[0x10]) : -1;
+    };
+    // The field's entries (the player first, then the opponents in their order) on `course`, with or without the choices.
+    auto field = [&](const std::string& course, bool chosen) -> std::vector<ex::StartEntry> {
+        std::optional<Bytes> file = vfs.read(course_file_path(vfs, course));
+        CHECK(file.has_value());
+        if (!file) return {};
+        std::unique_ptr<RaceTrack> track = make_track(vfs, *file, course);
+        FieldConfig cfg;
+        cfg.event = "ANST0001";
+        cfg.opponents = {arcade, car, car};
+        cfg.max_opponents = 3;
+        if (chosen) cfg.opponent_tires = {11, compound, -1};
+        cfg.exact.data = data;
+        cfg.exact.course_file = std::make_shared<const Bytes>(*file);
+        cfg.exact.course = course;
+        cfg.exact.kind = ex::Conductor::SinglePlayer;
+        cfg.exact.laps = 1;
+        cfg.exact.player.car = {car};
+        cfg.exact.player.tires = chosen ? 9 : -1;
+        std::string err;
+        std::unique_ptr<RaceField> f = track ? make_exact_field(*track, db, cfg, &err) : nullptr;
+        if (!f) std::printf("  %s: %s\n", course.c_str(), err.c_str());
+        CHECK(f != nullptr);
+        std::shared_ptr<const ex::RaceRecord> rec = f ? exact_recording(*f) : nullptr;
+        CHECK(rec && rec->entries.size() == 4);
+        return rec ? rec->entries : std::vector<ex::StartEntry>{};
+    };
+    // (want -1: as without any choice)
+    auto check = [&](const std::string& course, const std::vector<int>& want) {
+        const std::vector<ex::StartEntry> mine = field(course, true), plain = field(course, false);
+        if (mine.size() != 4 || plain.size() != 4) return;
+        for (size_t k = 0; k < 3; ++k)
+            for (data::TableId t : {data::TableId::FrontTire, data::TableId::RearTire})
+                CHECK(want[k] < 0 ? mine[k].eq.part[size_t(t)] == plain[k].eq.part[size_t(t)] : stage_of(mine[k], t) == want[k]);
+        // The car left on Default: as the race fits it without any choice.
+        for (data::TableId t : {data::TableId::FrontTire, data::TableId::RearTire})
+            CHECK(mine[3].eq.part[size_t(t)] == plain[3].eq.part[size_t(t)]);
+    };
+    check("trialmt", {9, 11, compound});
+    std::string wet;
+    for (const data::Course& c : db.courses())
+        if (wet.empty() && c.surface == 1 && exact_course_category(db, c.label) == 1 && !course_file_path(vfs, c.label).empty())
+            wet = c.label;
+    CHECK(!wet.empty());
+    if (!wet.empty()) check(wet, {22, 24, compound + 13});
+    check("tahitidirt", {12, -1, 12});
 }
 
 // 2P battle from the arcade 2P car page: player 2's own arcade car with DRIFT tyres (the request's

@@ -410,6 +410,16 @@ bool force_tire_stage(const data::CarDatabase& db, Equipment& eq, s32 stage) {
     return true;
 }
 
+std::vector<s32> tire_stages(const data::CarDatabase& db, u64 car) {
+    std::array<bool, 13> front{}, rear{};
+    for (auto [t, seen] : {std::pair{TableId::FrontTire, &front}, std::pair{TableId::RearTire, &rear}})
+        for (const ByteSpan& r : db.table(t).records)
+            if (r.size() > 0x10 && rd64(r, 8) == car && r[0x10] < seen->size()) (*seen)[r[0x10]] = true;
+    std::vector<s32> out;
+    for (s32 s = 0; s < s32(front.size()); ++s)
+        if (front[size_t(s)] && rear[size_t(s)]) out.push_back(s);
+    return out;
+}
 
 void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq, int flag, int mode, bool tire_override, Spec& spec) {
     spec.fill(0);

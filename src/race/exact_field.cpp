@@ -260,6 +260,7 @@ public:
             std::string label;
             ex::Equipment eq;
             std::optional<ex::DriverOverrides> driver;
+            int tires = -1; // FieldConfig::opponent_tires
         };
         std::vector<Opp> opps;
         std::vector<int> figure;
@@ -280,7 +281,7 @@ public:
             else if (i < cfg_.opponent_skills.size())
                 if (const data::Event* skill = db.event(cfg_.opponent_skills[i]); skill && skill->bytes.size() >= 0x1F4)
                     driver = ex::driver_overrides(ex::race_config(skill->bytes));
-            opps.push_back({l, *eq, driver});
+            opps.push_back({l, *eq, driver, i < cfg_.opponent_tires.size() ? cfg_.opponent_tires[i] : -1});
         }
         const int n_opp = int(opps.size());
         // The players behind the opponents (or on the given slot), player 2 next; the opponents on the other slots in their
@@ -386,15 +387,14 @@ public:
             rs.handicap = s32(std::lround(cfg_.handicap_m));
             rs.battle_catchup = std::clamp(cfg_.battle_catchup, 0, 2);
         }
-        // Every entry on the course's tyres, the dirt or wet records, as GT3 fits them before the race (course_tires); a recorded
-        // car (a whole-run ghost, a replay) as it raced.
+        // Every entry on the course's tyres, the dirt or wet records, as GT3 fits them before the race (course_tires), after the
+        // tyres chosen for it in Quick race (fit_chosen_tires); a recorded car (a whole-run ghost, a replay) as it raced.
         auto human = [&](const ExactHuman& h, int slot, std::string* err) -> std::optional<ex::StartEntry> {
             std::optional<ex::Equipment> eq = exact_equipment(db, h.car, err);
             if (!eq) return std::nullopt;
-			ex::StartEntry e;
-			e.eq = *eq;
-			ex::course_tires(db, e.eq, rs.course_category);
-			if (cfg_.sim_tires && rs.course_category != 2) ex::force_tire_stage(db, e.eq, 9);
+            ex::StartEntry e;
+            e.eq = *eq;
+            fit_chosen_tires(db, e.eq, h.tires, rs.course_category);
             e.human = 1;
             e.player = true;
             e.grid_slot = slot;
@@ -440,12 +440,11 @@ public:
             rs.ghost_switch = opts_.ghost_shown ? 1 : 0;
             ghost_entry = true;
         }
-		 for (size_t i = 0; i < opps.size(); ++i) {
-			ex::StartEntry e;
-			e.eq = opps[i].eq;
-			ex::course_tires(db, e.eq, rs.course_category);
-			if (cfg_.sim_tires && rs.course_category != 2) ex::force_tire_stage(db, e.eq, 9);
-			e.grid_slot = slot_of[i];
+        for (size_t i = 0; i < opps.size(); ++i) {
+            ex::StartEntry e;
+            e.eq = opps[i].eq;
+            fit_chosen_tires(db, e.eq, opps[i].tires, rs.course_category);
+            e.grid_slot = slot_of[i];
             e.best_lap = seeded ? cfg_.entry_best[i + 1] : 0x157529FF;
             e.driver = opps[i].driver;
             rs.entries.push_back(e);

@@ -777,6 +777,7 @@ ExactFieldOptions RaceScreen::exact_options(App& app) {
     o.player.tcs_on = !aids_options_apply_ || tcs_on_;
     o.player.condition = run_condition_;
     o.player.dirt = float(car_dirt_);
+    o.player.tires = from_menu_ ? launch_.request.tires : -1;
     // [race] analog_response = linear (default) | original (Settings > Controls > Analog response; ExactHuman).
     o.player.original_response = to_lower(app.config().get("race", "analog_response").value_or("linear")) == "original";
     o.second.original_response = o.player.original_response;
@@ -815,7 +816,7 @@ bool RaceScreen::build_vehicle(App& app) {
         cfg.no_rubber_band =
             race_no_rubber_band_ ||
             game::career_no_rubber_band(launch_.request.mode, launch_.request.expert_catch_up);
-        cfg.sim_tires = from_menu_ && launch_.request.sim_tires;
+        cfg.opponent_tires = race_opponent_tires_;
         cfg.player_slot = race_player_slot_;
         // The event's start (standing / rolling), car count and time limit.
         rolling_ = false;

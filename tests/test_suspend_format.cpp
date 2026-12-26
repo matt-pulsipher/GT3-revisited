@@ -392,6 +392,40 @@ TEST(suspend_glch_round_trip_and_strict_mode) {
     CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(event_defaulted)); }));
 }
 
+// Quick race's tire choices travel in GLCH version 2 (the player's and each opponent's stage); a launch without them is
+// written as version 1, as before, and a version 1 chunk reads as none chosen.
+TEST(suspend_glch_quick_race_tires) {
+    menu::flow::GameRequest r;
+    r.mode = "single_race";
+    r.race_code = r.event = "ANST0001";
+    r.course = "trialmt";
+    r.car = "r34_gtr_v_99";
+    r.practice = true;
+    r.opponents = {"a", "b", "c"};
+    r.opponent_skills = {"ANST0001", "ANST0001", "ANST0001"};
+    race::suspend::ShellState shell;
+    xs::LaunchMetadata v = race::suspend::launch_metadata_from_request(r, shell);
+    CHECK(xs::launch_metadata_version(v) == 1);
+    const Bytes plain = xs::encode_launch_metadata(v);
+    CHECK(xs::parse_launch_metadata(plain, 1).tires == -1);
+    r.tires = 9;
+    r.opponent_tires = {-1, 7, 11};
+    v = race::suspend::launch_metadata_from_request(r, shell);
+    CHECK(xs::launch_metadata_version(v) == 2);
+    const Bytes encoded = xs::encode_launch_metadata(v);
+    const menu::flow::GameRequest back = race::suspend::request_from_launch_metadata(xs::parse_launch_metadata(encoded, 2));
+    CHECK(back.tires == 9 && back.opponent_tires == r.opponent_tires);
+    CHECK(throws_format([&] { xs::parse_launch_metadata(encoded, 1); })); // (the choices are no version 1 bytes)
+    CHECK(throws_format([&] { xs::parse_launch_metadata(plain, 2); }));
+    CHECK(throws_format([&] { xs::parse_launch_metadata(plain, 3); }));
+    xs::LaunchMetadata bad = v;
+    bad.opponent_tires = {9};
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad), 2); }));
+    bad = v;
+    bad.tires = 25;
+    CHECK(throws_format([&] { xs::parse_launch_metadata(xs::encode_launch_metadata(bad), 2); }));
+}
+
 TEST(suspend_glch_request_shell_round_trip) {
     menu::flow::GameRequest r;
     r.mode = "go_race";

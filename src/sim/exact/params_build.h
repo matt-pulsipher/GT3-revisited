@@ -14,6 +14,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 namespace gt3r::data {
 class CarDatabase;
@@ -57,8 +58,11 @@ Bytes variant_record(const data::CarDatabase& db, const std::string& label, cons
 // (category 2) the stage 12 (dirt) tyres unless both are; the car's front and rear records of that stage, both or neither. True
 // when it changed them.
 bool course_tires(const data::CarDatabase& db, Equipment& eq, u8 category);
-// Forces both front and rear tyres to `stage` when the database has records for both on `eq.car`.
+// Both tyres to the car's front and rear records of tyre stage `stage` (the records' +0x10, found as the course's tyres are),
+// both or neither. True when the database has both for `eq.car`.
 bool force_tire_stage(const data::CarDatabase& db, Equipment& eq, s32 stage);
+// The dry tyre stages (0 .. 12) car `car` has a front and a rear record of, lowest first.
+std::vector<s32> tire_stages(const data::CarDatabase& db, u64 car);
 // The equipment a CarEquipments image holds as it is (the memory card's 0x1D0-byte car layout: a saved car, a replay's car
 // record, the disc's demo runs'): the car id EQ +0x00, the part ids EQ +0x18 + 8 k by slot, the settings words EQ +0xF0 ...
 constexpr u32 kEquipmentImageSize = 0x1D0;

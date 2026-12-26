@@ -261,6 +261,7 @@ xs::LaunchMetadata launch_metadata_from_request(const menu::flow::GameRequest& r
     }
     v.car_model = r.car_model, v.car_wheel = r.car_wheel, v.car_color = r.car_color;
     v.opponents = r.opponents, v.opponent_paints = r.opponent_paints, v.opponent_skills = r.opponent_skills;
+    v.tires = r.tires, v.opponent_tires = r.opponent_tires;
     v.no_rubber_band = r.no_rubber_band, v.grid_by_power = r.grid_by_power, v.listed_grid = r.listed_grid;
     v.big_field = r.big_field, v.laps = r.laps, v.player_slot = r.player_slot;
     v.expert_laps_x = r.expert_laps_x, v.expert_wear_x = r.expert_wear_x, v.expert_opponents = r.expert_opponents;
@@ -329,6 +330,7 @@ menu::flow::GameRequest request_from_launch_metadata(const xs::LaunchMetadata& v
     }
     r.car_model = v.car_model, r.car_wheel = v.car_wheel, r.car_color = v.car_color;
     r.opponents = v.opponents, r.opponent_paints = v.opponent_paints, r.opponent_skills = v.opponent_skills;
+    r.tires = v.tires, r.opponent_tires = v.opponent_tires;
     r.no_rubber_band = v.no_rubber_band != 0, r.grid_by_power = v.grid_by_power != 0, r.listed_grid = v.listed_grid != 0;
     r.big_field = v.big_field != 0, r.laps = v.laps, r.player_slot = v.player_slot;
     r.expert_laps_x = v.expert_laps_x, r.expert_wear_x = v.expert_wear_x, r.expert_opponents = v.expert_opponents;

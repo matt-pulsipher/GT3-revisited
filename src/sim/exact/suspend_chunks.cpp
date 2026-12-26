@@ -4,6 +4,7 @@
 #include "sim/exact/race_inputs.h"
 #include "sim/program.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace gt3r::sim::exact::suspend {
@@ -453,10 +454,20 @@ Bytes encode_launch_metadata(const LaunchMetadata& v) {
     w.u64v(v.best_run_time_bits), w.u64v(v.ghost_time_bits);
     for (s32 ms : v.session_best_ms) w.u32v(u32(ms));
     w.u16v(0), w.u32v(0);
+    if (launch_metadata_version(v) >= 2) {
+        w.s32v(v.tires);
+        write_s32s(w, v.opponent_tires, kMaxLaunchRows);
+    }
     return w.finish();
 }
 
-LaunchMetadata parse_launch_metadata(ByteSpan bytes) {
+u16 launch_metadata_version(const LaunchMetadata& v) {
+    const bool tires = v.tires >= 0 || std::any_of(v.opponent_tires.begin(), v.opponent_tires.end(), [](s32 t) { return t >= 0; });
+    return tires ? 2 : 1;
+}
+
+LaunchMetadata parse_launch_metadata(ByteSpan bytes, u16 version) {
+    need(version == 1 || version == 2, "unsupported GLCH version");
     Reader r(bytes);
     LaunchMetadata v;
     v.mode = r.str32(64), v.race_code = r.str32(128), v.event = r.str32(128), v.course = r.str32(128);
@@ -529,7 +540,14 @@ LaunchMetadata parse_launch_metadata(ByteSpan bytes) {
     for (u64 bits : {v.best_run_time_bits, v.ghost_time_bits}) need((bits >> 52 & 0x7FF) != 0x7FF, "GLCH run time is not finite");
     for (s32& ms : v.session_best_ms) ms = s32(r.u32v()), need(ms >= -1, "GLCH session best is negative");
     need(r.u16v() == 0 && r.u32v() == 0, "GLCH reserved tail nonzero");
+    if (version >= 2) {
+        v.tires = r.s32v();
+        v.opponent_tires = read_s32s(r, kMaxLaunchRows, "opponent tires");
+    }
     r.require_done("GLCH");
+    auto tire_stage = [](s32 t) { return t >= -1 && t <= 12; };
+    need(tire_stage(v.tires) && std::all_of(v.opponent_tires.begin(), v.opponent_tires.end(), tire_stage), "invalid GLCH tire stage");
+    need(v.opponent_tires.empty() || v.opponent_tires.size() == v.opponents.size(), "GLCH opponent tire count mismatch");
     const bool gt = v.mode == "go_race" || v.mode == "go_free_run" || v.mode == "go_license";
     need(gt || v.mode == "go_machine_test" || v.mode == "single_race" || v.mode == "time_trial" || v.mode == "free_run",
          "unsupported GLCH launch mode");

@@ -1498,11 +1498,12 @@ private:
     u16 pad2_prev_ = 0;
     std::string race_event_;
     std::vector<std::string> race_opponents_;
-    // Quick race's custom race (GameRequest::opponent_paints / opponent_skills / no_rubber_band / laps / player_slot); a
-    // replay's paints; a championship's field after its first round (its paints).
+    // Quick race's custom race (GameRequest::opponent_paints / opponent_skills / opponent_tires / no_rubber_band / laps /
+    // player_slot); a replay's paints; a championship's field after its first round (its paints).
     std::vector<int> race_opponent_paints_;
     std::vector<u32> race_opponent_color_ids_; // opponents drawn here from a pool: each entry's paint (race::pool_color_id)
     std::vector<std::string> race_opponent_skills_;
+    std::vector<int> race_opponent_tires_;
     bool race_no_rubber_band_ = false;
     bool race_grid_by_power_ = false; // GameRequest::grid_by_power
     bool race_listed_grid_ = false;   // GameRequest::listed_grid

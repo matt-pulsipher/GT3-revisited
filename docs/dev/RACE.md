@@ -1432,8 +1432,8 @@ theater's demonstrations, the licence preview) follow NTSC-U's on every disc
   car (table 31: the opponents, a licence test's car) or an arcade car (table 35) from its record, parts and
   settings (`variant_equipment`; an arcade car's tyres switched to the car page's stage), a database car with
   its parts; then every entry on the course's tyres (`sim::exact::course_tires`: dirt stage 12, wet the front's
-  stage + 13; a replay's and a whole-run ghost's cars as recorded); with `FieldConfig::sim_tires` set (Quick race's 
-  Tyre type = Simulation tyres), every entry on a non-dirt course is switched to its stage-9 Simulation tyres (`sim::exact::force_tire_stage`);
+  stage + 13; a replay's and a whole-run ghost's cars as recorded), after the tyres Quick race chose for it
+  (`ExactHuman::tires`, `FieldConfig::opponent_tires`; `race::fit_chosen_tires`, "Starts and event fields" below);
   the screen keeps the launch's source
   (`launch_source_`). A player's entry: pedal style 0
   (automatic) or 1 (manual; the pause menu's AT / MT changes it on the record while the pad drives), the
@@ -1550,9 +1550,23 @@ lineup's order, or with Grid order set to Fastest first GT mode's (`GameRequest:
 the opponents by whole kg per whole power, the player on the place chosen; replays keep the rule). The page's lineup
 shows that grid, worked out with the race's own `exact_grid_figure` and `gt_grid_places` (`OpponentGrid::set_order`). Replays keep the
 overrides in the race record (version 5) and the paints in the file (format v13). A custom race can be saved under a name:
-`[quickrace_race<n>]` in config.ini, the same keys as the last one in `[quickrace_custom]`. Both Quick race's setup page and its custom 
-race page offer a Tyre type option (sim_tires = on | off in `[quickrace]`, `[quickrace_custom]` and `[quickrace_race<n>]`; 
-disabled on dirt courses) that fits stage-9 Simulation tyres to every car in the race.
+`[quickrace_race<n>]` in config.ini, the same keys as the last one in `[quickrace_custom]`.
+
+Quick race's tires (`tire_choice`, `app/opponent_grid.h`): the setup page's car, and on the custom race every car of the
+lineup, the player's included, has a Tires row of two boxes. The first is Default (the car's own tyres: the event's entry,
+the arcade car's racing set, the car's stock parts), Stock, Sports, Racing, Simulation or Arcade; the second, for Racing,
+the compound (Super-slick to Super-soft) and, for Arcade, its Racing or Drift set. A choice is a tyre stage (0 stock, 1 sports,
+2 .. 8 the compounds, 9 simulation, 10 / 11 the arcade's sets) and is offered only when the car's database has a front and a
+rear record of that stage (`sim::exact::tire_stages`, found as the race finds the course's tyres), so a road car and its race
+version each have their own; mod cars' records count the same. Left / right steps the first box, L1 / R1 the second. The
+custom race's All tires row gives every car one choice where it has it (the others keep their own). The race fits the chosen
+stage's records to both axles, then the course's tyres (`race::fit_chosen_tires`, `GameRequest::tires` and
+`opponent_tires`): on a dirt course every car's dirt set whatever was chosen (the rows show it, fixed), on the wet Route 5
+the chosen set's wet version (stage + 13: Simulation on 22). A licence test's, time trial's or pod race's own car races as
+the test has it (no row); the event's other cars are never changed. The choices are kept as `tires = <stage>` (the player's;
+-1 Default) in `[quickrace]`, `[quickrace_custom]` and `[quickrace_race<n>]`, and an opponent's after its skill
+(`opponent<k> = <car>:<paint>:<skill>:<stage>`). A replay keeps each car's tyre parts in its record; a suspended race keeps
+the choices in its launch (`GLCH` version 2) for a restart.
 
 
 ### Starts and event fields
@@ -2269,7 +2283,7 @@ the resumed run steps on bit for bit as the uninterrupted one would have (tests 
 | `GSNP` | the race's exact state at the suspend, with its hash |
 | `GRTX` | what the list shows, and the run's id (`run_id`) |
 | `GPNT` | the cars' paints (optional) |
-| `GLCH` | the launch: the menus' request and what the race screen knows beyond the race |
+| `GLCH` | the launch: the menus' request and what the race screen knows beyond the race (version 2 adds Quick race's tire choices, written only when a car has one) |
 | `GBRN` | the visit's best run, as a replay (optional) |
 | `GGHO` | the ghost's race record, when the ghost is not that best run (optional) |
 
