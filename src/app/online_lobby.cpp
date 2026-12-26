@@ -18,8 +18,9 @@ namespace gt3r {
 
 namespace {
 
-constexpr int kRosterVisible = 8;
+constexpr int kRosterVisible = 8; // one line a player
 constexpr float kRosterRowH = 14;
+constexpr float kRosterLineH = 13; // the second line's offset (two lines a player)
 constexpr UiRect kRosterView{30, 60, 289, kRosterVisible * kRosterRowH};
 
 // Ghost above this round trip (0 = always collide).
@@ -856,8 +857,11 @@ int OnlineLobby::roster_rows(const OnlineLobby& l) {
     return int(net::online().players().size()) + l.roster_extra_count();
 }
 
+float OnlineLobby::roster_row_h() const { return roster_two_lines() ? 2 * kRosterRowH : kRosterRowH; }
+int OnlineLobby::roster_visible() const { return roster_two_lines() ? kRosterVisible / 2 : kRosterVisible; }
+
 void OnlineLobby::clamp_roster_scroll() {
-    const float limit = std::max(0, roster_rows(*this) - kRosterVisible) * kRosterRowH;
+    const float limit = float(std::max(0, roster_rows(*this) - roster_visible())) * roster_row_h();
     roster_scroll_ = std::clamp(roster_scroll_, 0.0f, limit);
 }
 
@@ -868,11 +872,11 @@ void OnlineLobby::update_lobby(MenuInput& m) {
         if (row < 0) leave(); // the footer
         else lobby_action(row, h, cross);
         return page_ == kPageLobby;
-    }, n, nullptr, &roster_scroll_, &kRosterView, 3 * kRosterRowH);
+    }, n, nullptr, &roster_scroll_, &kRosterView, 3 * roster_row_h());
     if (page_ != kPageLobby) return;
     const net::Session& ns = net::online();
     clamp_roster_scroll();
-    const int first = roster_rows(*this) > kRosterVisible ? 0 : 1;
+    const int first = roster_rows(*this) > roster_visible() ? 0 : 1;
     const int last = ns.is_host() ? n - 1 : n - 2;
     const int before = sel_;
     sel_ = std::clamp(sel_, first, last);
@@ -899,7 +903,7 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
     const Row row = all[size_t(index)];
     switch (row.slot) {
     case Slot::Roster:
-        roster_scroll_ += h * kRosterRowH;
+        roster_scroll_ += float(h) * roster_row_h();
         clamp_roster_scroll();
         return;
     case Slot::Grid:
@@ -976,19 +980,40 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
 void OnlineLobby::render_roster(Ui& ui, const net::Session& ns) {
     const int count = roster_rows(*this);
     const int humans = int(ns.players().size());
+    const bool two = roster_two_lines();
+    const float row_h = roster_row_h();
+    const int visible = roster_visible();
     ui.text(33, 36, "GRID  /  " + std::to_string(humans) + (humans == 1 ? " player" : " players") + roster_extra_title(),
             colors::kText);
     ui.text(33, 49, "Driver", colors::kDim);
-    ui.text(115, 49, "Car", colors::kDim);
-    ui.text(224, 49, "Status", colors::kDim);
-    ui.text_right(309, 49, "Link (ms)", colors::kDim);
+    if (!two) {
+        ui.text(115, 49, "Car", colors::kDim);
+        ui.text(224, 49, "Status", colors::kDim);
+        ui.text_right(309, 49, "Link (ms)", colors::kDim);
+    }
     clamp_roster_scroll();
-    const int first = int(roster_scroll_ / kRosterRowH);
+    const int first = int(roster_scroll_ / row_h);
     int index = 0;
     float y = kRosterView.y + 3;
-    const int end = first + kRosterVisible;
+    const int end = first + visible;
     auto stripe = [&] {
-        if (index % 2) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, kLobbyStripe);
+        if (index % 2) ui.fill_round(28, y - 3, 283, row_h, 3, kLobbyStripe);
+    };
+    // The car: beside the driver (one line a player), or on the second line with its figures at the right.
+    auto car_cell = [&](const std::string& text, const std::optional<u32>& rgb, bool blocked, const std::string& figures) {
+        if (!two) {
+            if (rgb) draw_paint_chip(ui, 103, y, 8, 8, *rgb, false);
+            ui.text(115, y, Ui::clip(text, 105), blocked ? colors::kBad : colors::kText); // cannot race here
+            return;
+        }
+        const float line = y + kRosterLineH;
+        float right = 309;
+        if (!figures.empty()) {
+            ui.text_right(right, line, figures, colors::kDim);
+            right -= Ui::text_width(figures) + 10;
+        }
+        if (rgb) draw_paint_chip(ui, 41, line, 8, 8, *rgb, false);
+        ui.text(53, line, Ui::clip(text, std::max(0.0f, right - 53)), blocked ? colors::kBad : colors::kText);
     };
     const u16 gms = shown_ghost_ms();
     for (const net::Player& p : ns.players()) {
@@ -997,15 +1022,16 @@ void OnlineLobby::render_roster(Ui& ui, const net::Session& ns) {
         stripe();
         const bool me = int(p.id) == ns.my_id();
         // Our row: a lighter stripe, not the selection's blue and yellow (the grid's rows are not chosen).
-        if (me) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, Color{33, 50, 78});
-        ui.text(33, y, Ui::clip(p.name, 62), colors::kText);
+        if (me) ui.fill_round(28, y - 3, 283, row_h, 3, Color{33, 50, 78});
+        const std::string name = Ui::clip(p.name, two ? 170 : 62);
+        ui.text(33, y, name, colors::kText);
         const RosterCar car = roster_car(p);
-        if (car.rgb) draw_paint_chip(ui, 103, y, 8, 8, *car.rgb, false);
-        ui.text(115, y, Ui::clip(car.text, 105), car.blocked ? colors::kBad : colors::kText); // cannot race here
+        car_cell(car.text, car.rgb, car.blocked, car.figures);
         if (ns.is_host())
             for (const net::Session::FlagRecord& f : ns.flags())
                 if (f.suspect == p.id) {
-                    ui.text(94, y, "!", colors::kBad); // has warnings (details on "Remove a player")
+                    // has warnings (details on "Remove a player")
+                    ui.text(two ? 33 + Ui::text_width(name) + 4 : 94, y, "!", colors::kBad);
                     break;
                 }
         const bool confirmed = p.id == 0 || player_ready(p);
@@ -1020,25 +1046,24 @@ void OnlineLobby::render_roster(Ui& ui, const net::Session& ns) {
                 ui.text_right(309, y, Ui::clip(t, 52), ghost ? colors::kBad : l.direct ? colors::kGood : colors::kDim);
             }
         }
-        y += kRosterRowH;
+        y += row_h;
     }
     // The side's rows after the players.
     int k = std::max(0, first - humans);
     for (const RosterExtra& c : roster_extras(k, std::max(0, end - humans))) {
         index = humans + k + 1;
         stripe();
-        ui.text(33, y, c.name, colors::kDim);
-        if (c.rgb) draw_paint_chip(ui, 103, y, 8, 8, *c.rgb, false);
-        ui.text(115, y, Ui::clip(c.car.empty() ? "Loading..." : c.car, 105), c.blocked ? colors::kBad : colors::kText);
+        ui.text(33, y, two ? Ui::clip(c.name, 170) : c.name, colors::kDim);
+        car_cell(c.car.empty() ? "Loading..." : c.car, c.rgb, c.blocked, c.figures);
         ui.text(224, y, c.status, colors::kDim);
-        y += kRosterRowH;
+        y += row_h;
         ++k;
     }
     if (!ns.joined()) ui.text(33, y, "Connecting...", colors::kDim);
-    ui.scrollbar(kRosterView, count * kRosterRowH, first * kRosterRowH);
-    if (count > kRosterVisible) {
+    ui.scrollbar(kRosterView, float(count) * row_h, float(first) * row_h);
+    if (count > visible) {
         const std::string range =
-            std::to_string(first + 1) + "-" + std::to_string(first + kRosterVisible) + " of " + std::to_string(count);
+            std::to_string(first + 1) + "-" + std::to_string(std::min(count, first + visible)) + " of " + std::to_string(count);
         draw_row(ui, 0, kRosterView.y + kRosterView.h + 5, sel_ == 0, "Scroll grid", range, true, true, 196, 312, 0, "",
                  colors::kDim, 23, {&kBlue});
     }
@@ -1195,7 +1220,7 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
     }
     if (!not_here.empty()) detail = not_here, detail_color = colors::kBad;
     else if (!warning.empty() && detail.empty()) detail = warning, detail_color = colors::kBad;
-    if (sel_ == 0 && roster_rows(*this) > kRosterVisible && detail.empty())
+    if (sel_ == 0 && roster_rows(*this) > roster_visible() && detail.empty())
         detail = "{Left/Right}: scroll grid   {L1}/{R1}: jump ten rows";
     if (!overlay_busy() && !detail.empty()) ui.text_center(316, Ui::clip(detail, 600), detail_color);
     footer_actions(ui, "{Up/Down}: choose   {Left/Right}: change   {Cross}: confirm", {{"{Triangle}: leave", kFootLeave}}, hits_,

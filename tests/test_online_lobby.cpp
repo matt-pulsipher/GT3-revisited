@@ -30,6 +30,8 @@ public:
     // Discord's side: a Join's secret, taken once.
     std::optional<std::string> discord_join;
     std::optional<OnlineLobby::Lan> network; // the local network's lobbies: none listed unless a test asks
+    bool two_lines = false; // the grid's rows
+    int extras = 0;         // its rows after the players
 
     explicit TestSide(const std::string& server = {}) {
         if (!server.empty()) cfg.set("online", "server", server);
@@ -50,6 +52,17 @@ protected:
     Layout lobby_layout() const override { return {{}, {1}, {2, 3}}; }
     LobbyRow lobby_row(int id) override { return lobby_row_of(id, "Row " + std::to_string(id), "", true, false); }
     void row_action(int, int, bool) override {}
+    bool roster_two_lines() const override { return two_lines; }
+    int roster_extra_count() const override { return extras; }
+    std::vector<RosterExtra> roster_extras(int first, int end) override {
+        std::vector<RosterExtra> out;
+        for (int k = first; k < std::min(end, extras); ++k) {
+            RosterExtra e;
+            e.name = "CPU " + std::to_string(k + 1), e.car = "Car", e.figures = "280 PS   1270 kg";
+            out.push_back(std::move(e));
+        }
+        return out;
+    }
     std::optional<Lan> lan() const override { return network; }
     std::optional<std::string> take_discord_join() override { return std::exchange(discord_join, std::nullopt); }
 
@@ -226,6 +239,32 @@ TEST(online_lobby_link_through_another_server) {
     own.discord_join = "gt3r://join/ABCD-2345?server=LocalHost:" + std::to_string(net::kDefaultRelayPort);
     lobby_frame(own, m);
     CHECK(ns.active() && ns.session_code() == "ABCD2345");
+    net::online().close();
+}
+
+TEST(online_lobby_two_line_grid) {
+    // With two lines a player, four players fit the grid (else eight); with more, its scroll row is there.
+    net::online().close();
+    TestSide side;
+    MenuInput m;
+    request_launch_session({LaunchSession::Kind::Host});
+    lobby_frame(side, m);
+    if (!net::online().active()) SKIP("no UDP sockets here");
+    SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (renderer) {
+        const auto scrolls = [&](bool two_lines, int extras) {
+            side.two_lines = two_lines, side.extras = extras;
+            Ui ui(renderer);
+            side.lobby_render(ui);
+            return side.lobby_clickable(250, 178);
+        };
+        CHECK(!scrolls(false, 7) && scrolls(false, 8));
+        CHECK(!scrolls(true, 3) && scrolls(true, 4));
+        SDL_DestroyRenderer(renderer);
+    }
+    if (surface) SDL_DestroySurface(surface);
     net::online().close();
 }
 
