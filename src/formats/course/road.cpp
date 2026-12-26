@@ -28,7 +28,7 @@ void check_table(ByteSpan d, u32 off, u64 count, u32 stride, const char* what) {
 // `id_count(segment)` bounds the ids (triangles of the segment, or wall points).
 template <typename IdCount> RoadGrid parse_grid(ByteSpan d, u32 off, u32 nseg, IdCount id_count) {
     RoadGrid g;
-    if (!off || off + 8 > d.size()) return g;
+    if (!off || u64(off) + 8 > d.size()) return g;
     u32 cells_off = rd32(d, off);
     int nx = s16(rd16(d, off + 4)), nz = s16(rd16(d, off + 6));
     if (nx < 2 || nz < 2) return g;
@@ -47,6 +47,8 @@ template <typename IdCount> RoadGrid parse_grid(ByteSpan d, u32 off, u32 nseg, I
             if (!n) break;
             u16 seg = rd16(d, p + 2);
             if (seg >= nseg) throw FormatError("GTRW: grid segment out of range");
+            // Cells can share an offset. Bound the expanded lists too, including on downloaded courses.
+            if (g.refs.size() + n > d.size()) throw FormatError("GTRW: too many grid references");
             g.groups.push_back({seg, u32(g.refs.size()), u32(g.refs.size() + n)});
             for (u32 k = 0; k < n; ++k) {
                 u16 t = rd16(d, p + 4 + 2 * k);
@@ -82,6 +84,7 @@ Road Road::parse(ByteSpan d) {
     u32 nwall = rd32(d, 0x38), wall_off = rd32(d, 0x3C);
     check_table(d, wall_off, nwall, 16, "wall point");
 
+    u64 segment_bytes = 0;
     for (u32 i = 0; i < nseg; ++i) {
         size_t s = seg_off + size_t(i) * 0x40;
         RoadSegment seg;
@@ -93,6 +96,9 @@ Road Road::parse(ByteSpan d) {
         seg.next = rd16(d, s + 0x1A);
         check_table(d, voff, nv, 16, "vertex");
         check_table(d, toff, nt, 16, "triangle");
+        // Repeated pointers must not expand one small input into unbounded segment tables.
+        segment_bytes += 16 * (nv + nt) + 2 * seg.unknown_a;
+        if (segment_bytes > 2 * u64(d.size())) throw FormatError("GTRW: oversized segment tables");
         for (u32 k = 0; k < nv; ++k) {
             seg.vertices.push_back(rdv(d, voff + 16 * k));
             seg.vertex_attrs.push_back(rd32(d, voff + 16 * k + 12));
@@ -113,8 +119,11 @@ Road Road::parse(ByteSpan d) {
         // Wall references: 16-byte rows of u16 values (meaning only partly
         // known), up to the next segment's vertex block. Kept raw.
         size_t wend = i + 1 < nseg ? rd32(d, seg_off + (i + 1) * 0x40 + 4) : woff + 16;
-        if (woff && woff < wend && wend <= d.size())
+        if (woff && woff < wend && wend <= d.size()) {
+            segment_bytes += wend - woff;
+            if (segment_bytes > 2 * u64(d.size())) throw FormatError("GTRW: oversized wall tables");
             for (size_t p = woff; p + 2 <= wend; p += 2) seg.wall_refs.push_back(rd16(d, p));
+        }
         if (woff && woff <= d.size() && size_t(seg.unknown_a) * 2 <= d.size() - woff)
             for (u32 k = 0; k < seg.unknown_a; ++k) seg.checkpoint_ids.push_back(rd16(d, woff + 2 * k));
         if (!seg.vertices.empty()) {

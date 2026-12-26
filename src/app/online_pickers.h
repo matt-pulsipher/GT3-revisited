@@ -58,6 +58,7 @@ class PickerArt {
 public:
     PickerArt();
     ~PickerArt();
+    void clear(); // reload the menus and stills after installing a course
     PickerArt(const PickerArt&) = delete;
     PickerArt& operator=(const PickerArt&) = delete;
     // Rectangles in UI units; the art is fitted (aspect kept) and centred. False when
