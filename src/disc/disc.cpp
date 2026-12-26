@@ -5,6 +5,7 @@
 #include "base/sha256.h"
 #include "disc/core_image.h"
 #include "disc/chd_image.h"
+#include "disc/timed_disc.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -76,6 +77,7 @@ std::unique_ptr<Disc> Disc::open(const std::string& path) {
     // By content: a picked file's path (an Android content:// URI) often has no extension.
     if (ChdImage::is_chd(*file)) disc->file_ = ChdImage::open(std::move(file));
     else disc->file_ = std::move(file);
+    disc->file_ = std::make_unique<TimedDisc>(std::move(disc->file_));
     // The file systems: one, or one per layer of a dual-layer image (the files may be in either).
     std::vector<std::unique_ptr<Iso9660>> layers = iso_layers(*disc->file_);
     disc->iso_ = std::move(layers[0]);

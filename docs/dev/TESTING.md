@@ -120,6 +120,18 @@ should settle after loading instead of growing with each frame.
   or pacing/sleep. It is a coarse attribution anchor, not a low-level renderer breakdown.
 - A run ends as it always has (`--shot`, `quit=`), or with SIGTERM / Ctrl+C.
 
+### Slow frames
+
+GT3 and GT Concept automatically log a warning when the game thread spends over 250 ms before
+presentation. The phase times add up to the work for that frame. The race details break out the
+simulation steps, controller feedback, sound, scene setup (including reflections) and drawing
+within those phases. Drawing measures game-thread time and can include driver waits.
+
+Disc reads count only calls to the ISO or CHD reader on that thread, including any wait for
+another reader and CHD decoding. A background music read alone adds nothing. Presentation and
+long gaps between frames have separate warnings. For shorter stalls, set `GT3R_HITCH` to a
+threshold in milliseconds to also log the interval from the previous frame's end.
+
 ## Running suites in parallel
 
 Every `gt3r_tests` process writes only in its own folder, `$TMPDIR/gt3r-tests-<pid>-<random>/`
