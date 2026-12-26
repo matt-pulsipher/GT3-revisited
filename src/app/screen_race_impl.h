@@ -520,10 +520,10 @@ private:
                         const render::Frustum& fr, const render::DrawOptions& o);
     // The cars a view draws (collect_items' `player` and `second`, the opponents but
     // `hidden_opponent`), for the glow passes: their lamps (GT3 visits the lamps of the cars the
-    // camera draws: not its own car on board) and their bodies, which hide glows behind them.
+    // camera draws: not its own car on board) and their bodies and wheels, which hide glows behind them.
     struct GlowCars {
         std::vector<CarLampGlows::Car> lamps;
-        std::vector<std::pair<const Occluder*, render::Mat4>> bodies; // world -> the body's frame
+        std::vector<race::CarOccluder> bodies;
     };
     GlowCars glow_cars(bool player, bool second, int hidden_opponent) const;
     bool has_glows() const { return lamps_.count() > 0 || car_lamps_.active(); }

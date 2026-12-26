@@ -3013,6 +3013,55 @@ TEST(race_occluder_car_body) {
     CHECK(!o.segment_blocked({0, 0.5f, 1}, {0, 0.5f, 10}));      // through the glass only
 }
 
+// A car hides a lamp behind its wheels, where they stand, as behind its body: beside them, over them and short of
+// them the lamp shows.
+TEST(race_car_occluder_wheels) {
+    scene::Model car; // a narrow body, 0.6 m wide and 4 m long, its floor 0.2 m up: a car with open wheels
+    scene::Mesh& mesh = car.meshes.emplace_back();
+    const float x = 0.3f, z = 2.0f;
+    for (const auto& p : {std::array<float, 3>{-x, 0.2f, -z}, {x, 0.2f, -z}, {x, 0.9f, z}, {-x, 0.9f, z}}) {
+        scene::Vertex v{};
+        v.pos[0] = p[0], v.pos[1] = p[1], v.pos[2] = p[2];
+        mesh.vertices.push_back(v);
+    }
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    scene::Primitive pr;
+    pr.first_index = 0, pr.index_count = 6;
+    mesh.primitives.push_back(pr);
+    race::Occluder body;
+    body.add(car);
+    body.build();
+    // The car 100 m along x, turned half round: its left wheels at x = 100.7.
+    const render::Mat4 world = render::translate({100, 0, 0}) * render::rotate_y(3.14159265f);
+    race::CarOccluder bare(body, world), o(body, world);
+    const float r = 0.33f, w = 0.3f;
+    for (float wx : {-0.7f, 0.7f})
+        for (float wz : {-1.5f, 1.5f}) o.add_wheel(world * render::translate({wx, r, wz}), r, w);
+    auto lamp = [](const race::CarOccluder& c, float px, float py, float pz) { // from 40 m along z, to a lamp at pz
+        return c.segment_blocked({px, py, -40}, {px, py, pz});
+    };
+    CHECK(!lamp(bare, 100.7f, 0.33f, 5));
+    CHECK(lamp(o, 100.7f, 0.33f, 5) && lamp(o, 99.3f, 0.33f, 5)); // behind a wheel
+    CHECK(lamp(o, 100.84f, 0.6f, 5));
+    CHECK(!lamp(o, 100.86f, 0.33f, 5) && !lamp(o, 100.5f, 0.33f, 5)); // past its faces, outside and inside
+    CHECK(!lamp(o, 100.7f, 0.67f, 5));                                // over it
+    CHECK(!lamp(o, 100.7f, 0.33f, -2) && lamp(o, 100.7f, 0.33f, -1)); // in front of it, between the wheels
+    CHECK(lamp(o, 100, 0.5f, 5) && lamp(bare, 100, 0.5f, 5));         // behind the body
+    // Across the car: the round of the wheel, not its box.
+    CHECK(o.segment_blocked({90, 0.33f, 1.5f}, {110, 0.33f, 1.5f}));
+    CHECK(o.segment_blocked({90, 0.1f, 1.72f}, {110, 0.1f, 1.72f}));
+    CHECK(!o.segment_blocked({90, 0.05f, 1.75f}, {110, 0.05f, 1.75f}));
+    // From 900 m, a telephoto's view: to the centimetre still.
+    CHECK(o.segment_blocked({100.7f, 0.64f, -900}, {100.7f, 0.64f, 5}));
+    CHECK(!o.segment_blocked({100.7f, 0.68f, -900}, {100.7f, 0.68f, 5}));
+    CHECK(!o.segment_blocked({100.5f, 0.33f, -900}, {100.5f, 0.33f, 5}));
+    // A wheel steered by 30 degrees reaches further out, one raised 0.1 m further up.
+    race::CarOccluder turned(body, world);
+    turned.add_wheel(world * render::translate({-0.7f, r + 0.1f, 1.5f}) * render::rotate_y(0.5236f), r, w);
+    CHECK(lamp(turned, 100.95f, 0.43f, 5) && lamp(turned, 100.7f, 0.72f, 5));
+    CHECK(!lamp(turned, 100.7f, 0.05f, 5));
+}
+
 // The course occluder's tree answers as a test of every triangle: random rays and segments
 // through a dense heap of triangles, segments ending just past one included.
 TEST(race_occluder_matches_every_triangle) {

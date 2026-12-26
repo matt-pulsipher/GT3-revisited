@@ -2451,8 +2451,9 @@ by the course area):
   slivers, soft and broken up; compared with a PCSX2 capture, 2026-10-22). VR eyes draw
   them with the 2D renderer (`render::submit_2d`). Visibility: a 3 × 3 ray
   grid over the original's 10-pixel box, to 0.2 m in front of the lamp, against
-  the course occluder and the bodies of the cars the view draws (`CarVisual::occluder`:
-  each body's opaque LOD-0 triangles in its own frame; `RaceScreen::glow_blocked`), as
+  the course occluder and the cars the view draws (`CarVisual::occluder`, a
+  `race::CarOccluder`: the body's opaque LOD-0 triangles in its own frame, and each wheel a
+  closed cylinder where it stands, steered and on its suspension; `RaceScreen::glow_blocked`), as
   GT3's depth test sees them. The halo is the flare system's 14-segment disc
   (`Flare::disc_mesh`, the sun disc's mesh) in the same batch as the glows, at the pulled
   point's depth (`ScreenBatch::Vertex::depth`), so the view's depth test hides it per pixel
@@ -2487,8 +2488,8 @@ by the course area):
   n = 0; a negative product: no glow) and the occlusion box's visibility at the test point;
   tail lamps never get it. Every kept record gets a halo (colour x gain x 0.5, not D or I);
   stretched (bar) lamps an elliptical one. No reversing lamps and no headlight switch exist.
-  The 10x10 depth-box occlusion test is a 3 x 3 ray grid here (`race::Occluder`: the course and
-  the drawn cars' bodies). The car lamps' streaks on wet roads
+  The 10x10 depth-box occlusion test is a 3 x 3 ray grid here (`race::Occluder`: the course;
+  `race::CarOccluder`: the drawn cars, wheels included). The car lamps' streaks on wet roads
   belong to the wet-road reflection (below).
 - **Wet-road reflection** (`race::WetRoad`; courses with a slot 9
   model: route5, route5_dry, route11 and their reverse layouts, three L_circle tests). After the

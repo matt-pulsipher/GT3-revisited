@@ -1510,7 +1510,7 @@ RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_
         if (!v) return;
         const render::Mat4 m = v->body_matrix(s, su);
         if (!v->lamps().empty()) out.lamps.push_back({&v->lamps(), m, brake_lamps_.factor(idx), brake_lamps_.now(idx)});
-        if (!v->occluder().empty()) out.bodies.emplace_back(&v->occluder(), render::inverse(m));
+        if (race::CarOccluder o = v->occluder(s, su); !o.empty()) out.bodies.push_back(o);
     };
     if (player) add(car_visual_.get(), render_state_, vehicle_->setup(), 0);
     if (second && field_ && field_->has_second())
@@ -1524,8 +1524,8 @@ RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_
 }
 
 bool RaceScreen::glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const {
-    for (const auto& [body, to_body] : cars.bodies)
-        if (body->segment_blocked(to_body.transform_point(a), to_body.transform_point(b))) return true;
+    for (const race::CarOccluder& car : cars.bodies)
+        if (car.segment_blocked(a, b)) return true;
     return course_scene_ && course_scene_->occluder().segment_blocked(a, b);
 }
 
