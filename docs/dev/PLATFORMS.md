@@ -298,6 +298,16 @@ GT3R_POINTER_SCRIPT="wait:40;click:100 191;wait:15;rclick:5 5;wait:10;click:90 3
 GT3R_SHOT_FRAME=120 GT3R_ONLINE="host" ./build/gt3r.app/Contents/MacOS/gt3r disc.iso --screen online --shot out.png
 ```
 
+## Memory in the game log
+
+The game logs memory at startup, when entering a course, after the load frame, every 15 seconds
+and on detecting a lost graphics device. Game RAM is the process's resident memory. On Windows,
+compare the game's local GPU usage with its current DXGI budget. Dedicated VRAM is the capacity
+of that adapter. The log also gives the peak working set, private commit and remaining commit
+capacity. Metal reports allocated resources and the recommended working set. Linux reports
+resident VRAM where the driver exposes it through DRM. GPU memory can overlap game RAM,
+especially on systems with unified memory. Don't add the two together.
+
 ## Build information
 
 The log starts with what the game was built from; `gt3r --version` prints the same, and a crash's note repeats it in
