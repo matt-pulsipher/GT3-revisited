@@ -449,6 +449,7 @@ bool App::init(int argc, char** argv) {
 #if GT3R_XR
     platform::set_game_file_browser_first(xr_ != nullptr);
 #endif
+    memory_log_.startup(SDL_GetTicksNS());
     if (device_test) { // the test's copy: its scene only
         if (disc_) device_test_setup();
         else LOG_WARN("Device test: no disc"), quit_ = true;
@@ -1363,6 +1364,7 @@ SDL_AppResult App::iterate() {
     if (gpu_ && std::strstr(SDL_GetError(), "DEVICE_LOST")) {
         flight_recorder::record("gpu", "device lost");
         LOG_ERROR("GPU device lost: %s", SDL_GetError());
+        memory_log_.device_lost();
         platform::log_recent_events();
         if (!windowless_)
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GT3 Revisited",
@@ -1415,6 +1417,7 @@ SDL_AppResult App::iterate() {
         LOG_WARN("Frame %d: %.0f ms between frames", frame_, double(now - hitch_prev_end_) / 1e6);
     if (windowless_ && !quit_) pace_frame(); // (not counted in GT3R_HITCH's frame times)
     hitch_prev_end_ = SDL_GetTicksNS();
+    memory_log_.frame(hitch_prev_end_);
     if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }

@@ -12,6 +12,7 @@
 #include "platform/aspect.h"
 #include "platform/display_insets.h"
 #include "platform/file_window.h"
+#include "platform/memory_usage.h"
 #include "platform/recent_discs.h"
 #include "platform/thermal.h"
 #include "race/cinema_scene.h"
@@ -131,6 +132,7 @@ public:
     // At the start, after the fullscreen mode changes, from Settings' Display page and as a race
     // draws its first frame.
     void log_display();
+    void begin_race_load(const std::string& course) { memory_log_.entering(course); }
 
     // [video] frame_rate_target = 30 | 60 | unlimited. Android requests a 60 Hz display for either fixed target.
     render::FrameRateTarget frame_rate_target() const;
@@ -446,6 +448,7 @@ private:
     std::vector<std::unique_ptr<Screen>> pending_;
     int pops_ = 0;
     bool quit_ = false;
+    memory::Log memory_log_;
     Uint64 last_ticks_ = 0;
     race::FramePacer pacer_; // with vsync: steps by the display's frame period (App::iterate)
     // Desktop: the mouse cursor hides over the window after a moment without mouse use and
