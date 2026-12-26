@@ -473,6 +473,60 @@ TEST(online_lobby_previews_and_touch_sections) {
     SDL_DestroySurface(surface);
 }
 
+TEST(online_lobby_two_line_grid) {
+    class Room : public TestSide {
+    public:
+        int extras = 5, first = -1, end = -1;
+        bool open_host(u16, std::string* error) override { return OnlineLobby::open_host(0, error); }
+        bool roster_two_lines() const override { return true; }
+        RosterCar roster_car(const net::Player&) override { return {"Host car", 0x224488, false, "280 PS  /  1350 kg"}; }
+        int roster_extra_count() const override { return extras; }
+        std::vector<RosterExtra> roster_extras(int from, int until) override {
+            first = from, end = until;
+            std::vector<RosterExtra> rows;
+            for (int i = from; i < until; ++i)
+                rows.push_back({"CPU " + std::to_string(i + 1), "A very long car name that needs clipping", "Professional",
+                                0x885544, false, "998 PS  /  1500 kg"});
+            return rows;
+        }
+    } room;
+    auto& ns = net::online();
+    ns.close();
+    MenuInput m;
+    request_launch_session({LaunchSession::Kind::Host, {}, {}});
+    lobby_frame(room, m);
+    if (!ns.is_host()) SKIP("no UDP sockets here");
+    SDL_Surface* surface = SDL_CreateSurface(928, 522, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (renderer) {
+        Ui ui(renderer);
+        const auto draw = [&] { room.lobby_render(ui); };
+        ui.set_layout(928, 522, {0, 0, 928, 522}, false);
+        draw();
+        CHECK(room.first == 0 && room.end == 3); // host plus three CPU cars
+        lobby_frame(room, m, PadButton::R2);
+        draw();
+        CHECK(room.first == 1 && room.end == 5);
+        lobby_frame(room, m, PadButton::L2);
+        draw();
+        CHECK(room.first == 0 && room.end == 3);
+
+        ui.set_layout(520, 390, {0, 0, 520, 390}, true);
+        draw();
+        CHECK(room.first == 0 && room.end > 0 && room.end <= 3);
+        lobby_frame(room, m, PadButton::R2);
+        draw();
+        CHECK(room.end == 5);
+        room.extras = 1;
+        draw();
+        CHECK(room.first == 0 && room.end == 1); // shrink while scrolled to the end
+    }
+    ns.close();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
+
 TEST(online_lobby_guest_focus) {
     class Guest : public TestSide {
     public:

@@ -1349,12 +1349,13 @@ void OnlineLobby::render_roster(Ui& ui, const net::Session& ns, UiRect box, int 
     const int humans = int(ns.players().size());
     const int count = roster_rows(*this);
     const bool narrow = box.w < 372, tiny = box.w < 307;
-    const float cap = ui.touch() ? 25 : 27, labels = ui.touch() ? 19 : 21;
+    const bool two = roster_two_lines();
+    const float cap = ui.touch() ? 25 : 27, labels = two ? 0 : ui.touch() ? 19 : 21;
     const UiRect area{box.x, box.y + cap + labels, box.w, std::max(1.0f, box.h - cap - labels)};
-    // Six drivers or riders fit without scrolling. A longer GT3 field
-    // pages in complete rows, independently of the settings selection.
-    const int capacity = std::max(1, int(area.h / (ui.touch() ? 15 : 21)));
-    const int visible = std::min(room_limit_ <= 6 ? 6 : 7, capacity);
+    // Page in complete entries. Keep the pitch stable when players join or leave.
+    const int min_pitch = two ? (ui.touch() ? 31 : 38) : (ui.touch() ? 15 : 21);
+    const int capacity = std::max(1, int(area.h / min_pitch));
+    const int visible = std::min(two ? 4 : room_limit_ <= 6 ? 6 : 7, capacity);
     const float pitch = area.h / float(visible);
     roster_.layout(area, count <= visible ? area.h : float(count) * pitch, pitch);
     const int first = roster_.first(), end = std::min(count, roster_.end());
@@ -1367,41 +1368,56 @@ void OnlineLobby::render_roster(Ui& ui, const net::Session& ns, UiRect box, int 
 
     const float margin = tiny ? 6 : 11;
     const float chip = box.x + std::round(box.w * .235f);
-    const float state_x = box.right() - (tiny ? 90 : narrow ? 116 : 126);
+    const float em = tiny ? 12 : 13.5f;
     const float state_w = tiny ? 46 : narrow ? 53 : 60;
+    // Without column headings the link includes its units. Leave room for the route and latency.
+    const float tail = two ? state_w + 12 + Ui::measure(tiny ? "9999 ms" : "Relay 9999 ms", em)
+                           : (tiny ? 90 : narrow ? 116 : 126);
+    const float state_x = box.right() - tail;
     const float link_x = state_x + state_w + 2;
     const float link_w = box.right() - link_x - (tiny ? 5 : 9);
     const float head_y = area.y - labels;
     const bool bike = ui.title() == MenuTitle::TT;
-    const float em = tiny ? 12 : 13.5f;
     ui.fill(box.x, head_y, box.w, labels + area.h, p.dark);
-    ui.label({box.x + margin, head_y, chip - box.x - margin, labels}, bike ? "Rider" : "Driver", em, p.muted);
-    ui.label({chip, head_y, state_x - chip, labels}, bike ? "Bike" : "Car", em, p.muted);
-    ui.label({state_x, head_y, state_w, labels}, "Status", em, p.muted, .5f);
-    ui.label({link_x, head_y, link_w, labels}, tiny ? "ms" : "Link (ms)", em, p.muted, 1);
+    if (!two) {
+        ui.label({box.x + margin, head_y, chip - box.x - margin, labels}, bike ? "Rider" : "Driver", em, p.muted);
+        ui.label({chip, head_y, state_x - chip, labels}, bike ? "Bike" : "Car", em, p.muted);
+        ui.label({state_x, head_y, state_w, labels}, "Status", em, p.muted, .5f);
+        ui.label({link_x, head_y, link_w, labels}, tiny ? "ms" : "Link (ms)", em, p.muted, 1);
+    }
 
     MenuClip clip(ui, area);
     if (!ns.joined() && !humans) ui.label(area, "Connecting...", 16, p.muted, .5f);
-    const auto row = [&](int i, const std::string& name, const std::string& car, std::optional<u32> rgb, bool blocked,
-                         std::string_view state, std::string_view link, bool slow, bool ready, bool me) {
+    const auto row = [&](int i, const std::string& name, const std::string& car, std::string_view figures,
+                         std::optional<u32> rgb, bool blocked, std::string_view state, std::string_view link, bool slow, bool ready, bool me) {
         const auto r = roster_.row(i);
         if (me || i % 2) ui.fill(r.x, r.y, r.w, r.h, me ? p.panel : p.deep);
         if (me) ui.fill(r.x, r.y, 3, r.h, p.bright);
         const float size = tiny ? 12.5f : narrow ? 13.5f : 15;
-        ui.label({r.x + margin, r.y, chip - r.x - margin - 4, r.h}, name, size, p.ink);
+        const float line = two ? r.h / 2 : r.h;
+        const float name_end = two ? state_x : chip;
+        ui.label({r.x + margin, r.y, name_end - r.x - margin - 4, line}, name, size, p.ink);
+        const float car_y = two ? r.y + line : r.y;
+        const float paint_x = two ? r.x + margin : chip;
         const float paint_w = tiny ? 9 : 13;
-        if (rgb) draw_paint_chip(ui, chip, r.y + (r.h - 9) * .5f, paint_w, 9, *rgb, false);
-        const float start = chip + (rgb ? paint_w + 6 : 0);
-        ui.label({start, r.y, state_x - start - 3, r.h}, car, size, blocked ? kProblem : p.ink);
+        if (rgb) draw_paint_chip(ui, paint_x, car_y + (line - 9) * .5f, paint_w, 9, *rgb, false);
+        const float start = paint_x + (rgb ? paint_w + 6 : 0);
+        float right = two ? box.right() - margin : state_x - 3;
+        if (two && !figures.empty()) {
+            const float w = Ui::measure(figures, em);
+            ui.label({right - w, car_y, w, line}, figures, em, p.bright, 1);
+            right -= w + 8;
+        }
+        ui.label({start, car_y, right - start, line}, car, two ? em : size, blocked ? kProblem : p.ink);
         const bool host = state == "Host";
-        const float h = std::min(18.0f, r.h - 2);
-        if (ready) ui.fill_round(state_x + 2, r.y + (r.h - h) / 2, state_w - 4, h, 3,
+        const float h = std::min(18.0f, line - 2);
+        if (ready) ui.fill_round(state_x + 2, r.y + (line - h) / 2, state_w - 4, h, 3,
                                  host ? p.chrome : Color{19,77,67});
         // CPU opponents have no latency. Let a long skill name use that
         // space while keeping shorter labels centered under Status.
         const float width = i < humans ? state_w : std::clamp(Ui::measure(state, em) + 4, state_w, box.right() - state_x - margin);
-        ui.label({state_x, r.y, width, r.h}, state, em, host ? p.ink : ready ? kReady : blocked ? kProblem : p.muted, .5f);
-        if (!link.empty()) ui.label({link_x, r.y, link_w, r.h}, link, em, slow ? kProblem : p.muted, 1);
+        ui.label({state_x, r.y, width, line}, state, em, host ? p.ink : ready ? kReady : blocked ? kProblem : p.muted, .5f);
+        if (!link.empty()) ui.label({link_x, r.y, link_w, line}, link, em, slow ? kProblem : p.muted, 1);
     };
     int i = 0;
     for (const auto& player : ns.players()) {
@@ -1417,18 +1433,19 @@ void OnlineLobby::render_roster(Ui& ui, const net::Session& ns, UiRect box, int 
             const auto l = ns.link(player.id);
             if (l.known) {
                 link = std::to_string(int(l.rtt_ms + 0.5));
+                if (two) link += " ms";
                 if (!tiny) link.insert(0, l.direct ? "P2P " : l.relay ? "Relay " : "Host ");
                 slow = shown_ghost_ms() && l.rtt_ms > shown_ghost_ms();
             }
         }
         const bool missing = ns.is_host() && player.id && ns.settings().course_mod && !player.course_ready;
         const bool ready = !player.id || (!missing && player_ready(player));
-        row(i - 1, name, car.text, car.rgb, car.blocked, !player.id ? "Host" : missing ? "Course" : ready ? "Ready" : "Waiting", link, slow, ready, me);
+        row(i - 1, name, car.text, car.figures, car.rgb, car.blocked, !player.id ? "Host" : missing ? "Course" : ready ? "Ready" : "Waiting", link, slow, ready, me);
     }
     int k = std::max(0, first - humans);
     if (end > humans) {
         for (const auto& c : roster_extras(k, end - humans))
-            row(humans + k++, c.name, c.car.empty() ? "Loading..." : c.car, c.rgb, c.blocked, c.status, {}, false, false, false);
+            row(humans + k++, c.name, c.car.empty() ? "Loading..." : c.car, c.figures, c.rgb, c.blocked, c.status, {}, false, false, false);
     }
     roster_.draw(ui);
 }
@@ -1572,7 +1589,7 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
     const UiRect left{body.x, body.y, left_w, body.h};
     UiRect right{left.right() + 4, body.y, body.right() - left.right() - 4, body.h};
     // Two independent steppers need 88 units apiece before their text.
-    // Stack the controls on narrower tablets, keeping all six players visible.
+    // Stack the controls on narrower tablets.
     const bool pair = touch && grid.size() == 2 && left.w >= 310;
     const int control_rows = pair ? 1 : int(grid.size());
     const float grid_h = float(control_rows) * ui.row_height();

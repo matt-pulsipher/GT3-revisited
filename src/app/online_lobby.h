@@ -59,6 +59,7 @@ struct RosterCar {
     std::string text;
     std::optional<u32> rgb; // its paint chip
     bool blocked = false;   // it cannot race on this machine (drawn in red)
+    std::string figures{}; // right of the car on a two-line grid
 };
 
 // A row of the grid after the players (the host's CPU cars).
@@ -66,6 +67,7 @@ struct RosterExtra {
     std::string name, car, status;
     std::optional<u32> rgb;
     bool blocked = false;
+    std::string figures{};
 };
 
 // A session the app was started to open (`--host`, `--join <code>`; a Join from Discord): the next lobby to reach its start page opens it,
@@ -189,6 +191,7 @@ protected:
     // A warning on the YOUR CAR bar ("" : none).
     virtual std::string car_warning() { return ""; }
     // The grid.
+    virtual bool roster_two_lines() const { return false; }
     virtual RosterCar roster_car(const net::Player& p) { return {p.car, std::nullopt, false}; }
     virtual std::string roster_extra_title() const { return ""; } // after "GRID / 2 players"
     virtual int roster_extra_count() const { return 0; }
