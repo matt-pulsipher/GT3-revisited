@@ -42,7 +42,8 @@ concurrency:
 # build from scratch, without it.
 # These checks (desktop, android, ios) run once per commit: in its pull request and in its push to
 # master. A version tag's run doesn't run them again; its job `checked` waits for the commit's run
-# that passed them (tools/release/checks-passed.sh), and job `release` needs it.
+# that passed them (tools/release/checks-passed.sh), and job `release` needs it. Only confirmed
+# GitHub Mac runner shortages can defer Apple checks or the macOS package on version tags.
 #
 # SDL 3.4.22 and zlib are fetched by CMake (cmake/Dependencies.cmake) when the
 # runner has no system package. Shaders are compiled offline and committed
@@ -455,11 +456,11 @@ jobs:
       - name: Configure
         shell: bash
         run: |
-          extra=""
-          if [ "$RUNNER_OS" = "Windows" ]; then extra="-DGT3R_SDL_SHARED=ON -DGT3R_ANGLE_DIR=$GITHUB_WORKSPACE/angle"; fi
-          if [ "$RUNNER_OS" = "macOS" ]; then extra="-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"; fi
+          extra=()
+          if [ "$RUNNER_OS" = "Windows" ]; then extra=(-DGT3R_SDL_SHARED=ON "-DGT3R_ANGLE_DIR=$GITHUB_WORKSPACE/angle"); fi
+          if [ "$RUNNER_OS" = "macOS" ]; then extra=(-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0); fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGT3R_FETCH_SDL=ON -DGT3R_BUILD_TESTS=OFF \
-            "-DGT3R_VERSION_NUMBER=${GT3R_VERSION_NUMBER:-}" "-DGT3R_VERSION_SUFFIX=${GT3R_VERSION_SUFFIX:-}" $extra ${{ matrix.cmake }}
+            "-DGT3R_VERSION_NUMBER=${GT3R_VERSION_NUMBER:-}" "-DGT3R_VERSION_SUFFIX=${GT3R_VERSION_SUFFIX:-}" "${extra[@]}" ${{ matrix.cmake }}
       - name: Build
         run: cmake --build build --config Release --parallel 4 --target gt3r gt3tool
       - name: Install
@@ -507,6 +508,8 @@ jobs:
 
   package-android:
     needs: [nightly]
+    outputs:
+      built: ${{ steps.apk.outputs.built }}
     timeout-minutes: 60 # (a hung build fails instead of holding the nightly back)
     if: >-
       !cancelled() && !github.event.repository.private && needs.nightly.result != 'failure' &&
@@ -582,6 +585,8 @@ jobs:
   # release key as the phone APK. Without the key the release goes out without it.
   package-quest:
     needs: [nightly]
+    outputs:
+      built: ${{ steps.apk.outputs.built }}
     timeout-minutes: 60 # (a hung build fails instead of holding the nightly back)
     if: >-
       !cancelled() && !github.event.repository.private && needs.nightly.result != 'failure' &&
@@ -650,7 +655,7 @@ jobs:
           path: ${{ env.PKG }}.apk
           if-no-files-found: error
 
-  # A version tag's run: the checks passed on the tag's commit, in another run (normally its push to
+  # A version tag's run: check the tag's commit in another run (normally its push to
   # master, which may still be going: this waits for it). A run that ended without passing them
   # fails this job, which names the runs to re-run; re-running this job after them lets `release`
   # finish. The packages don't wait for it.
@@ -660,11 +665,12 @@ jobs:
     timeout-minutes: 300
     permissions:
       actions: read       # the commit's runs and their jobs
+      checks: read        # GitHub's Mac runner capacity annotations
       contents: read
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: tools/release/checks-passed.sh
+          sparse-checkout: tools/release
           sparse-checkout-cone-mode: false
       - name: The commit's checks passed
         env:
@@ -672,15 +678,19 @@ jobs:
         run: tools/release/checks-passed.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID"
 
   release:
-    # !cancelled(): the packages' `nightly` is skipped on a tag, and a skipped job upstream skips this one without it.
+    # A cancelled Mac matrix row can mean no runner. Validate every row and the files
+    # before attesting anything. A manual cancellation cannot qualify as a shortage.
     needs: [checked, package, package-android, package-quest]
     if: >-
-      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
-      needs.checked.result == 'success' &&
-      needs.package.result == 'success' && needs.package-android.result == 'success' && needs.package-quest.result == 'success'
+      always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      !github.event.repository.private && needs.checked.result == 'success' &&
+      needs.package.result != 'skipped' && needs.package-android.result == 'success' &&
+      needs.package-quest.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
-      contents: write     # create the release
+      actions: read       # package matrix rows
+      checks: read        # GitHub's Mac runner capacity annotations
+      contents: write     # create the draft or append the late Mac package
       id-token: write     # sign the provenance attestations
       attestations: write
     steps:
@@ -688,49 +698,31 @@ jobs:
         with:
           sparse-checkout: |
             docs/RELEASE_NOTES.md
-            tools/release/release-notes.sh
+            tools/release
           sparse-checkout-cone-mode: false
           path: src
       # Only this tag's packages (gt3r-<tag>-*), not the CI builds (gt3r-android-debug).
       - uses: actions/download-artifact@v4
         with:
           path: assets
+          github-token: ${{ github.token }} # include successful jobs from earlier attempts of this run
           pattern: gt3r-${{ github.ref_name }}-*
           merge-multiple: true
-      # Renamed to stable names (the release itself carries the version), so
-      # https://github.com/<owner>/<repo>/releases/latest/download/<name>
-      # always fetches the newest package (the game's "Download update" uses these; docs/dev/ONLINE.md
-      # "Versions and updates"): gt3r-windows-x64.zip, gt3r-macos-arm64.zip, gt3r-linux-x86_64.tar.gz,
-      # gt3r-x86_64.AppImage, gt3r-linux-arm64-vr.AppImage, gt3r-android.apk and gt3r-quest.apk (only when
-      # the APKs were built).
-      - name: Stable names
-        working-directory: assets
+      - name: Check package jobs and files, assign stable names and write checksums
         env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          for f in "gt3r-$TAG-"*; do mv "$f" "gt3r-${f#gt3r-$TAG-}"; done # one file per platform
-          ls -l
-      - name: Checksums
-        working-directory: assets
-        run: sha256sum * > SHA256SUMS && cat SHA256SUMS
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_BUILT: ${{ needs.package-android.outputs.built }}
+          QUEST_BUILT: ${{ needs.package-quest.outputs.built }}
+        run: python3 src/tools/release/tag_release.py prepare
       # Anyone can check a download came from this workflow:
       #   gh attestation verify <file> --repo <owner>/<repo>
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: assets/gt3r-*
-      # The version's notes from docs/RELEASE_NOTES.md; GitHub's generated ones when it has none.
-      - name: Draft release
+      - name: Draft release or add the Mac package to the same release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          src/tools/release/release-notes.sh "$TAG" "$GITHUB_REPOSITORY" > notes.md
-          if [ -s notes.md ]; then notes=(--notes-file notes.md); else
-            echo "::warning::docs/RELEASE_NOTES.md has no section for ${TAG#v}: the draft has GitHub's generated notes"
-            notes=(--generate-notes)
-          fi
-          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" \
-            --draft "${notes[@]}" --title "GT3 Revisited $TAG"
+        run: python3 src/tools/release/tag_release.py finish
 
   # The nightly: the packages under the releases' stable names (gt3r-<platform>.<ext>), SHA256SUMS
   # and attestations, put into the prerelease `nightly` once every package job passed (a failed one
@@ -762,8 +754,8 @@ jobs:
       - name: Stable names
         working-directory: assets
         run: |
-          for f in "gt3r-$NAME-"*; do mv "$f" "gt3r-${f#gt3r-$NAME-}"; done # one file per platform
-          sha256sum * > SHA256SUMS && cat SHA256SUMS
+          for f in "gt3r-$NAME-"*; do mv "$f" "gt3r-${f#gt3r-"$NAME"-}"; done # one file per platform
+          sha256sum -- * > SHA256SUMS && cat SHA256SUMS
       # gh attestation verify <file> --repo <owner>/<repo>
       - uses: actions/attest-build-provenance@v2
         with:

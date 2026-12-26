@@ -22,16 +22,17 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
 5. **Commit and tag** the version on `master` (`git tag vx.y.z`), push the commit and the tag. There
    is no need to wait for the commit's CI: the tag's run doesn't run the checks (desktop, Android,
    iOS) again, and its job `checked` waits for the commit's push run to pass them. If that run
-   failed or was cancelled, `checked` fails and names it: re-run its failed jobs
-   (`gh run rerun <id> --failed`), then re-run `checked`; job `release` follows.
+   failed or was cancelled, re-run the failed jobs of the run named by `checked`
+   (`gh run rerun <id> --failed`), then re-run `checked`. The only exception is
+   [a confirmed Mac runner shortage](#mac-runner-shortages).
 6. **Relay first, if needed.** If the rendezvous protocol or the relay changed:
    `tools/gt3r-relay/deploy.sh <relay host>` (keeps the versions file). Old games
    are refused until they update, so do this together with publishing. If the relay's
    `stats:` line changed, check the patterns in `tools/relay-monitoring/relay-health.py`
    and re-run its `install.sh` ([relay monitoring](../../tools/relay-monitoring/README.md)).
 7. **Publish.** The tag's CI run drafts the GitHub Release (packages,
-   one stable-named file per platform, `SHA256SUMS`, attestations). Check that every platform's
-   stable asset is there (`gt3r-windows-x64.zip`, `gt3r-windows-x64-vr.zip`,
+   one stable-named file per platform, `SHA256SUMS`, attestations). Check that every expected
+   asset is there (`gt3r-windows-x64.zip`, `gt3r-windows-x64-vr.zip`,
    `gt3r-macos-arm64.zip`, `gt3r-linux-x86_64.tar.gz`, `gt3r-x86_64.AppImage`, `gt3r-linux-arm64-vr.AppImage`, `gt3r-android.apk`,
    `gt3r-quest.apk`; no APKs without the Android key), check the notes (GitHub's generated ones,
    with a warning in the run, when RELEASE_NOTES.md has no section for the version), check that the draft's tag is `vx.y.z`, publish.
@@ -47,6 +48,29 @@ builds no APKs. `<relay host>` below is the relay's SSH target.
 9. **Check.** A build of the new version with `GT3R_UPDATE_CHECK=1` and an
    isolated data folder (`portable.ini`) logs "Update check: this is x.y.z;
    latest x.y.z"; an older build shows the update dialog.
+
+## Mac runner shortages
+
+On a version tag, `checked` can defer the macOS and iOS checks, and `release` can draft without
+`gt3r-macos-arm64.zip`, only for jobs GitHub explicitly reports it could not assign because of
+macOS capacity. Each deferred job must have no runner and no steps. Queued jobs still wait.
+Ordinary cancellations, build or test failures and missing files from successful jobs block
+the release. iOS is a build check only. Nightlies still require every package job.
+
+1. Check the warnings in `checked` and `release`. A cancelled Mac package can leave the tag run
+   red even when `release` succeeded. Review the draft as usual. If publishing before the Mac ZIP
+   arrives, mention that in the notes. The Mac update link returns 404 until the upload, so
+   consider waiting to announce the update on the relay.
+2. In the **original tag run**, re-run just **package (macos-15, macos-arm64)**. This also re-runs
+   `release`. Use the same run so the other packages are reused. The Mac ZIP is built and attested
+   on GitHub from the same tag, then added to the draft or published release. The workflow checks
+   existing package digests and updates `SHA256SUMS`. It leaves other downloads and release notes
+   alone. If the manifest upload fails, re-run `release` alone. Remove any temporary note once
+   the ZIP is available.
+3. Re-run deferred desktop or iOS checks separately on the original commit's build run.
+   These checks produce no release downloads.
+
+For local tests of the decision and upload logic run `python3 tools/release/test_tag_release.py`.
 
 ## Nightly builds
 
