@@ -114,8 +114,11 @@ public:
         std::vector<scene::Texture> textures; // the model's (the texels shared)
         std::vector<PreparedTexture> levels;  // parallel to `textures`; width 0: one not uploaded
         std::vector<u8> min_alphas;           // parallel to `textures`: minimum texel alpha byte
+        // The ray tracing tree's build, queued by prepare(ctx) with ray tracing chosen (rt_blas); else null.
+        std::shared_ptr<RtBlasBuild> rt_build;
     };
-    // Any thread: of `ctx` only its settings are read (compressed_format()). `wireframe`: as the constructor's.
+    // Any thread: of `ctx` only its settings are read (compressed_format(), ray_tracing()). `wireframe`: as the
+    // constructor's.
     static Prepared prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe = false);
     // The same for textures made in block format `format` (GpuContext::compressed_format()).
     static Prepared prepare(BlockFormat format, const scene::Model& model, bool wireframe = false);

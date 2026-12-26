@@ -191,6 +191,17 @@ void compute_primitive_tex_min_alphas(std::vector<GpuModel::MeshInfo>& meshes, c
     }
 }
 
+// The model's ray tracing tree, queued for the worker, with ray tracing chosen; null when there is nothing to trace.
+std::shared_ptr<RtBlasBuild> start_rt_build(const GpuContext& ctx, const scene::Model& model) {
+    if (!ctx.ray_tracing() || !ctx.cinema_supported()) return nullptr;
+    std::unique_ptr<RtModelSource> source = build_rt_source(model);
+    if (!source || source->tris.empty()) return nullptr;
+    auto build = std::make_shared<RtBlasBuild>();
+    build->source = std::move(source);
+    build_rt_blas_async(build);
+    return build;
+}
+
 } // namespace
 
 GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometry, bool wireframe)
@@ -212,14 +223,7 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
         ti.no_mips = t.no_mips;
         textures_.push_back(ti);
     }
-    if (ctx.ray_tracing() && ctx.cinema_supported()) {
-        std::unique_ptr<RtModelSource> source = build_rt_source(model);
-        if (source && !source->tris.empty()) {
-            rt_build_ = std::make_shared<RtBlasBuild>();
-            rt_build_->source = std::move(source);
-            build_rt_blas_async(rt_build_);
-        }
-    }
+    rt_build_ = start_rt_build(ctx, model);
     if (DeferredUploads* d = DeferredUploads::current()) { // (uploaded later, by run() on the GPU's thread)
         if (keep_) geometry_ = {vertices, indices}, geometry_.fill_positions();
         pending_ = std::make_shared<char>();
@@ -236,7 +240,9 @@ GpuModel::GpuModel(GpuContext& ctx, const scene::Model& model, bool keep_geometr
 }
 
 GpuModel::Prepared GpuModel::prepare(const GpuContext& ctx, const scene::Model& model, bool wireframe) {
-    return prepare(ctx.compressed_format(), model, wireframe);
+    Prepared p = prepare(ctx.compressed_format(), model, wireframe);
+    p.rt_build = start_rt_build(ctx, model);
+    return p;
 }
 
 GpuModel::Prepared GpuModel::prepare(BlockFormat format, const scene::Model& model, bool wireframe) {
@@ -293,6 +299,7 @@ struct GpuModel::Steps {
 
 GpuModel::GpuModel(GpuContext& ctx, Prepared p, bool in_steps) : ctx_(&ctx), device_(ctx.device()) {
     meshes_ = std::move(p.meshes);
+    rt_build_ = std::move(p.rt_build);
     index_nodes();
     vertex_count_ = p.vertices.size();
     index16_ = p.index16;
