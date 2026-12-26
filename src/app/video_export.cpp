@@ -110,8 +110,6 @@ void VideoExportSettings::save(IniDocument& c, std::span<const std::string> came
 // ---- The setup panel ----
 
 namespace {
-// Its place: rows kRowStep apart from kRowTop, values from kValueX.
-constexpr float kPanelW = 320, kRowStep = 17, kRowTop = 30, kValueX = 130, kFoot = 36;
 const char* size_name(int height) {
     switch (height) {
     case 480: return "480p";
@@ -126,7 +124,10 @@ void VideoExportSetup::open(const VideoExportSettings& s) {
     settings_ = s;
     row_ = kRecord;
     song_hold_ = {}; // (L1 / R1 repeat only after a press here)
-    panel_ = song_ = {};
+    record_ = back_ = song_ = {};
+    scroll_ = {};
+    fields_ = {};
+    reveal_ = true;
 }
 
 void VideoExportSetup::step(VideoExportHost& host, int row, int dir) {
@@ -181,27 +182,23 @@ VideoExportSetup::Result VideoExportSetup::update(VideoExportHost& host, const M
         return Result::Back;
     };
     if (row_ < first_row(host)) row_ = first_row(host);
-    // Taps and clicks: a row's left half steps its value down, its right half up; RECORD records, Back goes back; the song
-    // panel's left half the previous song, its right half the next. A hover moves the cursor.
-    for (const PointerInput::Action& a : pointer) {
+    scroll_.tick(dt);
+    for (const auto& a : pointer) {
         if (a.kind == K::Back) return back();
-        if (a.kind != K::Hover && a.kind != K::Click) continue;
-        if (a.kind == K::Click && songs && song_.contains(a.x, a.y)) {
-            host.skip_song(a.x < song_.x + song_.w / 2 ? -1 : 1);
+        const auto hit = fields_.input(a, scroll_);
+        if (a.kind != K::Click && a.kind != K::Hover) continue;
+        if (songs && song_.contains(a.x, a.y)) {
+            if (a.kind == K::Click) host.skip_song(a.x < song_.x + song_.w / 2 ? -1 : 1);
             continue;
         }
-        if (panel_.w <= 0 || a.x < panel_.x || a.x >= panel_.x + panel_.w) continue;
-        const int place = int(std::floor((a.y - (top_ - 4)) / kRowStep));
-        const int row = place + first_row(host);
-        if (place < 0 || row >= kRows) continue;
-        if (a.kind == K::Hover) {
-            row_ = row;
-            continue;
-        }
-        row_ = row;
-        if (row == kRecord) return Result::Record;
-        if (row == kBack) return back();
-        step(host, row, a.x < panel_.x + kValueX + (panel_.w - kValueX) / 2 ? -1 : 1);
+        if (record_.contains(a.x, a.y)) row_ = kRecord;
+        else if (back_.contains(a.x, a.y)) row_ = kBack;
+        else if (hit.row >= first_row(host)) row_ = hit.row;
+        else continue;
+        if (a.kind == K::Hover) continue;
+        if (row_ == kRecord) return Result::Record;
+        if (row_ == kBack) return back();
+        step(host, row_, hit.kind == MenuFields::Kind::Less ? -1 : 1);
     }
     // The song panel's L1 / R1 (held: they keep skipping).
     if (songs) {
@@ -213,12 +210,18 @@ VideoExportSetup::Result VideoExportSetup::update(VideoExportHost& host, const M
     if (const int v = m.vertical()) {
         const int first = first_row(host), n = kRows - first;
         row_ = first + (row_ - first + (v > 0 ? 1 : n - 1)) % n;
+        reveal_ = true;
+        scroll_.stop();
         host.menu_sound(VideoExportHost::Sound::Cursor);
     }
-    if (const int h = m.horizontal()) step(host, row_, h > 0 ? 1 : -1);
+    if (const int h = m.horizontal()) {
+        reveal_ = true;
+        step(host, row_, h > 0 ? 1 : -1);
+    }
     if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Start)) {
         if (row_ == kBack) return back();
         if (row_ == kRecord) return Result::Record;
+        reveal_ = true;
         step(host, row_, 1);
     }
     return Result::None;
@@ -226,14 +229,27 @@ VideoExportSetup::Result VideoExportSetup::update(VideoExportHost& host, const M
 
 void VideoExportSetup::render(VideoExportHost& host, Ui& ui, std::optional<u64> ticks, double tick_hz) {
     const VideoExportSettings& s = settings_;
-    const int first = first_row(host), rows = kRows - first;
-    const float ph = kRowTop + kRowStep * float(rows) + kFoot;
-    const float x = std::floor((ui.width() - kPanelW) / 2), y = std::floor(std::max(10.0f, (ui.height() - ph) / 2 - 20));
-    panel_ = {x, y, kPanelW, ph};
-    top_ = y + kRowTop;
-    ui.fill(x, y, kPanelW, ph, Color{0, 0, 0, 200});
-    ui.frame(x, y, kPanelW, ph, colors::kOutline);
-    ui.text(x + 10, y + 9, "VIDEO EXPORT", colors::kAccent);
+    const int first = first_row(host), rows = kRecord - first;
+    const auto& p = ui.palette();
+    const UiRect safe = ui.safe();
+    const float pitch = ui.touch() ? 44 : 25, header = 36, actions = ui.touch() ? 50 : 40;
+    const float song_h = s.sound && s.music ? (ui.touch() ? 46 : 37) : 0;
+    const float w = std::min(safe.w - 12, 462.0f);
+    const float h = std::min(safe.h - song_h - 10, header + float(rows) * pitch + actions);
+    const float x = safe.x + (safe.w - w) / 2, y = safe.y + (safe.h - h - song_h) / 2;
+    ui.fill(0, 0, ui.width(), ui.height(), Color{0,0,0,125});
+    ui.fill(x, y, w, h, p.dark);
+    ui.gradient({x, y, w, header}, p.chrome, p.panel);
+    ui.label({x + 12, y, 138, header}, "Video export", 20, p.ink, 0, FontFace::Title);
+    char info[80];
+    if (ticks && tick_hz > 0) {
+        const int k = ticks_per_frame(tick_hz, s.fps);
+        const u32 frames = frame_count(*ticks, k);
+        std::snprintf(info, sizeof info, "%u frames   %s", frames, clock_text(double(frames) * k / tick_hz).c_str());
+    } else {
+        std::snprintf(info, sizeof info, "Full replay   %d fps", s.fps);
+    }
+    ui.label({x + 150, y, w - 162, header}, info, 15, p.muted, 1);
     char size[48], fps[16], shutter[24], samples[24], reflections[24];
     std::snprintf(size, sizeof size, "%s  (%d x %d)", size_name(s.height), s.width(), s.height);
     std::snprintf(fps, sizeof fps, "%d fps", s.fps);
@@ -248,31 +264,33 @@ void VideoExportSetup::render(VideoExportHost& host, Ui& ui, std::optional<u64> 
                                   samples,  reflections,                        s.sound ? "On" : "Off", !s.sound ? "-" : s.music ? "On" : "Off"};
     static constexpr const char* kNames[] = {"Replay camera", "Output",      "Frame rate", "Size",  "Aspect",
                                              "Shutter angle", "Samples",     "Reflections", "Sound", "Music"};
-    for (int i = first; i < kRows; ++i) {
-        const float ry = top_ + float(i - first) * kRowStep;
-        if (i == row_) ui.fill(x + 4, ry - 4, kPanelW - 8, kRowStep - 2, colors::kHighlight);
-        if (i < kRecord) {
+    const UiRect view{x, y + header, w, h - header - actions};
+    scroll_.layout(view, float(rows) * pitch, pitch);
+    if (reveal_ && row_ < kRecord) scroll_.show_row(row_ - first);
+    reveal_ = false;
+    fields_.places.clear();
+    {
+        MenuClip clip(ui, view);
+        ui.fill(view.x, view.y, view.w, view.h, p.paper);
+        for (int j = scroll_.first(); j < std::min(rows, scroll_.end()); ++j) {
+            const int i = j + first;
             const bool dim = (i == kMusic && !s.sound) || (i == kCamera && !camera_ok) || (i == kOutput && !Mp4Writer::available());
-            ui.text(x + 12, ry, kNames[i], colors::kText);
-            ui.text(x + kValueX, ry, "< " + values[i] + " >", dim ? colors::kDim : colors::kText);
-        } else {
-            const char* t = i == kRecord ? "RECORD" : "Back";
-            ui.text(x + std::floor((kPanelW - Ui::text_width(t)) / 2), ry, t, i == kRecord ? colors::kAccent : colors::kText);
+            MenuField field{MenuField::Style::Choice, kNames[i], values[i]};
+            field.steps = true;
+            field.enabled = !dim;
+            fields_.places.push_back(field.draw(ui, scroll_.row(j), i == row_, fields_.pressed() == i, i));
         }
+        scroll_.draw(ui, true);
     }
-    // What it will make: the frames and the video's length, from the replay's start.
-    char info[96];
-    if (ticks) {
-        const int k = ticks_per_frame(tick_hz, s.fps);
-        const u32 frames = frame_count(*ticks, k);
-        std::snprintf(info, sizeof info, "%u frames, %s of video", frames, clock_text(double(frames) * k / tick_hz).c_str());
-    } else {
-        std::snprintf(info, sizeof info, "%d fps, the whole replay from its start", s.fps);
+    back_ = {x + 6, view.bottom() + 2, (w - 16) / 2, actions - 4};
+    record_ = {back_.right() + 4, back_.y, back_.w, back_.h};
+    menu_button(ui, back_, ui.touch() ? "Back" : "{Circle} Back", row_ == kBack);
+    menu_button(ui, record_, ui.touch() || row_ != kRecord ? "Record" : "{Cross} Record", row_ == kRecord);
+    song_ = song_h > 0 ? host.draw_song(ui, y + h + 5) : UiRect{};
+    if (song_.w > 0 && ui.touch()) {
+        song_.y = y + h + 1;
+        song_.h = song_h - 1;
     }
-    ui.text(x + 12, y + ph - 30, info, colors::kDim);
-    ui.text(x + 12, y + ph - 16, "{Cross} choose   {Circle} back", colors::kDim);
-    // The song the video starts with, under the panel.
-    song_ = s.sound && s.music ? host.draw_song(ui, y + ph + 8) : UiRect{};
 }
 
 // ---- The plan ----
@@ -461,7 +479,7 @@ bool VideoExport::push_frame(std::vector<u32> rgba, int width, int height) {
 bool VideoExport::stop_asked(const MenuInput& m, std::span<const PointerInput::Action> pointer) const {
     if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Start)) return true;
     for (const PointerInput::Action& a : pointer)
-        if (a.kind == PointerInput::Action::Kind::Click && panel_.contains(a.x, a.y)) return true;
+        if (a.kind == PointerInput::Action::Kind::Click && stop_.contains(a.x, a.y)) return true;
     return false;
 }
 
@@ -544,30 +562,28 @@ void VideoExport::render_panel(Ui& ui, bool touch) const {
     const VideoExportSettings& s_ = plan_.settings();
     const double fps_ = plan_.fps();
     const u32 total_ = plan_.total(), done_ = plan_.frames();
-    const float W = ui.width(), H = ui.height();
-    const float pw = std::min(380.0f, W - 40), x = std::floor((W - pw) / 2), y = H - kPanelH - kPanelBottom;
-    panel_ = {x, y, pw, kPanelH};
-    ui.fill(x, y, pw, kPanelH, Color{0, 0, 0, 190});
-    ui.text(x + 10, y + 8, "VIDEO EXPORT", colors::kAccent);
+    const auto& p = ui.palette();
+    const UiRect safe = ui.safe();
+    const float w = std::min(482.0f, safe.w - 12), x = safe.x + (safe.w - w) / 2;
+    const float y = std::min(safe.bottom() - kPanelH - 2, ui.height() - kPanelH - kPanelBottom);
+    ui.fill(x, y, w, kPanelH, p.dark);
+    stop_ = {x + w - 100, y + 7, 94, 46};
+    menu_button(ui, stop_, touch || ui.touch() ? "Stop" : "{Circle} Stop");
+    const float text_w = w - 115;
     char what[80];
-    std::snprintf(what, sizeof what, "%s %dx%d  %.0f fps  %d deg  x%d", use_mp4_ ? "MP4" : "PNG", s_.width(), s_.height, fps_,
+    std::snprintf(what, sizeof what, "%s   %dx%d   %.0f fps   %d deg   x%d", use_mp4_ ? "MP4" : "PNG", s_.width(), s_.height, fps_,
                   s_.shutter, s_.samples);
-    ui.text(x + 110, y + 8, what, colors::kText);
+    ui.label({x + 10, y + 2, text_w, 19}, what, 15, p.muted);
     const float frac = total_ ? std::min(1.0f, float(done_) / float(total_)) : 0.0f;
     char line[96];
-    std::snprintf(line, sizeof line, "Frame %u / %u  (%.1f%%)", done_, total_, double(frac) * 100);
-    ui.text(x + 10, y + 26, line, colors::kText);
-    // Time left: the time a frame so far, over the frames left (after a few, to settle).
+    std::snprintf(line, sizeof line, "Frame %u / %u   %.1f%%", done_, total_, double(frac) * 100);
+    ui.label({x + 10, y + 19, text_w, 20}, line, 17, p.ink);
     const double elapsed = double(SDL_GetTicksNS() - start_ns_) / 1e9;
-    std::string left = "Time remaining: estimating";
-    if (done_ >= 5) left = "Time remaining: " + clock_text(elapsed / done_ * double(total_ - std::min(total_, done_)));
-    ui.text(x + 10, y + 42, left + "   (" + clock_text(elapsed) + " so far)", colors::kText);
-    // The export's progress, and under it the frame's renders.
-    ui.fill(x + 10, y + kPanelH - 14, pw - 20, 6, Color{60, 60, 60, 220});
-    ui.fill(x + 10, y + kPanelH - 14, (pw - 20) * frac, 6, colors::kAccent);
-    ui.fill(x + 10, y + kPanelH - 6, (pw - 20) * float(std::min(plan_.frame_renders(), s_.samples)) / float(std::max(s_.samples, 1)), 2, colors::kText);
-    const std::string cancel = touch ? std::string("Tap here to stop") : std::string("{Circle} stop");
-    ui.text(x + pw - 10 - Ui::text_width(cancel), y + 8, cancel, colors::kDim);
+    const std::string left = done_ >= 5 ? clock_text(elapsed / done_ * double(total_ - std::min(total_, done_))) + " left" : "Estimating time left";
+    ui.label({x + 10, y + 39, text_w, 18}, clock_text(elapsed) + " elapsed   " + left, 15, p.muted);
+    ui.fill(x + 10, y + kPanelH - 14, w - 20, 6, p.chrome);
+    ui.fill(x + 10, y + kPanelH - 14, (w - 20) * frac, 6, p.edge);
+    ui.fill(x + 10, y + kPanelH - 6, (w - 20) * float(std::min(plan_.frame_renders(), s_.samples)) / float(std::max(s_.samples, 1)), 2, p.ink);
 }
 
 } // namespace gt3r

@@ -1,13 +1,12 @@
-# Online battle (i.LINK Battle over IP)
+# Online battle
 
-The original's arcade **i.LINK Battle** linked up to six PS2s with FireWire
-cables, one car per console. This reimplementation does not run the original
-program, so there is no i.LINK traffic to tunnel. The mode is rebuilt on our own
-netcode over UDP instead. Choosing i.LINK Battle in the arcade menu opens the
-online lobby (`src/app/online_lobby.*` with GT3's side, `src/app/screen_online.cpp`; also `gt3r --screen online`).
+Revisited runs its own multiplayer sessions over UDP. The disc's Arcade
+entry labelled **i.LINK Battle** is a shortcut to this lobby. There is no
+i.LINK implementation. The main menu and `gt3r --screen online` open the
+same page (`src/app/online_lobby.*` and GT3's `src/app/screen_online.cpp`).
 
 `gt3r --host` and `gt3r --join <code>` start in the lobby (over the title menu) with a session opened from its
-start page, as Create session (Host (IP) when no relay server is set) and Join with a code would
+start page, as Create session (Host a race when no relay server is set) and Join with code would
 (`LaunchSession`, `src/app/online_lobby.h`; any game on this engine reads the same two options). The host prints
 `Session code: ABCD-EFGH` (or `Hosting on port 47630 (LAN address ...)`) on standard output and in the log once it
 is known. Joining fills in the code on the start page, so a code the relay does not know is one Cross from editing.
@@ -396,7 +395,7 @@ against its own disc's GT Mode rules (`game::garage_setup_problem` in
 
 ## CPU cars
 
-The host can fill the grid's empty places with CPU cars (issue 128). The lobby's **Manage CPU cars** row
+The host can fill the grid's empty places with CPU cars (issue 128). The lobby's **CPU cars** row
 (**View CPU cars** for the other players) shows how many and their skill (Left / Right changes how many); Cross opens their page, an `OpponentGrid` as
 Quick race's custom race has it: how many, where the players start among them, a skill for all, then each car
 (Cross: its car page, any disc car or arcade car that meets the lobby's car rules; Left / Right: its skill).
@@ -453,13 +452,12 @@ Not done:
 
 ## The lobby and a game's side (`src/app/online_lobby.*`)
 
-The lobby's pages are in two parts. `OnlineLobby` (`src/app/online_lobby.*`) knows no game: the start page (create a
-session, join with a code, host or join by address, the name, the relay server), text entry on a keyboard or the game's
-own, the session's events, the status line, and the lobby page: the grid of players with their status and link, the
-RACE RULES panel with Course, Laps and Ghost cars, the YOUR CAR panel, the SESSION panel with Ready / Start and Remove a
-player, the course and car cards, and the detail line under them. It includes nothing of a game, of the app's `App` or of
-the race, so every game built on this engine builds it (with `menu_widgets.cpp`, `text_keyboard.cpp` and the UI files),
-and `gt3r_tests` builds it on its own (`tests/test_online_lobby.cpp`).
+`OnlineLobby` (`src/app/online_lobby.*`) owns the connection page, text entry, session events and lobby layout.
+The session header holds the code or address, readiness and the main action. The grid shows each player's
+vehicle, paint, status and link. A fixed viewport keeps the course and vehicle shortcuts, CPU controls and
+**Remove player** in place as players come and go. The game supplies its palette, preview renderers and rows.
+Controller and desktop show race rules and personal settings together. Touch uses two tabs and keeps separate
+step buttons. `gt3r_tests` exercises the shared UI without building a game's app (`tests/test_online_lobby.cpp`).
 
 A game's screen derives from it and fills in its side (virtuals in `online_lobby.h`):
 
@@ -539,19 +537,37 @@ forwards to the game's link (for example `https://example.org/join/gt3r/ABCD-234
 On Android the page should use Chrome's `intent://join/ABCD-2345#Intent;scheme=gt3r;end`
 form, as Chrome opens a custom scheme only from a tap.
 
-## Pickers (`src/app/lobby_pickers.*`, `src/app/online_pickers.*`)
+## Pickers
 
-The car page and the course page (`CarPages`, `CoursePages` in `lobby_pickers.*`) and the CPU cars' rows
-(`opponent_grid.*`) know no game: their pictures, paints, names, facts and sounds come from a `PickerSide`, so every game
-on this engine shows the same pages. A game without classes (`classes()` 0) has the makers' page alone. `online_pickers.*`
-is GT3's side, described here.
+The shared course page lives in `src/app/course_pages.*` and takes a `CourseSide`.
+The car page (`lobby_pickers.*`) and CPU grid (`opponent_grid.*`) use `PickerSide`.
+GT3 provides their pictures, paints, names, facts and sounds in `online_pickers.*`.
 
-Cross on the lobby's Change car row (or its car picture) opens the car page, on the Course row (host) the course
-page; Left / Right on the rows still step through the lists. Both follow GT3's arcade
-pickers with the disc's own art, loaded from the menu sets:
+The lobby keeps one active row. Up and Down skip headings and disabled
+rows. The host opens **Course** with Cross. Square opens **Change car**
+when editing is allowed. Start focuses **Ready** or **Start race** and
+Cross confirms through the normal readiness checks. L2 and R2 page a
+long grid independently of the selected setting. The preview shortcuts
+reuse the actions and locks of the corresponding rows.
 
-- The car page starts on one of two tile pages, switched with L1 / R1 or their tabs. It
-  opens on the page that lists the lobby's car.
+In either picker, L2 or F opens **Find**. Accepting the edit updates only
+the result list. R2 clears it. The page retains the source index for each
+result so confirming a filtered row chooses the correct car or course.
+Up and Down browse, L1 and R1 jump ten in lists, and Cross accepts.
+Triangle cancels the course or goes back one level in **Change car**.
+
+- Quick race, custom races, editors, the lobby and CPU car selection
+  open the same index. It highlights the current maker or class and
+  shows the equipped car and paint above the list. Empty slots have
+  no current car. An event with a random color shows **Random paint**.
+- Opening a group shows its models. Left and Right change paint and
+  Start opens the paint list. For one model with several paints the
+  list shows paints immediately. Back from models or paints returns
+  to the index. Back on the index cancels. Cross on a model or paint
+  row confirms the choice and returns directly to the caller.
+  The header, right-click, Escape and Triangle use the same Back action.
+- The car picker can group by maker or class. Switch with L1 or R1, or choose
+  **Makers** or **Classes** in the header.
 - Makers: GT Mode's dealers (`cd/cd` -> `cd/cd_<region>` in gt_mode.mbl; each `dealer<n>`
   item links `cd/cd_<region>_<maker>`, its layer holds the maker's `logo<n>`, the region
   page its `flag`), in the dealers' region order; the garage first. Makers without a
@@ -577,49 +593,26 @@ pickers with the disc's own art, loaded from the menu sets:
     their own list's class; the misses sit near a boundary (the Silvia Spec R Aero, 4.96
     kg/PS, is listed in B).
   - The car page's specs give each car's class ("Class A, 4.6 kg/PS").
-- **Allowed cars only** (the switch at the top right, Square): only the cars the
-  lobby's rules allow, on both pages; tiles left empty are hidden. On by default. The
-  page and the switch are remembered (`[online] car_page`, `car_page_filter`).
-- Car page: the `<car>_mini` strip of `ar/select_car` (250 icons; mod cars in arcade mode
-  get theirs from the mod patches), the car turning under `menu/showroom_single.fbi`'s
-  lights (render/showroom.h, shared with the GT-mode menus) with the page's reflection
-  map and a floor reflection, loaded once the choice rests a few frames; the paint column
-  with each paint's colour and carcolor.sdb name; specs; the lobby's rule warning.
-- Course page: the course's still (stream/course.ipic) behind, `<course>_logo` and the
-  `<course>` map of `ar/select_course`, the `<course>_mini` strip, the length from the
-  arcade course lists. Courses without arcade art show their names.
-- Lobby: the course still beside the settings, the car's icon and paint chip in their
-  rows, a paint chip per player.
+- **Eligible** (Square) limits both views to cars allowed by the room. Empty
+  groups disappear. The lobby remembers the grouping and filter in `[online]`
+  under `car_page` and `car_page_filter`.
+- Open a group to browse its models. The detail pane shows the selected car,
+  its paint and its specifications. The chooser reports restrictions before
+  the player returns to the room.
+- The course picker lists courses alongside the selected layout's still,
+  map, logo and distance. Missing artwork leaves the list usable.
 
-**Pointers.** Every lobby page takes the mouse, touch and the VR controller's pointer
-(which `App::xr_pointer` sends as mouse events):
-- **Rows** (start page, lobby, rules) focus under a hovering mouse or VR pointer, and a
-  click acts as Cross. A finger has no hover: its first tap focuses, a second acts (as
-  in the game's menus).
-- The **"<" and ">"** around a value are buttons.
-- The **footer's actions** are buttons ("Cross: choose", "Triangle: back").
-- The right button goes back on the car, course and rules pages (not in the lobby:
-  that would leave the session).
-- **Text rows** (code, address, name, relay server) start typing on a click; a click
-  elsewhere finishes the text.
-- **In a VR headset, on a phone or tablet** a text row opens the game's own keyboard
-  (`app/text_keyboard.h`): no system keyboard opens over an immersive app, and the
-  controllers have no D-pad for the pad typing; a phone's keyboard covers the field, and
-  a controller that calls itself a keyboard keeps it closed (issue 471). A real keyboard
-  still types into the field. Its keys focus under the pointer and type on a click; the stick moves
-  between them (A types, X deletes, Menu finishes, B cancels). Paste adds the
-  clipboard's text.
-- A click on the **session code** copies it.
-- The **course picture** opens the course page (host).
-- **Car page:**
-  - Maker and class tiles focus under the pointer and open on a click.
-  - Strip icons move the cursor on the first click and choose on the second (as the
-    arcade pickers).
-  - The wheel and a drag along the strip move along it; the wheel over the paint
-    column changes the paint.
-  - Paint chips and the strip's arrows are buttons.
-- **Course page:** its strip, arrows and wheel work the same way.
-- **Download prompts** offer Download and Skip for cars, wheels and liveries. A course offers Download and Leave lobby.
+**Pointer controls.** The lobby accepts touch, mouse and the VR controller's
+pointer. Tap a row to open it or use its step buttons. Drag lists vertically.
+**Use car** or **Use course** accepts the selection. **Back** returns to the previous
+page. Hosts can edit the grid and rules. **Copy** copies the session code.
+
+Text fields for name, code, address and relay server accept a hardware keyboard.
+The on-screen keyboard in `app/text_keyboard.h` keeps the field visible on a
+phone or in a headset. Tap its keys or use the directional controls to move
+between them. Prompts follow the active input.
+
+**Download prompts** offer Download and Skip for cars, wheels and liveries. A course offers Download and Leave lobby.
 
 Scripted screenshots: `GT3R_ONLINE="host,page=cars|makers|classes|courses|rules,..."`
 opens a page; `class=B`, `category=production|race`, `drive=FR`, `aspiration=na|turbo`,
@@ -1136,9 +1129,9 @@ never use one.
   race larger than the whole relay, Reserve is refused ("the relay is busy: try
   again in a few minutes"). Each keepalive's answer carries the position and an
   estimated wait (the same estimate, in order).
-- **Lobby.** The host's Start race row then reads, for example, "Relay busy:
-  2nd in line, about 3 min - the race starts by itself", and Cross cancels
-  (Release). The roster carries the waiting state, so players see the same
+- **Lobby.** The header shows **Relay queue**. The host can use
+  **Cancel start** to release the reservation. The lobby shows the queue
+  position and estimated wait. The roster gives guests the same
   line. The wait is shown in minutes only when it is at least a minute and
   known. The race starts by itself when the grant arrives. A player who stops
   being ready cancels the wait. If the server never answers the Reserve (10 s),

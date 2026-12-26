@@ -98,7 +98,7 @@ private:
     bool startup_due_ = false;
     bool launcher_ = false;
     struct Dialog {
-        bool open = false, wait_release = false;
+        bool open = false, wait_release = false, ready = false;
         net::UpdatePrompt kind = net::UpdatePrompt::None;
         int focus = 0;   // 0 Download update, 1 Later, 2 Release notes
         int pressed = -1;

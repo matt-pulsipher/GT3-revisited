@@ -8,7 +8,7 @@
 //
 // `id` is used by `gt3r --screen <id>`; entries appear by `order`. Player
 // screens (GT3R_REGISTER_PLAYER_SCREEN*) are on the home menu under the game;
-// everything else is a tool listed under Developer options.
+// everything else is a tool listed under Developer tools.
 
 #include <functional>
 #include <memory>
@@ -25,7 +25,7 @@ struct ScreenEntry {
     int order;
     std::function<std::unique_ptr<Screen>()> factory;
     bool needs_disc = true; // false: can be opened with --screen before a disc is chosen
-    bool player = false;    // true: on the home menu; false: under Developer options
+    bool player = false;    // true: on the home menu; false: under Developer tools
 };
 
 std::vector<ScreenEntry>& screen_registry();

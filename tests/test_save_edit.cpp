@@ -6,12 +6,16 @@
 
 #include "gtmode_synth.h"
 
+#include "base/file.h"
 #include "game/gt_mode_menu.h"
 #include "game/gt_save.h"
 #include "game/save_edit.h"
+#include "game/save_folder.h"
+#include "game/save_library.h"
 #include "sim/engine_condition.h"
 
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -52,7 +56,8 @@ public:
     explicit Session(const std::string& path) {
         for (size_t i = 0; i < 2; ++i)
             if (const char* old = std::getenv(kVars[i])) saved_[i] = old;
-        set_env("GT3R_GTMODE_SAVE", path.c_str());
+        if (path.empty()) unset_env("GT3R_GTMODE_SAVE");
+        else set_env("GT3R_GTMODE_SAVE", path.c_str());
         unset_env("GT3R_GTMODE_NOSAVE");
         reset_gt_mode_menu_for_tests();
         CHECK(ensure_gt_mode_session(synth::gtmode_reader()) && gt_mode_session());
@@ -283,4 +288,46 @@ TEST(save_edit_session_saves) {
     CHECK(store_edited_save(other, *o));
     CHECK(read_save(other)->day == 77 && gs.gt().state().credits == 5678 && gs.gt().state().day != 77);
     CHECK(!editable_save(test::temp_path("save_edit_none.sav").string(), &err));
+    CHECK(!select_saved_game(other, err)); // the session has a fixed path
+    CHECK(gs.save_path() == playing && gs.gt().state().credits == 5678);
+}
+
+// The launcher changes both the live GT Mode session and the next game's
+// default. Failed reads and disabled saves leave the current game intact.
+TEST(save_edit_launcher_selection) {
+    const auto dir = test::temp_dir("launcher_saves");
+    set_save_folder(dir.string());
+    {
+        Session session("");
+        auto& gs = *gt_mode_session();
+        auto& library = save_library();
+        std::string other, error;
+        const std::string original = gs.save_path();
+        gs.gt().state().credits = 5678;
+        GameState second;
+        second.credits = 42;
+        CHECK(library.create(second, "Second", &other, &error));
+        set_env("GT3R_GTMODE_NOSAVE", "1");
+        CHECK(!select_saved_game(other, error));
+        CHECK(gs.save_path() == original && gs.gt().state().credits == 5678);
+        unset_env("GT3R_GTMODE_NOSAVE");
+        CHECK(select_saved_game(other, error));
+        CHECK(gs.save_path() == other && gs.gt().state().credits == 42);
+        CHECK(current_save_path() == other);
+        const auto first = read_save(original);
+        CHECK(first && first->credits == 5678);
+        gs.gt().state().credits = 75;
+        CHECK(select_saved_game(other, error));
+        CHECK(gs.gt().state().credits == 75);
+        const auto damaged = library.dir() + "Broken.sav";
+        CHECK(write_host_file(damaged, Bytes{1, 2, 3}));
+        CHECK(!select_saved_game(damaged, error));
+        CHECK(!error.empty() && current_save_path() == other && gs.gt().state().credits == 75);
+        CHECK(select_saved_game(original, error));
+        CHECK(current_save_path() == original && gs.gt().state().credits == 5678);
+        const auto kept = read_save(other);
+        CHECK(kept && kept->credits == 75);
+    }
+    set_save_folder("");
+    std::filesystem::remove_all(dir);
 }

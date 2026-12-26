@@ -22,10 +22,9 @@ To verify a new version, run `gt3tool info`, `gt3tool bgm` and a few
 
 ## The disc library
 
-Every disc image you open joins the disc library (Settings > Disc & saves, or
-Discs... in the main menu; up to 32), which remembers what each one is: its
-release, region and version. Picking another disc there goes straight to its
-title menu.
+The disc library remembers the release, region and version of up to 32 images.
+Choose the current disc in the launcher header or go to **Settings > Disc & saves**
+to select another disc and go straight to its title menu.
 
 In **Settings → Disc & saves**, **Known release** means the serial,
 version, program (`CORE.GT3`) and archive indexes match a tested release.

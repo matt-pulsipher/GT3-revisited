@@ -6,6 +6,7 @@
 #include "app/app.h"
 #include "app/screen_touch_overlay.h"
 #include "app/ui.h"
+#include "app/landscape.h"
 #include "platform/render_scale.h"
 
 #include <algorithm>
@@ -254,6 +255,7 @@ private:
         if (!p) return;
         const float x = pe.x, y = pe.y;
         std::erase_if(ptrs_, [&](const Pointer& q) { return q.id == pe.id; });
+        if (pe.canceled) mode_ = Mode::Ignore;
         if (!ptrs_.empty()) return; // the gesture ends with its last finger
         const Mode mode = std::exchange(mode_, Mode::None);
         snapped_ = false;
@@ -318,7 +320,7 @@ private:
             if (wd.kind == TouchControls::Widget::Kind::Steering && cfg_.steering == TouchConfig::Steering::Drag)
                 ui.fill(wd.x + dx, wd.y + dy, wd.w, wd.h, Color{255, 255, 255, 12});
 
-        if (snapped_) ui.fill(sc.x + sc.w / 2 + dx - 0.5f, y0, 1, h, alpha(colors::kAccent, 0.5f));
+        if (snapped_) ui.fill(sc.x + sc.w / 2 + dx - 0.5f, y0, 1, h, alpha(ui.palette().edge, 0.5f));
         draw_touch_controls(ui, ctl_, dx, dy);
         draw_hidden(ui, dx, dy);
         if (!sel_.empty()) draw_selection(ui, dx, dy);
@@ -348,15 +350,15 @@ private:
         const TouchRect b = ctl_.group_bounds(sel_);
         if (b.w <= 0) return;
         const float x = b.x + dx - 4, y = b.y + dy - 4, w = b.w + 8, h = b.h + 8;
-        ui.frame_round(x, y, w, h, 6, 1.5f, colors::kAccent);
+        ui.frame_round(x, y, w, h, 6, 1.5f, ui.palette().edge);
         for (float hx : {x, x + w})
-            for (float hy : {y, y + h}) ui.fill_round(hx - 3, hy - 3, 6, 6, 1.5f, colors::kAccent);
+            for (float hy : {y, y + h}) ui.fill_round(hx - 3, hy - 3, 6, 6, 1.5f, ui.palette().edge);
         // Size while resizing, above the control (below it near the top of the screen).
         if (mode_ == Mode::Pinch || mode_ == Mode::Move) {
             const std::string s = mode_ == Mode::Pinch ? pct(cfg_.placement(sel_).scale) : std::string(control_name(sel_));
             const float tw = Ui::text_width(s) + 12, ty = y - 18 < ctl_.screen().y + dy ? y + h + 4 : y - 18;
             ui.fill_round(x + w / 2 - tw / 2, ty, tw, 14, 4, Color{20, 20, 26, 220});
-            ui.text_center_in(x + w / 2 - tw / 2, tw, ty + 3, s, colors::kAccent);
+            ui.text_center_in(x + w / 2 - tw / 2, tw, ty + 3, s, ui.palette().edge);
         }
     }
 
@@ -367,7 +369,7 @@ private:
     // of all), so every control can still be grabbed. Once dragged by its background it
     // stays where it was put. Hidden while a control is being dragged or pinched.
     void layout_panel() {
-        constexpr float kW = 344, kRow = 32, kPad = 6, kGap = 4;
+        constexpr float kW = 374, kRow = 44, kPad = 6, kGap = 4;
         constexpr float kH = 2 * kRow + 3 * kPad;
         constexpr float kEdge = 6, kClear = 4, kStep = 4;
         panel_shown_ = mode_ != Mode::Move && mode_ != Mode::Pinch;
@@ -419,18 +421,18 @@ private:
         add(rx, 90, kResetLayout, "Reset layout", false, true);
         if (sel_.empty()) return;
         y += kRow + kPad, rx = panel_.right() - kPad;
-        add(rx, 50, kResetOne, "Reset", false, true);
-        add(rx, 50, kHide, cfg_.hidden(sel_) ? "Show" : "Hide", false, true);
-        add(rx, 30, kBigger, "+", false, true);
+        add(rx, 54, kResetOne, "Reset", false, true);
+        add(rx, 54, kHide, cfg_.hidden(sel_) ? "Show" : "Hide", false, true);
+        add(rx, 44, kBigger, "+", false, true);
         rx -= 42 + kGap; // the size between - and +
-        add(rx, 30, kSmaller, "-", false, true);
+        add(rx, 44, kSmaller, "-", false, true);
     }
 
     void draw_panel(Ui& ui, float dx, float dy) {
         const UiRect p{panel_.x + dx, panel_.y + dy, panel_.w, panel_.h};
         const bool dragging = mode_ == Mode::Panel && panel_moved_;
-        ui.fill_round(p.x, p.y, p.w, p.h, 8, Color{18, 20, 27, 236});
-        ui.frame_round(p.x, p.y, p.w, p.h, 8, dragging ? 1.5f : 1, dragging ? colors::kAccent : colors::kOutline);
+        ui.fill_round(p.x, p.y, p.w, p.h, 8, ui.palette().dark);
+        ui.frame_round(p.x, p.y, p.w, p.h, 8, dragging ? 1.5f : 1, dragging ? ui.palette().edge : ui.palette().muted);
         // A grip between the tabs and the page buttons: the background drags the toolbar.
         float gx0 = p.x, gx1 = p.right();
         for (const ToolButton& b : tools_) {
@@ -439,29 +441,28 @@ private:
         }
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 2; ++j)
-                ui.fill_circle((gx0 + gx1) / 2 + (float(i) - 1) * 5, p.y + 6 + 16 + (float(j) - 0.5f) * 5, 1.2f,
-                               dragging ? colors::kAccent : colors::kOutline);
+                ui.fill_circle((gx0 + gx1) / 2 + (float(i) - 1) * 5, p.y + 6 + 22 + (float(j) - 0.5f) * 5, 1.2f,
+                               dragging ? ui.palette().edge : ui.palette().muted);
         const bool held = mode_ == Mode::Tool;
         for (const ToolButton& b : tools_) {
             const UiRect r{b.r.x + dx, b.r.y + dy, b.r.w, b.r.h};
             const bool pressed = held && tool_ == b.id && ptrs_.size() == 1 && b.r.contains(ptrs_[0].x, ptrs_[0].y);
-            ui.button(r, b.label, false, pressed, b.primary);
+            gt3r::menu_button(ui, r, b.label, pressed, b.primary);
         }
-        const float row2 = p.y + 6 + 32 + 6, ty = std::floor(row2 + (32 - Ui::kChar) / 2.0f);
+        const float row2 = p.bottom() - 50;
         if (sel_.empty()) {
-            ui.text_center_in(p.x, p.w, ty,
-                              ui.touch() || platform::is_mobile() ? "Tap a control to edit it. Drag to move, pinch to resize."
-                                         : "Click a control to edit it. Drag to move, scroll to resize.",
-                              colors::kDim);
+            ui.label({p.x + 6, row2, p.w - 12, 44},
+                     ui.touch() ? "Drag a control to move it. Pinch to resize." : "Drag a control to move it. Scroll to resize.",
+                     15, ui.palette().muted, 0.5f);
             return;
         }
-        ui.text(p.x + 10, ty, Ui::clip(control_name(sel_), 92), colors::kAccent);
+        ui.label({p.x + 10, row2, 94, 44}, control_name(sel_), 16, ui.palette().edge);
         float x0 = 0, x1 = 0; // the size goes between - and +
         for (const ToolButton& b : tools_) {
             if (b.id == kSmaller) x0 = b.r.right();
             if (b.id == kBigger) x1 = b.r.x;
         }
-        ui.text_center_in(x0 + dx, x1 - x0, ty, pct(cfg_.placement(sel_).scale), colors::kText);
+        ui.label({x0 + dx, row2, x1 - x0, 44}, pct(cfg_.placement(sel_).scale), 15, ui.palette().ink, 0.5f);
     }
 
     TouchConfig cfg_;   // the layout being edited (mode etc. as saved)

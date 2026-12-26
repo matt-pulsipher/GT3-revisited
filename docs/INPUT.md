@@ -760,10 +760,14 @@ corners (`TouchControls::set_insets`, fed by `App::safe_area_window()`).
 `opacity`, `size`, `left_handed` and the custom layout are previewed live on
 the Settings → Touch page.
 
-The frontend's own screens (first-run setup, main menu, Developer options, Settings) are
-operated by tapping and dragging directly (tap a row, tab or button; drag a
-list to scroll; drag a slider; the Android back key goes back), so they use
-no on-screen controls (`TouchLayout::None`). `App::touch().safe_area()`
+The Revisited launcher, lists, settings, editors and pickers use the landscape menu layout.
+Tap a row or button directly, drag a list vertically, or drag a slider sideways. A tap on a
+moving list stops it. A canceled contact, focus loss or a change of screen cannot complete a tap.
+The Android back key goes back. These pages use `TouchLayout::None`. The last deliberate
+input selects the layout and prompts once active contacts are up. A mouse wheel scrolls the
+pane under the pointer. See `src/app/landscape.*` and `tests/test_landscape.cpp`.
+
+`App::touch().safe_area()`
 returns the part of the game area (`TouchControls::set_game_area`) that
 the visible controls leave free (the whole area when they are hidden), so HUDs can inset themselves,
 `App::touch().control_bounds()` lists the visible controls' drawn bounds (the
@@ -776,9 +780,9 @@ mouse (or a VR controller's pointer) focuses the item it hovers over, so one cli
 (a scrolling row such as the tune shop's parts holds still meanwhile; vertical scrolling
 lists, which centre the cursor's item, still take a tap to move and one to choose). In the arcade course, class and
 car pickers, tap an icon of the strip to move there and tap it again to choose; taps elsewhere
-on the left / right third step through the entries. The online lobby's pages work the same
-way: rows and tiles follow a hovering mouse, a finger's first tap focuses, "<" ">" and the
-footer's actions are buttons (docs/dev/ONLINE.md "Pickers").
+on the left / right third step through the entries. The Revisited lobby uses the same direct
+controls as the launcher. Select a car or course to inspect it, then use **Choose** to confirm
+(docs/dev/ONLINE.md "Pickers").
 
 On desktop the mouse cursor hides over the game's window after 2 seconds without mouse use
 (`App::idle_cursor`) and comes back with the next move, click or wheel turn; a touch doesn't

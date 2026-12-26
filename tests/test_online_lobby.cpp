@@ -12,6 +12,7 @@
 #include "net/discovery.h"
 #include "net/rendezvous.h"
 #include "net/session.h"
+#include "net/socket.h"
 
 #include <algorithm>
 #include <cmath>
@@ -75,14 +76,16 @@ TEST(online_lobby_start_page) {
     if (!renderer) return;
     {
         Ui ui(renderer);
+        ui.set_layout(640, 360, {0, 0, 640, 360}, true);
         side.lobby_render(ui);
     }
-    // The rows: create, join with a code, host, join by address, name, relay server (46 + 24 per row, 10 more from the
-    // name on), the side's two, then Back.
-    CHECK(side.lobby_clickable(100, 46));
-    CHECK(side.lobby_clickable(100, 46 + 6 * 24 + 10)); // the side's first
-    CHECK(side.lobby_clickable(100, 46 + 8 * 24 + 10)); // Back
-    CHECK(!side.lobby_clickable(100, 46 + 9 * 24 + 10));
+    // The header holds Back. Session controls are on the left, the player,
+    // relay and both game-specific settings on the right.
+    CHECK(side.lobby_clickable(35, 22));
+    CHECK(side.lobby_clickable(100, 90));
+    CHECK(side.lobby_clickable(460, 90 + 2 * 46));
+    CHECK(side.lobby_clickable(460, 90 + 3 * 46));
+    CHECK(!side.lobby_clickable(460, 90 + 4 * 46));
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
 }
@@ -219,6 +222,310 @@ TEST(online_lobby_required_course) {
     guest.close();
 }
 
+TEST(online_lobby_edit_device_switch) {
+    net::online().close();
+    struct Side : TestSide {
+        int left = 0;
+        void leave_screen() override { ++left; }
+    } side;
+    MenuInput m;
+    SDL_Surface* surface = SDL_CreateSurface(832, 468, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (renderer) {
+        Ui ui(renderer);
+        auto draw = [&](MenuDevice device) {
+            ui.landscape_layout(832, 468, 832, 468, {0, 0, 832, 468}, device, 1);
+            side.lobby_render(ui);
+        };
+        for (int i = 0; i < 4; ++i) lobby_frame(side, m, PadButton::Down); // Player name
+        for (MenuDevice device : {MenuDevice::Keyboard, MenuDevice::Controller, MenuDevice::Touch}) {
+            lobby_frame(side, m, PadButton::Cross);
+            draw(device);
+            CHECK(side.keyboard_open() == (device != MenuDevice::Keyboard));
+            SDL_Event e{};
+            e.type = SDL_EVENT_TEXT_INPUT;
+            e.text.text = "x";
+            side.lobby_event(m, e);
+            const int before = side.saves;
+            // Also covers Triangle as the very first controller input in a desktop dialog.
+            lobby_frame(side, m, PadButton::Triangle);
+            CHECK(!side.keyboard_open());
+            CHECK(side.saves == before + 1);
+            CHECK(side.cfg.get("online", "name").value_or("") == "Player");
+        }
+        lobby_frame(side, m, PadButton::Cross);
+        draw(MenuDevice::Keyboard);
+        // GT4 and TT dispatch both the mouse event and a mapped Triangle.
+        SDL_Event click{};
+        click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        click.button.button = SDL_BUTTON_RIGHT;
+        side.lobby_event(m, click);
+        lobby_frame(side, m, PadButton::Triangle);
+        lobby_frame(side, m);
+        CHECK(side.left == 0);
+        lobby_frame(side, m, PadButton::Cross);
+        draw(MenuDevice::Keyboard);
+        draw(MenuDevice::Controller);
+        CHECK(side.keyboard_open());
+        lobby_frame(side, m, PadButton::Start);
+        CHECK(!side.keyboard_open());
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
+
+TEST(online_lobby_interrupted_picker) {
+    struct Room : TestSide {
+        int closed = 0, left = 0;
+        using OnlineLobby::open_page;
+        void close_side_page() override { ++closed; }
+        void leave_screen() override { ++left; }
+    } room;
+    MenuInput m;
+    net::online().close();
+    room.open_page(OnlineLobby::kFirstSidePage);
+    // The session ended behind the picker. Its Back must not leave Online as well.
+    lobby_frame(room, m, PadButton::Triangle);
+    CHECK(room.page() == OnlineLobby::kPageStart);
+    CHECK(room.closed == 1 && room.left == 0);
+    lobby_frame(room, m, PadButton::Triangle);
+    CHECK(room.closed == 1 && room.left == 1);
+}
+
+TEST(online_lobby_paint_row) {
+    std::vector<PaintInfo> paints;
+    auto row = lobby_paint_row(1, paints, 1, false, false);
+    CHECK(!row.enabled && !row.arrows && row.indent == 0);
+    paints.push_back({0, ""});
+    row = lobby_paint_row(1, paints, 0, false, false);
+    CHECK(!row.enabled && !row.arrows && row.value == "Fixed finish");
+    paints.front().name = "Silver";
+    row = lobby_paint_row(1, paints, 0, false, false);
+    CHECK(!row.enabled && row.value == "Silver" && row.indent > 0);
+    paints.push_back({0, "Blue"});
+    row = lobby_paint_row(1, paints, 1, false, false);
+    CHECK(row.enabled && row.arrows && row.value == "Blue  2 of 2");
+    row = lobby_paint_row(1, paints, 1, false, true);
+    CHECK(!row.enabled && !row.arrows && row.value == "Blue  2 of 2");
+    row = lobby_paint_row(1, paints, 1, true, false);
+    CHECK(!row.enabled && !row.arrows && row.value == "Silver");
+}
+
+TEST(online_lobby_host_shortcuts) {
+    class Host : public TestSide {
+    public:
+        int course = 0, row = -1, starts = 0;
+        bool ready = false;
+        bool open_host(u16, std::string* error) override { return OnlineLobby::open_host(0, error); }
+        void open_course_page() override { ++course; }
+        void row_action(int id, int, bool cross) override { if (cross) row = id; }
+        bool everyone_ready() const override { return ready; }
+        void start() override { ++starts; }
+    } host;
+    MenuInput m;
+    auto& ns = net::online();
+    ns.close();
+    request_launch_session({LaunchSession::Kind::Host, {}, {}});
+    lobby_frame(host, m);
+    CHECK(ns.active() && ns.is_host() && host.page() == OnlineLobby::kPageLobby);
+    lobby_frame(host, m, PadButton::Cross);
+    CHECK(host.course == 1);
+    lobby_frame(host, m, PadButton::Square);
+    CHECK(host.row == 2);
+    lobby_frame(host, m, PadButton::Start);
+    CHECK(host.starts == 0);
+    lobby_frame(host, m, PadButton::Cross);
+    CHECK(host.starts == 0); // normal readiness check still applies
+    host.ready = true;
+    lobby_frame(host, m, PadButton::Start);
+    CHECK(host.starts == 0);
+    lobby_frame(host, m, PadButton::Cross);
+    CHECK(host.starts == 1);
+    ns.close();
+}
+
+TEST(online_lobby_previews_and_touch_sections) {
+    class Room : public TestSide {
+    public:
+        SDL_FRect course{}, car{};
+        int opened = -1, step = 0, extras = 0, first = -1;
+        bool locked = false;
+        std::string copied;
+        bool open_host(u16, std::string* error) override { return OnlineLobby::open_host(0, error); }
+        Layout lobby_layout() const override { return {{10}, {11, 12, 13, 14}, {20, 21, 22, 23, 24, 25, 26}}; }
+        LobbyRow lobby_row(int id) override { return lobby_row_of(id, "Row", "Value", id != 20 || !locked, id == 10); }
+        void row_action(int id, int h, bool) override { opened = id; step = h; }
+        void open_course_page() override { opened = 1; }
+        int roster_extra_count() const override { return extras; }
+        std::vector<RosterExtra> roster_extras(int i, int) override { first = i; return {}; }
+        void draw_course_preview(const std::string& label, const SDL_FRect& r) override {
+            CHECK(label == "two");
+            course = r;
+        }
+        void draw_vehicle_preview(Ui&, const SDL_FRect& r) override { car = r; }
+        bool copy_session_text(const std::string& text) override { copied = text; return true; }
+    } room;
+    auto& ns = net::online();
+    ns.close();
+    MenuInput m;
+    request_launch_session({LaunchSession::Kind::Host, {}, {}});
+    lobby_frame(room, m);
+    if (!ns.is_host()) SKIP("no UDP sockets here");
+    SDL_Surface* surface = SDL_CreateSurface(832, 468, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (renderer) {
+        Ui ui(renderer);
+        const auto draw = [&] { room.lobby_render(ui); };
+        const auto tap = [&](float x, float y) {
+            SDL_Event e{};
+            e.tfinger.touchID = 7;
+            e.tfinger.fingerID = 1;
+            e.tfinger.x = x;
+            e.tfinger.y = y;
+            e.type = SDL_EVENT_FINGER_DOWN;
+            room.lobby_event(m, e);
+            e.type = SDL_EVENT_FINGER_UP;
+            room.lobby_event(m, e);
+            lobby_frame(room, m);
+            draw();
+        };
+        ui.set_layout(800, 360, {0, 0, 800, 360}, true);
+        draw();
+        const auto before = room.car;
+        room.extras = 5;
+        draw();
+        CHECK(room.car.y == before.y && room.car.h == before.h);
+        CHECK(room.course.y == room.car.y && room.course.h == room.car.h);
+        CHECK(room.course.w > 160 && room.car.h > 44);
+        tap(704, 69); // Your car: just switch sections, never invoke the first row
+        CHECK(room.opened == -1);
+        tap(535, 115);
+        CHECK(room.opened == 20);
+        tap(503, 69); // Race rules
+        CHECK(room.opened == 20);
+        tap(535, 115);
+        CHECK(room.opened == 1);
+        tap(room.car.x + 10, room.car.y + 10);
+        CHECK(room.opened == 20);
+        tap(room.course.x + 10, room.course.y + 10);
+        CHECK(room.opened == 1);
+        room.locked = true;
+        draw();
+        CHECK(!room.lobby_clickable(room.car.x + 8, room.car.y + 8));
+        tap(room.car.x + 8, room.car.y + 8);
+        CHECK(room.opened == 1);
+        tap(190, 339); // CPU + and - have distinct targets
+        CHECK(room.opened == 10 && room.step == 1);
+        tap(144, 339);
+        CHECK(room.opened == 10 && room.step == -1);
+        tap(52, 339);
+        CHECK(room.opened == 10 && room.step == 0);
+        CHECK(!room.lobby_clickable(300, 339)); // nobody to remove
+
+        // A narrow landscape display stacks the two controls. Both step
+        // targets and the rest of the CPU row still do separate things.
+        ui.set_layout(520, 390, {0, 0, 520, 390}, true);
+        draw();
+        CHECK(room.course.h > 0 && room.car.h == room.course.h);
+        tap(252, 323);
+        CHECK(room.opened == 10 && room.step == 1);
+        tap(212, 323);
+        CHECK(room.opened == 10 && room.step == -1);
+        tap(63, 323);
+        CHECK(room.opened == 10 && room.step == 0);
+        CHECK(!room.lobby_clickable(63, 367));
+        tap(306, 161); // Laps, in the right pane
+        CHECK(room.lobby_clickable(260, 170));
+        CHECK(!room.lobby_clickable(12, 25)); // dialog owns the pointer
+        lobby_frame(room, m, PadButton::Triangle);
+        draw();
+        CHECK(room.lobby_clickable(12, 25));
+        tap(63, 323);
+
+        ui.landscape_layout(832, 468, 832, 468, {0, 0, 832, 468}, MenuDevice::Controller, 1);
+        room.extras = 15;
+        draw();
+        CHECK(room.first == 0);
+        lobby_frame(room, m, PadButton::R2);
+        draw();
+        CHECK(room.first == 6); // 8th entry, after the host
+        lobby_frame(room, m, PadButton::R2);
+        draw();
+        CHECK(room.first == 8);
+        lobby_frame(room, m, PadButton::L2);
+        draw();
+        CHECK(room.first == 6);
+        room.opened = -1;
+        lobby_frame(room, m, PadButton::Cross);
+        CHECK(room.opened == 10); // paging left focus on CPU cars
+        CHECK(room.lobby_clickable(560, 455 - ui.footer_height())); // the last setting is visible
+        if (!net::local_addresses().empty()) {
+            lobby_frame(room, m, PadButton::Select);
+            draw();
+            if (room.copied.empty()) lobby_frame(room, m, PadButton::Cross);
+            CHECK(room.copied.ends_with(":" + std::to_string(ns.port())));
+        }
+    }
+    ns.close();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
+
+TEST(online_lobby_guest_focus) {
+    class Guest : public TestSide {
+    public:
+        int action = 0;
+        SDL_FRect vehicle{};
+        void draw_vehicle_preview(Ui&, const SDL_FRect& area) override { vehicle = area; }
+        Layout lobby_layout() const override { return {{4}, {1, 5}, {2, 3}}; }
+        LobbyRow lobby_row(int id) override {
+            // Read-only race rule and locked paint. The restrictions
+            // (5) and CPU lineup (4) still open for inspection.
+            return lobby_row_of(id, "Row", "", id != 1 && id != 3, false);
+        }
+        void row_action(int id, int, bool cross) override { if (cross) action = id; }
+    } guest;
+    MenuInput m;
+    auto& ns = net::online();
+    ns.close();
+    guest.discord_join = "ABCD2345|127.0.0.1:7650";
+    lobby_frame(guest, m);
+    if (!ns.active()) SKIP("no UDP sockets here");
+    CHECK(!ns.is_host() && guest.page() == OnlineLobby::kPageLobby);
+    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (renderer) {
+        Ui ui(renderer);
+        ui.set_layout(800, 360, {0, 0, 800, 360}, true);
+        guest.lobby_render(ui);
+        CHECK(guest.vehicle.w > 0);
+        CHECK(!guest.lobby_clickable(25, guest.vehicle.y + 5)); // course is set by the host
+        CHECK(guest.lobby_clickable(guest.vehicle.x + 5, guest.vehicle.y + 5));
+        CHECK(guest.lobby_clickable(470, 70)); // guests can still inspect the rules
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+    const auto open = [&](int id) {
+        guest.action = 0;
+        lobby_frame(guest, m, PadButton::Cross);
+        CHECK(guest.action == id);
+    };
+    open(2);
+    lobby_frame(guest, m, PadButton::Up);
+    open(5);
+    lobby_frame(guest, m, PadButton::Up); // skip the locked rules and course
+    open(4);
+    lobby_frame(guest, m, PadButton::Down);
+    open(5);
+    lobby_frame(guest, m, PadButton::Start);
+    lobby_frame(guest, m, PadButton::Up); // skip the locked paint
+    open(2);
+    ns.close();
+}
+
 TEST(online_lobby_joins_from_discord) {
     // A Join from Discord: the session through the friend's relay server, the player's own server kept.
     net::online().close();
@@ -321,34 +628,86 @@ TEST(online_lobby_lan) {
     ours.port = 47699, ours.name = "Friend", ours.disc = "disc-a", ours.players = 2, ours.limit = 12;
     foreign.port = 47698, foreign.name = "Stranger", foreign.disc = "disc-b";
 
-    TestSide side;
+    struct Side : TestSide {
+        int left = 0, last = -1;
+        void leave_screen() override { ++left; }
+        void start_row_action(int id, int h) override {
+            last = id;
+            TestSide::start_row_action(id, h);
+        }
+    } side;
     side.network = TestSide::Lan{wire, "disc-a", 12, true};
     MenuInput m;
     SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
     SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
     CHECK(renderer != nullptr);
     if (!renderer) return;
-    const auto rows_to = [&](int row) { // the start page is that long: its last row is Back
+    const auto session_rows = [&](int count) {
         Ui ui(renderer);
+        ui.set_layout(640, 360, {0, 0, 640, 360}, true);
         side.lobby_render(ui);
-        return side.lobby_clickable(100, 46 + float(row) * 24 + 10) && !side.lobby_clickable(100, 46 + float(row + 1) * 24 + 10);
+        return side.lobby_clickable(100, 90 + float(count - 1) * 46) && !side.lobby_clickable(100, 90 + float(count) * 46);
     };
     lobby_frame(side, m);
-    CHECK(rows_to(8));
+    CHECK(session_rows(4));
     for (int k = 0; k < 7; ++k) lobby_frame(side, m, PadButton::Down); // the side's second row
     bool listed = false;
     for (int t = 0; t < 2000 && !listed; t += 5) {
         host.poll(ours), other.poll(foreign);
         lobby_frame(side, m);
-        listed = rows_to(9); // the other disc's is not listed
+        listed = session_rows(5); // the other disc's is not listed
         SDL_Delay(5);
     }
     CHECK(listed);
+    // Losing a discovered room while tapping Back must not swallow the tap.
+    SDL_Event e{};
+    e.tfinger.touchID = 7;
+    e.tfinger.fingerID = 1;
+    e.tfinger.x = 35;
+    e.tfinger.y = 22;
+    e.type = SDL_EVENT_FINGER_DOWN;
+    side.lobby_event(m, e);
+    lobby_frame(side, m);
+    side.network->disc = "no matches";
+    e.type = SDL_EVENT_FINGER_UP;
+    side.lobby_event(m, e);
+    lobby_frame(side, m);
+    CHECK(side.left == 1);
+    lobby_frame(side, m);
+    CHECK(session_rows(4));
+    // A room appears between pressing and releasing the second driving aid.
+    // The new row must not take its action or shift the selection.
+    e.tfinger.x = 460;
+    e.tfinger.y = 90 + 3 * 46;
+    e.type = SDL_EVENT_FINGER_DOWN;
+    side.lobby_event(m, e);
+    lobby_frame(side, m);
+    side.network->disc = "disc-a";
+    lobby_frame(side, m);
+    CHECK(session_rows(4));
+    e.type = SDL_EVENT_FINGER_UP;
+    side.lobby_event(m, e);
+    lobby_frame(side, m);
+    CHECK(side.last == 8);
+    lobby_frame(side, m);
+    CHECK(session_rows(5));
     // The cursor stayed on the side's second row.
     const int before = side.start_actions;
     lobby_frame(side, m, PadButton::Cross);
-    CHECK(side.start_actions == before + 1);
+    CHECK(side.start_actions == before + 1 && side.last == 8);
+    // The selected host disappears before confirmation. Never join a stale
+    // address or a different host now occupying that row.
     lobby_frame(side, m, PadButton::Up), lobby_frame(side, m, PadButton::Up);
+    side.network->disc = "no matches";
+    lobby_frame(side, m, PadButton::Cross);
+    CHECK(!net::online().active() && side.page() == OnlineLobby::kPageStart);
+    lobby_frame(side, m);
+    CHECK(session_rows(4));
+    side.network->disc = "disc-a";
+    lobby_frame(side, m);
+    CHECK(session_rows(5));
+    // Focus fell back to Join by address. The returned host is three steps down.
+    for (int i = 0; i < 3; ++i) lobby_frame(side, m, PadButton::Down);
     lobby_frame(side, m, PadButton::Cross);
     net::Session& ns = net::online();
     CHECK(side.start_actions == before + 1); // (the lobby's row, not the side's)
@@ -374,7 +733,7 @@ public:
         return {{0x0000FF, "Red"}, {0xFF0000, "Blue"}};
     }
     bool car_icon(const PickerCar&, const SDL_FRect&, float, float) override { return false; }
-    bool draw_car(const SDL_FRect&, const PickerCar&, int) override { return ++cars_drawn, false; }
+    bool draw_car(Ui&, const SDL_FRect&, const PickerCar&, int) override { return ++cars_drawn, false; }
     std::vector<std::pair<std::string, std::string>> specs(const PickerCar&) override { return {{"Power", "100 HP"}, {"Weight", ""}}; }
     std::vector<std::string> favorites; // the player's favorite cars
     bool favorite(const PickerCar& c) override { return std::find(favorites.begin(), favorites.end(), c.label) != favorites.end(); }
@@ -383,8 +742,12 @@ public:
         if (on) favorites.push_back(c.label);
         else favorites.erase(std::find(favorites.begin(), favorites.end(), c.label));
     }
-    std::vector<std::string> makers; // those whose logo the pages asked for
-    bool maker_logo(const std::string& m, const SDL_FRect&, float) override { return makers.push_back(m), false; }
+    int classes() const override { return 4; }
+    std::string class_name(int k) const override { return "Class " + std::to_string(k); }
+    std::vector<int> badges;
+    bool class_logo(int k, const SDL_FRect&, float) override { return badges.push_back(k), false; }
+    std::vector<std::string> makers; // the names on the maker index
+    std::string maker_title(const std::string& m) override { return makers.push_back(m), m; }
     void press(std::optional<PadButton> b = std::nullopt) {
         input.update(PadState{}, 1.0 / 60);
         if (!b) return;
@@ -401,6 +764,147 @@ PickerCar picker_car(const char* label, const char* maker, int garage = -1) {
 }
 
 } // namespace
+
+TEST(lobby_maker_entry_and_paint) {
+    TestPictures side;
+    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
+    side.r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(side.r != nullptr);
+    if (!side.r) return;
+    {
+        Ui ui(side.r);
+        ui.set_layout(800, 360, {0, 0, 800, 360}, true);
+        using Result = CarPages::Result;
+        CarPages pages;
+        const std::vector<PickerCar> cars{picker_car("a", "One"), picker_car("b", "Two"), picker_car("c", "Two")};
+        const auto open = [&](int i) {
+            pages.open(side, cars, i, 1, {}, {}, CarPages::Entry::Makers);
+            pages.render(ui);
+        };
+        const auto frame = [&](std::optional<PadButton> b = std::nullopt) {
+            side.press(b);
+            auto result = pages.update();
+            pages.render(ui);
+            return result;
+        };
+        const auto tap = [&](float x, float y) {
+            SDL_Event e{};
+            e.button.button = SDL_BUTTON_LEFT;
+            e.button.x = x;
+            e.button.y = y;
+            e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            pages.event(e);
+            e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            pages.event(e);
+            return frame();
+        };
+        open(2);
+        CHECK(frame(PadButton::Triangle) == Result::Cancelled); // one Back on entry
+        open(2);
+        CHECK(frame(PadButton::Cross) == Result::None); // current maker and its second model
+        CHECK(pages.car() == 2 && pages.paint() == 1);
+        frame(PadButton::Up);
+        CHECK(pages.car() == 1 && pages.paint() == 0);
+        CHECK(frame(PadButton::Triangle) == Result::None); // models -> makers
+        CHECK(pages.car() == 2 && pages.paint() == 1);
+        frame(PadButton::Left);
+        CHECK(frame(PadButton::Cross) == Result::None);
+        CHECK(pages.car() == 0 && pages.paint() == 0);
+        frame(PadButton::Down); // only one model, so the list steps through finishes
+        CHECK(pages.paint() == 1);
+        CHECK(frame(PadButton::Start) == Result::None); // no second paint dialog
+        CHECK(frame(PadButton::Cross) == Result::Chosen);
+        open(0);
+        CHECK(tap(48, 118) == Result::None); // first maker under the pinned choice
+        CHECK(pages.paint() == 1);
+        CHECK(tap(70, 106) == Result::None && pages.paint() == 0);
+        CHECK(tap(32, 24) == Result::None && pages.paint() == 1); // restore the committed paint
+        CHECK(tap(32, 24) == Result::Cancelled);
+        open(0);
+        frame(PadButton::Cross);
+        CHECK(tap(70, 106) == Result::None);
+        CHECK(tap(70, 106) == Result::Chosen && pages.paint() == 0);
+        // A rule change while browsing can remove the model. Never confirm
+        // the stale selection, even if the single-model paint list was open.
+        bool allow = true;
+        pages.open(side, cars, 0, 1, {}, [&](int) { return allow; }, CarPages::Entry::Makers);
+        frame(PadButton::Cross);
+        allow = false;
+        pages.refresh();
+        CHECK(frame(PadButton::Cross) == Result::None);
+        CHECK(frame(PadButton::Triangle) == Result::Cancelled);
+    }
+    SDL_DestroyRenderer(side.r);
+    SDL_DestroySurface(surface);
+}
+
+TEST(makers_first_catalog_and_empty_slots) {
+    TestPictures side;
+    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
+    side.r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(side.r != nullptr);
+    if (!side.r) return;
+    {
+        using Result = CarPages::Result;
+        Ui ui(side.r);
+        const std::vector<PickerCar> cars{picker_car("alpha", "A"), picker_car("beta", "B"), picker_car("gamma", "B")};
+        for (const auto device : {MenuDevice::Keyboard, MenuDevice::Controller, MenuDevice::Touch}) {
+            ui.landscape_layout(800, 360, 800, 360, {0, 0, 800, 360}, device, 1);
+            for (bool bikes : {false, true}) {
+                CarPages pages({bikes ? "Your bike" : "Your car", bikes, true});
+                const auto press = [&](PadButton button) {
+                    side.press(button);
+                    const Result result = pages.update();
+                    pages.render(ui);
+                    return result;
+                };
+                // Even a one-model maker has an index. Down selects a paint,
+                // and Back restores the original before canceling the picker.
+                pages.open(side, cars, 0, 1, {});
+                pages.render(ui);
+                CHECK(press(PadButton::Triangle) == Result::Cancelled);
+                pages.open(side, cars, 0, 1, {});
+                CHECK(press(PadButton::Cross) == Result::None && pages.paint() == 1);
+                CHECK(press(PadButton::Up) == Result::None && pages.paint() == 0);
+                CHECK(press(PadButton::Triangle) == Result::None && pages.paint() == 1);
+                CHECK(press(PadButton::Triangle) == Result::Cancelled);
+
+                // The aggregate list must not steal the current maker or the
+                // current model. Re-entering it restores the saved finish.
+                pages.open(side, cars, 2, 1, {});
+                CHECK(press(PadButton::Cross) == Result::None && pages.car() == 2 && pages.paint() == 1);
+                CHECK(press(PadButton::Up) == Result::None && pages.car() == 1);
+                CHECK(press(PadButton::Up) == Result::None && pages.car() == 1);
+                CHECK(press(PadButton::Triangle) == Result::None && pages.car() == 2);
+                CHECK(press(PadButton::Cross) == Result::None && pages.car() == 2 && pages.paint() == 1);
+                CHECK(press(PadButton::Left) == Result::None && pages.paint() == 0);
+                CHECK(press(PadButton::Cross) == Result::Chosen && pages.car() == 2 && pages.paint() == 0);
+
+                // An empty slot has no current vehicle to display. All makers
+                // is the first row and includes cars from both manufacturers.
+                side.cars_drawn = 0;
+                pages.open(side, cars, -1, 0, {});
+                pages.render(ui);
+                CHECK(side.cars_drawn == 0);
+                CHECK(press(PadButton::Cross) == Result::None && pages.car() == 0);
+                CHECK(press(PadButton::Down) == Result::None && pages.car() == 1);
+                CHECK(press(PadButton::Triangle) == Result::None);
+                CHECK(press(PadButton::Right) == Result::None);
+                CHECK(press(PadButton::Cross) == Result::None && pages.car() == 0);
+                CHECK(press(PadButton::Down) == Result::None && pages.paint() == 1);
+                CHECK(press(PadButton::Cross) == Result::Chosen && pages.car() == 0);
+
+                // A restriction can leave a catalog with no entries.
+                const std::vector<PickerCar> empty;
+                pages.open(side, empty, -1, 0, {});
+                CHECK(press(PadButton::Cross) == Result::None);
+                CHECK(press(PadButton::Triangle) == Result::Cancelled);
+            }
+        }
+    }
+    SDL_DestroyRenderer(side.r);
+    SDL_DestroySurface(surface);
+}
 
 // A maker's key: one for the ways the database spells it, one each for names in other letters.
 TEST(lobby_maker_keys) {
@@ -425,12 +929,14 @@ TEST(lobby_car_and_course_pages) {
         pages.render(ui);
         return r;
     };
-    // Opened on a car: Right goes along its maker's, Down to its next paint, Cross chooses; a garage car is in the garage alone.
+    // Quick race opens on the maker of the current car. Confirming once
+    // only opens its list. A garage car is in the garage alone.
     pages.open(side, cars, 1, 0, {});
     CHECK(frame() == CarPages::Result::None && side.cars_drawn == 1);
-    frame(PadButton::Right);
-    CHECK(pages.car() == 2);
+    CHECK(frame(PadButton::Cross) == CarPages::Result::None && pages.car() == 1);
     frame(PadButton::Down);
+    CHECK(pages.car() == 2 && pages.paint() == 0);
+    frame(PadButton::Right);
     CHECK(pages.paint() == 1);
     // Select makes the car a favorite and takes it away again; a garage car is none.
     frame(PadButton::Select);
@@ -439,21 +945,105 @@ TEST(lobby_car_and_course_pages) {
     CHECK(side.favorites.empty());
     CHECK(frame(PadButton::Cross) == CarPages::Result::Chosen);
     pages.open(side, cars, 0, 0, {});
+    CHECK(frame(PadButton::Cross) == CarPages::Result::None && pages.car() == 0);
     frame(PadButton::Select);
     CHECK(side.favorites.empty());
     // The rules: the cars not allowed are not on the page.
     pages.open(side, cars, 1, 0, {}, [](int i) { return i != 2; });
-    frame(PadButton::Right);
+    frame(PadButton::Down);
     CHECK(pages.car() == 1);
     CHECK(frame(PadButton::Triangle) == CarPages::Result::Cancelled);
 
+    // A filter that still includes the active car keeps its paint and
+    // goes straight to the matching cars. Enter only accepts the filter.
+    const auto type = [](auto& picker, const char* value) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_TEXT_INPUT;
+        e.text.text = value;
+        picker.event(e);
+        e = {};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.key = SDLK_RETURN;
+        picker.event(e);
+    };
+    pages.open(side, cars, 2, 1, {});
+    frame(PadButton::L2);
+    type(pages, "a2");
+    CHECK(frame(PadButton::Cross) == CarPages::Result::None);
+    CHECK(pages.car() == 2 && pages.paint() == 1);
+    CHECK(frame(PadButton::Cross) == CarPages::Result::Chosen);
+    CHECK(frame(PadButton::Circle) == CarPages::Result::None);
+    CHECK(frame(PadButton::Cross) == CarPages::Result::None); // from the maker index
+    CHECK(pages.car() == 2 && pages.paint() == 1);
+    CHECK(frame(PadButton::Triangle) == CarPages::Result::None); // models -> makers
+    CHECK(frame(PadButton::Triangle) == CarPages::Result::Cancelled); // makers -> caller
+
+    // Matching several models at one maker keeps the currently equipped one.
+    pages.open(side, cars, 2, 1, {});
+    frame(PadButton::L2);
+    type(pages, "a");
+    CHECK(frame(PadButton::Cross) == CarPages::Result::None);
+    CHECK(pages.car() == 2 && pages.paint() == 1);
+    CHECK(frame(PadButton::Triangle) == CarPages::Result::None);
+    CHECK(frame(PadButton::Triangle) == CarPages::Result::Cancelled);
+
+    // A search from a model has the same parent as a search from Makers.
+    pages.open(side, cars, 2, 1, {});
+    CHECK(frame(PadButton::Cross) == CarPages::Result::None);
+    frame(PadButton::L2);
+    type(pages, "a2");
+    CHECK(frame(PadButton::Cross) == CarPages::Result::None);
+    CHECK(frame(PadButton::Triangle) == CarPages::Result::None);
+    CHECK(frame(PadButton::Triangle) == CarPages::Result::Cancelled);
+
+    // Standalone catalogs keep an all-makers index. The entry car
+    // opens at its maker. Fixed-color requests cannot alter the paint.
+    const std::vector<PickerCar> catalog = {picker_car("Alpha", "ONE"), picker_car("Beta", "TWO")};
+    CarPages model_only({"Opponent", false, false});
+    model_only.open(side, catalog, 0, 0, {});
+    const auto browse = [&](PadButton b) {
+        side.press(b);
+        return model_only.update();
+    };
+    CHECK(browse(PadButton::Cross) == CarPages::Result::None);
+    browse(PadButton::Right);
+    browse(PadButton::Start);
+    browse(PadButton::Down);
+    CHECK(model_only.car() == 0 && model_only.paint() == 0);
+    CHECK(browse(PadButton::Circle) == CarPages::Result::None);
+    browse(PadButton::Left);
+    CHECK(browse(PadButton::Cross) == CarPages::Result::None);
+    browse(PadButton::Down);
+    CHECK(model_only.car() == 1); // All makers includes both models
+    CHECK(browse(PadButton::Cross) == CarPages::Result::Chosen);
+    browse(PadButton::L2);
+    type(model_only, "alph");
+    CHECK(browse(PadButton::Cross) == CarPages::Result::None);
+    CHECK(browse(PadButton::Cross) == CarPages::Result::Chosen && model_only.car() == 0);
+
     // A maker's name is its game's, letters beyond ASCII too; a control character or half a letter is left out.
     const std::vector<PickerCar> named = {picker_car("c1", "Citro\xC3\xABn"), picker_car("d1", "Two\x01\xC3")};
-    pages.open(side, named, 0, 0, {});
-    pages.show_groups();
     side.makers.clear();
+    pages.open(side, named, 0, 0, {});
     frame();
     CHECK(side.makers == (std::vector<std::string>{"Citro\xC3\xABn", "Two"}));
+
+    // From the maker index, one Down on the class list goes to the next
+    // populated class, even on a wide screen and without badge textures.
+    std::vector<PickerCar> classes = {picker_car("a", "One"), picker_car("b", "Two"), picker_car("c", "Three")};
+    classes[0].arcade_class = 1;
+    classes[1].arcade_class = 3;
+    classes[2].arcade_class = 4;
+    pages.open(side, classes, 0, 0, {});
+    frame();
+    frame(PadButton::R1);
+    CHECK(side.badges == (std::vector<int>{1, 3, 4}));
+    frame(PadButton::Down);
+    CHECK(frame(PadButton::Cross) == CarPages::Result::None && pages.car() == 1);
+    CHECK(frame(PadButton::Cross) == CarPages::Result::Chosen);
+    CHECK(frame(PadButton::Triangle) == CarPages::Result::None && pages.by_class());
+    CHECK(frame(PadButton::L1) == CarPages::Result::None && !pages.by_class());
+    CHECK(frame(PadButton::Triangle) == CarPages::Result::Cancelled);
 
     const std::vector<PickerCourse> courses = {{"one", "Course One"}, {"two", "Course Two"}};
     CoursePages course;
@@ -466,6 +1056,24 @@ TEST(lobby_car_and_course_pages) {
     }
     side.press(PadButton::Cross);
     CHECK(course.update() == CoursePages::Result::Chosen);
+    const auto step = [&](PadButton button) {
+        side.press(button);
+        return course.update();
+    };
+    using R = CoursePages::Result;
+    course.open(side, courses, 0, {});
+    CHECK(step(PadButton::L2) == R::None);
+    type(course, "two");
+    CHECK(step(PadButton::Cross) == R::None && course.course() == 1);
+    CHECK(step(PadButton::Cross) == R::Chosen && course.course() == 1);
+    CHECK(step(PadButton::R2) == R::None && course.course() == 1);
+    CHECK(step(PadButton::L2) == R::None);
+    type(course, "missing");
+    CHECK(step(PadButton::Cross) == R::None);
+    CHECK(step(PadButton::Cross) == R::None); // no stale confirmation from an empty list
+    CHECK(step(PadButton::R2) == R::None && course.course() == 1);
+    CHECK(step(PadButton::Up) == R::None && course.course() == 0);
+    CHECK(step(PadButton::Circle) == R::Cancelled);
     SDL_DestroyRenderer(side.r);
     SDL_DestroySurface(surface);
 }
@@ -509,6 +1117,9 @@ TEST(quick_race_tire_choices) {
     for (int t = -1, k = 0; k < 6; ++k) seen.push_back(t = tc::step_kind(t, 1, ch));
     CHECK((seen == std::vector<int>{0, 2, 9, 10, -1, 0}));
     CHECK(tc::step_kind(-1, -1, ch) == 10);
+    CHECK((tc::kinds(ch) == std::vector<int>{-1, 0, 2, 9, 10}));
+    CHECK((tc::sets(5, ch) == std::vector<int>{2, 5, 8}));
+    CHECK((tc::sets(11, ch) == std::vector<int>{10, 11}));
     // L1 / R1: the compound or the arcade set; nothing for a kind of one set.
     CHECK(tc::step_set(2, 1, ch) == 5 && tc::step_set(8, 1, ch) == 2 && tc::step_set(2, -1, ch) == 8);
     CHECK(tc::step_set(10, 1, ch) == 11 && tc::step_set(9, 1, ch) == 9);
@@ -570,11 +1181,48 @@ TEST(quick_race_tire_choices) {
     again.set_player(0, 0);
     CHECK(again.race_tires(OpponentGrid::kPlayer) == 11 && again.race_tires(0) == 11 && again.race_tires(1) == -1);
     CHECK(OpponentGrid::parse("a:2:3").tires == -1 && OpponentGrid::parse("a:2:3:9").tires == 9);
+    // Direct selection follows the displayed order, without modifying the driver's skill.
+    grid.set_order({1, 0});
+    const int tires = OpponentGrid::kLineup + 5;
+    CHECK(grid.who(tires) == 0 && grid.who_at(2) == 0);
+    grid.set_car_tires(grid.who(tires), 10);
+    grid.choose(tires, 3);
+    CHECK(grid.race_tires(0) == 10 && grid.car(0).skill == 1 && grid.race_tires(1) == -1);
+    grid.set_dirt(true);
+    grid.set_car_tires(0, 9);
+    grid.set_dirt(false);
+    CHECK(grid.race_tires(0) == 10);
     // Without set_tires (the online lobby's CPU cars) the lineup has no Tires rows.
     OpponentGrid plain;
     plain.attach(cars, side, find);
     plain.fill({"a", "b"}, 0, 2);
     CHECK(plain.rows() == OpponentGrid::kLineup + 3 && !plain.tire_row(OpponentGrid::kLineup + 1));
+}
+
+TEST(quick_race_tire_fields) {
+    SDL_Surface* surface = SDL_CreateSurface(800, 360, SDL_PIXELFORMAT_RGBA32);
+    SDL_Renderer* renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    CHECK(renderer != nullptr);
+    if (renderer) {
+        Ui ui(renderer);
+        for (auto device : {MenuDevice::Touch, MenuDevice::Controller, MenuDevice::Keyboard}) {
+            ui.landscape_layout(800, 360, 800, 360, {0, 0, 800, 360}, device, 1);
+            const UiRect box{10, 60, 320, ui.row_height()};
+            MenuScroll scroll;
+            scroll.layout(box, box.h, box.h);
+            MenuFields fields;
+            auto tap = [&](float x) { return fields.input({MenuAction::Kind::Click, x, 75}, scroll); };
+            for (int stage : {4, 11, 9, -1}) {
+                fields.places = {tire_choice::draw(ui, box, 7, true, false, "Tires", stage, true, false)};
+                CHECK(tap(100).kind == MenuFields::Kind::Activate);
+                const auto right = tap(310);
+                CHECK(right.row == 7);
+                CHECK(right.kind == (stage == 4 || stage == 11 ? MenuFields::Kind::Options : MenuFields::Kind::Activate));
+            }
+        }
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
 }
 
 // The race's list of players keeps ours in sight however many cars race, and a name is placed over its car.

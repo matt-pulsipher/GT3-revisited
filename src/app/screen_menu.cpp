@@ -5,6 +5,7 @@
 // file directly, e.g. GT3R_MENU=menu/US/gt_mode2.pmb:0 gt3r --screen menu --shot x.png
 
 #include "app/app.h"
+#include "app/menu_tools.h"
 #include "app/screen_registry.h"
 #include "base/log.h"
 #include "formats/menu/imgs.h"
@@ -30,7 +31,17 @@ class MenuScreen : public Screen {
 public:
     ~MenuScreen() override { clear_view(); }
 
-    void update(App& app, double) override {
+    bool landscape_ui() const override { return true; }
+    bool menu_input_any_device() const override { return true; }
+    bool clickable(float x, float y) const override {
+        if (tools_.at(x, y)) return true;
+        if (!viewing_) return files_list_.at(x, y) >= 0;
+        return imgs_ ? imgs_grid_ && grid_.at(x, y) >= 0 : layer_list_.at(x, y) >= 0;
+    }
+    void cancel_contact() override { pointer_.clear(); files_list_.cancel(); layer_list_.cancel(); grid_.stop(); }
+    void on_event(App&, const SDL_Event& e) override { pointer_.event(e, true); }
+
+    void update(App& app, double dt) override {
         if (!renderer_) {
             renderer_ = std::make_unique<MenuRenderer>(app.renderer());
             if (fonts_.load(*app.vfs(), app.renderer())) renderer_->set_text_drawer(make_game_font_drawer(fonts_));
@@ -41,55 +52,46 @@ public:
             open_from_env(app, env);
         }
         const MenuInput& m = app.menu();
-        if (viewing_) {
-            update_view(app, m);
-            return;
-        }
-        int n = int(files_.size());
-        if (n) {
-            int page = m.pressed(PadButton::L2) ? -kRows : m.pressed(PadButton::R2) ? kRows : 0;
-            sel_ = std::clamp(sel_ + m.vertical() + page, 0, n - 1);
-        }
-        int dl = m.pressed(PadButton::L1) ? -1 : m.pressed(PadButton::R1) ? 1 : 0;
+        const auto actions = pointer_.take();
+        const int tool = tools_.clicked(actions, Back);
+        if (viewing_) return update_view(m, actions, tool);
+        if (tool == Back || m.pressed(PadButton::Triangle)) return app.pop();
+        const int n = int(files_.size());
+        const int dl = tool == Previous || m.pressed(PadButton::L1) ? -1 : tool == Next || m.pressed(PadButton::R1) ? 1 : 0;
         if (dl) {
             int count = 0;
             while (kMenuLanguages[count]) ++count;
             lang_ = (lang_ + dl + count) % count;
             files_dirty_ = true;
+            return;
         }
-        if (m.pressed(PadButton::Cross) && n) open(app, files_[sel_]);
-        if (m.pressed(PadButton::Triangle)) app.pop();
+        const int page = m.pressed(PadButton::L2) ? -25 : m.pressed(PadButton::R2) ? 25 : 0;
+        if (page && n) files_list_.focus(std::clamp(files_list_.selected + page, 0, n - 1));
+        if (const int i = files_list_.update(m, actions, dt, n, 0); i >= 0) open(app, files_[size_t(i)]);
     }
 
     void render(App& app, Ui& ui) override {
-        if (viewing_) {
-            render_view(app, ui);
-            return;
-        }
-        ui.header("MENU VIEWER", std::string("Language: ") + kMenuLanguages[lang_]);
-        int n = int(files_.size());
-        int first = ui.list_window(n, sel_, kRows);
-        for (int i = 0; i < kRows && first + i < n; ++i) {
-            int idx = first + i;
-            float y = 26 + i * 12.0f;
-            if (idx == sel_) ui.fill(4, y - 2, 300, 12, colors::kHighlight);
-            bool imgs = ends_with(files_[idx], ".imgs");
-            ui.text(8, y, files_[idx], imgs ? colors::kAccent : colors::kText);
-        }
-        if (n > kRows)
-            ui.text_right(300, Ui::kHeight - 30, std::to_string(sel_ + 1) + "/" + std::to_string(n), colors::kDim);
-        float px = 312;
-        ui.fill(px, 26, Ui::kWidth - px - 6, Ui::kHeight - 76, colors::kPanel);
-        ui.text(px + 8, 34, "Layouts (.pmb) compose a menu page:", colors::kDim);
-        ui.text(px + 8, 46, "rectangles, images and text in a", colors::kDim);
-        ui.text(px + 8, 58, "640x448 space. Image sets (.imgs,", colors::kDim);
-        ui.text(px + 8, 70, "yellow) are named texture lists.", colors::kDim);
-        if (!error_.empty()) ui.text(px + 8, 94, error_, colors::kBad);
-        ui.footer("{Cross}: open  {L1}/{R1}: language  {L2}/{R2}: page  {Triangle}: back");
+        if (viewing_) return render_view(app, ui);
+        tools_.header(ui, "Menu viewer", std::to_string(files_.size()) + " files", Back,
+                      {{Previous, "<"}, {0, kMenuLanguages[lang_], false, 54}, {Next, ">"}});
+        UiRect body = menu_body(ui);
+        if (!error_.empty()) body = menu_message(ui, body, error_, true);
+        files_list_.draw(ui, body, int(files_.size()), [&](int i, UiRect box, bool selected, bool held) {
+            const auto& file = files_[size_t(i)];
+            menu_row(ui, box, file, ends_with(file, ".imgs") ? "Images" : "Layout", selected, false, true, held);
+        });
+        if (files_.empty()) menu_note(ui, body, "No menu files");
+        menu_footer(ui, "{Cross} Open   {L1}/{R1} Language   {L2}/{R2} Page   {Triangle} Back");
     }
 
 private:
-    static constexpr int kRows = 25;
+    enum { Back = 1, Previous, Next, FocusUp, FocusDown, Font, Labels, Outlines, Aspect, Grid };
+    MenuTools tools_;
+    MenuList files_list_, layer_list_;
+    MenuScroll grid_;
+    PointerInput pointer_;
+    float cell_ = 1;
+    bool reveal_ = true;
 
     void refresh(App& app) {
         files_dirty_ = false;
@@ -102,7 +104,7 @@ private:
             if (ends_with(name, ".imgs")) files_.push_back("race/" + lang + "/" + name);
         for (const std::string& name : app.vfs()->list_dir("race/"))
             if (ends_with(name, ".imgs")) files_.push_back("race/" + name);
-        sel_ = std::clamp(sel_, 0, std::max(0, int(files_.size()) - 1));
+        files_list_.reset(std::clamp(files_list_.selected, 0, std::max(0, int(files_.size()) - 1)));
     }
 
     void open_from_env(App& app, std::string spec) {
@@ -142,6 +144,10 @@ private:
         error_.clear();
         path_ = path;
         page_ = 0;
+        layer_sel_ = 0;
+        layer_list_.reset();
+        grid_ = {};
+        reveal_ = true;
         image_ = 0;
         focus_ = -1;
         layers_.clear();
@@ -186,43 +192,64 @@ private:
         if (imgs_) image_ = std::clamp(image_, 0, std::max(0, int(imgs_->entries.size()) - 1));
     }
 
-    void update_view(App&, const MenuInput& m) {
-        if (m.pressed(PadButton::Triangle)) {
-            clear_view();
-            return;
+    void update_view(const MenuInput& m, const std::vector<MenuAction>& actions, int tool) {
+        if (tool == Back || m.pressed(PadButton::Triangle)) {
+            cancel_contact();
+            return clear_view();
         }
+        const int h = tool == Previous ? -1 : tool == Next ? 1 : m.horizontal();
         if (imgs_) {
-            int n = int(imgs_->entries.size());
-            if (n) image_ = (image_ + m.horizontal() + m.vertical() * 8 + n) % n;
-            if (m.pressed(PadButton::Square)) imgs_grid_ = !imgs_grid_;
+            const int n = int(imgs_->entries.size());
+            if (n && (h || m.vertical())) {
+                image_ = (image_ + (h + m.vertical() * 8) % n + n) % n;
+                reveal_ = true;
+            }
+            if (tool == Grid || m.pressed(PadButton::Square)) {
+                imgs_grid_ = !imgs_grid_;
+                reveal_ = true;
+                return;
+            }
+            if (!imgs_grid_) return;
+            grid_.tick(m.dt());
+            for (const auto& a : actions) {
+                if (grid_.input(a) || a.kind != MenuAction::Kind::Click) continue;
+                const int row = grid_.at(a.x, a.y);
+                const int col = int((a.x - grid_.view().x) / cell_);
+                const int i = row * 8 + col;
+                if (row >= 0 && col >= 0 && col < 8 && i < n) image_ = i, imgs_grid_ = false;
+            }
             return;
         }
         if (!scene_) return;
         int pc = page_count();
-        if (pc && m.horizontal()) {
-            page_ = (page_ + m.horizontal() + pc) % pc;
+        if (pc && h) {
+            page_ = (page_ + h + pc) % pc;
             focus_ = -1;
             layers_.clear();
             layer_sel_ = 0;
+            layer_list_.reset();
         }
-        if (m.vertical()) focus_ += m.vertical();
+        focus_ += tool == FocusUp ? -1 : tool == FocusDown ? 1 : m.vertical();
         if (pc) {
             const Page& pg = scene_->file().pages[page_];
             int nl = int(pg.layers.size());
             if (nl) {
                 if (m.pressed(PadButton::L1)) layer_sel_ = (layer_sel_ + nl - 1) % nl;
                 if (m.pressed(PadButton::R1)) layer_sel_ = (layer_sel_ + 1) % nl;
-                if (m.pressed(PadButton::Square)) {
+                if (layer_list_.selected != layer_sel_) layer_list_.focus(layer_sel_);
+                const int hit = layer_list_.update(MenuInput{}, actions, m.dt(), nl);
+                if (hit >= 0) layer_sel_ = hit;
+                if (hit >= 0 || m.pressed(PadButton::Square)) {
                     layers_.resize(nl, -1);
                     bool vis = scene_->layer_visible(page_, layer_sel_, options());
                     layers_[layer_sel_] = vis ? 0 : 1;
                 }
             }
         }
-        if (m.pressed(PadButton::Circle)) render_opts_.widget_labels = !render_opts_.widget_labels;
-        if (m.pressed(PadButton::Cross)) render_opts_.outlines = !render_opts_.outlines;
-        if (m.pressed(PadButton::Select)) aspect43_ = !aspect43_;
-        if (m.pressed(PadButton::Start) && renderer_) {
+        if (tool == Labels || m.pressed(PadButton::Circle)) render_opts_.widget_labels = !render_opts_.widget_labels;
+        if (tool == Outlines || m.pressed(PadButton::Cross)) render_opts_.outlines = !render_opts_.outlines;
+        if (tool == Aspect || m.pressed(PadButton::Select)) aspect43_ = !aspect43_;
+        if ((tool == Font || m.pressed(PadButton::Start)) && renderer_) {
             game_font_ = !game_font_ && fonts_.loaded();
             if (game_font_) renderer_->set_text_drawer(make_game_font_drawer(fonts_));
             else renderer_->set_text_drawer(draw_text_debug_font);
@@ -254,41 +281,28 @@ private:
         }
         const PmbFile& f = scene_->file();
         const Page* pg = f.pages.empty() ? nullptr : &f.pages[page_];
-        ui.header("MENU VIEWER", path_);
-
-        // Side panel: page, layers, focus.
-        const float pw = 196;
-        ui.fill(4, 24, pw, Ui::kHeight - 48, colors::kPanel);
-        float y = 30;
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "Page %d/%zu", page_ + 1, f.pages.size());
-        ui.text(10, y, buf, colors::kDim);
-        y += 12;
+        tools_.header(ui, "Menu viewer", path_, Back,
+                      {{Outlines, "Outline", render_opts_.outlines}, {Labels, "Labels", render_opts_.widget_labels},
+                       {Font, "Font", game_font_}, {Aspect, "4:3", aspect43_}});
+        const UiRect body = menu_body(ui);
+        const float pw = std::max(body.w * 0.35f, 220.0f);
+        const float row = ui.touch() ? 46 : 38;
+        const std::string page = pg ? std::to_string(page_ + 1) + " / " + std::to_string(f.pages.size()) + "   " + pg->name : "No pages";
+        tools_.draw(ui, {body.x, body.y, pw, row}, {{Previous, "<"}, {0, page, false, pw - 92}, {Next, ">"}});
         if (pg) {
-            std::string name = pg->name.size() > 23 ? pg->name.substr(0, 22) + "~" : pg->name;
-            ui.text(10, y, name, colors::kAccent);
-            y += 16;
-            ui.text(10, y, "Layers ({L1}/{R1}, {Square}):", colors::kDim);
-            y += 12;
-            SceneOptions so = options();
-            for (int l = 0; l < int(pg->layers.size()) && y < Ui::kHeight - 90; ++l) {
-                if (l == layer_sel_) ui.fill(8, y - 2, pw - 8, 12, colors::kHighlight);
-                bool vis = scene_->layer_visible(page_, l, so);
-                std::snprintf(buf, sizeof(buf), "%s %.16s (%zu)", vis ? "[x]" : "[ ]", pg->layers[l].name.c_str(),
-                              pg->layers[l].elements.size() + pg->layers[l].widgets.size());
-                ui.text(10, y, buf, vis ? colors::kText : colors::kDim);
-                y += 12;
-            }
-            y += 6;
-            if (focus_ >= 0 && focus_ < int(pg->items.size()))
-                std::snprintf(buf, sizeof(buf), "Focus: %.15s", pg->items[focus_].name.c_str());
-            else
-                std::snprintf(buf, sizeof(buf), "Focus: none (%zu items)", pg->items.size());
-            ui.text(10, y, buf, colors::kDim);
-            y += 12;
-            std::snprintf(buf, sizeof(buf), "%zu images%s", f.images.size(),
-                          scene_->image_failures() ? " (some failed)" : "");
-            ui.text(10, y, buf, colors::kDim);
+            const SceneOptions so = options();
+            const UiRect panel{body.x, body.y + row, pw, body.h - row * 2 - 24};
+            layer_list_.draw(ui, panel, int(pg->layers.size()), [&](int i, UiRect r, bool selected, bool held) {
+                const auto& l = pg->layers[size_t(i)];
+                const bool vis = scene_->layer_visible(page_, i, so);
+                const std::string name = l.name + "  (" + std::to_string(l.elements.size() + l.widgets.size()) + ")";
+                menu_row(ui, r, name, vis ? "On" : "Off", selected, true, true, held);
+            }, true);
+            const std::string focus = focus_ >= 0 && focus_ < int(pg->items.size()) ? pg->items[size_t(focus_)].name :
+                                      "Focus   /   " + std::to_string(pg->items.size()) + " items";
+            tools_.draw(ui, {body.x, panel.bottom(), pw, row}, {{FocusUp, "-"}, {0, focus, false, pw - 92}, {FocusDown, "+"}});
+            ui.label({body.x + 10, body.bottom() - 24, pw - 20, 24}, std::to_string(f.images.size()) + " images" +
+                     (scene_->image_failures() ? "   /   Missing images" : ""), 14, ui.palette().muted);
         }
 
         // Compose at native 640x448 into a texture, then show it at 4:3.
@@ -297,7 +311,7 @@ private:
                                         int(kMenuWidth), int(kMenuHeight));
             if (target_) SDL_SetTextureScaleMode(target_, SDL_SCALEMODE_LINEAR);
         }
-        float ax = pw + 10, ay = 24, aw = Ui::kWidth - ax - 4, ah = Ui::kHeight - 48;
+        float ax = body.x + pw + 4, ay = body.y, aw = body.right() - ax, ah = body.h;
         float aspect = aspect43_ ? 4.0f / 3.0f : kMenuWidth / kMenuHeight;
         float w = std::min(aw, ah * aspect), h = w / aspect;
         SDL_FRect dst{ax + (aw - w) / 2, ay + (ah - h) / 2, w, h};
@@ -311,23 +325,25 @@ private:
             SDL_SetRenderTarget(r, prev);
             SDL_RenderTexture(r, target_, nullptr, &dst);
         }
-        ui.footer("{Left/Right} page  {Up/Down} focus  {Cross} outline  {Circle} widget  {Select} 4:3  {Start} font  {Triangle} back");
+        menu_footer(ui, "{Left/Right} Page   {Up/Down} Focus   {L1}/{R1} Layer   {Square} Toggle   {Cross} Outline   {Triangle} Back");
     }
 
     void render_imgs(Ui& ui) {
-        ui.header("MENU VIEWER", path_);
-        int n = int(imgs_->entries.size());
+        const int n = int(imgs_->entries.size());
+        const UiRect body = menu_body(ui);
+        tools_.header(ui, "Images", path_, Back,
+                      {{Previous, "<"}, {0, n ? std::to_string(image_ + 1) + " / " + std::to_string(n) : "0"}, {Next, ">"},
+                       {Grid, imgs_grid_ ? "View" : "Grid"}});
         char buf[160];
-        if (imgs_grid_) {
-            // Thumbnail grid around the selection.
-            const int cols = 8, rows = 4;
-            const float cw = (Ui::kWidth - 8) / float(cols), ch = (Ui::kHeight - 60) / float(rows);
-            int first = std::max(0, (image_ / cols - rows / 2) * cols);
-            first = std::min(first, std::max(0, ((n + cols - 1) / cols - rows) * cols));
-            for (int i = 0; i < cols * rows && first + i < n; ++i) {
-                int idx = first + i;
-                float x = 4 + (i % cols) * cw, y = 24 + (i / cols) * ch;
-                if (idx == image_) ui.fill(x, y, cw - 2, ch - 2, colors::kHighlight);
+        if (!n) menu_note(ui, body, "No images");
+        else if (imgs_grid_) {
+            const float cw = cell_ = body.w / 8, ch = std::clamp(cw * 0.8f, 64.0f, 102.0f);
+            grid_.layout(body, ((n + 7) / 8) * ch, ch);
+            if (std::exchange(reveal_, false)) grid_.show_row(image_ / 8);
+            MenuClip clip(ui, body);
+            for (int idx = grid_.first() * 8; idx < std::min(n, grid_.end() * 8); ++idx) {
+                const float x = body.x + (idx % 8) * cw, y = grid_.row(idx / 8).y;
+                if (idx == image_) ui.selection({x, y, cw - 2, ch - 2});
                 if (SDL_Texture* t = imgs_textures_[idx]) {
                     float tw, th;
                     SDL_GetTextureSize(t, &tw, &th);
@@ -336,12 +352,12 @@ private:
                     SDL_FRect d{x + 3 + (bw - tw * s) / 2, y + 3 + (bh - th * s) / 2, tw * s, th * s};
                     SDL_RenderTexture(ui.renderer(), t, nullptr, &d);
                 }
-                std::string nm = imgs_->entries[idx].name.substr(0, size_t(cw / 8) - 1);
-                ui.text(x + 3, y + ch - 13, nm, idx == image_ ? colors::kAccent : colors::kDim);
+                ui.label({x + 4, y + ch - 21, cw - 10, 19}, imgs_->entries[idx].name, 14, ui.palette().ink, 0.5f);
             }
-        } else if (n) {
+            grid_.draw(ui);
+        } else {
             SDL_Texture* t = imgs_textures_[image_];
-            SDL_FRect box{8, 40, Ui::kWidth - 16, Ui::kHeight - 90};
+            SDL_FRect box{body.x, body.y + 28, body.w, body.h - 28};
             if (t) {
                 float tw, th;
                 SDL_GetTextureSize(t, &tw, &th);
@@ -355,9 +371,9 @@ private:
                 std::snprintf(buf, sizeof(buf), "%d/%d  %s  (decode failed)", image_ + 1, n,
                               imgs_->entries[image_].name.c_str());
             }
-            ui.text(8, 26, buf, colors::kAccent);
+            ui.label({body.x + 8, body.y, body.w - 16, 28}, buf, 16, ui.palette().ink);
         }
-        ui.footer("{Arrows}: select  {Square}: grid/single  {Triangle}: back");
+        menu_footer(ui, "{Arrows} Select   {Square} Grid / single   {Triangle} Back");
     }
 
     text::GameFonts fonts_; // declared before renderer_: the text drawer refers to it
@@ -367,7 +383,6 @@ private:
     bool files_dirty_ = true;
     bool env_done_ = false;
     int lang_ = 0;
-    int sel_ = 0;
     std::string error_;
 
     bool viewing_ = false;

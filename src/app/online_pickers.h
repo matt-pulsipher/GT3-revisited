@@ -44,6 +44,8 @@ int course_field_size(const Vfs& vfs, const std::string& course);
 // A course's lap length (metres; its road's header), 0 when its file cannot be read. (The event creator's point-to-point
 // sections are shown in its metres.)
 float course_lap_length(const Vfs& vfs, const std::string& course);
+// The distance printed on the arcade course cards. No road load while scrolling.
+u32 arcade_course_length(const game::GtData& data, const std::string& label);
 
 // The arcade's class lists added to `cars` (the car page's classes: the cars as the arcade races them), every car of them,
 // nothing locked. Labels this disc's region lacks cannot be built and are left out.
@@ -124,7 +126,8 @@ public:
     using Result = CarPages::Result;
     // `art`, `cars` and `db` must outlive the picker while it is open (CarPages::open).
     void open(App& app, PickerArt& art, const data::CarDatabase& db, const std::vector<PickerCar>& cars, int selected,
-              int paint, std::function<std::string(int, int)> note, std::function<bool(int)> allowed = {});
+              int paint, std::function<std::string(int, int)> note, std::function<bool(int)> allowed = {},
+              CarPages::Entry entry = CarPages::Entry::Makers);
     // The player's favorite cars: whether a car is one, and changing it (the car page's Select).
     void set_favorites(std::function<bool(const PickerCar&)> is, std::function<void(const PickerCar&, bool)> set);
     // The cars' database, for paints() before the picker is opened.
@@ -134,6 +137,7 @@ public:
     Result update(App& app);
     void render(App& app, Ui& ui);
     void event(const SDL_Event& e) { pages_.event(e); }
+    void close() { pages_.close(); }
     bool clickable(float x, float y) const { return pages_.clickable(x, y); }
     void refresh(App& app);
     void show_groups() { pages_.show_groups(); }
@@ -164,9 +168,10 @@ public:
     Result update(App& app);
     void render(App& app, Ui& ui, PickerArt& art);
     void event(const SDL_Event& e) { pages_.event(e); }
+    void close() { pages_.close(); }
     bool clickable(float x, float y) const { return pages_.clickable(x, y); }
     int course() const { return pages_.course(); }
-    void set_labels(std::string hint, std::string back) { pages_.set_labels(std::move(hint), std::move(back)); }
+    void set_origin(std::string name) { pages_.set_origin(std::move(name)); }
 
 private:
     struct Side;

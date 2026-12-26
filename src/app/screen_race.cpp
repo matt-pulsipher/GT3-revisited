@@ -267,8 +267,11 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
         return;
     }
     if (stage_ == Stage::Drive) camera_.handle_event(e);
-    if (stage_ == Stage::Select) xr_list_.event(e);
-    if (quick_ || paused_) menu_pointer_.event(e); // (none while driving)
+    if (landscape_ui()) {
+        select_pointer_.event(e, true);
+        if (!show_replays_) drive_lists_.event(e);
+    }
+    if (quick_ || paused_ || export_setup_ || export_) menu_pointer_.event(e, pause_more_ || bool(export_setup_)); // (none while driving)
     else menu_pointer_.clear();
     if (stage_ == Stage::Drive && !quick_ && !paused_ && scrub_allowed() && scrubber_.timeline().shown())
         scrub_pointer_.event(e);
@@ -314,8 +317,11 @@ void RaceScreen::on_event(App& app, const SDL_Event& e) {
 // Phones: driving touch controls while racing, menu controls otherwise (the quick menus
 // run over the race stage: a GT race's field behind them is not a replay).
 TouchLayout RaceScreen::touch_layout() const {
+    if (landscape_ui()) return TouchLayout::None;
     if (launch_failed_) return TouchLayout::Menu; // (the camera editor's race too: its buttons answer the message)
+    if (export_setup_ || export_) return TouchLayout::None;
     if (editor_) return TouchLayout::None; // (the editor is tapped and dragged directly)
+    if (paused_ && pause_more_ && !photo_) return TouchLayout::None;
     if (photo_) return TouchLayout::Photo; // (photo mode: its stick, height buttons and gestures)
     // (A demonstration plays like a replay, the Preview is the computer's: the menu buttons end them.)
     return stage_ == Stage::Drive && !paused_ && !replaying_ && !demo_ && !race_preview_ && !quick_ ? TouchLayout::Driving
@@ -343,7 +349,6 @@ bool RaceScreen::follows_aspect() const {
 }
 
 void RaceScreen::render(App& app, Ui& ui) {
-    xr_list_.clear();
     if (launch_failed_) {
         ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 255});
         ui.text_center(ui.height() / 2 - 16, "The race cannot start.", colors::kText);

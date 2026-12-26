@@ -1,9 +1,6 @@
-// The pages every game's lobby has alike (online_lobby.h): a page of rows (the car rules, the allowed tires), a longer list that
-// scrolls by rows (the car's settings), the CPU cars' lineup, and the question before another player's files are downloaded.
-
+// Rules, tires, tuning, opponents and download prompts shared by both lobbies.
 #include "app/online_lobby.h"
 
-#include "app/lobby_pickers.h"
 #include "app/opponent_grid.h"
 
 #include <algorithm>
@@ -11,170 +8,147 @@
 
 namespace gt3r {
 
-namespace {
-
-constexpr float kRowsY = 52, kRowsH = 18, kRowsGap = 6;
-constexpr float kListY = 52, kListH = 15;
-constexpr float kCpuX = 40, kCpuR = 600, kCpuY = 50, kCpuBottom = 292; // (the lineup scrolls between Y and Bottom)
-
-} // namespace
-
-// ---- A page of rows
+void OnlineLobby::render_form(Ui& ui, const std::string& title, const std::string& hint, const std::string& text,
+                              const std::vector<PageRow>& values, int sel, std::string note, bool warning) {
+    const int count = std::max(0, int(values.size()) - 1); // Back remains last in the controller order.
+    UiRect back;
+    menu_header(ui, title, hint, &back);
+    hits_.add(back, kHitBack);
+    if (sel == count) ui.fill(back.x, back.bottom() - 3, back.w, 3, ui.palette().edge);
+    const auto body = menu_message(ui, menu_body(ui), note, warning);
+    const bool help = !text.empty() || (sel >= 0 && sel < count && !values[size_t(sel)].help.empty());
+    const UiRect list{body.x, body.y, help ? body.w * 0.62f : body.w, body.h};
+    side_table_.rows(ui, list, count, sel, std::exchange(follow_, false), [&](int i, UiRect r, bool on, bool held) {
+        const auto& v = values[size_t(i)];
+        MenuField field{v.arrows ? MenuField::Style::Choice : MenuField::Style::Action, v.label, v.value};
+        field.enabled = v.enabled;
+        field.steps = v.arrows;
+        auto hit = field.draw(ui, r, on, held, i);
+        if (field.enabled) side_table_.add(hit);
+    });
+    if (help) {
+        UiRect info{list.right() + 5, body.y, body.right() - list.right() - 5, body.h};
+        ui.fill(info.x, info.y, info.w, info.h, ui.palette().dark);
+        info = inset(info, 12, 10);
+        MenuClip clip(ui, info);
+        auto line = [&](const std::string& str, Color color) {
+            if (str.empty()) return;
+            for (auto& part : Ui::wrap(str, info.w * Ui::kBodyEm / 15)) {
+                ui.label({info.x, info.y, info.w, 19}, part, 15, color);
+                info.y += 19;
+            }
+            info.y += 12;
+        };
+        if (sel >= 0 && sel < count) {
+            const auto& v = values[size_t(sel)];
+            line(v.label, ui.palette().bright);
+            line(v.help, ui.palette().ink);
+            if (v.hint != ">") line(v.hint, ui.palette().ink);
+        }
+        line(text, ui.palette().muted);
+    }
+    menu_footer(ui, "{Up/Down} Select    {Left/Right} Change    {Cross} Choose    {Triangle} Back");
+}
 
 void OnlineLobby::render_rows_page(Ui& ui, const RowsPage& p, int sel) {
-    ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
-    themed_header(ui, p.title, p.hint, kRed);
-    ui.text(24, 30, p.text, colors::kDim);
-    const int n = int(p.rows.size());
-    float gap = 0;
-    for (int i = 0; i < n; ++i) {
-        const PageRow& r = p.rows[size_t(i)];
-        if (r.gap) gap = kRowsGap;
-        draw_row(ui, i, kRowsY + float(i) * kRowsH + gap, i == sel, r.label, r.value, r.enabled, r.arrows, p.value_x, 620, 0, r.hint);
+    std::string note;
+    bool bad = false;
+    for (const auto& n : p.notes) {
+        if (!note.empty()) note += "   ";
+        note += n.text;
+        bad |= n.color.r == colors::kBad.r && n.color.g == colors::kBad.g;
     }
-    const float y = kRowsY + float(n) * kRowsH + 14;
-    if (sel >= 0 && sel < n && !p.rows[size_t(sel)].help.empty()) ui.text(36, y, Ui::clip(p.rows[size_t(sel)].help, 580), colors::kDim);
-    for (const PageNote& note : p.notes) ui.text(36 + note.x, y + note.y, note.text, note.color);
-    footer_actions(ui, p.keys, {{"{Triangle}: " + p.back, 0}}, hits_, kHitFooter, pointer_);
+    render_form(ui, p.title, p.hint, p.text, p.rows, sel, std::move(note), bad);
 }
 
-// ---- A list that scrolls by rows
-
-void OnlineLobby::render_list_page(Ui& ui, const ListPage& p, int& sel, int& top) {
-    ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
-    themed_header(ui, p.title, p.hint, kRed);
-    ui.text(24, 30, p.text, colors::kDim);
-    const int n = int(p.rows.size());
-    sel = std::clamp(sel, 0, std::max(0, n - 1));
-    if (sel < top) top = sel;
-    if (sel >= top + kListVisible) top = sel - kListVisible + 1;
-    top = std::clamp(top, 0, std::max(0, n - kListVisible));
-    for (int i = top; i < n && i < top + kListVisible; ++i) {
-        const PageRow& r = p.rows[size_t(i)];
-        draw_row(ui, i, kListY + float(i - top) * kListH + (r.gap ? kRowsGap : 0), i == sel, r.label, r.value, r.enabled, r.arrows, p.value_x, 620);
-    }
-    if (n > kListVisible)
-        ui.text_right(Ui::kWidth - 24, kListY + float(kListVisible) * kListH + 8,
-                      std::to_string(top + 1) + "-" + std::to_string(std::min(n, top + kListVisible)) + " of " + std::to_string(n), colors::kDim);
-    if (!p.empty.empty()) ui.text(36, kListY + float(n) * kListH + 14, p.empty, colors::kDim);
-    if (!p.warning.empty()) ui.text(36, kListY + float(std::min(n, kListVisible)) * kListH + 24, p.warning, colors::kBad);
-    footer_actions(ui, p.keys, {{"{Triangle}: " + p.back, 0}}, hits_, kHitFooter, pointer_);
-}
-
-float OnlineLobby::list_row_height() { return kListH; }
-
-// ---- The CPU cars
-
-// The lineup scrolled into its column (`follow`: the focused row in view).
-void OnlineLobby::clamp_cpu_scroll(const OpponentGrid& g, bool follow) {
-    float top = 0, at = 0, h = 0;
-    for (int r = 0; r < g.rows(); ++r) {
-        if (r == cpu_sel_) at = top, h = g.row_h(r);
-        top += g.row_h(r);
-    }
-    const float view = kCpuBottom - kCpuY;
-    if (follow && h > 0) {
-        if (at < cpu_scroll_) cpu_scroll_ = at;
-        else if (at + h > cpu_scroll_ + view) cpu_scroll_ = at + h - view;
-    }
-    cpu_scroll_ = std::clamp(cpu_scroll_, 0.0f, std::max(0.0f, top - view));
+void OnlineLobby::render_list_page(Ui& ui, const ListPage& p, int& sel, int&) {
+    sel = std::clamp(sel, 0, std::max(0, int(p.rows.size()) - 1));
+    render_form(ui, p.title, p.hint, p.text, p.rows, sel, p.warning.empty() ? p.empty : p.warning, !p.warning.empty());
+    menu_footer(ui, "{Up/Down} Select    {Left/Right} Change    {L1}/{R1} By ten    {Triangle} Back");
 }
 
 void OnlineLobby::reset_cpu_page() {
-    cpu_sel_ = 0, cpu_scroll_ = 0;
-    drag_scroll_ = -1;
+    cpu_sel_ = 0;
+    side_table_.reset();
+    choices_.close();
 }
 
 OnlineLobby::CpuAction OnlineLobby::update_cpu_page(const MenuInput& m, OpponentGrid& g) {
     CpuAction out;
-    const int rows = g.rows(), page = page_;
-    bool back = false;
-    auto act = [&](int row, int h, bool cross) {
-        if (net::online().is_host() && (h || cross)) {
-            const int who = g.action(row, h, cross);
-            if (who == OpponentGrid::kNobody) out.changed = true;
-            else if (who != OpponentGrid::kPlayer) out.pick = who;
+    const int rows = g.rows();
+    const bool host = net::online().is_host();
+    if (choices_.active()) {
+        const int i = choices_.update(m, pointer_.take(), m.dt());
+        if (i >= 0 && host && choice_row_ < rows) {
+            g.choose(choice_row_, i);
+            out.changed = true;
         }
-        return out.pick < 0 && page_ == page;
-    };
-    row_pointer(cpu_sel_, [&](int row, int h, bool cross) {
-        if (row < 0) {
-            back = true;
-            return false;
-        }
-        return act(row, h, cross);
-    }, rows, &back, &cpu_scroll_);
-    out.back = back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle);
-    if (out.back || out.pick >= 0 || rows == 0) return out;
-    if (const int v = m.vertical()) {
-        cpu_sel_ = (cpu_sel_ + v + rows) % rows;
-        out.moved = true;
-        clamp_cpu_scroll(g, true);
+        return out;
     }
+    const auto tap = input(m, side_table_);
+    out.back = tap.back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle);
+    if (out.back || !rows) return out;
     cpu_sel_ = std::clamp(cpu_sel_, 0, rows - 1);
-    const int h = m.horizontal();
-    const bool cross = m.pressed(PadButton::Cross);
-    if (h || cross) act(cpu_sel_, h, cross);
+    const bool tapped = tap.row >= 0 && tap.row < rows;
+    if (tapped) {
+        cpu_sel_ = tap.row;
+        if (host && !tap.step && (cpu_sel_ < OpponentGrid::kLineup || tap.value)) {
+            std::string title;
+            int current = 0;
+            auto options = g.options(cpu_sel_, current, title);
+            choice_row_ = cpu_sel_;
+            choices_.open(std::move(title), std::move(options), current);
+            return out;
+        }
+    } else if (const int v = m.vertical()) {
+        cpu_sel_ = (cpu_sel_ + v + rows) % rows;
+        out.moved = follow_ = true;
+    }
+    const int h = tapped ? tap.step : m.horizontal();
+    const bool cross = tapped ? !tap.step : m.pressed(PadButton::Cross);
+    if (host && (h || cross)) {
+        const int who = g.action(cpu_sel_, h, cross);
+        if (who == OpponentGrid::kNobody) out.changed = true;
+        else if (who != OpponentGrid::kPlayer) out.pick = who;
+    }
     return out;
 }
 
 void OnlineLobby::render_cpu_page(Ui& ui, OpponentGrid& g, int room) {
     const net::Session& ns = net::online();
     const bool host = ns.is_host();
-    g.set_texts(host ? "Add / remove CPU cars" : "CPU cars", "Players start", "The players (" + std::to_string(ns.players().size()) + ")");
-    ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, colors::kBackground);
-    themed_header(ui, "CPU CARS", host ? "Manage the grid and individual opponents" : "Set by host", kBlue);
-    lobby_panel(ui, {24, 27, 592, 272}, kBlue);
-    ui.text(kCpuX + 6, 31, "GRID SETTINGS & CPU LINEUP", colors::kText);
-    ui.text_right(kCpuR, 31, std::to_string(g.shown()) + " CPU cars", colors::kText);
-    constexpr ValueArrowStyle previous{kMuted.fill, kLobbyBorder, kBlue.fill, kBlue.edge, "<"};
-    constexpr ValueArrowStyle next{kMuted.fill, kLobbyBorder, kBlue.fill, kBlue.edge, ">"};
-    clamp_cpu_scroll(g, false);
-    float y = kCpuY - cpu_scroll_;
-    if (g.rows() == 0) ui.text(kCpuX, kCpuY, "This course's grid is full: no room for CPU cars.", colors::kDim);
-    float content = 0;
-    for (int r = 0; r < g.rows(); ++r) {
-        const UiRect rect{kCpuX, y, kCpuR - kCpuX, g.row_h(r)};
-        if (rect.y >= kCpuY - 0.5f && rect.y + rect.h <= kCpuBottom + 0.5f) {
-            OpponentGrid::RowTheme theme{r < OpponentGrid::kLineup ? kMuted.fill : r % 2 ? kLobbyPanel : kLobbyStripe, kBlue.fill, kBlue.edge, previous, next};
-            if (r == OpponentGrid::kCountRow) {
-                theme.left = {kRed.fill, kRed.edge, kRed.fill, colors::kText, "-"};
-                theme.right = {kGreen.fill, kGreen.edge, kGreen.fill, colors::kText, "+"};
-            }
-            g.render_row(ui, r, rect, r == cpu_sel_, {hits_, pointer_, kHitRow, kHitLeft, kHitRight, r}, &theme);
-        }
-        y += g.row_h(r);
-        content += g.row_h(r);
-    }
-    ui.scrollbar(UiRect{kCpuX, kCpuY, kCpuR - kCpuX + 8, kCpuBottom - kCpuY}, content, cpu_scroll_);
-    y = std::min(y, kCpuBottom);
-    // What the row under the cursor does.
-    std::string help;
-    const int rows = g.rows();
-    const int row = rows ? std::clamp(cpu_sel_, 0, rows - 1) : -1;
-    if (row == OpponentGrid::kCountRow) help = host ? "Room for " + std::to_string(room) + " CPU cars on this course's grid" : "The host's CPU cars";
-    else if (row == OpponentGrid::kPlaceRow) help = "Where the players start in the grid";
-    else if (row == OpponentGrid::kSkillRow) help = "Set every CPU car's skill at once";
-    else if (row >= OpponentGrid::kLineup && g.who(row) != OpponentGrid::kPlayer)
-        help = host ? "{Cross}: change car and color   {Left/Right}: change skill" : "";
-    if (!help.empty()) ui.text(kCpuX + 6, std::max(y + 6, 300.0f), Ui::clip(help, kCpuR - kCpuX), colors::kDim);
-    footer_actions(ui, host ? "{Up/Down}: choose   {Left/Right}: change" : "{Up/Down}: choose", {{"{Triangle}: back to the lobby", 0}}, hits_, kHitFooter, pointer_);
-    ui.fill(0, ui.height() - 16, ui.width(), 1, kLobbyBorder);
+    g.set_texts("CPU cars", "Players start", "Players   /   " + std::to_string(ns.players().size()));
+    UiRect back;
+    menu_header(ui, "Opponents", host ? std::to_string(g.shown()) + " of " + std::to_string(room) + " places" : "Set by host", &back);
+    hits_.add(back, kHitBack);
+    const UiRect body = menu_body(ui);
+    side_table_.rows(ui, body, g.rows(), cpu_sel_, std::exchange(follow_, false), [&](int i, UiRect box, bool on, bool held) {
+        auto place = g.draw_field(ui, i, box, i, on, held);
+        if (host) side_table_.add(place);
+    });
+    if (!g.rows()) menu_note(ui, {body.x, body.y, body.w, ui.row_height()}, "This grid is full.");
+    menu_footer(ui, host ? "{Up/Down} Select    {Left/Right} Change    {Cross} Choose car    {Triangle} Back" :
+                           "{Up/Down} Scroll    {Triangle} Back");
+    choices_.draw(ui);
 }
-
-// ---- A download asked for
 
 std::optional<bool> OnlineLobby::download_answer(const MenuInput& m) {
     bool yes = m.pressed(PadButton::Cross), no = m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle);
-    using K = PointerInput::Action::Kind;
-    for (const PointerInput::Action& a : pointer_.take())
-        if (a.kind == K::Click)
-            if (const HitArea* h = hits_.at(a.x, a.y)) {
-                yes = yes || h->id == kHitPromptYes;
-                no = no || h->id == kHitPromptNo;
+    prompt_.tick(m.dt());
+    for (const auto& a : pointer_.take()) {
+        if (prompt_.input(a)) continue;
+        if (a.kind == MenuAction::Kind::Back) no = true;
+        if (a.kind == MenuAction::Kind::Click) {
+            if (const auto* h = hits_.at(a.x, a.y)) {
+                yes |= h->id == kHitPromptYes;
+                no |= h->id == kHitPromptNo;
             }
-    if (yes) return true;
-    if (no) return false;
+        }
+    }
+    if (no || yes) {
+        prompt_ = {};
+        return !no;
+    }
     return std::nullopt;
 }
 
@@ -189,36 +163,27 @@ void OnlineLobby::render_wheel_question(Ui& ui, const std::string& player, const
 }
 
 void OnlineLobby::render_download_question(Ui& ui, const DownloadQuestion& q) {
-    const float w = 440, h = 112, x = (Ui::kWidth - w) / 2, y = 116;
-    ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, Color{0, 0, 0, 120}); // modal
-    ui.fill_round(x, y, w, h, 8, colors::kPanel);
-    ui.frame_round(x, y, w, h, 8, 1, colors::kOutline);
     char size[32];
     if (q.bytes < 1024.0 * 1024.0) std::snprintf(size, sizeof size, "%.0f KiB", std::max(1.0, q.bytes / 1024.0));
     else std::snprintf(size, sizeof size, "%.1f MiB", q.bytes / (1024.0 * 1024.0));
     const bool livery = q.kind == DownloadKind::Livery, wheels = q.kind == DownloadKind::Wheels, course = q.kind == DownloadKind::Course;
-    const std::string action = livery ? "Save " : "Install ";
-    const std::string item = course ? "'s course mod?" : livery ? "'s livery?" : q.pair ? "'s wheel mods?" : wheels ? "'s wheel mod?" : "'s car mod?";
-    const char* fallback = course ? "You need this course to stay in the lobby."
-                         : livery ? "If you skip, you'll see the base paint color."
-                         : wheels ? "If you skip, you'll see the stock wheels."
-                                  : "If you skip, you'll see the stock car.";
-    const std::string amount = "  (" + std::string(size) + ")";
-    // Keep the item type and size visible even with a long player or mod name.
-    ui.text_center_in(x, w, y + 14, action + Ui::clip(q.player, w - 32 - Ui::text_width(action + item)) + item, colors::kText);
-    ui.text_center_in(x, w, y + 32, Ui::clip(q.name, w - 32 - Ui::text_width(amount)) + amount, colors::kAccent);
-    ui.text_center_in(x, w, y + 50, fallback, colors::kDim);
-    const UiRect yes{x + w / 2 - 170, y + 74, 160, 24}, no{x + w / 2 + 10, y + 74, 160, 24};
-    ui.button(yes, "{Cross}: download", hovering(pointer_, yes), false, true);
-    ui.button(no, course ? "{Circle}: leave lobby" : "{Circle}: skip", hovering(pointer_, no), false);
-    hits_.add({0, 0, Ui::kWidth, Ui::kHeight}, -1); // nothing behind the question
+    const std::string title = course ? "Download course?" : livery ? "Save livery?" : q.pair ? "Install wheel mods?" : wheels ? "Install wheel mod?" : "Install car mod?";
+    const std::array<std::string, 3> lines{std::string(size) + "   /   " + q.player, q.name,
+        course ? "Everyone needs this course. Declining leaves the lobby." : livery ? "Skip to use the base paint." : wheels ? "Skip to use local wheels." : "Skip to use the stock car."};
+    UiRect no, yes;
+    menu_dialog(ui, title, lines, course ? "Leave lobby" : "Skip", "Download", true, no, yes, &prompt_);
+    hits_.clear();
     hits_.add(yes, kHitPromptYes);
     hits_.add(no, kHitPromptNo);
+    menu_footer(ui, course ? "{Cross} Download    {Circle} Leave lobby" : "{Cross} Download    {Circle} Skip");
 }
 
 void OnlineLobby::render_download_progress(Ui& ui, const std::string& name, u32 received, u32 total) {
-    const std::string progress = " (" + std::to_string(int(100.0 * received / total)) + "%)";
-    ui.text_center(Ui::kHeight - 48, Ui::clip("Downloading " + name, ui.width() - 32 - Ui::text_width(progress)) + progress, colors::kAccent);
+    if (!total) return;
+    const auto r = menu_body(ui);
+    const float fraction = std::min(1.0f, float(received) / float(total));
+    menu_note(ui, {r.x, r.bottom() - 31, r.w, 31}, "Downloading   " + std::to_string(int(100 * fraction)) + "%   " + name);
+    ui.fill(r.x, r.bottom() - 3, r.w * fraction, 3, ui.palette().edge);
 }
 
 } // namespace gt3r

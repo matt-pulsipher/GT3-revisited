@@ -3,6 +3,7 @@
 // the disc or a mod.
 
 #include "app/app.h"
+#include "app/menu_tools.h"
 #include "app/screen_registry.h"
 #include "formats/bgm_index.h"
 
@@ -15,88 +16,84 @@ namespace {
 
 class JukeboxScreen : public Screen {
 public:
-    bool touch_top_row() const override { return false; } // (no L1 / R1 / SELECT / START here)
+    bool landscape_ui() const override { return true; }
+    bool menu_input_any_device() const override { return true; }
+    bool clickable(float x, float y) const override { return tools_.at(x, y) || list_.at(x, y) >= 0; }
+    void cancel_contact() override { pointer_.clear(); list_.cancel(); }
+    void on_event(App&, const SDL_Event& e) override { pointer_.event(e, true); }
 
-    void update(App& app, double) override {
+    void update(App& app, double dt) override {
         if (!loaded_) load(app);
         const MenuInput& m = app.menu();
-        int n = int(tracks_.size());
-        if (n) sel_ = std::clamp(sel_ + m.vertical(), 0, n - 1);
-        if (XrList::Hit h = xr_list_.take_hover(); h.row >= 0 && h.row < n) sel_ = h.row; // the VR pointer
-        if (XrList::Hit h = xr_list_.take_click(); h.row >= 0 && h.row < n) play(app, sel_ = h.row);
-        if (m.horizontal()) app.audio().set_music_volume(app.audio().music_volume() + 0.05f * m.horizontal());
-        if (m.pressed(PadButton::Cross) && n) play(app, sel_);
-        if (m.pressed(PadButton::Circle)) {
+        const int n = int(tracks_.size());
+        const auto actions = pointer_.take();
+        const int tool = tools_.clicked(actions, Back);
+        if (m.pressed(PadButton::Triangle) || tool == Back) {
+            app.audio().stop_music();
+            app.save_config();
+            return app.pop();
+        }
+        if (const int i = list_.update(m, actions, dt, n); i >= 0) play(app, i);
+        const int volume = tool == Quieter ? -1 : tool == Louder ? 1 : m.horizontal();
+        if (volume) app.audio().set_music_volume(app.audio().music_volume() + 0.05f * volume);
+        if (m.pressed(PadButton::Circle) || tool == Stop) {
             app.audio().stop_music();
             playing_ = -1;
         }
-        if (m.pressed(PadButton::Square)) {
+        if (m.pressed(PadButton::Square) || tool == Reverb) {
             VoiceMixer& v = app.audio().voices();
             v.set_reverb(v.reverb_mode() == SpuReverb::Off ? SpuReverb::StudioC : SpuReverb::Off, 0x0FFF, 0x0FFF);
         }
         // Auto-advance when a streamed track ends (sequences loop forever).
         if (playing_ >= 0 && !app.audio().music_playing() && n) play(app, (playing_ + 1) % n);
-        if (m.pressed(PadButton::Triangle)) {
-            app.audio().stop_music();
-            app.save_config();
-            app.pop();
-        }
     }
 
-    void on_event(App&, const SDL_Event& e) override { xr_list_.event(e); }
-
     void render(App& app, Ui& ui) override {
-        xr_list_.clear();
-        char vol[64];
-        int rev = app.audio().voices().reverb_mode();
-        std::snprintf(vol, sizeof(vol), "Volume %d%%  reverb %s", int(app.audio().music_volume() * 100 + 0.5f),
-                      SpuReverb::mode_name(rev));
-        ui.header("MUSIC JUKEBOX", vol);
-        if (tracks_.empty()) {
-            ui.text_center(150, error_.empty() ? "No tracks found" : error_, colors::kBad);
-        }
-        int n = int(tracks_.size());
-        const int rows = app.touch().fit_rows(4, Ui::kWidth - 4, 26, 12, kRows); // (above the on-screen controls)
-        int first = xr_list_.first(0, sel_, rows, ui.list_window(n, sel_, rows));
-        xr_list_.rows(0, first, std::min(rows, n - first), 4, Ui::kWidth - 4, 26, 12);
-        for (int i = 0; i < rows && first + i < n; ++i) {
-            int idx = first + i;
-            const Track& t = tracks_[idx];
-            float y = 28 + i * 12.0f;
-            if (idx == sel_) ui.fill(4, y - 2, Ui::kWidth - 8, 12, colors::kHighlight);
-            Color c = idx == playing_ ? colors::kGood : colors::kText;
-            std::string title = t.title;
-            if (title.size() > 40) title = title.substr(0, 37) + "...";
-            std::string artist = t.artist.size() > 24 ? t.artist.substr(0, 21) + "..." : t.artist;
-            ui.text(10, y, idx == playing_ ? ">" : " ", colors::kGood);
-            ui.text(22, y, title, c);
-            ui.text(352, y, t.sequence >= 0 ? (t.recording ? "MOD" : "SEQ") : "ADS", colors::kDim);
-            ui.text(408, y, artist, colors::kDim);
-        }
+        const int rev = app.audio().voices().reverb_mode();
+        const std::string reverb = std::string("Reverb  ") + SpuReverb::mode_name(rev);
+        const std::string volume = std::to_string(int(app.audio().music_volume() * 100 + 0.5f)) + "%";
+        tools_.header(ui, "Jukebox", std::to_string(tracks_.size()) + " tracks", Back,
+                      {{Stop, "Stop"}, {Reverb, reverb, rev != SpuReverb::Off, 138},
+                       {Quieter, "-"}, {0, volume, false, 48}, {Louder, "+"}});
+        UiRect r = menu_body(ui);
         if (playing_ >= 0) {
-            // Between the on-screen controls when they show.
-            const TouchRect sa = app.touch().safe_area();
-            const float x0 = std::max(10.0f, sa.x + 6), x1 = std::min(Ui::kWidth - 10.0f, sa.x + sa.w - 6);
-            double pos = app.audio().music_position(), len = app.audio().music_length();
-            char t[64];
-            if (tracks_[playing_].sequence >= 0 && app.audio().replaced_sequence() < 0) {
-                // Sequences loop: show the time, the loop length and the passes.
-                int loops = app.audio().sequencer().loops_completed();
-                std::snprintf(t, sizeof(t), "%d:%02d  loop %d:%02d  x%d  %d voices", int(pos) / 60, int(pos) % 60,
-                              int(len) / 60, int(len) % 60, loops, app.audio().voices().active_voices());
-                ui.text_right(x1, Ui::kHeight - 31, t, colors::kDim);
-            } else {
-                std::snprintf(t, sizeof(t), "%d:%02d / %d:%02d", int(pos) / 60, int(pos) % 60, int(len) / 60,
-                              int(len) % 60);
-                ui.bar(x0, Ui::kHeight - 30, x1 - x0 - 100, 6, len > 0 ? float(pos / len) : 0.0f, colors::kAccent);
-                ui.text_right(x1, Ui::kHeight - 31, t, colors::kDim);
-            }
+            r.h -= 40;
+            const auto& track = tracks_[size_t(playing_)];
+            const double pos = app.audio().music_position(), len = app.audio().music_length();
+            char time[80];
+            const bool looping = track.sequence >= 0 && app.audio().replaced_sequence() < 0;
+            if (looping)
+                std::snprintf(time, sizeof(time), "%d:%02d   loop %d:%02d   x%d   %d voices", int(pos) / 60, int(pos) % 60,
+                              int(len) / 60, int(len) % 60, app.audio().sequencer().loops_completed(), app.audio().voices().active_voices());
+            else std::snprintf(time, sizeof(time), "%d:%02d / %d:%02d", int(pos) / 60, int(pos) % 60, int(len) / 60, int(len) % 60);
+            const float width = Ui::measure(time, 15) + 16;
+            ui.fill(r.x, r.bottom(), r.w, 40, ui.palette().panel);
+            ui.label({r.x + 12, r.bottom(), r.w - width - 28, 40}, track.title, 16, ui.palette().bright);
+            ui.label({r.right() - width, r.bottom(), width - 10, 40}, time, 15, ui.palette().ink, 1);
+            if (!looping && len > 0) ui.bar(r.x, r.bottom(), r.w, 3, float(pos / len), ui.palette().edge);
         }
-        ui.footer("{Cross}: play  {Circle}: stop  {Left/Right}: volume  {Square}: reverb  {Triangle}: back");
+        if (tracks_.empty()) menu_note(ui, r, error_.empty() ? "No tracks found" : error_, true);
+        else list_.draw(ui, r, int(tracks_.size()), [&](int i, UiRect box, bool selected, bool pressed) {
+            const Track& t = tracks_[size_t(i)];
+            const char* source = t.sequence >= 0 ? (t.recording ? "MOD" : "SEQ") : "ADS";
+            const float split = box.w * 0.55f;
+            const auto& p = ui.palette();
+            if (selected || pressed) ui.selection(box, pressed);
+            else ui.fill(box.x, box.bottom() - 1, box.w, 1, Color{189, 205, 244, 43});
+            ui.label({box.x + 14, box.y, split - 28, box.h}, t.title, 16, p.ink);
+            const Color ink = selected || pressed ? p.ink : p.muted;
+            ui.label({box.x + split, box.y, box.w - split - 64, box.h}, t.artist, 15, ink);
+            ui.label({box.right() - 60, box.y, 47, box.h}, source, 14, ink, 1);
+            if (i == playing_) ui.fill(box.x + 5, box.y + 6, 4, box.h - 12, p.bright);
+        });
+        menu_footer(ui, "{Cross} Play   {Circle} Stop   {Left/Right} Volume   {Square} Reverb   {Triangle} Back");
     }
 
 private:
-    static constexpr int kRows = 24;
+    enum { Back = 1, Stop, Quieter, Louder, Reverb };
+    PointerInput pointer_;
+    MenuTools tools_;
+    MenuList list_;
 
     struct Track {
         std::string title, artist;
@@ -152,9 +149,7 @@ private:
     std::vector<Track> tracks_;
     std::string error_;
     bool loaded_ = false;
-    int sel_ = 0;
     int playing_ = -1;
-    XrList xr_list_;
 };
 
 } // namespace

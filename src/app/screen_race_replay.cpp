@@ -975,9 +975,10 @@ void RaceScreen::render_replay_scrub(Ui& ui) {
                                                 scrub_prompts(photo_allowed()));
     if (scrubber_.preset_touch()) { // (screenshots: the touch layout)
         const UiRect safe = ui.safe();
+        const bool touch = ui.touch();
         ui.set_layout(ui.width(), ui.height(), safe, true);
         timeline.draw(ui, v);
-        ui.set_layout(ui.width(), ui.height(), safe, false);
+        ui.set_layout(ui.width(), ui.height(), safe, touch);
         return;
     }
     timeline.draw(ui, v);

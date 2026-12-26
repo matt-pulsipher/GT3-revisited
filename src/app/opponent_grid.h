@@ -43,6 +43,10 @@ std::string text(int stage);     // the two boxes in one: "Default", "Racing Sof
 std::vector<int> choices(const std::vector<int>& stages, bool dirt);
 int valid(int stage, const std::vector<int>& choices); // `stage` when it is one of `choices`, else -1
 // The next kind (`dir` -1 / +1) the choices have, on its first set; the next set of the choice's kind.
+std::vector<int> kinds(const std::vector<int>& choices);
+std::vector<int> sets(int stage, const std::vector<int>& choices);
+MenuField::Place draw(Ui& ui, UiRect box, int index, bool focused, bool pressed, std::string_view label,
+                      std::optional<int> stage, bool enabled, bool dirt);
 int step_kind(int stage, int dir, const std::vector<int>& choices);
 int step_set(int stage, int dir, const std::vector<int>& choices);
 } // namespace tire_choice
@@ -124,6 +128,9 @@ public:
     int player_tires() const { return player_tires_; }
     // All tires cycles the sets available to at least one car. Cars without the selected set use Default.
     // A different choice on a car that could take the set makes the row read Mixed (nullopt).
+    std::vector<int> all_tire_choices() const;
+    std::vector<int> car_tire_choices(int who) const { return tire_choices(label_of(who)); }
+    void set_car_tires(int who, int stage);
     void set_all_tires(int stage);
     void step_all_tires(int h);
     std::optional<int> all_tires() const;
@@ -147,6 +154,10 @@ public:
     // Cross (`cross`) or left / right (`h`) on a row: whose car to choose (who()), else kNobody (the grid changed itself). On a
     // Tires row a step of one changes the kind, a bigger one (L1 / R1) the set.
     int action(int row, int h, bool cross);
+    MenuField::Place draw_field(Ui& ui, int row, UiRect box, int index, bool focused, bool pressed) const;
+    // Direct selection uses the same ordering and limits as the shoulder buttons.
+    std::vector<std::string> options(int row, int& current, std::string& title) const;
+    void choose(int row, int choice);
     // The ids a row's parts go to the page's `hits` with, the row's as `row` and its arrows as `left` and `right`, each with `arg`;
     // a Tires row's second box's arrows as `left2` and `right2`.
     struct Hits {

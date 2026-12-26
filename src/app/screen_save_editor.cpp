@@ -16,12 +16,13 @@
 // number) opens a number pad that takes the keyboard's digits too (Backspace deletes, Enter
 // confirms).
 
+#include "app/disc_text.h"
 #include "app/app.h"
+#include "app/menu_table.h"
 #include "app/gt_mode_titles.h"
 #include "app/online_pickers.h"
 #include "app/screen_registry.h"
 
-#include "formats/text/charset.h"
 #include "game/gt_mode_menu.h"
 #include "game/save_edit.h"
 #include "game/save_library.h"
@@ -65,6 +66,9 @@ struct Row {
     bool accent = false; // Action: its value in the accent colour (the active car)
     bool chip = false;   // Choice: a paint chip of `rgb` before the value
     u32 rgb = 0;
+    std::vector<std::string> options;
+    std::function<void(int)> choose;
+    int current = 0;
     std::function<void(int)> change;     // Left/Right
     std::function<void(float)> set_frac; // slider pointer position 0..1
     std::function<void()> activate;      // Cross / tap
@@ -82,6 +86,7 @@ std::string ordinal(int place) { // 0-based
 
 class SaveEditorScreen : public Screen {
 public:
+    explicit SaveEditorScreen(bool library = false) : library_(library) {}
     bool clickable(float x, float y) const override {
         if (picking_) return picker_.clickable(x, y);
         if (pad_.active) {
@@ -94,11 +99,11 @@ public:
                 if (r.contains(x, y)) return true;
             return false;
         }
-        if (lay_.back.contains(x, y) || (editing() && lay_.save.contains(x, y)) || tab_at(x, y) >= 0) return true;
-        if (!lay_.list.contains(x, y)) return false;
-        const int i = row_at(y);
-        return i >= 0 && rows_[size_t(i)].selectable() && rows_[size_t(i)].enabled;
+        return options_.active() || back_.contains(x, y) || (editing() && (save_.contains(x, y) || sections_.contains(x, y))) ||
+               table_.clickable(x, y);
     }
+
+    void cancel_contact() override { pointer_.clear(); gesture_.cancel(); table_.cancel(); }
 
     void on_event(App& app, const SDL_Event& e) override {
         if (picking_) {
@@ -109,115 +114,12 @@ public:
             pad_event(app, e);
             return;
         }
-        float hx = 0, hy = 0;
-        const bool hover = xr_hover(e, hx, hy); // the VR pointer focuses what it is over (ui.h)
-        if (confirm_.active) {
-            for (size_t i = 0; hover && i < confirm_.rects.size(); ++i)
-                if (confirm_.rects[i].contains(hx, hy)) confirm_.focus = int(i);
-            if (gesture_.feed(e) == Gesture::Result::Tap)
-                for (size_t i = 0; i < confirm_.rects.size(); ++i)
-                    if (confirm_.rects[i].contains(gesture_.x(), gesture_.y())) answer_confirm(int(i));
-            return;
+        if (!confirm_.active && !options_.active() && editing()) {
+            const bool was_focused = sections_.focused;
+            if (int d = sections_.key_event(e, app.menu(), car_ >= 0)) return switch_tab(d);
+            if (was_focused && !sections_.focused) follow_sel_ = true;
         }
-        if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_TAB && !e.key.repeat && editing()) {
-            switch_tab((e.key.mod & SDL_KMOD_SHIFT) ? -1 : 1);
-            return;
-        }
-        if (e.type == SDL_EVENT_MOUSE_WHEEL) {
-            scroll_ -= e.wheel.y * (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f) * lay_.row_h;
-            follow_sel_ = false;
-            return;
-        }
-        if (hover && lay_.list.contains(hx, hy))
-            if (int i = row_at(hy); i >= 0 && rows_[size_t(i)].selectable()) sel_ = i, focus_tabs_ = false;
-        switch (gesture_.feed(e)) {
-        case Gesture::Result::Down: {
-            const float x = gesture_.x(), y = gesture_.y();
-            press_ = Press{};
-            if (lay_.back.contains(x, y)) press_.button = kBackButton;
-            else if (editing() && lay_.save.contains(x, y)) press_.button = kSaveButton;
-            else if (int t = tab_at(x, y); t >= 0) press_.tab = t;
-            else if (lay_.list.contains(x, y)) {
-                press_.in_list = true;
-                press_.scroll = scroll_;
-                int i = row_at(y);
-                if (i >= 0 && rows_[size_t(i)].selectable()) {
-                    press_.row = i;
-                    Row& r = rows_[size_t(i)];
-                    if (r.kind == Row::Kind::Slider && r.enabled && r.set_frac && x >= lay_.val_x - 12) {
-                        sel_ = i;
-                        focus_tabs_ = false;
-                        dragging_ = i;
-                        r.set_frac((x - lay_.val_x) / lay_.slider_w);
-                    }
-                }
-            }
-            break;
-        }
-        case Gesture::Result::DragStart:
-        case Gesture::Result::Drag:
-            if (dragging_ >= 0 && dragging_ < int(rows_.size()) && rows_[size_t(dragging_)].set_frac)
-                rows_[size_t(dragging_)].set_frac((gesture_.x() - lay_.val_x) / lay_.slider_w);
-            else if (press_.in_list) {
-                scroll_ = press_.scroll - (gesture_.y() - gesture_.start_y());
-                follow_sel_ = false;
-                press_.row = -1;
-            } else {
-                press_ = Press{};
-            }
-            break;
-        case Gesture::Result::Tap: {
-            Press p = press_;
-            press_ = Press{};
-            const bool was_slider = dragging_ >= 0;
-            dragging_ = -1;
-            const float x = gesture_.x(), y = gesture_.y();
-            if (p.button == kBackButton && lay_.back.contains(x, y)) {
-                back(app);
-                return;
-            }
-            if (p.button == kSaveButton && lay_.save.contains(x, y)) {
-                save();
-                return;
-            }
-            if (p.tab >= 0) {
-                if (p.tab != tab_) switch_tab(p.tab - tab_);
-                focus_tabs_ = false;
-                return;
-            }
-            if (p.row < 0 || p.row >= int(rows_.size()) || was_slider) return;
-            sel_ = p.row;
-            focus_tabs_ = false;
-            Row& r = rows_[size_t(p.row)];
-            if (!r.enabled) return;
-            const float sx = gesture_.start_x();
-            const bool on_value = sx >= lay_.val_x - 12;
-            const float arrow = ui_touch_ ? 26.0f : 14.0f; // a Number's -/+ ends
-            switch (r.kind) {
-            case Row::Kind::Slider:
-                if (on_value && r.set_frac) r.set_frac((sx - lay_.val_x) / lay_.slider_w);
-                break;
-            case Row::Kind::Choice:
-                if (on_value && r.change) r.change(sx < lay_.val_x + lay_.val_w / 2 ? -1 : 1);
-                break;
-            case Row::Kind::Number:
-                if (on_value && r.change && sx < lay_.val_x + arrow) r.change(-1);
-                else if (on_value && r.change && sx >= lay_.val_x + lay_.val_w - arrow) r.change(1);
-                else if (r.activate) r.activate();
-                break;
-            case Row::Kind::Action:
-                if (r.activate) r.activate();
-                break;
-            default: break;
-            }
-            break;
-        }
-        case Gesture::Result::Up:
-            press_ = Press{};
-            dragging_ = -1;
-            break;
-        case Gesture::Result::None: break;
-        }
+        pointer_.event(e, true);
     }
 
     void update(App& app, double dt) override {
@@ -233,29 +135,64 @@ public:
             update_pad(m);
             return;
         }
+        const auto actions = pointer_.take();
         if (confirm_.active) {
+            for (const auto& a : actions) {
+                if (a.kind == MenuAction::Kind::Back) return answer_confirm(0);
+                if (a.kind != MenuAction::Kind::Hover && a.kind != MenuAction::Kind::Click) continue;
+                for (size_t i = 0; i < confirm_.rects.size(); ++i) {
+                    if (!confirm_.rects[i].contains(a.x, a.y)) continue;
+                    confirm_.focus = int(i);
+                    if (a.kind == MenuAction::Kind::Click) return answer_confirm(int(i));
+                }
+            }
             if (int h = m.horizontal()) confirm_.focus = std::clamp(confirm_.focus + h, 0, int(confirm_.buttons.size()) - 1);
-            if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) answer_confirm(0); // the first: Cancel
+            if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) answer_confirm(0);
             else if (m.pressed(PadButton::Cross)) answer_confirm(confirm_.focus);
             return;
         }
-        if (m.pressed(PadButton::Triangle)) {
-            back(app);
+        if (options_.active()) {
+            const int n = options_.update(m, actions, dt);
+            if (n >= 0 && sel_ >= 0 && sel_ < int(rows_.size())) {
+                const Row& r = rows_[size_t(sel_)];
+                if (r.enabled && r.choose && n != r.current && n < int(r.options.size())) r.choose(n), changed();
+            }
             return;
         }
+        if (m.pressed(PadButton::Triangle)) return back(app);
         if (editing()) {
-            if (m.pressed(PadButton::Start)) save();
-            if (m.pressed(PadButton::L1)) switch_tab(-1);
-            if (m.pressed(PadButton::R1)) switch_tab(1);
-            if (focus_tabs_) {
-                if (int h = m.horizontal()) switch_tab(h);
-                if (m.vertical() > 0 || m.pressed(PadButton::Cross)) {
-                    focus_tabs_ = false;
-                    sel_ = first_selectable();
-                    follow_sel_ = true;
-                }
+            if (m.pressed(PadButton::Start)) return save();
+            if (m.pressed(PadButton::L1)) return switch_tab(-1);
+            if (m.pressed(PadButton::R1)) return switch_tab(1);
+            if (int t = sections_.input(actions, dt); t >= 0 && t < kTabCount) {
+                if (t != tab_ || car_ >= 0) switch_tab(t - tab_);
+                sections_.focused = false;
                 return;
             }
+        }
+        table_.tick(dt);
+        for (const auto& a : actions) {
+            using K = MenuFields::Kind;
+            if (a.kind == MenuAction::Kind::Back || (a.kind == MenuAction::Kind::Click && back_.contains(a.x, a.y))) return back(app);
+            if (a.kind == MenuAction::Kind::Click && editing() && save_.contains(a.x, a.y)) return save();
+            const auto hit = table_.input(a);
+            if (hit.row < 0 || hit.row >= int(rows_.size())) continue;
+            Row& r = rows_[size_t(hit.row)];
+            if (!r.selectable()) continue;
+            sel_ = hit.row;
+            sections_.focused = follow_sel_ = false;
+            if (!r.enabled || hit.kind == K::Hover) continue;
+            if (hit.kind == K::Slide && r.set_frac) { r.set_frac(hit.fraction); continue; }
+            if (hit.kind == K::Less && r.change) r.change(-1);
+            else if (hit.kind == K::More && r.change) r.change(1);
+            else if (r.activate) r.activate();
+            else if (r.choose) options_.open(r.label, r.options, r.current);
+            return;
+        }
+        if (sections_.focused) {
+            if (int d = m.vertical() ? m.vertical() : m.horizontal()) switch_tab(d);
+            if (m.pressed(PadButton::Cross)) sections_.focused = false, follow_sel_ = true;
+            return;
         }
         if (int v = m.vertical()) {
             move(v);
@@ -265,7 +202,10 @@ public:
         Row& r = rows_[size_t(sel_)];
         if (!r.enabled) return;
         if (int h = m.horizontal(); h && r.change) r.change(h);
-        if (m.pressed(PadButton::Cross) && r.activate) r.activate();
+        if (m.pressed(PadButton::Cross)) {
+            if (r.activate) r.activate();
+            else if (r.choose) options_.open(r.label, r.options, r.current);
+        }
     }
 
     void render(App& app, Ui& ui) override {
@@ -276,92 +216,46 @@ public:
             return;
         }
         build(app);
-        ui_touch_ = ui.touch();
-        compute_layout(ui);
-        const UiRect& S = ui.safe();
-        const bool touch = ui.touch();
-
-        // Top bar: back, title (the save's name when editing), Save.
-        ui.fill(0, 0, ui.width(), lay_.bar_bottom, colors::kPanel);
-        ui.button(lay_.back, "< Back", false, press_.button == kBackButton && gesture_.active());
-        const float ty = std::floor(lay_.back.y + (lay_.back.h - Ui::kChar) / 2);
-        float tx = lay_.back.right() + 12;
-        ui.text(tx, ty, "SAVE EDITOR", colors::kAccent);
-        tx += Ui::text_width("SAVE EDITOR") + 12;
+        const auto safe = ui.safe();
+        save_ = editing() ? UiRect{safe.right() - 98, safe.y, 98, ui.header_height()} : UiRect{};
+        menu_header(ui, library_ && !editing() ? "Saved games" : "Save editor", editing() ? name_ : "", &back_, "Back", save_.x);
+        auto body = menu_body(ui);
         if (editing()) {
-            ui.button(lay_.save, dirty_ ? "Save" : "Saved", false, press_.button == kSaveButton && gesture_.active(), dirty_);
-            const float room = lay_.save.x - 12 - tx;
-            std::string title = name_ + (dirty_ ? "  (unsaved changes)" : "");
-            ui.text(tx, ty, Ui::elide(title, room), dirty_ ? colors::kText : colors::kDim);
-            for (int t = 0; t < kTabCount; ++t)
-                ui.tab(lay_.tabs[t].x, lay_.tabs[t].y, lay_.tabs[t].h, kTabNames[t], t == tab_, focus_tabs_ && t == tab_);
-            ui.fill(0, lay_.tab_bottom, ui.width(), 1, colors::kOutline);
-        } else {
-            ui.fill(0, lay_.bar_bottom, ui.width(), 1, colors::kOutline);
+            menu_button(ui, save_, dirty_ ? "Save *" : "Saved", false, dirty_);
+            body = sections_.draw(ui, body, kTabNames, tab_);
         }
-
-        // Rows (scrollable).
-        const int n = int(rows_.size());
-        const UiRect& L = lay_.list;
-        const float content = n ? row_top(n) : 0;
-        if (follow_sel_ && sel_ >= 0 && sel_ < n && !focus_tabs_) {
-            float top = row_top(sel_), bot = top + row_h(sel_);
-            if (sel_ > 0 && rows_[size_t(sel_ - 1)].kind == Row::Kind::Heading) top = row_top(sel_ - 1);
-            if (top < scroll_) scroll_ = top;
-            if (bot > scroll_ + L.h) scroll_ = bot - L.h;
-        }
-        scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, content - L.h));
-        if (focus_tabs_) scroll_ = 0;
-        SDL_Rect clip{int(L.x), int(L.y), int(std::ceil(L.w)), int(L.h)};
-        SDL_SetRenderClipRect(ui.renderer(), &clip);
-        for (int i = 0; i < n; ++i) {
-            float y = L.y + row_top(i) - scroll_;
-            if (y + row_h(i) < L.y || y > L.bottom()) continue;
-            draw_row(ui, rows_[size_t(i)], y, row_h(i), i == sel_ && !focus_tabs_, i == press_.row && gesture_.active());
-        }
-        SDL_SetRenderClipRect(ui.renderer(), nullptr);
-        ui.scrollbar({L.x, L.y, S.right() - L.x - 1, L.h}, content, scroll_);
-
-        // Description of the highlighted row (or a note: saved, added...).
-        const float dy = lay_.desc_y;
-        ui.fill(0, dy, ui.width(), ui.height() - dy, Color{22, 24, 31});
-        ui.fill(0, dy, ui.width(), 1, colors::kOutline);
-        std::string desc = note_left_ > 0 ? note_
-                         : focus_tabs_    ? "{Left/Right}: switch page    {Down}: rows"
-                         : sel_ >= 0 && sel_ < n ? rows_[size_t(sel_)].desc
-                                                 : "";
-        std::vector<std::string> lines = Ui::wrap(desc, S.w - 16);
-        if (lines.size() > 2) {
-            for (size_t k = 2; k < lines.size(); ++k) lines[1] += " " + lines[k];
-            lines.resize(2);
-            lines[1] = Ui::clip(lines[1], S.w - 16);
-        }
-        for (size_t i = 0; i < lines.size(); ++i)
-            ui.text(S.x + 8, dy + 4 + float(i) * 11, lines[i], note_left_ > 0 ? colors::kAccent : colors::kText);
-        if (!touch) ui.footer(footer_hint());
+        const int count = int(rows_.size());
+        if (note_left_ > 0) body = menu_message(ui, body, note_);
+        else if (!sections_.focused && sel_ >= 0 && sel_ < count && (follow_sel_ || table_.showing(sel_)))
+            body = menu_message(ui, body, rows_[size_t(sel_)].desc, false, 2);
+        table_.draw(ui, body, count, sections_.focused ? -1 : sel_, std::exchange(follow_sel_, false), [&](int i) {
+            return rows_[size_t(i)].selectable() ? ui.row_height() : 27.0f;
+        }, [&](int i, UiRect box, bool selected, bool pressed) {
+            const Row& r = rows_[size_t(i)];
+            using Style = MenuField::Style;
+            const auto kind = r.kind == Row::Kind::Heading ? Style::Heading : r.kind == Row::Kind::Info ? Style::Fact :
+                              r.kind == Row::Kind::Slider ? Style::Slider : r.kind == Row::Kind::Action ? Style::Action : Style::Choice;
+            const MenuField field{kind, r.label, r.value, {}, r.enabled, !r.enabled, false,
+                                  r.kind == Row::Kind::Number || r.kind == Row::Kind::Slider, r.frac};
+            UiRect line = box;
+            if (r.chip) {
+                draw_paint_chip(ui, box.x + 7, box.y + box.h / 2 - 7, 22, 14, r.rgb, false);
+                line.x += 32, line.w -= 32;
+            }
+            auto hit = field.draw(ui, line, selected, pressed, i);
+            hit.r = box;
+            if (r.selectable()) table_.add(hit);
+        });
+        ui.footer(footer_hint());
         if (confirm_.active) draw_confirm(ui);
         if (pad_.active) draw_pad(ui);
+        options_.draw(ui);
     }
 
-    TouchLayout touch_layout() const override { return picking_ ? TouchLayout::Menu : TouchLayout::None; }
-    bool adaptive_ui() const override { return !picking_; }
+    bool landscape_ui() const override { return true; }
 
 private:
-    enum Button { kNoButton, kBackButton, kSaveButton };
-    struct Layout {
-        UiRect back, save, list;
-        UiRect tabs[kTabCount];
-        float bar_bottom = 20, tab_bottom = 40, desc_y = 318;
-        float row_h = 18, heading_h = 18;
-        float label_x = 24, val_x = 330, val_w = 288, slider_w = 200;
-    };
-    struct Press {
-        int button = kNoButton;
-        bool in_list = false;
-        int tab = -1, row = -1;
-        float scroll = 0;
-    };
-
+    bool library_ = false;
     bool editing() const { return gt_ != nullptr; }
 
     // --- data ----------------------------------------------------------------------------
@@ -377,12 +271,7 @@ private:
             return;
         }
         data_ = game::gt_mode_session()->gt().data_ptr();
-        if (std::optional<Bytes> j = app.vfs()->read("font/jis2uni.dat"); j && text::JisTable::is_utbl(*j)) {
-            try {
-                jis_ = text::JisTable::parse(*j);
-            } catch (const std::exception&) {
-            }
-        }
+        jis_ = disc_characters(*app.vfs());
         titles_ = game_menu_titles(*app.vfs(), app.language());
         add_mod_event_titles(titles_, data_->catalog, data_->db, app.language()); // (mod events: their own titles)
         series_ = ordered_series(*app.vfs(), data_->catalog);
@@ -392,7 +281,7 @@ private:
     void refresh_saves() {
         saves_ = game::save_library().list();
         const game::GtModeSession* s = game::gt_mode_session();
-        playing_ = s ? s->save_path() : std::string();
+        playing_ = s ? s->save_path() : game::current_save_path();
         summaries_.clear();
         for (const game::SaveInfo& f : saves_) {
             if (!f.state) {
@@ -466,7 +355,7 @@ private:
             return;
         }
         if (editing() && dirty_) {
-            ask("Save the changes to " + name_ + "?", {"Cancel", "Discard", "Save"}, 2, [this](int a) {
+            ask("Save the changes to " + name_ + "?", {"Cancel", "Discard", "Save"}, 0, [this](int a) {
                 if (a == 2) save();
                 if (a == 2 && dirty_) return; // (not saved: stay)
                 if (a >= 1) close_save();
@@ -511,7 +400,11 @@ private:
         Row& r = add(Row::Kind::Choice, std::move(label), std::move(desc));
         const int n = int(names.size());
         r.value = idx >= 0 && idx < n ? names[size_t(idx)] : "?";
+        r.options = std::move(names);
+        r.current = idx;
+        r.choose = set;
         r.change = [this, set, idx, n](int d) {
+            if (!n) return;
             int to = std::clamp(idx + d, 0, n - 1);
             if (to == idx) return;
             set(to);
@@ -576,9 +469,9 @@ private:
     }
 
     void build_saves() {
-        heading("GT Mode saves");
+        heading("GT Mode");
         if (saves_.empty())
-            info("No saves yet", "", "GT Mode saves its game here once it has been played (title menu: GT Mode).");
+            info("No saved games", "Start a career in GT Mode.");
         for (size_t i = 0; i < saves_.size(); ++i) {
             const game::SaveInfo& s = saves_[i];
             const bool playing = game::same_save_file(s.path, playing_);
@@ -588,9 +481,19 @@ private:
                 continue;
             }
             Row& r = action(s.name + (playing ? "  (playing)" : ""),
-                            playing ? "The game being played: the game takes the changes when they are saved."
-                                    : "Edit this save.",
-                            summaries_[i], [this, i] { open_save(saves_[i]); });
+                            playing ? "Changes to this save apply to your current game." : "",
+                            summaries_[i], [this, i] {
+                                if (!library_) return open_save(saves_[i]);
+                                ask(saves_[i].name, {"Cancel", "Edit", "Select game"}, 0, [this, i](int choice) {
+                                    if (choice == 1) open_save(saves_[i]);
+                                    if (choice == 2) {
+                                        std::string error;
+                                        if (!game::select_saved_game(saves_[i].path, error)) return show_note(error);
+                                        show_note("Current game: " + saves_[i].name);
+                                        refresh_saves();
+                                    }
+                                });
+                            });
             r.accent = playing;
         }
     }
@@ -598,7 +501,7 @@ private:
     void build_career() {
         GameState& s = gt_->state();
         heading("Money");
-        number("Credits", "The money you have to spend. {Left/Right}: 10,000 Cr. at a time; {Cross}: type a number.",
+        number("Credits", "10,000 Cr. per step. Open the value to enter an exact amount.",
                s.credits, 0, game::kEditMaxMoney, 10000, credits(s.credits), [&s](s64 v) { s.credits = v; });
         heading("Progress");
         number("Day", "GT Mode's day count: a day passes for every race or test you enter.", s.day, 1, game::kEditMaxDays, 1,
@@ -627,9 +530,9 @@ private:
         const bool full = int(s.garage.size()) >= game::kMaxGarageCars;
         char b[64];
         std::snprintf(b, sizeof b, "%zu of %d cars", s.garage.size(), game::kMaxGarageCars);
-        Row& add_row = action("Add a car...",
+        Row& add_row = action("Add car",
                               full ? "The garage is full (200 cars)."
-                                   : "Any car of the game, in the paint chosen, with its stock parts and a new engine.",
+                                   : "Includes stock parts and a new engine.",
                               b, [this, &app] { open_picker(app); });
         add_row.enabled = !full;
         heading("Cars, newest first");
@@ -649,7 +552,7 @@ private:
                 car_row_ = sel_;
                 car_ = int(i);
                 sel_ = -1;
-                scroll_ = 0;
+                table_.reset();
                 follow_sel_ = true;
             });
             r.accent = ride;
@@ -901,8 +804,7 @@ private:
             show_note("No cars found on the disc.");
             return;
         }
-        picker_.open(app, art_, gt_->db(), cars_, 0, 0, [](int, int) { return std::string(); });
-        picker_.show_groups(); // (the makers first)
+        picker_.open(app, art_, gt_->db(), cars_, -1, 0, {});
         picking_ = true;
     }
 
@@ -1027,33 +929,26 @@ private:
     }
 
     void draw_pad(Ui& ui) {
-        const bool touch = ui.touch();
-        const float kw = touch ? 64 : 56, kh = touch ? 36 : 22, gap = 6;
-        const float w = 3 * kw + 2 * gap + 24, h = 54 + 4 * (kh + gap) + kh + 18;
-        const float x = std::floor((ui.width() - w) / 2), y = std::floor((ui.height() - h) / 2);
-        ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 120});
-        ui.fill_round(x, y, w, h, 6, colors::kPanel);
-        ui.frame_round(x, y, w, h, 6, 1, colors::kAccent);
-        ui.text(x + 12, y + 10, pad_.title, colors::kAccent);
+        const UiRect s = ui.safe();
+        const auto& palette = ui.palette();
+        const float w = std::min(s.w - 12, 382.0f);
+        const float key = std::min(ui.touch() ? 46.0f : 38.0f, (s.h - 78) / 5);
+        const float h = 68 + key * 5, x = s.x + (s.w - w) / 2, y = s.y + (s.h - h) / 2;
+        ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 175});
+        ui.fill(x, y, w, h, palette.dark);
+        ui.gradient({x, y, w, 32}, palette.chrome, palette.panel);
+        ui.label({x + 10, y, w - 20, 32}, pad_.title, 18, palette.ink, 0, FontFace::Title);
         const std::string range = game::format_credits(pad_.lo) + " to " + game::format_credits(pad_.hi);
-        ui.text_right(x + w - 12, y + 10, range, colors::kDim);
-        // The value, as typed (a value above the limit shows the limit it will be).
-        const UiRect box{x + 12, y + 24, w - 24, 22};
-        ui.fill_round(box.x, box.y, box.w, box.h, 4, colors::kBackground);
-        ui.frame_round(box.x, box.y, box.w, box.h, 4, 1, pad_.fresh ? colors::kOutline : colors::kAccent);
+        ui.label({x + 10, y + 32, w / 2, 30}, range, 14, palette.muted);
         const std::string shown = pad_.digits.empty() ? "" : game::format_credits(pad_value());
-        ui.text_right(box.right() - 8, std::floor(box.y + (box.h - Ui::kChar) / 2), shown + (pad_.fresh ? "" : "_"),
-                      pad_.fresh ? colors::kDim : colors::kText);
-        static const char* const kLabels[kPadKeys] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "Max", "Cancel", "OK"};
-        const float gx = x + 12, gy = box.bottom() + 8;
-        for (int i = 0; i < kCancel; ++i) {
-            const int row = i / 3, col = i % 3;
-            pad_.keys[i] = {gx + float(col) * (kw + gap), gy + float(row) * (kh + gap), kw, kh};
+        ui.label({x + w / 2 + 10, y + 32, w / 2 - 20, 30}, shown + (pad_.fresh ? "" : "_"), 18, palette.ink, 1);
+        static const char* const labels[kPadKeys] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "Max", "Cancel", "OK"};
+        for (int i = 0; i < kPadKeys; ++i) {
+            const int row = i < kCancel ? i / 3 : 4, col = i < kCancel ? i % 3 : i - kCancel;
+            const float width = (w - 12) / (i < kCancel ? 3 : 2);
+            pad_.keys[i] = {x + 6 + float(col) * width, y + 62 + float(row) * key, width, key};
+            menu_button(ui, pad_.keys[i], labels[i], i == pad_.focus);
         }
-        const float bw = (3 * kw + 2 * gap - gap) / 2, by = gy + 4 * (kh + gap) + 4;
-        pad_.keys[kCancel] = {gx, by, bw, kh};
-        pad_.keys[kOk] = {gx + bw + gap, by, bw, kh};
-        for (int i = 0; i < kPadKeys; ++i) ui.button(pad_.keys[i], kLabels[i], i == pad_.focus, false, i == kOk);
     }
 
     // --- the confirm dialog --------------------------------------------------------------------
@@ -1082,87 +977,22 @@ private:
     }
 
     void draw_confirm(Ui& ui) {
-        const bool touch = ui.touch();
-        const float bw = 110, bh = touch ? 34 : 22, gap = 10;
-        const float n = float(confirm_.buttons.size());
-        const float w = std::min(ui.width() - 16, std::max(320.0f, n * bw + (n - 1) * gap + 32)), h = 48 + bh + 12;
-        const float x = std::floor((ui.width() - w) / 2), y = std::floor((ui.height() - h) / 2);
-        ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 120});
-        ui.fill(x, y, w, h, colors::kPanel);
-        ui.frame(x, y, w, h, colors::kAccent);
-        ui.text_center_in(x, w, y + 16, Ui::elide(confirm_.text, w - 16), colors::kText);
-        confirm_.rects.clear();
-        float bx = x + (w - (n * bw + (n - 1) * gap)) / 2;
-        for (size_t i = 0; i < confirm_.buttons.size(); ++i, bx += bw + gap) {
-            confirm_.rects.push_back({bx, y + h - bh - 12, bw, bh});
-            ui.button(confirm_.rects.back(), confirm_.buttons[i], int(i) == confirm_.focus, false);
+        const UiRect s = ui.safe();
+        const float w = std::min(s.w - 14, 537.0f);
+        const auto lines = Ui::wrap(confirm_.text, (w - 32) * Ui::kBodyEm / 17);
+        const float h = 86 + float(lines.size()) * 21, x = s.x + (s.w - w) / 2, y = s.y + (s.h - h) / 2;
+        ui.fill(0, 0, ui.width(), ui.height(), Color{0,0,0,174});
+        ui.fill(x, y, w, h, ui.palette().dark);
+        for (size_t i = 0; i < lines.size(); ++i)
+            ui.label({x + 16, y + 12 + float(i) * 21, w - 32, 21}, lines[i], 17, ui.palette().ink);
+        confirm_.rects.resize(confirm_.buttons.size());
+        const float width = (w - 16) / float(confirm_.buttons.size());
+        for (size_t i = 0; i < confirm_.buttons.size(); ++i) {
+            confirm_.rects[i] = {x + 8 + float(i) * width, y + h - 56, width, 48};
+            menu_button(ui, confirm_.rects[i], confirm_.buttons[i], confirm_.focus == int(i));
         }
     }
 
-    // --- layout and drawing ------------------------------------------------------------------
-
-    void compute_layout(const Ui& ui) {
-        const UiRect& S = ui.safe();
-        const bool touch = ui.touch();
-        Layout& l = lay_;
-        const float bar_h = touch ? 30.0f : 20.0f;
-        l.bar_bottom = S.y + bar_h;
-        l.back = {S.x + 6, S.y + (touch ? 3 : 2), std::max(touch ? 72.0f : 64.0f, ui.tab_width("< Back")), bar_h - (touch ? 6 : 4)};
-        const float sw = std::max(touch ? 72.0f : 64.0f, ui.tab_width("Saved"));
-        l.save = {S.right() - 6 - sw, l.back.y, sw, l.back.h};
-        float top = l.bar_bottom;
-        if (editing()) {
-            const float th = touch ? 28.0f : 16.0f, ty = l.bar_bottom + 4;
-            float tx = S.x + 6;
-            for (int t = 0; t < kTabCount; ++t) {
-                const float w = ui.tab_width(kTabNames[t]);
-                l.tabs[t] = {tx, ty, w, th};
-                tx += w + 4;
-            }
-            l.tab_bottom = ty + th + 2;
-            top = l.tab_bottom;
-        }
-        const float desc_h = 26, footer_h = touch ? 0.0f : 16.0f;
-        l.desc_y = S.bottom() - footer_h - desc_h;
-        l.list = {S.x, top + 3, S.w, l.desc_y - top - 4};
-        l.row_h = touch ? 32.0f : 18.0f;
-        l.heading_h = touch ? 26.0f : 18.0f;
-        l.label_x = S.x + (touch ? 18 : 16);
-        l.val_x = std::floor(S.x + S.w * 0.5f);
-        l.val_w = S.right() - 16 - l.val_x;
-        l.slider_w = std::max(60.0f, l.val_w - (touch ? 64 : 88));
-        if (touch) l.val_x += 8, l.slider_w -= 8, l.val_w -= 8;
-    }
-
-    float row_h(int i) const { return rows_[size_t(i)].kind == Row::Kind::Heading ? lay_.heading_h : lay_.row_h; }
-    float row_top(int i) const {
-        float y = 0;
-        for (int k = 0; k < i && k < int(rows_.size()); ++k) y += row_h(k);
-        return y;
-    }
-    int row_at(float y) const {
-        float off = y - lay_.list.y + scroll_, top = 0;
-        for (int i = 0; i < int(rows_.size()); ++i) {
-            if (off >= top && off < top + row_h(i)) return i;
-            top += row_h(i);
-        }
-        return -1;
-    }
-    int tab_at(float x, float y) const {
-        if (!editing()) return -1;
-        for (int t = 0; t < kTabCount; ++t) {
-            UiRect r = lay_.tabs[t];
-            r.y -= 2, r.h += 4;
-            if (r.contains(x, y)) return t;
-        }
-        return -1;
-    }
-
-    int first_selectable() const {
-        for (size_t i = 0; i < rows_.size(); ++i)
-            if (rows_[i].selectable()) return int(i);
-        return -1;
-    }
     // The selectable row at or after `from` (rows rebuilt with fewer, or a heading there), else
     // the last one before it.
     int nearest_selectable(int from) const {
@@ -1180,98 +1010,36 @@ private:
                 sel_ = i;
                 return;
             }
-        if (dir < 0 && editing()) {
-            focus_tabs_ = true; // up past the first row: the tab bar
-            scroll_ = 0;
+        if (dir < 0 && editing() && car_ < 0) {
+            sections_.focused = true; // Up from the first row returns to the sections.
+            table_.reset();
         }
     }
 
     void switch_tab(int d) {
         tab_ = (tab_ + d + kTabCount) % kTabCount;
         car_ = -1;
-        reset_list();
+        reset_list(sections_.focused);
     }
 
-    void reset_list() {
+    void reset_list(bool keep_focus = false) {
         sel_ = -1;
-        scroll_ = 0;
+        table_.reset();
         follow_sel_ = true;
-        dragging_ = -1;
-        focus_tabs_ = false;
-        press_ = Press{};
+        sections_.focused = keep_focus;
     }
 
     std::string footer_hint() const {
-        const std::string back = editing() ? "    {Triangle}: back    {Start}: save" : "    {Triangle}: back";
-        if (focus_tabs_) return "{Left/Right}: page" + back;
+        const bool to_sections = editing() && car_ < 0 && !sections_.focused && Ui::prompts_keyboard();
+        std::string back = to_sections ? "    {Triangle|Escape} Sections" : "    {Triangle} Back";
+        if (editing()) back += "    {Start} Save";
+        if (sections_.focused) return "{Up/Down} Section   {Cross} Open" + back;
         if (sel_ < 0 || sel_ >= int(rows_.size())) return back.substr(4);
         switch (rows_[size_t(sel_)].kind) {
-        case Row::Kind::Choice: return "{Left/Right}: change" + back;
-        case Row::Kind::Slider: return "{Left/Right}: adjust (or drag)" + back;
-        case Row::Kind::Number: return "{Left/Right}: change    {Cross}: type a number" + back;
-        default: return "{Cross}: choose" + back;
-        }
-    }
-
-    void draw_row(Ui& ui, const Row& r, float y, float h, bool selected, bool pressed) {
-        const UiRect& S = ui.safe();
-        const bool touch = ui.touch();
-        const float ty = std::floor(y + (h - Ui::kChar) / 2), cy = y + h / 2;
-        const float x0 = S.x + 6, x1 = S.right() - 8;
-        if (r.kind == Row::Kind::Heading) {
-            const float hy = std::floor(y + h - 12);
-            ui.text(lay_.label_x - 8, hy, r.label, colors::kAccent);
-            const float lx = lay_.label_x - 8 + Ui::text_width(r.label) + 8;
-            ui.fill(lx, hy + 4, x1 - lx, 1, colors::kOutline);
-            return;
-        }
-        if (selected || pressed) {
-            ui.fill_round(x0, y + 1, x1 - x0, h - 2, touch ? 6.0f : 3.0f, pressed ? Color{62, 70, 100} : colors::kHighlight);
-            ui.fill_round(x0, y + 4, 3, h - 8, 1.5f, colors::kAccent);
-        } else if (touch && r.selectable()) {
-            ui.fill(x0 + 8, y + h - 1, x1 - x0 - 16, 1, Color{34, 37, 48});
-        }
-        const bool grey = !r.enabled;
-        const Color label = r.kind == Row::Kind::Info || grey ? colors::kDim : selected ? colors::kAccent : colors::kText;
-        ui.text(lay_.label_x, ty, Ui::elide(r.label, lay_.val_x - lay_.label_x - 12), label);
-        const float vx = lay_.val_x, vw = lay_.val_w;
-        const Color val = grey ? colors::kDim : colors::kText;
-        switch (r.kind) {
-        case Row::Kind::Choice:
-        case Row::Kind::Number: {
-            const Color arrow = !grey ? (selected ? colors::kAccent : colors::kText) : colors::kOutline;
-            const char* lo = r.kind == Row::Kind::Number ? "-" : "<";
-            const char* hi = r.kind == Row::Kind::Number ? "+" : ">";
-            if (touch) {
-                const float bw = 26, bh = h - 8;
-                ui.fill_round(vx, y + 4, bw, bh, 5, Color{40, 43, 54});
-                ui.fill_round(vx + vw - bw, y + 4, bw, bh, 5, Color{40, 43, 54});
-                ui.text_center_in(vx, bw, ty, lo, arrow);
-                ui.text_center_in(vx + vw - bw, bw, ty, hi, arrow);
-            } else {
-                ui.text(vx, ty, lo, arrow);
-                ui.text_right(vx + vw, ty, hi, arrow);
-            }
-            const std::string v = Ui::elide(r.value, vw - (touch ? 60 : 32) - (r.chip ? 20 : 0));
-            if (r.chip) {
-                const float sx = std::floor(vx + (vw - Ui::text_width(v) - 20) / 2); // chip, gap, name
-                draw_paint_chip(ui, sx, std::floor(cy - 5), 14, 10, r.rgb, false);
-                ui.text(sx + 20, ty, v, val);
-            } else {
-                ui.text_center_in(vx, vw, ty, v, val);
-            }
-            break;
-        }
-        case Row::Kind::Slider:
-            ui.slider(vx, cy, lay_.slider_w, r.frac, selected, !grey);
-            ui.text_right(vx + vw, ty, r.value, val);
-            break;
-        case Row::Kind::Action:
-            ui.text(vx, ty, Ui::elide(r.value, vw - 16), grey ? colors::kOutline : r.accent ? colors::kAccent : colors::kDim);
-            if (!grey) ui.text_right(vx + vw, ty, ">", selected ? colors::kAccent : colors::kOutline);
-            break;
-        case Row::Kind::Info: ui.text(vx, ty, Ui::elide(r.value, vw), grey ? colors::kBad : colors::kText); break;
-        default: break;
+        case Row::Kind::Choice: return "{Left/Right} Change" + back;
+        case Row::Kind::Slider: return "{Left/Right} Adjust" + back;
+        case Row::Kind::Number: return "{Left/Right} Change    {Cross} Enter value" + back;
+        default: return "{Cross} Choose" + back;
         }
     }
 
@@ -1302,14 +1070,13 @@ private:
 
     std::vector<Row> rows_;
     int sel_ = -1;
-    float scroll_ = 0;
     bool follow_sel_ = true;
-    int dragging_ = -1;
-    bool focus_tabs_ = false;
-    bool ui_touch_ = false;
     Gesture gesture_;
-    Press press_;
-    Layout lay_;
+    PointerInput pointer_;
+    MenuTable table_;
+    MenuSections sections_;
+    MenuChoices options_;
+    UiRect back_{}, save_{};
     std::string note_;
     double note_left_ = 0;
 
@@ -1320,6 +1087,8 @@ private:
 };
 
 } // namespace
+
+std::unique_ptr<Screen> make_saved_games_screen() { return std::make_unique<SaveEditorScreen>(true); }
 
 GT3R_REGISTER_PLAYER_SCREEN(save_editor, "saveeditor", "Save editor",
                             "Change a GT Mode save: credits, days, the garage, licenses, race results, arcade unlocks.", 11,

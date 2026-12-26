@@ -162,6 +162,9 @@ bool ensure_gt_mode_session(const std::function<std::optional<Bytes>(const std::
 // remembered current save, the newest save, or <library>/gtmode.sav for a new game.
 SaveLibrary& save_library();
 std::string current_save_path();
+// Select an existing readable game from the launcher. Leave the running
+// game in place if it cannot be saved or the new selection cannot be kept.
+bool select_saved_game(const std::string& path, std::string& error);
 // The save editor (Home -> Save editor): the game in the save at `path`, the running game when
 // it is the session's save (it can be a race ahead of its file); nullopt when the file cannot be
 // read (`error`). store_edited_save writes an edited game there (not with GT3R_GTMODE_NOSAVE)

@@ -2,6 +2,7 @@
 // and shows the font atlases and the kanji font.
 
 #include "app/app.h"
+#include "app/menu_tools.h"
 #include "app/screen_registry.h"
 #include "formats/text/mltx.h"
 #include "text/game_font.h"
@@ -17,7 +18,6 @@ namespace {
 using namespace gt3r::text;
 
 enum class Mode { Strings, Fonts, Kanji, Count };
-constexpr const char* kModeNames[] = {"STRINGS", "FONTS", "KANJI"};
 constexpr const char* kPreviewFonts[] = {"sw_12", "sw_16", "sw_20", "sq_9"};
 constexpr const char* kPangram =
     "The quick brown fox jumps over the lazy dog 0123456789\n"
@@ -26,61 +26,65 @@ constexpr const char* kPangram =
 
 class TextScreen : public Screen {
 public:
-    void update(App& app, double) override {
+    bool landscape_ui() const override { return true; }
+    bool menu_input_any_device() const override { return true; }
+    bool clickable(float x, float y) const override {
+        if (tools_.at(x, y)) return true;
+        return mode_ == Mode::Strings && (strings_.at(x, y) >= 0 || languages_.at(x, y) >= 0);
+    }
+    void cancel_contact() override { pointer_.clear(); strings_.cancel(); languages_.cancel(); kanji_.stop(); }
+    void on_event(App&, const SDL_Event& e) override { pointer_.event(e, true); }
+
+    void update(App& app, double dt) override {
         if (!loaded_) load(app);
         const MenuInput& m = app.menu();
-        if (m.pressed(PadButton::Triangle)) {
-            app.pop();
-            return;
+        const auto actions = pointer_.take();
+        const int tool = tools_.clicked(actions, Back);
+        if (tool == Back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return app.pop();
+        if (!error_.empty()) return;
+        if ((tool >= Strings && tool <= Kanji) || m.pressed(PadButton::Square)) {
+            mode_ = tool ? Mode(tool - Strings) : Mode((int(mode_) + 1) % int(Mode::Count));
+            return cancel_contact();
         }
-        if (m.pressed(PadButton::Square)) mode_ = Mode((int(mode_) + 1) % int(Mode::Count));
-        int page = m.pressed(PadButton::L1) ? -kRows : m.pressed(PadButton::R1) ? kRows : 0;
-        switch (mode_) {
-        case Mode::Strings:
-            if (table_.size()) sel_ = std::clamp(sel_ + m.vertical() + page, 0, int(table_.size()) - 1);
-            if (m.horizontal()) preview_font_ = (preview_font_ + m.horizontal() + 4) % 4;
-            if (m.pressed(PadButton::Cross) && table_.language_count()) {
-                // The file's next pool (its languages, in its order: a nine-pool file has KR and TW after SP).
-                const std::vector<Language>& ls = table_.languages();
-                const auto it = std::find(ls.begin(), ls.end(), Language(lang_));
-                lang_ = int(ls[it == ls.end() ? 0 : size_t(it - ls.begin() + 1) % ls.size()]);
-            }
-            break;
-        case Mode::Fonts: {
-            int n = int(fonts_.names().size());
-            if (n && m.horizontal()) font_sel_ = (font_sel_ + m.horizontal() + n) % n;
-            if (m.vertical() || m.pressed(PadButton::Cross)) variant_ ^= 1;
-            break;
-        }
-        case Mode::Kanji: {
-            int rows = kanji_codes_.empty() ? 0 : int(kanji_codes_.size() + kKanjiCols - 1) / kKanjiCols;
-            kanji_row_ = std::clamp(kanji_row_ + m.vertical() + (page ? page / 2 : 0), 0, std::max(0, rows - 1));
-            if (m.pressed(PadButton::Cross)) variant_ ^= 1;
-            break;
-        }
-        default: break;
+        const int h = tool == Previous ? -1 : tool == Next ? 1 : m.horizontal();
+        if (mode_ == Mode::Strings) {
+            const int previous = strings_.selected;
+            strings_.update(m, actions, dt, int(table_.size()), 25);
+            if (h) preview_font_ = (preview_font_ + h + 4) % 4;
+            const int n = int(table_.language_count());
+            if (n && m.pressed(PadButton::Cross)) languages_.focus((languages_.selected + 1) % n);
+            if (previous != strings_.selected || h) languages_.focus(languages_.selected);
+            languages_.update(MenuInput{}, actions, dt, n);
+        } else if (mode_ == Mode::Fonts) {
+            const int n = int(fonts_.names().size());
+            if (n && h) font_sel_ = (font_sel_ + h + n) % n;
+            if (m.vertical() || m.pressed(PadButton::Cross) || tool == Variant) variant_ ^= 1;
+        } else if (mode_ == Mode::Kanji) {
+            kanji_.tick(dt);
+            for (const auto& a : actions) kanji_.input(a);
+            const int delta = m.vertical() + (m.pressed(PadButton::L1) ? -12 : m.pressed(PadButton::R1) ? 12 : 0);
+            if (delta) kanji_.jump(kanji_.offset() + delta * cell_);
+            if (tool == Variant || m.pressed(PadButton::Cross)) variant_ ^= 1;
         }
     }
 
-    void render(App& app, Ui& ui) override {
-        ui.header("TEXT & FONTS", kModeNames[int(mode_)]);
-        if (!error_.empty()) {
-            ui.text_center(150, error_, colors::kBad);
-            ui.footer("{Triangle}: back");
-            return;
-        }
-        switch (mode_) {
-        case Mode::Strings: render_strings(ui); break;
-        case Mode::Fonts: render_fonts(ui); break;
-        case Mode::Kanji: render_kanji(ui); break;
-        default: break;
-        }
-        (void)app;
+    void render(App&, Ui& ui) override {
+        tools_.header(ui, "Text & fonts", "", Back, {{Strings, "Strings", mode_ == Mode::Strings},
+                      {Fonts, "Fonts", mode_ == Mode::Fonts}, {Kanji, "Kanji", mode_ == Mode::Kanji}});
+        if (!error_.empty()) menu_note(ui, menu_body(ui), error_, true);
+        else if (mode_ == Mode::Strings) render_strings(ui);
+        else if (mode_ == Mode::Fonts) render_fonts(ui);
+        else render_kanji(ui);
     }
 
 private:
-    static constexpr int kRows = 25;
+    enum { Back = 1, Strings, Fonts, Kanji, Previous, Next, Variant };
     static constexpr int kKanjiCols = 24;
+    MenuTools tools_;
+    MenuList strings_, languages_;
+    MenuScroll kanji_;
+    PointerInput pointer_;
+    float cell_ = 24;
 
     void load(App& app) {
         loaded_ = true;
@@ -92,62 +96,50 @@ private:
             error_ = std::string("realtime.dat: ") + e.what();
         }
         if (const KanjiFont* k = fonts_.kanji()) kanji_codes_ = k->codes();
-        lang_ = int(Language::US);
+        const auto& ls = table_.languages();
+        const auto it = std::find(ls.begin(), ls.end(), Language::US);
+        if (it != ls.end()) languages_.focus(int(it - ls.begin()));
         // Debug aid for screenshots: GT3R_TEXT_MODE=0..2 picks the start page.
         if (const char* m = SDL_getenv("GT3R_TEXT_MODE")) mode_ = Mode(std::clamp(std::atoi(m), 0, int(Mode::Count) - 1));
     }
 
     void render_strings(Ui& ui) {
-        int n = int(table_.size());
-        int first = ui.list_window(n, sel_, kRows);
-        for (int i = 0; i < kRows && first + i < n; ++i) {
-            int idx = first + i;
-            float y = 26 + i * 12.0f;
-            if (idx == sel_) ui.fill(4, y - 2, 250, 12, colors::kHighlight);
-            std::string key = table_.key(idx);
-            if (key.size() > 30) key = key.substr(0, 14) + ".." + key.substr(key.size() - 14);
-            bool empty = table_.raw(idx, Language(lang_)).empty();
-            ui.text(8, y, key, empty ? colors::kDim : colors::kText);
-        }
-        if (n > kRows)
-            ui.text_right(250, Ui::kHeight - 30, std::to_string(sel_ + 1) + "/" + std::to_string(n), colors::kDim);
-        if (!n) return;
-
-        // Preview: the selected entry in every language, with the game's font.
-        float px = 262, py = 26, pw = Ui::kWidth - px - 6, ph = Ui::kHeight - 50 - py;
-        ui.fill(px, py, pw, ph, colors::kPanel);
+        const int n = int(table_.size());
+        if (!n || !table_.language_count()) return menu_note(ui, menu_body(ui), "No strings");
+        const auto& ls = table_.languages();
+        const auto& p = ui.palette();
+        const auto lang = ls[size_t(languages_.selected)];
+        const UiRect body = menu_body(ui);
+        const float split = std::floor(body.w * 0.38f);
+        strings_.draw(ui, {body.x, body.y, split, body.h}, n, [&](int i, UiRect r, bool selected, bool held) {
+            menu_row(ui, r, table_.key(i), "", selected, false, !table_.raw(i, lang).empty(), held);
+        });
+        UiRect pane{body.x + split + 4, body.y, body.w - split - 4, body.h};
+        const float hit = ui.touch() ? 46 : 38;
+        const std::string count = std::string(language_name(lang)) + "   " + std::to_string(table_.filled(lang)) + " / " + std::to_string(n);
+        tools_.draw(ui, {pane.x, pane.y, pane.w, hit}, {{Previous, "<"}, {0, kPreviewFonts[preview_font_]}, {Next, ">"}, {0, count}});
+        pane.y += hit, pane.h -= hit;
         GameFont* font = fonts_.get(kPreviewFonts[preview_font_]);
-        ui.text(px + 6, py + 4, std::string("Font ") + kPreviewFonts[preview_font_], colors::kAccent);
-        if (!font) return;
+        if (!font) return menu_note(ui, pane, "Font unavailable", true);
         TextStyle st;
-        st.scale = 18.0f / font->line_height(); // ~18 px per line
-        float y = py + 18;
-        for (const Language lang : table_.languages()) {
-            const int l = int(lang);
-            const std::string& raw = table_.raw(sel_, Language(l));
-            Color c = l == lang_ ? colors::kAccent : colors::kDim;
-            ui.text(px + 6, y + 4, language_code(Language(l)), c);
-            if (raw.empty()) {
-                ui.text(px + 30, y + 4, "(built-in default)", colors::kDim);
-                y += 20;
-                continue;
-            }
-            st.color = l == lang_ ? SDL_Color{255, 220, 120, 255} : SDL_Color{255, 255, 255, 255};
-            SDL_FRect r = font->draw_game(px + 30, y, raw, st);
-            y += std::max(20.0f, r.h + 4);
-        }
-        // Selected language rendered large and as UTF-8 via the debug font.
-        const std::string& raw = table_.raw(sel_, Language(lang_));
-        ui.text(px + 6, py + ph - 26, std::string(language_name(Language(lang_))) + ", " +
-                                          std::to_string(table_.filled(Language(lang_))) + "/" +
-                                          std::to_string(table_.size()) + " filled", colors::kText);
-        TextStyle big;
-        big.scale = 0.8f;
-        big.align = HAlign::Center;
-        big.valign = VAlign::Middle;
-        big.color = {120, 200, 255, 255};
-        if (!raw.empty() && y < py + ph - 60) font->draw_game(px + pw / 2, (y + py + ph - 30) / 2, raw, big);
-        ui.footer("{Up/Down}: key  {Left/Right}: font  {Cross}: language  {Square}: mode  {Triangle}: back");
+        st.scale = 18 / std::max(1.0f, font->line_height());
+        float pitch = ui.row_height();
+        for (auto l : ls) pitch = std::max(pitch, font->measure_game(table_.raw(strings_.selected, l), st).y + 8);
+        languages_.draw(ui, pane, int(ls.size()), [&](int i, UiRect r, bool selected, bool held) {
+            const auto l = ls[size_t(i)];
+            const auto& raw = table_.raw(strings_.selected, l);
+            if (selected || held) ui.selection(r, held);
+            else ui.fill(r.x, r.bottom() - 1, r.w, 1, Color{198,208,242,40});
+            ui.label({r.x + 10, r.y, 38, r.h}, language_code(l), 15, selected ? p.ink : p.muted);
+            UiRect text{r.x + 52, r.y, r.w - 64, r.h};
+            if (raw.empty()) return ui.label(text, "Default", 15, p.muted);
+            MenuClip clip(ui, text);
+            TextStyle style = st;
+            style.valign = VAlign::Middle;
+            style.scale *= std::min(1.0f, text.w / std::max(1.0f, font->measure_game(raw, st).x));
+            font->draw_game(text.x, text.y + text.h / 2, raw, style);
+        }, false, pitch);
+        menu_footer(ui, "{Up/Down} Key   {Left/Right} Font   {Cross} Language   {Square} Mode   {Triangle} Back");
     }
 
     void render_fonts(Ui& ui) {
@@ -159,34 +151,39 @@ private:
         char info[160];
         std::snprintf(info, sizeof(info), "%s  codes %X-%X  line %u  ascent %d  kanji %ux%u  variant %d", d.name.c_str(),
                       d.first, d.last, d.line_height, d.ascent, d.kanji_width, d.kanji_height, variant_);
-        ui.text(8, 26, info, colors::kAccent);
+        UiRect pane = menu_body(ui);
+        const float h = ui.touch() ? 46 : 38;
+        const std::string variant = "Variant " + std::to_string(variant_);
+        tools_.draw(ui, {pane.x, pane.y, pane.w, h}, {{Previous, "<"}, {0, info}, {Next, ">"}, {Variant, variant}});
+        pane.y += h, pane.h -= h;
+        const float split = pane.w * 0.43f;
         // Atlas on the left, rotated into columns if tall.
         SDL_Texture* atlas = f->atlas(FontVariant(variant_));
-        float area_h = Ui::kHeight - 50 - 40;
+        const float area_h = pane.h - 8;
         if (atlas) {
             float tw, th;
             SDL_GetTextureSize(atlas, &tw, &th);
             SDL_SetTextureColorMod(atlas, 255, 255, 255); // the font tints its atlas when drawing
             SDL_SetTextureAlphaMod(atlas, 255);
-            ui.fill(6, 38, 4 * 132 > 270 ? 270 : 4 * 132, area_h + 4, colors::kPanel);
+            ui.fill(pane.x, pane.y, split, pane.h, ui.palette().panel);
             // Split the 128-wide atlas into up to 2 columns.
             int cols = th > area_h ? 2 : 1;
             float slice = std::ceil(th / cols);
-            float s = std::min(1.0f, area_h / slice);
+            float s = std::min({1.5f, area_h / slice, (split - 12) / (cols * tw)});
             for (int c = 0; c < cols; ++c) {
                 SDL_FRect src{0, c * slice, tw, std::min(slice, th - c * slice)};
-                SDL_FRect dst{8 + c * (tw * s + 4), 40, tw * s, src.h * s};
+                SDL_FRect dst{pane.x + 4 + c * (tw * s + 4), pane.y + 4, tw * s, src.h * s};
                 SDL_RenderTexture(ui.renderer(), atlas, &src, &dst);
             }
         }
         TextStyle st;
         st.variant = FontVariant(variant_);
         st.scale = std::min(1.0f, 16.0f / d.line_height);
-        f->draw(280, 42, d.first > 0x41 || d.last < 0x7A ? sample_digits(d) : kPangram, st);
+        f->draw(pane.x + split + 14, pane.y + 16, d.first > 0x41 || d.last < 0x7A ? sample_digits(d) : kPangram, st);
         st.color = {255, 200, 40, 255};
         st.scale *= 0.75f;
-        f->draw(280, 160, d.first > 0x41 || d.last < 0x7A ? sample_digits(d) : "GT3 A-spec  1'23.456  Lap 3/5", st);
-        ui.footer("{Left/Right}: font  {Up/Down}: variant  {Square}: mode  {Triangle}: back");
+        f->draw(pane.x + split + 14, pane.y + pane.h * 0.58f, d.first > 0x41 || d.last < 0x7A ? sample_digits(d) : "GT3 A-spec  1'23.456  Lap 3/5", st);
+        menu_footer(ui, "{Left/Right} Font   {Up/Down} Variant   {Square} Mode   {Triangle} Back");
     }
 
     static std::string sample_digits(const LatinFont& d) {
@@ -198,34 +195,36 @@ private:
 
     void render_kanji(Ui& ui) {
         const KanjiFont* k = fonts_.kanji();
-        if (!k) {
-            ui.text_center(150, "No kanji font", colors::kBad);
-            return;
-        }
-        char info[128];
-        std::snprintf(info, sizeof(info), "%s: %zu glyphs, %zu codes, variant %d", k->name().c_str(), k->glyph_count(),
-                      kanji_codes_.size(), variant_);
-        ui.text(8, 26, info, colors::kAccent);
-        const float cell = 24;
-        int vis_rows = int((Ui::kHeight - 50 - 40) / cell);
-        for (int r = 0; r < vis_rows; ++r)
+        UiRect pane = menu_body(ui);
+        if (!k) return menu_note(ui, pane, "No kanji font", true);
+        const float h = ui.touch() ? 46 : 38;
+        const std::string info = k->name() + "   " + std::to_string(k->glyph_count()) + " glyphs   " +
+                                 std::to_string(kanji_codes_.size()) + " codes";
+        tools_.draw(ui, {pane.x, pane.y, pane.w, h}, {{0, info}, {Variant, "Variant " + std::to_string(variant_)}});
+        pane.y += h, pane.h -= h;
+        const int rows = (int(kanji_codes_.size()) + kKanjiCols - 1) / kKanjiCols;
+        cell_ = std::floor((pane.w - 74) / kKanjiCols);
+        kanji_.layout(pane, rows * cell_, cell_);
+        menu_footer(ui, "{Up/Down} Scroll   {L1}/{R1} Page   {Cross} Variant   {Square} Mode   {Triangle} Back");
+        MenuClip clip(ui, pane);
+        for (int r = kanji_.first(); r < std::min(rows, kanji_.end()); ++r)
             for (int c = 0; c < kKanjiCols; ++c) {
-                size_t i = size_t(kanji_row_ + r) * kKanjiCols + c;
+                size_t i = size_t(r) * kKanjiCols + c;
                 if (i >= kanji_codes_.size()) break;
                 SDL_FRect src;
                 SDL_Texture* t = fonts_.kanji_texture(kanji_codes_[i], FontVariant(variant_), src);
                 if (!t) continue;
                 SDL_SetTextureColorMod(t, 255, 255, 255);
                 SDL_SetTextureAlphaMod(t, 255);
-                SDL_FRect dst{8 + c * cell, 40 + r * cell, 22, 22};
+                SDL_FRect dst{pane.x + 6 + c * cell_, kanji_.row(r).y + 1, cell_ - 2, cell_ - 2};
                 SDL_RenderTexture(ui.renderer(), t, &src, &dst);
                 if (c == 0) {
                     char code[8];
                     std::snprintf(code, sizeof(code), "%04X", kanji_codes_[i]);
-                    ui.text(8 + kKanjiCols * cell + 8, 40 + r * cell + 7, code, colors::kDim);
+                    ui.label({pane.right() - 62, kanji_.row(r).y, 52, cell_}, code, 14, ui.palette().muted, 1);
                 }
             }
-        ui.footer("{Up/Down}: scroll  {L1}/{R1}: page  {Cross}: variant  {Square}: mode  {Triangle}: back");
+        kanji_.draw(ui);
     }
 
     bool loaded_ = false;
@@ -234,7 +233,7 @@ private:
     StringTable table_;
     std::vector<u16> kanji_codes_;
     Mode mode_ = Mode::Strings;
-    int sel_ = 0, lang_ = 1, preview_font_ = 1, font_sel_ = 0, variant_ = 0, kanji_row_ = 0;
+    int preview_font_ = 1, font_sel_ = 0, variant_ = 0;
 };
 
 } // namespace

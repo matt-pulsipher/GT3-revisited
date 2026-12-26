@@ -4,6 +4,8 @@
 #include "app/screen_model_viewer.h"
 
 #include "app/app.h"
+#include "app/menu_tools.h"
+#include "app/menu_search.h"
 #include "app/screen_registry.h"
 #include "base/file.h"
 #include "base/log.h"
@@ -19,11 +21,6 @@
 namespace gt3r {
 
 namespace {
-
-constexpr float kListW = 196;
-constexpr float kTop = 24;
-constexpr float kBottom = Ui::kHeight - 18;
-constexpr float kRowH = 12;
 
 const char* wire_name(render::WireMode m) {
     switch (m) {
@@ -42,14 +39,13 @@ const char* cull_name(const std::optional<render::CullMode>& c) {
     }
 }
 
-bool inside(const SDL_FRect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
-
 class ModelViewerScreen : public Screen {
 public:
     ModelViewerScreen(std::string title, std::vector<std::string> items, ModelLoader load, ModelExport exports)
         : title_(std::move(title)), items_(std::move(items)), load_(std::move(load)), exports_(std::move(exports)) {
         if (exports_.folder.empty()) exports_.folder = file_name(title_);
         apply_debug_state();
+        filter();
     }
 
     ~ModelViewerScreen() override {
@@ -58,81 +54,85 @@ public:
         view_.reset();
     }
 
+    bool landscape_ui() const override { return !clean_; }
+    bool menu_input_any_device() const override { return true; }
+    TouchLayout touch_layout() const override { return TouchLayout::None; }
+    bool clickable(float x, float y) const override {
+        if (search_.active()) return search_.clickable(x, y);
+        return tools_.at(x, y) || (!fullscreen_ && index_.list.at(x, y) >= 0);
+    }
+    void cancel_contact() override { pointer_.clear(); index_.list.cancel(); }
+
     void update(App& app, double dt) override {
         const MenuInput& m = app.menu();
-        int n = int(items_.size());
+        const auto actions = pointer_.take();
+        if (search_.active()) {
+            if (search_.update(m, actions, index_.query)) filter();
+            return;
+        }
+        // The right button pans the model.
+        const int tool = tools_.clicked(actions, 0);
+        const int n = index_.size();
         PadState pad = app.input().pad(0);
-
+        const bool back = tool == Back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle);
+        const bool was_full = fullscreen_;
         if (!fullscreen_) {
-            if (n > 0) {
-                int prev = sel_;
-                sel_ = std::clamp(sel_ + m.vertical(), 0, n - 1);
-                if (sel_ != prev) settle_ = 0;
+            if (back) return app.pop();
+            if (tool == Clear) {
+                index_.query.clear();
+                filter();
+                return;
             }
+            if (tool == Find || search_.requested(m)) {
+                cancel_contact();
+                search_.open(app.window(), "Find a model", index_.query);
+                return;
+            }
+            const int hit = index_.list.update(m, actions, dt, n, 0);
+            const bool enlarge = n && (tool == Expand || m.pressed(PadButton::Cross) ||
+                                      (hit >= 0 && index_.current() == sel_ && loaded_ == sel_));
+            if (n && index_.current() != sel_) sel_ = index_.current(), settle_ = 0;
+            if (n && (enlarge || hit >= 0) && loaded_ != sel_) load(app, sel_);
+            if (enlarge) fullscreen_ = true;
             // The list owns the d-pad and left stick; only zoom reaches the camera.
             pad.buttons = u16(pad.buttons & ~((1u << unsigned(PadButton::Up)) | (1u << unsigned(PadButton::Down)) |
                                               (1u << unsigned(PadButton::Left)) | (1u << unsigned(PadButton::Right))));
             pad.axes[size_t(PadAxis::LX)] = pad.axes[size_t(PadAxis::LY)] = 128;
-            if (m.pressed(PadButton::Cross) && n > 0) {
-                if (loaded_ != sel_) load(app, sel_);
-                fullscreen_ = true;
-            }
-            if (m.pressed(PadButton::Triangle)) {
-                app.pop();
-                return;
-            }
-        } else if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) {
+        } else if (back) {
             fullscreen_ = false;
-        } else if (m.pressed(PadButton::Cross)) {
-            camera_.turntable = !camera_.turntable;
+            index_.focus(sel_);
         }
+        if (tool == Spin || (was_full && m.pressed(PadButton::Cross) && !back))
+            camera_.turntable = !camera_.turntable;
         // Load the highlighted item once the selection has settled.
         settle_ += dt;
         if (n > 0 && loaded_ != sel_ && settle_ > 0.25) load(app, sel_);
 
-        if (m.pressed(PadButton::Square)) options_.wire = render::WireMode((int(options_.wire) + 1) % 3);
-        if (m.pressed(PadButton::Select)) {
+        if (tool == Info) stats_on_ = !stats_on_;
+        if (tool == Wire || m.pressed(PadButton::Square)) options_.wire = render::WireMode((int(options_.wire) + 1) % 3);
+        if (tool == Detail || m.pressed(PadButton::Select)) {
             options_.lod = options_.lod >= max_lod_ ? -1 : options_.lod + 1;
             update_stats();
         }
-        if (m.pressed(PadButton::Start)) {
+        if (tool == Cull || m.pressed(PadButton::Start)) {
             if (!options_.cull) options_.cull = render::CullMode::None;
             else if (*options_.cull == render::CullMode::None) options_.cull = render::CullMode::Back;
             else if (*options_.cull == render::CullMode::Back) options_.cull = render::CullMode::Front;
             else options_.cull.reset();
         }
-        if (m.pressed(PadButton::L3)) show_grid_ = !show_grid_;
-        if ((m.pressed(PadButton::R2) || (debug_export_ && loaded_ >= 0)) && n > 0) {
+        if (tool == Grid || m.pressed(PadButton::L3)) show_grid_ = !show_grid_;
+        if ((tool == Export || m.pressed(PadButton::R2) || (debug_export_ && loaded_ >= 0)) && n > 0) {
             debug_export_ = false;
-            save_glb(app, loaded_ >= 0 ? loaded_ : sel_);
+            save_glb(app, sel_);
         }
         if (notice_time_ > 0) notice_time_ -= dt;
         camera_.update(pad, dt);
     }
 
-    void on_event(App& app, const SDL_Event& e) override {
-        float x = 0, y = 0;
-        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) x = e.button.x, y = e.button.y;
-        else if (e.type == SDL_EVENT_MOUSE_WHEEL) x = e.wheel.mouse_x, y = e.wheel.mouse_y;
-        else if (e.type == SDL_EVENT_FINGER_DOWN) x = e.tfinger.x, y = e.tfinger.y;
-
-        // Taps/clicks on the list select an item.
-        if (!fullscreen_ && (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_FINGER_DOWN) && x < kListW &&
-            y >= kTop && y < kBottom) {
-            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.which == SDL_TOUCH_MOUSEID) return;
-            int row = int((y - kTop) / kRowH);
-            int idx = first_row_ + row;
-            if (idx >= 0 && idx < int(items_.size())) {
-                if (idx == sel_ && loaded_ == sel_) fullscreen_ = true; // second tap: enlarge
-                sel_ = idx;
-                load(app, sel_);
-            }
-            return;
-        }
-        bool starts_here = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_WHEEL ||
-                           e.type == SDL_EVENT_FINGER_DOWN;
-        if (starts_here && !inside(view_rect(), x, y)) return;
-        camera_.handle_event(e);
+    void on_event(App&, const SDL_Event& e) override {
+        pointer_.event(e, true);
+        if (!fullscreen_) search_.event(e);
+        if (!search_.active() && menu_view_event(view_box_, e)) camera_.handle_event(e);
     }
 
     void render(App& app, Ui& ui) override {
@@ -144,34 +144,63 @@ public:
             }
             return;
         }
-        ui.header("3D VIEWER: " + title_, items_.empty() ? "" : items_[size_t(std::max(loaded_, 0))]);
-
-        SDL_FRect vr = view_rect();
+        const auto& p = ui.palette();
+        const UiRect body = menu_body(ui);
+        if (fullscreen_)
+            tools_.header(ui, title_, "", Back, {{Spin, "Spin", camera_.turntable}, {Info, "Stats", stats_on_}, {Export, "Export"}});
+        else {
+            const bool filtered = !index_.query.empty();
+            tools_.header(ui, title_, "", Back, {{filtered ? Clear : Find, filtered ? "Clear" : "Find"},
+                          {Spin, "Spin", camera_.turntable}, {Info, "Stats", stats_on_}, {Export, "Export"}, {Expand, "View"}});
+        }
+        view_box_ = body;
+        if (!fullscreen_) {
+            const float w = std::floor(body.w * 0.34f);
+            const UiRect pane{body.x, body.y, w, body.h};
+            index_.list.draw(ui, pane, index_.size(), [&](int i, UiRect box, bool selected, bool held) {
+                menu_row(ui, box, items_[size_t(index_.row(i))], "", selected, false, true, held);
+            });
+            if (!index_.size()) menu_note(ui, pane, "No models found");
+            view_box_.x += w + 4, view_box_.w -= w + 4;
+        }
+        const float h = ui.touch() ? 46 : 38;
+        view_box_.h -= h;
+        const std::string lod = "LOD  " + (options_.lod < 0 ? std::string("all") : std::to_string(options_.lod));
+        tools_.draw(ui, {view_box_.x, view_box_.bottom(), view_box_.w, h},
+                    {{Wire, wire_name(options_.wire)}, {Detail, lod},
+                     {Cull, std::string("Cull  ") + cull_name(options_.cull)}, {Grid, "Grid", show_grid_}});
+        const SDL_FRect vr{view_box_.x, view_box_.y, view_box_.w, view_box_.h};
         if (app.gpu() && !view_) view_ = std::make_unique<render::View3D>(*app.gpu());
-        if (view_ && model_) {
+        if (view_ && model_ && index_.size()) {
             std::vector<render::DrawItem> draw{{model_.get(), {}, -2}};
             if (show_grid_ && grid_) draw.push_back({grid_.get(), {}, -1, true});
             view_->draw(ui.renderer(), vr, camera_, draw, options_);
         } else {
-            ui.fill(vr.x, vr.y, vr.w, vr.h, colors::kPanel);
-            const char* msg = !app.gpu() ? "3D renderer unavailable (2D-only mode)"
-                              : items_.empty() ? "Nothing to show"
-                                               : "Loading...";
-            if (!error_.empty()) msg = "";
-            ui.text_center_in(vr.x, vr.w, vr.y + vr.h / 2 - 4, msg, colors::kDim);
+            ui.fill(vr.x, vr.y, vr.w, vr.h, p.dark);
+            if (error_.empty()) ui.label(inset(view_box_, 12), !index_.size() ? "No selection" :
+                !app.gpu() ? "3D renderer unavailable" : "Loading...", 16, p.muted, 0.5f);
         }
-        if (!error_.empty()) ui.text(vr.x + 6, vr.y + 6, Ui::clip(error_, vr.w - 12), colors::kBad);
-        if (notice_time_ > 0)
-            ui.text(vr.x + 6, vr.y + (error_.empty() ? 6 : 18), Ui::clip(notice_, vr.w - 12),
-                    notice_bad_ ? colors::kBad : colors::kGood);
-
-        if (!fullscreen_) draw_list(ui);
-        draw_stats(app, ui, vr);
-        ui.footer(fullscreen_ ? "Stick: orbit {L1}/{R1}: zoom {Cross}: spin {Square}: wire {Select}: LOD {Start}: cull {R2}: export {Triangle}: back"
-                              : "{Up/Down}: select  {Cross}: view  {Square}: wireframe  {L1}/{R1}: zoom  {R2}: export  {Triangle}: back");
+        if (!error_.empty() || notice_time_ > 0)
+            menu_note(ui, {vr.x, vr.y, vr.w, 32}, notice_time_ > 0 ? notice_ : error_, notice_time_ <= 0 || notice_bad_);
+        if (stats_on_ && loaded_ >= 0 && index_.size()) draw_stats(app, ui, vr);
+        menu_footer(ui, fullscreen_ ? "Stick  Orbit    {L1}/{R1} Zoom   {Cross} Spin   {Square} Wire   {Select} LOD   {Start} Cull   {Triangle} Back"
+                                   : "{Cross} View   {Square} Wire   {L1}/{R1} Zoom   {R2} Export   {Triangle} Back");
+        search_.draw(ui);
     }
 
 private:
+    enum { Back = 1, Find, Clear, Expand, Spin, Info, Wire, Detail, Grid, Cull, Export };
+    UiRect view_box_{};
+    MenuTools tools_;
+    MenuSearch search_;
+    MenuIndex index_;
+    PointerInput pointer_;
+    bool stats_on_ = false;
+    void filter() {
+        index_.filter(int(items_.size()), sel_, [&](int i) -> const auto& { return items_[size_t(i)]; });
+        if (index_.size()) sel_ = index_.current();
+    }
+
     // GT3R_VIEWER="item=2,wire=1,lod=-1,cull=0,full=1,yaw=0.5,pitch=0.3,zoom=0.8,spin=0" presets the
     // viewer state, so `--shot` screenshots can show any configuration. find=<text> selects the
     // first item containing it; clean=1 draws only the model over the whole window on a flat
@@ -215,33 +244,13 @@ private:
         }
     }
 
-    SDL_FRect view_rect() const {
-        if (fullscreen_) return {0, 20, float(Ui::kWidth), kBottom - 20 + 2};
-        return {kListW + 6, kTop - 2, Ui::kWidth - kListW - 10, kBottom - kTop};
-    }
-
-    void draw_list(Ui& ui) {
-        int n = int(items_.size());
-        int rows = int((kBottom - kTop) / kRowH);
-        first_row_ = ui.list_window(n, sel_, rows);
-        ui.fill(0, kTop - 4, kListW + 2, kBottom - kTop + 4, colors::kBackground);
-        for (int i = 0; i < rows && first_row_ + i < n; ++i) {
-            int idx = first_row_ + i;
-            float y = kTop + i * kRowH;
-            if (idx == sel_) ui.fill(4, y - 2, kListW - 4, kRowH, colors::kHighlight);
-            std::string name = items_[size_t(idx)];
-            name = Ui::clip(name, kListW - 12);
-            ui.text(8, y, name, idx == loaded_ ? colors::kAccent : colors::kText);
-        }
-    }
-
     void draw_stats(App& app, Ui& ui, const SDL_FRect& vr) {
         char line[160];
         std::snprintf(line, sizeof(line), "meshes %zu  verts %zu  tris %zu  tex %zu", stats_.meshes, stats_.vertices,
                       stats_.triangles, stats_.textures);
-        float y = vr.y + vr.h - 22;
-        ui.fill(vr.x, y - 4, vr.w, 26, Color{10, 11, 14, 170});
-        ui.text(vr.x + 6, y, line, colors::kText);
+        const float y = vr.y + vr.h - 46;
+        ui.fill(vr.x, y, vr.w, 46, Color{10, 11, 14, 191});
+        ui.label({vr.x + 8, y, vr.w - 16, 23}, line, 15, ui.palette().ink);
         char lod[16];
         if (options_.lod < 0) std::snprintf(lod, sizeof(lod), "all");
         else std::snprintf(lod, sizeof(lod), "%d/%d", options_.lod, max_lod_);
@@ -251,7 +260,7 @@ private:
                           view_->pixel_height());
         else
             std::snprintf(line, sizeof(line), "LOD %s  %s  cull %s", lod, wire_name(options_.wire), cull_name(options_.cull));
-        ui.text(vr.x + 6, y + 10, line, colors::kDim);
+        ui.label({vr.x + 8, y + 21, vr.w - 16, 23}, line, 14, ui.palette().muted);
     }
 
     // A file name from an item's label: its first word ("<id>  <name>" in the car viewer).
@@ -339,7 +348,7 @@ private:
     std::string notice_; // the last export's result, shown for notice_time_ seconds
     double notice_time_ = 0;
     bool notice_bad_ = false;
-    int sel_ = 0, loaded_ = -1, first_row_ = 0, max_lod_ = 0;
+    int sel_ = 0, loaded_ = -1, max_lod_ = 0;
     double settle_ = 1.0; // load the first item immediately
     bool fullscreen_ = false, show_grid_ = true, clean_ = false;
     std::string error_;

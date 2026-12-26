@@ -2,45 +2,63 @@
 // and the saved-replay list.
 // (Race screen code map: docs/dev/RACE.md.)
 
+#include "app/disc_text.h"
 #include "app/screen_race_impl.h"
 
 namespace gt3r::race_screen {
 
+bool RaceScreen::clickable(float x, float y) const {
+    if (!landscape_ui()) return editor_ && editor_->clickable(x, y);
+    return show_replays_ ? replay_tools_.at(x, y) || replay_list_.at(x, y) >= 0 : drive_lists_.clickable(x, y);
+}
+
+void RaceScreen::cancel_contact() {
+    select_pointer_.clear();
+    drive_lists_.cancel();
+    replay_list_.cancel();
+}
+
+void RaceScreen::prepare_lists() {
+    if (drive_lists_.cars.size() == cars_.size() && drive_lists_.courses.size() == courses_.size()) return;
+    const auto jis = app_ && app_->vfs() ? disc_characters(*app_->vfs()) : text::JisTable{};
+    drive_lists_.courses.clear();
+    drive_lists_.cars.clear();
+    for (const auto& c : courses_) drive_lists_.courses.push_back({text::game_text_for_ui(c.name, &jis), c.label});
+    for (const auto& c : cars_) {
+        const auto* car = db_.car(c.label);
+        const auto& name = car && !car->latin_name.empty() ? car->latin_name : c.name;
+        std::string row = text::game_text_for_ui(name, &jis);
+        if (car && !car->maker.empty() && car->maker != "-") {
+            const auto maker = text::game_text_for_ui(car->maker, &jis);
+            if (!row.starts_with(maker)) row = maker + " " + row;
+        }
+        if (car && car->year) row += "   " + std::to_string(car->year);
+        drive_lists_.cars.push_back({std::move(row), c.label + c.model});
+    }
+    drive_lists_.open(course_sel_, car_sel_);
+}
+
 void RaceScreen::update_select(App& app) {
-    const MenuInput& m = app.menu();
-    // The VR pointer: a hover selects the row under it; a click on a replay watches it.
-    const XrList::Hit hover = xr_list_.take_hover(), click = xr_list_.take_click();
+    const auto& m = app.menu();
+    const auto actions = select_pointer_.take();
     if (show_replays_) {
-        int n = int(replay_files_.size());
-        if (n) replay_sel_ = std::clamp(replay_sel_ + m.vertical(), 0, n - 1);
-        for (const XrList::Hit& h : {hover, click})
-            if (h.row >= 0 && h.row < n) replay_sel_ = h.row;
-        if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle)) show_replays_ = false;
-        else if (n && (m.pressed(PadButton::Cross) || (click.row >= 0 && click.row < n)))
-            load_replay_file(app, replay_files_[size_t(replay_sel_)]);
+        if (replay_tools_.clicked(actions, 1) || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) show_replays_ = false;
+        else if (const int i = replay_list_.update(m, actions, m.dt(), int(replay_files_.size())); i >= 0)
+            load_replay_file(app, replay_files_[size_t(i)]);
         return;
     }
-    if (m.pressed(PadButton::Triangle)) {
-        app.pop();
-        return;
-    }
-    if (courses_.empty() || cars_.empty()) return;
-    for (const XrList::Hit& p : {hover, click}) {
-        if (p.list == 0 && p.row >= 0 && p.row < int(courses_.size())) column_ = 0, course_sel_ = p.row;
-        if (p.list == 1 && p.row >= 0 && p.row < int(cars_.size())) column_ = 1, car_sel_ = p.row;
-    }
-    int h = m.horizontal();
-    if (h) column_ = std::clamp(column_ + h, 0, 1);
-    int& sel = column_ == 0 ? course_sel_ : car_sel_;
-    int n = column_ == 0 ? int(courses_.size()) : int(cars_.size());
-    sel = std::clamp(sel + m.vertical(), 0, n - 1);
-    if (m.pressed(PadButton::Square)) controls_.config().automatic = !controls_.config().automatic;
-    if (m.pressed(PadButton::Circle)) {
+    prepare_lists();
+    switch (drive_lists_.update(app.window(), m, actions, m.dt(), course_sel_, car_sel_, true)) {
+    case DriveLists::Result::Back: return app.pop();
+    case DriveLists::Result::Gearbox: controls_.config().automatic = !controls_.config().automatic; break;
+    case DriveLists::Result::Replays:
         replay_files_ = list_replays(replay_dir(app));
-        replay_sel_ = 0;
+        replay_list_.reset();
         show_replays_ = true;
+        break;
+    case DriveLists::Result::Drive: start(app); break;
+    case DriveLists::Result::None: break;
     }
-    if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Start)) start(app);
 }
 
 bool RaceScreen::select_entries(const std::string& course, const std::string& car) {
@@ -68,6 +86,7 @@ void RaceScreen::load_replay_file(App& app, const ReplayFile& f) {
         if (!select_entries(r.course, r.car)) throw FormatError("unknown course or car: " + r.course + " / " + r.car);
         preset_.paint = r.paint;
         show_replays_ = false;
+        drive_lists_.open(course_sel_, car_sel_);
         start(app, &r);
     } catch (const std::exception& e) {
         error_ = e.what();
@@ -76,35 +95,19 @@ void RaceScreen::load_replay_file(App& app, const ReplayFile& f) {
 }
 
 void RaceScreen::render_select(App&, Ui& ui) {
-    ui.header("TIME TRIAL", show_replays_ ? "saved replays" : "choose a course and a car");
-    constexpr float kTop = 34, kRow = 12;
-    int rows = int((Ui::kHeight - 40 - kTop) / kRow);
-    auto list = [&](int id, float x, float w, const char* title, int count, int sel, bool active, auto name) {
-        ui.text(x, kTop - 12, title, active ? colors::kAccent : colors::kDim);
-        int first = xr_list_.first(id, sel, rows, ui.list_window(count, sel, rows));
-        xr_list_.rows(id, first, std::min(rows, count - first), x - 4, x - 4 + w, kTop, kRow);
-        for (int i = 0; i < rows && first + i < count; ++i) {
-            int idx = first + i;
-            float y = kTop + 2 + i * kRow;
-            if (idx == sel) ui.fill(x - 4, y - 2, w, kRow, active ? colors::kHighlight : Color{40, 44, 54, 255});
-            std::string s = name(idx);
-            ui.text(x, y, Ui::clip(s, w - 8), idx == sel ? colors::kText : colors::kDim);
-        }
-    };
     if (show_replays_) {
-        list(0, 12, 616, "REPLAY", int(replay_files_.size()), replay_sel_, true,
-             [&](int i) { return replay_files_[size_t(i)].name; });
-        if (replay_files_.empty()) ui.text(12, kTop + 2, "No saved replays (Pause > Save replay while driving).", colors::kDim);
-        ui.footer("{Up/Down}: select  {Cross}: watch  {Circle}: back");
+        UiRect body = menu_body(ui);
+        if (!error_.empty()) body = menu_message(ui, body, error_, true);
+        replay_tools_.header(ui, "Saved replays", "", 1);
+        replay_list_.draw(ui, body, int(replay_files_.size()), [&](int i, UiRect r, bool selected, bool held) {
+            menu_row(ui, r, replay_files_[size_t(i)].name, "Watch  >", selected, false, true, held);
+        });
+        if (replay_files_.empty()) menu_note(ui, body, "No saved replays. Save a replay from the pause menu.");
+        menu_footer(ui, "{Cross} Watch   {Circle} Back");
         return;
     }
-    list(0, 12, 236, "COURSE", int(courses_.size()), course_sel_, column_ == 0,
-         [&](int i) { return courses_[size_t(i)].name; });
-    list(1, 262, 370, "CAR", int(cars_.size()), car_sel_, column_ == 1, [&](int i) { return cars_[size_t(i)].name; });
-    if (!error_.empty()) ui.text(12, Ui::kHeight - 30, error_.substr(0, 76), colors::kBad);
-    std::string gb = std::string("Gearbox: ") + (controls_.config().automatic ? "automatic" : "manual");
-    ui.text_right(Ui::kWidth - 12, Ui::kHeight - 30, gb, colors::kDim);
-    ui.footer("{Arrows}: select  {Square}: AT/MT  {Circle}: replays  {Cross}: drive  {Triangle}: back");
+    prepare_lists();
+    drive_lists_.draw(ui, error_, controls_.config().automatic);
 }
 
 } // namespace gt3r::race_screen

@@ -5,6 +5,7 @@
 // setting; L2 switches Gaussian/cubic interpolation).
 
 #include "app/app.h"
+#include "app/menu_tools.h"
 #include "app/screen_registry.h"
 #include "audio/engine_sound.h"
 #include "formats/sound/inst.h"
@@ -25,7 +26,13 @@ constexpr const char* kInstBanks[] = {"sound/gt3sys.ins", "sound/gt3se01.ins", "
 
 class SoundScreen : public Screen {
 public:
-    ~SoundScreen() override = default;
+    bool landscape_ui() const override { return true; }
+    bool menu_input_any_device() const override { return true; }
+    bool clickable(float x, float y) const override {
+        return engines_.active() || tools_.at(x, y) || effects_.at(x, y) >= 0 || pedal_.contains(x, y);
+    }
+    void cancel_contact() override { pointer_.clear(); effects_.cancel(); pressing_ = false; }
+    void on_event(App&, const SDL_Event& e) override { pointer_.event(e, true); }
 
     void update(App& app, double dt) override {
         if (!loaded_) load(app);
@@ -33,35 +40,62 @@ public:
         const MenuInput& m = app.menu();
         const PadState& pad = app.input().pad(0);
 
-        // Effects list.
-        int n = int(entries_.size());
-        if (n) sel_ = std::clamp(sel_ + m.vertical(), 0, n - 1);
-        if (m.pressed(PadButton::Square) && n) play_effect(mixer, entries_[sel_]);
-        if (m.pressed(PadButton::Circle)) stop_effects(mixer);
+        const auto actions = pointer_.take();
+        const int tool = tools_.clicked(actions, Back);
+        const int ne = int(engine_ids_.size());
+        if (engines_.active()) {
+            const int engine = engines_.update(m, actions, dt);
+            if (engine >= 0 && engine < ne) {
+                engine_sel_ = engine;
+                load_engine(app);
+            }
+            return;
+        }
+        if (tool == Back || m.pressed(PadButton::Triangle)) {
+            engine_.stop(mixer);
+            stop_effects(mixer);
+            return app.pop();
+        }
+        if (tool == Engine && ne) {
+            cancel_contact();
+            std::vector<std::string> names;
+            for (int id : engine_ids_) names.push_back(engine_name(id));
+            engines_.open("Engine", std::move(names), engine_sel_);
+            return;
+        }
+        const int n = int(entries_.size());
+        if (n && m.vertical()) effects_.focus(std::clamp(effects_.selected + m.vertical(), 0, n - 1));
+        const int hit = effects_.update(MenuInput{}, actions, dt, n);
+        if (n && (hit >= 0 || m.pressed(PadButton::Square))) play_effect(mixer, entries_[size_t(effects_.selected)]);
+        if (tool == Stop || m.pressed(PadButton::Circle)) stop_effects(mixer);
         std::erase_if(fx_voices_, [&](VoiceId v) { return !mixer.playing(v); });
-
-        // Engine selection.
-        int ne = int(engine_ids_.size());
-        if (ne && (m.horizontal() || m.pressed(PadButton::L1) || m.pressed(PadButton::R1))) {
-            int step = m.horizontal() + (m.pressed(PadButton::R1) ? 10 : 0) - (m.pressed(PadButton::L1) ? 10 : 0);
+        const int step = tool == Previous ? -1 : tool == Next ? 1 :
+            m.horizontal() + (m.pressed(PadButton::R1) ? 10 : 0) - (m.pressed(PadButton::L1) ? 10 : 0);
+        if (ne && step) {
             engine_sel_ = std::clamp(engine_sel_ + step, 0, ne - 1);
             load_engine(app);
         }
-        if (m.pressed(PadButton::Start)) {
+        if (tool == Variant || m.pressed(PadButton::Start)) {
             variant_ = (variant_ + 1) % 8;
             load_engine(app);
         }
-        if (m.pressed(PadButton::Select))
+        if (tool == View || m.pressed(PadButton::Select))
             engine_.set_view(EngineSound::View((int(engine_.view()) + 1) % int(EngineSound::View::Count)));
-        if (m.pressed(PadButton::R2))
-            mixer.set_reverb(mixer.reverb_mode() == SpuReverb::Off ? SpuReverb::StudioC : SpuReverb::Off, 0x0FFF,
-                             0x0FFF);
-        if (m.pressed(PadButton::L2))
+        if (tool == Reverb || m.pressed(PadButton::R2))
+            mixer.set_reverb(mixer.reverb_mode() == SpuReverb::Off ? SpuReverb::StudioC : SpuReverb::Off, 0x0FFF, 0x0FFF);
+        if (tool == Interpolation || m.pressed(PadButton::L2))
             mixer.set_interpolation(VoiceMixer::Interpolation((int(mixer.interpolation()) + 1) % 3));
+
+        for (const auto& a : actions) {
+            if (a.kind == MenuAction::Kind::Press) pressing_ = pedal_.contains(a.x, a.y);
+            if (pressing_ && (a.kind == MenuAction::Kind::Press || a.kind == MenuAction::Kind::Drag))
+                pressure_ = std::clamp((a.x - pedal_.x) / std::max(pedal_.w, 1.0f), 0.0f, 1.0f);
+            if (a.kind == MenuAction::Kind::Click || a.kind == MenuAction::Kind::DragEnd) pressing_ = false;
+        }
 
         // Engine simulation: throttle from Cross pressure, rpm chases a
         // throttle-dependent target with a rev limiter.
-        throttle_ = pad.press(PadButton::Cross) / 255.0f;
+        throttle_ = std::max(pad.press(PadButton::Cross) / 255.0f, pressing_ ? pressure_ : 0.0f);
         if (engine_.loaded()) {
             float thr = throttle_;
             if (limiter_ > 0) {
@@ -78,30 +112,40 @@ public:
             }
             engine_.update(mixer, rpm_, thr, dt);
         }
-
-        if (m.pressed(PadButton::Triangle)) {
-            engine_.stop(mixer);
-            stop_effects(mixer);
-            app.pop();
-        }
     }
 
     void render(App& app, Ui& ui) override {
-        char hint[96];
         const VoiceMixer& mx = app.audio().voices();
-        std::snprintf(hint, sizeof(hint), "%d voices  reverb %s  %s", mx.active_voices(),
-                      SpuReverb::mode_name(mx.reverb_mode()),
-                      mx.interpolation() == VoiceMixer::Interpolation::Gaussian ? "gauss"
-                      : mx.interpolation() == VoiceMixer::Interpolation::Cubic  ? "cubic"
-                                                                                : "sinc");
-        ui.header("SOUND TEST", hint);
-        if (!error_.empty()) ui.text(10, 30, error_, colors::kBad);
-        render_effects(ui);
-        render_engine(ui);
-        ui.footer("{Square} play  {Circle} stop  {Cross} throttle  {Left/Right}/{L1}/{R1} car  {Start} variant  {Select} view  {R2} rev  {L2} interp");
+        const char* interp = mx.interpolation() == VoiceMixer::Interpolation::Gaussian ? "Gaussian" :
+                             mx.interpolation() == VoiceMixer::Interpolation::Cubic ? "Cubic" : "Sinc";
+        const std::string reverb = std::string("Reverb  ") + SpuReverb::mode_name(mx.reverb_mode());
+        tools_.header(ui, "Sound test", std::to_string(mx.active_voices()) + " voices", Back,
+                      {{Stop, "Stop effects"}, {Reverb, reverb, mx.reverb_mode() != SpuReverb::Off, 138},
+                       {Interpolation, interp, false, 92}});
+        UiRect r = menu_body(ui);
+        if (!error_.empty()) r = menu_message(ui, r, error_, true, 1);
+        const float w = std::floor(r.w * 0.38f);
+        render_effects(ui, {r.x, r.y, w, r.h});
+        render_engine(ui, {r.x + w + 4, r.y, r.w - w - 4, r.h});
+        menu_footer(ui, "{Square} Play   {Circle} Stop   {Cross} Throttle   {Left/Right} Engine   {Start} Variant   {Select} View   {Triangle} Back");
+        engines_.draw(ui);
     }
 
 private:
+    enum { Back = 1, Stop, Reverb, Interpolation, Previous, Next, Engine, Variant, View };
+    PointerInput pointer_;
+    MenuTools tools_;
+    MenuList effects_;
+    MenuChoices engines_;
+    UiRect pedal_{};
+    bool pressing_ = false;
+    float pressure_ = 0;
+    static std::string engine_name(int id) {
+        char name[24];
+        std::snprintf(name, sizeof(name), "Engine %05d", id);
+        return name;
+    }
+
     struct Entry {
         std::string label;
         int bank = 0;
@@ -110,7 +154,6 @@ private:
         bool wet = false; // effect send (region flags bit 0)
     };
 
-    static constexpr int kRows = 24;
 
     void load(App& app) {
         loaded_ = true;
@@ -201,47 +244,43 @@ private:
         fx_voices_.clear();
     }
 
-    void render_effects(Ui& ui) {
-        const float x0 = 6, w = 250;
-        ui.text(x0, 24, "EFFECTS", colors::kAccent);
-        int n = int(entries_.size());
-        int first = ui.list_window(n, sel_, kRows - 2);
-        for (int i = 0; i < kRows - 2 && first + i < n; ++i) {
-            int idx = first + i;
-            const Entry& e = entries_[idx];
-            float y = 36 + i * 12.0f;
-            if (idx == sel_) ui.fill(x0 - 2, y - 2, w, 12, colors::kHighlight);
-            ui.text(x0, y, e.label, e.label == playing_ && !fx_voices_.empty() ? colors::kGood : colors::kText);
+    void render_effects(Ui& ui, UiRect r) {
+        const int n = int(entries_.size());
+        if (n) r.h -= 30;
+        effects_.draw(ui, r, n, [&](int idx, UiRect box, bool selected, bool held) {
+            const Entry& e = entries_[size_t(idx)];
             char info[32];
             if (e.first == e.last) std::snprintf(info, sizeof(info), "%s%s", e.wet ? "wet " : "", e.loops ? "loop" : "");
             else
                 std::snprintf(info, sizeof(info), "%s%dch%s", e.wet ? "wet " : "", e.last - e.first + 1,
                               e.loops ? " loop" : "");
-            ui.text_right(x0 + w - 6, y, info, colors::kDim);
-        }
+            menu_row(ui, box, e.label, info, selected, false, true, held);
+            if (e.label == playing_ && !fx_voices_.empty()) ui.fill(box.x + 5, box.y + 6, 4, box.h - 12, ui.palette().bright);
+        });
         if (n) {
-            const Entry& e = entries_[sel_];
-            const auto& r = banks_[e.bank]->regions[e.first];
+            const Entry& e = entries_[size_t(effects_.selected)];
+            const auto& region = banks_[e.bank]->regions[e.first];
             char line[96];
-            std::snprintf(line, sizeof(line), "%u Hz  vol %d  %s", unsigned(std::lround(sound::game_pitch_rate(r.pitch()))),
-                          r.volume, r.reverb() ? "reverb send" : "dry");
-            ui.text(x0, Ui::kHeight - 40, line, colors::kDim);
+            std::snprintf(line, sizeof(line), "%u Hz  vol %d  %s", unsigned(std::lround(sound::game_pitch_rate(region.pitch()))),
+                          region.volume, region.reverb() ? "reverb send" : "dry");
+            ui.label({r.x + 12, r.bottom(), r.w - 24, 30}, line, 15, ui.palette().muted);
         }
     }
 
-    void render_engine(Ui& ui) {
-        const float x0 = 268;
-        ui.fill(x0 - 6, 22, Ui::kWidth - x0, Ui::kHeight - 50, colors::kPanel);
-        char line[96];
-        int id = engine_ids_.empty() ? 0 : engine_ids_[engine_sel_];
-        std::snprintf(line, sizeof(line), "ENGINE %05d  %s", id, EngineSound::variant_dir(variant_).c_str());
-        ui.text(x0, 26, line, colors::kAccent);
-        std::snprintf(line, sizeof(line), "view: %s", EngineSound::view_name(engine_.view()));
-        ui.text(x0, 38, line, colors::kDim);
+    void render_engine(Ui& ui, UiRect pane) {
+        pedal_ = {};
+        if (engine_ids_.empty()) return menu_note(ui, pane, "No engines found");
+        const auto& p = ui.palette();
+        const float h = ui.touch() ? 46 : 38;
+        const auto variant = EngineSound::variant_dir(variant_);
+        tools_.draw(ui, {pane.x, pane.y, pane.w, h},
+                    {{Previous, "-"}, {Engine, engine_name(engine_ids_[engine_sel_])}, {Next, "+"},
+                     {Variant, variant, false, 87}, {View, EngineSound::view_name(engine_.view()), false, 90}});
         if (!engine_.loaded()) return;
-
-        // Tachometer: 240-degree arc from 0 to redline + 1000.
-        const float cx = x0 + 90, cy = 140, rad = 74;
+        const UiRect meter{pane.x + 6, pane.y + h, pane.w - 12, std::max(0.0f, pane.h - h - 66)};
+        const float cx = meter.x + meter.w * 0.23f, cy = meter.y + meter.h * 0.53f;
+        const float rad = std::min(meter.w * 0.215f, meter.h * 0.49f);
+        if (rad < 28) return;
         const float max_rpm = std::ceil((redline_ + 1000) / 1000) * 1000;
         SDL_Renderer* r = ui.renderer();
         auto angle = [&](float rpm) { return float(std::numbers::pi) * (1.25f - 1.5f * rpm / max_rpm); };
@@ -270,29 +309,33 @@ private:
             SDL_RenderLine(r, cx + d, cy + d, cx + (rad - 6) * std::cos(a) + d, cy - (rad - 6) * std::sin(a));
         ui.text(cx - 20, cy + 22, "x1000", colors::kDim);
 
-        // Throttle and bank levels.
-        const float bx = x0 + 196, bw = Ui::kWidth - bx - 12;
+        const float bx = meter.x + meter.w * 0.48f, bw = meter.right() - bx;
         const auto& st = engine_.state();
-        ui.text(bx, 64, "throttle ({Cross})", colors::kDim);
-        ui.bar(bx, 76, bw, 6, throttle_, colors::kAccent);
-        ui.text(bx, 90, "engine bank", colors::kDim);
-        ui.bar(bx, 102, bw, 6, st.level[0] / float(EngineSound::kMaxLevel), colors::kGood);
-        ui.text(bx, 116, "exhaust bank", colors::kDim);
-        ui.bar(bx, 128, bw, 6, st.level[1] / float(EngineSound::kMaxLevel), colors::kGood);
-        std::snprintf(line, sizeof(line), "%.0f rpm", rpm_);
-        ui.text(bx, 150, line, colors::kText);
-        std::snprintf(line, sizeof(line), "redline %.0f", redline_);
-        ui.text(bx, 164, line, colors::kDim);
+        const float top = meter.y + std::max(0.0f, (meter.h - 142) / 2);
+        pedal_ = {bx, top, bw, 46};
+        ui.fill(bx, top, bw, 46, p.panel);
+        ui.label(inset({bx, top, bw, 30}, 8), "Throttle", 16, p.ink);
+        ui.label(inset({bx, top, bw, 30}, 8), std::to_string(int(throttle_ * 100)) + "%", 15, p.bright, 1);
+        ui.bar(bx, top + 33, bw, 8, throttle_, p.edge);
+        for (int b = 0; b < 2; ++b) {
+            const float y = top + 48 + b * 30;
+            ui.label({bx, y, bw, 20}, b ? "Exhaust bank" : "Engine bank", 14, p.muted);
+            ui.bar(bx, y + 21, bw, 5, st.level[b] / float(EngineSound::kMaxLevel), colors::kGood);
+        }
+        char line[80];
+        std::snprintf(line, sizeof(line), "%.0f rpm   /   %.0f redline", rpm_, redline_);
+        ui.label({bx, top + 109, bw, 24}, line, 15, p.ink);
 
         // Layers of each bank with their crossfade gains.
         const sound::EngineBank* banks[2] = {engine_.engine_bank(), engine_.exhaust_bank()};
         const char* names[2] = {"engine/", "exhaust/"};
-        float y = 232;
+        float y = meter.bottom() + 4;
+        const float x0 = meter.x;
         for (int b = 0; b < 2; ++b, y += 26) {
             ui.text(x0, y, names[b], colors::kDim);
-            if (!banks[b]) continue;
+            if (!banks[b] || banks[b]->layers.empty()) continue;
             const auto& layers = banks[b]->layers;
-            float lw = (Ui::kWidth - x0 - 80) / float(layers.size());
+            float lw = (meter.w - 70) / float(layers.size());
             for (size_t i = 0; i < layers.size(); ++i) {
                 float lx = x0 + 70 + i * lw;
                 float g = 0;
@@ -311,7 +354,6 @@ private:
     std::string error_;
     std::vector<std::shared_ptr<sound::InstBank>> banks_;
     std::vector<Entry> entries_;
-    int sel_ = 0;
     std::vector<VoiceId> fx_voices_;
     std::string playing_;
 

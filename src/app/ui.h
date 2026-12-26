@@ -65,6 +65,29 @@ struct UiRect {
     bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 
+// Revisited pages use the full safe landscape area. The game's own picture,
+// driving controls and tools with fixed coordinates keep their own layout.
+enum class MenuTitle { GT3, GT4, TT };
+enum class MenuDevice { Auto, Touch, Keyboard, Controller };
+struct MenuPalette {
+    Color deep, dark, panel, ink, muted, bright, edge;
+    Color chrome, surface, select, select_end, primary;
+    Color paper, light, text, faint, key, danger, line;
+};
+const MenuPalette& menu_palette(MenuTitle title);
+
+// Last deliberate input. A contact keeps its original coordinate system
+// until release, even when the player switches to a pad mid-gesture.
+class MenuDevices {
+public:
+    void event(const SDL_Event& e);
+    MenuDevice current(bool phone, bool controller) const;
+private:
+    MenuDevice device_ = MenuDevice::Auto, pending_ = MenuDevice::Auto;
+    std::vector<SDL_FingerID> fingers_;
+    bool mouse_down_ = false;
+};
+
 class Ui {
 public:
     static constexpr int kWidth = 640; // logical resolution of the game and tool screens
@@ -78,7 +101,7 @@ public:
 
     // Blending is enabled so colours with alpha < 255 draw translucent
     // (e.g. panels over a 3D view).
-    explicit Ui(SDL_Renderer* r);
+    explicit Ui(SDL_Renderer* r, MenuTitle title = MenuTitle::GT3);
     SDL_Renderer* renderer() const { return r_; }
 
     // Layout of the frame being drawn. Tool screens get the fixed 640x360
@@ -89,7 +112,7 @@ public:
     // integer pixel scale chosen for a readable text size, and lay themselves
     // out with width()/height() and safe() (the part clear of display cutouts
     // and rounded corners).
-    void set_layout(float w, float h, UiRect safe, bool touch) { w_ = w, h_ = h, safe_ = safe, touch_ = touch; }
+    void set_layout(float w, float h, UiRect safe, bool touch) { w_ = w, h_ = h, safe_ = safe, touch_ = touch, menu_device_ = MenuDevice::Auto; }
     float width() const { return w_; }
     float height() const { return h_; }
     // The game's 4:3 picture (its menus, movies) in the middle of the layout, full height.
@@ -98,6 +121,21 @@ public:
     // Finger-sized targets (phones and tablets).
     bool touch() const { return touch_; }
 
+    MenuTitle title() const { return title_; }
+    const MenuPalette& palette() const { return menu_palette(title_); }
+    bool landscape() const { return menu_device_ != MenuDevice::Auto; }
+    MenuDevice menu_device() const { return menu_device_; }
+    // Window units are used for insets, physical pixels for render scaling.
+    void landscape_layout(int pw, int ph, int ww, int wh, SDL_FRect safe, MenuDevice device, float density);
+    float row_height() const { return touch_ ? 46.0f : 29.0f; }
+    float header_height() const { return touch_ ? 48.0f : 44.0f; }
+    float footer_height() const { return touch_ ? 0.0f : 28.0f; }
+
+    // Proportional label fitted within a hit area. Align 0 = left, 0.5 = center, 1 = right.
+    void label(UiRect box, std::string_view text, float em, Color c, float align = 0, FontFace face = FontFace::Body);
+    static float measure(std::string_view text, float em, FontFace face = FontFace::Body);
+    void gradient(UiRect box, Color a, Color b, bool vertical = false);
+    void selection(UiRect box, bool pressed = false);
     void clear();
     void text(float x, float y, std::string_view s, Color c = colors::kText);
     void text_right(float right, float y, std::string_view s, Color c = colors::kText);
@@ -168,6 +206,8 @@ private:
     std::unique_ptr<UiFontRenderer> font_;
     float w_ = kWidth, h_ = kHeight;
     UiRect safe_{0, 0, kWidth, kHeight};
+    MenuTitle title_;
+    MenuDevice menu_device_ = MenuDevice::Auto;
     bool touch_ = false;
     bool pointer_on_ = false;
     float pointer_x_ = 0, pointer_y_ = 0;
@@ -186,6 +226,7 @@ struct PointerEvent {
     enum class Kind : u8 { None, Down, Move, Up } kind = Kind::None;
     float x = 0, y = 0;
     u64 id = 0; // 0: mouse, else finger id + 1
+    bool canceled = false;
 };
 PointerEvent pointer_event(const SDL_Event& e);
 
@@ -197,6 +238,7 @@ public:
     enum class Result : u8 { None, Down, Tap, DragStart, Drag, Up };
     Result feed(const SDL_Event& e);
     bool active() const { return active_; }
+    bool canceled() const { return canceled_; }
     bool dragging() const { return dragging_; }
     float x() const { return x_; }
     float y() const { return y_; }
@@ -205,7 +247,7 @@ public:
     void cancel() { active_ = dragging_ = false; }
 
 private:
-    bool active_ = false, dragging_ = false;
+    bool active_ = false, dragging_ = false, canceled_ = false;
     u64 id_ = 0;
     float x_ = 0, y_ = 0, sx_ = 0, sy_ = 0;
 };
@@ -230,8 +272,8 @@ private:
 // pointer (which App::xr_pointer sends as mouse events). Fed from Screen::on_event (UI
 // coordinates) and read in update():
 //  - Hover: a mouse or VR pointer moved (no button held). Pages focus what it is over, so one
-//    click chooses. A finger has no hover: a tap on something not focused focuses it and the
-//    next tap chooses (as in the game's menus, MenuController::tap).
+//    click chooses. A finger has no hover. Revisited pages choose on the first tap.
+//  - Press (opt-in): contact began. Show feedback, but wait for Click to activate.
 //  - Click: a press and release that did not drag.
 //  - Drag / DragEnd: the press moved more than a few units (now, and where it started).
 //  - Wheel: mouse wheel steps (+ = up / away from the user) at the pointer.
@@ -239,13 +281,23 @@ private:
 class PointerInput {
 public:
     struct Action {
-        enum class Kind : u8 { Hover, Click, Drag, DragEnd, Wheel, Back } kind = Kind::Hover;
+        enum class Kind : u8 { Hover, Click, Drag, DragEnd, Wheel, Back, Press } kind = Kind::Hover;
         float x = 0, y = 0;   // where (Drag: the pointer now)
         float sx = 0, sy = 0; // Drag: where the press started
         float wheel = 0;      // Wheel: steps
         bool finger = false;  // a touch
+        bool canceled = false; // end without activating or coasting
+        u64 timestamp = 0;     // SDL event time (ns), zero for scripted input
     };
-    void event(const SDL_Event& e);
+    // Press notifications are opt-in for pages with pressed states and momentum.
+    void event(const SDL_Event& e, bool presses = false);
+    // A live list must keep the rows under a press through the frame that consumes its release.
+    bool contact_pending() const {
+        if (gesture_.active()) return true;
+        for (const auto& a : actions_)
+            if (a.kind == Action::Kind::Click) return true;
+        return false;
+    }
     std::vector<Action> take() { return std::exchange(actions_, {}); }
     void clear() {
         actions_.clear();
@@ -326,6 +378,7 @@ std::string elide_middle(std::string_view s, size_t max_chars);
 class MenuInput {
 public:
     void update(const PadState& pad, double dt);
+    double dt() const { return dt_; }
     bool pressed(PadButton b) const { return pressed_ & (1u << static_cast<unsigned>(b)); }
     bool held(PadButton b) const { return held_ & (1u << static_cast<unsigned>(b)); }
     // Up/Down/Left/Right with key-repeat, plus left stick as a d-pad.
@@ -335,6 +388,7 @@ public:
 
 private:
     u16 held_ = 0, pressed_ = 0;
+    double dt_ = 1.0 / 60;
     double repeat_timer_[4] = {};
     bool suppress_ = false;
     u16 suppressed_ = 0;

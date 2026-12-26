@@ -27,6 +27,7 @@
 #include "game/gt_save.h"
 #include "app/screen_gt3menu.h"
 #include "app/suspend_resume.h"
+#include "app/landscape.h"
 #include "game/replay_theater.h"
 #include "app/app.h"
 #include "app/presence.h"
@@ -129,40 +130,31 @@ public:
             if (t) SDL_DestroyTexture(t);
     }
 
-    // Mouse clicks and touch taps (SDL turns taps that miss the on-screen
-    // touch controls into left-button events). A press and release close
-    // together is a tap; update() hands it to the menu.
+    TouchLayout touch_layout() const override { return prompt_.is_open() ? TouchLayout::None : TouchLayout::Menu; }
+
     void on_event(App&, const SDL_Event& e) override {
         if (prompt_.is_open()) return prompt_.event(e);
-        // A pointer that hovers (a mouse or a VR controller, not a finger: SDL marks the mouse
-        // events it makes from touches) focuses what it is over; update() hands it to the menu.
-        if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which != SDL_TOUCH_MOUSEID && !e.motion.state)
-            hover_ = SDL_FPoint{e.motion.x, e.motion.y};
-        // A press that moves past the tap distance drags (ours: the music list scrolls with it).
-        if (e.type == SDL_EVENT_MOUSE_MOTION && press_ && (e.motion.state & SDL_BUTTON_LMASK)) {
-            const SDL_FPoint at{e.motion.x, e.motion.y};
-            const float dx = at.x - press_->x, dy = at.y - press_->y;
-            if (dragging_ || dx * dx + dy * dy > 12.0f * 12.0f) {
-                drags_.push_back({drag_from_.value_or(*press_), at});
-                drag_from_ = at;
-                dragging_ = true;
+        // Use real finger events once. A synthesized mouse release after
+        // interruption must not trigger the title shortcut or the game.
+        pointer_.event(e, true);
+        using K = MenuAction::Kind;
+        for (const auto& a : pointer_.take()) {
+            const SDL_FPoint at{a.x, a.y};
+            switch (a.kind) {
+            case K::Press: press_ = at; break;
+            case K::Hover: hover_ = at; break;
+            case K::Back: back_click_ = true; break;
+            case K::Wheel: wheels_.push_back({at, -a.wheel * 72.0f}); break;
+            case K::Click:
+                taps_.push_back({a.sx, a.sy});
+                press_.reset();
+                break;
+            case K::Drag:
+                drags_.push_back({press_.value_or(SDL_FPoint{a.sx, a.sy}), at});
+                press_ = at;
+                break;
+            case K::DragEnd: press_.reset(); break;
             }
-        }
-        // The wheel: three rows a notch.
-        if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y != 0)
-            wheels_.push_back({SDL_FPoint{e.wheel.mouse_x, e.wheel.mouse_y}, -e.wheel.y * 72.0f});
-        if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
-            press_ = SDL_FPoint{e.button.x, e.button.y};
-            drag_from_.reset();
-            dragging_ = false;
-        } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT && press_) {
-            float dx = e.button.x - press_->x, dy = e.button.y - press_->y;
-            if (!dragging_ && dx * dx + dy * dy <= 12.0f * 12.0f) taps_.push_back(*press_);
-            press_.reset();
-            dragging_ = false;
-        } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_RIGHT &&
-                   e.button.which != SDL_TOUCH_MOUSEID) {
-            back_click_ = true; // a right click goes back, as in our own screens
         }
     }
 
@@ -225,7 +217,7 @@ public:
             if (float mx, my; ui_to_menu(app.ui(), at, mx, my)) flow_->scroll(mx, my, dy);
         wheels_.clear();
         const bool title = on_title();
-        const UiRect gt3r_button = gt3r_menu_button(app);
+        const UiRect gt3r_button = gt3r_button_;
         for (SDL_FPoint p : taps_) {
             if (title && gt3r_button.contains(p.x, p.y)) {
                 taps_.clear();
@@ -294,7 +286,7 @@ public:
             const UiRect b = gt3r_button_ = gt3r_menu_button(app);
             auto draw = [&](float dx, float dy) {
                 const UiRect d{b.x + dx, b.y + dy, b.w, b.h};
-                ui.button(d, "GT3R menu", false, press_ && b.contains(press_->x, press_->y));
+                menu_button(ui, d, "GT3R menu", press_ && b.contains(press_->x, press_->y));
                 if (!ui.touch() && b.bottom() + 12 <= ui.height())
                     ui.text_center_in(d.x, d.w, d.bottom() + 4, "SELECT", colors::kDim);
             };
@@ -303,12 +295,14 @@ public:
                 if (b.x < 0) app.touch().draw_whole_window(ui, fn);
                 else fn(0, 0);
             };
+            ui.touch_first(b);
             draw_beside(draw);
             // A suspended race: a button on touch screens, else a line that names the pad's button. Both take a click.
             if (resume_hint_ && ui.touch()) {
-                const UiRect r = resume_button_ = {b.x, b.y - b.h - 6, b.w, b.h};
+                const UiRect r = resume_button_ = {b.x, std::max(4.0f, b.y - b.h - 4), b.w, b.h};
+                ui.touch_first(r);
                 draw_beside([&](float dx, float dy) {
-                    ui.button({r.x + dx, r.y + dy, r.w, r.h}, "Resume race", false, press_ && r.contains(press_->x, press_->y));
+                    menu_button(ui, {r.x + dx, r.y + dy, r.w, r.h}, "Resume race", press_ && r.contains(press_->x, press_->y));
                 });
             } else if (resume_hint_) {
                 const UiRect r = resume_button_ = {b.x < 0 ? 8 : b.x, std::max(8.0f, b.y - 16.0f), b.w, 12};
@@ -344,14 +338,15 @@ private:
     static UiRect gt3r_menu_button(App& app) {
         const Ui& ui = app.ui();
         const UiRect pic = ui.picture43();
-        constexpr float kMinBar = 60;
-        float x0 = 0, y0 = 0; // the bar's left edge: the window's when the game area has no bar
-        if (pic.x < kMinBar && SDL_RenderCoordinatesFromWindow(app.renderer(), 0, 0, &x0, &y0)) x0 = std::min(x0, 0.0f);
-        else x0 = 0;
-        const UiRect b = pic.x - x0 >= kMinBar ? UiRect{x0 + 6, ui.height() - 46, std::min(pic.x - x0 - 12, 90.0f), 22}
-                                               : UiRect{pic.x + 6, ui.height() - 28, 74, 22};
-        const TouchRect r = app.touch().clear_above({b.x, b.y, b.w, b.h});
-        return {r.x, r.y, r.w, r.h};
+        const SDL_FRect safe = app.safe_area_window();
+        float x0 = 0, y0 = 0;
+        if (!SDL_RenderCoordinatesFromWindow(app.renderer(), safe.x, safe.y, &x0, &y0)) x0 = y0 = 0;
+        const float bh = ui.touch() ? 44.0f : 32.0f;
+        const float by = ui.height() - bh - (ui.touch() ? 15 : 20);
+        const float width = std::min(99.0f, pic.x - x0 - 8);
+        const TouchRect r = app.touch().clear_above({width >= 74 ? x0 + 4 : std::max(x0, pic.x) + 6,
+                                                     by, width >= 74 ? width : 94, bh});
+        return {r.x, std::max(std::max(4.0f, y0), r.y), r.w, r.h};
     }
 
     bool on_title() const {
@@ -375,6 +370,8 @@ private:
             if (!suspend_ux::resumable(app, run)) continue;
             held_start_.reset();
             if (race) held_start_ = *race;
+            pointer_.clear();
+            press_.reset();
             prompt_.open(std::move(run), race ? "Start new race" : "Open GT Mode",
                          race ? "The new race uses the same car. Once it ends, the suspended race can no longer be resumed."
                               : "If you race, shop or change a car in GT Mode, the suspended race can no longer be resumed.");
@@ -852,8 +849,7 @@ private:
     bool back_click_ = false;         // a right click since the last update(): Cancel
     // Ours: a press dragged past the tap distance, its moves since the last update(), the
     // wheel's (where, layout units).
-    bool dragging_ = false;
-    std::optional<SDL_FPoint> drag_from_;
+    PointerInput pointer_;
     std::vector<std::pair<SDL_FPoint, SDL_FPoint>> drags_;
     std::vector<std::pair<SDL_FPoint, float>> wheels_;
     bool in_game_ = false;

@@ -11,11 +11,6 @@
 
 namespace gt3r::race_screen {
 
-namespace {
-// Select's list (render_pause): left of the middle by kMoreLeft, rows kMoreStep apart from kMoreTop.
-constexpr float kMoreLeft = 100, kMoreTop = 110, kMoreStep = 16;
-} // namespace
-
 bool RaceScreen::suspend_capture_eligible() const {
     if (!from_menu_ || stage_ != Stage::Drive || !paused_ || finished_ || exit_transition_ >= 0) return false;
     if (replaying_ || online_ || two_player_ || demo_ || attract_ || preview_ || race_preview_ || theater_ || analysis_ ||
@@ -155,8 +150,8 @@ void RaceScreen::suspend_race(App& app) {
     }
     if (!suspend_confirm_ && suspend_saves().manual_holds_other(run_id_)) {
         suspend_confirm_ = true; // (the list asks: pause_items)
-        suspend_from_window_ = !pause_more_, pause_more_ = true;
-        pause_sel_ = 0;
+        suspend_from_window_ = !pause_more_;
+        show_pause_more();
         return;
     }
     suspend_confirm_ = false;
@@ -176,6 +171,7 @@ void RaceScreen::suspend_race(App& app) {
 // The other suspended race stays: back to where SUSPEND was chosen.
 void RaceScreen::keep_suspended() {
     suspend_confirm_ = false, pause_sel_ = 0;
+    pause_rows_.reset();
     if (suspend_from_window_) pause_more_ = false;
 }
 
@@ -233,6 +229,10 @@ void RaceScreen::open_pause(App& app) {
     paused_ = true;
     pause_sel_ = 0;
     pause_more_ = suspend_confirm_ = false;
+    pause_confirm_ = {};
+    pause_options_ = pause_photo_ = pause_back_ = {};
+    song_panel_ = {};
+    menu_pointer_.clear();
     pause_song_hold_ = {}; // L1 / R1 repeat only after a press on this pause screen
     if (!pause_loaded_) pause_loaded_ = true, pause_menu_.load(*app.vfs(), app.renderer(), hud_.fonts(), lang_);
     // A run that set a record keeps RETRY greyed out until the next run (presentation §E3).
@@ -240,6 +240,14 @@ void RaceScreen::open_pause(App& app) {
     pause_menu_.set_suspend_offered(suspend_capture_eligible());
     pause_menu_.open(pause_kind());
     silence(app);
+}
+
+void RaceScreen::show_pause_more() {
+    pause_more_ = true;
+    pause_sel_ = 0;
+    pause_rows_.reset();
+    pause_confirm_ = {};
+    menu_pointer_.clear();
 }
 
 void RaceScreen::update_pause(App& app, double dt) {
@@ -274,7 +282,7 @@ void RaceScreen::update_pause(App& app, double dt) {
         // Select: our longer list (restart, replays, camera, gearbox, save); a theater replay
         // has its own shorter one (pause_items). Not in a demonstration nor the Analyzer.
         if (m.pressed(PadButton::Select) && pause_more_allowed()) {
-            pause_more_ = true, pause_sel_ = 0;
+            show_pause_more();
             return;
         }
         // R3 (ours): photo mode straight from GT3's window; Circle there comes back to it.
@@ -294,7 +302,10 @@ void RaceScreen::update_pause(App& app, double dt) {
     }
     std::vector<std::string> items = pause_items();
     int k = int(items.size());
-    pause_sel_ = (pause_sel_ + m.vertical() + k) % k;
+    if (int d = m.vertical()) {
+        pause_sel_ = (pause_sel_ + d + k) % k;
+        pause_rows_.focus(pause_sel_);
+    }
     if (suspend_confirm_ && (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle))) {
         keep_suspended();
         return;
@@ -380,23 +391,57 @@ void RaceScreen::pause_more_choose(App& app) {
     }
 }
 
-int RaceScreen::pause_more_row(const Ui& ui, float x, float y) const {
-    const float x0 = ui.width() / 2 - kMoreLeft;
-    if (x < x0 - 4 || x >= x0 + 204) return -1;
-    const int n = int(pause_items().size());
-    for (int i = 0; i < n; ++i)
-        if (y >= kMoreTop + float(i) * kMoreStep - 3 && y < kMoreTop + float(i) * kMoreStep + 11) return i;
-    return -1;
-}
-
-// A finger's tap, or a mouse's or the VR controller's hover and click: on GT3's menus (the pause
-// window, REPLAY OPTIONS, the quick menus) as their own pointer input; on our lists (Select's,
-// the option panels) a hover or a first tap moves the cursor and a tap on it chooses, as Cross;
-// a tap on the records closes them, as Cross.
+// Original menus take their own pointer input. Revisited tools own the
+// entire contact through release, including when it moves over the game.
 bool RaceScreen::menu_pointer(App& app) {
     using K = PointerInput::Action::Kind;
     const SDL_FRect f = menu_frame_;
-    for (const PointerInput::Action& a : menu_pointer_.take()) {
+    const auto actions = menu_pointer_.take();
+    if (paused_ && !replay_opts_open_ && !photo_) {
+        if (pause_confirm_.active()) {
+            if (pause_confirm_.update(app.menu(), actions)) pause_more_choose(app);
+            return true;
+        }
+        for (const auto& a : actions) {
+            if (a.kind == K::Back && pause_more_) {
+                if (suspend_confirm_) keep_suspended();
+                else pause_more_ = false;
+                return true;
+            }
+            if (a.kind != K::Click) continue;
+            if (pause_more_ && pause_back_.contains(a.x, a.y)) {
+                if (suspend_confirm_) keep_suspended();
+                else pause_more_ = false;
+                return true;
+            }
+            if (!pause_more_ && pause_more_allowed() && pause_options_.contains(a.x, a.y)) {
+                show_pause_more();
+                return true;
+            }
+            if (!pause_more_ && photo_allowed() && pause_photo_.contains(a.x, a.y)) {
+                open_photo(app);
+                return true;
+            }
+            const auto& song = song_panel_;
+            if (song.w > 0 && a.y >= song.y && a.y < song.y + song.h) {
+                if (a.x >= song.x && a.x < song.x + song.side) { skip_song(app, -1); return true; }
+                if (a.x < song.x + song.w && a.x >= song.x + song.w - song.side) { skip_song(app, 1); return true; }
+            }
+        }
+        if (pause_more_) {
+            const auto items = pause_items();
+            const int row = pause_rows_.update({}, actions, app.menu().dt(), int(items.size()));
+            if (row < 0) return false;
+            pause_sel_ = row;
+            const std::string& item = items[size_t(row)];
+            if (item == "Restart") pause_confirm_.ask("Restart race?", "Progress in the current run will be lost.", "Restart");
+            else if (!replaying_ && (item.starts_with("Exit to ") || item.starts_with("Retire")))
+                pause_confirm_.ask("Leave race?", item, online_ ? "Retire" : "Leave");
+            else pause_more_choose(app);
+            return true;
+        }
+    }
+    for (const PointerInput::Action& a : actions) {
         if ((a.kind != K::Hover && a.kind != K::Click) || f.w <= 0 || f.h <= 0) continue;
         const bool tap = a.kind == K::Click;
         const float mx = (a.x - f.x) * 640.0f / f.w, my = 448.0f - (a.y - f.y) * 448.0f / f.h; // menu units, y up
@@ -413,14 +458,6 @@ bool RaceScreen::menu_pointer(App& app) {
                 pause_result(app, r);
                 return true;
             }
-        } else if (paused_) {
-            const int i = pause_more_row(app.ui(), a.x, a.y);
-            if (i < 0) continue;
-            if (tap && i == pause_sel_) {
-                pause_more_choose(app);
-                return true;
-            }
-            pause_sel_ = i;
         } else if (quick_ && panel_ == Panel::None) {
             if (tap) quick_menu_.tap(mx, my);
             else quick_menu_.hover(mx, my);
@@ -476,33 +513,43 @@ void RaceScreen::render_pause(Ui& ui) {
             hud_.draw_pause(ui.renderer(), pause_menu_.cursor(), original_res_ ? &frame_rect_ : nullptr, original_res_);
             online_pause_note(ui);
         }
-        if (pause_more_allowed() || photo_allowed()) { // (ours) our list and photo mode: top right, clear of the window and the song
-            std::string hint = pause_more_allowed() ? "{Select} more options" : "";
-            if (photo_allowed()) hint += hint.empty() ? "{R3} photo mode" : "   {R3} photo mode";
-            const float w = std::ceil(Ui::text_width(hint)) + 16;
-            ui.fill(W - w - 8, 8, w, 18, Color{0, 0, 0, 150});
-            ui.text(W - w, 13, hint, colors::kText);
-        }
+        pause_options_ = pause_photo_ = {};
+        float right = ui.safe().right() - 5;
+        auto tool = [&](UiRect& r, std::string_view label, float width) {
+            right -= width;
+            r = {right, ui.safe().y + 3, width, ui.touch() ? 46.0f : 31.0f};
+            menu_button(ui, r, label);
+            ui.touch_first(r);
+            right -= 4;
+        };
+        if (pause_more_allowed()) tool(pause_options_, ui.touch() ? "More options" : "{Select} More options", ui.touch() ? 104 : 140);
+        if (photo_allowed()) tool(pause_photo_, ui.touch() ? "Photo" : "{R3} Photo", ui.touch() ? 74 : 92);
         draw_song(ui, true);
         return;
     }
-    ui.fill(0, 0, W, H, Color{0, 0, 0, 120});
-    std::vector<std::string> items = pause_items();
-    int n = int(items.size());
-    float x = W / 2 - kMoreLeft, y = kMoreTop;
-    ui.fill(x - 10, y - 24, 220, 24 + float(n) * kMoreStep + 10, Color{20, 22, 28, 230});
-    ui.text(x, y - 16,
-            suspend_confirm_ ? "ANOTHER RACE IS SUSPENDED"
-            : replaying_ ? (player_.done() ? "END OF REPLAY" : "REPLAY PAUSED") : online_ ? "MENU (RACE GOES ON)" : "PAUSED",
-            colors::kAccent);
-    for (int i = 0; i < n; ++i) {
-        if (i == pause_sel_) ui.fill(x - 4, y + float(i) * kMoreStep - 3, 208, 14, colors::kHighlight);
-        std::string s = items[size_t(i)];
-        if (s == "Camera") s += ": " + camera_.view_name();
-        if (s == "Gearbox") s += controls_.config().automatic ? ": AT" : ": MT";
-        ui.text(x, y + float(i) * kMoreStep, s, colors::kText);
-    }
-    draw_song(ui, true, y + float(n) * kMoreStep + 18); // (below the list, which grows past the song's own place)
+    const auto items = pause_items();
+    const auto& p = ui.palette();
+    const UiRect safe = ui.safe();
+    const float w = std::min(376.0f, safe.w - 12), x = safe.x + (safe.w - w) / 2;
+    const float header = ui.touch() ? 48 : 36, pitch = ui.touch() ? 46 : 26;
+    const float foot = app_ && app_->show_song() ? (ui.touch() ? 48 : 40) : 0;
+    const float h = std::min(safe.h - 10 - foot, header + float(items.size()) * pitch);
+    const float y = safe.y + (safe.h - h - foot) / 2;
+    ui.fill(0, 0, W, H, Color{0,0,0,136});
+    ui.gradient({x, y, w, header}, p.chrome, p.panel);
+    const char* title = suspend_confirm_ ? "Another race is suspended"
+                      : replaying_ ? (player_.done() ? "End of replay" : "Replay paused") : online_ ? "Race in progress" : "Paused";
+    ui.label({x + 12, y, w - 98, header}, title, 19, p.ink, 0, FontFace::Title);
+    pause_back_ = {x + w - 82, y, 78, header};
+    menu_button(ui, pause_back_, suspend_confirm_ ? "Cancel" : "Back");
+    pause_rows_.draw(ui, {x, y + header, w, h - header}, int(items.size()), [&](int i, UiRect r, bool selected, bool held) {
+        const auto& name = items[size_t(i)];
+        const std::string value = name == "Camera" ? camera_.view_name() :
+                                  name == "Gearbox" ? controls_.config().automatic ? "Automatic" : "Manual" : "";
+        menu_row(ui, r, name, value, selected, true, true, held);
+    }, true, pitch);
+    draw_song(ui, true, y + h + 4);
+    pause_confirm_.draw(ui);
 }
 
 namespace {
@@ -529,16 +576,21 @@ void RaceScreen::draw_song(Ui& ui, bool controls, float min_top, bool always) {
     const std::optional<RaceMusic::SongInfo> song = music_.now_playing(app_->audio());
     if (!song) return;
     const float W = ui.width(), H = ui.height();
-    const std::string prev = controls ? Ui::expand_prompts("{L1}") : "", next = controls ? Ui::expand_prompts("{R1}") : "";
+    const std::string prev = controls && !ui.touch() ? Ui::expand_prompts("{L1}") : "";
+    const std::string next = controls && !ui.touch() ? Ui::expand_prompts("{R1}") : "";
     // The hints' width beside the song: "<button>  |<<  Previous" each side.
     const float side = controls ? std::ceil(std::max(Ui::text_width(prev + "  Previous"), Ui::text_width("Next  " + next))) + 22 : 0;
     const float text_w = std::max(Ui::text_width(song->title), Ui::text_width(song->artist));
     const float pw = std::min(W - 24, std::max(controls ? 300.0f : 160.0f, std::ceil(text_w) + 2 * side + 32));
     // Under the pause window (GT3's sit around the middle), clear of the HUD's gauges; after a
     // skip while driving, at the top, under the rear-view mirror's place.
-    const float ph = song->artist.empty() ? 22.0f : 32.0f, px = std::floor((W - pw) / 2);
+    const float ph = controls && ui.touch() ? 44.0f : song->artist.empty() ? 22.0f : 32.0f, px = std::floor((W - pw) / 2);
     const float py = std::floor(std::min(std::max(controls ? H * 0.58f : H * 0.2f, min_top), H - ph - 4));
-    if (controls) song_panel_ = {px, py, pw, ph, side};
+    if (controls) {
+        song_panel_ = {px, py, pw, ph, side};
+        ui.touch_first({px, py, side, ph});
+        ui.touch_first({px + pw - side, py, side, ph});
+    }
     ui.fill_round(px, py, pw, ph, 6, Color{12, 14, 20, 215});
     ui.frame_round(px, py, pw, ph, 6, 1, Color{255, 255, 255, 40});
     const float mid = py + ph / 2, ty = std::floor(mid - Ui::kChar / 2.0f);
@@ -558,8 +610,8 @@ void RaceScreen::draw_song(Ui& ui, bool controls, float min_top, bool always) {
     if (song->artist.empty()) {
         ui.text_center_in(cx, cw, ty, Ui::elide(song->title, cw), colors::kText);
     } else {
-        ui.text_center_in(cx, cw, py + 5, Ui::elide(song->title, cw), colors::kText);
-        ui.text_center_in(cx, cw, py + 18, Ui::elide(song->artist, cw), colors::kDim);
+        ui.text_center_in(cx, cw, mid - 11, Ui::elide(song->title, cw), colors::kText);
+        ui.text_center_in(cx, cw, mid + 2, Ui::elide(song->artist, cw), colors::kDim);
     }
 }
 

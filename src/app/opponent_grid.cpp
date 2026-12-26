@@ -48,10 +48,15 @@ int valid(int stage, const std::vector<int>& choices) {
     return std::find(choices.begin(), choices.end(), stage) != choices.end() ? stage : -1;
 }
 
-int step_kind(int stage, int dir, const std::vector<int>& choices) {
+std::vector<int> kinds(const std::vector<int>& choices) {
     std::vector<int> firsts = {-1}; // each kind's first set, Default first
     for (int s : choices)
         if (kind(s) != kind(firsts.back())) firsts.push_back(s);
+    return firsts;
+}
+
+int step_kind(int stage, int dir, const std::vector<int>& choices) {
+    const auto firsts = kinds(choices);
     int at = 0;
     for (size_t i = 0; i < firsts.size(); ++i)
         if (kind(firsts[i]) == kind(valid(stage, choices))) at = int(i);
@@ -59,14 +64,35 @@ int step_kind(int stage, int dir, const std::vector<int>& choices) {
     return firsts[size_t((at + (dir < 0 ? -1 : 1) + n) % n)];
 }
 
+std::vector<int> sets(int stage, const std::vector<int>& choices) {
+    std::vector<int> out;
+    for (int s : choices)
+        if (kind(s) == kind(stage)) out.push_back(s);
+    return out;
+}
+
 int step_set(int stage, int dir, const std::vector<int>& choices) {
     stage = valid(stage, choices);
-    std::vector<int> sets;
-    for (int s : choices)
-        if (kind(s) == kind(stage)) sets.push_back(s);
-    if (!has_sets(kind(stage)) || sets.size() < 2) return stage;
-    const int n = int(sets.size()), at = int(std::find(sets.begin(), sets.end(), stage) - sets.begin());
-    return sets[size_t((at + (dir < 0 ? -1 : 1) + n) % n)];
+    const auto list = sets(stage, choices);
+    if (!has_sets(kind(stage)) || list.size() < 2) return stage;
+    const int n = int(list.size()), at = int(std::find(list.begin(), list.end(), stage) - list.begin());
+    return list[size_t((at + (dir < 0 ? -1 : 1) + n) % n)];
+}
+
+// The two selectors share one navigation row. A tap on the second opens its set list.
+MenuField::Place draw(Ui& ui, UiRect box, int index, bool focused, bool pressed, std::string_view label,
+                      std::optional<int> stage, bool enabled, bool dirt) {
+    const int k = kind(stage.value_or(-1));
+    MenuField field{MenuField::Style::Choice, label, dirt ? "Dirt" : stage ? kind_name(k) : "Mixed"};
+    field.enabled = enabled;
+    if (!enabled || !has_sets(k)) return field.draw(ui, box, focused, pressed, index);
+    const float w = std::min(150.0f, box.w * 0.48f);
+    const UiRect second{box.right() - w, box.y, w, box.h};
+    auto place = field.draw(ui, {box.x, box.y, box.w - w, box.h}, focused, pressed, index);
+    MenuField{MenuField::Style::Choice, {}, set_name(*stage)}.draw(ui, second, focused, pressed, index);
+    place.r = box;
+    place.more = second;
+    return place;
 }
 
 } // namespace tire_choice
@@ -192,13 +218,17 @@ int OpponentGrid::race_tires(int who) const {
     return tire_choice::valid(who == kPlayer ? player_tires_ : cars_[size_t(who)].tires, tire_choices(label_of(who)));
 }
 
+void OpponentGrid::set_car_tires(int who, int stage) {
+    if (!read_only_ && tire_stages_ && !dirt_ && who >= 0 && (who < shown() || who == kPlayer))
+        tires_of(who) = tire_choice::valid(stage, car_tire_choices(who));
+}
+
 void OpponentGrid::set_all_tires(int stage) {
     player_tires_ = tire_choice::valid(stage, tire_choices(label_of(kPlayer)));
     for (int k = 0; k < shown(); ++k) cars_[size_t(k)].tires = tire_choice::valid(stage, tire_choices(cars_[size_t(k)].label));
 }
 
-void OpponentGrid::step_all_tires(int h) {
-    if (!h || dirt_ || !tire_stages_) return;
+std::vector<int> OpponentGrid::all_tire_choices() const {
     std::vector<int> choices = tire_choices(label_of(kPlayer));
     for (int k = 0; k < shown(); ++k) {
         const auto car = tire_choices(label_of(k));
@@ -206,6 +236,12 @@ void OpponentGrid::step_all_tires(int h) {
     }
     std::sort(choices.begin(), choices.end());
     choices.erase(std::unique(choices.begin(), choices.end()), choices.end());
+    return choices;
+}
+
+void OpponentGrid::step_all_tires(int h) {
+    if (!h || dirt_ || !tire_stages_) return;
+    const auto choices = all_tire_choices();
     const int t = all_tires().value_or(-1);
     if (std::abs(h) > 1 && !tire_choice::has_sets(tire_choice::kind(t))) return;
     set_all_tires(std::abs(h) > 1 ? tire_choice::step_set(t, h, choices) : tire_choice::step_kind(t, h, choices));
@@ -261,6 +297,76 @@ int OpponentGrid::action(int row, int h, bool cross) {
     if (cross) return k;
     if (k != kPlayer) cars_[size_t(k)].skill = (cars_[size_t(k)].skill + step + skills()) % skills();
     return kNobody;
+}
+
+MenuField::Place OpponentGrid::draw_field(Ui& ui, int row, UiRect r, int index, bool focused, bool pressed) const {
+    const int n = shown();
+    const int k = who(row);
+    const bool player = k == kPlayer;
+    if (tire_row(row)) {
+        const auto stages = tire_stages_(label_of(k));
+        const bool dirt = dirt_ && std::find(stages.begin(), stages.end(), 12) != stages.end();
+        return tire_choice::draw(ui, r, index, focused, pressed, "Tires", race_tires(k),
+                                 !read_only_ && !car_tire_choices(k).empty(), dirt);
+    }
+    std::string label, value;
+    if (row == kCountRow) label = count_text_, value = n == 0 ? "None" : std::to_string(n);
+    else if (row == kPlaceRow) {
+        label = place_text_;
+        value = ordinal(player_place() + 1) + " of " + std::to_string(n + 1);
+        if (!players_text_.empty()) value = player_place() == 0 ? "On pole" : "Behind " + std::to_string(player_place());
+    } else if (row == kSkillRow) {
+        label = "Skill for all";
+        const int skill = cars_[0].skill;
+        value = std::all_of(cars_.begin(), cars_.begin() + n, [&](const Car& c) { return c.skill == skill; }) ? skill_text(skill) : "Mixed";
+    } else {
+        label = std::to_string((row - kLineup) / (tire_stages_ ? 2 : 1) + 1) + "   ";
+        if (player && !players_text_.empty()) label += players_text_;
+        else {
+            const int car = player ? player_car_ : cars_[size_t(k)].car;
+            if (player) label += "You   ";
+            if (car >= 0 && size_t(car) < list_->size()) label += (*list_)[size_t(car)].name;
+            else if (!player) label += cars_[size_t(k)].label;
+        }
+        if (!player) value = skill_text(cars_[size_t(k)].skill);
+    }
+    const bool editable = !read_only_ && !(player && !players_text_.empty());
+    MenuField field{player ? MenuField::Style::Action : MenuField::Style::Choice, label, value};
+    field.steps = !player;
+    field.enabled = editable;
+    return field.draw(ui, r, focused, pressed, index);
+}
+
+std::vector<std::string> OpponentGrid::options(int row, int& current, std::string& title) const {
+    std::vector<std::string> names;
+    if (read_only_ || row < 0 || row >= rows() || tire_row(row)) return names;
+    if (row == kCountRow) {
+        title = count_text_;
+        current = shown() - min_;
+        for (int i = min_; i <= limit_; ++i) names.push_back(i ? std::to_string(i) : "None");
+    } else if (row == kPlaceRow) {
+        title = place_text_;
+        current = player_place();
+        for (int i = 0; i <= shown(); ++i) names.push_back(ordinal(i + 1));
+    } else if (int k = who(row); row == kSkillRow || (k >= 0 && k != kPlayer)) {
+        title = row == kSkillRow ? "Skill for all" : "Driver skill";
+        current = cars_[size_t(row == kSkillRow ? 0 : k)].skill;
+        names = names_;
+    }
+    return names;
+}
+
+void OpponentGrid::choose(int row, int choice) {
+    if (read_only_ || row < 0 || row >= rows() || tire_row(row) || choice < 0) return;
+    if (row == kCountRow) count_ = std::clamp(min_ + choice, min_, limit_);
+    else if (row == kPlaceRow) place_ = std::min(choice, shown());
+    else if (choice < skills()) {
+        if (row == kSkillRow) {
+            for (auto& c : cars_) c.skill = choice;
+        } else if (const int k = who(row); k >= 0 && k != kPlayer) {
+            cars_[size_t(k)].skill = choice;
+        }
+    }
 }
 
 void OpponentGrid::render_tires(Ui& ui, int who, const UiRect& r, bool focused, const Hits& h) {

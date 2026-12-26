@@ -6,6 +6,7 @@
 // (formats/pcsx2_textures.h), docs/MODDING.md "Texture packs".
 
 #include "app/app.h"
+#include "app/landscape.h"
 #include "app/screen_registry.h"
 #include "base/config.h"
 #include "base/file.h"
@@ -167,7 +168,18 @@ std::string with_version(const std::string& name, const std::string& version) {
 
 class ModsScreen : public Screen {
 public:
-    bool clickable(float x, float y) const override { return target_at(x, y).kind != Target::None; }
+    bool landscape_ui() const override { return true; }
+    bool clickable(float x, float y) const override {
+        if (confirm_) return yes_.contains(x, y) || no_.contains(x, y);
+        if (texture_job_) return stop_.contains(x, y);
+        return !job_ && (tools_.active() || controls_.at(x, y) != nullptr || list_.at(x, y) >= 0);
+    }
+    void cancel_contact() override {
+        pointer_.clear();
+        list_.cancel();
+        details_.stop();
+        question_.stop();
+    }
 
     void on_event(App& app, const SDL_Event& e) override {
         if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && is_zip_name(e.drop.data)) {
@@ -176,39 +188,13 @@ public:
         }
         // Back from the Files app or a file manager: show what was copied in or deleted.
         if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) rescan_ = true;
-        if (e.type == SDL_EVENT_MOUSE_WHEEL && !confirm_ && !job_) {
-            scroll_ -= e.wheel.y * (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f) * lay_.row_h;
-            follow_sel_ = false;
-            return;
-        }
-        if (float x, y; xr_hover(e, x, y)) { // the VR pointer focuses what it is over (ui.h)
-            const Target t = target_at(x, y);
-            if (t.kind == Target::Row || t.kind == Target::Toggle) sel_ = t.index;
-            if (t.kind == Target::Yes || t.kind == Target::No) confirm_.focus_yes = t.kind == Target::Yes;
-        }
-        switch (gesture_.feed(e)) {
-        case Gesture::Result::Down:
-            press_ = target_at(gesture_.x(), gesture_.y());
-            press_scroll_ = scroll_;
-            break;
-        case Gesture::Result::DragStart:
-        case Gesture::Result::Drag:
-            if (!confirm_ && !job_ && lay_.list.contains(gesture_.start_x(), gesture_.start_y())) {
-                scroll_ = press_scroll_ - (gesture_.y() - gesture_.start_y());
-                follow_sel_ = false;
-            }
-            press_ = {};
-            break;
-        case Gesture::Result::Tap:
-            if (Target t = target_at(gesture_.x(), gesture_.y()); t.kind != Target::None && t == press_) activate(app, t);
-            press_ = {};
-            break;
-        case Gesture::Result::Up: press_ = {}; break;
-        default: break;
-        }
+        pointer_.event(e, true);
     }
 
-    void update(App& app, double) override {
+    void update(App& app, double dt) override {
+        const auto actions = pointer_.take();
+        const bool was_asking = bool(confirm_);
+        const bool busy = job_ || texture_job_;
         // Testing and screenshots: GT3R_MOD_ZIP=<archive> installs it as if picked;
         // GT3R_PCSX2_PACK=<folder> registers that PCSX2 pack as if picked; GT3R_SAVE_TEXTURES=1 saves
         // every texture as if confirmed.
@@ -225,113 +211,141 @@ public:
         poll_job(app);
         poll_texture_job(app);
         poll_pack_pick(app);
+        const MenuInput& m = app.menu();
         if (texture_job_) {
-            if (app.menu().pressed(PadButton::Triangle)) texture_job_->cancel();
+            if (m.pressed(PadButton::Triangle)) texture_job_->cancel();
+            for (const auto& a : actions)
+                if (a.kind == MenuAction::Kind::Back || (a.kind == MenuAction::Kind::Click && stop_.contains(a.x, a.y))) texture_job_->cancel();
             return;
         }
-        if (rescan_ && !job_) {
-            rescan_ = false;
-            rescan(app);
-        }
-        const MenuInput& m = app.menu();
         if (confirm_) {
-            if (m.horizontal()) confirm_.focus_yes = !confirm_.focus_yes;
+            if (!was_asking) {
+                question_ = {};
+                return; // the file picker response or previous press cannot confirm
+            }
+            question_.tick(dt);
+            if (m.vertical()) question_.jump(question_.offset() + float(m.vertical()) * 38);
+            if (m.horizontal()) confirm_.focus_yes = m.horizontal() > 0;
+            for (const auto& a : actions) {
+                if (question_.input(a)) continue;
+                if (a.kind == MenuAction::Kind::Back) return answer(app, false);
+                if (a.kind != MenuAction::Kind::Click && a.kind != MenuAction::Kind::Hover) continue;
+                if (yes_.contains(a.x, a.y)) confirm_.focus_yes = true;
+                else if (no_.contains(a.x, a.y)) confirm_.focus_yes = false;
+                else continue;
+                if (a.kind == MenuAction::Kind::Click) return answer(app, confirm_.focus_yes);
+            }
             if (m.pressed(PadButton::Cross)) answer(app, confirm_.focus_yes);
             else if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) answer(app, false);
             return;
         }
-        if (job_) return; // reading or unpacking: wait (leaving included)
-        const int n = int(app.vfs()->mods().size());
-        if (int v = m.vertical(); v && n) {
-            sel_ = std::clamp(sel_ + v, 0, n - 1);
-            follow_sel_ = true;
+        if (job_ || busy) return;
+        if (rescan_) {
+            rescan_ = false;
+            rescan(app);
         }
-        if (m.pressed(PadButton::Cross) && n) toggle(app, sel_);
-        if (m.pressed(PadButton::Square) && n) ask_remove(app, sel_);
-        if (m.pressed(PadButton::Start)) pick(app);
-        if (m.pressed(PadButton::Select) && can_open_folder()) open_folder(app);
-        if (m.pressed(PadButton::Circle) && can_install()) ask_save_textures(app);
-        if (m.pressed(PadButton::R1)) ask_add_pack(app);
-        if (m.pressed(PadButton::L1) && can_install()) app.push(make_new_livery_screen());
-        if (m.pressed(PadButton::Triangle)) app.pop();
+        if (tools_.active()) {
+            const int choice = tools_.update(m, actions, dt);
+            if (choice == 0) ask_add_pack(app);
+            else if (choice == 1) ask_save_textures(app);
+            else if (choice == 2) app.push(make_new_livery_screen());
+            return;
+        }
+        const int n = int(app.vfs()->mods().size());
+        const int before = list_.selected;
+        const int clicked = list_.update({}, actions, dt, n);
+        details_.tick(dt);
+        for (const auto& a : actions) {
+            if (details_.input(a)) continue;
+            if (a.kind == MenuAction::Kind::Back) return app.pop();
+            if (a.kind != MenuAction::Kind::Click) continue;
+            if (const auto* h = controls_.at(a.x, a.y)) {
+                switch (h->id) {
+                case Back: return app.pop();
+                case Install: return pick(app);
+                case Open: return open_folder(app);
+                case Tools: return tools_.open("Mod tools", {"Add PCSX2 texture pack", "Save textures", "New livery"});
+                case Remove: if (n) ask_remove(app, list_.selected); return;
+                case Toggle: if (n) toggle(app, list_.selected); return;
+                }
+            }
+        }
+        if (clicked >= 0) {
+            reading_ = false;
+            for (const auto& a : actions)
+                if (a.kind == MenuAction::Kind::Click && a.x >= toggle_x_ && list_.at(a.x, a.y) == clicked) return toggle(app, clicked);
+        }
+        if (m.horizontal()) reading_ = m.horizontal() > 0 && n > 0;
+        if (m.vertical() && n) {
+            if (reading_) details_.jump(details_.offset() + float(m.vertical()) * 38);
+            else list_.focus(std::clamp(list_.selected + m.vertical(), 0, n - 1));
+        }
+        if (list_.selected != before) details_.jump(0);
+        if (m.pressed(PadButton::Cross) && n) toggle(app, list_.selected);
+        else if (m.pressed(PadButton::Square) && n) ask_remove(app, list_.selected);
+        else if (m.pressed(PadButton::Start)) pick(app);
+        else if (m.pressed(PadButton::Select) && can_open_folder()) open_folder(app);
+        else if (m.pressed(PadButton::Circle) && can_install()) ask_save_textures(app);
+        else if (m.pressed(PadButton::R1)) ask_add_pack(app);
+        else if (m.pressed(PadButton::L1) && can_install()) app.push(make_new_livery_screen());
+        else if (m.pressed(PadButton::Triangle)) {
+            if (reading_) reading_ = false;
+            else app.pop();
+        }
     }
 
     void render(App& app, Ui& ui) override {
-        layout(ui);
-        const UiRect& S = ui.safe();
-        const bool touch = ui.touch();
-        app.vfs()->list_textures(); // (the ones that are off: their count on this page; listed once)
+        app.vfs()->list_textures(); // Include counts for disabled packs when the player opens Mods.
         const auto& mods = app.vfs()->mods();
-        sel_ = std::clamp(sel_, 0, std::max(0, int(mods.size()) - 1));
-
-        // Top bar: back, title, actions.
-        ui.fill(0, 0, ui.width(), lay_.bar_bottom, colors::kPanel);
-        ui.fill(0, lay_.bar_bottom, ui.width(), 1, colors::kOutline);
-        ui.button(lay_.back, "< Back", false, pressed(Target::Back));
-        ui.text(lay_.back.right() + 12, std::floor(lay_.back.y + (lay_.back.h - Ui::kChar) / 2), "MODS", colors::kAccent);
-        if (lay_.install.w > 0) ui.button(lay_.install, kInstallLabel, false, pressed(Target::Install), true);
-        if (lay_.open.w > 0) ui.button(lay_.open, kOpenLabel, false, pressed(Target::Open));
-        if (lay_.textures.w > 0) ui.button(lay_.textures, kTexturesLabel, false, pressed(Target::Textures));
-        if (lay_.convert.w > 0) ui.button(lay_.convert, kConvertLabel, false, pressed(Target::Convert));
-        if (lay_.livery.w > 0) ui.button(lay_.livery, kLiveryLabel, false, pressed(Target::Livery));
-
-        render_list(app, ui, mods);
-        if (!mods.empty()) render_details(app, ui, mods[size_t(sel_)]);
-
-        // Status: the last result, else where mods go.
-        const float sy = lay_.strip_y;
-        ui.fill(0, sy, ui.width(), ui.height() - sy, Color{22, 24, 31});
-        ui.fill(0, sy, ui.width(), 1, colors::kOutline);
-        std::string status = message_;
-        if (status.empty()) {
-#if defined(SDL_PLATFORM_ANDROID)
-            status = "Mods folder: in the Files app, under GT3 Revisited > mods (Open folder takes you there).";
-#elif defined(SDL_PLATFORM_IOS)
-            status = "Mods folder: in the Files app, On My iPhone > GT3 Revisited > mods (Open folder takes you there).";
-#else
-            if (can_open_folder()) status = "Mods folder: " + Ui::elide(app.mods_dir(), S.w - 16 - Ui::text_width("Mods folder: "));
-#endif
+        const auto safe = ui.safe();
+        controls_.clear();
+        UiRect back;
+        const float actions = (can_install() ? 178.0f : 0) + (can_open_folder() ? 108.0f : 0);
+        float x = safe.right() - actions;
+        menu_header(ui, "Mods", mods.empty() ? "" : std::to_string(mods.size()) + " installed", &back, "Back", x);
+        controls_.add(back, Back);
+        const auto button = [&](int id, std::string_view text, float w) {
+            const UiRect r{x, safe.y, w, ui.header_height()};
+            menu_button(ui, r, text, false, id == Install);
+            controls_.add(r, id);
+            x += w;
+        };
+        if (can_open_folder()) button(Open, "Open folder", 108);
+        if (can_install()) {
+            button(Tools, "Tools", 74);
+            button(Install, "Install ZIP", 104);
         }
-        std::vector<std::string> lines = Ui::wrap(status, S.w - 16);
-        if (lines.size() > 2) {
-            for (size_t k = 2; k < lines.size(); ++k) lines[1] += " " + lines[k];
-            lines.resize(2);
-            lines[1] = Ui::clip(lines[1], S.w - 16);
+        const UiRect body = menu_message(ui, menu_body(ui), message_, message_bad_);
+        if (mods.empty()) {
+            const float half = body.y + body.h / 2;
+            ui.label({body.x, half - 38, body.w, 34}, "No installed mods", 22, ui.palette().ink, .5f, FontFace::Title);
+            ui.label({body.x, half, body.w, 26}, can_install() ? "Install a ZIP file or copy a mod to the mods folder." :
+                     "Mod installation is unavailable in this build.", 16, ui.palette().muted, .5f);
+            ui.label({body.x, half + 27, body.w, 24}, app.mods_dir(), 15, ui.palette().muted, .5f);
+        } else {
+            const UiRect left{body.x, body.y, body.w * .39f, body.h};
+            toggle_x_ = left.right() - 63;
+            list_.draw(ui, left, int(mods.size()), [&](int i, UiRect r, bool selected, bool pressed) {
+                const auto& mod = mods[size_t(i)];
+                const bool on = selected && !reading_;
+                menu_row(ui, r, mod.name, mod.for_disc ? (mod.enabled ? "On" : "Off") : "Other disc", on, false, mod.for_disc, pressed);
+                if (selected && reading_) ui.fill(r.x, r.y, 4, r.h, ui.palette().edge);
+                if (mod.for_disc) ui.fill(toggle_x_, r.y + 6, 1, r.h - 12, Color{178,180,235,74});
+            }, false, ui.touch() ? 48.0f : 35.0f);
+            render_details(app, ui, mods[size_t(list_.selected)], {left.right(), body.y, body.right() - left.right(), body.h});
         }
-        const Color sc = message_.empty() ? colors::kDim : message_bad_ ? colors::kBad : colors::kGood;
-        for (size_t i = 0; i < lines.size(); ++i) ui.text(S.x + 8, sy + 5 + float(i) * 11, lines[i], sc);
-        if (!touch)
-            ui.footer(can_install() ? "{Cross}: on/off  {Square}: remove  {Start}: install .zip  {Select}: open folder  "
-                                            "{Circle}: save textures  {R1}: PCSX2 pack  {L1}: new livery  {Triangle}: back"
-                      : can_install()     ? "{Cross}: on/off   {Square}: remove   {Start}: install .zip   {Select}: open folder   "
-                                            "{Circle}: save textures   {L1}: new livery   {Triangle}: back"
-                                          : "{Cross}: on/off   {Square}: remove   {Triangle}: back");
-
-        if (job_) render_progress(ui);
-        if (texture_job_) render_texture_progress(ui);
-        if (confirm_) render_confirm(ui);
+        ui.footer(reading_ ? "{Up/Down} Scroll   {Left} Mods   {Cross} On/off   {Square} Remove   {Triangle} Back" :
+                  "{Cross} On/off   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
+        tools_.draw(ui);
+        if (job_ && !confirm_) render_progress(ui);
+        if (texture_job_) render_progress(ui);
+        if (confirm_) menu_dialog(ui, confirm_.title, confirm_.lines, "Cancel", confirm_.yes, confirm_.focus_yes, no_, yes_, &question_);
     }
 
     bool takes_dropped_file(const std::string& path) const override { return can_install() && is_zip_name(path); }
-    TouchLayout touch_layout() const override { return TouchLayout::None; } // buttons are tapped directly
-    bool adaptive_ui() const override { return true; }
 
 private:
-    static constexpr const char* kInstallLabel = "Install from .zip";
-    static constexpr const char* kOpenLabel = "Open folder";
-    static constexpr const char* kTexturesLabel = "Save textures";
-    static constexpr const char* kLiveryLabel = "New livery";
-    static constexpr const char* kConvertLabel = "PCSX2 pack";
-
-    struct Target {
-        enum Kind { None, Back, Install, Open, Textures, Convert, Livery, Remove, Row, Toggle, Yes, No, Stop } kind = None;
-        int index = 0;
-        bool operator==(const Target& o) const { return kind == o.kind && index == o.index; }
-    };
-    struct Layout {
-        UiRect back, install, open, textures, convert, livery, list, details, remove, yes, no, stop;
-        float bar_bottom = 20, strip_y = 318, row_h = 30;
-    };
+    enum Action { Back = 1, Install, Open, Tools, Toggle, Remove };
     struct Confirm {
         enum Kind { None, Remove, Replace, SaveTextures, Convert } kind = None;
         std::string title, yes;
@@ -342,29 +356,6 @@ private:
     };
 
     // --- actions ---
-
-    void activate(App& app, const Target& t) {
-        switch (t.kind) {
-        case Target::Back: app.pop(); break;
-        case Target::Install: pick(app); break;
-        case Target::Open: open_folder(app); break;
-        case Target::Textures: ask_save_textures(app); break;
-        case Target::Livery: app.push(make_new_livery_screen()); break;
-        case Target::Convert: ask_add_pack(app); break;
-        case Target::Remove: ask_remove(app, sel_); break;
-        case Target::Row: sel_ = t.index; break;
-        case Target::Toggle:
-            sel_ = t.index;
-            toggle(app, t.index);
-            break;
-        case Target::Yes: answer(app, true); break;
-        case Target::No: answer(app, false); break;
-        case Target::Stop:
-            if (texture_job_) texture_job_->cancel();
-            break;
-        case Target::None: break;
-        }
-    }
 
     void toggle(App& app, int i) {
         const ModInfo& mod = app.vfs()->mods()[size_t(i)];
@@ -385,7 +376,7 @@ private:
 
     void rescan(App& app) {
         const auto& mods = app.vfs()->mods();
-        const std::string keep = sel_ < int(mods.size()) ? mods[size_t(sel_)].id : std::string();
+        const std::string keep = list_.selected < int(mods.size()) ? mods[size_t(list_.selected)].id : std::string();
         app.rescan_mods();
         cars_loaded_ = false;
         select(app, keep);
@@ -394,8 +385,9 @@ private:
     void select(App& app, const std::string& id) {
         const auto& mods = app.vfs()->mods();
         for (size_t i = 0; i < mods.size(); ++i)
-            if (mods[i].id == id) sel_ = int(i), follow_sel_ = true;
-        sel_ = std::clamp(sel_, 0, std::max(0, int(mods.size()) - 1)); // it was removed
+            if (mods[i].id == id) list_.focus(int(i));
+        list_.focus(std::clamp(list_.selected, 0, std::max(0, int(mods.size()) - 1)));
+        details_.jump(0);
     }
 
     void say(std::string text, bool bad) {
@@ -481,12 +473,13 @@ private:
                 return;
             }
             confirm_ = Confirm{};
+            question_ = {};
             confirm_.kind = Confirm::Replace;
             confirm_.title = plan.mods.size() == 1 ? "Replace " + plan.mods[0].name + "?" : "Replace installed mods?";
             confirm_.lines = std::move(replaced);
-            confirm_.lines.push_back("Replacing deletes the installed copy, with any changes made to it.");
+            confirm_.lines.insert(confirm_.lines.begin(), "Replacing these mods deletes all local changes.");
             confirm_.yes = "Replace";
-            confirm_.focus_yes = true;
+            confirm_.focus_yes = false;
             return;
         }
         case InstallJob::Stage::Done: {
@@ -514,9 +507,10 @@ private:
     void ask_remove(App& app, int i) {
         const ModInfo& mod = app.vfs()->mods()[size_t(i)];
         confirm_ = Confirm{};
+        question_ = {};
         confirm_.kind = Confirm::Remove;
         confirm_.title = "Remove " + with_version(mod.name, mod.version) + "?";
-        confirm_.lines = {"Its folder mods/" + mod.id + " is deleted, with everything in it."};
+        confirm_.lines = {"This deletes mods/" + mod.id + " and all its files."};
         confirm_.yes = "Remove";
         confirm_.mod_id = mod.id;
         confirm_.focus_yes = false; // Cross on its own does not delete
@@ -525,6 +519,7 @@ private:
     void answer(App& app, bool yes) {
         Confirm c = std::move(confirm_);
         confirm_ = Confirm{};
+        question_ = {};
         if (c.kind == Confirm::SaveTextures) {
             if (yes) start_texture_job(app, dump_dir(app));
             return;
@@ -564,10 +559,10 @@ private:
     void ask_save_textures(App& app) {
         if (!can_install() || !app.vfs() || texture_job_ || job_) return;
         confirm_ = Confirm{};
+        question_ = {};
         confirm_.kind = Confirm::SaveTextures;
         confirm_.title = "Save every texture?";
-        confirm_.lines = {"The disc's textures are saved as PNG pictures, each once, named so that a texture pack "
-                          "can replace them: about 400 MB, a minute or two.",
+        confirm_.lines = {"Exports about 400 MB of PNG files with texture pack filenames.",
                           "Folder: " + dump_dir(app)};
         confirm_.yes = "Save";
         confirm_.focus_yes = true;
@@ -576,6 +571,7 @@ private:
     void ask_add_pack(App& app) {
         if (!can_install() || !app.vfs() || texture_job_ || job_ || pack_pick_) return;
         confirm_ = Confirm{};
+        question_ = {};
         confirm_.kind = Confirm::Convert;
         confirm_.title = "Add a PCSX2 texture pack?";
         confirm_.lines = {"Choose the pack folder. The game loads replacements from that folder.",
@@ -621,145 +617,49 @@ private:
         }
     }
 
-    void render_texture_progress(Ui& ui) {
-        ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 150});
-        const UiRect& S = ui.safe();
-        const float w = std::min(380.0f, S.w - 40), h = ui.touch() ? 86.0f : 72.0f; // (Stop's row under the bar)
-        const UiRect p{std::floor(S.x + (S.w - w) / 2), std::floor(S.y + (S.h - h) / 2), w, h};
-        ui.fill_round(p.x, p.y, p.w, p.h, 6, colors::kPanel);
-        ui.frame_round(p.x, p.y, p.w, p.h, 6, 1, colors::kOutline);
-        ui.text(p.x + 14, p.y + 12, "Saving the disc's textures...", colors::kText);
-        const float v = texture_job_->progress();
-        ui.bar(p.x + 14, p.y + 32, w - 70, 8, v, colors::kAccent);
-        ui.text_right(p.right() - 14, p.y + 31, std::to_string(int(v * 100)) + "%", colors::kDim);
-        // (Stop: tapped or clicked; {Triangle} on a pad or keyboard.)
-        const float bw = ui.touch() ? 80.0f : 64.0f, bh = ui.touch() ? 24.0f : 16.0f;
-        lay_.stop = {p.right() - 14 - bw, p.bottom() - bh - 8, bw, bh};
-        const float ty = lay_.stop.y + std::floor((bh - Ui::kChar) / 2);
-        if (texture_job_->cancelled()) {
-            ui.text(p.x + 14, ty, "Stopping...", colors::kDim);
-            lay_.stop = {};
-        } else {
-            if (!ui.touch()) ui.text(p.x + 14, ty, "{Triangle}: stop", colors::kDim);
-            ui.button(lay_.stop, "Stop", false, pressed(Target::Stop), false);
-        }
-    }
-
-    // --- drawing ---
-
-    bool pressed(Target::Kind k, int index = 0) const {
-        return gesture_.active() && press_.kind == k && press_.index == index;
-    }
-
-    void layout(const Ui& ui) {
-        const UiRect& S = ui.safe();
-        const bool touch = ui.touch();
-        Layout& l = lay_;
-        const float bar_h = touch ? 30.0f : 20.0f, pad = touch ? 20.0f : 16.0f;
-        l.bar_bottom = S.y + bar_h;
-        l.back = {S.x + 6, S.y + (touch ? 3 : 2), touch ? 72.0f : 64.0f, bar_h - (touch ? 6 : 4)};
-        const float ow = std::ceil(Ui::text_width(kOpenLabel)) + pad, iw = std::ceil(Ui::text_width(kInstallLabel)) + pad;
-        l.open = can_open_folder() ? UiRect{S.right() - 6 - ow, l.back.y, ow, l.back.h} : UiRect{S.right(), l.back.y, 0, 0};
-        l.install = can_install() ? UiRect{l.open.x - 6 - iw, l.back.y, iw, l.back.h} : UiRect{};
-        const float tw = std::ceil(Ui::text_width(kTexturesLabel)) + pad, cw = std::ceil(Ui::text_width(kConvertLabel)) + pad;
-        const float left = can_install() ? l.install.x : l.open.x;
-        l.convert = can_install() ? UiRect{left - 6 - cw, l.back.y, cw, l.back.h} : UiRect{left, l.back.y, 0, 0};
-        l.textures = can_install() ? UiRect{l.convert.x - (l.convert.w > 0 ? 6 : 0) - tw, l.back.y, tw, l.back.h} : UiRect{};
-        const float lw = std::ceil(Ui::text_width(kLiveryLabel)) + pad;
-        l.livery = can_install() ? UiRect{l.textures.x - 6 - lw, l.back.y, lw, l.back.h} : UiRect{};
-        const float strip_h = 26, footer_h = touch ? 0.0f : 16.0f;
-        l.strip_y = S.bottom() - footer_h - strip_h;
-        const float top = l.bar_bottom + 5, split = std::floor(S.x + S.w * 0.5f);
-        l.list = {S.x + 6, top, split - S.x - 9, l.strip_y - top - 5};
-        l.details = {split + 3, top, S.right() - 6 - split - 3, l.list.h};
-        l.row_h = touch ? 42.0f : 30.0f;
-    }
-
-    void render_list(App&, Ui& ui, const std::vector<ModInfo>& mods) {
-        rows_.assign(mods.size(), UiRect{});
-        toggles_.assign(mods.size(), UiRect{});
-        if (mods.empty()) { // no details beside it: the whole width
-            const UiRect L{lay_.list.x, lay_.list.y, lay_.details.right() - lay_.list.x, lay_.list.h};
-            ui.fill_round(L.x, L.y, L.w, L.h, 5, Color{20, 22, 29});
-            float y = std::floor(L.y + L.h / 2 - 30);
-            ui.text_center_in(L.x, L.w, y, "No mods installed yet.", colors::kText);
-            y += 18;
-            const std::string how = can_install() ? "Install one from a .zip file, or copy mod folders into the mods folder."
-                                                  : "The browser version cannot install mods yet.";
-            for (const std::string& line : Ui::wrap(how, L.w - 24)) {
-                ui.text_center_in(L.x, L.w, y, line, colors::kDim);
-                y += 11;
+    void detail_line(Ui& ui, float x, float& y, float w, const std::string& text, Color color, bool heading = false) {
+        const float pitch = heading ? 24.0f : 19.0f;
+        const float em = heading ? 17.0f : 15.0f;
+        for (const auto& line : Ui::wrap(text, w * Ui::kBodyEm / em)) {
+            if (y + pitch > details_.view().y && y < details_.view().bottom()) {
+                ui.label({x, y, w, pitch}, line, em, color, 0, heading ? FontFace::Title : FontFace::Body);
             }
-            ui.text_center_in(L.x, L.w, y + 6, "A mod is a folder with a mod.ini; see the modding guide.", colors::kDim);
-            return;
+            y += pitch;
         }
-        const UiRect& L = lay_.list;
-        const float rh = lay_.row_h, content = rh * float(mods.size());
-        if (follow_sel_) {
-            const float top = rh * float(sel_);
-            if (top < scroll_) scroll_ = top;
-            if (top + rh > scroll_ + L.h) scroll_ = top + rh - L.h;
-        }
-        scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, content - L.h));
-        SDL_Rect clip{int(L.x), int(L.y), int(std::ceil(L.w)), int(L.h)};
-        SDL_SetRenderClipRect(ui.renderer(), &clip);
-        const bool touch = ui.touch();
-        for (size_t i = 0; i < mods.size(); ++i) {
-            const ModInfo& mod = mods[i];
-            const UiRect r{L.x, L.y + rh * float(i) - scroll_, L.w - 6, rh - 4};
-            if (r.bottom() < L.y || r.y > L.bottom()) continue;
-            rows_[i] = r;
-            const bool s = int(i) == sel_;
-            ui.fill_round(r.x, r.y, r.w, r.h, touch ? 5.0f : 3.0f,
-                          pressed(Target::Row, int(i)) ? Color{62, 70, 100} : s ? colors::kHighlight : Color{24, 26, 34});
-            if (s) ui.fill_round(r.x, r.y + 3, 3, r.h - 6, 1.5f, colors::kAccent);
-            const float tx = r.x + 10, cy = r.y + r.h / 2;
-            toggles_[i] = {tx - 4, r.y, ui.toggle_width() + 8, r.h};
-            ui.toggle_pill(tx, cy, mod.active());
-            const float x = tx + ui.toggle_width() + 10;
-            std::string right;
-            if (!mod.cars.empty()) right = std::to_string(mod.cars.size()) + (mod.cars.size() == 1 ? " car" : " cars");
-            else if (!mod.wheels.empty())
-                right = std::to_string(mod.wheels.size()) + (mod.wheels.size() == 1 ? " wheel" : " wheels");
-            else if (mod.texture_count() != 0)
-                right = std::to_string(mod.texture_count()) + (mod.texture_count() == 1 ? " texture" : " textures");
-            else if (!mod.shaders.empty())
-                right = std::to_string(mod.shaders.size()) + (mod.shaders.size() == 1 ? " shader pass" : " shader passes");
-            const float rw = right.empty() ? 0 : Ui::text_width(right) + 10;
-            ui.text(x, std::floor(cy - 10), Ui::clip(with_version(mod.name, mod.version), r.right() - x - 8 - rw),
-                    s ? colors::kAccent : mod.active() ? colors::kText : colors::kDim);
-            if (!right.empty()) ui.text_right(r.right() - 8, std::floor(cy - 10), right, colors::kDim);
-            const std::string sub = !mod.for_disc              ? "Made for other discs: " + discs_text(mod)
-                                    : !mod.description.empty() ? mod.description
-                                    : !mod.author.empty()      ? "by " + mod.author
-                                                               : mod.id;
-            ui.text(x, std::floor(cy + 2), Ui::clip(sub, r.right() - x - 8), colors::kDim);
-        }
-        SDL_SetRenderClipRect(ui.renderer(), nullptr);
-        ui.scrollbar({L.x, L.y, L.w, L.h}, content, scroll_);
     }
 
-    void render_details(App& app, Ui& ui, const ModInfo& mod) {
-        const UiRect& D = lay_.details;
-        const bool touch = ui.touch();
-        ui.fill_round(D.x, D.y, D.w, D.h, 5, Color{20, 22, 29});
-        const float x = D.x + 10, w = D.w - 20;
-        const float bh = touch ? 32.0f : 20.0f;
-        lay_.remove = {x, D.bottom() - bh - 8, std::ceil(Ui::text_width("Remove")) + (touch ? 36.0f : 28.0f), bh};
-        const float bottom = lay_.remove.y - 6;
-        float y = D.y + 8;
-        auto line = [&](const std::string& s, Color c) {
-            if (y + Ui::kChar > bottom) return;
-            ui.text(x, y, Ui::clip(s, w), c);
-            y += 11;
+    void render_details(App& app, Ui& ui, const ModInfo& mod, UiRect box) {
+        const auto& p = ui.palette();
+        const float bh = ui.touch() ? 48.0f : 40.0f;
+        const float w = box.w - 28, x = box.x + 13;
+        const UiRect view{box.x, box.y, box.w, box.h - bh};
+        ui.fill(view.x, view.y, view.w, view.h, p.paper);
+        ui.fill(box.x, view.bottom(), box.w, bh, p.dark);
+        const UiRect toggle_button{box.x, view.bottom(), box.w * .5f, bh};
+        const UiRect remove{toggle_button.right(), view.bottom(), box.w * .5f, bh};
+        if (mod.for_disc) {
+            menu_button(ui, toggle_button, mod.enabled ? "Disable" : "Enable", reading_);
+            controls_.add(toggle_button, Toggle);
+        } else ui.label(inset(toggle_button, 8), "Other disc", 15, p.muted, .5f);
+        menu_button(ui, remove, "Remove");
+        controls_.add(remove, Remove);
+        if (mod.id != current_mod_) {
+            current_mod_ = mod.id;
+            details_.jump(0);
+        }
+        MenuClip clip(ui, view);
+        details_.layout(view, detail_height_, 24);
+        float y = view.y + 9 - details_.offset();
+        auto line = [&](const std::string& text, Color color, bool heading = false) {
+            detail_line(ui, x, y, w, text, color, heading);
         };
-        line(with_version(mod.name, mod.version), colors::kAccent);
-        if (!mod.author.empty()) line("by " + mod.author, colors::kDim);
-        y += 3;
-        std::vector<std::string> desc = Ui::wrap(mod.description, w);
-        if (desc.size() > 4) desc.resize(4), desc[3] = Ui::clip(desc[3] + "...", w);
-        for (const std::string& d : desc) line(d, colors::kText);
-        y += 3;
+        line(with_version(mod.name, mod.version), p.key, true);
+        if (!mod.author.empty()) line(mod.author, p.faint);
+        if (!mod.description.empty()) {
+            y += 6;
+            line(mod.description, p.text);
+        }
+        y += 7;
         std::string what;
         auto count = [&](size_t n, const char* one, const char* many) {
             if (n) what += (what.empty() ? "" : ", ") + std::to_string(n) + (n == 1 ? one : many);
@@ -774,47 +674,46 @@ private:
         count(mod.shaders.size(), " shader pass", " shader passes");
         line((what.empty() ? std::string("Nothing to load") : what) + "   priority " + std::to_string(mod.priority) +
                  (!mod.for_disc ? "" : mod.enabled ? "" : "   (off on this disc)"),
-             colors::kDim);
+             ui.palette().faint);
         line(mod.discs.empty() ? std::string("For every disc")
                                : "For " + discs_text(mod) + (mod.for_disc ? "" : " (not this disc)"),
-             mod.for_disc ? colors::kDim : colors::kBad);
-        line("Folder: mods/" + mod.id, colors::kDim);
+             mod.for_disc ? ui.palette().faint : ui.palette().danger);
+        line("Folder: mods/" + mod.id, ui.palette().faint);
         // Its shader passes that are not drawn, each with the first of the compiler's messages (all of them in the log).
         if (render::ModShaders* shaders = app.gpu() ? app.gpu()->mod_shaders() : nullptr; shaders && mod.active())
             for (const render::ModShaders::Error& e : shaders->errors()) {
                 if (std::find(mod.shaders.begin(), mod.shaders.end(), e.path) == mod.shaders.end()) continue;
                 const size_t slash = e.path.find_last_of("/\\");
                 const std::string file = slash == std::string::npos ? e.path : e.path.substr(slash + 1);
-                line(file + " is not drawn:", colors::kBad);
-                line(e.message.substr(0, e.message.find('\n')), colors::kBad);
+                line(file + " is not drawn:", ui.palette().danger);
+                line(e.message.substr(0, e.message.find('\n')), ui.palette().danger);
             }
         if (!mod.cars.empty()) {
             y += 5;
-            render_cars(app, ui, mod, x, w, y, bottom);
+            render_cars(app, ui, mod, x, w, y);
         }
         if (!mod.wheels.empty()) {
             y += 5;
-            render_wheels(app, ui, mod, x, w, y, bottom);
+            render_wheels(app, ui, mod, x, w, y);
         }
         if (!mod.events.empty()) {
             y += 5;
-            render_events(app, ui, mod, x, w, y, bottom);
+            render_events(app, ui, mod, x, w, y);
         }
-        ui.button(lay_.remove, "Remove", false, pressed(Target::Remove));
+        detail_height_ = y - view.y + details_.offset() + 10;
+        details_.layout(view, detail_height_, 24);
+        details_.draw(ui, true);
     }
 
     // The mod's GT Mode events (mods/<id>/events/*.ini): each with its races, or why it is not in the game, and under it what
     // of its file this game leaves out or changes.
-    void render_events(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y, float bottom) {
+    void render_events(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y) {
         if (!cars_loaded_) {
             cars_loaded_ = true;
             db_ok_ = db_.load(*app.vfs());
         }
-        if (y + Ui::kChar > bottom) return;
-        ui.text(x, y, mod.active() ? "Events" : "Events (the mod is off)", colors::kText);
-        y += 12;
+        detail_line(ui, x, y, w, mod.active() ? "Events" : "Events (the mod is off)", ui.palette().key, true);
         for (const std::string& file : mod.events) {
-            if (y + Ui::kChar > bottom) break;
             const std::string base = file.substr(file.find_last_of('/') + 1);
             std::string err;
             for (const std::string& e : db_.mod_car_errors())
@@ -823,30 +722,28 @@ private:
             for (const data::ModEvent& e : db_.mod_events())
                 if (e.def.file == file) ev = &e;
             std::string text = base;
-            Color c = colors::kDim;
+            Color c = ui.palette().faint;
             if (db_ok_ && ev) {
                 const size_t n = ev->races.size();
                 text = data::mod_event_title(ev->def, app.language()) + ": " + (ev->def.championship ? "championship, " : "") + std::to_string(n) + (n == 1 ? " race" : " races");
                 c = colors::kGood;
             } else if (db_ok_ && !err.empty()) {
-                text = base + ": " + err, c = colors::kBad;
+                text = base + ": " + err, c = ui.palette().danger;
             } else if (db_ok_ && mod.active()) {
                 text = base + ": replaced by another mod";
             }
-            ui.text(x + 8, y, Ui::clip(text, w - 8), c);
-            y += 11;
+            detail_line(ui, x + 8, y, w - 8, text, c);
             if (db_ok_)
                 for (const std::string& wn : db_.mod_car_warnings()) {
-                    if (wn.rfind(file + ": ", 0) != 0 || y + Ui::kChar > bottom) continue;
-                    ui.text(x + 16, y, Ui::clip(wn.substr(file.size() + 2), w - 16), colors::kAccent);
-                    y += 11;
+                    if (wn.rfind(file + ": ", 0) != 0) continue;
+                    detail_line(ui, x + 16, y, w - 16, wn.substr(file.size() + 2), ui.palette().key);
                 }
         }
     }
 
     // The mod's cars (mods/<id>/cars/*.ini): what loaded, and why the others did not. The
     // database is reloaded whenever the mod set changes.
-    void render_cars(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y, float bottom) {
+    void render_cars(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y) {
         if (!cars_loaded_) {
             cars_loaded_ = true;
             db_ok_ = db_.load(*app.vfs());
@@ -858,11 +755,8 @@ private:
                         LOG_INFO("mods: menu/gt_mode.mbl: %s", e.what());
                     }
         }
-        if (y + Ui::kChar > bottom) return;
-        ui.text(x, y, mod.active() ? "Cars" : "Cars (the mod is off)", colors::kText);
-        y += 12;
+        detail_line(ui, x, y, w, mod.active() ? "Cars" : "Cars (the mod is off)", ui.palette().key, true);
         for (const std::string& file : mod.cars) {
-            if (y + Ui::kChar > bottom) break;
             const std::string base = file.substr(file.find_last_of('/') + 1);
             std::string err;
             for (const std::string& e : db_.mod_car_errors())
@@ -871,7 +765,7 @@ private:
             for (const data::ModCar& c : db_.mod_cars())
                 if (c.file == file) car = &c;
             std::string text = base;
-            Color c = colors::kDim;
+            Color c = ui.palette().faint;
             if (db_ok_ && car) {
                 const data::Car* dc = db_.car(car->label);
                 auto sm = dc ? db_.summarize(*dc) : data::CarDatabase::Summary{};
@@ -884,22 +778,19 @@ private:
                               car->donor.c_str());
                 text = buf, c = colors::kGood;
             } else if (db_ok_ && !err.empty()) {
-                text = base + ": " + err, c = colors::kBad;
+                text = base + ": " + err, c = ui.palette().danger;
             } else if (db_ok_ && mod.active()) {
                 text = base + ": replaced by another mod";
             }
-            ui.text(x + 8, y, Ui::clip(text, w - 8), c);
-            y += 11;
+            detail_line(ui, x + 8, y, w - 8, text, c);
             if (db_ok_ && car) { // (body textures it draws white; where it is sold)
                 for (const std::string& wn : db_.mod_car_warnings()) {
-                    if (wn.rfind(file + ": ", 0) != 0 || y + Ui::kChar > bottom) continue;
-                    ui.text(x + 16, y, Ui::clip(wn.substr(file.size() + 2), w - 16), colors::kAccent);
-                    y += 11;
+                    if (wn.rfind(file + ": ", 0) != 0) continue;
+                    detail_line(ui, x + 16, y, w - 16, wn.substr(file.size() + 2), ui.palette().key);
                 }
                 for (const auto& [label, wn] : dealer_warnings_) {
-                    if (label != car->label || y + Ui::kChar > bottom) continue;
-                    ui.text(x + 16, y, Ui::clip(wn, w - 16), colors::kAccent);
-                    y += 11;
+                    if (label != car->label) continue;
+                    detail_line(ui, x + 16, y, w - 16, wn, ui.palette().key);
                 }
             }
         }
@@ -907,104 +798,60 @@ private:
 
     // The mod's wheels (mods/<id>/wheels/*.ini, vfs/mod_wheels.h): where each one is sold, or why it
     // does not load.
-    void render_wheels(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y, float bottom) {
-        if (y + Ui::kChar > bottom) return;
-        ui.text(x, y, mod.active() ? "Wheels" : "Wheels (the mod is off)", colors::kText);
-        y += 12;
+    void render_wheels(App& app, Ui& ui, const ModInfo& mod, float x, float w, float& y) {
+        detail_line(ui, x, y, w, mod.active() ? "Wheels" : "Wheels (the mod is off)", ui.palette().key, true);
         for (const std::string& file : mod.wheels) {
-            if (y + Ui::kChar > bottom) break;
             const std::string base = file.substr(file.find_last_of('/') + 1);
             const ModWheelDef* d = nullptr;
             for (const ModWheelDef& m : app.vfs()->mod_wheels())
                 if (m.file == file) d = &m;
             std::string text = base;
-            Color c = colors::kDim;
-            if (d && !d->error.empty()) text = base + ": " + d->error, c = colors::kBad;
+            Color c = ui.palette().faint;
+            if (d && !d->error.empty()) text = base + ": " + d->error, c = ui.palette().danger;
             else if (d) {
                 text = d->label + (d->for_sale ? ", at the wheel shop: " + d->brand : ", for mod cars only");
                 c = colors::kGood;
             }
-            ui.text(x + 8, y, Ui::clip(text, w - 8), c);
-            y += 11;
+            detail_line(ui, x + 8, y, w - 8, text, c);
         }
     }
 
     void render_progress(Ui& ui) {
-        ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 150});
-        const UiRect& S = ui.safe();
-        const float w = std::min(380.0f, S.w - 40), h = 62;
-        const UiRect p{std::floor(S.x + (S.w - w) / 2), std::floor(S.y + (S.h - h) / 2), w, h};
-        ui.fill_round(p.x, p.y, p.w, p.h, 6, colors::kPanel);
-        ui.frame_round(p.x, p.y, p.w, p.h, 6, 1, colors::kOutline);
-        const bool reading = job_->stage() == InstallJob::Stage::Reading || job_->stage() == InstallJob::Stage::Planned;
-        ui.text(p.x + 14, p.y + 12, Ui::clip((reading ? "Reading " : "Installing ") + job_name_ + "...", w - 28), colors::kText);
-        if (!reading) {
-            const float v = job_->progress();
-            ui.bar(p.x + 14, p.y + 32, w - 70, 8, v, colors::kAccent);
-            ui.text_right(p.right() - 14, p.y + 31, std::to_string(int(v * 100)) + "%", colors::kDim);
+        const bool reading = job_ && (job_->stage() == InstallJob::Stage::Reading || job_->stage() == InstallJob::Stage::Planned);
+        const UiRect s = ui.safe();
+        const float w = std::min(465.0f, s.w - 24), h = texture_job_ ? 132.0f : 84.0f;
+        const UiRect box{s.x + (s.w - w) / 2, s.y + (s.h - h) / 2, w, h};
+        const auto& p = ui.palette();
+        ui.fill(0, 0, ui.width(), ui.height(), Color{0,0,0,170});
+        ui.fill(box.x, box.y, box.w, box.h, p.panel);
+        const std::string title = texture_job_ ? "Saving textures" : (reading ? "Reading " : "Installing ") + job_name_;
+        ui.label({box.x + 14, box.y + 5, w - 28, 36}, title, 19, p.ink, 0, FontFace::Title);
+        if (reading) {
+            ui.label({box.x + 14, box.y + 42, w - 28, 28}, "Checking archive", 16, p.muted);
         } else {
-            ui.text(p.x + 14, p.y + 32, "Looking for mods in the archive", colors::kDim);
+            const float progress = texture_job_ ? texture_job_->progress() : job_->progress();
+            ui.bar(box.x + 14, box.y + 51, w - 86, 8, progress, p.edge);
+            ui.label({box.right() - 70, box.y + 42, 56, 26}, std::to_string(int(progress * 100)) + "%", 16, p.ink, 1);
         }
-    }
-
-    void render_confirm(Ui& ui) {
-        ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 150});
-        const UiRect& S = ui.safe();
-        const bool touch = ui.touch();
-        const float w = std::min(420.0f, S.w - 40), tw = w - 28;
-        std::vector<std::string> lines;
-        for (const std::string& l : confirm_.lines)
-            for (std::string& wl : Ui::wrap(l, tw)) lines.push_back(std::move(wl));
-        const float bh = touch ? 32.0f : 22.0f;
-        const float h = 14 + 16 + 11 * float(lines.size()) + 12 + bh + 14;
-        const UiRect p{std::floor(S.x + (S.w - w) / 2), std::floor(S.y + (S.h - h) / 2), w, h};
-        ui.fill_round(p.x, p.y, p.w, p.h, 6, colors::kPanel);
-        ui.frame_round(p.x, p.y, p.w, p.h, 6, 1, colors::kOutline);
-        float y = p.y + 14;
-        ui.text(p.x + 14, y, Ui::clip(confirm_.title, tw), colors::kAccent);
-        y += 16;
-        for (const std::string& l : lines) {
-            ui.text(p.x + 14, y, l, colors::kText);
-            y += 11;
-        }
-        const float bw = std::min(120.0f, (tw - 10) / 2);
-        lay_.no = {p.right() - 14 - bw, p.bottom() - 14 - bh, bw, bh};
-        lay_.yes = {lay_.no.x - 10 - bw, lay_.no.y, bw, bh};
-        const bool danger = confirm_.kind == Confirm::Remove;
-        ui.button(lay_.yes, confirm_.yes, confirm_.focus_yes, pressed(Target::Yes), !danger);
-        ui.button(lay_.no, "Cancel", !confirm_.focus_yes, pressed(Target::No));
-    }
-
-    Target target_at(float x, float y) const {
-        if (confirm_) {
-            if (lay_.yes.contains(x, y)) return {Target::Yes};
-            if (lay_.no.contains(x, y)) return {Target::No};
-            return {};
-        }
-        if (texture_job_) return lay_.stop.w > 0 && lay_.stop.contains(x, y) ? Target{Target::Stop} : Target{};
-        if (job_) return {};
-        if (lay_.back.contains(x, y)) return {Target::Back};
-        if (lay_.install.w > 0 && lay_.install.contains(x, y)) return {Target::Install};
-        if (lay_.open.w > 0 && lay_.open.contains(x, y)) return {Target::Open};
-        if (lay_.textures.w > 0 && lay_.textures.contains(x, y)) return {Target::Textures};
-        if (lay_.livery.w > 0 && lay_.livery.contains(x, y)) return {Target::Livery};
-        if (lay_.convert.w > 0 && lay_.convert.contains(x, y)) return {Target::Convert};
-        if (!rows_.empty() && lay_.remove.contains(x, y)) return {Target::Remove};
-        if (lay_.list.contains(x, y))
-            for (size_t i = 0; i < rows_.size(); ++i) {
-                if (rows_[i].w <= 0 || !rows_[i].contains(x, y)) continue;
-                return {toggles_[i].contains(x, y) ? Target::Toggle : Target::Row, int(i)};
+        stop_ = {};
+        if (texture_job_) {
+            if (texture_job_->cancelled()) ui.label({box.x + 14, box.y + 77, w - 28, 44}, "Stopping...", 16, p.muted);
+            else {
+                stop_ = {box.right() - 132, box.bottom() - 53, 124, 48};
+                menu_button(ui, stop_, "Stop", true);
             }
-        return {};
+        }
     }
 
-    Layout lay_;
-    std::vector<UiRect> rows_, toggles_; // last frame's, for taps
-    Gesture gesture_;
-    Target press_;
-    float scroll_ = 0, press_scroll_ = 0;
-    bool follow_sel_ = true;
-    int sel_ = 0;
+    MenuList list_;
+    MenuScroll details_, question_;
+    PointerInput pointer_;
+    HitList controls_;
+    MenuChoices tools_;
+    UiRect stop_{}, no_{}, yes_{};
+    bool reading_ = false;
+    std::string current_mod_;
+    float toggle_x_ = 0, detail_height_ = 0;
     bool rescan_ = false;
     bool env_done_ = false;
 

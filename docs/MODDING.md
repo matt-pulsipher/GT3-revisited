@@ -164,7 +164,7 @@ higher `priority` wins.
   file (`cars/day/am0006/`, `menu/US/gt_mode3.pmb/`...). It takes a minute or two and about
   400 MB. `textures.txt` there lists every key with each file and texture that uses it, so a
   texture shared by several files (saved under the first) can be found from the others.
-- The **Asset browser** (Developer options) shows each texture's key, whether it animates, and
+- The **Asset browser** (Developer tools) shows each texture's key, whether it animates, and
   the mod replacing it; **Square** saves the open file's textures into the same folder.
 - `gt3tool tex-dump <iso> <outdir> [prefix]` saves them from the command line;
   `gt3tool tex-keys <iso> <vol-path>` lists a file's keys (`anim` after the animated ones).
@@ -354,7 +354,7 @@ different surface from some of the colour samples.
 
 ## Exporting models
 
-The **Car viewer** and **Course viewer** (Developer options) save the model shown as binary
+The **Car viewer** and **Course viewer** (Developer tools) save the model shown as binary
 glTF with **R2** (C on the keyboard): `exports/cars/<model>.glb` or
 `exports/courses/<course>.glb` in the user data folder, at the level of detail shown (all
 levels: one node per level). Blender (File > Import > glTF 2.0) and most 3D programs open it.
@@ -464,8 +464,8 @@ new names), the course's lower-detail texture sets, and the color animations' pa
 
 A car from one of your discs can be exported whole, as a mod your other discs load: a Gran
 Turismo Concept car in Gran Turismo 3, or a car one GT3 release has and another lacks. On the
-**Car database** screen, **Export car** above the car's tabs (**Start**) exports the chosen car,
-and **Export all** above the list (**R2**) every car on the disc. From the command line:
+**Car database** screen, open **Export**. Choose **Export car** (Start) for the selected car,
+or **Export all disc cars** (R2) for every disc car, even with a search active. From the command line:
 
 ```bash
 gt3tool car-export concept.iso r35_gtr_tmv_01 mods/
@@ -1202,7 +1202,7 @@ range...).
 ### Selling a car's stock wheels
 
 Every car comes on rims of its own, which the wheel shop does not sell. On
-the **Car database** screen, **Export wheels to shop** above the car's tabs
+the **Car database** screen, **Export** → **Export wheels to shop**
 (**Select**) puts the chosen car's stock wheels into the wheel shop of that
 disc; the button then reads **Remove wheels from shop**. The car's
 specifications show whether its stock wheels are at the shop. Cars without
@@ -1734,7 +1734,7 @@ finish = 4              ; optional: the car's paint (0 = its first) whose finish
 ```
 
 - **model** is the car's model, the name of its body file `cars/day/<model>`.
-  The **Car viewer** (Developer options) lists every model with the name of a
+  The **Car viewer** (Developer tools) lists every model with the name of a
   car on it (`ni0137  SKYLINE GT-R Vspec`). Several cars share a body (a car
   and its race versions); they all get the colour.
 - For a car added by a mod, **model** is `mod:` and the car's label
