@@ -159,7 +159,12 @@ jobs:
                   "description": excerpt(body),
                   "color": color,
               }
-              return {"embeds": [embed], "allowed_mentions": {"parse": []}}, None
+              message = {"embeds": [embed], "allowed_mentions": {"parse": []}}
+              if event_name == "release":
+                  # Keep mentions out of discussions and keep user-supplied text in the embed.
+                  message["content"] = f"@everyone A new version of {project} is available!"
+                  message["allowed_mentions"] = {"parse": ["everyone"]}
+              return message, None
 
 
           def retry_after(error):
