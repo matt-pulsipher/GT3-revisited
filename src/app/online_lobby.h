@@ -11,7 +11,9 @@
 // clickable and on_event. Pages of the side are page numbers from kFirstSidePage; while one is open the lobby hands it
 // the frame (side_page_update / side_page_render).
 
+#include "app/course_pages.h"
 #include "app/menu_widgets.h"
+#include "app/menu_table.h"
 #include "app/text_keyboard.h"
 #include "app/ui.h"
 #include "game/car_extra.h"
@@ -20,6 +22,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -45,9 +48,10 @@ struct LobbyRow {
 // A row of built-in values (the rest as a LobbyRow's).
 LobbyRow lobby_row_of(int id, std::string label, std::string value, bool enabled, bool arrows, std::string hint = {});
 
-struct LobbyCourse {
-    std::string label, name;
-};
+struct PaintInfo;
+LobbyRow lobby_paint_row(int id, std::span<const PaintInfo> paints, int paint, bool garage, bool ready);
+
+using LobbyCourse = PickerCourse;
 
 // A player's car as the grid shows it.
 struct RosterCar {
@@ -62,17 +66,6 @@ struct RosterExtra {
     std::optional<u32> rgb;
     bool blocked = false;
 };
-
-// The online pages' colors: a highlight's fill and its edge.
-struct MenuTint {
-    Color fill, edge;
-};
-namespace lobby_tint {
-inline constexpr MenuTint kBlue{{24, 65, 119}, {94, 163, 242}};
-inline constexpr MenuTint kRed{{105, 34, 46}, {241, 112, 125}};
-inline constexpr MenuTint kGreen{{23, 76, 57}, {101, 211, 151}};
-inline constexpr MenuTint kMuted{{32, 43, 61}, {94, 117, 150}};
-} // namespace lobby_tint
 
 // A session the app was started to open (`--host`, `--join <code>`; a Join from Discord): the next lobby to reach its start page opens it,
 // once, as if the player had chosen Create session (Host (IP) when no relay server is set) or Join with a code.
@@ -90,21 +83,9 @@ bool read_launch_session(const std::vector<std::string>& args, size_t& i, Launch
 void request_launch_session(LaunchSession s);
 bool launch_session_requested();
 
-// How OnlineLobby::draw_row draws a row: its highlight's tint, as a button of a tint, "-" "+" for its arrows.
-struct LobbyRowLook {
-    const MenuTint* tint = &lobby_tint::kRed;
-    const MenuTint* button = nullptr;
-    bool stepper = false;
-};
-
 class OnlineLobby {
 public:
-    static constexpr MenuTint kBlue = lobby_tint::kBlue, kRed = lobby_tint::kRed, kGreen = lobby_tint::kGreen,
-                              kMuted = lobby_tint::kMuted;
-    static constexpr Color kLobbyPanel{17, 27, 43}, kLobbyStripe{22, 34, 53}, kLobbyBorder{55, 81, 117};
-
-    // Pointer areas (arg: the row; footer: the action).
-    enum Hit { kHitRow, kHitLeft, kHitRight, kHitFooter, kHitCode, kHitPromptYes, kHitPromptNo };
+    enum Hit { kHitRow, kHitBack, kHitCode, kHitLink, kHitSection, kHitPromptYes, kHitPromptNo };
     // Pages: the start page, the lobby, then the side's own.
     static constexpr int kPageStart = 0, kPageLobby = 1, kFirstSidePage = 2;
 
@@ -149,6 +130,9 @@ protected:
     virtual std::string default_server() const { return ""; } // none until the player chooses one
     // Offered in the relay server's text when none is set (used only once the player confirms it).
     virtual std::string suggested_server() const { return ""; }
+    // Some games also offer a link for sessions that can accept a player.
+    virtual bool can_invite() const { return false; }
+    virtual bool copy_session_text(const std::string& text);
     virtual std::string default_name() const { return "Player"; }
     virtual void clean_name(std::string&) const {}
     // "host:port" for an address typed (the side adds its port when none is given).
@@ -176,6 +160,10 @@ protected:
     // The lobby page.
     // The courses are set_courses'; the course page is the side's.
     virtual void open_course_page() {}
+    // The two shortcuts show the race course and our own vehicle. Reuse
+    // the side's disc art without opening a picker or changing its state.
+    virtual void draw_course_preview(const std::string& course, const SDL_FRect& area) {}
+    virtual void draw_vehicle_preview(Ui& ui, const SDL_FRect& area) {}
     // The settings the host changed (course, laps, ghost cars, or the side's): sent to everyone.
     virtual void settings_changed() {}
     // What a guest sees of the host's (default: the session's settings).
@@ -193,10 +181,6 @@ protected:
     virtual void draw_row_extra(Ui&, int id, float y, float value_x, bool arrows) {}
     // A warning on the YOUR CAR bar ("" : none).
     virtual std::string car_warning() { return ""; }
-    // The preview cards: the course's picture, our car's (its name; "" : no car).
-    virtual void draw_course_card(Ui&, const std::string& label, const SDL_FRect& r) {}
-    virtual std::string car_card_name() const { return ""; }
-    virtual void draw_car_card(Ui&, const SDL_FRect& r) {}
     // The grid.
     virtual RosterCar roster_car(const net::Player& p) { return {p.car, std::nullopt, false}; }
     virtual std::string roster_extra_title() const { return ""; } // after "GRID / 2 players"
@@ -240,7 +224,11 @@ protected:
     void load_lobby_config(const std::string& course);
     // Keeps the lobby's settings and the side's (remember_side).
     void remember();
-    void status(std::string s, bool bad) { status_ = std::move(s), status_bad_ = bad; }
+    void status(std::string s, bool bad) {
+        status_ = std::move(s);
+        status_bad_ = bad;
+        notice_seconds_ = bad ? 6 : 3;
+    }
     void set_courses(std::vector<LobbyCourse> courses) { courses_ = std::move(courses); }
     int find_course(const std::string& label, int fallback) const;
     const std::string& course_label() const;
@@ -257,18 +245,6 @@ protected:
     void back_to_lobby();
     // A race begun outside Load (a side whose race comes another way).
     void begin_race();
-    // A row (start, lobby and side pages): `label`, then `value` (with "<" ">" buttons around it when `arrows`) and a dim
-    // `hint` after it. The row and its arrows go to hits_. `indent`: room after "<" the caller fills (an icon, a paint
-    // chip). `look`: its tint, and whether it is a button.
-    using RowLook = LobbyRowLook;
-    void draw_row(Ui& ui, int r, float y, bool focused, const std::string& label, const std::string& value, bool enabled,
-                  bool arrows, float vx, float right, float indent = 0, const std::string& hint = {},
-                  Color hint_color = colors::kDim, float left = 20, const LobbyRowLook& look = {});
-    // Hover focuses a row; a click on an arrow steps its value, on the row confirms it (a finger's first tap only focuses).
-    // `act(row, h, cross)` does it (a footer action: row -1 - its arg); false = the page changed.
-    template <class Act>
-    void row_pointer(int& sel, Act&& act, int rows, bool* back = nullptr, float* scroll = nullptr,
-                     const UiRect* scroll_area = nullptr, float wheel_step = 42);
     // ---- Pages every side has alike (online_lobby_pages.cpp). The side gives their rows and does what they ask.
 
     struct PageRow {
@@ -296,8 +272,7 @@ protected:
     // Its input: `act(row, h, cross)` does a row (the last one the way back, as the footer, Triangle and Circle do it) and may
     // leave the page.
     template <class Act> void update_rows_page(const MenuInput& m, int& sel, int rows, Act&& act);
-    // A list of kListVisible rows at a time (the car's settings), L1 / R1 ten steps of a row's value.
-    static constexpr int kListVisible = 16;
+    // The car's settings. L1 and R1 change a value by ten.
     struct ListPage {
         std::string title, hint, text;
         std::vector<PageRow> rows;
@@ -307,7 +282,6 @@ protected:
     };
     void render_list_page(Ui& ui, const ListPage& p, int& sel, int& top);
     template <class Act> void update_list_page(const MenuInput& m, int& sel, int& top, int rows, Act&& act);
-    static float list_row_height();
     // The CPU cars' page over the side's grid (the host's, or a read-only one of what the host has).
     struct CpuAction {
         bool back = false, changed = false, moved = false;
@@ -329,9 +303,6 @@ protected:
     std::optional<bool> download_answer(const MenuInput& m);
     void render_download_progress(Ui& ui, const std::string& name, u32 received, u32 total);
 
-    static void themed_header(Ui& ui, std::string_view title, std::string_view hint, const MenuTint& tint);
-    static void lobby_panel(Ui& ui, const UiRect& rect, const MenuTint& tint);
-
     int page_ = kPageStart;
     PointerInput pointer_;
     HitList hits_;
@@ -340,7 +311,6 @@ protected:
     u16 ghost_ms_ = 150;
     std::string name_, address_, server_, code_;
     u16 port_ = net::kDefaultPort;
-    float drag_scroll_ = -1; // where a drag began (-1 none)
 
 private:
     enum StartRow { kCreate, kJoinCode, kHostIp, kJoinIp, kName, kServer };
@@ -354,7 +324,14 @@ private:
         int id = 0; // the side's
     };
 
-    void clamp_cpu_scroll(const OpponentGrid& g, bool follow);
+    struct Tap {
+        int row = -1, step = 0;
+        bool back = false, value = false, section = false;
+    };
+    Tap input(const MenuInput& m, MenuTable& primary, MenuTable* secondary = nullptr, MenuScroll* roster = nullptr);
+    void render_form(Ui& ui, const std::string& title, const std::string& hint, const std::string& text,
+                     const std::vector<PageRow>& rows, int sel, std::string note, bool warning);
+    void reset_views();
     void open_launch_session();
     void announce_session();
     // A Join from Discord or a join link that would leave this session, or a link through a relay server that is not the
@@ -370,15 +347,16 @@ private:
     void join_through(const std::string& server, const std::string& code); // another relay server, the player's own kept
 
     static constexpr int kLanRows = 3, kLanRowId = -1000; // (a lobby's row: kLanRowId - its place in lan_found_)
-    void lan_frame();
+    void lan_frame(const MenuInput& m);
     std::vector<LobbyRow> extra_rows(); // after the relay server: the lobbies found, then the side's
     void extra_action(int id, int h);
 
     void update_start(MenuInput& m);
     void start_action(int row, bool circle);
-    int start_row_count(const std::vector<LobbyRow>& extra) const { return kServer + 1 + int(extra.size()) + 1; }
+    int start_row_count(const std::vector<LobbyRow>& extra) const { return kServer + 1 + int(extra.size()); }
     void render_start(Ui& ui);
-    void copy_code();
+    void copy_code(bool link = false);
+    void copy_address(int i);
     void edit_pointer(MenuInput& m);
     std::string& edit_target();
     int edit_row() const;
@@ -388,10 +366,12 @@ private:
     std::vector<Row> rows() const;
     int row_of(Slot s, int id = 0) const;
     static int roster_rows(const OnlineLobby& l);
-    void clamp_roster_scroll();
     void update_lobby(MenuInput& m);
     void lobby_action(int row, int h, bool cross);
-    void render_roster(Ui& ui, const net::Session& ns);
+    void render_room_header(Ui& ui, const net::Session& ns, int waiting, bool blocked, int go);
+    void render_compact_field(Ui& ui, MenuTable& table, UiRect box, int index, const LobbyRow& item, bool remove);
+    void render_roster(Ui& ui, const net::Session& ns, UiRect area, int waiting);
+    void render_preview(Ui& ui, UiRect tile, int index, const LobbyRow& item, bool vehicle, const std::string& course);
     void render_lobby(Ui& ui, const net::Session& ns);
 
     std::unique_ptr<net::Discovery> lan_search_, lan_answer_;
@@ -403,9 +383,21 @@ private:
     bool editing_ = false;
     std::string edit_backup_;
     TextKeyboard keyboard_;
-    float roster_scroll_ = 0;
+    MenuTable primary_, secondary_, side_table_;
+    MenuScroll roster_, prompt_;
+    MenuConfirm kick_;
+    std::string kicking_name_;
+    int kicking_id_ = -1;
+    bool follow_ = true;
+    bool personal_ = false; // the touch section while focus is on the grid or Start
+    int room_limit_ = net::kMaxPlayers;
+    std::vector<std::string> lan_addresses_; // direct host, including the actual bound port
+    double notice_seconds_ = 0;
+    int last_page_ = -1;
+    MenuChoices choices_;
+    enum class Choice { Laps, Ghost, Address };
+    Choice choice_ = Choice::Laps;
     int kick_sel_ = 0;
-    bool kick_armed_ = false;
     bool in_race_ = false;
     SDL_Window* text_window_ = nullptr; // where text is typed (begin_edit)
     std::string status_;
@@ -413,92 +405,30 @@ private:
     bool announce_ = false; // a launch's host: print the session code once it is known
     std::optional<DiscordPrompt> discord_;
     int cpu_sel_ = 0;
-    float cpu_scroll_ = 0; // the CPU cars' lineup scrolled by (UI units)
+    int choice_row_ = -1; // CPU grid row that opened the current list
+
 };
 
 template <class Act> void OnlineLobby::update_rows_page(const MenuInput& m, int& sel, int rows, Act&& act) {
-    const int page = page_;
-    bool back = false; // the pointer's right button too (it only leaves this page)
-    row_pointer(sel, [&](int row, int h, bool cross) {
-        if (row < 0) row = rows - 1, cross = true; // the footer: back
-        act(row, h, cross);
-        return page_ == page;
-    }, rows, &back);
-    if (page_ != page) return;
-    sel = (sel + m.vertical() + rows) % rows;
-    if (back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return act(rows - 1, 0, true);
-    const int h = m.horizontal();
-    const bool cross = m.pressed(PadButton::Cross);
-    if (h || cross) act(sel, h, cross);
+    int top = -1;
+    update_list_page(m, sel, top, rows, std::forward<Act>(act));
 }
 
 template <class Act> void OnlineLobby::update_list_page(const MenuInput& m, int& sel, int& top, int rows, Act&& act) {
-    const int page = page_;
+    if (!rows) return;
+    const auto tap = input(m, side_table_);
+    if (tap.back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return act(rows - 1, 0, true);
+    if (tap.row >= 0 && tap.row < rows) {
+        sel = tap.row;
+        return act(sel, tap.step, !tap.step);
+    }
     sel = std::clamp(sel, 0, rows - 1);
-    bool back = false;
-    // A drag or the wheel moves the list by rows (the chosen row stays on screen).
-    const float row_h = list_row_height();
-    float scroll = float(top) * row_h;
-    const float before = scroll;
-    row_pointer(sel, [&](int row, int h, bool cross) {
-        if (row < 0) row = rows - 1, cross = true; // the footer: back
-        act(row, h, cross);
-        return page_ == page;
-    }, rows, &back, &scroll, nullptr, 3 * row_h);
-    if (page_ != page) return;
-    if (scroll != before) {
-        top = std::clamp(int(scroll / row_h + 0.5f), 0, std::max(0, rows - kListVisible));
-        sel = std::clamp(sel, top, std::min(rows, top + kListVisible) - 1);
-    }
-    sel = (sel + m.vertical() + rows) % rows;
-    if (back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return act(rows - 1, 0, true);
+    if (const int v = m.vertical()) sel = (sel + v + rows) % rows, follow_ = true;
     int h = m.horizontal();
-    if (m.pressed(PadButton::L1)) h = -10;
-    if (m.pressed(PadButton::R1)) h = 10;
-    const bool cross = m.pressed(PadButton::Cross);
+    if (top >= 0 && m.pressed(PadButton::L1)) h = -10;
+    if (top >= 0 && m.pressed(PadButton::R1)) h = 10;
+    bool cross = m.pressed(PadButton::Cross);
     if (h || cross) act(sel, h, cross);
-}
-
-template <class Act>
-void OnlineLobby::row_pointer(int& sel, Act&& act, int rows, bool* back, float* scroll, const UiRect* scroll_area,
-                              float wheel_step) {
-    using K = PointerInput::Action::Kind;
-    for (const PointerInput::Action& a : pointer_.take()) {
-        if (a.kind == K::Back && back) *back = true;
-        if (scroll) { // (a page whose rows scroll: a drag or the wheel moves them)
-            if (a.kind == K::DragEnd) drag_scroll_ = -1;
-            else if (a.kind == K::Drag && (!scroll_area || scroll_area->contains(a.sx, a.sy))) {
-                if (drag_scroll_ < 0) drag_scroll_ = *scroll;
-                *scroll = std::max(0.0f, drag_scroll_ - (a.y - a.sy));
-            } else if (a.kind == K::Wheel && (!scroll_area || scroll_area->contains(a.x, a.y)))
-                *scroll = std::max(0.0f, *scroll - a.wheel * wheel_step);
-        }
-        if (a.kind != K::Hover && a.kind != K::Click) continue;
-        const HitArea* h = hits_.at(a.x, a.y);
-        if (!h || h->id < 0) continue;
-        if (h->id == kHitFooter) {
-            if (a.kind == K::Click && !act(-1 - h->arg, 0, true)) return;
-            continue;
-        }
-        if (h->id == kHitCode) {
-            if (a.kind == K::Click) copy_code();
-            continue;
-        }
-        if (h->id != kHitRow && h->id != kHitLeft && h->id != kHitRight) continue;
-        if (h->arg < 0 || h->arg >= rows) continue;
-        if (a.kind == K::Hover) {
-            if (sel != h->arg) sel = h->arg, kick_armed_ = false;
-            continue;
-        }
-        const bool focused = sel == h->arg;
-        if (!focused) kick_armed_ = false;
-        sel = h->arg;
-        if (h->id != kHitRow) {
-            if (!act(h->arg, h->id == kHitLeft ? -1 : 1, false)) return;
-        } else if (focused || !a.finger) {
-            if (!act(h->arg, 0, true)) return;
-        }
-    }
 }
 
 } // namespace gt3r

@@ -1,5 +1,6 @@
 // The online lobby's car and course pickers (see online_pickers.h).
 
+#include "app/disc_text.h"
 #include "app/online_pickers.h"
 
 #include "app/app.h"
@@ -90,6 +91,13 @@ int course_field_size(const Vfs& vfs, const std::string& course) {
         LOG_WARN("%s's start grid: %s", course.c_str(), e.what());
         return 0;
     }
+}
+
+u32 arcade_course_length(const game::GtData& data, const std::string& label) {
+    for (const auto& [game_name, list] : data.arcade_courses)
+        for (const game::GtData::ArcadeCourse& c : list)
+            if (c.course == label && c.length_m) return c.length_m;
+    return 0;
 }
 
 float course_lap_length(const Vfs& vfs, const std::string& course) {
@@ -551,7 +559,8 @@ bool CarTurntable::draw(App& app, const SDL_FRect& dst, const data::CarDatabase&
         if (new_car) {
             s.yaw = s.cam.valid ? s.cam.key(0x3E) : 190;
             s.yaw_v = 0;
-            s.dist = 0.4f, s.dist_v = 0;
+            // Keep the full model visible as soon as the paint preview appears.
+            s.dist = 1.0f, s.dist_v = 0;
             s.frames = 0;
             s.ticks = frame_clock::now_ns();
         }
@@ -618,6 +627,7 @@ std::string car_icon_name(const PickerCar& c) {
 }
 
 void add_arcade_cars(App& app, const data::CarDatabase& db, const game::GtData& gd, std::vector<PickerCar>& cars) {
+    const auto jis = disc_characters(*app.vfs());
     for (int k = 1; k <= game::kArcadeClasses; ++k) {
         auto list = gd.arcade_classes.find(game::arcade_class_tag(k));
         if (list == gd.arcade_classes.end()) continue;
@@ -627,8 +637,9 @@ void add_arcade_cars(App& app, const data::CarDatabase& db, const game::GtData& 
             if (!c) continue; // labels this region lacks
             std::string model = db.model_of(*c);
             if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue;
-            cars.push_back(PickerCar{c->label, ascii(c->latin_name.empty() ? c->label : c->latin_name), model, -1,
-                                     db.mod_car(c->label) != nullptr, c->maker, 0, {}, a.label, k, {}});
+            cars.push_back(PickerCar{c->label, text::game_text_for_ui(c->latin_name.empty() ? c->label : c->latin_name, &jis),
+                                     model, -1, db.mod_car(c->label) != nullptr, text::game_text_for_ui(c->maker, &jis),
+                                     0, {}, a.label, k, {}});
         }
     }
 }
@@ -698,6 +709,8 @@ std::vector<PaintInfo> paints_of(App& app, const data::CarDatabase* db, const Pi
             for (const race::CustomPaint& p : custom->of(key))
                 if (p.listed()) out.push_back({p.rgb, p.name});
     }
+    if (out.size() == 1 && out.front().name.empty())
+        out.front().name = c.garage >= 0 ? "Garage paint" : "Fixed finish";
     return out;
 }
 
@@ -716,7 +729,7 @@ struct Gt3Side : PickerSide {
     bool car_icon(const PickerCar& c, const SDL_FRect& dst, float alpha, float bright) override {
         return art->car_icon(*app, car_icon_name(c), dst, alpha, bright) || art->car_icon(*app, c.label, dst, alpha, bright);
     }
-    bool draw_car(const SDL_FRect& dst, const PickerCar& c, int paint) override {
+    bool draw_car(Ui&, const SDL_FRect& dst, const PickerCar& c, int paint) override {
         return turntable.draw(*app, dst, *db, c, paint, *art);
     }
     std::vector<std::pair<std::string, std::string>> specs(const PickerCar& c) override {
@@ -726,8 +739,9 @@ struct Gt3Side : PickerSide {
         auto spec = [&](const char* label, const std::string& value) { out.emplace_back(label, value); };
         data::CarDatabase::Summary sm = db->summarize(*dc);
         char buf[64];
-        if (!c.arcade.empty()) spec("Class", std::string(game::arcade_class_name(c.arcade_class)) + ", arcade car");
-        else spec("Class", c.class_text);
+        std::string category = c.arcade.empty() ? c.class_text : std::string(game::arcade_class_name(c.arcade_class)) + ", arcade car";
+        if (category.starts_with("Class ")) category.erase(0, 6);
+        spec("Class", category);
         if (sm.year) spec("Year", std::to_string(sm.year));
         spec("Drive", ascii(sm.drive));
         // Power as the game's menus show it: a garage car's computed peak (parts and
@@ -735,16 +749,20 @@ struct Gt3Side : PickerSide {
         game::GtModeSession* gs = game::gt_mode_session();
         const Units units = gs ? gs->gt().data().units : language_units(app->vfs() ? app->vfs()->language() : Language::US);
         const std::string unit = std::string(" ") + game::power_unit(units);
+        const auto rpm = [](const auto& text) {
+            const std::string s = ascii(text);
+            return s.find_first_of("0123456789") == std::string::npos ? std::string() : " / " + s;
+        };
         if (c.garage >= 0 && gs && c.garage < int(gs->gt().state().garage.size())) {
             game::PowerPeak p = gs->gt().power_peak(gs->gt().state().garage[size_t(c.garage)]);
             spec("Power", std::to_string(game::display_power(p.ps, units)) + unit + " / " + std::to_string(p.rpm) + "rpm");
         } else if (sm.power_ps) {
             spec("Power", std::to_string(game::display_power(float(sm.power_ps), units)) + unit +
-                              (sm.power_rpm.empty() ? "" : " / " + ascii(sm.power_rpm)));
+                              rpm(sm.power_rpm));
         }
         if (sm.torque_kgfm > 0) {
             std::snprintf(buf, sizeof buf, "%.1f kgfm", double(sm.torque_kgfm));
-            spec("Torque", buf + (sm.torque_rpm.empty() ? "" : " / " + ascii(sm.torque_rpm)));
+            spec("Torque", buf + rpm(sm.torque_rpm));
         }
         if (sm.weight_kg) spec("Weight", std::to_string(sm.weight_kg) + " kg");
         if (c.garage >= 0) spec("Setup", "garage parts and settings");
@@ -779,9 +797,9 @@ CarPicker::CarPicker() : side_(std::make_unique<Side>()) {}
 CarPicker::~CarPicker() = default;
 
 void CarPicker::open(App& app, PickerArt& art, const data::CarDatabase& db, const std::vector<PickerCar>& cars, int selected,
-                     int paint, std::function<std::string(int, int)> note, std::function<bool(int)> allowed) {
+                     int paint, std::function<std::string(int, int)> note, std::function<bool(int)> allowed, CarPages::Entry entry) {
     side_->app = &app, side_->art = &art, side_->db = &db;
-    pages_.open(*side_, cars, selected, paint, std::move(note), std::move(allowed));
+    pages_.open(*side_, cars, selected, paint, std::move(note), std::move(allowed), entry);
 }
 void CarPicker::set_database(const data::CarDatabase& db) { side_->db = &db; }
 void CarPicker::set_favorites(std::function<bool(const PickerCar&)> is, std::function<void(const PickerCar&, bool)> set) {

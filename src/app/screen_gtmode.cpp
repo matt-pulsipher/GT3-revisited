@@ -4,6 +4,8 @@
 // day, garage with condition, license medals and series progress.
 
 #include "app/app.h"
+#include "app/disc_text.h"
+#include "app/menu_table.h"
 #include "formats/model/wheel_spec.h"
 #include "app/screen_registry.h"
 #include "game/gt_mode_menu.h"
@@ -883,69 +885,81 @@ const bool gt_mode_hooks_installed = [] {
 
 class GtModeScreen : public Screen {
 public:
-    void update(App& app, double) override {
+    bool landscape_ui() const override { return true; }
+    bool menu_input_any_device() const override { return true; }
+    bool clickable(float x, float y) const override { return back_.contains(x, y); }
+    void cancel_contact() override { pointer_.clear(); garage_.stop(); }
+    void on_event(App&, const SDL_Event& e) override { pointer_.event(e, true); }
+    void update(App& app, double dt) override {
         if (!init_) init(app);
-        if (app.menu().pressed(PadButton::Triangle)) app.pop();
-        if (app.menu().pressed(PadButton::Down)) ++scroll_;
-        if (app.menu().pressed(PadButton::Up) && scroll_ > 0) --scroll_;
+        const auto& m = app.menu();
+        if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return app.pop();
+        garage_.tick(dt);
+        info_.tick(dt);
+        for (const auto& a : pointer_.take()) {
+            if (a.kind == MenuAction::Kind::Back || (a.kind == MenuAction::Kind::Click && back_.contains(a.x, a.y))) return app.pop();
+            garage_.input(a);
+            info_.input(a);
+        }
+        const int step = m.vertical() + (m.pressed(PadButton::L1) ? -5 : m.pressed(PadButton::R1) ? 5 : 0);
+        if (step) garage_.jump(garage_.offset() + step * 52);
+        if (m.horizontal()) info_.page(m.horizontal());
     }
 
     void render(App&, Ui& ui) override {
-        ui.header("GT MODE", path_);
-        if (!gt_) {
-            ui.text(8, 40, error_.empty() ? "loading..." : error_, colors::kBad);
-            ui.footer("{Triangle}: back");
-            return;
-        }
+        menu_header(ui, "GT Mode save", path_, &back_);
+        const auto body = menu_body(ui);
+        const auto& p = ui.palette();
+        if (!gt_) return menu_note(ui, body, error_.empty() ? "Loading..." : error_, !error_.empty());
         const game::GameState& s = gt_->state();
-        float y = 34;
-        auto line = [&](const std::string& t, Color c = colors::kText) {
-            ui.text(8, y, t, c);
-            y += 11;
-        };
-        char b[256];
-        std::snprintf(b, sizeof b, "Credits %s Cr.   Day %u   Races %u   Wins %u   Prize money %s Cr.   Completion %s",
-                      game::format_credits(s.credits).c_str(), s.day, s.races, s.wins,
-                      game::format_credits(s.prize_money).c_str(), gt_->completion_text().c_str());
-        line(b, colors::kAccent);
-        std::string lic = "Licenses:";
-        for (int l = 0; l < game::kLicenseCount; ++l) {
-            lic += std::string(" ") + game::license_name(game::License(l)) + "[";
-            for (int t = 0; t < 8; ++t) {
-                game::Medal m = s.license_tests[size_t(l * 8 + t)].medal;
-                lic += m == game::Medal::Gold ? 'G' : m == game::Medal::Silver ? 'S' : m == game::Medal::Bronze ? 'B' : '.';
-            }
-            lic += "]";
-        }
-        line(lic);
+        const float w = std::floor(body.w * 0.38f);
+        info_.begin({body.x, body.y, w, body.h}, "Career");
+        info_.fact("Credits", game::format_credits(s.credits) + " Cr.");
+        info_.fact("Day", std::to_string(s.day));
+        info_.fact("Races", std::to_string(s.races));
+        info_.fact("Wins", std::to_string(s.wins));
+        info_.fact("Prize money", game::format_credits(s.prize_money) + " Cr.");
+        info_.fact("Completion", gt_->completion_text());
         int won = 0;
         for (const auto& [code, pos] : s.race_best) won += pos == 0;
-        std::snprintf(b, sizeof b, "Races won %d / %zu   Prize cars %u   Wheels %zu", won, gt_->data().race_codes.size(),
-                      s.prize_cars, s.wheels.size());
-        line(b);
-        y += 4;
-        std::snprintf(b, sizeof b, "Garage (%zu cars)", s.garage.size());
-        line(b, colors::kAccent);
-        for (size_t i = size_t(scroll_); i < s.garage.size() && y < Ui::kHeight - 20; ++i) {
-            const game::GarageCar& c = s.garage[i];
-            const data::Car* car = gt_->db().car(c.car);
-            float ps = gt_->power_ps(c);
-            // Columns: name, then the figures (proportional text, so not space-padded).
-            const Color col = int(i) == s.ride ? colors::kAccent : colors::kText;
-            if (int(i) == s.ride) ui.text(8, y, "*", col);
-            // (The name is game text: UTF-8 for this font.)
-            const std::string name =
-                car && !car->latin_name.empty() ? text::game_text_to_utf8(car->latin_name, nullptr) : c.car;
-            ui.text(16, y, Ui::clip(name, 216), col);
-            ui.text_right(280, y, gt_->power_text(ps, " "), col);
-            std::snprintf(b, sizeof b, "%.1f km", c.cond.odometer_m / 1000.0);
-            ui.text_right(350, y, b, col);
-            std::snprintf(b, sizeof b, "power x%.3f   sell %s Cr.%s", double(game::GtMode::engine_factor(c.cond)),
-                          game::format_credits(gt_->sell_price(c)).c_str(), c.origin.empty() ? "" : "  (prize)");
-            ui.text(364, y, b, col);
-            y += 11;
+        info_.fact("Races won", std::to_string(won) + " / " + std::to_string(gt_->data().race_codes.size()));
+        info_.fact("Prize cars", std::to_string(s.prize_cars));
+        info_.fact("Wheels", std::to_string(s.wheels.size()));
+        for (int l = 0; l < game::kLicenseCount; ++l) {
+            std::string marks;
+            for (int t = 0; t < 8; ++t) {
+                const auto m = s.license_tests[size_t(l * 8 + t)].medal;
+                marks += m == game::Medal::Gold ? 'G' : m == game::Medal::Silver ? 'S' : m == game::Medal::Bronze ? 'B' : '-';
+            }
+            info_.fact(game::license_name(game::License(l)), marks);
         }
-        ui.footer("{Up/Down}: scroll   {Triangle}: back   (play GT mode in the 'gt3menu' screen)");
+        info_.draw(ui);
+        const UiRect top{body.x + w + 4, body.y, body.w - w - 4, 35};
+        ui.fill(top.x, top.y, top.w, top.h, p.chrome);
+        ui.label(inset(top, 12), "Garage   /   " + std::to_string(s.garage.size()), 18, p.ink, 0, FontFace::Title);
+        const UiRect pane{top.x, top.bottom(), top.w, body.h - top.h};
+        garage_.layout(pane, 52 * float(s.garage.size()), 52);
+        ui.fill(pane.x, pane.y, pane.w, pane.h, p.paper);
+        if (s.garage.empty()) ui.label(inset(pane, 14), "No cars in this save", 16, p.faint);
+        menu_footer(ui, "{Up/Down} Garage   {Left/Right} Career   {Triangle} Back");
+        MenuClip clip(ui, pane);
+        for (int i = garage_.first(); i < std::min(int(s.garage.size()), garage_.end()); ++i) {
+            const auto& c = s.garage[size_t(i)];
+            const auto* car = gt_->db().car(c.car);
+            const auto r = garage_.row(i);
+            const bool active = i == s.ride;
+            if (active) ui.fill(r.x, r.y, 4, r.h, p.primary);
+            const std::string name = car && !car->latin_name.empty() ? text::game_text_for_ui(car->latin_name, &jis_) : c.car;
+            ui.label({r.x + 12, r.y, r.w - 109, 27}, name, 16, active ? p.key : p.text);
+            ui.label({r.right() - 100, r.y, 86, 27}, gt_->power_text(gt_->power_ps(c), " "), 16, p.text, 1);
+            char info[160];
+            std::snprintf(info, sizeof(info), "%.1f km    Power x%.3f    Sell %s Cr.%s", c.cond.odometer_m / 1000.0,
+                          double(game::GtMode::engine_factor(c.cond)), game::format_credits(gt_->sell_price(c)).c_str(),
+                          c.origin.empty() ? "" : "    Prize");
+            ui.label({r.x + 12, r.y + 24, r.w - 24, 24}, info, 14, p.faint);
+            ui.fill(r.x, r.bottom() - 1, r.w, 1, p.line);
+        }
+        garage_.draw(ui, true);
     }
 
 private:
@@ -962,6 +976,7 @@ private:
         }
         gt_ = std::make_unique<game::GtMode>(data);
         game::ensure_gt_mode_session(menu::flow::vfs_reader(*app.vfs())); // this disc's region's saves
+        jis_ = disc_characters(*app.vfs());
         path_ = game::current_save_path();
         std::string err;
         if (auto st = game::read_save(path_, &err)) gt_->state() = std::move(*st);
@@ -971,7 +986,11 @@ private:
     bool init_ = false;
     std::unique_ptr<game::GtMode> gt_;
     std::string path_, error_;
-    int scroll_ = 0;
+    UiRect back_{};
+    PointerInput pointer_;
+    MenuScroll garage_;
+    MenuInfo info_;
+    text::JisTable jis_;
 };
 
 } // namespace

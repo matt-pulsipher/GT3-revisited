@@ -57,7 +57,7 @@ public:
     virtual bool menu_input_any_device() const { return false; }
     // On-screen touch controls for this screen (phones/tablets): menu
     // navigation by default; screens that drive a car return Driving.
-    virtual TouchLayout touch_layout() const { return TouchLayout::Menu; }
+    virtual TouchLayout touch_layout() const { return landscape_ui() ? TouchLayout::None : TouchLayout::Menu; }
     // Ours: the menu layout's L1 / R1 / SELECT / START (TouchControls::set_menu_top_row). Pages that
     // never read them return false.
     virtual bool touch_top_row() const { return true; }
@@ -75,6 +75,8 @@ public:
     // The game's own screens (its menus, races, movies) lay out to the game area of Settings ->
     // Display -> Aspect ratio (App::aspect): Ui::width() is 640 (16:9), 480 (4:3) or the
     // window's shape, Ui::height() 360. Other screens keep the 640x360 space.
+    virtual void cancel_contact() {}
+    virtual bool landscape_ui() const { return false; } // Revisited pages with device-specific density
     virtual bool follows_aspect() const { return false; }
     // The startup update dialog (app/updates.h) may open over this screen: the main menu, the
     // first-run screen and the game's title menu.
@@ -300,7 +302,12 @@ public:
     bool touch_ui() const { return touch_ui_; }
     // Finger-sized targets in our screens (Ui::touch): a touch screen while player 1 has no controller. With one
     // connected, the rows and buttons keep the desktop's density (the text keeps the touch screen's size).
-    bool finger_ui() const { return touch_ui_ && input_ && input_->kind(0) == DeviceKind::Keyboard; }
+    // Window area (window coordinates) clear of display cutouts and, on
+    // phones, the rounded screen corners.
+    SDL_FRect safe_area_window() const;
+    bool finger_ui() const {
+        return touch_ui_ && menu_devices_.current(true, input_ && input_->kind(0) != DeviceKind::Keyboard) == MenuDevice::Touch;
+    }
     const std::string& data_dir() const { return data_dir_; }
     std::string mods_dir() const { return data_dir_ + "mods"; }
     // The save folder (game/save_folder.h): [saves] folder, by default the user data folder;
@@ -391,10 +398,7 @@ private:
     void apply_device_result();
     // Sets the renderer's logical presentation and the Ui layout for the frame: the whole
     // window (`adaptive`), the game area (`game`: Screen::follows_aspect) or 640x360.
-    void layout_ui(bool adaptive, bool game = false);
-    // Window area (window coordinates) clear of display cutouts and, on
-    // phones, the rounded screen corners.
-    SDL_FRect safe_area_window() const;
+    void layout_ui(bool adaptive, bool game = false, bool landscape = false);
     void draw_phone_mask(); // GT3R_PHONE: cutout and rounded corners, for screenshots
     void open_saved_disc(const std::string& saved); // [game] disc, with fallbacks for old relative paths
     void apply_language(); // the opened disc's language from the config
@@ -424,6 +428,7 @@ private:
     bool pointer_shown_ = false;
     float pointer_x_ = 0, pointer_y_ = 0;
     std::unique_ptr<Ui> ui_;
+    gt3r::MenuDevices menu_devices_;
     std::unique_ptr<InputManager> input_;
     std::unique_ptr<AudioEngine> audio_;
     // Shared with what reads them on other threads (menu readers, disc streams, the texture export:
@@ -534,8 +539,9 @@ private:
 std::unique_ptr<Screen> make_setup_screen();
 // The game's own file browser (platform/file_window.h): a file to open, a folder, or a place to save a file.
 std::unique_ptr<Screen> make_file_browser_screen(platform::FileWindowRequest request, platform::FileWindowAnswer answer);
+std::unique_ptr<Screen> make_saved_games_screen();
 std::unique_ptr<Screen> make_hub_screen();       // home menu under the game
-std::unique_ptr<Screen> make_developer_screen(); // Developer options (tools)
+std::unique_ptr<Screen> make_developer_screen(); // Developer tools (tools)
 std::unique_ptr<Screen> make_suspended_screen(); // the suspended races, to resume or delete
 std::unique_ptr<Screen> make_browser_screen(const std::string& open_path = "");
 std::unique_ptr<Screen> make_jukebox_screen();

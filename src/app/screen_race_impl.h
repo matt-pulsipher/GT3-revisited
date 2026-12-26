@@ -6,6 +6,8 @@
 // are in screen_race.h and screen_online.h.
 
 #include "app/app.h"
+#include "app/menu_drive.h"
+#include "app/menu_table.h"
 #include "formats/model/build_cache.h"
 #include "app/camera_editor.h"
 #include "app/screen_gtmode.h"
@@ -264,7 +266,10 @@ public:
     // The game area of Settings -> Display -> Aspect ratio, except the developer race list.
     bool follows_aspect() const override;
     void render(App& app, Ui& ui) override;
-    bool clickable(float x, float y) const override { return editor_ && editor_->clickable(x, y); }
+    bool landscape_ui() const override { return stage_ == Stage::Select && !from_menu_ && !online_ && !launch_failed_; }
+    bool menu_input_any_device() const override { return landscape_ui(); }
+    bool clickable(float x, float y) const override;
+    void cancel_contact() override;
     bool presence(App& app, PresenceText& t) override; // screen_race_presence.cpp
     // The kind of run for the Discord status and the recent events ("GT Mode race", "License test B-1", "Watching a
     // replay"); empty for the title demo. `watching`: a run only watched. (screen_race_presence.cpp)
@@ -636,7 +641,7 @@ private:
     // Select opens that list over GT3's pause window: not in a demonstration, the Analyzer, nor a
     // theater's non-replay run.
     bool pause_more_allowed() const { return !demo_ && !logger_mode_ && (!theater_ || replaying_); }
-    int pause_more_row(const Ui& ui, float x, float y) const;
+    void show_pause_more();
     // Photo mode (screen_race_photo.cpp): a free camera round a paused replay's moment.
     bool photo_allowed() const;
     render::Vec3 photo_anchor() const; // the followed car (the camera's range is round it)
@@ -1351,8 +1356,11 @@ private:
     data::CarDatabase db_;
     std::vector<CourseEntry> courses_;
     std::vector<CarEntry> cars_;
-    int course_sel_ = 0, car_sel_ = 0, column_ = 0, pause_sel_ = 0;
+    int course_sel_ = 0, car_sel_ = 0, pause_sel_ = 0;
     bool pause_more_ = false;
+    UiRect pause_options_{}, pause_photo_{}, pause_back_{};
+    MenuList pause_rows_;
+    MenuConfirm pause_confirm_;
     std::optional<race::PhotoCamera> photo_; // photo mode is on (paused, over the Select list)
     float photo_alpha_ = 0;           // the paused moment: its place in the tick and the player's car there
     sim::VehicleState photo_state_;
@@ -1662,9 +1670,12 @@ private:
         float x = 0, y = 0, w = 0, h = 0, side = 0;
     } song_panel_;
     bool show_replays_ = false;
-    XrList xr_list_; // the selection page's lists for the VR pointer
+    DriveLists drive_lists_;
+    MenuTools replay_tools_;
+    MenuList replay_list_;
+    PointerInput select_pointer_;
+    void prepare_lists();
     std::vector<ReplayFile> replay_files_;
-    int replay_sel_ = 0;
     double race_time_ = 0, clock_ = 0, frame_ms_ = 0;
     Uint64 last_counter_ = 0;
     Perf perf_;

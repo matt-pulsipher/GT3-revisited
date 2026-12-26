@@ -1,4 +1,5 @@
 #include "app/replay_timeline.h"
+#include "app/landscape.h"
 
 #include "race/replay_scrub.h"
 
@@ -38,21 +39,24 @@ void ReplayTimeline::draw(Ui& ui, const ReplayTimelineView& v) {
     shown_ = true;
     touch_ = ui.touch();
     const UiRect& safe = ui.safe();
-    const float pw = std::floor(std::min(safe.w - 32.0f, v.width));
+    // Keep the bar compact until the first tap. Six independent touch
+    // buttons need 44 units each, including when a title requests a short bar.
+    const float pw = std::floor(std::min(safe.w - 32.0f, touch_ ? std::max(342.0f, v.width) : v.width));
     const float px = std::floor(safe.x + (safe.w - pw) / 2.0f);
     const float th = 2.0f;                               // the line
-    const float slop = touch_ ? 12.0f : 5.0f;            // a pointer's room above and below it
+    const float slop = touch_ ? 21.0f : 5.0f;            // a pointer's room above and below it
     const float ly = std::floor(safe.bottom() - 10.0f);  // the line's top
-    track_ = {px, ly - slop, pw, th + 2 * slop};
+    track_ = {px, touch_ ? safe.bottom() - th - 2 * slop : ly - slop, pw, th + 2 * slop};
+    const Color accent = ui.palette().edge;
 
     // The line: played part, playhead; a seek's target.
     ui.fill(px, ly, pw, th, kTrack);
     const float total = float(std::max<u32>(1, v.frames));
     const float frac = std::clamp(float(v.frame) / total, 0.0f, 1.0f);
-    ui.fill(px, ly, std::floor(pw * frac), th, colors::kAccent);
+    ui.fill(px, ly, std::floor(pw * frac), th, accent);
     if (v.seeking) {
         const float gx = std::floor(px + pw * std::clamp(float(v.seek_target) / total, 0.0f, 1.0f));
-        ui.fill(gx - 1.0f, ly - 3.0f, 2.0f, th + 6.0f, colors::kAccent);
+        ui.fill(gx - 1.0f, ly - 3.0f, 2.0f, th + 6.0f, accent);
     }
     ui.fill_circle(std::floor(px + pw * frac), ly + th / 2, touch_ ? 5.0f : 3.0f, kPlayhead);
 
@@ -69,7 +73,7 @@ void ReplayTimeline::draw(Ui& ui, const ReplayTimelineView& v) {
                              race::ReplayTransport::format_time(v.frames, v.hz);
     const float tw = std::ceil(Ui::text_width(time));
     backed_text(ui, px + pw - 4.0f - tw, ty, time, colors::kText);
-    float top = ty - 2.0f;
+    float top = touch_ ? track_.y : ty - 2.0f;
 
     // Above that, for a while: the pad's prompts, or a touch screen's buttons.
     play_ = speed_ = back_jump_ = back_frame_ = fwd_frame_ = fwd_jump_ = {};
@@ -83,26 +87,27 @@ void ReplayTimeline::draw(Ui& ui, const ReplayTimelineView& v) {
             top = hy - 2.0f;
         }
     } else if (buttons_t_ > 0) {
-        const float bh = 38.0f; // (about 7 mm on a phone)
+        const float bh = 44.0f;
         const float gap = 6.0f;
         const float bw = std::floor((pw - 5 * gap) / 6.0f);
         const float by = top - 6.0f - bh;
         float bx = px;
         auto put = [&](UiRect& r, std::string_view label, bool primary) {
             r = {bx, by, bw, bh};
-            ui.button(r, label, false, false, primary);
+            menu_button(ui, r, label, false, primary);
             bx += bw + gap;
         };
         put(back_jump_, v.back_jump, false);
-        put(back_frame_, v.short_labels ? "-1 f" : "-1 frame", false);
+        put(back_frame_, v.short_labels || bw < 72 ? "-1 f" : "-1 frame", false);
         put(play_, v.paused ? "Play" : "Pause", true);
-        put(fwd_frame_, v.short_labels ? "+1 f" : "+1 frame", false);
+        put(fwd_frame_, v.short_labels || bw < 72 ? "+1 f" : "+1 frame", false);
         put(fwd_jump_, v.fwd_jump, false);
         const std::string speed = v.speed.empty() ? "1x" : v.speed;
-        put(speed_, v.short_labels ? speed : "Speed " + speed, false);
+        put(speed_, v.short_labels || bw < 84 ? speed : "Speed " + speed, false);
         top = by;
     }
     panel_ = {px, top, pw, track_.bottom() - top};
+    if (touch_) ui.touch_first(panel_);
 }
 
 void ReplayTimeline::draw_speed(Ui& ui, std::string_view speed) {

@@ -4,6 +4,8 @@
 // texture dump does (formats/texture_pack.h).
 
 #include "app/app.h"
+#include "app/menu_search.h"
+#include "app/menu_tools.h"
 #include "app/screen_registry.h"
 #include "base/log.h"
 #include "formats/clut_animation.h"
@@ -29,6 +31,7 @@ struct Preview {
         for (SDL_Texture* t : textures) SDL_DestroyTexture(t);
         textures.clear();
         labels.clear();
+        path.clear();
         head.clear();
         summary.clear();
         current = 0;
@@ -44,7 +47,16 @@ public:
     explicit BrowserScreen(std::string open_path) : open_path_(std::move(open_path)) {}
     ~BrowserScreen() override { preview_.clear(); }
 
-    void update(App& app, double) override {
+    bool landscape_ui() const override { return true; }
+    bool menu_input_any_device() const override { return true; }
+    bool clickable(float x, float y) const override {
+        if (search_.active()) return search_.clickable(x, y);
+        return tools_.at(x, y) || index_.list.at(x, y) >= 0;
+    }
+    void cancel_contact() override { pointer_.clear(); index_.list.cancel(); hex_.stop(); }
+    void on_event(App&, const SDL_Event& e) override { pointer_.event(e, true); search_.event(e); }
+
+    void update(App& app, double dt) override {
         if (entries_dirty_) refresh(app);
         if (!open_path_.empty()) { // jump straight to a file (--browse)
             std::string path = normalize_vfs_path(open_path_);
@@ -53,20 +65,31 @@ public:
             refresh(app);
             auto it = std::find(entries_.begin(), entries_.end(), path.substr(dir_.size()));
             if (it != entries_.end()) {
-                sel_ = int(it - entries_.begin());
+                index_.focus(int(it - entries_.begin()));
                 open(app, path);
             }
         }
         const MenuInput& m = app.menu();
-        int n = int(entries_.size());
-        if (n > 0) {
-            int page = m.pressed(PadButton::L1) ? -kRows : m.pressed(PadButton::R1) ? kRows : 0;
-            sel_ = std::clamp(sel_ + m.vertical() + page, 0, n - 1);
+        const auto actions = pointer_.take();
+        const int tool = tools_.clicked(actions, Back);
+        if (search_.active()) {
+            if (search_.update(m, actions, index_.query)) filter(index_.current());
+            return;
         }
-        if (!preview_.textures.empty() && m.horizontal())
-            preview_.current = (preview_.current + m.horizontal() + int(preview_.textures.size())) %
-                               int(preview_.textures.size());
-        if (m.pressed(PadButton::Triangle)) {
+        if (tool == Find || search_.requested(m)) {
+            cancel_contact();
+            search_.open(app.window(), "Find in folder", index_.query);
+            return;
+        }
+        if (tool == Clear || m.pressed(PadButton::R2)) {
+            index_.query.clear();
+            filter(index_.current());
+            return;
+        }
+        const int step = tool == Previous ? -1 : tool == Next ? 1 : m.horizontal();
+        const int textures = int(preview_.textures.size());
+        if (textures && step) preview_.current = (preview_.current + step + textures) % textures;
+        if (tool == Back || m.pressed(PadButton::Triangle)) {
             if (dir_.empty()) {
                 app.audio().stop_music();
                 app.pop();
@@ -78,59 +101,85 @@ public:
             refresh(app);
             std::string name = prev.substr(dir_.size());
             auto it = std::find(entries_.begin(), entries_.end(), name);
-            sel_ = it == entries_.end() ? 0 : int(it - entries_.begin());
+            index_.focus(it == entries_.end() ? 0 : int(it - entries_.begin()));
             return;
         }
-        if (m.pressed(PadButton::Cross) && n > 0) {
-            const std::string& e = entries_[sel_];
+        hex_.tick(dt);
+        for (const auto& a : actions) hex_.input(a);
+        const int selected = index_.list.update(m, actions, dt, index_.size(), 25);
+        if (selected >= 0) {
+            const std::string& e = entries_[size_t(index_.row(selected))];
             if (e.back() == '/') {
                 dir_ += e;
-                sel_ = 0;
                 refresh(app);
             } else {
+                hex_ = {};
                 open(app, dir_ + e);
             }
         }
-        if (m.pressed(PadButton::Circle)) app.audio().stop_music();
-        if (m.pressed(PadButton::Square) && !preview_.path.empty()) save_textures(app, preview_.path);
+        if (tool == Stop || m.pressed(PadButton::Circle)) app.audio().stop_music();
+        if ((tool == Save || m.pressed(PadButton::Square)) && !preview_.path.empty()) save_textures(app, preview_.path);
     }
 
     void render(App& app, Ui& ui) override {
-        ui.header("ASSET BROWSER", "/" + dir_);
-        int n = int(entries_.size());
-        int first = ui.list_window(n, sel_, kRows);
-        for (int i = 0; i < kRows && first + i < n; ++i) {
-            int idx = first + i;
-            float y = 26 + i * 12.0f;
-            if (idx == sel_) ui.fill(4, y - 2, 250, 12, colors::kHighlight);
-            std::string name = entries_[idx];
-            if (name.size() > 30) name = name.substr(0, 27) + "...";
-            bool is_dir = entries_[idx].back() == '/';
-            std::string src = is_dir ? "" : app.vfs()->source_of(dir_ + entries_[idx]);
-            Color c = is_dir ? colors::kAccent : (src != "disc" ? colors::kGood : colors::kText);
-            ui.text(8, y, name, c);
-        }
-        if (n > kRows) ui.text_right(250, Ui::kHeight - 30, std::to_string(sel_ + 1) + "/" + std::to_string(n), colors::kDim);
+        const bool filtered = !index_.query.empty();
+        tools_.header(ui, "Assets", "/" + dir_, Back, {{filtered ? Clear : Find, filtered ? "Clear" : "Find"}});
+        const UiRect body = menu_body(ui);
+        const bool playing = app.audio().music_playing();
+        const bool preview = !preview_.path.empty() || playing;
+        const UiRect area{body.x, body.y, preview ? std::floor(body.w * 0.4f) : body.w, body.h};
+        index_.list.draw(ui, area, index_.size(), [&](int i, UiRect box, bool selected, bool held) {
+            const auto& name = entries_[size_t(index_.row(i))];
+            const bool folder = name.back() == '/';
+            const std::string source = folder ? ">" : app.vfs()->source_of(dir_ + name);
+            menu_row(ui, box, folder ? std::string_view(name).substr(0, name.size() - 1) : std::string_view(name),
+                     source == "disc" ? "" : source, selected, false, true, held);
+        });
+        if (!index_.size()) menu_note(ui, area, filtered ? "No matches for " + index_.query : "Empty folder");
+        if (preview) draw_preview(app, ui, {area.right() + 4, area.y, body.w - area.w - 4, body.h}, playing);
+        menu_footer(ui, "{Cross} Open   {Triangle} Up   {L2} Find   {Left/Right} Texture   {Square} Save textures   {Circle} Stop");
+        search_.draw(ui);
+    }
 
-        // Preview pane.
-        float px = 262, py = 26, pw = Ui::kWidth - px - 6, ph = Ui::kHeight - 50 - py;
-        ui.fill(px, py, pw, ph, colors::kPanel);
-        if (!preview_.path.empty()) {
-            ui.text(px + 6, py + 6, preview_.path, colors::kAccent);
-            ui.text(px + 6, py + 18, preview_.summary, colors::kDim);
+private:
+    enum { Back = 1, Find, Clear, Stop, Save, Previous, Next };
+    MenuTools tools_;
+    MenuSearch search_;
+    MenuIndex index_;
+    PointerInput pointer_;
+    MenuScroll hex_;
+
+    void draw_preview(App& app, Ui& ui, UiRect pane, bool playing) {
+        const auto& p = ui.palette();
+        ui.fill(pane.x, pane.y, pane.w, pane.h, p.panel);
+        UiRect r = inset(pane, 10, 4);
+        ui.label({r.x, r.y, r.w, 22}, preview_.path, 16, p.ink);
+        ui.label({r.x, r.y + 22, r.w, 20}, preview_.summary, 15, p.muted);
+        r.y += 46, r.h -= 46;
+        if (playing) {
+            const double pos = app.audio().music_position(), len = app.audio().music_length();
+            r.h -= 46;
+            ui.bar(r.x, r.bottom() + 20, r.w - 86, 5, len > 0 ? float(pos / len) : 0.0f, p.bright);
+            tools_.draw(ui, {r.right() - 72, r.bottom(), 72, 46}, {{Stop, "Stop"}});
         }
         if (!preview_.textures.empty()) {
+            r.h -= 68;
+            const std::string number = std::to_string(preview_.current + 1) + " / " + std::to_string(preview_.textures.size());
+            tools_.draw(ui, {r.x, r.bottom() + 22, r.w, 46}, {{Previous, "Prev"}, {0, number}, {Next, "Next"}, {Save, "Save textures"}});
+            ui.label({r.x, r.bottom(), r.w, 22}, preview_.labels[preview_.current], 14, p.muted, 0.5f);
             SDL_Texture* t = preview_.textures[preview_.current];
             float tw, th;
-            SDL_GetTextureSize(t, &tw, &th);
-            float box_w = pw - 12, box_h = ph - 52;
-            float s = std::min({box_w / tw, box_h / th, 2.0f});
-            SDL_FRect dst{px + 6 + (box_w - tw * s) / 2, py + 32 + (box_h - th * s) / 2, tw * s, th * s};
-            draw_checker(ui, dst);
-            SDL_RenderTexture(ui.renderer(), t, nullptr, &dst);
-            ui.text(px + 6, py + ph - 14, preview_.labels[preview_.current], colors::kText);
+            if (r.h > 0 && SDL_GetTextureSize(t, &tw, &th) && tw > 0 && th > 0) {
+                const float scale = std::min({r.w / tw, r.h / th, 2.0f});
+                const SDL_FRect dst{r.x + (r.w - tw * scale) / 2, r.y + (r.h - th * scale) / 2, tw * scale, th * scale};
+                draw_checker(ui, dst);
+                SDL_RenderTexture(ui.renderer(), t, nullptr, &dst);
+            }
         } else if (!preview_.head.empty()) {
-            for (size_t row = 0; row < 16 && row * 8 < preview_.head.size(); ++row) {
+            const int n = int((preview_.head.size() + 7) / 8);
+            hex_.layout(r, n * 18.0f, 18);
+            MenuClip clip(ui, r);
+            for (size_t row = 0; row < size_t(n); ++row) {
                 char line[80];
                 int o = std::snprintf(line, sizeof(line), "%04zx ", row * 8);
                 for (size_t i = 0; i < 8 && row * 8 + i < preview_.head.size(); ++i)
@@ -140,23 +189,24 @@ public:
                     line[o++] = (c >= 32 && c < 127) ? char(c) : '.';
                 }
                 line[o] = 0;
-                ui.text_mono(px + 6, py + 36 + row * 11.0f, line, colors::kText);
+                const UiRect cell = hex_.row(int(row));
+                ui.text_mono(cell.x, cell.y + 4, line, p.ink);
             }
+            hex_.draw(ui);
         }
-        if (app.audio().music_playing()) {
-            double pos = app.audio().music_position(), len = app.audio().music_length();
-            ui.bar(px + 6, Ui::kHeight - 40, pw - 12, 6, len > 0 ? float(pos / len) : 0.0f, colors::kAccent);
-        }
-        ui.footer("{Cross}: open  {Triangle}: up  {L1}/{R1}: page  {Left/Right}: texture  {Square}: save textures  {Circle}: stop");
     }
 
-private:
-    static constexpr int kRows = 25;
+    void filter(int id) {
+        index_.filter(int(entries_.size()), id, [&](int i) -> const auto& { return entries_[size_t(i)]; });
+    }
 
     void refresh(App& app) {
         entries_ = app.vfs()->list_dir(dir_);
         entries_dirty_ = false;
-        sel_ = std::clamp(sel_, 0, std::max(0, int(entries_.size()) - 1));
+        preview_.clear();
+        hex_ = {};
+        index_.query.clear();
+        filter(0);
     }
 
     void draw_checker(Ui& ui, const SDL_FRect& r) {
@@ -237,7 +287,6 @@ private:
     std::string dir_;
     std::vector<std::string> entries_;
     bool entries_dirty_ = true;
-    int sel_ = 0;
     Preview preview_;
 };
 

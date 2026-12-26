@@ -7,6 +7,7 @@
 //   GT3R_MOVIE=stream/opening.pss GT3R_MOVIE_START=60 gt3r <iso> --screen movies --shot out.png
 
 #include "app/app.h"
+#include "app/menu_tools.h"
 #include "app/screen_movies.h"
 #include "app/screen_registry.h"
 #include "base/log.h"
@@ -42,43 +43,50 @@ namespace {
 
 class MoviesScreen : public Screen {
 public:
-    // (L1 / R1 and START only while a movie plays)
-    bool touch_top_row() const override { return playing_ >= 0; }
+    bool landscape_ui() const override { return true; }
+    bool menu_input_any_device() const override { return true; }
+    bool clickable(float x, float y) const override {
+        return playing_ >= 0 || tools_.at(x, y) || (gallery_ ? stills_ : movies_).at(x, y) >= 0;
+    }
+    void cancel_contact() override { pointer_.clear(); movies_.cancel(); stills_.cancel(); }
+    void on_event(App&, const SDL_Event& e) override { pointer_.event(e, true); }
 
-    void update(App& app, double) override {
+    void update(App& app, double dt) override {
         if (!loaded_) load(app);
         const MenuInput& m = app.menu();
+        const auto actions = pointer_.take();
+        const int tool = tools_.clicked(actions, Back);
+        const bool back = tool == Back || m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle);
         if (playing_ >= 0) {
             player_.update(app.renderer());
-            if (m.pressed(PadButton::Cross) || m.pressed(PadButton::Start)) player_.set_paused(!player_.paused());
-            if (m.pressed(PadButton::Square)) overlay_ = !overlay_;
-            if (m.horizontal()) {
-                volume_ = std::clamp(volume_ + 0.05f * m.horizontal(), 0.0f, 1.0f);
+            if (back || player_.finished()) return stop();
+            const int n = int(files_.size());
+            if (tool == Next || m.pressed(PadButton::R1)) return play(app, (playing_ + 1) % n);
+            if (tool == Previous || m.pressed(PadButton::L1)) return play(app, (playing_ + n - 1) % n);
+            const bool pause = tool == Pause || m.pressed(PadButton::Cross) || m.pressed(PadButton::Start);
+            if (pause) player_.set_paused(!player_.paused());
+            if (tool == Info || m.pressed(PadButton::Square)) overlay_ = !overlay_;
+            const int volume = tool == Quieter ? -1 : tool == Louder ? 1 : m.horizontal();
+            if (volume) {
+                volume_ = std::clamp(volume_ + 0.05f * volume, 0.0f, 1.0f);
                 player_.set_volume(volume_);
             }
-            int n = int(files_.size());
-            if (m.pressed(PadButton::R1)) play(app, (playing_ + 1) % n);
-            else if (m.pressed(PadButton::L1)) play(app, (playing_ + n - 1) % n);
-            else if (m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle)) stop();
-            else if (player_.finished()) stop();
+            hide_ -= dt;
+            if (pause || volume || tool || player_.paused() || overlay_) hide_ = 3;
+            for (const auto& a : actions) {
+                if (a.kind == MenuAction::Kind::Hover) hide_ = 3;
+                if (a.kind == MenuAction::Kind::Click && !tool) hide_ = hide_ <= 0 || player_.paused() ? 3 : 0;
+            }
             return;
         }
-        if (m.pressed(PadButton::Square)) gallery_ = !gallery_;
-        const XrList::Hit hover = xr_list_.take_hover(), click = xr_list_.take_click(); // the VR pointer
-        if (gallery_) {
-            int n = int(previews_.entries().size());
-            if (n) still_sel_ = std::clamp(still_sel_ + m.vertical(), 0, n - 1);
-            for (const XrList::Hit& h : {hover, click})
-                if (h.row >= 0 && h.row < n) still_sel_ = h.row;
-            if (m.pressed(PadButton::Triangle)) gallery_ = false;
+        if (back && !gallery_) return app.pop();
+        if (back || tool == Gallery || m.pressed(PadButton::Square)) {
+            cancel_contact();
+            gallery_ = !gallery_;
             return;
         }
-        int n = int(files_.size());
-        if (n) sel_ = std::clamp(sel_ + m.vertical(), 0, n - 1);
-        if (hover.row >= 0 && hover.row < n) sel_ = hover.row;
-        if (click.row >= 0 && click.row < n) play(app, sel_ = click.row);
-        if (m.pressed(PadButton::Cross) && n) play(app, sel_);
-        if (m.pressed(PadButton::Triangle)) app.pop();
+        if (gallery_) stills_.update(m, actions, dt, int(previews_.entries().size()));
+        else if (int i = movies_.update(m, actions, dt, int(files_.size())); i >= 0) play(app, i);
     }
 
     ~MoviesScreen() override {
@@ -86,32 +94,28 @@ public:
         if (still_tex_) SDL_DestroyTexture(still_tex_);
     }
 
-    void on_event(App&, const SDL_Event& e) override { xr_list_.event(e); }
-
-    void render(App& app, Ui& ui) override {
-        xr_list_.clear();
+    void render(App&, Ui& ui) override {
         if (playing_ >= 0) return render_playback(ui);
-        rows_ = app.touch().fit_rows(4, Ui::kWidth - 4, 26, 12, kRows); // (above the on-screen controls)
         if (gallery_) return render_gallery(ui);
-        ui.header("MOVIE THEATER", std::to_string(files_.size()) + " movies");
-        if (files_.empty()) ui.text_center(150, error_.empty() ? "No movies found" : error_, colors::kBad);
-        if (!error_.empty() && !files_.empty()) ui.text(10, Ui::kHeight - 44, error_, colors::kBad);
-        int n = int(files_.size());
-        int first = xr_list_.first(0, sel_, rows_, ui.list_window(n, sel_, rows_));
-        xr_list_.rows(0, first, std::min(rows_, n - first), 4, Ui::kWidth - 4, 26, 12);
-        for (int i = 0; i < rows_ && first + i < n; ++i) {
-            int idx = first + i;
-            float y = 28 + i * 12.0f;
-            if (idx == sel_) ui.fill(4, y - 2, Ui::kWidth - 8, 12, colors::kHighlight);
-            ui.text(22, y, movie_title(files_[idx].name), colors::kText);
-            ui.text_right(Ui::kWidth - 10, y, files_[idx].name, colors::kDim);
+        tools_.header(ui, "Movie theater", std::to_string(files_.size()) + " movies", Back, {{Gallery, "Course stills"}});
+        UiRect r = menu_body(ui);
+        if (files_.empty()) menu_note(ui, r, error_.empty() ? "No movies found" : error_, true);
+        else {
+            if (!error_.empty()) r = menu_message(ui, r, error_, true);
+            movies_.draw(ui, r, int(files_.size()), [&](int i, UiRect box, bool selected, bool pressed) {
+                const auto& file = files_[size_t(i)];
+                menu_row(ui, box, movie_title(file.name), file.name, selected, false, true, pressed);
+            });
         }
-        ui.footer("{Cross}: play   {Square}: course preview stills   {Triangle}: back");
+        menu_footer(ui, "{Cross} Play   {Square} Course stills   {Triangle} Back");
     }
 
 private:
-    static constexpr int kRows = 24;
-    int rows_ = kRows; // the lists' rows shown (fewer above the on-screen controls)
+    enum { Back = 1, Gallery, Pause, Previous, Next, Quieter, Louder, Info };
+    PointerInput pointer_;
+    MenuTools tools_;
+    MenuList movies_, stills_;
+    double hide_ = 0;
 
     struct MovieFile {
         std::string path, name;
@@ -134,7 +138,6 @@ private:
             std::string want = normalize_vfs_path(env);
             for (size_t i = 0; i < files_.size(); ++i)
                 if (files_[i].path == want) {
-                    sel_ = int(i);
                     const char* start = std::getenv("GT3R_MOVIE_START");
                     play(app, int(i), start ? std::atof(start) : 0.0);
                     player_.wait_for_frame(30.0); // deterministic --shot captures
@@ -150,7 +153,8 @@ private:
             player_.set_audio_device(app.audio().output_device_id());
             player_.start(video::open_movie(*app.vfs(), files_[idx].path), volume_, start);
             playing_ = idx;
-            sel_ = idx;
+            movies_.focus(idx);
+            hide_ = 3;
             error_.clear();
         } catch (const std::exception& e) {
             error_ = files_[idx].name + ": " + e.what();
@@ -168,21 +172,15 @@ private:
     // Course preview stills from stream/course.ipic (IPU pictures).
     void render_gallery(Ui& ui) {
         const auto& entries = previews_.entries();
-        ui.header("COURSE PREVIEWS", std::string(video::CoursePreviews::kPath) + "  " +
-                                         std::to_string(entries.size()) + " stills");
-        if (entries.empty()) {
-            ui.text_center(150, "stream/course.ipic not found", colors::kBad);
-        } else {
-            int n = int(entries.size());
-            int first = xr_list_.first(0, still_sel_, rows_, ui.list_window(n, still_sel_, rows_));
-            xr_list_.rows(0, first, std::min(rows_, n - first), 4, 154, 26, 12);
-            for (int i = 0; i < rows_ && first + i < n; ++i) {
-                int idx = first + i;
-                float y = 28 + i * 12.0f;
-                if (idx == still_sel_) ui.fill(4, y - 2, 150, 12, colors::kHighlight);
-                ui.text(10, y, entries[idx].name, colors::kText);
-            }
-            const std::string& name = entries[still_sel_].name;
+        tools_.header(ui, "Course stills", std::to_string(entries.size()) + " images", Back);
+        const UiRect r = menu_body(ui);
+        const float list = r.w * 0.36f;
+        if (entries.empty()) menu_note(ui, r, "stream/course.ipic not found", true);
+        else {
+            stills_.draw(ui, {r.x, r.y, list, r.h}, int(entries.size()), [&](int i, UiRect box, bool selected, bool pressed) {
+                menu_row(ui, box, entries[size_t(i)].name, "", selected, false, true, pressed);
+            });
+            const std::string& name = entries[size_t(stills_.selected)].name;
             if (name != still_name_) {
                 still_name_ = name;
                 if (still_tex_) SDL_DestroyTexture(still_tex_);
@@ -195,59 +193,55 @@ private:
             }
             if (still_tex_) {
                 // 4:3 picture in the area right of the list.
-                float h = Ui::kHeight - 60.0f, w = h * 4.0f / 3.0f;
-                SDL_FRect dst{Ui::kWidth - w - 10, 28, w, h};
+                const float h = std::min(r.h, (r.w - list) * 0.75f), w = h * 4 / 3;
+                const SDL_FRect dst{r.x + (r.w + list - w) / 2, r.y + (r.h - h) / 2, w, h};
                 SDL_RenderTexture(ui.renderer(), still_tex_, nullptr, &dst);
-            } else {
-                ui.text(200, 150, "cannot decode " + name, colors::kBad);
-            }
+            } else menu_note(ui, {r.x + list, r.y, r.w - list, r.h}, "Cannot decode " + name, true);
         }
-        ui.footer("{Up/Down}: course   {Square}/{Triangle}: back to movies");
+        menu_footer(ui, "{Up/Down} Course   {Square} Movies   {Triangle} Back");
     }
 
     void render_playback(Ui& ui) {
-        ui.fill(0, 0, Ui::kWidth, Ui::kHeight, Color{0, 0, 0});
+        ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0});
+        player_.draw(ui.renderer(), player_.fit_4_3(0, 0, ui.width(), ui.height()));
+        tools_.clear();
+        if (hide_ <= 0 && !overlay_) return;
+        const UiRect s = ui.safe();
+        const UiRect bar{s.x, s.bottom() - 48, s.w, 48};
         const video::MovieInfo& info = player_.info();
-        // 4:3 picture; field-split movies show one field at a time (see MoviePlayer::draw).
-        player_.draw(ui.renderer(), player_.fit_4_3(0, 0, float(Ui::kWidth), float(Ui::kHeight)));
-        if (player_.paused()) ui.text_center(Ui::kHeight / 2 - 4, "PAUSED", colors::kAccent);
+        const double pos = player_.position(), len = info.estimated_seconds();
+        char time[48];
+        std::snprintf(time, sizeof(time), "%d:%02d / %d:%02d", int(pos) / 60, int(pos) % 60, int(len) / 60, int(len) % 60);
+        const std::string volume = std::to_string(int(volume_ * 100 + 0.5f)) + "%";
+        ui.fill(0, bar.y - 34, ui.width(), ui.height() - bar.y + 34, Color{0, 0, 0, 206});
+        ui.label({bar.x + 8, bar.y - 34, bar.w - 165, 30}, movie_title(files_[playing_].name), 16, ui.palette().ink);
+        ui.label({bar.right() - 152, bar.y - 34, 144, 30}, time, 15, ui.palette().ink, 1);
+        ui.bar(bar.x, bar.y - 4, bar.w, 3, len > 0 ? float(std::min(1.0, pos / len)) : 0, ui.palette().edge);
+        tools_.draw(ui, bar, {{Back, "Stop"}, {Previous, "Prev"}, {Pause, player_.paused() ? "Play" : "Pause", true, 78},
+                              {Next, "Next"}, {Quieter, "-"}, {0, volume, false, 48}, {Louder, "+"}, {Info, "Info", overlay_}});
         if (!overlay_) return;
-
         const video::MoviePlayer::Stats st = player_.stats();
-        double pos = player_.position(), len = info.estimated_seconds();
         char line[160];
-        ui.fill(0, 0, Ui::kWidth, 24, Color{0, 0, 0, 170});
+        ui.fill(0, 0, ui.width(), s.y + 50, Color{0, 0, 0, 192});
         std::snprintf(line, sizeof(line), "%s  %dx%d %.2f fps %s  %s", files_[playing_].name.c_str(), info.width,
                       info.height, info.frame_rate, player_.field_split() ? "(2 fields/frame)" : "progressive",
                       info.has_audio ? (std::to_string(info.audio_rate) + " Hz ADPCM").c_str() : "no audio");
-        ui.text(6, 4, line, colors::kText);
+        ui.label({s.x + 8, s.y, s.w - 16, 25}, line, 15, ui.palette().ink);
         std::snprintf(line, sizeof(line), "decode %.1f ms (max %.1f)  shown %llu  dropped %llu  A/V %+.0f ms  clock: %s",
                       st.decode_ms_avg, st.decode_ms_max, (unsigned long long)st.shown,
                       (unsigned long long)st.dropped, st.av_drift_ms, st.audio ? "audio" : "wall");
-        ui.text(6, 14, line, colors::kDim);
-
-        ui.fill(0, Ui::kHeight - 34, Ui::kWidth, 34, Color{0, 0, 0, 170});
-        char t[48];
-        std::snprintf(t, sizeof(t), "%d:%02d / %d:%02d   vol %d%%", int(pos) / 60, int(pos) % 60, int(len) / 60,
-                      int(len) % 60, int(volume_ * 100 + 0.5f));
-        ui.bar(10, Ui::kHeight - 30, Ui::kWidth - 190, 6, len > 0 ? float(std::min(1.0, pos / len)) : 0.0f,
-               colors::kAccent);
-        ui.text_right(Ui::kWidth - 10, Ui::kHeight - 31, t, colors::kDim);
-        ui.footer("{Cross}: pause  {L1}/{R1}: prev/next  {Left/Right}: volume  {Square}: info  {Circle}: stop");
+        ui.label({s.x + 8, s.y + 22, s.w - 16, 25}, line, 14, ui.palette().muted);
     }
 
     std::vector<MovieFile> files_;
     std::string error_;
     bool loaded_ = false;
-    int sel_ = 0;
     int playing_ = -1;
-    bool overlay_ = true;
+    bool overlay_ = false;
     float volume_ = 0.8f;
     video::MoviePlayer player_;
     video::CoursePreviews previews_;
     bool gallery_ = false;
-    int still_sel_ = 0;
-    XrList xr_list_;
     std::string still_name_;
     SDL_Texture* still_tex_ = nullptr;
 };

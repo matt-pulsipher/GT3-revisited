@@ -1,6 +1,6 @@
 #pragma once
 
-// Online battle (the arcade menu's i.LINK Battle over IP; docs/dev/ONLINE.md): the
+// Online battle (Revisited multiplayer over IP; docs/dev/ONLINE.md): the
 // lobby screen and the race it starts. The session itself is net::online().
 
 #include <memory>

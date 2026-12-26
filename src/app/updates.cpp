@@ -2,6 +2,7 @@
 
 #include "app/app.h"
 #include "app/screen_online.h"
+#include "app/landscape.h"
 #include "base/log.h"
 #include "platform/launcher.h"
 #include "platform/windowless.h"
@@ -175,6 +176,8 @@ void Updates::open_dialog(net::UpdatePrompt kind) {
     if (kind == net::UpdatePrompt::None || (launcher_ && kind == net::UpdatePrompt::Available)) return;
     if (!dialog_.open) dialog_.focus = launcher_ ? 1 : 0; // Download update (OK under a launcher)
     dialog_.open = true;
+    dialog_.ready = false;
+    for (auto& r : dialog_.items) r = {};
     dialog_.kind = kind;
     dialog_.pressed = -1;
     dialog_.gesture.cancel();
@@ -223,6 +226,7 @@ void Updates::dialog_update(App& app) {
         if (!held) dialog_.wait_release = false;
         return;
     }
+    if (!dialog_.ready) return; // the input that opened the prompt belongs to the previous page
     const bool notes = !launcher_ && !links().notes.empty() && links().notes != links().download;
     const int first = launcher_ ? 1 : 0; // under a launcher: no Download update, only OK
     if (int h = m.horizontal(); h && dialog_.focus < 2) dialog_.focus = h > 0 ? 1 : first;
@@ -238,7 +242,7 @@ bool Updates::dialog_clickable(float x, float y) const {
 }
 
 void Updates::dialog_event(App& app, const SDL_Event& e) {
-    if (!dialog_.open) return;
+    if (!dialog_.open || !dialog_.ready) return;
     auto hit = [&](float x, float y) {
         for (int i = 0; i < 3; ++i)
             if (dialog_.items[i].w > 0 && dialog_.items[i].contains(x, y)) return i;
@@ -268,7 +272,6 @@ void Updates::dialog_render(Ui& ui) {
     for (UiRect& r : dialog_.items) r = {};
     if (!dialog_.open) return;
     const bool req = dialog_.kind == net::UpdatePrompt::Required;
-    const bool touch = ui.touch();
     const std::string ours = net::this_game_version().to_string();
     std::string title = req ? "Update required to play online" : "Update available";
     net::GameVersion need = min_online_.known() ? min_online_ : latest_;
@@ -279,45 +282,8 @@ void Updates::dialog_render(Ui& ui) {
     net::UpdateLinks l = links();
     const bool notes = !launcher_ && !l.notes.empty() && l.notes != l.download; // none under a launcher
 
-    ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 160}); // modal: the screen behind dims
-    const float w = std::floor(std::min(ui.width() - 32, touch ? 440.0f : 340.0f));
-    const float pad = touch ? 18.0f : 14.0f, bh = touch ? 38.0f : 24.0f, lh = touch ? 28.0f : 16.0f;
-    std::vector<std::string> lines = Ui::wrap(body, w - 2 * pad);
-    const float h = pad + 2 * Ui::kTitleCap + 12 + 11 * float(lines.size()) + 12 + bh + (notes ? 8 + lh : 0) + pad;
-    const float x = std::floor((ui.width() - w) / 2), y = std::floor((ui.height() - h) / 2);
-    ui.fill_round(x, y, w, h, touch ? 8.0f : 6.0f, colors::kPanel);
-    ui.frame_round(x, y, w, h, touch ? 8.0f : 6.0f, 1, req ? colors::kBad : colors::kOutline);
-    float ty = y + pad;
-    ui.text_big(x + pad, ty, title, 2, req ? colors::kBad : colors::kAccent);
-    ty += 2 * Ui::kTitleCap + 12;
-    for (const std::string& line : lines) {
-        ui.text(x + pad, ty, line, colors::kText);
-        ty += 11;
-    }
-    ty += 12 - 11 + Ui::kChar;
-    const float bw = std::floor((w - 2 * pad - 8) / 2);
-    dialog_.items[0] = {x + pad, ty, bw, bh};
-    dialog_.items[1] = {x + pad + bw + 8, ty, bw, bh};
-    const bool down = dialog_.gesture.active();
-    if (launcher_) { // the launcher downloads updates: one OK button
-        dialog_.items[0] = {};
-        dialog_.items[1] = {x + pad, ty, w - 2 * pad, bh};
-        ui.button(dialog_.items[1], "OK", dialog_.focus == 1, down && dialog_.pressed == 1, true);
-    } else {
-        ui.button(dialog_.items[0], "Download update", dialog_.focus == 0, down && dialog_.pressed == 0, true);
-        ui.button(dialog_.items[1], "Later", dialog_.focus == 1, down && dialog_.pressed == 1);
-    }
-    if (notes) {
-        const char* label = "Release notes";
-        const float tw = Ui::text_width(label) + 16;
-        dialog_.items[2] = {std::floor(x + (w - tw) / 2), ty + bh + 8, tw, lh};
-        const UiRect& r = dialog_.items[2];
-        const bool f = dialog_.focus == 2;
-        if (f || (down && dialog_.pressed == 2)) ui.fill_round(r.x, r.y, r.w, r.h, 4, colors::kHighlight);
-        const float cy = std::floor(r.y + (r.h - Ui::kChar) / 2);
-        ui.text_center_in(r.x, r.w, cy, label, f ? colors::kAccent : colors::kDim);
-        ui.fill(r.x + 8, cy + Ui::kChar + 2, r.w - 16, 1, f ? colors::kAccent : colors::kDim); // a link
-    }
+    gt3r::menu_update_prompt(ui, title, body, notes, launcher_ ? 1 : -1, dialog_.pressed >= 0 ? dialog_.pressed : dialog_.focus, dialog_.items);
+    dialog_.ready = true;
 }
 
 std::string Updates::badge_text() const {

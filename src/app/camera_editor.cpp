@@ -1,4 +1,5 @@
 #include "app/camera_editor.h"
+#include "app/landscape.h"
 
 #include "race/hood_camera.h"
 
@@ -179,28 +180,28 @@ void CameraEditor::build_rows() {
         choice("Mirror", {"Hidden", "Shown"}, c.mirror ? 1 : 0, [&c](int i) { c.mirror = i == 1; });
         slider("Size", c.mirror_size, race::CustomCamera::kMinMirror, race::CustomCamera::kMaxMirror, 0.05f,
                std::to_string(int(std::lround(c.mirror_size * 100))) + "%", [&c](float v) { c.mirror_size = v; });
-        action("Usual place", [&c] { c.mirror_x = race::CustomCamera::kMirrorX, c.mirror_y = race::CustomCamera::kMirrorY; });
-        action("Usual size", [&c] { c.mirror_size = 1; });
+        action("Reset position", [&c] { c.mirror_x = race::CustomCamera::kMirrorX, c.mirror_y = race::CustomCamera::kMirrorY; });
+        action("Reset size", [&c] { c.mirror_size = 1; });
     }
     sel_ = std::clamp(sel_, 0, int(rows_.size()) - 1);
 }
 
 void CameraEditor::layout(float w, float h, bool touch) {
     touch_ = touch;
-    const float bar_h = touch ? 38.0f : 22.0f, bh = bar_h - (touch ? 6 : 4); // (finger-sized on touch screens)
+    const float bar_h = touch ? 48.0f : 34.0f, bh = bar_h - 4; // (finger-sized on touch screens)
     bar_ = {0, 0, w, bar_h};
     buttons_.clear();
     float x = 6;
     for (Hit t : {kTabCamera, kTabMirror}) {
         const std::string label = t == kTabCamera ? "Camera" : "Mirror";
-        const float tw = std::ceil(Ui::text_width(label)) + (touch ? 30 : 18);
+        const float tw = std::ceil(Ui::measure(label, 16)) + (touch ? 32 : 24);
         buttons_.push_back({{x, (bar_h - bh) / 2, tw, bh}, t, label});
         x += tw + 4;
     }
     float rx = w - 6;
     for (Hit b : {kSave, kCancel, kHide}) {
         const std::string label = b == kSave ? "Save" : b == kCancel ? "Cancel" : "Hide";
-        const float bw = std::ceil(Ui::text_width(label)) + (touch ? 34 : 20);
+        const float bw = std::ceil(Ui::measure(label, 16)) + (touch ? 32 : 24);
         rx -= bw;
         buttons_.push_back({{rx, (bar_h - bh) / 2, bw, bh}, b, label});
         rx -= 4;
@@ -208,13 +209,13 @@ void CameraEditor::layout(float w, float h, bool touch) {
     // Hidden: the one button that brings it back.
     if (hidden_) {
         buttons_.clear();
-        const float bw = std::ceil(Ui::text_width("Show")) + (touch ? 34 : 20);
+        const float bw = std::ceil(Ui::measure("Show", 16)) + (touch ? 34 : 20);
         buttons_.push_back({{w - 6 - bw, 4, bw, bh}, kShow, "Show"});
     }
     // Rows finger-sized on touch screens; the panel scrolls when they don't all fit above the legend.
-    row_h_ = touch ? 32.0f : 20.0f;
-    const float pw = std::min(touch ? 262.0f : 228.0f, w * 0.45f);
-    const float room = std::max(row_h_, h - 18 - (bar_h + 6) - 8);
+    row_h_ = touch ? 44.0f : 25.0f;
+    const float pw = std::min(touch ? 294.0f : 263.0f, w * 0.49f);
+    const float room = std::max(row_h_, h - 24 - (bar_h + 6) - 8);
     const float content = float(rows_.size()) * row_h_;
     rows_h_ = std::min(content, room);
     panel_ = {w - pw - 6, bar_h + 6, pw, rows_h_ + 8};
@@ -226,10 +227,10 @@ void CameraEditor::layout(float w, float h, bool touch) {
     }
     scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, content - rows_h_));
     label_x_ = panel_.x + 8;
-    val_x_ = panel_.x + std::floor(pw * 0.42f);
+    val_x_ = panel_.x + std::floor(pw * 0.405f);
     val_w_ = panel_.right() - 8 - val_x_ - (content > rows_h_ ? 4 : 0); // (room for the scroll bar)
     slider_w_ = std::max(40.0f, val_w_ - (touch ? 48 : 52));
-    const float cw = 300, ch = touch ? 96.0f : 76.0f, cx = (w - cw) / 2, cy = (h - ch) / 2;
+    const float cw = 300, ch = touch ? 104.0f : 90.0f, cx = (w - cw) / 2, cy = (h - ch) / 2;
     const float bw = (cw - 30) / 2, by = cy + ch - bh - (touch ? 12 : 10);
     keep_ = {cx + 10, by, bw, bh};
     leave_ = {cx + 20 + bw, by, bw, bh};
@@ -497,7 +498,7 @@ void CameraEditor::event(const SDL_Event& e, const Scene& s) {
         const bool known = std::any_of(ptrs_.begin(), ptrs_.end(), [&](const Pointer& q) { return q.id == pe.id; });
         std::erase_if(ptrs_, [&](const Pointer& q) { return q.id == pe.id; });
         if (!known) break;
-        if (drag_ == Drag::Ui && ptrs_.empty() && !slider_ && !scrolling_) {
+        if (!pe.canceled && drag_ == Drag::Ui && ptrs_.empty() && !slider_ && !scrolling_) {
             int row = -1;
             const Hit h = hit(pe.x, pe.y, &row);
             if (h == press_hit_ && (h != kRow || row == press_row_)) tap(h, row, pe.x);
@@ -636,11 +637,11 @@ CameraEditor::Result CameraEditor::update(const MenuInput& m, const PadState& pa
 
 std::string CameraEditor::legend() const {
     const bool mirror = page_ == Page::Mirror, seat = seat_mount();
-    switch (input_) {
+    switch (touch_ ? Input::Touch : input_) {
     case Input::Touch:
-        return mirror ? "Drag: move the mirror    Pinch: size"
-               : seat ? "Drag: aim    The seat moves with its sliders"
-                      : "Drag: rotate    Two fingers: move    Pinch: nearer / farther";
+        return mirror ? "Drag to move the mirror. Pinch to resize."
+               : seat ? "Drag to aim. Use the sliders to move the seat."
+                      : "Drag to rotate. Move with two fingers. Pinch to zoom.";
     case Input::Pad:
         return mirror ? "Left stick: move    {L2}/{R2}: size    {Arrows}: menu, up to Save    {L1}/{R1}: page    {Start}: save"
                : seat ? "Right stick: aim    {Arrows}: menu and seat, up to Save    {L1}/{R1}: page    {Start}: save    {Select}: hide"
@@ -656,14 +657,15 @@ std::string CameraEditor::legend() const {
 void CameraEditor::draw(Ui& ui, const Scene& s) {
     build_rows();
     layout(ui.width(), ui.height(), ui.touch());
-    const Color panel_bg{18, 20, 27, 220};
+    const auto& p = ui.palette();
+    const Color panel_bg = alpha(p.dark, 234);
     // The mirror page: the mirror's frame (shown or not) with its corner handles.
     if (page_ == Page::Mirror && !hidden_ && s.mirror.w > 0) {
         const UiRect& r = s.mirror;
-        const Color c = cam_.mirror ? colors::kAccent : alpha(colors::kDim, 200);
+        const Color c = cam_.mirror ? p.edge : alpha(p.muted, 200);
         if (!cam_.mirror) {
             ui.fill(r.x, r.y, r.w, r.h, Color{0, 0, 0, 90});
-            ui.text_center_in(r.x, r.w, std::floor(r.y + r.h / 2 - Ui::kChar / 2.0f), "Mirror hidden", colors::kDim);
+            ui.text_center_in(r.x, r.w, std::floor(r.y + r.h / 2 - Ui::kChar / 2.0f), "Mirror hidden", p.muted);
         }
         ui.frame_round(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 4, 1.5f, c);
         for (float hx : {r.x - 3, r.right() + 3})
@@ -679,8 +681,9 @@ void CameraEditor::draw(Ui& ui, const Scene& s) {
         const bool tab = b.id == kTabCamera || b.id == kTabMirror;
         const bool active = (b.id == kTabCamera && page_ == Page::Camera) || (b.id == kTabMirror && page_ == Page::Mirror);
         const bool down = pressing && press_hit_ == b.id && b.r.contains(ptrs_[0].x, ptrs_[0].y);
-        if (tab) ui.tab(b.r.x, b.r.y, b.r.h, b.label, active, i == focused);
-        else ui.button(b.r, b.label, i == focused, down, b.id == kSave);
+        menu_button(ui, b.r, b.label, i == focused || down, active);
+        if (tab && active) ui.fill(b.r.x + 4, b.r.bottom() - 3, b.r.w - 8, 2, p.edge);
+        if (i == focused) ui.frame(b.r.x, b.r.y, b.r.w, b.r.h, p.ink);
     }
     if (hidden_) return;
     // The camera's name between the pages and the buttons.
@@ -690,12 +693,11 @@ void CameraEditor::draw(Ui& ui, const Scene& s) {
             if (b.id == kTabMirror) x0 = b.r.right() + 10;
             if (b.id == kHide) x1 = b.r.x - 10;
         }
-        if (x1 > x0) ui.text_center_in(x0, x1 - x0, std::floor((bar_.h - Ui::kChar) / 2.0f), Ui::clip(cam_.name, x1 - x0),
-                                       colors::kAccent);
+        if (x1 > x0) ui.label({x0, 0, x1 - x0, bar_.h}, cam_.name, 18, p.ink, 0.5f, FontFace::Title);
     }
     // The panel: its rows clipped to it, scrolled when they don't all fit.
     ui.fill_round(panel_.x, panel_.y, panel_.w, panel_.h, 6, panel_bg);
-    ui.frame_round(panel_.x, panel_.y, panel_.w, panel_.h, 6, 1, colors::kOutline);
+    ui.frame_round(panel_.x, panel_.y, panel_.w, panel_.h, 6, 1, p.chrome);
     const SDL_Rect clip{int(panel_.x), int(rows_y_), int(std::ceil(panel_.w)), int(std::ceil(rows_h_))};
     SDL_SetRenderClipRect(ui.renderer(), &clip);
     for (int i = 0; i < int(rows_.size()); ++i) {
@@ -703,35 +705,28 @@ void CameraEditor::draw(Ui& ui, const Scene& s) {
         const float y = rows_y_ + float(i) * row_h_ - scroll_;
         if (y + row_h_ <= rows_y_ || y >= rows_y_ + rows_h_) continue;
         const bool focus = i == sel_ && bar_sel_ < 0;
-        if (focus) ui.fill_round(panel_.x + 3, y, panel_.w - 6, row_h_, 4, colors::kHighlight);
-        const float ty = std::floor(y + (row_h_ - Ui::kChar) / 2);
-        const Color label = !r.enabled ? colors::kDim : focus ? colors::kAccent : colors::kText;
-        ui.text(label_x_, ty, Ui::clip(r.label, val_x_ - label_x_ - 6), label);
+        const bool down = pressing && press_hit_ == kRow && press_row_ == i && !scrolling_;
+        if (focus || down) ui.selection({panel_.x + 2, y, panel_.w - 4, row_h_}, down);
+        else ui.fill(label_x_, y + row_h_ - 1, panel_.w - 16, 1, Color{179,190,224,50});
+        const Color label = r.enabled ? p.ink : p.muted;
+        ui.label({label_x_, y, val_x_ - label_x_ - 4, row_h_}, r.label, 15, label);
         const float vr = val_x_ + val_w_; // the value column's right edge
         switch (r.kind) {
         case Row::Kind::Choice: {
-            const Color arrow = !r.enabled ? colors::kOutline : focus ? colors::kAccent : colors::kDim;
-            float aw = 10;
-            if (touch_) { // tap targets for the two halves, as Settings draws them
-                aw = 24;
-                const float bh = row_h_ - 8, ax1 = vr - aw;
-                ui.fill_round(val_x_, y + 4, aw, bh, 5, Color{40, 43, 54});
-                ui.fill_round(ax1, y + 4, aw, bh, 5, Color{40, 43, 54});
-                ui.text_center_in(val_x_, aw, ty, "<", arrow);
-                ui.text_center_in(ax1, aw, ty, ">", arrow);
-            } else {
-                ui.text(val_x_, ty, "<", arrow);
-                ui.text_right(vr, ty, ">", arrow);
-            }
-            ui.text_center_in(val_x_ + aw, val_w_ - 2 * aw, ty, Ui::clip(r.value, val_w_ - 2 * aw - 4),
-                              r.enabled ? colors::kText : colors::kDim);
+            const Color arrow = r.enabled ? p.edge : p.muted;
+            const float aw = touch_ ? 20 : 14;
+            ui.label({val_x_, y, aw, row_h_}, "<", 17, arrow, 0.5f);
+            ui.label({vr - aw, y, aw, row_h_}, ">", 17, arrow, 0.5f);
+            ui.label({val_x_ + aw, y, val_w_ - 2 * aw, row_h_}, r.value, 15, label, 0.5f);
             break;
         }
         case Row::Kind::Slider:
             ui.slider(val_x_, y + row_h_ / 2, slider_w_, r.frac, focus && r.enabled, r.enabled);
-            ui.text_right(vr, ty, r.value, r.enabled ? colors::kText : colors::kDim);
+            ui.label({val_x_ + slider_w_ + 4, y, val_w_ - slider_w_ - 4, row_h_}, r.value, 15, label, 1);
             break;
-        case Row::Kind::Action: ui.text_right(vr, ty, r.value.empty() ? ">" : r.value, colors::kDim); break;
+        case Row::Kind::Action:
+            ui.label({val_x_, y, val_w_, row_h_}, r.value.empty() ? ">" : r.value, 16, p.edge, 1);
+            break;
         }
     }
     SDL_SetRenderClipRect(ui.renderer(), nullptr);
@@ -739,21 +734,19 @@ void CameraEditor::draw(Ui& ui, const Scene& s) {
     // What the controls do, at the bottom: for the controller, the keyboard and mouse, or touch,
     // whichever was used last.
     {
-        const std::string hint = Ui::clip(legend(), ui.width() - 16);
-        const float hw = std::ceil(Ui::text_width(hint)) + 16;
-        ui.fill_round((ui.width() - hw) / 2, ui.height() - 18, hw, 15, 4, panel_bg);
-        ui.text_center_in(0, ui.width(), ui.height() - 14, hint, colors::kDim);
+        const std::string hint = legend();
+        const float hw = std::min(ui.width(), std::ceil(Ui::measure(hint, 14)) + 20);
+        const UiRect box{(ui.width() - hw) / 2, ui.height() - 22, hw, 22};
+        ui.fill(box.x, box.y, box.w, box.h, panel_bg);
+        ui.label(inset(box, 6), hint, 14, p.ink, 0.5f);
     }
     if (confirm_) {
-        const float cw = 300, ch = touch_ ? 96.0f : 76.0f, cx = (ui.width() - cw) / 2, cy = (ui.height() - ch) / 2;
+        const float cw = 300, ch = touch_ ? 104.0f : 90.0f, cx = (ui.width() - cw) / 2, cy = (ui.height() - ch) / 2;
         ui.fill(0, 0, ui.width(), ui.height(), Color{0, 0, 0, 120});
-        ui.fill_round(cx, cy, cw, ch, 8, colors::kPanel);
-        ui.frame_round(cx, cy, cw, ch, 8, 1, colors::kOutline);
-        ui.text_center_in(cx, cw, cy + 14, is_new_ ? "Leave without saving this camera?" : "Leave without saving your changes?",
-                          colors::kText);
-        const bool down = pressing && !ptrs_.empty();
-        ui.button(keep_, "Keep editing", confirm_sel_ == 0, down && press_hit_ == kKeep);
-        ui.button(leave_, "Leave", confirm_sel_ == 1, down && press_hit_ == kLeave);
+        ui.fill(cx, cy, cw, ch, p.dark);
+        ui.label({cx, cy, cw, 44}, is_new_ ? "Discard this camera?" : "Discard camera changes?", 19, p.ink, 0.5f);
+        menu_button(ui, keep_, "Keep editing", confirm_sel_ == 0 || (pressing && press_hit_ == kKeep));
+        menu_button(ui, leave_, "Discard", confirm_sel_ == 1 || (pressing && press_hit_ == kLeave));
     }
 }
 

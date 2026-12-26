@@ -1,13 +1,13 @@
 // Car viewer: every car listed in cars/.list, decoded from cars/day/<id>
 // (body LOD 0 + wheels) and shown in the shared 3D model viewer.
 
+#include "app/disc_text.h"
 #include "sim/car_spec.h"
 #include "app/app.h"
 #include "app/screen_model_viewer.h"
 #include "app/screen_registry.h"
 #include "formats/model/car_model.h"
 #include "formats/model/wheel_spec.h"
-#include "formats/text/charset.h"
 #include "game/data/car_database.h"
 
 #include <memory>
@@ -50,8 +50,9 @@ public:
         // UTF-8 for this font).
         auto db = std::make_shared<data::CarDatabase>();
         bool have_db = app.vfs() && db->load(*app.vfs());
-        auto name = [](const data::Car* c) {
-            return c ? text::game_text_to_utf8(c->latin_name, nullptr) : std::string();
+        const auto jis = app.vfs() ? disc_characters(*app.vfs()) : text::JisTable{};
+        auto name = [&](const data::Car* c) {
+            return c ? text::game_text_for_ui(c->latin_name, &jis) : std::string();
         };
         for (const std::string& id : ids) {
             const data::Car* car = have_db ? db->car_by_model(id) : nullptr;

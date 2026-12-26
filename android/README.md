@@ -42,12 +42,15 @@ The APK carries the license, the third-party notices and the licenses for the fo
    others) work immediately. The phone's accelerometer is available as the
    `tilt` binding source for steering.
 
-The Android back button acts as Triangle (back). Without a controller,
-on-screen touch controls appear: a D-pad and face buttons in menus, and a
-Left / Right steering buttons (or drag / tilt with `[touch] steering`), pressure
-pedals and shift buttons while racing. They hide when a controller is used.
-See [docs/INPUT.md](../docs/INPUT.md#touch-controls-phones-and-tablets).
-**Settings → Controls → Phone vibration** (off by default) sends player 1's
+In the Revisited launcher, tap a row to open it. Swipe a list and tap once
+to stop it, or drag a slider sideways to adjust its value. In **Car database**,
+the list and details scroll separately. Choose **Index** for two columns of
+cars. Android Back returns to the previous page.
+
+The game's own menus use the on-screen D-pad and buttons. Racing adds steering
+buttons (or drag or tilt), pedals and shift buttons. These controls hide when
+a controller is used. See [Touch controls](../docs/INPUT.md#touch-controls-phones-and-tablets).
+**Settings → Rumble & FFB → Phone vibration** (off by default) sends player 1's
 rumble to the device's own motor while the controls in use have none (touch,
 or a controller without rumble).
 

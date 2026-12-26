@@ -18,7 +18,7 @@ public:
     bool frame(bool wanted, const render::WarmProgress& progress, const MenuInput& menu, double dt);
     bool active() const { return active_; }
     void on_event(const SDL_Event& e); // (pointer coordinates in UI units)
-    void render(Ui& ui, bool touch); // `touch`: played by finger (a larger button, without a prompt)
+    void render(Ui& ui);
 
     // GT3R_SHADER_WAIT (testing): the least milliseconds each pipeline takes, so that the page is seen on a fast computer; a
     // scripted run, which is never held otherwise, shows it too. 0 without it.
@@ -31,6 +31,7 @@ private:
     double time_ = 0;    // held so far, seconds
     int done_before_ = 0; // the pipelines built when it began
     render::WarmProgress progress_;
+    Gesture gesture_;
     UiRect skip_;
 };
 

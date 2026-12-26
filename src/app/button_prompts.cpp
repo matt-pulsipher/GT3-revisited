@@ -159,14 +159,15 @@ std::string ps2_glyph(PadButton b) {
     }
 }
 
-PromptTable button_prompts(const InputManager& in, bool touch_controls, bool touch_ui) {
+PromptTable button_prompts(const InputManager& in, bool touch_controls, bool touch_ui, MenuDevice device) {
     enum class Mode { Ps2, Keys, Pad };
-    const bool key = in.keyboard_active(0) && in.last_input_was_key();
-    const Mode mode = touch_controls                                   ? Mode::Ps2
-                      : key                                            ? Mode::Keys
-                      : in.kind(0) != DeviceKind::Keyboard ? Mode::Pad
-                      : touch_ui                                       ? Mode::Ps2 // a phone with no controller
-                                                                       : Mode::Keys;
+    const bool automatic = device == MenuDevice::Auto;
+    const bool key = in.keyboard_active(0) && (automatic ? in.last_input_was_key() : device == MenuDevice::Keyboard);
+    const bool overlay = automatic ? touch_controls : device == MenuDevice::Touch;
+    Mode mode = touch_ui ? Mode::Ps2 : Mode::Keys;
+    if (overlay) mode = Mode::Ps2;
+    else if (key) mode = Mode::Keys;
+    else if (in.kind(0) != DeviceKind::Keyboard) mode = Mode::Pad;
     SDL_Gamepad* pad = mode == Mode::Pad ? in.gamepad(0) : nullptr;
     const SDL_GamepadType type = pad ? SDL_GetGamepadType(pad) : SDL_GAMEPAD_TYPE_UNKNOWN;
     const PadFamily family = pad ? pad_family(type) : PadFamily::PlayStation;

@@ -209,33 +209,34 @@ You can also drag the `.iso` or `.chd` onto the window. On Android and the Quest
 **Open disc image** and pick the file ([android/README.md](android/README.md)). On
 iOS, **Open disc image** shows the Files app's picker: the image can be anywhere it
 reaches (On My iPhone, a network share, another app's folder) and is read where it
-is, never copied. Every disc you open joins the disc library (**Discs...** in the main menu,
-or Settings > Disc & saves), which remembers what each one is; picking another disc there
-goes straight to its title menu. If the remembered disc
-is missing at startup (moved, or on a drive that isn't connected), the first
-screen says which file failed and offers the library's discs that are there.
+is, never copied. The disc library remembers each image you open. Choose the current disc
+in the launcher header or go to **Settings > Disc & saves** to switch to another disc's
+title menu. If the remembered disc is missing at startup, the first screen identifies the
+file and lists the discs that are still available.
 
-The game starts like GT3: the opening movie (skip with Cross/Start), then the
-title menu. Press **Select** on the title menu, or click/tap the **GT3R
-menu** button beside it, to reach GT3 Revisited's main menu underneath the
-game:
+The opening movie leads to the title menu. Press Cross or Start to skip the movie.
+Press **Select** on the title menu or tap **GT3R menu** to open Revisited.
 
-| Main menu | |
+| Game | Setup & tools |
 |---|---|
-| Play | back to the game (opening movie, then the title menu) |
-| Online battle | race other players over the internet or a LAN |
-| Settings | display, audio, controls, force feedback, touch, disc, online |
-| Mods | enable or disable installed mods |
-| Music jukebox | the soundtrack from your disc |
-| Quick race | any event with any car, or a custom race with your own grid of opponents |
-| Event creator | make your own GT Mode events (docs/MODDING.md "Adding events") |
-| Time trial | any car on any course; saved replays |
-| Movie theater | the game's movies |
-| Car database | specs, torque curves, upgrades and events; export cars as mods, sell a car's stock wheels at the wheel shop |
-| Save editor | change a GT Mode save (below) |
-| Discs... | your disc library: switch discs, or add one |
-| Developer options | asset browser, viewers and test screens for working on the project |
-| Quit | |
+| **Play** returns to the game | **Settings** covers display, sound, input, discs and online play |
+| **Quick race** starts an event or a custom grid | **Controls** opens device assignment and bindings |
+| **Time trial** includes saved replays | **Mods** shows the number of active mods |
+| **Online battle** connects over the internet or a LAN | **Saved games** lets you select or edit a GT Mode game |
+| **Event creator** builds GT Mode events | **Save editor** opens a game for editing |
+| **Car database** lists specs, curves, parts and event eligibility | **Music & movies** opens the jukebox or theater |
+| **Resume race** appears for suspended races | **Developer tools** includes the asset browser, viewers and test screens |
+
+Move up from the first row to reach the header with a controller. On a phone, swipe
+either column to reveal lower rows. Tap once to stop a moving list, then tap a row to
+open it. In Settings, drag a slider sideways to change its value or
+swipe vertically to scroll the list. The **…** button opens additional actions.
+
+In **Car database**, use **Search** (L2 or F) and the sort button (Square or S).
+L1 and R1 or Page Up and Page Down jump ten cars. Left and right change tabs. Cross
+moves into the details and Triangle returns to the list. On a touch screen, the list
+and details scroll separately. **Index** shows more cars and opens the selected one
+on a separate page. **Export** contains the car and wheel export actions.
 
 Keys: **F11** toggles fullscreen and **F12** saves a screenshot to
 `screenshots/` in the user data folder. In PC VR, **F9** recenters the view.
@@ -290,12 +291,18 @@ races, the pause screen's L1 / R1 skip songs. Step by step: [MUSIC](docs/MUSIC.m
 
 ### Settings
 
-**Settings** (main menu, the first-run screen, or `--screen settings`) edits
-everything with a pad, keyboard, mouse or touch: Up/Down picks an option,
-Left/Right changes it, Cross toggles or opens, Triangle/Esc goes back, L1/R1
-or Tab switches page. Changes are saved immediately; all but the 3D renderer
-switch apply at once. The game's own Options menu (title menu) works as in
-the original.
+Open **Settings** from the launcher, the first-run screen or `--screen settings`.
+Use Up/Down to choose an option, Left/Right to change it and Cross to open
+it. L1/R1 changes sections. Triangle goes back.
+
+In **Settings** and the **Save editor**, Tab and Shift-Tab cycle through
+sections. Escape closes an open dialog or detail page first. From a row,
+Escape moves to the section list. Use Up/Down to browse sections, Return
+or Right to enter the options, or Escape again to go back. Returning to
+the same section keeps your place.
+
+Settings are saved immediately. Only the 3D renderer needs a restart.
+The Options menu on the title screen works as in the original game.
 
 **Settings → Display → Car reflections** lets you turn reflections of the
 passing scenery on or off. Automatic shows which one the game will use.
@@ -321,7 +328,7 @@ You can also edit `config.ini` by hand. Keys marked *(file)* appear only there.
 | `[game] recent1`..`recent32` | paths | the disc library, most recently opened first |
 | `[disc_library]` | | what each library disc is, as of when it was last opened |
 | `[game] new_car_asm`, `new_car_tcs` | `stock` / `off` | the ASM and TCS of cars you buy or win in GT Mode (and the save editor's, and GT Concept's garage cars): stock (default), as the game delivers them, or off, Level 0 on the car's Setting page. The car still counts as a normal car in events (Settings → General → New cars) |
-| `[app] start` | `game` / `hub` | start with the game, or in Developer options |
+| `[app] start` | `game` / `hub` | start with the game, or in Developer tools |
 | `[video] fullscreen` | `on` / `off` | desktop window mode (F11) |
 | `[video] aspect` | `16:9` / `4:3` / `fill` | the game's picture: 16:9 (default), 4:3 like on a 4:3 TV, or the whole screen (races use its full width; menus and movies stay 4:3) |
 | `[video] gamma` | `0.5`..`2.0` | the whole picture lighter (higher) or darker (lower) in its shadows and middle tones, black and white unchanged; default `1`, GT3's colors (Settings → Display → Gamma, with a row to reset it). Screenshots keep GT3's colors |
@@ -447,18 +454,30 @@ writing to it. Details: [GT_MODE](docs/dev/GT_MODE.md#saves).
 
 ### Online
 
-**Online battle** (main menu, or Arcade → i.LINK Battle) races up to 16
-players, each on their own machine, with CPU cars up to 32 cars in all:
+**Online battle** uses Revisited's own network play. Up to 16 players race on
+separate machines, with CPU cars filling a grid of up to 32. Open it from
+the main menu. The disc's Arcade shortcut opens the same lobby.
 
-- **Create a session** shows a code such as `ABCD-EFGH`; the others choose
-  **Join with a code** and type it. No port forwarding is needed: players
+- **Create session** shows a code such as `ABCD-EFGH`; the others choose
+  **Join with code** and type it. No port forwarding is needed: players
   connect directly where they can, and otherwise through the relay server,
   `gt3r.gameversions.com` by default (UDP 47631). Another server can be set
   under **Relay server** in the lobby.
-- **Host by address / Join by address** works without any server, on a LAN
+- **Host a race** and **Join by address** work without a server, on a LAN
   or with UDP port 47630 forwarded to the host.
-  Online battles on your local network are listed under the relay server:
-  choose one to join it.
+  Pick a lobby listed under the relay server to join it directly.
+- The host opens **Course** with Cross. Up and Down preview courses. L2
+  or F opens **Find**. Accepting a search narrows the list. Cross or
+  **Use course** applies the highlighted layout and returns to the lobby.
+- Square opens **Change car** at the current maker or class. L1 and R1
+  switch indexes. Open a group and use Up and Down to browse. Left and
+  Right change paint. Cross returns the chosen car to the lobby. Triangle
+  goes back one level. Canceling from the index leaves your car unchanged.
+- The pictures below the grid open **Course** and **Change car** when
+  available. On touch, tap **Race rules** or **Your car** to switch lists.
+- L2 and R2 page through a long grid without moving focus away from your
+  settings. You can also drag the grid or scroll over it. Start focuses
+  **Ready** or **Start race**. Press Cross to confirm.
 - Every car of the game can race, none locked: chosen by maker, by class, or from
   your GT Mode garage. The classes are the arcade's C, B, A, S and rally cars: its
   class lists' cars (raced as the arcade does), and every other car by its weight
@@ -556,7 +575,7 @@ course viewers export models for Blender. See [MODDING](docs/MODDING.md).
 - **Saves** are files on your computer instead of memory-card slots; the
   memory-card pages are replaced by a save list on the same artwork. PS2
   saves move both ways (above).
-- **i.LINK Battle** is online play over UDP; it does not talk to real PS2s.
+- **Online battle** uses UDP. Revisited does not support PS2 i.LINK connections.
 - **Physics** runs at 60 steps a second on every disc, with the rules of the
   disc's release; races, replays and the disc's demonstrations play out as in
   the game ([PHYSICS](docs/dev/PHYSICS.md), European and Japanese discs:
@@ -644,7 +663,7 @@ gt3r [disc.iso] [--hub] [--host | --join <code>] [--screen <id>] [--browse <vol 
 
 - `--version` prints the version and what it was built from ([PLATFORMS](docs/dev/PLATFORMS.md#build-information)).
 - `--help` lists the options, every screen id and the testing variables (`GT3R_*`).
-- `--hub` starts in Developer options (or set `start = hub` under `[app]`).
+- `--hub` starts in Developer tools (or set `start = hub` under `[app]`).
 - `--host` starts in Online battle with a session created, and prints its code
   (`Session code: ABCD-EFGH`) when the relay server gives it. With no relay server set,
   it hosts by address and prints the port and LAN addresses instead.

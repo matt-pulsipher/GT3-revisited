@@ -1,5 +1,7 @@
 #include "app/online_lobby.h"
 
+#include "app/lobby_pickers.h"
+
 #include "base/config.h"
 #include "base/log.h"
 #include "net/join_link.h"
@@ -10,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -18,17 +21,10 @@ namespace gt3r {
 
 namespace {
 
-constexpr int kRosterVisible = 8;
-constexpr float kRosterRowH = 14;
-constexpr UiRect kRosterView{30, 60, 289, kRosterVisible * kRosterRowH};
-
 // Ghost above this round trip (0 = always collide).
 constexpr u16 kGhostMs[] = {0, 80, 100, 150, 200, 300};
 constexpr int kGhostSteps = int(sizeof(kGhostMs) / sizeof(kGhostMs[0]));
 std::string ghost_text(u16 ms) { return ms ? "Above " + std::to_string(ms) + " ms ping" : "Never"; }
-
-enum StartFooter { kFootChoose, kFootBack };
-enum LobbyFooter { kFootLeave };
 
 // Host: the players that can be removed (everyone but us), and their warnings.
 std::vector<const net::Player*> kickable(const net::Session& ns) {
@@ -83,6 +79,23 @@ LobbyRow lobby_row_of(int id, std::string label, std::string value, bool enabled
     return r;
 }
 
+LobbyRow lobby_paint_row(int id, std::span<const PaintInfo> paints, int paint, bool garage, bool ready) {
+    const int count = int(paints.size());
+    if (!count) return lobby_row_of(id, "Color", "-", false, false);
+    const int current = garage ? 0 : std::clamp(paint, 0, count - 1);
+    std::string value = paints[size_t(current)].name;
+    if (garage || count == 1) {
+        if (value.empty()) value = garage ? "Garage paint" : "Fixed finish";
+    } else {
+        if (!value.empty()) value += "  ";
+        value += std::to_string(current + 1) + " of " + std::to_string(count);
+    }
+    const bool editable = !ready && !garage && count > 1;
+    auto row = lobby_row_of(id, "Color", std::move(value), editable, editable);
+    row.indent = 26;
+    return row;
+}
+
 OnlineLobby::~OnlineLobby() {
     if (editing_) stop_text_input(text_window_);
     net::online().close(); // leaving the lobby ends the session
@@ -124,6 +137,7 @@ void OnlineLobby::start() { net::online().load(); }
 // ---- Each frame.
 
 void OnlineLobby::lobby_update(MenuInput& m) {
+    if (page_ == kPageLobby && notice_seconds_ > 0) notice_seconds_ -= m.dt();
     net::Session& ns = net::online();
     if (in_race_) { // back from the race
         in_race_ = false;
@@ -131,9 +145,11 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         pointer_.clear();
         back_from_race();
     }
+    const int previous_page = page_;
     poll_session();
     if (in_race_) return; // the race began
-    lan_frame();
+    const bool prompt_before = discord_.has_value(), download_before = modal_open();
+    lan_frame(m);
     side_frame();
     // Another player's car that cannot race here (another region's disc): not ready while
     // it is in the lobby.
@@ -153,11 +169,23 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         status("Start cancelled: not everyone is ready", true);
     }
     if (page_ != kPageStart && !ns.active()) to_start();
+    // A disconnect or a roster change can dismiss a picker mid-input. Never
+    // apply that press to the page that just replaced it.
+    if (page_ != previous_page) {
+        pointer_.clear();
+        m.suppress();
+        return;
+    }
     open_launch_session();
     announce_session();
     run_script();
     discord_frame();
     if (discord_) {
+        if (!prompt_before) {
+            pointer_.clear();
+            prompt_ = {};
+            return;
+        }
         update_discord_prompt(m);
         return;
     }
@@ -168,6 +196,11 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         return;
     }
     if (page_ != kPageStart && modal_open()) {
+        if (!download_before) {
+            pointer_.clear();
+            prompt_ = {};
+            return;
+        }
         modal_update(m);
         return;
     }
@@ -180,7 +213,11 @@ bool OnlineLobby::session_event(const net::Event& e) {
     net::Session& ns = net::online();
     using K = net::Event::Kind;
     switch (e.kind) {
-    case K::Joined: status("Joined the session", false); break;
+    case K::Joined:
+        // The grid already shows who joined and how each player connects.
+        // Retire the connection progress without covering the previews.
+        if (!status_bad_) status_.clear();
+        break;
     case K::Rejected:
     case K::Disconnected:
         if (ns.update_required()) { // the relay server: this game is below its min_online
@@ -197,14 +234,7 @@ bool OnlineLobby::session_event(const net::Event& e) {
         else status("A player left", false);
         break;
     case K::Settings: course_sel_ = find_course(e.course, course_sel_); break;
-    case K::Link:
-        if (const net::Player* p = ns.player(e.player)) {
-            net::Link l = ns.link(e.player);
-            status(p->name + (l.direct ? ": direct connection" : l.relay ? ": through the relay server"
-                                                                       : ": relayed through the host"),
-                   false);
-        }
-        break;
+    case K::Link: break;
     case K::Load:
         if (start_race(e)) begin_race();
         return false;
@@ -231,36 +261,50 @@ void OnlineLobby::lobby_render(Ui& ui) {
     net::Session& ns = net::online();
     ui.clear();
     hits_.clear();
+    if (page_ != last_page_) {
+        last_page_ = page_;
+        follow_ = true;
+    }
+    // Use the device for this frame, including a controller picked up mid-edit.
+    if (editing_ && !keyboard_.is_open() && (game_keyboard() || ui.touch() || ui.menu_device() == MenuDevice::Controller)) {
+        static const char* const kTitles[] = {"Address", "Name", "Session code", "Relay server"};
+        keyboard_.open(kTitles[int(edit_)], after_edit_ == After::Nothing ? "OK" : "Join", edit_ == Edit::Code);
+    }
     if (page_ == kPageStart) render_start(ui);
     else if (page_ == kPageLobby) render_lobby(ui, ns);
     else side_page_render(ui);
+    if (overlay_busy() && page_ == kPageLobby) render_overlay(ui);
     if (keyboard_.is_open()) keyboard_.draw(ui, edit_target());
     if (page_ != kPageStart && modal_open()) modal_render(ui);
     if (discord_) render_discord_prompt(ui);
-    render_overlay(ui);
-    if (!status_.empty())
-        ui.text_center(Ui::kHeight - 32, Ui::clip(status_, Ui::kWidth - 40), status_bad_ ? colors::kBad : colors::kGood);
 }
 
 bool OnlineLobby::lobby_clickable(float x, float y) const {
-    if (page_ >= kFirstSidePage)
-        if (std::optional<bool> c = side_page_clickable(x, y)) return *c;
-    if (keyboard_.is_open()) return keyboard_.clickable(x, y);
     const HitArea* h = hits_.at(x, y);
-    if (h && (discord_ || (page_ != kPageStart && modal_open()))) return h->id == kHitPromptYes || h->id == kHitPromptNo;
-    return h != nullptr;
+    if (discord_ || (page_ != kPageStart && modal_open())) return h && (h->id == kHitPromptYes || h->id == kHitPromptNo);
+    if (keyboard_.is_open()) return keyboard_.clickable(x, y);
+    if (kick_.active()) return kick_.clickable(x, y);
+    if (choices_.active()) return choices_.clickable(x, y);
+    if (page_ >= kFirstSidePage) {
+        if (std::optional<bool> c = side_page_clickable(x, y)) return *c;
+        return h || side_table_.clickable(x, y);
+    }
+    return h || primary_.clickable(x, y) || secondary_.clickable(x, y);
 }
 
 void OnlineLobby::lobby_event(MenuInput& m, const SDL_Event& e) {
-    // Pointers go to the page on screen (the side's pages may keep their own).
-    if (page_ < kFirstSidePage || !side_page_event(e)) pointer_.event(e);
+    if (discord_ || (page_ != kPageStart && modal_open())) {
+        pointer_.event(e, true);
+        return;
+    }
+    if (page_ < kFirstSidePage || !side_page_event(e)) pointer_.event(e, true);
     if (!editing_) return;
-    // Over the VR keyboard a real keyboard's letters only type (W is also Cross, Space Circle, ...);
-    // the arrows still move between its keys.
-    if (keyboard_.is_open() && e.type == SDL_EVENT_KEY_DOWN && e.key.key != SDLK_UP && e.key.key != SDLK_DOWN &&
+    // Letters only type (W is also Cross, Space Circle, ...). The arrows
+    // still move between keys on the on-screen keyboard.
+    if (e.type == SDL_EVENT_KEY_DOWN && e.key.key != SDLK_UP && e.key.key != SDLK_DOWN &&
         e.key.key != SDLK_LEFT && e.key.key != SDLK_RIGHT)
         m.suppress();
-    if (const TextKeyboard::Result r = text_field_event(e, edit_target(), !keyboard_.is_open()); r != TextKeyboard::Result::None)
+    if (const TextKeyboard::Result r = text_field_event(e, edit_target(), false); r != TextKeyboard::Result::None)
         end_edit(m, r == TextKeyboard::Result::Done);
 }
 
@@ -308,70 +352,82 @@ const std::string& OnlineLobby::course_label() const {
 
 // ---- Drawing.
 
-void OnlineLobby::themed_header(Ui& ui, std::string_view title, std::string_view hint, const MenuTint& tint) {
-    ui.header(title, hint);
-    ui.fill(0, 19, ui.width(), 1, tint.edge);
+void OnlineLobby::reset_views() {
+    primary_.reset();
+    secondary_.reset();
+    side_table_.reset();
+    follow_ = true;
+    roster_ = {};
+    choices_.close();
+    kick_ = {};
+    hits_.clear();
+    pointer_.clear();
 }
 
-void OnlineLobby::lobby_panel(Ui& ui, const UiRect& rect, const MenuTint& tint) {
-    ui.fill_round(rect.x, rect.y, rect.w, rect.h, 5, kLobbyPanel);
-    ui.fill_round(rect.x + 1, rect.y + 1, rect.w - 2, 15, 4, tint.fill);
-    ui.frame_round(rect.x, rect.y, rect.w, rect.h, 5, 1, kLobbyBorder);
-}
-
-void OnlineLobby::draw_row(Ui& ui, int r, float y, bool focused, const std::string& label, const std::string& value,
-                           bool enabled, bool arrows, float vx, float right, float indent, const std::string& hint,
-                           Color hint_color, float left, const LobbyRowLook& look) {
-    const MenuTint& tint = *look.tint;
-    if (focused) {
-        ui.fill_round(left, y - 3, right - left, 14, 3, tint.fill);
-        ui.fill(left + 2, y - 1, 2, 10, tint.edge);
+OnlineLobby::Tap OnlineLobby::input(const MenuInput& m, MenuTable& primary, MenuTable* secondary, MenuScroll* roster) {
+    primary.tick(m.dt());
+    if (secondary) secondary->tick(m.dt());
+    if (roster) roster->tick(m.dt());
+    using K = MenuAction::Kind;
+    using Hit = MenuFields::Kind;
+    for (const auto& a : pointer_.take()) {
+        if (a.kind == K::Back) return {-1, 0, true};
+        if (a.kind == K::Click) {
+            if (const auto* hit = hits_.at(a.x, a.y)) {
+                if (hit->id == kHitBack) return {-1, 0, true};
+                if (hit->id == kHitCode || hit->id == kHitLink) {
+                    copy_code(hit->id == kHitLink);
+                    return {};
+                }
+                if (hit->id == kHitSection) return {hit->arg, 0, false, false, true};
+                if (hit->id == kHitRow) return {hit->arg};
+            }
+        }
+        auto h = primary.input(a);
+        if (secondary) {
+            const auto s = secondary->input(a);
+            if (s.kind != Hit::None) h = s;
+        }
+        if (roster) roster->input(a);
+        if (h.kind == Hit::None || h.kind == Hit::Hover) continue;
+        return {h.row, h.kind == Hit::Less ? -1 : h.kind == Hit::More ? 1 : 0, false, h.value};
     }
-    hits_.add({left, y - 3, right - left, 14}, kHitRow, r);
-    if (look.button) {
-        const MenuTint& action = enabled ? *look.button : kMuted;
-        const UiRect button{left + 8, y - 3, vx - left - 13, 14};
-        ui.fill_round(button.x, button.y, button.w, button.h, 3, action.fill);
-        ui.frame_round(button.x, button.y, button.w, button.h, 3, 1, focused ? colors::kText : action.edge);
-    }
-    ui.text(left + 16, y, Ui::clip(label, vx - left - 20), !enabled ? colors::kDim : focused ? colors::kAccent : colors::kText);
-    const Color vc = enabled ? colors::kText : colors::kDim;
-    float x = vx;
-    auto arrow = [&](float ax, const char* glyph, int id) {
-        const UiRect a{ax - 4, y - 3, 14, 14};
-        const bool hot = hovering(pointer_, a);
-        const MenuTint& button = look.stepper ? (id == kHitLeft ? kRed : kGreen) : hot ? tint : kMuted;
-        ui.fill_round(a.x, a.y + 1, a.w - 3, a.h - 2, 3, button.fill);
-        ui.frame_round(a.x, a.y + 1, a.w - 3, a.h - 2, 3, 1, hot || look.stepper ? button.edge : kLobbyBorder);
-        ui.text(ax, y, glyph, hot ? colors::kAccent : vc);
-        hits_.add(a, id, r);
-    };
-    if (arrows) arrow(x, look.stepper ? "-" : "<", kHitLeft), x += 12;
-    x += indent;
-    const float room = right - x - (arrows ? 20 : 6);
-    const std::string v = Ui::clip(value, room);
-    ui.text(x, y, v, vc);
-    x += Ui::text_width(v) + 6;
-    if (arrows) arrow(x, look.stepper ? "+" : ">", kHitRight), x += 16;
-    if (!hint.empty() && x < right - 20) ui.text(x, y, Ui::clip(hint, right - x - 6), hint_color);
+    return {};
 }
 
-void OnlineLobby::copy_code() {
+bool OnlineLobby::copy_session_text(const std::string& text) { return SDL_SetClipboardText(text.c_str()); }
+
+void OnlineLobby::copy_address(int i) {
+    if (i < 0 || size_t(i) >= lan_addresses_.size()) return;
+    if (copy_session_text(lan_addresses_[size_t(i)])) status("LAN address copied", false);
+    else status("Could not copy to the clipboard", true);
+}
+
+void OnlineLobby::copy_code(bool link) {
     const net::Session& ns = net::online();
-    std::string code = net::format_code(ns.is_host() ? ns.code() : net::normalize_code(code_));
-    if (code.empty()) return;
-    SDL_SetClipboardText(code.c_str());
-    status("Session code " + code + " copied", false);
+    if (!ns.via_server() && ns.is_host() && !lan_addresses_.empty()) {
+        if (lan_addresses_.size() == 1) return copy_address(0);
+        choice_ = Choice::Address;
+        return choices_.open("Copy LAN address", lan_addresses_, 0);
+    }
+    if (!ns.via_server() || ns.session_code().empty() || (link && !can_invite())) return;
+    const std::string code = net::format_code(ns.session_code());
+    const std::string text = link ? net::join_link(net::join_link_config().scheme, code, ns.server_text()) : code;
+    if (text.empty() || !copy_session_text(text)) return status("Could not copy to the clipboard", true);
+    status(link ? "Invite link copied" : "Session code " + code + " copied", false);
 }
 
-// While typing: a click on another row finishes the text (as Enter).
+// Only explicit confirmation can join a session. Clicking away cancels.
 void OnlineLobby::edit_pointer(MenuInput& m) {
-    for (const PointerInput::Action& a : pointer_.take()) {
-        if (a.kind != PointerInput::Action::Kind::Click) continue;
-        const HitArea* h = hits_.at(a.x, a.y);
-        if (h && h->id == kHitRow && h->arg == edit_row()) continue;
-        end_edit(m, true);
-        return;
+    // The first controller press can arrive before its keyboard is drawn.
+    if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return end_edit(m, false);
+    if (m.pressed(PadButton::Start)) return end_edit(m, true);
+    for (const auto& a : pointer_.take()) {
+        if (a.kind == MenuAction::Kind::Back) return end_edit(m, false);
+        if (a.kind != MenuAction::Kind::Click) continue;
+        const auto* h = hits_.at(a.x, a.y);
+        if (h && h->id == kHitPromptYes) return end_edit(m, true);
+        if (h && h->id == kHitPromptNo) return end_edit(m, false);
     }
 }
 
@@ -435,12 +491,13 @@ void OnlineLobby::announce_session() {
 // Back to the start page (left, refused or disconnected) on the row the session came from,
 // so a failed join is one Cross from editing its code.
 void OnlineLobby::to_start() {
+    if (page_ >= kFirstSidePage) close_side_page();
     page_ = kPageStart, sel_ = start_row_;
-    pointer_.clear();
+    reset_views();
 }
 
 // The lobbies of the local network: asked for while the start page is open, answered for while a session hosted by address is.
-void OnlineLobby::lan_frame() {
+void OnlineLobby::lan_frame(const MenuInput& m) {
     const std::optional<Lan> side = lan();
     const net::Session& ns = net::online();
     const bool answers = side && ns.is_host() && ns.active() && !ns.via_server(), asks = side && page_ == kPageStart && !ns.active();
@@ -455,7 +512,6 @@ void OnlineLobby::lan_frame() {
         a.players = int(ns.players().size()), a.limit = side->limit, a.open = ns.in_lobby();
         lan_answer_->poll(a);
     }
-    const size_t before = lan_found_.size();
     std::vector<net::FoundLobby> found;
     if (!asks) lan_search_.reset();
     else {
@@ -464,15 +520,26 @@ void OnlineLobby::lan_frame() {
             lan_search_->search(side->loopback);
         }
         lan_search_->poll();
+        // Resolve a tap or confirmation against the rows the player saw. Discovery
+        // keeps running through a press, a drag or a dialog over the list.
+        if (pointer_.contact_pending() || m.pressed(PadButton::Cross) || m.pressed(PadButton::Circle)) return;
         for (net::FoundLobby& f : lan_search_->found())
             if (f.disc == side->disc && found.size() < size_t(kLanRows)) found.push_back(std::move(f));
     }
-    lan_found_ = std::move(found);
-    // The cursor keeps its row when the rows above it come and go.
-    if (page_ == kPageStart && lan_found_.size() != before && sel_ > kServer) {
-        if (sel_ > kServer + int(before)) sel_ += int(lan_found_.size()) - int(before);
-        else sel_ = std::min(sel_, kServer + int(lan_found_.size()));
+    // Keep focus on the same host or driving aid as rooms arrive and leave.
+    if (page_ == kPageStart && sel_ > kServer) {
+        const int i = sel_ - kServer - 1;
+        const int before = sel_;
+        if (i >= int(lan_found_.size())) sel_ += int(found.size()) - int(lan_found_.size());
+        else {
+            const auto host = std::find_if(found.begin(), found.end(), [&](const auto& f) {
+                return f.address == lan_found_[size_t(i)].address;
+            });
+            sel_ = host == found.end() ? kJoinIp : kServer + 1 + int(host - found.begin());
+        }
+        if (before != sel_) follow_ = true;
     }
+    lan_found_ = std::move(found);
 }
 
 std::vector<LobbyRow> OnlineLobby::extra_rows() {
@@ -489,23 +556,37 @@ std::vector<LobbyRow> OnlineLobby::extra_rows() {
 void OnlineLobby::extra_action(int id, int h) {
     if (id > kLanRowId) return start_row_action(id, h);
     const size_t i = size_t(kLanRowId - id);
-    if (h || i >= lan_found_.size()) return;
-    address_ = lan_found_[i].address;
+    if (h || i >= lan_found_.size() || !lan_search_) return;
+    // The room can expire while a finger is down. Check the address again
+    // before connecting, even if the displayed row is still in place.
+    const auto side = lan();
+    const auto current = lan_search_->found();
+    const auto& target = lan_found_[i];
+    if (!side || std::none_of(current.begin(), current.end(), [&](const auto& f) {
+            return f.address == target.address && f.disc == side->disc;
+        })) {
+        status("Session no longer available", true);
+        return;
+    }
+    address_ = target.address;
     join();
 }
 
 void OnlineLobby::update_start(MenuInput& m) {
     const std::vector<LobbyRow> extra = extra_rows();
     const int rows = start_row_count(extra);
-    bool changed = false;
-    row_pointer(sel_, [&](int row, int, bool) {
-        changed = true;
-        if (row == -1 - kFootBack) leave_screen();
-        else start_action(row < 0 ? sel_ : row, false);
-        return false;
-    }, rows);
-    if (changed) return;
-    sel_ = (sel_ + m.vertical() + rows) % rows;
+    const auto tap = input(m, primary_, &secondary_);
+    if (tap.back) return leave_screen();
+    if (tap.row >= 0 && tap.row < rows) {
+        sel_ = tap.row;
+        const int i = tap.row - kServer - 1;
+        if (tap.step && i >= 0 && i < int(extra.size())) {
+            extra_action(extra[size_t(i)].id, tap.step);
+            remember();
+        } else start_action(tap.row, false);
+        return;
+    }
+    if (int v = m.vertical()) sel_ = (sel_ + v + rows) % rows, follow_ = true;
     if (m.pressed(PadButton::Triangle)) {
         leave_screen();
         return;
@@ -583,16 +664,15 @@ void OnlineLobby::join_code() {
 
 void OnlineLobby::host() {
     std::string err;
-    net::Session& ns = net::online();
     if (!open_host(port_, &err)) {
         status("Cannot host: " + err, true);
         return;
     }
     session_opened(true);
     to_lobby(kHostIp, true);
-    std::string where;
-    for (const std::string& a : net::local_addresses()) where += (where.empty() ? "" : ", ") + a;
-    status("Hosting on port " + std::to_string(ns.port()) + (where.empty() ? "" : " - LAN address " + where), false);
+    for (const auto& address : net::local_addresses())
+        lan_addresses_.push_back(address + ":" + std::to_string(net::online().port()));
+    status_.clear();
     remember();
 }
 
@@ -655,8 +735,11 @@ void OnlineLobby::join_through(const std::string& server, const std::string& cod
 void OnlineLobby::update_discord_prompt(MenuInput& m) {
     bool yes = m.pressed(PadButton::Cross), no = m.pressed(PadButton::Circle) || m.pressed(PadButton::Triangle);
     using K = PointerInput::Action::Kind;
+    prompt_.tick(m.dt());
     for (const PointerInput::Action& a : pointer_.take())
-        if (a.kind == K::Click)
+        if (prompt_.input(a)) continue;
+        else if (a.kind == K::Back) no = true;
+        else if (a.kind == K::Click)
             if (const HitArea* h = hits_.at(a.x, a.y)) {
                 yes = yes || h->id == kHitPromptYes;
                 no = no || h->id == kHitPromptNo;
@@ -665,39 +748,25 @@ void OnlineLobby::update_discord_prompt(MenuInput& m) {
     const DiscordPrompt p = *discord_;
     discord_.reset();
     m.suppress();
-    if (yes) join_through(p.server, p.code);
+    if (yes && !no) join_through(p.server, p.code);
     else status(net::online().active() ? "Stayed in this session" : "Did not join", false);
 }
 
 void OnlineLobby::render_discord_prompt(Ui& ui) {
     const DiscordPrompt& p = *discord_;
     const bool leaves = net::online().active(), other = p.link && other_server(p.server);
-    const float more = leaves && other ? 18.0f : 0.0f; // (the two reasons to ask, one under the other)
-    const float w = 440, h = 112 + (other ? 16 : 0) + more, x = (Ui::kWidth - w) / 2, y = 116;
-    ui.fill(0, 20, Ui::kWidth, Ui::kHeight - 36, Color{0, 0, 0, 120}); // modal
-    ui.fill_round(x, y, w, h, 8, colors::kPanel);
-    ui.frame_round(x, y, w, h, 8, 1, colors::kOutline);
-    ui.text_center_in(x, w, y + 14, p.link ? "Join link" : "Discord", colors::kDim);
-    ui.text_center_in(x, w, y + 32, "Join session " + net::format_code(p.code) + "?", colors::kText);
-    float line = y + 50;
+    std::vector<std::string> details;
     if (other) {
-        // (the name's end is what says whose server it is: a long one loses its start)
-        std::string server = p.server;
-        if (Ui::text_width(server) > w - 40) {
-            while (!server.empty() && Ui::text_width("..." + server) > w - 40) server.erase(0, 1);
-            server = "..." + server;
-        }
-        ui.text_center_in(x, w, line, "This link uses another relay server, not yours:", colors::kDim);
-        ui.text_center_in(x, w, line + 16, server, colors::kAccent);
-        line += 16 + more;
+        details.emplace_back("This link uses a different relay server.");
+        details.push_back(p.server);
     }
-    if (leaves) ui.text_center_in(x, w, line, "You leave the session you're in now.", colors::kDim);
-    const UiRect yes{x + w / 2 - 170, y + h - 38, 160, 24}, no{x + w / 2 + 10, y + h - 38, 160, 24};
-    ui.button(yes, "{Cross}: join", hovering(pointer_, yes), false, true);
-    ui.button(no, leaves ? "{Circle}: stay" : "{Circle}: cancel", hovering(pointer_, no), false);
-    hits_.add({0, 0, Ui::kWidth, Ui::kHeight}, -1); // nothing behind the prompt
+    if (leaves) details.emplace_back("Joining will leave your current session.");
+    UiRect no, yes;
+    menu_dialog(ui, "Join session " + net::format_code(p.code) + "?", details, leaves ? "Stay" : "Cancel", "Join", true, no, yes, &prompt_);
+    hits_.clear();
     hits_.add(yes, kHitPromptYes);
     hits_.add(no, kHitPromptNo);
+    menu_footer(ui, "{Cross} Join    {Circle} Cancel");
 }
 
 void OnlineLobby::leave() {
@@ -709,52 +778,115 @@ void OnlineLobby::leave() {
 void OnlineLobby::to_lobby(int from, bool host) {
     page_ = kPageLobby, start_row_ = from;
     const Layout l = lobby_layout();
-    sel_ = host || l.car.empty() ? row_of(Slot::Course) : row_of(Slot::Car, l.car.front());
-    roster_scroll_ = 0;
-    drag_scroll_ = -1;
-    pointer_.clear();
+    const auto network = lan();
+    room_limit_ = network ? network->limit : net::kMaxPlayers;
+    lan_addresses_.clear();
+    personal_ = !host && !l.car.empty();
+    sel_ = personal_ ? row_of(Slot::Car, l.car.front()) : row_of(Slot::Course);
+    reset_views();
 }
 
 void OnlineLobby::render_start(Ui& ui) {
-    themed_header(ui, "ONLINE BATTLE", start_hint(), kBlue);
-    const std::vector<LobbyRow> extra = extra_rows();
-    const int rows = start_row_count(extra);
-    const float step = std::min(24.0f, 230.0f / float(rows - 1)); // (closer together when the page is full)
-    for (int i = 0; i < rows; ++i) {
-        float y = 46 + i * step + (i >= kName ? 10 : 0);
-        bool f = i == sel_;
-        if (f) ui.fill_round(40, y - 6, 560, 21, 4, colors::kHighlight);
-        else if (hovering(pointer_, {40, y - 6, 560, 21})) ui.frame_round(40, y - 6, 560, 21, 4, 1, colors::kOutline);
-        hits_.add({40, y - 6, 560, 21}, kHitRow, i);
+    const auto& palette = ui.palette();
+    const auto extra = extra_rows();
+    const int end = start_row_count(extra), lan = int(lan_found_.size());
+    const bool pad = ui.menu_device() == MenuDevice::Controller;
+    UiRect back;
+    menu_header(ui, "Online battle", start_hint(), pad ? nullptr : &back);
+    if (!pad) hits_.add(back, kHitBack);
+    const UiRect body = menu_message(ui, menu_body(ui), status_, status_bad_, 2);
+    const auto paint = [&](MenuTable& table, int i, UiRect rect, bool active, bool held) {
         std::string label, v;
+        bool enabled = true, arrows = false;
         switch (i) {
-        case kCreate: label = "Create a session", v = server_.empty() ? "Needs a relay server" : "Get a code to share"; break;
-        case kJoinCode:
-            label = "Join with a code", v = code_.empty() ? "Enter a code" : net::format_code(net::normalize_code(code_));
-            break;
-        case kHostIp: label = "Host by address (LAN / port forward)", v = "UDP port " + std::to_string(port_); break;
-        case kJoinIp: label = "Join by address", v = address_.empty() ? "Enter an address" : address_; break;
-        case kName: label = "Name", v = name_; break;
-        case kServer: label = "Relay server", v = server_.empty() ? "None" : server_; break;
-        default:
-            if (const int k = i - (kServer + 1); k < int(extra.size())) label = extra[size_t(k)].label, v = extra[size_t(k)].value;
-            else label = "Back";
+        case kCreate: label = "Create session"; v = server_.empty() ? "Set relay server" : "Share a code"; break;
+        case kJoinCode: label = "Join with code"; v = net::format_code(net::normalize_code(code_)); break;
+        case kHostIp: label = "Host a race"; v = "UDP " + std::to_string(port_); break;
+        case kJoinIp: label = "Join by address"; v = address_; break;
+        case kName: label = "Player name"; v = name_; break;
+        case kServer: label = "Relay server"; v = server_.empty() ? "None" : server_; break;
+        default: {
+            const auto& row = extra[size_t(i - kServer - 1)];
+            label = row.label;
+            v = row.value;
+            enabled = row.enabled;
+            arrows = row.arrows;
             break;
         }
-        ui.text(56, y, label, f ? colors::kAccent : colors::kText);
-        bool edit = editing_ && i == edit_row();
-        if (edit) v = edit_target() + "_";
-        if (!v.empty()) ui.text(330, y, Ui::clip(v, 260), edit ? colors::kAccent : colors::kDim);
+        }
+        MenuField field{arrows ? MenuField::Style::Choice : MenuField::Style::Action, label, v};
+        field.enabled = enabled;
+        field.steps = arrows && !pad;
+        auto place = field.draw(ui, rect, active, held, i);
+        if (enabled) table.add(place);
+    };
+    const auto heading = [&](UiRect r, std::string_view title) {
+        ui.fill(r.x, r.y, r.w, r.h, palette.chrome);
+        ui.label(inset(r, 13), title, 17, palette.ink, 0, FontFace::Title);
+    };
+    if (ui.touch()) {
+        // Both sets of large touch targets remain within reach in landscape.
+        const float width = (body.w - 4) / 2;
+        const auto panel = [&](MenuTable& table, float x, bool setup, std::string_view title) {
+            heading({x, body.y, width, 32}, title);
+            std::vector<int> ids;
+            for (int i = 0; i < end; ++i) {
+                const bool option = i == kName || i == kServer || i > kServer + lan;
+                if (option == setup) ids.push_back(i);
+            }
+            const auto at = std::find(ids.begin(), ids.end(), sel_);
+            const int current = at != ids.end() ? int(at - ids.begin()) : -1;
+            table.rows(ui, {x, body.y + 32, width, body.h - 32}, int(ids.size()), current, follow_,
+                [&](int index, UiRect r, bool on, bool held) { paint(table, ids[size_t(index)], r, on, held); });
+        };
+        panel(primary_, body.x, false, "Sessions");
+        panel(secondary_, body.x + width + 4, true, "Player & connection");
+    } else {
+        // One column, in the same order as D-pad navigation. Headings never take focus.
+        secondary_.reset();
+        const auto section = [&](int i) -> std::string_view {
+            if (i == kCreate) return "Session code";
+            if (i == kHostIp) return "Direct connection";
+            if (i == kName) return "Player & connection";
+            if (lan && i == kServer + 1) return "On this network";
+            if (i == kServer + 1 + lan) return "Driving aids";
+            return {};
+        };
+        const float cap = 28;
+        const int headers = 3 + int(lan > 0) + int(end > kServer + 1 + lan);
+        const float w = std::min(body.w - 24, std::round(menu_body(ui).h * 1.42f));
+        const float labels = cap * float(headers);
+        const float pitch = std::clamp(std::floor((body.h - 24 - labels) / float(end)), 30.0f, 39.0f);
+        const float h = std::min(body.h, labels + pitch * float(end));
+        const UiRect area{body.x + std::floor((body.w - w) / 2), body.y + std::floor((body.h - h) / 2), w, h};
+        primary_.draw(ui, area, end, sel_, follow_,
+            [&](int i) { return pitch + (section(i).empty() ? 0 : cap); },
+            [&](int i, UiRect r, bool on, bool held) {
+                if (const auto title = section(i); !title.empty()) {
+                    heading({r.x, r.y, r.w, cap}, title);
+                    r.y += cap;
+                    r.h -= cap;
+                }
+                paint(primary_, i, r, on, held);
+            });
     }
-    const bool joins = after_edit_ != After::Nothing;
-    if (editing_ && !keyboard_.is_open()) // (the VR keyboard has its own)
-        ui.footer(joins ? "Type, Enter to join, Esc to cancel (pad: up/down letter, right add, left delete, A join)"
-                        : "Type, Enter to finish, Esc to cancel (pad: up/down letter, right add, left delete, A done)");
-    else if (!editing_)
-        footer_actions(ui, "{Up/Down}: choose", {{"{Cross}: choose", kFootChoose}, {"{Triangle}: back", kFootBack}}, hits_,
-                       kHitFooter, pointer_);
-    ui.text_center(Ui::kHeight - 62, "Codes need no port forwarding. Players connect directly when they can,", colors::kDim);
-    ui.text_center(Ui::kHeight - 50, "or through the relay server.", colors::kDim);
+    follow_ = false;
+    if (editing_ && !keyboard_.is_open()) {
+        const bool join = after_edit_ != After::Nothing;
+        static constexpr const char* names[] = {"Address", "Name", "Session code", "Relay server"};
+        const std::string value = edit_target() + "_";
+        UiRect no, yes;
+        menu_dialog(ui, names[int(edit_)], std::span(&value, 1), "Cancel", join ? "Join" : "Done", true, no, yes);
+        hits_.clear();
+        hits_.add(no, kHitPromptNo);
+        hits_.add(yes, kHitPromptYes);
+        menu_footer(ui, "Enter  Confirm    Esc  Cancel");
+    } else {
+        std::string hint = "{Up/Down} Select    {Cross} Choose";
+        if (sel_ == kJoinCode || sel_ == kJoinIp) hint += "    {Circle} Edit";
+        if (sel_ > kServer + lan) hint += "    {Left/Right} Change";
+        menu_footer(ui, hint + "    {Triangle} Back");
+    }
 }
 
 // ---- Text entry.
@@ -783,11 +915,8 @@ void OnlineLobby::begin_edit(Edit which, After then) {
     editing_ = true;
     edit_backup_ = edit_target();
     if (which == Edit::Server && server_.empty()) server_ = suggested_server(); // (Esc leaves none)
-    const bool ours = game_keyboard();
     text_window_ = window();
-    start_text_input(text_window_, ours);
-    static const char* const kTitles[] = {"Address", "Name", "Session code", "Relay server"};
-    if (ours) keyboard_.open(kTitles[int(which)], then == After::Nothing ? "OK" : "Join", which == Edit::Code);
+    start_text_input(text_window_, game_keyboard());
 }
 
 void OnlineLobby::end_edit(MenuInput& m, bool keep) {
@@ -797,6 +926,7 @@ void OnlineLobby::end_edit(MenuInput& m, bool keep) {
         if (name_.empty()) name_ = default_name();
     }
     editing_ = false;
+    pointer_.clear(); // a right-click can also arrive as Triangle in the same frame
     keyboard_.close();
     stop_text_input(text_window_);
     m.suppress(); // the keys typed are no menu input
@@ -836,18 +966,21 @@ int OnlineLobby::row_of(Slot s, int id) const {
 
 void OnlineLobby::open_page(int page) {
     page_ = page;
+    if (page != kPageLobby) side_table_.reset();
     pointer_.clear();
+    hits_.clear();
+    choices_.close();
 }
 
 void OnlineLobby::back_to_lobby(int row_id) {
-    page_ = kPageLobby;
+    back_to_lobby();
     const std::vector<Row> r = rows();
     for (size_t i = 0; i < r.size(); ++i)
         if ((r[i].slot == Slot::Grid || r[i].slot == Slot::Rules || r[i].slot == Slot::Car) && r[i].id == row_id) sel_ = int(i);
-    pointer_.clear();
 }
 
 void OnlineLobby::back_to_lobby() {
+    if (page_ >= kFirstSidePage) close_side_page();
     page_ = kPageLobby;
     pointer_.clear();
 }
@@ -856,39 +989,90 @@ int OnlineLobby::roster_rows(const OnlineLobby& l) {
     return int(net::online().players().size()) + l.roster_extra_count();
 }
 
-void OnlineLobby::clamp_roster_scroll() {
-    const float limit = std::max(0, roster_rows(*this) - kRosterVisible) * kRosterRowH;
-    roster_scroll_ = std::clamp(roster_scroll_, 0.0f, limit);
-}
-
 void OnlineLobby::update_lobby(MenuInput& m) {
-    const std::vector<Row> r = rows();
+    const auto r = rows();
     const int n = int(r.size());
-    row_pointer(sel_, [&](int row, int h, bool cross) {
-        if (row < 0) leave(); // the footer
-        else lobby_action(row, h, cross);
-        return page_ == kPageLobby;
-    }, n, nullptr, &roster_scroll_, &kRosterView, 3 * kRosterRowH);
-    if (page_ != kPageLobby) return;
-    const net::Session& ns = net::online();
-    clamp_roster_scroll();
-    const int first = roster_rows(*this) > kRosterVisible ? 0 : 1;
-    const int last = ns.is_host() ? n - 1 : n - 2;
-    const int before = sel_;
-    sel_ = std::clamp(sel_, first, last);
-    const int count = last - first + 1;
-    sel_ = first + (sel_ - first + m.vertical() + count) % count;
-    if (sel_ != before) kick_armed_ = false;
-    if (m.pressed(PadButton::Triangle)) {
-        leave();
+    net::Session& ns = net::online();
+    if (kick_.active()) {
+        if (kick_.update(m, pointer_.take()) && ns.is_host()) {
+            const auto* player = ns.player(u8(kicking_id_));
+            if (player && player->id && player->name == kicking_name_) {
+                ns.kick(player->id);
+                status("Removed " + kicking_name_, false);
+            } else status("The player has left", false);
+        }
         return;
+    }
+    if (choices_.active()) {
+        const int i = choices_.update(m, pointer_.take(), m.dt());
+        if (i >= 0 && ns.is_host()) {
+            if (choice_ == Choice::Address) return copy_address(i);
+            if (choice_ == Choice::Laps) laps_ = std::clamp(i + 1, 1, 99);
+            else if (choice_ == Choice::Ghost && i < kGhostSteps) ghost_ms_ = kGhostMs[i];
+            else return;
+            settings_changed();
+            remember();
+        }
+        return;
+    }
+    const auto tap = input(m, primary_, &secondary_, &roster_);
+    if (tap.back || m.pressed(PadButton::Triangle)) return leave();
+    if (tap.row >= 0 && tap.row < n) {
+        sel_ = tap.row;
+        if (tap.section) {
+            secondary_.reset();
+            follow_ = true;
+            return;
+        }
+        lobby_action(sel_, tap.step, !tap.step);
+        return;
+    }
+    // Start only moves focus. Cross still has to confirm and pass all the
+    // normal host / ready checks. Paging the grid never changes the row.
+    if (m.pressed(PadButton::Start)) {
+        sel_ = row_of(Slot::Go);
+        follow_ = true;
+        return;
+    }
+    if (m.pressed(PadButton::Square) && !my_ready()) {
+        const auto car = std::find_if(r.begin(), r.end(), [](const Row& row) { return row.slot == Slot::Car; });
+        if (car != r.end() && lobby_row(car->id).enabled) {
+            sel_ = int(car - r.begin());
+            lobby_action(sel_, 0, true);
+            return;
+        }
+    }
+    if (m.pressed(PadButton::Select)) return copy_code();
+    if (m.pressed(PadButton::Circle) && can_invite()) return copy_code(true);
+    if (roster_.limit() > 0 && (m.pressed(PadButton::L2) || m.pressed(PadButton::R2))) {
+        const int direction = m.pressed(PadButton::R2) ? 1 : -1;
+        roster_.page(direction);
+        return;
+    }
+    const int first = roster_.limit() > 0 ? 0 : 1;
+    const int last = ns.is_host() && !kickable(ns).empty() ? n - 1 : n - 2;
+    sel_ = std::clamp(sel_, first, last);
+    if (const int v = m.vertical()) {
+        const int count = last - first + 1;
+        // Match the pointer targets. Guests can inspect the lineup and
+        // restrictions, but cannot edit host-only values or locked setups.
+        const auto focusable = [&](const Row& row) {
+            switch (row.slot) {
+            case Slot::Grid: case Slot::Rules: case Slot::Car: return lobby_row(row.id).enabled;
+            case Slot::Course: case Slot::Laps: case Slot::Ghost: return ns.is_host();
+            default: return true; // Start / Ready is always present.
+            }
+        };
+        do {
+            sel_ = first + (sel_ - first + v + count) % count;
+        } while (!focusable(r[size_t(sel_)]));
+        follow_ = true;
     }
     int h = m.horizontal();
     if (m.pressed(PadButton::L1)) h = -10;
     if (m.pressed(PadButton::R1)) h = 10;
-    bool cross = m.pressed(PadButton::Cross);
+    const bool cross = m.pressed(PadButton::Cross);
     if (h || cross) lobby_action(sel_, h, cross);
-    if (page_ != kPageLobby) drag_scroll_ = -1;
 }
 
 // Left / Right (`h`, or an arrow) and Cross (or a click) on a lobby row.
@@ -897,10 +1081,25 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
     const std::vector<Row> all = rows();
     if (index < 0 || index >= int(all.size())) return;
     const Row row = all[size_t(index)];
+    if (cross && ns.is_host() && (row.slot == Slot::Laps || row.slot == Slot::Ghost)) {
+        std::vector<std::string> options;
+        choice_ = row.slot == Slot::Laps ? Choice::Laps : Choice::Ghost;
+        if (row.slot == Slot::Laps) {
+            for (int i = 1; i <= 99; ++i) options.push_back(std::to_string(i));
+            choices_.open("Laps", std::move(options), laps_ - 1);
+        } else {
+            int current = 0;
+            for (u16 ms : kGhostMs) {
+                if (ms == ghost_ms_) current = int(options.size());
+                options.push_back(ghost_text(ms));
+            }
+            choices_.open("Ghost cars", std::move(options), current);
+        }
+        return;
+    }
     switch (row.slot) {
     case Slot::Roster:
-        roster_scroll_ += h * kRosterRowH;
-        clamp_roster_scroll();
+        roster_.jump(roster_.offset() + float(h) * roster_.row(0).h);
         return;
     case Slot::Grid:
     case Slot::Rules:
@@ -952,20 +1151,13 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
         if (k.empty()) break;
         if (h) {
             kick_sel_ = (kick_sel_ + (h > 0 ? 1 : -1) + int(k.size())) % int(k.size());
-            kick_armed_ = false;
         }
         kick_sel_ = std::clamp(kick_sel_, 0, int(k.size()) - 1);
         if (cross) {
             const net::Player* p = k[size_t(kick_sel_)];
-            if (!kick_armed_) {
-                kick_armed_ = true;
-                status("Press {Cross} again to remove " + p->name, true);
-            } else {
-                std::string name = p->name;
-                ns.kick(p->id);
-                kick_armed_ = false;
-                status("Removed " + name, false);
-            }
+            kicking_name_ = p->name;
+            kicking_id_ = p->id;
+            kick_.ask("Remove player?", p->name + " will leave this session.", "Remove");
         }
         break;
     }
@@ -973,234 +1165,450 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
     remember();
 }
 
-void OnlineLobby::render_roster(Ui& ui, const net::Session& ns) {
-    const int count = roster_rows(*this);
-    const int humans = int(ns.players().size());
-    ui.text(33, 36, "GRID  /  " + std::to_string(humans) + (humans == 1 ? " player" : " players") + roster_extra_title(),
-            colors::kText);
-    ui.text(33, 49, "Driver", colors::kDim);
-    ui.text(115, 49, "Car", colors::kDim);
-    ui.text(224, 49, "Status", colors::kDim);
-    ui.text_right(309, 49, "Link (ms)", colors::kDim);
-    clamp_roster_scroll();
-    const int first = int(roster_scroll_ / kRosterRowH);
-    int index = 0;
-    float y = kRosterView.y + 3;
-    const int end = first + kRosterVisible;
-    auto stripe = [&] {
-        if (index % 2) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, kLobbyStripe);
-    };
-    const u16 gms = shown_ghost_ms();
-    for (const net::Player& p : ns.players()) {
-        if (index >= end) break;
-        if (index++ < first) continue;
-        stripe();
-        const bool me = int(p.id) == ns.my_id();
-        // Our row: a lighter stripe, not the selection's blue and yellow (the grid's rows are not chosen).
-        if (me) ui.fill_round(28, y - 3, 283, kRosterRowH, 3, Color{33, 50, 78});
-        ui.text(33, y, Ui::clip(p.name, 62), colors::kText);
-        const RosterCar car = roster_car(p);
-        if (car.rgb) draw_paint_chip(ui, 103, y, 8, 8, *car.rgb, false);
-        ui.text(115, y, Ui::clip(car.text, 105), car.blocked ? colors::kBad : colors::kText); // cannot race here
-        if (ns.is_host())
-            for (const net::Session::FlagRecord& f : ns.flags())
-                if (f.suspect == p.id) {
-                    ui.text(94, y, "!", colors::kBad); // has warnings (details on "Remove a player")
-                    break;
-                }
-        const bool confirmed = p.id == 0 || player_ready(p);
-        const char* st = p.id == 0 ? "HOST" : confirmed ? "Ready" : "Waiting";
-        if (confirmed) ui.fill_round(221, y - 2, Ui::text_width(st) + 6, 13, 3, kGreen.fill);
-        ui.text(224, y, st, confirmed ? Color{187, 250, 211} : colors::kDim);
-        if (!me) {
-            net::Link l = ns.link(p.id);
-            if (l.known) {
-                std::string t = std::string(l.direct ? "P2P " : l.relay ? "Relay " : "Host ") + std::to_string(int(l.rtt_ms + 0.5));
-                bool ghost = gms && l.rtt_ms > gms;
-                ui.text_right(309, y, Ui::clip(t, 52), ghost ? colors::kBad : l.direct ? colors::kGood : colors::kDim);
-            }
-        }
-        y += kRosterRowH;
-    }
-    // The side's rows after the players.
-    int k = std::max(0, first - humans);
-    for (const RosterExtra& c : roster_extras(k, std::max(0, end - humans))) {
-        index = humans + k + 1;
-        stripe();
-        ui.text(33, y, c.name, colors::kDim);
-        if (c.rgb) draw_paint_chip(ui, 103, y, 8, 8, *c.rgb, false);
-        ui.text(115, y, Ui::clip(c.car.empty() ? "Loading..." : c.car, 105), c.blocked ? colors::kBad : colors::kText);
-        ui.text(224, y, c.status, colors::kDim);
-        y += kRosterRowH;
-        ++k;
-    }
-    if (!ns.joined()) ui.text(33, y, "Connecting...", colors::kDim);
-    ui.scrollbar(kRosterView, count * kRosterRowH, first * kRosterRowH);
-    if (count > kRosterVisible) {
-        const std::string range =
-            std::to_string(first + 1) + "-" + std::to_string(first + kRosterVisible) + " of " + std::to_string(count);
-        draw_row(ui, 0, kRosterView.y + kRosterView.h + 5, sel_ == 0, "Scroll grid", range, true, true, 196, 312, 0, "",
-                 colors::kDim, 23, {&kBlue});
+namespace {
+
+constexpr Color kReady{145, 239, 202};
+constexpr Color kProblem{255, 157, 151};
+
+Color vehicle_bar(const Ui& ui) {
+    switch (ui.title()) {
+    case MenuTitle::GT3: return {104, 33, 46};
+    case MenuTitle::TT: return {119, 27, 34};
+    default: return {111, 40, 57};
     }
 }
 
-void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
-    std::string head = ns.via_server() ? (ns.is_host() ? "Hosting" : "Joined")
-                       : ns.is_host() ? "Hosting - port " + std::to_string(ns.port())
-                                      : "Joined";
-    if (!ns.is_host() && ns.rtt_ms() > 0) head += " - ping " + std::to_string(int(ns.rtt_ms())) + " ms";
-    // The session code in the header bar, for the host to read out (a click copies it).
-    const std::string code = ns.via_server() ? net::format_code(ns.is_host() ? ns.code() : net::normalize_code(code_)) : "";
-    themed_header(ui, "ONLINE BATTLE", ns.via_server() ? "" : head, kBlue);
-    if (ns.via_server()) {
-        float head_right = Ui::kWidth - 12;
-        if (code.empty()) {
-            ui.text_right(head_right, 6, "Getting a code...", colors::kDim);
-            head_right -= Ui::text_width("Getting a code...") + 12;
-        } else {
-            const float w = Ui::text_width(code, 2);
-            const UiRect r{Ui::kWidth - 20 - w - 76, 1, w + 84, 17};
-            const bool hot = hovering(pointer_, r);
-            ui.fill_round(r.x, r.y, r.w, r.h, 4, hot ? kBlue.fill : kLobbyPanel);
-            ui.frame_round(r.x, r.y, r.w, r.h, 4, 1, hot ? kBlue.edge : kLobbyBorder);
-            ui.text(r.x + 7, 6, hot ? "Click to copy" : "SESSION CODE", colors::kDim);
-            ui.text_big(r.right() - 7 - w, 2, code, 2, colors::kAccent);
-            hits_.add(r, kHitCode);
-            head_right = r.x - 10;
+void lobby_heading(Ui& ui, UiRect r, std::string_view label, std::string_view detail, bool focused, bool vehicle = false) {
+    const auto& p = ui.palette();
+    if (focused) ui.selection(r);
+    else if (vehicle) ui.gradient(r, vehicle_bar(ui), p.dark);
+    else ui.gradient(r, p.chrome, p.surface);
+    const float gap = 11;
+    const float w = detail.empty() ? 0 : std::min(Ui::measure(detail, 14) + 12, r.w * .52f);
+    ui.label({r.x + gap, r.y, r.w - 2 * gap - w, r.h}, label, 17, p.ink, 0, FontFace::Title);
+    ui.label({r.right() - gap - w, r.y, w, r.h}, detail, 14, focused ? p.ink : Color{205,222,240}, 1);
+}
+
+} // namespace
+
+void OnlineLobby::render_room_header(Ui& ui, const net::Session& ns, int waiting, bool blocked, int go) {
+    const auto& p = ui.palette();
+    const auto safe = ui.safe();
+    const bool pad = ui.menu_device() == MenuDevice::Controller;
+    const bool host = ns.is_host(), ready = my_ready(), queued = host && ns.relay_wait().waiting;
+    const bool invite = can_invite();
+    const bool small = safe.w < (ui.title() == MenuTitle::TT ? 710 : 610);
+    const std::string code = ns.via_server() ? net::format_code(ns.session_code()) : "";
+    // Keep the primary action anchored to the right, even while a code is
+    // pending or an invitation becomes unavailable when the room fills.
+    const float launch_w = small ? 98 : ui.touch() ? 114 : 132;
+    const UiRect launch{safe.right() - launch_w, safe.y, launch_w, ui.header_height()};
+    const float copy_w = small ? 127 : pad ? 188 : 149;
+    const float link_w = !invite ? 0 : pad ? 110 : 84;
+    const float room = safe.w - launch_w - copy_w - link_w - (pad ? 0 : 81);
+    const float status_w = room < 175 ? 0 : std::clamp(room - 118, 95.0f, 156.0f);
+    const UiRect status{launch.x - status_w, safe.y, status_w, launch.h};
+    const UiRect copy{status.x - copy_w, safe.y, copy_w, launch.h};
+    const UiRect link{copy.x - link_w, safe.y, link_w, launch.h};
+    UiRect leave;
+    menu_header(ui, {}, {}, pad ? nullptr : &leave, "Leave");
+    if (!pad) hits_.add(leave, kHitBack);
+    const float x = pad ? safe.x + 14 : leave.right() + 15;
+    const float space = link.x - x - 5;
+    std::string role = host ? "Hosting" : "Guest";
+    if (!host && ns.rtt_ms() > 0 && space > 234) role += "   " + std::to_string(int(ns.rtt_ms() + .5)) + " ms";
+    const bool full = space >= 161 && status.w > 0;
+    const std::string title = full ? "Online battle" : role;
+    const float title_w = Ui::measure(title, 20, FontFace::Title);
+    ui.label({x, safe.y, space, status.w ? launch.h : launch.h * .55f}, title, 20, p.ink, 0, FontFace::Title);
+    if (full) ui.label({x + title_w + 13, safe.y, space - title_w - 13, launch.h}, role, 16, p.bright);
+
+    if (!code.empty()) {
+        const auto box = inset(copy, 1, 5);
+        ui.fill_round(box.x, box.y, box.w, box.h, 3, hovering(pointer_, copy) ? p.chrome : p.deep);
+        const float label = small ? 39 : pad ? 68 : 50;
+        ui.label({box.x + 3, box.y, label, box.h}, pad ? small ? "{Select}" : "{Select} Copy" : "Copy", 14, p.muted, .5f);
+        ui.label({box.x + label, box.y, box.w - label - 5, box.h}, code, small ? 16 : 19, p.edge, .5f, FontFace::Title);
+        hits_.add(copy, kHitCode);
+        if (invite) {
+            menu_button(ui, link, pad ? "{Circle} Copy link" : "Copy link", hovering(pointer_, link));
+            hits_.add(link, kHitLink);
         }
-        const float head_left = 16 + Ui::text_width("ONLINE BATTLE") + 16;
-        if (head_right - head_left > 16) ui.text_right(head_right, 6, Ui::clip(head, head_right - head_left), colors::kDim);
-    }
-    const bool ready = my_ready();
-    const bool host = ns.is_host();
-    const std::string course_id = host ? course_label() : shown_course();
-    std::string course = course_id;
-    for (const LobbyCourse& e : courses_)
-        if (e.label == course) course = e.name;
-
-    const std::vector<Row> all = rows();
-    const Layout layout = lobby_layout();
-    const float row_height = layout.rules.size() + layout.car.size() > 10 ? 13 : 14; // (a side with more rows: closer together)
-    constexpr float rules_top = 30;
-    const float rules_h = 18 + row_height * float(3 + layout.rules.size()) - 1;
-    const float car_top = rules_top + rules_h + 6;
-    const float car_h = 18 + row_height * float(layout.car.size()) - 1;
-    const float session_top = car_top + car_h + 6;
-    const float session_row_y = session_top + 20;
-    constexpr float session_row_step = 18;
-    lobby_panel(ui, {20, 30, 306, 280}, kBlue);
-    lobby_panel(ui, {336, rules_top, 284, rules_h}, kBlue);
-    lobby_panel(ui, {336, car_top, 284, car_h}, kRed);
-    lobby_panel(ui, {336, session_top, 284, 34 + (host ? session_row_step : 0)}, kBlue);
-    render_roster(ui, ns);
-    ui.text(347, rules_top + 5, "RACE RULES", colors::kText);
-    ui.text_right(609, rules_top + 5, host ? "Host controls" : "Set by host", colors::kText);
-    ui.text(347, car_top + 5, "YOUR CAR", colors::kText);
-    ui.text(347, session_top + 4, "SESSION", colors::kText);
-
-    auto preview_card = [&](const UiRect& rect, const char* title, const std::string& name, int row, bool interactive,
-                            const MenuTint& tint) {
-        const bool hot = interactive && (sel_ == row || hovering(pointer_, rect));
-        ui.fill_round(rect.x, rect.y, rect.w, rect.h, 4, hot ? tint.fill : kLobbyStripe);
-        ui.frame_round(rect.x, rect.y, rect.w, rect.h, 4, 1, hot ? tint.edge : kLobbyBorder);
-        ui.text(rect.x + 7, rect.y + 5, title, hot ? colors::kText : colors::kDim);
-        ui.text(rect.x + 7, rect.bottom() - 13, Ui::clip(name, rect.w - 14), colors::kText);
-        if (interactive) hits_.add(rect, kHitRow, row);
-        return SDL_FRect{rect.x + 4, rect.y + 17, rect.w - 8, rect.h - 32};
-    };
-    if (!course.empty()) {
-        const SDL_FRect still = preview_card({28, 193, 130, 81}, "COURSE", course, row_of(Slot::Course), host, kBlue);
-        draw_course_card(ui, course_id, still);
-    }
-    if (const std::string car = car_card_name(); !car.empty() && !layout.car.empty()) {
-        const SDL_FRect view = preview_card({164, 193, 148, 81}, "YOUR CAR", car, row_of(Slot::Car, layout.car.front()), !ready, kRed);
-        draw_car_card(ui, view);
+    } else if (host && !lan_addresses_.empty()) {
+        const float start = x + title_w + (full ? 78 : 8);
+        const float width = std::min(258.0f, status.x - start - 4);
+        const UiRect addresses{status.x - width, safe.y, width, launch.h};
+        const UiRect box = inset(addresses, 1, 5);
+        ui.fill_round(box.x, box.y, box.w, box.h, 3, hovering(pointer_, addresses) ? p.chrome : p.deep);
+        const std::string text = (pad ? "{Select}  " : "") + lan_addresses_.front() + (lan_addresses_.size() > 1 ? "   >" : "");
+        ui.label(inset(box, 4), text, 15, p.ink, .5f);
+        hits_.add(addresses, kHitCode);
+    } else {
+        const auto connection = ns.via_server() ? "Getting code..." : host ? "UDP " + std::to_string(ns.port()) : address_;
+        ui.label(inset(copy, 3), connection, 14, p.muted, .5f);
     }
 
-    const float personal_y = car_top + 18;
-    constexpr float value_x = 461;
+    const bool can_go = queued || (host ? everyone_ready() && !blocked : ns.joined() && (ready || !blocked));
+    std::string message;
+    if (queued) message = "Relay queue";
+    else if (!ns.joined()) message = "Connecting...";
+    else if (blocked) message = "Check setup";
+    else if (host && can_go) message = small ? "All ready" : "Everyone ready";
+    else if (host && ns.players().size() < 2) message = small ? "Waiting" : "Waiting for players";
+    else if (ready) message = small ? "Ready" : "Waiting for host";
+    else if (!host) message = "Not ready";
+    else if (waiting) message = "Waiting for " + std::to_string(waiting);
+    else message = "Waiting for players";
+    const Color state = blocked ? kProblem : (ready || (host && can_go)) ? kReady : p.edge;
+    if (status.w) ui.label(inset(status, 4), message, small ? 13 : 15, state, .5f);
+    else ui.label({x, safe.y + launch.h * .5f, space, launch.h * .5f}, message, 13, state);
+    const auto face = inset(launch, 2, 4);
+    const bool focused = sel_ == go;
+    if (focused || hovering(pointer_, launch)) ui.selection(face);
+    else ui.fill(face.x, face.y, face.w, face.h, can_go ? p.primary : p.panel);
+    const std::string action = host ? queued ? "Cancel start" : "Start race" : ready ? "Unready" : "Ready";
+    const std::string prompt = ui.touch() ? "" : focused ? "{Cross}  " : "{Start}  ";
+    ui.label(inset(face, 3), prompt + action, 17, focused || can_go ? p.ink : p.muted, .5f, FontFace::Title);
+    // A blocked attempt still explains the actual problem. Only the action
+    // handler may validate the field, publish settings or start a race.
+    hits_.add(launch, kHitRow, go);
+}
+
+void OnlineLobby::render_roster(Ui& ui, const net::Session& ns, UiRect box, int waiting) {
+    const auto& p = ui.palette();
+    const int humans = int(ns.players().size());
+    const int count = roster_rows(*this);
+    const bool narrow = box.w < 372, tiny = box.w < 307;
+    const float cap = ui.touch() ? 25 : 27, labels = ui.touch() ? 19 : 21;
+    const UiRect area{box.x, box.y + cap + labels, box.w, std::max(1.0f, box.h - cap - labels)};
+    // Six drivers or riders fit without scrolling. A longer GT3 field
+    // pages in complete rows, independently of the settings selection.
+    const int capacity = std::max(1, int(area.h / (ui.touch() ? 15 : 21)));
+    const int visible = std::min(room_limit_ <= 6 ? 6 : 7, capacity);
+    const float pitch = area.h / float(visible);
+    roster_.layout(area, count <= visible ? area.h : float(count) * pitch, pitch);
+    const int first = roster_.first(), end = std::min(count, roster_.end());
+    std::string title = "Grid   /   " + std::to_string(humans) + " of " + std::to_string(room_limit_);
+    if (roster_extra_count() || ui.title() == MenuTitle::TT) title += roster_extra_title();
     std::string detail;
-    Color detail_color = colors::kDim;
-    // The row at `index` of all: where its panel puts it.
-    int grid_k = 0, rules_k = 0, car_k = 0, session_k = 0;
-    auto row = [&](int index, const LobbyRow& r, const MenuTint* button = nullptr) {
-        const Slot slot = all[size_t(index)].slot;
-        float y = 0, left = 340, right = 616, vx = value_x;
-        LobbyRowLook look{&kBlue};
-        switch (slot) {
-        case Slot::Grid:
-            y = 287 + row_height * float(grid_k++), left = 26, right = 312, vx = 153;
-            look.button = &kBlue, look.stepper = true;
-            break;
-        case Slot::Car: y = personal_y + row_height * float(car_k++), look.tint = &kRed; break;
-        case Slot::Go:
-        case Slot::Kick:
-            y = session_row_y + session_row_step * float(session_k++), left = 342, right = 614;
-            look.button = button;
-            break;
-        default: y = rules_top + 18 + row_height * float(rules_k++); break;
-        }
-        draw_row(ui, index, y, index == sel_, r.label, r.value, r.enabled, r.arrows, vx, right, r.indent,
-                 r.opens && r.enabled ? ">" : "", index == sel_ ? colors::kAccent : colors::kDim, left, look);
-        if (r.indent > 0 || slot == Slot::Grid || slot == Slot::Rules || slot == Slot::Car)
-            draw_row_extra(ui, all[size_t(index)].id, y, vx, r.arrows);
-        if (index == sel_ && !r.hint.empty()) detail = r.hint, detail_color = r.hint_color;
+    if (roster_.limit() > 0) detail = std::to_string(first + 1) + " - " + std::to_string(end) + "  /  " + std::to_string(count);
+    else if (!ns.is_host() && waiting) detail = std::to_string(waiting) + " waiting";
+    lobby_heading(ui, {box.x, box.y, box.w, cap}, title, detail, sel_ == 0);
+
+    const float margin = tiny ? 6 : 11;
+    const float chip = box.x + std::round(box.w * .235f);
+    const float state_x = box.right() - (tiny ? 90 : narrow ? 116 : 126);
+    const float state_w = tiny ? 46 : narrow ? 53 : 60;
+    const float link_x = state_x + state_w + 2;
+    const float link_w = box.right() - link_x - (tiny ? 5 : 9);
+    const float head_y = area.y - labels;
+    const bool bike = ui.title() == MenuTitle::TT;
+    const float em = tiny ? 12 : 13.5f;
+    ui.fill(box.x, head_y, box.w, labels + area.h, p.dark);
+    ui.label({box.x + margin, head_y, chip - box.x - margin, labels}, bike ? "Rider" : "Driver", em, p.muted);
+    ui.label({chip, head_y, state_x - chip, labels}, bike ? "Bike" : "Car", em, p.muted);
+    ui.label({state_x, head_y, state_w, labels}, "Status", em, p.muted, .5f);
+    ui.label({link_x, head_y, link_w, labels}, tiny ? "ms" : "Link (ms)", em, p.muted, 1);
+
+    MenuClip clip(ui, area);
+    if (!ns.joined() && !humans) ui.label(area, "Connecting...", 16, p.muted, .5f);
+    const auto row = [&](int i, const std::string& name, const std::string& car, std::optional<u32> rgb, bool blocked,
+                         std::string_view state, std::string_view link, bool slow, bool ready, bool me) {
+        const auto r = roster_.row(i);
+        if (me || i % 2) ui.fill(r.x, r.y, r.w, r.h, me ? p.panel : p.deep);
+        if (me) ui.fill(r.x, r.y, 3, r.h, p.bright);
+        const float size = tiny ? 12.5f : narrow ? 13.5f : 15;
+        ui.label({r.x + margin, r.y, chip - r.x - margin - 4, r.h}, name, size, p.ink);
+        const float paint_w = tiny ? 9 : 13;
+        if (rgb) draw_paint_chip(ui, chip, r.y + (r.h - 9) * .5f, paint_w, 9, *rgb, false);
+        const float start = chip + (rgb ? paint_w + 6 : 0);
+        ui.label({start, r.y, state_x - start - 3, r.h}, car, size, blocked ? kProblem : p.ink);
+        const bool host = state == "Host";
+        const float h = std::min(18.0f, r.h - 2);
+        if (ready) ui.fill_round(state_x + 2, r.y + (r.h - h) / 2, state_w - 4, h, 3,
+                                 host ? p.chrome : Color{19,77,67});
+        // CPU opponents have no latency. Let a long skill name use that
+        // space while keeping shorter labels centered under Status.
+        const float width = i < humans ? state_w : std::clamp(Ui::measure(state, em) + 4, state_w, box.right() - state_x - margin);
+        ui.label({state_x, r.y, width, r.h}, state, em, host ? p.ink : ready ? kReady : blocked ? kProblem : p.muted, .5f);
+        if (!link.empty()) ui.label({link_x, r.y, link_w, r.h}, link, em, slow ? kProblem : p.muted, 1);
     };
-    for (size_t i = 0; i < all.size(); ++i) {
-        const Row& rw = all[i];
-        LobbyRow r;
-        switch (rw.slot) {
-        case Slot::Roster: continue; // (drawn with the grid)
-        case Slot::Grid:
-        case Slot::Rules:
-        case Slot::Car: r = lobby_row(rw.id); break;
-        case Slot::Course: r = lobby_row_of(0, "Course", course, host, host, host ? "{Cross}: choose a course" : ""); break;
-        case Slot::Laps: r = lobby_row_of(0, "Laps", std::to_string(host ? laps_ : shown_laps()), host, host); break;
-        case Slot::Ghost: r = lobby_row_of(0, "Ghost cars", ghost_text(shown_ghost_ms()), host, host); break;
-        case Slot::Go: {
-            // "Relay busy: 2nd in line, about 3 min" while the race waits for the relay's link slots.
-            const std::string wait = net::relay_wait_text(ns.relay_wait());
-            const bool on = !wait.empty() || (ns.joined() && (!host || everyone_ready()));
-            if (!wait.empty())
-                r = lobby_row_of(0, host ? "Cancel start" : ready ? "Unready" : "Ready", wait, true, false,
-                                 wait + " - the race starts by itself");
-            else
-                r = lobby_row_of(0, host ? "Start race" : ready ? "Unready" : "Ready",
-                                 host ? (everyone_ready() ? "Everyone is ready" : "Waiting for players") : ready ? "Waiting for host" : "",
-                                 on, false);
-            row(int(i), r, r.label == "Cancel start" ? &kRed : &kGreen);
-            continue;
+    int i = 0;
+    for (const auto& player : ns.players()) {
+        if (i >= end) break;
+        if (i++ < first) continue;
+        const auto car = roster_car(player);
+        const bool me = int(player.id) == ns.my_id();
+        std::string name = player.name + (me ? "  (you)" : ""), link;
+        if (ns.is_host())
+            for (const auto& f : ns.flags()) if (f.suspect == player.id) { name = "!  " + name; break; }
+        bool slow = false;
+        if (!me) {
+            const auto l = ns.link(player.id);
+            if (l.known) {
+                link = std::to_string(int(l.rtt_ms + 0.5));
+                if (!tiny) link.insert(0, l.direct ? "P2P " : l.relay ? "Relay " : "Host ");
+                slow = shown_ghost_ms() && l.rtt_ms > shown_ghost_ms();
+            }
         }
+        const bool ready = !player.id || player_ready(player);
+        row(i - 1, name, car.text, car.rgb, car.blocked, !player.id ? "Host" : ready ? "Ready" : "Waiting", link, slow, ready, me);
+    }
+    int k = std::max(0, first - humans);
+    if (end > humans) {
+        for (const auto& c : roster_extras(k, end - humans))
+            row(humans + k++, c.name, c.car.empty() ? "Loading..." : c.car, c.rgb, c.blocked, c.status, {}, false, false, false);
+    }
+    roster_.draw(ui);
+}
+
+void OnlineLobby::render_preview(Ui& ui, UiRect tile, int index, const LobbyRow& item, bool vehicle, const std::string& course) {
+    const auto& p = ui.palette();
+    const float h = std::clamp(std::round(tile.h * .23f), 21.0f, 28.0f);
+    const UiRect image{tile.x, tile.y, tile.w, tile.h - h};
+    const UiRect caption{tile.x, image.bottom(), tile.w, h};
+    if (image.h > 0) {
+        const SDL_FRect area{image.x, image.y, image.w, image.h};
+        if (vehicle) {
+            ui.gradient(image, {192,210,230}, {240,244,249}, true);
+            draw_vehicle_preview(ui, area);
+        } else {
+            ui.fill(image.x, image.y, image.w, image.h, p.panel);
+            if (!course.empty()) draw_course_preview(course, area);
+        }
+    }
+    if (item.enabled && (sel_ == index || hovering(pointer_, tile))) ui.selection(caption);
+    else ui.fill(caption.x, caption.y, caption.w, caption.h, vehicle ? vehicle_bar(ui) : p.chrome);
+    ui.label({tile.x + 10, caption.y, tile.w - (item.enabled ? 35 : 18), h}, item.value, 15, p.ink);
+    if (item.enabled) {
+        ui.label({tile.right() - 23, caption.y, 14, h}, ">", 16, p.ink, 1);
+        hits_.add(tile, kHitRow, index);
+    }
+}
+
+// Put the value under the label when side by side text would break words.
+// Keep each step as large as on the regular setting rows.
+void OnlineLobby::render_compact_field(Ui& ui, MenuTable& table, UiRect box, int index, const LobbyRow& item, bool remove) {
+    const auto& p = ui.palette();
+    const bool active = item.enabled && (sel_ == index || table.pressed() == index);
+    if (active) ui.selection(box, table.pressed() == index);
+    else {
+        ui.fill(box.x, box.y, box.w, box.h, p.panel);
+        ui.fill(box.x + 5, box.bottom() - 1, box.w - 10, 1, Color{166,187,225,42});
+    }
+    MenuField::Place place{box, {}, {}, {}, {}, {}, index};
+    float end = box.right();
+    const auto step = [&](UiRect& button, const char* text) {
+        end -= 44;
+        button = {end, box.y, 44, box.h};
+        ui.fill(end, box.y + 5, 1, box.h - 10, Color{170,194,222,100});
+        ui.label(button, text, 19, active ? p.ink : p.bright, .5f);
+    };
+    if (item.enabled && item.arrows) {
+        step(place.forward, remove ? ">" : "+");
+        step(place.back, remove ? "<" : "-");
+    } else if (item.enabled) {
+        end -= 25;
+        ui.label({end, box.y, 20, box.h}, ">", 18, p.bright, .5f);
+    }
+    const float gap = box.w < 180 ? 5 : 10;
+    const auto label = remove && end - box.x < 94 ? "Remove" : item.label;
+    UiRect text{box.x + gap, box.y + 2, end - box.x - gap - 3, 21};
+    ui.label(text, label, 15, item.enabled ? p.ink : p.muted);
+    text.y += 19;
+    if (item.indent > 0) {
+        draw_row_extra(ui, item.id, text.y + 6, text.x, false);
+        text.x += item.indent;
+        text.w -= item.indent;
+    }
+    ui.label(text, item.value, 14, active ? p.ink : item.enabled ? p.bright : p.muted);
+    if (item.enabled) table.add(place);
+}
+
+void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
+    const auto& p = ui.palette();
+    const bool host = ns.is_host(), touch = ui.touch();
+    const bool pad = ui.menu_device() == MenuDevice::Controller;
+    const bool bike = ui.title() == MenuTitle::TT;
+    const auto all = rows();
+    const std::string label = host ? course_label() : shown_course();
+    std::string course = label;
+    for (const auto& c : courses_) if (c.label == label) { course = c.name; break; }
+    const std::string wait = net::relay_wait_text(ns.relay_wait());
+    const std::string remote = ns.joined() ? remote_problem() : "";
+    const std::string warning = car_warning();
+    const bool blocked = !remote.empty() || !warning.empty();
+    int waiting = 0;
+    for (const auto& player : ns.players())
+        if (player.id && !player_ready(player)) ++waiting;
+
+    std::string detail = wait.empty() ? notice_seconds_ > 0 ? status_ : "" : wait;
+    bool bad = wait.empty() && status_bad_ && !detail.empty();
+    if (blocked && !bad) {
+        detail = !remote.empty() ? remote : warning;
+        bad = true;
+    }
+    std::vector<LobbyRow> values(all.size());
+    std::vector<int> grid, settings;
+    int course_index = -1, first_car = -1, go = -1;
+    for (int i = 1; i < int(all.size()); ++i) {
+        const Row& rw = all[size_t(i)];
+        auto& r = values[size_t(i)];
+        switch (rw.slot) {
+        case Slot::Roster: continue;
+        case Slot::Go: go = i; continue;
+        case Slot::Car:
+            if (first_car < 0) first_car = i;
+            [[fallthrough]];
+        case Slot::Grid:
+        case Slot::Rules: r = lobby_row(rw.id); break;
+        case Slot::Course:
+            course_index = i;
+            r = lobby_row_of(0, "Course", course, host && !courses_.empty(), false);
+            r.opens = r.enabled;
+            break;
+        case Slot::Laps: r = lobby_row_of(0, "Laps", std::to_string(host ? laps_ : shown_laps()), host, host); break;
+        case Slot::Ghost: r = lobby_row_of(0, bike ? "Ghost bikes" : "Ghost cars", ghost_text(shown_ghost_ms()), host, host); break;
         case Slot::Kick: {
             if (!host) continue;
-            std::vector<const net::Player*> k = kickable(ns);
-            if (k.empty()) r = lobby_row_of(0, "Remove a player", "No other players", false, false);
+            const auto targets = kickable(ns);
+            if (targets.empty()) r = lobby_row_of(0, "Remove player", "No other players", false, false);
             else {
-                const net::Player* p = k[size_t(std::clamp(kick_sel_, 0, int(k.size()) - 1))];
-                r = lobby_row_of(0, kick_armed_ ? "Confirm removal" : "Remove a player", p->name, true, true, warnings_of(ns, p->id));
+                const auto* target = targets[size_t(std::clamp(kick_sel_, 0, int(targets.size()) - 1))];
+                r = lobby_row_of(0, "Remove player", target->name, true, true, warnings_of(ns, target->id));
             }
-            row(int(i), r, &kRed);
-            continue;
+            break;
         }
         }
-        row(int(i), r);
+        if (sel_ == i && !r.hint.empty() && detail.empty() && r.hint.find('{') == std::string::npos) {
+            const bool problem = r.hint_color.r == colors::kBad.r && r.hint_color.g == colors::kBad.g;
+            if (!touch || problem || rw.slot == Slot::Kick) {
+                detail = r.hint;
+                bad = problem;
+            }
+        }
+        (rw.slot == Slot::Grid || rw.slot == Slot::Kick ? grid : settings).push_back(i);
     }
-    // The car's problem: a short mark on the YOUR CAR bar whatever row is chosen, the reason below while one of
-    // its rows is (or no row has a hint of its own).
-    const std::string not_here = ns.joined() ? remote_problem() : "";
-    const std::string warning = car_warning();
-    if (!warning.empty()) {
-        ui.text_right(609, car_top + 5, "! Not allowed in this lobby", Color{255, 196, 196}); // (kBad is lost on the red bar)
-        if (sel_ >= 0 && sel_ < int(all.size()) && all[size_t(sel_)].slot == Slot::Car) detail = warning, detail_color = colors::kBad;
+    render_room_header(ui, ns, waiting, blocked, go);
+
+    // The roster has a fixed viewport. Joining, changing a setup and
+    // reading a status message must never move the controls under a finger.
+    UiRect body = menu_body(ui);
+    if (overlay_busy()) body.h -= 31;
+    const float left_w = std::round(body.w * (touch ? .525f : .515f));
+    const UiRect left{body.x, body.y, left_w, body.h};
+    UiRect right{left.right() + 4, body.y, body.right() - left.right() - 4, body.h};
+    // Two independent steppers need 88 units apiece before their text.
+    // Stack the controls on narrower tablets, keeping all six players visible.
+    const bool pair = touch && grid.size() == 2 && left.w >= 310;
+    const int control_rows = pair ? 1 : int(grid.size());
+    const float grid_h = float(control_rows) * ui.row_height();
+    const float space = left.h - grid_h - (touch ? 44 : 48);
+    const float max_cards = touch ? std::clamp(space - 6 * 15, 55.0f, 174.0f) : 174.0f;
+    const float cards = std::round(std::min(space * (touch ? .425f : .45f), max_cards));
+    const UiRect roster{left.x, left.y, left.w, left.h - grid_h - cards};
+    render_roster(ui, ns, roster, waiting);
+    const float half = first_car < 0 ? left.w : std::floor((left.w - 3) / 2);
+    const UiRect course_tile{left.x, roster.bottom() + 3, half, cards - 6};
+    render_preview(ui, course_tile, course_index, values[size_t(course_index)], false, label);
+    if (first_car >= 0) {
+        const float x = course_tile.right() + 3;
+        render_preview(ui, {x, course_tile.y, left.right() - x, course_tile.h}, first_car, values[size_t(first_car)], true, label);
     }
-    if (!not_here.empty()) detail = not_here, detail_color = colors::kBad;
-    else if (!warning.empty() && detail.empty()) detail = warning, detail_color = colors::kBad;
-    if (sel_ == 0 && roster_rows(*this) > kRosterVisible && detail.empty())
-        detail = "{Left/Right}: scroll grid   {L1}/{R1}: jump ten rows";
-    if (!overlay_busy() && !detail.empty()) ui.text_center(316, Ui::clip(detail, 600), detail_color);
-    footer_actions(ui, "{Up/Down}: choose   {Left/Right}: change   {Cross}: confirm", {{"{Triangle}: leave", kFootLeave}}, hits_,
-                   kHitFooter, pointer_);
-    ui.fill(0, ui.height() - 16, ui.width(), 1, kLobbyBorder);
+
+    const auto paint = [&](MenuTable& table, UiRect box, int i, bool selected, bool held) {
+        const auto& item = values[size_t(i)];
+        if (touch && box.w < 300)
+            return render_compact_field(ui, table, box, i, item, all[size_t(i)].slot == Slot::Kick);
+        MenuField field{item.opens || !item.arrows ? MenuField::Style::Action : MenuField::Style::Choice, item.label, item.value};
+        field.enabled = item.enabled;
+        field.steps = item.arrows && !pad;
+        auto place = field.draw(ui, box, selected, held, i, false);
+        if (item.indent > 0) {
+            const float em = touch ? 16.5f : 16;
+            const float text = std::max(place.value.x, place.value.right() - Ui::measure(item.value, em));
+            if (text - box.x > Ui::measure(item.label, em) + item.indent + 17)
+                draw_row_extra(ui, all[size_t(i)].id, box.y + box.h / 2 - 4, text - item.indent, false);
+        }
+        if (item.enabled) table.add(place);
+    };
+    const auto locate = [&](const std::vector<int>& v) {
+        auto it = std::find(v.begin(), v.end(), sel_);
+        return it == v.end() ? -1 : int(it - v.begin());
+    };
+    const UiRect controls{left.x, left.bottom() - grid_h, left.w, grid_h};
+    primary_.draw(ui, controls, control_rows, pair ? -1 : locate(grid), follow_,
+        [&](int) { return ui.row_height(); },
+        [&](int k, UiRect box, bool on, bool held) {
+            if (!pair) return paint(primary_, box, grid[size_t(k)], on, held);
+            box.w /= 2;
+            render_compact_field(ui, primary_, box, grid[0], values[size_t(grid[0])], false);
+            box.x += box.w;
+            render_compact_field(ui, primary_, box, grid[1], values[size_t(grid[1])], true);
+            ui.fill(box.x, box.y + 4, 1, box.h - 8, p.muted);
+        }, false);
+
+    const char* personal_title = bike ? "Your bike" : "Your car";
+    const bool tabs = touch && first_car >= 0;
+    if (sel_ >= course_index && sel_ < go) personal_ = first_car >= 0 && sel_ >= first_car;
+    if (tabs) {
+        const auto tab = [&](bool personal, const char* title, int target) {
+            const float w = right.w / 2;
+            const UiRect r{right.x + (personal ? w : 0), right.y, w, 44};
+            const bool active = personal == personal_;
+            ui.fill(r.x, r.y, r.w, r.h, !active ? p.deep : personal ? vehicle_bar(ui) : p.chrome);
+            if (active) ui.fill(r.x, r.bottom() - 3, r.w, 3, p.edge);
+            ui.label(inset(r, 5), title, 17, active ? p.ink : p.muted, .5f, FontFace::Title);
+            hits_.add(r, kHitSection, target);
+        };
+        tab(false, "Race rules", course_index);
+        tab(true, personal_title, first_car);
+        right.y += 44;
+        right.h -= 44;
+        std::erase_if(settings, [&](int i) { return (i >= first_car) != personal_; });
+    }
+
+    const auto title = [&](int i) { return !tabs && (i == first_car || i == course_index); };
+    const float cap = 27;
+    const float room = right.h - (first_car < 0 ? cap : 2 * cap);
+    const float row_h = touch ? ui.row_height() : std::clamp(room / float(settings.size()), 21.0f, 34.0f);
+    secondary_.draw(ui, right, int(settings.size()), locate(settings), follow_,
+        [&](int k) {
+            const float h = std::round(row_h * float(k + 1)) - std::round(row_h * float(k));
+            return h + (title(settings[size_t(k)]) ? cap : 0);
+        },
+        [&](int k, UiRect box, bool on, bool held) {
+            const int i = settings[size_t(k)];
+            if (title(i)) {
+                const bool personal = i == first_car;
+                lobby_heading(ui, {box.x, box.y, box.w, cap}, personal ? personal_title : "Race rules",
+                              personal ? "" : host ? "Host controls" : "Set by host", false, personal);
+                box.y += cap;
+                box.h -= cap;
+            }
+            paint(secondary_, box, i, on, held);
+        }, false);
+    follow_ = false;
+
+    std::string hint = "{Up/Down} Select    {Left/Right} Change    {Cross} Confirm";
+    if (first_car >= 0 && values[size_t(first_car)].enabled) hint += bike ? "    {Square} Bike" : "    {Square} Car";
+    if (roster_.limit() > 0) hint += "    {L2}/{R2} Grid";
+    menu_footer(ui, hint + "    {Triangle} Leave");
+    if (!detail.empty() && !overlay_busy()) {
+        if (touch) {
+            // There is no touch footer. Use the stills, never the choices,
+            // as the backdrop for a notice or an eligibility warning.
+            const auto lines = Ui::wrap(detail, (left.w - 20) * Ui::kBodyEm / 14);
+            const float h = lines.size() > 1 ? 38 : 23;
+            ui.fill(left.x, course_tile.y, left.w, h, Color{p.deep.r, p.deep.g, p.deep.b, 230});
+            for (size_t i = 0; i < std::min<size_t>(lines.size(), 2); ++i)
+                ui.label({left.x + 10, course_tile.y + 2 + float(i) * 17, left.w - 20, 18}, lines[i], 14, bad ? kProblem : p.ink);
+        } else {
+            menu_note(ui, {body.x, body.bottom(), body.w, ui.footer_height()}, detail, bad);
+        }
+    }
+    choices_.draw(ui);
+    kick_.draw(ui);
 }
 
 } // namespace gt3r

@@ -126,6 +126,30 @@ std::string current_save_path() {
     return lib.dir() + "gtmode.sav";
 }
 
+bool select_saved_game(const std::string& path, std::string& error) {
+    auto& lib = save_library();
+    if (!saving_enabled() || !lib.tracked()) {
+        error = "This session uses a fixed save or has saving disabled.";
+        return false;
+    }
+    auto next = read_save(path, &error);
+    if (!next) return false;
+    GtModeSession* session = S();
+    if (session && same_save_file(session->save_path(), path)) return true;
+    if (session && !session->save(&error)) return false;
+    if (!lib.set_current(path)) {
+        error = "Could not change the current game. Check the save folder.";
+        return false;
+    }
+    if (session) {
+        session->gt().own_stock_goods(*next);
+        session->gt().state() = std::move(*next);
+        session->setting_work.reset();
+        session->set_save_path(path);
+    }
+    return true;
+}
+
 std::optional<GameState> editable_save(const std::string& path, std::string* error) {
     if (GtModeSession* s = S(); s && same_save_file(path, s->save_path())) return s->gt().state();
     return read_save(path, error);

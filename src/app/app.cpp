@@ -463,7 +463,7 @@ bool App::init(int argc, char** argv) {
     if (launch_online) request_launch_session(online);
     // Normal start is the game itself (opening movie, then the title menu);
     // the home menu sits underneath (backing out of the title menu shows it).
-    // --hub or [app] start = hub opens Developer options instead.
+    // --hub or [app] start = hub opens Developer tools instead.
     if (launch_online) {
         push_game_start(false);
         for (const ScreenEntry& entry : screen_registry())
@@ -1122,6 +1122,7 @@ void App::save_config() {
 }
 
 void App::apply_screen_changes() {
+    if ((pops_ || !pending_.empty()) && !screens_.empty()) screens_.back()->cancel_contact();
     gt3r::apply_screen_changes(screens_, pending_, pops_); // (each change a recent event)
 }
 
@@ -1207,10 +1208,13 @@ SDL_AppResult App::iterate() {
     apply_screen_changes();
     Screen* top = screens_.empty() ? nullptr : screens_.back().get();
     discord_status().frame(*this, top && top->update_prompts());
-    updates().frame(*this, top && top->update_prompts());
+    updates().frame(*this, !shader_wait_.active() && top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
-    // (held: the screen on top waits behind the "Building shaders" page, which is tapped)
-    TouchLayout touch_layout = modal || shader_wait_.active() ? TouchLayout::None : top ? top->touch_layout() : TouchLayout::None;
+    if (modal && top && top->landscape_ui()) top->cancel_contact();
+    // The frame that closes the wait still belongs to it, including the
+    // press on Skip. Update and draw the first game screen together next frame.
+    const bool was_waiting = shader_wait_.active();
+    TouchLayout touch_layout = modal || was_waiting ? TouchLayout::None : top ? top->touch_layout() : TouchLayout::None;
     if (device_testing()) touch_layout = TouchLayout::None; // (the benchmark plays itself: nothing to press)
 #if GT3R_XR
     if (xr_) {
@@ -1241,8 +1245,10 @@ SDL_AppResult App::iterate() {
         PROFILE_SCOPE("Update", "Update");
         const bool holds = ShaderWait::test_delay_ms() > 0 || (auto_shot_path_.empty() && !windowless_ && !device_testing() && !benchmark_);
         if (modal) updates().dialog_update(*this);
-        else if (gpu_ && shader_wait_.frame(holds && disc_ && top, gpu_->warm_progress(), menu_, dt)) {}
-        else if (top) top->update(*this, dt);
+        else {
+            const bool waiting = gpu_ && shader_wait_.frame(holds && disc_ && top, gpu_->warm_progress(), menu_, dt);
+            if (top && !was_waiting && !waiting) top->update(*this, dt);
+        }
     }
     Uint64 h_u1 = SDL_GetTicksNS();
     apply_screen_changes();
@@ -1261,9 +1267,10 @@ SDL_AppResult App::iterate() {
     if (xr_) SDL_SetRenderTarget(renderer_, xr_->canvas()); // the frame goes into the canvas
 #endif
     const Screen* shown = screens_.empty() ? nullptr : screens_.back().get(); // (after this frame's changes)
-    const bool held = shader_wait_.active();
-    layout_ui(held || (shown && shown->adaptive_ui()), !held && shown && shown->follows_aspect());
-    Ui::set_prompts(button_prompts(*input_, touch_.controls().visible(), touch_ui_)); // "{Cross}" in our hints
+    const bool held = was_waiting || shader_wait_.active();
+    layout_ui(held || (shown && shown->adaptive_ui()), !held && shown && shown->follows_aspect(),
+              held || (shown && shown->landscape_ui()));
+    Ui::set_prompts(button_prompts(*input_, touch_.controls().visible(), touch_ui_, ui_->menu_device())); // "{Cross}" in our hints
     // Render (the profiler's and a benchmark's): the whole composition, through gamma and screenshots.
     // GT3R_HITCH's render column (h_r0..h_r1) is the screen's own drawing only.
     const Uint64 render_start = SDL_GetTicksNS();
@@ -1272,7 +1279,7 @@ SDL_AppResult App::iterate() {
     begin_gamma_frame();
     ui_->clear();
     Uint64 h_r0 = SDL_GetTicksNS();
-    if (held) shader_wait_.render(*ui_, ui_->touch());
+    if (held) shader_wait_.render(*ui_);
     else if (!screens_.empty()) screens_.back()->render(*this, *ui_);
     updates().dialog_render(*ui_);
     Uint64 h_r1 = SDL_GetTicksNS();
@@ -1504,6 +1511,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
         flight_recorder::record("app", "foreground");
         thermal_resumed_ = true; // the same surface address can now refer to a new window
     }
+    menu_devices_.event(e);
     input_->handle_event(e);
     // Back in front on a computer: the controllers' motors as they should be now (a stop sent while away can be lost).
     if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !platform::is_mobile()) input_->window_focus_gained();
@@ -1607,7 +1615,7 @@ SDL_FRect App::safe_area_window() const {
     return r;
 }
 
-void App::layout_ui(bool adaptive, bool game) {
+void App::layout_ui(bool adaptive, bool game, bool landscape) {
     int pw = 0, ph = 0, ww = 0, wh = 0;
     SDL_GetRenderOutputSize(renderer_, &pw, &ph);
     SDL_GetWindowSize(window_, &ww, &wh);
@@ -1617,6 +1625,12 @@ void App::layout_ui(bool adaptive, bool game) {
         ww = pw, wh = ph;
     }
 #endif
+    if (landscape && ui_ && pw > 0 && ph > 0) {
+        const float density = phone_sim_ ? 2.625f * float(ph) / 1080 : SDL_GetWindowDisplayScale(window_);
+        ui_->landscape_layout(pw, ph, ww, wh, safe_area_window(),
+                              menu_devices_.current(touch_ui_, input_->kind(0) != DeviceKind::Keyboard), density);
+        return;
+    }
     // (Compared with the current target's own presentation: a VR canvas keeps its own.)
     int cur_w = 0, cur_h = 0;
     SDL_RendererLogicalPresentation cur_mode = SDL_LOGICAL_PRESENTATION_DISABLED;

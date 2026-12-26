@@ -36,6 +36,8 @@ std::string ps2_glyph(PadButton b);
 
 // `touch_controls`: they show; `touch_ui`: a touch screen's layout (App::touch_ui), which shows
 // the PlayStation buttons while no controller is in use and no key was pressed.
-PromptTable button_prompts(const InputManager& in, bool touch_controls, bool touch_ui);
+// A Revisited page uses its layout's device, including a mouse wheel or
+// click, and waits for the end of a gesture before changing the legend.
+PromptTable button_prompts(const InputManager& in, bool touch_controls, bool touch_ui, MenuDevice device = MenuDevice::Auto);
 
 } // namespace gt3r
