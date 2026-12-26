@@ -121,6 +121,57 @@ bool OnlineLobby::everyone_ready() const { return net::online().all_ready(); }
 bool OnlineLobby::in_lobby() const { return net::online().in_lobby(); }
 void OnlineLobby::start() { net::online().load(); }
 
+void OnlineLobby::prepare_course(net::Settings& settings) {
+    settings.course = course_label();
+    settings.course_mod.reset();
+    course_error_.clear();
+    if (auto library = course_library()) course_error_ = game::offer_course(net::online(), settings, *library);
+    if (!course_error_.empty()) {
+        settings.course.clear(); // never announce an unshareable mod as a disc course
+        LOG_WARN("Online: %s", course_error_.c_str());
+    }
+}
+
+std::string OnlineLobby::course_problem() const {
+    return course_error_.empty() ? net::online().course_problem() : course_error_;
+}
+
+void OnlineLobby::course_frame(MenuInput& m) {
+    net::Session& ns = net::online();
+    if (!ns.joined() || ns.is_host() || ns.course_ready()) {
+        if (course_download_.prompting()) pointer_.clear(), m.suppress();
+        course_download_ = {};
+        return;
+    }
+    const std::string previous = course_download_.prompt();
+    const auto& mod = *ns.settings().course_mod;
+    const bool downloading = ns.download(mod.hash) != nullptr;
+    auto library = course_library();
+    const std::string why = library ? course_download_.update(ns, *library) : "course downloads are unavailable";
+    if (!why.empty()) {
+        LOG_WARN("Online: left the lobby: %s", why.c_str());
+        leave();
+        status("Left the lobby: " + why, true);
+        m.suppress();
+        return;
+    }
+    if (previous != course_download_.prompt()) {
+        // A change while picking a car or answering a different question cannot borrow that input.
+        pointer_.clear();
+        m.suppress();
+    }
+    if (ns.course_ready()) {
+        course_sel_ = find_course(ns.course(), course_sel_);
+        if (downloading) status("Installed " + mod.name, false);
+        return;
+    }
+    if (my_ready()) set_my_ready(false);
+    if (course_download_.prompting() && previous != course_download_.prompt()) {
+        close_side_page();
+        back_to_lobby();
+    }
+}
+
 // ---- Each frame.
 
 void OnlineLobby::lobby_update(MenuInput& m) {
@@ -133,6 +184,7 @@ void OnlineLobby::lobby_update(MenuInput& m) {
     }
     poll_session();
     if (in_race_) return; // the race began
+    course_frame(m);
     lan_frame();
     side_frame();
     // Another player's car that cannot race here (another region's disc): not ready while
@@ -165,6 +217,13 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         if (!keyboard_.is_open()) edit_pointer(m);
         else if (TextKeyboard::Result r = keyboard_.update(m, pointer_.take(), edit_target()); r != TextKeyboard::Result::None)
             end_edit(m, r == TextKeyboard::Result::Done);
+        return;
+    }
+    if (page_ != kPageStart && course_download_.prompting()) {
+        const std::optional<bool> yes = accept_course_script() ? std::optional(true) : download_answer(m);
+        if (!yes) return;
+        if (*yes) course_download_.accept(ns);
+        else leave();
         return;
     }
     if (page_ != kPageStart && modal_open()) {
@@ -235,10 +294,18 @@ void OnlineLobby::lobby_render(Ui& ui) {
     else if (page_ == kPageLobby) render_lobby(ui, ns);
     else side_page_render(ui);
     if (keyboard_.is_open()) keyboard_.draw(ui, edit_target());
-    if (page_ != kPageStart && modal_open()) modal_render(ui);
+    const auto& mod = ns.settings().course_mod;
+    if (page_ != kPageStart && course_download_.prompting() && mod) {
+        const net::Player* host = ns.player(0);
+        render_download_question(ui, {DownloadKind::Course, host ? host->name : "Host", mod->name, mod->size});
+    } else if (page_ != kPageStart && modal_open()) modal_render(ui);
     if (discord_) render_discord_prompt(ui);
-    render_overlay(ui);
-    if (!status_.empty())
+    if (mod && !ns.is_host() && ns.download(mod->hash))
+        render_download_progress(ui, mod->name, ns.download(mod->hash)->received, mod->size);
+    else if (page_ != kPageStart) render_overlay(ui);
+    if (!course_error_.empty())
+        ui.text_center(Ui::kHeight - 32, Ui::clip(course_error_, Ui::kWidth - 40), colors::kBad);
+    else if (!status_.empty())
         ui.text_center(Ui::kHeight - 32, Ui::clip(status_, Ui::kWidth - 40), status_bad_ ? colors::kBad : colors::kGood);
 }
 
@@ -247,7 +314,8 @@ bool OnlineLobby::lobby_clickable(float x, float y) const {
         if (std::optional<bool> c = side_page_clickable(x, y)) return *c;
     if (keyboard_.is_open()) return keyboard_.clickable(x, y);
     const HitArea* h = hits_.at(x, y);
-    if (h && (discord_ || (page_ != kPageStart && modal_open()))) return h->id == kHitPromptYes || h->id == kHitPromptNo;
+    if (h && (discord_ || (page_ != kPageStart && (course_download_.prompting() || modal_open()))))
+        return h->id == kHitPromptYes || h->id == kHitPromptNo;
     return h != nullptr;
 }
 
@@ -436,6 +504,8 @@ void OnlineLobby::announce_session() {
 // so a failed join is one Cross from editing its code.
 void OnlineLobby::to_start() {
     page_ = kPageStart, sel_ = start_row_;
+    course_download_ = {};
+    course_error_.clear();
     pointer_.clear();
 }
 
@@ -935,13 +1005,15 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
             ns.cancel_start();
             status("Stopped waiting for the relay server", false);
         } else if (ns.is_host()) {
-            if (std::string why = start_problem(); !why.empty()) status(why, true);
+            if (std::string why = course_problem(); !why.empty()) status(why, true);
+            else if (std::string why = start_problem(); !why.empty()) status(why, true);
             else if (everyone_ready()) start();
             else status(ns.players().size() < 2 ? "Waiting for players to join" : "Not everyone is ready", true);
         } else if (ns.joined()) {
             const bool ready = my_ready();
             std::string why = ready_problem(), not_here = remote_problem();
-            if (!ready && !why.empty()) status("Your car: " + why, true);
+            if (!ready && !ns.course_ready()) status(ns.course_problem(), true);
+            else if (!ready && !why.empty()) status("Your car: " + why, true);
             else if (!ready && !not_here.empty()) status(not_here, true);
             else set_my_ready(!ready);
         }
@@ -1008,8 +1080,9 @@ void OnlineLobby::render_roster(Ui& ui, const net::Session& ns) {
                     ui.text(94, y, "!", colors::kBad); // has warnings (details on "Remove a player")
                     break;
                 }
-        const bool confirmed = p.id == 0 || player_ready(p);
-        const char* st = p.id == 0 ? "HOST" : confirmed ? "Ready" : "Waiting";
+        const bool course = ns.is_host() && p.id && ns.settings().course_mod && !p.course_ready;
+        const bool confirmed = p.id == 0 || (!course && player_ready(p));
+        const char* st = p.id == 0 ? "HOST" : course ? "Course" : confirmed ? "Ready" : "Waiting";
         if (confirmed) ui.fill_round(221, y - 2, Ui::text_width(st) + 6, 13, 3, kGreen.fill);
         ui.text(224, y, st, confirmed ? Color{187, 250, 211} : colors::kDim);
         if (!me) {
@@ -1076,7 +1149,8 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
     const std::string course_id = host ? course_label() : shown_course();
     std::string course = course_id;
     for (const LobbyCourse& e : courses_)
-        if (e.label == course) course = e.name;
+        if (e.label == course_id) course = e.name;
+    if (!host && !ns.course_ready()) course = ns.settings().course_mod->name + " (mod)";
 
     const std::vector<Row> all = rows();
     const Layout layout = lobby_layout();
@@ -1160,10 +1234,13 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
         case Slot::Go: {
             // "Relay busy: 2nd in line, about 3 min" while the race waits for the relay's link slots.
             const std::string wait = net::relay_wait_text(ns.relay_wait());
-            const bool on = !wait.empty() || (ns.joined() && (!host || everyone_ready()));
+            const std::string problem = course_problem();
+            const bool on = !wait.empty() || (ns.joined() && problem.empty() && (!host || everyone_ready()));
             if (!wait.empty())
                 r = lobby_row_of(0, host ? "Cancel start" : ready ? "Unready" : "Ready", wait, true, false,
                                  wait + " - the race starts by itself");
+            else if (!problem.empty())
+                r = lobby_row_of(0, host ? "Start race" : "Ready", host ? "Waiting for course" : "Course required", false, false, problem);
             else
                 r = lobby_row_of(0, host ? "Start race" : ready ? "Unready" : "Ready",
                                  host ? (everyone_ready() ? "Everyone is ready" : "Waiting for players") : ready ? "Waiting for host" : "",
@@ -1197,7 +1274,7 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
     else if (!warning.empty() && detail.empty()) detail = warning, detail_color = colors::kBad;
     if (sel_ == 0 && roster_rows(*this) > kRosterVisible && detail.empty())
         detail = "{Left/Right}: scroll grid   {L1}/{R1}: jump ten rows";
-    if (!overlay_busy() && !detail.empty()) ui.text_center(316, Ui::clip(detail, 600), detail_color);
+    if (!overlay_busy() && (host || ns.course_ready()) && !detail.empty()) ui.text_center(316, Ui::clip(detail, 600), detail_color);
     footer_actions(ui, "{Up/Down}: choose   {Left/Right}: change   {Cross}: confirm", {{"{Triangle}: leave", kFootLeave}}, hits_,
                    kHitFooter, pointer_);
     ui.fill(0, ui.height() - 16, ui.width(), 1, kLobbyBorder);
