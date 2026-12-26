@@ -4,7 +4,7 @@
 // - an uncaught C++ error (std::terminate): its message. On Windows such an error closes the
 //   game with 0xC0000409 and no other trace;
 // - a crash: Windows' exception code and the module and offset it happened at; elsewhere the
-//   signal and, on macOS and Linux, a backtrace of module + offset lines;
+//   signal and, on macOS, Linux and arm64 Android, a backtrace of module + offset lines;
 // - abort().
 // Each of these is followed by the render scale and the recent events (base/flight_recorder.h).
 // The system's own handling carries on afterwards: Windows Error Reporting, Android's
