@@ -301,12 +301,38 @@ TEST(big_field_race_record) {
     for (size_t i = 0; i < r.entries.size(); ++i) r.entries[i].grid_slot = int(i), r.entries[i].eq.car = 0x1000 + i;
     r.pads.assign(r.entries.size(), {});
     for (const ex::MadeGrid made : {ex::MadeGrid::Off, ex::MadeGrid::V080, ex::MadeGrid::On}) {
-        r.made_grid = made;
+        r.made_grid = made, r.field_traffic = made == ex::MadeGrid::On;
         const Bytes file = r.serialize();
         CHECK(file[4] == ex::RaceRecord::kVersion);
         const ex::RaceRecord y = ex::RaceRecord::parse(file);
-        CHECK(y.entries.size() == 20 && y.made_grid == made);
+        CHECK(y.entries.size() == 20 && y.made_grid == made && y.field_traffic == r.field_traffic);
         CHECK(y.entries[19].grid_slot == 19 && y.entries[19].eq.car == 0x1000 + 19);
+    }
+}
+
+// RaceSetup::field_traffic: six cars race the same with it and without, to the last bit; seven do not.
+TEST(big_field_traffic) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    for (const int opponents : {5, 6}) {
+        const BigField f = make_field("Gsunday_e_0001", opponents, true);
+        CHECK(f.race != nullptr);
+        if (!f.race) continue;
+        const std::shared_ptr<const ex::RaceRecord> record = race::exact_recording(*f.field);
+        CHECK(record != nullptr && record->field_traffic);
+        if (!record) continue;
+        const Volume& v = test::test_disc()->volume();
+        const Bytes file = v.read(*v.find("courses/US/" + record->course));
+        u64 hash[2];
+        for (const bool on : {false, true}) {
+            ex::RaceSetup s = record->setup(*program(), *database(), ex::RaceCourse::load(file, *program()));
+            s.field_traffic = on;
+            ex::ExactRace race(s);
+            race.start_countdown();
+            const std::vector<ex::PadFrame> pads(race.size());
+            for (int k = 0; k < 60 * 90; ++k) race.step(pads);
+            hash[on] = ex::race_hash(race);
+        }
+        CHECK((hash[0] == hash[1]) == (opponents == 5));
     }
 }
 

@@ -253,6 +253,116 @@ F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone, co
     return mult;
 }
 
+F ai_inside(const Car& c, const AiCourse& k) {
+    const Driver& d = c.ai;
+    if (d.line == 4) return kZero;
+    const std::vector<AiPoint>& p = line_points(k, d);
+    if (p.empty()) return kZero;
+    const int n = d.next;
+    const AiPoint& from = p[size_t(n > 0 ? n - 1 : int(p.size()) - 1)];
+    F x, y, h;
+    if (from.kind == 0 || !k.evaluate(d.line, n, c.f3e4, x, y, h)) return kZero;
+    F xo, yo;
+    if (kZero < d.blend && k.evaluate(d.prev_line, n, c.f3e4, xo, yo, h)) x = x + (xo - x) * d.blend, y = y + (yo - y) * d.blend;
+    // the line is this far to the car's right; a left arc's (radius over 0) outside is there
+    const F right = (x - c.pos.x) * c.lat.x + (y - c.pos.y) * c.lat.y;
+    const bool left_arc = kZero < from.radius;
+    F in = (left_arc ? right : -right) - kOne; // from 1 m
+    if (!(kZero < in)) return kZero;
+    if (F::raw(0x40400000) < in) in = F::raw(0x40400000); // at most 3 m
+    return left_arc ? in : -in;
+}
+
+AiRoom ai_room(std::span<const Car> cars, size_t i, const AiCourse& k) {
+    const F point8 = F::raw(0x3F4CCCCD), three = F::raw(0x40400000), side_most = three;
+    AiRoom room;
+    const Car& a = cars[i];
+    const Driver& d = a.ai;
+    if (d.line == 3 || d.line == 4 || (a.x535 & 0x10)) return room; // (the pits)
+    const F v = a.speed;
+    const F bend = F::raw(0x41200000) < v ? a.yaw_rate / v : kZero; // the path's curvature, over 0 to the left
+    for (size_t j = 0; j < cars.size(); ++j) {
+        const Car& b = cars[j];
+        PairView p;
+        if (j == i || !pair_view(a, b, p)) continue;
+        const F u = p.ua, w = (a.p.body_width + b.p.body_width) * kHalf;
+        const F front = a.p.body_front + b.p.body_rear, back = a.p.body_rear + b.p.body_front;
+        const F vb = b.vel.x * a.fwd.x + b.vel.y * a.fwd.y + b.vel.z * a.fwd.z; // its speed along this car, and aside
+        const F aside = (b.vel.x - a.vel.x) * a.lat.x + (b.vel.y - a.vel.y) * a.lat.y;
+        const F closing = v - vb;
+        if (front * point8 < u) {
+            // On the path: across it now, along its bend, or when reached (half a second on at most).
+            const F gap = u - front, now = p.va + bend * u * u * kHalf;
+            F t = kHalf;
+            if (kHalf < closing && gap / closing < t) t = gap / closing;
+            if (t < kZero) t = kZero;
+            const F then = p.va + aside * t, reach = w + F::raw(0x3E4CCCCD);
+            if (abs(now) < reach || abs(then) < reach || now * then < kZero) {
+                const F left = gap - (point8 + v * F::raw(0x3C23D70A));
+                F speed;
+                if (kZero < left) {
+                    // it slows by 0.6 of its full braking, less what the car ahead brakes; by 3 m/s2 at least
+                    F slow = F::raw(0x3F19999A) * kHalf / a.p.brake_coef - b.brake_pedal * kHalf / b.p.brake_coef;
+                    if (slow < three) slow = three;
+                    speed = vb + sqrt((slow + slow) * left);
+                } else {
+                    speed = vb + left;
+                }
+                if (speed < F::raw(0x40A00000)) speed = F::raw(0x40A00000); // (5 m/s: it still finds its way round a stopped car)
+                if (!room.behind || speed < room.speed) room.behind = true, room.speed = speed;
+            }
+        }
+        // Alongside, or within half a second of it and a metre.
+        F soon = kZero < u ? closing : -closing;
+        if (soon < kZero) soon = kZero;
+        soon = soon * kHalf + kOne;
+        const F across = abs(p.va);
+        if (front + soon < u || u < -back - soon || w + F::raw(0x40C00000) < across || across < w * F::raw(0x3F19999A)) continue;
+        const bool right = kZero < p.va;
+        F nearing = right ? -aside : aside;
+        if (nearing < kZero) nearing = kZero;
+        F need = kOne - (across - w - nearing * kHalf);
+        if (b.control != 0 || b.driver_kind != 0) { // where both aim (a player's car has no aim to go by)
+            const F look = ai_lookahead(d, v), lap = k.lap_length;
+            F ahead = b.f3e4 - a.f3e4;
+            if (lap * kHalf < ahead) ahead = ahead - lap;
+            else if (ahead < -(lap * kHalf)) ahead = ahead + lap;
+            F look_b = look - ahead;
+            if (look_b < F::raw(0x40C00000)) look_b = F::raw(0x40C00000);
+            F ax, ay, bx, by;
+            ai_target(a, k, d.line, d.next, look, ax, ay);
+            ai_target(b, k, b.ai.line, b.ai.next, look_b, bx, by);
+            const F apart = (b.pos.x + bx - a.pos.x - ax) * a.lat.x + (b.pos.y + by - a.pos.y - ay) * a.lat.y;
+            const F at_aim = w + kOne - (right ? apart : -apart);
+            if (need < at_aim) need = at_aim;
+        }
+        if (!(kZero < need)) continue;
+        need = need * point8;
+        if (side_most < need) need = side_most;
+        room.shift = right ? room.shift - need : room.shift + need;
+    }
+    if (side_most < room.shift) room.shift = side_most;
+    else if (room.shift < -side_most) room.shift = -side_most;
+    // Half as much towards the outside of a corner.
+    if (d.mode != 0 && F::raw(0x3A83126F) < abs(bend) && (kZero < room.shift) == (kZero < bend)) room.shift = room.shift * kHalf;
+    return room;
+}
+
+F ai_road_shift(const Car& c, const AiCourse& k, const CourseQuery& course, F x, F y, F look, F shift) {
+    F lx, ly, h;
+    if (!k.evaluate(c.ai.line, c.ai.next, c.f3e4 + look, lx, ly, h)) return kZero;
+    const bool right = kZero < shift;
+    const F edge = c.p.body_width * kHalf + F::raw(0x3F99999A); // 1.2 m to the road's edge
+    for (F s = abs(shift); F::raw(0x3C23D70A) < s; s = s - kHalf) {
+        const F to = right ? s + edge : -(s + edge);
+        Ground g{};
+        g.x = c.pos.x + x + c.lat.x * to, g.h = h + kOne, g.z = -(c.pos.y + y + c.lat.y * to), g.seg = -1;
+        course.ground(g);
+        if (!g.miss && !(g.material >= 2 && g.material <= 5)) return right ? s : -s; // (2 .. 5: the soft grounds)
+    }
+    return kZero;
+}
+
 F ai_lookahead(const Driver& d, F v) {
     if (v <= kZero) return d.look_min;
     const F f = d.look_speed * v;

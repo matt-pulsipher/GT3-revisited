@@ -336,6 +336,7 @@ public:
         rs.db = &db;
         rs.course = course_;
         rs.made_grid = made ? ex::MadeGrid::On : ex::MadeGrid::Off;
+        rs.field_traffic = cfg_.made_grid && !opts_.rules; // (not online, whose games all run one version's rules)
         rs.section = opts_.section && opts_.kind == ex::Conductor::SinglePlayer;
         rs.section_start = opts_.section_start, rs.section_finish = opts_.section_finish;
         static const std::vector<u8> kNoEvent(0x200, 0);
