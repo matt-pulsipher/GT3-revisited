@@ -1,3 +1,22 @@
+# GT3 Revisited 0.11.0
+
+The Revisited menus now use the full landscape screen. You can search for cars, browse courses with previews and scroll through the online grid while keeping your race settings in view.
+
+**Playing online?** Everyone in the lobby needs 0.11. Update together before hosting. Finish any suspended race in the build that saved it before updating.
+
+## Setting up a race
+
+- In Quick race, choose tires for your car or set them for each opponent in a custom grid. You can also change the whole field at once. Thanks to @deepforestfish for the original tire option (#836).
+- If the host uses a mod course, you can download the required files in the lobby. Everyone must have a matching course before the race starts. The game keeps conflicting local files intact.
+- Mod cars can use different wheels and tire images on each axle. The lobby offers missing front and rear wheels together.
+
+## Display and controls
+
+- Choose **30 fps**, **60 fps** or **Unlimited** under **Settings → Display → Frame rate target**. At 30 fps the game still samples input at 60 Hz. VR follows the headset.
+- Adjust rumble strength for each player. Android can reduce the frame rate as the device warms up and raise it again as it cools.
+- Custom shaders can use scene depth. This release also fixes tire spray on Vulkan, a Mesa graphics crash and excessive glow on cars and rims.
+- The log now records memory use and breaks down slow frames to help diagnose performance problems.
+
 # GT3 Revisited 0.10.0
 
 Online battle now lists lobbies on your local network. You can see drivers’ names over their cars and host a race limited to favorites and garage cars.
