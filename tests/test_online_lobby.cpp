@@ -321,6 +321,14 @@ PickerCar picker_car(const char* label, const char* maker, int garage = -1) {
 
 } // namespace
 
+// A maker's key: one for the ways the database spells it, one each for names in other letters.
+TEST(lobby_maker_keys) {
+    CHECK(gt3r::maker_key("ASTON MARTIN ") == "astonmartin" && gt3r::maker_key("aston_martin") == "astonmartin");
+    const std::string toyota = "\xE3\x83\x88\xE3\x83\xA8\xE3\x82\xBF", nissan = "\xE6\x97\xA5\xE7\x94\xA3";
+    CHECK(gt3r::maker_key(toyota) == toyota && gt3r::maker_key(nissan) == nissan);
+    CHECK(gt3r::maker_key("RE" + nissan) == "re" + nissan);
+}
+
 TEST(lobby_car_and_course_pages) {
     SDL_Surface* surface = SDL_CreateSurface(Ui::kWidth, Ui::kHeight, SDL_PIXELFORMAT_RGBA32);
     TestPictures side;
