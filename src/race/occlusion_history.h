@@ -11,8 +11,11 @@
 #include "render/math3d.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
+#include <utility>
 
 namespace gt3r::race {
 
@@ -25,9 +28,10 @@ public:
     void begin(const render::Vec3& eye, const render::Mat4& view);
     // This frame's grid shift, in grid cells (-0.5..0.5 each way).
     std::array<float, 2> shift() const;
-    // Adds this frame's open fraction (0..1) for the light `key` (stable while it exists) and
-    // returns the mean over its last kCycle frames (fewer since it came into the test).
-    float add(const void* key, float open);
+    // Adds this frame's open fraction (0..1) for the light `key` (stable while it exists; of car `car`: cars of one
+    // model and paint share their lamps' records) and returns the mean over its last kCycle frames (fewer since it
+    // came into the test).
+    float add(const void* key, float open, int car = 0);
 
 private:
     struct Entry {
@@ -35,7 +39,13 @@ private:
         int count = 0;
         uint32_t seen = 0; // the frame it was last added in
     };
-    std::unordered_map<const void*, Entry> lights_;
+    using Key = std::pair<const void*, int>;
+    struct KeyHash {
+        size_t operator()(const Key& k) const {
+            return std::hash<const void*>()(k.first) ^ (size_t(k.second) * size_t(0x9E3779B1u));
+        }
+    };
+    std::unordered_map<Key, Entry, KeyHash> lights_;
     uint32_t frame_ = 0;
     bool started_ = false;
     render::Vec3 eye_{};

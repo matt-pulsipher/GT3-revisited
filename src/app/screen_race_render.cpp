@@ -1509,7 +1509,8 @@ RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_
     auto add = [&](const CarVisual* v, const sim::VehicleState& s, const sim::VehicleSetup& su, size_t idx) {
         if (!v) return;
         const render::Mat4 m = v->body_matrix(s, su);
-        if (!v->lamps().empty()) out.lamps.push_back({&v->lamps(), m, brake_lamps_.factor(idx), brake_lamps_.now(idx)});
+        if (!v->lamps().empty())
+            out.lamps.push_back({&v->lamps(), m, brake_lamps_.factor(idx), brake_lamps_.now(idx), int(idx)});
         if (race::CarOccluder o = v->occluder(s, su); !o.empty()) out.bodies.push_back(o);
     };
     if (player) add(car_visual_.get(), render_state_, vehicle_->setup(), 0);

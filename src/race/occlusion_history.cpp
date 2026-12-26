@@ -29,8 +29,8 @@ std::array<float, 2> OcclusionHistory::shift() const {
     return {float(s[0]) / 16.0f, float(s[1]) / 16.0f};
 }
 
-float OcclusionHistory::add(const void* key, float open) {
-    Entry& e = lights_[key];
+float OcclusionHistory::add(const void* key, float open, int car) {
+    Entry& e = lights_[{key, car}];
     if (e.count > 0 && e.seen + 1 != frame_) e.count = 0; // out of the test since: starts over
     if (e.count > 0 && e.seen == frame_) { // a second test this frame (one view drawn twice): its latest
         e.open[(e.count - 1) % kCycle] = open;

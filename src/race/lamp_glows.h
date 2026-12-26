@@ -181,6 +181,7 @@ public:
         render::Mat4 model; // car (model) frame -> world
         float k = 0;        // lamp factor k/4
         bool brake_now = false;
+        int slot = 0;       // which car it is (OcclusionHistory::add's `car`)
     };
     using Blocked = LampGlows::Blocked;
     // As LampGlows::add / draw.

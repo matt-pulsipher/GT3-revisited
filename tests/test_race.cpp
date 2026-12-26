@@ -39,6 +39,7 @@
 #include "race/interp.h"
 #include "race/lamp_glows.h"
 #include "race/occluder.h"
+#include "race/occlusion_history.h"
 #include "race/race_audio.h"
 #include "race/replay.h"
 #include "sim/exact/race_record.h"
@@ -3060,6 +3061,18 @@ TEST(race_car_occluder_wheels) {
     turned.add_wheel(world * render::translate({-0.7f, r + 0.1f, 1.5f}) * render::rotate_y(0.5236f), r, w);
     CHECK(lamp(turned, 100.95f, 0.43f, 5) && lamp(turned, 100.7f, 0.72f, 5));
     CHECK(!lamp(turned, 100.7f, 0.05f, 5));
+}
+
+// The lamps' occlusion history is one for each car that shares the lamps' records.
+TEST(race_occlusion_history) {
+    race::OcclusionHistory h;
+    const render::Mat4 view; // (an eye that holds still)
+    const int light = 0;
+    for (int i = 0; i < 10; ++i) { // two cars of one model, one hidden and one in sight: neither takes the other's
+        h.begin({0, 0, 0}, view);
+        CHECK(h.add(&light, 0, 2) == 0.0f);
+        CHECK(h.add(&light, 1, 3) == 1.0f);
+    }
 }
 
 // The course occluder's tree answers as a test of every triangle: random rays and segments
