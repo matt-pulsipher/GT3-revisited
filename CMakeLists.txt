@@ -26,6 +26,10 @@ if(IOS)
   endif()
 endif()
 
+# Enable the Metal memory probe's language before SDL configures its Apple backends.
+if(APPLE)
+  enable_language(OBJCXX)
+endif()
 include(cmake/Dependencies.cmake)
 
 if(MSVC)
@@ -61,6 +65,8 @@ if(ANDROID)
   target_link_libraries(gt3r_engine PUBLIC mediandk) # formats/mp4_writer.cpp (MediaCodec, MediaMuxer)
 endif()
 if(APPLE)
+  target_sources(gt3r_engine PRIVATE src/platform/memory_metal.mm)
+  target_link_libraries(gt3r_engine PRIVATE "-framework Metal" "-framework Foundation")
   target_link_libraries(gt3r_engine PUBLIC objc) # platform/mac_layer.cpp, mac_dialog.cpp, ios_files.cpp
 endif()
 if(APPLE AND NOT IOS)
@@ -79,7 +85,7 @@ endif()
 # Online play (src/net): Winsock on Windows. The video export's MP4 (formats/mp4_writer.cpp):
 # Media Foundation.
 if(WIN32)
-  target_link_libraries(gt3r_engine PUBLIC ws2_32 mfplat mfreadwrite mfuuid ole32 advapi32)
+  target_link_libraries(gt3r_engine PUBLIC ws2_32 mfplat mfreadwrite mfuuid ole32 advapi32 dxgi psapi)
 endif()
 # The OpenGL ES 3.0 renderer (src/render/gpu_gles.*, docs/dev/RENDERING.md "OpenGL ES"): the
 # fallback for PCs whose GPU SDL_GPU has no backend for (no Vulkan). It compiles to nothing

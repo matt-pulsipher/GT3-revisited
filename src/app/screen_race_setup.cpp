@@ -97,6 +97,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
     }
     const CourseEntry& ce = courses_[size_t(course_sel_)];
     const CarEntry& ca = cars_[size_t(car_sel_)];
+    app.begin_race_load(ce.label);
     Uint64 t0 = SDL_GetPerformanceCounter();
     try {
         std::string path = course_path(*app.vfs(), ce.label);

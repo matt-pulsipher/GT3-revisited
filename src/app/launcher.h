@@ -69,7 +69,7 @@ public:
     };
     void assign(std::vector<Item> items);
     Result update(const MenuInput& m, std::span<const MenuAction> actions, double dt);
-    void render(Ui& ui, std::string_view message);
+    void render(Ui& ui, std::string_view message, std::string_view empty = "No suspended races.");
     int index() const { return list_.selected; }
     bool clickable(float x, float y) const;
     void cancel() { list_.cancel(); }

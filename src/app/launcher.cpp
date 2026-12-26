@@ -473,11 +473,11 @@ ResumeMenu::Result ResumeMenu::update(const MenuInput& m, std::span<const MenuAc
     return Result::Wait;
 }
 
-void ResumeMenu::render(Ui& ui, std::string_view message) {
+void ResumeMenu::render(Ui& ui, std::string_view message, std::string_view empty) {
     menu_header(ui, "Resume race", {}, &back_);
     UiRect body = menu_body(ui);
     const auto& p = ui.palette();
-    const std::string_view warning = items_.empty() ? "No suspended races." : std::string_view(items_[size_t(index())].warning);
+    const std::string_view warning = items_.empty() ? empty : std::string_view(items_[size_t(index())].warning);
     if (!message.empty()) body = menu_message(ui, body, message, true);
     else if (!warning.empty()) body = menu_message(ui, body, warning);
     const float w = std::clamp(body.w * 0.16f, 82.0f, 120.0f);
