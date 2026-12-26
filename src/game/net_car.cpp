@@ -139,12 +139,24 @@ Bytes encode_online_car(const OnlineCar& c) {
     return w.data;
 }
 
+// Protocol 7: keep the v1 prefix byte-for-byte. Older readers ignore the tagged suffix.
+// At the next incompatible revision the two offers can become a counted list in the car record.
+static constexpr u8 kSecondWheel = 'W';
+
 Bytes encode_online_car_extra(const OnlineCarExtra& e) {
+    if (e.wheels.size() > 2) return {};
     net::Writer w;
-    w.u8_(1); // (its version)
-    w.str(e.wheel);
-    w.str(e.wheel_package);
-    w.u32_(e.wheel_package_size);
+    auto write = [&](const WheelOffer& o) {
+        w.str(o.label);
+        w.str(o.hash);
+        w.u32_(o.size);
+    };
+    w.u8_(1);
+    write(e.wheels.empty() ? WheelOffer{} : e.wheels.front());
+    if (e.wheels.size() == 2) {
+        w.u8_(kSecondWheel);
+        write(e.wheels.back());
+    }
     return w.data;
 }
 
@@ -153,15 +165,17 @@ std::optional<OnlineCarExtra> decode_online_car_extra(ByteSpan data) {
     net::Reader r(data);
     if (r.u8_() != 1) return std::nullopt;
     OnlineCarExtra e;
-    e.wheel = r.str();
-    e.wheel_package = r.str();
-    e.wheel_package_size = r.u32_();
-    if (!r.ok()) return std::nullopt;
-    if (!e.wheel.empty() && !valid_wheel_label(e.wheel)) return std::nullopt;
-    if (!e.wheel_package.empty() &&
-        (e.wheel.empty() || !package_hash(e.wheel_package) || e.wheel_package_size == 0 || e.wheel_package_size > kMaxPackageBytes))
-        return std::nullopt;
-    return e; // (anything after it: a later game's, ignored)
+    auto read = [&](bool first) {
+        WheelOffer o{r.str(), r.str(), r.u32_()};
+        if (first && r.ok() && o == WheelOffer{}) return true;
+        if (!r.ok() || !valid_wheel_label(o.label) || !package_hash(o.hash) || !o.size || o.size > kMaxPackageBytes) return false;
+        if (!e.wheels.empty() && (e.wheels.front().label == o.label || e.wheels.front().hash == o.hash)) return false;
+        e.wheels.push_back(std::move(o));
+        return true;
+    };
+    if (!read(true)) return std::nullopt;
+    if (r.remaining() && r.u8_() == kSecondWheel && (e.wheels.empty() || !read(false))) return std::nullopt;
+    return e; // A later game's other fields are ignored.
 }
 
 std::optional<OnlineCar> decode_online_car(ByteSpan data) {

@@ -1,4 +1,5 @@
 #include "formats/model/car_model.h"
+#include "base/log.h"
 #include "formats/model/build_cache.h"
 #include "formats/model/gltf.h"
 #include "formats/model/livery_transfer.h"
@@ -40,21 +41,30 @@ WheelSpec estimate_wheels(const scene::Model& car) {
     return w;
 }
 
-// Wheel i: axle i >> 1 (front, rear), side i & 1 (left = -X, right = +X).
+// Wheel i: axle i >> 1 (front, rear), side i & 1 (left = -X, right = +X); `wheels`: each axle's rim (the same
+// model twice: one rim for all four).
 // The wheel GTM1 is unit-sized with its outer face at x = 0 pointing -X (a
 // left wheel). The game scales it by R - 0.75 * sidewall and puts the face at
 // the tyre's outer sidewall; right wheels are rotated 180 degrees about Y.
-// Each wheel gets its tyre (tyre_model.h): "wheel_<x>_tyre" and, at the highest
+// Each wheel gets its tyre (tyre_model.h; `tyre_texture` per axle): "wheel_<x>_tyre" and, at the highest
 // detail, "wheel_<x>_band", the arch shade, which does not turn with the wheel.
 // `brakes` (menu cars): the front and rear axles' brake disc and caliper, meshes of
 // `car` itself, drawn in each wheel's frame like its rim: "wheel_<x>_brake".
-void add_wheels(scene::Model& car, const scene::Model& wheel, int tyre_texture, const TyreShape& tyre,
-                const TyreDetail& detail, const WheelSpec& ws, const std::array<std::vector<scene::Mesh>, 2>& brakes) {
+void add_wheels(scene::Model& car, const std::array<const scene::Model*, 2>& wheels, const std::array<int, 2>& tyre_texture,
+                const TyreShape& tyre, const TyreDetail& detail, const WheelSpec& ws, const std::array<std::vector<scene::Mesh>, 2>& brakes) {
     static const char* names[4] = {"wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"};
-    int tex_base = int(car.textures.size());
-    car.textures.insert(car.textures.end(), wheel.textures.begin(), wheel.textures.end());
+    std::array<int, 2> tex_base{};
+    for (size_t a = 0; a < 2; ++a) {
+        if (a == 1 && wheels[1] == wheels[0]) {
+            tex_base[1] = tex_base[0];
+            break;
+        }
+        tex_base[a] = int(car.textures.size());
+        car.textures.insert(car.textures.end(), wheels[a]->textures.begin(), wheels[a]->textures.end());
+    }
     for (int i = 0; i < 4; ++i) {
         int axle = i >> 1;
+        const scene::Model& wheel = *wheels[size_t(axle)];
         bool right = i & 1;
         float r = ws.radius[axle], w = ws.width[axle], sw = ws.sidewall[axle];
         float rim = r - 0.75f * sw;
@@ -71,7 +81,7 @@ void add_wheels(scene::Model& car, const scene::Model& wheel, int tyre_texture, 
             m.name = names[i];
             for (scene::Vertex& v : m.vertices) place(v, rim, -0.5f * w);
             for (scene::Primitive& p : m.primitives)
-                if (p.texture >= 0) p.texture += tex_base;
+                if (p.texture >= 0) p.texture += tex_base[size_t(axle)];
             car.meshes.push_back(std::move(m));
         }
         // Modelled for the left wheels. A right wheel's are mirrored in z before the half
@@ -93,7 +103,7 @@ void add_wheels(scene::Model& car, const scene::Model& wheel, int tyre_texture, 
         // Where the texture starts round each tyre: the game draws it at random; a fixed
         // spread here (fractions of the golden ratio).
         const float phase = std::fmod(0.618034f * float(i + 1), 1.0f);
-        for (scene::Mesh& t : build_tyre(shape, detail, tyre_texture, right, phase)) {
+        for (scene::Mesh& t : build_tyre(shape, detail, tyre_texture[size_t(axle)], right, phase)) {
             t.name = std::string(names[i]) + (t.name == "band" ? "_band" : "_tyre");
             for (scene::Vertex& v : t.vertices) place(v, 1.0f, 0.0f);
             car.meshes.push_back(std::move(t));
@@ -260,94 +270,139 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
         const bool menu_car = CarFile::is_car(opt.showroom_car);
         const bool showroom = lod == 0 && menu_car;
         const CarFile src = showroom ? CarFile::parse(opt.showroom_car) : f;
-        ByteSpan rim = showroom && !opt.showroom_wheel.empty() ? opt.showroom_wheel
-                       : !opt.wheel_override.empty()           ? opt.wheel_override
-                                                               : src.wheel;
-        // Whether the rim is a menus' one (menu/cars, menu/wheel): the showroom's, or below, one standing in.
-        bool from_menus = showroom && (!opt.showroom_wheel.empty() || opt.wheel_override.empty());
-        scene::Model wheel;
-        std::string rim_error;
-        try {
-            wheel = load_wheel_model(rim, wo, "wheel");
-        } catch (const std::exception& e) {
-            rim_error = e.what();
-        }
-        // A rim with nothing to draw at its full detail (a modified game's wheel that only its other kind of model has):
-        // that one stands in at its full detail at every LOD, whatever the showroom wheels setting: the showroom one
-        // (a fitted wheel's own menu rim, else the car's), else stand_in_rim. GT3's own race rims draw nothing at the
-        // lowest LOD; those stay empty.
-        auto draws_at_full_detail = [&](ByteSpan r) {
-            gtm1::Options o = wo;
-            o.run.lod = 0;
+        // An axle's rim: `fitted` (wheel/<label>) and `fitted_menu` (menu/wheel/<label>, for showroom wheels) when it
+        // has one fitted, else the car file's; `stand_in`: whether stand_in_rim may stand in for it.
+        auto axle_rim = [&](int axle, ByteSpan fitted, ByteSpan fitted_menu, bool stand_in) {
+            ByteSpan rim = showroom && !fitted_menu.empty() ? fitted_menu
+                           : !fitted.empty()                 ? fitted
+                                                             : src.wheel;
+            // Whether the rim is a menus' one (menu/cars, menu/wheel): the showroom's, or below, one standing in.
+            bool from_menus = showroom && (!fitted_menu.empty() || fitted.empty());
+            scene::Model wheel;
+            std::string rim_error;
             try {
-                return !load_wheel_model(r, o, "wheel").meshes.empty();
-            } catch (const std::exception&) {
-                return false;
+                wheel = load_wheel_model(rim, wo, "wheel");
+            } catch (const std::exception& e) {
+                rim_error = e.what();
             }
+            // A rim with nothing to draw at its full detail (a modified game's wheel that only its other kind of model has):
+            // that one stands in at its full detail at every LOD, whatever the showroom wheels setting: the showroom one
+            // (a fitted wheel's own menu rim, else the car's), else stand_in_rim. GT3's own race rims draw nothing at the
+            // lowest LOD; those stay empty.
+            auto draws_at_full_detail = [&](ByteSpan r) {
+                gtm1::Options o = wo;
+                o.run.lod = 0;
+                try {
+                    return !load_wheel_model(r, o, "wheel").meshes.empty();
+                } catch (const std::exception&) {
+                    return false;
+                }
+            };
+            const bool no_rim = wheel.meshes.empty() && (lod == 0 || !draws_at_full_detail(rim));
+            if (!showroom && menu_car && no_rim) {
+                const ByteSpan menu_rim = !fitted_menu.empty() ? fitted_menu
+                                          : fitted.empty()     ? CarFile::parse(opt.showroom_car).wheel
+                                                               : ByteSpan{};
+                if (!menu_rim.empty()) {
+                    gtm1::Options mo = wo;
+                    mo.run.lod = 0;
+                    rim = menu_rim;
+                    wheel = load_wheel_model(rim, mo, "wheel");
+                    from_menus = true;
+                }
+            }
+            if (stand_in && no_rim && wheel.meshes.empty() && opt.stand_in_rim)
+                if (const std::optional<Bytes>& other = cache.stand_in(opt.stand_in_rim); other && is_rim(*other)) {
+                    gtm1::Options so = wo;
+                    so.run.lod = 0;
+                    rim = *other;
+                    wheel = load_wheel_model(rim, so, "wheel");
+                    from_menus = opt.even_menu_rim_light; // (races stand the menus' rim in, the menus the race's)
+                }
+            if (wheel.meshes.empty() && !rim_error.empty()) throw FormatError(rim_error);
+            if (!wheel.meshes.empty()) {
+                const ByteSpan file = unwrap_rim(rim);
+                if (opt.on_race_rim && !showroom) {
+                    opt.on_race_rim(lod, axle, file);
+                    if (!opt.body_mod.own_rear_wheel()) opt.on_race_rim(lod, 1, file); // (the same rim at the rear)
+                }
+                // A glTF rim is lit by its materials. A modified game's race rims can be the menus' models.
+                if (opt.even_menu_rim_light && !is_glb_rim(file) && (from_menus || is_modelled_rim(wheel)))
+                    even_rim_light(wheel);
+            }
+            return wheel;
         };
-        const bool no_rim = wheel.meshes.empty() && (lod == 0 || !draws_at_full_detail(rim));
-        if (!showroom && menu_car && no_rim) {
-            const ByteSpan menu_rim = !opt.showroom_wheel.empty() ? opt.showroom_wheel
-                                      : opt.wheel_override.empty() ? CarFile::parse(opt.showroom_car).wheel
-                                                                   : ByteSpan{};
-            if (!menu_rim.empty()) {
-                gtm1::Options mo = wo;
-                mo.run.lod = 0;
-                rim = menu_rim;
-                wheel = load_wheel_model(rim, mo, "wheel");
-                from_menus = true;
+        // The front's (or every wheel's) rim, and the rear's when it has its own (CarBodyMod::wheel_rear: its files, else
+        // the car file's).
+        const scene::Model wheel = axle_rim(0, opt.wheel_override, opt.showroom_wheel, true);
+        std::optional<scene::Model> rear_wheel;
+        if (opt.body_mod.own_rear_wheel()) {
+            // A rear rim of its own that cannot be read, or draws nothing at full detail: the car file's rim there, the rest
+            // of the car as it is.
+            const CarBodyMod& bm = opt.body_mod;
+            const ByteSpan fitted = bm.rear_rim ? ByteSpan(*bm.rear_rim) : ByteSpan{};
+            const ByteSpan fitted_menu = bm.rear_menu_rim ? ByteSpan(*bm.rear_menu_rim) : ByteSpan{};
+            std::string problem;
+            if (!fitted.empty() || !fitted_menu.empty()) try {
+                    rear_wheel = axle_rim(1, fitted, fitted_menu, false);
+                    if (lod == 0 && rear_wheel->meshes.empty()) problem = "it draws nothing";
+                } catch (const std::exception& e) {
+                    problem = e.what();
+                }
+            if (!rear_wheel || !problem.empty()) {
+                if (!problem.empty())
+                    LOG_WARN("Car %s: rear rim %s: %s; the car's own rear rims are drawn", name.c_str(), bm.wheel_rear.c_str(),
+                             problem.c_str());
+                rear_wheel = axle_rim(1, {}, {}, false);
             }
         }
-        if (no_rim && wheel.meshes.empty() && opt.stand_in_rim)
-            if (const std::optional<Bytes>& other = cache.stand_in(opt.stand_in_rim); other && is_rim(*other)) {
-                gtm1::Options so = wo;
-                so.run.lod = 0;
-                rim = *other;
-                wheel = load_wheel_model(rim, so, "wheel");
-                from_menus = opt.even_menu_rim_light; // (races stand the menus' rim in, the menus the race's)
-            }
-        if (wheel.meshes.empty() && !rim_error.empty()) throw FormatError(rim_error);
-        if (!wheel.meshes.empty()) {
-            const ByteSpan file = unwrap_rim(rim);
-            if (opt.on_race_rim && !showroom) opt.on_race_rim(lod, file);
-            // A glTF rim is lit by its materials. A modified game's race rims can be the menus' models.
-            if (opt.even_menu_rim_light && !is_glb_rim(file) && (from_menus || is_modelled_rim(wheel)))
-                even_rim_light(wheel);
-        }
-        int tyre_tex = -1;
+        // Each axle's tyre picture: a mod car's own ([model] tire, tire_front, tire_rear: in place of the car file's,
+        // and of a texture pack's picture for it), else the car file's.
+        std::array<int, 2> tyre_tex{-1, -1};
         TyreShape tyre;
-        const std::shared_ptr<const scene::Texture>& own_tyre = opt.body_mod.tire; // a mod car's ([model] tire)
-        if (!tyre_set(src.tire).empty() || own_tyre) {
-            size_t first = m.textures.size();
-            if (own_tyre) { // (in place of the car file's, and of a texture pack's picture for it)
-                tyre_tex = int(first);
-                m.textures.push_back(*own_tyre);
-            } else {
-                tyre_tex = cache.texture_set(tyre_set(src.tire), m.textures, "tyre_", 0, nullptr, false, nullptr, nullptr, false);
-                // The car's other file's tyre, when it is at hand (showroom wheels) or can be read.
-                replace_tyre(m.textures, first, tyre_set(src.tire), [&]() -> std::optional<Bytes> {
-                    if (menu_car) {
-                        const ByteSpan t = showroom ? f.tire : CarFile::parse(opt.showroom_car).tire;
-                        return Bytes(t.begin(), t.end());
-                    }
-                    return opt.other_tyre ? opt.other_tyre() : std::nullopt;
-                });
-            }
-            // The game samples it repeating round the tyre, clamped across, without mipmaps.
+        const std::array<std::shared_ptr<const scene::Texture>, 2> own_tyre = {opt.body_mod.tire_of(0), opt.body_mod.tire_of(1)};
+        // The game samples it repeating round the tyre, clamped across, without mipmaps.
+        const auto sample_as_tyre = [&](size_t first) {
             for (size_t t = first; t < m.textures.size(); ++t) {
                 m.textures[t].clamp_u = false, m.textures[t].clamp_v = true;
                 m.textures[t].no_mips = true;
             }
-            if (!tyre_set(src.tire).empty()) { // (the car file's shape and material, whichever picture it wears)
-                tyre.repeats = float(std::clamp<u32>(rd32(src.tire, 0x10), 1, 8));
-                tyre.flags = rd32(src.tire, 0x14);
-                u32 s = rd32(src.tire, 0x18);
-                std::memcpy(&tyre.shininess, &s, 4);
+        };
+        if (!tyre_set(src.tire).empty() && (!own_tyre[0] || !own_tyre[1])) {
+            const size_t first = m.textures.size();
+            const int donor = cache.texture_set(tyre_set(src.tire), m.textures, "tyre_", 0, nullptr, false, nullptr, nullptr, false);
+            // The car's other file's tyre, when it is at hand (showroom wheels) or can be read.
+            replace_tyre(m.textures, first, tyre_set(src.tire), [&]() -> std::optional<Bytes> {
+                if (menu_car) {
+                    const ByteSpan t = showroom ? f.tire : CarFile::parse(opt.showroom_car).tire;
+                    return Bytes(t.begin(), t.end());
+                }
+                return opt.other_tyre ? opt.other_tyre() : std::nullopt;
+            });
+            sample_as_tyre(first);
+            for (size_t a = 0; a < 2; ++a)
+                if (!own_tyre[a]) tyre_tex[a] = donor;
+        }
+        for (size_t a = 0; a < 2; ++a) {
+            if (!own_tyre[a]) continue;
+            if (a == 1 && own_tyre[1] == own_tyre[0]) {
+                tyre_tex[1] = tyre_tex[0];
+                continue;
             }
+            const size_t first = m.textures.size();
+            tyre_tex[a] = int(first);
+            m.textures.push_back(*own_tyre[a]);
+            sample_as_tyre(first);
+        }
+        if (!tyre_set(src.tire).empty()) { // (the car file's shape and material, whichever picture it wears)
+            tyre.repeats = float(std::clamp<u32>(rd32(src.tire, 0x10), 1, 8));
+            tyre.flags = rd32(src.tire, 0x14);
+            u32 s = rd32(src.tire, 0x18);
+            std::memcpy(&tyre.shininess, &s, 4);
         }
         const TyreDetail detail = opt.menu_tyres || showroom ? menu_tyre_detail() : race_tyre_detail(lod);
         const WheelSpec ws = opt.wheel_spec ? *opt.wheel_spec : estimate_wheels(m);
-        add_wheels(m, wheel, tyre_tex, tyre, detail, ws, brake_parts);
+        add_wheels(m, {&wheel, rear_wheel ? &*rear_wheel : &wheel}, tyre_tex, tyre, detail, ws, brake_parts);
     }
     for (scene::Mesh& mesh : m.meshes) mesh.lod = lod;
     return m;

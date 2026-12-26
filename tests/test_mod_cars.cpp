@@ -14,6 +14,7 @@
 #include "formats/text/text_layout.h"
 #include "game/data/car_database.h"
 #include "game/data/mod_cars.h"
+#include "game/mod_package.h"
 #include "exact_drive.h"
 #include "race/exact_setup.h"
 #include "race/paint.h"
@@ -1381,6 +1382,164 @@ TEST(modcar_tire_picture_reload) {
     CHECK(repaired && repaired->rgba == green);
 }
 
+// Each axle's own picture ([model] tire_front, tire_rear): in place of `tire` on that axle only, read from the mod
+// folder; a picture that cannot be drawn leaves its axle on `tire`'s (else the donor's), said on the Mods screen.
+TEST(modcar_tire_picture_per_axle) {
+    std::string err;
+    auto def = data::parse_mod_car("[car]\nlabel = axle_test\nname = T\ndonor = x\n[model]\ntire = t.png\n"
+                                   "tire_front = f.png\ntire_rear = r.png\n", &err);
+    CHECK(def && def->tire == "t.png" && def->tire_front == "f.png" && def->tire_rear == "r.png");
+
+    const std::string dir = temp_dir("mod-tire-axles").generic_string();
+    CHECK(host_make_dir(dir + "/cars"));
+    const std::vector<u32> grey(16, 0xFF808080), red(16, 0xFF0000FF), green(16, 0xFF00FF00);
+    CHECK(write_host_file(dir + "/all.png", encode_png(8, 2, grey)));
+    CHECK(write_host_file(dir + "/front.png", encode_png(8, 2, red)));
+    CHECK(write_host_file(dir + "/rear.png", encode_png(8, 2, green)));
+    const auto load = [&](const std::string& model) -> std::pair<std::unique_ptr<data::CarDatabase>, std::string> {
+        const std::string file = dir + "/cars/axles.ini";
+        CHECK(write_file(file, "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\n" + model));
+        auto db = mod_car_donor();
+        if (db) data::load_mod_car_files(*db, {file}, "test");
+        return {std::move(db), file};
+    };
+    const auto pixels = [](const std::shared_ptr<const scene::Texture>& t) { return t ? t->rgba.vec() : std::vector<u32>{}; };
+    {
+        auto [db, file] = load("tire_front = front.png\ntire_rear = rear.png\n");
+        if (!db) return;
+        CHECK(db->mod_car_errors().empty() && db->mod_car_warnings().empty());
+        const data::ModCar* m = db->mod_car("axles");
+        CHECK(m && m->tire.empty() && m->tire_front == dir + "/front.png" && m->tire_rear == dir + "/rear.png");
+        const CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Day);
+        CHECK(!bm.tire && pixels(bm.tire_of(0)) == red && pixels(bm.tire_of(1)) == green);
+    }
+    {
+        // `tire` with one axle's own: the other axle wears `tire`.
+        auto [db, file] = load("tire = all.png\ntire_rear = rear.png\n");
+        if (!db) return;
+        CHECK(db->mod_car_warnings().empty());
+        const CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Menu);
+        CHECK(pixels(bm.tire_of(0)) == grey && pixels(bm.tire_of(1)) == green);
+    }
+    {
+        // Only the front's own: the rear keeps the donor's.
+        auto [db, file] = load("tire_front = front.png\n");
+        if (!db) return;
+        const CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Day);
+        CHECK(pixels(bm.tire_of(0)) == red && !bm.tire_of(1));
+    }
+    {
+        // A missing rear picture: the rear on `tire`'s, and the Mods screen says so.
+        auto [db, file] = load("tire = all.png\ntire_rear = no_such.png\n");
+        if (!db) return;
+        const std::vector<std::string>& w = db->mod_car_warnings();
+        CHECK(w.size() == 1 && w[0].starts_with(file + ": [model] tire_rear no_such.png:") &&
+              w[0].ends_with("that axle's tires wear [model] tire"));
+        const CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Day);
+        CHECK(pixels(bm.tire_of(0)) == grey && pixels(bm.tire_of(1)) == grey);
+    }
+    {
+        auto [db, file] = load("tire_front = no_such.png\n");
+        if (!db) return;
+        const std::vector<std::string>& w = db->mod_car_warnings();
+        CHECK(w.size() == 1 && w[0].ends_with("the donor's front tires are drawn"));
+        CHECK(!body_mod_for_car(*db, "axles", 0, data::CarScene::Day).tire_of(0));
+    }
+}
+
+// Per-axle tire pictures online: both axles' own leave `tire` unused (neither read nor packaged, and a package without it
+// is accepted); a picture the game cannot draw, or two names that differ only in capitals, keep the car from being shared
+// with a message naming the key, while the car still loads with its fallback.
+TEST(modcar_tire_picture_per_axle_package) {
+    const std::filesystem::path base = temp_dir("mod-tire-axles-package");
+    const std::string mods = (base / "mods").generic_string(), root = mods + "/test";
+    CHECK(host_make_dir(mods) && host_make_dir(root) && host_make_dir(root + "/cars") && host_make_dir(root + "/tires"));
+    const std::vector<u32> grey(16, 0xFF808080), red(16, 0xFF0000FF), green(16, 0xFF00FF00);
+    CHECK(write_host_file(root + "/tires/all.png", encode_png(8, 2, grey)));
+    CHECK(write_host_file(root + "/tires/front.png", encode_png(8, 2, red)));
+    CHECK(write_host_file(root + "/tires/rear.png", encode_png(8, 2, green)));
+    CHECK(write_host_file(root + "/tires/broken.png", Bytes{0x89, 'P', 'N', 'G', 0, 1, 2, 3}));
+    Vfs vfs(nullptr);
+    vfs.scan_mods(mods, nullptr);
+    const std::string file = root + "/cars/axles.ini";
+    struct Built {
+        std::unique_ptr<data::CarDatabase> db;
+        std::optional<game::ModPackage> package;
+        std::string error;
+    };
+    const auto build = [&](const std::string& model) {
+        Built b;
+        CHECK(write_file(file, "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\n" + model));
+        b.db = mod_car_donor();
+        if (!b.db) return b;
+        data::load_mod_car_files(*b.db, {file}, "test");
+        if (std::optional<Bytes> blob = game::build_mod_package(*b.db, vfs, "axles", &b.error))
+            b.package = game::parse_mod_package(*blob, &b.error);
+        return b;
+    };
+    const auto paths = [](const game::ModPackage& p) {
+        std::vector<std::string> v;
+        for (const game::ModPackage::File& f : p.files) v.push_back(f.path);
+        std::sort(v.begin(), v.end());
+        return v;
+    };
+    {
+        // Each axle's own and `tire`: `tire` covers no axle.
+        Built b = build("tire = tires/broken.png\ntire_front = tires/front.png\ntire_rear = tires/rear.png\n");
+        if (!b.db) return;
+        const data::ModCar* m = b.db->mod_car("axles");
+        CHECK(m && m->tire.empty() && b.db->mod_car_warnings().empty());
+        CHECK(b.package && paths(*b.package) == std::vector<std::string>({"cars/axles.ini", "tires/front.png", "tires/rear.png"}));
+        std::string err;
+        CHECK(b.package && game::validate_mod_package(*b.package, *b.db, "axles", &err));
+        if (!err.empty()) std::printf("  %s\n", err.c_str());
+    }
+    {
+        // One axle's own beside `tire`, and one picture named by two keys: each file once.
+        Built b = build("tire = tires/all.png\ntire_front = tires/all.png\ntire_rear = tires/rear.png\n");
+        if (!b.db) return;
+        CHECK(b.package && paths(*b.package) == std::vector<std::string>({"cars/axles.ini", "tires/all.png", "tires/rear.png"}));
+        std::string err;
+        CHECK(b.package && game::validate_mod_package(*b.package, *b.db, "axles", &err));
+        // A package missing the picture `tire` gives the front, or naming it twice by case, is refused.
+        if (b.package) {
+            game::ModPackage less = *b.package;
+            std::erase_if(less.files, [](const game::ModPackage::File& f) { return f.path == "tires/all.png"; });
+            CHECK(!game::validate_mod_package(less, *b.db, "axles", &err));
+        }
+    }
+    {
+        // A rear picture the game cannot draw: the car keeps `tire` on that axle here, and is not shared.
+        Built b = build("tire = tires/all.png\ntire_rear = tires/broken.png\n");
+        if (!b.db) return;
+        CHECK(b.db->mod_car_warnings().size() == 1);
+        const CarBodyMod bm = body_mod_for_car(*b.db, "axles", 0, data::CarScene::Day);
+        CHECK(bm.tire_of(0) && bm.tire_of(1) == bm.tire_of(0));
+        CHECK(!b.package && b.error.starts_with("[model] tire_rear tires/broken.png: "));
+    }
+    {
+        // Two names that differ only in capitals cannot both travel.
+        Built b = build("tire_front = tires/front.png\ntire_rear = tires/Front.png\n");
+        if (!b.db) return;
+        CHECK(!b.package && b.error.find("[model] tire_front tires/front.png and [model] tire_rear tires/Front.png") == 0 &&
+              b.error.ends_with("differ only in capitals: write them the same way"));
+    }
+    {
+        // A received definition that names one file twice by case is refused by name.
+        Built b = build("tire = tires/all.png\n");
+        if (!b.db || !b.package) return;
+        game::ModPackage p = *b.package;
+        for (game::ModPackage::File& f : p.files)
+            if (f.path == "cars/axles.ini") {
+                const std::string ini = "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\ntire = tires/all.png\n"
+                                        "tire_rear = tires/ALL.png\n";
+                f.data.assign(ini.begin(), ini.end());
+            }
+        std::string err;
+        CHECK(!game::validate_mod_package(p, *b.db, "axles", &err) && err == "the definition names tires/ALL.png twice in different capitals");
+    }
+}
+
 // A disc car with a mod's tire picture draws it on every tire (the menus', each race LOD's, showroom wheels'), sampled
 // as the car file's (repeating round, clamped across, no mipmaps), ahead of a texture pack's; a mod car's definition
 // gets it to the model, and a picture that cannot be drawn leaves the donor's with a warning on the Mods screen.
@@ -1499,5 +1658,42 @@ TEST(mod_car_tire_picture_disc) {
               w[0].find("the donor's tires are drawn") != std::string::npos);
         for (const std::string& line : w) std::printf("    warning: %s\n", line.c_str());
         CHECK(!body_mod_for_car(*db, label, 0, data::CarScene::Day).tire);
+    }
+}
+
+// A rim per axle ([model] wheel_front, wheel_rear): each takes the place of `wheel` on its axle, the other axle keeping
+// `wheel` (else the donor's rim).
+TEST(modcar_wheel_per_axle) {
+    const std::string dir = temp_dir("mod-wheel-axles").generic_string();
+    CHECK(host_make_dir(dir + "/cars"));
+    const auto load = [&](const std::string& model) {
+        const std::string file = dir + "/cars/axles.ini";
+        CHECK(write_file(file, "[car]\nlabel = axles\nname = Test\ndonor = syn_donor\n[model]\n" + model));
+        auto db = mod_car_donor();
+        if (db) {
+            data::load_mod_car_files(*db, {file}, "test");
+            CHECK(db->mod_car_errors().empty());
+        }
+        return db;
+    };
+    struct Case {
+        const char* model;
+        const char* front;
+        const char* rear;
+    };
+    for (const Case& c : {Case{"wheel = all_rim\n", "all_rim", "all_rim"},
+                          Case{"wheel_front = f_rim\nwheel_rear = r_rim\n", "f_rim", "r_rim"},
+                          Case{"wheel = all_rim\nwheel_rear = r_rim\n", "all_rim", "r_rim"},
+                          Case{"wheel_front = f_rim\n", "f_rim", ""},
+                          Case{"", "", ""}}) {
+        auto db = load(c.model);
+        if (!db) return;
+        const data::ModCar* m = db->mod_car("axles");
+        CHECK(m && m->wheel == c.front && m->wheel_rear == c.rear);
+        CarBodyMod bm = body_mod_for_car(*db, "axles", 0, data::CarScene::Day);
+        CHECK(bm.wheel == c.front && bm.wheel_rear == c.rear);
+        CHECK(bm.own_rear_wheel() == (std::string(c.front) != c.rear));
+        bm.fit_wheel("bought");
+        CHECK(bm.wheel == "bought" && !bm.own_rear_wheel());
     }
 }

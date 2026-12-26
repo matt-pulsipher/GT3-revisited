@@ -664,6 +664,11 @@ who lack the mod see "is not on this disc".
 - Chunks are 1 KB on the reliable channel, at most 24 in flight per
   connection. They only flow in the lobby. Once a player accepts a car
   download, Ready and Start wait for it while that car is on the grid.
+- Before offering its own car, a machine builds and validates the package as
+  a receiver would (`build_mod_package`, then `validate_mod_package`); a car
+  that fails is not shared and the lobby says why (for example "[model]
+  tire_rear tires/rear.png: not a PNG of at most 2048 x 2048", or two names
+  that differ only in capitals), while the car still drives on its own copy.
 - On arrival: hash check, `parse_mod_package` and `validate_mod_package`
   against this machine's database. Then `install_mod_package` writes
   `mods/dl-<12 hash digits>/` (mod.ini with priority −100, so the user's own
@@ -679,8 +684,9 @@ who lack the mod see "is not on this disc".
   `net_mod_package_validation_disc`; fuzz `glb`, `json`.
 
 **Validation** (everything checked before anything is written or loaded):
-- **Structure:** magic, at most 9 files and 32 MB (the definition, up to
-  four bodies: the ones its menus and races draw, three pictures and a tire picture), per-type caps (`.ini`
+- **Structure:** magic, at most 11 files and 32 MB (the definition, up to
+  four bodies: the ones its menus and races draw, three pictures and up to three tire pictures: `tire`,
+  `tire_front`, `tire_rear`), per-type caps (`.ini`
   64 KB, `.glb` 16 MB, `.png` 4 MB).
 - **Paths:** plain relative (letters, digits, `. _ -`, at most 3 levels, no
   `..`, absolute or hidden parts, no duplicates even by case).
@@ -692,7 +698,13 @@ who lack the mod see "is not on this disc".
   0.2–20 (EV reductions are ~9), aero, grip 50–150 %, at most 64 raw pokes
   (whose offsets `add_mod_car` already bounds-checks).
 - **References:** the files it references are exactly the package's other
-  files.
+  files, no two of them differing only in capitals. A `[model] tire` beside
+  both `tire_front` and `tire_rear` is drawn by no tire, so it neither travels
+  nor counts.
+- **Older games** read neither `tire_front` nor `tire_rear`: a package with
+  either picture is one whose files they find the definition does not
+  reference, so they refuse it and their players see a substitute car. A car
+  without them builds the same package as before, with the same hash.
 - **Content:** PNGs at most 2048 × 2048, checked from the header before
   decoding, then decoded. The GLB must load, with embedded textures at most
   2048 × 2048 and at most 500,000 vertices.
@@ -713,13 +725,18 @@ car's own `[model] wheel`) shares the wheel as a mod car is shared: a **package*
 (`src/game/wheel_package.*`) whose SHA-256 is its identity, offered, requested and served
 through the host with the same calls (`offer_package` / `request_package` / `take_package`).
 
-- **What travels.** The car descriptor's garage layout cannot grow without older games refusing
-  the car, so the wheel goes in its own message, `CarExtra` (`game::OnlineCarExtra`: the wheel's
-  label, its package's hash and size), relayed and kept as `CarInfo` is. Older games ignore the
-  message: their players see the car on its own wheels, as before.
+- **Protocol 7.** `CarExtra` keeps its version 1 prefix (u8 version, label and hash strings, u32 size).
+  With two distinct mod rims, byte `W` and another label, hash and size follow. Hosts that know
+  `CarExtra` forward the bytes unchanged, including to late joiners. Older readers stop after
+  the first offer. Hosts predating `CarExtra` cannot relay offers. At the next incompatible
+  protocol revision, move these offers into the car record as a counted list.
+- **Selection.** A fitted wheel overrides both axles. Otherwise each axle offers its mod rim,
+  front first. The car definition and equipment still determine which rim goes where.
+  The receiver asks once for the missing packages together and checks each separately.
 - **The package:** `wheels/<label>.ini` written afresh (label, brand, rims, tile, sale, the
-  maker's logo, its `[shape]`) and the files it names: at most two `.glb` rims and two `.png`
-  pictures, 5 files and 32 MB in all. A rim that is the disc's own (`disc:<wheel>`) travels as
+  maker's logo, its `[shape]`, its turning rim `race_blur`) and the files it names: at most two `.glb` rims, a
+  `.glb` turning rim and two `.png` pictures, 6 files and 32 MB in all (older games refuse a
+  package with a turning rim: their players see the car on its own wheels). A rim that is the disc's own (`disc:<wheel>`) travels as
   its name only, and the receiver's disc must have it.
 - **Validation** (before anything is written): the structure as a car package's
   (`safe_package_path`, per-type caps, exactly one definition); the definition parses and names
@@ -727,9 +744,7 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
   rims are on this disc; the files it names are exactly the
   package's others; rims and pictures pass `check_package_contents` (the car packages' checks:
   PNGs and GLB textures at most 2048 × 2048, at most 500,000 vertices).
-- **Download.** When the lobby allows mods, a player whose car is on a mod wheel this machine
-  lacks is asked about once per package ("…'s car is on mod wheels you don't have"; Circle
-  skips, and the car shows its own wheels). It installs as a car package does
+- **Download.** When the lobby allows mods, each accepted wheel installs as a car package does
   (`install_mod_package`: `mods/dl-<12 hash digits>/`, priority −100, every rim and picture our
   own encoding), so the wheel is then at this machine's wheel shop too.
 - **In the race** every other player's garage car wears its fitted wheel (`net_.wheel`; before,

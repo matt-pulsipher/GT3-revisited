@@ -101,7 +101,9 @@ bool rim_spinning_image(float turn, float limit = kGt3SpinningImage);
 // car's rim the rim blur (1), the other cars' rims the wheel file's spinning image (2) when it has
 // one and the turn passes 3 degrees, else none (0). A glTF rim (a mod wheel's) gets none: the rim
 // blur turns the rim image about its centre, and a model's textures are an atlas, not one round
-// image; it spins sharp, as on the other cars (Showroom wheels blur it at LOD 0 by turned copies).
-int rim_blur(bool camera_car, bool glb_rim, bool spinning_image, float turn);
+// image; it spins sharp, as on the other cars (Showroom wheels blur it at LOD 0 by turned copies), unless its wheel has a
+// turning rim (`turning_rim`: a mod wheel's [wheel] race_blur), which every car draws in its place (3) past the spinning
+// image's 3 degrees.
+int rim_blur(bool camera_car, bool glb_rim, bool spinning_image, float turn, bool turning_rim = false);
 
 } // namespace gt3r::race

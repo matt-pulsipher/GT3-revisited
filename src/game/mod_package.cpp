@@ -49,6 +49,11 @@ std::string relative_to(const std::string& root, const std::string& path) {
     return p.substr(r.size());
 }
 
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(u8(c)));
+    return s;
+}
+
 // A value a downloaded definition may set (unset = the donor's, always fine).
 template <class T>
 bool in_range(const std::optional<T>& v, double lo, double hi) {
@@ -105,9 +110,42 @@ std::optional<Bytes> build_mod_package(const data::CarDatabase& db, const Vfs& v
         p.files.push_back({rel, std::move(*data)});
         return true;
     };
-    if (!add(m->file) || !add(m->picture) || !add(m->thumb) || !add(m->logo) || !add(m->tire)) return std::nullopt;
-    for (const std::string& body : m->model_files)
-        if (!add(body)) return std::nullopt;
+    // What the definition names, by key, for the messages: a package holds each path once whatever its capitals, so two
+    // names that differ only in them cannot both travel.
+    std::vector<std::pair<std::string, const std::string*>> named = {
+        {"the definition", &m->file},     {"[dealer] picture", &m->picture}, {"[dealer] thumb", &m->thumb},
+        {"[dealer] logo", &m->logo},      {"[model] tire", &m->tire},        {"[model] tire_front", &m->tire_front},
+        {"[model] tire_rear", &m->tire_rear}};
+    for (const std::string& body : m->model_files) named.push_back({"its body", &body});
+    for (size_t i = 0; i < named.size(); ++i)
+        for (size_t j = 0; j < i; ++j) {
+            const std::string &a = *named[i].second, &b = *named[j].second;
+            if (a.empty() || b.empty() || a == b || lower(relative_to(root, a)) != lower(relative_to(root, b))) continue;
+            fail(error, named[j].first + " " + relative_to(root, b) + " and " + named[i].first + " " + relative_to(root, a) +
+                            " differ only in capitals: write them the same way");
+            return std::nullopt;
+        }
+    for (const auto& [key, host_path] : named) {
+        if (!add(*host_path)) return std::nullopt;
+        // A tire picture this game cannot draw would make the others refuse the car: say which one, and why.
+        if (key.starts_with("[model] tire") && !host_path->empty()) {
+            const std::string rel = relative_to(root, *host_path);
+            const auto it = std::find_if(p.files.begin(), p.files.end(), [&](const ModPackage::File& f) { return f.path == rel; });
+            const ByteSpan data = it == p.files.end() ? ByteSpan{} : ByteSpan(it->data);
+            std::string why;
+            if (const auto sz = png_size(data); !sz || sz->first > kMaxImageDim || sz->second > kMaxImageDim)
+                why = "not a PNG of at most 2048 x 2048";
+            else try {
+                    decode_png(data, kMaxImageDim);
+                } catch (const std::exception& e) {
+                    why = e.what();
+                }
+            if (!why.empty()) {
+                fail(error, key + " " + relative_to(root, *host_path) + ": " + why);
+                return std::nullopt;
+            }
+        }
+    }
     return serialize_mod_package(p);
 }
 
@@ -232,12 +270,17 @@ bool validate_mod_package(const ModPackage& p, const data::CarDatabase& db, cons
     for (const std::string& b : data::model_files_of(*def))
         if (!safe_package_path(b)) return fail(error, "unsafe reference '" + b + "'");
     const std::array<std::string, data::kCarScenes> bodies = data::resolve_model_files(*def);
-    std::vector<const std::string*> named = {&def->picture, &def->thumb, &def->logo, &def->tire};
+    // (An unused [model] tire, beside both axles' own, travels not: data::tire_used.)
+    static const std::string none;
+    const std::string& tire = data::tire_used(*def) ? def->tire : none;
+    std::vector<const std::string*> named = {&def->picture, &def->thumb, &def->logo, &tire, &def->tire_front, &def->tire_rear};
     for (const std::string& b : bodies) named.push_back(&b);
+    std::set<std::string> lowered;
     for (const std::string* s : named)
         if (!s->empty()) {
             if (!safe_package_path(*s)) return fail(error, "unsafe reference '" + *s + "'");
-            refs.insert(*s);
+            if (refs.insert(*s).second && !lowered.insert(lower(*s)).second)
+                return fail(error, "the definition names " + *s + " twice in different capitals");
         }
     std::set<std::string> others;
     for (const ModPackage::File& f : p.files)
@@ -245,7 +288,7 @@ bool validate_mod_package(const ModPackage& p, const data::CarDatabase& db, cons
     if (refs != others) return fail(error, "the package's files do not match what the definition references");
     for (const std::string& b : bodies)
         if (!b.empty() && ext_of(b) != "glb") return fail(error, "the body must be a .glb file");
-    for (const std::string* s : {&def->picture, &def->thumb, &def->logo, &def->tire})
+    for (const std::string* s : std::initializer_list<const std::string*>{&def->picture, &def->thumb, &def->logo, &tire, &def->tire_front, &def->tire_rear})
         if (!s->empty() && ext_of(*s) != "png") return fail(error, "pictures must be .png files");
     return check_package_contents(p, error);
 }

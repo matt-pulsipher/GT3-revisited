@@ -11,6 +11,7 @@
 //   race = models/rim_lo.glb ; optional: the races' rim (else model, else menu)
 //   picture = pictures/rim.png ; the wheel shop's and the garage's 52 x 52 tile
 //   for_sale = yes          ; no: not at the wheel shop (a mod car's own, [model] wheel)
+//   race_blur = models/rim_blur.glb ; optional: the races' rim drawn while the wheel turns fast (a glTF race rim's)
 //   [brand]
 //   logo = pictures/logo.png ; a new maker's 480 x 144 logo on the shop's list of makers
 //   [shape]                 ; optional: the rim reshaped (formats/model/wheel_model.h RimShape)
@@ -45,8 +46,12 @@ struct ModWheelDef {
     std::string brand;  // as written
     std::string model, menu, race; // host paths, or "disc:<wheel>" (empty when not given)
     std::string picture;           // host path of the tile (empty: none)
+    // Host path of the race rim drawn in its place while the wheel turns fast (a .glb made as the race rim, which a
+    // [shape] does not reshape; Gran Turismo 4 Revisited's key of the same name), for a glTF race rim; empty: none.
+    std::string race_blur;
     std::string brand_logo;        // host path ([brand] logo; empty: the name in the menu font)
     bool for_sale = true;
+    bool race_texture = false; // GT4 uses the rim texture in the race as well as the menus.
     RimShape shape; // [shape]
     std::string error; // why it does not load (empty: it does)
 

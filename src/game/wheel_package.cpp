@@ -1,6 +1,9 @@
 #include "game/wheel_package.h"
 
 #include "base/file.h"
+#include "base/sha256.h"
+#include "base/log.h"
+#include "net/session.h"
 #include "net/protocol.h"
 #include "vfs/mod_wheels.h"
 #include "vfs/vfs.h"
@@ -68,6 +71,54 @@ Bytes serialize_wheel_package(const ModPackage& in) {
     return w.data;
 }
 
+std::vector<std::string> wheels_to_share(const Vfs& vfs, const std::string& fitted, const std::string& front, const std::string& rear) {
+    std::vector<std::string> labels;
+    auto add = [&](const std::string& label) {
+        if (label.empty()) return;
+        const std::string from = vfs.source_of(vfs.wheel_dirs().race + label);
+        if (!from.empty() && from != "disc") labels.push_back(label);
+    };
+    if (!fitted.empty()) add(fitted);
+    else {
+        add(front);
+        if (rear != front) add(rear);
+    }
+    return labels;
+}
+
+OnlineCarExtra offer_wheels(net::Session& session, WheelCache& cache, const Vfs& vfs, const std::vector<std::string>& labels,
+                            std::string* error) {
+    OnlineCarExtra result;
+    for (const auto& label : labels) {
+        auto [it, fresh] = cache.try_emplace(label);
+        if (fresh) {
+            std::string why;
+            auto blob = build_wheel_package(vfs, label, &why);
+            auto pkg = blob ? parse_wheel_package(*blob, &why) : std::nullopt;
+            if (!pkg || !validate_wheel_package(*pkg, vfs, label, &why)) {
+                LOG_WARN("Online: wheel %s cannot be shared: %s", label.c_str(), why.c_str());
+                if (error) *error = "Can't share " + label + " (" + why + ").";
+                continue;
+            }
+            it->second = {label, sha256_hex(*blob), u32(blob->size())};
+            session.offer_package(it->second.hash, std::move(*blob));
+        }
+        if (!it->second.hash.empty()) result.wheels.push_back(it->second);
+    }
+    return result;
+}
+
+std::optional<std::string> install_wheel_package(const WheelOffer& offer, ByteSpan blob, const Vfs& vfs,
+                                                const std::string& mods_dir, const std::string& from, std::string* error) {
+    if (blob.size() != offer.size) {
+        fail(error, "wheel size differs from the offer");
+        return std::nullopt;
+    }
+    const auto pkg = parse_wheel_package(blob, error);
+    if (!pkg || !validate_wheel_package(*pkg, vfs, offer.label, error)) return std::nullopt;
+    return install_mod_package(*pkg, offer.hash, mods_dir, "Wheel " + offer.label, from, error);
+}
+
 std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& label, std::string* error) {
     const ModWheelDef* d = nullptr;
     for (const ModWheelDef& w : vfs.mod_wheels())
@@ -99,15 +150,17 @@ std::optional<Bytes> build_wheel_package(const Vfs& vfs, const std::string& labe
         p.files.push_back({rel, std::move(*data)});
         return true;
     };
-    std::string model, menu, race, picture, logo;
+    std::string model, menu, race, picture, logo, blur;
     if (!add(d->model, model) || !add(d->menu, menu) || !add(d->race, race) || !add(d->picture, picture) ||
-        !add(d->brand_logo, logo))
+        !add(d->brand_logo, logo) || !add(d->race_blur, blur))
         return std::nullopt;
     std::string ini = "[wheel]\nlabel = " + label + "\nbrand = " + clean(d->brand) + "\n";
     if (!model.empty()) ini += "model = " + model + "\n";
     if (!menu.empty()) ini += "menu = " + menu + "\n";
     if (!race.empty()) ini += "race = " + race + "\n";
     if (!picture.empty()) ini += "picture = " + picture + "\n";
+    if (!blur.empty()) ini += "race_blur = " + blur + "\n";
+    if (d->race_texture) ini += "race_texture = yes\n";
     ini += std::string("for_sale = ") + (d->for_sale ? "yes" : "no") + "\n";
     if (!logo.empty()) ini += "[brand]\nlogo = " + logo + "\n";
     if (d->shape.any()) {
@@ -179,7 +232,7 @@ bool validate_wheel_package(const ModPackage& p, const Vfs& vfs, const std::stri
     if (vfs.source_of(vfs.wheel_dirs().race + d.label) == "disc") return fail(error, d.label + " is a wheel of this disc");
     // The files it references are exactly the package's other files.
     std::set<std::string> refs, others;
-    for (const std::string* s : {&d.model, &d.menu, &d.race, &d.picture, &d.brand_logo}) {
+    for (const std::string* s : {&d.model, &d.menu, &d.race, &d.picture, &d.brand_logo, &d.race_blur}) {
         if (s->empty()) continue;
         if (const std::string w = disc_rim(*s); !w.empty()) { // (the disc's own rim: none in the package)
             if (!vfs.exists(vfs.wheel_dirs().race + w)) return fail(error, "its rim " + w + " is not on this disc");
@@ -190,7 +243,7 @@ bool validate_wheel_package(const ModPackage& p, const Vfs& vfs, const std::stri
     for (const ModPackage::File& f : p.files)
         if (&f != ini) others.insert(f.path);
     if (refs != others) return fail(error, "the package's files do not match what the definition references");
-    for (const std::string* s : {&d.model, &d.menu, &d.race})
+    for (const std::string* s : {&d.model, &d.menu, &d.race, &d.race_blur})
         if (!s->empty() && disc_rim(*s).empty() && ext_of(*s) != "glb") return fail(error, "rims must be .glb files");
     for (const std::string* s : {&d.picture, &d.brand_logo})
         if (!s->empty() && ext_of(*s) != "png") return fail(error, "pictures must be .png files");

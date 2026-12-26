@@ -88,8 +88,11 @@ struct ModCarDef {
     std::array<std::string, 3> model_time; // day, eve, night
     float model_lower_mm = 0; // [model] lower_mm: move the body down (negative = up)
     std::string wheel; // [model] wheel: a rim from the disc (wheel/<label>) instead of the donor's
-    // [model] tire: a PNG (relative to the mod folder) for the tires' tread and sidewall instead of the donor's picture
-    std::string tire;
+    // [model] wheel_front, wheel_rear: one axle's own rim, in place of `wheel` there
+    std::string wheel_front, wheel_rear;
+    // [model] tire: a PNG (relative to the mod folder) for the tires' tread and sidewall instead of the donor's picture;
+    // tire_front, tire_rear: one axle's own (in place of `tire` there)
+    std::string tire, tire_front, tire_rear;
     race::ModLamps lamps; // [lamps]: a body of its own's lamp glows (race/car_lamp_list.h)
     // [material.<name>] a body of its own's lighting and reflections, per material by name (GlbMaterialSettings)
     std::vector<GlbMaterialSettings> materials;
@@ -185,6 +188,9 @@ void load_mod_maker_file(CarDatabase& db, const std::string& file, const std::st
 std::array<std::string, kCarScenes> resolve_model_files(const ModCarDef& d);
 // Every distinct body file the definition names (the package's .glb files).
 std::vector<std::string> model_files_of(const ModCarDef& d);
+// Whether [model] tire is drawn: not when both axles have a picture of their own (tire_front and tire_rear), and then it
+// is neither read nor shared.
+inline bool tire_used(const ModCarDef& d) { return d.tire_front.empty() || d.tire_rear.empty(); }
 
 // "255/35R21" <-> the stored size. nullopt on malformed text or sizes the
 // disc format cannot hold (width and aspect must be multiples of 5).

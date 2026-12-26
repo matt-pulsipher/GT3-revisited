@@ -72,7 +72,10 @@ CarBodyMod body_mod_for_car(const data::CarDatabase& db, const std::string& car_
     }
     if (!out.glb && f.active()) out.fit = fit;
     out.wheel = m->wheel;
+    out.wheel_rear = m->wheel_rear;
     out.tire = db.mod_car_tire(*m);
+    out.tire_front = db.mod_car_tire(*m, 0);
+    out.tire_rear = db.mod_car_tire(*m, 1);
     return out;
 }
 

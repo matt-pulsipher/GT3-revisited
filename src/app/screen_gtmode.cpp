@@ -746,6 +746,11 @@ private:
             if (!wheel.empty() && !wheel_file) wheel_file = app.vfs()->read("wheel/" + wheel);
             else if (!opt.body_mod.wheel.empty()) wheel_file = app.vfs()->read("wheel/" + opt.body_mod.wheel);
             if (wheel_file) opt.wheel_override = *wheel_file;
+            // A fitted wheel goes on all four; else a mod car's own rear rim, when it has one.
+            if (!wheel.empty()) opt.body_mod.fit_wheel(wheel);
+            else if (opt.body_mod.own_rear_wheel() && !opt.body_mod.wheel_rear.empty())
+                if (auto rear = app.vfs()->read("wheel/" + opt.body_mod.wheel_rear))
+                    opt.body_mod.rear_rim = std::make_shared<const Bytes>(std::move(*rear));
             // A menu rim with nothing to draw: the race's (a fitted wheel's wheel/<code>, else the car's).
             if (menu_wheel || (menu_model && !wheel_file))
                 opt.stand_in_rim = [&app, model, rim = menu_wheel ? wheel : std::string()] {

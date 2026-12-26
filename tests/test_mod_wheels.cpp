@@ -14,6 +14,7 @@
 #include "formats/png_writer.h"
 #include "game/gt_mode_mods.h"
 #include "game/mod_package.h"
+#include "game/net_car.h"
 #include "game/wheel_package.h"
 #include "menu/flow/menu_set.h"
 #include "formats/text/mltx.h"
@@ -526,4 +527,95 @@ TEST(mod_wheel_disc_car_wears_glb) {
         CHECK(std::fabs(a.bounds_min[i] - b.bounds_min[i]) < 1e-3f);
         CHECK(std::fabs(a.bounds_max[i] - b.bounds_max[i]) < 1e-3f);
     }
+}
+
+// A turning rim ([wheel] race_blur, Gran Turismo 4 Revisited's key): its host path, read from the mod folder as the
+// rims are; it travels in the wheel's package and installs with it.
+TEST(mod_wheel_race_blur) {
+    const std::filesystem::path base = temp_dir("mod_wheel_race_blur");
+    const std::filesystem::path mod = base / "mods" / "my_wheels";
+    write_bytes(mod / "models" / "race.glb", export_glb(synthetic_rim()));
+    write_bytes(mod / "models" / "blur.glb", export_glb(synthetic_rim()));
+    write_text(mod / "wheels" / "spun.ini", "[wheel]\nrace = models/race.glb\nrace_blur = models/blur.glb\nfor_sale = no\n");
+    write_text(mod / "wheels" / "plain.ini", "[wheel]\nrace = models/race.glb\nfor_sale = no\n");
+    const ModWheelDef d = load_mod_wheel((mod / "wheels" / "spun.ini").generic_string(), "my_wheels", mod.generic_string());
+    CHECK(d.error.empty() && d.race_blur == mod.generic_string() + "/models/blur.glb");
+    CHECK(load_mod_wheel((mod / "wheels" / "plain.ini").generic_string(), "my_wheels", mod.generic_string()).race_blur.empty());
+
+    Vfs vfs(nullptr);
+    vfs.scan_mods((base / "mods").generic_string(), nullptr);
+    std::string err;
+    std::optional<Bytes> blob = game::build_wheel_package(vfs, "spun", &err);
+    CHECK(blob.has_value());
+    if (!blob) return;
+    std::optional<game::ModPackage> p = game::parse_wheel_package(*blob, &err);
+    CHECK(p && p->files.size() == 3); // (the definition, the race rim, the turning rim)
+    if (!p) return;
+    CHECK(game::validate_wheel_package(*p, vfs, "spun", &err));
+    game::ModPackage less = *p;
+    std::erase_if(less.files, [](const game::ModPackage::File& f) { return f.path == "models/blur.glb"; });
+    CHECK(!game::validate_wheel_package(less, vfs, "spun", &err));
+    const std::filesystem::path other = base / "other_mods";
+    std::filesystem::create_directories(other);
+    CHECK(game::install_mod_package(*p, std::string(64, 'd'), other.generic_string(), "Wheel spun", "One", &err));
+    Vfs there(nullptr);
+    there.scan_mods(other.generic_string(), nullptr);
+    CHECK(there.mod_wheels().size() == 1);
+    if (there.mod_wheels().size() == 1) {
+        const ModWheelDef& w = there.mod_wheels()[0];
+        CHECK(w.error.empty() && !w.race_blur.empty() && read_host_file(w.race_blur).has_value());
+    }
+}
+
+// A fitted wheel overrides both axles, even when its label matches the default front rim.
+TEST(mod_wheel_shared_online) {
+    const std::filesystem::path base = temp_dir("mod_wheel_shared_online");
+    const std::filesystem::path mod = base / "mods" / "axle_wheels";
+    write_bytes(mod / "models" / "rim.glb", export_glb(synthetic_rim()));
+    write_text(mod / "wheels" / "front_m.ini", "[wheel]\nrace = models/rim.glb\nfor_sale = no\n");
+    write_text(mod / "wheels" / "rear_m.ini", "[wheel]\nrace = models/rim.glb\nrace_texture = yes\nfor_sale = no\n");
+    Vfs vfs(nullptr);
+    vfs.scan_mods((base / "mods").generic_string(), nullptr);
+    CHECK(vfs.exists("wheel/front_m") && vfs.exists("wheel/rear_m") && !vfs.exists("wheel/stock_rim"));
+    using game::wheels_to_share;
+    using Labels = std::vector<std::string>;
+    CHECK(wheels_to_share(vfs, "", "front_m", "rear_m") == (Labels{"front_m", "rear_m"}));
+    CHECK(wheels_to_share(vfs, "", "stock_rim", "rear_m") == Labels{"rear_m"});
+    CHECK(wheels_to_share(vfs, "", "", "rear_m") == Labels{"rear_m"});
+    CHECK(wheels_to_share(vfs, "", "front_m", "") == Labels{"front_m"});
+    CHECK(wheels_to_share(vfs, "", "front_m", "front_m") == Labels{"front_m"});
+    CHECK(wheels_to_share(vfs, "", "stock_rim", "").empty() && wheels_to_share(vfs, "", "", "").empty());
+    CHECK(wheels_to_share(vfs, "front_m", "front_m", "rear_m") == Labels{"front_m"});
+    CHECK(wheels_to_share(vfs, "stock_rim", "front_m", "rear_m").empty());
+    // GT4 mounts wheels in different directories and preserves the race texture flag.
+    Vfs gt4(nullptr);
+    gt4.set_wheel_dirs({"wheel/lod/", "wheel/menu/"});
+    gt4.scan_mods((base / "mods").generic_string(), nullptr);
+    CHECK(wheels_to_share(gt4, "", "front_m", "rear_m") == (Labels{"front_m", "rear_m"}));
+    const auto blob = game::build_wheel_package(gt4, "rear_m");
+    CHECK(blob);
+    if (blob) {
+        const auto pkg = game::parse_wheel_package(*blob);
+        CHECK(pkg && game::validate_wheel_package(*pkg, gt4, "rear_m"));
+        if (pkg) {
+            const auto& ini = pkg->files.front().data;
+            CHECK(std::string(ini.begin(), ini.end()).find("race_texture = yes") != std::string::npos);
+        }
+    }
+    // A garage car carries its wheel only once one is bought: empty for its own rims, the label for a bought one.
+    for (const std::string& bought : {std::string(), std::string("front_m")}) {
+        game::OnlineCar c;
+        c.car = "axles";
+        c.kind = game::OnlineCar::Kind::Garage;
+        c.wheel = bought;
+        const std::optional<game::OnlineCar> d = game::decode_online_car(game::encode_online_car(c));
+        CHECK(d && d->wheel == bought);
+    }
+    // On the receiver: a bought wheel goes on all four; none leaves the car's own rims on each axle.
+    CarBodyMod own;
+    own.wheel = "front_m", own.wheel_rear = "rear_m";
+    CHECK(own.own_rear_wheel());
+    CarBodyMod fitted = own;
+    fitted.fit_wheel("front_m");
+    CHECK(!fitted.own_rear_wheel() && fitted.wheel == "front_m" && fitted.wheel_rear == "front_m");
 }

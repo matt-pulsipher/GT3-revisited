@@ -730,14 +730,34 @@ A car can bring a body of its own instead, as a binary glTF file:
 ```ini
 [model]
 file = models/my_car.glb       ; relative to the mod folder
-wheel = ozw004_b               ; optional: a rim from the disc (gt3r --browse wheel/) or a mod wheel's label
-tire = models/tire.png         ; optional: the tires' own picture (see "The tires' picture")
+wheel = ozw004_b               ; optional: a rim from the disc (gt3r --browse wheel/) or a mod wheel's label (also wheel_front, wheel_rear)
+tire = models/tire.png         ; optional: the tires' own picture (see "The tires' picture"; also tire_front, tire_rear)
 lower_mm = 10                  ; optional: move the body down (negative = up) to fine-tune ride height
 
 [paints]                       ; in menu order; applied to the paint materials (pictures: "Liveries")
 Pearl White = #E9E9E6
 Ultra Red = #9B1B22
 ```
+
+`wheel` puts one rim on all four wheels. A car whose axles wear different rims
+(a Formula 1 car's narrow front and wide rear rims) gives each axle its own:
+
+```ini
+[model]
+wheel_front = my_front_rim     ; the front wheels
+wheel_rear = my_rear_rim       ; the rear wheels
+```
+
+Either one takes the place of `wheel` on its axle only; an axle with neither
+keeps the donor's rim. Each rim is sized to its own axle's tires (`[tires]
+front` and `rear`). A wheel bought at the wheel shop goes on all four wheels,
+as on any car. A rear rim the game cannot read leaves the donor's rim on the rear
+wheels, and the log says so.
+
+Online, a fitted wheel goes on all four wheels. Otherwise the car offers
+both mod rims, front first. One prompt lists the rims you lack and their
+combined download size. You can skip them and keep the rims available
+locally. Older games that support only one download see the first offer.
 
 GT3 keeps two kinds of model for each car: the menus' (dealers, garage, arcade
 car select) with an empty cockpit, and the races' with the driver in, one for
@@ -970,9 +990,34 @@ load the car it will use the updated picture.
   and showroom wheels in races. It takes the place of a texture pack's picture
   for the donor's tire.
 
+Each axle can wear a picture of its own, so the front and rear tires can have
+different treads (a 1998 Formula 1 car's three grooves in front and four at
+the rear, slicks on one axle, a wet-weather block pattern...):
+
+```ini
+[model]
+tire_front = models/tire_front.png ; the front tires
+tire_rear = models/tire_rear.png   ; the rear tires
+```
+
+`tire` still covers both axles; `tire_front` or `tire_rear` takes its place on
+that axle only, so a car can give `tire` and one of the two. Each picture
+follows the layout above. The tread is painted, not modelled: every tire keeps
+the donor's round shape, sized from `[tires]`, whatever its picture shows.
+
 A picture the game cannot draw (missing, not a PNG, too large) leaves the
-donor's tires; the Mods screen says so under the car, and so does the log.
-Online, the picture goes with the car to players who download it.
+donor's tires (for `tire_front` or `tire_rear`: that axle on `tire`'s picture
+when the car gives one, else on the donor's); the Mods screen says so under the
+car, and so does the log. With both `tire_front` and `tire_rear` given, `tire`
+covers no axle: the game neither reads nor shares it.
+
+Online, the pictures go with the car to players who download it. A car whose
+tire picture the game cannot draw, or which names one file twice in different
+capitals (`Tire.png` and `tire.png`, also with a dealer picture or body), keeps
+its fallback on your own copy but is not shared: the lobby says which picture
+and why, and the other players see a substitute car. Games older than
+`tire_front` and `tire_rear` refuse a car that uses either, and their players
+also see a substitute car.
 
 ## Adding wheels
 
@@ -1004,7 +1049,8 @@ picture = pictures/mesh_racer.png ; its 52 x 52 tile in the shop and the garage
   ```
 
 - **For sale:** `for_sale = no` keeps a wheel out of the shop, for a mod car
-  that wears it (`[model] wheel = mesh_racer` in the car's file). Such a wheel
+  that wears it (`[model] wheel = mesh_racer` in the car's file, or
+  `wheel_front` / `wheel_rear` for one axle). Such a wheel
   needs no brand.
 - **Price:** every wheel costs what the disc's do (500 Cr).
 
@@ -1065,6 +1111,26 @@ The tyre comes from the car, as with the disc's wheels.
 In races a mod rim spins sharp, or close up with "Showroom wheels in races" on,
 blurred by turned copies of itself (the disc's race rims blur by turning their
 one round picture, which a model's textures are not).
+
+A glTF race rim can have a turning rim of its own, drawn in its place once the
+wheel turns fast (from the same speed at which the disc's rims on the other
+cars switch to their spinning picture), on every car, yours included (in the
+main view; the mirrors show the race rim):
+
+```ini
+[wheel]
+race = models/rim_race.glb
+race_blur = models/rim_race_blur.glb ; relative to the mod folder
+```
+
+Make it as the race rim (the same unit size, axle and outer face), with its
+spokes smeared round the wheel as a fast-turning rim looks: for example the
+race rim with its spokes replaced by a see-through disc of their blurred
+colours. A `[shape]` does not reshape it. It is drawn in races only, not close
+up with "Showroom wheels in races" on (the turned copies blur that rim), and
+not when the race rim is one of the disc's (`disc:`): those turn their own
+spinning picture. Gran Turismo 4 Revisited reads the same key. A turning rim
+the game cannot read leaves the race rim turning as it is (the log says so).
 
 ### Reshaping a rim
 

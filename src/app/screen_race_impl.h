@@ -365,6 +365,12 @@ private:
         ByteSpan wheel_span() const { return wheel ? ByteSpan(*wheel) : ByteSpan{}; }
     };
     ShowroomFiles read_showroom(App& app, const std::string& model, const std::string& wheel) const;
+    // A mod car's own rear rim (CarBodyMod::wheel_rear, when it is not the front's): its wheel/<label> and, with
+    // showroom wheels, menu/wheel/<label>, into the body mod (rear_rim, rear_menu_rim).
+    void read_rear_rims(App& app, CarBodyMod& bm) const;
+    // The turning rims (CarBodyMod::rim_blur) of the mod wheels the body mod's axles wear (bm.wheel, bm.wheel_rear;
+    // the caller has put a fitted wheel there): their [wheel] race_blur files.
+    void read_turning_rims(App& app, CarBodyMod& bm) const;
     // A car model's spark points (GTCI +0x58 / +0x5C of read_car's model): ExactFieldOptions::spark_points. Kept by folder
     // and model (every restart builds the race again).
     std::vector<sim::exact::SparkPoint> car_spark_points(App& app, const std::string& model) const;

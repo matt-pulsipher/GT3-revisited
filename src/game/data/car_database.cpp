@@ -292,7 +292,8 @@ struct CarDatabase::TirePictures {
     };
     std::mutex mutex;
     std::map<std::string, Picture> pictures;
-    std::map<std::string, std::vector<std::string>> pending; // host path -> warning prefixes, one per car
+    // host path -> (warning prefix, what is drawn instead), one per car and key
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> pending;
     std::deque<Picture*> decoded;
     size_t bytes = 0;
 
@@ -305,7 +306,7 @@ struct CarDatabase::TirePictures {
             p.texture = std::make_shared<const scene::Texture>(tire_picture(*png));
         } catch (const std::exception& e) {
             p.problem = e.what();
-            LOG_WARN("Mod car tire picture %s: %s; the donor's tires are drawn", path.c_str(), e.what());
+            LOG_WARN("Mod car tire picture %s: %s; not drawn", path.c_str(), e.what()); // (mod_car_warnings says what is)
             return p;
         }
         // The Mods screen checks every file. Keep a bounded set of pictures, even for a folder full of
@@ -323,10 +324,11 @@ struct CarDatabase::TirePictures {
     }
 };
 
-std::shared_ptr<const scene::Texture> CarDatabase::mod_car_tire(const ModCar& car) const {
-    if (car.tire.empty() || !mod_tires_) return {};
+std::shared_ptr<const scene::Texture> CarDatabase::mod_car_tire(const ModCar& car, int axle) const {
+    const std::string& path = axle < 0 ? car.tire : axle == 0 ? car.tire_front : car.tire_rear;
+    if (path.empty() || !mod_tires_) return {};
     std::lock_guard lock(mod_tires_->mutex);
-    return mod_tires_->load(car.tire).texture;
+    return mod_tires_->load(path).texture;
 }
 
 const std::vector<std::string>& CarDatabase::mod_car_warnings() const {
@@ -335,17 +337,25 @@ const std::vector<std::string>& CarDatabase::mod_car_warnings() const {
     for (const auto& [path, prefixes] : mod_tires_->pending) {
         const auto& p = mod_tires_->load(path);
         if (!p.texture)
-            for (const auto& prefix : prefixes)
-                mod_car_warnings_.push_back(prefix + p.problem + "; the donor's tires are drawn");
+            for (const auto& [prefix, instead] : prefixes) mod_car_warnings_.push_back(prefix + p.problem + "; " + instead);
     }
     mod_tires_->pending.clear();
     return mod_car_warnings_;
 }
 
-void CarDatabase::add_mod_car(ModCar m, const std::string& tire_name) {
-    if (!m.tire.empty()) {
+void CarDatabase::add_mod_car(ModCar m, const std::array<std::string, 3>& tire_names) {
+    const std::pair<const char*, const std::string*> keys[3] = {{"tire", &m.tire}, {"tire_front", &m.tire_front}, {"tire_rear", &m.tire_rear}};
+    for (size_t k = 0; k < 3; ++k) {
+        const std::string& path = *keys[k].second;
+        if (path.empty()) continue; // (an unused `tire` has no path: add_mod_car leaves it out)
         if (!mod_tires_) mod_tires_ = std::make_shared<TirePictures>();
-        mod_tires_->pending[m.tire].push_back(m.file + ": [model] tire " + tire_name + ": ");
+        // What the tires it was for wear instead: an axle's own picture leaves that axle on `tire`'s when there is one,
+        // and `tire` covers only the axles without their own.
+        const bool front = k == 1 || (k == 0 && m.tire_front.empty()), rear = k == 2 || (k == 0 && m.tire_rear.empty());
+        const char* instead = k > 0 && !m.tire.empty() ? "that axle's tires wear [model] tire"
+                              : !rear ? "the donor's front tires are drawn"
+                              : !front ? "the donor's rear tires are drawn" : "the donor's tires are drawn";
+        mod_tires_->pending[path].push_back({m.file + ": [model] " + keys[k].first + " " + tire_names[k] + ": ", instead});
     }
     for (ModCar& x : mod_cars_)
         if (x.label == m.label) {

@@ -82,6 +82,9 @@ public:
                 static std::optional<Bytes> rim;
                 rim = opt.body_mod.wheel.empty() ? std::nullopt : a.vfs()->read("wheel/" + opt.body_mod.wheel);
                 if (rim) opt.wheel_override = *rim;
+                if (opt.body_mod.own_rear_wheel() && !opt.body_mod.wheel_rear.empty()) // (a rear rim of its own)
+                    if (auto rear = a.vfs()->read("wheel/" + opt.body_mod.wheel_rear))
+                        opt.body_mod.rear_rim = std::make_shared<const Bytes>(std::move(*rear));
                 opt.other_tyre = [&a, &model] { return menu_tyre([&a](const std::string& p) { return a.vfs()->read(p); }, model); };
                 scene::Model m = load_car_model(*data, opt, label);
                 if (auto spec = sim::build_car_spec(*db, label)) stand_on_ground(m, spec->axle[0].ride_height);
