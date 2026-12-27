@@ -40,6 +40,10 @@ The Linux reproduction used Ubuntu 24.04 arm64, ccache 4.9.1 and six jobs, build
 
 With just those two objects, staging the three referenced files via `configure_file(COPYONLY)` changed the warm run from 13.60 s (two fallbacks) to 0.035 s (two direct hits). First runs took 9.83 and 9.59 s. The next macOS parser rebuild also had two direct hits. The originals and actual include paths stay untouched. CMake tracks the copies. No sloppiness flags, ignored headers, frozen probe results or changes to cache restore policy are needed.
 
+A final Linux run of the two dependency targets with both fixes and an empty cache took 43.24 s cold. After a target clean it took **0.67 s warm, 362 direct hits out of 362 calls**, zero fallbacks. This last run had no competing benchmark. The cold times above were collected under different loads. The two missing calls relative to the original 364 are PCH creation.
+
+The implementation branch also passed both CTest entries on its original test sources in 158.46 s, including the relay wait. The relay server's five network files also occur in the engine, but the relay builds independently with different include paths and definitions. The measured desktop checks exclude it. Keeping that target independent avoids pulling game dependencies into a server build.
+
 ### What to keep
 
 - Prefer an existing build directory when the toolchain and target platform are unchanged. On fresh builds SDL probes platform and libc capabilities. The default configuration already excludes dependency examples, test libraries, tools and unused shader backends. Using this machine's system SDL 3.4.18 would change the version and omit project patches. Disabling shader mods would remove functionality and skip tests. Neither shortcut is used. For relay-only work the existing standalone `tools/gt3r-relay` project already skips game dependencies.
