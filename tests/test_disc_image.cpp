@@ -123,6 +123,29 @@ Bytes ascii_bytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
 
 } // namespace
 
+// Duplicates can leave holes both before and between the files a later volume adds.
+TEST(volume_keeps_the_first_copy_in_file_order) {
+    Bytes image = vol({{"first", {1}}, {"same", {2}}, {"same", {3}}, {"last", {4}}});
+    const size_t start = image.size();
+    const Bytes more = vol({{"first", {5}}, {"new", {6}}, {"same", {7}}, {"other", {8}}});
+    image.insert(image.end(), more.begin(), more.end());
+    const std::string path = test::temp_path("parts.vol").string();
+    CHECK(write_host_file(path, image));
+    auto file = File::open(path);
+    CHECK(file != nullptr);
+    if (!file) return;
+    Volume v(*file, 0, start);
+    v.add_part(start, more.size());
+    const std::vector<std::string> names = {"first", "same", "last", "new", "other"};
+    const Bytes values = {1, 2, 4, 6, 8};
+    CHECK(v.entries().size() == names.size());
+    for (size_t i = 0; i < names.size() && i < v.entries().size(); ++i) {
+        const auto& e = v.entries()[i];
+        CHECK(e.path == names[i] && v.find(names[i]) == &e);
+        CHECK(v.read(e) == Bytes{values[i]});
+    }
+}
+
 // A dual-layer image (a file system per layer, the second's descriptor right after the first's volume): both layers are
 // found, CORE.GT3 and the game volumes come from the second, and two *.VOL files read as one volume set (the one with the
 // larger index first; a path both have stays its).
