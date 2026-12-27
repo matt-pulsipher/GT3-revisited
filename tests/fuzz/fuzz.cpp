@@ -37,6 +37,7 @@
 
 #include "../music_fixtures.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -268,8 +269,11 @@ std::vector<Target> targets() {
              if (list->songs.size() > race::RacePlaylist::kMaxCustomSongs) std::abort();
              // Written back and read again: the same songs.
              std::optional<race::MusicLibrary::SongList> again = race::MusicLibrary::parse_song_list(
-                 race::MusicLibrary::song_list_text(list->folder, list->songs, list->disc_key, list->disc_lufs));
+                 race::MusicLibrary::song_list_text(list->folder, list->songs, list->disc_key, list->disc_lufs, list->disc_measured));
              if (!again || again->songs.size() != list->songs.size() || again->folder != list->folder) std::abort();
+             if (!list->disc_lufs && std::any_of(list->disc_measured.begin(), list->disc_measured.end(), [](auto& v) { return v.has_value(); }) &&
+                 again->disc_measured != list->disc_measured)
+                 std::abort();
              for (size_t i = 0; i < list->songs.size(); ++i)
                  if (again->songs[i].path != list->songs[i].path || again->songs[i].title != list->songs[i].title ||
                      again->songs[i].id != list->songs[i].id)
@@ -281,7 +285,8 @@ std::vector<Target> targets() {
              race::CustomSong m = s;
              m.id = 0x5678, m.measured = true, m.lufs = -12.5f, m.peak = 0.9f;
              const std::string t = race::MusicLibrary::song_list_text("/m/", {s, m}, "key", -14.0f);
-             return std::vector<Bytes>{Bytes(t.begin(), t.end())};
+             const std::string part = race::MusicLibrary::song_list_text("/m/", {s, m}, "key", {}, {-14.25f, {}, -7.7123456f});
+             return std::vector<Bytes>{Bytes(t.begin(), t.end()), Bytes(part.begin(), part.end())};
          }},
         {"json",
          [](ByteSpan d) {

@@ -19,8 +19,9 @@
 // whose file has gone is passed over when it comes up, until the scan drops it.
 //
 // Loudness: the player's songs play as loud as the disc's race songs, on average. A thread of
-// the library measures the disc's race songs once (remembered with their names and sizes, so a
-// mod's songs are measured again), waiting while a race runs, and the player's songs one by
+// the library measures the disc's race songs once, when the folder has songs (remembered with
+// their names and sizes, so a mod's songs are measured again; stopped early, the ones done are
+// remembered too), waiting while a race runs, and the player's songs one by
 // one as they are asked for (audio/loudness.h): a song when it starts to play (RaceMusic eases
 // it to its level when that lands, about a second in on a phone) and the next one of its list
 // meanwhile, so it is ready. A whole library is never measured up front (a phone takes about
@@ -126,8 +127,8 @@ public:
 
     // The disc's race songs, measured for the level the player's songs play at: `key` names the
     // set (their names and sizes); each opener gives one song's stream, called on the measuring
-    // thread (so it must read through a thread-safe reader, Vfs::Stream). Measured at once
-    // unless remembered with that key.
+    // thread (so it must read through a thread-safe reader, Vfs::Stream). Measured once the
+    // folder has songs, but for what is remembered with that key.
     using StreamOpener = std::function<std::unique_ptr<MusicStream>()>;
     void set_disc_songs(std::string key, std::vector<StreamOpener> songs);
     // The disc's race songs' loudness (their mean, LUFS), once measured.
@@ -140,8 +141,9 @@ public:
     // Called every frame a race runs: the disc's songs are measured between races (phones:
     // decoding beside a race costs frames); a song asked for is measured at once.
     void racing();
-    // The game is away (a phone's app in the background, its screen off): the measuring waits.
-    void set_away(bool away) { away_ = away; }
+    // The game is away (a phone's app in the background, its screen off): the measuring waits,
+    // what was measured remembered (the system may end the app there).
+    void set_away(bool away);
     // Songs measured so far.
     size_t measured() const;
     // Something is being measured or waits to be.
@@ -181,14 +183,18 @@ public:
                                         size_t limit = RacePlaylist::kMaxCustomSongs);
 
     // The song list file's text (see the top), and the songs read back from it: those of
-    // `folder` (empty for another), the disc's level when remembered with `disc_key`.
+    // `folder` (empty for another), the disc's level when remembered with `disc_key`, or before
+    // it is known the disc's songs measured so far.
+    using DiscMeasured = std::vector<std::optional<float>>; // LUFS per disc song; NaN: it has none
     static std::string song_list_text(const std::string& folder, const std::vector<CustomSong>& songs,
-                                      const std::string& disc_key, std::optional<float> disc_lufs);
+                                      const std::string& disc_key, std::optional<float> disc_lufs,
+                                      const DiscMeasured& disc_measured = {});
     struct SongList {
         std::string folder;
         std::vector<CustomSong> songs;
         std::string disc_key;
         std::optional<float> disc_lufs;
+        DiscMeasured disc_measured;
     };
     static std::optional<SongList> parse_song_list(std::string_view text);
 
@@ -200,6 +206,8 @@ private:
     bool take(std::vector<CustomSong> songs, const ScanInfo& info, bool remembered);
     void read_song_list(); // once, into remembered_
     void save_song_list();
+    void save_measured();    // what landed and isn't saved yet
+    bool work_waiting() const { return !wanted_.empty() || (level_needed_ && !disc_work_.empty()); } // (measured_mutex_ held)
     void ensure_measuring(); // the thread running while there is work
     void stop_measuring();
     void measure_loop();
@@ -224,12 +232,13 @@ private:
     bool list_tried_ = false;           // its songs were offered (the first set_folder)
     bool from_list_ = false;            // songs taken from it, for poll() to report
     bool list_dirty_ = false;    // measured since the list was saved
+    bool disc_dirty_ = false;    // some of the disc's songs too, its level not known yet
     bool persistent_writes_ = true;
 
     // Loudness: the disc's songs, then the folder's songs not measured yet, on a thread.
     std::string disc_key_;
     std::vector<StreamOpener> disc_songs_;
-    std::vector<std::optional<float>> disc_measured_; // per disc song, as they land
+    DiscMeasured disc_measured_; // per disc song, as they land
     std::optional<float> disc_lufs_;
     struct Measured {
         bool disc = false;
@@ -245,6 +254,7 @@ private:
     mutable std::mutex measured_mutex_;   // the work below and the results
     bool worker_running_ = false;         // measure_thread_ is taking work
     std::vector<size_t> disc_work_;       // disc songs to measure (indices of disc_songs_)
+    bool level_needed_ = false;           // the folder has songs, played at the disc's level
     std::deque<std::pair<u64, std::string>> wanted_; // songs asked for, the latest first
     u64 measuring_id_ = 0;                // the song being measured now
     std::vector<Measured> measured_;      // landed, for poll()
