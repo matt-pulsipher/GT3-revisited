@@ -494,9 +494,11 @@ passed every test):
   triggers and wheel haptics are untested with real devices; the wheel force
   direction may need `[ffb] invert = on` on some wheels.
 - Real Linux desktop sessions are unverified (see the table).
-- **Frame rate target.** Settings → Display offers 30 fps, 60 fps and Unlimited.
-  Android phones and tablets default to 60 fps. Both fixed targets ask for a 60 Hz
-  display mode and Unlimited asks for the fastest (`GT3Activity.preferRefreshRate`).
+- **Frame rate target.** Settings → Display offers 30 fps, 60 fps and Unlimited,
+  plus 90 and 120 fps on displays offering matching modes at the current size.
+  Android phones and tablets default to 60 fps. The 30 and 60 fps targets ask for
+  a 60 Hz display mode, higher targets request their matching mode and Unlimited
+  requests the fastest (`GT3Activity.preferRefreshRateHz`).
   Desktops, iPhones and iPads default to Unlimited. On iOS the display link calls
   the app at the system's rate, so the app skips early callbacks. Elsewhere SDL
   paces the main loop. VR follows the headset.

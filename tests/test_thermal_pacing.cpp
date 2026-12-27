@@ -39,15 +39,17 @@ TEST(thermal_control_respects_the_selected_refresh) {
     CHECK(g.ladder().size() == 1);
     g.thermal(0, 0.97f, 3);
     CHECK(g.current().fps == 60);
-    CHECK(!thermal_pacing(g, 60, 60, true, true).preferred_hz);
-    // Android has stayed at 120 Hz despite the 60 Hz request. Keep the usual every-other-refresh limit.
-    g.reset(thermal_steps(rates, 120, Fps60));
-    CHECK(g.current().fps == 60 && thermal_pacing(g, 120, 120, true, true).limit == 60);
-    CHECK(!thermal_pacing(g, 120, 120, true, true).preferred_hz);
-    g.thermal(0, 0.97f, 3);
-    CHECK(g.current().fps == 45);
-    const auto hot = thermal_pacing(g, 120, 120, true, true);
-    CHECK(!hot.preferred_hz && hot.limit == 40); // leave the 60 Hz request in place even when hot
+    CHECK(thermal_pacing(g, 60, 60, true).preferred_hz == 60);
+    CHECK(thermal_pacing(g, 60, 120, true).limit == 60);
+    for (auto target : {Fps90, Fps120, Unlimited}) {
+        const float hz = render::preferred_refresh_hz(rates, target);
+        CHECK(hz == (target == Fps90 ? 90 : 120));
+        g.reset(thermal_steps(rates, hz, target));
+        CHECK(thermal_pacing(g, hz, 60, false).limit == hz);
+        CHECK(thermal_pacing(g, hz, 60, true).preferred_hz == hz);
+        g.thermal(0, 0.97f, 3);
+        CHECK(thermal_pacing(g, hz, 90, false).limit == 60);
+    }
     CHECK(thermal_steps({}, 144, Fps60).front().fps == 60);
     CHECK(thermal_steps(rates, 120, Fps30).front().fps == 30);
     CHECK(thermal_steps({}, 0, Unlimited).front().fps == 60);
@@ -57,33 +59,33 @@ TEST(thermal_control_respects_the_selected_refresh) {
 TEST(thermal_control_paces_the_actual_mode_and_restores_the_player_request) {
     render::ThermalGovernor g;
     g.reset(thermal_steps({120, 90, 60}, 120, Unlimited));
-    CHECK(!thermal_pacing(g, 120, 120, false, true).preferred_hz);
+    CHECK(thermal_pacing(g, 120, 120, true).preferred_hz == 120);
     g.thermal(0, 0.83f, 2);
-    const auto pending = thermal_pacing(g, 120, 120, false, true);
+    const auto pending = thermal_pacing(g, 120, 120, true);
     CHECK(pending.preferred_hz == 90 && pending.limit == 60);
-    CHECK(thermal_pacing(g, 120, 90, false, true).limit == 0);
-    CHECK(thermal_pacing(g, 120, 90, false, false).limit == 90);
-    CHECK(thermal_pacing(g, 120, 60, false, false).preferred_hz == 0);
+    CHECK(thermal_pacing(g, 120, 90, true).limit == 0);
+    CHECK(thermal_pacing(g, 120, 90, false).limit == 90);
+    CHECK(thermal_pacing(g, 120, 60, false).preferred_hz == 0);
     g.thermal(2, 0.4f, 0);
     g.thermal(22, 0.4f, 0);
     CHECK(g.current().fps == 120);
-    CHECK(!thermal_pacing(g, 120, 90, false, true).preferred_hz);
+    CHECK(thermal_pacing(g, 120, 90, true).preferred_hz == 120);
     g.thermal(24, 0.97f, 3);
     g.thermal(28, 0.97f, 3);
-    CHECK(thermal_pacing(g, 120, 120, false, true).limit == 40);
-    CHECK(thermal_pacing(g, 120, 90, false, true).limit == 45);
+    CHECK(thermal_pacing(g, 120, 120, true).limit == 60);
+    CHECK(thermal_pacing(g, 120, 90, true).limit == 60);
 }
 
 TEST(thermal_control_does_not_request_fastest_on_a_second_step_down) {
     render::ThermalGovernor g;
     g.reset(thermal_steps({120, 90, 60}, 120, Unlimited));
     g.thermal(0, 0.83f, 2);
-    CHECK(thermal_pacing(g, 120, 120, false, true).preferred_hz == 90);
+    CHECK(thermal_pacing(g, 120, 120, true).preferred_hz == 90);
     g.thermal(20, 0.83f, 2);
     CHECK(g.current().fps == 60);
-    const auto warm = thermal_pacing(g, 120, 90, false, true);
-    CHECK(warm.preferred_hz == 0 && warm.limit == 45);
-    CHECK(thermal_pacing(g, 120, 60, false, true).limit == 0);
+    const auto warm = thermal_pacing(g, 120, 90, true);
+    CHECK(warm.preferred_hz == 0 && warm.limit == 60);
+    CHECK(thermal_pacing(g, 120, 60, true).limit == 0);
 }
 
 TEST(thermal_control_ignores_film_replays_and_video_export) {
@@ -100,5 +102,5 @@ TEST(thermal_control_ignores_film_replays_and_video_export) {
     for (int i = 0; i < 120; ++i) frame(0, false); // settling, then a fresh sample
     CHECK(g.current().fps == 120);
     for (int i = 0; i < 100; ++i) frame(0, false);
-    CHECK(g.current().fps == 45); // the same pace in a live race really is slow
+    CHECK(g.current().fps == 60); // the same pace in a live race really is slow
 }

@@ -13,6 +13,7 @@
 #include "app/screen_race.h"
 #include "app/screen_registry.h"
 #include "app/text_keyboard.h"
+#include "app/frame_rate_choices.h"
 #include "app/thermal_pacing.h"
 #include "app/presence.h"
 #include "app/updates.h"
@@ -344,6 +345,7 @@ public:
     bool menu_input_any_device() const override { return true; } // any controller choice can be undone
 
 private:
+    FrameRateMenu frame_rates_;
     void open_options(const Row& row) {
         choice_label_ = row.label;
         choices_.open(row.label, row.options, row.current);
@@ -516,14 +518,16 @@ private:
                    [a](bool v) { a->set_vsync(v); });
         if (vr)
             info("Frame rate target", "Set by the headset", "The headset draws a frame for each of its refreshes.");
-        else
+        else {
+            auto rates = frame_rates_.choices(app.window(), app.frame_rate_target());
             choice("Frame rate target",
                    "30 fps can save battery. 60 fps is recommended for driving. Unlimited follows VSync when enabled. "
                    "The simulation always runs at 60 Hz.",
-                   {"30 fps", "60 fps", "Unlimited"}, int(app.frame_rate_target()),
-                   [a](int i) { a->set_frame_rate_target(render::FrameRateTarget(i)); });
+                   std::move(rates.labels), int(rates.selected),
+                   [a, targets = std::move(rates.targets)](int i) { a->set_frame_rate_target(targets.at(size_t(i))); });
+        }
 #if defined(SDL_PLATFORM_ANDROID) && !GT3R_XR
-        choice("Thermal control", "Lower the frame rate if the device gets hot or a race can't keep up. "
+        choice("Thermal control", "Limit Unlimited to the display's fastest mode. Lower the frame rate as the device warms up. "
                "Try faster rates again as it cools.", {"Automatic", "Off"}, thermal_control_setting(cfg) ? 0 : 1,
                [a](int i) { a->set_thermal_control(i == 0); });
 #endif

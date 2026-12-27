@@ -28,7 +28,6 @@
 #include "game/gt_save.h"
 #include "game/save_folder.h"
 #include "menu/flow/game_hooks.h"
-#include "platform/display_rate.h"
 #include "platform/document_tree.h"
 #include "platform/file_window.h"
 #include "platform/aspect.h"
@@ -383,8 +382,6 @@ bool App::init(int argc, char** argv) {
     }
     layout_ui(false);
     LOG_INFO("Renderer: %s", SDL_GetRendererName(renderer_));
-    // The Settings benchmark's copy measures its frames without the player's frame limit.
-    if (!device_test) platform::prefer_refresh_rate(frame_rate_target() != render::FrameRateTarget::Unlimited);
 #if defined(SDL_PLATFORM_ANDROID) && !GT3R_XR
     thermal_allowed_ = thermal_control_allowed(args, [](const char* n) { return SDL_getenv(n); }, device_test);
     start_thermal_control();
@@ -790,8 +787,7 @@ void App::set_frame_rate_target(render::FrameRateTarget target) {
     config_.remove("video", "limit_60fps");
     config_.set("video", "dynamic_start", ""), race_scale_ = 0;
     save_config();
-    if (!thermal_vote_hz_) platform::prefer_refresh_rate(target != render::FrameRateTarget::Unlimited);
-    if (thermal_) start_thermal_control();
+    if (thermal_allowed_) start_thermal_control();
     apply_frame_limit();
     reset_dynamic_scale();
 }
@@ -1519,6 +1515,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
     } else if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
         flight_recorder::record("app", "foreground");
         thermal_resumed_ = true; // the same surface address can now refer to a new window
+        if (thermal_allowed_ && !thermal_) thermal_vote(thermal_top_hz_);
     }
     menu_devices_.event(e);
     input_->handle_event(e);
@@ -1554,7 +1551,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
         }
         log_display(); // (the window's new size)
     }
-    if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && thermal_) start_thermal_control();
+    if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED && thermal_allowed_) start_thermal_control();
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) apply_frame_limit();
     // Songs copied in while the game was away (the Files app on phones), and music access
     // allowed or taken back in Android's settings meanwhile.

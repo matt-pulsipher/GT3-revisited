@@ -31,7 +31,7 @@ TEST(video_settings_frame_rate_target) {
     CHECK(render::frame_rate_target_setting(c, true) == Unlimited);
     c.set("video", "limit_60fps", "ON");
     CHECK(render::frame_rate_target_setting(c, false) == Fps60);
-    for (const auto target : {Fps30, Fps60, Unlimited}) {
+    for (const auto target : {Fps30, Fps60, Fps90, Fps120, Unlimited}) {
         c.set("video", "frame_rate_target", render::frame_rate_word(target));
         CHECK(render::video_settings_snapshot(c, false).frame_rate_target == target);
         CHECK(render::video_settings_snapshot(c, true).frame_rate_target == target);

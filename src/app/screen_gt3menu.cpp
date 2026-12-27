@@ -279,6 +279,9 @@ public:
         const UiRect pic = ui.picture43();
         const SDL_FRect dst{pic.x, pic.y, pic.w, pic.h};
         if (frame_) SDL_RenderTexture(app.renderer(), canvas_.shown(frame_), nullptr, &dst);
+        const char* dbg_env = std::getenv("GT3R_GT3MENU_DEBUG");
+        const bool debug = (dbg_env && *dbg_env && *dbg_env != '0') ||
+                           to_lower(app.config().get("gt3menu", "debug").value_or("off")) == "on";
         // Our main menu (settings, mods, online, ...), in the bar beside the title menu.
         gt3r_button_ = resume_button_ = {};
         if (on_title()) {
@@ -287,8 +290,9 @@ public:
             auto draw = [&](float dx, float dy) {
                 const UiRect d{b.x + dx, b.y + dy, b.w, b.h};
                 menu_button(ui, d, "GT3R menu", press_ && b.contains(press_->x, press_->y));
-                if (!ui.touch() && b.bottom() + 12 <= ui.height())
-                    ui.text_center_in(d.x, d.w, d.bottom() + 4, "SELECT", colors::kDim);
+                // The debug overlay uses Select for language changes. Cancel still opens the menu.
+                if (!ui.touch() && b.bottom() + 16 <= ui.height())
+                    ui.label({d.x, d.bottom() + 2, d.w, 16}, debug ? "{Triangle}" : "{Select}", 14, colors::kText, 0.5f);
             };
             // Left of the game area (4:3 on a wider window): drawn across the whole window.
             const auto draw_beside = [&](const std::function<void(float, float)>& fn) {
@@ -297,7 +301,7 @@ public:
             };
             ui.touch_first(b);
             draw_beside(draw);
-            // A suspended race: a button on touch screens, else a line that names the pad's button. Both take a click.
+            // Resume is a separate pointer shortcut. Select opens the main menu.
             if (resume_hint_ && ui.touch()) {
                 const UiRect r = resume_button_ = {b.x, std::max(4.0f, b.y - b.h - 4), b.w, b.h};
                 ui.touch_first(r);
@@ -306,14 +310,11 @@ public:
                 });
             } else if (resume_hint_) {
                 const UiRect r = resume_button_ = {b.x < 0 ? 8 : b.x, std::max(8.0f, b.y - 16.0f), b.w, 12};
-                ui.text(r.x, r.y, "Resume race: {Select}", colors::kDim);
+                ui.text(r.x, r.y, "Resume race", colors::kDim);
             }
         }
         // Developer overlay (language, page name, flow log lines): `[gt3menu] debug = on`
         // (or GT3R_GT3MENU_DEBUG=1).
-        const char* dbg_env = std::getenv("GT3R_GT3MENU_DEBUG");
-        const bool debug = (dbg_env && *dbg_env && *dbg_env != '0') ||
-                           to_lower(app.config().get("gt3menu", "debug").value_or("off")) == "on";
         if (debug) {
             ui.text(4, 4, lang_, colors::kDim);
             if (const MenuController* c = flow_->controller(); c && c->has_page()) {

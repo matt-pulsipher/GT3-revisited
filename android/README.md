@@ -57,12 +57,12 @@ or a controller without rumble).
 Phones and tablets start with dynamic resolution on and 2× MSAA
 (**Settings → Display**).
 
-**Limit to 60 fps** is on by default. Turn it off to ask for the display's fastest mode.
-**Thermal control** defaults to **Automatic**. If the phone warms up or a race or replay
-consistently misses frames, the game can step down to a rate it can keep. It tries faster
-rates again once the phone has cooled. On a screen running at 60 Hz there may be no lower
-step. Choose **Off** to leave the frame rate to the usual settings. Neither choice changes
-**Limit to 60 fps**.
+**Settings → Display → Frame rate target** defaults to **60 fps**. The 90 and 120 fps targets
+appear when the display offers matching modes at its current resolution. **Unlimited** requests
+the fastest mode. **Thermal control** defaults to **Automatic**, which limits Unlimited to
+that mode's refresh rate. As the phone warms up, Automatic can lower high targets in steps down
+to 60 fps. It tries faster rates again as the phone cools. The 30 and 60 fps targets stay fixed.
+Choose **Off** with **Unlimited** and VSync off to run uncapped.
 
 The performance benchmark, Film replays and video export keep their own timing.
 `gt3r.log` lists the available steps and records each change.

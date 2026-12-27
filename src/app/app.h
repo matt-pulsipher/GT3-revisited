@@ -136,7 +136,7 @@ public:
     void log_display();
     void begin_race_load(const std::string& course) { memory_log_.entering(course); }
 
-    // [video] frame_rate_target = 30 | 60 | unlimited. Android requests a 60 Hz display for either fixed target.
+    // [video] frame_rate_target = 30 | 60 | 90 | 120 | unlimited.
     render::FrameRateTarget frame_rate_target() const;
     void set_frame_rate_target(render::FrameRateTarget target);
     void set_thermal_control(bool on);
@@ -516,15 +516,14 @@ private:
     platform::ThermalMonitor thermal_monitor_;
     bool thermal_race_frame_ = false; // the frame whose wall time arrives at the start of the next iteration
     float thermal_top_hz_ = 0;
-    std::optional<float> thermal_vote_hz_;
+    float thermal_vote_hz_ = -1;
     void* thermal_surface_ = nullptr;
     std::atomic<bool> thermal_resumed_{false};
     double thermal_poll_s_ = 0, thermal_trace_s_ = 0;
     void start_thermal_control();
-    void reset_thermal_steps(float hz);
     void thermal_frame(double now_s, double frame_ms);
     double thermal_limit(float hz);
-    void thermal_vote(std::optional<float> hz);
+    void thermal_vote(float hz);
     // [video] gamma, and its pass while it is not 1 (destroyed before gpu_).
     float gamma_ = 1.0f;
     std::unique_ptr<render::GammaPass> gamma_pass_;
