@@ -1191,6 +1191,13 @@ void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes) {
     if (pending_gpu_work().add(submits, bytes)) SDL_WaitForGPUIdle(device);
 }
 
+namespace {
+std::atomic<u64> g_gpu_changes{1}; // (uploads may be sent from a worker thread)
+} // namespace
+
+void note_gpu_change() { g_gpu_changes.fetch_add(1, std::memory_order_relaxed); }
+u64 gpu_changes() { return g_gpu_changes.load(std::memory_order_relaxed); }
+
 void GpuContext::release_unpresented_memory() {
     const char* driver = gles() ? nullptr : driver_name();
     if (!driver || std::strcmp(driver, "vulkan") != 0) return;
@@ -1210,6 +1217,8 @@ void GpuContext::release_unpresented_memory() {
 void GpuContext::frame_presented(bool measure) {
     pending_gpu_work().frame_presented();
     ++frame_serial_;
+    scene_still_ = false;
+    shown_again_ = std::exchange(showing_again_, false);
     if (!timing_) return;
     if (!measure) {
         frame_first_submit_ns_ = 0;
@@ -1487,6 +1496,7 @@ bool Uploader::submit() {
         flush_failed_ = false;
         return ok;
     }
+    note_gpu_change();
     SDL_GPUTransferBufferCreateInfo ti{};
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     ti.size = u32(staging_.size());

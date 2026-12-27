@@ -932,6 +932,10 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     last_counter_ = now;
     app.note_race_frame(!paused_ && !quick_ && !photo_ && !export_setup_ && !scrub_muted_ && !editor_ && !logger_mode_ &&
                         !preview_ && !backdrop_ && !demo_ && !attract_);
+    // Paused, nothing in the scene moves: its last picture is shown again until something it is drawn from changes.
+    // (Online the race goes on behind the menu; photo mode, the video export and a menu's backdrop draw their own.)
+    if (paused_ && app.gpu() && !online_ && !quick_ && !photo_ && !export_ && !export_setup_ && !editor_)
+        app.gpu()->set_scene_still();
     // A replay's seek in flight: the picture before it held (frozen at the first frame drawn while it runs) until it lands.
     const bool picture_held = scrubber_.picture_held(), picture_freeze = scrubber_.take_freeze();
     // Once per frame; photo mode's renders upload their own times' (photo_animate), and its

@@ -89,6 +89,18 @@ renderer then composites the view as an ordinary texture
   The rule follows the allocation even when dynamic resolution drops below 100%. Native, smaller
   and fixed-size views still allow cycling when overwriting a target. A pass that loads the
   previous contents always keeps the same texture.
+- A still scene (a paused race; off unless the game asks): `GpuContext::set_scene_still`, said again
+  each frame, has `View3D::draw`, `render_env_cube` and `render_offscreen` compare everything they are
+  drawn from with the frame before (`View3D::unchanged`): the camera, every field of the items and the
+  options and what their pointers point to, the targets' size, the context's settings, the pictures they
+  sample (`GpuContext::target_drawing`) and `render::gpu_changes`, which every upload and every change to a
+  `GpuModel` raises. All of it the same: nothing is drawn, and `draw` lays its last picture over the frame
+  again. The game still builds its items each frame, so its own state goes on as if the scene had been
+  drawn. A new field of `DrawItem` or `DrawOptions` is compared without being listed. Drawn each time
+  all the same: a view with an optional pass, a shader mod, a dissolve, a trail, a snapshot or photo mode's
+  mean, one that samples a texture whose contents nobody counts, and everything in a headset. The dynamic
+  resolution and the car detail do not judge a frame that showed a picture again (`shown_again`). Test
+  `render_gpu_still_scene`.
 - Photo mode's motion blur (ours; RACE.md "Pause"): `DrawOptions::accumulate` = Add lays the
   finished picture over a running mean at 1 / k (the k-th since `View3D::reset_accumulation`;
   `encode_resample` into a target-sized texture of `GpuContext::accum_format`: RGBA16F where the

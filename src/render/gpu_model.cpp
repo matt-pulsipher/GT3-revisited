@@ -1,6 +1,7 @@
 #include "render/gpu_model.h"
 
 #include "base/log.h"
+#include "base/texel_hash.h"
 #include "render/deferred_uploads.h"
 #include "render/rt_bvh.h"
 
@@ -452,11 +453,32 @@ void GpuModel::Geometry::fill_positions() {
     }
 }
 
+bool GpuModel::same_update(const std::vector<scene::Vertex>& vertices, const std::vector<u32>* indices,
+                           const std::vector<MeshInfo>* before) {
+    if (ctx_->scene_still()) {
+        std::array<u64, 2> now = content_hash(vertices.data(), vertices.size() * sizeof(scene::Vertex));
+        if (indices) {
+            const std::array<u64, 2> i = content_hash(indices->data(), indices->size() * sizeof(u32));
+            now = content_hash(std::array{now, i}.data(), 2 * sizeof now);
+        }
+        const bool same = updated_ == now && (!before || *before == meshes_);
+        updated_ = now;
+        if (same) return true;
+    } else {
+        updated_.reset();
+    }
+    note_gpu_change();
+    return false;
+}
+
 bool GpuModel::update_vertices(const std::vector<scene::Vertex>& all) {
     if (!vertices_ || all.size() != vertex_count_) return false;
+    if (same_update(all)) return true;
     const Upload u{vertices_, all.data(), u32(all.size() * sizeof(scene::Vertex))};
     if (keep_) geometry_.vertices = all, geometry_.fill_positions();
-    return stage(&u, 1);
+    const bool ok = stage(&u, 1);
+    if (!ok) updated_.reset();
+    return ok;
 }
 
 bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
@@ -491,11 +513,14 @@ GpuModel::GpuModel(GpuContext& ctx, const GpuModel& textures)
 bool GpuModel::update_geometry(const std::vector<scene::Mesh>& meshes) {
     scratch_verts_.clear();
     scratch_indices_.clear();
+    std::vector<MeshInfo> before; // (for same_update)
+    if (ctx_->scene_still()) before.swap(meshes_);
     meshes_.clear();
     index_baked_ = false;
     index16_ = false; // (these buffers hold u32 indices, whatever the model was built with)
     assemble(meshes, textures().size(), false, scratch_verts_, scratch_indices_, meshes_);
     index_nodes();
+    if (same_update(scratch_verts_, &scratch_indices_, &before)) return true;
     vertex_count_ = scratch_verts_.size();
     const u32 vsize = u32(scratch_verts_.size() * sizeof(scene::Vertex));
     const u32 isize = u32(scratch_indices_.size() * sizeof(u32));
@@ -510,16 +535,19 @@ bool GpuModel::update_geometry(const std::vector<scene::Mesh>& meshes) {
     bool ok = vok && iok && stage(uploads, same_indices ? 1 : 2);
     if (ok && keep_) geometry_ = {scratch_verts_, scratch_indices_}, geometry_.fill_positions();
     if (ok && !same_indices) uploaded_indices_ = scratch_indices_;
-    if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {};
+    if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {}, updated_.reset();
     return ok;
 }
 
 bool GpuModel::update_geometry_raw(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices,
                                    std::vector<MeshInfo>&& meshes) {
+    std::vector<MeshInfo> before; // (for same_update)
+    if (ctx_->scene_still()) before.swap(meshes_);
     meshes_ = std::move(meshes);
     index_baked_ = false;
     index16_ = false; // (u32 indices, as update_geometry)
     index_nodes();
+    if (same_update(verts, &indices, &before)) return true;
     vertex_count_ = verts.size();
     const u32 vsize = u32(verts.size() * sizeof(scene::Vertex));
     const u32 isize = u32(indices.size() * sizeof(u32));
@@ -533,7 +561,7 @@ bool GpuModel::update_geometry_raw(const std::vector<scene::Vertex>& verts, cons
     bool ok = vok && iok && stage(uploads, same_indices ? 1 : 2);
     if (ok && keep_) geometry_ = {verts, indices}, geometry_.fill_positions();
     if (ok && !same_indices) uploaded_indices_ = indices;
-    if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {};
+    if (!ok) meshes_.clear(), node_start_.clear(), node_meshes_.clear(), uploaded_indices_.clear(), geometry_ = {}, updated_.reset();
     return ok;
 }
 

@@ -386,6 +386,29 @@ public:
     // The frames presented so far: the last one's serial.
     u64 frame_serial() const { return frame_serial_; }
 
+    // The game says that its 3D scene stands still (a paused race): for the frame being drawn, so it says so again each
+    // frame. Each View3D then keeps what it drew its pictures from and, while all of it stays the same, shows the last
+    // picture again without drawing it (View3D::unchanged). Off unless the game asks.
+    void set_scene_still() {
+#if GT3R_XR
+        if (xr_) return; // (the head moves)
+#endif
+        scene_still_ = true;
+    }
+    bool scene_still() const { return scene_still_; }
+    // A View3D showed its last picture again: that frame's time says nothing of what the scene costs to draw, so the
+    // game's dynamic resolution and car detail do not judge it. shown_again: the last presented frame had one.
+    void note_shown_again() { showing_again_ = true; }
+    bool shown_again() const { return shown_again_; }
+    // The pictures that View3Ds draw for other passes to sample (reflection cubes, offscreen buffers): each drawing has a
+    // number of its own. 0: not such a picture.
+    void note_target_drawn(SDL_GPUTexture* t) { target_drawings_[t] = ++target_drawing_; }
+    void forget_target(SDL_GPUTexture* t) { target_drawings_.erase(t); }
+    u64 target_drawing(SDL_GPUTexture* t) const {
+        const auto it = target_drawings_.find(t);
+        return it != target_drawings_.end() ? it->second : 0;
+    }
+
     // GPU frame times without waiting for the GPU (the device test, render/device_test_run.h): the frames overlap as in
     // the game, the CPU working on the next while the GPU draws the ones before. A fence follows each presented frame's
     // work; a thread notes when each signals. A frame's GPU time runs from when the GPU could start it (the frame before
@@ -502,6 +525,9 @@ private:
     std::unordered_map<u64, SDL_GPUGraphicsPipeline*> pipelines_;
     bool keep_msaa_pipelines_ = false;
     u64 frame_serial_ = 0, frame_first_submit_ns_ = 0, ray_traced_frames_ = 0;
+    bool scene_still_ = false, showing_again_ = false, shown_again_ = false;
+    std::unordered_map<SDL_GPUTexture*, u64> target_drawings_; // note_target_drawn
+    u64 target_drawing_ = 0;
     // time_frames: the fences waited on by timing_thread_, and the frames it timed.
     struct FrameFence {
         u64 serial = 0, start_ns = 0, done_ns = 0;
@@ -577,6 +603,12 @@ private:
 // After submits besides the frame's own (uploads, texture creation): waits for the GPU when
 // the process's PendingGpuWork says so (one GPU device per process).
 void note_gpu_submits(SDL_GPUDevice* device, u32 submits, u64 bytes = 0);
+
+// Counts the changes to what models and textures hold on the GPU: every Uploader's copies and every GpuModel update that
+// is not the same contents again. The game calls note_gpu_change() when the GPU's contents are in doubt (the app back
+// from the background). While gpu_changes() stands still, so do they (View3D::unchanged).
+void note_gpu_change();
+u64 gpu_changes();
 
 // Batches buffer/texture uploads into one command buffer and one transfer buffer:
 //   Uploader up(device); auto* vb = up.buffer(VERTEX, data, size); ...; up.submit();

@@ -1377,8 +1377,10 @@ SDL_AppResult App::iterate() {
     }
     // Automatic car detail first: a slow frame takes the added detail away before the resolution, and the detail grows
     // before the resolution does. One of them at a time judges the frames.
-    detail_.frame(frame_s * 1000.0);
-    if (const double ms = detail_.for_resolution(frame_s * 1000.0); dyn_on_ && !hold_scale_ && !shader_wait_.active() && ms >= 0) {
+    // (Neither judges a frame that showed the paused race's last picture again: it has no scene in it.)
+    const bool drew = !gpu_ || !gpu_->shown_again() || dyn_cycle_s() > 0;
+    if (drew) detail_.frame(frame_s * 1000.0);
+    if (const double ms = detail_.for_resolution(frame_s * 1000.0); dyn_on_ && !hold_scale_ && !shader_wait_.active() && drew && ms >= 0) {
         float s = dyn_.frame(ms, present_ms);
         if (const double c = dyn_cycle_s(); c > 0) { // testing: down to 50% and back up every c seconds
             const double t = std::fmod(double(SDL_GetTicksNS()) / 1e9 / c, 1.0);
@@ -1517,6 +1519,10 @@ SDL_AppResult App::event(const SDL_Event& e) {
         thermal_resumed_ = true; // the same surface address can now refer to a new window
         if (thermal_allowed_ && !thermal_) thermal_vote(thermal_top_hz_);
     }
+    // Back from the background, or the GPU's contents lost: a paused race's picture is drawn again, not shown again.
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_FOREGROUND ||
+        e.type == SDL_EVENT_RENDER_TARGETS_RESET || e.type == SDL_EVENT_RENDER_DEVICE_RESET)
+        render::note_gpu_change();
     menu_devices_.event(e);
     input_->handle_event(e);
     // Back in front on a computer: the controllers' motors as they should be now (a stop sent while away can be lost).
