@@ -43,6 +43,14 @@ if(CMAKE_C_COMPILER_LAUNCHER MATCHES [[(^|[/\\])ccache(\.exe)?(;|$)]])
 endif()
 if(TARGET glslang AND CMAKE_CXX_COMPILER_LAUNCHER MATCHES [[(^|[/\\])ccache(\.exe)?(;|$)]])
   set_property(TARGET glslang PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+  # The generated parser uses relative #line names. ccache resolves them from
+  # Ninja's working directory. Track the real inputs there without editing them.
+  if(CMAKE_GENERATOR MATCHES "^Ninja")
+    foreach(_parser_file glslang.y glslang_tab.cpp glslang_tab.cpp.h)
+      configure_file("${glslang_SOURCE_DIR}/glslang/MachineIndependent/${_parser_file}"
+                     "${CMAKE_BINARY_DIR}/MachineIndependent/${_parser_file}" COPYONLY)
+    endforeach()
+  endif()
 endif()
 
 if(MSVC)
