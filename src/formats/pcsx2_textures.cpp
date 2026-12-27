@@ -368,6 +368,11 @@ std::shared_ptr<const Image> lookup_set_picture(const Pack& pack, const Tex0& te
 
 } // namespace
 
+bool has_picture_for(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs, u64 native_key, const Tex0& tex0) {
+    return pack.contains(native_key) ||
+           (gs && pack.has_pcsx2() && pack.contains_pcsx2(name_of(tex0, set.textures[index].clamp, *gs).name));
+}
+
 std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs,
                                                 const u32* base, u64 native_key, const Tex0* effective_tex0) {
     if (index >= set.textures.size()) return nullptr;

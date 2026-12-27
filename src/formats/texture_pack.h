@@ -69,6 +69,7 @@ public:
     std::shared_ptr<const Image> find_best(u64 native, const std::string& name, bool& pcsx2) const;
     std::shared_ptr<const Image> find_pcsx2(const std::string& name) const;
     bool contains(u64 key) const { return files_.count(key) != 0; }
+    bool contains_pcsx2(const std::string& name) const { return pcsx2_files_.count(name) != 0; }
     // The `source` of the file replacing `key`; empty when none does.
     std::string source_of(u64 key) const;
     // The picture that replaces `key`, decoded on first use and kept while it is among the
@@ -103,6 +104,17 @@ std::vector<std::pair<u64, std::string>> pictures_in(const std::string& dir);
 // own textures unless they set one.
 void set_pack(std::shared_ptr<const Pack> pack);
 std::shared_ptr<const Pack> current_pack();
+
+// work(k) for every k < n, each putting one of the pack's pictures in place, on this thread and as many more as are free:
+// every caller shares one set of helper threads (three fewer than the device has processors, at most seven), and
+// the pictures being read and decoded wait for one another so that together they stay within a share of the device's
+// memory (one larger than that goes alone). An error in one is thrown here once the others have ended.
+void for_each_picture(size_t n, const std::function<void(size_t)>& work);
+// The most for_each_picture had in hand at once since the last call, in bytes, and the memory the pictures share.
+struct PicturesInHand {
+    u64 most = 0, limit = 0;
+};
+PicturesInHand pictures_in_hand();
 
 // The replacement for a texture decoded in full (see above), or null.
 std::shared_ptr<const Image> replacement(u32 width, u32 height, const u32* rgba);

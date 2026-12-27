@@ -6,6 +6,7 @@
 
 #include "base/config.h"
 #include "base/file.h"
+#include "base/parallel_for.h"
 #include "formats/clut_animation.h"
 #include "formats/model/car_model.h"
 #include "formats/model/gltf.h"
@@ -14,6 +15,7 @@
 #include "formats/pcsx2_textures.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
+#include "formats/tex1_writer.h"
 #include "formats/texture_pack.h"
 #include "vfs/pcsx2_relister.h"
 #include "vfs/vfs.h"
@@ -21,10 +23,13 @@
 #define XXH_INLINE_ALL
 #include "../third_party/xxhash/xxhash.h"
 
+#include <atomic>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 using namespace gt3r;
 
@@ -161,6 +166,91 @@ TEST(texture_pack_replaces_decoded_sets) {
 
 // Cars (Options::gs_mip_levels): a texture whose TEX1 has MXL 0 is sampled from its full-size image
 // only, as the GS samples it; MXL > 0 keeps its mips, and so does a texture pack's picture.
+// A set of 8x8 textures, each of a colour of its own, and a pack of pictures for them: found through for_each_picture.
+TEST(texture_pack_replaces_a_large_set) {
+    tex1::Source source;
+    for (u32 i = 0; i < 40; ++i) {
+        tex1::Texture t;
+        t.psm = u32(Psm::CT32), t.width = 8, t.height = 8, t.tex0 = 1ull << 34;
+        t.texels.assign(64, 0x80000000u | (i + 1) * 0x010203u);
+        source.textures.push_back(std::move(t));
+    }
+    const Bytes set = tex1::write_tex1(source);
+    const std::vector<u64> keys = texture_pack::keys_of_set(set);
+    CHECK(keys.size() == 40);
+    std::vector<scene::Texture> plain, packed;
+    gtm1::decode_texture_set(set, plain, "t", 0, nullptr, false);
+
+    const auto dir = test::temp_dir("tp-large-set");
+    auto pack = std::make_shared<texture_pack::Pack>();
+    for (u32 i = 0; i < 40; ++i) {
+        const std::string path = (dir / (texture_pack::key_name(keys[i]) + ".png")).string();
+        if (i % 5 == 1) continue; // no picture
+        if (i % 5 == 2) CHECK(write_host_file(path, Bytes(100, u8(i)))); // not a PNG
+        else if (i % 5 != 3) write_png(path, 16 + i, 24, std::vector<u32>((16 + i) * 24, 0xFF000000u | i));
+        CHECK(pack->add_file(keys[i], path)); // (i % 5 == 3: its file is missing)
+    }
+    PackScope scope(pack);
+    for (int again = 0; again < 2; ++again) {
+        packed.clear();
+        gtm1::decode_texture_set(set, packed, "t");
+        CHECK(packed.size() == 40);
+        for (u32 i = 0; i < packed.size(); ++i) {
+            const bool replaced = i % 5 == 0 || i % 5 == 4;
+            CHECK(packed[i].name == plain[i].name);
+            CHECK(packed[i].width == (replaced ? 16 + i : 8) && packed[i].height == (replaced ? 24u : 8u));
+            CHECK(packed[i].rgba == (replaced ? scene::Texels((16 + i) * 24, 0xFF000000u | i) : plain[i].rgba));
+            CHECK(packed[i].nearest == (!replaced && plain[i].nearest));
+        }
+    }
+}
+
+// Large pictures wait for one another: what is in hand at once stays within the limit, however many threads ask.
+TEST(texture_pack_pictures_in_hand_are_bounded) {
+    const auto dir = test::temp_dir("tp-in-hand");
+    const std::string path = write_png(dir / "large.png", 4096, 2048, std::vector<u32>(4096 * 2048, 0xFF102030u));
+    texture_pack::Pack pack; // (one file under many keys: a picture each)
+    for (u64 k = 0; k < 24; ++k) pack.add_file(k, path);
+    texture_pack::pictures_in_hand();
+    std::atomic<int> right{0};
+    parallel_for(3, 3, [&](size_t caller) { // (cars are built on several threads)
+        texture_pack::for_each_picture(8, [&](size_t k) {
+            const auto image = pack.find(caller * 8 + k);
+            if (image && image->width == 4096 && image->rgba.back() == 0xFF102030u) ++right;
+        });
+    });
+    CHECK(right == 24);
+    const texture_pack::PicturesInHand hand = texture_pack::pictures_in_hand();
+    const u64 one = 8ull * 4096 * 2048;
+    CHECK(hand.most >= one && hand.most <= std::max(hand.limit, one + (1 << 20)));
+    CHECK(texture_pack::pictures_in_hand().most == 0); // (all given back)
+}
+
+TEST(texture_pack_for_each_picture_passes_errors_on) {
+    std::atomic<int> ran{0};
+    std::string error;
+    try {
+        texture_pack::for_each_picture(20, [&](size_t k) {
+            ++ran;
+            if (k == 7) throw FormatError("picture 7");
+        });
+    } catch (const FormatError& e) {
+        error = e.what();
+    }
+    CHECK(error == "picture 7" && ran == 20);
+    // However many ask at once, the threads at work are the callers and the helpers they share.
+    std::atomic<int> now{0}, most{0};
+    parallel_for(6, 6, [&](size_t) {
+        texture_pack::for_each_picture(30, [&](size_t) {
+            const int n = ++now;
+            for (int m = most; n > m && !most.compare_exchange_weak(m, n);) {}
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            --now;
+        });
+    });
+    CHECK(most <= 6 + 7);
+}
+
 TEST(texture_set_mip_levels_follow_tex1) {
     Bytes set = synthetic_set(false);
     std::vector<scene::Texture> t;
