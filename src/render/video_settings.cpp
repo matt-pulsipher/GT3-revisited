@@ -43,6 +43,8 @@ FrameRateTarget frame_rate_target_setting(const IniDocument& config, bool mobile
     if (const auto value = config.get("video", "frame_rate_target")) {
         if (*value == "30") return FrameRateTarget::Fps30;
         if (*value == "60") return FrameRateTarget::Fps60;
+        if (*value == "90") return FrameRateTarget::Fps90;
+        if (*value == "120") return FrameRateTarget::Fps120;
         if (to_lower(*value) == "unlimited") return FrameRateTarget::Unlimited;
     } else if (const auto legacy = config.get("video", "limit_60fps")) {
         const auto flag = to_lower(trim(*legacy));

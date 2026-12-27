@@ -8,18 +8,31 @@
 
 namespace gt3r::render {
 
-// In Display's choice order. The simulation always runs at its own fixed rate.
-enum class FrameRateTarget { Fps30, Fps60, Unlimited };
+// The simulation always runs at its own fixed rate.
+enum class FrameRateTarget { Fps30, Fps60, Unlimited, Fps90, Fps120 };
 
 inline const char* frame_rate_word(FrameRateTarget target) {
-    return target == FrameRateTarget::Fps30 ? "30" : target == FrameRateTarget::Fps60 ? "60" : "unlimited";
+    using enum FrameRateTarget;
+    switch (target) {
+    case Fps30: return "30";
+    case Fps60: return "60";
+    case Fps90: return "90";
+    case Fps120: return "120";
+    case Unlimited: return "unlimited";
+    }
+    return "unlimited";
+}
+
+// Only the high targets need an explicit request on phones that default games to 60 Hz.
+inline float high_refresh_hz(FrameRateTarget target) {
+    return target == FrameRateTarget::Fps90 ? 90 : target == FrameRateTarget::Fps120 ? 120 : 0;
 }
 
 // Match fractional refresh rates (59.94, 119.88). On a 90 or 144 Hz display a 60 fps
 // target still limits the loop to 60, including with VSync off. Film replays have their
 // own cap and need equal slots, so they take the nearest whole number of refreshes.
 inline double frame_limit_hz(FrameRateTarget target, double refresh_hz, double replay_cap = 0) {
-    double rate = target == FrameRateTarget::Fps30 ? 30 : target == FrameRateTarget::Fps60 ? 60 : 0;
+    double rate = target == FrameRateTarget::Fps30 ? 30 : target == FrameRateTarget::Fps60 ? 60 : high_refresh_hz(target);
     const auto aligned = [refresh_hz](double fps) {
         return refresh_hz > 0 ? refresh_hz / std::max(1.0, std::round(refresh_hz / fps)) : fps;
     };
