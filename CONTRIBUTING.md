@@ -51,6 +51,8 @@ Android and release packaging) are in [README](README.md#building),
 For a fresh worktree, the optional `dev` preset builds the Release app, `gt3tool`
 and `gt3r_tests`. Install Ninja and a recent ccache (tested with 4.14.4) on
 your PATH.
+If you reached the checkout through a symbolic link such as `/tmp` on macOS,
+run `cd -P .` first. This keeps CMake and ccache on the same physical path.
 
 ```sh
 cmake --preset dev
