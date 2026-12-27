@@ -567,7 +567,7 @@ The list is `render/warm_keys.*`. It names each pass once (blend, cull, depth an
 stencil, target), and `add_draw_variants` adds every way View3D can draw that pass, which changes
 with the camera and the settings: clipped at the guard band, as a coplanar overlay, with or without
 the alpha test, on the plain or a fast path, its cut-outs smoothed with MSAA. A new way to draw goes
-there, and a new pass in the list. It is about 1,200 pipelines without MSAA and 1,600 with it.
+there, and a new pass in the list. It is about 1,900 pipelines without MSAA and 2,400 with it.
 `canonical_key` folds the keys whose pipelines are equal on the device. A combination the list lacks
 is created on first use, and the log names it with its packed key ("3D pipeline built on first use").
 
