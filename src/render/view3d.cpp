@@ -3027,7 +3027,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             sb = {v.item->texture, ctx_.sampler(true, true)};
             textured = true;
         } else if (p.texture >= 0) {
-            const GpuModel::TextureInfo& t = model->textures()[size_t(p.texture)];
+            const GpuModel::TextureInfo& t = model->sampled_texture(size_t(p.texture));
             if (t.texture) {
                 sb = {t.texture, ctx_.sampler(t.clamp_u || (p.flags & scene::kClampU), t.clamp_v || (p.flags & scene::kClampV),
                                               t.no_mips)};

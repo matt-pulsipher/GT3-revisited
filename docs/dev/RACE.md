@@ -848,8 +848,11 @@ textures as palette indices) to the race. `race::ClutAnimations` (owned by `Cour
 the scenery, backdrop and slot 5, by `WetRoad` for slot 9 and by `Billboards`) restarts them in
 `reset_run_state` (every live run and replay: back to frame 0, then the start signal for the
 run's countdown, 0 for rolling and flying starts), advances them 1/60 s per race step (`tick`,
-so not while paused) and uploads the recoloured textures once per drawn frame
-(`GpuModel::update_textures`, mipmaps rebuilt). The alpha test of a primitive whose texture an
+so not while paused) and hands the models the new colors once per drawn frame
+(`GpuModel::update_palettes`). A texture something sampled since its last upload is uploaded then, its mipmaps
+rebuilt; the others wait until a draw samples them (`GpuModel::sampled_texture`, which every view, mirror,
+reflection, shadow and lighting pass binds a model's textures through), so signs out of sight cost only their
+palettes. The alpha test of a primitive whose texture an
 animation feeds is decided over every frame's palette (`build_model`'s minimum alpha).
 
 ## HUD

@@ -226,18 +226,40 @@ u32 ClutTextures::min_alpha(u32 index) const {
     return 255;
 }
 
-void ClutTextures::recolour(Record& r) const {
-    u32 pal[256];
+void ClutTextures::palette(const Record& r, u32 (&out)[256]) const {
     for (u32 i = 0; i < 256; ++i) {
         u32 c = r.palette[i];
         if (r.source[i] >= 0) c = clut_rgba(colours_[size_t(r.source[i] >> 16)][size_t(r.source[i] & 0xFFFF)], r.cpsm);
-        pal[i] = r.tcc ? c : (c | 0xFF000000u);
+        out[i] = r.tcc ? c : (c | 0xFF000000u);
     }
+}
+
+std::vector<std::vector<u8>> ClutTextures::take_texels() {
+    std::vector<std::vector<u8>> out;
+    for (Record& r : records_) {
+        out.push_back(std::move(r.texels));
+        r.texels = {}, r.rgba = {};
+    }
+    return out;
+}
+
+void ClutTextures::recolour(Record& r) const {
+    u32 pal[256];
+    palette(r, pal);
     r.rgba.resize(r.texels.size());
     for (size_t k = 0; k < r.texels.size(); ++k) r.rgba[k] = pal[r.texels[k]];
 }
 
 std::vector<u32> ClutTextures::refresh() {
+    std::vector<u32> out;
+    for (const Record* r : refresh_palettes()) {
+        recolour(records_[size_t(r - records_.data())]);
+        out.push_back(r->index);
+    }
+    return out;
+}
+
+std::vector<const ClutTextures::Record*> ClutTextures::refresh_palettes() {
     const std::vector<Tex1::ClutAnimation>& anims = player_.animations();
     std::vector<bool> changed(anims.size(), false);
     std::vector<u32> now;
@@ -246,13 +268,11 @@ std::vector<u32> ClutTextures::refresh() {
         player_.colours(ai, now.data());
         if (now != colours_[ai]) colours_[ai] = now, changed[ai] = true;
     }
-    std::vector<u32> out;
-    for (Record& r : records_) {
+    std::vector<const Record*> out;
+    for (const Record& r : records_) {
         bool dirty = false;
         for (u32 i = 0; i < 256 && !dirty; ++i) dirty = r.source[i] >= 0 && changed[size_t(r.source[i] >> 16)];
-        if (!dirty) continue;
-        recolour(r);
-        out.push_back(r.index);
+        if (dirty) out.push_back(&r);
     }
     return out;
 }
