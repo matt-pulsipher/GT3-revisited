@@ -91,8 +91,14 @@ TEST(warm_keys_hold_the_cars_rims_and_the_overlays) {
 TEST(warm_keys_hold_gran_turismo_4s_cars) {
     for (bool multisampled : {false, true}) {
         const std::set<u64> keys = packed(warm_keys(device(multisampled)));
-        for (u64 k : {0x4008229ull, 0x8088008ull, 0x9004020209ull, 0x19004020209ull, 0x19004020211ull, 0x9040020000ull, 0x9040020008ull, 0x100402000cull})
+        for (u64 k : {0x4008229ull, 0x8088008ull, 0x9004020209ull, 0x19004020209ull, 0x19004020211ull, 0x9040020000ull, 0x9040020008ull})
             CHECK(keys.count(k) == 1);
+        // The same glint in a gap picture and on the track (Tsukuba, 32 cars): only the latter writes frame alpha.
+        for (AlphaWrite alpha : {AlphaWrite::Keep, AlphaWrite::Write}) {
+            PipelineKey glint = plain(BlendMode::DestAlphaAdd, CullMode::Back, false, alpha);
+            glint.stencil = 1, glint.no_discard = true;
+            CHECK(keys.count(glint.pack()) == 1);
+        }
     }
 }
 

@@ -119,6 +119,7 @@ void add_frame_alpha_passes(std::vector<PipelineKey>& keys, const WarmDevice& de
             }
         for (u8 stencil : {u8(1), u8(2)}) // (blended over the car without its depth)
             add_draw_variants(keys, pass(BlendMode::Alpha, c, false, AlphaWrite::Write, stencil), {}, device);
+        add_draw_variants(keys, pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Write, 1), {}, device);
         add(pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Write, 2), true, true); // (the glints, the reflections)
         add(pass(BlendMode::DestAlphaAdd, c, false, AlphaWrite::Write, 3), false, true);
         PipelineKey full = pass(BlendMode::Opaque, c, false, AlphaWrite::Keep, 2); // (a pass's full alpha into the stencil)
