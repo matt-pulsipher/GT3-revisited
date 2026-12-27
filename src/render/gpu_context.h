@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -178,6 +179,11 @@ struct WarmProgress {
     int done = 0, total = 0;
     bool ready() const { return done >= total; }
 };
+
+// How many shaders or pipelines a device makes at once. Metal: up to half the processor's cores, 6 at most, 2 on a phone or a
+// tablet. SDL's Metal backend keeps nothing between the two calls and Metal's device takes them from any thread. One at a time
+// on every other driver (SDL_GetGPUDeviceDriver).
+unsigned gpu_build_threads(std::string_view driver, bool mobile, unsigned cores);
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -337,8 +343,9 @@ public:
     SDL_GPUShader* create_shader(const ShaderCode& code, bool vertex, Uint32 samplers, Uint32 uniform_buffers);
 
     SDL_GPUGraphicsPipeline* pipeline(const PipelineKey& key);
+    size_t pipeline_count(); // those made at this sample count, on any thread
     u64 pipeline_generation() const { return pipelines_gen_.load(std::memory_order_acquire); }
-    // Creates the pipelines races and menus draw with on a background thread, ahead of their
+    // Creates the pipelines races and menus draw with in the background (gpu_build_threads), ahead of their
     // first use: one takes ~65 ms on a Galaxy A15 (Mali), a stutter the first time each blend /
     // cull / write combination appears in a session. Not on OpenGL ES (its objects belong to
     // the context, on the main thread). The list is render/warm_keys.h's. A new sample count builds it again.
@@ -447,6 +454,9 @@ private:
     SDL_GPUGraphicsPipeline* create_pipeline(const PipelineKey& key);
     bool build_pipeline(const PipelineKey& key); // into pipelines_ unless there; true when built
     WarmDevice warm_device() const;
+    // work(i), which makes a shader or a pipeline, for every i < n: on this thread as long as the driver has them kept, then
+    // on gpu_build_threads from the first it has to compile. Returns when all are done.
+    template <class Work> void build_each(size_t n, const Work& work) const;
     void stop_warming();
     void release_pipelines();
 
@@ -516,7 +526,7 @@ private:
     u64 timing_last_done_ns_ = 0; // (the thread's: the frame before's fence)
     std::string device_text_;
     std::unordered_map<int, std::unordered_map<u64, SDL_GPUGraphicsPipeline*>> msaa_pipelines_; // by SDL_GPUSampleCount
-    std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' thread adds to it)
+    std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' threads add to it)
     std::atomic<u64> pipelines_gen_{1};
     std::thread warm_thread_;
     std::atomic<bool> warm_stop_{false};

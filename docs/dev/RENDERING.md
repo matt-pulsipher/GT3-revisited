@@ -560,6 +560,14 @@ cull, depth write, lines, coverage, alpha, "x" MSAA, e.g. `pipe100000x4`), so a 
 names the pipeline, and the start-up log line "3D renderer: GPU …, driver …" gives the device
 name and driver version.
 
+On Metal the shaders reach the driver as source text, and the first start after an install compiles each of the model
+shaders (up to 0.8 s apiece on an M1 Max) before anything can be drawn. `GpuContext::init` makes them, and the warm-up its
+list, through `build_each`: on one thread as long as the driver has them kept, as on every later start, and from the first
+it has to compile on several, half the cores, 6 at most, 2 on a phone or tablet (`gpu_build_threads`). The threads take
+the list's keys in its order, and stop after the one each is on. SDL's Metal backend keeps nothing between two of these
+calls and `MTLDevice` takes them from any thread. The other drivers get one thread: OpenGL ES's objects belong to its
+context's thread, and SDL's documentation does not promise it for Vulkan.
+
 A Mali-G52 driver (r25p1, Android 11: Moto G20, realme C21Y) crashed in its shader compiler
 (a null read in `cmpbe_v2_compile_multiple_shaders`) on the first pipeline it built, on any
 thread, at any MSAA level. Tried one by one on a Moto G20 (Firebase Test Lab, see

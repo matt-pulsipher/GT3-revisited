@@ -116,3 +116,14 @@ TEST(warm_keys_canonical_key_drops_what_makes_no_difference) {
     k.depth_only = true;
     CHECK(canonical_key(k, device(true)).blend == BlendMode::Opaque && canonical_key(k, device(true)).alpha == AlphaWrite::Keep);
 }
+
+// Shaders and pipelines are made at once on Metal alone, on half the cores and few threads on a phone.
+TEST(warm_up_threads) {
+    for (const char* driver : {"vulkan", "direct3d12", "gles", ""}) CHECK(gpu_build_threads(driver, false, 32) == 1);
+    CHECK(gpu_build_threads("metal", false, 0) == 1);
+    CHECK(gpu_build_threads("metal", false, 2) == 1);
+    CHECK(gpu_build_threads("metal", false, 8) == 4);
+    CHECK(gpu_build_threads("metal", false, 32) == 6);
+    CHECK(gpu_build_threads("metal", true, 6) == 2);
+    CHECK(gpu_build_threads("metal", true, 1) == 1);
+}
