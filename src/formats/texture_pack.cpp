@@ -179,21 +179,9 @@ namespace {
 
 void collect_pngs(const std::string& dir, int depth, std::vector<std::pair<u64, std::string>>& out) {
     if (depth > 16) return;
-    struct Ctx {
-        std::vector<std::string> names;
-    } ctx;
-    SDL_EnumerateDirectory(
-        dir.c_str(),
-        [](void* user, const char*, const char* name) {
-            static_cast<Ctx*>(user)->names.push_back(name);
-            return SDL_ENUM_CONTINUE;
-        },
-        &ctx);
-    std::sort(ctx.names.begin(), ctx.names.end());
-    for (const std::string& name : ctx.names) {
-        const std::string path = dir + "/" + name;
-        if (host_is_directory(path)) collect_pngs(path, depth + 1, out);
-        else if (std::optional<u64> key = key_in_file_name(name)) out.emplace_back(*key, path);
+    for (const HostName& e : host_dir_names(dir)) {
+        if (e.dir) collect_pngs(dir + "/" + e.name, depth + 1, out);
+        else if (std::optional<u64> key = key_in_file_name(e.name)) out.emplace_back(*key, dir + "/" + e.name);
     }
 }
 

@@ -6,6 +6,8 @@
 #include <SDL3/SDL_iostream.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 
 namespace gt3r {
 
@@ -156,6 +158,27 @@ std::vector<HostDirEntry> host_dir_entries(const std::string& dir) {
         out.push_back(std::move(e));
     }
     std::sort(out.begin(), out.end(), [](const HostDirEntry& a, const HostDirEntry& b) { return a.name < b.name; });
+    return out;
+}
+
+std::vector<HostName> host_dir_names(const std::string& dir) {
+    std::vector<HostName> out;
+    std::error_code ec;
+    std::filesystem::directory_iterator it(std::filesystem::path(std::u8string(dir.begin(), dir.end())), ec); // (UTF-8)
+    for (; !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+        HostName e;
+        try {
+            const std::u8string name = it->path().filename().u8string();
+            e.name.assign(name.begin(), name.end());
+        } catch (const std::exception&) {
+            continue; // (a Windows name that is not Unicode text)
+        }
+        std::error_code unknown;
+        const bool link = it->is_symlink(unknown);
+        e.dir = link || unknown ? host_is_directory(dir + "/" + e.name) : it->is_directory(unknown);
+        out.push_back(std::move(e));
+    }
+    std::sort(out.begin(), out.end(), [](const HostName& a, const HostName& b) { return a.name < b.name; });
     return out;
 }
 

@@ -29,6 +29,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 #include <thread>
 
 using namespace gt3r;
@@ -137,6 +139,49 @@ TEST(texture_pack_folders_and_mod_priority) {
     std::shared_ptr<const texture_pack::Image> img = folder.find(0xBB);
     CHECK(img && img->width == 2 && img->rgba == px);
     CHECK(!folder.find(0xCC));
+}
+
+// What a mod scan lists: files at any depth, through links to folders, a folder named like a picture still a folder.
+TEST(texture_pack_folder_listing) {
+    namespace fs = std::filesystem;
+    const auto root = test::temp_dir("tp-listing");
+    const Bytes any(3, 1);
+    const auto put = [&](const fs::path& p) {
+        fs::create_directories(p.parent_path());
+        CHECK(write_host_file(p.string(), any));
+    };
+    const auto textures = root / "mods" / "m" / "textures", files = root / "mods" / "m" / "files";
+    put(textures / "b" / "c" / "x-0000000000000001.png");
+    put(textures / "a-0000000000000002.png");
+    put(textures / "d-0000000000000003.png" / "e-0000000000000004.png");
+    put(textures / "notes.txt");
+    put(files / "crs" / "one.bin");
+    put(files / "two.bin");
+    put(root / "elsewhere" / "f-0000000000000005.png");
+    std::vector<std::pair<u64, std::string>> want = {{2, "a-0000000000000002.png"},
+                                                     {1, "b/c/x-0000000000000001.png"},
+                                                     {4, "d-0000000000000003.png/e-0000000000000004.png"}};
+    std::error_code ec; // (Windows makes links only for those allowed to)
+    fs::create_directory_symlink(root / "elsewhere", textures / "linked", ec);
+    if (!ec) {
+        fs::create_symlink(root / "elsewhere" / "f-0000000000000005.png", textures / "link-0000000000000006.png");
+        fs::create_directory_symlink(root / "elsewhere", files / "linked");
+        fs::create_symlink(root / "nowhere", textures / "gone-0000000000000007.png");
+        want.insert(want.end(), {{7, "gone-0000000000000007.png"},
+                                 {6, "link-0000000000000006.png"},
+                                 {5, "linked/f-0000000000000005.png"}});
+    }
+    for (auto& [key, path] : want) path = textures.string() + "/" + path;
+    CHECK(texture_pack::pictures_in(textures.string()) == want);
+    CHECK(texture_pack::pictures_in((root / "nowhere").string()).empty());
+    Vfs vfs(nullptr);
+    vfs.scan_mods((root / "mods").string(), nullptr);
+    std::vector<std::string> listed = {"crs/one.bin", "two.bin"};
+    if (!ec) listed.insert(listed.begin() + 1, "linked/f-0000000000000005.png");
+    CHECK(vfs.mods().size() == 1 && vfs.mods()[0].files == listed);
+    // Each entry as the system describes it when asked.
+    for (const auto& dir : {textures, files, root})
+        for (const HostName& e : host_dir_names(dir.string())) CHECK(e.dir == host_is_directory((dir / e.name).string()));
 }
 
 TEST(texture_pack_replaces_decoded_sets) {
