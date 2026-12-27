@@ -362,8 +362,10 @@ public:
     // cull / write combination appears in a session. Not on OpenGL ES (its objects belong to
     // the context, on the main thread). The list is render/warm_keys.h's. A new sample count builds it again.
     void warm_pipelines();
-    // (ready when nothing is built ahead). The shader mods' passes (set_mod_shaders) count with them.
+    // Includes shader mods and the optional rendering passes when requested. Ready when nothing is built ahead.
     WarmProgress warm_progress() const;
+    // First-use builds after the 3D list finished, across the run. A sweep checks this on the drawing thread.
+    u64 warm_misses() const { return warm_misses_; }
     // Shader mods (render/mod_shaders.h): the passes drawn over each 3D view's finished picture, from now on. They are
     // compiled on a thread (on SDL_GPU their pipelines built there too); the same list again changes nothing.
     void set_mod_shaders(std::vector<ModShaderPass> passes);
@@ -577,6 +579,7 @@ private:
     std::thread warm_thread_;
     std::atomic<bool> warm_stop_{false};
     std::atomic<int> warm_done_{0}, warm_total_{0}; // warm_progress
+    u64 warm_misses_ = 0;
     bool warm_ = false; // warm_pipelines was asked for (again after an MSAA change)
     std::unique_ptr<CinemaPipelines> cinema_; // prepare_cinema's, built by cinema_thread_
     std::unique_ptr<ModShaders> mod_shaders_; // set_mod_shaders
@@ -589,7 +592,8 @@ private:
     std::atomic<RtState> cinema_rt_state_{RtState::None};
     bool cinema_rt_wait_ = true;
     std::mutex cinema_mutex_; // the two below
-    bool cinema_rt_asked_ = false, cinema_building_ = false; // (building: cinema_thread_ still looks at asked)
+    bool cinema_rt_asked_ = false; // guarded by cinema_mutex_
+    std::atomic<bool> cinema_building_{false}; // includes requested ray tracing, even when started later
     void build_cinema(bool passes); // cinema_thread_: the passes' pipelines, then the ray tracing's when asked for
     struct TextureKey {
         u32 width, height;

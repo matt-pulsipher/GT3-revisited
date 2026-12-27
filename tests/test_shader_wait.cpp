@@ -52,3 +52,17 @@ TEST(shader_wait_skip) {
     CHECK(!w.frame(true, {12, 1000}, cross, kFrame));
     CHECK(!w.frame(true, {13, 1000}, none, kFrame));
 }
+
+TEST(shader_wait_until_ready_holds_quick_builds_and_rebuilds) {
+    ShaderWait w(ShaderWait::Policy::UntilReady);
+    CHECK(!w.frame(true, {0, 0}, {}, kFrame));
+    CHECK(w.frame(true, {0, 1200}, {}, kFrame));
+    CHECK(w.frame(true, {1100, 1200}, {}, 0.5));
+    CHECK(w.frame(true, {1199, 1200}, {}, kFrame));
+    CHECK(!w.frame(true, {1200, 1200}, {}, kFrame));
+    CHECK(w.frame(true, {1, 1800}, {}, kFrame));
+    CHECK(!w.frame(true, {1000, 1800}, pressing(PadButton::Cross), 1.0));
+    CHECK(!w.frame(true, {1200, 1800}, {}, kFrame)); // Skip lasts until this build completes.
+    CHECK(!w.frame(true, {1800, 1800}, {}, kFrame));
+    CHECK(w.frame(true, {1, 1200}, {}, kFrame));
+}

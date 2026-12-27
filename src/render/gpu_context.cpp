@@ -668,6 +668,7 @@ void GpuContext::build_cinema(bool passes) {
         cinema_rt_state_.store(RtState::Failed, std::memory_order_release);
         LOG_WARN("Ray tracing: the device could not make its pipelines; drawn without it");
     }
+    cinema_building_ = false;
 }
 
 const CinemaRtPipelines* GpuContext::cinema_rt_pipelines() {
@@ -679,6 +680,7 @@ void GpuContext::stop_cinema() {
     cinema_stop_ = true;
     if (cinema_thread_.joinable()) cinema_thread_.join();
     cinema_ready_ = false;
+    cinema_building_ = cinema_rt_asked_ = false;
     if (cinema_) cinema_->release(device_);
     cinema_.reset();
     if (cinema_rt_) cinema_rt_->release(device_);
@@ -779,6 +781,10 @@ void GpuContext::warm_pipelines() {
 WarmProgress GpuContext::warm_progress() const {
     const int total = warm_total_;
     WarmProgress p{std::min(warm_done_.load(), total), total};
+    if (cinema_) {
+        ++p.total;
+        if (!cinema_building_) ++p.done;
+    }
     if (mod_shaders_) {
         const WarmProgress m = mod_shaders_->progress();
         p.done += m.done, p.total += m.total;
@@ -823,10 +829,17 @@ size_t GpuContext::pipeline_count() {
 SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& wanted) {
     const PipelineKey key = canonical_key(wanted, warm_device());
     const u64 packed = key.pack();
+    bool missed;
     {
         std::lock_guard lock(pipelines_mutex_);
         auto it = pipelines_.find(packed);
         if (it != pipelines_.end()) return it->second;
+        missed = warm_ && warm_done_.load() == warm_total_.load();
+    }
+    // A draw can beat the worker after Skip. Only a miss against the finished list proves a gap.
+    if (missed) {
+        ++warm_misses_;
+        LOG_WARN("3D pipeline missing from warm-up (key %011llx)", static_cast<unsigned long long>(packed));
     }
     // Not warmed: built here, on the render thread, which stalls the frame (~200 ms per
     // pipeline on some phone GPUs).

@@ -569,15 +569,20 @@ with the camera and the settings: clipped at the guard band, as a coplanar overl
 the alpha test, on the plain or a fast path, its cut-outs smoothed with MSAA. A new way to draw goes
 there, and a new pass in the list. It is about 1,900 pipelines without MSAA and 2,400 with it.
 `canonical_key` folds the keys whose pipelines are equal on the device. A combination the list lacks
-is created on first use, and the log names it with its packed key ("3D pipeline built on first use").
+is created on first use. After the list finishes, each new key gives a warning with its packed value
+and counts toward `GpuContext::warm_misses()`. A draw that gets ahead of an unfinished list after
+Skip still logs "3D pipeline built on first use" but does not count as a miss.
 
 The "Building shaders" page (`app/shader_wait.*`) holds the game as it opens while the list
 is built: a bar, the count, and Skip (Cross, Circle, Triangle, Start or a tap), which opens the game
-with the rest built behind it. The first 0.4 s measure the pace, with the screen black: when under
+with the rest built behind it. By default the first 0.4 s measure the pace, with the screen black: when under
 5 s of work is left, as on a start whose pipelines the driver kept, the game opens without the page
 and the rest is built while the opening movie and title play. It comes once a run, with a disc open,
 so the first-run screen is never held; not on OpenGL ES, which builds nothing ahead, nor in the
-device test, benchmarks and scripted runs. `GT3R_SHADER_WAIT=<ms>` (testing) makes each pipeline
+device test, benchmarks and scripted runs. With `ShaderWait::Policy::UntilReady` (GT4), even
+a quick build waits for completion unless skipped. A later rebuild gets its own wait. The optional
+rendering passes, when requested, count as one job until their build finishes, including on failure.
+`GT3R_SHADER_WAIT=<ms>` (testing) makes each pipeline
 take at least that long and shows the page in scripted runs too.
 
 On Android the compiling thread is named after the key while the driver works ("pipe" + blend,
