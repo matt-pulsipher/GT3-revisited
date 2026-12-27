@@ -49,6 +49,13 @@ SDL_IOStream* host_open_read_write(const std::string& path);
 
 // Last modification time of a host file (seconds since 1970), nullopt if missing.
 std::optional<s64> host_file_mtime(const std::string& path);
+// What tells one state of a host file from another without reading it; nullopt if missing.
+struct HostFileStamp {
+    s64 mtime = 0; // nanoseconds since 1970, as fine as the file system keeps it
+    u64 size = 0;
+    bool operator==(const HostFileStamp&) const = default;
+};
+std::optional<HostFileStamp> host_file_stamp(const std::string& path);
 bool host_path_exists(const std::string& path);
 bool host_is_directory(const std::string& path);
 

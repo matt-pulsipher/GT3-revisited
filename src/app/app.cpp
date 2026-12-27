@@ -1420,7 +1420,7 @@ SDL_AppResult App::iterate() {
         LOG_WARN("Frame %d: %.0f ms between frames", frame_, double(now - hitch_prev_end_) / 1e6);
     if (windowless_ && !quit_) pace_frame(); // (not counted in GT3R_HITCH's frame times)
     hitch_prev_end_ = SDL_GetTicksNS();
-    memory_log_.frame(hitch_prev_end_);
+    if (memory_log_.frame(hitch_prev_end_) && vfs_) vfs_->race_loaded();
     if (quit_ && benchmark_ && !benchmark_->valid()) return SDL_APP_FAILURE; // (the result is still written: shutdown)
     return quit_ ? SDL_APP_SUCCESS : SDL_APP_CONTINUE;
 }
