@@ -595,7 +595,7 @@ SDL's trigger rumble does nothing there.
   cancelling that): the 3D picture alone, read back at the size it was rendered
   (`View3D::read_picture`: supersampled pictures at their full size, the original resolution's
   640 x 448), as `screenshots/gt3r-photo-<date>-<time>.png` in the save folder chosen in
-  the settings ([saves] folder; by default the user data folder, where F12's screenshots go). "Photo saved" shows as a toast; the crosshair, menu and hints are not in the file.
+  the settings ([saves] folder; by default the user data folder, where F12's screenshots go). The app's `PictureWriter` (`formats/picture_writer.h`) compresses and writes it while the game goes on, as F12's screenshots; "Photo saved" shows as a toast once the file is there; the crosshair, menu and hints are not in the file.
   A replay's list also has Video export (ours, screen_race_export.cpp, on the shared `app/video_export.h`).
   It opens the setup panel first, the replay still paused (`open_export_setup`, `VideoExportSetup`):
   output MP4 or PNG frames, frame rate 30 / 60 fps, size 480p / 720p / 1080p / 4K, aspect 16:9 / 4:3,

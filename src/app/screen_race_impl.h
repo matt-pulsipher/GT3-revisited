@@ -663,6 +663,7 @@ private:
     void update_photo(App& app, double dt);
     void render_photo(Ui& ui);
     void save_photo(App& app); // the finished picture as a PNG in the screenshots folder
+    void photo_saves_done();   // each frame: the toast of a photo whose file is there, or could not be written
     std::string photo_status() const; // its follow setting, shutter, aspect ("Roadside, 1/60 s, 16:9")
     static constexpr int kPhotoMenuRows = 6; // the camera menu: follow, shutter, aperture, aspect, orientation, grid (kPhotoMenuActions)
     std::vector<std::string> photo_menu_values() const; // its rows' values
@@ -1366,6 +1367,7 @@ private:
     sim::VehicleState photo_state_;
     std::optional<float> alpha_at_;   // frame_alpha's override while a photo render draws
     bool photo_save_ = false;         // Cross pressed: the photo is saved once it is finished
+    std::deque<PictureWriter::Ticket> photo_saves_; // photos being written
     race::PhotoHistory photo_history_; // the replay's or race's last ticks (a shutter longer than one)
     std::vector<sim::VehicleState> photo_cars_; // record_photo_history's, kept between ticks
     u32 photo_ticks_ = 0;             // ticks pushed into it
