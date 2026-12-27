@@ -336,6 +336,7 @@ private:
     void server_failed(const std::string& why);
     void bind(u64 key, u64 token, u8 a, u8 b);
     void send_join_punch(const Address& to, u64 nonce, bool from_host, bool heard);
+    bool unanswered(const Conn& c) const;
     void connect_host(const Address& addr, u64 relay_key);
     void handle_punch(const Address& from, ByteSpan data);
     void handle(Conn& c, ByteSpan msg, double arrived);
@@ -395,6 +396,7 @@ private:
     std::map<u64, Join> joins_;
     u64 join_nonce_ = 0;  // client
     Join my_join_;        // client: the host's endpoints and our punching
+    bool ask_again_ = true; // client: an unanswered join may be looked up again (not once the server refused one)
     Bytes hello_;         // client: the Hello to send once a path to the host exists
     struct Bind {
         u64 token = 0;

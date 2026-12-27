@@ -1011,6 +1011,12 @@ wire format is in `src/net/rendezvous.*`.
   `pair_key(session token, a, b)`. The server only accepts that key with the
   token the host registered. A relayed connection is an ordinary connection
   whose datagrams travel as `"GT3R" + key + datagram` via the server.
+- **A lost announcement.** The server tells the host of a join once (Incoming), over UDP. A client that has tried the
+  host through the relay for 1 s without hearing a word looks the code up again, which makes a new join with its own
+  nonce, and punches with it. The silent connection goes on meanwhile and is kept if the host answers. Otherwise it moves
+  to the new join (straight to the host, or after another 2.5 s to the new relay channel) with the same Hello, after a Bye
+  on the old channel, so a host that did hear the first Hello has the player once. This repeats until the 8 s time-out of
+  the first attempt; a lookup the server refuses is the last one. Each lookup counts towards the server's join limits.
 - **Link slots:** a race whose pairs go through the relay reserves them when
   it starts; a full relay queues the lobby ("Link slots and the queue" below).
 - **Limits:** see "Abuse protection" below.
@@ -1612,6 +1618,8 @@ at 100–200 links are the busy desktop, not the relay.
   - a lobby that waits for a full relay, starts by itself, cancels;
   - per-link traffic of a fully relayed six-player race
     (`net_relay_traffic_per_link`, the figures above).
+- Lost messages while joining by code (tests/test_net_join.cpp, `net_join_*`): each kind of message between player, host
+  and server lost once, a host whose answers are lost, a host that is never told, refusals and cancelling.
 - Versions: `net_version_compare` (the rules), `net_relay_version_query`
   (round trip, reply no larger than the query, no cookie, counted not logged,
   rate limited), `net_relay_min_online_enforced` (each state-creating request
