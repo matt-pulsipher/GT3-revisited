@@ -658,6 +658,71 @@ and sends **CourseReady** (24, the hash). The host waits for every guest, includ
 joiners, before Load. Switching the mod course cancels a pending race start, stops sending
 the old course and clears confirmations. Protocol 8 requires this check on every client.
 
+## Bulk channel
+
+Packages (courses, cars, wheels, liveries) travel beside the reliable channel, never in it, so a lobby
+message does not wait for one (`src/net/bulk.*`; the session sends and receives for it).
+
+**Wire.** Protocol 8, all in unreliable messages between a guest and the host:
+
+| Message | Body |
+|---|---|
+| PkgRequest (18, reliable) | string SHA-256, u8 owner, u32 request number (1 and up, the asking game's own count) |
+| Piece (43) | u32 piece number, u32 mark, u32 request number, u32 package size, u32 offset, up to 1100 bytes |
+| Acknowledgment (44) | u32 next piece expected, u32 mark, u16 time held in 0.1 ms, then a bitmap: bit k is piece next + k |
+
+- Message 41 is not free: a game built on this engine uses it for its own race messages (TT Revisited).
+- Pieces are numbered from 0 per connection and direction, across packages. The receiver keeps up to 512
+  from the next expected one, and hands them over in order. Pieces of a request it gave up are skipped.
+- A piece sent again keeps its number and gets a new mark. An acknowledgment (at most one a poll) returns the
+  mark of the newest piece that arrived.
+- **Older games** send no request number and ignore ours. Whenever either side is one, the package
+  goes as PkgChunk messages on the reliable channel: 1000 bytes each, at most 24 unacknowledged.
+
+**Pace.** The sender keeps a window (1 to 512 pieces on their way, 20 at first) and spreads it over the round trip.
+- It doubles the window each time it has seen the effect of the last one, until the shortest recent round trip is
+  15 ms (plus half the link's jitter) over the shortest of the last 30 to 60 s: that is a queue on the way. Then it
+  shrinks the window by what is queued, and grows it by a few pieces at a time. After 5 s without a queue it
+  doubles again.
+- Loss alone does not slow it, up to 18 % of 200 pieces. More is a full link with a short queue: the window
+  shrinks by 30 %.
+- Transfers a host sends at once split the growth, and one slower than their average bears twice the queue before it
+  gives way, so they even out. They take turns at going first in each poll.
+- If the queue stays with the window at its smallest, the path itself got longer: the sender measures it again with
+  one piece at a time.
+- With no acknowledgment for 1.5 round trips and a little more, it starts over with 2 pieces, then waits up to a second
+  between attempts. A link that comes back within the 8 s time-out resumes where it was.
+- All transfers together send at most 256 pieces in one poll.
+
+**What it never does.**
+- *Hold up the lobby:* each poll sends everyone's reliable messages, states and pings first.
+- *Run during a race:* from Load until the lobby returns, no piece is sent. The transfer goes on afterwards.
+- *Exceed the relay's lobby channel limit* (32,000 bytes/s, "Abuse protection" below): on a relayed connection
+  every datagram counts towards 30,000 bytes/s, and pieces only use what the lobby's messages leave.
+
+**Hostile peers.** A sender holds at most 512 pieces per connection as references to the package, a receiver
+at most 512 pieces of 1100 bytes. An acknowledgment counts only with the mark of a piece on its way. Marks are
+32 bits of a keyed SipHash, so someone who does not receive the pieces (a forged address) cannot acknowledge them,
+and draws the first 20 pieces and about two a second after them. The receiver may subtract at most 50 ms of holding time,
+so it cannot hide a long queue. A peer with 2048 unacknowledged reliable messages is dropped, and a host
+fetches at most 256 packages for guests at once.
+
+**Measured** on a simulated network (60 polls a second, a 100 ms queue in the host's uplink; medians). "Chunks" is
+the reliable channel, which older games get. The lobby message is the average time a message of the host takes
+to reach a guest during the transfer.
+
+| Transfer | Chunks | Bulk channel | Lobby message, chunks | Lobby message, bulk |
+|---|---|---|---|---|
+| 32 MB, 50 Mbit/s, 50 ms round trip | 94.5 s | 6.7 s | 54 ms | 53 ms |
+| 32 MB, 50 Mbit/s, 150 ms | 240.6 s | 11.1 s | 103 ms | 103 ms |
+| 32 MB, 50 Mbit/s, 150 ms, 2 % lost | 325.0 s | 22.3 s | 151 ms | 108 ms |
+| 2 MB, 2 Mbit/s, 40 ms | 10.0 s | 9.2 s | 98 ms | 59 ms |
+| 8 MB to each of five guests, 10 Mbit/s, 50 ms | 40.0 s | 36.1 s | 83 ms | 52 ms |
+| 0.5 MB through the relay, 50 ms | 42.5 s | 18.5 s | 1633 ms | 37 ms |
+
+Tests: `net_bulk_*` (rates, loss, reordering, slow links, five guests on one uplink, outages, older games,
+the relay's limits, races, players leaving, forged and malformed messages); fuzz `bulk`.
+
 ## Mod cars
 
 A mod car is shared as a **package** (`src/game/mod_package.*`). That is its
@@ -692,9 +757,10 @@ garage ("Cars" above).
   fetches it from the owner, verifies it, and keeps a copy for the next player.
   If the host accepts during or after forwarding, the installer and the send
   queue share the same verified bytes.
-- Chunks are 1 KB on the reliable channel, at most 24 in flight per
-  connection. They only flow in the lobby. Once a player accepts a car
-  download, Ready and Start wait for it while that car is on the grid.
+- The bytes travel on the bulk channel (above), only in the lobby. Once a player
+  accepts a car download, Ready and Start wait for it while that car is on the grid.
+- When the owner leaves before the host has it all, the download fails for everyone
+  waiting for it.
 - Before offering its own car, a machine builds and validates the package as
   a receiver would (`build_mod_package`, then `validate_mod_package`); a car
   that fails is not shared and the lobby says why (for example "[model]
@@ -786,7 +852,7 @@ through the host with the same calls (`offer_package` / `request_package` / `tak
 `tests/fuzz/fuzz.cpp` has a fuzz target for every reader that sees untrusted
 bytes:
 - **Mod car files:** `png`, `glb`, `json`, `mod_ini`, `package`.
-- **Network input:** `snapshot`, `online_car`, `rendezvous` (including
+- **Network input:** `snapshot`, `online_car`, `bulk` (pieces and acknowledgments), `rendezvous` (including
   VersionInfo and Error(UpdateRequired)), `relay_server` (datagrams into a
   `RelayServer` with min_online set, optionally with a valid cookie filled
   in; VersionQuery included), `versions` (version strings and the relay's
