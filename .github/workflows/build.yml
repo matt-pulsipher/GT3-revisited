@@ -151,12 +151,15 @@ jobs:
           key: ccache-desktop-${{ matrix.os }}-${{ github.sha }}
           restore-keys: ccache-desktop-${{ matrix.os }}-
       - name: Configure
+        env:
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build game, tools and tests
         run: |
           ccache -z
           cmake --build build --target gt3r gt3tool gt3r_tests
-          ccache -s
+          ccache -sv
       # Saved from master only: a pull request's cache would be visible to that pull request alone (and would push
       # master's out of the repository's 10 GB).
       - name: Compiler cache (save)
@@ -225,7 +228,7 @@ jobs:
         run: |
           ccache -z
           ./gradlew --no-daemon assembleDebug -PcompilerLauncher=ccache ${ABIS:+-Pabis=$ABIS}
-          ccache -s
+          ccache -sv
       - name: Compiler cache (save)
         if: github.ref == 'refs/heads/master'
         # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).
@@ -280,6 +283,9 @@ jobs:
           key: ccache-ios-${{ github.sha }}
           restore-keys: ccache-ios-
       - name: Configure (Ninja)
+        env:
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: |
           cmake -S . -B build-ios -G Ninja -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release \
@@ -288,7 +294,7 @@ jobs:
         run: |
           ccache -z
           cmake --build build-ios --target gt3r
-          ccache -s
+          ccache -sv
       - name: Compiler cache (save)
         if: github.ref == 'refs/heads/master'
         # A stalled upload costs only the cache, not the job (no step timeout otherwise: 6 hours).

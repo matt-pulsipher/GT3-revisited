@@ -393,6 +393,7 @@ x86_64 Linux, `gt3r-macos` for macOS and iOS, `gt3r-windows`), and the release a
 The three compile through ccache (`-DCMAKE_<LANG>_COMPILER_LAUNCHER=ccache`, Gradle's `-PcompilerLauncher=ccache`),
 its files kept by `actions/cache` per job and platform: master's push runs save them, every run restores master's
 newest. Windows' ccache is the official build (`tools/ci/windows-ccache.ps1`).
+See [desktop build measurements](BUILD_PERFORMANCE.md) for cache diagnostics, cold-build costs and worktree reuse.
 
 Validated locally with `actionlint`. GitHub Actions runs it on every push and
 pull request; `v*` tags also run the package jobs and `release` (below).
