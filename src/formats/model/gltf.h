@@ -180,7 +180,7 @@ GlbPlainLayer glb_plain_layer(ByteSpan file, const std::string& layer);
 class GlbDocument {
 public:
     explicit GlbDocument(ByteSpan file);
-    GlbDocument(const Bytes&&) = delete;
+    explicit GlbDocument(const Bytes&&) = delete;
     ~GlbDocument();
 
     // As load_glb_model, glb_blobs, glb_layers and glb_plain_layer above.
