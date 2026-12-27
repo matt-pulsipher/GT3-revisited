@@ -1016,12 +1016,29 @@ TEST(net_relay_channel_let_go_when_player_leaves) {
     CHECK(p.c1.link(0).relay);
     CHECK(pump_rv(p.srv, p.all(), [&] { return p.c1.link(2).relay && p.c2.link(1).relay; }));
     CHECK(p.host.relay_channels() >= 1 && p.c2.relay_channels() >= 1);
-    for (int i = 0; i < 1300; ++i) { // 130 s
-        p.srv.step(0);
-        for (net::Session* x : p.all()) x->poll();
-        step_clock(100);
+    // Stay below the 8 s peer timeout. Hold the clock still at each step until every player
+    // has heard from both others, even if a receive thread is slow or a bind is still in flight.
+    const auto all = p.all();
+    for (u32 tick = 1; tick <= 26; ++tick) {
+        FakeClock::advance(5000); // 130 s in all, past the join hold
+        net::CarSnapshot s;
+        s.tick = tick;
+        bool delivered = settle([&] {
+            p.srv.step(0);
+            for (net::Session* x : all) {
+                x->send_state(s);
+                x->poll();
+            }
+            for (net::Session* x : all)
+                for (u8 id = 0; id < 3; ++id)
+                    if (id != x->my_id() && (!x->remote(id) || x->remote(id)->snap.tick != tick)) return false;
+            return true;
+        });
+        CHECK(delivered);
+        if (!delivered) return;
     }
     CHECK(p.host.players().size() == 3);
+    CHECK(p.host.relay_channels() >= 1 && p.c2.relay_channels() >= 1);
     p.c1.close();
     CHECK(pump_rv(p.srv, {&p.host, &p.c2}, [&] { return p.host.players().size() == 2 && p.c2.players().size() == 2; }));
     CHECK(pump_rv(p.srv, {&p.host, &p.c2}, [&] { return p.host.relay_channels() == 0 && p.c2.relay_channels() == 0; }));
