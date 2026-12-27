@@ -27,8 +27,7 @@ inline bool judge_thermal_frames(const ThermalGovernor& governor) {
     return governor.heat() == Warm || governor.heat() == Hot;
 }
 
-// Step zero leaves the player's rate alone. For Unlimited its fps is the reference
-// for judging slow races, even on a 60 Hz phone where the first actual cap is 60.
+// Start at the selected rate or, for Unlimited, the fastest advertised mode.
 inline std::vector<ThermalStep> thermal_steps(std::vector<float> rates, float top_hz, FrameRateTarget target) {
     if (const float high = high_refresh_hz(target); high > 0) top_hz = high;
     else if (target != FrameRateTarget::Unlimited) return {{float(frame_limit_hz(target, top_hz)), top_hz}};
@@ -41,7 +40,6 @@ inline std::vector<ThermalStep> thermal_steps(std::vector<float> rates, float to
     // End at 60 even when no mode is an exact multiple of it.
     std::erase_if(steps, [](const ThermalStep& s) { return s.fps <= 60.5f; });
     const float floor = float(frame_limit_hz(FrameRateTarget::Fps60, top_hz));
-    if (steps.empty()) steps.push_back({floor, top_hz});
     steps.push_back({floor, display_for_rate(rates, floor)});
     return steps;
 }
@@ -52,7 +50,12 @@ struct ThermalPacing {
 };
 
 inline ThermalPacing thermal_pacing(const ThermalGovernor& governor, float top_hz, float hz, bool vsync) {
-    if (governor.step() == 0) return {top_hz, 0};
+    // With VSync off, cap at what the panel can show, even before any heat.
+    // Use the advertised maximum, never a transient 60 Hz startup mode.
+    if (governor.step() == 0) {
+        const bool paced = vsync && hz > 1 && std::abs(top_hz - hz) < 0.5f;
+        return {top_hz, paced ? 0 : top_hz};
+    }
     const auto& step = governor.current();
     const bool lower = step.display_hz < top_hz - 0.5f && step.display_hz <= hz + 0.5f;
     // A delayed or refused mode change can round even a 60 fps step down to 45 on 90 Hz.
