@@ -517,8 +517,10 @@ Bytes RaceRecord::serialize() const {
     w.put<u8>(u8(entries.size()));
     for (const StartEntry& e : entries) put_entry(w, e);
     w.put<u32>(frames);
+    // Keep both alternatives lvalues: a temporary empty vector would copy each present stream as well.
+    const std::vector<PadFrame> empty;
     for (size_t i = 0; i < entries.size(); ++i) {
-        const Bytes b = encode_pads(i < pads.size() ? pads[i] : std::vector<PadFrame>{}, frames);
+        const Bytes b = encode_pads(i < pads.size() ? pads[i] : empty, frames);
         w.var(u32(b.size()));
         w.bytes(b);
     }
