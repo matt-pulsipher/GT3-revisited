@@ -27,7 +27,9 @@ on:
 # (master's push runs, tags, the nightly, manual runs) are never cancelled: a release's tag reads its
 # commit's push run (job `checked`).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # A merged PR's closed event uses the base branch ref. Keep the same group
+  # as its open runs, even across a workflow update. Other events stay unique.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.number && format('refs/pull/{0}/merge', github.event.number) || github.run_id }}
   cancel-in-progress: true
 
 # Desktop: build the game, gt3tool and the unit tests on all three desktop
