@@ -1,3 +1,15 @@
+# GT3 Revisited 0.11.1
+
+This patch fixes an Android issue that could hold the game at 30 fps with a higher target selected. You can now choose **90 fps** or **120 fps** in **Settings → Display → Frame rate target** when your display offers the matching refresh rate at its current resolution.
+
+The GT3R menu shortcut now shows the button you mapped to Select.
+
+## Android frame rates
+
+- With **Automatic** thermal control, **Unlimited** uses the fastest refresh rate the display supports. For example, a 144 Hz screen gets a 144 fps ceiling even if Android starts the game at 60 Hz.
+- When the device heats up, Automatic can lower high targets to 60 fps and raise them again as it cools. Choosing 30 or 60 fps keeps that target.
+- For uncapped rendering, choose **Unlimited**, turn **Thermal control** off and disable **VSync**. Android can still limit performance.
+
 # GT3 Revisited 0.11.0
 
 The Revisited menus now use the full landscape screen. You can search for cars, browse courses with previews and scroll through the online grid while keeping your race settings in view.
