@@ -1235,13 +1235,20 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
     (`exact_snapshot`: the race object with its cars, flow, random registers, sparks and collision bodies, the
     playback's place in its record, the field's car views) and everything `tick()` carries from step to step on the
     screen (the replay's inputs, the clocks, the lap timer, the lap list and lap events, the finish, the pylons, the
-    brake lamps' history). Past 120 keyframes or 192 MiB (64 MiB on phones) the store doubles its stride and drops
+    brake lamps' history, the course's animations, the heat haze, the turbo sounds). Past 120 keyframes or 192 MiB (64 MiB on phones) the store doubles its stride and drops
     the keyframes off it; step 0 stays. A keyframe of a four-car race is about 0.12 MiB; the log gives each keyframe's
     size and the store's total.
   - A seek puts back the latest keyframe at or before its target when that is closer than playing on, then runs
     `tick()` (its sounds off) up to the target, 8 ms of it each display frame, keeping a keyframe wherever one is due
     (`race::KeyframeSeekHost`); the timeline shows how far it has come. A newer target replaces the one in flight. The race lands bit for bit where an uninterrupted replay is
     (`race_hash`), with the same laps, lap times and camera lap (test `replay_exact_seek_disc`).
+  - Near states (`KeyframeStore::aim`, `start_for`): a seek also keeps the states of frames it steps past before its
+    target, in the target's stride: every 8th frame, and the last 8 up to the target. A frame back then puts back the
+    frame before its target and runs one step; every 8th runs up to 8 and keeps the next run. The first frame back, and
+    the first past a keyframe, run on from the keyframe. They have 32 MiB of their own (8 MiB on phones); where that
+    holds fewer states than the stride needs, the spacing widens to fit (32 cars, or a replay long enough to have
+    doubled its stride). A seek drops the ones of no use to its target, and a new or restarted replay drops them all with
+    the keyframes. A game that gives `KeyframeStore::reset` no `near_bytes` keeps none.
   - Sound: a seek stops the car sounds; they stay off while the replay is paused, seeking or not at 1x, and start
     again from the replay's state when it plays at 1x. The music plays on.
   - The timeline (`app/replay_timeline.*`) shows only while the replay is paused, dragged or seeking, and for 1.5 s
@@ -1257,7 +1264,8 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
     owns pausing and gives its keyframes. A seek's progress shows only once it has run 0.25 s (the playhead at the
     target until then, so seeks that land within a frame or two never flash it), and the last picture before a seek
     is held while it runs (the dissolve's frozen picture at full weight: `picture_held`, `take_freeze`) instead of the
-    frames it passes through.
+    frames it passes through. In GT3 a paused replay's seek lands with no dissolve running, so no earlier picture stays
+    over the frame.
 - **Demonstration**: the disc's demonstration runs (`demo/<event>`, 48 licence tests then 10
   arcade time trials, the original's order, names and info) on the same page; one plays as its
   licence test / time trial driven by the demo's inputs, TV cameras (the REPLAY OPTIONS view

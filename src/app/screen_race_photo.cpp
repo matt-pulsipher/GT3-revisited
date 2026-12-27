@@ -135,8 +135,7 @@ void RaceScreen::open_photo(App& app) {
 #else
     (void)app;
 #endif
-    photo_anims_ = CourseAnimations{course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{},
-                                    wet_.clut_animations().state(), billboards_.clut_animations().state()};
+    photo_anims_ = course_animations();
     photo_.emplace();
     photo_alpha_ = step_.alpha(), photo_state_ = render_state_;
     photo_focus_.reset(), photo_fast_ = false;
@@ -415,10 +414,7 @@ void RaceScreen::photo_animate(float seconds) {
 }
 
 void RaceScreen::photo_anims_back() {
-    if (!photo_anims_) return;
-    if (course_scene_) course_scene_->set_animation_state(photo_anims_->course);
-    wet_.clut_animations().set_state(photo_anims_->wet);
-    billboards_.clut_animations().set_state(photo_anims_->billboards);
+    if (photo_anims_) set_course_animations(*photo_anims_);
 }
 
 void RaceScreen::end_photo_render() {

@@ -1391,7 +1391,7 @@ void RaceScreen::reset_run_state() {
     paused_ = false;
     scrubber_.reset();
     keyframes_.reset(race::KeyframeStore<ReplayKeyframe>::kDefaultStride, race::KeyframeStore<ReplayKeyframe>::kDefaultMaxEntries,
-                     kReplayKeyframeBytes);
+                     kReplayKeyframeBytes, kReplayNearBytes);
     scrub_muted_ = seeking_ = false;
     if (!replaying_) best_lap_in_run_ = false;
     lap_ticks_ = 0;
