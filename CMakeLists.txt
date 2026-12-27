@@ -277,6 +277,8 @@ if(GT3R_BUILD_TOOLS AND NOT ANDROID AND NOT IOS)
   add_executable(gt3r-relay tools/gt3r-relay/main.cpp src/net/socket.cpp src/net/protocol.cpp
                  src/net/rendezvous.cpp src/net/relay_server.cpp src/net/geoip.cpp)
   target_include_directories(gt3r-relay PRIVATE src)
+  find_package(Threads REQUIRED)
+  target_link_libraries(gt3r-relay PRIVATE Threads::Threads)
   if(WIN32)
     target_link_libraries(gt3r-relay PRIVATE ws2_32)
   endif()
