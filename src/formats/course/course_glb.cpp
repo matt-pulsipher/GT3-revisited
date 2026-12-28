@@ -422,11 +422,12 @@ std::vector<int> node_list_slots(int model_slot) {
     }
 }
 
-std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::vector<int>& slots,
+std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan file, const std::vector<int>& slots,
                                                        std::array<scene::Model, kSlotCount>* models, ByteSpan plain_like) {
+    const GlbDocument glb(file);
     auto wanted = [&](int slot) { return slots.empty() || std::find(slots.begin(), slots.end(), slot) != slots.end(); };
     std::array<Bytes, kSlotCount> sections;
-    for (auto& [name, data] : glb_blobs(glb)) {
+    for (auto& [name, data] : glb.blobs()) {
         if (name.rfind("slot ", 0) != 0) continue;
         const int slot = std::atoi(name.c_str() + 5);
         if (slot >= 0 && slot < int(kSlotCount) && wanted(slot)) sections[size_t(slot)] = std::move(data);
@@ -438,12 +439,12 @@ std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::
         sections[kSlotRoad] = std::move(layout.gtrw);
         if (wanted(kSlotAiLines) && !sections[kSlotAiLines].empty()) sections[kSlotAiLines] = std::move(layout.ai);
     }
-    const std::vector<std::string> present = glb_layers(glb);
+    const std::vector<std::string> present = glb.layers();
     for (const CourseLayer& l : kCourseLayers) {
         if (!wanted(l.slot) || std::find(present.begin(), present.end(), l.name) == present.end()) continue;
         GlbNative native;
         gtm1::MovingParts moving;
-        scene::Model m = load_glb_model(glb, l.name, texture_pack::Pack::kMaxSide, nullptr, &moving, nullptr, &native);
+        scene::Model m = glb.model(l.name, texture_pack::Pack::kMaxSide, nullptr, &moving, nullptr, &native);
         if (native.layer.is_object()) {
             sections[size_t(l.slot)] = gtm1::write_gtm1(native_source(m, native.recipes, native.layer, &moving));
         } else {
@@ -473,18 +474,20 @@ std::array<Bytes, kSlotCount> course_sections_from_glb(ByteSpan glb, const std::
     return sections;
 }
 
-RoadReflectionModels glb_road_reflection(ByteSpan glb) {
-    const std::vector<std::string> layers = glb_layers(glb);
+RoadReflectionModels glb_road_reflection(ByteSpan glb) { return glb_road_reflection(GlbDocument(glb)); }
+
+RoadReflectionModels glb_road_reflection(const GlbDocument& glb) {
+    const std::vector<std::string> layers = glb.layers();
     const bool has = [&](const char* l) { return std::find(layers.begin(), layers.end(), l) != layers.end(); }("road_reflection");
     if (has && std::find(layers.begin(), layers.end(), "road_reflection_mask") != layers.end()) {
         RoadReflectionModels out;
-        out.mirror = load_glb_model(glb, "road_reflection");
-        out.mask = load_glb_model(glb, "road_reflection_mask");
+        out.mirror = glb.model("road_reflection");
+        out.mask = glb.model("road_reflection_mask");
         return out;
     }
     std::vector<std::vector<GlbSurface>> rough;
     const scene::Model scenery =
-        load_glb_model(glb, std::find(layers.begin(), layers.end(), "scenery") != layers.end() ? "scenery" : "", 8192, &rough);
+        glb.model(std::find(layers.begin(), layers.end(), "scenery") != layers.end() ? "scenery" : "", 8192, &rough);
     return make_road_reflection(scenery, rough);
 }
 

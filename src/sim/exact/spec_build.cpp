@@ -394,12 +394,7 @@ bool course_tires(const data::CarDatabase& db, Equipment& eq, u8 category) {
         if (!(wet(front) && wet(rear)) && front < 12) want = front + 13;
     }
     if (want < 0) return false;
-    // 0x236668: both tyres or neither.
-    const u64 f = tire_for_stage(db, TableId::FrontTire, eq.car, want);
-    const u64 r = f ? tire_for_stage(db, TableId::RearTire, eq.car, want) : 0;
-    if (!r) return false;
-    eq.part[size_t(TableId::FrontTire)] = f, eq.part[size_t(TableId::RearTire)] = r;
-    return true;
+    return force_tire_stage(db, eq, want); // 0x236668: both tyres or neither
 }
 
 bool force_tire_stage(const data::CarDatabase& db, Equipment& eq, s32 stage) {

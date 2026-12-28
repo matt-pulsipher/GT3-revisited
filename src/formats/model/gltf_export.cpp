@@ -809,7 +809,6 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
             const GlbPlainMaterial& pm = layer.materials[i];
             const int n = int(material_of.size());
             material_of["plain:" + layer.name + ":" + std::to_string(i)] = n;
-            names[pm.name]++;
             const float c[4] = {pm.color[0], pm.color[1], pm.color[2], 1};
             materials += std::string(n ? "," : "") + "{\"name\":" + quoted(pm.name) + ",\"pbrMetallicRoughness\":{\"baseColorFactor\":" +
                          list(c, 4) + ",\"metallicFactor\":0,\"roughnessFactor\":1},\"extensions\":{\"KHR_materials_unlit\":{}}" +

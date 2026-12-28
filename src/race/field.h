@@ -256,6 +256,8 @@ public:
     // Opponents (index 0..n-1).
     virtual int opponents() const = 0;
     virtual const std::string& opponent_label(int i) const = 0;
+    // Equipped tire records, indexed like Standing::car. Resolved only by HUDs which need them.
+    virtual std::array<u64, 2> tire_parts(int) const { return {}; }
     virtual const std::string& opponent_model(int i) const = 0; // cars/day/<model>
     virtual const sim::VehicleState& opponent_state(int i) const = 0;
     virtual const sim::VehicleState& opponent_prev_state(int i) const = 0; // before the last tick (interpolation)
@@ -292,8 +294,7 @@ public:
     virtual std::optional<sim::EngineCondition> opponent_condition(int i) const { (void)i; return std::nullopt; }
     // Player 2's race pad for the next step (RaceVehicle::set_pad).
     virtual void set_second_pad(const PadState* pad) { (void)pad; }
-    // How often the race steps (the one place the screen takes the rate from: 60 for every race a player drives; a
-    // disc's own demo on a PAL disc runs at 50).
+    // How often the race steps (the one place the screen takes the rate from): 60 for every race, demos included.
     virtual double tick_hz() const { return sim::kDefaultTickHz; }
     // The brake pedal the car was given on the last tick (lamp state).
     virtual float opponent_brake(int i) const = 0;

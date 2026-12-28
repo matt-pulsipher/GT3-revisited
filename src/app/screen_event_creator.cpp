@@ -17,9 +17,6 @@
 //
 // Export .zip writes the event as a mod of its own (<id>/mod.ini, events/, pictures/): the Mods
 // screen's Install from .zip takes it on another player's game.
-//
-// Pointer input is Quick race's (the online lobby's): "<" ">" step a value, a row chooses on a
-// second tap (hover focuses it first), the footer's actions are buttons.
 
 #include "app/disc_text.h"
 #include "app/app.h"
@@ -445,6 +442,7 @@ private:
                 LOG_WARN("Event creator: %s: %s", name.c_str(), err.c_str());
                 continue;
             }
+            if (!def->game.empty() && def->game != "gt3") continue;
             events_.push_back(std::move(*def));
         }
         std::sort(events_.begin(), events_.end(), [](const data::ModEventDef& a, const data::ModEventDef& b) { return a.title < b.title; });
@@ -1101,10 +1099,9 @@ private:
         const size_t room = ed_.prize_room();
         for (size_t i = 0; i < ed_.prize_cars.size(); ++i) {
             const data::ModEventPrize& pc = ed_.prize_cars[i];
-            rows.push_back(action_row(i == 0 ? "Prize car" : "", car_name(pc.car), prize_hint() + "  {Cross}: another car   {Left/Right}: none",
+            rows.push_back(action_row(i == 0 ? "Prize car" : "or", car_name(pc.car), prize_hint() + "  {Cross}: another car   {Left/Right}: none",
                                       [this, &app, i] { open_prize(app, int(i)); }, Side::Right));
             Row& car = rows.back();
-            if (i > 0) car.label = "or"; // (the roulette's other cars)
             car.remove = car.value;
             car.change = [this, i](int) { ed_.prize_cars.erase(ed_.prize_cars.begin() + std::ptrdiff_t(i)), dirty_ = true; };
             const int n = data_->color_count(pc.car), pi = pc.paint < 0 ? -1 : data_->color_index(pc.car, pc.paint);

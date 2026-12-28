@@ -168,7 +168,6 @@ private:
         std::shared_ptr<const Bytes> data;
         u32 addr = 0, loop_addr = 0;
         u8 frame_flags = 0;
-        bool ended = false; // last frame had the end flag and no repeat
         bool reverb = false;
         u8 priority = 0;
         u8 bus = 0;

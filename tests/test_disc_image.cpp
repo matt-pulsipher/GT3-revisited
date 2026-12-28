@@ -123,15 +123,41 @@ Bytes ascii_bytes(const std::string& s) { return Bytes(s.begin(), s.end()); }
 
 } // namespace
 
+// Duplicates can leave holes both before and between the files a later volume adds.
+TEST(volume_keeps_the_first_copy_in_file_order) {
+    Bytes image = vol({{"first", {1}}, {"same", {2}}, {"same", {3}}, {"last", {4}}});
+    const size_t start = image.size();
+    const Bytes more = vol({{"first", {5}}, {"new", {6}}, {"same", {7}}, {"other", {8}}});
+    image.insert(image.end(), more.begin(), more.end());
+    const std::string path = test::temp_path("parts.vol").string();
+    CHECK(write_host_file(path, image));
+    auto file = File::open(path);
+    CHECK(file != nullptr);
+    if (!file) return;
+    Volume v(*file, 0, start);
+    v.add_part(start, more.size());
+    const std::vector<std::string> names = {"first", "same", "last", "new", "other"};
+    const Bytes values = {1, 2, 4, 6, 8};
+    CHECK(v.entries().size() == names.size());
+    for (size_t i = 0; i < names.size() && i < v.entries().size(); ++i) {
+        const auto& e = v.entries()[i];
+        CHECK(e.path == names[i] && v.find(names[i]) == &e);
+        CHECK(v.read(e) == Bytes{values[i]});
+    }
+}
+
 // A dual-layer image (a file system per layer, the second's descriptor right after the first's volume): both layers are
-// found, CORE.GT3 and the game volumes come from the second, and two *.VOL files read as one volume set (the one with the
-// larger index first; a path both have stays its).
+// found, CORE.GT3 and the game volumes come from the second, and three *.VOL files read as one volume set (the ones with
+// larger indexes first, listed first between equal ones; a path more than one has stays the first's).
 TEST(disc_image_two_layers) {
     std::vector<u8> img(size_t(24 + 40) * kSector, 0);
     file_system(img, 0, 40, {{"SYSTEM.CNF", 19, ascii_bytes("BOOT2 = cdrom0:\\TEST_000.00;1\nVER = 1.00\n")}});
     const Bytes main = vol({{"a.bin", Bytes{1, 2, 3}}, {"same.bin", Bytes{7}}}), media = vol({{"b.bin", Bytes{4, 5}}, {"same.bin", Bytes{9}}});
+    const Bytes small = vol({{"c", Bytes{6}}, {"same.bin", Bytes{8}}}); // a smaller index, listed first
+    const u32 main_at = 20 + u32(small.size() / kSector), media_at = main_at + u32(main.size() / kSector);
     file_system(img, 24, 40,
-                {{"CORE.GT3", 19, Bytes{1, 1, 0, 0, 0, 0}}, {"GTC1.VOL", 20, main}, {"GTC0.VOL", 20 + u32(main.size() / kSector), media}});
+                {{"CORE.GT3", 19, Bytes{1, 1, 0, 0, 0, 0}}, {"GTC2.VOL", 20, small}, {"GTC1.VOL", main_at, main},
+                 {"GTC0.VOL", media_at, media}});
     const std::string path = test::temp_path("two_layers.iso").string();
     CHECK(write_host_file(path, ByteSpan(img.data(), img.size())));
     {
@@ -148,9 +174,10 @@ TEST(disc_image_two_layers) {
         CHECK(disc != nullptr);
         if (disc) {
             Volume& v = disc->volume();
-            CHECK(v.entries().size() == 3 && v.find("a.bin") && v.find("b.bin") && v.find("same.bin"));
-            if (v.find("a.bin") && v.find("b.bin") && v.find("same.bin")) {
+            CHECK(v.entries().size() == 4 && v.find("a.bin") && v.find("b.bin") && v.find("c") && v.find("same.bin"));
+            if (v.find("a.bin") && v.find("b.bin") && v.find("c") && v.find("same.bin")) {
                 CHECK(v.read(*v.find("a.bin")) == (Bytes{1, 2, 3}) && v.read(*v.find("b.bin")) == (Bytes{4, 5}));
+                CHECK(v.read(*v.find("c")) == Bytes{6});
                 CHECK(v.read(*v.find("same.bin")) == Bytes{7}); // the main volume's
             }
             CHECK(disc->info().serial == "TEST_000.00" && disc->info().problem.empty());
@@ -229,4 +256,23 @@ TEST(inflate_untrusted_size) {
         if (!data->empty())
             CHECK(inflate_fails(gz, data->size() - 1) && inflate_fails(ByteSpan(gz).first(gz.size() - 9), data->size()));
     }
+}
+
+// A stream between 4:1 and 8:1 fills the initial output and finishes in the reserved space.
+// Repeat one block within the deflate window. Both wrappers use the same growth path.
+TEST(inflate_one_growth) {
+    Bytes data(16 * 1024);
+    u32 x = 1;
+    for (u8& b : data) {
+        x = 1664525u * x + 1013904223u;
+        b = u8(x >> 24);
+    }
+    const Bytes block = data;
+    for (int i = 1; i < 6; ++i) data.insert(data.end(), block.begin(), block.end());
+    const Bytes gz = gzip_member(data);
+    CHECK(4 * gz.size() < data.size() && data.size() <= 8 * gz.size());
+    CHECK(inflate_gzip(gz, data.size()) == data);
+    CHECK(inflate_zlib(deflate_zlib(data, 1), data.size()) == data);
+    CHECK(inflate_fails(gz, data.size() - 1) && inflate_fails(gz, data.size() + 1));
+    CHECK(inflate_fails(ByteSpan(gz).first(gz.size() - 1), data.size()));
 }

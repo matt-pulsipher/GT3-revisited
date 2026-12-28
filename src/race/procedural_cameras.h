@@ -46,6 +46,7 @@ struct CameraCar {
     render::Vec3 velocity; // m/s
     float yaw = 0, pitch = 0; // radians: the nose along (-sin yaw, 0, -cos yaw), pitch nose up
     float front = 2.2f, rear = 2.2f, half_width = 0.85f; // the body's extents from the origin (m)
+    float below = 0.13f, height = 1.35f; // the road below the origin, the body's whole height (m)
     render::Mat4 body;     // model frame (x right, y up, z back) -> world
 };
 

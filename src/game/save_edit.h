@@ -20,8 +20,8 @@ constexpr s64 kEditMaxMoney = 999'999'999;
 constexpr u32 kEditMaxDays = 99'999;
 constexpr u32 kEditMaxCount = 99'999; // races, wins, trophies
 
-// Races and wins: wins never exceed races (the status page's win ratio), so lowering one
-// lowers the other and raising wins raises races.
+// Races and wins: wins never exceed races (the status page's win ratio), so lowering races
+// below wins lowers wins and raising wins above races raises races.
 void set_races(GameState& s, u32 races);
 void set_wins(GameState& s, u32 wins);
 

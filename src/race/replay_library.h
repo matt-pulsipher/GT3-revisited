@@ -29,7 +29,7 @@ struct ReplayEntry {
     std::string path, name; // full path / file name
     u64 size = 0;           // bytes
     u32 ticks = 0;
-    Replay header;          // everything but the per-tick streams and the race record (empty here)
+    Replay header;          // Replay::parse_header: no inputs and no race record
     bool too_old = false;   // a file before version 12 or without a race record: listed (it can be deleted), not
                             // played (header empty)
 };

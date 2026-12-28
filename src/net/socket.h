@@ -34,10 +34,12 @@ struct Address {
     bool operator!=(const Address& o) const { return !(*this == o); }
 };
 
-// "host", "host:port", "[v6]:port", "1.2.3.4". Blocking DNS lookup.
+// "host", "host:port", "[v6]:port", "1.2.3.4". Blocking DNS lookup (net/lookup.h: on a thread).
 bool resolve(const std::string& text, u16 default_port, Address& out, std::string* error = nullptr);
 // The same for an address written as numbers only: never a DNS lookup (addresses other players' games sent).
 bool parse_address(const std::string& text, u16 default_port, Address& out);
+// Tests: resolve() asks `resolver` instead of the system, process-wide and on whatever thread it was called. nullptr: the system.
+void set_resolver(bool (*resolver)(const std::string& text, u16 default_port, Address& out, std::string* error));
 
 class UdpSocket {
 public:

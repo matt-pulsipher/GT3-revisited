@@ -75,7 +75,6 @@ struct UniformGrid {
         const float width = std::ceil((bx1 + 1 - x0) * inv), height = std::ceil((bz1 + 1 - z0) * inv);
         if (!(width >= 1 && height >= 1 && width * height <= 4 * 1024 * 1024)) throw FormatError("track: invalid grid extent");
         nx = int(width), nz = int(height);
-        std::vector<u32> counts(size_t(nx) * nz + 1, 0);
         auto each = [&](auto&& fn) {
             size_t entries = 0;
             for (size_t i = 0; i < count; ++i) {
@@ -91,9 +90,9 @@ struct UniformGrid {
                     for (int ix = ix0; ix <= ix1; ++ix) fn(size_t(iz) * nx + ix, u32(i));
             }
         };
-        each([&](size_t c, u32) { ++counts[c]; });
-        begin.assign(counts.size(), 0);
-        for (size_t c = 0; c + 1 < counts.size(); ++c) begin[c + 1] = begin[c] + counts[c];
+        begin.assign(size_t(nx) * nz + 1, 0);
+        each([&](size_t c, u32) { ++begin[c + 1]; }); // each cell's count, then their running sum
+        for (size_t c = 0; c + 1 < begin.size(); ++c) begin[c + 1] += begin[c];
         items.assign(begin.back(), 0);
         std::vector<u32> fill(begin.begin(), begin.end() - 1);
         each([&](size_t c, u32 i) { items[fill[c]++] = i; });
@@ -185,7 +184,6 @@ struct Track::Impl {
     // Checkpoint gates: travel direction (= -stored dir) and half width.
     std::vector<sim::Vec3> gdir;
     std::vector<float> ghalf;
-    std::vector<float> gwidth; // racing-surface width at each gate (0 = unknown)
 
     int game_cell(float x, float z) const {
         int ix, iz;
@@ -269,7 +267,6 @@ std::unique_ptr<Track> Track::from_course_file(ByteSpan data, std::string label)
 Track::Track(course::Road road, course::AiLines ai, std::string label)
     : label_(std::move(label)), road_(std::move(road)), ai_(std::move(ai)), impl_(std::make_unique<Impl>()) {
     Impl& m = *impl_;
-    grid_ = road_.grid;
 
     // --- flatten triangles ---------------------------------------------------
     float bx0 = kInf, bz0 = kInf, bx1 = -kInf, bz1 = -kInf;
@@ -439,9 +436,6 @@ Track::Track(course::Road road, course::AiLines ai, std::string label)
             float nx = c.x + lx * dc, nz = c.z + lz * dc;
             int ti = m.probe_index(nx, nz, best_y + 4.0f, y);
             m.cpts[i] = {nx, ti >= 0 ? y : best_y, nz};
-            m.gwidth.push_back(best_hi - best_lo);
-        } else {
-            m.gwidth.push_back(0);
         }
         ref_y = m.cpts[i].y;
     }
@@ -551,9 +545,9 @@ sim::SurfaceHit Track::probe_or_ground(float x, float z, float y_max) const {
 
 Pose Track::grid_pose(int slot) const {
     Pose p;
-    if (grid_.empty()) return centre_pose(0);
-    slot = std::clamp(slot, 0, int(grid_.size()) - 1);
-    const course::GridSlot& g = grid_[size_t(slot)];
+    if (road_.grid.empty()) return centre_pose(0);
+    slot = std::clamp(slot, 0, int(road_.grid.size()) - 1);
+    const course::GridSlot& g = road_.grid[size_t(slot)];
     sim::SurfaceHit h = probe(g.pos.x, g.pos.z, g.pos.y + 50.0f);
     if (!h.hit) h = probe_or_ground(g.pos.x, g.pos.z, kInf);
     p.position = {g.pos.x, h.height, g.pos.z};
@@ -810,7 +804,6 @@ LapTimer::LapTimer(const Track& track, int sector_count) : track_(&track), secto
 void LapTimer::set_sector_distances(std::vector<float> ends) {
     if (ends.empty()) return;
     std::sort(ends.begin(), ends.end());
-    ends.back() = track_->length();
     sector_ends_ = std::move(ends);
     sector_count_ = int(sector_ends_.size());
 }
@@ -892,8 +885,7 @@ bool LapTimer::update(const sim::Vec3& position, double time) {
     double before = progress_;
     progress_ += delta;
 
-    // Wrong way: sustained backwards travel along the lap.
-    // Wrong way after 15 m net backwards; cleared after ~25 m forwards again.
+    // Wrong way: set above 15 m net backwards along the lap (counted up to 30 m), cleared below 5 m.
     if (delta < 0) backwards_ = std::min(30.0f, backwards_ - delta);
     else backwards_ = std::max(0.f, backwards_ - delta);
     if (backwards_ > 15.0f) wrong_way_ = true;
@@ -913,19 +905,16 @@ bool LapTimer::update(const sim::Vec3& position, double time) {
     if (frozen_) return false;
     // The next split point only, crossed forwards within this lap (the original's per-lap
     // checkpoint counter; presentation §D6).
-    {
-        const double lap_base = double(laps_) * L;
-        if (size_t(next_cp_) < checkpoints_.size()) {
-            const double d = lap_base + double(checkpoints_[size_t(next_cp_)]);
-            if (before < d && progress_ >= d) {
-                long long ms = crossing_ms(before, progress_, d, t_prev, time);
-                crossings_.push_back({next_cp_, false, laps_, ms, ms - lap_start_ms_});
-                ++next_cp_;
-            }
+    const double lap0 = double(laps_) * L;
+    if (size_t(next_cp_) < checkpoints_.size()) {
+        const double d = lap0 + double(checkpoints_[size_t(next_cp_)]);
+        if (before < d && progress_ >= d) {
+            long long ms = crossing_ms(before, progress_, d, t_prev, time);
+            crossings_.push_back({next_cp_, false, laps_, ms, ms - lap_start_ms_});
+            ++next_cp_;
         }
     }
     // Sectors (except the last, which ends with the lap).
-    const double lap0 = double(laps_) * L;
     while (sector_ + 1 < sector_count_ && progress_ - lap0 >= sector_ends_[size_t(sector_)]) {
         long long ms = crossing_ms(before, progress_, lap0 + sector_ends_[size_t(sector_)], t_prev, time);
         sector_times_.push_back(double(ms - sector_start_ms_) / 1000.0);

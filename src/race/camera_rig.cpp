@@ -162,6 +162,7 @@ void CameraRig::snap(const sim::VehicleState& s) {
     lag_time_ = 0;
     chase_height_ = s.position.y;
     snapped_ = true;
+    ++snaps_;
     last_cut_.reset(); // (the eye jumps)
 }
 
@@ -180,11 +181,26 @@ void CameraRig::clear_free_view() {
 
 void CameraRig::update(const sim::VehicleState& s, const sim::VehicleSetup& setup, const PadState& pad, double dt) {
     if (free_) return; // (photo mode: the view is set_free_view's)
+    modded_ = false;
     place(s, setup, pad, dt);
     // The listener's motion for the sounds' Doppler: the eye's displacement, restarted at a cut.
     const std::pair<Shot, int> cut{shot(), director_ ? director_->cut_serial() : -1};
     if (dt > 0) eye_velocity_ = last_cut_ == cut ? (eye_ - last_eye_) * float(1.0 / dt) : render::Vec3{};
     last_eye_ = eye_, last_cut_ = cut;
+}
+
+const char* CameraRig::mod_view() const {
+    if (intro_) return "start";
+    switch (mode_) {
+    case CameraMode::Chase: return "chase";
+    case CameraMode::ChaseFar: return "far_chase";
+    case CameraMode::Bumper: return "bumper";
+    case CameraMode::Roof: return "roof";
+    case CameraMode::Custom: return "custom";
+    case CameraMode::Orbit: return "orbit";
+    case CameraMode::Tv: return replay_car_mount_ ? "onboard" : "trackside";
+    default: return "other";
+    }
 }
 
 CameraSound CameraRig::sound_kind() const {
@@ -640,6 +656,7 @@ CameraCar CameraRig::camera_car(const sim::VehicleState& s, const sim::VehicleSe
     c.pitch = pitch_of(s.orientation);
     c.front = c.rear = setup.length * 0.5f;
     c.half_width = setup.width * 0.5f;
+    c.below = q, c.height = setup.height;
     const sim::Quat& o = s.orientation;
     c.body = render::translate(c.pos) * render::rotate_quat(o.w, o.x, o.y, o.z);
     return c;
