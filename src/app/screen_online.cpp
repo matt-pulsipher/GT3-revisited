@@ -1017,6 +1017,7 @@ private:
         st.laps = laps_;
         st.allow_mods = rules_.allow_mods;
         st.ghost_ping_ms = ghost_ms_;
+        st.hud_overlays = hud_overlays_;
         st.stock_only = rules_.stock_only;
         st.max_ps = u16(rules_.max_ps);
         st.car_class = u8(rules_.car_class), st.category = u8(rules_.category);

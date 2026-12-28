@@ -237,6 +237,16 @@ bool InputManager::is_race_custom(int player) const {
 
 void InputManager::refresh(Player& p) {
     p.menu = p.bindings.combined(p.kind, false);
+    if (&p == &players_[0]) {
+        // Settings and menu rescue add default keys to player 1's pad. A key already
+        // driving that pad must not also press its default button (W = Up AND Cross).
+        fallback_keys_ = make_preset("keyboard");
+        std::erase_if(fallback_keys_.bindings, [&](const Binding& key) {
+            return std::any_of(p.menu.bindings.begin(), p.menu.bindings.end(),
+                               [&](const Binding& b) { return same_physical_input(b.source, key.source); });
+        });
+        any_ramps_.clear();
+    }
     p.race_reads_menu = p.bindings.race_reads_menu(p.kind);
     p.race = p.race_reads_menu ? Profile{} : p.bindings.combined(p.kind, true);
     p.ramp_values.clear(); // other bindings: their ramps start at rest
@@ -936,7 +946,8 @@ void InputManager::evaluate_any_device(double dt) {
     static const Player none{}; // no overlay, no tilt
     std::vector<PadState> pads = {players_[0].state};
     PadState s;
-    evaluate_profile(none, nullptr, true, pad_layout(), any_ramps_, s, dt); // the keyboard
+    const Profile& keys = keyboard_active(0) ? fallback_keys_ : pad_layout();
+    evaluate_profile(none, nullptr, true, keys, any_ramps_, s, dt);
     pads.push_back(s);
     std::vector<float> ramps; // the controller bindings have none
     for (const Device& d : devices_) {

@@ -7,6 +7,8 @@
 #include "disc/core_image.h"
 #include "disc/volume.h"
 #include "game/data/car_database.h"
+#include "game/data/mod_events.h"
+#include "sim/exact/exact_snapshot.h"
 #include "race/backend.h"
 #include "race/exact_field.h"
 #include "race/hud.h"
@@ -301,13 +303,181 @@ TEST(big_field_race_record) {
     for (size_t i = 0; i < r.entries.size(); ++i) r.entries[i].grid_slot = int(i), r.entries[i].eq.car = 0x1000 + i;
     r.pads.assign(r.entries.size(), {});
     for (const ex::MadeGrid made : {ex::MadeGrid::Off, ex::MadeGrid::V080, ex::MadeGrid::On}) {
-        r.made_grid = made;
+        r.made_grid = made, r.field_traffic = made == ex::MadeGrid::On;
         const Bytes file = r.serialize();
         CHECK(file[4] == ex::RaceRecord::kVersion);
         const ex::RaceRecord y = ex::RaceRecord::parse(file);
-        CHECK(y.entries.size() == 20 && y.made_grid == made);
+        CHECK(y.entries.size() == 20 && y.made_grid == made && y.field_traffic == r.field_traffic);
         CHECK(y.entries[19].grid_slot == 19 && y.entries[19].eq.car == 0x1000 + 19);
+        if (!r.field_traffic) continue;
+        Bytes old = file; // version 10: no traffic byte before the final hash, so GT3's drivers
+        old[4] = 10, old.erase(old.end() - 9);
+        CHECK(!ex::RaceRecord::parse(old).field_traffic);
     }
+}
+
+// RaceSetup::field_traffic: six cars race the same with it and without, to the last bit; seven do not.
+TEST(big_field_traffic) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    for (const int opponents : {5, 6}) {
+        const BigField f = make_field("Gsunday_e_0001", opponents, true);
+        CHECK(f.race != nullptr);
+        if (!f.race) continue;
+        const std::shared_ptr<const ex::RaceRecord> record = race::exact_recording(*f.field);
+        CHECK(record != nullptr && record->field_traffic);
+        if (!record) continue;
+        const Volume& v = test::test_disc()->volume();
+        const Bytes file = v.read(*v.find("courses/US/" + record->course));
+        u64 hash[2];
+        for (const bool on : {false, true}) {
+            ex::RaceSetup s = record->setup(*program(), *database(), ex::RaceCourse::load(file, *program()));
+            s.field_traffic = on;
+            ex::ExactRace race(s);
+            race.start_countdown();
+            const std::vector<ex::PadFrame> pads(race.size());
+            for (int k = 0; k < 60 * 90; ++k) race.step(pads);
+            hash[on] = ex::race_hash(race);
+        }
+        CHECK((hash[0] == hash[1]) == (opponents == 5));
+    }
+}
+
+TEST(mod_event_race_record) {
+    ex::RaceRecord r;
+    r.entries.resize(2);
+    r.pads.resize(2);
+    auto plain = r.serialize();
+    CHECK(plain[4] == ex::RaceRecord::kVersion);
+    CHECK(!ex::RaceRecord::parse(plain).behavior);
+    std::string error;
+    r.behavior = rules::read(IniDocument::parse("[car2]\ndriver=Two\nballast_kg=50\n"), "", error);
+    auto encoded = r.serialize();
+    CHECK(encoded[4] == ex::RaceRecord::kEventVersion);
+    const auto copy = ex::RaceRecord::parse(encoded);
+    CHECK(copy.behavior && copy.behavior->cars[1].driver == "Two" && copy.behavior->cars[1].ballast_kg == 50);
+    CHECK(copy.serialize() == encoded);
+    r.behavior.reset();
+    CHECK(r.serialize() == plain);
+}
+
+TEST(mod_event_race_service_replay_and_suspend) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    std::string error;
+    auto def = data::parse_mod_event(R"(
+[event]
+title = Two stints
+[field]
+opponents = r34_gtr_v_99
+[race1]
+course = midfield
+laps = 2
+grid = listed
+[race1.rules]
+mandatory_stops = 1
+[race1.car2]
+driver = One
+relief = Two
+change_at = 1
+ballast_kg = 45
+penalty_s = 3
+relief_speed_pct = 92
+[race1.corner1]
+from_m = 80
+to_m = 500
+speed_pct = 94
+brake_pct = 110
+edge_cm = 30
+kerb_pct = 50
+care_pct = 125
+)", "stints_test", &error);
+    CHECK(def && def->races.front().wear == 1);
+    if (!def) return;
+    CHECK(data::add_mod_event(*database(), *def, &error));
+    database()->rebuild();
+    const auto label = data::mod_event_series("", def->id) + "_0001";
+    auto live = make_field(label, 1, true);
+    if (!live.race) return;
+    auto online = make_field(label, 1, true, "", ex::Conductor::BattleMP, {}, 1);
+    CHECK(online.race && !online.race->behavior());
+    const auto& race = *live.race;
+    CHECK(race.behavior() && race.penalty(1) == 3);
+    if (!race.behavior()) return;
+    CHECK(std::abs(race.cars()[1].p.mass.host() - race.cars()[0].p.mass.host() - 45) < .1);
+    for (int frame = 0; frame < 60 * 200 && race.steward(1).stops == 0; ++frame) run(live, 1);
+    CHECK(race.steward(1).stops == 1 && race.steward(1).servicing);
+    CHECK(race.behavior()->driver(1, race.steward(1).stops) == "Two");
+    auto record = race::exact_recording(*live.field);
+    CHECK(record && record->behavior);
+    if (!record) return;
+    const auto saved = ex::RaceRecord::parse(record->serialize());
+    const auto& volume = test::test_disc()->volume();
+    const auto* e = volume.find("courses/US/midfield");
+    if (!e) return;
+    const auto setup = saved.setup(*program(), *database(), ex::RaceCourse::load(volume.read(*e), *program()));
+    ex::ExactRace replay(setup);
+    ex::RacePlayback playback(&saved);
+    while (playback.step(replay)) {}
+    CHECK(ex::race_hash(replay) == ex::race_hash(race));
+    const auto bytes = ex::encode_exact_snapshot(ex::capture_exact_snapshot(race), saved.frames, ex::race_hash(race));
+    const auto loaded = ex::parse_exact_snapshot(bytes);
+    CHECK(loaded.feature_flags & ex::suspend::kFeatureEventRules);
+    ex::ExactRace resume(setup);
+    ex::install_exact_snapshot(resume, loaded.state);
+    CHECK(ex::race_hash(resume) == ex::race_hash(race));
+    for (int i = 0; i < 360; ++i) {
+        replay.step({});
+        resume.step({});
+    }
+    CHECK(ex::race_hash(resume) == ex::race_hash(replay));
+    CHECK(resume.steward(1).stops == 1);
+}
+
+// A mod event race's tire_wear_scale: its race runs on the wear curve the player's own Tire wear multiplier of the same
+// factor gives (race::apply_wear_x), recorded for its replay; the same race without one keeps its own rules.
+TEST(mod_event_race_tire_wear_scale) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    std::string error;
+    std::vector<std::string> warnings;
+    const char* text = R"(
+[event]
+title = Worn tires
+[field]
+opponents = r34_gtr_v_99
+[race1]
+course = midfield
+laps = 2
+tire_wear_scale = 2x
+fuel_usage_scale = 4x
+[race2]
+course = midfield
+laps = 2
+)";
+    auto def = data::parse_mod_event(text, "wear_scale_test", &error, &warnings);
+    CHECK(def && def->races.size() == 2);
+    if (!def || def->races.size() != 2) return;
+    CHECK(def->races[0].tire_wear_scale == 2 && def->races[0].fuel_usage_scale == 4 && def->races[1].tire_wear_scale == 0);
+    warnings.clear();
+    CHECK(data::add_mod_event(*database(), *def, &error, &warnings));
+    CHECK(std::any_of(warnings.begin(), warnings.end(), [](const std::string& w) { return w.find("fuel_usage_scale") != w.npos; }));
+    database()->rebuild();
+    const std::string series = data::mod_event_series("", def->id);
+    auto rules_of = [](const std::string& label) -> std::optional<ex::RaceConfig> {
+        auto f = make_field(label, 1, true);
+        if (!f.race) return std::nullopt;
+        auto record = race::exact_recording(*f.field);
+        if (!record) return std::nullopt;
+        return record->rules;
+    };
+    const auto scaled = rules_of(series + "_0001"), plain = rules_of(series + "_0002");
+    CHECK(scaled && plain);
+    if (!scaled || !plain) return;
+    const data::Event* own = database()->event(series + "_0002");
+    CHECK(own != nullptr);
+    if (!own) return;
+    ex::RaceConfig expected = ex::race_config(own->bytes);
+    CHECK(*plain == expected);
+    race::apply_wear_x(expected, 2, *database());
+    CHECK(*scaled == expected && (*scaled)[0x2C] != 0);
 }
 
 // A point-to-point section (issue 707): the grid behind its start on the racing line, apart and close to it; the CPU cars

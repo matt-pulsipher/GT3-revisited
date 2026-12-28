@@ -962,10 +962,24 @@ std::vector<GlbLiveryTexture> glb_livery_textures(ByteSpan d, const std::optiona
     return out;
 }
 
+struct GlbDocument::Data {
+    explicit Data(ByteSpan d) : file(parse_glb(d)) {}
+    Glb file;
+};
+
+GlbDocument::GlbDocument(ByteSpan file) : data_(std::make_unique<Data>(file)) {}
+GlbDocument::~GlbDocument() = default;
+
 scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_texture_dim,
                             std::vector<std::vector<GlbSurface>>* surfaces, gtm1::MovingParts* moving,
                             std::vector<gtm1::ClutSet>* clut_sets, GlbNative* native) {
-    const Glb g = parse_glb(d);
+    return GlbDocument(d).model(layer, max_texture_dim, surfaces, moving, clut_sets, native);
+}
+
+scene::Model GlbDocument::model(const std::string& layer, u32 max_texture_dim,
+                                std::vector<std::vector<GlbSurface>>* surfaces, gtm1::MovingParts* moving,
+                                std::vector<gtm1::ClutSet>* clut_sets, GlbNative* native) const {
+    const Glb& g = data_->file;
     const Value& nodes = g.doc["nodes"];
     // The layer's roots, and the root node's record of its textures.
     std::vector<int> roots;
@@ -1018,7 +1032,8 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
         read_sampler(g.doc["samplers"][size_t(tv["sampler"].integer(-1))], out);
         decode_image(im, out, float(tv["extras"]["gt3r"]["texelScale"].number(1)));
     };
-    const Value& layer_textures = layer_root ? (*layer_root)["extras"]["gt3r"]["textures"] : Value{};
+    const Value empty;
+    const Value& layer_textures = layer_root ? (*layer_root)["extras"]["gt3r"]["textures"] : empty;
     std::map<std::string, std::pair<int, float>> image_texture; // image name -> (model texture, its texel scale)
     if (layer_textures.is_array()) {
         std::map<std::string, int> image_of;
@@ -1459,8 +1474,10 @@ scene::Model load_glb_model(ByteSpan d, const std::string& layer, u32 max_textur
     return model;
 }
 
-std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan d) {
-    const Glb g = parse_glb(d);
+std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan d) { return GlbDocument(d).blobs(); }
+
+std::vector<std::pair<std::string, Bytes>> GlbDocument::blobs() const {
+    const Glb& g = data_->file;
     std::vector<std::pair<std::string, Bytes>> out;
     const Value& scenes = g.doc["scenes"];
     if (!scenes.size()) return out;
@@ -1473,8 +1490,10 @@ std::vector<std::pair<std::string, Bytes>> glb_blobs(ByteSpan d) {
     return out;
 }
 
-std::vector<std::string> glb_layers(ByteSpan d) {
-    const Glb g = parse_glb(d);
+std::vector<std::string> glb_layers(ByteSpan d) { return GlbDocument(d).layers(); }
+
+std::vector<std::string> GlbDocument::layers() const {
+    const Glb& g = data_->file;
     std::vector<std::string> out;
     const Value& scenes = g.doc["scenes"];
     if (!scenes.size()) return out;
@@ -1537,8 +1556,10 @@ std::vector<std::string> glb_extras_problems(ByteSpan d) {
 // grow with its reach).
 constexpr float kPlainReach = 32000;
 
-GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) {
-    const Glb g = parse_glb(d);
+GlbPlainLayer glb_plain_layer(ByteSpan d, const std::string& layer) { return GlbDocument(d).plain_layer(layer); }
+
+GlbPlainLayer GlbDocument::plain_layer(const std::string& layer) const {
+    const Glb& g = data_->file;
     const Value& nodes = g.doc["nodes"];
     GlbPlainLayer out;
     out.name = layer;

@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "app/shot_frames.h"
 #include "net/join_link.h"
 #include "base/hitch.h"
 #include "base/profiler.h"
@@ -432,6 +433,13 @@ bool App::init(int argc, char** argv) {
         else if (a == "--hub") hub = true;
         else if (!a.empty() && a[0] != '-') disc_path = a;
     }
+    if (const char* frames = SDL_getenv("GT3R_SHOT_FRAMES"); frames && !auto_shot_path_.empty()) {
+        shot_frames_ = parse_shot_frames(frames);
+        if (shot_frames_.empty()) {
+            LOG_ERROR("GT3R_SHOT_FRAMES needs increasing positive frame numbers separated by commas");
+            return false;
+        }
+    }
 #if defined(SDL_PLATFORM_ANDROID)
     // Files may have returned to a fresh process. Its answer takes priority over the remembered disc.
     if (disc_path.empty() && !device_test) disc_picker_.take(disc_path, last_error_);
@@ -585,14 +593,15 @@ void App::set_language(const std::string& code) {
     game::close_gt_mode(); // its data follows the language (units, money, names)
 }
 
-void App::apply_mod_shaders() {
+void App::apply_mod_effects() {
+    overlays.reload(vfs_.get(), config_);
     if (gpu_) gpu_->set_mod_shaders(vfs_ ? vfs_->shader_passes() : std::vector<render::ModShaderPass>{});
 }
 
 void App::rescan_mods() {
     if (!vfs_) return;
     vfs_->scan_mods(mods_dir(), &config_);
-    apply_mod_shaders();
+    apply_mod_effects();
     pcsx2_relister_.start(*vfs_);
     texture_pack::set_pack(vfs_->textures()); // for what loads from now on
     race::set_custom_paints(race::load_custom_paints(*vfs_));
@@ -606,7 +615,7 @@ void App::set_mod_enabled(const std::string& id, bool enabled) {
     config_.set(vfs_->mods_section(), id, enabled ? "on" : "off"); // this disc's choice
     save_config();
     vfs_->set_mod_enabled(id, enabled);
-    apply_mod_shaders();
+    apply_mod_effects();
     pcsx2_relister_.start(*vfs_); // (a registered pack turned on: listed now from its mod's listing)
     texture_pack::set_pack(vfs_->textures());
     race::set_custom_paints(race::load_custom_paints(*vfs_));
@@ -641,7 +650,7 @@ std::string App::open_disc(const std::string& path) {
         // (the Vfs keeps its disc: readers hold the Vfs, which reads the disc's volume)
         vfs_ = std::shared_ptr<Vfs>(new Vfs(&disc_->volume()), [disc = disc_](Vfs* v) { delete v; });
         vfs_->scan_mods(mods_dir(), &config_);
-        apply_mod_shaders(); // (compiled on a thread: the Building shaders page counts them)
+        apply_mod_effects(); // (compiled on a thread: the Building shaders page counts them)
         pcsx2_relister_.start(*vfs_);
         race::prepare_program_data(*vfs_); // on a thread, while the menus open
         texture_pack::set_pack(vfs_->textures());
@@ -1047,7 +1056,7 @@ void App::close_disc() {
     race::forget_program_data();
     race::forget_course_ahead(); // its thread reads this disc and uses the GPU context
     vfs_.reset();
-    apply_mod_shaders(); // (none without a disc)
+    apply_mod_effects(); // (none without a disc)
     disc_.reset();
 }
 
@@ -1316,7 +1325,12 @@ SDL_AppResult App::iterate() {
         return f && *f == '1';
     }();
     if (gamma_frame_ && shot_gamma) gamma_pass_->end(gamma_), gamma_frame_ = false;
-    if (!auto_shot_path_.empty() && frame_ >= shot_frame && frame_ < shot_frame + shot_count) {
+    if (!shot_frames_.empty()) {
+        if (std::binary_search(shot_frames_.begin(), shot_frames_.end(), frame_)) {
+            save_screenshot(shot_frame_path(auto_shot_path_, frame_));
+            if (frame_ == shot_frames_.back()) quit_ = true;
+        }
+    } else if (!auto_shot_path_.empty() && frame_ >= shot_frame && frame_ < shot_frame + shot_count) {
         std::string path = auto_shot_path_;
         if (shot_count > 1) {
             size_t dot = path.rfind('.');
@@ -1332,7 +1346,7 @@ SDL_AppResult App::iterate() {
         // data folder; on Android it may be a picked document folder), as photo mode's are.
         const std::string dir = save_folder() + "screenshots";
         host_make_dir(dir); // (there already: fine)
-        save_screenshot(dir + "/gt3r-" + std::to_string(SDL_GetTicks()) + ".png");
+        save_screenshot(pictures_.free_path(dir + "/gt3r-" + std::to_string(SDL_GetTicks())), true);
     }
     if (gamma_frame_) gamma_pass_->end(gamma_); // (after the screenshots: they keep GT3's colours)
     const Uint64 render_end = SDL_GetTicksNS();
@@ -1523,6 +1537,10 @@ SDL_AppResult App::event(const SDL_Event& e) {
     // paused race's picture is drawn again, not shown again.
     if (e.type < SDL_EVENT_KEY_DOWN || (e.type >= SDL_EVENT_RENDER_TARGETS_RESET && e.type <= SDL_EVENT_RENDER_DEVICE_LOST))
         render::note_gpu_change();
+#if defined(SDL_PLATFORM_IOS)
+    // iOS stops every thread soon after this returns, and may then end the app: pictures still being written get their time.
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_TERMINATING) pictures_.wait(std::chrono::seconds(3));
+#endif
     menu_devices_.event(e);
     input_->handle_event(e);
     // Back in front on a computer: the controllers' motors as they should be now (a stop sent while away can be lost).
@@ -1710,7 +1728,12 @@ void App::draw_phone_mask() {
     SDL_SetRenderLogicalPresentation(renderer_, lw, lh, mode);
 }
 
-void App::save_screenshot(const std::string& path) {
+void App::save_screenshot(const std::string& path, bool background) {
+    // Scripted shots are written here and now, straight to their path (which may be a device such as /dev/null).
+    auto save = [&](const char* what, const std::string& to, u32 w, u32 h, std::vector<u32> px) {
+        if (background) pictures_.push(what, to, w, h, std::move(px));
+        else if (write_host_file(to, encode_png(w, h, px))) LOG_INFO("%s saved: %s", what, to.c_str());
+    };
     // Normally the game area only (comparison shots); GT3R_PHONE: the whole
     // window, side bars and touch controls included.
     int lw = 0, lh = 0;
@@ -1728,9 +1751,9 @@ void App::save_screenshot(const std::string& path) {
     std::vector<u32> px(size_t(rgba->w) * rgba->h);
     for (int y = 0; y < rgba->h; ++y)
         std::memcpy(&px[size_t(y) * rgba->w], static_cast<u8*>(rgba->pixels) + size_t(y) * rgba->pitch, size_t(rgba->w) * 4);
-    Bytes png = encode_png(u32(rgba->w), u32(rgba->h), px);
+    const u32 pw = u32(rgba->w), ph = u32(rgba->h);
     SDL_DestroySurface(rgba);
-    if (write_host_file(path, png)) LOG_INFO("Screenshot saved: %s", path.c_str());
+    save("Screenshot", path, pw, ph, std::move(px));
 #if GT3R_XR
     // A stereo frame: the two eyes side by side as <path>-eyes.png (the shot above is the HUD).
     if (xr_ && xr_->stereo_submitted()) {
@@ -1752,7 +1775,7 @@ void App::save_screenshot(const std::string& path) {
         SDL_SetRenderTarget(renderer_, prev);
         size_t dot = path.rfind('.');
         std::string eyes = (dot == std::string::npos ? path : path.substr(0, dot)) + "-eyes.png";
-        if (write_host_file(eyes, encode_png(u32(w) * 2, u32(h), both))) LOG_INFO("Eyes saved: %s", eyes.c_str());
+        save("Eyes", eyes, u32(w) * 2, u32(h), std::move(both));
     }
 #endif
 }
@@ -2019,7 +2042,7 @@ bool App::set_save_folder(const std::string& path, game::SaveFolderCopy* copied)
 #if defined(SDL_PLATFORM_ANDROID)
     // The access to a picked folder the game leaves.
     if (const std::string old = platform::document_tree_of(from); !old.empty() && old != platform::document_tree_of(to))
-        platform::forget_document_tree(old);
+        pictures_.finish(), platform::forget_document_tree(old); // (pictures on their way there first)
 #endif
     if (own) config_.remove("saves", "folder");
     else config_.set("saves", "folder", path);
@@ -2065,6 +2088,7 @@ void App::shutdown() {
     audio_.reset();
     input_.reset();
     ui_.reset();
+    pictures_.finish(); // (before the GPU goes: a lost one may not let go)
     if (dialog_mutex_) SDL_DestroyMutex(dialog_mutex_);
 #if GT3R_XR
     xr_.reset(); // its canvases and swapchains before the renderer and the device

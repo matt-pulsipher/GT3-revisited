@@ -695,7 +695,7 @@ void Hud::draw_times(SDL_Renderer* r, const HudData& d, int view) {
         return f ? f->measure(s).x : fallback;
     };
     // The lap count is always pushed right in 16:9, whatever its row's alignment.
-    if (const HudRow* row = hud_row(d.mode, HudPart::LapCount, -1, view)) {
+    if (const HudRow* row = hud_row(d.mode, HudPart::LapCount, -1, view); row && !d.hide_lap) {
         const float R = row->x + margin(), y = row->y;
         const int lap = std::min(std::max(d.lap, 1), 9999);
         if (d.total_laps > 0) std::snprintf(buf, sizeof(buf), "%d/%d", std::min(lap, d.total_laps), d.total_laps);

@@ -1,6 +1,7 @@
 // Optional, no disc. Run with GT3R_TEST_GPU=1 (or debug for SDL's GPU checks).
 #include "render/test_models.h"
 #include "render/view3d.h"
+#include "render/warm_keys.h"
 #include "test_framework.h"
 
 #include <algorithm>
@@ -123,6 +124,46 @@ TEST(render_gpu_prepared_model_rt_tree) {
             while (m->rt_blas_pending() && SDL_GetTicks() - start < 10000) SDL_Delay(1);
             CHECK((m->rt_blas() != nullptr) == on);
         }
+    }
+}
+
+// The warm-up makes its whole list, however many threads share it: every key is there afterwards, and asking for it makes none.
+// A context that goes while its list is being built stops it.
+TEST(render_gpu_warm_up_makes_its_whole_list) {
+    const char* mode = SDL_getenv("GT3R_TEST_GPU");
+    const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
+    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+    CHECK(video);
+    if (!video) return;
+    struct QuitVideo {
+        ~QuitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+    } quit;
+    std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
+        SDL_CreateWindow("Render test", 320, 180, SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE), SDL_DestroyWindow);
+    CHECK(window);
+    if (!window) return;
+    GpuOptions gpu;
+    gpu.debug = debug;
+    gpu.vsync = false;
+    for (bool finish : {false, true}) {
+        auto ctx = GpuContext::create(window.get(), gpu);
+        CHECK(ctx);
+        if (!ctx) return;
+        ctx->warm_pipelines();
+        const WarmDevice device{.multisampled = ctx->msaa() > 1, .stencil = ctx->stencil(), .spin_copies = ctx->spin_copies(),
+                                .half_samples = ctx->half_samples()};
+        const std::vector<PipelineKey> keys = warm_keys(device);
+        CHECK(ctx->warm_progress().total == int(keys.size()));
+        if (!finish) continue; // (gone with most of the list left)
+        const Uint64 start = SDL_GetTicks();
+        while (!ctx->warm_progress().ready() && SDL_GetTicks() - start < 300000) SDL_Delay(1);
+        CHECK(ctx->warm_progress().ready());
+        const size_t made = ctx->pipeline_count();
+        CHECK(made == keys.size());
+        for (const PipelineKey& k : keys) CHECK(ctx->pipeline(k) != nullptr);
+        CHECK(ctx->pipeline_count() == made);
     }
 }
 

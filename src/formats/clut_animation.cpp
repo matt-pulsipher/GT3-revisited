@@ -6,29 +6,31 @@
 
 namespace gt3r {
 
-ClutPlayer::ClutPlayer(std::vector<Tex1::ClutAnimation> animations) : anims_(std::move(animations)) { reset(); }
+ClutPlayer::ClutPlayer(std::vector<Tex1::ClutAnimation> animations) : anims_(std::make_shared<const std::vector<Tex1::ClutAnimation>>(std::move(animations))) {
+    reset();
+}
 
 void ClutPlayer::reset() { reset(-1); }
 
 void ClutPlayer::reset(int group) {
-    state_.resize(anims_.size());
-    for (size_t i = 0; i < anims_.size(); ++i) {
-        if (group >= 0 && anims_[i].group != group) continue;
+    state_.resize(animations().size());
+    for (size_t i = 0; i < animations().size(); ++i) {
+        if (group >= 0 && animations()[i].group != group) continue;
         State& s = state_[i];
         s = State{};
-        s.next = anims_[i].frames.size() > 1 ? 1 : 0;
-        s.hold = anims_[i].frames[0].seconds < 0 ? 1 : 0;
+        s.next = animations()[i].frames.size() > 1 ? 1 : 0;
+        s.hold = animations()[i].frames[0].seconds < 0 ? 1 : 0;
     }
 }
 
 void ClutPlayer::update(float seconds, int group) {
-    for (size_t i = 0; i < anims_.size(); ++i)
-        if ((group < 0 || anims_[i].group == group) && state_[i].hold <= 0) advance(i, seconds);
+    for (size_t i = 0; i < animations().size(); ++i)
+        if ((group < 0 || animations()[i].group == group) && state_[i].hold <= 0) advance(i, seconds);
 }
 
 void ClutPlayer::release(int group) {
-    for (size_t i = 0; i < anims_.size(); ++i)
-        if (group < 0 || anims_[i].group == group) --state_[i].hold;
+    for (size_t i = 0; i < animations().size(); ++i)
+        if (group < 0 || animations()[i].group == group) --state_[i].hold;
 }
 
 void ClutPlayer::start_signal(float seconds) {
@@ -39,7 +41,7 @@ void ClutPlayer::start_signal(float seconds) {
 }
 
 void ClutPlayer::advance(size_t i, float seconds) {
-    const Tex1::ClutAnimation& a = anims_[i];
+    const Tex1::ClutAnimation& a = animations()[i];
     State& s = state_[i];
     const u32 n = u32(a.frames.size());
     auto secs = [&](u32 f) { return a.frames[std::min(f, n - 1)].seconds; };
@@ -103,7 +105,7 @@ void ClutPlayer::advance(size_t i, float seconds) {
 }
 
 void ClutPlayer::colours(size_t i, u32* out) const {
-    const Tex1::ClutAnimation& a = anims_[i];
+    const Tex1::ClutAnimation& a = animations()[i];
     const State& s = state_[i];
     const u32 n = u32(a.frames.size());
     const u32* c0 = &a.colours[size_t(std::min(s.cur, n - 1)) * a.words];

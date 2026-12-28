@@ -230,3 +230,22 @@ TEST(inflate_untrusted_size) {
             CHECK(inflate_fails(gz, data->size() - 1) && inflate_fails(ByteSpan(gz).first(gz.size() - 9), data->size()));
     }
 }
+
+// A stream between 4:1 and 8:1 fills the initial output and finishes in the reserved space.
+// Repeat one block within the deflate window. Both wrappers use the same growth path.
+TEST(inflate_one_growth) {
+    Bytes data(16 * 1024);
+    u32 x = 1;
+    for (u8& b : data) {
+        x = 1664525u * x + 1013904223u;
+        b = u8(x >> 24);
+    }
+    const Bytes block = data;
+    for (int i = 1; i < 6; ++i) data.insert(data.end(), block.begin(), block.end());
+    const Bytes gz = gzip_member(data);
+    CHECK(4 * gz.size() < data.size() && data.size() <= 8 * gz.size());
+    CHECK(inflate_gzip(gz, data.size()) == data);
+    CHECK(inflate_zlib(deflate_zlib(data, 1), data.size()) == data);
+    CHECK(inflate_fails(gz, data.size() - 1) && inflate_fails(gz, data.size() + 1));
+    CHECK(inflate_fails(ByteSpan(gz).first(gz.size() - 1), data.size()));
+}

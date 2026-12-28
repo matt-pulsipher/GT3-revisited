@@ -7,6 +7,7 @@
 
 #include "formats/tex1.h"
 
+#include <memory>
 #include <vector>
 
 namespace gt3r {
@@ -21,7 +22,7 @@ public:
     ClutPlayer() = default;
     explicit ClutPlayer(std::vector<Tex1::ClutAnimation> animations); // starts reset()
 
-    const std::vector<Tex1::ClutAnimation>& animations() const { return anims_; }
+    const std::vector<Tex1::ClutAnimation>& animations() const { return *anims_; }
 
     // Every animation on its first frame, fading to the second, weight 1; held when the first
     // frame holds.
@@ -52,7 +53,7 @@ private:
     };
     void advance(size_t i, float seconds);
 
-    std::vector<Tex1::ClutAnimation> anims_;
+    std::shared_ptr<const std::vector<Tex1::ClutAnimation>> anims_ = std::make_shared<const std::vector<Tex1::ClutAnimation>>(); // (a player's copies share them)
     std::vector<State> state_;
 };
 

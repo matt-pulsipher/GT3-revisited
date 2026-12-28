@@ -445,6 +445,7 @@ private:
                 LOG_WARN("Event creator: %s: %s", name.c_str(), err.c_str());
                 continue;
             }
+            if (!def->game.empty() && def->game != "gt3") continue;
             events_.push_back(std::move(*def));
         }
         std::sort(events_.begin(), events_.end(), [](const data::ModEventDef& a, const data::ModEventDef& b) { return a.title < b.title; });

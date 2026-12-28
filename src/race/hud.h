@@ -54,6 +54,7 @@ struct HudData {
     // The race display's layout (presentation §D4): what is shown and where (race/hud_layout.h).
     HudMode mode = HudMode::Race;
     u8 items = kLiveItems;
+    bool hide_lap = false;
     bool live = true; // live play: the position and the message display (WRONG WAY, AUTO DRIVE)
     float speed_kmh = 0;
     float rpm = 0;

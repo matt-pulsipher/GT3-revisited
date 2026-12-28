@@ -7,7 +7,9 @@ body:
       value: |
         GT3 Revisited aims to play exactly like GT3 on the PS2: where GT3 has its own way of doing something (physics, AI, rules, GT Mode), that comes first. New options and features around the game are welcome.
 
-        Open-ended ideas can start in [Ideas](https://github.com/matt-pulsipher/GT3-revisited/discussions/categories/ideas).
+        Please request **one feature per issue**. For a list of suggestions or an open-ended idea, start a discussion in [Ideas](https://github.com/matt-pulsipher/GT3-revisited/discussions/categories/ideas).
+
+        Keep replies focused on this request. Examples, logs and test results are welcome. For anything unrelated, search for an existing issue before opening a separate issue. Please avoid tagging maintainers for status updates.
 
   - type: textarea
     id: request
@@ -55,4 +57,6 @@ body:
       label: Before you send
       options:
         - label: I searched the open and closed issues for this request.
+          required: true
+        - label: This request covers one feature.
           required: true
