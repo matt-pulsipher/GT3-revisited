@@ -1311,6 +1311,78 @@ TEST(mod_car_glb_image_warnings) {
     CHECK(glb_image_warnings(Bytes{'n', 'o'}).empty());
 }
 
+// A start lists those warnings for every mod car: from an open file they are the same as from its bytes, and the
+// pictures and meshes after the JSON are not read.
+TEST(mod_car_glb_image_warnings_read_the_json_only) {
+    struct Counted : Reader {
+        Bytes data;
+        std::string name = "test.glb";
+        u64 read = 0;
+        u64 size() const override { return data.size(); }
+        const std::string& path() const override { return name; }
+        void read_at(u64 offset, void* out, size_t len) override {
+            if (offset > data.size() || data.size() - offset < len) throw FormatError("read past the end");
+            std::copy_n(data.begin() + std::ptrdiff_t(offset), len, static_cast<u8*>(out));
+            read += len;
+        }
+    };
+    constexpr u32 kJson = 0x4E4F534A, kBin = 0x004E4942;
+    constexpr size_t kStart = 64 << 10, kBinSize = 300000;
+    const auto chunk = [](u32 type, const std::string& body, u32 wrong_by) {
+        Bytes c;
+        for (const u32 v : {u32(body.size()) + wrong_by, type})
+            for (int i = 0; i < 4; ++i) c.push_back(u8(v >> (8 * i)));
+        c.insert(c.end(), body.begin(), body.end());
+        return c;
+    };
+    const std::string white = R"({"images":[{"bufferView":0,"mimeType":"image/jpeg","name":"door"},{"uri":"x.png"}]})";
+    int warned = 0;
+    for (const std::string& text : {white, std::string(R"({"images":[{"bufferView":0,"mimeType":"image/png"}]})"), std::string("{broken")})
+        // The JSON short, ending around the end of the first read, and far longer.
+        for (const size_t json_size : {size_t(100), kStart - 24, kStart - 20, kStart - 16, size_t(200000)})
+            for (const bool json_first : {true, false})
+                for (const u32 json_wrong : {0u, 4u, 0xFFFF0000u})
+                    for (const u32 bin_wrong : {0u, 4u, 0xFFFF0000u}) {
+                        const Bytes json = chunk(kJson, text + std::string(json_size - text.size(), ' '), json_wrong);
+                        const Bytes bin = chunk(kBin, std::string(kBinSize, 'x'), bin_wrong);
+                        Counted f;
+                        f.data = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+                        for (const Bytes* c : {json_first ? &json : &bin, json_first ? &bin : &json}) f.data.insert(f.data.end(), c->begin(), c->end());
+                        const Bytes whole = f.data;
+                        for (const size_t cut : {whole.size(), whole.size() - 1, size_t(20) + json_size, size_t(19) + json_size, kStart, size_t(20), size_t(19), size_t(3), size_t(0)}) {
+                            f.data.assign(whole.begin(), whole.begin() + std::ptrdiff_t(std::min(cut, whole.size())));
+                            f.read = 0;
+                            const std::vector<std::string> want = glb_image_warnings(ByteSpan(f.data));
+                            CHECK(glb_image_warnings(f) == want);
+                            warned += !want.empty();
+                            if (json_first) CHECK(f.read <= std::max(kStart, 20 + json_size + json_wrong));
+                        }
+                    }
+    CHECK(warned > 0);
+
+    // Through a car's definition, with the file there, cut short, empty and missing.
+    const std::string dir = temp_dir("mod-car-glb-warnings").generic_string();
+    CHECK(host_make_dir(dir + "/cars"));
+    const std::string ini = dir + "/cars/white.ini", glb = dir + "/body.glb";
+    CHECK(write_file(ini, "[car]\nlabel = white\nname = Test\ndonor = syn_donor\n[model]\nfile = body.glb\n"));
+    const auto warnings = [&]() -> std::vector<std::string> {
+        auto db = mod_car_donor();
+        if (!db) return {};
+        data::load_mod_car_files(*db, {ini}, "test");
+        CHECK(db->mod_car("white") && db->mod_car_errors().empty());
+        return db->mod_car_warnings();
+    };
+    Bytes file = {'g', 'l', 'T', 'F', 2, 0, 0, 0, 0, 0, 0, 0};
+    for (const Bytes& c : {chunk(kJson, white, 0), chunk(kBin, std::string(kBinSize, 'x'), 0)}) file.insert(file.end(), c.begin(), c.end());
+    CHECK(write_host_file(glb, file));
+    CHECK(warnings() == std::vector<std::string>({ini + ": texture \"door\": JPEG, shows white (use PNG)",
+                                                  ini + ": texture 1: separate file, shows white (embed it)"}));
+    file.resize(40);
+    CHECK(write_host_file(glb, file) && warnings().empty());
+    CHECK(write_host_file(glb, {}) && warnings().empty());
+    CHECK(host_remove(glb) && warnings().empty());
+}
+
 // --- a mod car's own tire picture ([model] tire) --------------------------------------
 
 #include "formats/texture_pack.h"

@@ -25,6 +25,7 @@
 //   head, lamp, light  lamps: self-lit
 //   anything else      lit with its base colour (trim, tyres, grille...)
 
+#include "base/reader.h"
 #include "formats/json.h"
 #include "formats/model/gltf_export.h"
 #include "scene/model.h"
@@ -206,5 +207,8 @@ Bytes reencode_glb_images(ByteSpan file, u32 max_texture_dim);
 // shows white (use PNG)"). Reads only the JSON chunk; empty when the file is
 // no .glb.
 std::vector<std::string> glb_image_warnings(ByteSpan file);
+// The same from an open file, of which it reads the start and the JSON chunk; all of it only when another
+// chunk comes first. Throws FormatError when the file cannot be read.
+std::vector<std::string> glb_image_warnings(Reader& file);
 
 } // namespace gt3r

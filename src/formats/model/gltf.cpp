@@ -1791,4 +1791,17 @@ std::vector<std::string> glb_image_warnings(ByteSpan d) {
     return out;
 }
 
+std::vector<std::string> glb_image_warnings(Reader& file) {
+    constexpr u64 kStart = 64 << 10; // (the example mod car has 12 KB of JSON)
+    const u64 size = file.size();
+    Bytes d = file.read_at(0, size_t(std::min(size, kStart)));
+    if (d.size() < 20 || std::memcmp(d.data(), "glTF", 4) != 0) return {};
+    const u64 first_end = 20 + u64(rd32(d, 12));
+    if (first_end > size) return {}; // cut short
+    const size_t want = size_t(rd32(d, 16) == 0x4E4F534A ? first_end : size), have = std::min(d.size(), want);
+    d.resize(want);
+    if (want > have) file.read_at(have, d.data() + have, want - have);
+    return glb_image_warnings(ByteSpan(d));
+}
+
 } // namespace gt3r
