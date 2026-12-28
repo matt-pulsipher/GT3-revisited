@@ -144,7 +144,7 @@ public:
     sim::SurfaceHit probe_or_ground(float x, float z, float y_max) const;
 
     // --- start grid ----------------------------------------------------------
-    int grid_count() const { return int(grid_.size()); }
+    int grid_count() const { return int(road_.grid.size()); }
     // Slot i (0 = pole). Position on the road surface; facing along the lap.
     Pose grid_pose(int slot) const;
 
@@ -196,7 +196,6 @@ private:
     course::AiLines ai_;
     course::DriverSets driver_sets_;
     float length_ = 0;
-    std::vector<course::GridSlot> grid_;
     std::vector<course::Checkpoint> cps_; // sorted by distance
     std::vector<WallLine> wall_lines_;
     std::unique_ptr<Impl> impl_;

@@ -494,12 +494,8 @@ void driver_input(Car& c, const PadConstants& k, const PadFrame& f, u8 course_ki
             ai_controls(c);
             ai_steer_pct(c);
         }
-    } else if (src == 1) {
-        pad_hud(c, f);
-        ai_step(c, in, plan);
-        ai_controls(c);
-        ai_steer_pct(c);
-    } else if (src == 2) {
+    } else if (src == 1 || src == 2) {
+        if (src == 1) pad_hud(c, f);
         ai_step(c, in, plan);
         ai_controls(c);
         ai_steer_pct(c);
