@@ -24,6 +24,11 @@ GT3R_TEST_GPU=debug SDL_ASSERT=abort SDL_GPU_DRIVER=vulkan \
 Check the output for validation errors as well as the test result. The Vulkan layer can
 report an invalid binding or missing barrier even when the driver finishes the frame.
 
+`render_gpu_rt_pipelines` checks the ray tracing pipelines the same way: `GpuContext::prepare_cinema`
+builds one set for the device on its thread, after the optional passes' own and only when ray tracing
+is on. Races draw the shadow maps until they are ready. `--shot`, `--benchmark` and the device test
+wait for them (`GpuContext::wait_for_ray_tracing`).
+
 ## Frame structure
 
 ```

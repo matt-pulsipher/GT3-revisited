@@ -496,7 +496,6 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     relc(pipe_fluid_advect_), relc(pipe_fluid_curl_), relc(pipe_fluid_vort_);
     relc(pipe_fluid_div_), relc(pipe_fluid_jacobi_), relc(pipe_fluid_project_);
     relc(pipe_part_spawn_), relc(pipe_part_step_), relc(pipe_autoexp_), relc(pipe_light_cull_);
-    relc(pipe_rt_shadow_), relc(pipe_rt_reflect_), relc(pipe_rt_gi_), relc(pipe_rt_temporal_);
 
     rels(vs_quad_), rels(vs_aux_), rels(fs_aux_), rels(fs_aux_opaque_), rels(vs_emissive_), rels(fs_emissive_), rels(vs_shadow_), rels(fs_shadow_), rels(fs_shadow_eval_);
     rels(fs_lighting_), rels(fs_lighting_nort_), rels(fs_ssgi_), rels(fs_gtao_), rels(fs_veil_), rels(vs_spray_), rels(fs_spray_), rels(fs_spray_drop_), rels(fs_spray_comp_), rels(fs_bilat_);
@@ -505,36 +504,48 @@ void CinemaPipelines::release(SDL_GPUDevice* dev) {
     rels(fs_bloom_down_), rels(fs_bloom_up_), rels(fs_composite_);
 }
 
-bool CinemaPass::ensure_rt_pipelines() {
-    if (pipe_rt_shadow_ && pipe_rt_reflect_ && pipe_rt_gi_ && pipe_rt_temporal_) return true;
-    if (rt_pipelines_failed_) return false;
-    SDL_GPUDevice* dev = ctx_.device();
-    if (!dev) return false;
-    pipe_rt_shadow_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_shadow_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
-    pipe_rt_reflect_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 4, 0, 4, 1, 0, 1, 8, 8, 1);
-    pipe_rt_gi_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
-    pipe_rt_temporal_ = make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_temporal_comp), 7, 0, 0, 2, 0, 1, 8, 8, 1);
-    if (pipe_rt_shadow_ && pipe_rt_reflect_ && pipe_rt_gi_ && pipe_rt_temporal_) return true;
-    LOG_WARN("Ray tracing: the device could not make its pipelines; drawn without it");
-    release_rt_pipelines();
-    rt_pipelines_failed_ = true;
-    return false;
+SDL_GPUComputePipeline* CinemaRtPipelines::make(SDL_GPUDevice* dev, int index) {
+    switch (index) {
+    case 0: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_shadow_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
+    case 1: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_reflect_comp), 4, 0, 4, 1, 0, 1, 8, 8, 1);
+    case 2: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_gi_comp), 4, 0, 4, 2, 0, 1, 8, 8, 1);
+    case 3: return make_compute_pipe(dev, GT3R_SHADER_CODE(cinema_rt_temporal_comp), 7, 0, 0, 2, 0, 1, 8, 8, 1);
+    default: return nullptr;
+    }
 }
 
-void CinemaPass::release_rt_pipelines() {
-    SDL_GPUDevice* dev = ctx_.device();
-    auto relc = [dev](SDL_GPUComputePipeline*& p) {
-        if (p && dev) SDL_ReleaseGPUComputePipeline(dev, p);
-        p = nullptr;
-    };
-    relc(pipe_rt_shadow_), relc(pipe_rt_reflect_), relc(pipe_rt_gi_), relc(pipe_rt_temporal_);
+bool CinemaRtPipelines::build(SDL_GPUDevice* dev, const std::atomic<bool>& stop,
+                              SDL_GPUComputePipeline* (*make_one)(SDL_GPUDevice*, int)) {
+    SDL_GPUComputePipeline** const pipes[]{&pipe_rt_shadow_, &pipe_rt_reflect_, &pipe_rt_gi_, &pipe_rt_temporal_};
+    for (int i = 0; i < 4; ++i) {
+        if (!stop) *pipes[i] = make_one(dev, i);
+        if (*pipes[i]) continue;
+        release(dev);
+        return false;
+    }
+    return true;
+}
+
+void CinemaRtPipelines::release(SDL_GPUDevice* dev) {
+    for (SDL_GPUComputePipeline** p : {&pipe_rt_shadow_, &pipe_rt_reflect_, &pipe_rt_gi_, &pipe_rt_temporal_}) {
+        if (*p) SDL_ReleaseGPUComputePipeline(dev, *p);
+        *p = nullptr;
+    }
+}
+
+bool CinemaPass::ensure_rt_pipelines() {
+    if (pipe_rt_shadow_) return true;
+    ctx_.prepare_cinema(true); // (asked for at startup or in the settings; here when neither did)
+    if (const CinemaRtPipelines* shared = ctx_.cinema_rt_pipelines()) static_cast<CinemaRtPipelines&>(*this) = *shared;
+    return !ctx_.cinema_rt_failed();
 }
 
 void CinemaPass::release_pipelines() {
     SDL_GPUDevice* dev = ctx_.device();
-    release_rt_pipelines(); // (this view's own: the rest are the GpuContext's)
-    // The shaders and pipelines are the GpuContext's (GpuContext::cinema_pipelines): only forgotten here.
+    // The shaders and pipelines are the GpuContext's (GpuContext::cinema_pipelines, cinema_rt_pipelines): only forgotten
+    // here.
     static_cast<CinemaPipelines&>(*this) = CinemaPipelines{};
+    static_cast<CinemaRtPipelines&>(*this) = CinemaRtPipelines{};
     if (!dev) return;
     auto relt = [dev](SDL_GPUTexture*& t) {
         if (t) SDL_ReleaseGPUTexture(dev, t), t = nullptr;
@@ -1761,8 +1772,8 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         last_rt_mode_ = rt_mode;
         rt_was_active_ = false;
     }
-    // The shadow maps: without ray tracing, and with it while its scene is not ready (the trees of a race's models
-    // being built when the race starts), from the frame before's state (whether it traced).
+    // The shadow maps: without ray tracing, and with it while its scene or its pipelines are not ready (the trees of a
+    // race's models being built when the race starts), from the frame before's state (whether it traced).
     const bool need_csm = do_shadows && (rt_mode == 0 || !rt_was_active_);
 
     const Mat4 cur_vp = proj * view;
@@ -2043,7 +2054,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         SDL_EndGPUComputePass(cp);
     };
 
-    if (rt_mode > 0 && pipe_rt_shadow_ && rt_sh_raw_ && rt_sh_tmp_ && rt_sh_blur_ && rt_light_vis_) {
+    if (rt_mode > 0 && rt_sh_raw_ && rt_sh_tmp_ && rt_sh_blur_ && rt_light_vis_) {
         if (!rt_scene_) rt_scene_ = std::make_unique<RtScene>(ctx_);
         RtShadowLightCone hl_cones[kMaxLights];
         int hl_count = 0;
@@ -2057,9 +2068,12 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 }
             }
         }
-        if (rt_scene_->update(cmd, items, eye, 135.0f, do_shadows,
-                              std::span<const RtShadowLightCone>(hl_cones, size_t(hl_count)), rt_mode >= 2) &&
-            rt_scene_->valid()) {
+        const bool scene_ready = rt_scene_->update(cmd, items, eye, 135.0f, do_shadows,
+                                                   std::span<const RtShadowLightCone>(hl_cones, size_t(hl_count)), rt_mode >= 2) &&
+                                 rt_scene_->valid();
+        // A frame that waits for the pipelines alone moves the rays' noise on as a traced one does.
+        if (scene_ready && !pipe_rt_shadow_ && rt_mode >= 2) ++rt_frame_;
+        if (scene_ready && pipe_rt_shadow_) {
             rt_active = true;
             rt_shadow_w = rt_w_;
             rt_shadow_h = rt_h_;

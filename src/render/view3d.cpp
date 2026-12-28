@@ -693,7 +693,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // The optional passes (opt.cinema) once their pipelines are built (GpuContext::prepare_cinema,
     // in the background): the picture without them until then.
     if (opt.cinema.any() && !ctx_.cinema_ready()) {
-        ctx_.prepare_cinema();
+        ctx_.prepare_cinema(opt.cinema.tier3 && opt.cinema.rt_mode > 0);
         DrawOptions plain = opt;
         plain.cinema = {};
         draw(renderer, rect, view, proj, eye, items, plain);

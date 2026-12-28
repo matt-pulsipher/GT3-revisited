@@ -367,6 +367,7 @@ bool App::init(int argc, char** argv) {
         }
         // ~65 ms each on Mali, up to ~190 ms on a desktop driver without its shader cache: not mid-race
         gpu_->warm_pipelines();
+        gpu_->wait_for_ray_tracing(frame_clock::fixed() || device_testing()); // (--shot, --benchmark, the device test)
         prepare_rendering_passes();
         // macOS switches a fullscreen window between direct-to-display and composited now and
         // then, and each switch stalls presentation for up to half a second (measured: 0 frames
@@ -1093,7 +1094,7 @@ void App::set_dialog_result(std::string path) {
 }
 
 void App::prepare_rendering_passes() {
-    if (gpu_ && rendering_passes().any()) gpu_->prepare_cinema();
+    if (const race::RenderingPasses passes = rendering_passes(); gpu_ && passes.any()) gpu_->prepare_cinema(passes.rt_mode() > 0);
 }
 
 void App::save_config() {
