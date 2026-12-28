@@ -15,10 +15,12 @@
 #include "sim/exact/race_record.h"
 #include "vfs/vfs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <vector>
 
 using namespace gt3r;
@@ -464,6 +466,66 @@ TEST(replay_near_states_seek_in_flight) {
     CHECK(g.most <= 8);
 }
 
+TEST(replay_near_states_random_use) {
+    // Random use of a replay whose state depends on every step before it, with states of changing sizes: it must always be the
+    // state of the replay played through, as without near states, and the memory must keep to its limit.
+    std::vector<u64> want(6001, 1);
+    for (u32 t = 1; t < want.size(); ++t) want[t] = (want[t - 1] ^ t) * 0x100000001B3ull;
+    struct Game {
+        const std::vector<u64>& want;
+        KeyframeStore<u64> keys;
+        u32 at = 0;
+        u64 state = 1;
+        u32 frame() const { return at; }
+        bool step() {
+            if (at + 1 >= want.size()) return false;
+            state = (state ^ ++at) * 0x100000001B3ull;
+            return true;
+        }
+        void capture() { keys.put(at, state, 500 + at % 700); }
+        bool restore(const u64& s) {
+            state = s;
+            at = u32(std::find(want.begin(), want.end(), s) - want.begin());
+            return true;
+        }
+        void restart() { at = 0, state = 1; }
+    };
+    std::mt19937 rng(1);
+    auto pick = [&](u32 n) { return u32(rng() % n); };
+    for (const size_t near_bytes : {0, 900, 3000, 9000, 60000, 1000000}) {
+        Game g{want, KeyframeStore<u64>{}};
+        ReplaySeek seek;
+        KeyframeSeekHost<u64, Game> host{g, g.keys};
+        auto forget = [&] { g.keys.reset(1 + pick(400), 2 + pick(40), 20000 + pick(100000), near_bytes), g.restart(), g.capture(); };
+        forget();
+        for (int i = 0; i < 4000; ++i) {
+            const u32 what = pick(100);
+            s64 to = g.at;
+            if (what < 50) to -= 1;
+            else if (what < 65) to += 1;
+            else if (what < 75) to += s64(pick(40)) - 20;
+            else if (what < 80) to -= 600;
+            else if (what < 85) to += 300;
+            else if (what < 88) to = pick(6001);
+            else if (what < 90) forget(), to = g.at;
+            if (what >= 90) { // (played on, keeping what the screen keeps)
+                seek.cancel();
+                for (u32 k = pick(60); k-- > 0 && g.step();)
+                    if (g.keys.should_capture(g.at)) g.capture();
+            } else {
+                seek.request(u32(std::clamp<s64>(to, 0, 6000)));
+                // Some are replaced by the next while they run.
+                const bool whole = pick(4) != 0;
+                if (whole) while (seek.run(host, 0.0) == ReplaySeek::Result::Working) {}
+                else for (u32 k = pick(6); k-- > 0;) seek.run(host, 0.0);
+                if (whole && what < 88) CHECK(g.at == u32(std::clamp<s64>(to, 0, 6000)));
+            }
+            CHECK(g.state == want[g.at]);
+            CHECK(g.keys.near_bytes() <= near_bytes);
+        }
+    }
+}
+
 TEST(replay_seek_progress_shown_after_a_moment) {
     ReplaySeek seek;
     const auto now = std::chrono::steady_clock::now();
@@ -655,6 +717,15 @@ TEST(replay_exact_seek_disc) {
     for (u32 k = 0; k < 10; ++k) seek_to(lap1_end - 259), seek_to(lap1_end - 260);
     seek_to(30);
     for (u32 t = 30; t-- > 0;) seek_to(t);
+    // Steps, jumps and long seeks at random.
+    std::mt19937 rng(1);
+    s64 at = total / 2;
+    for (int k = 0; k < 300; ++k) {
+        const u32 what = u32(rng() % 20);
+        at += what < 11 ? -1 : what < 14 ? 1 : what < 17 ? s64(rng() % 60) - 30 : what < 18 ? -600 : what < 19 ? 300 : s64(rng() % total) - at;
+        at = std::clamp<s64>(at, 0, total);
+        seek_to(u32(at));
+    }
     seek_to(total);
     CHECK(exact_playback_matches(*play).value_or(false));
 }
