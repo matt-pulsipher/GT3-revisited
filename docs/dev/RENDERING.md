@@ -864,8 +864,10 @@ Coordinate conventions:
   about 0.5 mm at 60 m, under GT3's Z step there) plus a slope factor of 1/16. A larger
   slope factor lifts the face by a share of a pixel's depth change, centimetres of road at a
   grazing angle in a small or low-resolution view: at 1 the road hid the start line painted
-  1 cm above it in A-4's preview box (issue 429), and faces other models draw over it later. It takes
-  16-75 ms per course on the development Mac (Seattle the most).
+  1 cm above it in A-4's preview box (issue 429), and faces other models draw over it later. Marking
+  compares a triangle only with those whose normals have about the same x, and takes 6-60 ms per
+  course on the development Mac (Seattle the most). A mesh whose faces all look one way gains nothing
+  from that: 180,000 triangles in one flat mesh take 0.4 s.
 - `scene::Mesh::transform` is column-major and applied as
   `item.transform * mesh.transform`.
 - `Model::compute_bounds` ignores mesh transforms. Decoders with
