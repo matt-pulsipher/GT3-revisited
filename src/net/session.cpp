@@ -73,6 +73,7 @@ constexpr double kTimeoutMs = 8000;     // no datagram for this long: the peer i
 constexpr double kKeepaliveMs = 250;    // an empty datagram (ack) at least this often
 constexpr double kPingMs = 250;         // also the clock-sync sample rate
 constexpr double kRosterRefreshMs = 2000;
+constexpr double kGoEveryMs = 15;       // copies of an unanswered start signal
 constexpr double kPunchEveryMs = 100;
 constexpr double kPunchRetryMs = 30000; // a relayed pair tries again this much later
 constexpr size_t kWindow = 32;          // reliable messages in flight per datagram train
@@ -1687,6 +1688,10 @@ void Session::poll() {
     server_tick(t);
     if (!sock_.is_open()) return;
     punch(t);
+    // Host: until the countdown starts, a guest that has not answered the start signal gets another copy of it as often as
+    // a state in the race. (Out of order as well: a copy is taken as the signal itself, and what follows it is ignored.)
+    const bool again = host_ && phase_ == Phase::Racing && t < start_host_ms_ && t - go_sent_ >= kGoEveryMs;
+    if (again) go_sent_ = t;
     for (auto& c : conns_) {
         if (t - c->last_ping > kPingMs) {
             Writer w;
@@ -1696,6 +1701,9 @@ void Session::poll() {
             c->last_ping = t;
         }
         pump_transfers(*c);
+        if (again)
+            for (const Conn::Out& o : c->out)
+                if (o.sent >= 0 && o.msg[0] == u8(Msg::Go)) c->unreliable.push_back(o.msg);
         flush(*c, t);
     }
 }
@@ -1936,6 +1944,7 @@ void Session::go(u32 delay_ms) {
     if (!host_) return;
     phase_ = Phase::Racing;
     start_host_ms_ = now() + double(delay_ms);
+    go_sent_ = 0;
     Writer w;
     w.u8_(u8(Msg::Go));
     w.f64_(start_host_ms_);
