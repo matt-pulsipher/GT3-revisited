@@ -75,6 +75,7 @@ file(GLOB_RECURSE GT3R_ENGINE_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/
 list(FILTER GT3R_ENGINE_SOURCES EXCLUDE REGEX "/src/app/")
 add_library(gt3r_engine STATIC ${GT3R_ENGINE_SOURCES})
 target_include_directories(gt3r_engine PUBLIC src)
+gt3r_enable_gamebanana(gt3r_engine)
 target_link_libraries(gt3r_engine PUBLIC SDL3::SDL3 ZLIB::ZLIB libzstd_static chdr-static)
 if(TARGET gt3r_shader_mods)
   target_link_libraries(gt3r_engine PUBLIC gt3r_shader_mods) # shader mods (cmake/Dependencies.cmake)
