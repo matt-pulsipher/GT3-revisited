@@ -7,14 +7,15 @@ A mod can set up a particular race without changing any stock event, garage vehi
 | GT3 Revisited | [Two Stints](../examples/mods/stints_gt3/events/cup.ini) | GT Mode → Race map → Custom Events → Two Stints |
 | GT4 Revisited | [Two Stints](../examples/mods/stints_gt4/events/cup.ini) | Gran Turismo mode → Beginner Events → Two Stints |
 | TT Revisited | [Tsukuba Sprint](../examples/mods/tt_sprint/events/sprint.ini) | Event creator → Event → Tsukuba Sprint → Ride |
+| TT Revisited | [Club Trophy](../examples/mods/tt_trophy/events/trophy.ini) | Event creator → Event → Club Trophy → Ride |
 
-Two Stints is a two-lap event. Everyone needs one service stop. Alexis hands over to Sam during the stop, Jules carries five seconds of starting penalties, and staying out costs a minute. In TT you start third against three named riders. The optional [TV Timing](../examples/mods/tv_timing) overlay shows the names and gaps in all three games.
+Two Stints is a two-lap event. Everyone needs one service stop. Alexis hands over to Sam during the stop, Jules carries five seconds of starting penalties, and staying out costs a minute. Tsukuba Sprint starts you third against three named riders. Club Trophy puts six bikes on the grid and carries the scores from Tsukuba to a timed final at Laguna Seca. The optional [TV Timing](../examples/mods/tv_timing) overlay shows the names and gaps in all three games.
 
 The engines apply these settings only to supported single-player events. A lobby's HUD permission never enables them for an online race. Online, local split screen, practice, license tests and normal career events do not acquire rules from a nearby file. Installing an event makes it selectable. It has no effect on the other entries in a hall.
 
 ## File layout
 
-Continue using the [custom event format](MODDING.md) for GT3 and GT4. Add `game = gt3`, `game = gt4` or `game = tt` to `[event]` to target one game. Without this field the two GT games use the original event loaders. TT only loads files explicitly marked `tt`. Match the labels to the player's disc. Keep files small and start with one round.
+All three games read the [custom event format](MODDING.md). Add `game = gt3`, `game = gt4` or `game = tt` to `[event]` to target one game. Without this field the two GT games use the original event loaders. TT only loads files explicitly marked `tt`. Match the labels to the player's disc. Keep files small and start with one round.
 
 Here is a GT4 example. Save it as `mods/example/events/sprint.ini` inside a mod with a `mods/example/mod.ini` manifest.
 
@@ -60,7 +61,7 @@ edge_cm = 25
 kerb_pct = 60
 ```
 
-- `cars` counts opponents. `grid = listed` takes the opponent pool in file order. GT races repeat the list if it is shorter than the grid. `place` is your starting place, with `1` on pole and `last` the default. In a championship the series can set later starting positions from the standings.
+- `cars` counts opponents. `grid = listed` takes the opponent pool in file order. All three games repeat the list if it is shorter than the grid. `place` is your starting place, with `1` on pole and `last` the default. In a championship the series can set later starting positions from the standings.
 - `car1` is always the player in these events, including when starting last. `car2` is the first opponent, `car3` the second, up to `car32` in a supported field. These numbers match the overlay's entry IDs. Choose a listed grid to keep the same opponent in each slot. With a drawn grid the settings follow the slot regardless of the model drawn.
 - Each `[raceN.rules]`, `[raceN.carK]` and `[raceN.cornerJ]` belongs to one existing `[raceN]`. Number races consecutively from 1. Omitted rules keep the game's behavior. Unknown keys in a rule section, duplicates and out-of-range values reject the event. Use plain integers with no unit suffix.
 - The file supplies the rules. There is no extra settings page for each possible adjustment. Keep the source file with your mod. Review slot references after changing the grid.
@@ -102,9 +103,27 @@ Use `corner1` through `corner256`. Each needs whole-metre `from_m` and `to_m` va
 
 Omit `car` to affect all computer drivers in that section. Otherwise supply a one-based entry number. The engine takes the race settings first, then the car, then its relief settings after service, then matching corners in numeric order. A later section replaces only the keys it names. Percentages do not multiply together.
 
-## TT presets
+## Portable events
 
-Use the [TT example](../examples/mods/tt_sprint/events/sprint.ini) as the starting point. Use a TT circuit, lap count and `grid = listed`. Specify up to three opponent bike labels and set `cars` to match. The player chooses their own bike. A file with multiple rounds offers each as a separate ride. TT supports driver names, classes, ballast, time penalties and the five driving settings. It rejects service stops, changes of rider and refueling. GT hall, prize and championship options do not create Tourist Trophy career content.
+The same sections and entry numbers work in all three games. Start with a full circuit, one to five opponents and explicit values for `cars`, `grid` and `place`. Replace the game, course and vehicle labels for the target disc. The five computer driving controls, names, classes, ballast and time penalties need no translation. Keep the player as `car1` even when a championship moves them to another place.
+
+| Feature | GT3R | GT4R | TT |
+| --- | --- | --- | --- |
+| Listed or drawn grids, starting place, laps, tire wear and timed races | Yes | Yes | Yes |
+| Championships and custom points | Yes | Yes | Yes, in the Event creator |
+| Required service stops and relief profiles | Tire service | Pit service | Unavailable |
+| Adjustable fuel rate | Unavailable | In races with fuel | Unavailable |
+
+### Tourist Trophy
+
+Use `game = tt`. [Tsukuba Sprint](../examples/mods/tt_sprint/events/sprint.ini) shows a standalone race and [Club Trophy](../examples/mods/tt_trophy/events/trophy.ini) shows a championship. These events use TT's bikes and courses, separate from Tourist Trophy mode and its rewards.
+
+- Give a bike label or model in `opponents`. Append a zero-based paint number, for example `ttya0030:0`. Paint 0 is the default. Use `[entry]` with `allowed` to list eligible player bikes. Leave it out to allow any bike.
+- TT supports up to five opponents. A drawn field shuffles the pool when you open the creator. A listed field follows file order. Both reuse entries as needed. With no `cars` key the initial field uses the size of the pool up to five. Use `cars = 0` for a solo ride outside a championship.
+- Use `laps` or `time_limit` in minutes. The latter takes priority and the leader finishes at the first lap crossing after time expires. Use `start = standing` or `rolling`. Set `tire_wear` to `on` for normal wear or `off` for none. Omit it to use the player's wear option. Set `catch_up` to `on` for TT's weak boost or `off` to disable it. Omit it for the normal pace rules.
+- Use `championship = yes` with one `[field]` for all rounds. The player keeps their chosen bike and the same opponents. After round one, points determine the grid, with the latest finishing order breaking ties. Use `points = 15, 10, 7, 5, 3, 1` to supply a table. Omitted places score zero. Omitting the table gives TT's 10, 6, 4, 3, 2, 1. Each round has its own rules. Repeat names and settings that should carry over.
+- A championship lasts for the current Event creator session. Leaving the championship discards its standings. A standalone ride can be suspended. A replay shows a single round and cannot change points. With `championship = no`, the rounds are separate choices.
+- TT requires full circuits and has no pit service. It rejects section races, required stops, rider changes, refueling and GT-specific vehicle eligibility or skill presets. Use the shared `rules`, `carK` and `cornerJ` settings for rider behavior. GT hall and reward fields have no effect in TT.
 
 ## Recordings and troubleshooting
 

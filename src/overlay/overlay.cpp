@@ -234,6 +234,7 @@ struct Vm {
         string(l, "mode", r.mode == Mode::Replay ? "replay" : r.mode == Mode::Watch ? "watch" : "drive");
         string(l, "course", r.course);
         field(l, "elapsed", r.elapsed);
+        field(l, "time_limit", r.time_limit);
         field(l, "track_length", r.length);
         integer(l, "total_laps", r.laps);
         integer(l, "focus", r.focus);

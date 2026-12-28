@@ -947,6 +947,7 @@ void RaceScreen::sample_overlay(App& app) {
     r.mode = replaying_ ? overlay::Mode::Replay : demo_replay() ? overlay::Mode::Watch : overlay::Mode::Drive;
     r.course = course_label_for_dirt_;
     r.laps = race_laps_;
+    r.time_limit = time_limit_;
     r.can_direct = can_direct_overlay();
     if (r.can_direct) r.cameras = int(gtrc_->records.size());
     r.length = track_->length();

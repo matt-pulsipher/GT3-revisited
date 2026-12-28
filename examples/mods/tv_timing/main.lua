@@ -27,6 +27,10 @@ function on_hud(f)
     local lap = order[1].lap
     local title = "LAP  " .. lap
     if f.total_laps > 0 then title = title .. " / " .. f.total_laps end
+    if (f.time_limit or 0) > 0 then
+        local left = math.max(0, math.ceil(f.time_limit - f.elapsed))
+        title = "TIME  " .. (left // 60) .. ":" .. (left % 60 < 10 and "0" or "") .. (left % 60)
+    end
     if not f.started then title = "GRID" end
     draw.rect(x,y,154,17,0x0a1423f8)
     draw.image("flag",x+5,y+4,14,9)

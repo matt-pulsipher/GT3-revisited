@@ -177,6 +177,7 @@ Time is in seconds, distance in metres and speed in metres per second. Entry num
 | `mode`, `course` | `"drive"`, `"watch"` or `"replay"`, and the course label when available. |
 | `started`, `complete`, `elapsed` | Race start, local finish and the race clock. The clock can run backwards on a replay seek. |
 | `track_length`, `total_laps` | Circuit length and scheduled laps. Zero means unavailable or open-ended. |
+| `time_limit` | Scheduled race duration in seconds. Zero means no timed finish. For a countdown use `math.max(0, math.ceil(frame.time_limit - frame.elapsed))`. The race can continue until a finish-line crossing. |
 | `focus` | ID of the followed entry. This can change between cuts. |
 | `standings` | Entries in race order. Retired online players can disappear. `player.id` and `opponents[i].id` also identify entries when available. |
 | `events` | Ordered changes since the previous HUD draw. See below. |

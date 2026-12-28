@@ -591,7 +591,7 @@ TEST(overlay_broadcast_images_cuts_results_and_approval) {
         function on_hud(f)
             local me=f.standings[2]
             assert(me.id==2 and me.player and me.fuel==55 and #me.tires==4 and me.tire_front=="medium")
-            assert(me.class=="GT" and f.course=="example" and f.total_laps==3 and f.focus==2)
+            assert(me.class=="GT" and f.course=="example" and f.total_laps==3 and f.time_limit==0 and f.focus==2)
             assert(f.started and f.events[1].type=="start")
             assert(f.mode=="watch" and f.can_direct and f.cameras==3)
             assert(#f.standings[1].shots==1 and not hud.cut(9,1))
@@ -756,6 +756,7 @@ TEST(overlay_broadcast_examples_large_grid) {
             e.distance = -5 * i;
         }
         r.focus = 31;
+        r.time_limit = 300;
         for (int step = 0; step < 240; ++step) {
             r.elapsed = step / 60.;
             for (auto& e : r.standings) e.distance += .25;
@@ -763,6 +764,7 @@ TEST(overlay_broadcast_examples_large_grid) {
             auto c = m.host.draw(frame);
             CHECK(c.size() >= 30 && c[1].image);
             if (step == 0) CHECK(m.host.cut().id == 1);
+            if (step == 60) CHECK(c.size() > 2 && c[2].text == "TIME  4:59");
             CHECK((m.host.hidden() & overlay::Order) != 0);
             if (c.empty()) break;
         }

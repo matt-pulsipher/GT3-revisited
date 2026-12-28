@@ -32,7 +32,7 @@ struct Race {
     Mode mode = Mode::Drive;
     bool online = false, started = false, complete = false;
     std::string course;
-    double elapsed = 0, length = 0;
+    double elapsed = 0, length = 0, time_limit = 0; // seconds, metres, seconds (0 without a timed finish)
     int laps = 0, focus = 0;
     bool can_direct = false;
     int cameras = 0;

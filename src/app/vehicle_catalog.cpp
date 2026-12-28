@@ -532,7 +532,10 @@ void VehicleSheet::draw_facts(Ui& ui, UiRect view, MenuScroll& scroll, bool spec
     scroll.layout(view, content, 35);
     MenuClip clip(ui, view);
     const UiRect plot{view.x + 48, view.y + graph_top - scroll.offset(), view.w - 96, graph};
-    if (curve && plot.y < view.bottom() && plot.bottom() > view.y) draw_curve(ui, plot, *curve, overlays);
+    if (curve) {
+        const bool visible = plot.y < view.bottom() && plot.bottom() > view.y;
+        draw_curve(ui, plot, *curve, visible ? overlays : nullptr);
+    }
     const float y = view.y + start - scroll.offset();
     // Long single-column pages are in display order, so skip straight to the first visible row.
     size_t first = 0;
