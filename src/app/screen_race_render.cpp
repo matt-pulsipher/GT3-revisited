@@ -1426,8 +1426,6 @@ size_t RaceScreen::add_wet_road(const render::Vec3& eye, const render::Mat4& vie
     return frame.size();
 }
 
-// The cars a view draws, for the glow passes: their lamps (GT3 visits each car's lamps from its car
-// pass, so only the drawn cars': not the camera's own car on board) and their bodies.
 void RaceScreen::decide_passes(App& app, bool flat_view) {
     PassesFrame& p = passes_frame_;
     p = {};
@@ -1504,6 +1502,8 @@ void RaceScreen::apply_passes(render::DrawOptions& o, const render::Vec3& focus,
     }
 }
 
+// The cars a view draws, for the glow passes: their lamps (GT3 visits each car's lamps from its car
+// pass, so only the drawn cars': not the camera's own car on board) and their bodies.
 RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_opponent) const {
     GlowCars out;
     auto add = [&](const CarVisual* v, const sim::VehicleState& s, const sim::VehicleSetup& su, size_t idx) {

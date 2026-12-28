@@ -382,7 +382,7 @@ private:
     SDL_GPUTexture* sh_blur_ = nullptr; // half-res RGBA8, blurred across and down
 
     // Per-resolution render targets
-    SDL_GPUTexture* aux_dn_ = nullptr;    // dn_fmt_: view_normal.xyz + linear_depth
+    SDL_GPUTexture* aux_dn_ = nullptr;    // dn_fmt_: view_normal.xyz (* 0.5 + 0.5), w 1 (depth: aux_depth_)
     SDL_GPUTexture* aux_vm_ = nullptr;    // RGBA16F: velocity.xy + roughness + mat_class
     SDL_GPUTexture* aux_alb_ = nullptr;   // RGBA8: surface albedo + metallic/road mask
     SDL_GPUTexture* aux_depth_ = nullptr;  // D32F, one sample per pixel, reversed Z

@@ -552,9 +552,9 @@ void RaceScreen::warp(App& app, double seconds) {
     camera_.snap(vehicle_->state());
 }
 
-// Trackside cameras for the replay (TV) view. Placeholder until the
-// course's own replay cameras (GTRC) are decoded: one camera every ~90 m,
-// alternating sides of the road, 12 m out and 4 m up.
+// Trackside cameras for the replay (TV) view when the course has no replay
+// camera script (GTRC): one camera every ~90 m, alternating sides of the
+// road, 12 m out and 4 m up.
 void RaceScreen::build_tv_cameras() {
     std::vector<TvCamera> cams;
     float len = track_->length();

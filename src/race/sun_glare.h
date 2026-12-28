@@ -107,8 +107,8 @@ struct SunParams {
     // below with a negative diffuse (e.g. (0, -0.29, 0), -0.21) that darkens the lower body.
     u32 car_light_mask = 0;
     std::array<std::array<float, 3>, 4> car_light_dir{};
-    // Sets the GT3 car lighting of `o` from the enabled day car lights: light 0 as the main
-    // light, the others as fills, ambient = global ambient + the enabled lights' ambients.
+    // Sets the GT3 car lighting of `o` from the enabled day car lights: the first with a direction
+    // as the main light, the later ones as fills, ambient = global ambient + the enabled lights' ambients.
     void day_car_lights(render::DrawOptions& o) const;
     // The replay passes after the 3D picture (presentation §L6). The heat haze: flag 0x20 at
     // +0x10; +0xB0 u32 lens count, +0xB4 lens size S0, +0xB8 box b, +0xBC vertical cap, +0xC0

@@ -174,7 +174,7 @@ public:
     // The car picture to draw now.
     Icon icon() const;
 
-    // Seconds until the queue has run out / since the current group started (for tests).
+    // Seconds until the queue has run out / until the current group starts (0 once it has; for tests).
     float queue_end() const { return queue_end_; }
     float group_start() const { return group_start_; }
 

@@ -23,7 +23,7 @@
 namespace gt3r::data {
 
 // Parses a definition (`id`: the file's name without .ini). nullopt with *error on a hard error;
-// unknown keys and dropped values go to *warnings.
+// unknown keywords, out-of-range numbers and dropped values go to *warnings (unknown keys are ignored).
 std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::string& id, std::string* error,
                                            std::vector<std::string>* warnings = nullptr);
 // The definition as a file parse_mod_event reads back. `picture` and `icon` are written as given

@@ -78,12 +78,13 @@ struct Wheel {
 struct Ground {
     F x, h, z;        // +0x00 query point (course x, height, z); the query sets h to the ground height
     s32 seg = 0;      // +0x0C road segment of the ground triangle, -1 none (wheel 0's is the next query's hint)
-    F height;         // +0x10 ground height, -FLT_MAX on a miss
+    F height;         // +0x10 ground height; on a miss -FLT_MAX (0xFFFFFFFF where Rule::GroundMiss says)
     F attr_a, attr_b; // +0x14 / +0x18 the triangle's interpolated vertex scalars
     Vec3 normal;      // +0x1C unit normal of the ground plane (course frame, y up)
     F plane_d;        // +0x28 the plane: normal . p + plane_d = 0
     u16 attr_a_raw = 0, attr_b_raw = 0; // +0x2C / +0x2E the triangle's first vertex's scalars (x 65535)
-    u8 miss = 0;      // +0x30 1: no road triangle under the point (the fields above keep their last values)
+    u8 miss = 0;      // +0x30 1: no road triangle under the point (seg, height and h set as above; the scalars
+                      // keep their last values, and the last normal and plane are normalized again)
     u8 material = 0;  // +0x31 the triangle's material byte
     u8 x32 = 0;       // +0x32 cleared by the query
     u8 flags = 0;     // +0x33 the triangle's flags byte (bit 0 pit lane, bit 1 wet: the alternate surface)
@@ -259,8 +260,9 @@ struct Params {
                                   // system 3 [ai §9.1]
     F lat_transfer, long_transfer; // +0x34 / +0x38 load transfer gains [physics §4.2]
     F cog_height;                 // +0x3C the CoG's static height above the ground [physics §9.2]
-    std::array<F, 2> ride_height; // +0x40 / +0x44 the front / rear axle's ride height: both the front setting's (spec
-                                  // 0x5C), so their difference, which pitches the car at the start, is 0 [physics §4.2]
+    std::array<F, 2> ride_height; // +0x40 / +0x44 the front / rear axle's ride height: spec 0x5C and, from the 2002
+                                  // Tokyo-Seoul build on, 0x5D (before it both 0x5C, so their difference, which
+                                  // pitches the car at the start, is 0) [physics §4.2]
     F mass, inv_mass;             // +0x48 / +0x4C
     F inv_sprung_mass;            // +0x50
     F x54;                        // +0x54 the drawn car's offset behind the CoG, along the forward axis

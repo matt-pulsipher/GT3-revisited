@@ -31,7 +31,7 @@ std::vector<u32> cut(const scene::Texture& t, const Tex1::Region& r) {
     return out;
 }
 
-// Files under `dir` (any depth), by name.
+// Files under `dir` (up to 16 folders deep), by name.
 void files_in(const std::string& dir, int depth, std::vector<std::pair<std::string, std::string>>& out) {
     if (depth > 16) return;
     std::vector<std::string> names;

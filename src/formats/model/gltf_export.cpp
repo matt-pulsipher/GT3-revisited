@@ -478,7 +478,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
         }
 
         // Moving parts: a node "moving parts" with a node per moving node, and under it a node per draw (extras
-        // "draw": its animator and data), its pieces as meshes; a glTF animation per animator moves them.
+        // "draw": its animator and data), its pieces as meshes; the file's one glTF animation moves them.
         std::string layer_extras;
         std::vector<int> layer_children;
         if (layer.moving && !layer.moving->empty()) {

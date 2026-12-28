@@ -25,7 +25,7 @@ public:
     bool loaded() const { return !effects_.empty(); }
     bool has(const std::string& name) const { return effects_.count(name) != 0; }
 
-    // One-shot: volume 0..1 (scales the regions' own volume), pitch multiplier, pan -1..1.
+    // One-shot: volume 0..4 (scales the regions' own volume), pitch multiplier, pan -1..1.
     void play(VoiceMixer& mixer, const std::string& name, float volume = 1, float pitch = 1, float pan = 0);
 
     // A held, looping effect identified by `slot` (e.g. "skid0"): keyed on while

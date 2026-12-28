@@ -132,7 +132,7 @@ public:
     // `view`: the page, its clock and fade (ResultPanelView); the rows' time column holds the
     // page's text (times, "+10pts", "10pts").
     // `icons`: when set, filled with each row's car-icon rectangle (UI units; empty while the row
-    // is not shown) and the names move right to make room (the 2P panel's car pictures).
+    // is not shown; the names always leave room for them: the 2P panel's car pictures).
     void draw(SDL_Renderer* r, text::GameFonts& fonts, const std::vector<ResultRow>& rows, const ResultPanelView& view,
               const SDL_FRect& dst, std::vector<SDL_FRect>* icons = nullptr);
     // The race results at `t` seconds since the player finished.

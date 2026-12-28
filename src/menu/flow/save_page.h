@@ -6,8 +6,8 @@
 // The original goes through two PS2 memory-card slots (slot choice, "Load game?", a
 // "working" window, "Complete"); this page has none of that: the left panel lists the
 // files (any number, rows scrolling), the right panel the files from elsewhere
-// (the platform's file dialog: other saves, PS2 saves), and only an overwrite or a delete
-// asks once. Modes (docs/dev/GT_MODE.md "Saves"):
+// (the platform's file dialog: other saves, PS2 saves), and only an overwrite, a delete or a
+// transfer asks once. Modes (docs/dev/GT_MODE.md "Saves"):
 //   LoadGame     title Load: a save -> Load / Edit file name / Copy / Delete / Export;
 //                "New Save" starts a new game; Import a save from a file.
 //   SaveGame     title / home Save: "New Save" (name entry, then saved), or a save ->
@@ -23,7 +23,7 @@
 //                on CANCEL) -> done, or "already been transferred". Nothing is written before the question's OK.
 // The save being played is never deleted (no Delete on it).
 // Ours, in the original's "working" window art: while the platform's file dialog is open the
-// page says so with a CANCEL button (any key, or a tap on it, stops waiting: a dialog the
+// page says so with a CANCEL button (Confirm or Cancel, or a tap on it, stops waiting: a dialog the
 // player cannot reach, or one that never answers, does not hold the page), and an export
 // ends on "Exported as <file>" with OK (nothing else on the page changes).
 // Mouse / touch: hover() and tap() (the flow's pointer), the same moves as the keys.
@@ -143,7 +143,8 @@ public:
     const std::string& name_start() const { return name_; }
     void name_done(bool ok, const std::string& name);
 
-    // Dialog: waiting for the file dialog. Done: an export's "Exported as" window.
+    // Dialog: waiting for the file dialog. Done: a closing message with OK (an export's "Exported as",
+    // a transfer's result, no save to transfer).
     enum class Phase { List, Operation, Format, NameEntry, Dialog, Confirm, Error, Done };
     Phase phase() const { return phase_; }
     Mode mode() const { return mode_; }

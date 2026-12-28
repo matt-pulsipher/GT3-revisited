@@ -77,7 +77,7 @@ struct WheelState {
     float spin_angle = 0;    // radians, the wheel's rotation (for rendering; may wrap by whole turns)
     float spin_step = 0;     // radians the wheel turned over the last tick (0: not given; race::interpolate)
     float angular_velocity = 0; // rad/s
-    float suspension = 0;    // compression in metres (0 = fully extended)
+    float suspension = 0;    // compression in metres (+ = compressed; airborne: minus the droop; see static_suspension)
     float slip_ratio = 0;
     float slip_angle = 0;    // radians
     float load = 0;          // vertical load in N
@@ -124,7 +124,8 @@ struct VehicleSetup {
         // rest_center.y + (WheelState::suspension - static_suspension) (+ = compressed, the wheel
         // rises into the arch; airborne = max droop) [physics §4.2].
         float static_suspension = 0;
-        float ride_height = 0; // [physics §4.2] q = the front ride-height setting x 0.001 m (both axles read the front's)
+        float ride_height = 0; // [physics §4.2] q = the ride-height setting x 0.001 m (before the 2002 Tokyo-Seoul build
+                               // both axles read the front's)
         float radius = 0.3f;
         float width = 0.2f;
     };
@@ -185,14 +186,14 @@ struct VehicleTelemetry {
     float turbo_load = 0;              // turbo load after the step, x * Bcap(lag) [physics §2.3]
     std::array<int, 2> turbo_lag{};    // stage lag states, s16 rpm [physics §2.3]
     // Tyre wear [physics §8] (wear 0 / grip 1 when wear is off).
-    std::array<float, 4> tire_wear{};      // wear units (fresh set -20000, worn out 210000)
+    std::array<float, 4> tire_wear{};      // wear units (by the race config, wear_params: e.g. fresh -20000, worn 210000)
     std::array<float, 4> wear_grip{1, 1, 1, 1}; // grip factor from wear (physics §8.4)
     std::array<int, 4> wear_level{};       // tyre gauge level -63..127 (physics §8.4)
     std::array<float, 4> smoke{};          // slip intensity (skid smoke / squeal, physics §8.3)
     std::array<float, 4> smoke_emit{};     // smoke-emission intensity 0..1 (physics §8.3b): tyre smoke / dust puffs, car dirt
     std::array<float, 4> skid_pitch{1, 1, 1, 1}; // second slip channel (physics §8.3c): tyre loops' pitch (sound §7.6)
     std::array<float, 4> brake_heat{};     // brake-disc heat 0..1, visual only (physics §8.5)
-    bool tires_worn = false;               // some wheel wear >= 0 and grip < threshold (physics §8.7)
+    bool tires_worn = false;               // x535 bit 2: set by the wear flags (pits on), cleared out of the pit box (physics §8.7)
     bool on_pit_surface = false;           // a wheel on a pit-lane triangle (flag bit 0, physics §8.6)
     std::array<bool, 2> diff_locked{}; // clutch-pack lock flag per axle
     float wall_impulse = 0;       // the collision step's wall impulse on the car this step, N*s

@@ -436,9 +436,6 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     // (No respawns, as in GT3: a car stays where it is.)
 }
 
-// GT3R_RACE_TRACE=<file>: one line per race step with the player's car after it, for comparing a
-// run with its replay ("L" live, "R" replay; the ticks simulated so far, the driver kind the step
-// ran with, position and orientation as exact hex floats, the speed).
 void RaceScreen::step_car_looks(float seconds) {
     if (car_visual_) car_visual_->step_look(0, vehicle_->state(), seconds);
     if (field_ && field_->has_second())
@@ -448,6 +445,9 @@ void RaceScreen::step_car_looks(float seconds) {
             if (opp_visuals_[size_t(i)]) opp_visuals_[size_t(i)]->step_look(2 + i, f->opponent_state(i), seconds);
 }
 
+// GT3R_RACE_TRACE=<file>: one line per race step with the player's car after it, for comparing a
+// run with its replay ("L" live, "R" replay; the ticks simulated so far, the driver kind the step
+// ran with, position and orientation as exact hex floats, the speed).
 void RaceScreen::trace_tick() {
     static FILE* f = [] {
         const char* p = SDL_getenv("GT3R_RACE_TRACE");

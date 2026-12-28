@@ -473,7 +473,8 @@ void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq
     for (s32 i = s.b(0x71); i < 16; ++i) s.b(0x72 + u32(i), 0xFF), s.h(0x82 + 2 * u32(i), 0);
     if (eq.word(0x1B8) != 0) s.h(0xA2, u16(eq.word(0x1B8)));
     s.b(0x0F, 9);
-    // (Rule::SpecBuild: the later builds give the two cars their program names a special kind, special.h)
+    // (Rule::SpecBuild: the later builds give the cars their program names a special kind, each build its own list:
+    // special.h)
     if (!gt3_program(d.behaviour().rule(Rule::SpecBuild)))
         if (const u8 kind = special_kind(d, eq.car)) s.b(0x11, kind);
     // 0x1DA308's fix-ups [physics §6.3]

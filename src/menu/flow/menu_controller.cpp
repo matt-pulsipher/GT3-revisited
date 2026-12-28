@@ -424,7 +424,7 @@ void MenuController::tick(MenuKeys held) {
     }
     if (black_in_ && frame_ - black_in_since_ >= u32(kBlackInFrames)) black_in_ = false;
 
-    // Auto-repeat: one shared counter, reset by any new press.
+    // Auto-repeat: one shared counter, reset by a new press of a repeating key.
     const MenuKeys repeatable = key_bit(MenuKey::Up) | key_bit(MenuKey::Down) | key_bit(MenuKey::Left) |
                                 key_bit(MenuKey::Right) | key_bit(MenuKey::L1) | key_bit(MenuKey::R1) |
                                 key_bit(MenuKey::L2) | key_bit(MenuKey::R2);

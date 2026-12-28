@@ -37,7 +37,7 @@ struct GtModeHooks {
     std::function<std::vector<std::string>()> take_event_sounds;
     // Confirm intercept: a popup page to open instead of running the item.
     std::function<std::string(const std::string& page, const MblItem& item)> intercept;
-    // Enable predicate for items (disabled items refuse confirm).
+    // Enable predicate for items (disabled items refuse confirm; multi items are not asked).
     std::function<bool(const std::string& page, const MblItem& item)> enabled;
     // Items a page's list leaves out altogether (MenuController::listed).
     std::function<bool(const std::string& page, const MblItem& item)> listed;

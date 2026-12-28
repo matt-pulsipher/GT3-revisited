@@ -233,8 +233,8 @@ void ai_park(Car& c);
 // 0x1F7810: the stop driver: steering slewed to target, no throttle, the brake on (kind 5: left), and once the car is at rest
 // (3-D speed < 0.25 km/h and angular speed < 3 deg/s) driver kind 8 (0x1E3E90) with the brake off.
 void ai_stop(Car& c, F target);
-// 0x1F8A00: the start hold's throttle (the hold count n: >= 13 a blip between 3/4 and 15/16 of the up-shift rpm, else a hold
-// around it), clutch request 0 [ai §10].
+// 0x1F8A00: the start hold's throttle (the hold count n: >= 13, 11 at 50 steps a second, a blip between 3/4 and 15/16
+// of the up-shift rpm, else a hold around it), clutch request 0 [ai §10].
 void ai_hold(Car& c, s32 n);
 // 0x1F6D70: the traffic step: the lane-change cooldown, a lane change when closing on a car ahead or with a car alongside, the
 // return to the main line, the throttle lift behind a car [ai §14.1].
@@ -294,7 +294,8 @@ void tcs(Car& c, const Aids& a);
 F tcs_lateral(F x, F a, F b);
 // 0x1E3338: 1 when the block's TCS gain is not 0.
 u8 tcs_on(const Aids& a);
-// 0x1E2CF8: 1 when channel A or D is enabled.
+// 0x1E2CF8: 1 when channel A or D is enabled (the later builds' Rule::Ascc: also C with its status switch, and E with it
+// and without e_quiet).
 u8 ascc_on(const Aids& a, const AsccSwitches& sw = {});
 // 0x1E3068: the brake pressures: the dirt cut, ASCC (with the tyres' braking slip targets), the ABS limit.
 void brakes(Car& c, const Aids& a, bool ascc, const AidInputs& in);
@@ -422,8 +423,9 @@ void brake_heat(Car& c, const BrakeHeatConsts& k);
 // Phase 9 (0x1DFD90): clears the pad feedback word.
 void clear_feedback(Car& c);
 
-// Phase 11 (0x1EC098): for every pair of the race's cars (in order, at most 8): the AI's zone cells and contact intensity,
-// the relative-position codes and slipstream factors (k), then each car's slipstream target [physics §5.1, §5.2; ai §14].
+// Phase 11 (0x1EC098): for every pair of the race's cars (in order; up to kMaxCars, GT3's own races at most 8): the AI's
+// zone cells and contact intensity, the relative-position codes and slipstream factors (k), then each car's slipstream
+// target [physics §5.1, §5.2; ai §14].
 void proximity(std::span<Car> cars, Proximity& k);
 // 0x1EBBC8: whether cars a and b see each other (both active, the same pit-surface bit, within 100 m and the height window),
 // with b's centre in a's frame (ua, va), a's in b's (ub, vb) and the centre distance.
@@ -616,8 +618,9 @@ void tyre_effects(Car& c, const EffectTables& t, u8 course_kind);
 void phase12_stub(Car& c);
 // 0x1DFC60: the engine sound levels F +0x4E4 .. +0x4E8 (scales: 0x49CFD8 + 0x64 .. + 0x70, built by 0x1DF4C0).
 void engine_sound(Car& c, const std::array<F, 4>& scales);
-// 0x1E0668, the car's draw mode: 3 for a car that is not a ghost; a ghost: 1 (not drawn) while both words are 0, else 0 (not
-// drawn) when it is CPU-controlled or driver kind 1, else 2 (translucent) [presentation.md]. x70: the conductor's +0x70
+// 0x1E0668, the car's draw mode: 3 for a car that is not a ghost; a ghost: 1 (not drawn) while both words are 0 (NTSC-J's
+// rules: while ghost_switch is 0, whatever x70), else 0 (not drawn) when it is CPU-controlled or driver kind 1, else 2
+// (translucent) [presentation.md]. x70: the conductor's +0x70
 // ([car +0] + 0x70); ghost_switch: the race's ghost switch +0x217A4 ([[car +0] + 0x3C] + 0x217A4, read only when x70 is 0).
 int draw_mode(const Car& c, u32 x70, u32 ghost_switch);
 // 0x1E06D8: for a ghost car (draw mode not 3), clears the tyre effects (pitch 1) and the engine sound levels.
@@ -711,7 +714,7 @@ F ai_target(const Car& c, const AiCourse& k, int line, int hint, F look, F& dx, 
 // to [0, 1].
 F ai_throttle_for(F v, F vt, F base, F gain, bool toward_zero = false); // (2002 Tokyo-Geneva's constants)
 // 0x1F7590: the throttle towards target speed vt (aiming 2 km/h below it, base 0.75), the brake at 1 when the throttle is 0
-// and the car is faster, the gearbox lock-out (12 ticks) at a part throttle [ai §4.4].
+// and the car is faster, the gearbox lock-out (12 ticks, 10 at 50 steps a second) at a part throttle [ai §4.4].
 void ai_speed_control(Car& c, F vt, F gain);
 // The AI's decisions' plan calls (AiPlan) on these ports: the AI course object k and the conductor's wear curve cp.
 class CoursePlan final : public AiPlan {
@@ -774,8 +777,8 @@ struct RaceInputs {
 };
 // Whether the race's build has the later builds' own routines of the race step (Rule::HybridStep and the three after it).
 inline bool later_step(const Car& c) { return !gt3_program(c.behaviour.rule(Rule::HybridStep)); }
-// The part of the step that is not ported, run in its place: `emit` for the tyre effect emitter 0x1A46C8 that 0x1DF150
-// hands car i's requests to (it draws the VU0 random register).
+// The caller's part of the step: `emit` for the tyre effect emitter 0x1A46C8 that 0x1DF150 hands car i's requests to (it
+// draws the VU0 random register; the race's is ExactRace::emit).
 using EmitHook = std::function<void(int i, const ChassisOutputs& out, Vu0Random& rng)>;
 // Phases 1-9 for every car, each phase for all cars before the next; `plan` is the AI's line evaluation and speed planning.
 void tick_until_collision(std::span<Car> cars, std::span<const CarInputs> in, const RaceInputs& race, AiPlan& plan);

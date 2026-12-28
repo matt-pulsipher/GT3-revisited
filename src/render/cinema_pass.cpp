@@ -2927,9 +2927,9 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         } // end if (fluid_active_timer_ > 0.0f)
     }
 
-    // tier2's depth of field: five passes at half resolution with a signed circle of confusion (CoC), each a mode of
-    // cinema_dof.frag (size_info.w): 0 prefilter and CoC, 3 and 4 the near CoC's separable dilation, 1 the bokeh
-    // gather with a slight color fringe, 2 the composite onto cur_hdr.
+    // tier2's depth of field: five passes, four at half resolution and the composite at full size, with a signed circle
+    // of confusion (CoC), each a mode of cinema_dof.frag (size_info.w): 0 prefilter and CoC, 3 and 4 the near CoC's
+    // separable dilation, 1 the bokeh gather with a slight color fringe, 2 the composite onto cur_hdr.
     if (do_dof && dof_src_ && dof_coc_tmp_ && dof_coc_ && dof_out_ && pipe_dof_coc_) {
         const float dof_focal_mm = opt.dof.on ? opt.dof.focal_mm : 36.0f;
         const float dof_fnum = opt.dof.on ? opt.dof.f_number : ci.auto_dof_fnumber;

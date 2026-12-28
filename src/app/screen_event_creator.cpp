@@ -698,7 +698,7 @@ private:
         return std::to_string(int(std::lround(f.power_ps))) + " PS, " + std::to_string(kg) + " kg";
     }
 
-    // A pool entry's paint (a carcolor id, the record's) as an index into the car's colours, and back (from_grid).
+    // A pool entry's paint (a carcolor id, the record's) as an index into the car's colors (data_->color_id goes back).
     int paint_index(const std::string& car, u32 id) const {
         for (int i = 0, n = data_->color_count(car); i < n; ++i)
             if (data_->color_id(car, i) == id) return i;

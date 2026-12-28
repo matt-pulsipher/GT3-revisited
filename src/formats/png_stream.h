@@ -37,7 +37,7 @@ public:
     u32 files() const; // segment files begun
     bool error() const;
     const std::string& dir() const { return dir_; }
-    // The segment file for frame `frame` (its name in dir()).
+    // The name in dir() of segment file number `index` (from 0).
     static std::string segment_name(u32 index);
 
 private:

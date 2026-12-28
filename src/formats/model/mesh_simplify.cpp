@@ -26,8 +26,8 @@ inline Vec3 cross(const Vec3& a, const Vec3& b) {
 }
 inline double len2(const Vec3& a) { return dot(a, a); }
 
-// Symmetric 4x4 error quadric stored as 10 doubles plus accumulated weight `w` so
-// `eval(p) / w` gives the true mean-squared geometric distance in unit-extent space.
+// Symmetric 4x4 error quadric stored as 10 doubles plus accumulated weight `w`; `eval(p)`
+// divides by `w`, giving the mean-squared geometric distance in unit-extent space.
 struct Quadric {
     double a00 = 0, a01 = 0, a02 = 0, a03 = 0;
     double a11 = 0, a12 = 0, a13 = 0;

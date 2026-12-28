@@ -167,8 +167,8 @@ std::optional<bool> parse_speed_unit(std::string_view value);
 // prices 0x237C80, race prizes 0x238950, championship bonuses 0x238BC0 / 0x133388 (NTSC-U
 // addresses; the PAL and NTSC-J programs have the same code).
 int money_scale(Language lang);
-// One of the European languages (BR, FR, GR, IT, SP): the program's "not 0 and not 1" test
-// (0x2316B0; PAL 0x232730).
+// Any language from BR on: the game's European ones (BR, FR, GR, IT, SP), the program's "not 0
+// and not 1" test (0x2316B0; PAL 0x232730), and the added PT, KR, CN and TW.
 bool is_european(Language lang);
 
 } // namespace gt3r

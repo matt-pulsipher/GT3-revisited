@@ -110,7 +110,8 @@ public:
     // The item a page opens on when initial_focus has none (by name; "" or an item the page does
     // not list: the default rules), e.g. the wheel shop's brand pages on the car's wheel.
     std::function<std::string(const std::string& page)> initial_item;
-    // Enable predicate; disabled items stay focusable but refuse confirm.
+    // Enable predicate; disabled items stay focusable but refuse confirm (a multi item's
+    // confirm runs its chosen child without asking).
     std::function<bool(const std::string& page, const MblItem& item)> enabled;
     // Items a page's list leaves out (no button is built; the ones after it close up), e.g. the
     // GT-mode dealer pages by the game's language. Null = every item.
@@ -149,8 +150,8 @@ public:
     bool finished() const { return finished_; }
     int result() const { return result_; }
     u32 frame() const { return frame_; }
-    // Keys that fired this tick (press edges plus auto-repeat for directions
-    // and L1/R1), for control code driving pages without items.
+    // Keys that fired this tick (press edges and auto-repeat of the directions,
+    // L1/R1 and L2/R2), for control code driving pages without items.
     MenuKeys fired() const { return fired_; }
     MenuKeys pressed() const { return pressed_; }
 

@@ -566,7 +566,7 @@ void mark_car_glass(scene::Model& model) {
                                           // panes, not the painted interiors (dash, seats) GT3 shows
                                           // through the glass
     constexpr float kBackingGap = 0.15f; // a backing triangle's centre this close to the glass (metres)
-    constexpr float kBackingArea = 0.05f; // and a part's such triangles this large together (m2): not a mirror // a backing triangle's centre this close to the glass (metres)
+    constexpr float kBackingArea = 0.05f; // and a part's such triangles this large together (m2): not a mirror
     constexpr float kBelowTop = 0.03f;   // and this far below the glass's top (the roof stays), ...
     constexpr float kBelowBottom = 0.05f; // ... its corners no further below the glass's bottom
     struct Shade {

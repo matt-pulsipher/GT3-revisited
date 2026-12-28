@@ -109,7 +109,8 @@ using RaceOrder = std::array<s32, kMaxCars>;
 void rank_reset(std::span<Car> cars, RaceOrder& order);
 void rank(std::span<Car> cars, RaceOrder& order);
 // The race start (0x1F3628) for all of the race's entries: each car's record (start_car), then the ranking the initialisation ends
-// with (virtual 22: virtuals 2 and 3; nothing else it does changes a car's record).
+// with (virtual 22: virtuals 2 and 3); besides, the later builds' flying start poses the cars again on its line, and free
+// practice keeps each entry's best lap.
 struct StartResult {
     std::vector<Record> records;
     std::vector<Car::Later> later; // each car's own words of a later build's record (not in the image)
@@ -127,8 +128,9 @@ void event_overrides(Car& c, const RaceConfig& rules, u8 config, int cls);
 // 0x1DD110: the tyres' wear and grip as at the start (and at a pit stop's tyre change): fresh tyres (the race's scrub-in wear
 // when wear is on) and cool brakes.
 void tyres_start(Car& c, const WearParams& cp);
-// 0x1DD5F0: the standing start: the dynamics zeroed, gear 1, the clutch open, engine 0, shift lock-out 12 (an AI or parked
-// car, a pad car with pedal style 0 or 2), time scale 1, the steering bounds +-full lock [physics §9.3].
+// 0x1DD5F0: the standing start: the dynamics zeroed, gear 1, the clutch open, engine 0, shift lock-out 12 (10 at 50 steps a
+// second; an AI or parked car, a pad car with pedal style 0 or 2), time scale 1, the steering bounds +-full lock
+// [physics §9.3].
 void standing_start(Car& c);
 // 0x1DD5B8 (in the standing start, and at a lap's end in the time trial, free practice and the licence tests): the course-out
 // count F +0x4DF and flags F +0x51E cleared.

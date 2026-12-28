@@ -14,8 +14,8 @@
 namespace gt3r::game {
 
 // The editor's ranges. The game keeps credits and prize money in 64 bits and the counters in 32
-// with no limit of its own; the editor stops at nine digits (what the menus' fields show) and
-// days at five.
+// with no limit of its own; the editor stops money at nine digits (what the menus' fields show)
+// and days and the counters at five.
 constexpr s64 kEditMaxMoney = 999'999'999;
 constexpr u32 kEditMaxDays = 99'999;
 constexpr u32 kEditMaxCount = 99'999; // races, wins, trophies

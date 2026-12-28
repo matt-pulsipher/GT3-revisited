@@ -377,8 +377,6 @@ void lay_out(TouchControls& c, const WindowSpace& w) {
     if (w.insets) c.set_insets(w.il, w.it, w.ir, w.ib);
 }
 
-// Draw in UI units across the whole window: the logical presentation (which clips to the
-// game area) off while `draw` runs.
 } // namespace
 
 void clip_to_whole_window(SDL_Renderer* r) {
@@ -392,6 +390,8 @@ void clip_to_whole_window(SDL_Renderer* r) {
 
 namespace {
 
+// Draw in UI units across the whole window: the logical presentation (which clips to the
+// game area) off while `draw` runs.
 template <class F> void with_whole_window(SDL_Renderer* r, const WindowSpace& w, F&& draw) {
     if (w.logical) {
         SDL_SetRenderLogicalPresentation(r, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
@@ -509,7 +509,7 @@ void TouchOverlay::draw_whole_window(Ui& ui, const std::function<void(float, flo
 }
 
 void TouchOverlay::draw_preview(Ui& ui, const UiRect& box, bool controls) const {
-    // A 20:9 phone screen: the 640x360 game area plus side bars.
+    // A 19.5:9 phone screen: the 640x360 game area plus side bars.
     constexpr float kX0 = -70, kX1 = 710, kH = 360;
     TouchControls preview;
     preview.configure(controls_.config());

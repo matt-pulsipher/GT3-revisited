@@ -199,7 +199,8 @@ float eval_headlight_cookie(vec3 neg_L, vec3 bdir) {
 
 // Adaptive depth/normal-weighted bilateral gather for RT per-light visibility bitmasks:
 // - Fast path (~90% of pixels away from shadow edges): when all 2x2 neighbor masks match, skip all
-//   depth/normal fetches and per-light weight loops (the result is the same as the full filter's).
+//   depth/normal fetches and per-light weight loops (the 2x2 filter's result; on cars the 3x3 one's outer
+//   taps are not looked at).
 // - Shadow edges: 9-tap (3x3) Gaussian bilateral on cars (keeps thin wings alias-free), 4-tap (2x2) elsewhere.
 bool gather_rt_light_vis(vec2 uv, float cd, vec3 cn, bool is_car,
                          out uvec2 uniform_mask, out uvec2 masks[9], out float weights[9],

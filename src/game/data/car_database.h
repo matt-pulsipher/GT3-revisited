@@ -45,7 +45,8 @@ struct Texture;
 
 namespace gt3r::data {
 
-// Table indices inside paramdb (= GTDT header index). Names follow the
+// Table indices inside paramdb (= GTDT header index for the 30 part tables and for GT3's
+// layout; the last six can sit elsewhere, see table_layout). Names follow the
 // part prefixes in the record labels and the game's PTEXT_* strings.
 enum class TableId : int {
     Brake = 0,           // br_

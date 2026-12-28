@@ -17,7 +17,7 @@ Replay RaceScreen::finished_recording() const {
     if (run_replay_) return *run_replay_;
     Replay r = recorder_.replay();
     r.final_position = vehicle_->state().position;
-    // What the theater's info panels show, and the car itself (replay format v6).
+    // What the theater's info panels show, and the car itself (replay format v7).
     r.kind = replay_kind();
     r.laps = int(lap_times_.size());
     double sum = 0;

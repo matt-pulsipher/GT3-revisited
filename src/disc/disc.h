@@ -16,11 +16,11 @@ namespace gt3r {
 // Known retail discs. The engine accepts any image whose layout matches,
 // but only listed ones have been verified; see docs/COMPATIBILITY.md.
 struct DiscInfo {
-    std::string serial;   // e.g. "PBPX-955.03" from SYSTEM.CNF BOOT2
+    std::string serial;   // e.g. "PBPX_955.03" from SYSTEM.CNF BOOT2 (short_serial: "PBPX-95503")
     std::string version;  // SYSTEM.CNF VER
     std::string video;    // SYSTEM.CNF VMODE
     std::string volume_id;
-    bool verified = false; // serial is in the tested list
+    bool verified = false; // serial and version are in the list as tested
     bool reported = false; // in the list as reported working by players
     std::string description;
     Region region = Region::America; // the release's data set (disc/region.h)

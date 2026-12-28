@@ -53,7 +53,7 @@ struct GtrcRecord {
     float start = 0, end = 0, duration = 0;
     u32 mount = 0;
     float zoom_min = 1, zoom_max = 100;
-    float dissolve = 0; // +0x64: seconds of dissolve at the cut to it (modes 0, 2, 3)
+    float dissolve = 0; // +0x64: seconds of dissolve at the cut away from it (modes 0 and 2; mode 3 takes 1 s)
     // +0x1C: the shot's camera flag 0x2000 (DesignerCamera::vf13 0x202344, > 0.0): the heat haze
     // lenses on courses with Env0 flag 0x20 (presentation §L6). 0.0 or 1.0 on the disc.
     float haze = 0;

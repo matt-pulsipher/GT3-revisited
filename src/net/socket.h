@@ -6,7 +6,7 @@
 //   s.open(47630);                         // host: bind the port (0 = any free port)
 //   net::Address a; net::resolve("10.0.0.20", 47630, a);
 //   s.send_to(a, bytes);
-//   while (auto n = s.recv_from(from, buf)) ...  // returns 0 when nothing is waiting
+//   while (auto n = s.recv_from(from, buf, sizeof buf)) ...  // returns 0 when nothing is waiting
 //
 // A host socket is dual-stack IPv6 (IPv4 peers arrive as ::ffff:a.b.c.d) when the
 // platform allows it, IPv4 otherwise; a client socket takes the family of the
