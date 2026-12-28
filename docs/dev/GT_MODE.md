@@ -743,8 +743,10 @@ files, any number of them (`game/save_library.*`):
   regions, `current.txt` and saves set aside included), and one without `replays/` a copy of
   its `replays/` (`copy_save_folder`); a folder that has its own is used as it is, so a second
   device picking the synced folder continues the first one's game. Nothing is written over and
-  the old folder keeps its files; a copy that fails is removed again and nothing changes. The
-  GT-mode session starts again from the new library (`close_gt_mode`). On Android the folder
+  the old folder keeps its files; a copy that fails is removed again and nothing changes. On
+  macOS, iOS and Linux a copy is called `saves.unfinished-copy` until all of it is on the drive
+  (`host_copy_new`: flushed as a whole, not file by file), so one that was cut off is not taken
+  for the folder's own. The GT-mode session starts again from the new library (`close_gt_mode`). On Android the folder
   can be any the system's picker offers, used through its documents provider
   (`platform/document_tree.h`, docs/dev/PLATFORMS.md "Android"). Settings opened over the
   game's menus (Key Configuration) shows the folder but doesn't change it.

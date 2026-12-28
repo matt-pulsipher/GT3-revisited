@@ -1,6 +1,7 @@
 #include "game/save_folder.h"
 
 #include "base/file.h"
+#include "base/host_copy.h"
 #include "game/gt_save.h"
 #include "platform/document_tree.h"
 
@@ -29,32 +30,6 @@ bool ends_with(const std::string& name, const char* ext) {
                       [](char a, char b) { return std::tolower(u8(a)) == std::tolower(u8(b)); });
 }
 
-// Copies the files of `from` into `to` (a new folder), and its folders' (region folders) one
-// level down; `made` gets what was made, folders before their files.
-void copy_files(const std::string& from, const std::string& to, const char* ext, int depth, int& count, bool& ok,
-                std::vector<std::string>& made) {
-    if (!ok) return;
-    if (!host_make_dir(to)) {
-        ok = false;
-        return;
-    }
-    made.push_back(to);
-    for (const HostDirEntry& e : host_dir_entries(from)) {
-        if (!ok) return;
-        if (e.dir) {
-            if (depth > 0) copy_files(from + e.name + "/", to + e.name + "/", ext, depth - 1, count, ok, made);
-            continue;
-        }
-        if (!host_copy_file(from + e.name, to + e.name)) {
-            ok = false;
-            host_remove(to + e.name); // a part written
-            return;
-        }
-        made.push_back(to + e.name);
-        if (ends_with(e.name, ext)) ++count;
-    }
-}
-
 } // namespace
 
 std::string save_folder() {
@@ -79,22 +54,22 @@ SaveFolderCopy copy_save_folder(const std::string& from, const std::string& to) 
     SaveFolderCopy c;
     const std::string src = with_sep(from), dst = with_sep(to);
     if (src.empty() || dst.empty()) return c;
-    struct Kind {
-        const char* folder;
-        const char* ext;
-        int SaveFolderCopy::*count;
-    };
-    std::vector<std::string> made;
-    for (const Kind& k : {Kind{"saves", ".sav", &SaveFolderCopy::saves}, Kind{"replays", ".gt3replay", &SaveFolderCopy::replays}}) {
-        const std::string s = src + k.folder + "/";
-        if (!host_is_directory(s) || host_path_exists(dst + k.folder)) continue;
-        copy_files(s, dst + k.folder + "/", k.ext, 1, c.*k.count, c.ok, made);
-    }
-    if (c.ok && !host_make_dir(dst + "saves/")) c.ok = false;
+    std::vector<HostCopy> copies;
+    for (const char* folder : {"saves", "replays"})
+        if (host_is_directory(src + folder) && !host_path_exists(dst + folder)) copies.push_back({src + folder, dst + folder});
+    // Nothing to copy into saves/: made first, so that a folder the game cannot write fails here.
+    const bool make = copies.empty() || copies.front().to != dst + "saves";
+    const bool fresh = make && !host_path_exists(dst + "saves");
+    c.ok = (!make || host_make_dir(dst + "saves/")) && host_copy_new(copies, 1); // (1: the region folders)
     if (!c.ok) {
-        for (auto it = made.rbegin(); it != made.rend(); ++it) host_remove(*it);
-        c.saves = c.replays = 0;
+        if (fresh) host_remove(dst + "saves");
+        return c;
     }
+    for (const HostCopy& k : copies)
+        for (const std::string& f : k.files) {
+            c.saves += k.to == dst + "saves" && ends_with(f, ".sav");
+            c.replays += k.to == dst + "replays" && ends_with(f, ".gt3replay");
+        }
     return c;
 }
 
