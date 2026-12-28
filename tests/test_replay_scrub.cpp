@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <random>
 #include <vector>
@@ -96,6 +97,59 @@ TEST(replay_keyframes_byte_cap) {
     sum = 0;
     for (const auto& e : store.entries()) sum += e.bytes;
     CHECK(sum == store.bytes());
+}
+
+TEST(replay_keyframes_memory_limit) {
+    constexpr size_t kMib = size_t(1) << 20;
+    // Phones, computers with little memory and those whose memory is not known have the smaller limit.
+    CHECK(KeyframeLimit::of(true, 16384).bytes == 64 * kMib && KeyframeLimit::of(true, 0).bytes == 64 * kMib);
+    CHECK(KeyframeLimit::of(false, 4096).bytes == 64 * kMib && KeyframeLimit::of(false, 0).bytes == 64 * kMib);
+    CHECK(KeyframeLimit::of(false, KeyframeLimit::kSmallComputer).bytes == 192 * kMib);
+    // Small to huge keyframes, played for five hours: never fewer than 120 keyframes would leave, the memory within the limit
+    // unless 121 of them pass it, and frame 0 kept.
+    for (const size_t limit_mib : {size_t(64), size_t(192)})
+        for (const size_t size : {size_t(90) << 10, size_t(130) << 10, size_t(350) << 10, size_t(900) << 10, 3 * kMib}) {
+            const KeyframeLimit limit{limit_mib * kMib};
+            KeyframeStore<u32> store(300, std::numeric_limits<size_t>::max(), limit.bytes), entries(300, 120);
+            size_t finer = 0, most = 0;
+            for (u32 f = 0; f <= 1080000; f += 300) {
+                if (store.should_capture(f)) store.put(f, f, limit.counted(size));
+                if (entries.should_capture(f)) entries.put(f, f);
+                CHECK(store.stride() <= entries.stride());
+                finer += store.stride() < entries.stride(), most = std::max(most, store.size());
+            }
+            CHECK(store.at_or_before(0) && store.at_or_before(299)->frame == 0);
+            CHECK(most * size <= std::max(limit.bytes, (KeyframeLimit::kAlways + 1) * size));
+            if (size < 200 << 10) CHECK(finer > 0 && store.stride() < entries.stride());
+        }
+}
+
+// Thinning a long replay's keyframes frees them one a step, none of them early.
+TEST(replay_keyframes_dropped_one_at_a_time) {
+    using State = std::shared_ptr<int>;
+    KeyframeStore<State> store(300, std::numeric_limits<size_t>::max(), 800);
+    DroppedKeyframes<State> dropped;
+    std::vector<std::weak_ptr<int>> all;
+    auto alive = [&] { return size_t(std::count_if(all.begin(), all.end(), [](const auto& w) { return !w.expired(); })); };
+    size_t most_freed = 0, most_over = 0, before = 0;
+    for (u32 f = 0; f <= 300 * 5000; ++f) {
+        dropped.release();
+        if (store.should_capture(f)) {
+            State s = std::make_shared<int>(int(f));
+            all.push_back(s);
+            dropped.before_put(store, f, 1);
+            store.put(f, std::move(s), 1);
+        } else if (dropped.size() == 0) continue;
+        const size_t now = alive();
+        if (now < before) most_freed = std::max(most_freed, before - now);
+        most_over = std::max(most_over, now > store.max_bytes() ? now - store.max_bytes() : 0);
+        before = now;
+        for (const auto& e : store.entries()) CHECK(e.state && *e.state == int(e.frame));
+    }
+    CHECK(store.stride() > 300 && most_freed == 1);
+    CHECK(most_over <= 4); // (the few kept while the dropped ones go)
+    for (int i = 0; i < 1000; ++i) dropped.release();
+    CHECK(dropped.size() == 0 && alive() == store.size());
 }
 
 TEST(replay_keyframes_reconfigure) {

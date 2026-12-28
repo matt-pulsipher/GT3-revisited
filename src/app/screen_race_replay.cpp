@@ -779,7 +779,9 @@ void RaceScreen::capture_replay_keyframe() {
     const size_t bytes = exact_snapshot_bytes(*k.field) + sizeof(ScrubState) + k.screen->pylons.size() * sizeof(race::Pylons::Body) +
                          k.screen->haze_.particles().size() * sizeof(HeatHaze::Particle);
     const u32 stride_before = keyframes_.stride();
-    if (!keyframes_.put(frame, std::move(k), bytes)) return;
+    const size_t counted = keyframe_limit_.counted(bytes);
+    dropped_keyframes_.before_put(keyframes_, frame, counted);
+    if (!keyframes_.put(frame, std::move(k), counted)) return;
     if (keyframes_.size() == 1 || keyframes_.size() % 20 == 0 || keyframes_.stride() != stride_before)
         LOG_INFO("Replay: keyframe at step %u, %.2f MiB; %zu keyframes, %.1f MiB in all (every %u steps, at most %.0f MiB)",
                  frame, double(bytes) / 1048576.0, keyframes_.size(), double(keyframes_.bytes()) / 1048576.0,

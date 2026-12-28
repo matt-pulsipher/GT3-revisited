@@ -1235,8 +1235,9 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
     (`exact_snapshot`: the race object with its cars, flow, random registers, sparks and collision bodies, the
     playback's place in its record, the field's car views) and everything `tick()` carries from step to step on the
     screen (the replay's inputs, the clocks, the lap timer, the lap list and lap events, the finish, the pylons, the
-    brake lamps' history, the course's animations, the heat haze, the turbo sounds). Past 120 keyframes or 192 MiB (64 MiB on phones) the store doubles its stride and drops
-    the keyframes off it; step 0 stays. A keyframe of a four-car race is about 0.12 MiB; the log gives each keyframe's
+    brake lamps' history, the course's animations, the heat haze, the turbo sounds). Past 192 MiB (64 MiB on phones and on
+    computers with under 6 GiB of memory; `race::KeyframeLimit`) the store doubles its stride and drops the keyframes off it, but
+    never while it holds 120 or fewer; step 0 stays. The dropped ones' memory is freed one keyframe a step. A keyframe of a four-car race is about 0.12 MiB; the log gives each keyframe's
     size and the store's total.
   - A seek puts back the latest keyframe at or before its target when that is closer than playing on, then runs
     `tick()` (its sounds off) up to the target, 8 ms of it each display frame, keeping a keyframe wherever one is due
