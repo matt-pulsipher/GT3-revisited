@@ -134,8 +134,7 @@ void MusicLibrary::join() {
 void MusicLibrary::cancel() {
     join();
     stop_measuring();
-    take_measured();
-    if (list_dirty_) save_song_list();
+    save_measured();
     std::lock_guard lock(mutex_);
     result_.reset();
     scanning_ = again_ = false;
@@ -227,6 +226,11 @@ bool MusicLibrary::take(std::vector<CustomSong> songs, const ScanInfo& info, boo
                              return a.id == b.id && a.title == b.title && a.artist == b.artist && a.path == b.path;
                          });
     songs_ = std::move(songs);
+    {
+        std::lock_guard lock(measured_mutex_);
+        level_needed_ = !songs_.empty();
+    }
+    ensure_measuring(); // the disc's songs, for the first of them
     std::vector<u64> ids;
     ids.reserve(songs_.size());
     for (const CustomSong& s : songs_) ids.push_back(s.id);
@@ -284,10 +288,12 @@ void MusicLibrary::save_playlist() const {
 
 // The song list file: a header line, the folder, the disc's level, then a song a line. Fields
 // are tab-separated, with \\, \t, \n and \r escaped. A song's loudness is "-" until measured
-// and "x" when it has none.
+// and "x" when it has none. Until the disc's level is known, a line has the loudness of each of
+// its songs measured so far (in full, so their mean comes out the same), "-" for the others.
 //   GT3R music songs 1
 //   folder <TAB> <folder>
 //   disc <TAB> <key> <TAB> <lufs or ->
+//   disc songs <TAB> <lufs or -> <TAB> ...
 //   <id, hex> <TAB> <lufs> <TAB> <peak> <TAB> <path> <TAB> <rel> <TAB> <title> <TAB> <artist>
 namespace {
 
@@ -340,7 +346,8 @@ std::optional<float> number(std::string_view s) {
 } // namespace
 
 std::string MusicLibrary::song_list_text(const std::string& folder, const std::vector<CustomSong>& songs,
-                                         const std::string& disc_key, std::optional<float> disc_lufs) {
+                                         const std::string& disc_key, std::optional<float> disc_lufs,
+                                         const DiscMeasured& disc_measured) {
     std::string out(kSongListHeader);
     out += "\nfolder\t";
     put_field(out, folder);
@@ -349,6 +356,16 @@ std::string MusicLibrary::song_list_text(const std::string& folder, const std::v
     char num[64];
     if (disc_lufs) std::snprintf(num, sizeof(num), "\t%.2f\n", double(*disc_lufs));
     out += disc_lufs ? num : "\t-\n";
+    // (a song without a loudness, silent or unreadable, is tried again)
+    const auto known = [](const std::optional<float>& v) { return v && std::isfinite(*v); };
+    if (!disc_lufs && std::any_of(disc_measured.begin(), disc_measured.end(), known)) {
+        out += "disc songs";
+        for (const std::optional<float>& v : disc_measured) {
+            if (known(v)) std::snprintf(num, sizeof(num), "\t%.9g", double(*v));
+            out += known(v) ? num : "\t-";
+        }
+        out += '\n';
+    }
     for (const CustomSong& s : songs) {
         std::snprintf(num, sizeof(num), "%016llx\t", static_cast<unsigned long long>(s.id));
         out += num;
@@ -387,6 +404,9 @@ std::optional<MusicLibrary::SongList> MusicLibrary::parse_song_list(std::string_
         } else if (f.size() == 3 && f[0] == "disc") {
             list.disc_key = field_text(f[1]);
             list.disc_lufs = number(f[2]);
+        } else if (f.size() >= 2 && f[0] == "disc songs") {
+            list.disc_measured.clear();
+            for (size_t i = 1; i < f.size(); ++i) list.disc_measured.push_back(number(f[i]));
         } else if (f.size() == 7 && f[0].size() == 16 && list.songs.size() < RacePlaylist::kMaxCustomSongs) {
             CustomSong s;
             const std::string id(f[0]);
@@ -420,27 +440,38 @@ void MusicLibrary::read_song_list() {
 void MusicLibrary::save_song_list() {
     // Only songs of a folder that was read: a folder that is gone keeps the list as it was.
     if (song_list_file_.empty() || !info_.found || !persistent_writes_) return;
-    const std::string text = song_list_text(folder_, songs_, disc_key_, disc_lufs_);
+    const std::string text = song_list_text(folder_, songs_, disc_key_, disc_lufs_, disc_measured_);
     if (!write_host_file(song_list_file_, ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size())))
         LOG_WARN("Could not save %s", song_list_file_.c_str());
-    remembered_ = SongList{folder_, {}, disc_key_, disc_lufs_};
-    list_dirty_ = false;
+    remembered_ = SongList{folder_, {}, disc_key_, disc_lufs_, disc_measured_};
+    list_dirty_ = disc_dirty_ = false;
+}
+
+void MusicLibrary::save_measured() {
+    take_measured();
+    if (list_dirty_ || disc_dirty_) save_song_list();
 }
 
 void MusicLibrary::set_disc_songs(std::string key, std::vector<StreamOpener> songs) {
     if (key == disc_key_ && (disc_lufs_ || measuring())) return;
     read_song_list();
     stop_measuring(); // its openers read the disc this replaces
+    save_measured();
+    disc_dirty_ = false;
     disc_key_ = std::move(key);
     disc_songs_ = std::move(songs);
     disc_measured_.assign(disc_songs_.size(), std::nullopt);
     disc_lufs_.reset();
-    if (remembered_ && remembered_->disc_key == disc_key_ && remembered_->disc_lufs) disc_lufs_ = remembered_->disc_lufs;
+    if (remembered_ && remembered_->disc_key == disc_key_) {
+        disc_lufs_ = remembered_->disc_lufs;
+        if (remembered_->disc_measured.size() == disc_songs_.size()) disc_measured_ = remembered_->disc_measured;
+    }
     {
         std::lock_guard lock(measured_mutex_);
         disc_work_.clear();
         if (!disc_lufs_)
-            for (size_t i = disc_songs_.size(); i-- > 0;) disc_work_.push_back(i); // (taken from the back)
+            for (size_t i = disc_songs_.size(); i-- > 0;) // (taken from the back)
+                if (!disc_measured_[i]) disc_work_.push_back(i);
     }
     ensure_measuring();
 }
@@ -469,6 +500,11 @@ float MusicLibrary::gain(const CustomSong& s) const {
     return std::min(g, 1.0f / (s.peak * bgm::kReplaySongVolume));
 }
 
+void MusicLibrary::set_away(bool away) {
+    away_ = away;
+    if (away) save_measured();
+}
+
 void MusicLibrary::racing() { racing_until_ = SDL_GetTicks() + 1500; }
 
 size_t MusicLibrary::measured() const {
@@ -477,7 +513,7 @@ size_t MusicLibrary::measured() const {
 
 bool MusicLibrary::measuring() const {
     std::lock_guard lock(measured_mutex_);
-    return worker_running_ || !wanted_.empty() || !disc_work_.empty();
+    return worker_running_ || work_waiting();
 }
 
 void MusicLibrary::stop_measuring() {
@@ -492,7 +528,7 @@ void MusicLibrary::stop_measuring() {
 void MusicLibrary::ensure_measuring() {
     {
         std::lock_guard lock(measured_mutex_);
-        if (worker_running_ || (wanted_.empty() && disc_work_.empty())) return;
+        if (worker_running_ || !work_waiting()) return;
         worker_running_ = true;
     }
     if (measure_thread_.joinable()) measure_thread_.join(); // (it has finished)
@@ -517,7 +553,7 @@ void MusicLibrary::measure_loop() {
                 song = std::move(wanted_.front());
                 wanted_.pop_front();
                 measuring_id_ = song.first;
-            } else if (!disc_work_.empty()) {
+            } else if (work_waiting()) { // (a disc song, then)
                 if (SDL_GetTicks() < racing_until_.load()) {
                     wait = true;
                 } else {
@@ -561,8 +597,10 @@ bool MusicLibrary::take_measured() {
     }
     for (const Measured& m : landed) {
         if (m.disc) {
-            if (m.index < disc_measured_.size())
+            if (m.index < disc_measured_.size()) {
                 disc_measured_[m.index] = m.loudness ? float(m.loudness->lufs) : std::numeric_limits<float>::quiet_NaN();
+                disc_dirty_ = true;
+            }
             continue;
         }
         for (CustomSong& s : songs_)

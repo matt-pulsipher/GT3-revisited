@@ -25,6 +25,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -733,6 +734,104 @@ TEST(music_loudness_gain) {
     again.set_disc_songs("another disc", {});
     CHECK(!again.disc_loudness());
     CHECK(settle(again));
+}
+
+// The disc's songs are only for leveling the player's: none is opened until the folder has a song
+// (at the start or added later). Stopped early (the game closed or sent to the background), the
+// measuring goes on after the songs it finished, to the same saved list as one run's; what it
+// finished is used for that disc only.
+TEST(music_disc_songs_measured_when_needed) {
+    struct Endless final : MusicStream { // never done: its measuring ends when told to stop
+        u32 sample_rate() const override { return 48000; }
+        u32 channels() const override { return 1; }
+        u64 total_frames() const override { return 0; }
+        size_t read(s16* out, size_t frames) override {
+            SDL_Delay(1);
+            std::fill(out, out + std::min<size_t>(frames, 64), s16(0));
+            return std::min<size_t>(frames, 64);
+        }
+        double position_seconds() const override { return 0; }
+    };
+    constexpr int kSongs = 5;
+    auto opened = std::make_shared<std::array<std::atomic<int>, kSongs>>();
+    auto disc = [&](int endless) {
+        std::vector<MusicLibrary::StreamOpener> songs;
+        for (int i = 0; i < kSongs; ++i)
+            songs.push_back([opened, i, endless]() -> std::unique_ptr<MusicStream> {
+                ++(*opened)[size_t(i)];
+                if (i == endless) return std::make_unique<Endless>();
+                if (i == 1) return nullptr; // one that can't be read has no part in the level
+                return open_music_memory(std::make_shared<const Bytes>(sine_wav(1.0, 0.03 + 0.047 * i)), MusicFileType::Wav, false);
+            });
+        return songs;
+    };
+    auto counts = [&] {
+        std::vector<int> n;
+        for (std::atomic<int>& c : *opened) n.push_back(c.exchange(0));
+        return n;
+    };
+    const std::vector<int> none(kSongs, 0), each(kSongs, 1);
+    const std::filesystem::path d = test::temp_dir("music_when_needed");
+    const std::string whole_file = utf8(test::temp_path("when_needed_whole.txt")), file = utf8(test::temp_path("when_needed.txt"));
+    std::optional<float> level;
+    {
+        MusicLibrary lib;
+        lib.set_song_list_file(whole_file);
+        lib.set_folder(utf8(d));
+        lib.set_disc_songs("disc", disc(-1));
+        CHECK(wait_measured(lib) && !lib.measuring() && !lib.disc_loudness() && counts() == none);
+        write(d / "mine.wav", sine_wav(1.0, 0.5)); // added while the game runs
+        lib.rescan();
+        CHECK(wait_measured(lib) && lib.has_songs() && counts() == each);
+        level = lib.disc_loudness();
+        CHECK(level.has_value());
+        lib.set_disc_songs("disc", disc(-1)); // the mods read again: known already
+        CHECK(!lib.measuring() && counts() == none);
+    }
+    auto wait_opened = [&](MusicLibrary& lib, int song) {
+        for (int i = 0; i < 4000 && (*opened)[size_t(song)] == 0; ++i) lib.poll(), SDL_Delay(5);
+        return (*opened)[size_t(song)] == 1;
+    };
+    {
+        MusicLibrary lib;
+        lib.set_song_list_file(file);
+        lib.set_folder(utf8(d));
+        lib.set_disc_songs("disc", disc(3));
+        CHECK(wait_opened(lib, 3));
+        lib.set_away(true); // a phone may end the game from here on
+        const std::optional<Bytes> b = read_host_file(file);
+        const auto list = b ? MusicLibrary::parse_song_list(std::string_view(reinterpret_cast<const char*>(b->data()), b->size()))
+                            : std::nullopt;
+        CHECK(list && !list->disc_lufs && list->disc_measured.size() == kSongs);
+        if (list && list->disc_measured.size() == kSongs)
+            CHECK(list->disc_measured[0] && !list->disc_measured[1] && list->disc_measured[2] && !list->disc_measured[3] &&
+                  !list->disc_measured[4]);
+        lib.cancel();
+        CHECK(!lib.disc_loudness() && read_host_file(file) == b);
+        CHECK(counts() == (std::vector<int>{1, 1, 1, 1, 0}));
+    }
+    {
+        MusicLibrary other; // another disc: all of its songs
+        const std::string copy = utf8(test::temp_path("when_needed_other.txt"));
+        CHECK(write_host_file(copy, *read_host_file(file)));
+        other.set_song_list_file(copy);
+        other.set_folder(utf8(d));
+        other.set_disc_songs("another disc", disc(-1));
+        CHECK(wait_measured(other) && counts() == each && other.disc_loudness() == level);
+    }
+    {
+        MusicLibrary lib; // the disc closed and opened again, in one run
+        lib.set_song_list_file(file);
+        lib.set_folder(utf8(d));
+        lib.set_disc_songs("disc", disc(4));
+        CHECK(wait_opened(lib, 4));
+        lib.set_disc_songs({}, {});
+        CHECK(counts() == (std::vector<int>{0, 1, 0, 1, 1})); // the one without a loudness is tried again
+        lib.set_disc_songs("disc", disc(-1));
+        CHECK(wait_measured(lib) && counts() == (std::vector<int>{0, 0, 0, 0, 1}));
+        CHECK(lib.disc_loudness() == level); // to the bit
+    }
+    CHECK(read_host_file(file) == read_host_file(whole_file));
 }
 
 // Long lists: L2 / R2 move the cursor a window of rows (and carry a lifted song so far); a drag

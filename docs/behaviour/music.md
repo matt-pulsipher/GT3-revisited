@@ -316,15 +316,17 @@ Options music list's tabs (menus §10.1, `[options] music_source`):
 - **Loudness.** The player's songs are brought to the disc's race songs'
   loudness: integrated loudness after ITU-R BS.1770-4 (`audio/loudness.h`)
   of every disc race song (with mods), averaged, measured once on a thread
-  of the library between races, and of each of the player's songs as it
-  comes: when it starts, if it isn't measured yet (it plays as it is and
-  eases to its level, 6 dB a second, once measured), and the next song of
-  its list while one plays. A song plays at the average's level over its
+  of the library between races, as soon as the folder has songs, and of
+  each of the player's songs as it comes: when it starts, if it isn't
+  measured yet (it plays as it is and eases to its level, 6 dB a second,
+  once measured), and the next song of its list while one plays. A song plays at the average's level over its
   own, from -20 to +12 dB, and at most so far up that its loudest sample
   matches a full-scale disc song at the replay level, the loudest the game
   streams music at. The disc's songs play as GT3 plays them. The songs found and their loudness are kept in
   `music_songs.txt` (the disc's average with its songs' names and sizes),
-  so the next start has them before its scan lands.
+  so the next start has them before its scan lands. Closed before the disc's
+  average is known, the game keeps the disc songs it has measured there and
+  goes on with the others.
 - **Next race (ours,** `[music] next_race`**).** With `next`, the default,
   every run takes a new song, GT3's rule. With `same` a run (a race, a
   restart, the replay) starts with the race song the last run ended on,
