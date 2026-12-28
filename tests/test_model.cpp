@@ -838,7 +838,6 @@ TEST(car_brake_lamp_glow_adds_disc) {
 TEST(wheel_model_disc) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
-    size_t n = 0;
     for (const char* id : {"wheel/am0006", "wheel/enw001_s", "wheel/not_exist"}) {
         Bytes data = disc->volume().read(*disc->volume().find(id));
         CHECK(WheelFile::is_wheel(data));
@@ -846,9 +845,7 @@ TEST(wheel_model_disc) {
         CHECK(!m.meshes.empty());
         // Unit-scale rim: radius about 1.
         CHECK(m.bounds_max[1] > 0.8f && m.bounds_max[1] < 1.5f);
-        ++n;
     }
-    CHECK(n == 3);
 }
 
 // The rim's runtime texture slot holds the rim image (texture table entry 1, issue 159): on the

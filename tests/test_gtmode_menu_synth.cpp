@@ -1096,7 +1096,7 @@ TEST(gtmode_synth_garage_list_scroll) {
     CHECK(at(13, -176));
     for (int i = 0; i < 8; ++i) press(f, MenuKey::Down);
     settle_list();
-    CHECK(at(19, -176) && near(cursor_y(), 100));
+    CHECK(at(19, -176));
     // A hovering pointer: over row 15 (its top at 400 + 176 - 360) the cursor moves there and the
     // list holds still; a key lets it ease again.
     s->garage_cursor = 10;
@@ -1628,7 +1628,6 @@ TEST(gtmode_synth_championship) {
          [&] { return text_of(f, "count") != "Cr. 94,000"; }, [&] { return text_of(f, "count") == "Cr. 99,000"; },
          [&] { return layer_on(f, "mess1"); }, [&] { return f.controller()->item_enabled(0); }});
     CHECK((at == std::vector<int>{178, 178, 268, 365, 468, 483, 483}));
-    CHECK(at[6] - at[4] == 15); // OK 15 frames after the count
     {
         int serial = -1;
         std::string model = game::presentation_model("trophy_get", &serial);

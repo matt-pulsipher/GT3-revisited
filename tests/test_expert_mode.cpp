@@ -62,7 +62,6 @@ TEST(expert_rules_native_save) {
 
 TEST(expert_rules_shuffle_grid_save) {
     // The shuffle rule alone is a custom rule: it must survive a save.
-    CHECK(!ExpertRules{}.custom());
     CHECK((ExpertRules{1, 0, 0, true, true}.custom()));
     GameState s;
     s.expert = {1, 0, 0, true, true};

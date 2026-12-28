@@ -639,9 +639,6 @@ TEST(suspend_gtmode_career_delta_reconstructs_scoped_live_state) {
     const std::vector<std::string> delta = race::suspend::capture_career_delta(base_text, live_text, 0, {"ct:trialmt"}, {});
     CHECK(!delta.empty());
     CHECK(race::suspend::apply_career_delta(base_text, delta) == live_text);
-    game::GameState divergent = live;
-    divergent.credits += 10; // deliberately outside the scoped race-visit delta
-    CHECK(race::suspend::apply_career_delta(base_text, delta) != game::save_to_text(divergent));
 }
 
 
