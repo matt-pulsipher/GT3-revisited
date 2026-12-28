@@ -85,7 +85,7 @@ void clip(const Poly& in, Poly& out, const render::Vec3& n, float d) {
     }
 }
 
-// The part of `tri` within `strip` of the centre line and between z_front and z_back, in p (q is scratch).
+// The part of `tri` within `strip` of the center line and between z_front and z_back, in p (q is scratch).
 void clip_strip(const Tri& tri, float strip, float z_front, float z_back, Poly& p, Poly& q) {
     p.v[0] = tri.a, p.v[1] = tri.b, p.v[2] = tri.c, p.n = 3;
     clip(p, q, {1, 0, 0}, strip);

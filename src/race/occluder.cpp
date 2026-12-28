@@ -37,7 +37,6 @@ struct Box {
     }
 };
 
-
 // A ray's origin and 1 / direction, with no infinities (a zero component would give 0 x inf = NaN on a box face).
 struct Slab {
     float org[3], id[3];
@@ -71,6 +70,7 @@ bool cross_triangle(const Vec3& o, const Vec3& d, const Vec3& a, const Vec3& e1,
     dist = dot(e2, qv) * inv;
     return true;
 }
+
 } // namespace
 
 void Occluder::add(const std::vector<scene::Mesh>& meshes, int lod, const std::vector<scene::Texture>* textures) {

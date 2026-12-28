@@ -82,7 +82,7 @@ float box_visibility(float px, float py, float z, const SDL_FRect& rect, const r
     return std::min(1.0f, 2.0f * f);
 }
 
-// A colour channel as the stand-in sprite's byte (truncated), over 255.
+// A color channel as the stand-in sprite's byte (truncated), over 255.
 float c8(float v) { return float(u8(std::clamp(v, 0.0f, 1.0f) * 255.0f)) / 255.0f; }
 
 // d^n for the directional factors, as the original: n = 0 gives 1, n <= 1 gives d itself.
@@ -94,7 +94,7 @@ float directional_power(float d, int n) {
 }
 
 // The mesh's triangles with each vertex at the view-space point pos(v) (x, y, depth in front),
-// coloured by Flare::gs_color at `depth`, added twice (Cs As / 128: twice Cs As / 255).
+// colored by Flare::gs_color at `depth`, added twice (Cs As / 128: twice Cs As / 255).
 template <class Pos>
 void add_projected(const Flare::Mesh& m, render::ScreenBatch& b, const render::Frustum& fr, const SDL_FRect& rect,
                    const std::array<float, 3>& col, float vis, float depth, const Pos& pos) {

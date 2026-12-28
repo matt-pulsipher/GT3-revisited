@@ -25,7 +25,7 @@ void log_bounds(const char* what, const scene::Model& m) {
              m.bounds_min[2], m.bounds_max[0], m.bounds_max[1], m.bounds_max[2], m.meshes.size());
 }
 
-// The wheel contacts' centre `c`, front pair minus rear pair `fwd` and right pair minus left pair `rgt`.
+// The wheel contacts' center `c`, front pair minus rear pair `fwd` and right pair minus left pair `rgt`.
 void contact_frame(const sim::VehicleState& s, sim::Vec3& c, sim::Vec3& fwd, sim::Vec3& rgt) {
     c = {0, 0, 0};
     for (const sim::WheelState& w : s.wheels) c = c + w.contact * 0.25;

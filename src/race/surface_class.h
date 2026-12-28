@@ -1,7 +1,7 @@
 #pragma once
 
-// The course surfaces' classes for the wheel effects (tyre smoke, spray): the Env0 class records at 0x4D0 + 0x44 x
-// class.
+// The course surfaces' classes for the wheel effects (TyreSmoke, VolumetricSpray): the Env0 class records at
+// 0x4D0 + 0x44 x class.
 
 namespace gt3r::race {
 
