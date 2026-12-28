@@ -892,8 +892,7 @@ bool LapTimer::update(const sim::Vec3& position, double time) {
     double before = progress_;
     progress_ += delta;
 
-    // Wrong way: sustained backwards travel along the lap.
-    // Wrong way after 15 m net backwards; cleared after ~25 m forwards again.
+    // Wrong way: set above 15 m net backwards along the lap (counted up to 30 m), cleared below 5 m.
     if (delta < 0) backwards_ = std::min(30.0f, backwards_ - delta);
     else backwards_ = std::max(0.f, backwards_ - delta);
     if (backwards_ > 15.0f) wrong_way_ = true;

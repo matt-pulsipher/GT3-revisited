@@ -34,8 +34,8 @@ struct Quat {
     float w = 1, x = 0, y = 0, z = 0;
 };
 
-// Simulation rate: confirmed 60 Hz, one step per frame, no substeps.
-// Keep code parameterised on it anyway.
+// The default simulation rate, one step per frame, no substeps; a release made for 50 steps a second uses
+// Behaviour::rate.
 constexpr double kDefaultTickHz = 60.0;
 
 // What the driver asks for this tick, already mapped from the virtual pad

@@ -2767,10 +2767,10 @@ const std::vector<rh::Scenario>& placed_drives() {
 // The race step's vehicle phases as one (sim::exact::tick_until_collision / tick_after_collision) for every car of the race,
 // against the original's whole step: all cars are snapshotted at phase 1's first call, our phases 1-9 run from there and
 // must match every car at the collision step's call; the cars are snapshotted again after it, our phases 11-13 run from
-// there and must match every car, the proximity matrices and the VU0 random register at the end of phase 13. What the step
-// does that is not ported comes from the original's run: phase 3's AI paths (the changes its call made to the record) and
-// the AI driver object's update on the pad path, the tyre effect emitter's draws of the random register (its value after
-// each car's 0x1DF150), the conductor's answers in the wear flags (taps).
+// there and must match every car, the proximity matrices and the VU0 random register at the end of phase 13. Phase 3
+// runs the ported plan on our course setup's AI course object (CoursePlan), or with GT3R_TICK_AI_TAPE on the original's
+// plan calls (TapePlan). The tyre effect emitter's draws of the random register come from the original's run (its value
+// after each car's 0x1DF150); the conductor's pit answers (taps) are compared with the built inputs.
 // The free run ghost's extra step (0x1F1400 runs the race step in its second entry mode, a1 = 1, inside the race flow of the
 // outer step: its call at 0x1F14A4 returns to 0x1F14AC): the depth (the checks of the outer step ignore the nested one's
 // probes) and what it changed (every car, the queue's posts, the pit events), which ours apply at their ghost_step hook.
@@ -4446,7 +4446,6 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
             make_ground(hs.course_file);
         }
     }
-    // Whole CPU races, each after a start hold of GT3R_TICK_HOLD frames (default 60; the cars held on the grid).
     const char* default_events =
         "Gsunday_e_0003,Gevolution_e_0001,Ggtworld_n_1010,Dr_tahitimaze_0001,Gsunday_e_0002,Gspider_e_0001,G_4wd_e_0001,demo_wet,Dr_swiss_0001,"
         "Ggtworld_h_1004/worn,Dr_smokymt_0001+pad,demo_wet+pad,Gturbo_h_0001,"

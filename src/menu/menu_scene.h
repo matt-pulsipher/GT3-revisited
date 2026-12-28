@@ -1,9 +1,8 @@
 #pragma once
 
 // Static model of a menu screen: a decoded .pmb file plus its images, and the
-// rules for turning one page into an ordered list of things to draw. This is
-// the foundation for the reimplementation of the original menu system;
-// animation, input and game-code widgets come later.
+// rules for turning one page into an ordered list of things to draw. Animation
+// and input (menu/flow/menu_controller.h) and game-code widgets build on it.
 
 #include "formats/menu/pmb.h"
 #include "formats/tex1.h"

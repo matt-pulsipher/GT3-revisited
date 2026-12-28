@@ -2697,7 +2697,6 @@ TEST(gtmode_menu_disc_save_page_dialogs) {
     const SavePage* p = f.save_page();
     CHECK(p && p->mode() == SavePage::Mode::Files && p->files().size() == 2);
     if (!p) return;
-    // Export: Confirm, Down x2 (Edit file name, Copy, Delete, Export), Confirm -> the formats.
     press(f, MenuKey::Confirm);
     CHECK(p->phase() == SavePage::Phase::Operation && p->ops().back() == SavePage::OpExport);
     for (size_t i = 1; i < p->ops().size(); ++i) press(f, MenuKey::Down);

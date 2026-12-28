@@ -33,8 +33,7 @@
 // under a name (the same name replaces one) and follow it in the list. The last one is kept in
 // [quickrace_custom], saved ones in [quickrace_race<n>], with the same keys.
 //
-// Pointer input is the online lobby's: "<" ">" buttons step a value at one tap, a row chooses on a
-// second tap (a mouse's hover focuses it first), the footer's actions are buttons, the list drags.
+// Pointer input is the online lobby's: "<" ">" buttons step a value, a row acts on the first tap, the list drags.
 // The pages are tapped directly, so they show no on-screen pad.
 //
 // Scripted runs (tests, screenshots):
@@ -618,7 +617,6 @@ private:
         return {};
     }
 
-    // "L0B0003" -> "B-3", "LIA0007" -> "IA-7", "L0R0001" -> "R-1".
     static std::string arcade_code(const std::string& cls, int level) {
         static const char kLevel[] = "ENHP";
         std::string code = std::string("A") + kLevel[std::clamp(level, 0, 3)];
@@ -1221,7 +1219,6 @@ private:
         return it->second;
     }
 
-    // A course's length in metres from the arcade course lists (0 = unknown).
     void open_custom(App& app) {
         picker_sound(app, "ok");
         const int c = rows_[size_t(row_)].custom;

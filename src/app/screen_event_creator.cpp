@@ -17,9 +17,7 @@
 //
 // Export .zip writes the event as a mod of its own (<id>/mod.ini, events/, pictures/): the Mods
 // screen's Install from .zip takes it on another player's game.
-//
-// Pointer input is Quick race's (the online lobby's): "<" ">" step a value, a row chooses on a
-// second tap (hover focuses it first), the footer's actions are buttons.
+
 
 #include "app/disc_text.h"
 #include "app/app.h"

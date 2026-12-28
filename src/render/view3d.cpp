@@ -2678,7 +2678,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     };
     FragmentUniforms pushed_fu{};
     FastFragmentUniforms pushed_ffu{};
-    int fu_kind = 0; // 0 = none, 1 = fast48, 2 = fast64, 3 = full
+    int fu_kind = 0; // 0 = none, 1 = fast, 2 = fast with uv_region, 3 = full
     auto push_fragment = [&](const FragmentUniforms& u) {
         if (fu_kind == 3 && std::memcmp(&u, &pushed_fu, sizeof(u)) == 0) return;
         flush();
@@ -3036,7 +3036,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             textured = t.texture != nullptr;
             base_only = t.no_mips;
         }
-        // Hot fast_plain / fast_uvr path: 1 sampler + 48/64-byte UBO, skipping the 528-byte FragmentUniforms fill.
+        // Hot fast_plain / fast_uvr path: 1 sampler + FastFragmentUniforms, skipping the FragmentUniforms fill.
         if (key.fast_plain) {
             bind_sampler0(sb);
             const bool unlit_p = (p.flags & scene::kUnlit) != 0;

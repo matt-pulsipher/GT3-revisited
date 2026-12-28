@@ -829,7 +829,6 @@ TEST(mod_event_disc_start_wear) {
     // The others keep their base race's: the Beginner championship's, standing and without wear.
     if (const data::Event* h1 = test_disc() ? db.event("Xmy_events_hatch_0501") : nullptr) // (the NTSC-U disc's Beginner race)
         CHECK(h1->bytes[0x1F3] == 2 && h1->bytes[0x1BD] == 0);
-    // The race information shows it as GT3 does its own: wear on, the start rolling.
     game::GtMode gt(w.data);
     std::optional<game::EventRules> r = gt.rules("Xmy_events_roulette_0501");
     CHECK(r && r->cars == 8);

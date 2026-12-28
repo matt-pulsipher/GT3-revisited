@@ -390,7 +390,6 @@ TEST(concept_disc_data) {
             CHECK(cars > 50 && missing_cars == 0 && no_event == 0 && arcade_courses > 20 && missing_files == 0);
             CHECK(!gd.prizes.empty() && prizes_unresolved == 0 && by_place > 0);
         }
-        // Every course of the game config has a file in a folder the disc has.
         int course_files = 0;
         for (const data::Course& c : db.courses()) course_files += !course_file_path(vfs, c.label).empty();
         std::printf("    course files: %d of %zu courses in the database\n", course_files, db.courses().size());
