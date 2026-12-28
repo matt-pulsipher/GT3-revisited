@@ -16,6 +16,12 @@ inline MenuLabels menu_labels(const auto& feature) {
     if (feature.hook == Hook::EngineCurve) return {"Engine Curve", "Show on Engine Curve"};
     // (One switch covers both camera permissions: cuts between shots and a view's lens and eye.)
     const bool cameras = feature.director || feature.camera;
+    if (feature.effects) {
+        if (cameras && feature.results) return {"Cameras, effects and results", "Allow cameras, effects and saving results"};
+        if (cameras) return {"Cameras and effects", "Allow camera changes and effects"};
+        if (feature.results) return {"Effects and results", "Allow effects and save results"};
+        return {"Race effects", "Allow particle effects"};
+    }
     if (cameras && feature.results) return {"Cameras and results", "Allow camera changes and save results"};
     if (cameras) return {"Race cameras", "Allow camera changes"};
     if (feature.results) return {"Race results", "Save race results"};
