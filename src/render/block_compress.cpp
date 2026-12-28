@@ -183,7 +183,6 @@ void encode_bc7_mode6_block(const u32 block[16], u8 out[16]) {
     float e0[4], e1[4];
     fit_endpoints<4>(px, e0, e1);
 
-
     u8 idx[16];
     float wf[16];
     project_indices<4, 15>(px, e0, e1, kW4, 1.0f / 64.0f, idx, wf);

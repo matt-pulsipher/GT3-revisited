@@ -114,7 +114,7 @@ void push_picture_uniforms(SDL_GPUCommandBuffer* cmd, const Mat4& mvp = Mat4::id
     SDL_PushGPUVertexUniformData(cmd, 1, &off, sizeof(off));
 }
 
-// A pass into the w x h corner of `tex` (its one colour target, no depth), its contents before not kept.
+// A pass into the w x h corner of `tex` (its one color target, no depth), its contents before not kept.
 SDL_GPURenderPass* begin_picture_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* tex, int w, int h, bool cycle) {
     SDL_GPUColorTargetInfo ct{};
     ct.texture = tex;
@@ -2220,7 +2220,7 @@ void View3D::encode_dof(SDL_GPUCommandBuffer* cmd, const DrawOptions& o, const M
     SDL_EndGPURenderPass(pass);
 }
 
-// The targets of a pass over `o` into `target`: the colour (resolved into `target` from o.msaa, if any) cleared to
+// The targets of a pass over `o` into `target`: the color (resolved into `target` from o.msaa, if any) cleared to
 // opt.clear, the depth to the far plane, both cycled (the previous frame's commands may still sample them).
 void View3D::offscreen_targets(const Offscreen& o, SDL_GPUTexture* target, const DrawOptions& opt, SDL_GPUColorTargetInfo& ct,
                                SDL_GPUDepthStencilTargetInfo& dt) const {
@@ -3013,7 +3013,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                 vl.env_pano[2] = 0.5f + opt.panorama[1];
             }
         };
-        // A valid material's colours into `u`'s (FragmentUniforms or VertexLighting), `with_sheen` for the sheen's program.
+        // A valid material's colors into `u`'s (FragmentUniforms or VertexLighting), `with_sheen` for the sheen's program.
         auto put_material = [&](auto& u, bool with_sheen) {
             const scene::Material& mt = p.material;
             for (int i = 0; i < 3; ++i) {
@@ -3121,7 +3121,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                        : (p.flags & scene::kEnvironmentMap) ? opt.env_strength
                                                             : 0.0f;
         fu.params[3] = reflection ? 3.0f : sheen ? 2.0f : 0.0f;
-        // Prize scenes (.prm, DrawItem::sphere_map): a textured_p kEnvironmentMap primitive
+        // Prize scenes (.prm, DrawItem::sphere_map): a textured kEnvironmentMap primitive
         // carries its own sphere map, sampled from the view-space normal.
         // Course environment passes (kinds 2 and 3): UVs and colour weight per vertex
         // (model.vert), then texture x vertex colour like any unlit packet.
@@ -3195,7 +3195,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         if (mt.valid) put_material(fu, sheen);
         fu.fog_color[3] = opt.fog && !background && !v.item->helper && !v.item->no_fog ? 1.0f : 0.0f;
         for (int i = 0; i < 3; ++i) fu.fog_color[i] = p.fog_own ? p.fog_rgb[i] : opt.fog_color[i];
-        // GT3's wheel spin blurs: the item's textured_p primitives only.
+        // GT3's wheel spin blurs: the item's textured primitives only.
         fu.wheel_blur[0] = textured_p ? float(v.item->wheel_blur) : 0.0f;
         fu.wheel_blur[1] = v.item->wheel_blur_lod;
         for (int i = 0; i < 4; ++i) fu.wheel_steps[i] = v.item->wheel_steps[size_t(i)];
@@ -3269,8 +3269,6 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     bool alpha_filled = false;
     auto& glass_drawn = glass_drawn_; // (draw_prim_one's halves 7 and 8)
     glass_drawn.clear();
-    // The alpha 1 (or 0 when `zero`, for transmission pictures) over the viewport, the colour untouched, with
-    // PipelineKey::stencil `stencil` (2: the full bit set; 4: only where the cover bit is set).
     // The quad over the viewport with the pipeline bound (alpha_quad, reset_depth).
     auto draw_quad = [&] {
         flush();
@@ -3290,6 +3288,8 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         SDL_DrawGPUIndexedPrimitives(pass, 6, 1, 0, 0, 0);
         ++stats_.draw_calls;
     };
+    // The alpha 1 (or 0 when `zero`, for transmission pictures) over the viewport, the colour untouched, with
+    // PipelineKey::stencil `stencil` (2: the full bit set; 4: only where the cover bit is set).
     auto alpha_quad = [&](u8 stencil, bool zero = false) {
         if (!ensure_quad()) return;
         PipelineKey key;
