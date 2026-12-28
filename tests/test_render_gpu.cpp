@@ -362,7 +362,7 @@ TEST(render_gpu_still_scene) {
     redrawn("mesh", [&] { meshes[0].transform[12] += 0.25f; });
     redrawn("mutable mesh", [&] { model.mutable_mesh(0)->transform.at(1, 3) += 0.25f; });
     redrawn("reflection", [&] { cube_items[0].tint = 0.2f; });
-    if (const auto& t = model.textures(); !t.empty() && t[0].texture) {
+    if (const auto& t = model.textures(); !t.empty() && t[0].has_texture()) {
         const std::vector<u32> red(size_t(t[0].width) * t[0].height, 0xFF0000FFu);
         redrawn("texels", [&] { CHECK(model.update_textures({{0, &red}})); });
     }
