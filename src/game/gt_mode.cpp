@@ -2094,8 +2094,7 @@ GtMode::ArcadeOutcome GtMode::arcade_single_race(const std::string& code, const 
 
 int GtMode::time_trial_index(const std::string& s) {
     auto digit = [](char c) { return c >= '0' && c <= '9'; };
-    if (((s.size() == 8 && s[0] == 'A' && s[1] == 'T') || (s.size() == 4 && s[0] == 't' && s[1] == 't')) && digit(s[2]) &&
-        digit(s[3])) {
+    if (((s.size() == 8 && s[0] == 'A' && s[1] == 'T') || (s.size() == 4 && s[0] == 't' && s[1] == 't')) && digit(s[2]) && digit(s[3])) {
         int n = (s[2] - '0') * 10 + (s[3] - '0') - 1;
         return n >= 0 && n < kTimeTrials ? n : -1;
     }
