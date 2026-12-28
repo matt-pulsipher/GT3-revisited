@@ -14,7 +14,7 @@ layout(location = 1) out vec4 o_reveal;
 layout(set = 2, binding = 0) uniform sampler2D u_depth; // half-res linear depth (proj_info.z 1) or reversed-Z
 
 layout(set = 3, binding = 0) uniform SprayFragUBO {
-    vec4 inv_res;   // xy = 1 / (w, h), z = near_plane (m), w = 0
+    vec4 inv_res;   // xy = 1 / (w, h), zw = 0
     vec4 proj_info; // x = proj[2][2], y = proj[3][2], z = 1: u_depth is linear, w = 0
 } u;
 

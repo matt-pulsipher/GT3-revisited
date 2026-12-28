@@ -52,8 +52,6 @@ void main() {
     vec3 view_dir = normalize(-v_view_pos);
     if (dot(n, view_dir) < 0.0) n = -n;
 
-    float lin_depth = max(-v_view_pos.z, 0.01);
-
     // The velocity per pixel, from the undivided previous clip position (no matrix in the fragment shader).
     vec2 vel = vec2(0.0);
     if (u.params.w > 0.5 && v_prev_clip.w > 0.05) {

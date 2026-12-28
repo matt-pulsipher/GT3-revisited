@@ -25,7 +25,7 @@ layout(set = 2, binding = 0) uniform FluidSimUBO {
     vec4 car_right_hx[MAX_CARS];  // xyz = right axis, w = half_width (m)
     vec4 car_up_hy[MAX_CARS];     // xyz = up axis, w = half_height (m)
     vec4 car_fwd_hz[MAX_CARS];    // xyz = forward axis, w = half_length (m)
-    vec4 car_meta[MAX_CARS];      // x = ground_y, y = surface (0 wet, 1 snow, 2 dirt, 3 smoke), z = load bias (-1..1), w = wake
+    vec4 car_meta[MAX_CARS];      // x = ground_y, y = surface (0 wet, 1 snow, 2 dirt, 3 smoke), z = load bias (-1..1), w unused
 
     // Up to 32 wheels
     vec4 w_pos_rad[MAX_WHEELS];    // xyz = contact pos, w = tire_radius
@@ -34,7 +34,7 @@ layout(set = 2, binding = 0) uniform FluidSimUBO {
     vec4 w_fwd_int[MAX_WHEELS];    // xyz = steered wheel fwd, w = eff_intensity
     vec4 w_right_load[MAX_WHEELS]; // xyz = wheel right, w = load_factor [0.3..1.8]
     vec4 w_col_kind[MAX_WHEELS];   // rgb = scatter albedo, w = surface kind (as car_meta.y) + 16 * the car's slot
-    vec4 w_extra[MAX_WHEELS];      // x = side_sign (-1/+1), y = is_rear (0/1), z = road_light, w = slip_angle
+    vec4 w_extra[MAX_WHEELS];      // x = side_sign (-1/+1), y = is_rear (0/1), z unused, w = slip_angle
 } u;
 
 ivec3 wrap_coord(ivec3 g) {

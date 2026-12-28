@@ -24,7 +24,6 @@ struct RtInstance {
     vec4 tint_lamp; // rgb = tint, a = brake lamp factor
 };
 
-const uint kRtTriTintable    = 1u << 1;
 const uint kRtTriGlass       = 1u << 2;
 const uint kRtTriBrakeLamp   = 1u << 3;
 const uint kRtTriCarPaint    = 1u << 5;
@@ -38,12 +37,11 @@ const int  kMaxRtLights      = 16;
 layout(set = 0, binding = 0) uniform sampler2D u_dn;    // view normal (signed if half-res, 0..1 if full-res)
 layout(set = 0, binding = 1) uniform sampler2D u_depth; // linear R32F (half-res) or reversed-Z D32F (full-res)
 layout(set = 0, binding = 2) uniform sampler2D u_vm;    // full-res velocity/roughness/mat_class
-layout(set = 0, binding = 3) uniform sampler2D u_alb;   // full-res albedo/metallic mask
 
-layout(set = 0, binding = 4, std430) readonly buffer TlasNodesBuf { RtNode     tlas_nodes[]; };
-layout(set = 0, binding = 5, std430) readonly buffer TlasInstsBuf { RtInstance tlas_insts[]; };
-layout(set = 0, binding = 6, std430) readonly buffer BlasNodesBuf { RtNode     blas_nodes[]; };
-layout(set = 0, binding = 7, std430) readonly buffer BlasTrisBuf  { RtTri      blas_tris[];  };
+layout(set = 0, binding = 3, std430) readonly buffer TlasNodesBuf { RtNode     tlas_nodes[]; };
+layout(set = 0, binding = 4, std430) readonly buffer TlasInstsBuf { RtInstance tlas_insts[]; };
+layout(set = 0, binding = 5, std430) readonly buffer BlasNodesBuf { RtNode     blas_nodes[]; };
+layout(set = 0, binding = 6, std430) readonly buffer BlasTrisBuf  { RtTri      blas_tris[];  };
 
 layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D o_refl;
 

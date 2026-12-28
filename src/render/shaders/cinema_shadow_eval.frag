@@ -18,7 +18,7 @@ layout(set = 3, binding = 0) uniform ShadowEvalUBO {
     vec4 csm_texel;     // x: texel0_m, y: texel1_m, z: inv_res0, w: inv_res1
     vec4 csm_inv_z;     // x: inv_z0, y: inv_z1, z: sun_softness, w: car_shade_count
     vec4 proj_info;     // x: tan_half_fov_x, y: tan_half_fov_y, zw: the lens's offset (proj[2].xy: 0 but in a VR eye)
-    vec4 sun_dir_world; // xyz: dir toward sun, w: wet_road
+    vec4 sun_dir_world; // xyz: dir toward sun, w: unused
     vec4 car_shade[6];  // xyz: a car's position (world), w: its shade from the course (0 deep shade, 1 open sun)
 } u;
 

@@ -43,7 +43,7 @@ layout(set = 2, binding = 0) uniform FluidSimUBO {
     vec4 w_fwd_int[MAX_WHEELS];    // xyz = steered wheel fwd, w = eff_intensity
     vec4 w_right_load[MAX_WHEELS]; // xyz = wheel right, w = load_factor [0.3..1.8]
     vec4 w_col_kind[MAX_WHEELS];   // rgb = albedo, w = surface kind (0 wet, 1 snow, 2 dirt, 3 smoke) + 16 * car slot
-    vec4 w_extra[MAX_WHEELS];      // x = side_sign (-1/+1), y = is_rear (0/1), z = road_light, w = slip_angle
+    vec4 w_extra[MAX_WHEELS];      // x = side_sign (-1/+1), y = is_rear (0/1), z unused, w = slip_angle
 } u;
 
 uint pcg(inout uint s) {
@@ -129,7 +129,6 @@ void main() {
     float r4 = rand01(rng);
 
     GpuParticle p;
-    p.phys.z = base_p.y; // ground_y
 
     if (surf_kind < 0.5) {
         // Wet road: a standing-water depth that varies along the course (puddle_depth) makes some splashes larger.
