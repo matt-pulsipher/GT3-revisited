@@ -69,6 +69,7 @@ struct StartRace {
     // Not GT3's: a grid slot at or past the course's grid table is made along the course's main line (made_grid_slot) instead
     // of read from what follows the table. Our own bigger fields only (RaceSetup::made_grid); GT3's races read the table.
     MadeGrid made_grid = MadeGrid::Off;
+    std::span<const int> ballast_kg; // transient, by entry, before the mass and load calculation
     const collide::exact::Course* walls = nullptr; // the course's walls, which the made places keep clear of
     // Ours (RaceSetup::section): every grid place made along the main line behind `section_start` (metres along the lap).
     bool section = false;
@@ -92,9 +93,6 @@ struct StartEntry {
     std::optional<DriverOverrides> driver;
 };
 
-// The per-car part of 0x1F3628 for entry i of the race: the whole record. `later`: the later builds' own words of the
-// record as the start leaves them (Car::later, not in the record image; zero on GT3's discs).
-Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* later = nullptr);
 // Ours: the point (x, y) of the course's main racing line at race distance `dist` (wrapped into the lap); false without the
 // line. (A point-to-point section's start and finish on the mini-map.)
 bool racing_line_point(const StartRace& race, F dist, F& x, F& y);
@@ -108,7 +106,7 @@ ElectricDrive electric_drive(const data::CarDatabase* db, const Equipment& eq);
 using RaceOrder = std::array<s32, kMaxCars>;
 void rank_reset(std::span<Car> cars, RaceOrder& order);
 void rank(std::span<Car> cars, RaceOrder& order);
-// The race start (0x1F3628) for all of the race's entries: each car's record (start_car), then the ranking the initialisation ends
+// The race start (0x1F3628) for all of the race's entries: each car's record, then the ranking the initialisation ends
 // with (virtual 22: virtuals 2 and 3; nothing else it does changes a car's record).
 struct StartResult {
     std::vector<Record> records;

@@ -132,7 +132,9 @@ TEST(car_get_roulette_lights_and_carousel) {
         r.step();
         // The light: 1 under the car the roulette is on, the others fading 0.05 a frame.
         for (int i = 0; i < 4; ++i) {
-            if (r.current[size_t(i)]) CHECK(r.spot[size_t(i)].host() == 1.0f && i == r.shown());
+            const bool lit = i == r.shown();
+            CHECK(r.current[size_t(i)] == lit);
+            if (lit) CHECK(r.spot[size_t(i)].host() == 1.0f);
             else CHECK(r.spot[size_t(i)].host() < 1.0f);
         }
         if (!r.slowing) {

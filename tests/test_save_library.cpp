@@ -156,6 +156,9 @@ TEST(save_library_operations) {
     // A second "FIRST": the name and the file are made unique.
     CHECK(lib.unique_name("FIRST") == "FIRST 2" && lib.unique_name("NEW") == "NEW");
     CHECK(lib.unique_name("SIXTEEN CHARS 16") == "SIXTEEN CHARS 16");
+    // The same names from the list already read, without the folder.
+    CHECK(SaveLibrary::unique_name(l, "FIRST") == "FIRST 2" && SaveLibrary::unique_name(l, "junk") == "junk 2");
+    CHECK(SaveLibrary::unique_name(l, "FIRST", 16, a) == "FIRST" && SaveLibrary::unique_name({}, "FIRST") == "FIRST");
     CHECK(lib.path_for("FIRST") == lib.dir() + "FIRST 2.sav" && lib.path_for("FIRST", a) == a);
     CHECK(SaveLibrary::file_stem(" .. ") == "save" && SaveLibrary::file_stem("Ok name.") == "Ok name");
     // Current save tracking.

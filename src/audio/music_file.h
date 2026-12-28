@@ -47,7 +47,11 @@ struct MusicTags {
 //   WAV   the LIST "INFO" chunk's INAM / IART, else an "id3 " chunk's ID3v2 tag
 //   Ogg   the Vorbis comment header's TITLE / ARTIST
 MusicTags parse_music_tags(MusicFileType type, ByteSpan head, ByteSpan tail = {});
-// The same from the file (reads its start, and for WAV walks its chunks).
-MusicTags read_music_tags(const std::string& path, MusicFileType type);
+// The same from the file (reads its start, and for WAV walks its chunks). `complete`: whether all
+// that was asked of the file could be read (a drive may fail for a moment).
+MusicTags read_music_tags(const std::string& path, MusicFileType type, bool* complete = nullptr);
+// Goes up when music_file_decodes or the tags give something else for some file: what a music
+// folder's scan remembers of the files (race/custom_music.h) is then read anew.
+inline constexpr int kMusicReaderVersion = 1;
 
 } // namespace gt3r

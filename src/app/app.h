@@ -1,12 +1,14 @@
 #pragma once
 
 #include "app/benchmark.h"
+#include "overlay/overlay.h"
 #include "app/screen_touch_overlay.h"
 #include "app/shader_wait.h"
 #include "app/ui.h"
 #include "audio/audio_engine.h"
 #include "base/config.h"
 #include "disc/disc.h"
+#include "formats/picture_writer.h"
 #include "game/save_folder.h"
 #include "input/input_manager.h"
 #include "platform/aspect.h"
@@ -96,6 +98,8 @@ public:
     // [video] settings changed while this screen is on top, without a restart (the device test switches them between
     // its samples): the screen takes again the ones it reads live.
     virtual void video_settings_changed(App&) {}
+    // An update waits for the next picture (a load that shows one first): it is drawn at once, also in a minimized window.
+    virtual bool waits_for_picture() const { return false; }
 };
 
 class App {
@@ -274,6 +278,7 @@ public:
     bool device_test_ray_tracing() const { return device_testing() && device_test_rt_; }
 
     Disc* disc() { return disc_.get(); }
+    overlay::Host overlays;
     Vfs* vfs() { return vfs_.get(); }
     InputManager& input() { return *input_; }
     // A race calls this on each frame the players drive (not paused, not a replay): with mouse
@@ -315,6 +320,7 @@ public:
     // The save folder (game/save_folder.h): [saves] folder, by default the user data folder;
     // with a trailing separator. GT Mode's saves/ and the replays/ are there.
     std::string save_folder() const;
+    PictureWriter& pictures() { return pictures_; }
     bool save_folder_chosen() const; // [saves] folder is set (not the user data folder)
     // Moves to another save folder ("": the user data folder): the saves and replays are copied
     // in where it has none (game::copy_save_folder), then it is used and kept in the config, and
@@ -346,8 +352,8 @@ public:
     // or turns a mod on or off and keeps that in the config; the game's next start (title menu,
     // GT Mode, arcade) has the mods as they are now.
     void rescan_mods();
-    // The active mods' shader passes to the 3D renderer (render/mod_shaders.h), after the mods change.
-    void apply_mod_shaders();
+    // Refresh shader passes and Lua overlays when the disc or its mods change.
+    void apply_mod_effects();
     void set_mod_enabled(const std::string& id, bool enabled);
     // Set by the async file dialog callback; consumed on the main thread.
     void set_dialog_result(std::string path);
@@ -372,7 +378,8 @@ public:
 
 private:
     void apply_screen_changes();
-    void save_screenshot(const std::string& path);
+    // `background`: written by pictures_ while the game goes on; else the file is there on return.
+    void save_screenshot(const std::string& path, bool background = false);
     // The device test (app/device_test.cpp).
     std::string device_test_file_;       // the test's copy: its result file
     int device_test_w_ = 0, device_test_h_ = 0; // the test's copy: the game's window size in pixels
@@ -475,8 +482,10 @@ private:
     std::string last_error_;
     std::string failed_disc_path_;
 
+    PictureWriter pictures_; // F12's screenshots and photo mode's photos
     bool screenshot_requested_ = false;
     std::string auto_shot_path_; // --shot: capture after a few frames, then exit
+    std::vector<int> shot_frames_;      // GT3R_SHOT_FRAMES
     // Windowless (platform/windowless.h): the window hidden and never presented, the player's
     // input dropped (on_event_filter), frames paced by --pace.
     bool windowless_ = false;
@@ -511,6 +520,11 @@ private:
     double frame_cap_ = 0; // set_frame_cap
     std::optional<platform::Aspect> aspect_override_; // set_aspect_override
     void apply_frame_limit();
+    // The window minimized or hidden: ten pictures a second, everything else at its rate (render::unseen_rates).
+    bool scripted_ = false;          // a scripted run or --browse, with a window or without
+    bool window_back_ = true;        // no event has put the window away since the last that showed it
+    bool unseen_ = false;
+    void follow_window();
     // Android phones and tablets. The player's refresh request stays in effect until a slower step needs another.
     bool thermal_allowed_ = false;
     render::RaceDiagnostics race_diagnostics_;

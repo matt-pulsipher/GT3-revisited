@@ -6,6 +6,7 @@
 #include <optional>
 
 namespace gt3r {
+namespace overlay { class Host; }
 
 // The index holds inexpensive sort/search fields and a stable source index.
 // Models, parts, race rules and engine curves are only read for the open sheet.
@@ -39,7 +40,7 @@ struct VehicleSheet {
         width_ = 0;
     }
     void note(std::string text) { row(std::move(text), {}, Kind::Note); }
-    void draw_facts(Ui& ui, UiRect view, MenuScroll& scroll, bool specs) const;
+    void draw_facts(Ui& ui, UiRect view, MenuScroll& scroll, bool specs, overlay::Host* overlays = nullptr) const;
 
 private:
     struct Line { Kind kind; std::string label, value; };
@@ -80,7 +81,7 @@ public:
     std::vector<Action> actions;
     std::string error, status;
     bool busy = false;
-    void draw(Ui& ui, const VehicleSheet& details);
+    void draw(Ui& ui, const VehicleSheet& details, overlay::Host* overlays = nullptr);
 
 private:
     enum Hit { Back = 1, Search, Clear, Order, Layout, Export, Prev, Next, Entry, Section, Inspect, Ride, Paint };
@@ -92,7 +93,7 @@ private:
     void open_search(SDL_Window* window);
     void close_search();
     void draw_row(Ui& ui, UiRect r, int i);
-    void draw_sheet(Ui& ui, UiRect r, const VehicleSheet& details);
+    void draw_sheet(Ui& ui, UiRect r, const VehicleSheet& details, overlay::Host* overlays);
     void draw_list(Ui& ui, UiRect r);
     void draw_header(Ui& ui);
     void show_sort();

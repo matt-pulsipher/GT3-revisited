@@ -52,11 +52,10 @@ u32 state_sample(DiffContext& ctx, int i) {
 } // namespace
 
 DIFF_TEST(rng_step, "generator step 0x26C118 vs GameRandom::next") {
-    u32 p = 0;
     for (int i = 0; i < ctx.iterations * 20; ++i) {
         u32 s = state_sample(ctx, i);
         ctx.ee.reset();
-        p = ctx.ee.alloc(16);
+        const u32 p = ctx.ee.alloc(16);
         ctx.ee.w32(p, s);
         u32 out = u32(ctx.ee.call(kStep, {Arg::ptr(p)}).v0.lo);
         u32 x = s, ours = GameRandom::next(x);

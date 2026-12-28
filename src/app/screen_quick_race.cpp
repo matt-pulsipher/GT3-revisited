@@ -33,8 +33,7 @@
 // under a name (the same name replaces one) and follow it in the list. The last one is kept in
 // [quickrace_custom], saved ones in [quickrace_race<n>], with the same keys.
 //
-// Pointer input is the online lobby's: "<" ">" buttons step a value at one tap, a row chooses on a
-// second tap (a mouse's hover focuses it first), the footer's actions are buttons, the list drags.
+// Pointer input is the online lobby's: "<" ">" buttons step a value, a row acts on the first tap, the list drags.
 // The pages are tapped directly, so they show no on-screen pad.
 //
 // Scripted runs (tests, screenshots):
@@ -494,7 +493,6 @@ private:
                     std::string name = series.empty() ? course_name(db_.event(code)->course) : series;
                     if (s->races.size() > 1)
                         name += (s->championship() ? " - Round " : " - Race ") + std::to_string(i + 1);
-                    if (series.empty() && s->races.size() == 1) name = course_name(db_.event(code)->course);
                     add(c, {code, code, name, Kind::Race, {}, {}});
                 }
             }
@@ -607,7 +605,6 @@ private:
         return {};
     }
 
-    // "L0B0003" -> "B-3", "LIA0007" -> "IA-7", "L0R0001" -> "R-1".
     static std::string arcade_code(const std::string& cls, int level) {
         static const char kLevel[] = "ENHP";
         std::string code = std::string("A") + kLevel[std::clamp(level, 0, 3)];
@@ -966,7 +963,6 @@ private:
                 int n = disc_cars_; // (the class pages' arcade cars follow them: the same cars again)
                 if (car_ >= n) car_ = std::max(find_car(cars_[size_t(car_)].label), 0);
                 car_ = std::clamp(car_ + h, 0, n - 1);
-                if (std::abs(h) == 1) car_ = (car_ + n) % n;
                 paint_ = 0;
             } else {
                 own_car_ = true;
@@ -1202,7 +1198,6 @@ private:
         return it->second;
     }
 
-    // A course's length in metres from the arcade course lists (0 = unknown).
     void open_custom(App& app) {
         picker_sound(app, "ok");
         const int c = rows_[size_t(row_)].custom;

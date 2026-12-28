@@ -38,7 +38,7 @@ enum class Msg : u8 {
     Reject = 3,   // H->C  str reason
     Roster = 4,   // H->*  u8 n, {u8 id, str name, str car, u8 paint, u8 flags (1 ready, 2 loaded, 4 relayed to host), u16 ping ms,
                   //       u8 n, {str endpoint}}
-    Settings = 5, // H->*  str course, u8 laps, u8 mods, u16 ghost ms, u8 stock only, u16 max PS,
+    Settings = 5, // H->*  str course, u8 laps, u8 mods (bit 0 cars, bits 1-2 HUD policy), u16 ghost ms, u8 stock only, u16 max PS,
                   //       u8 class, u8 category, u8 drive, u8 aspiration, u16 tires, u8 tire wear,
                   //       u8 stock settings, u8 CPU cars ahead of the players,
                   //       u8 n, {u8 paint, u8 skill, 16 bytes driver overrides}, u8 favorites only,
@@ -55,8 +55,9 @@ enum class Msg : u8 {
     Lobby = 15,   // H->*  back to the lobby after a race
     Retire = 16,  // *     u8 id (left the race; reliable; relayed)
     CarInfo = 17, // C->H  bytes (game::OnlineCar); H->* u8 id, bytes (a CPU car's too)
-    PkgRequest = 18, // *  str sha256, u8 owner: send me that package (docs/dev/ONLINE.md "Mod cars")
-    PkgChunk = 19,   // *  str sha256, u32 total, u32 offset, bytes
+    PkgRequest = 18, // *  str sha256, u8 owner, u32 request number: send me that package (docs/dev/ONLINE.md "Mod cars");
+                     //    with the number, over the bulk channel (net/bulk.h; older games send none)
+    PkgChunk = 19,   // *  str sha256, u32 total, u32 offset, bytes (to older games)
     PkgError = 20,   // *  str sha256, str reason
     Contact = 21,    // *  u8 target, u8 from, u32 tick, f32 point x, z, f32 impulse x, z (reliable; relayed; a CPU
                      //    car's hits go to and come from the host)

@@ -167,6 +167,78 @@ TEST(replay_library_files) {
     std::filesystem::remove_all(data);
 }
 
+// A list reads a replay's header alone (Replay::parse_header): the fields parse gives, and the same files refused with the
+// same error, wherever the damage is: also in the race record's frames and in the inputs, which the list does not keep.
+TEST(replay_header_same_as_parse) {
+    namespace ex = sim::exact;
+    ex::RaceRecord x;
+    x.entries.resize(3);
+    for (u32 t = 0; t < 400; ++t) {
+        ex::PadFrame p[2];
+        p[0].flags = 0x1F, p[0].kind = 2, p[0].steer = s16(int(t % 97) * 80 - 3000), p[0].throttle = u16(t < 300 ? 4096 : 0);
+        p[0].shift = s8(t % 50 == 0 ? 1 : 0), p[0].brake = u16(t >= 300 ? t : 0), p[0].third = u16(t > 340 ? 4096 : 0);
+        if (t >= 100) p[1].flags = 0x1F | ex::kPadClutch, p[1].kind = 3, p[1].back = u16(t % 3 ? 4096 : 0), p[1].clutch = u8(t / 9);
+        if (t == 250) x.add_change({0, ex::RaceChange::PedalStyle, 0, 1});
+        x.add_frame(p);
+    }
+    x.sparks.resize(3);
+    Replay r;
+    r.course = "trialmt", r.car = "r34_gtr_v_99", r.car2 = "supra_rz_97", r.event = "Gsunday_e_0001";
+    r.opponents = {"vitz_rs15_00"}, r.opponent_paints = {3}, r.comment = "Fast lap", r.kind = ReplayKind::TwoPlayer;
+    r.laps = 2, r.total_time = 6.5, r.best_lap = 3.25, r.best_lap_begin = 10, r.best_lap_end = 200, r.power_ps = 330, r.saved = 1760000000;
+    r.battle = ReplayBattle{};
+    r.inputs.resize(400), r.inputs2.resize(400);
+    r.exact = std::make_shared<const ex::RaceRecord>(std::move(x));
+    const Bytes file = r.serialize();
+
+    u32 ticks = 0;
+    const Replay h = Replay::parse_header(file, ticks), q = Replay::parse(file);
+    CHECK(ticks == 400 && q.ticks() == 400 && q.exact && q.exact->pads.size() == 3);
+    CHECK(!h.exact && h.inputs.empty() && h.inputs2.empty() && h.driver_kind.empty() && h.reverse.empty() && h.reverse2.empty());
+    Replay whole = h; // (the header and the parts left out: the file again)
+    whole.inputs = q.inputs, whole.inputs2 = q.inputs2, whole.driver_kind = q.driver_kind;
+    whole.reverse = q.reverse, whole.reverse2 = q.reverse2, whole.exact = q.exact;
+    CHECK(whole.serialize() == file);
+    // The record's check keeps no frames.
+    for (const auto& pads : ex::RaceRecord::parse(q.exact->serialize(), false).pads) CHECK(pads.empty());
+
+    auto error = [](const Bytes& b, bool header) -> std::string {
+        try {
+            u32 n = 0;
+            if (header) Replay::parse_header(b, n);
+            else n = Replay::parse(b).ticks();
+            return "read, ticks " + std::to_string(n);
+        } catch (const ReplayTooOld& e) {
+            return std::string("too old: ") + e.what();
+        } catch (const std::exception& e) {
+            return e.what();
+        }
+    };
+    int differ = 0, refused = 0, tried = 0;
+    auto same = [&](const Bytes& b) {
+        const std::string a = error(b, true);
+        differ += a != error(b, false), refused += a.rfind("read", 0) != 0, ++tried;
+    };
+    for (size_t cut = 0; cut < file.size(); cut += 7) same(Bytes(file.begin(), file.begin() + std::ptrdiff_t(cut)));
+    CHECK(refused == tried); // (every cut, the last input's included)
+    same(Bytes(file.begin(), file.end() - 1));
+    CHECK(refused == tried);
+    u32 rng = 1;
+    auto next = [&] { return rng = rng * 1664525 + 1013904223, rng >> 8; };
+    for (int k = 0; k < 4000; ++k) {
+        Bytes b = file;
+        for (u32 m = 1 + next() % 2; m; --m) b[next() % (m == 1 ? b.size() : size_t(3000))] = u8(next());
+        if (k % 5 == 0) b.erase(b.begin() + std::ptrdiff_t(next() % b.size()));
+        same(b);
+    }
+    for (u32 n : {0u, 399u, 401u, 0x20000000u, 0x7FFFFFFFu, 0xFFFFFFFFu}) { // the tick count
+        Bytes b = file;
+        std::memcpy(b.data() + 12, &n, 4);
+        same(b);
+    }
+    CHECK(differ == 0 && refused > 1000 && refused < tried);
+}
+
 // The demonstrations in the original's order and names (the DEMONSTRATION page).
 TEST(theater_demonstration_names) {
     std::vector<std::string> c = game::demonstration_codes();

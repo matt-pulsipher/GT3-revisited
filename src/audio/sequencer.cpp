@@ -119,7 +119,6 @@ void Sequencer::start_locked(int index) {
     volume_ = u16((u32(master_) * seq_volume_) >> 14);
     tempo_ = std::max<u32>(1, s.tempo);
     acc_ = clock_step(update_rate_);
-    elapsed_ = 0;
     ticks_ = updates_ = 0;
     loops_ = 0;
     loop_track_ = -1;

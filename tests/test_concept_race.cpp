@@ -7,6 +7,7 @@
 #include "concept_discs.h"
 #include "disc/core_image.h"
 #include "disc/disc.h"
+#include "disc/region.h"
 #include "game/data/car_database.h"
 #include "race/backend.h"
 #include "race/exact_field.h"
@@ -315,13 +316,18 @@ TEST(concept_disc_own_core_race_and_replay) {
 TEST(concept_disc_pod_race) {
     const std::vector<std::string> discs = test::concept_discs();
     if (discs.empty()) SKIP("needs GT3R_DISC_CONCEPT");
+    const int failed_before = test::failures();
+    bool ran = false;
     for (const std::string& path : discs) {
         std::unique_ptr<Disc> disc = Disc::open(path);
         std::optional<Bytes> core = disc->volume().read_program();
         CHECK(core.has_value());
         if (!core) continue;
         auto data = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-        if (!sim::concept_program(data->program()) || !data->known()) continue;
+        const bool recognized = sim::concept_program(data->program()) && data->known();
+        if (concept_release(disc->info().serial)) CHECK(recognized); // (a Concept release this build knows)
+        if (!recognized) continue;
+        ran = true;
         Vfs vfs(&disc->volume());
         data::CarDatabase db;
         CHECK(db.load(vfs));
@@ -370,4 +376,5 @@ TEST(concept_disc_pod_race) {
                     disc->info().serial.c_str(), double(z.base.host()), double(z.spacing.host()), stopped, r.size() - 1, stops);
         CHECK(stopped == r.size() - 1 && z.stops[0] == 0 && prompts == 0 && field->take_pod_notes().empty());
     }
+    if (!ran && test::failures() == failed_before) SKIP("needs a Concept disc in GT3R_DISC_CONCEPT");
 }

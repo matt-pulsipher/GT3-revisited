@@ -301,7 +301,6 @@ class Analysis:
         # leading code at text start
         starts.add(self.text_start)
         ss = sorted(s for s in starts if self.in_text(s))
-        # Skip leading nops of a "function" that is only padding
         self.functions = {}
         for n, s in enumerate(ss):
             e = ss[n + 1] if n + 1 < len(ss) else self.text_end

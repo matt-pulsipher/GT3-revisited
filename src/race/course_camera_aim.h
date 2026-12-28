@@ -56,8 +56,8 @@ struct AimFilter {
 // The zoom's spring (0x206B30 reset, 0x206B40 step): towards `want`, zooming in at most 10 a
 // second (scaled by `progress`, the aim's move between cars), out at most 30.
 struct ZoomSpring {
-    float x = 1, want = 1, v = 0;
-    void reset(float z) { x = want = z, v = 0; }
+    float x = 1, v = 0;
+    void reset(float z) { x = z, v = 0; }
     float step(float want, float progress);
 };
 
