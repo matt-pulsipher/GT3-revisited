@@ -47,8 +47,8 @@ struct RaceRecord {
     // car's electric drive (Car::ev), which the car's record image does not hold. 7: up to kMaxCars cars and the made grid
     // (RaceSetup::made_grid). 8: the made grid of today's races (MadeGrid::On). 9: frames with the clutch pedal (ours,
     // PadFrame::clutch), in the pads and in the recorders' recordings. 10: the point-to-point section (ours,
-    // RaceSetup::section). Records are always written as the newest.
-    static constexpr u32 kVersion = 10;
+    // RaceSetup::section). 11: RaceSetup::field_traffic. Records are always written as the newest.
+    static constexpr u32 kVersion = 11;
 
     // ---- the program and the course ----
     u64 program = 0;        // ProgramData::fingerprint of the program the race ran on
@@ -73,6 +73,7 @@ struct RaceRecord {
     u32 info = 0, conductor = 0, course_addr = 0;
     u32 road_addr = 0; // (version 2)
     MadeGrid made_grid = MadeGrid::Off; // (version 7; version 8: MadeGrid::On) RaceSetup::made_grid
+    bool field_traffic = false;         // (version 11) RaceSetup::field_traffic
     bool section = false;               // (version 10) RaceSetup::section
     float section_start = 0, section_finish = 0;
     std::vector<StartEntry> entries;
