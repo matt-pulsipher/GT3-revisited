@@ -684,6 +684,138 @@ TEST(music_song_list_remembered) {
     CHECK(rough && rough->songs.size() == 1 && rough->songs[0].path == "/m/x.wav");
 }
 
+// Only new and changed files are opened, at the next start and back in the app, and the songs are
+// always those of a scan that opens every file. The player's Rescan opens them all.
+TEST(music_scan_opens_changed_files) {
+    namespace fs = std::filesystem;
+    const fs::path d = test::temp_dir("music_scan_changed");
+    const auto tagged = [](const char* title) { return wav(10, 1, 8000, {{"INAM", title}, {"IART", "Band"}}); };
+    write(d / "a.wav", tagged("One"));
+    write(d / "Album" / "b.wav", tagged("Two"));
+    write(d / "Album" / "c.wav", wav(10, 1, 8000));
+    write(d / "broken.mp3", bytes_of("not an mp3 at all"));
+    const s64 start = host_file_state(utf8(d / "a.wav"))->modified;
+    s64 now = start; // the scans' clock
+    const auto later = [&] { now += 3600'000'000'000; };
+    const std::string list_file = utf8(test::temp_path("scan_changed.txt"));
+    const auto same_as_full = [&](const MusicLibrary& lib) {
+        MusicLibrary::ScanInfo info;
+        const std::vector<race::CustomSong> full = MusicLibrary::scan(utf8(d), info);
+        CHECK(lib.broken() == info.broken && info.opened == full.size() + info.broken);
+        return std::equal(full.begin(), full.end(), lib.songs().begin(), lib.songs().end(),
+                          [](const race::CustomSong& a, const race::CustomSong& b) {
+                              return a.id == b.id && a.path == b.path && a.rel == b.rel && a.title == b.title && a.artist == b.artist;
+                          });
+    };
+    const auto open = [&](MusicLibrary& lib) {
+        lib.set_song_list_file(list_file);
+        lib.set_clock([&now] { return now; });
+        lib.set_folder(utf8(d));
+        lib.poll(); // (the remembered songs)
+        CHECK(settle(lib) && same_as_full(lib));
+        return lib.opened();
+    };
+    const auto again = [&](MusicLibrary& lib) {
+        lib.look_again();
+        CHECK(settle(lib) && same_as_full(lib));
+        return lib.opened();
+    };
+    {
+        MusicLibrary lib;
+        CHECK(open(lib) == 4);
+        CHECK(again(lib) == 4); // written just now: a later change might not show
+        later();
+        CHECK(again(lib) == 4);
+        CHECK(again(lib) == 1); // the broken one: tried every time
+    }
+    MusicLibrary lib;
+    CHECK(open(lib) == 1); // the next start
+    // Another title of the same length: the same size. (The waits: a file system's clock may tick every 16 ms.)
+    SDL_Delay(20);
+    write(d / "a.wav", tagged("Uno"));
+    CHECK(again(lib) == 2 && song_at(lib, "a.wav")->title == "Uno");
+    CHECK(again(lib) == 1);
+    // The same with its old date put back, as tag editors can. (Windows: only where the drive keeps the last change.)
+    const fs::file_time_type date = fs::last_write_time(d / "a.wav");
+    const std::optional<HostFileState> before = host_file_state(utf8(d / "a.wav"));
+    SDL_Delay(20);
+    write(d / "a.wav", tagged("Due"));
+    fs::last_write_time(d / "a.wav", date);
+    const std::optional<HostFileState> after = host_file_state(utf8(d / "a.wav"));
+    CHECK(before && after && before->size == after->size && before->number == after->number);
+    if (before && after && before->changed != after->changed) CHECK(again(lib) == 2 && song_at(lib, "a.wav")->title == "Due");
+    // One more song, one gone, one moved, one put in another's place.
+    write(d / "Album" / "d.wav", tagged("Four"));
+    fs::remove(d / "Album" / "c.wav");
+    fs::rename(d / "Album" / "b.wav", d / "b.wav");
+    write(d / "new.wav", tagged("Tre"));
+    fs::rename(d / "new.wav", d / "a.wav");
+    again(lib);
+    CHECK(lib.songs().size() == 3 && song_at(lib, "a.wav")->title == "Tre" && song_at(lib, "b.wav")->title == "Two");
+    CHECK(again(lib) == 1);
+    // Asked for by the player: every file, also when the app comes back meanwhile.
+    lib.rescan();
+    CHECK(settle(lib) && lib.opened() == 4 && same_as_full(lib));
+    lib.rescan();
+    lib.look_again();
+    CHECK(settle(lib) && lib.opened() == 4);
+    CHECK(again(lib) == 1);
+    // A list by a version that doesn't know the files' lines: read once, then remembered.
+    const std::optional<Bytes> saved = read_host_file(list_file);
+    CHECK(saved.has_value());
+    std::string old;
+    for (size_t at = 0; saved && at < saved->size();) {
+        const auto line_end = std::find(saved->begin() + std::ptrdiff_t(at), saved->end(), u8('\n'));
+        const std::string line(saved->begin() + std::ptrdiff_t(at), line_end);
+        at += line.size() + 1;
+        if (!line.starts_with("file\t")) old += line + '\n';
+    }
+    CHECK(write_host_file(list_file, bytes_of(old)));
+    MusicLibrary upgraded;
+    CHECK(open(upgraded) == 4 && read_host_file(list_file) == saved);
+    CHECK(again(upgraded) == 1);
+}
+
+// The files' lines of the song list: kept in full, used only for the song before them and only
+// undamaged.
+TEST(music_song_list_files) {
+    race::CustomSong a;
+    a.id = 0x0123456789ABCDEFull, a.path = "/m/a\tb.wav", a.rel = "a\tb.wav", a.title = "T\n", a.artist = "Band";
+    a.file = HostFileState{~0ull, -5, INT64_MAX, 1ull << 63};
+    race::CustomSong b = a, c = a;
+    b.id = 2, b.path = "/m/b.wav", b.file.reset();
+    c.id = 3, c.path = "/m/c.wav", c.file = HostFileState{1, 2, 0, 0};
+    const auto parse = [](std::string_view text) { return MusicLibrary::parse_song_list(text)->songs; };
+    const std::string text = MusicLibrary::song_list_text("/m/", {a, b, c}, "", {});
+    std::vector<race::CustomSong> back = parse(text);
+    CHECK(back.size() == 3 && back[0].file == a.file && !back[1].file && back[2].file == c.file);
+    // Any one byte of the songs and their files changed, or cut short there: never another
+    // file's state with a title it doesn't belong to.
+    const size_t from = text.find("0123456789abcdef");
+    CHECK(from != std::string::npos);
+    const auto holds = [&](const std::string& t) {
+        for (const race::CustomSong& s : parse(t)) {
+            if (!s.file) continue;
+            const race::CustomSong& o = s.id == a.id ? a : c;
+            if (s.id != o.id || s.path != o.path || s.title != o.title || s.artist != o.artist || s.file != o.file) return false;
+        }
+        return true;
+    };
+    for (size_t i = from; i < text.size(); ++i) {
+        for (const char ch : {'0', '9', 'x', '\t', '\n', '\\', char(text[i] ^ 1)}) {
+            std::string t = text;
+            t[i] = ch;
+            CHECK(holds(t));
+        }
+        CHECK(holds(text.substr(0, i)));
+        CHECK(holds(text.substr(0, i) + text.substr(i + 1)));
+    }
+    // A song's line gone: its file's isn't the song's before it.
+    const size_t line_c = text.find("0000000000000003");
+    back = parse(text.substr(0, line_c) + text.substr(text.find('\n', line_c) + 1));
+    CHECK(back.size() == 2 && back[0].file == a.file && !back[1].file);
+}
+
 // Loudness: the disc's race songs measured (their mean), then the folder's; a song plays at the
 // disc's loudness over its own, from -20 to +12 dB, capped by its peak; songs not measured play
 // at 1; both are remembered, the disc's with its key only.
@@ -942,6 +1074,16 @@ TEST(music_scan_links_and_permissions) {
     std::vector<race::CustomSong> songs = MusicLibrary::scan(utf8(d), info);
     CHECK(songs.size() == 2);
     if (songs.size() == 2) CHECK(songs[0].rel == "Linked folder/linked.wav" && songs[1].rel == "own.wav");
+    // Links to a file walked before them and to one walked after them: each file once, where it is first reached.
+    write(d / "A" / "before.wav", wav(13, 1, 8000));
+    fs::create_directories(d / "B");
+    fs::create_symlink(d / "A" / "before.wav", d / "B" / "one.wav", ec);
+    fs::create_symlink(d / "own.wav", d / "B" / "two.wav", ec);
+    songs = MusicLibrary::scan(utf8(d), info);
+    CHECK(songs.size() == 3 && info.broken == 0);
+    if (songs.size() == 3)
+        CHECK(songs[0].rel == "A/before.wav" && songs[1].rel == "B/two.wav" && songs[2].rel == "Linked folder/linked.wav");
+    fs::remove_all(d / "A"), fs::remove_all(d / "B");
     write(d / "Locked" / "secret.wav", wav(12, 1, 8000));
     fs::permissions(d / "Locked", fs::perms::none, ec);
     std::error_code probe;

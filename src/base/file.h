@@ -52,6 +52,18 @@ std::optional<s64> host_file_mtime(const std::string& path);
 bool host_path_exists(const std::string& path);
 bool host_is_directory(const std::string& path);
 
+// What the system keeps about a file (or the file a link leads to), read without opening it for its
+// contents: when any of it differs, the contents may differ too.
+struct HostFileState {
+    u64 size = 0;
+    s64 modified = 0; // nanoseconds since 1970, as fine as the file system keeps them
+    s64 changed = 0;  // the last change of contents, name, dates or access; 0 where there is none
+    u64 number = 0;   // the file's own number on its drive; 0 where there is none
+    bool operator==(const HostFileState&) const = default;
+};
+// nullopt when missing or not a file, and for the files of a folder picked on Android.
+std::optional<HostFileState> host_file_state(const std::string& path);
+
 // Folders and files of the save folder (game/save_folder.h). These and the functions above
 // also take the paths of a folder picked on Android (platform/document_tree.h); failures set
 // SDL_GetError().

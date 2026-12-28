@@ -7,10 +7,12 @@
 #include "base/log.h"
 
 #include <SDL3/SDL_thread.h>
+#include <SDL3/SDL_time.h>
 #include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -137,7 +139,7 @@ void MusicLibrary::cancel() {
     save_measured();
     std::lock_guard lock(mutex_);
     result_.reset();
-    scanning_ = again_ = false;
+    scanning_ = again_ = open_all_ = false;
 }
 
 bool same_folder(const std::string& a, const std::string& b) {
@@ -162,7 +164,12 @@ bool MusicLibrary::set_folder(std::string folder) {
     return true;
 }
 
-void MusicLibrary::rescan() { start_scan(); }
+void MusicLibrary::rescan() {
+    open_all_ = true;
+    start_scan();
+}
+
+void MusicLibrary::look_again() { start_scan(); }
 
 void MusicLibrary::start_scan() {
     // A scan under way is told to stop and the new one starts when it has (poll): the game's
@@ -179,10 +186,12 @@ void MusicLibrary::start_scan() {
     }
     stop_ = false;
     scanning_ = true;
-    const std::string folder = folder_;
-    thread_ = std::thread([this, folder] {
+    std::vector<CustomSong> known;
+    if (!open_all_) known = songs_;
+    const std::optional<s64> now = clock_ ? std::optional<s64>(clock_()) : std::nullopt;
+    thread_ = std::thread([this, folder = folder_, known = std::move(known), now] {
         ScanInfo info;
-        std::vector<CustomSong> songs = scan(folder, info, &stop_);
+        std::vector<CustomSong> songs = scan(folder, info, &stop_, RacePlaylist::kMaxCustomSongs, known, now);
         std::lock_guard lock(mutex_);
         result_ = std::move(songs);
         result_info_ = info;
@@ -208,6 +217,7 @@ bool MusicLibrary::poll() {
         start_scan();
         return changed;
     }
+    open_all_ = false;
     return take(std::move(songs), info, false) || changed;
 }
 
@@ -225,6 +235,8 @@ bool MusicLibrary::take(std::vector<CustomSong> songs, const ScanInfo& info, boo
                          !std::equal(songs.begin(), songs.end(), songs_.begin(), [](const CustomSong& a, const CustomSong& b) {
                              return a.id == b.id && a.title == b.title && a.artist == b.artist && a.path == b.path;
                          });
+    const bool files_changed = changed || !std::equal(songs.begin(), songs.end(), songs_.begin(),
+                                                      [](const CustomSong& a, const CustomSong& b) { return a.file == b.file; });
     songs_ = std::move(songs);
     {
         std::lock_guard lock(measured_mutex_);
@@ -262,7 +274,7 @@ bool MusicLibrary::take(std::vector<CustomSong> songs, const ScanInfo& info, boo
                      info_.unplayable, info_.broken);
     }
     // A scan of a folder that could be read: remembered for the next start.
-    if (!remembered && info_.found && (changed || list_dirty_ || !remembered_ || remembered_->folder != folder_))
+    if (!remembered && info_.found && (files_changed || list_dirty_ || !remembered_ || remembered_->folder != folder_))
         save_song_list();
     return changed;
 }
@@ -290,11 +302,15 @@ void MusicLibrary::save_playlist() const {
 // are tab-separated, with \\, \t, \n and \r escaped. A song's loudness is "-" until measured
 // and "x" when it has none. Until the disc's level is known, a line has the loudness of each of
 // its songs measured so far (in full, so their mean comes out the same), "-" for the others.
+// After a song, its file as the scan read it (HostFileState, decimal); the check is a hash of this
+// and the song's line, so a damaged pair only means the file is opened again. A line of another
+// reader version (audio/music_file.h) isn't used; versions of the game without these lines pass over them.
 //   GT3R music songs 1
 //   folder <TAB> <folder>
 //   disc <TAB> <key> <TAB> <lufs or ->
 //   disc songs <TAB> <lufs or -> <TAB> ...
 //   <id, hex> <TAB> <lufs> <TAB> <peak> <TAB> <path> <TAB> <rel> <TAB> <title> <TAB> <artist>
+//   file <TAB> <reader version> <TAB> <size> <TAB> <modified> <TAB> <changed> <TAB> <number> <TAB> <check, hex>
 namespace {
 
 constexpr std::string_view kSongListHeader = "GT3R music songs 1";
@@ -343,6 +359,27 @@ std::optional<float> number(std::string_view s) {
     return v;
 }
 
+template <class T>
+std::optional<T> whole_number(std::string_view s) {
+    T v{};
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec != std::errc() || end != s.data() + s.size()) return std::nullopt;
+    return v;
+}
+
+// A "file" line's check: 64-bit FNV-1a over what the line and the song's hold.
+u64 file_check(const CustomSong& s) {
+    u64 h = 0xCBF29CE484222325ull;
+    const auto add = [&h](std::string_view text) {
+        for (char c : text) h = (h ^ u8(c)) * 0x100000001B3ull;
+        h *= 0x100000001B3ull; // (a zero byte: where the text ends)
+    };
+    add(s.path), add(s.title), add(s.artist);
+    for (u64 v : {s.id, s.file->size, u64(s.file->modified), u64(s.file->changed), s.file->number})
+        for (int i = 0; i < 64; i += 8) h = (h ^ u8(v >> i)) * 0x100000001B3ull;
+    return h;
+}
+
 } // namespace
 
 std::string MusicLibrary::song_list_text(const std::string& folder, const std::vector<CustomSong>& songs,
@@ -380,13 +417,20 @@ std::string MusicLibrary::song_list_text(const std::string& folder, const std::v
         out += '\t';
         put_field(out, s.artist);
         out += '\n';
+        if (!s.file) continue;
+        char line[160];
+        std::snprintf(line, sizeof(line), "file\t%d\t%llu\t%lld\t%lld\t%llu\t%016llx\n", kMusicReaderVersion,
+                      static_cast<unsigned long long>(s.file->size), static_cast<long long>(s.file->modified),
+                      static_cast<long long>(s.file->changed), static_cast<unsigned long long>(s.file->number),
+                      static_cast<unsigned long long>(file_check(s)));
+        out += line;
     }
     return out;
 }
 
 std::optional<MusicLibrary::SongList> MusicLibrary::parse_song_list(std::string_view text) {
     SongList list;
-    bool header = false;
+    bool header = false, after_song = false; // the line before was a song's
     for (size_t at = 0; at < text.size();) {
         size_t end = text.find('\n', at);
         if (end == std::string_view::npos) end = text.size();
@@ -399,6 +443,7 @@ std::optional<MusicLibrary::SongList> MusicLibrary::parse_song_list(std::string_
             continue;
         }
         const std::vector<std::string_view> f = split_tabs(line);
+        const bool its_file = std::exchange(after_song, false);
         if (f.size() == 2 && f[0] == "folder") {
             list.folder = field_text(f[1]);
         } else if (f.size() == 3 && f[0] == "disc") {
@@ -422,7 +467,17 @@ std::optional<MusicLibrary::SongList> MusicLibrary::parse_song_list(std::string_
             s.rel = field_text(f[4]);
             s.title = field_text(f[5]);
             s.artist = field_text(f[6]);
-            if (!s.path.empty()) list.songs.push_back(std::move(s));
+            if (!s.path.empty()) list.songs.push_back(std::move(s)), after_song = true;
+        } else if (its_file && f.size() == 7 && f[0] == "file" && whole_number<int>(f[1]) == kMusicReaderVersion) {
+            const auto size = whole_number<u64>(f[2]), number = whole_number<u64>(f[5]);
+            const auto modified = whole_number<s64>(f[3]), changed = whole_number<s64>(f[4]);
+            const std::string check(f[6]);
+            if (!size || !modified || !changed || !number) continue;
+            CustomSong& s = list.songs.back();
+            s.file = HostFileState{*size, *modified, *changed, *number};
+            char want[17];
+            std::snprintf(want, sizeof(want), "%016llx", static_cast<unsigned long long>(file_check(s)));
+            if (check != want) s.file.reset();
         }
     }
     if (!header) return std::nullopt;
@@ -641,6 +696,27 @@ struct Walk {
     size_t limit;
     std::unordered_set<std::string> seen_folders, seen_files; // canonical paths
     std::unordered_set<u64> ids;
+    // Each folder is walked once, so only a link to a file reaches one twice: until the first such
+    // link the files' canonical paths (slow to ask for) aren't needed, and wait here.
+    bool file_links = false;
+    std::vector<fs::path> unresolved = {};
+
+    // Whether the file at `p` wasn't reached before; false too when it can't be resolved.
+    bool first_time(const fs::path& p, bool link, bool there) {
+        std::error_code ec;
+        if (link && !file_links) {
+            file_links = true;
+            for (const fs::path& u : unresolved)
+                if (const fs::path real = fs::canonical(u, ec); !ec) seen_files.insert(utf8(real));
+            unresolved.clear();
+        }
+        if (!file_links && there) {
+            unresolved.push_back(p);
+            return true;
+        }
+        const fs::path real = fs::canonical(p, ec);
+        return !ec && seen_files.insert(utf8(real)).second;
+    }
 
     bool stopped() const { return (stop && *stop) || info.capped; }
 
@@ -677,15 +753,15 @@ struct Walk {
                 if (unplayable_music_file(name)) ++info.unplayable;
                 continue;
             }
-            const u64 size = e.file_size(fe);
-            const fs::path real = fs::canonical(p, fe);
-            if (fe || !seen_files.insert(utf8(real)).second) continue; // the same file again (a second link to it)
+            CustomSong s;
+            s.path = utf8(p);
+            s.file = host_file_state(s.path);
+            const u64 size = s.file ? s.file->size : e.file_size(fe);
+            if (!first_time(p, entry.first, s.file.has_value())) continue; // the same file again (a second link to it)
             if (out.size() >= limit) { // one song more than the limit
                 info.capped = true;
                 return;
             }
-            CustomSong s;
-            s.path = utf8(p);
             const std::u8string rel = p.lexically_relative(root).generic_u8string();
             s.rel = std::string(rel.begin(), rel.end());
             s.id = custom_song_id(utf8(p.parent_path().filename()) + "/" + name, size);
@@ -701,7 +777,7 @@ struct Walk {
 } // namespace
 
 std::vector<CustomSong> MusicLibrary::scan(const std::string& folder, ScanInfo& info, const std::atomic<bool>* stop,
-                                           size_t limit) {
+                                           size_t limit, const std::vector<CustomSong>& known, std::optional<s64> now) {
     std::vector<CustomSong> out;
     info = ScanInfo{};
     if (folder.empty()) return out;
@@ -711,18 +787,32 @@ std::vector<CustomSong> MusicLibrary::scan(const std::string& folder, ScanInfo& 
     fs::directory_iterator probe(root, ec); // a folder that is there but can't be listed counts as missing
     if (ec) return out;
     info.found = true;
+    if (SDL_Time t = 0; !now && SDL_GetCurrentTime(&t)) now = t;
     Walk walk{root, stop, out, info, limit, {}, {}, {}};
     walk.folder(root, 0);
     if (stop && *stop) return info = ScanInfo{}, std::vector<CustomSong>{};
     std::sort(out.begin(), out.end(), [](const CustomSong& a, const CustomSong& b) { return less_folded(a.rel, b.rel); });
+    std::unordered_map<std::string_view, const CustomSong*> before;
+    for (const CustomSong& s : known)
+        if (s.file) before.emplace(s.path, &s);
     for (CustomSong& s : out) {
         if (stop && *stop) return info = ScanInfo{}, std::vector<CustomSong>{};
+        if (auto it = before.find(s.path); it != before.end() && it->second->file == s.file) {
+            s.title = it->second->title;
+            s.artist = it->second->artist;
+            continue;
+        }
+        ++info.opened;
         if (!music_file_decodes(s.path)) { // damaged, or another format under the name
             ++info.broken;
             s.id = 0;
             continue;
         }
-        MusicTags t = read_music_tags(s.path, music_file_type(s.path));
+        bool complete = false;
+        MusicTags t = read_music_tags(s.path, music_file_type(s.path), &complete);
+        // (no date at all, 1970, can't tell a change either)
+        if (s.file && (!complete || !now || s.file->modified <= 0 || std::max(s.file->modified, s.file->changed) > *now - kSettled))
+            s.file.reset();
         s.title = std::move(t.title);
         s.artist = std::move(t.artist);
         if (s.title.empty()) s.title = utf8(fs_path(s.path).stem());

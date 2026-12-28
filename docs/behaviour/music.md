@@ -303,7 +303,11 @@ Options music list's tabs (menus §10.1, `[options] music_source`):
   at most, names starting with `.` skipped, unreadable folders passed over,
   a file reached through two links once, files that don't open counted and
   left out, the first 10,000 songs in that order kept. A new scan asked for
-  while one runs stops it and starts after it.
+  while one runs stops it and starts after it. A file is opened when it is
+  new, or its size, dates or file number differ from those kept with its title
+  and artist in `music_songs.txt`; when it changed less than 3 s before the
+  scan that read it; when it didn't open or read in full; and always on request
+  (**Rescan music folder**).
 - **Both**: each next song comes from one of the two playlists. With Shuffle
   (`[options] music_mix`) the player's playlist is chosen with the chance
   of its songs still to come in its pass among all songs still to come;
