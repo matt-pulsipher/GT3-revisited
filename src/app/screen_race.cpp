@@ -195,11 +195,9 @@ void RaceScreen::update(App& app, double dt) {
     }
     // A video exporting: the replay steps a tick at a time, one update a tick, once that tick's renders are drawn (while
     // they are not, it waits), each tick's sound captured after it (screen_race_export.cpp, app/video_export.h).
-    bool exported = false;
     if (export_ && stage_ != Stage::Drive) finish_video_export(app, true); // (the replay left: as a stop)
     if (export_ && stage_ == Stage::Drive) {
         if (!update_export(app)) return;
-        exported = true;
         int ticks = 0;
         for (; ticks < 8 && export_ && stage_ == Stage::Drive && export_->run.want_step(); ++ticks) {
             export_->prev = camera_.pose(); // (the renders of the tick run from it to the tick's own placement)
@@ -209,8 +207,6 @@ void RaceScreen::update(App& app, double dt) {
             if (export_) export_->run.stepped(app.audio(), player_.done());
         }
         frame_dt_ = export_tick_dt() * ticks; // (the scenery's fades: the ticks stepped, once)
-    }
-    if (exported) {
     } else if (stage_ == Stage::Select) update_select(app);
     else if (stage_ == Stage::Drive) update_drive(app, dt);
     // Screenshots: the pause menu's Exit in a live run once it has driven exit_laps laps.
@@ -498,7 +494,6 @@ void RaceScreen::init(App& app) {
     wheel_force2_on_ = menu::flow::option_value(&app.config(), "force_feedback_2p") != "off";
     // Options (the original's options record): race / replay SE, ghost, wide mode (2P split).
     race_se_ = menu::flow::option_value(&app.config(), "race_se") != "off";
-    replay_se_ = menu::flow::option_value(&app.config(), "replay_se") != "off";
     // REPLAY OPTIONS (view mode, target, HUD items, sound; presentation §G).
     replay_settings_ = ReplaySettings::load(app.config());
     replay_se_ = replay_settings_.se;
@@ -593,8 +588,7 @@ namespace gt3r {
 using race_screen::MenuLaunch;
 using race_screen::RaceScreen;
 
-// Races requested by the interactive menus start the time trial directly; the
-// menus resume when the race screen is popped.
+// Races requested by the interactive menus; the menus resume when the race screen is popped.
 static const bool race_menu_hook = [] {
     menu::flow::set_game_request_handler([](const menu::flow::GameRequest& r, App& app) {
         if (r.kind != menu::flow::GameRequest::Kind::StartRace) return false;

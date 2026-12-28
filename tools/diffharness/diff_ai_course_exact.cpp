@@ -219,7 +219,6 @@ u32 synthetic_course(DiffContext& ctx, u32 course) {
     Ee& ee = ctx.ee;
     const u32 k = ee.alloc(0x10), table = ee.alloc(0x28);
     ee.w32(k, course), ee.w32(k + 4, table), ee.w32(k + 8, 0);
-    for (u32 o = 0; o < 0x28; o += 4) ee.w32(table + o, 0);
     const float lap = ee.rf(ee.r32(ee.r32(course) + 0x70) + 0x18);
     for (u32 line = 1; line < 8; ++line) {
         if (ctx.rng.chance(0.25)) continue;
@@ -231,7 +230,6 @@ u32 synthetic_course(DiffContext& ctx, u32 course) {
         if (ctx.rng.chance(0.5)) std::sort(d.begin(), d.end());
         for (u32 i = 0; i < n; ++i) {
             const u32 p = l + 4 + ae::kPointSize * i;
-            for (u32 o = 0; o < ae::kPointSize; o += 4) ee.w32(p + o, 0);
             ee.w8(p, u8(ctx.rng.range(0, 2)));
             ee.wf(p + 0x04, ctx.rng.uniform(-800, 800)), ee.wf(p + 0x08, ctx.rng.uniform(-800, 800)), ee.wf(p + 0x0C, ctx.rng.uniform(-20, 80));
             ee.wf(p + 0x14, d[i]);

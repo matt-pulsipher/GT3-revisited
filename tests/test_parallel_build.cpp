@@ -55,6 +55,26 @@ TEST(parallel_for_runs_together) {
     CHECK(together == 4);
 }
 
+// One that fails among others is tried once more, alone on the caller, after all the others are done; a success never is.
+TEST(parallel_for_retry_makes_failures_again_alone) {
+    const std::thread::id caller = std::this_thread::get_id();
+    for (unsigned threads : {1u, 4u}) {
+        std::vector<std::atomic<int>> calls(100);
+        std::atomic<int> first{0};
+        const size_t again = parallel_for_retry(calls.size(), threads, [&](size_t k, bool last) {
+            ++calls[k];
+            if (last) {
+                CHECK(k % 3 == 0 && first == 100 && std::this_thread::get_id() == caller);
+                return k % 2 == 0; // (another failure is the end of it)
+            }
+            ++first;
+            return k % 3 != 0;
+        });
+        CHECK(again == 34);
+        for (size_t k = 0; k < calls.size(); ++k) CHECK(calls[k] == (k % 3 == 0 ? 2 : 1));
+    }
+}
+
 TEST(deferred_uploads_run_in_order_once) {
     render::DeferredUploads uploads;
     std::vector<int> ran;

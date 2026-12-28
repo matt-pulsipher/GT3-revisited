@@ -54,8 +54,6 @@ Matrix rotation(float ax, float ay, float az, float radians) {
             0, 0, 0, 1};
 }
 
-// Operand bytes after each opcode for the fixed-size ops. -1 = variable or
-// control flow handled explicitly, -2 = unknown.
 // A GS vertex colour in our 0..255 terms, 0x80 = 1.0: alpha is a blend weight, RGB a factor (a
 // texture's MODULATE, or the VU's lighting / reflection maths). `rgb_as_is`: the RGB bytes as
 // they are: a pre-lit packet's colour that the VU passes straight to an untextured primitive,
@@ -904,22 +902,36 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
     std::vector<bool> replaced(t.textures.size(), false); // by the pack or the livery
     // Texture pack pictures, keyed by the textures as decoded so far. A replaced texture no
     // longer follows its CLUT animations.
-    if (const auto pack = use_pack ? texture_pack::current_pack() : nullptr)
-        for (size_t i = size_t(first); i < out.size(); ++i) {
-            scene::Texture& st = out[i];
-            const size_t index = i - size_t(first);
+    if (const auto pack = use_pack ? texture_pack::current_pack() : nullptr) {
+        struct Found {
+            size_t index;
+            u64 key;
+            Tex0 tex0;
+            bool done = false;
+        };
+        std::vector<Found> found;
+        const GsMemory* memory = computed ? nullptr : &gs;
+        for (size_t index = 0; index < t.textures.size(); ++index) {
+            const scene::Texture& st = out[size_t(first) + index];
             Tex0 tex0 = t.textures[index].tex0;
             if (pv && pack->has_pcsx2())
                 for (const PaintVariant::Entry& entry : pv->clut)
                     if (entry.texture == index) tex0.cbp = entry.cbp, tex0.csa = entry.csa, tex0.cpsm = entry.cpsm;
-            const u32* pixels = st.rgba.vec().data();
-            const auto r = texture_pack::replacement_for_set(*pack, t, index, computed ? nullptr : &gs, pixels,
-                                                              texture_pack::key_of(st.width, st.height, pixels), &tex0);
-            if (!r) continue;
-            st.width = r->width, st.height = r->height, st.rgba = r->rgba, st.nearest = false, st.no_mips = false;
-            c.erase(u32(i - size_t(first)));
-            replaced[i - size_t(first)] = true;
+            const u64 key = texture_pack::key_of(st.width, st.height, st.rgba.data());
+            if (texture_pack::has_picture_for(*pack, t, index, memory, key, tex0)) found.push_back({index, key, tex0});
         }
+        texture_pack::for_each_picture(found.size(), [&](size_t k) {
+            Found& f = found[k];
+            scene::Texture& st = out[size_t(first) + f.index];
+            const auto r = texture_pack::replacement_for_set(*pack, t, f.index, memory, st.rgba.vec().data(), f.key, &f.tex0);
+            if (!r) return;
+            st.rgba = r->rgba; // (first: the copy can fail)
+            st.width = r->width, st.height = r->height, st.nearest = false, st.no_mips = false;
+            f.done = true;
+        });
+        for (const Found& f : found)
+            if (f.done) c.erase(u32(f.index)), replaced[f.index] = true;
+    }
     // The livery's pictures over the paint (and the pack's picture). A covered texture no longer animates.
     if (livery)
         for (size_t i = 0; i < livery_keys.size(); ++i)
@@ -2231,7 +2243,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
     if (opt.brake_variant) {
         if (!lit) lit.emplace().model.name = name; // (no node 0)
         std::swap(built, *lit);
-        branched = true;
         colour_cuts();
         *opt.brake_variant = std::move(model);
         std::swap(built, *lit);

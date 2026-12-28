@@ -6,6 +6,7 @@
 #include "app/online_race_ui.h"
 #include "app/screen_race_impl.h"
 
+#include "net/start_delay.h"
 #include "sim/exact/race.h"
 
 namespace gt3r::race_screen {
@@ -16,7 +17,6 @@ namespace gt3r::race_screen {
 
 namespace {
 
-constexpr u32 kGoDelayMs = 1500;          // host: Go -> countdown start
 constexpr double kClockEase = 0.05;       // racing: a start-time correction runs our race clock at most 5% fast or slow
 constexpr double kContactWindow = 0.2;    // s: our own contact this recent makes theirs a duplicate
 constexpr double kStartGhost = 3.0;       // s after the start signal
@@ -242,7 +242,10 @@ bool RaceScreen::online_update(App& app, double dt) {
     if (net_.wait == NetWait::Loading) {
         if (!net_.loaded_sent) ns.loaded(), net_.loaded_sent = true;
         if (ns.is_host() && ns.all_loaded()) {
-            ns.go(kGoDelayMs);
+            const u32 ahead = net::start_delay().ms(ns);
+            ns.go(ahead);
+            ns.poll(); // out at once
+            LOG_INFO("Online: everyone has loaded; the countdown starts in %u ms", ahead);
             while (std::optional<net::Event> e = ns.next_event()) online_event(app, *e);
         }
         if (net_.wait == NetWait::Loading) toast("Waiting for the other players...");

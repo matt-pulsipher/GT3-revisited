@@ -6,6 +6,7 @@
 #include "base/log.h"
 #include "net/join_link.h"
 #include "net/rendezvous.h"
+#include "net/start_delay.h"
 #include "net/socket.h"
 
 #include <SDL3/SDL_clipboard.h>
@@ -25,6 +26,15 @@ namespace {
 constexpr u16 kGhostMs[] = {0, 80, 100, 150, 200, 300};
 constexpr int kGhostSteps = int(sizeof(kGhostMs) / sizeof(kGhostMs[0]));
 std::string ghost_text(u16 ms) { return ms ? "Above " + std::to_string(ms) + " ms ping" : "Never"; }
+
+// The same rule and labels in every game's lobby. This never installs or
+// approves a script on another player's machine.
+struct OverlayChoice { const char* key; const char* label; const char* hint; };
+constexpr OverlayChoice kOverlays[] = {
+    {"off", "Off", "Race display mods are off for everyone."},
+    {"player", "Player only", "Mods can show your own gauges and lap times."},
+    {"full", "Full", "Mods can also show opponents on a radar or leaderboard."},
+};
 
 // Host: the players that can be removed (everyone but us), and their warnings.
 std::vector<const net::Player*> kickable(const net::Session& ns) {
@@ -110,6 +120,7 @@ bool OnlineLobby::open_host(u16 port, std::string* error) {
 void OnlineLobby::poll_session() {
     net::Session& ns = net::online();
     ns.poll();
+    net::start_delay().watch(ns);
     while (std::optional<net::Event> e = ns.next_event())
         if (!session_event(*e)) return;
 }
@@ -195,6 +206,7 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         back_from_race();
     }
     const int previous_page = page_;
+    opening_frame();
     poll_session();
     if (in_race_) return; // the race began
     const bool prompt_before = discord_.has_value(), download_before = modal_open();
@@ -374,6 +386,13 @@ void OnlineLobby::lobby_event(MenuInput& m, const SDL_Event& e) {
 
 // ---- The lobby's settings.
 
+net::HudPolicy host_hud_policy(const IniDocument& cfg) {
+    const auto policy = cfg.get("online", "hud_overlays");
+    for (size_t i = 0; i < std::size(kOverlays); ++i)
+        if (policy == kOverlays[i].key) return net::HudPolicy(i);
+    return net::HudPolicy::Off;
+}
+
 void OnlineLobby::load_lobby_config(const std::string& course) {
     IniDocument& cfg = config();
     auto num = [&](const char* key, const std::string& def, int lo, int hi) {
@@ -388,6 +407,7 @@ void OnlineLobby::load_lobby_config(const std::string& course) {
     course_sel_ = find_course(cfg.get("online", "course").value_or(course), 0);
     laps_ = num("laps", "2", 1, 99);
     ghost_ms_ = u16(num("ghost_ms", "150", 0, 1000));
+    hud_overlays_ = host_hud_policy(cfg);
 }
 
 void OnlineLobby::remember() {
@@ -399,6 +419,7 @@ void OnlineLobby::remember() {
     cfg.set("online", "course", course_label());
     cfg.set("online", "laps", std::to_string(laps_));
     cfg.set("online", "ghost_ms", std::to_string(ghost_ms_));
+    cfg.set("online", "hud_overlays", kOverlays[size_t(hud_overlays_)].key);
     remember_side(cfg);
     save_config();
 }
@@ -498,7 +519,7 @@ void OnlineLobby::edit_pointer(MenuInput& m) {
 // ---- A session asked for at launch.
 
 void OnlineLobby::open_launch_session() {
-    if (page_ != kPageStart || editing_ || discord_ || net::online().active() || !launch_session_requested()) return;
+    if (page_ != kPageStart || editing_ || discord_ || opening_ || net::online().active() || !launch_session_requested()) return;
     const LaunchSession s = std::exchange(launch_session(), {});
     // Too old for the relay: the update dialog, as the start page's rows (direct IP stays open).
     if (update_required() && !server_.empty()) {
@@ -531,7 +552,7 @@ void OnlineLobby::open_launch_session() {
 }
 
 void OnlineLobby::announce_session() {
-    if (!announce_) return;
+    if (!announce_ || opening_) return;
     const net::Session& ns = net::online();
     if (!ns.active() || !ns.is_host()) {
         announce_ = false; // (it did not open, or it closed before the code came)
@@ -643,6 +664,10 @@ void OnlineLobby::update_start(MenuInput& m) {
     const std::vector<LobbyRow> extra = extra_rows();
     const int rows = start_row_count(extra);
     const auto tap = input(m, primary_, &secondary_);
+    if (opening_) { // only Back: it gives up
+        if (tap.back || m.pressed(PadButton::Triangle)) leave();
+        return;
+    }
     if (tap.back) return leave_screen();
     if (tap.row >= 0 && tap.row < rows) {
         sel_ = tap.row;
@@ -703,30 +728,56 @@ void OnlineLobby::start_action(int row, bool circle) {
 }
 
 // Through the relay server: a session code, no port forward.
-void OnlineLobby::create() {
-    std::string err;
+void OnlineLobby::create() { open_session({kCreate, server_}); }
+void OnlineLobby::join_code() { open_session({kJoinCode, server_, code_}); }
+void OnlineLobby::join() { open_session({kJoinIp, join_address(address_)}); }
+
+// The server's or the host's name is looked up first, with the start page showing what it waits for (opening_frame goes on
+// from there). An address in numbers opens at once, and a code that cannot be one is refused at once.
+void OnlineLobby::open_session(Opening o) {
+    opening_.reset();
+    const u16 port = o.row == kJoinIp ? net::kDefaultPort : net::kDefaultRelayPort;
+    net::Address numbers;
+    if (net::parse_address(o.server, port, numbers) || (o.row == kJoinCode && !net::valid_code(net::normalize_code(o.code))))
+        return open_session_at(o, {});
+    start_row_ = o.row;
+    if (page_ != kPageStart) to_start(); // (a Join from Discord in another session, now closed)
+    status(opening_text(o), false);
+    o.lookup.emplace(o.server, port);
+    opening_ = std::move(o);
+}
+
+void OnlineLobby::opening_frame() {
+    if (!opening_) return;
+    const std::optional<net::Lookup::Result> found = opening_->lookup->take();
+    if (!found) return;
+    const Opening o = std::move(*std::exchange(opening_, std::nullopt));
+    open_session_at(o, found->address, found->error);
+}
+
+void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std::string err) {
     net::Session& ns = net::online();
-    if (!ns.host_via(server_, name_, roster_label(), roster_paint(), &err)) {
-        status("Cannot create a session: " + err, true);
+    const bool host = o.row == kCreate;
+    const auto open = [&] {
+        if (host) return ns.host_via(o.server, name_, roster_label(), roster_paint(), &err, at);
+        if (o.row == kJoinCode) return ns.join_code(o.server, o.code, name_, roster_label(), roster_paint(), &err, at);
+        return ns.join(o.server, name_, roster_label(), roster_paint(), &err, at);
+    };
+    if (!err.empty() || !open()) {
+        status((host ? "Cannot create a session: " : "Cannot join: ") + err, true);
         return;
     }
-    session_opened(true);
-    to_lobby(kCreate, true);
-    status_.clear();
+    session_opened(host);
+    to_lobby(o.row, host);
+    if (host) status_.clear();
+    else status(opening_text(o), false);
     remember();
 }
 
-void OnlineLobby::join_code() {
-    std::string err;
-    net::Session& ns = net::online();
-    if (!ns.join_code(server_, code_, name_, roster_label(), roster_paint(), &err)) {
-        status("Cannot join: " + err, true);
-        return;
-    }
-    session_opened(false);
-    to_lobby(kJoinCode, false);
-    status("Looking for session " + net::format_code(net::normalize_code(code_)) + "...", false);
-    remember();
+std::string OnlineLobby::opening_text(const Opening& o) const {
+    if (o.row == kCreate) return "Connecting...";
+    if (o.row == kJoinCode) return "Looking for session " + net::format_code(net::normalize_code(o.code)) + "...";
+    return "Connecting to " + address_ + "...";
 }
 
 void OnlineLobby::host() {
@@ -740,19 +791,6 @@ void OnlineLobby::host() {
     for (const auto& address : net::local_addresses())
         lan_addresses_.push_back(address + ":" + std::to_string(net::online().port()));
     status_.clear();
-    remember();
-}
-
-void OnlineLobby::join() {
-    std::string err;
-    net::Session& ns = net::online();
-    if (!ns.join(join_address(address_), name_, roster_label(), roster_paint(), &err)) {
-        status("Cannot join: " + err, true);
-        return;
-    }
-    session_opened(false);
-    to_lobby(kJoinIp, false);
-    status("Connecting to " + address_ + "...", false);
     remember();
 }
 
@@ -792,10 +830,7 @@ void OnlineLobby::join_through(const std::string& server, const std::string& cod
     }
     if (net::online().active()) net::online().close();
     // The friend's relay server for this session only: the player's own stays as it was.
-    const std::string own_server = server_, own_code = code_;
-    server_ = server.empty() ? own_server : server, code_ = code; // (a join link without a server: the player's own)
-    join_code();
-    server_ = own_server, code_ = own_code;
+    open_session({kJoinCode, server.empty() ? server_ : server, code}); // (a join link without a server: the player's own)
     remember();
 }
 
@@ -837,6 +872,7 @@ void OnlineLobby::render_discord_prompt(Ui& ui) {
 }
 
 void OnlineLobby::leave() {
+    opening_.reset(); // (a lookup still running ends by itself)
     net::online().close();
     to_start();
     status("Left the session", false);
@@ -864,7 +900,7 @@ void OnlineLobby::render_start(Ui& ui) {
     const UiRect body = menu_message(ui, menu_body(ui), status_, status_bad_, 2);
     const auto paint = [&](MenuTable& table, int i, UiRect rect, bool active, bool held) {
         std::string label, v;
-        bool enabled = true, arrows = false;
+        bool enabled = !opening_, arrows = false;
         switch (i) {
         case kCreate: label = "Create session"; v = server_.empty() ? "Set relay server" : "Share a code"; break;
         case kJoinCode: label = "Join with code"; v = net::format_code(net::normalize_code(code_)); break;
@@ -876,7 +912,7 @@ void OnlineLobby::render_start(Ui& ui) {
             const auto& row = extra[size_t(i - kServer - 1)];
             label = row.label;
             v = row.value;
-            enabled = row.enabled;
+            enabled = enabled && row.enabled;
             arrows = row.arrows;
             break;
         }
@@ -948,6 +984,8 @@ void OnlineLobby::render_start(Ui& ui) {
         hits_.add(no, kHitPromptNo);
         hits_.add(yes, kHitPromptYes);
         menu_footer(ui, "Enter  Confirm    Esc  Cancel");
+    } else if (opening_) {
+        menu_footer(ui, "{Triangle} Back");
     } else {
         std::string hint = "{Up/Down} Select    {Cross} Choose";
         if (sel_ == kJoinCode || sel_ == kJoinIp) hint += "    {Circle} Edit";
@@ -1017,6 +1055,7 @@ std::vector<OnlineLobby::Row> OnlineLobby::rows() const {
     r.push_back({Slot::Course});
     r.push_back({Slot::Laps});
     r.push_back({Slot::Ghost});
+    r.push_back({Slot::Overlays});
     for (int id : l.rules) r.push_back({Slot::Rules, id});
     for (int id : l.car) r.push_back({Slot::Car, id});
     r.push_back({Slot::Go});
@@ -1076,6 +1115,8 @@ void OnlineLobby::update_lobby(MenuInput& m) {
             if (choice_ == Choice::Address) return copy_address(i);
             if (choice_ == Choice::Laps) laps_ = std::clamp(i + 1, 1, 99);
             else if (choice_ == Choice::Ghost && i < kGhostSteps) ghost_ms_ = kGhostMs[i];
+            else if (choice_ == Choice::Overlays && size_t(i) < std::size(kOverlays) && can_change_overlays())
+                hud_overlays_ = net::HudPolicy(i);
             else return;
             settings_changed();
             remember();
@@ -1127,6 +1168,7 @@ void OnlineLobby::update_lobby(MenuInput& m) {
             switch (row.slot) {
             case Slot::Grid: case Slot::Rules: case Slot::Car: return lobby_row(row.id).enabled;
             case Slot::Course: case Slot::Laps: case Slot::Ghost: return ns.is_host();
+            case Slot::Overlays: return can_change_overlays();
             default: return true; // Start / Ready is always present.
             }
         };
@@ -1140,6 +1182,16 @@ void OnlineLobby::update_lobby(MenuInput& m) {
     if (m.pressed(PadButton::R1)) h = 10;
     const bool cross = m.pressed(PadButton::Cross);
     if (h || cross) lobby_action(sel_, h, cross);
+}
+
+// Once a guest is ready, keep the policy they agreed to. Some games
+// track readiness in their own lobby records instead of Player::ready.
+bool OnlineLobby::can_change_overlays() const {
+    const auto& ns = net::online();
+    if (!ns.is_host() || !ns.in_lobby() || ns.relay_wait().waiting) return false;
+    for (const auto& p : ns.players())
+        if (p.id != 0 && player_ready(p)) return false;
+    return true;
 }
 
 // Left / Right (`h`, or an arrow) and Cross (or a click) on a lobby row.
@@ -1192,6 +1244,21 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
         for (int j = 0; j < kGhostSteps; ++j)
             if (kGhostMs[j] == ghost_ms_) k = j;
         ghost_ms_ = kGhostMs[std::clamp(k + (h > 0 ? 1 : -1), 0, kGhostSteps - 1)];
+        settings_changed();
+        break;
+    }
+    case Slot::Overlays: {
+        if (!can_change_overlays()) return;
+        if (cross) {
+            choice_ = Choice::Overlays;
+            std::vector<std::string> options;
+            for (const auto& opt : kOverlays) options.emplace_back(opt.label);
+            choices_.open("Race display mods", std::move(options), int(hud_overlays_));
+            return;
+        }
+        if (!h) return;
+        const int next = std::clamp(int(hud_overlays_) + (h > 0 ? 1 : -1), 0, int(std::size(kOverlays)) - 1);
+        hud_overlays_ = net::HudPolicy(next);
         settings_changed();
         break;
     }
@@ -1559,6 +1626,13 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
             break;
         case Slot::Laps: r = lobby_row_of(0, "Laps", std::to_string(host ? laps_ : shown_laps()), host, host); break;
         case Slot::Ghost: r = lobby_row_of(0, bike ? "Ghost bikes" : "Ghost cars", ghost_text(shown_ghost_ms()), host, host); break;
+        case Slot::Overlays: {
+            const auto& opt = kOverlays[size_t(host ? hud_overlays_ : ns.settings().hud_overlays)];
+            const bool edit = can_change_overlays();
+            r = lobby_row_of(0, "Race display mods", opt.label, edit, edit,
+                             host && !edit ? "Locked while guests are ready." : opt.hint);
+            break;
+        }
         case Slot::Kick: {
             if (!host) continue;
             const auto targets = kickable(ns);

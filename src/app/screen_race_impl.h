@@ -267,6 +267,7 @@ public:
     void render(App& app, Ui& ui) override;
     bool landscape_ui() const override { return stage_ == Stage::Select && !from_menu_ && !online_ && !launch_failed_; }
     bool menu_input_any_device() const override { return landscape_ui(); }
+    bool waits_for_picture() const override { return (from_menu_ || online_) && (!init_ || begin_pending_); } // (update: the loading picture first)
     bool clickable(float x, float y) const override;
     void cancel_contact() override;
     bool presence(App& app, PresenceText& t) override; // screen_race_presence.cpp
@@ -519,10 +520,10 @@ private:
                         const render::Frustum& fr, const render::DrawOptions& o);
     // The cars a view draws (collect_items' `player` and `second`, the opponents but
     // `hidden_opponent`), for the glow passes: their lamps (GT3 visits the lamps of the cars the
-    // camera draws: not its own car on board) and their bodies, which hide glows behind them.
+    // camera draws: not its own car on board) and their bodies and wheels, which hide glows behind them.
     struct GlowCars {
         std::vector<CarLampGlows::Car> lamps;
-        std::vector<std::pair<const Occluder*, render::Mat4>> bodies; // world -> the body's frame
+        std::vector<race::CarOccluder> bodies;
     };
     GlowCars glow_cars(bool player, bool second, int hidden_opponent) const;
     bool has_glows() const { return lamps_.count() > 0 || car_lamps_.active(); }
@@ -530,9 +531,9 @@ private:
     bool needs_glow_cars() const { return has_glows() || sun_.params().enabled; }
     // The ray tests' histories (OcclusionHistory): the flat views' (player 1, player 2) and the VR eyes'.
     OcclusionHistory occlusion_[2], vr_occlusion_[2];
-    // The glows' ray test: the course's scenery and the bodies of `cars`.
+    // The glows' ray test: the course's scenery and the bodies and wheels of `cars`.
     bool glow_blocked(const GlowCars& cars, const render::Vec3& a, const render::Vec3& b) const;
-    // How much of the sun a view sees (SunParams::visibility): the course and the bodies of `cars`
+    // How much of the sun a view sees (SunParams::visibility): the course and the bodies and wheels of `cars`
     // hide it, smoothed over the view's `hist` (begun this frame).
     float sun_visibility(const render::Vec3& eye, float fovy, const GlowCars& cars, OcclusionHistory& hist) const;
     static sim::Vec3 to_sim(const render::Vec3& v) { return {v.x, v.y, v.z}; }
@@ -662,6 +663,7 @@ private:
     void update_photo(App& app, double dt);
     void render_photo(Ui& ui);
     void save_photo(App& app); // the finished picture as a PNG in the screenshots folder
+    void photo_saves_done();   // each frame: the toast of a photo whose file is there, or could not be written
     std::string photo_status() const; // its follow setting, shutter, aspect ("Roadside, 1/60 s, 16:9")
     static constexpr int kPhotoMenuRows = 6; // the camera menu: follow, shutter, aperture, aspect, orientation, grid (kPhotoMenuActions)
     std::vector<std::string> photo_menu_values() const; // its rows' values
@@ -868,7 +870,7 @@ private:
     bool scrub_possible() const; // a replay that can be scrubbed (keyframes are kept)
     bool scrub_allowed() const;  // ... and its controls work now
     void capture_replay_keyframe();
-    void restore_replay_keyframe(App& app, const ReplayKeyframe& k);
+    void restore_replay_keyframe(const ReplayKeyframe& k);
     std::shared_ptr<const ScrubState> scrub_state() const;
     void set_scrub_state(const ScrubState& s);
     u32 replay_frame() const;
@@ -887,6 +889,10 @@ private:
     // The race camera's frame: the followed car's track distance and lap counter (the replay
     // director's shot picker reads them), its aim and mounts, then the camera's update.
     void update_race_camera(const PadState& pad, double dt);
+    void mod_camera(const sim::VehicleState& s, const sim::VehicleSetup& setup, int focus);
+    bool mod_camera_cut_ = true;
+    CameraRig::Shot mod_camera_shot_;
+    int mod_camera_snaps_ = 0;
     void update_shot_filter();
     // The post-process pass (presentation §G6, §G16): the grade (the shot's levels / filter over
     // the course's Env0 values), the dissolve and the trail.
@@ -1057,11 +1063,9 @@ private:
     sim::EngineCondition start_condition_, run_condition_;
     bool live_condition_ = false;
     double car_dirt_ = 0;
-    int launch_tire_stage_ = -1;
     int car2_paint_ = -1, manual2_ = -1; // 2P: player 2's paint and gearbox (-1 = default)
     bool dirt_dims_ = true;               // false on the wet Route 5 (GT3 uses 0 there)
     std::string course_label_for_dirt_;   // course label (course table category)
-    bool course_dirt_ = false;            // a dirt course (course table +0x08 = 2): no course-out
     CoursePointLights point_lights_;
     // Point-light courses: each car's lamp index (by car_look slot), set from its front-left
     // wheel's road attribute A on a road hit and kept while the wheel finds no road.
@@ -1365,6 +1369,7 @@ private:
     sim::VehicleState photo_state_;
     std::optional<float> alpha_at_;   // frame_alpha's override while a photo render draws
     bool photo_save_ = false;         // Cross pressed: the photo is saved once it is finished
+    std::deque<PictureWriter::Ticket> photo_saves_; // photos being written
     race::PhotoHistory photo_history_; // the replay's or race's last ticks (a shutter longer than one)
     std::vector<sim::VehicleState> photo_cars_; // record_photo_history's, kept between ticks
     u32 photo_ticks_ = 0;             // ticks pushed into it
@@ -1382,12 +1387,14 @@ private:
     // Replay scrubbing (app/replay_scrubber.h: the transport, the scrub controls, the seek, the timeline; race/replay_scrub.h).
     ReplayScrubber scrubber_;
     race::KeyframeStore<ReplayKeyframe> keyframes_;
+    race::DroppedKeyframes<ReplayKeyframe> dropped_keyframes_;
     PointerInput scrub_pointer_;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-    static constexpr size_t kReplayKeyframeBytes = size_t(64) << 20; // the keyframes' memory at most (phones)
+    static constexpr size_t kReplayNearBytes = size_t(8) << 20; // the near states' memory at most, beside the keyframes' (phones)
 #else
-    static constexpr size_t kReplayKeyframeBytes = size_t(192) << 20; // the keyframes' memory at most
+    static constexpr size_t kReplayNearBytes = size_t(32) << 20; // the near states' memory at most, beside the keyframes'
 #endif
+    const race::KeyframeLimit keyframe_limit_ = race::KeyframeLimit::of(platform::is_mobile(), SDL_GetSystemRAM());
     bool seeking_ = false;     // tick() runs a seek's steps (no sounds)
     bool scrub_muted_ = false; // the car sounds were stopped for the scrubbing (paused, seeking, not 1x)
     std::optional<float> photo_focus_; // the focus set at the crosshair (m)
@@ -1600,12 +1607,21 @@ private:
         wet_.clut_animations().upload();
         billboards_.clut_animations().upload();
     }
-    // Photo mode: the course's animations as they stand at the paused moment, which each of its
-    // renders starts from (screen_race_photo.cpp: photo_animate) and leaves them as again.
+    // The course's animations as they stand: a replay keyframe's, and photo mode's at the paused moment, which each of
+    // its renders starts from (screen_race_photo.cpp: photo_animate) and leaves them as again.
     struct CourseAnimations {
         CourseScene::AnimationState course;
         std::vector<ClutPlayer> wet, billboards;
     };
+    CourseAnimations course_animations() const {
+        return {course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{}, wet_.clut_animations().state(),
+                billboards_.clut_animations().state()};
+    }
+    void set_course_animations(const CourseAnimations& a) {
+        if (course_scene_) course_scene_->set_animation_state(a.course);
+        wet_.clut_animations().set_state(a.wet);
+        billboards_.clut_animations().set_state(a.billboards);
+    }
     std::optional<CourseAnimations> photo_anims_;
     bool photo_haze_ = false; // the replay's shot photo mode opened on had the heat haze (CameraRig::replay_haze)
     void photo_animate(float seconds); // the moment's animations, then `seconds` on, uploaded
@@ -1622,6 +1638,13 @@ private:
     RumbleModel rumble_;
     CameraRig camera_;
     Hud hud_;
+    bool reset_overlays_ = true;
+    std::vector<overlay::Entry> overlay_entries_;
+    bool overlay_manual_ = false, overlay_follow_ = false;
+    bool can_direct_overlay() const;
+    bool overlay_view() const;
+    void sample_overlay(App& app);
+    std::span<const overlay::Command> prepare_overlays(App& app, Ui& ui, HudData& d);
     EngineSound engine_;
     MotorBanks motor_, motor2_; // synthesised banks when player 1's / player 2's car is an electric mod car
     // The engine sound each player's banks were loaded for (load_player_engines).

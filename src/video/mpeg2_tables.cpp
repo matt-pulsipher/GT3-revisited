@@ -89,9 +89,8 @@ void dct_fill(DctTable& t, const DctCode& c) {
     }
 }
 
-// Codes shared by B.14 and B.15: everything of 12 or more bits except the
-// 13-bit "0000 0000 1101 0" .. "0000 0000 1011 1" block (run 0, levels 12-15
-// in table zero only).
+// Codes of 12 or more bits shared by B.14 and B.15 (table zero's own long codes, for run 0
+// levels 8-15, run 1 level 5 and run 2 level 4, are in its list).
 constexpr DctCode kDctCommonLong[] = {
     {"0000 0001 1100", 3, 3},    {"0000 0001 0010", 4, 3},    {"0000 0001 1110", 6, 2},
     {"0000 0001 0101", 7, 2},    {"0000 0001 0001", 8, 2},    {"0000 0001 1111", 17, 1},

@@ -68,7 +68,7 @@ public:
         pos_ += n;
         return s;
     }
-    size_t pos() const { return pos_; }
+    size_t left() const { return d_.size() - pos_; }
 
 private:
     ByteSpan d_;
@@ -190,19 +190,23 @@ Bytes Replay::serialize() const {
     return std::move(w.out);
 }
 
-Replay Replay::parse(ByteSpan data) {
+namespace {
+
+// Reads a replay file; `ticks` takes its tick count. `header` true: what a list shows, without the race record and the
+// inputs. The record is still checked to its end and the inputs' length counted, so both refuse the same files.
+Replay read_replay(ByteSpan data, bool header, u32& ticks) {
     if (data.size() < 8 || std::memcmp(data.data(), kMagic, 8) != 0) throw FormatError("not a GT3 Revisited replay");
     Reader r(data.subspan(8));
     Replay rp;
     u32 version = r.get<u32>();
     if (version >= 1 && version < kOldestReplay) throw ReplayTooOld(kReplayTooOld);
-    if (version < kOldestReplay || version > kVersion) throw FormatError("unsupported replay version " + std::to_string(version));
+    if (version < kOldestReplay || version > Replay::kVersion) throw FormatError("unsupported replay version " + std::to_string(version));
     auto skip_spec = [&] { // (a car spec of a run before the exact core: not used)
         const u32 ns = r.get<u32>();
         if (ns > data.size()) throw FormatError("replay truncated");
         r.bytes(ns);
     };
-    u32 n = r.get<u32>();
+    const u32 n = ticks = r.get<u32>();
     rp.tick_hz = r.get<double>();
     if (!(rp.tick_hz > 1 && rp.tick_hz < 10000)) throw FormatError("bad replay tick rate");
     rp.course = r.str();
@@ -287,7 +291,12 @@ Replay Replay::parse(ByteSpan data) {
     const u32 nx = r.get<u32>();
     if (!nx) throw ReplayTooOld(kReplayTooOld); // (a run before every race ran on the exact core)
     if (nx > data.size()) throw FormatError("replay truncated");
-    rp.exact = std::make_shared<const sim::exact::RaceRecord>(sim::exact::RaceRecord::parse(r.bytes(nx)));
+    sim::exact::RaceRecord record = sim::exact::RaceRecord::parse(r.bytes(nx), !header);
+    if (header) {
+        if (n > r.left() / (rp.car2.empty() ? 8 : 16)) throw FormatError("replay truncated");
+        return rp;
+    }
+    rp.exact = std::make_shared<const sim::exact::RaceRecord>(std::move(record));
     const bool flags2 = true; // the second flags byte (reverse)
     if (size_t(n) * 8 > data.size()) throw FormatError("replay truncated");
     rp.inputs.reserve(n);
@@ -317,6 +326,15 @@ Replay Replay::parse(ByteSpan data) {
         }
     return rp;
 }
+
+} // namespace
+
+Replay Replay::parse(ByteSpan data) {
+    u32 ticks = 0;
+    return read_replay(data, false, ticks);
+}
+
+Replay Replay::parse_header(ByteSpan data, u32& ticks) { return read_replay(data, true, ticks); }
 
 void ReplayRecorder::begin(std::string course, std::string car, bool automatic, int paint, const TrackPose& start,
                            double hz, std::string event, std::vector<std::string> opponents) {

@@ -84,8 +84,7 @@ void pitch_terms(const Car& c, F& a, F& b) {
     b = sb;
 }
 
-F spawn_offset(s32 n, s32& mode, bool pal_rate) {
-    const bool pal = pal_rate; // 250 steps (NTSC 300)
+F spawn_offset(s32 n, s32& mode, bool pal) { // pal: 250 steps (NTSC 300)
     if (n >= (pal ? 225 : 270)) {
         mode = 1;
         return (ee::int_to_f((pal ? 250 : 300) - n) * kHoldHeight) / (pal ? F::raw(0x41C80000) : kThirty);
@@ -141,28 +140,25 @@ void attitude(Car& c, F box_heading) {
     if (spawn_hold(c, box_heading)) return;
     const auto& f = c.body_force;
     const F d0 = c.w[0].damper_f, d1 = c.w[1].damper_f, d2 = c.w[2].damper_f, d3 = c.w[3].damper_f;
+    // An angle and its rate after the step at acceleration acc: the rate capped, then the angle (at a cap the rate stops).
+    auto turn = [&](F& angle_out, F& rate_out, F acc) {
+        F rate = rate_out + acc * dt;
+        if (kMaxRate < rate) rate = kMaxRate;
+        else if (rate < kMinRate) rate = kMinRate;
+        F angle = angle_out + rate * dt;
+        if (angle < kMinAngle) angle = kMinAngle, rate = kZero;
+        else if (kMaxAngle < angle) angle = kMaxAngle, rate = kZero;
+        angle_out = angle;
+        rate_out = rate;
+    };
     // Pitch.
     const F front = (((f[0] + f[1]) + d0) + d1) * c.p.pitch_lever[0];
     const F rear = (((f[2] + f[3]) + d2) + d3) * c.p.pitch_lever[1];
-    F rate = c.pitch_rate + ((front - rear) + a) * dt;
-    if (kMaxRate < rate) rate = kMaxRate;
-    else if (rate < kMinRate) rate = kMinRate;
-    F angle = c.pitch + rate * dt;
-    if (angle < kMinAngle) angle = kMinAngle, rate = kZero;
-    else if (kMaxAngle < angle) angle = kMaxAngle, rate = kZero;
-    c.pitch = angle;
-    c.pitch_rate = rate;
+    turn(c.pitch, c.pitch_rate, (front - rear) + a);
     // Roll.
     const F left = (((f[0] - f[1]) + d0) - d1) * c.p.roll_lever[0];
     const F right = (((f[2] - f[3]) + d2) - d3) * c.p.roll_lever[1];
-    rate = c.roll_rate + (left + right) * dt;
-    if (kMaxRate < rate) rate = kMaxRate;
-    else if (rate < kMinRate) rate = kMinRate;
-    angle = c.roll + rate * dt;
-    if (angle < kMinAngle) angle = kMinAngle, rate = kZero;
-    else if (kMaxAngle < angle) angle = kMaxAngle, rate = kZero;
-    c.roll = angle;
-    c.roll_rate = rate;
+    turn(c.roll, c.roll_rate, left + right);
     body_axes(c);
     // Heave along the new up axis, then gravity.
     const F u = (((((((f[0] + f[1]) + f[2]) + f[3]) + d0) + d1) + d2) + d3 + b) * c.p.inv_sprung_mass;
@@ -200,17 +196,8 @@ void bump_nudge(Car& c) {
             }
         }
         if (!(front == kZero && rear == kZero)) {
-            F half;
-            if (rear < front) {
-                c.pitch = c.pitch + atan2(c.behaviour, front - rear, c.p.wheelbase);
-                half = rear * kHalf;
-            } else if (front < rear) {
-                c.pitch = c.pitch + atan2(c.behaviour, front - rear, c.p.wheelbase);
-                half = front * kHalf;
-            } else {
-                half = front * kHalf;
-            }
-            lift = lift + half;
+            if (rear < front || front < rear) c.pitch = c.pitch + atan2(c.behaviour, front - rear, c.p.wheelbase);
+            lift = lift + (rear < front ? rear : front) * kHalf;
         }
         c.pos.z = c.pos.z + lift;
     }

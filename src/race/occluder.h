@@ -12,6 +12,7 @@
 #include "render/math3d.h"
 #include "scene/model.h"
 
+#include <array>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -38,6 +39,8 @@ public:
         return len > 1e-3f && blocked(a, d * (1.0f / len), len);
     }
     size_t triangles() const { return tris_.size(); }
+    // The box around the triangles (build() first; both zero when empty).
+    void bounds(render::Vec3& lo, render::Vec3& hi) const;
 
 private:
     struct Tri {
@@ -72,6 +75,31 @@ private:
     };
     std::vector<Tri> tris_;
     std::vector<Node> nodes_;
+};
+
+// A drawn car for the same test: its body's triangles and its wheels where they stand, each a closed cylinder
+// (GT3's depth test sees the whole car). One sphere around it all turns most rays away.
+class CarOccluder {
+public:
+    // `body` (kept by the caller) in the model frame, placed by `model` (model frame -> world).
+    CarOccluder(const Occluder& body, const render::Mat4& model);
+    // A wheel `radius` by `width` about the x axis of `hub` (the hub's frame -> world).
+    void add_wheel(const render::Mat4& hub, float radius, float width);
+    bool empty() const { return radius_ < 0; }
+    bool segment_blocked(const render::Vec3& a, const render::Vec3& b) const;
+
+private:
+    struct Wheel {
+        render::Mat4 to_hub;
+        float radius = 0, half_width = 0;
+    };
+    void grow(const render::Vec3& center, float radius);
+    const Occluder* body_;
+    render::Mat4 to_body_;
+    std::array<Wheel, 4> wheels_;
+    size_t wheel_count_ = 0;
+    render::Vec3 center_{};
+    float radius_ = -1; // the sphere's (< 0: nothing in it)
 };
 
 } // namespace gt3r::race
