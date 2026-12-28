@@ -158,5 +158,4 @@ class TextDisassembler:
         if self.backend == "capstone":
             for i in self._cap.disasm(word.to_bytes(4, "little"), addr):
                 return ("%s %s" % (i.mnemonic, i.op_str)).strip()
-            return ".word 0x%08X" % word
         return ".word 0x%08X" % word
