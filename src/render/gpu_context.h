@@ -540,6 +540,8 @@ private:
     };
     std::map<TextureKey, SDL_GPUTexture*> textures_by_key_;
     std::map<SDL_GPUTexture*, SharedTexture> shared_textures_;
+    // The texture of `key`: the shared one (with one more holder), else make()'s, shared when made.
+    SDL_GPUTexture* shared_texture(const TextureKey& key, auto make);
 };
 
 // `texture` (w x h, GpuContext::kColorFormat) as a texture of the context's 2D renderer, drawn
@@ -623,6 +625,8 @@ private:
     };
     u32 stage(const void* data, u32 size);
     void flush_if_full(size_t incoming);
+    // A sampled 2D texture of `compressed_`'s block format (else kColorFormat); null when it could not be made.
+    SDL_GPUTexture* new_texture(u32 width, u32 height, u32 levels, bool compressed);
     // Flush staged uploads before a single transfer buffer grows unboundedly (e.g. multi-2K/4K
     // mod car textures), while still batching normal models into one submit.
     static constexpr size_t kFlushBytes = 32u << 20;

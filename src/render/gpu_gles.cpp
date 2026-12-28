@@ -1390,18 +1390,12 @@ void gt3r_gl_CopyGPUTextureToTexture(SDL_GPUCopyPass* copy, const SDL_GPUTexture
                                      const SDL_GPUTextureLocation* dst, Uint32 w, Uint32 h, Uint32 d, bool cycle) {
     if (!g_device) return SDL_CopyGPUTextureToTexture(copy, src, dst, w, h, d, cycle);
     if (!copy || !src || !dst || !src->texture || !dst->texture) return;
-    SDL_GPUDevice* dev = copy->cmd->dev;
-    begin_gl(dev);
-    const GLint saved = current_framebuffer();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, dev->scratch_read);
-    attach(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, src->texture, src->layer, src->mip_level);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dev->scratch_draw);
-    attach(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, dst->texture, dst->layer, dst->mip_level);
-    glBlitFramebuffer(GLint(src->x), GLint(src->y), GLint(src->x + w), GLint(src->y + h), GLint(dst->x),
-                      GLint(dst->y), GLint(dst->x + w), GLint(dst->y + h), GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    attach(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
-    attach(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, GLuint(saved));
+    // A same-size nearest blit of one layer (d and cycle change nothing here).
+    SDL_GPUBlitInfo info{};
+    info.source = {src->texture, src->mip_level, src->layer, src->x, src->y, w, h};
+    info.destination = {dst->texture, dst->mip_level, dst->layer, dst->x, dst->y, w, h};
+    info.filter = SDL_GPU_FILTER_NEAREST;
+    gt3r_gl_BlitGPUTexture(copy->cmd, &info);
 }
 
 // Region to region, scaled with `filter` (no flips; the load op is the blit's own: every texel of

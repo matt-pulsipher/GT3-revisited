@@ -191,6 +191,8 @@ private:
     bool stage(const Upload* uploads, int count);
     // Fills node_start_ / node_meshes_ from meshes_.
     void index_nodes();
+    // update_geometry's and update_geometry_raw's upload of the new meshes_' vertices and u32 indices.
+    bool upload_geometry(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices);
 
     GpuContext* ctx_;
     SDL_GPUDevice* device_;
