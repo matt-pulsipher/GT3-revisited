@@ -100,7 +100,7 @@ struct RaceEvent {
     s32 lap = 0, sector = 0, value = 0;
     F speed;
 };
-// The post {type, word, priority}.
+// A post to the race's event queue {type, word, priority}.
 RaceEvent race_event(s32 type, s32 word, s32 prio);
 constexpr bool display_event(s32 type) { return type >= 11 && type <= 18; }
 // The later builds' race event of a car that missed its stops in the pod race (their id 11, before GT3's race display
