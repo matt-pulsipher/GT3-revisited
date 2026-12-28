@@ -220,7 +220,8 @@ check_notice("a fork's line beside it" "${app}" "Copyright (c) 2027 X; Y\n${app_
 file(READ "${WORK}/notice.cpp" text)
 string(FIND "${text}" "\n        \"\\nCopyright (c) 2027 X; Y\",\n        {\"Copyright (c) 2026 A " at)
 if(at EQUAL -1)
-  check("a fork's line in the file" "${text}" "")
+  message("FAILED the second copyright line in the file\n  not in notice.cpp:\n${text}")
+  math(EXPR failures "${failures} + 1")
 endif()
 
 # Unchanged: the file isn't touched, whatever the time. SOURCE_DATE_EPOCH sets it.

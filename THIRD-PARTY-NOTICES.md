@@ -5,6 +5,7 @@ also include the components below; their notices follow.
 
 | Component | Version | License | Used for |
 |---|---|---|---|
+| [Lua](https://www.lua.org/) | 5.5.1 | MIT | scripted overlays |
 | [libchdr](https://github.com/rtissera/libchdr) | 0.3.0 | BSD-3-Clause | reading `.chd` disc images |
 | LZMA SDK (vendored by libchdr) | 25.01 | Public domain | LZMA-compressed CHD hunks |
 | miniz (vendored by libchdr) | 3.1.1 | MIT, parts Unlicense | Deflate-compressed CHD hunks |
@@ -19,6 +20,31 @@ versions. glslang and SPIRV-Cross are fetched the same way; their own license fi
 ship beside this one as `LICENSE-glslang.txt` and `LICENSE-SPIRV-Cross.txt`. The other third-party components (SDL 3, zlib, Barlow, PromptFont, stb_truetype,
 stb_vorbis, dr_mp3/dr_wav, xxHash, the Khronos headers, ANGLE on Windows, and the OpenXR loader in the
 VR packages: PC VR and Linux arm64) are credited in `README.md` and ship with their own license files.
+
+## Lua
+
+```
+Copyright (C) 1994-2026 Lua.org, PUC-Rio.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## libchdr
 

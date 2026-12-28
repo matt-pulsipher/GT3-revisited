@@ -3,7 +3,13 @@
 namespace gt3r::race {
 
 void ClutAnimations::add(render::GpuModel* model, std::vector<gtm1::ClutSet>&& sets) {
-    if (model && !sets.empty()) models_.push_back({model, std::move(sets)});
+    if (!model || sets.empty()) return;
+    for (gtm1::ClutSet& s : sets) {
+        const std::vector<u32> records = s.textures.records();
+        std::vector<std::vector<u8>> texels = s.textures.take_texels();
+        for (size_t i = 0; i < records.size(); ++i) model->index_texture(size_t(s.first) + records[i], std::move(texels[i]));
+    }
+    models_.push_back({model, std::move(sets)});
 }
 
 void ClutAnimations::restart(float countdown) {
@@ -35,10 +41,13 @@ void ClutAnimations::set_state(const std::vector<ClutPlayer>& s) {
 
 void ClutAnimations::upload() {
     for (Model& m : models_) {
-        std::vector<render::GpuModel::TextureUpdate> updates;
+        palettes_.clear();
         for (gtm1::ClutSet& s : m.sets)
-            for (u32 r : s.textures.refresh()) updates.push_back({size_t(s.first) + r, s.textures.rgba(r)});
-        if (!updates.empty()) m.gpu->update_textures(updates);
+            for (const ClutTextures::Record* r : s.textures.refresh_palettes()) {
+                palettes_.push_back({size_t(s.first) + r->index, {}});
+                s.textures.palette(*r, palettes_.back().colors);
+            }
+        if (!palettes_.empty()) m.gpu->update_palettes(palettes_);
     }
 }
 

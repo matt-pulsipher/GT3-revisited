@@ -692,16 +692,16 @@ void main() {
             }
         }
         if (do_rt_light_sh) {
-            // Physically-based energy ceiling: keep non-emissive diffuse (base + dynamic lights) strictly below the
-            // 1.0 linear bloom / ICtCp chroma-fade knee across ALL surfaces (cars, walls, barriers, road) so bright
-            // headlights and stacked streetlamps never wash out liveries or concrete walls, while preserving existing
-            // emissive cores (already > 1.0 in hdr) and allowing tight specular glints (dyn_spec) to sparkle cleanly.
+            // Soft rolloff of the dynamic lights' diffuse on every surface (cars, walls, barriers, road), toward the
+            // 1.0 linear bloom / ICtCp chroma-fade knee, so bright headlights and stacked streetlamps do not wash out
+            // liveries or concrete walls. Bases at 1.15 or more (emissive cores) are left as they are; specular glints
+            // (dyn_spec) have their own knee below.
             float base_l = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
             float add_l  = dot(dyn_diff, vec3(0.2126, 0.7152, 0.0722));
             if (add_l > 1e-5 && base_l < 1.15) {
                 float knee = is_car ? 0.68 : 0.72;
                 float room = max(knee - base_l, 0.06);
-                // Smooth asymptotic rolloff keeping base + dyn_diff strictly below ~0.92 linear (hue-preserving).
+                // Smooth asymptotic rolloff, one scale for all three channels (hue-preserving).
                 float mapped_add = room * (add_l / (add_l + room * 0.85)) + 0.14 * (1.0 - exp(-add_l / max(room, 0.15)));
                 dyn_diff *= min(mapped_add / add_l, 1.0);
             }

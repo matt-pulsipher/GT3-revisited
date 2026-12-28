@@ -139,7 +139,6 @@ u32 Ee::alloc(u32 size, u32 align) {
 u32 Ee::alloc_cstr(std::string_view s) {
     u32 p = alloc(u32(s.size()) + 1);
     std::memcpy(ram_.data() + p, s.data(), s.size());
-    ram_[p + s.size()] = 0;
     return p;
 }
 
@@ -149,9 +148,7 @@ u32 Ee::alloc_bytes(ByteSpan data, u32 align) {
     return p;
 }
 
-void Ee::hle(u32 address, std::function<void(Ee&)> fn, std::string name) {
-    hle_[address] = {std::move(fn), std::move(name)};
-}
+void Ee::hle(u32 address, std::function<void(Ee&)> fn, std::string) { hle_[address] = std::move(fn); }
 
 void Ee::hle_libc_defaults() {
     // Addresses of the C runtime in the NTSC-U program (sdk_functions.tsv / labels.tsv), translated to the disc's (pa()).
@@ -248,7 +245,7 @@ CallResult Ee::call(u32 address, const std::vector<Arg>& args, u64 max_instructi
         auto h = hle_.find(pc);
         if (h != hle_.end()) {
             cur_pc = pc;
-            h->second.fn(*this);
+            h->second(*this);
             pc = u32(gpr[31].lo);
             npc = pc + 4;
             continue;
