@@ -26,11 +26,14 @@ constexpr size_t kMaxPng = 4u << 20;
 constexpr u32 kMaxImageDim = 2048;
 constexpr size_t kMaxVertices = 500000;
 
+std::string lower(std::string s) {
+    for (char& c : s) c = char(std::tolower(u8(c)));
+    return s;
+}
+
 std::string ext_of(const std::string& p) {
     size_t d = p.rfind('.');
-    std::string e = d == std::string::npos ? "" : p.substr(d + 1);
-    for (char& c : e) c = char(std::tolower(u8(c)));
-    return e;
+    return lower(d == std::string::npos ? "" : p.substr(d + 1));
 }
 
 bool fail(std::string* error, const std::string& m) {
@@ -46,11 +49,6 @@ std::string relative_to(const std::string& root, const std::string& path) {
     if (!r.empty() && r.back() != '/') r += '/';
     if (p.compare(0, r.size(), r) != 0) return {};
     return p.substr(r.size());
-}
-
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(u8(c)));
-    return s;
 }
 
 // A value a downloaded definition may set (unset = the donor's, always fine).
@@ -205,9 +203,7 @@ std::optional<ModPackage> parse_mod_package(ByteSpan blob, std::string* error) {
         u32 size = r.u32_();
         if (!r.ok() || size > r.remaining()) return bad("truncated");
         if (!safe_package_path(f.path)) return bad("unsafe path '" + f.path + "'");
-        std::string lower = f.path;
-        for (char& c : lower) c = char(std::tolower(u8(c)));
-        if (!seen.insert(lower).second) return bad("duplicate path '" + f.path + "'");
+        if (!seen.insert(lower(f.path)).second) return bad("duplicate path '" + f.path + "'");
         std::string e = ext_of(f.path);
         if (e == "ini") {
             if (f.path != "cars/" + p.label + ".ini") return bad("the definition must be cars/" + p.label + ".ini");

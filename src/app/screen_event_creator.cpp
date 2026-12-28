@@ -73,21 +73,7 @@ constexpr int kIconW = 51 * 4, kIconH = 27 * 4;  // a league page's strip icons 
 constexpr u32 kPrizeStep = 500, kPrizeBigStep = 5000;
 constexpr int kMaxLaps = 99;
 
-// Database text may hold non-ASCII bytes; the UI font is ASCII.
-std::string ascii(const std::string& s) {
-    std::string out;
-    for (unsigned char c : s)
-        if (c < 0x80) out += char(c);
-        else if ((c & 0xC0) == 0xC0) out += '-';
-    return out;
-}
-
-std::string amount(u32 cr) {
-    std::string s = std::to_string(cr);
-    for (int i = int(s.size()) - 3; i > 0; i -= 3) s.insert(size_t(i), ",");
-    return s;
-}
-std::string money(u32 cr) { return amount(cr) + " Cr."; }
+std::string money(u32 cr) { return game::format_credits(cr) + " Cr."; }
 
 // A file name made from a title: lower-case letters, digits and '_'.
 std::string id_from(const std::string& title) {
@@ -403,7 +389,7 @@ private:
         std::sort(cars_.begin(), cars_.end(), [](const PickerCar& a, const PickerCar& b) { return a.name < b.name; });
         for (const data::Course& c : db_.courses())
             if (c.label.rfind("L_", 0) != 0 && !c.name.empty() && c.name != "-" && !course_file_path(*app.vfs(), c.label).empty())
-                courses_.push_back({c.label, ascii(c.name)});
+                courses_.push_back({c.label, ascii_text(c.name)});
         if (cars_.empty() || courses_.empty()) {
             error_ = "This disc has no cars or courses to race";
             return;
@@ -1085,13 +1071,14 @@ private:
         static const char* const kPlaces[] = {"1st", "2nd", "3rd", "4th", "5th", "6th"};
         static const char* const kPlaceNames[] = {"1st", "2nd", "3rd", "4th", "5th", "6th"};
         for (size_t p = 0; p < 6; ++p)
-            rows.push_back(field_row(std::string(kPlaces[p]) + " place", "prize" + std::to_string(p), amount(ed_.prizes[p]), " Cr.",
+            rows.push_back(field_row(std::string(kPlaces[p]) + " place", "prize" + std::to_string(p),
+                                     game::format_credits(ed_.prizes[p]), " Cr.",
                                      "Up to " + money(max_prize_) + ", what this disc's races pay", [this, &app, p] {
                                          begin_number(app, std::string(kPlaceNames[p]) + " place prize", "prize" + std::to_string(p),
                                                       &ed_.prizes[p], max_prize_);
                                      }));
         if (ed_.championship)
-            rows.push_back(field_row("Champion's bonus", "bonus", amount(ed_.bonus), " Cr.", "Up to " + money(max_bonus_),
+            rows.push_back(field_row("Champion's bonus", "bonus", game::format_credits(ed_.bonus), " Cr.", "Up to " + money(max_bonus_),
                                      [this, &app] { begin_number(app, "Champion's bonus", "bonus", &ed_.bonus, max_bonus_); }));
         if (ed_.championship) {
             rows.push_back(action_row("Points", points_summary(), "{Cross}: the points each place scores in a round",
@@ -1309,10 +1296,6 @@ private:
 
     // --- championship points (ours: GT3's table is its program's) ---
 
-    static std::string ordinal(int n) {
-        const char* sfx = (n % 100) / 10 == 1 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
-        return std::to_string(n) + sfx;
-    }
     // The places a round can have: the most cars any race runs (the player's included), at least GT3's six.
     int point_places(App& app) {
         int most = 0;

@@ -2,13 +2,12 @@
 #include "formats/pcsx2_textures.h"
 
 #include "base/config.h"
+#include "base/file.h"
 #include "base/log.h"
 #include "disc/disc.h"
 #include "formats/course/course_recipe.h"
 #include "platform/ios_files.h"
 #include "render/mod_shader_source.h"
-
-#include <SDL3/SDL_filesystem.h>
 
 #include <algorithm>
 #include <cmath>
@@ -43,19 +42,6 @@ void Vfs::set_wheel_dirs(WheelDirs dirs) {
 void Vfs::set_course_recipes(CourseRecipes recipes) {
     course_recipes_ = std::move(recipes);
     rebuild_index();
-}
-
-std::vector<std::string> list_host_dir(const std::string& dir) {
-    std::vector<std::string> out;
-    SDL_EnumerateDirectory(
-        dir.c_str(),
-        [](void* user, const char*, const char* name) {
-            static_cast<std::vector<std::string>*>(user)->push_back(name);
-            return SDL_ENUM_CONTINUE;
-        },
-        &out);
-    std::sort(out.begin(), out.end());
-    return out;
 }
 
 namespace {
@@ -472,11 +458,9 @@ std::vector<std::string> Vfs::list_dir(const std::string& dir) const {
         else
             files.insert(rest);
     };
-    for (auto it = overrides_.lower_bound(prefix); it != overrides_.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
-        add(it->first);
-    for (auto it = rims_.lower_bound(prefix); it != rims_.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
-        add(it->first);
-    for (auto it = recipes_.lower_bound(prefix); it != recipes_.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
+    // (Every override, rim and recipe path has its mod in override_source_.)
+    for (auto it = override_source_.lower_bound(prefix);
+         it != override_source_.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
         add(it->first);
     std::vector<std::string> out(dirs.begin(), dirs.end());
     out.insert(out.end(), files.begin(), files.end());

@@ -67,8 +67,8 @@ set per layout (`qm_*`).
 ## §2 Input: logical keys
 
 The menus never read the controller directly. Each frame the pad becomes a
-set of **logical keys** (`menu_keys` in `src/app/screen_race.cpp`,
-`keys_from_pad` in `src/app/screen_gt3menu.cpp`; both do the same mapping):
+set of **logical keys** (`keys_from_pad` in `src/app/screen_gt3menu.cpp`; the race's menus,
+`menu_keys` in `src/app/screen_race.cpp`, leave out L2 and R2):
 
 | Logical key | Pad |
 |---|---|

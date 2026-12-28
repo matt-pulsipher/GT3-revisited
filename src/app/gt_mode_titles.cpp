@@ -1,5 +1,7 @@
 #include "app/gt_mode_titles.h"
 
+#include "app/disc_text.h"
+
 #include "game/data/car_database.h"
 #include "game/data/mod_events.h"
 
@@ -19,15 +21,6 @@ namespace gt3r {
 namespace {
 
 bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
-
-// This conversion is for the disc's encoded strings. Mod files already contain UTF-8.
-std::string ascii(const std::string& s) {
-    std::string out;
-    for (unsigned char c : s)
-        if (c < 0x80) out += char(c);
-        else if ((c & 0xC0) == 0xC0) out += '-';
-    return out;
-}
 
 } // namespace
 
@@ -58,7 +51,7 @@ std::map<std::string, std::string> game_menu_titles(const Vfs& vfs, const std::s
                         if (w.text && w.widget_class == "event_text") title = w.text->text;
                     for (const menu::Element& e : l.elements)
                         if (e.text && starts(e.name, "license_title")) title = e.text->text;
-                    title = ascii(title);
+                    title = ascii_text(title); // disc text only: mod titles are already UTF-8
                     if (!title.empty()) out[it.link.empty() ? it.name : it.link] = title;
                 }
             }

@@ -1,5 +1,6 @@
 #include "game/data/mod_cars.h"
 #include "game/data/mod_car_dealer.h"
+#include "game/data/record_bytes.h"
 #include "game/data/weight_class.h"
 
 #include "base/config.h"
@@ -22,18 +23,6 @@ namespace gt3r::data {
 
 namespace {
 
-void put8(Bytes& b, size_t o, u8 v) {
-    if (o < b.size()) b[o] = v;
-}
-void put16(Bytes& b, size_t o, u16 v) {
-    if (o + 2 <= b.size()) std::memcpy(b.data() + o, &v, 2);
-}
-void put32(Bytes& b, size_t o, u32 v) {
-    if (o + 4 <= b.size()) std::memcpy(b.data() + o, &v, 4);
-}
-void put64(Bytes& b, size_t o, u64 v) {
-    if (o + 8 <= b.size()) std::memcpy(b.data() + o, &v, 8);
-}
 void putf(Bytes& b, size_t o, float v) {
     if (o + 4 <= b.size()) std::memcpy(b.data() + o, &v, 4);
 }
@@ -47,16 +36,6 @@ u16 get16(const Bytes& b, size_t o) { return o + 2 <= b.size() ? u16(b[o] | b[o 
 u8 clamp8(double v) { return u8(std::clamp(std::lround(v), 0L, 255L)); }
 u16 clamp16(double v) { return u16(std::clamp(std::lround(v), 0L, 65535L)); }
 s16 clamps16(double v) { return s16(std::clamp(std::lround(v), -32768L, 32767L)); }
-
-// Value text without a trailing " ; comment" / " # comment".
-std::string value_text(std::string_view v) {
-    for (size_t i = 1; i < v.size(); ++i)
-        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
-            v = v.substr(0, i);
-            break;
-        }
-    return std::string(trim(v));
-}
 
 std::optional<double> number(std::string_view s) {
     std::string t(trim(s));
@@ -259,7 +238,7 @@ std::optional<ModCarDef> parse_mod_car(std::string_view text, std::string* error
             if (!raw) return fail("[" + sec.name + "]: unknown table");
         }
         for (const auto& [key_raw, val_raw] : sec.entries) {
-            std::string key = to_lower(key_raw), v = value_text(val_raw);
+            std::string key = to_lower(key_raw), v = ini_value(val_raw);
             auto num = [&]() -> std::optional<double> {
                 auto n = number(v);
                 if (!n) warn("[" + sec.name + "] " + key + ": not a number: " + v);
@@ -1267,7 +1246,7 @@ void load_mod_maker_file(CarDatabase& db, const std::string& file, const std::st
         db.add_mod_car_error(file + ": cannot read");
         return;
     }
-    auto get = [&](const char* k) { return value_text(ini->get("maker", k).value_or("")); };
+    auto get = [&](const char* k) { return ini_value(ini->get("maker", k).value_or("")); };
     ModMaker m;
     std::string base = file.substr(file.find_last_of('/') + 1);
     m.id = to_lower(base.substr(0, base.size() - 4));

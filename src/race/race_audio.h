@@ -283,8 +283,6 @@ public:
 
     int max_voiced = 5;    // cars with an engine note at once
     int max_wind = 2;      // of those, the nearest with their wind unit (voice budget)
-    // GT3: full volume within 32 m, then 32 / d.
-    static float attenuation(float horizontal_distance);
     // Doppler factor for a source moving with v_src and a listener with v_lis
     // along the unit direction listener -> source (speed of sound 331.45 m/s).
     static float doppler(const sim::Vec3& dir, const sim::Vec3& v_src, const sim::Vec3& v_lis);

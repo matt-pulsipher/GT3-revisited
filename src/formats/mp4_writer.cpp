@@ -501,8 +501,7 @@ struct Mp4Writer::Encoder {
         if (codec) {
             err = end_of(codec);
             if (audio && acodec && err.empty()) err = end_of(acodec);
-            if (err.empty()) err = drain(codec, false, true);
-            if (err.empty() && audio && acodec) err = drain(acodec, true, true);
+            if (err.empty()) err = drain_all(true);
         }
         for (AMediaCodec** c : {&codec, &acodec})
             if (*c) AMediaCodec_stop(*c), AMediaCodec_delete(*c), *c = nullptr;

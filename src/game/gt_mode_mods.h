@@ -64,7 +64,6 @@ extern const char* const kCustomLeaguePage;
 namespace mod_menu {
 
 bool starts(const std::string& s, const char* p);
-std::string lower(std::string s);
 // The database with the enabled mods' cars and events, loaded through the set's reader (cached
 // per mod list and region); null without mods.
 const data::CarDatabase* database(const menu::flow::FileReader& read);

@@ -1213,8 +1213,9 @@ TEST(race_replay_start_shot_disc) {
 }
 
 TEST(race_audio_models) {
-    CHECK(OpponentEngines::attenuation(1) == 1.0f && OpponentEngines::attenuation(32) == 1.0f);
-    CHECK(near(OpponentEngines::attenuation(64), 0.5f) && near(OpponentEngines::attenuation(128), 0.25f));
+    // GT3: full volume within 32 m, then 32 / d.
+    CHECK(distance_gain(1, 0) == 1.0f && distance_gain(32, 0) == 1.0f);
+    CHECK(near(distance_gain(64, 0), 0.5f) && near(distance_gain(128, 0), 0.25f));
     // A source approaching the listener sounds higher, receding lower; still air = 1.
     sim::Vec3 dir{0, 0, 1}; // listener -> source
     CHECK(near(OpponentEngines::doppler(dir, {0, 0, 0}, {0, 0, 0}), 1.0f));

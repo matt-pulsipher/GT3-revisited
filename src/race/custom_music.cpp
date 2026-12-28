@@ -134,8 +134,7 @@ void MusicLibrary::join() {
 void MusicLibrary::cancel() {
     join();
     stop_measuring();
-    take_measured();
-    if (list_dirty_) save_song_list();
+    take_measured(); // (saves the song list when it changed)
     std::lock_guard lock(mutex_);
     result_.reset();
     scanning_ = again_ = false;

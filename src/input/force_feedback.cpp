@@ -16,23 +16,11 @@ namespace gt3r {
 
 namespace {
 
-bool parse_bool(const std::optional<std::string>& v, bool def) {
-    if (!v) return def;
-    std::string s = to_lower(*v);
-    return s == "on" || s == "1" || s == "true" || s == "yes";
-}
-
 float parse_float(const std::optional<std::string>& v, float def, float lo, float hi) {
     if (!v) return def;
     char* end = nullptr;
     float f = std::strtof(v->c_str(), &end);
     return end == v->c_str() || !std::isfinite(f) ? def : std::clamp(f, lo, hi);
-}
-
-std::string fmt(float v) {
-    char b[32];
-    std::snprintf(b, sizeof(b), "%.2f", v);
-    return b;
 }
 
 u8 byte01(float v) { return u8(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); }
@@ -98,12 +86,12 @@ void ForceFeedbackConfig::save(IniDocument& ini) const {
     ini.set("ffb", "triggers", triggers ? "on" : "off");
     ini.set("ffb", "wheel", wheel ? "on" : "off");
     ini.set("ffb", "wheel_mode", wheel_mode);
-    ini.set("ffb", "strength", fmt(strength));
-    ini.set("ffb", "steering", fmt(steering));
-    ini.set("ffb", "spring", fmt(spring));
-    ini.set("ffb", "understeer", fmt(understeer));
-    ini.set("ffb", "trigger_force", fmt(trigger_force));
-    ini.set("ffb", "throttle_buzz", fmt(throttle_buzz));
+    ini.set("ffb", "strength", format_hundredths(strength));
+    ini.set("ffb", "steering", format_hundredths(steering));
+    ini.set("ffb", "spring", format_hundredths(spring));
+    ini.set("ffb", "understeer", format_hundredths(understeer));
+    ini.set("ffb", "trigger_force", format_hundredths(trigger_force));
+    ini.set("ffb", "throttle_buzz", format_hundredths(throttle_buzz));
     ini.set("ffb", "invert", invert ? "on" : "off");
 }
 

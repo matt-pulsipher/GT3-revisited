@@ -2,6 +2,7 @@
 
 #include "base/file.h"
 #include "base/config.h"
+#include "disc/disc.h"
 #include "platform/document_tree.h"
 #include "formats/png_reader.h"
 #include "formats/png_writer.h"
@@ -34,16 +35,7 @@ std::vector<u32> cut(const scene::Texture& t, const Tex1::Region& r) {
 // Files under `dir` (any depth), by name.
 void files_in(const std::string& dir, int depth, std::vector<std::pair<std::string, std::string>>& out) {
     if (depth > 16) return;
-    std::vector<std::string> names;
-    SDL_EnumerateDirectory(
-        dir.c_str(),
-        [](void* user, const char*, const char* name) {
-            static_cast<std::vector<std::string>*>(user)->push_back(name);
-            return SDL_ENUM_CONTINUE;
-        },
-        &names);
-    std::sort(names.begin(), names.end());
-    for (const std::string& name : names) {
+    for (const std::string& name : list_host_dir(dir)) {
         const std::string path = dir + "/" + name;
         if (host_is_directory(path)) files_in(path, depth + 1, out);
         else out.emplace_back(name, path);
@@ -232,13 +224,7 @@ void collect_pictures(const std::string& dir, int depth, std::vector<std::pair<s
         return;
     }
 #endif
-    std::vector<std::string> names;
-    SDL_EnumerateDirectory(dir.c_str(), [](void* out, const char*, const char* name) {
-        static_cast<std::vector<std::string>*>(out)->emplace_back(name);
-        return SDL_ENUM_CONTINUE;
-    }, &names);
-    std::sort(names.begin(), names.end());
-    for (const auto& filename : names) {
+    for (const auto& filename : list_host_dir(dir)) {
         if (ends_with_png(filename)) {
             if (auto name = pcsx2_lookup_name(filename)) out.emplace_back(std::move(*name), dir + "/" + filename);
         } else {
@@ -521,12 +507,7 @@ std::optional<Pcsx2Index::Match> Pcsx2Index::find_name(const std::string& name) 
     return std::nullopt;
 }
 
-std::string pcsx2_serial(const std::string& serial) {
-    std::string out;
-    for (char c : serial)
-        if (c != '.') out += c == '_' ? '-' : c;
-    return out;
-}
+std::string pcsx2_serial(const std::string& serial) { return short_serial(serial); }
 
 std::string dump_folder(const std::string& serial) {
     return "texture-dump/" + (serial.empty() ? std::string("disc") : pcsx2_serial(serial));

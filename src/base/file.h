@@ -51,6 +51,8 @@ SDL_IOStream* host_open_read_write(const std::string& path);
 std::optional<s64> host_file_mtime(const std::string& path);
 bool host_path_exists(const std::string& path);
 bool host_is_directory(const std::string& path);
+// The names of a host folder's immediate children, sorted (none when it is missing).
+std::vector<std::string> list_host_dir(const std::string& dir);
 
 // Folders and files of the save folder (game/save_folder.h). These and the functions above
 // also take the paths of a folder picked on Android (platform/document_tree.h); failures set

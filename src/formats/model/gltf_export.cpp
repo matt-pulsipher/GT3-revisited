@@ -1,6 +1,7 @@
 #include "formats/model/gltf_export.h"
 
 #include "base/app_identity.h"
+#include "formats/json.h"
 #include "formats/model/gltf_state.h"
 #include "formats/model/gtm1.h"
 #include "formats/png_writer.h"
@@ -20,22 +21,7 @@ namespace gt3r {
 
 namespace {
 
-std::string quoted(std::string_view s) {
-    std::string out = "\"";
-    for (char c : s) {
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += c;
-        } else if (u8(c) < 0x20) {
-            char b[8];
-            std::snprintf(b, sizeof b, "\\u%04x", unsigned(u8(c)));
-            out += b;
-        } else {
-            out += c;
-        }
-    }
-    return out + "\"";
-}
+std::string quoted(std::string_view s) { return json::Value::of_string(std::string(s)).dump(); }
 
 // glTF faces +Z, GT3 -Z: a half turn about Y, r = (-1, 1, -1).
 constexpr float kTurn[4] = {-1, 1, -1, 1};

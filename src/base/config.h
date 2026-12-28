@@ -42,5 +42,14 @@ private:
 std::string_view trim(std::string_view s);
 std::vector<std::string_view> split(std::string_view s, char sep);
 std::string to_lower(std::string_view s);
+// An INI value without a trailing " ; comment" or " # comment", trimmed. The value itself may
+// start with '#' (a #RRGGBB color).
+std::string ini_value(std::string_view v);
+// An INI switch: on, 1, true or yes (any case) is true, other text false; `fallback` when unset.
+bool parse_bool(const std::optional<std::string>& v, bool fallback);
+// An INI number clamped to lo..hi; `fallback` when unset or when it does not start with a number.
+float parse_range(const std::optional<std::string>& v, float fallback, float lo, float hi);
+// A number as an INI value, to two decimals: "0.35".
+std::string format_hundredths(float v);
 
 } // namespace gt3r

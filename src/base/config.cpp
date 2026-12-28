@@ -2,7 +2,10 @@
 
 #include "base/file.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
 
 namespace gt3r {
 
@@ -28,6 +31,34 @@ std::string to_lower(std::string_view s) {
     std::string out(s);
     for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return out;
+}
+
+std::string ini_value(std::string_view v) {
+    for (size_t i = 1; i < v.size(); ++i)
+        if ((v[i] == ';' || v[i] == '#') && (v[i - 1] == ' ' || v[i - 1] == '\t')) {
+            v = v.substr(0, i);
+            break;
+        }
+    return std::string(trim(v));
+}
+
+bool parse_bool(const std::optional<std::string>& v, bool fallback) {
+    if (!v) return fallback;
+    const std::string s = to_lower(*v);
+    return s == "on" || s == "1" || s == "true" || s == "yes";
+}
+
+float parse_range(const std::optional<std::string>& v, float fallback, float lo, float hi) {
+    if (!v) return fallback;
+    char* end = nullptr;
+    const float f = std::strtof(v->c_str(), &end);
+    return end == v->c_str() ? fallback : std::clamp(f, lo, hi);
+}
+
+std::string format_hundredths(float v) {
+    char b[32];
+    std::snprintf(b, sizeof(b), "%.2f", double(v));
+    return b;
 }
 
 IniDocument IniDocument::parse(std::string_view text) {

@@ -32,10 +32,6 @@ constexpr bool kCanQuit = false;
 constexpr bool kCanQuit = true;
 #endif
 
-bool disc_available(const std::string& path) {
-    return path.find("://") != std::string::npos || host_path_exists(path); // URIs can't be checked cheaply
-}
-
 constexpr const char* kVersion = "v" GT3R_VERSION;
 
 class SetupScreen : public Screen {
@@ -63,7 +59,7 @@ public:
             failed_ = app.failed_disc_path();
             chooser_.discs.clear();
             for (const std::string& path : library_) {
-                if (!disc_available(path) || platform::same_disc_path(path, failed_)) continue;
+                if (!App::disc_available(path) || platform::same_disc_path(path, failed_)) continue;
                 const auto rec = app.disc_record(path);
                 chooser_.discs.push_back({path, platform::disc_file_name(path), rec ? platform::disc_record_label(*rec) : ""});
             }

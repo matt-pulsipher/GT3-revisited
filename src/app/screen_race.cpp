@@ -19,6 +19,7 @@
 // --screen registration).
 // (Race screen code map: docs/dev/RACE.md.)
 
+#include "app/screen_gt3menu.h"
 #include "app/screen_race_impl.h"
 #include "game/data/mod_event_def.h"
 #include "base/flight_recorder.h"
@@ -67,25 +68,9 @@ std::optional<u64> benchmark_fixed_song(App& app, BenchmarkSession* benchmark) {
 
 } // namespace
 
-// The menus' logical keys from a pad (menus §2): confirm = Circle or Cross,
-// cancel = Triangle or Square, the left stick doubles the D-pad.
 u16 menu_keys(const PadState& pad) {
-    using menu::flow::MenuKey;
-    u16 k = 0;
-    auto set = [&](MenuKey key, bool on) {
-        if (on) k |= menu::flow::key_bit(key);
-    };
-    set(MenuKey::Up, pad.down(PadButton::Up) || pad.axis(PadAxis::LY) < 0x40);
-    set(MenuKey::Down, pad.down(PadButton::Down) || pad.axis(PadAxis::LY) > 0xC0);
-    set(MenuKey::Left, pad.down(PadButton::Left) || pad.axis(PadAxis::LX) < 0x40);
-    set(MenuKey::Right, pad.down(PadButton::Right) || pad.axis(PadAxis::LX) > 0xC0);
-    set(MenuKey::Confirm, pad.down(PadButton::Circle) || pad.down(PadButton::Cross));
-    set(MenuKey::Cancel, pad.down(PadButton::Triangle) || pad.down(PadButton::Square));
-    set(MenuKey::Start, pad.down(PadButton::Start));
-    set(MenuKey::Select, pad.down(PadButton::Select));
-    set(MenuKey::L1, pad.down(PadButton::L1));
-    set(MenuKey::R1, pad.down(PadButton::R1));
-    return k;
+    using menu::flow::MenuKey, menu::flow::key_bit;
+    return keys_from_pad(pad) & ~(key_bit(MenuKey::L2) | key_bit(MenuKey::R2));
 }
 
 RaceScreen::RaceScreen(MenuLaunch l, bool debug_preset) : preset_(debug_preset ? read_preset() : DebugPreset{}), launch_(std::move(l)) {

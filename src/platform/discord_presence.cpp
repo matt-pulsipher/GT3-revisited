@@ -1,6 +1,7 @@
 #include "platform/discord_presence.h"
 
 #include "base/log.h"
+#include "platform/device_test_process.h"
 
 #include <algorithm>
 #include <chrono>
@@ -240,33 +241,6 @@ std::string url_desktop_entry(std::string_view scheme, std::string_view name, st
 #if GT3R_DISCORD
 namespace {
 
-// This executable's path ("" unknown).
-std::string own_executable() {
-#if defined(_WIN32)
-    std::wstring w(MAX_PATH, L'\0');
-    for (;;) {
-        const DWORD n = GetModuleFileNameW(nullptr, w.data(), DWORD(w.size()));
-        if (n == 0) return {};
-        if (n < w.size()) {
-            w.resize(n);
-            break;
-        }
-        w.resize(w.size() * 2);
-    }
-    const int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
-    if (len <= 0) return {};
-    std::string out(size_t(len), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), out.data(), len, nullptr, nullptr);
-    return out;
-#elif defined(__linux__)
-    char buf[4096];
-    const ssize_t n = readlink("/proc/self/exe", buf, sizeof buf);
-    return n > 0 && size_t(n) < sizeof buf ? std::string(buf, size_t(n)) : std::string();
-#else
-    return {};
-#endif
-}
-
 [[maybe_unused]] bool digits_only(std::string_view s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
@@ -334,8 +308,8 @@ std::string launch_command() {
     if (const char* appimage = std::getenv("APPIMAGE"); appimage && *appimage) return "\"" + std::string(appimage) + "\"";
     if (const char* flatpak = std::getenv("FLATPAK_ID"); flatpak && *flatpak) return "flatpak run " + std::string(flatpak);
 #endif
-#if GT3R_DISCORD
-    const std::string exe = own_executable();
+#if GT3R_DISCORD && (defined(_WIN32) || defined(__linux__))
+    const std::string exe = own_executable_path();
     return exe.empty() ? std::string() : "\"" + exe + "\"";
 #else
     return {};
@@ -348,7 +322,7 @@ bool register_launch(std::string_view app_id) {
     const std::string command = launch_command();
     if (command.empty()) return false;
     const std::wstring key = L"Software\\Classes\\discord-" + wide(std::string(app_id));
-    const std::string exe = own_executable();
+    const std::string exe = own_executable_path();
     return set_value(HKEY_CURRENT_USER, key, nullptr, L"URL:Run game " + wide(std::string(app_id)) + L" protocol") &&
            set_value(HKEY_CURRENT_USER, key, L"URL Protocol", L"") &&
            set_value(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, wide(exe)) &&
@@ -373,7 +347,7 @@ bool register_url_scheme(std::string_view scheme, std::string_view name) {
     const std::wstring key = L"Software\\Classes\\" + wide(std::string(scheme));
     return set_value(HKEY_CURRENT_USER, key, nullptr, L"URL:" + wide(std::string(name)) + L" join link") &&
            set_value(HKEY_CURRENT_USER, key, L"URL Protocol", L"") &&
-           set_value(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, wide(own_executable())) &&
+           set_value(HKEY_CURRENT_USER, key + L"\\DefaultIcon", nullptr, wide(own_executable_path())) &&
            set_value(HKEY_CURRENT_USER, key + L"\\shell\\open\\command", nullptr, wide(command + " \"%1\""));
 #elif GT3R_DISCORD && defined(__linux__)
     if (!scheme_text(scheme)) return false;
