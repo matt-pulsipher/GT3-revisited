@@ -244,7 +244,6 @@ void RaceScreen::followed_car_hud(HudData& d) {
     d.speed_kmh = s.speed_kmh;
     d.rpm = s.engine_rpm;
     d.gear = s.gear;
-    d.rev_limiter = s.rev_limiter;
     d.rev_limit_rpm = su.rev_limit_rpm;
     d.shift_rpm = su.upshift_rpm > 0 ? su.upshift_rpm : su.rev_limit_rpm - 500;
     d.has_turbo = su.has_turbo;

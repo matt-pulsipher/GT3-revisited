@@ -29,7 +29,7 @@
 namespace gt3r::race {
 
 struct CourseStats {
-    size_t meshes = 0, triangles = 0, textures = 0;
+    size_t meshes = 0, triangles = 0;
 };
 
 class CourseScene {

@@ -42,7 +42,6 @@ struct CinemaLight {
     float cos_outer = -2.0f;           // a spotlight's outer cone (cosine); <= -1.5: a point light
     float rgb[3] = {1.0f, 1.0f, 1.0f}; // linear color times intensity
     float cos_inner = 0.90f;           // a spotlight's inner cone (cosine)
-    bool volumetric = false;
 };
 
 // A car in the spray's fluid grid: a moving box the air flows around, with a wake behind it.

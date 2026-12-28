@@ -229,7 +229,7 @@ private:
     void ensure_measuring(); // the thread running while there is work
     void stop_measuring();
     void measure_loop();
-    bool take_measured(); // the measuring thread's results; true when any landed
+    void take_measured(); // the measuring thread's results
 
     std::string folder_, playlist_file_, song_list_file_;
     std::vector<CustomSong> songs_;

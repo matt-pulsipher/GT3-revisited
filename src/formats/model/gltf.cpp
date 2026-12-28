@@ -1095,7 +1095,6 @@ scene::Model GlbDocument::model(const std::string& layer, u32 max_texture_dim,
     // A primitive's draw state and texture from its material (and its surface).
     auto finish = [&](const Value& mat, scene::Primitive& p, scene::Mesh& mesh, bool want_surfaces) {
         const Value& pbr = mat["pbrMetallicRoughness"];
-        const u32 first_index = p.first_index, index_count = p.index_count;
         float texel_scale = 1;
         if (!read_state(mat, p, &texel_scale)) { // a material without the exported state: glTF's own fields
             const std::string mode = mat["alphaMode"].string();
@@ -1104,7 +1103,6 @@ scene::Model GlbDocument::model(const std::string& layer, u32 max_texture_dim,
             if (mat["doubleSided"].boolean()) p.flags |= scene::kDoubleSided;
             if (mat["extensions"].has("KHR_materials_unlit")) p.flags |= scene::kUnlit;
         }
-        p.first_index = first_index, p.index_count = index_count;
         if (native)
             if (const Value& n = mat["extras"]["gt3r"]["native"]; n.is_object()) {
                 auto [it, added] = native_of.emplace(&mat, int(native->recipes.size()));

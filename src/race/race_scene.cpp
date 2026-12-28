@@ -147,7 +147,6 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan data, const std::stri
     for (const scene::Mesh& m : scenery.meshes)
         for (const scene::Primitive& p : m.primitives) stats_.triangles += p.index_count / 3;
     stats_.meshes = scenery.meshes.size();
-    stats_.textures = scenery.textures.size();
     // (The course models keep their geometry: GT3 clips at the guard band, DrawItem::guard_band.)
     scenery_ = std::make_unique<render::GpuModel>(ctx, scenery, true);
     cluts_.add(scenery_.get(), std::move(scenery_cluts));

@@ -178,7 +178,6 @@ void RaceScreen::start(App& app, const Replay* replay) {
         for (const data::Course& c : db_.courses())
             if (c.label == ce.label) title_name_ = c.name;
         course_label_for_dirt_ = ce.label;
-        course_dirt_ = dirt_course();
         if (replay) {
             paint_seed_override_ = replay->paint_seed;
             race_event_ = replay->event, race_opponents_ = replay->opponents;
@@ -954,7 +953,6 @@ bool RaceScreen::build_vehicle(App& app) {
             camera2_car_.reset();
             // Player 2's car as the battle has it (a garage car: its own model and bought wheels).
             const int paint2 = battle_.paint2;
-            std::string car2 = preset_.car2.empty() ? car_.label : preset_.car2;
             const std::string& model2 = battle_.model2;
             const std::string& wheel2 = battle_.wheel2;
             if (field_->has_second() &&

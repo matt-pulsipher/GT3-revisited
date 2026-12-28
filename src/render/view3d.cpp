@@ -1438,7 +1438,6 @@ void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL
     FragmentUniforms fu{};
     fu.params[0] = -1, fu.params[1] = 1, fu.params[3] = 5;
     fu.tint[0] = fu.tint[1] = fu.tint[2] = 1, fu.tint[3] = alpha;
-    fu.light_dir[1] = 1;
     if (grade) {
         for (int i = 0; i < 3; ++i) fu.grade[i] = grade->curve[i];
         fu.grade[3] = grade->saturation;
@@ -1698,7 +1697,6 @@ void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, c
                                                {low ? haze_low_.tex : ctx_.white_texture(), ctx_.sampler(true, true, true)}};
         SDL_BindGPUFragmentSamplers(pass, 0, sbs, 3);
         FragmentUniforms fu{};
-        fu.light_dir[1] = 1;
         fu.params[0] = -1; // no alpha test
         fu.params[1] = 1;  // unlit: texture x vertex colour
         if (hdr_active_ && !frame) {
@@ -2036,7 +2034,6 @@ void View3D::encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
     fu.flat_color[2] = mask ? 1.0f : 0.0f;
     fu.flat_color[3] = r.threshold;
     fu.tint[0] = r.gain[0], fu.tint[1] = r.gain[1], fu.tint[2] = r.gain[2], fu.tint[3] = alpha;
-    fu.light_dir[1] = 1;
     fu.view_row0[0] = r.scale[0], fu.view_row0[1] = r.scale[1];
     fu.view_row0[2] = r.offset[0], fu.view_row0[3] = r.offset[1];
     std::copy(r.clamp, r.clamp + 4, fu.view_row1);
