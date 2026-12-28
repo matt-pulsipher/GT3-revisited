@@ -34,6 +34,15 @@ using TextDrawer = std::function<void(SDL_Renderer*, const TextDrawRequest&)>;
 constexpr float kTextInset = 12.0f;
 struct ElementDraw;
 void apply_text_inset(std::vector<ElementDraw>& list);
+// A text's place in its box (TextStyle::align's low nibble, the 3x3 anchor; past 8: the middle): column 0..2 left to
+// right, row 0..2 top to bottom.
+struct TextAnchor {
+    int col, row;
+};
+inline TextAnchor text_anchor(u16 align) {
+    const int anchor = (align & 0x0F) > 8 ? 4 : align & 0x0F;
+    return {anchor % 3, anchor / 3};
+}
 
 // Default: SDL's 8x8 debug font scaled to the font's pixel size.
 void draw_text_debug_font(SDL_Renderer* r, const TextDrawRequest& req);
