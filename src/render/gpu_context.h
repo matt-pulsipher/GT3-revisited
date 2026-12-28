@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -39,6 +40,8 @@
 namespace gt3r::render {
 
 struct CinemaPipelines;
+struct CinemaRtPipelines;
+using RtPipelineMaker = SDL_GPUComputePipeline* (*)(SDL_GPUDevice* dev, int index);
 class ModShaders;     // render/mod_shaders.h
 struct ModShaderPass;
 
@@ -146,7 +149,7 @@ struct PipelineKey {
     // With plain: the hot path without uv_region, fade, sheen, tint, forced alpha, 5-bit quantization or HDR:
     // model.frag's FAST variant (1 sampler, 48-byte FastFragmentUniforms).
     bool fast_plain = false;
-    // With plain + fast_plain: same lean fast path with region_uv (FAST + FAST_UVR, 64-byte UBO).
+    // With plain + fast_plain: same lean fast path with region_uv (FAST + FAST_UVR).
     bool fast_uvr = false;
     // Constant alpha 0 write (WetRoad's frame-alpha clear quad): alpha_zero_frag (0 samplers, 0 UBOs).
     bool alpha_zero = false;
@@ -178,6 +181,11 @@ struct WarmProgress {
     int done = 0, total = 0;
     bool ready() const { return done >= total; }
 };
+
+// How many shaders or pipelines a device makes at once. Metal on a Mac: half the processor's cores, 6 at most. SDL's Metal
+// backend keeps nothing between the two calls and Metal's device takes them from any thread. One at a time on a phone or a
+// tablet, and on every other driver (SDL_GetGPUDeviceDriver).
+unsigned gpu_build_threads(std::string_view driver, bool mobile, unsigned cores);
 
 struct GpuOptions {
     int msaa = 4;       // 1, 2, 4 or 8; clamped to what the device supports
@@ -279,11 +287,21 @@ public:
     // Starts building those passes' shaders and pipelines on a background thread, once (later calls do
     // nothing): when a setting that uses them is on at startup or is switched on, so they are ready
     // before a race needs them. cinema_pipelines(): null until they are built (and when they cannot be).
-    void prepare_cinema();
+    // `ray_tracing`: then the ray tracing's as well, on the same thread after them, or alone when they are there.
+    void prepare_cinema(bool ray_tracing = false);
     const CinemaPipelines* cinema_pipelines() const {
         return cinema_ready_.load(std::memory_order_acquire) ? cinema_.get() : nullptr;
     }
     bool cinema_ready() const { return cinema_pipelines() != nullptr; }
+    // The ray tracing's pipelines: null until they are built. cinema_rt_failed: the device cannot make them (logged; not
+    // tried again).
+    const CinemaRtPipelines* cinema_rt_pipelines();
+    bool cinema_rt_failed() const { return cinema_rt_state_.load(std::memory_order_acquire) == RtState::Failed; }
+    // Whether a frame that wants ray tracing waits for its pipelines: a run that records or measures frames needs each of
+    // them traced. The game turns it off for a player, whose race goes on with the shadow maps until they are built.
+    void wait_for_ray_tracing(bool on) { cinema_rt_wait_ = on; }
+    // Tests: what makes each ray tracing pipeline (before prepare_cinema).
+    void set_rt_pipeline_maker(RtPipelineMaker make) { cinema_rt_make_ = make; }
     // Ray tracing chosen ([video] ray_tracing with Full lighting): the models loaded while it is on keep the triangles
     // their ray tracing trees are built from (GpuModel::rt_blas); with it off they keep none. Set by the game before it
     // loads a race's models.
@@ -337,8 +355,9 @@ public:
     SDL_GPUShader* create_shader(const ShaderCode& code, bool vertex, Uint32 samplers, Uint32 uniform_buffers);
 
     SDL_GPUGraphicsPipeline* pipeline(const PipelineKey& key);
+    size_t pipeline_count(); // those made at this sample count, on any thread
     u64 pipeline_generation() const { return pipelines_gen_.load(std::memory_order_acquire); }
-    // Creates the pipelines races and menus draw with on a background thread, ahead of their
+    // Creates the pipelines races and menus draw with in the background (gpu_build_threads), ahead of their
     // first use: one takes ~65 ms on a Galaxy A15 (Mali), a stutter the first time each blend /
     // cull / write combination appears in a session. Not on OpenGL ES (its objects belong to
     // the context, on the main thread). The list is render/warm_keys.h's. A new sample count builds it again.
@@ -445,8 +464,14 @@ private:
     void next_block_format(); // hw_compressed_format_: the next one offered after it, or None
     void release_samplers();
     SDL_GPUGraphicsPipeline* create_pipeline(const PipelineKey& key);
-    bool build_pipeline(const PipelineKey& key); // into pipelines_ unless there; true when built
+    enum class Built { Made, There, Failed };
+    // Into pipelines_ unless there. A failure is kept too when `last`; otherwise it is Failed, to be made again.
+    Built build_pipeline(const PipelineKey& key, bool last);
     WarmDevice warm_device() const;
+    // work(i, last), which makes a shader or a pipeline, for every i < n: on this thread as long as the driver has them kept,
+    // then on gpu_build_threads from the first it has to compile. One that fails there (false) is made once more on this
+    // thread, alone; `last`: no more tries follow. Returns when all are done.
+    template <class Work> void build_each(size_t n, const Work& work) const;
     void stop_warming();
     void release_pipelines();
 
@@ -516,7 +541,7 @@ private:
     u64 timing_last_done_ns_ = 0; // (the thread's: the frame before's fence)
     std::string device_text_;
     std::unordered_map<int, std::unordered_map<u64, SDL_GPUGraphicsPipeline*>> msaa_pipelines_; // by SDL_GPUSampleCount
-    std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' thread adds to it)
+    std::mutex pipelines_mutex_; // pipelines_ (warm_pipelines' threads add to it)
     std::atomic<u64> pipelines_gen_{1};
     std::thread warm_thread_;
     std::atomic<bool> warm_stop_{false};
@@ -527,6 +552,14 @@ private:
     std::thread cinema_thread_;
     std::atomic<bool> cinema_ready_{false}, cinema_stop_{false};
     void stop_cinema(); // waits for cinema_thread_ (stopping it) and releases cinema_
+    enum class RtState { None, Ready, Failed };
+    std::unique_ptr<CinemaRtPipelines> cinema_rt_; // cinema_thread_'s until Ready
+    RtPipelineMaker cinema_rt_make_ = nullptr;     // (null: CinemaRtPipelines::make)
+    std::atomic<RtState> cinema_rt_state_{RtState::None};
+    bool cinema_rt_wait_ = true;
+    std::mutex cinema_mutex_; // the two below
+    bool cinema_rt_asked_ = false, cinema_building_ = false; // (building: cinema_thread_ still looks at asked)
+    void build_cinema(bool passes); // cinema_thread_: the passes' pipelines, then the ray tracing's when asked for
     struct TextureKey {
         u32 width, height;
         u64 hash[2]; // two independent 64-bit hashes of the texels

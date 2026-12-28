@@ -184,8 +184,8 @@ bool setup_original_race(Ee& ee, const data::CarDatabase& db, const Bytes& gtar_
         // conductor
         o.cond = ee.alloc(kCondSize, 64);
         // A later build's conductor constructor leaves the collision bodies of the car slots a race does not use as the
-        // memory was (GT3's clears each), and its collision step reads their in-use word: the block starts cleared.
-        if (sim::concept_program(program())) ee.write_bytes(o.cond, std::vector<u8>(kCondSize, 0));
+        // memory was (GT3's clears each), and its collision step reads their in-use word: the block starts cleared (as alloc
+        // leaves it).
         ee.call(conductor.ctor, {Arg::ptr(o.cond)});
         if (ee.r32(o.cond + kK8 + k_off(0x63A8)) != conductor.vtable) {
             char b[80];

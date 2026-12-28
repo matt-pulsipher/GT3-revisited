@@ -591,11 +591,9 @@ PowerPeak spec_power_peak(const sim::CarSpec& s, float condition) {
     const size_t n = std::min(e.curve_rpm.size(), e.curve_torque.size());
     PowerPeak best;
     if (n == 0) return best;
-    // Sample from the first curve point (rpm rounded to 100) up to max(rev limit, last
-    // point); only rpm up to the rev limit can set the peak; strictly greater wins.
+    // Sample from the first curve point (rpm rounded to 100) up to the rev limit; strictly greater wins.
     const int limit = int(e.rev_limit_rpm);
     const int first = (int(e.curve_rpm[0]) + 50) / 100 * 100;
-    const int last = std::max(limit, (int(e.curve_rpm[n - 1]) + 50) / 100 * 100);
     // The original's curve axis is in rad/s; look up in the same domain so float ties on a
     // flat power plateau resolve the same way.
     constexpr float kRpmToRadS = 0.10471976f; // 2*pi/60
@@ -611,8 +609,7 @@ PowerPeak spec_power_peak(const sim::CarSpec& s, float condition) {
         const float t = span > 0 ? (v - w[i - 1]) / span : 1.0f;
         return e.curve_torque[i - 1] + (e.curve_torque[i] - e.curve_torque[i - 1]) * t;
     };
-    for (int rpm = first; rpm <= last; rpm += 100) {
-        if (rpm > limit) continue;
+    for (int rpm = first; rpm <= limit; rpm += 100) {
         float omega = ps2::mul(float(rpm), kRpmToRadS);
         float t = lookup(omega);
         float kgfm = ps2::mul(t, condition) / 9.8f; // the looked-up torque x the condition factor

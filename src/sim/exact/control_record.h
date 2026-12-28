@@ -68,7 +68,6 @@ struct ControlRecorder {
     RawPad read(std::span<const u8> mem);
     // 0x1F47D8: n frames read from the start (`keep`: from where it is).
     void seek(std::span<const u8> mem, u32 n, bool keep = false);
-    // The block's header (written by close): the frames and the bytes.
     u32 header_frames(std::span<const u8> mem) const;
 };
 

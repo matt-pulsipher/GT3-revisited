@@ -172,10 +172,11 @@ TEST(concept_disc_settings) {
             CHECK(tire_stage(gt, dirt, false) == 12 && tire_stage(gt, dirt, true) == 12);
         }
         // Reset: the Custom set again, every setting its part's own; Normal: back as it was made.
+        const auto custom_final = car->settings.final_drive;
         car->settings.final_drive += 1;
         game::concept_reset_custom(gt, *car);
         CHECK(!game::concept_car_normal(gt, *car) && game::concept_tire_position(gt, *car, false) == 1 &&
-              game::concept_tire_position(gt, *car, true) == 1);
+              game::concept_tire_position(gt, *car, true) == 1 && car->settings.final_drive == custom_final);
         game::concept_fit_normal(gt, *car);
         CHECK(game::concept_car_normal(gt, *car) && car->settings.final_drive == normal.final_drive &&
               car->settings.spring == normal.spring && car->settings.ride_height == normal.ride_height);
@@ -229,7 +230,9 @@ TEST(concept_disc_settings) {
         }
 
         // A race request takes the garage car: its parts and settings, and they follow the settings menu.
-        if (const ConceptHooks& h = concept_hooks(); h.prepare) {
+        const ConceptHooks& h = concept_hooks();
+        CHECK(h.prepare != nullptr);
+        if (h.prepare) {
             GameRequest r;
             r.mode = "single_race", r.course = course, r.car_class = cls, r.car = game::concept_car_image(entry);
             h.prepare(r);

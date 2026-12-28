@@ -257,11 +257,11 @@ non-zero +0x11 → `normal0..3` / `turbo0..3`. Exposed as
 |---|---|---|
 | 0x10 | u8 | gearbox type (0 in stock gear records, presumably the stock box). Any non-zero value enables the race transmission whine (see sound.md, "Race car sounds") [spec] |
 | 0x11 | u8 | forward gear count [spec] |
-| 0x12 | s16 | reverse ratio ×1000 |
+| 0x12 | s16 | reverse ratio ×1000, positive (the driveline negates it); -999 in every computed gearbox (+0x28 set) [data, all 689 records of US 1.10] |
 | 0x14 | 7 × s16 | gear ratios ×1000; -999 = not set (racing gearboxes) |
 | 0x22 | s16 | final drive ×1000 |
 | 0x24 / 0x26 | s16 | final drive max / min (adjustable gearboxes) |
-| 0x28 | u8 | adjustable |
+| 0x28 | u8 | not 0: the ratios are computed from the slider (reverse and gears, [physics.md §6.7](../specs/physics.md)); 59 of the 244 cars' stock gearboxes |
 | 0x29–0x2B | u8 | auto-setting slider (steps?, min, max) [guess] |
 
 The gear ratios used in a race come from the car's user settings (the

@@ -33,7 +33,6 @@ struct RenderingPasses {
     bool volumetric_spray = false;
 
     static RenderingPasses load(const IniDocument& config);
-    // One setting's word ("full"; others: the default).
     static Lighting lighting_from(const std::string& word);
     static RayTracing ray_tracing_from(const std::string& word);
     bool hdr() const { return lighting != Lighting::Original; }

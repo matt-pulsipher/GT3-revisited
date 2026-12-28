@@ -171,7 +171,7 @@ TEST(stock_wheel_export_disc) {
     auto tile = [&](const char* page) -> const menu::MenuImage* {
         const menu::flow::MenuSet::PageRef r = set.page(page);
         const int i = r ? hidden_image(r.layout(), label) : -1;
-        return i >= 0 && size_t(i) < r.scene->images().size() ? &r.scene->images()[size_t(i)] : nullptr;
+        return i >= 0 && size_t(i) < r.scene->image_count() ? &r.scene->image(size_t(i)) : nullptr;
     };
     const menu::MenuImage* shop_tile = tile("at/ws/ws_mod_claudemotors");
     const menu::MenuImage* garage_tile = tile("hm/hm_wheel");

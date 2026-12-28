@@ -59,7 +59,6 @@ void rolling_resistance(Car& c, const Statics& s) {
     c.drive_sum = F();
     c.x4d4 = F();
     c.a_x = F();
-    c.rolling = F();
     F load = c.x4d0;
     for (const Wheel& w : c.w) load = load + w.load * s.rolling_mu[w.surface];
     const F rr = F() < u ? -lookup(s.rolling_curve, u) : lookup(s.rolling_curve, -u);

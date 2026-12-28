@@ -176,7 +176,7 @@ bool plain_pass(const DrawItem& item, const scene::Primitive& p, const DrawOptio
     if ((opt.fog && !opt.fog_gt3) || (p.flags & scene::kDepthOnly)) return false;
     if (p.flags & scene::kEnvironmentMap) {
         const bool textured =
-            item.texture || (p.texture >= 0 && item.model->textures()[size_t(p.texture)].texture != nullptr);
+            item.texture || (p.texture >= 0 && item.model->textures()[size_t(p.texture)].has_texture());
         if (!item.sphere_map || !textured || p.env_kind == 0) return false;
     }
     return (p.flags & scene::kUnlit) || p.material.valid;
@@ -693,7 +693,7 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
     // The optional passes (opt.cinema) once their pipelines are built (GpuContext::prepare_cinema,
     // in the background): the picture without them until then.
     if (opt.cinema.any() && !ctx_.cinema_ready()) {
-        ctx_.prepare_cinema();
+        ctx_.prepare_cinema(opt.cinema.tier3 && opt.cinema.rt_mode > 0);
         DrawOptions plain = opt;
         plain.cinema = {};
         draw(renderer, rect, view, proj, eye, items, plain);
@@ -1438,7 +1438,6 @@ void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL
     FragmentUniforms fu{};
     fu.params[0] = -1, fu.params[1] = 1, fu.params[3] = 5;
     fu.tint[0] = fu.tint[1] = fu.tint[2] = 1, fu.tint[3] = alpha;
-    fu.light_dir[1] = 1;
     if (grade) {
         for (int i = 0; i < 3; ++i) fu.grade[i] = grade->curve[i];
         fu.grade[3] = grade->saturation;
@@ -1698,7 +1697,6 @@ void View3D::encode_screen(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, c
                                                {low ? haze_low_.tex : ctx_.white_texture(), ctx_.sampler(true, true, true)}};
         SDL_BindGPUFragmentSamplers(pass, 0, sbs, 3);
         FragmentUniforms fu{};
-        fu.light_dir[1] = 1;
         fu.params[0] = -1; // no alpha test
         fu.params[1] = 1;  // unlit: texture x vertex colour
         if (hdr_active_ && !frame) {
@@ -1818,10 +1816,7 @@ bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& v
         });
         if (full_rect) break;
     }
-    if (!any_vis) {
-        osp_scissor_ = {0, 0, 0, 0};
-        return false;
-    }
+    if (!any_vis) return false;
     if (full_rect) {
         osp_scissor_ = {0, 0, used_w_, used_h_};
     } else {
@@ -1830,10 +1825,7 @@ bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& v
         const int x1 = std::clamp(int(std::ceil((max_x * 0.5f + 0.5f) * float(used_w_))) + pad, 0, used_w_);
         const int y0 = std::clamp(int(std::floor((0.5f - max_y * 0.5f) * float(used_h_))) - pad, 0, used_h_);
         const int y1 = std::clamp(int(std::ceil((0.5f - min_y * 0.5f) * float(used_h_))) + pad, 0, used_h_);
-        if (x1 <= x0 || y1 <= y0) {
-            osp_scissor_ = {0, 0, 0, 0};
-            return false;
-        }
+        if (x1 <= x0 || y1 <= y0) return false;
         osp_scissor_ = {x0, y0, x1 - x0, y1 - y0};
     }
     const float lw = float(used_w_) / float(osp_div_), lh = float(used_h_) / float(osp_div_);
@@ -1845,10 +1837,7 @@ bool View3D::encode_offscreen_particles(SDL_GPUCommandBuffer* cmd, const Mat4& v
     const int lx1 = std::clamp((osp_scissor_.x + osp_scissor_.w + osp_div_ - 1) / osp_div_ + 4, lx0, max_lw);
     const int ly1 = std::clamp((osp_scissor_.y + osp_scissor_.h + osp_div_ - 1) / osp_div_ + 4, ly0, max_lh);
     const SDL_Rect sc{lx0, ly0, lx1 - lx0, ly1 - ly0};
-    if (sc.w <= 0 || sc.h <= 0) {
-        osp_scissor_ = {0, 0, 0, 0};
-        return false;
-    }
+    if (sc.w <= 0 || sc.h <= 0) return false;
     const DrawStats kept = stats_;
     for (int k = 1; k <= 3; ++k) {
         SDL_GPUColorTargetInfo ct{};
@@ -2045,7 +2034,6 @@ void View3D::encode_resample(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
     fu.flat_color[2] = mask ? 1.0f : 0.0f;
     fu.flat_color[3] = r.threshold;
     fu.tint[0] = r.gain[0], fu.tint[1] = r.gain[1], fu.tint[2] = r.gain[2], fu.tint[3] = alpha;
-    fu.light_dir[1] = 1;
     fu.view_row0[0] = r.scale[0], fu.view_row0[1] = r.scale[1];
     fu.view_row0[2] = r.offset[0], fu.view_row0[3] = r.offset[1];
     std::copy(r.clamp, r.clamp + 4, fu.view_row1);
@@ -2445,28 +2433,17 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     float planes[6][4];
     frustum_planes(view_proj, planes);
 
-    Vec3 l = normalize(opt.light_dir);
+    // (The lights, fog color and tint: each model draw sets its own; the wireframe's flat color reads none of them.)
     FragmentUniforms fu{};
-    fu.light_dir[0] = l.x, fu.light_dir[1] = l.y, fu.light_dir[2] = l.z, fu.light_dir[3] = opt.ambient;
+    fu.light_dir[3] = opt.ambient;
     fu.camera_pos[0] = eye.x, fu.camera_pos[1] = eye.y, fu.camera_pos[2] = eye.z;
     for (int i = 0; i < 4; ++i) fu.flat_color[i] = opt.wire_color[i];
-    for (int i = 0; i < 3; ++i) fu.fog_color[i] = opt.fog_color[i];
     fu.fog_params[0] = opt.fog_start;
     fu.fog_params[1] = 1.0f / std::max(opt.fog_end - opt.fog_start, 1e-3f);
     fu.fog_params[2] = opt.fog_max;
     fu.fog_params[3] = opt.fog_gt3 ? 1.0f : 0.0f;
-    for (int i = 0; i < 3; ++i) {
-        fu.light_ambient[i] = opt.light_ambient[i], fu.light_diffuse[i] = opt.light_diffuse[i];
+    for (int i = 0; i < 3; ++i)
         fu.env_sky[i] = opt.env_sky[i], fu.env_horizon[i] = opt.env_horizon[i], fu.env_ground[i] = opt.env_ground[i];
-    }
-    for (int i = 0; i < 3; ++i) fu.light_specular[i] = opt.light_specular[i];
-    for (int k = 0; k < 3 && k < opt.fill_count; ++k) {
-        float* d = k == 0 ? fu.light2_dir : k == 1 ? fu.light3_dir : fu.light4_dir;
-        float* df = k == 0 ? fu.light2_diffuse : k == 1 ? fu.light3_diffuse : fu.light4_diffuse;
-        float* sp = k == 0 ? fu.light2_specular : k == 1 ? fu.light3_specular : fu.light4_specular;
-        for (int i = 0; i < 3; ++i) d[i] = opt.fill_dir[k][i], df[i] = opt.fill_diffuse[k][i], sp[i] = opt.fill_specular[k][i];
-        d[3] = 1;
-    }
     fu.light_ambient[3] = opt.gt3_lighting ? 1.0f : 0.0f;
     fu.env_sky[3] = opt.reflection_fresnel;
     SDL_GPUTexture* env_tex = opt.env_cube ? opt.env_cube : placeholder_cube();
@@ -2474,7 +2451,6 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     SDL_GPUTextureSamplerBinding sphere_sb{opt.env_sphere ? opt.env_sphere : ctx_.white_texture(),
                                            ctx_.sampler(true, true)};
     fu.output[0] = opt.quantize_rgb5 ? 1.0f : 0.0f;
-    for (float& t : fu.tint) t = 1.0f;
     // The view-dependent lookups' orientation (DrawOptions::reflection_view).
     const Mat4& rview = opt.reflection_view ? *opt.reflection_view : view;
     for (int i = 0; i < 4; ++i) fu.view_row0[i] = rview.at(0, i), fu.view_row1[i] = rview.at(1, i);
@@ -2678,7 +2654,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     };
     FragmentUniforms pushed_fu{};
     FastFragmentUniforms pushed_ffu{};
-    int fu_kind = 0; // 0 = none, 1 = fast48, 2 = fast64, 3 = full
+    int fu_kind = 0; // 0 = none, 1 = fast, 2 = fast with uv_region, 3 = full
     auto push_fragment = [&](const FragmentUniforms& u) {
         if (fu_kind == 3 && std::memcmp(&u, &pushed_fu, sizeof(u)) == 0) return;
         flush();
@@ -2924,7 +2900,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         }
         const GpuModel* model = v.item->model;
         const bool textured_p =
-            v.item->texture || (p.texture >= 0 && model->textures()[size_t(p.texture)].texture != nullptr);
+            v.item->texture || (p.texture >= 0 && model->textures()[size_t(p.texture)].has_texture());
         const bool blended_p = key.blend != BlendMode::Opaque;
         const bool vertex_env_p = v.item->sphere_map && (p.flags & scene::kEnvironmentMap) && textured_p && p.env_kind != 0;
         // Opaque-texture alpha-test elision: when min_tex_alpha * min_vert_alpha is guaranteed above
@@ -2936,7 +2912,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             u8 tex_min = 255;
             if (p.texture >= 0) {
                 const GpuModel::TextureInfo& ti = model->textures()[size_t(p.texture)];
-                if (ti.texture)
+                if (ti.has_texture())
                     tex_min = (!ti.dynamic && pi < v.mesh->primitive_tex_min_alpha.size())
                                   ? v.mesh->primitive_tex_min_alpha[pi]
                                   : ti.min_alpha;
@@ -3028,15 +3004,15 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             textured = true;
         } else if (p.texture >= 0) {
             const GpuModel::TextureInfo& t = model->textures()[size_t(p.texture)];
-            if (t.texture) {
-                sb = {t.texture, ctx_.sampler(t.clamp_u || (p.flags & scene::kClampU), t.clamp_v || (p.flags & scene::kClampV),
+            if (SDL_GPUTexture* tex = model->sampled_texture(size_t(p.texture))) {
+                sb = {tex, ctx_.sampler(t.clamp_u || (p.flags & scene::kClampU), t.clamp_v || (p.flags & scene::kClampV),
                                               t.no_mips)};
                 tex_w = std::max(t.width, 1u), tex_h = std::max(t.height, 1u);
             }
-            textured = t.texture != nullptr;
+            textured = t.has_texture();
             base_only = t.no_mips;
         }
-        // Hot fast_plain / fast_uvr path: 1 sampler + 48/64-byte UBO, skipping the 528-byte FragmentUniforms fill.
+        // Hot fast_plain / fast_uvr path: 1 sampler + FastFragmentUniforms, skipping the FragmentUniforms fill.
         if (key.fast_plain) {
             bind_sampler0(sb);
             const bool unlit_p = (p.flags & scene::kUnlit) != 0;
@@ -3654,7 +3630,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
                             u8 tmin = 255;
                             if (p.texture >= 0) {
                                 const GpuModel::TextureInfo& ti = mdl->textures()[size_t(p.texture)];
-                                if (ti.texture)
+                                if (ti.has_texture())
                                     tmin = (!ti.dynamic && pi < vk.mesh->primitive_tex_min_alpha.size())
                                                ? vk.mesh->primitive_tex_min_alpha[pi]
                                                : ti.min_alpha;

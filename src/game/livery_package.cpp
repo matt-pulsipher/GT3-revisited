@@ -47,11 +47,10 @@ std::string clean(std::string s) {
     return s;
 }
 
-std::string livery_ini(const race::CustomPaint& p, const std::string& from) {
+std::string livery_ini(const race::CustomPaint& p) {
     std::string s = "[livery]\nname = " + clean(p.name) + "\nauthor = " + clean(p.author) + "\nmodel = " + p.model +
                     "\npaint = " + std::to_string(p.finish) + "\n";
     if (p.colour) s += "color = " + race::rgb_text(p.rgb) + "\n";
-    if (!from.empty()) s += "from = " + clean(from) + "\n";
     return s;
 }
 
@@ -75,7 +74,7 @@ std::optional<Bytes> build_livery_package(const race::CustomPaint& p, const Live
         return std::nullopt;
     }
     LiveryPackage pkg;
-    const std::string ini = livery_ini(p, {});
+    const std::string ini = livery_ini(p);
     pkg.files.push_back({"livery.ini", Bytes(ini.begin(), ini.end())});
     for (const auto& [key, path] : texture_pack::pictures_in(p.file.substr(0, slash))) {
         auto t = textures.find(key);

@@ -338,6 +338,20 @@ TEST(gltf_layers) {
     CHECK(model_diff(b, load_glb_model(glb, "road_reflection")).empty());
     const auto blobs = glb_blobs(glb);
     CHECK(blobs.size() == 1 && blobs[0].first == "slot 32" && blobs[0].second == blob);
+    // Read in a different order. One failed request must leave the other layers usable.
+    const GlbDocument parsed(glb);
+    CHECK(parsed.layers() == glb_layers(glb));
+    CHECK(model_diff(b, parsed.model("road_reflection")).empty());
+    bool missing = false;
+    try {
+        parsed.model("absent");
+    } catch (const FormatError&) {
+        missing = true;
+    }
+    CHECK(missing);
+    CHECK(parsed.blobs() == blobs);
+    CHECK(model_diff(a, parsed.model("scenery")).empty());
+    CHECK(model_diff(b, parsed.model("road_reflection")).empty());
     // load_glb: the scenery layer only, by default.
     GlbOptions o;
     o.reflections = false;
@@ -414,7 +428,7 @@ namespace {
 
 // A course's .glb read back: each layer's model as the course file decodes it (its moving parts and color
 // animations too), and every other section byte for byte. Prints and counts what differs.
-size_t course_glb_failures(const Bytes& data, ByteSpan glb, const std::string& path, size_t& layers) {
+size_t course_glb_failures(const Bytes& data, const GlbDocument& glb, const std::string& path, size_t& layers) {
     const course::CourseFile file = course::CourseFile::parse(data);
     const std::string name = path.substr(path.find_last_of('/') + 1);
     size_t failed = 0;
@@ -431,7 +445,7 @@ size_t course_glb_failures(const Bytes& data, ByteSpan glb, const std::string& p
         std::vector<gtm1::AnimatedNodes> animated;
         const scene::Model want = course::build_course_model(data, o, name, &cluts, &animated);
         gtm1::MovingParts moving_back;
-        std::string d = model_diff(want, load_glb_model(glb, l.name, 8192, nullptr, &moving_back, &cluts_back));
+        std::string d = model_diff(want, glb.model(l.name, 8192, nullptr, &moving_back, &cluts_back));
         if (d.empty()) d = moving_diff(animated.empty() ? gtm1::MovingParts{} : animated[0].moving_parts(), moving_back);
         if (d.empty() && !animated.empty()) { // (and as the game's node runs draw them)
             gtm1::AnimatedNodes& a = animated[0];
@@ -451,7 +465,7 @@ size_t course_glb_failures(const Bytes& data, ByteSpan glb, const std::string& p
         }
     }
     size_t sections = 0;
-    for (const auto& [blob, bytes] : glb_blobs(glb)) {
+    for (const auto& [blob, bytes] : glb.blobs()) {
         const int slot = std::atoi(blob.c_str() + 5);
         const ByteSpan s = file.section(data, slot);
         if (!(bytes == Bytes(s.begin(), s.end()))) std::printf("  %s %s differs\n", path.c_str(), blob.c_str()), ++failed;
@@ -483,16 +497,17 @@ TEST(gltf_course_round_trip_disc) {
         std::string ini;
         const Bytes glb = course::export_course_glb(data, name, &ini);
         ++courses;
-        failed += course_glb_failures(data, glb, e.path, layers);
         // Every custom property one a 3D program keeps (Blender: docs/formats/gltf.md "Through Blender").
         for (const std::string& p : glb_extras_problems(glb)) std::printf("  %s: %s\n", e.path.c_str(), p.c_str()), ++failed;
+        const GlbDocument parsed(glb);
+        failed += course_glb_failures(data, parsed, e.path, layers);
         // The road layer read back into the road section: the section as it is.
         const ByteSpan road = file.section(data, course::kSlotRoad);
-        if (has_magic(road, "GTRW") && course::gtrw_from_glb(glb, road) != Bytes(road.begin(), road.end()))
+        if (has_magic(road, "GTRW") && course::gtrw_from_glb(parsed, road) != Bytes(road.begin(), road.end()))
             std::printf("  %s: the road layer reads back different\n", e.path.c_str()), ++failed;
         // The road reflection: the file's own layers, and its settings as Env0 holds them.
         if (!ini.empty()) {
-            const course::RoadReflectionModels r = course::glb_road_reflection(glb);
+            const course::RoadReflectionModels r = course::glb_road_reflection(parsed);
             CHECK(!r.empty());
             const IniDocument doc = IniDocument::parse(ini);
             const course::RoadReflectionSettings a = course::RoadReflectionSettings::from_ini(*doc.find("road_reflection"));

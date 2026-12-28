@@ -683,8 +683,9 @@ MusicTags parse_music_tags(MusicFileType type, ByteSpan head, ByteSpan tail) {
     return t;
 }
 
-MusicTags read_music_tags(const std::string& path, MusicFileType type) {
+MusicTags read_music_tags(const std::string& path, MusicFileType type, bool* complete) {
     MusicTags t;
+    if (complete) *complete = false;
     std::unique_ptr<File> f;
     try {
         f = File::open(path);
@@ -695,6 +696,7 @@ MusicTags read_music_tags(const std::string& path, MusicFileType type) {
     try {
         const u64 size = f->size();
         Bytes head = f->read_at(0, size_t(std::min<u64>(size, kHead)));
+        if (complete) *complete = true;
         if (type == MusicFileType::Mp3 || type == MusicFileType::Flac) {
             // A tag longer than the first read (cover art first): read it whole, up to 1 MB.
             const size_t want = id3v2_size(head);
@@ -729,6 +731,7 @@ MusicTags read_music_tags(const std::string& path, MusicFileType type) {
             if (!id3.empty()) parse_id3v2(id3, t);
         }
     } catch (const std::exception&) {
+        if (complete) *complete = false;
     }
     return t;
 }
