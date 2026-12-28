@@ -7,6 +7,7 @@
 #include "base/sha256.h"
 #include "vfs/vfs.h"
 #include "net/session.h"
+#include "formats/png_reader.h"
 
 #include <lua.hpp>
 
@@ -64,6 +65,10 @@ struct Vm {
     std::vector<Command>& commands;
     const Hud* hud = nullptr;
     const Graph* graph = nullptr;
+    const RaceFeed* feed = nullptr;
+    unsigned hidden = 0;
+    Cut cut;
+    bool save_results = false;
     bool opponents_available = false;
     size_t used = 0, growth = 0, start = 0;
     int ticks = 0;
@@ -126,7 +131,7 @@ struct Vm {
         auto& vm = get(l);
         if (vm.commands.size() - vm.start >= kMaxCommands) return luaL_error(l, "too many draw commands");
         const auto kind = Command::Kind(lua_tointeger(l, lua_upvalueindex(1)));
-        const int first = kind == Command::Sprite ? 2 : 1;
+        const int first = kind == Command::Sprite || kind == Command::Image ? 2 : 1;
         const float x = number(l, first), y = number(l, first + 1);
         float w = 0, h = 0, angle = 0;
         u32 rgba;
@@ -155,6 +160,13 @@ struct Vm {
             h = number(l, 4, 0);
             rgba = color(l, 5);
             break;
+        case Command::Image:
+            text = luaL_checklstring(l, 1, &len);
+            if (!vm.mod.images.contains(std::string_view(text, len))) return luaL_argerror(l, 1, "unknown image");
+            w = number(l, 4, 0, 2048);
+            h = number(l, 5, 0, 2048);
+            rgba = color(l, 6);
+            break;
         case Command::Sprite:
             text = luaL_checklstring(l, 1, &len);
             if (std::string_view(text, len) != "vehicle" && std::string_view(text, len) != "gt4.tire_diagram_car")
@@ -166,7 +178,8 @@ struct Vm {
             break;
         default: return luaL_error(l, "unknown command");
         }
-        vm.commands.push_back({kind, x, y, w, h, angle, rgba, std::string(text, len)});
+        vm.commands.push_back({kind, x, y, w, h, angle, rgba, std::string(text, len), {}});
+        if (kind == Command::Image) vm.commands.back().image = vm.mod.images.at(vm.commands.back().text);
         return 0;
     }
 
@@ -194,10 +207,137 @@ struct Vm {
         lua_setfield(l, -2, name);
     }
 
+    static void flag(lua_State* l, const char* name, bool value) {
+        lua_pushboolean(l, value);
+        lua_setfield(l, -2, name);
+    }
+    static void integer(lua_State* l, const char* name, int value) {
+        lua_pushinteger(l, value);
+        lua_setfield(l, -2, name);
+    }
+    static void string(lua_State* l, const char* name, std::string_view value) {
+        if (value.empty()) return;
+        size_t n = std::min<size_t>(value.size(), 96);
+        while (n && n < value.size() && (u8(value[n]) & 0xc0) == 0x80) --n;
+        lua_pushlstring(l, value.data(), n);
+        lua_setfield(l, -2, name);
+    }
+    static void optional(lua_State* l, const char* name, double n) {
+        if (n >= 0 && std::isfinite(n)) field(l, name, n);
+    }
+    static void race_data(lua_State* l, const RaceFeed& feed) {
+        const Race& r = feed.race();
+        string(l, "mode", r.mode == Mode::Replay ? "replay" : r.mode == Mode::Watch ? "watch" : "drive");
+        string(l, "course", r.course);
+        field(l, "elapsed", r.elapsed);
+        field(l, "track_length", r.length);
+        integer(l, "total_laps", r.laps);
+        integer(l, "focus", r.focus);
+        flag(l, "started", r.started);
+        flag(l, "complete", r.complete);
+        flag(l, "can_direct", r.can_direct && get(l).mod.director);
+        integer(l, "cameras", r.cameras);
+        lua_createtable(l, int(r.standings.size()), 0);
+        int i = 0;
+        for (const Entry& e : r.standings) {
+            lua_createtable(l, 0, 32);
+            integer(l, "id", e.id);
+            integer(l, "position", e.position);
+            flag(l, "player", e.player);
+            string(l, "label", e.label);
+            string(l, "name", e.name);
+            string(l, "class", e.category);
+            string(l, "driver", e.driver);
+            integer(l, "laps", e.laps);
+            integer(l, "lap", e.laps + !e.finished);
+            flag(l, "finished", e.finished);
+            field(l, "speed", e.speed);
+            field(l, "distance", e.distance);
+            if (r.length > 0) field(l, "progress", e.distance / r.length - std::floor(e.distance / r.length));
+            optional(l, "lap_time", e.lap_time);
+            optional(l, "best_lap", e.best_lap);
+            optional(l, "last_lap", e.last_lap);
+            optional(l, "finish_time", e.finish_time);
+            optional(l, "gap", e.gap);
+            optional(l, "interval", e.interval);
+            optional(l, "gap_m", e.gap_m);
+            optional(l, "interval_m", e.interval_m);
+            flag(l, "in_pits", e.pit);
+            flag(l, "off_track", e.off_track);
+            if (e.contact) string(l, "contact", e.contact == 2 ? "vehicle" : "scenery");
+            integer(l, "stops", e.stops);
+            if (e.fuel) field(l, "fuel", *e.fuel);
+            if (e.capacity) field(l, "capacity", *e.capacity);
+            string(l, "tire_front", e.front);
+            string(l, "tire_rear", e.rear);
+            if (e.tires[0] >= 0) {
+                lua_createtable(l, 4, 0);
+                for (int w = 0; w < 4 && e.tires[w] >= 0; ++w) {
+                    lua_pushnumber(l, e.tires[w]);
+                    lua_rawseti(l, -2, w + 1);
+                }
+                lua_setfield(l, -2, "tires");
+            }
+            lua_rawseti(l, -2, ++i);
+        }
+        lua_setfield(l, -2, "standings");
+        lua_createtable(l, int(feed.events().size()), 0);
+        i = 0;
+        for (const Event& e : feed.events()) {
+            lua_createtable(l, 0, 6);
+            string(l, "type", e.type);
+            field(l, "time", e.time);
+            if (e.id) integer(l, "id", e.id);
+            if (e.other) integer(l, "other", e.other);
+            if (e.lap) integer(l, "lap", e.lap);
+            optional(l, "lap_time", e.lap_time);
+            lua_rawseti(l, -2, ++i);
+        }
+        lua_setfield(l, -2, "events");
+    }
+
+    static int hide(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.hud) return luaL_error(l, "hide outside on_hud");
+        size_t len;
+        const char* key = luaL_checklstring(l, 1, &len);
+        std::string_view layer(key, len);
+        if (layer == "order") vm.hidden |= Order;
+        else if (layer == "timing") vm.hidden |= Timing;
+        else if (layer == "map") vm.hidden |= Map;
+        else if (layer == "meters") vm.hidden |= Meters;
+        else return luaL_argerror(l, 1, "unknown HUD layer");
+        return 0;
+    }
+    static int cut_to(lua_State* l) {
+        auto& vm = get(l);
+        const auto id = luaL_checkinteger(l, 1);
+        const auto camera = luaL_optinteger(l, 2, 0);
+        bool ok = false;
+        if (vm.hud && !vm.hud->online && vm.mod.director && vm.feed && vm.feed->race().can_direct) {
+            const auto& r = vm.feed->race();
+            if (camera >= 0 && camera <= r.cameras && std::any_of(r.standings.begin(), r.standings.end(),
+                    [id](const auto& e) { return e.id == id; })) {
+                vm.cut = {int(id), int(camera)};
+                ok = true;
+            }
+        }
+        lua_pushboolean(l, ok);
+        return 1;
+    }
+    static int save(lua_State* l) {
+        auto& vm = get(l);
+        const bool ok = vm.hud && !vm.hud->online && vm.mod.results && vm.hud->mode != Mode::Replay;
+        if (ok) vm.save_results = true;
+        lua_pushboolean(l, ok);
+        return 1;
+    }
+
     static void vehicle(lua_State* l, const Vehicle& v) {
         lua_createtable(l, 0, 7);
         field(l, "width", v.width);
         field(l, "length", v.length);
+        if (get(l).mod.broadcast && v.id) integer(l, "id", get(l).opponents_available ? v.id : 1);
     }
     static void frame(lua_State* l, const Hud& h) {
         lua_createtable(l, 0, 20);
@@ -240,6 +380,7 @@ struct Vm {
             lua_rawseti(l, -2, ++i);
         }
         lua_setfield(l, -2, "opponents");
+        if (get(l).feed) race_data(l, *get(l).feed);
     }
     static void curve(lua_State* l, const Graph& g) {
         lua_createtable(l, 0, 7);
@@ -279,10 +420,18 @@ struct Vm {
         lua_newtable(l);
         lua_pushcfunction(l, anchor);
         lua_setfield(l, -2, "anchor");
+        if (mod.broadcast) {
+            lua_pushcfunction(l, hide);
+            lua_setfield(l, -2, "hide");
+            lua_pushcfunction(l, cut_to);
+            lua_setfield(l, -2, "cut");
+            lua_pushcfunction(l, save);
+            lua_setfield(l, -2, "save_results");
+        }
         lua_setglobal(l, "hud");
         lua_newtable(l);
-        const char* names[] = {"line", "rect", "circle", "text", "sprite"};
-        for (int i = 0; i < 5; ++i) {
+        const char* names[] = {"line", "rect", "circle", "text", "sprite", "image"};
+        for (int i = 0; i < (mod.broadcast ? 6 : 5); ++i) {
             lua_pushinteger(l, i);
             lua_pushcclosure(l, draw, 1);
             lua_setfield(l, -2, names[i]);
@@ -318,6 +467,9 @@ struct Vm {
 
     std::string call(const Hud* h, const Graph* g) {
         start = commands.size();
+        cut = {};
+        hidden = 0;
+        save_results = false;
         if (!state) {
             growth = 2 * kHeap;
             state = lua_newstate(alloc, this, luaL_makeseed(nullptr));
@@ -387,6 +539,9 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         auto& e = *mods_.emplace_back(std::make_unique<Instance>());
         e.id = m.id;
         e.hook = m.overlay->hook;
+        e.broadcast = m.overlay->broadcast;
+        e.director = m.overlay->director;
+        e.results = m.overlay->results;
         e.error = m.overlay->error;
         if (!e.error.empty()) continue;
         if (e.hook == Hook::EngineCurve && app_identity().file_stem != "gt4r") {
@@ -405,6 +560,12 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
             continue;
         }
         e.digest = sha256_hex(e.source);
+        // An API 1 approval can never turn into a camera or file permission through
+        // an edit to mod.ini. Reskinning a PNG doesn't change the executable permissions.
+        if (e.broadcast) {
+            const std::string key = std::string("hud2:") + (e.director ? "1" : "0") + (e.results ? "1:" : "0:") + e.digest;
+            e.digest = sha256_hex({reinterpret_cast<const u8*>(key.data()), key.size()});
+        }
         e.section = section_for(key, m.id);
         e.approved = config.get(e.section, "approved") == e.digest;
         e.settings = m.overlay->settings;
@@ -420,9 +581,30 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         if (e.approved && m.enabled) {
             if (active++ >= kMaxExtensions) e.error = "Too many overlays enabled (maximum 8).";
             else {
+                size_t pixels = 1024 * 1024;
+                for (const auto& [name, image] : m.overlay->images) {
+                    const auto png = File::open(m.root + "/" + image);
+                    if (!png || !png->size() || png->size() > 4 * 1024 * 1024) {
+                        e.error = "Missing or oversized overlay image: " + image;
+                        break;
+                    }
+                    try {
+                        auto decoded = std::make_shared<PngImage>(decode_png(png->read_at(0, size_t(png->size())), 1024, pixels));
+                        pixels -= decoded->rgba.size();
+                        e.images.emplace(name, std::move(decoded));
+                    } catch (const FormatError&) {
+                        e.error = "Invalid or oversized overlay image: " + image;
+                        break;
+                    }
+                }
+                if (!e.error.empty()) {
+                    e.images.clear();
+                    continue;
+                }
                 e.active = true;
                 for (auto& old : previous) {
                     if (old && old->section == e.section && old->digest == e.digest && old->hook == e.hook && old->settings == e.settings) {
+                        old->images = std::move(e.images);
                         mods_.back() = std::move(old);
                         break;
                     }
@@ -447,7 +629,39 @@ bool Host::active(Hook hook, bool online) const {
     return false;
 }
 
-void Host::begin_race() {
+bool Host::broadcast(bool online) const {
+    for (const auto& m : mods_)
+        if (m->broadcast && m->active) return access(Hook::Hud, online) != net::HudPolicy::Off;
+    return false;
+}
+
+void Host::observe(Race sample) {
+    const auto policy = access(Hook::Hud, sample.online);
+    if (policy == net::HudPolicy::Off) return;
+    feed_.observe(std::move(sample), policy == net::HudPolicy::Full);
+    export_results();
+}
+
+void Host::export_results() {
+    const Race& race = feed_.race();
+    if (!save_results_ || exported_ || !race.complete || race.online || race.mode == Mode::Replay ||
+        data_dir_.empty() || access(Hook::Hud, false) != net::HudPolicy::Full) return;
+    exported_ = true;
+    const std::string file = data_dir_ + "race-results.json";
+    const auto text = feed_.summary();
+    if (!write_host_file(file + ".tmp", {reinterpret_cast<const u8*>(text.data()), text.size()}) ||
+        !host_rename(file + ".tmp", file))
+        LOG_WARN("Could not save race results to %s", file.c_str());
+    else LOG_INFO("Wrote race results to %s", file.c_str());
+}
+
+void Host::begin_race(std::string_view data_dir) {
+    data_dir_ = data_dir;
+    if (!data_dir_.empty() && !data_dir_.ends_with('/')) data_dir_ += '/';
+    save_results_ = exported_ = false;
+    feed_ = {};
+    hidden_ = 0;
+    cut_ = {};
     for (auto& m : mods_)
         if (m->hook == Hook::Hud) m->vm.reset();
 }
@@ -457,16 +671,22 @@ std::span<const Command> Host::draw(const Graph& graph) { return run(Hook::Engin
 
 std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph) {
     commands_.clear();
+    hidden_ = 0;
+    cut_ = {};
     const auto policy = access(hook, hud && hud->online);
     if (policy == net::HudPolicy::Off) return {};
     for (auto& e : mods_) {
         if (e->hook != hook || !e->active) continue;
+        if (hud && !e->broadcast && (hud->mode != Mode::Drive || hud->finished)) continue;
+        if (e->broadcast && (feed_.race().online != hud->online || feed_.race().mode != hud->mode ||
+            feed_.full() != (policy == net::HudPolicy::Full))) continue;
         if (!e->vm) {
             LOG_INFO("Starting Lua overlay '%s' (%.12s)", e->id.c_str(), e->digest.c_str());
             e->vm = std::make_unique<Vm>(*e, commands_);
         }
         const auto start = commands_.size();
         e->vm->opponents_available = policy == net::HudPolicy::Full;
+        e->vm->feed = e->broadcast ? &feed_ : nullptr;
         e->error = e->vm->call(hud, graph);
         if (!e->error.empty()) {
             commands_.resize(start);
@@ -474,7 +694,15 @@ std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph
             e->stopped = true;
             e->vm.reset();
             LOG_WARN("Overlay %s stopped: %s", e->id.c_str(), e->error.c_str());
+        } else {
+            hidden_ |= e->vm->hidden;
+            if (e->vm->cut.id) cut_ = e->vm->cut;
+            save_results_ |= e->vm->save_results;
         }
+    }
+    if (hud) {
+        feed_.consume();
+        export_results();
     }
     return commands_;
 }

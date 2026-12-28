@@ -3,6 +3,9 @@
 #include "base/app_identity.h"
 #include "base/config.h"
 #include "base/file.h"
+#include "formats/json.h"
+#include "formats/png_reader.h"
+#include "formats/png_writer.h"
 #include "net/session.h"
 #include "overlay/overlay.h"
 #include "vfs/vfs.h"
@@ -51,7 +54,11 @@ struct Game {
 TEST(overlay_manifest) {
     auto valid = [](std::string_view s) { return overlay::manifest(IniDocument::parse(s)).error.empty(); };
     CHECK(valid(hud_ini));
-    CHECK(!valid("[extension]\napi=2\ntype=hud"));
+    CHECK(valid("[extension]\napi=2\ntype=hud"));
+    CHECK(!valid("[extension]\napi=3\ntype=hud"));
+    CHECK(!valid("[extension]\napi=2\ntype=engine_curve"));
+    CHECK(!valid("[extension]\napi=2\ntype=hud\ndirector=yes"));
+    CHECK(!valid("[extension]\napi=2\ntype=hud\n[images]\nx=../foo.png"));
     CHECK(!valid("[extension]\napi=1\ntype=physics"));
     for (auto file : {"../x.lua", "/tmp/x.lua", "x.luac", "foo\\x.lua", "a:b.lua", ".lua"})
         CHECK(!valid(std::string(hud_ini) + "script=" + file));
@@ -370,4 +377,213 @@ TEST(overlay_example_mods) {
         c = m.host.draw(overlay::Graph{points, 400, 200, 1000, 7000, true, 0xff3421ff});
         CHECK(!c.empty() && c.back().text == "5500 rpm" && c.back().color == 0xff3421ff);
     }
+}
+
+namespace {
+constexpr const char* broadcast_ini = "[extension]\napi=2\ntype=hud\ndirector=on\nresults=on\n";
+overlay::Race sample_race() {
+    overlay::Race r;
+    r.started = true;
+    r.length = 1000;
+    r.laps = 3;
+    r.course = "example";
+    r.focus = 2;
+    r.standings.resize(2);
+    r.standings[0].id = 9;
+    r.standings[0].name = "Example \"R\"\n";
+    auto& me = r.standings[1];
+    me.id = 2;
+    me.player = true;
+    me.position = 2;
+    me.distance = -10;
+    me.fuel = 55;
+    me.tires = {1, .8f, .7f, .6f};
+    me.front = "medium";
+    me.category = "GT";
+    return r;
+}
+} // namespace
+
+TEST(overlay_race_feed_events_and_intervals) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    feed.observe(r, true);
+    auto has = [&](std::string_view type, int id, int other = 0) {
+        return std::any_of(feed.events().begin(), feed.events().end(), [&](const auto& e) {
+            return type == e.type && id == e.id && other == e.other;
+        });
+    };
+    CHECK(has("start", 0));
+    CHECK(feed.race().standings[1].gap < 0);
+    r.elapsed = 1;
+    r.standings[0].distance = 20;
+    r.standings[1].distance = 5;
+    feed.observe(r, true);
+    CHECK(feed.race().standings[1].interval == .75);
+    CHECK(feed.race().standings[1].gap_m == 15);
+    r.elapsed = 2;
+    std::swap(r.standings[0], r.standings[1]);
+    auto& e = r.standings[0];
+    e.distance = 40;
+    e.contact = 2;
+    e.other = 9;
+    e.off_track = true;
+    e.pit = true;
+    feed.observe(r, true);
+    CHECK(has("pass", 2, 9));
+    CHECK(has("contact", 2, 9));
+    CHECK(has("off_track", 2));
+    CHECK(has("pit_in", 2));
+    feed.consume();
+    feed.observe(r, true);
+    CHECK(feed.events().empty());
+    e.laps = 1;
+    e.last_lap = 67.125;
+    e.pit = false;
+    e.finished = true;
+    e.finish_time = r.elapsed = 67.125;
+    feed.observe(r, true);
+    CHECK(has("pit_out", 2) && has("lap", 2) && has("finish", 2));
+    CHECK(feed.events().front().lap_time == 67.125);
+    r.standings[1].finished = true;
+    r.standings[1].finish_time = r.elapsed = 68;
+    feed.observe(r, true);
+    CHECK(feed.race().standings.back().gap == .875);
+    r.elapsed = 10; // seek back
+    feed.observe(r, true);
+    CHECK(feed.events().empty());
+    CHECK(json::Value::parse(feed.summary())["results"][size_t(0)]["lap_times"].size() == 0);
+}
+
+TEST(overlay_broadcast_images_cuts_results_and_approval) {
+    Mods m;
+    const char* code = R"(
+        function on_hud(f)
+            local me=f.standings[2]
+            assert(me.id==2 and me.player and me.fuel==55 and #me.tires==4 and me.tire_front=="medium")
+            assert(me.class=="GT" and f.course=="example" and f.total_laps==3 and f.focus==2)
+            assert(f.started and f.events[1].type=="start")
+            assert(f.mode=="watch" and f.can_direct and f.cameras==3)
+            assert(not hud.cut(9,4) and not hud.cut(8) and hud.cut(9,2))
+            hud.hide("order")
+            hud.hide("map")
+            assert(hud.save_results())
+            draw.image("flag", 1, 2, 3, 4)
+        end)";
+    m.add("tv", code);
+    m.load();
+    m.allow("tv");
+    m.add("tv", code, std::string(broadcast_ini) + "[images]\nflag=logo.png\n");
+    CHECK(write_host_file((m.root / "tv/logo.png").string(), encode_png(3, 2, std::vector<u32>(6, 0xffff0000))));
+    m.load();
+    CHECK(!m.host.find("tv")->approved);
+    m.allow("tv");
+    m.host.begin_race(m.root.string());
+    auto r = sample_race();
+    r.mode = overlay::Mode::Watch;
+    r.can_direct = true;
+    r.cameras = 3;
+    m.host.observe(r);
+    overlay::Hud h;
+    h.mode = r.mode;
+    const auto out = m.host.draw(h);
+    CHECK(out.size() == 1 && out[0].image && out[0].image->width == 3);
+    CHECK(m.host.cut().id == 9 && m.host.cut().camera == 2);
+    CHECK(m.host.hidden() == (overlay::Order | overlay::Map));
+    const auto file = (m.root / "race-results.json").string();
+    CHECK(!host_path_exists(file));
+    r.complete = true;
+    r.standings[1].laps = 1;
+    r.standings[1].last_lap = r.elapsed = 70;
+    r.standings[1].stops = 1;
+    m.host.observe(r);
+    auto bytes = read_host_file(file);
+    CHECK(bytes);
+    if (!bytes) return;
+    auto result = json::Value::parse(std::string(bytes->begin(), bytes->end()));
+    CHECK(result["results"][size_t(0)]["name"].string() == r.standings[0].name);
+    CHECK(result["results"][1]["stops"].integer() == 1);
+    CHECK(result["results"][1]["lap_times"][size_t(0)].number() == 70);
+    m.add("tv", code, "[extension]\napi=2\ntype=hud\nresults=on\n");
+    m.load();
+    CHECK(!m.host.find("tv")->approved);
+}
+
+TEST(overlay_broadcast_effects_are_transactional) {
+    Mods m;
+    m.add("broken", R"(
+        function on_hud(f)
+            assert(hud.cut(2))
+            hud.save_results()
+            hud.hide("timing")
+            draw.rect(0,0,1,1)
+            error("rollback")
+        end)", broadcast_ini);
+    m.add("old", "function on_hud(f) error('API 1 should stay in driving views') end");
+    m.load();
+    m.allow("broken");
+    m.allow("old");
+    auto r = sample_race();
+    r.mode = overlay::Mode::Watch;
+    r.can_direct = true;
+    r.complete = true;
+    m.host.begin_race(m.root.string());
+    m.host.observe(r);
+    overlay::Hud h;
+    h.mode = r.mode;
+    CHECK(m.host.draw(h).empty());
+    CHECK(m.host.hidden() == 0 && !m.host.cut().id);
+    CHECK(m.host.find("broken")->error.find("rollback") != std::string::npos);
+    CHECK(m.host.find("old")->active);
+    CHECK(!host_path_exists((m.root / "race-results.json").string()));
+}
+
+TEST(overlay_broadcast_host_policy) {
+    using net::HudPolicy;
+    Mods m;
+    m.add("tv", R"(
+        function on_hud(f)
+            assert(f.online and not f.can_direct and not hud.cut(2) and not hud.save_results())
+            if f.opponents_available then
+                assert(#f.standings==2 and f.standings[2].id==2)
+            else
+                local p=f.standings[1]
+                assert(#f.standings==1 and p.player and p.id==1 and p.position==2 and p.gap_m==nil)
+                assert(f.focus==1 and #f.opponents==0)
+                for _, event in ipairs(f.events) do
+                    assert(event.other==nil and event.type~="pass")
+                end
+            end
+            draw.text(0,0,#f.standings)
+        end)", broadcast_ini);
+    m.load();
+    m.allow("tv");
+    auto& s = net::online();
+    s.close();
+    if (!s.host(0, "Host", "test", 0)) SKIP("no UDP sockets here");
+    overlay::Hud h;
+    h.online = true;
+    for (auto policy : {HudPolicy::Off, HudPolicy::Full, HudPolicy::Player}) {
+        net::Settings cfg;
+        cfg.hud_overlays = policy;
+        s.set_settings(cfg);
+        s.load();
+        s.loaded();
+        s.go(1);
+        m.host.begin_race(m.root.string());
+        auto r = sample_race();
+        r.online = r.can_direct = r.complete = true;
+        m.host.observe(r);
+        r.standings[1].contact = 2;
+        r.standings[1].other = 9;
+        m.host.observe(r);
+        auto out = m.host.draw(h);
+        if (policy == HudPolicy::Off) CHECK(out.empty());
+        else CHECK(out.size() == 1 && out.front().text == (policy == HudPolicy::Full ? "2" : "1"));
+        CHECK(!m.host.cut().id);
+        s.lobby();
+    }
+    s.close();
+    CHECK(m.host.draw(h).empty());
+    CHECK(!host_path_exists((m.root / "race-results.json").string()));
 }

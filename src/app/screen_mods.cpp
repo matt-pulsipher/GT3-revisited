@@ -211,6 +211,7 @@ public:
         if (!ext->error.empty()) body = menu_message(ui, body, ext->error, true);
         else if (!ext->approved) body = menu_message(ui, body, "Only allow scripts from authors you trust. Online play follows host rules.");
         else if (!ext->active) body = menu_message(ui, body, "Enable this mod in Mods to use its overlay.");
+        if (ext->broadcast) body = menu_message(ui, body, ext->permissions());
         rows_.draw(ui, body, 1 + int(ext->settings.size()), [&](int i, UiRect r, bool selected, bool pressed) {
             if (i == 0) {
                 menu_row(ui, r, "Run Lua overlay", ext->approved ? "Allowed" : "Off", selected, true, ext->available(), pressed);

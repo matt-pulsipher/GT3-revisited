@@ -26,15 +26,34 @@ Manifest manifest(const IniDocument& ini) {
     auto fail = [&](std::string why) { m.error = std::move(why); return m; };
     // The INI reader combines repeated sections and retains duplicate keys.
     for (const auto& section : ini.sections()) {
-        if (section.name != "extension" && !section.name.starts_with("settings.")) continue;
+        if (section.name != "extension" && section.name != "images" && !section.name.starts_with("settings.")) continue;
         std::set<std::string_view> seen;
         for (const auto& entry : section.entries)
             if (!seen.insert(entry.first).second) return fail("Repeated key in " + section.name);
     }
-    if (ini.get("extension", "api") != "1") return fail("This overlay needs a different API version. Supported version is 1.");
+    const auto api = ini.get("extension", "api");
+    if (api != "1" && api != "2") return fail("Supported overlay API versions are 1 and 2.");
+    m.broadcast = api == "2";
     const auto type = ini.get("extension", "type");
     if (type == "engine_curve") m.hook = Hook::EngineCurve;
     else if (type != "hud") return fail("Expected type = hud or engine_curve.");
+    if (m.broadcast) {
+        if (m.hook != Hook::Hud) return fail("API 2 requires type = hud.");
+        const auto director = ini.get("extension", "director").value_or("off");
+        const auto results = ini.get("extension", "results").value_or("off");
+        if ((director != "on" && director != "off") || (results != "on" && results != "off"))
+            return fail("Use on or off for director and results.");
+        m.director = director == "on";
+        m.results = results == "on";
+        if (const auto* images = ini.find("images")) {
+            for (const auto& [name, file] : images->entries) {
+                if (m.images.size() >= 16 || !identifier(name) || !file.ends_with(".png") ||
+                    !identifier(std::string_view(file).substr(0, file.size() - 4)))
+                    return fail("Use at most 16 named PNGs in the mod folder.");
+                m.images.emplace(name, file);
+            }
+        }
+    }
     m.script = ini.get("extension", "script").value_or("main.lua");
     if (!m.script.ends_with(".lua") || !identifier(std::string_view(m.script).substr(0, m.script.size() - 4)))
         return fail("Use a .lua filename in the mod folder.");
@@ -63,6 +82,14 @@ Manifest manifest(const IniDocument& ini) {
         m.settings.push_back(std::move(s));
     }
     return m;
+}
+
+const char* Extension::permissions() const {
+    if (director && results) return "Offline camera cuts and race results export";
+    if (director) return "Offline spectator and replay camera cuts";
+    if (results) return "Offline race results export";
+    if (broadcast) return "Race, spectator and replay HUD";
+    return "";
 }
 
 void Extension::allow(IniDocument& config, bool on) const {

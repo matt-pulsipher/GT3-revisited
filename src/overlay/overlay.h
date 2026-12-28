@@ -3,7 +3,9 @@
 // The host owns the only connection between a mod and the game. The interpreter receives
 // copies of these values and returns a list of drawing commands, never game objects.
 #include "base/bytes.h"
+#include "overlay/race_feed.h"
 
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -13,6 +15,7 @@
 namespace gt3r {
 class IniDocument;
 class Vfs;
+struct PngImage;
 
 namespace overlay {
 
@@ -28,6 +31,8 @@ struct Setting {
 };
 
 struct Manifest {
+    bool broadcast = false, director = false, results = false;
+    std::map<std::string, std::string> images;
     Hook hook = Hook::Hud;
     std::string script, error;
     std::vector<Setting> settings;
@@ -38,6 +43,7 @@ Manifest manifest(const IniDocument& ini);
 struct Vehicle {
     float x = 0, z = 0, forward_x = 0, forward_z = 1, right_x = 1, right_z = 0;
     float width = 0, length = 0;
+    int id = 0;
 };
 struct Hud {
     float width = 0, height = 0;
@@ -47,6 +53,8 @@ struct Hud {
     double lap_time = -1, best_lap = -1;
     float progress = -1; // fraction of a lap, if available
     bool onboard = false;
+    Mode mode = Mode::Drive;
+    bool finished = false;
     bool online = false; // remains true even if this online race loses the connection
     Vehicle player;
     std::vector<Vehicle> opponents;
@@ -61,16 +69,20 @@ struct Graph {
 };
 
 struct Command {
-    enum Kind { Line, Rect, Circle, Text, Sprite } kind;
+    enum Kind { Line, Rect, Circle, Text, Sprite, Image } kind;
     float x, y, w, h, angle; // line: w,h are the endpoint, angle is the stroke width
     u32 color;
     std::string text;
+    std::shared_ptr<const PngImage> image = {};
 };
 
 struct Extension {
     std::string id, section, digest, error;
     Hook hook = Hook::Hud;
     bool approved = false, active = false;
+    bool broadcast = false, director = false, results = false;
+    std::map<std::string, std::shared_ptr<const PngImage>, std::less<>> images;
+    const char* permissions() const;
     std::vector<Setting> settings;
     Bytes source;
     bool available() const { return !digest.empty(); }
@@ -86,7 +98,11 @@ public:
     void reload(const Vfs* vfs, const IniDocument& config, std::string_view disc = {});
     const Extension* find(std::string_view id) const;
     bool active(Hook hook, bool online = false) const;
-    void begin_race();
+    bool broadcast(bool online) const;
+    void begin_race(std::string_view data_dir = {});
+    void observe(Race sample);
+    unsigned hidden() const { return hidden_; }
+    Cut cut() const { return cut_; }
     // Valid until the next call. A failing callback loses its entire batch.
     std::span<const Command> draw(const Hud& hud);
     std::span<const Command> draw(const Graph& graph);
@@ -95,6 +111,12 @@ private:
     struct Instance;
     std::vector<std::unique_ptr<Instance>> mods_;
     std::vector<Command> commands_;
+    RaceFeed feed_;
+    std::string data_dir_;
+    unsigned hidden_ = 0;
+    Cut cut_;
+    bool save_results_ = false, exported_ = false;
+    void export_results();
     std::span<const Command> run(Hook hook, const Hud* hud, const Graph* graph);
 };
 

@@ -927,12 +927,77 @@ void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect
     }
 }
 
-void RaceScreen::draw_overlays(App& app, Ui& ui, const HudData& d) {
-    if (!app.overlays.active(overlay::Hook::Hud, online_) || !live_view() || paused_ || finished_ ||
-        (online_ && (net_.wait != NetWait::None || net_.lost || net_.left)) ||
-        editor_ || benchmark_ || preview_ || logger_mode_ || !vehicle_ || !track_) return;
+bool RaceScreen::overlay_view() const {
+    if (two_player_ || preview_ || paused_ || editor_ || benchmark_ || logger_mode_ || !vehicle_ || !track_ ||
+        attract_ || backdrop_ || !preset_.hud || (online_ && (net_.wait != NetWait::None || net_.lost || net_.left))) return false;
+    return live_view() || (!online_ && (replaying_ || demo_replay()));
+}
+
+void RaceScreen::sample_overlay(App& app) {
+    if (!app.overlays.broadcast(online_) || !overlay_view() || seeking_) return;
     if (reset_overlays_) {
-        app.overlays.begin_race();
+        app.overlays.begin_race(app.data_dir());
+        reset_overlays_ = false;
+    }
+    const RaceField* f = exact_field();
+    if (!f) return;
+    overlay::Race r;
+    r.online = online_;
+    r.mode = replaying_ ? overlay::Mode::Replay : demo_replay() ? overlay::Mode::Watch : overlay::Mode::Drive;
+    r.course = course_label_for_dirt_;
+    r.laps = race_laps_;
+    r.length = track_->length();
+    r.focus = replay_focus_ >= 0 && r.mode != overlay::Mode::Drive ? replay_focus_ + 2 : 1;
+    r.elapsed = field_ ? field_->race_time() : race_time_;
+    r.started = r.elapsed >= 0 && !rolling_runup() && tt_hold_ <= 0 && !flying_runup();
+    r.elapsed = std::max(0., r.elapsed);
+    const auto* race = exact_race_of(*f);
+    const auto order = f->standings();
+    r.standings.reserve(order.size());
+    for (const auto& s : order) {
+        const int i = s.car;
+        if (i < -1 || (online_ && i >= 0 && f->opponent_retired(i))) continue;
+        const auto& v = i == -1 ? vehicle_->state() : f->opponent_state(i);
+        auto& e = r.standings.emplace_back();
+        e.player = i == -1;
+        e.id = i + 2;
+        e.label = e.player ? car_.label : f->opponent_label(i);
+        if (const auto* model = db_.car(e.label)) e.name = model->latin_name.empty() ? model->name : model->latin_name;
+        if (e.name.empty()) e.name = e.label;
+        e.position = int(r.standings.size());
+        e.speed = v.speed_kmh / 3.6;
+        const auto lap = f->car_laps(i);
+        e.laps = s.laps;
+        e.finished = s.finished;
+        if (s.finished) e.finish_time = s.time;
+        e.distance = s.distance;
+        if (!lap.started && e.distance > r.length * .5) e.distance -= r.length;
+        if (lap.started && !s.finished) e.lap_time = lap.current;
+        e.best_lap = lap.best;
+        const size_t slot = size_t(i + 1);
+        if (race && slot < race->flow().entries.size()) {
+            const auto& laps = race->flow().entries[slot].laps.laps;
+            if (!laps.empty()) e.last_lap = double(laps.back()) * .001;
+        }
+        e.pit = e.player ? driver_kind() >= 2 && driver_kind() <= 4 : f->opponent_in_pits(i);
+        e.stops = -1;
+        const auto* t = e.player ? vehicle_->telemetry() : f->opponent_telemetry(i);
+        if (t && t->wear_on)
+            for (size_t w = 0; w < 4; ++w) e.tires[w] = 1.f - std::clamp(float(t->wear_level[w]) / 127.f, 0.f, 1.f);
+        if ((e.player ? vehicle_->car_impulse() : f->opponent_car_impulse(i)) != 0) e.contact = 2;
+        else if (t && t->wall_impulse != 0) e.contact = 1;
+        e.off_track = !course_dirt_ && !e.pit && track_->is_offroad(track_->query().probe(v.position.x, v.position.z, v.position.y + 2));
+        if (e.player && (e.finished || finished_)) r.complete = true;
+    }
+    app.overlays.observe(std::move(r));
+}
+
+std::span<const overlay::Command> RaceScreen::prepare_overlays(App& app, Ui& ui, HudData& d) {
+    if (!app.overlays.active(overlay::Hook::Hud, online_) || !overlay_view() ||
+        ((!live_view() || finished_) && !app.overlays.broadcast(online_))) return {};
+    if (reset_overlays_) sample_overlay(app);
+    if (reset_overlays_) {
+        app.overlays.begin_race(app.data_dir());
         reset_overlays_ = false;
     }
     auto vehicle = [](const sim::VehicleState& car, const sim::VehicleSetup& spec) {
@@ -942,6 +1007,8 @@ void RaceScreen::draw_overlays(App& app, Ui& ui, const HudData& d) {
     };
     overlay::Hud frame;
     frame.online = online_;
+    frame.mode = replaying_ ? overlay::Mode::Replay : demo_replay() ? overlay::Mode::Watch : overlay::Mode::Drive;
+    frame.finished = finished_;
     frame.width = ui.width(), frame.height = ui.height();
     frame.time = field_ ? field_->race_time() : race_time_;
     frame.speed = d.speed_kmh / 3.6f, frame.rpm = d.rpm, frame.redline = d.rev_limit_rpm;
@@ -950,13 +1017,21 @@ void RaceScreen::draw_overlays(App& app, Ui& ui, const HudData& d) {
     frame.lap_time = d.lap_time, frame.best_lap = d.best_lap;
     frame.progress = track_->lap_progress();
     frame.player = vehicle(render_state_, vehicle_->setup());
+    frame.player.id = 1;
     if (const RaceField* f = exact_field()) {
         for (int i = 0; i < f->opponents(); ++i) {
             if (online_ && f->opponent_retired(i)) continue;
             frame.opponents.push_back(vehicle(opponent_view_state(i), f->opponent_setup(i)));
+            frame.opponents.back().id = i + 2;
         }
     }
-    overlay::render(ui, app.overlays.draw(frame));
+    const auto commands = app.overlays.draw(frame);
+    const unsigned hidden = app.overlays.hidden();
+    if (hidden & overlay::Order) d.position = 0;
+    if (hidden & overlay::Timing) d.items &= ~kItemTimes;
+    if (hidden & overlay::Map) d.items &= ~kItemMap;
+    if (hidden & overlay::Meters) d.items &= ~(kItemMeters | kItemAccelBrake | kItemSteering);
+    return commands;
 }
 
 void RaceScreen::render_drive(App& app, Ui& ui) {
@@ -1295,14 +1370,15 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
             draw_event_icons(app, 1);
             if (horizontal) ui.fill(0, half1.h - 1, W, 2, Color{0, 0, 0, 255});
         } else {
+            const auto commands = prepare_overlays(app, ui, d);
             if (original_res_) { // the HUD in the 4:3 frame
                 d.four_three = true;
                 hud_.draw(ui.renderer(), d, &rect);
             } else {
                 hud_.draw(ui.renderer(), d);
             }
-            draw_event_icons(app, 0);
-            draw_overlays(app, ui, d);
+            if (d.items & kItemTimes) draw_event_icons(app, 0);
+            overlay::render(ui, commands);
             if (online_) draw_online_field(ui, rect);
         }
         if (show_perf_) {

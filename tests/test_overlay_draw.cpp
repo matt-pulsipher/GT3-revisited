@@ -2,6 +2,7 @@
 
 #include "app/overlay_draw.h"
 #include "app/ui.h"
+#include "formats/png_reader.h"
 
 using namespace gt3r;
 
@@ -17,7 +18,9 @@ TEST(overlay_drawing_preserves_the_host_canvas) {
         const SDL_Rect clip{20, 20, 260, 140};
         SDL_SetRenderClipRect(r, &clip);
         using C = overlay::Command;
+        auto mark = std::make_shared<PngImage>(PngImage{1, 1, {0xff00ffffu}});
         const C commands[] = {
+            {C::Image, 75, 5, 10, 10, 0, 0xffffffff, "mark", mark},
             {C::Rect, 0, 0, 20, 20, 0, 0xff0000ff, {}},
             {C::Circle, 50, 20, 10, 0, 0, 0x00ff00ff, {}},
             {C::Line, 20, 40, 70, 40, 3, 0x0000ffff, {}},
@@ -35,6 +38,7 @@ TEST(overlay_drawing_preserves_the_host_canvas) {
         CHECK(rgb(25, 25) == 0xff0000);
         CHECK(rgb(110, 50) == 0x00ff00);
         CHECK(rgb(110, 90) == 0x0000ff);
+        CHECK(rgb(170, 30) == 0xffff00);
         CHECK(rgb(210, 70) == 0xff00ff); // simple marker when there is no disc texture
         SDL_Rect after;
         SDL_BlendMode blend;

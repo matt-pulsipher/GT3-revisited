@@ -4,6 +4,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "app/overlay_draw.h"
 #include "base/flight_recorder.h"
 #include "base/frame_clock.h"
 
@@ -202,14 +203,17 @@ void RaceScreen::draw_replay_items(App& app, Ui& ui, const SDL_FRect& rect) {
     d.countdown = d.finish_t = -1;
     d.four_three = original_res_;
     const SDL_FRect* vp = original_res_ ? &rect : nullptr;
-    if (const u8 it = replay_settings_.items) {
+    d.items = replay_settings_.items;
+    const auto commands = prepare_overlays(app, ui, d);
+    if (const u8 it = d.items) {
         HudData items = d;
         items.items = it;
         items.intro_title.clear();
         hud_.draw(ui.renderer(), items, vp);
-        draw_event_icons(app, 0); // a gap's car picture
+        if (d.items & kItemTimes) draw_event_icons(app, 0); // a gap's car picture
     }
     hud_.draw_title(ui.renderer(), d, vp);
+    overlay::render(ui, commands);
 }
 
 // A field replay's HUD reads the car the cameras follow (presentation §D9): GT3's race display

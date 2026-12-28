@@ -392,6 +392,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     // The pop-ups in the middle of the screen: lap times, splits, gaps (presentation §D6).
     lap_events(timer_updated);
 
+    sample_overlay(app);
     if ((finished_ || finished2_) && !replaying_) finish_wait_ += dt; // seconds since the finish (results timing)
     // The medal's animation runs from the frame its model starts to fade in.
     if (prize_ && finished_ && result_frame() >= LicenseResultOverlay::model_start(shown_medal_)) prize_->tick(dt);
