@@ -8,9 +8,11 @@
 #include "platform/discord_presence.h"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -168,11 +170,27 @@ TEST(discord_socket_paths) {
 namespace {
 
 // A stand-in for the Discord app: accepts one connection, answers the handshake with READY, sends
-// `events` once both subscriptions arrived, and keeps the frames it gets.
+// `events` once the subscription arrives, and keeps the frames it gets.
 struct FakeDiscord {
     int listen_fd = -1;
     std::vector<std::pair<u32, std::string>> got;
     std::vector<std::string> events;
+    std::mutex mu;
+    std::condition_variable received;
+
+    void record(u32 op, const std::string& json) {
+        {
+            std::lock_guard lock(mu);
+            got.emplace_back(op, json);
+        }
+        received.notify_one();
+    }
+
+    bool wait_for_frames(size_t count) {
+        std::unique_lock lock(mu);
+        return received.wait_for(lock, std::chrono::seconds(8), [&] { return got.size() >= count; });
+    }
+
     // The frames of a command ("SET_ACTIVITY", "SUBSCRIBE", ...).
     std::vector<std::string> of(const std::string& cmd) const {
         std::vector<std::string> out;
@@ -218,12 +236,12 @@ struct FakeDiscord {
         u32 op;
         std::string json;
         if (read_frame(fd, op, json, 3000)) {
-            got.emplace_back(op, json);
+            record(op, json);
             auto f = dc::frame(dc::Op::Frame, "{\"cmd\":\"DISPATCH\",\"data\":{\"v\":1},\"evt\":\"READY\",\"nonce\":null}");
             ::send(fd, f.data(), f.size(), 0);
             bool sent = false;
             while (got.size() < 1 + frames && read_frame(fd, op, json, 8000)) {
-                got.emplace_back(op, json);
+                record(op, json);
                 if (!sent && of("SUBSCRIBE").size() == 1) {
                     sent = true;
                     for (const std::string& e : events) {
@@ -264,13 +282,15 @@ TEST(discord_presence_talks_to_the_app) {
         p.set(a); // before start: ignored
         p.start("1234");
         p.set(a);
-        for (int i = 0; i < 100 && !p.connected(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        // Connected precedes the first SET_ACTIVITY. A second set() before the worker
+        // sends the first one would replace it, as the latest activity wins.
+        CHECK(fake.wait_for_frames(3)); // handshake, subscription, first activity
         CHECK(p.connected());
         CHECK(p.status() == "Connected");
         p.set(a); // the same again: not sent twice
         a.state = "Mazda RX-7 Type RS · Lap 2/5";
         p.set(a);
-        for (int i = 0; i < 400 && fake.got.size() < 4; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(fake.wait_for_frames(4)); // second activity, after the rate limit
         p.stop();
         CHECK(!p.running());
     }

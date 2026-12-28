@@ -5,9 +5,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. One problem per issue, please. Questions and setup help go in [Q&A](https://github.com/matt-pulsipher/GT3-revisited/discussions/categories/q-a).
+        Please report **one problem per issue**. Questions and setup help go in [Q&A](https://github.com/matt-pulsipher/GT3-revisited/discussions/categories/q-a).
 
         Don't attach or link disc images or files taken from the game.
+
+        Keep replies focused on this problem. Examples, logs and test results are welcome. For anything unrelated, search for an existing issue before opening a separate issue. Please avoid tagging maintainers for status updates.
 
   - type: textarea
     id: what-happened
@@ -111,4 +113,6 @@ body:
       label: Before you send
       options:
         - label: I searched the open and closed issues for this problem.
+          required: true
+        - label: This report covers one problem.
           required: true
