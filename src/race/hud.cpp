@@ -92,12 +92,7 @@ void fill(SDL_Renderer* r, float x, float y, float w, float h, SDL_Color c) {
 
 SDL_FColor fcol(SDL_Color c, float a = 1.0f) { return {c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f * a}; }
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 } // namespace
 

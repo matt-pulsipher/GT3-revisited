@@ -408,9 +408,7 @@ Bytes write_tex1(const Source& s) {
             }
             frame_tables.push_back({at, a.colours.size()});
             for (size_t f = 0; f < a.colours.size(); ++f) {
-                u32 bits;
-                std::memcpy(&bits, &a.seconds[f], 4);
-                wr32(out, at, bits), wr32(out, at + 4, u32(sources[f]));
+                write_le<float>(out, at, a.seconds[f]), wr32(out, at + 4, u32(sources[f]));
                 at += 8;
             }
         }

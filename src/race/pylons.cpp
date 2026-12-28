@@ -17,12 +17,7 @@ namespace {
 
 using sim::Vec3;
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 // Row-major 3x3 helpers (m = body -> world).
 Vec3 mul(const float* m, const Vec3& v) {

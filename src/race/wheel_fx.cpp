@@ -11,12 +11,7 @@ namespace gt3r::race {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 // The program's constants: the level thresholds (0x350990..0x350998), 1024 / pi (0x3509A4: the
 // tread's travel per radian in 1/16 texels of a 128-texel repeat).

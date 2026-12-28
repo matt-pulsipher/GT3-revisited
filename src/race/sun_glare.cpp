@@ -15,12 +15,7 @@
 namespace gt3r::race {
 
 namespace {
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 } // namespace
 
 std::array<float, 3> SunParams::light_scale(float a, float b) const {

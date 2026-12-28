@@ -12,12 +12,7 @@ namespace gt3r::race {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 // The glow's stand-in sprite (race/flare.bin missing): a radial disc (white centre, alpha to 0
 // at the rim) with thin vertical and diagonal streaks, as race/flare.bin.

@@ -8,12 +8,7 @@ namespace gt3r::prm {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 Matrix read_matrix(ByteSpan d, size_t o) {
     Matrix m;

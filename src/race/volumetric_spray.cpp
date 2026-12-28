@@ -10,12 +10,7 @@ namespace gt3r::race {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f = 0.0f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 int class_of(int s) {
     if (s == 2) return 1;

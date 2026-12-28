@@ -19,16 +19,7 @@ namespace gt3r::course {
 
 namespace {
 
-float rdf(ByteSpan d, size_t o) {
-    u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
-
-void wr16(Bytes& d, size_t o, u16 v) {
-    d[o] = u8(v), d[o + 1] = u8(v >> 8);
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 std::string lower(std::string s) {
     for (char& c : s) c = char(std::tolower(u8(c)));

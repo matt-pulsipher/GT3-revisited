@@ -23,15 +23,7 @@ u32 bits(float f) {
     std::memcpy(&v, &f, 4);
     return v;
 }
-float rdf(ByteSpan d, size_t o) {
-    const u32 v = rd32(d, o);
-    float f;
-    std::memcpy(&f, &v, 4);
-    return f;
-}
-void put32(Bytes& d, size_t o, u32 v) {
-    for (int k = 0; k < 4; ++k) d[o + size_t(k)] = u8(v >> (8 * k));
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 
 constexpr double kTau = 2 * std::numbers::pi;
 
@@ -201,20 +193,20 @@ AiSection ai_section(ByteSpan d) {
 
 Bytes write_ai_section(const AiSection& s) {
     Bytes out(s.version == 8 ? 0x48 : 0x28, 0);
-    put32(out, 4, s.version);
+    wr32(out, 4, s.version);
     if (s.version == 8) std::memcpy(out.data() + 0x28, s.stamp.data(), 0x20);
     for (int li = 0; li < 7; ++li) {
         if (!s.present[size_t(li)]) continue;
-        put32(out, 0x0C + 4 * size_t(li), u32(out.size()));
+        wr32(out, 0x0C + 4 * size_t(li), u32(out.size()));
         const auto& line = s.lines[size_t(li)];
         size_t o = out.size();
         out.resize(o + 4 + 40 * line.size(), 0);
-        put32(out, o, u32(line.size()));
+        wr32(out, o, u32(line.size()));
         o += 4;
         for (const auto& r : line)
-            for (size_t w = 0; w < 10; ++w, o += 4) put32(out, o, u32(r[w]));
+            for (size_t w = 0; w < 10; ++w, o += 4) wr32(out, o, u32(r[w]));
     }
-    put32(out, 0, u32(out.size()));
+    wr32(out, 0, u32(out.size()));
     out.resize((out.size() + 63) / 64 * 64, 0);
     return out;
 }

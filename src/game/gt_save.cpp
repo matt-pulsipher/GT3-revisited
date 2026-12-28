@@ -149,12 +149,7 @@ namespace ps2save {
 void wr32(Bytes& b, size_t o, u32 v) { std::memcpy(&b[o], &v, 4); }
 void wr16(Bytes& b, size_t o, u16 v) { std::memcpy(&b[o], &v, 2); }
 void wr64(Bytes& b, size_t o, u64 v) { std::memcpy(&b[o], &v, 8); }
-float rdf(ByteSpan d, size_t o) {
-    float f;
-    u32 v = rd32(d, o);
-    std::memcpy(&f, &v, 4);
-    return f;
-}
+float rdf(ByteSpan d, size_t o) { return read_le<float>(d, o); }
 void wrf(Bytes& b, size_t o, float f) {
     u32 v;
     std::memcpy(&v, &f, 4);
