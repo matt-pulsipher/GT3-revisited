@@ -198,8 +198,7 @@ int track_survey(Disc& disc, const Args& a) {
         for (int i = 0; i < kSamples; ++i) {
             float x = ux(rng), z = uz(rng), y = uy(rng);
             qs.push_back({x, z, y});
-            u32 surf = 0;
-            auto ref = t->road().height_at(x, z, y, &surf);
+            auto ref = t->road().height_at(x, z, y);
             sim::SurfaceHit h = t->probe(x, z, y);
             if (bool(ref) != h.hit || (ref && std::fabs(*ref - h.height) > 1e-3f)) ++mismatch;
         }

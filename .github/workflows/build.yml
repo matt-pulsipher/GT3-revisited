@@ -548,7 +548,6 @@ jobs:
         if: runner.os == 'macOS'
         run: command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install zstd
       - name: Gradle cache (restore)
-        id: gradle-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -633,7 +632,6 @@ jobs:
         if: runner.os == 'macOS'
         run: command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install zstd
       - name: Gradle cache (restore)
-        id: gradle-cache
         uses: actions/cache/restore@v4
         with:
           path: |

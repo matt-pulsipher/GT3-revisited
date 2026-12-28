@@ -71,7 +71,6 @@ struct Lobby {
     int host = 0;      // player index
     int links = 0;
     bool granted = false;
-    int position = 0;  // in the relay's queue
     double keepalive = 0;
 };
 
@@ -222,7 +221,7 @@ void handle_control(int player, const u8* p, size_t n) { // Reservation news for
     if (l.host != player) return;
     net::RvSlot st = net::RvSlot(r.u8_());
     r.u8_();
-    u16 pos = r.u16_();
+    r.u16_();
     if (!r.ok()) return;
     if (st == net::RvSlot::Granted && !l.granted) {
         l.granted = true;
@@ -233,7 +232,6 @@ void handle_control(int player, const u8* p, size_t n) { // Reservation news for
                 p.next_due = now + std::fmod(double(e) * 7.3, 1000 / g_hz);
         }
     }
-    if (st == net::RvSlot::Queued) l.position = pos;
 }
 
 void handle_data(const u8* p, size_t n, double now) {
@@ -372,7 +370,7 @@ void send_tick(Player& p, double now) {
     }
 }
 
-void receive_ready(const std::vector<pollfd>& fds, const std::vector<int>& who, double now) {
+void receive_ready(const std::vector<pollfd>& fds, double now) {
     for (size_t i = 0; i < fds.size(); ++i) {
         if (!(fds[i].revents & POLLIN)) continue;
 #if defined(__linux__)
@@ -391,7 +389,7 @@ void receive_ready(const std::vector<pollfd>& fds, const std::vector<int>& who, 
                 const u8* b = bufs[k];
                 size_t n = msgs[k].msg_len;
                 if (n >= 4 && std::memcmp(b, net::kRelayMagic, 4) == 0) handle_data(b, n, now);
-                else handle_control(who[i], b, n);
+                else handle_control(int(i), b, n);
             }
             if (got < 64) break;
         }
@@ -401,7 +399,7 @@ void receive_ready(const std::vector<pollfd>& fds, const std::vector<int>& who, 
             ssize_t n = ::recv(fds[i].fd, buf, sizeof buf, 0);
             if (n <= 0) break;
             if (n >= 4 && std::memcmp(buf, net::kRelayMagic, 4) == 0) handle_data(buf, size_t(n), now);
-            else handle_control(who[i], buf, size_t(n));
+            else handle_control(int(i), buf, size_t(n));
         }
 #endif
     }
@@ -410,11 +408,7 @@ void receive_ready(const std::vector<pollfd>& fds, const std::vector<int>& who, 
 // Runs the traffic (and keepalives) until `until`.
 void run(double until) {
     std::vector<pollfd> fds;
-    std::vector<int> who;
-    for (size_t i = 0; i < g_players.size(); ++i) {
-        fds.push_back({g_players[i].fd, POLLIN, 0});
-        who.push_back(int(i));
-    }
+    for (size_t i = 0; i < g_players.size(); ++i) fds.push_back({g_players[i].fd, POLLIN, 0});
     const double period = 1000 / g_hz;
     for (double now = net::now_ms(); now < until; now = net::now_ms()) {
         double next = until;
@@ -443,7 +437,7 @@ void run(double until) {
                 ::send(h.fd, w.data.data(), w.data.size(), 0);
             }
         int wait = int(std::clamp(std::ceil(next - net::now_ms()), 0.0, 5.0));
-        if (::poll(fds.data(), nfds_t(fds.size()), wait) > 0) receive_ready(fds, who, net::now_ms());
+        if (::poll(fds.data(), nfds_t(fds.size()), wait) > 0) receive_ready(fds, net::now_ms());
     }
 }
 
@@ -529,7 +523,6 @@ int main(int argc, char** argv) {
         g_win = Window{};
         double c0 = cpu_of(pid), s0 = self_cpu();
         g_win.from = net::now_ms();
-        g_win.to = 1e300;
         run(g_win.from + duration * 1000);
         g_win.to = net::now_ms();
         double c1 = cpu_of(pid), s1 = self_cpu();

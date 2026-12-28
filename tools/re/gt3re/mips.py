@@ -6,11 +6,6 @@ fields itself (no dependencies). Full text disassembly uses `rabbitizer` (proper
 R5900 + MMI + COP2 support) when importable, then `capstone`, then plain `.word`.
 """
 
-REG = ["zero", "at", "v0", "v1", "a0", "a1", "a2", "a3",
-       "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7",
-       "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
-       "t8", "t9", "k0", "k1", "gp", "sp", "fp", "ra"]
-
 # Primary opcodes for loads and stores: name -> access size (bytes).
 LOADS = {0x20: ("lb", 1), 0x24: ("lbu", 1), 0x21: ("lh", 2), 0x25: ("lhu", 2), 0x23: ("lw", 4),
          0x27: ("lwu", 4), 0x37: ("ld", 8), 0x1E: ("lq", 16), 0x31: ("lwc1", 4), 0x36: ("lqc2", 16),
@@ -30,7 +25,7 @@ def sext16(x):
 
 class Insn:
     """Decoded fields of one instruction (only what the analysis needs)."""
-    __slots__ = ("addr", "word", "op", "rs", "rt", "rd", "funct", "imm", "simm", "kind", "target", "mem")
+    __slots__ = ("addr", "word", "op", "rs", "rt", "rd", "funct", "imm", "simm", "kind", "target")
 
     # kind values
     OTHER, LUI, ADDI, ORI, LOAD, STORE, JAL, J, JR, JALR, BRANCH, MOVE, SYSCALL = range(13)
@@ -47,7 +42,6 @@ class Insn:
         self.imm = word & 0xFFFF
         self.simm = sext16(self.imm)
         self.target = None
-        self.mem = 0
         k = Insn.OTHER
         if op == 0x0F:
             k = Insn.LUI
@@ -57,10 +51,8 @@ class Insn:
             k = Insn.ORI
         elif op in LOADS:
             k = Insn.LOAD
-            self.mem = LOADS[op][1]
         elif op in STORES:
             k = Insn.STORE
-            self.mem = STORES[op][1]
         elif op == 0x03:
             k = Insn.JAL
             self.target = ((addr + 4) & 0xF0000000) | ((word & 0x3FFFFFF) << 2)

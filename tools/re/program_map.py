@@ -53,7 +53,6 @@ class DataMap:
     """Data addresses of a step's first build in its second, across compilers: by the matched functions' references."""
 
     def __init__(self, st):
-        self.st = st
         A, B = st.A, st.B
         votes = collections.defaultdict(collections.Counter)
         for s, t in st.fmap.items():
@@ -66,12 +65,10 @@ class DataMap:
             for x, y in zip(ra, rb):
                 votes[x][y] += 1
         self.pairs = {}
-        taken = collections.Counter()
         for x, c in votes.items():
             (y, n), rest = c.most_common(1)[0], sum(c.values())
             if n * 2 > rest or (n >= 2 and n * 3 >= rest * 2):
                 self.pairs[x] = (y, n)
-                taken[y] += 1
         # a place two globals claim: the one with more votes keeps it
         best = {}
         for x, (y, n) in self.pairs.items():

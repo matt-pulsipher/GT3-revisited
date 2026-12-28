@@ -40,7 +40,7 @@ function(gt3r_add_build_info)
   if(NOT _rc EQUAL 0)
     message(FATAL_ERROR "No build information (cmake/ResolveBuildInfo.cmake)")
   endif()
-  set_property(GLOBAL PROPERTY GT3R_BUILD_INFO_PREFIXES ${A_APP_PREFIX} ${A_ENGINE_PREFIX})
+  set_property(GLOBAL PROPERTY GT3R_BUILD_INFO_APP_PREFIX ${A_APP_PREFIX})
   add_custom_target(gt3r_build_info_stamp
     COMMAND ${_resolve}
     BYPRODUCTS ${_src}
@@ -52,8 +52,7 @@ function(gt3r_add_build_info)
 endfunction()
 
 function(gt3r_check_build_info target)
-  get_property(_prefixes GLOBAL PROPERTY GT3R_BUILD_INFO_PREFIXES)
-  list(GET _prefixes 0 _app)
+  get_property(_app GLOBAL PROPERTY GT3R_BUILD_INFO_APP_PREFIX)
   add_custom_command(TARGET ${target} POST_BUILD
     COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:${target}>" "-DINFO=${CMAKE_BINARY_DIR}/generated/build_info_data.cpp"
             -DAPP_NOTICE_SHA256=${${_app}_NOTICE_SHA256} -DENGINE_NOTICE_SHA256=${GT3R_NOTICE_SHA256}

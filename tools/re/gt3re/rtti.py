@@ -313,7 +313,6 @@ class Rtti:
             f = A.functions.get(c.tf)
             if f and not f.name:
                 f.name = "__tf" + c.mangled
-                f.kind = "typeinfo"
         for v in self.vtables.values():
             cname = v.cls.name
             for n, (d, idx, pfn) in enumerate(v.entries[1:], 1):
