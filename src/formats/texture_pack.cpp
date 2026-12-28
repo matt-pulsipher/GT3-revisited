@@ -68,8 +68,9 @@ namespace {
 struct Hands {
     std::mutex mutex;
     const int memory = SDL_GetSystemRAM(); // MB; 0 when not known
-    // Threads not lent yet: none on a device sold with 4 GB or less, where a race load leaves no memory to spare.
-    unsigned helpers = memory < 5 * 1024 ? 0 : std::clamp(std::thread::hardware_concurrency(), 3u, 10u) - 3;
+    // Threads not lent yet: none on a device sold with 4 GB or less, where a race load leaves no memory to spare. At most
+    // four, as they run beside the menus' drawing at the same priority.
+    unsigned helpers = memory < 5 * 1024 ? 0 : std::clamp(std::thread::hardware_concurrency(), 3u, 7u) - 3;
     const u64 limit = u64(std::clamp(memory / 64, 0, 128)) << 20;
     u64 bytes = 0, most = 0; // in hand
 };
@@ -146,9 +147,9 @@ void for_each_picture(size_t n, const std::function<void(size_t)>& work) {
     std::atomic<size_t> next{0};
     const std::thread::id caller = std::this_thread::get_id();
     parallel_for(lent + 1, lent + 1, [&](size_t) { // (its work must not throw)
-        // A helper gives way to the threads that draw: a course is also built while the menus run.
+        // Helpers keep the caller's priority: it waits for the pictures they are on, and a busy system may hold a
+        // low-priority thread back for seconds.
         const bool helper = std::this_thread::get_id() != caller;
-        if (helper) SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
         for (size_t k; (k = next++) < n;) {
             bool room = true;
             try {
@@ -168,6 +169,7 @@ void for_each_picture(size_t n, const std::function<void(size_t)>& work) {
         std::lock_guard lock(h.mutex);
         h.helpers += lent;
     }
+    while (next < n) again.push_back(next++); // (every helper had given up before this thread had a turn)
     std::sort(again.begin(), again.end());
     for (size_t k : again) work(k);
 }

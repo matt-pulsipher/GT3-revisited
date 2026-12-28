@@ -106,7 +106,7 @@ void set_pack(std::shared_ptr<const Pack> pack);
 std::shared_ptr<const Pack> current_pack();
 
 // work(k) for every k < n, each putting one of the pack's pictures in place, on this thread and as many helpers as are
-// free. Every caller shares them: three fewer than the device has processors and at most seven, none with less than 5 GB of
+// free. Every caller shares them: three fewer than the device has processors and at most four, none with less than 5 GB of
 // memory. A helper takes a picture only while all those in hand stay within a share of the device's memory. What fails
 // beside helpers, or has no room, is done again by this thread alone, and only then does an error count: `work` must
 // leave everything as it was when it throws.

@@ -274,6 +274,29 @@ TEST(texture_pack_pictures_in_hand_are_bounded) {
     }
 }
 
+// Every picture is tried, even when all helpers give up for want of room before the caller has had a turn.
+TEST(texture_pack_for_each_picture_leaves_none_out) {
+    if (!texture_pack::pictures_in_hand().helpers) return;
+    const u8 head[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 16, 0, 0, 0, 16, 0};
+    const std::string path = (test::temp_dir("tp-no-room") / "4096x4096.png").string(); // (nothing after its size)
+    CHECK(write_host_file(path, Bytes(std::begin(head), std::end(head))));
+    texture_pack::Pack pack;
+    for (u64 k = 0; k < 24; ++k) pack.add_file(k, path);
+    int left_out = 0;
+    for (int round = 0; round < 500; ++round) {
+        std::vector<std::atomic<int>> tries(24);
+        texture_pack::for_each_picture(tries.size(), [&](size_t k) {
+            if (tries[k]++) return;
+            try {
+                pack.find(k);
+            } catch (const std::exception&) { // (too short; a helper without room throws something else)
+            }
+        });
+        for (const auto& t : tries) left_out += t == 0;
+    }
+    CHECK(left_out == 0);
+}
+
 // What fails beside helpers is done again by the caller alone; an error there is the caller's.
 TEST(texture_pack_for_each_picture_does_failures_again) {
     const unsigned helpers = texture_pack::pictures_in_hand().helpers;
@@ -308,7 +331,7 @@ TEST(texture_pack_for_each_picture_does_failures_again) {
             --now;
         });
     });
-    CHECK(most <= 6 + int(helpers) && helpers <= 7);
+    CHECK(most <= 6 + int(helpers) && helpers <= 4);
 }
 
 TEST(texture_set_mip_levels_follow_tex1) {
