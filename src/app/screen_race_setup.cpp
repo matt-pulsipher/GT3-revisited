@@ -178,6 +178,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
         for (const data::Course& c : db_.courses())
             if (c.label == ce.label) title_name_ = c.name;
         course_label_for_dirt_ = ce.label;
+        course_dirt_ = dirt_course();
         if (replay) {
             paint_seed_override_ = replay->paint_seed;
             race_event_ = replay->event, race_opponents_ = replay->opponents;
