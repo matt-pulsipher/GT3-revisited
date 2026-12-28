@@ -1289,9 +1289,9 @@ void CinemaPass::encode_aux(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
 
             SDL_GPUTexture* tex = white;
             SDL_GPUSampler* samp = clamp_samp;
-            if (prim.texture >= 0 && size_t(prim.texture) < textures.size() && textures[size_t(prim.texture)].texture) {
-                const auto& ti = item.model->sampled_texture(size_t(prim.texture));
-                tex = ti.texture;
+            if (prim.texture >= 0 && size_t(prim.texture) < textures.size() && textures[size_t(prim.texture)].has_texture()) {
+                const auto& ti = textures[size_t(prim.texture)];
+                tex = item.model->sampled_texture(size_t(prim.texture));
                 samp = ctx_.sampler(ti.clamp_u || (prim.flags & scene::kClampU),
                                     ti.clamp_v || (prim.flags & scene::kClampV), ti.no_mips);
             }
@@ -1510,9 +1510,9 @@ void CinemaPass::encode_emissive(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* hdr_
                 SDL_GPUTexture* tex = white;
                 SDL_GPUSampler* samp = clamp_samp;
                 bool textured = false;
-                if (prim.texture >= 0 && size_t(prim.texture) < textures.size() && textures[size_t(prim.texture)].texture) {
-                    const auto& ti = item.model->sampled_texture(size_t(prim.texture));
-                    tex = ti.texture;
+                if (prim.texture >= 0 && size_t(prim.texture) < textures.size() && textures[size_t(prim.texture)].has_texture()) {
+                    const auto& ti = textures[size_t(prim.texture)];
+                    tex = item.model->sampled_texture(size_t(prim.texture));
                     samp = ctx_.sampler(ti.clamp_u || (prim.flags & scene::kClampU),
                                         ti.clamp_v || (prim.flags & scene::kClampV), ti.no_mips);
                     textured = true;
@@ -1674,9 +1674,9 @@ void CinemaPass::encode_csm(SDL_GPUCommandBuffer* cmd, const Mat4& view, const V
                 SDL_GPUTexture* tex = white;
                 SDL_GPUSampler* samp = clamp_samp;
                 if (alpha_test && prim.texture >= 0 && size_t(prim.texture) < textures.size() &&
-                    textures[size_t(prim.texture)].texture) {
-                    const auto& ti = item.model->sampled_texture(size_t(prim.texture));
-                    tex = ti.texture;
+                    textures[size_t(prim.texture)].has_texture()) {
+                    const auto& ti = textures[size_t(prim.texture)];
+                    tex = item.model->sampled_texture(size_t(prim.texture));
                     samp = ctx_.sampler(ti.clamp_u || (prim.flags & scene::kClampU),
                                         ti.clamp_v || (prim.flags & scene::kClampV), ti.no_mips);
                 }
@@ -2449,9 +2449,9 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                         SDL_GPUTexture* tex = white;
                         SDL_GPUSampler* samp = clamp_s;
                         if (prim.texture >= 0 && size_t(prim.texture) < textures.size() &&
-                            textures[size_t(prim.texture)].texture) {
-                            const auto& ti = item.model->sampled_texture(size_t(prim.texture));
-                            tex = ti.texture;
+                            textures[size_t(prim.texture)].has_texture()) {
+                            const auto& ti = textures[size_t(prim.texture)];
+                            tex = item.model->sampled_texture(size_t(prim.texture));
                             samp = ctx_.sampler(ti.clamp_u, ti.clamp_v, ti.no_mips);
                         }
                         SDL_GPUTextureSamplerBinding tbs[2]{{tex, samp}, {hdn_b, lin_clamp}};

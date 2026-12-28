@@ -501,6 +501,13 @@ std::vector<u32> GpuModel::IndexedTexture::rgba() const {
 }
 
 bool GpuModel::update_palettes(const std::vector<PaletteUpdate>& updates) {
+#if GT3R_XR
+    // (A headset's device has no window, and SDL's Vulkan backend may then move textures in memory at any submit: none in
+    // the middle of its frames.)
+    const bool all_now = ctx_->xr();
+#else
+    constexpr bool all_now = false;
+#endif
     bool ok = true;
     std::vector<std::vector<u32>> rgba;
     std::vector<TextureUpdate> now;
@@ -514,7 +521,7 @@ bool GpuModel::update_palettes(const std::vector<PaletteUpdate>& updates) {
         std::copy(std::begin(u.colors), std::end(u.colors), t->colors);
         TextureInfo& info = textures_[u.index];
         // (The first upload makes the texture this model's own, so a later one, in the middle of a frame, keeps it.)
-        if (t->sampled || !info.dynamic) {
+        if (t->sampled || !info.dynamic || all_now) {
             rgba.push_back(t->rgba());
             now.push_back({u.index, &rgba.back()});
             t->sampled = t->stale = false;

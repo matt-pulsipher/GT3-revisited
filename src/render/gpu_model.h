@@ -55,7 +55,7 @@ public:
     void index_texture(size_t index, std::vector<u8> texels);
     // New colors for textures given to index_texture, once per drawn frame, before anything of the frame is drawn: as
     // update_textures with those colors, for the textures sampled since their last upload. The others are uploaded when
-    // something next samples them (sampled_texture), with the colors they have by then.
+    // something next samples them (sampled_texture), with the colors they have by then. For a headset, all are uploaded here.
     struct PaletteUpdate {
         size_t index = 0;
         u32 colors[256] = {}; // RGBA8 by palette index
@@ -102,7 +102,7 @@ public:
         std::vector<u8> primitive_tex_min_alpha; // parallel to `primitives`: minimum texel alpha in uv_region (empty: use TextureInfo::min_alpha)
     };
     struct TextureInfo {
-        SDL_GPUTexture* texture = nullptr;
+        bool has_texture() const { return texture != nullptr; } // (the texture itself: sampled_texture)
         bool clamp_u = false, clamp_v = false;
         bool no_mips = false;    // scene::Texture::no_mips
         u8 coverage_ref = 0;     // scene::Texture::coverage_ref
@@ -110,6 +110,9 @@ public:
         bool dynamic = false;    // modified via update_textures() or update_palettes() (CLUT animation)
         u32 width = 0, height = 0;
         u8 min_alpha = 0;        // minimum texel alpha byte (0..255; 255 when fully opaque)
+    private:
+        friend class GpuModel;
+        SDL_GPUTexture* texture = nullptr;
     };
 
     // A model made ready for the GPU off its thread (prepare): its buffers' contents and its textures' levels, so that
@@ -168,14 +171,15 @@ public:
         if (size_t(node) + 1 >= node_start_.size()) return {};
         return {node_meshes_.data() + node_start_[node], node_meshes_.data() + node_start_[size_t(node) + 1]};
     }
-    // What is known of the textures. A draw that samples one takes it from sampled_texture().
+    // What is known of the textures, all but the textures themselves: sampled_texture() is the only way to one.
     const std::vector<TextureInfo>& textures() const { return texture_source_ ? texture_source_->textures_ : textures_; }
-    // textures()[index], for a draw about to bind it: its latest colors are uploaded first when they are not there yet, in
-    // a command buffer submitted at once and so ahead of the one the draw is recorded in. On the thread that draws.
-    const TextureInfo& sampled_texture(size_t index) const {
+    // Texture `index` (null: none) for a draw of this frame, to be asked for again in the next: its latest colors are
+    // uploaded first when they are not there yet, in a command buffer submitted at once and so ahead of the one the draw is
+    // recorded in. On the thread that draws.
+    SDL_GPUTexture* sampled_texture(size_t index) const {
         const GpuModel& m = texture_source_ ? *texture_source_ : *this;
         if (index < m.indexed_.size() && m.indexed_[index]) m.sample_indexed(index);
-        return m.textures_[index];
+        return m.textures_[index].texture;
     }
     // False while an index_texture has colors that are not uploaded (nothing sampled it since).
     bool texture_current(size_t index) const {

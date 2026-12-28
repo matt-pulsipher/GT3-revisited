@@ -1,4 +1,4 @@
-// Optional, no disc. Run with GT3R_TEST_GPU=1 (or debug for SDL's GPU checks).
+// Optional, no disc. Run with GT3R_TEST_GPU=1 (or debug for SDL's GPU checks, gles for OpenGL ES).
 #include "render/view3d.h"
 #include "test_framework.h"
 
@@ -14,8 +14,9 @@ using namespace gt3r::render;
 TEST(render_gpu_palette_textures) {
     const char* mode = SDL_getenv("GT3R_TEST_GPU");
     const bool debug = mode && SDL_strcmp(mode, "debug") == 0;
-    if (!debug && (!mode || SDL_strcmp(mode, "1") != 0))
-        SKIP("needs GT3R_TEST_GPU and a Vulkan or Metal device");
+    const bool gles = mode && SDL_strcmp(mode, "gles") == 0;
+    if (!debug && !gles && (!mode || SDL_strcmp(mode, "1") != 0))
+        SKIP("needs GT3R_TEST_GPU and a Vulkan, Metal or OpenGL ES device");
     const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
     CHECK(video);
     if (!video) return;
@@ -28,11 +29,13 @@ TEST(render_gpu_palette_textures) {
     if (!window) return;
     GpuOptions gpu;
     gpu.debug = debug;
+    gpu.gles = gles;
     gpu.msaa = 1;
     gpu.vsync = false;
     auto ctx = GpuContext::create(window.get(), gpu);
     CHECK(ctx);
     if (!ctx) return;
+    CHECK(ctx->gles() == gles);
 
     // Two alpha-tested quads, 20 apart, each with a 64x64 texture of 16 palette entries.
     constexpr u32 kSize = 64;
@@ -87,8 +90,8 @@ TEST(render_gpu_palette_textures) {
     CHECK(sharing.update_geometry(scene.meshes));
     View3D view(*ctx);
     SDL_Renderer* renderer = ctx->renderer2d();
-    auto picture = [&](const GpuModel& m, int quad, float distance) {
-        const Vec3 at{20.0f * float(quad), 0, 0}, eye{at.x + 0.2f, 0.1f, distance};
+    auto picture = [&](const GpuModel& m, float quad, float distance) {
+        const Vec3 at{20.0f * quad, 0, 0}, eye{at.x + 0.2f, 0.1f, distance};
         std::vector<DrawItem> items(1);
         items[0].model = &m, items[0].transform = Mat4::identity();
         DrawOptions options;
@@ -124,6 +127,11 @@ TEST(render_gpu_palette_textures) {
     step_to(8), step_to(9);
     CHECK(!by_palette.texture_current(1)); // (not seen between the two)
     CHECK(picture(sharing, 1, 30.0f) == picture(whole, 1, 30.0f));
+    CHECK(by_palette.texture_current(1));
+    // Both in one pass, the second one's upload in the middle of it: the first is drawn already.
+    step_to(10), picture(by_palette, 0, 3.0f), step_to(11);
+    CHECK(by_palette.texture_current(0) && !by_palette.texture_current(1));
+    CHECK(picture(by_palette, 0.5f, 25.0f) == picture(whole, 0.5f, 25.0f));
     CHECK(by_palette.texture_current(1));
     CHECK(SDL_WaitForGPUIdle(ctx->device()));
 }
