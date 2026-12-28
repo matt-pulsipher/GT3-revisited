@@ -85,7 +85,7 @@ Manifest manifest(const IniDocument& ini) {
 }
 
 const char* Extension::permissions() const {
-    if (hook == Hook::EngineCurve) return "Adds details to the enlarged graph in car settings.";
+    if (hook == Hook::EngineCurve) return "Adds details to the power and torque graph.";
     if (director && results) return "Can switch views offline and replace your saved race report.";
     if (director) return "Can switch views while you watch an offline race or replay.";
     if (results) return "Saves offline results to race-results.json, replacing the last report.";

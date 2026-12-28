@@ -561,10 +561,6 @@ void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view di
         e.results = m.overlay->results;
         e.error = m.overlay->error;
         if (!e.error.empty()) continue;
-        if (e.hook == Hook::EngineCurve && app_identity().file_stem != "gt4r") {
-            e.error = "This overlay uses the GT4 Engine Curve page.";
-            continue;
-        }
         const auto file = File::open(m.root + "/" + m.overlay->script);
         if (!file || !file->size() || file->size() > kMaxSource) {
             e.error = "Missing or empty script, or over 64 KiB.";

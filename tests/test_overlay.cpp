@@ -1,6 +1,7 @@
 #include "test_framework.h"
 
 #include "app/overlay_settings.h"
+#include "app/vehicle_catalog.h"
 #include "base/app_identity.h"
 #include "base/config.h"
 #include "base/file.h"
@@ -247,6 +248,44 @@ TEST(overlay_offline_callbacks_require_no_active_session) {
     CHECK(m.host.draw(overlay::Graph{}).size() == 1);
 }
 
+TEST(overlay_vehicle_database_uses_the_visible_chart_in_all_three_titles) {
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
+        SDL_CreateSurface(640, 360, SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
+    std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(
+        SDL_CreateSoftwareRenderer(surface.get()), SDL_DestroyRenderer);
+    CHECK(renderer);
+    if (!renderer) return;
+    for (const auto title : {MenuTitle::GT3, MenuTitle::GT4, MenuTitle::TT}) {
+        Game game(title == MenuTitle::GT3 ? "gt3r" : title == MenuTitle::GT4 ? "gt4r" : "ttr");
+        Mods m;
+        m.add("chart", R"(
+            local calls = 0
+            function on_engine_curve(g)
+                if #g.points == 0 then draw.text(0, 0, tostring(calls)) return end
+                calls = calls + 1
+                assert(g.kind == (calls == 1 and "torque" or "power"))
+                assert(g.min_rpm == 1000 and g.max_rpm == 10000 and g.width == 384)
+                assert(math.abs(g.points[2].x - 0.5) < 0.0001)
+                local peak = g.points[g.kind == "power" and 3 or 2]
+                assert(math.abs(g.height * (1 - peak.y) - 8) < 0.001)
+                draw.circle(peak.x*g.width, 8, 2, g.color)
+            end)", "[extension]\napi=1\ntype=engine_curve\n");
+        m.load();
+        m.allow("chart");
+        Ui ui(renderer.get(), title);
+        ui.set_layout(640, 360, {0, 0, 640, 360}, true);
+        VehicleSheet sheet;
+        sheet.curve = CatalogCurve{{1000, 5500, 9500}, {8, 110, 120}, {40, 85, 72}, 10000, "HP", "Nm"};
+        MenuScroll scroll;
+        sheet.draw_facts(ui, {120, 20, 480, 300}, scroll, title == MenuTitle::TT, &m.host);
+        // A below-the-fold chart should not execute code until scrolled into view.
+        for (int i = 0; i < 12; ++i) sheet.row("Label", "Value");
+        sheet.draw_facts(ui, {120, 20, 480, 100}, scroll, true, &m.host);
+        const auto commands = m.host.draw(overlay::Graph{});
+        CHECK(commands.size() == 1 && commands[0].text == "2");
+    }
+}
+
 TEST(overlay_host_enforces_online_hud_policy) {
     using net::HudPolicy;
     Game game("gt4r");
@@ -406,7 +445,7 @@ TEST(overlay_example_mods) {
         CHECK(std::any_of(c.begin(), c.end(), [](const auto& cmd) { return cmd.text == "-0.25"; }));
         for (const auto* id : {"proximity_radar", "shift_gauge", "lap_delta"}) CHECK(m.host.find(id)->active);
         const auto* e = m.host.find("engine_peaks");
-        CHECK(e && e->available() == (std::string_view(game) == "gt4r"));
+        CHECK(e && e->available());
         if (!e || !e->available()) continue;
         m.allow("engine_peaks");
         const overlay::Graph::Point points[] = {{0, .25f}, {.75f, 1}, {1, .85f}};

@@ -1,6 +1,6 @@
 # Lua overlays
 
-An overlay is an optional mod that draws over the game. The same HUD mod works in GT3 Revisited, GT4 Revisited and TT Revisited. GT4 also offers an overlay on its enlarged Engine Curve graph.
+An overlay is an optional mod that draws over the game. The same HUD and engine graph mods work in GT3 Revisited, GT4 Revisited and TT Revisited.
 
 ## Try an example
 
@@ -12,7 +12,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Race Director](../examples/mods/race_director) follows close battles in offline TV views.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
-- [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples on GT4's Engine Curve popup. The catalog may quote a different RPM.
+- [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples in each vehicle database and on GT4's enlarged Engine Curve graph. The catalog may quote a different RPM.
 
 **Only turn on mods from authors you trust.** These mods run code. Installing a ZIP leaves that code off.
 
@@ -24,7 +24,7 @@ Set the first switch to **On**. Its name tells you what the mod can do.
 | Example | Switch |
 | --- | --- |
 | TV Timing, Proximity Radar, Lap Delta, Shift Gauge | Show during races |
-| Engine Curve Peaks (GT4R) | Show on Engine Curve |
+| Engine Curve Peaks | Show on Engine Curve |
 | Race Director | Allow camera changes |
 | Race Report | Save race results |
 | A mod that requests both permissions | Allow camera changes and save results |
@@ -123,7 +123,7 @@ For a top-down view use `x + car.right * scale` and `y - car.forward * scale`. D
 
 ### on_engine_curve(graph)
 
-Set `type = engine_curve` instead of `hud`. GT4R calls this function once for each visible power or torque curve on the enlarged Engine Curve page when both RPM axis labels are available. Other titles show an incompatibility message for this type.
+Set `type = engine_curve` instead of `hud`. Each game calls this function once per visible power or torque series. Open the **Power** tab in the car database or scroll to the graph on the TT bike spec sheet. GT4R also calls it on the enlarged Engine Curve page when both RPM axis labels are available.
 
 `graph.kind` is `"power"` or `"torque"`. The graph has `width`, `height`, `color`, `min_rpm`, `max_rpm` and a `points` array. Each point's `x` and `y` are fractions measured from the bottom left. Draw at `point.x * graph.width`, `(1 - point.y) * graph.height`. RPM is `graph.min_rpm + point.x * (graph.max_rpm - graph.min_rpm)`. Use the plotted points for the current setup. No menu or garage objects are exposed.
 
