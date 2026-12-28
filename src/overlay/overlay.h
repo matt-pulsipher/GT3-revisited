@@ -117,7 +117,8 @@ private:
     std::string data_dir_;
     unsigned hidden_ = 0;
     Cut cut_;
-    bool save_results_ = false, exported_ = false;
+    bool save_results_ = false;
+    int exported_finishers_ = -1;
     void export_results();
     std::span<const Command> run(Hook hook, const Hud* hud, const Graph* graph);
 };

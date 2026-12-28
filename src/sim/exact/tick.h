@@ -4,6 +4,7 @@
 // in the program's operation order, and the race step's phases for every car (tick, at the end).
 
 #include "base/game_random.h"
+#include "game/data/driver_profile.h"
 #include "sim/exact/car_record.h"
 #include "sim/exact/special.h"
 
@@ -199,6 +200,7 @@ struct StopZone {
 
 struct AiPlan {
     virtual ~AiPlan() = default;
+    virtual const rules::Driving* profile(const Car&) const { return nullptr; }
     virtual StopZone* stop_zone() { return nullptr; }                   // the later builds' stop zone (none: no such race)
     virtual F braking(Car& c) = 0;                                      // 0x1F7088: the point bookkeeping, the braking point and
                                                                         // the status byte; returns the throttle multiplier
@@ -699,7 +701,8 @@ bool ai_request_line(Car& c, const AiCourse& k, const WearParams& cp, int line, 
 // in a braking mode the status 2, else the braking distance to the next arc and the braking zone (mode 3 / 4, status 2),
 // the soft zone and status 1 [ai §4.3]. Returns the throttle multiplier: the soft zone's factor times the event's
 // throttle scale (not on the pit lane, line 3; 1 on the stop line).
-F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone = nullptr, const CourseQuery* course = nullptr);
+F ai_braking(Car& c, const AiCourse& k, const WearParams& cp, StopZone* zone = nullptr, const CourseQuery* course = nullptr,
+             const rules::Driving* profile = nullptr);
 // 0x1F7948: the look-ahead distance at forward speed v [ai §3] (the driver's look_min, look_max and look_speed).
 F ai_lookahead(const Driver& d, F v);
 // 0x1F7658: the target point of line `line` at the car's race distance + look (the stop line 4 by its own evaluation),
@@ -719,6 +722,10 @@ public:
     CoursePlan(const AiCourse& k, const WearParams& cp, StopZone* zone = nullptr, const CourseQuery* course = nullptr)
         : k_(k), cp_(cp), zone_(zone), course_(course) {}
     StopZone* stop_zone() override { return zone_; }
+    std::span<const rules::Driving> profiles;
+    const rules::Driving* profile(const Car& c) const override {
+        return size_t(c.index) < profiles.size() ? &profiles[size_t(c.index)] : nullptr;
+    }
     F braking(Car& c) override;
     F target(const Car& c, int line, int hint, F look, F& dx, F& dy) override;
     F line_heading(const Car& c, int line, int hint, F s) override;

@@ -78,10 +78,10 @@ void RaceFeed::observe(Race next, bool full) {
     for (size_t i = 0; i < next.standings.size(); ++i) {
         Entry& e = next.standings[i];
         if (full || !e.position) e.position = int(i + 1);
-        // Some titles expose only the pit-lane state, not a counter.
+        // Derive a stop from the start of actual service. A drive-through is not a stop.
         if (e.stops < 0) {
             const auto prev = previous.find(e.id);
-            e.stops = prev == previous.end() ? 0 : prev->second->stops + (prev->second->pit && !e.pit);
+            e.stops = prev == previous.end() ? 0 : prev->second->stops + (!prev->second->servicing && e.servicing);
         }
         if (!next.started) continue;
         History& history = histories_[e.id];
@@ -125,6 +125,9 @@ void RaceFeed::observe(Race next, bool full) {
         if (e.contact && (!old.contact || e.other != old.other || e.contact != old.contact)) post("contact", e.id, e.other);
         if (e.off_track && !old.off_track) post("off_track", e.id);
         if (e.pit != old.pit) post(e.pit ? "pit_in" : "pit_out", e.id);
+        if (e.stops > old.stops) post("service", e.id);
+        if (e.driver != old.driver && !e.driver.empty()) post("driver_change", e.id);
+        if (e.penalty > old.penalty) post("penalty", e.id);
         if (e.finished && !old.finished) post("finish", e.id);
     }
     race_ = std::move(next);
@@ -140,6 +143,8 @@ std::string RaceFeed::summary() const {
         if (&e != &race_.standings.front()) out << ',';
         out << "\n{\"id\":" << e.id << ",\"position\":" << e.position << ",\"label\":" << quoted_text(e.label)
             << ",\"name\":" << quoted_text(e.name) << ",\"driver\":" << quoted_text(e.driver)
+            << ",\"class\":" << quoted_text(e.category) << ",\"ballast_kg\":" << e.ballast
+            << ",\"penalty_s\":" << e.penalty << ",\"required_stops\":" << e.required_stops
             << ",\"player\":" << (e.player ? "true" : "false") << ",\"finished\":" << (e.finished ? "true" : "false");
         if (e.finish_time >= 0) out << ",\"finish_time\":" << e.finish_time;
         if (e.best_lap >= 0) out << ",\"best_lap\":" << e.best_lap;

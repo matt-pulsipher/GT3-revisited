@@ -734,6 +734,8 @@ void RaceScreen::update_drive(App& app, double dt) {
     hitch::race_t = float(race_time_);
     // After the finish: results overlay, then the quick menu (GT3's flow).
     if ((finished_ || finished2_) && !replaying_ && !finish_menu_shown_) {
+        if (field_ && finished_ && !online_)
+            if (const auto* er = exact_race_of(*field_); er && er->behavior()) finish_position_ = field_->player_position();
         bool all_done = true;
         if (field_)
             for (const RaceField::Standing& st : field_->standings()) all_done = all_done && st.finished;

@@ -4,6 +4,7 @@
 
 #include "base/log.h"
 #include "game/data/car_database.h"
+#include "game/data/mod_event_def.h"
 #include "race/exact_car.h"
 #include "race/exact_demo.h"
 #include "race/interp.h"
@@ -333,6 +334,10 @@ public:
         }
         // The setup.
         ex::RaceSetup rs;
+        if (opts_.kind == ex::Conductor::SinglePlayer && cfg_.remote.empty() && humans_ == 1) {
+            if (const auto* event = db.mod_event(cfg_.event))
+                if (const auto* race = event->race_of(cfg_.event)) rs.behavior = race->rules;
+        }
         rs.data = data_.get();
         rs.db = &db;
         rs.course = course_;
@@ -942,13 +947,13 @@ public:
         return double(race_->flow().clock) / 3000.0;
     }
     int player_position() const override {
-        if (!online()) return int(race_->cars()[0].rank);
+        if (!online() && !race_->behavior()) return int(race_->cars()[0].rank);
         const std::vector<Standing> st = standings();
         for (size_t i = 0; i < st.size(); ++i)
             if (st[i].car == -1) return int(i) + 1;
         return 1;
     }
-    double player_finish() const override { return cars_[0].finish; }
+    double player_finish() const override { return cars_[0].finish < 0 ? -1 : cars_[0].finish + race_->penalty(0); }
     double second_finish() const override { return humans_ > 1 ? cars_[1].finish : -1; }
     int contacts_last_tick() const override { return contacts_; }
     const std::vector<std::string>& labels() const override { return labels_; }
@@ -1005,13 +1010,13 @@ public:
             Standing s;
             s.car = id_of(k);
             s.finished = c.finished != 0;
-            s.time = s.finished ? cars_[size_t(k)].finish : 0;
+            s.time = s.finished ? cars_[size_t(k)].finish + race_->penalty(size_t(k)) : 0;
             s.laps = completed(k);
             s.distance = distance(k);
             if (const Remote* rm = remote_of(k); rm && rm->claimed) s.finished = true, s.time = rm->claim; // its owner's
             out.push_back(s);
         }
-        if (online()) std::stable_sort(out.begin(), out.end(), ranks_ahead); // the owners' finish times decide the finished
+        if (online() || race_->behavior()) std::stable_sort(out.begin(), out.end(), ranks_ahead); // the owners' finish times decide the finished
         return out;
     }
 

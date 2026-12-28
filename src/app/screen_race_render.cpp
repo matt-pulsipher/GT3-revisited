@@ -994,6 +994,18 @@ void RaceScreen::sample_overlay(App& app) {
         }
         e.pit = e.player ? driver_kind() >= 2 && driver_kind() <= 4 : f->opponent_in_pits(i);
         e.stops = -1;
+        if (race && slot < race->cars().size()) {
+            const auto& c = race->cars()[slot];
+            e.servicing = c.driver_kind == 3 && c.hold > 0;
+            if (const auto* book = race->behavior()) {
+                e.stops = race->steward(slot).stops;
+                e.required_stops = book->required(int(slot));
+                e.driver = book->driver(int(slot), e.stops);
+                e.category = book->cars[slot].category;
+                e.ballast = book->cars[slot].ballast_kg;
+                e.penalty = race->penalty(slot);
+            }
+        }
         const auto* t = e.player ? vehicle_->telemetry() : f->opponent_telemetry(i);
         if (t && t->wear_on)
             for (size_t w = 0; w < 4; ++w) e.tires[w] = 1.f - std::clamp(float(t->wear_level[w]) / 127.f, 0.f, 1.f);

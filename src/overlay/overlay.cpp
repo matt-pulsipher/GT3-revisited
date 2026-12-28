@@ -277,6 +277,9 @@ struct Vm {
             flag(l, "off_track", e.off_track);
             if (e.contact) string(l, "contact", e.contact == 2 ? "vehicle" : "scenery");
             integer(l, "stops", e.stops);
+            integer(l, "required_stops", e.required_stops);
+            integer(l, "penalty_s", e.penalty);
+            integer(l, "ballast_kg", e.ballast);
             if (e.fuel) field(l, "fuel", *e.fuel);
             if (e.capacity) field(l, "capacity", *e.capacity);
             string(l, "tire_front", e.front);
@@ -663,9 +666,14 @@ void Host::observe(Race sample) {
 
 void Host::export_results() {
     const Race& race = feed_.race();
-    if (!save_results_ || exported_ || !race.complete || race.online || race.mode == Mode::Replay ||
+    if (!save_results_ || !race.complete || race.online || race.mode == Mode::Replay ||
         data_dir_.empty() || access(Hook::Hud, false) != net::HudPolicy::Full) return;
-    exported_ = true;
+    // Leave a useful result as soon as the game opens the results panel, then refresh
+    // when another entry finishes. The player can leave the event before the last car.
+    const int finished = int(std::count_if(race.standings.begin(), race.standings.end(),
+                                           [](const Entry& e) { return e.finished; }));
+    if (finished <= exported_finishers_) return;
+    exported_finishers_ = finished;
     const std::string file = data_dir_ + "race-results.json";
     const auto text = feed_.summary();
     if (!write_host_file(file + ".tmp", {reinterpret_cast<const u8*>(text.data()), text.size()}) ||
@@ -677,7 +685,8 @@ void Host::export_results() {
 void Host::begin_race(std::string_view data_dir) {
     data_dir_ = data_dir;
     if (!data_dir_.empty() && !data_dir_.ends_with('/')) data_dir_ += '/';
-    save_results_ = exported_ = false;
+    save_results_ = false;
+    exported_finishers_ = -1;
     feed_ = {};
     hidden_ = 0;
     cut_ = {};

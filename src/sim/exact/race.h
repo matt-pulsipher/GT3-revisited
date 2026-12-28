@@ -23,6 +23,7 @@
 // RacePS2Base::vf29 / vf45).
 
 #include "base/game_random.h"
+#include "game/data/event_rules.h"
 #include "formats/course/ai_lines.h"
 #include "formats/course/driver_sets.h"
 #include "formats/course/road.h"
@@ -103,6 +104,7 @@ struct RaceSetup {
     u32 ghost_switch = 0;   // the race object's +0x217A4: a ghost car is drawn (phase 12's draw mode, with +0x70 clear)
     // The race configuration block itself (conductor + 0xE340) instead of the event record's (null: race_config(event)).
     const RaceConfig* rules = nullptr;
+    gt3r::rules::Options behavior; // only selected offline mod events
     // The entries in grid order (entry i is car i, at most kMaxCars).
     std::vector<StartEntry> entries;
     // The course's tyre effect emitter (the race's particle system, RaceCourse +4): it draws the VU0 random register for every
@@ -280,6 +282,10 @@ public:
     const RaceCourse& course() const { return *course_; }
     const RubberBand& band() const { return band_; }
     const RaceConfig& rules() const { return cfg_; }
+    const gt3r::rules::Book* behavior() const { return behavior_.get(); }
+    const gt3r::rules::Steward& steward(size_t i) const { return stewards_.at(i); }
+    int penalty(size_t i) const { return behavior_ ? steward(i).seconds(*behavior_, int(i)) : 0; }
+
 
     // The AI's switches the game may use on a car between steps (pit_lane.h), on this race's AI course: the AI drives it on
     // (0x1E3C78), it is handed back to its player (0x1E3BF0).
@@ -350,6 +356,12 @@ private:
     u8 category_ = 0;
 
     std::vector<Car> cars_;
+    gt3r::rules::Options behavior_;
+    std::vector<gt3r::rules::Steward> stewards_;
+    std::vector<gt3r::rules::Driving> profiles_;
+    void prepare_drivers(CoursePlan& plan);
+    void observe_event();
+
     std::vector<collide::exact::Body> bodies_;
     RaceOrder order_{};
     RaceFlow flow_;

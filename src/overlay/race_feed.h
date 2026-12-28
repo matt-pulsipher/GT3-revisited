@@ -16,6 +16,8 @@ struct Entry {
     int id = 0, position = 0, laps = 0;
     std::string label, name, category, driver;
     bool player = false, finished = false, pit = false, off_track = false;
+    bool servicing = false;
+    int required_stops = 0, penalty = 0, ballast = 0;
     int stops = 0, contact = 0, other = 0; // 0 none, 1 scenery, 2 vehicle, other = entry if known
     double speed = 0, distance = 0; // m/s, unwrapped metres from start
     double lap_time = -1, last_lap = -1, best_lap = -1, finish_time = -1;

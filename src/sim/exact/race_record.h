@@ -47,8 +47,10 @@ struct RaceRecord {
     // car's electric drive (Car::ev), which the car's record image does not hold. 7: up to kMaxCars cars and the made grid
     // (RaceSetup::made_grid). 8: the made grid of today's races (MadeGrid::On). 9: frames with the clutch pedal (ours,
     // PadFrame::clutch), in the pads and in the recorders' recordings. 10: the point-to-point section (ours,
-    // RaceSetup::section). Records are always written as the newest.
+    // RaceSetup::section). 11 adds offline event rules only to records that use them.
     static constexpr u32 kVersion = 10;
+    static constexpr u32 kEventVersion = 11;
+    gt3r::rules::Options behavior;
 
     // ---- the program and the course ----
     u64 program = 0;        // ProgramData::fingerprint of the program the race ran on

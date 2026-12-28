@@ -516,6 +516,17 @@ TEST(overlay_broadcast_images_cuts_results_and_approval) {
     CHECK(result["results"][size_t(0)]["name"].string() == r.standings[0].name);
     CHECK(result["results"][1]["stops"].integer() == 1);
     CHECK(result["results"][1]["lap_times"][size_t(0)].number() == 70);
+    r.standings[0].finished = true;
+    r.standings[0].finish_time = r.elapsed = 81;
+    r.standings[0].penalty = 10;
+    m.host.observe(r);
+    bytes = read_host_file(file);
+    CHECK(bytes);
+    if (bytes) {
+        result = json::Value::parse(std::string(bytes->begin(), bytes->end()));
+        CHECK(result["results"][size_t(0)]["finish_time"].number() == 81);
+        CHECK(result["results"][size_t(0)]["penalty_s"].integer() == 10);
+    }
     m.add("tv", code, "[extension]\napi=2\ntype=hud\nresults=on\n");
     m.load();
     CHECK(!m.host.find("tv")->approved);

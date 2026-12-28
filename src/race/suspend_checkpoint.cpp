@@ -134,6 +134,7 @@ void validate_recorders(const ex::SoloRecorders& r) {
 
 void validate_detached_state(const ex::ExactRaceSnapshot& state, const ex::RaceRecord& record, size_t wall_count) {
     need(state.cars.size() == record.entries.size(), "snapshot/canonical car-count disagreement");
+    need(state.stewards.size() == (record.behavior ? record.entries.size() : 0), "snapshot/canonical event disagreement");
     for (u8 posed : state.posed) need(posed == 0, "online/posed-car checkpoints are outside v1 restore scope");
     for (const auto& table : state.flow.logger) need(table.size() <= 20000, "snapshot logger table too large");
     if (state.recorders) {
