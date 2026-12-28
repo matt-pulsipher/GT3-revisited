@@ -250,8 +250,8 @@ TEST(big_field_online) {
 // its own puts it, whichever car's place is made first and whatever start ran before (another course, its reverse, a wet or a
 // dirt one, a section, v0.8.0's grid, an online race).
 TEST(big_field_grid_measured_once) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
-    const data::CarDatabase& db = *database();
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
+    const data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event("Gsunday_e_0001");
     CHECK(ev != nullptr);
     if (!ev) return;
@@ -274,12 +274,12 @@ TEST(big_field_grid_measured_once) {
         if (!e) std::printf("  no course %s\n", c.course);
         CHECK(e != nullptr);
         if (!e) return;
-        courses.push_back(ex::RaceCourse::load(test::test_disc()->volume().read(*e), *program()));
+        courses.push_back(ex::RaceCourse::load(test::test_disc()->volume().read(*e), *test::program()));
         const ex::RaceCourse& k = *courses.back();
         ex::StartRace r;
-        r.db = &db, r.course = k.query.get(), r.ai = &k.ai, r.sets = &k.sets, r.data = program().get();
+        r.db = &db, r.course = k.query.get(), r.ai = &k.ai, r.sets = &k.sets, r.data = test::program().get();
         r.rules = ex::race_config(ev->bytes), r.category = race::exact_course_category(db, c.course), r.kind = c.kind;
-        r.wear = ex::wear_params(r.rules, *program(), false);
+        r.wear = ex::wear_params(r.rules, *test::program(), false);
         r.made_grid = c.made, r.walls = k.collision.get();
         r.section = c.section >= 0, r.section_start = ex::F(c.section * k.query->lap_length().host());
         races.push_back(r);
@@ -387,7 +387,7 @@ TEST(big_field_race_record) {
 
 // RaceSetup::field_traffic: six cars race the same with it and without, to the last bit; seven do not.
 TEST(big_field_traffic) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     for (const int opponents : {5, 6}) {
         const BigField f = make_field("Gsunday_e_0001", opponents, true);
         CHECK(f.race != nullptr);
@@ -399,7 +399,7 @@ TEST(big_field_traffic) {
         const Bytes file = v.read(*v.find("courses/US/" + record->course));
         u64 hash[2];
         for (const bool on : {false, true}) {
-            ex::RaceSetup s = record->setup(*program(), *database(), ex::RaceCourse::load(file, *program()));
+            ex::RaceSetup s = record->setup(*test::program(), *test::database(), ex::RaceCourse::load(file, *test::program()));
             s.field_traffic = on;
             ex::ExactRace race(s);
             race.start_countdown();
@@ -430,7 +430,7 @@ TEST(mod_event_race_record) {
 }
 
 TEST(mod_event_race_service_replay_and_suspend) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     std::string error;
     auto def = data::parse_mod_event(R"(
 [event]
@@ -461,8 +461,8 @@ care_pct = 125
 )", "stints_test", &error);
     CHECK(def && def->races.front().wear == 1);
     if (!def) return;
-    CHECK(data::add_mod_event(*database(), *def, &error));
-    database()->rebuild();
+    CHECK(data::add_mod_event(*test::database(), *def, &error));
+    test::database()->rebuild();
     const auto label = data::mod_event_series("", def->id) + "_0001";
     auto live = make_field(label, 1, true);
     if (!live.race) return;
@@ -482,7 +482,7 @@ care_pct = 125
     const auto& volume = test::test_disc()->volume();
     const auto* e = volume.find("courses/US/midfield");
     if (!e) return;
-    const auto setup = saved.setup(*program(), *database(), ex::RaceCourse::load(volume.read(*e), *program()));
+    const auto setup = saved.setup(*test::program(), *test::database(), ex::RaceCourse::load(volume.read(*e), *test::program()));
     ex::ExactRace replay(setup);
     ex::RacePlayback playback(&saved);
     while (playback.step(replay)) {}
@@ -504,7 +504,7 @@ care_pct = 125
 // A mod event race's tire_wear_scale: its race runs on the wear curve the player's own Tire wear multiplier of the same
 // factor gives (race::apply_wear_x), recorded for its replay; the same race without one keeps its own rules.
 TEST(mod_event_race_tire_wear_scale) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     std::string error;
     std::vector<std::string> warnings;
     const char* text = R"(
@@ -526,9 +526,9 @@ laps = 2
     if (!def || def->races.size() != 2) return;
     CHECK(def->races[0].tire_wear_scale == 2 && def->races[0].fuel_usage_scale == 4 && def->races[1].tire_wear_scale == 0);
     warnings.clear();
-    CHECK(data::add_mod_event(*database(), *def, &error, &warnings));
+    CHECK(data::add_mod_event(*test::database(), *def, &error, &warnings));
     CHECK(std::any_of(warnings.begin(), warnings.end(), [](const std::string& w) { return w.find("fuel_usage_scale") != w.npos; }));
-    database()->rebuild();
+    test::database()->rebuild();
     const std::string series = data::mod_event_series("", def->id);
     auto rules_of = [](const std::string& label) -> std::optional<ex::RaceConfig> {
         auto f = make_field(label, 1, true);
@@ -540,12 +540,12 @@ laps = 2
     const auto scaled = rules_of(series + "_0001"), plain = rules_of(series + "_0002");
     CHECK(scaled && plain);
     if (!scaled || !plain) return;
-    const data::Event* own = database()->event(series + "_0002");
+    const data::Event* own = test::database()->event(series + "_0002");
     CHECK(own != nullptr);
     if (!own) return;
     ex::RaceConfig expected = ex::race_config(own->bytes);
     CHECK(*plain == expected);
-    race::apply_wear_x(expected, 2, *database());
+    race::apply_wear_x(expected, 2, *test::database());
     CHECK(*scaled == expected && (*scaled)[0x2C] != 0);
 }
 
