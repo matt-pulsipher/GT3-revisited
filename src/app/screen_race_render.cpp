@@ -1506,6 +1506,9 @@ void RaceScreen::apply_passes(render::DrawOptions& o, const render::Vec3& focus,
 
 RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_opponent) const {
     GlowCars out;
+    const RaceField* f = exact_field();
+    const size_t most = 2 + (f ? size_t(std::max(0, f->opponents())) : 0); // every car the view can draw: no growth below
+    out.lamps.reserve(most), out.bodies.reserve(most);
     auto add = [&](const CarVisual* v, const sim::VehicleState& s, const sim::VehicleSetup& su, size_t idx) {
         if (!v) return;
         const render::Mat4 m = v->body_matrix(s, su);
@@ -1516,7 +1519,7 @@ RaceScreen::GlowCars RaceScreen::glow_cars(bool player, bool second, int hidden_
     if (player) add(car_visual_.get(), render_state_, vehicle_->setup(), 0);
     if (second && field_ && field_->has_second())
         add(car2_visual_ ? car2_visual_.get() : car_visual_.get(), render_state2_, field_->second_setup(), 1);
-    if (const RaceField* f = exact_field())
+    if (f)
         for (int i = 0; i < f->opponents() && size_t(i) < opp_visuals_.size(); ++i)
             if (opp_visuals_[size_t(i)] && i != hidden_opponent)
                 add(opp_visuals_[size_t(i)].get(), opponent_view_state(i),
