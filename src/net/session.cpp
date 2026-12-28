@@ -195,7 +195,6 @@ bool Session::host(u16 port, const std::string& name, const std::string& car, u8
     me.paint = paint;
     me.caps = caps_;
     players_ = {me};
-    phase_ = Phase::Lobby;
     start_rx();
     LOG_INFO("Online: hosting on UDP port %u", unsigned(sock_.local_port()));
     return true;
@@ -224,8 +223,6 @@ bool Session::join(const std::string& address, const std::string& name, const st
     Address a;
     if (!resolve(address, kDefaultPort, a, error)) return false;
     if (!sock_.open_for(a, error)) return false;
-    host_ = false;
-    my_id_ = -1;
     collect_local_endpoints();
     auto c = std::make_unique<Conn>();
     c->addr = a;
@@ -233,7 +230,6 @@ bool Session::join(const std::string& address, const std::string& name, const st
     c->last_recv = now();
     send_reliable(*c, hello_msg(name, car, paint));
     conns_.push_back(std::move(c));
-    phase_ = Phase::Lobby;
     start_rx();
     LOG_INFO("Online: joining %s", a.to_string().c_str());
     return true;
@@ -261,7 +257,6 @@ bool Session::host_via(const std::string& server, const std::string& name, const
     me.caps = caps_;
     players_ = {me};
     collect_local_endpoints();
-    phase_ = Phase::Lobby;
     server_started_ = now();
     server_sent_ = 0;
     start_rx();
@@ -284,11 +279,8 @@ bool Session::join_code(const std::string& server, const std::string& code, cons
     server_ = srv;
     server_text_ = server;
     lookup_code_ = c;
-    host_ = false;
-    my_id_ = -1;
     collect_local_endpoints();
     hello_ = hello_msg(name, car, paint).data;
-    phase_ = Phase::Lobby;
     server_started_ = now();
     server_sent_ = 0;
     start_rx();

@@ -1988,7 +1988,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
                         const bool cut = (prim.flags & scene::kAlphaTest) && tt.name.size() > 5 &&
                                          tt.name.compare(tt.name.size() - 5, 5, "_cutk") == 0;
                         if (cut) {
-                            tlo = 255;
                             for (u32 c : tt.rgba.vec())
                                 if (c >> 24) tlo = std::min(tlo, c >> 24);
                             prim.alpha_ref = float(tlo) * 0.5f / 255.0f;

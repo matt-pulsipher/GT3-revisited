@@ -238,11 +238,10 @@ ExactRace::ExactRace(const RaceSetup& s) {
         rec_ = *s.recorders, ghost_car_ = s.ghost_car, external_ghost_ = s.external_ghost;
         rec_->set_layout(later_store(how)); // (the program's store layout: Rule::RecordStore)
     }
-    // RacePS2Base::vf9: the sparks' reset (0x19EFF8).
+    // RacePS2Base::vf9: the sparks (their reset, 0x19EFF8, is the pool's construction: Sparks::Sparks).
     spark_points_ = s.sparks;
     spark_points_.resize(n);
     for (const std::vector<SparkPoint>& p : spark_points_) sparks_on_ = sparks_on_ || !p.empty();
-    sparks_.reset();
     sparks_.set_rules(how); // (the build's spark constants and emission: Rule::SparkEmit)
     // The later builds' leaves in the same pool (the particle manager is the race's with its particle systems: `effects`).
     if (effects_) sparks_.set_leaves(how);

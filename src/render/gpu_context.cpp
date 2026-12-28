@@ -920,7 +920,6 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     }
     if (key.depth_reset) { // the depth alone, whatever is there (GT3's Z resets)
         b.enable_blend = false;
-        b.enable_color_write_mask = true;
         b.color_write_mask = 0;
     }
 

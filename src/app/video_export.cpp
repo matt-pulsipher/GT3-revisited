@@ -393,7 +393,6 @@ void VideoExportPlan::frame_written() {
     // The next frame: the mean emptied as its first render is added (until then the preview keeps this one).
     fresh_ = true;
     sub_ = 0, next_ = 0, tick_first_ = tick_end_ = 0;
-    tick_t_.clear();
     step_done_ = true;
     if (at_end_) finished_ = true;
 }

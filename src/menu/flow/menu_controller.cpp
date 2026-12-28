@@ -621,8 +621,6 @@ void MenuController::perform(Op op, const std::string& target) {
         // "return" now names the base page we leave.
         return_page_ = levels_.front().name;
         pending_from_ = return_page_;
-        pending_target_ = target;
-        pending_op_ = Op::Goto;
         if (top().flags & page_flag::kFadeOut) {
             phase_ = Phase::FadeOut;
             phase_frames_ = kBlackOutFrames;
@@ -675,7 +673,6 @@ void MenuController::cancel(bool via_ok) {
     pending_from_ = lv.name;
     if (!back_action.empty()) emit(MenuEvent::Kind::BackAction, back_action);
     pending_target_ = target;
-    pending_op_ = Op::Back;
     if (lv.flags & page_flag::kFadeOut) {
         phase_ = Phase::FadeOut;
         phase_frames_ = kBlackOutFrames;

@@ -157,7 +157,6 @@ sim::ControlInputs DemoReplay::inputs(size_t i) const {
     in.brake = std::clamp(float(f.brake) / 4096.0f, 0.0f, 1.0f);
     in.shift_up = f.shift > 0;
     in.shift_down = f.shift < 0;
-    in.automatic = automatic;
     return in;
 }
 

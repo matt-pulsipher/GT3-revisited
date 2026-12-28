@@ -256,8 +256,6 @@ void RemoteCar::apply(const net::CarSnapshot& s, double t) {
     if (!have_) {
         snap_ = s;
         have_ = true;
-        off_pos_ = {};
-        off_rot_ = {};
         corr_time_ = t;
         if (shadow_) sync(s);
         return;

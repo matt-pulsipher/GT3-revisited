@@ -101,7 +101,6 @@ void gear(const Equipment& eq, S& s, const Rec& r) { // 0x232E18
     for (u32 i = 0; i < 8; ++i) s.h(0xB6 + 2 * i, u16(eq.word(0xF0 + 4 * i)));
     s.h(0xC6, u16(eq.word(0x110)));
     s.b(0xCB, sb(eq, 0x114));
-    s.b(0xCA, 0);
     s.b(0xC8, r.b(0x11));
 }
 // ... the later builds' (Rule::GearSpec, Concept 2001 Tokyo 0x235498): also the record's gearbox kind.
@@ -160,9 +159,7 @@ void tire_block(S& s, u32 o, const Rec& c, const Rec& f) {
     for (u32 i = 0; i < 12; ++i) s.b(o + 0x5F + i, c.b(0x46 + i));
     for (u32 i = 0; i < 10; ++i) s.b(o + 0x4B + i, f.b(0x08 + i));
     s.b(o + 0x57, f.b(0x12)), s.b(o + 0x58, f.b(0x13));
-    s.b(o + 0x5D, 0);
     s.b(o + 0x59, f.b(0x14));
-    s.b(o + 0x5B, 0), s.b(o + 0x5C, 0);
 }
 
 // 0x233198 / 0x2332A0: the three compound blocks of a tyre part (table 28 front, 29 rear) and its size (table 25).
@@ -435,7 +432,6 @@ void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq
     }
     // 0x2325B8
     s.b(0xA6, 100);
-    s.b(0xA7, 0);
     s.h(0xA4, 1000);
     auto rec = [&](TableId t) { return Rec{db.record(t, eq.part[size_t(t)])}; };
     auto has = [&](TableId t) { return eq.part[size_t(t)] != 0; };
@@ -488,7 +484,6 @@ void build_spec(const data::CarDatabase& db, const ProgramData& d, Equipment& eq
         for (u32 i = 0; i < 6; ++i) s.b(0xFD + i, steer_x(i)), s.b(0x103 + i, steer_y(i));
     }
     if (s.b(0xF5) == 0) { // curve C's last x
-        s.b(0xEF, 6);
         for (u32 i = 0; i < 6; ++i) s.b(0xF0 + i, steer_x(i)), s.b(0xF6 + i, steer_y(i));
     }
     if (mode == 2)

@@ -1719,7 +1719,6 @@ std::string GameFlow::carousel_disabled() const {
 }
 
 void GameFlow::build_carousel(const std::string& page) {
-    carousel_ = {};
     carousel_.page = page;
     MenuSet::PageRef ref = set_->page(page);
     if (!ref) return;

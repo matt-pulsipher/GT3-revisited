@@ -483,7 +483,6 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
                 eye_ = rv(o.position + rotate(o.orientation, {0, 0.62f, -length * 0.5f + 0.15f}));
                 view_ = render::look_at(eye_, eye_ + of * 10.0f - ou * 0.25f, ou);
                 fovy_ = 0.9f;
-                focus_ = 100.0f;
                 replay_car_mount_ = true;
                 // An on-board mount: GT3's passes skip the car the camera rides (the eye is inside its nose).
                 replay_on_board_ = true;

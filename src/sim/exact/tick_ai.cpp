@@ -56,20 +56,16 @@ void ai_steer(Car& c, F target) { slew(c.ai.steer, target, c.ai.steer_rate * c.d
 void ai_park(Car& c) {
     ai_begin(c);
     ai_steer(c, kZero);
-    c.ai.brake = kZero;
-    c.ai.throttle = kZero;
 }
 
 void ai_stop(Car& c, F target) {
     Driver& d = c.ai;
     ai_begin(c);
     ai_steer(c, target);
-    d.throttle = kZero;
     const F v = sqrt(c.vel.x * c.vel.x + c.vel.y * c.vel.y + c.vel.z * c.vel.z);
     const F w = sqrt(c.yaw_rate * c.yaw_rate + c.roll_rate * c.roll_rate + c.pitch_rate * c.pitch_rate);
     const DecideK k(toward_zero(c.behaviour));
     if (v < k.park_speed && w < k.park_turn) {
-        d.brake = kZero;
         c.driver_kind = 8; // 0x1E3E90
         return;
     }

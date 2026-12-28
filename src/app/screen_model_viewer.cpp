@@ -48,12 +48,6 @@ public:
         filter();
     }
 
-    ~ModelViewerScreen() override {
-        model_.reset();
-        grid_.reset();
-        view_.reset();
-    }
-
     bool landscape_ui() const override { return !clean_; }
     bool menu_input_any_device() const override { return true; }
     TouchLayout touch_layout() const override { return TouchLayout::None; }
@@ -317,7 +311,6 @@ private:
             if (model.bounds_min[0] == 0 && model.bounds_max[0] == 0 && model.bounds_min[1] == 0 &&
                 model.bounds_max[1] == 0)
                 model.compute_bounds();
-            lod_stats_.clear();
             lod_stats_.push_back(render::model_stats(model, -1));
             max_lod_ = lod_stats_[0].max_lod;
             for (int l = 0; l <= max_lod_; ++l) lod_stats_.push_back(render::model_stats(model, l));

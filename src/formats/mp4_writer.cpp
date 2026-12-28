@@ -377,7 +377,6 @@ struct Mp4Writer::Encoder {
             return;
         }
         Held hd{is_audio, std::vector<u8>(data, data + info.size), info};
-        hd.info.offset = 0;
         held.push_back(std::move(hd));
     }
 

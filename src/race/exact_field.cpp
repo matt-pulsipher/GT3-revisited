@@ -1250,9 +1250,7 @@ public:
         continuation_change_ = 0;
         while (continuation_change_ < rec_->changes.size() && rec_->changes[continuation_change_].frame < rec_->frames) ++continuation_change_;
         continuation_active_ = continuation_change_ < rec_->changes.size();
-        pending_changes_.clear();
         closed_.reset();
-        play_.reset();
         playback_ = ex::RacePlayback();
         play_end_.reset(), play_end_hash_.reset();
         jumped_ = false, failed_ = false, stepped_ = true;
@@ -1521,7 +1519,6 @@ void ExactField::put_back(const ExactFieldSnapshot& s) {
     pit_entries_.clear();
     pod_notes_.clear();
     refresh_views_from_race();
-    for (size_t i = 0; i < cars_.size() && i < s.cars.size(); ++i) cars_[i].prev = s.cars[i].prev;
 }
 
 std::unique_ptr<RaceField> make_exact_field(const RaceTrack&, const data::CarDatabase& db, const FieldConfig& cfg,

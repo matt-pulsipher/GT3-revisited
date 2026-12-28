@@ -178,7 +178,6 @@ void MusicLibrary::start_scan() {
         std::lock_guard lock(mutex_);
         result_.reset();
     }
-    stop_ = false;
     scanning_ = true;
     const std::string folder = folder_;
     thread_ = std::thread([this, folder] {
