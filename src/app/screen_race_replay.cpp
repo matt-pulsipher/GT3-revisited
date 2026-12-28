@@ -572,17 +572,15 @@ void RaceScreen::step_replay_focus() {
         if (((attract_ && !race_preview_) || backdrop_) && ++attract_car_frames_ > 299 && director_.shot_gate()) {
             next = ReplayFocus::next_car(followed, 1, n);
             attract_car_frames_ = 0;
-            manual = true;
         }
         if (step != 0) next = ReplayFocus::next_car(followed, step, n);
         if (next >= 0 && next != followed) {
             follow(next, -1, 15);
             focus_.set_hold(next, 15);
-            if (manual) { // a 1 s dissolve (presentation §G16), and a new shot when the car is outside this one
-                director_.car_changed(step != 0 ? 15.0 / 60.0 : 0.0, step == 0);
-                if (start_hold()) director_.reset();
-                start_dissolve(1.0f);
-            }
+            // a 1 s dissolve (presentation §G16), and a new shot when the car is outside this one
+            director_.car_changed(step != 0 ? 15.0 / 60.0 : 0.0, step == 0);
+            if (start_hold()) director_.reset();
+            start_dissolve(1.0f);
         }
         return;
     }
@@ -964,7 +962,6 @@ void RaceScreen::render_replay_scrub(Ui& ui) {
     const RaceField* f = exact_field();
     if (!f || !scrub_allowed() || quick_) return timeline.forget();
     const u32 total = exact_playback_frames(*f);
-    if (total == 0) return timeline.forget();
     const race::ReplayTransport& scrub = scrubber_.transport();
     if (!scrub.bar_visible() && !scrubber_.seek().active()) {
         timeline.forget();

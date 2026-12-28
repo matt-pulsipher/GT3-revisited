@@ -547,12 +547,12 @@ void parse_info_list(ByteSpan d, MusicTags& t) {
 
 // Walks a RIFF WAVE file's chunks: `chunk(id, offset, length)` for each; `size` the file's length.
 template <typename Fn>
-void walk_wav(ByteSpan head, u64 size, Fn&& chunk, const std::function<bool(u64, u8*)>& header_at) {
+void walk_wav(ByteSpan head, u64 size, Fn&& chunk, const std::function<void(u64, u8*)>& header_at) {
     if (head.size() < 12 || !has_magic(head, "RIFF") || std::memcmp(head.data() + 8, "WAVE", 4) != 0) return;
     u64 at = 12;
     for (int guard = 0; guard < 256 && at + 8 <= size; ++guard) {
         u8 h[8];
-        if (!header_at(at, h)) return;
+        header_at(at, h);
         const u64 len = rd32(ByteSpan(h, 8), 4);
         chunk(std::string_view(reinterpret_cast<const char*>(h), 4), at + 8, len);
         at += 8 + len + (len & 1);
@@ -671,7 +671,7 @@ MusicTags parse_music_tags(MusicFileType type, ByteSpan head, ByteSpan tail) {
                     if (id == "LIST") parse_info_list(head.subspan(size_t(at), size_t(len)), t);
                     else if (id == "id3 " || id == "ID3 ") id3 = head.subspan(size_t(at), size_t(len));
                 },
-                [&](u64 at, u8* h) { return at + 8 <= head.size() && (std::memcpy(h, head.data() + at, 8), true); });
+                [&](u64 at, u8* h) { std::memcpy(h, head.data() + at, 8); });
             if (!id3.empty()) parse_id3v2(id3, t);
             break;
         }
@@ -721,11 +721,7 @@ MusicTags read_music_tags(const std::string& path, MusicFileType type) {
                     if (id == "LIST") parse_info_list(f->read_at(at, size_t(len)), t);
                     else if ((id == "id3 " || id == "ID3 ") && id3.empty()) id3 = f->read_at(at, size_t(len));
                 },
-                [&](u64 at, u8* h) {
-                    if (at + 8 > size) return false;
-                    f->read_at(at, h, 8);
-                    return true;
-                });
+                [&](u64 at, u8* h) { f->read_at(at, h, 8); });
             if (!id3.empty()) parse_id3v2(id3, t);
         }
     } catch (const std::exception&) {

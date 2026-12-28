@@ -138,9 +138,8 @@ std::vector<McDir> read_card(ByteSpan d) {
     const size_t stride = card_page_stride(d);
     if (!stride) throw FormatError("memory card: not a formatted card image");
     if (rd16(d, 0x28) != kPage || rd16(d, 0x2A) != 2) throw FormatError("memory card: unsupported page layout");
-    const u32 clusters = rd32(d, 0x30), alloc_offset = rd32(d, 0x34), root = rd32(d, 0x3C);
+    const u32 alloc_offset = rd32(d, 0x34), root = rd32(d, 0x3C);
     const size_t card_clusters = d.size() / stride / 2;
-    if (clusters > card_clusters) throw FormatError("memory card: bad superblock");
     // One cluster's data (absolute cluster number).
     auto cluster = [&](u32 c) {
         if (c >= card_clusters) throw FormatError("memory card: cluster out of range");

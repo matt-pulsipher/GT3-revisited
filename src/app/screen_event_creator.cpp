@@ -1090,10 +1090,9 @@ private:
                                          begin_number(app, std::string(kPlaceNames[p]) + " place prize", "prize" + std::to_string(p),
                                                       &ed_.prizes[p], max_prize_);
                                      }));
-        if (ed_.championship)
+        if (ed_.championship) {
             rows.push_back(field_row("Champion's bonus", "bonus", amount(ed_.bonus), " Cr.", "Up to " + money(max_bonus_),
                                      [this, &app] { begin_number(app, "Champion's bonus", "bonus", &ed_.bonus, max_bonus_); }));
-        if (ed_.championship) {
             rows.push_back(action_row("Points", points_summary(), "{Cross}: the points each place scores in a round",
                                       [this] { open_sub(Page::Points); }));
         }

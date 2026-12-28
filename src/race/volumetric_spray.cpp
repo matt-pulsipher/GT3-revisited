@@ -167,11 +167,9 @@ void VolumetricSpray::set_wheel(size_t car_idx, int wheel_idx, const render::Vec
         ws.data.rgb[0] = s2l(std::clamp(k.rgb[0] * 0.40f + 0.58f, 0.90f, 1.00f)) * (0.72f + 0.28f * lin_shade);
         ws.data.rgb[1] = s2l(std::clamp(k.rgb[1] * 0.40f + 0.59f, 0.92f, 1.00f)) * (0.72f + 0.28f * lin_shade);
         ws.data.rgb[2] = s2l(std::clamp(k.rgb[2] * 0.40f + 0.60f, 0.94f, 1.00f)) * (0.72f + 0.28f * lin_shade);
-    } else if (is_dirt) {
+    } else {
         // Dirt and dust keep the course's color, made linear.
         for (int j = 0; j < 3; ++j) ws.data.rgb[j] = s2l(k.rgb[j]) * lin_shade;
-    } else {
-        for (int j = 0; j < 3; ++j) ws.data.rgb[j] = s2l(std::clamp(k.rgb[j] * 0.88f + 0.12f, 0.55f, 0.96f)) * lin_shade;
     }
 }
 
@@ -206,6 +204,7 @@ void VolumetricSpray::build_frame(const render::Vec3& focus_pos, bool has_focus,
     }
     std::sort(order.begin(), order.end());
 
+    static_assert(render::CinemaFluidFrame::kMaxWheels >= 4 * render::CinemaFluidFrame::kMaxCars);
     const int nc = std::min(int(order.size()), render::CinemaFluidFrame::kMaxCars);
     out.car_count = nc;
     for (int i = 0; i < nc; ++i) {
@@ -213,11 +212,9 @@ void VolumetricSpray::build_frame(const render::Vec3& focus_pos, bool has_focus,
         out.cars[i] = c.data;
         for (int w = 0; w < 4; ++w) {
             if (!c.wheels[size_t(w)].active) continue;
-            if (out.wheel_count < render::CinemaFluidFrame::kMaxWheels) {
-                out.wheels[out.wheel_count] = c.wheels[size_t(w)].data;
-                out.wheels[out.wheel_count].car_slot = i;
-                ++out.wheel_count;
-            }
+            out.wheels[out.wheel_count] = c.wheels[size_t(w)].data;
+            out.wheels[out.wheel_count].car_slot = i;
+            ++out.wheel_count;
         }
     }
 }

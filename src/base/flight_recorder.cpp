@@ -15,7 +15,6 @@ u64 steady_ms() noexcept {
 }
 
 void copy_sanitized(char* dst, size_t cap, const char* src) noexcept {
-    if (cap == 0) return;
     if (!src) {
         dst[0] = '\0';
         return;
@@ -39,7 +38,6 @@ struct LineBuf {
         out[len] = '\0';
     }
     void str(const char* s) noexcept {
-        if (!s) return;
         while (*s && len + 1 < cap) out[len++] = *s++;
         out[len] = '\0';
     }

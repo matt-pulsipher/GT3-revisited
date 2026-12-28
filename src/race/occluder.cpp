@@ -274,7 +274,6 @@ float Occluder::nearest(const Vec3& o, const Vec3& d, float max_dist) const {
     };
     u32 stack[kStack];
     int top = 0;
-    if (!enters(nodes_[0])) return max_dist;
     stack[top++] = 0;
     while (top > 0) {
         const Node& n = nodes_[stack[--top]];

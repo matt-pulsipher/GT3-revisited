@@ -258,8 +258,8 @@ RoadMesh read_road_layer(ByteSpan glb, const RoadMesh& original, const RoadSurfa
             }
         }
         for (const GlbPlainPrimitive& p : m.primitives) {
-            const std::pair<u16, u16> s = p.material >= 0 ? surface[size_t(p.material)] : std::pair<u16, u16>{0, 0};
             if (p.material < 0) throw FormatError("road layer: a mesh \"" + m.name + "\" has triangles without a material");
+            const std::pair<u16, u16> s = surface[size_t(p.material)];
             for (size_t i = 0; i + 2 < p.indices.size(); i += 3) {
                 const u32 a = p.indices[i], b = p.indices[i + 1], c = p.indices[i + 2];
                 if (!placed[a] || !placed[b] || !placed[c]) {
@@ -504,7 +504,6 @@ RoadMesh reshaped_road(const GlbPlainLayer& file, const std::vector<std::pair<u1
             key[i] = u64(1) << 63 | it->second; // (no original triangle has it)
         }
         for (const GlbPlainPrimitive& p : m.primitives) {
-            if (p.material < 0) throw FormatError("road layer: a mesh \"" + m.name + "\" has triangles without a material");
             for (size_t i = 0; i + 2 < p.indices.size(); i += 3) {
                 const u32 a = p.indices[i], b = p.indices[i + 1], c = p.indices[i + 2];
                 if (a >= n || b >= n || c >= n) throw FormatError("road layer: a triangle's corner is not a vertex of its mesh");

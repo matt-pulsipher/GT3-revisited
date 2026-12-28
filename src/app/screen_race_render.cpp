@@ -766,10 +766,9 @@ HudData RaceScreen::hud_data(int player) {
         d.safe_area = {sa.x, sa.y, sa.w, sa.h};
         for (const TouchRect& c : app_->touch().control_bounds()) d.touch_controls.push_back({c.x, c.y, c.w, c.h});
     }
-    bool failed = tt_failed_ || (!license_event_.empty() && license_.state() == LicenseRun::State::Failed);
     // "@finish" (4 s) on a race / time-trial finish; GT3's licence pass posts no finish
     // event (presentation.md A1), so licences show none, and none on a fail.
-    if ((p2 ? finished2_ : finished_) && (p2 || !failed) && license_event_.empty()) d.finish_t = finish_wait_;
+    if ((p2 ? finished2_ : finished_) && (p2 || !tt_failed_) && license_event_.empty()) d.finish_t = finish_wait_;
     if (two_player_) d.winner_player = p2 ? (p2_won_ ? 2 : 0) : (p1_won_ ? 1 : 0);
     // The course name over the start (presentation §B3), on its own clock (not 2P: [?]). The
     // countdown, START and FINISH are written into the same message in a live run, so once one

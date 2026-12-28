@@ -578,7 +578,6 @@ ExactSnapshotPackage parse_exact_snapshot(ByteSpan bytes) {
         sr.require_done("SREC");
     } else need((out.feature_flags & suspend::kFeatureSoloRecorders) == 0, "missing solo recorder state");
     parse_sext(payloads[7],out.state);
-    need(out.state.cars.size() == out.car_count, "snapshot car count mismatch");
     return out;
 }
 

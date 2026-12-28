@@ -843,11 +843,10 @@ void RelayServer::schedule(double now) {
 
 double RelayServer::start_estimate(size_t need, size_t extra, double now) const {
     double free = double(free_links()) - double(extra);
-    if (free >= double(need)) return 0;
     std::vector<std::pair<double, size_t>> ends; // expected end, links
     for (const auto& [serial, r] : reservations_)
         if (r.granted + race_ms_ > now) ends.push_back({r.granted + race_ms_, r.links}); // overdue ones: unknown
-    if (extra) ends.push_back({now + race_ms_, extra});
+    ends.push_back({now + race_ms_, extra});
     std::sort(ends.begin(), ends.end());
     for (const auto& [end, links] : ends) {
         free += double(links);

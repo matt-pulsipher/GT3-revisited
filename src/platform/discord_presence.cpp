@@ -567,7 +567,6 @@ void run(std::shared_ptr<DiscordPresence::Shared> s, std::string app_id, bool re
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(s->mu);
-            if (s->quit) break;
             if (!connected) s->cv.wait_until(lock, std::max(next_try, Clock::now()), [&] { return s->quit; });
             if (s->quit) break;
         }

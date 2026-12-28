@@ -267,14 +267,13 @@ void licence_end(std::span<Car> cars, int i, u32 t, const RaceFlowInputs& in, Ra
         return shown();
     }
     s32 result = 0;
-    bool passed = false;
-    for (u32 k = 0; k < 5; ++k) {
-        const u32 limit = k >= 1 && k <= 3 ? in.licence_times[k - 1] : 0;
+    for (u32 k = 0; k < 4; ++k) { // (the last 0 cannot pass where the first did not)
+        const u32 limit = k >= 1 ? in.licence_times[k - 1] : 0;
         if (limit < t) continue;
-        result = s32(k + 1), passed = true;
+        result = s32(k + 1);
         break;
     }
-    if (passed) {
+    if (result != 0) {
         if (in.flow != 0) {
             events.push_back(race_event(5, c.index, 2));
             return shown();

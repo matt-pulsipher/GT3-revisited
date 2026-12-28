@@ -38,9 +38,7 @@ namespace {
 // Even with replay BGM off, the same silent song supplies the same markers to
 // the camera director instead of inheriting playlist position.
 std::optional<u64> benchmark_fixed_song(App& app, BenchmarkSession* benchmark) {
-    if (!benchmark) return std::nullopt;
     const benchmark::MusicMode mode = benchmark->config().music_mode;
-    if (mode == benchmark::MusicMode::Inherit) return std::nullopt;
     benchmark::MusicFacts music;
     music.mode = benchmark::music_mode_name(mode);
     music.pinned_playlist = true;

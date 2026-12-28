@@ -150,7 +150,6 @@ SunParams SunParams::from_env0(ByteSpan b) {
     }
     for (size_t n = 0; n < 4; ++n) {
         size_t o = 0xD0 + 0x80 * n;
-        if (o + 0x80 > b.size()) break;
         SunParams::LampType& t = p.lamps[n];
         t.ambient = {f(o + 0x10), f(o + 0x14), f(o + 0x18)};
         t.diffuse = {f(o + 0x20), f(o + 0x24), f(o + 0x28)};

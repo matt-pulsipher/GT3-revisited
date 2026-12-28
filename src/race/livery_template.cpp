@@ -197,7 +197,6 @@ std::optional<LiveryTemplate> make_livery_template(ByteSpan car_file, const std:
         const u32 set = cv.set, index = cv.index;
         const auto& list = cv.tris;
         const std::vector<scene::Texture>& ts = sets[set];
-        if (index >= ts.size()) continue;
         const scene::Texture& t = ts[index];
         const u32 w = t.width * u32(scale), h = t.height * u32(scale);
         const bool body = recoloured[set][index];

@@ -827,8 +827,6 @@ RtCpuHit rt_trace_cpu_closest(const Vec3& orig, const Vec3& dir, float t_min, fl
 
     uint32_t tstack[64];
     int tsp = 0;
-    float root_t = 0.0f;
-    if (!intersect_aabb(orig, inv_d, tlas_nodes[0].bmin, tlas_nodes[0].bmax, t_min, best.t, root_t)) return best;
     tstack[tsp++] = 0;
 
     while (tsp > 0) {
@@ -849,8 +847,6 @@ RtCpuHit rt_trace_cpu_closest(const Vec3& orig, const Vec3& dir, float t_min, fl
                 const uint32_t tb = inst.blas_tri_offset;
 
                 float bt = 0.0f;
-                if (!intersect_aabb(lo, linv, blas_nodes[nb].bmin, blas_nodes[nb].bmax, t_min, best.t, bt)) continue;
-
                 uint32_t bstack[64];
                 int bsp = 0;
                 bstack[bsp++] = 0;
