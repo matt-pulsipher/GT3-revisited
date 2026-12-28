@@ -72,10 +72,8 @@ class DiffContext {
 public:
     Ee& ee;
     Disc* disc = nullptr;          // null for self tests
-    const ProgramInfo* program = nullptr;
     Rng rng;
     int iterations = 1000;          // suggested sample count (scaled by --iters)
-    bool verbose = false;
     DiffStats stats;
     std::vector<std::string> notes;
 

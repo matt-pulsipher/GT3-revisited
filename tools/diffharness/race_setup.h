@@ -37,12 +37,9 @@ constexpr Pa kDbRecord = 0x002315D8;          // (db holder, table, u64 key) -> 
 constexpr Pa kVariantParts = 0x00231C50;      // (EQ, variant record): its parts and the part setters
 constexpr Pa kVariantSettings = 0x00234150;   // (EQ, variant record): its settings bytes over the setters'
 constexpr Pa kCourseRelocate = 0x001A8D18;    // course container relocator
-constexpr Pa kCondCtor = 0x001F2748;          // DynamicsConductorSinglePlayer ctor
 constexpr Pa kRaceSetup = 0x001F35B8;         // (conductor, race info): event config block
-constexpr Pa kCondInit = 0x001F3628;          // DynamicsConductor::vf23 (conductor, config byte)
 constexpr Pa kCondStep = 0x001F39D8;          // per-tick race step (conductor, first car)
 constexpr Pa kAirDensityGlobal = 0x00352920;
-constexpr Pa kSinglePlayerVtable = 0x0033D920;
 // The race modes' conductors: constructor and vtable (conductor + 0x8000 + 0x63A8).
 struct ConductorType {
     const char* name;
@@ -64,7 +61,7 @@ inline bool has_conductor(size_t i) {
 
 // ---- layout -----------------------------------------------------------------------------------------------------------------
 constexpr u32 kCondSize = 0x10000, kK8 = 0x8000;
-constexpr u32 kCarBase = 0xC8, kF = 0xF84, kDrv = 0xEC8; // a car slot's size: car_stride() (program_map.h)
+constexpr u32 kCarBase = 0xC8, kF = 0xF84; // a car slot's size: car_stride() (program_map.h)
 constexpr Co kCm = 0xBBB4;
 constexpr u32 kBody0 = 0xC, kBodyStride = 0x4F0;
 constexpr u32 kEntryEq = 0x20;

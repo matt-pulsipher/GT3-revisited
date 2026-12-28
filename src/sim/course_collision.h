@@ -35,7 +35,6 @@ private:
     struct Tri {
         F ax, ay, az, bx, by, bz, cx, cy, cz;
     };
-    bool passes(int seg, int hint) const;
 
     std::vector<collide::exact::WallPt> walls_;
     Grid wall_grid_, road_grid_;

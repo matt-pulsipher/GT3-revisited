@@ -19,6 +19,7 @@
 #include "race/custom_paints.h"
 #include "race/livery_template.h"
 #include "race/replay.h"
+#include "model_diff.h"
 #include "replay_fixtures.h"
 
 #include <cmath>
@@ -154,7 +155,10 @@ TEST(custom_paint_leave_one_out_disc) {
     {
         auto e = vol.find("database/carcolor.db");
         CHECK(e != nullptr);
-        if (!e || !colors.parse(vol.read(*e))) return;
+        if (!e) return;
+        const bool parsed = colors.parse(vol.read(*e));
+        CHECK(parsed);
+        if (!parsed) return;
     }
     const char* only = std::getenv("GT3R_PAINT_CAR"); // one model, for a closer look
     double total = 0, worst = 0;
@@ -665,8 +669,7 @@ TEST(livery_glb_textures) {
     auto untouched = pack_of(t->canvases, "livery_glb_untouched");
     o.livery = untouched.get();
     scene::Model m = load_glb(glb, o);
-    CHECK(m.textures.size() == plain.textures.size());
-    for (size_t i = 0; i < m.meshes[0].vertices.size(); ++i) CHECK(m.meshes[0].vertices[i].color == plain.meshes[0].vertices[i].color);
+    CHECK(test::model_diff(plain, m).empty());
     // Painted yellow over its left half: that half is yellow whatever the paint, the rest the paint's.
     race::LiveryTemplate::Picture p = t->canvases[0];
     for (u32 y = 0; y < p.height; ++y)

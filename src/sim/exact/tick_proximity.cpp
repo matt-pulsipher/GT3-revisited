@@ -68,23 +68,19 @@ void zone_cells(Car& c, F dist, F u, F v, F ahead, F behind, F w) {
     // Cells (driver block +0xB4 ..): 0 front, 1 front left, 2 front right, 3 left, 4 right, 5 rear left, 6 rear right, 7 rear.
     auto& z = c.ai.zone;
     if (kContactRange < dist) return;
-    if (ahead < u) {
-        if (v < -w) z[1] = 2;
-        else if (w < v) z[2] = 2;
+    // Ahead or behind: the side cell beyond the width, else the middle cell and the side the car leans to.
+    auto ends = [&](size_t mid, size_t left, size_t right) {
+        if (v < -w) z[left] = 2;
+        else if (w < v) z[right] = 2;
         else {
-            z[0] = 2;
-            if (F() < v) z[2] = 1;
-            else z[1] = 1;
+            z[mid] = 2;
+            if (F() < v) z[right] = 1;
+            else z[left] = 1;
         }
-    } else if (u < -behind) {
-        if (v < -w) z[5] = 2;
-        else if (w < v) z[6] = 2;
-        else {
-            z[7] = 2;
-            if (F() < v) z[6] = 1;
-            else z[5] = 1;
-        }
-    } else if (v < F()) {
+    };
+    if (ahead < u) ends(0, 1, 2);
+    else if (u < -behind) ends(7, 5, 6);
+    else if (v < F()) {
         z[3] = 2;
         if (F() < u) z[1] = 1;
         else z[5] = 1;

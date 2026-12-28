@@ -635,8 +635,8 @@ Session::~Session() {
     if (canvas_) SDL_DestroyTexture(canvas_);
     for (Chain& c : x.eyes) x.release_chain(c);
     x.release_chain(x.quad);
-    for (XrSpace* sp : {&x.local, &x.base_local, &x.view_space})
-        if (*sp) x.xrDestroySpace(*sp), *sp = XR_NULL_HANDLE;
+    for (XrSpace sp : {x.local, x.base_local, x.view_space})
+        if (sp) x.xrDestroySpace(sp);
     if (x.session) x.xrDestroySession(x.session); // (allowed in any state)
     // The instance belongs to the GPU device (SDL destroys it with the device).
 }

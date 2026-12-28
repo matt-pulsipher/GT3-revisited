@@ -82,17 +82,15 @@ int probe(Ee& ee, const std::string& path) {
     char line[512];
     int total = 0;
     while (std::fgets(line, sizeof line, f)) {
-        unsigned start = 0, end = 0, size = 0, ncallers = 0, ncalls = 0;
-        char name[256], lib[64];
-        if (std::sscanf(line, "%x\t%x\t%u\t%255s\t", &start, &end, &size, name) != 4) continue;
+        unsigned start = 0, size = 0, ncalls = 0;
+        char name[256];
+        if (std::sscanf(line, "%x\t%*x\t%u\t%255s\t", &start, &size, name) != 3) continue;
         // columns 5-7: lib (may be empty), ncallers, ncalls
         const char* p = line;
         for (int col = 0; col < 4 && p; ++col) p = std::strchr(p, '\t') ? std::strchr(p, '\t') + 1 : nullptr;
         if (!p) continue;
-        lib[0] = 0;
-        if (*p != '\t') std::sscanf(p, "%63[^\t]", lib);
         p = std::strchr(p, '\t');
-        if (!p || std::sscanf(p + 1, "%u\t%u", &ncallers, &ncalls) != 2 || ncalls != 0 || size > 8192) continue;
+        if (!p || std::sscanf(p + 1, "%*u\t%u", &ncalls) != 1 || ncalls != 0 || size > 8192) continue;
         ee.reset();
         u32 buf = ee.alloc(0x10000);
         std::vector<Arg> args;
@@ -261,9 +259,7 @@ int main(int argc, char** argv) {
         }
         DiffContext ctx(*ee, seed);
         ctx.iterations = std::max(1, int(1000 * iter_scale));
-        ctx.verbose = verbose;
         ctx.disc = disc.get();
-        ctx.program = &prog;
         if (t.needs_disc) {
             if (!program_loaded) {
                 ee->load_program(core.program, prog.load, prog.text_end, prog.bss_start, prog.bss_end, prog.gp);
@@ -274,7 +270,6 @@ int main(int argc, char** argv) {
             ee->reset();
         } else {
             self_test_setup(*ee);
-            program_loaded = false;
         }
         auto t0 = std::chrono::steady_clock::now();
         std::string trap;

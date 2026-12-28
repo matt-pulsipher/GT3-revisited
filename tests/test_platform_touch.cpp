@@ -960,6 +960,12 @@ TEST(input_keyboard_stays_on_unlisted_wheel) {
         CHECK(in.keyboard_active(0) == !listed);
         CHECK(in.bind(0, cross, button, true));
         CHECK(!in.keyboard_active(0)); // its own buttons: the setting holds
+        SDL_Event key{};
+        key.type = SDL_EVENT_KEY_DOWN;
+        key.key.scancode = SDL_SCANCODE_RETURN;
+        in.handle_event(key);
+        in.update(0.016);
+        CHECK(!in.pad(0).down(PadButton::Cross) && in.any_device_pad().down(PadButton::Cross)); // Settings still works
         in.reset_bindings(0);
         CHECK(in.keyboard_active(0) == !listed);
         in.set_keyboard(0, true);
@@ -2091,6 +2097,39 @@ TEST(input_settings_menu_any_device) {
     custom.set_overlay(0, ov);
     custom.update(0.016);
     CHECK(custom.any_device_pad().down(PadButton::Circle));
+}
+
+// Without a bound Cross, even a host that lists a keyboard takes the same menu fallback
+// as Android when it delivers key events without listing the keyboard.
+TEST(input_menu_fallback_respects_remapped_keys) {
+    InputManager in;
+    in.load(IniDocument::parse("[player1]\ncontroller = keyboard\n[player1.keyboard.bindings]\n"
+                               "Up = key.W\nDown = key.S\nLeft = key.A\nRight = key.D\n"));
+    auto press = [&](SDL_Scancode key) {
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.scancode = key;
+        in.handle_event(e);
+        in.update(0.016);
+    };
+    auto direction = [&](SDL_Scancode key, PadButton button) {
+        press(key);
+        CHECK(in.pad(0).down(button));
+        CHECK(in.menu_pad().buttons == in.pad(0).buttons);
+        CHECK(in.any_device_pad().buttons == in.pad(0).buttons);
+        CHECK(in.any_device_pad().axis(PadAxis::LX) == 128);
+    };
+    direction(SDL_SCANCODE_S, PadButton::Down);
+    CHECK(in.race_pad(0).down(PadButton::Square)); // modern race brake
+    direction(SDL_SCANCODE_W, PadButton::Up);
+    CHECK(in.race_pad(0).down(PadButton::Cross)); // accelerator
+    direction(SDL_SCANCODE_A, PadButton::Left);
+    direction(SDL_SCANCODE_D, PadButton::Right);
+    press(SDL_SCANCODE_RETURN); // an unused default can still get us back into Settings
+    CHECK(in.menu_pad().down(PadButton::Cross) && !in.pad(0).down(PadButton::Cross));
+    in.reset_bindings(0);
+    press(SDL_SCANCODE_W);
+    CHECK(in.any_device_pad().down(PadButton::Cross) && !in.any_device_pad().down(PadButton::Up));
 }
 
 // [input] background: off by default, read and saved. With the game's window unfocused a

@@ -10,7 +10,7 @@
 // through VideoToolbox, AAC), fed NV12 pixel buffers. Elsewhere available() is false and the
 // export writes PNG frames (formats/png_stream.h).
 //
-// As PngStreamWriter does: a writer thread converts and encodes while the caller renders;
+// A writer thread converts and encodes while the caller renders (one, where PngStreamWriter has several);
 // push() waits only when kQueue frames are already waiting. start() waits for the encoder to be
 // set up and says whether it was. finish() (also on destruction) writes what is queued and
 // closes the file, so a stopped export is still a playable video of the frames before.

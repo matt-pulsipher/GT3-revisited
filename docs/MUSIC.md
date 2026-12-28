@@ -39,7 +39,10 @@ iCloud Drive or another location in Files), or copy songs into **On My iPhone
 (the device's Files tab).
 
 **New songs** are found when the game starts, when it comes back to the
-front, and with **Rescan music folder** (Settings → Audio).
+front, and with **Rescan music folder** (Settings → Audio). The first two open
+only new and changed files; **Rescan music folder** reads every file, for the
+rare change a drive doesn't show (tags edited with the file's date and size
+kept, on a memory card).
 
 ## Choosing what plays
 

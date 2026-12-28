@@ -3,29 +3,14 @@
 
 #include "sim/course_collision.h"
 
-#include <climits>
+#include "sim/exact/road_walk.h"
 
 namespace gt3r::sim {
 
 using collide::exact::F;
+using exact::kRoadAbove, exact::kRoadBelow, exact::road_group_passes, exact::road_search;
 
 namespace {
-
-constexpr int kBelow = INT_MIN + 1, kAbove = INT_MAX - 1;
-
-// 0x2273F0: the cell index of v along sorted breakpoints: the last i with bp[i] <= v; kBelow / kAbove off the ends.
-int search(const std::vector<F>& bp, F v) {
-    int hi = int(bp.size()) - 1;
-    if (v < bp[0]) return kBelow;
-    if (bp[size_t(hi)] <= v) return kAbove;
-    int lo = 0;
-    while (lo < hi) {
-        int mid = (lo + hi) >> 1;
-        if (v < bp[size_t(mid)]) hi = mid;
-        else lo = mid + 1;
-    }
-    return lo - 1;
-}
 
 // 0x227558 / 0x227578: clamped to the cells.
 int clamp_cell(int i, size_t n) {
@@ -72,15 +57,6 @@ CourseCollision::CourseCollision(const course::Road& road) {
     before_ = road.before_segments;
 }
 
-// The group filter of both walks: the hint's segment, its neighbours, or everything without a hint.
-bool CourseCollision::passes(int seg, int hint) const {
-    if (seg == hint || hint < 0) return true;
-    if (size_t(hint) >= neighbours_.size()) return false;
-    for (u16 n : neighbours_[size_t(hint)])
-        if (n == seg) return true;
-    return false;
-}
-
 // 0x228848: the cells of the box grown by 8 m (clamped into the grid), rows then columns, the groups of each cell in
 // stored order.
 void CourseCollision::wall_candidates(F x0, F z0, F x1, F z1, int hint, std::vector<int>& out) const {
@@ -90,14 +66,14 @@ void CourseCollision::wall_candidates(F x0, F z0, F x1, F z1, int hint, std::vec
         return;
     }
     const F k8 = F::raw(0x41000000);
-    int ix0 = clamp_cell(search(g.xs, x0 - k8), g.xs.size()), iz0 = clamp_cell(search(g.zs, z0 - k8), g.zs.size());
-    int ix1 = clamp_cell(search(g.xs, x1 + k8), g.xs.size()), iz1 = clamp_cell(search(g.zs, z1 + k8), g.zs.size());
+    int ix0 = clamp_cell(road_search(g.xs, x0 - k8), g.xs.size()), iz0 = clamp_cell(road_search(g.zs, z0 - k8), g.zs.size());
+    int ix1 = clamp_cell(road_search(g.xs, x1 + k8), g.xs.size()), iz1 = clamp_cell(road_search(g.zs, z1 + k8), g.zs.size());
     const size_t nx = g.xs.size() - 1;
     for (int iz = iz0; iz <= iz1; ++iz)
         for (int ix = ix0; ix <= ix1; ++ix) {
             size_t c = size_t(iz) * nx + size_t(ix);
             for (u32 r = g.cell_begin[c]; r < g.cell_begin[c + 1]; ++r)
-                if (passes(g.refs[r].segment, hint)) out.push_back(g.refs[r].triangle);
+                if (road_group_passes(g.refs[r].segment, hint, neighbours_)) out.push_back(g.refs[r].triangle);
         }
 }
 
@@ -115,15 +91,15 @@ bool CourseCollision::linked(int a, int b) const {
 int CourseCollision::road_segment(F x, F z, int hint) const {
     const Grid& g = road_grid_;
     if (g.empty()) return -1;
-    int ix = search(g.xs, x), iz = search(g.zs, z);
-    if (ix == kBelow || ix == kAbove || iz == kBelow || iz == kAbove) return -1;
+    int ix = road_search(g.xs, x), iz = road_search(g.zs, z);
+    if (ix == kRoadBelow || ix == kRoadAbove || iz == kRoadBelow || iz == kRoadAbove) return -1;
     const F zero = F::raw(0), one = F::raw(0x3F800000);
     F best = F::raw(0xFF7FFFFF);
     int seg_out = -1;
     size_t c = size_t(iz) * (g.xs.size() - 1) + size_t(ix);
     for (u32 r = g.cell_begin[c]; r < g.cell_begin[c + 1]; ++r) {
         int seg = g.refs[r].segment;
-        if (!passes(seg, hint)) continue;
+        if (!road_group_passes(seg, hint, neighbours_)) continue;
         const Tri& t = tris_[size_t(seg)][g.refs[r].triangle];
         F bx = t.bx - t.ax, bz = t.bz - t.az, cz = t.cz - t.az, cx = t.cx - t.ax;
         F det = (bx * cz) - (cx * bz);

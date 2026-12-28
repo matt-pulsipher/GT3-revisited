@@ -41,7 +41,8 @@
 //   --log-ips                log the IPs themselves instead of tags
 //   --geoip PATH             add each player's country: a "first IP,last IP,country" CSV such as
 //                            DB-IP's IP to Country Lite (tools/gt3r-relay/update-geoip.sh fetches
-//                            it); re-read on SIGHUP. Missing: "??" until a reload finds it.
+//                            it); on SIGHUP a changed list is read while the relay goes on forwarding.
+//                            Missing: "??" until a reload finds it.
 // Nothing else is kept. Version queries are only counted (in the stats line), never logged. The
 // stats line's counts of version checks and refusals are the main game's; other games' follow it
 // ("; [id] 2 sessions, 40 version checks, 0 refused as outdated, 0 joins refused as another version"); its first count of sessions is
@@ -51,6 +52,7 @@
 #include "net/relay_server.h"
 
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -62,9 +64,11 @@
 
 namespace {
 
-volatile std::sig_atomic_t g_stop = 0, g_reload = 0;
-void on_signal(int) { g_stop = 1; }
-void on_reload(int) { g_reload = 1; }
+// Atomic: a signal may arrive on the thread that reads the country list.
+std::atomic<bool> g_stop{false}, g_reload{false};
+static_assert(std::atomic<bool>::is_always_lock_free); // (a signal handler may use no other kind)
+void on_signal(int) { g_stop = true; }
+void on_reload(int) { g_reload = true; }
 
 void line(const std::string& s) {
     char t[32];
@@ -206,14 +210,8 @@ int main(int argc, char** argv) {
     }
     if (!quiet) srv.set_log(line);
     srv.set_log_ips(log_ips);
-    gt3r::net::GeoIp geo;
-    auto load_geo = [&] {
-        if (geoip_file.empty()) return;
-        std::string geo_err;
-        if (geo.load(geoip_file, &geo_err)) line("geoip: " + std::to_string(geo.ranges()) + " ranges from " + geoip_file);
-        else line("geoip: " + geo_err + (geo.ranges() ? " (kept the previous list)" : " (countries show as \"\?\?\")"));
-    };
-    if (!geoip_file.empty()) srv.set_log_country([&geo](const gt3r::net::Address& a) { return geo.country(a); });
+    gt3r::net::GeoIpFile geo(geoip_file, line);
+    if (!geoip_file.empty()) srv.set_log_country([&geo](const gt3r::net::Address& a) { return geo.list().country(a); });
     std::string err;
     if (!srv.open(gt3r::u16(port), &err)) {
         std::fprintf(stderr, "gt3r-relay: %s\n", err.c_str());
@@ -232,14 +230,14 @@ int main(int argc, char** argv) {
     line(limits);
     line(log_ips ? "logging players' IP addresses (--log-ips)"
                  : "logging players as tags (a keyed hash of the IP, new key each UTC day), not IP addresses");
-    load_geo();
+    if (!geoip_file.empty()) geo.load();
     line(describe(srv.versions()));
     double last_stats = gt3r::net::now_ms();
     while (!g_stop) {
         srv.step(50);
-        if (g_reload) { // SIGHUP: new versions and country list; sessions, channels and reservations stay
-            g_reload = 0;
-            load_geo();
+        geo.poll();
+        if (g_reload.exchange(false)) { // SIGHUP: new versions and country list; sessions, channels and reservations stay
+            if (!geoip_file.empty()) geo.reload();
             gt3r::net::RelayServer::Versions v = flag_versions;
             std::string note;
             if (load_versions(versions_file, v, note)) {

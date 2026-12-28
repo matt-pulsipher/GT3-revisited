@@ -137,8 +137,10 @@ TEST(benchmark_core_validate_length_mismatch) {
 }
 
 TEST(benchmark_core_validate_never_started_and_no_measured_frames) {
-    CompletionInput in;
-    CHECK(!validate_completion(in).valid);
+    CompletionInput in = valid_input();
+    in.started = false;
+    CompletionResult never_started = validate_completion(in);
+    CHECK(!never_started.valid && never_started.error.find("did not start") != std::string::npos);
     in = valid_input();
     in.input_frames = in.consumed_frames = in.exact_record_frames = 10;
     in.samples = in.warmup_frames = 10;
