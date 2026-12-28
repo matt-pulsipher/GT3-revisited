@@ -307,6 +307,10 @@ TEST(big_field_race_record) {
         const ex::RaceRecord y = ex::RaceRecord::parse(file);
         CHECK(y.entries.size() == 20 && y.made_grid == made && y.field_traffic == r.field_traffic);
         CHECK(y.entries[19].grid_slot == 19 && y.entries[19].eq.car == 0x1000 + 19);
+        if (!r.field_traffic) continue;
+        Bytes old = file; // version 10: no traffic byte before the final hash, so GT3's drivers
+        old[4] = 10, old.erase(old.end() - 9);
+        CHECK(!ex::RaceRecord::parse(old).field_traffic);
     }
 }
 
