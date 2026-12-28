@@ -17,7 +17,7 @@
 //   net::Session s;
 //   s.host(net::kDefaultPort, "Matt", "r34_gtr_v_99", 0);  // or s.join("1.2.3.4", ...)
 //   every frame: s.poll(); while (auto e = s.next_event()) ...;
-//   host: s.set_settings({...}); when s.all_ready(): s.load(); when s.all_loaded(): s.go(1500);
+//   host: s.set_settings({...}); when s.all_ready(): s.load(); when s.all_loaded(): s.go(delay) (net/start_delay.h);
 //   race: s.send_state(snapshot) every tick, s.remote(id) for the others, s.send_finish(t, best).
 
 #include "net/protocol.h"
@@ -469,6 +469,7 @@ private:
     bool course_confirmed_ = false; // guest, survives roster updates
     std::vector<u8> grid_;
     double start_host_ms_ = 0;            // host clock at the countdown start
+    double go_sent_ = 0;                  // host: when the unanswered start signal last went again
     enum class Phase { Lobby, Loading, Racing } phase_ = Phase::Lobby;
     bool roster_dirty_ = false;
     double last_roster_ = 0;

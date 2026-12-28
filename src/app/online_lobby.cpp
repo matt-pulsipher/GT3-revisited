@@ -6,6 +6,7 @@
 #include "base/log.h"
 #include "net/join_link.h"
 #include "net/rendezvous.h"
+#include "net/start_delay.h"
 #include "net/socket.h"
 
 #include <SDL3/SDL_clipboard.h>
@@ -119,6 +120,7 @@ bool OnlineLobby::open_host(u16 port, std::string* error) {
 void OnlineLobby::poll_session() {
     net::Session& ns = net::online();
     ns.poll();
+    net::start_delay().watch(ns);
     while (std::optional<net::Event> e = ns.next_event())
         if (!session_event(*e)) return;
 }

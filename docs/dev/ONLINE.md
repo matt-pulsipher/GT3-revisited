@@ -184,6 +184,20 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
     estimate improves. Once racing, a change is eased in (the race clock runs
     at most 5% fast or slow) rather than jumping: over a long link the
     estimate moves by a few ms whenever the best sample leaves the window.
+  - **The start signal** (`start_delay.*`). Once everyone has loaded, the host sends Go with a
+    countdown start that lies ahead, so that every machine hears it first. The full delay is
+    1,500 ms. The host shortens it when the lobby showed every guest's link to be steady: a
+    direct link whose pings were all answered for 5 s, each within 20 ms or a quarter of the
+    average round trip. The delay is then 300 ms for a stall, two resends (1.5 round trips
+    each, 100 ms at least), half a round trip and 100 ms for the machines' frames, by the
+    slowest guest: 600 ms at 0 ms, 750 ms at 100, 1,100 at 200, 1,450 at 300. A guest that is
+    relayed, new, uneven, silent for 400 ms or slower at the start than in the lobby keeps the
+    full delay for everyone. Only the host decides, and the message is the same either way, so
+    any two versions race together.
+    Until a guest answers the signal, or the countdown starts, it gets another copy of it 60
+    times a second (unreliable, the message unchanged), so a lost one costs a frame.
+    A guest that hears the signal late still starts on the shared clock: it runs the
+    countdown steps it missed, 30 a frame at most, and shows that much less of the countdown.
 - Peers time out after 8 s of silence. Bye is sent on close.
 - `net::online()` is the session shared by the lobby and the race screen.
 
