@@ -195,6 +195,7 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         back_from_race();
     }
     const int previous_page = page_;
+    opening_frame();
     poll_session();
     if (in_race_) return; // the race began
     const bool prompt_before = discord_.has_value(), download_before = modal_open();
@@ -498,7 +499,7 @@ void OnlineLobby::edit_pointer(MenuInput& m) {
 // ---- A session asked for at launch.
 
 void OnlineLobby::open_launch_session() {
-    if (page_ != kPageStart || editing_ || discord_ || net::online().active() || !launch_session_requested()) return;
+    if (page_ != kPageStart || editing_ || discord_ || opening_ || net::online().active() || !launch_session_requested()) return;
     const LaunchSession s = std::exchange(launch_session(), {});
     // Too old for the relay: the update dialog, as the start page's rows (direct IP stays open).
     if (update_required() && !server_.empty()) {
@@ -531,7 +532,7 @@ void OnlineLobby::open_launch_session() {
 }
 
 void OnlineLobby::announce_session() {
-    if (!announce_) return;
+    if (!announce_ || opening_) return;
     const net::Session& ns = net::online();
     if (!ns.active() || !ns.is_host()) {
         announce_ = false; // (it did not open, or it closed before the code came)
@@ -643,6 +644,10 @@ void OnlineLobby::update_start(MenuInput& m) {
     const std::vector<LobbyRow> extra = extra_rows();
     const int rows = start_row_count(extra);
     const auto tap = input(m, primary_, &secondary_);
+    if (opening_) { // only Back: it gives up
+        if (tap.back || m.pressed(PadButton::Triangle)) leave();
+        return;
+    }
     if (tap.back) return leave_screen();
     if (tap.row >= 0 && tap.row < rows) {
         sel_ = tap.row;
@@ -703,30 +708,56 @@ void OnlineLobby::start_action(int row, bool circle) {
 }
 
 // Through the relay server: a session code, no port forward.
-void OnlineLobby::create() {
-    std::string err;
+void OnlineLobby::create() { open_session({kCreate, server_}); }
+void OnlineLobby::join_code() { open_session({kJoinCode, server_, code_}); }
+void OnlineLobby::join() { open_session({kJoinIp, join_address(address_)}); }
+
+// The server's or the host's name is looked up first, with the start page showing what it waits for (opening_frame goes on
+// from there). An address in numbers opens at once, and a code that cannot be one is refused at once.
+void OnlineLobby::open_session(Opening o) {
+    opening_.reset();
+    const u16 port = o.row == kJoinIp ? net::kDefaultPort : net::kDefaultRelayPort;
+    net::Address numbers;
+    if (net::parse_address(o.server, port, numbers) || (o.row == kJoinCode && !net::valid_code(net::normalize_code(o.code))))
+        return open_session_at(o, {});
+    start_row_ = o.row;
+    if (page_ != kPageStart) to_start(); // (a Join from Discord in another session, now closed)
+    status(opening_text(o), false);
+    o.lookup.emplace(o.server, port);
+    opening_ = std::move(o);
+}
+
+void OnlineLobby::opening_frame() {
+    if (!opening_) return;
+    const std::optional<net::Lookup::Result> found = opening_->lookup->take();
+    if (!found) return;
+    const Opening o = std::move(*std::exchange(opening_, std::nullopt));
+    open_session_at(o, found->address, found->error);
+}
+
+void OnlineLobby::open_session_at(const Opening& o, const net::Address& at, std::string err) {
     net::Session& ns = net::online();
-    if (!ns.host_via(server_, name_, roster_label(), roster_paint(), &err)) {
-        status("Cannot create a session: " + err, true);
+    const bool host = o.row == kCreate;
+    const auto open = [&] {
+        if (host) return ns.host_via(o.server, name_, roster_label(), roster_paint(), &err, at);
+        if (o.row == kJoinCode) return ns.join_code(o.server, o.code, name_, roster_label(), roster_paint(), &err, at);
+        return ns.join(o.server, name_, roster_label(), roster_paint(), &err, at);
+    };
+    if (!err.empty() || !open()) {
+        status((host ? "Cannot create a session: " : "Cannot join: ") + err, true);
         return;
     }
-    session_opened(true);
-    to_lobby(kCreate, true);
-    status_.clear();
+    session_opened(host);
+    to_lobby(o.row, host);
+    if (host) status_.clear();
+    else status(opening_text(o), false);
     remember();
 }
 
-void OnlineLobby::join_code() {
-    std::string err;
-    net::Session& ns = net::online();
-    if (!ns.join_code(server_, code_, name_, roster_label(), roster_paint(), &err)) {
-        status("Cannot join: " + err, true);
-        return;
-    }
-    session_opened(false);
-    to_lobby(kJoinCode, false);
-    status("Looking for session " + net::format_code(net::normalize_code(code_)) + "...", false);
-    remember();
+std::string OnlineLobby::opening_text(const Opening& o) const {
+    if (o.row == kCreate) return "Connecting...";
+    if (o.row == kJoinCode) return "Looking for session " + net::format_code(net::normalize_code(o.code)) + "...";
+    return "Connecting to " + address_ + "...";
 }
 
 void OnlineLobby::host() {
@@ -740,19 +771,6 @@ void OnlineLobby::host() {
     for (const auto& address : net::local_addresses())
         lan_addresses_.push_back(address + ":" + std::to_string(net::online().port()));
     status_.clear();
-    remember();
-}
-
-void OnlineLobby::join() {
-    std::string err;
-    net::Session& ns = net::online();
-    if (!ns.join(join_address(address_), name_, roster_label(), roster_paint(), &err)) {
-        status("Cannot join: " + err, true);
-        return;
-    }
-    session_opened(false);
-    to_lobby(kJoinIp, false);
-    status("Connecting to " + address_ + "...", false);
     remember();
 }
 
@@ -792,10 +810,7 @@ void OnlineLobby::join_through(const std::string& server, const std::string& cod
     }
     if (net::online().active()) net::online().close();
     // The friend's relay server for this session only: the player's own stays as it was.
-    const std::string own_server = server_, own_code = code_;
-    server_ = server.empty() ? own_server : server, code_ = code; // (a join link without a server: the player's own)
-    join_code();
-    server_ = own_server, code_ = own_code;
+    open_session({kJoinCode, server.empty() ? server_ : server, code}); // (a join link without a server: the player's own)
     remember();
 }
 
@@ -837,6 +852,7 @@ void OnlineLobby::render_discord_prompt(Ui& ui) {
 }
 
 void OnlineLobby::leave() {
+    opening_.reset(); // (a lookup still running ends by itself)
     net::online().close();
     to_start();
     status("Left the session", false);
@@ -864,7 +880,7 @@ void OnlineLobby::render_start(Ui& ui) {
     const UiRect body = menu_message(ui, menu_body(ui), status_, status_bad_, 2);
     const auto paint = [&](MenuTable& table, int i, UiRect rect, bool active, bool held) {
         std::string label, v;
-        bool enabled = true, arrows = false;
+        bool enabled = !opening_, arrows = false;
         switch (i) {
         case kCreate: label = "Create session"; v = server_.empty() ? "Set relay server" : "Share a code"; break;
         case kJoinCode: label = "Join with code"; v = net::format_code(net::normalize_code(code_)); break;
@@ -876,7 +892,7 @@ void OnlineLobby::render_start(Ui& ui) {
             const auto& row = extra[size_t(i - kServer - 1)];
             label = row.label;
             v = row.value;
-            enabled = row.enabled;
+            enabled = enabled && row.enabled;
             arrows = row.arrows;
             break;
         }
@@ -948,6 +964,8 @@ void OnlineLobby::render_start(Ui& ui) {
         hits_.add(no, kHitPromptNo);
         hits_.add(yes, kHitPromptYes);
         menu_footer(ui, "Enter  Confirm    Esc  Cancel");
+    } else if (opening_) {
+        menu_footer(ui, "{Triangle} Back");
     } else {
         std::string hint = "{Up/Down} Select    {Cross} Choose";
         if (sel_ == kJoinCode || sel_ == kJoinIp) hint += "    {Circle} Edit";

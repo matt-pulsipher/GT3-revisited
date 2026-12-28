@@ -16,6 +16,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 #include <SDL3/SDL_render.h>
@@ -60,6 +63,7 @@ public:
     using OnlineLobby::Lan;
     using OnlineLobby::course_label;
     using OnlineLobby::remember;
+    using OnlineLobby::status_text;
     const std::string& code() const { return code_; }
 };
 
@@ -667,8 +671,216 @@ TEST(online_lobby_link_through_another_server) {
     TestSide own("localhost");
     own.discord_join = "gt3r://join/ABCD-2345?server=LocalHost:" + std::to_string(net::kDefaultRelayPort);
     lobby_frame(own, m);
+    CHECK(own.status_text() == "Looking for session ABCD-2345..."); // joining, not asking
+    for (int i = 0; i < 2000 && !ns.active(); ++i) lobby_frame(own, m), SDL_Delay(5);
     CHECK(ns.active() && ns.session_code() == "ABCD2345");
     net::online().close();
+}
+
+namespace {
+
+// Names looked up by the test: each lookup of a name waits until the test answers it. "<name>.fail" cannot be found, any
+// other name is this machine. Addresses in numbers are answered at once and not counted.
+class Names {
+public:
+    Names() {
+        std::lock_guard lock(mu_);
+        asked_ = answered_ = left_ = 0, on_test_thread_ = false, test_thread_ = std::this_thread::get_id();
+        net::set_resolver(&resolve);
+    }
+    ~Names() { // every lookup ends before the system's names are back
+        answer(1000);
+        std::unique_lock lock(mu_);
+        cv_.wait(lock, [] { return left_ == asked_; });
+        net::set_resolver(nullptr);
+    }
+    static void answer(int count = 1) { // the oldest lookups still waiting
+        std::lock_guard lock(mu_);
+        answered_ += count;
+        cv_.notify_all();
+    }
+    static int asked() {
+        std::lock_guard lock(mu_);
+        return asked_;
+    }
+    static bool on_test_thread() {
+        std::lock_guard lock(mu_);
+        return on_test_thread_;
+    }
+
+private:
+    static bool resolve(const std::string& text, u16 port, net::Address& out, std::string* error) {
+        if (net::parse_address(text, port, out)) return true;
+        std::unique_lock lock(mu_);
+        if (std::this_thread::get_id() == test_thread_) {
+            on_test_thread_ = true; // (and never waits here)
+        } else {
+            const int turn = asked_++;
+            cv_.notify_all();
+            cv_.wait(lock, [&] { return answered_ > turn; });
+            ++left_;
+            cv_.notify_all();
+        }
+        if (!text.ends_with(".fail")) return net::parse_address("127.0.0.1:9", port, out); // (nobody there)
+        if (error) *error = "cannot resolve " + text + ": unknown";
+        return false;
+    }
+    static inline std::mutex mu_;
+    static inline std::condition_variable cv_;
+    static inline int asked_ = 0, answered_ = 0, left_ = 0;
+    static inline bool on_test_thread_ = false;
+    static inline std::thread::id test_thread_;
+};
+
+struct NamedSide : TestSide {
+    int left = 0;
+    explicit NamedSide(const std::string& server) : TestSide(server) {}
+    void leave_screen() override { ++left; }
+    void begin(int how, const std::string& to) { // 0 create, 1 by code, 2 by address
+        code_ = "ABCD2345";
+        (how == 2 ? address_ : server_) = to;
+        if (how == 0) create();
+        else if (how == 1) join_code();
+        else join();
+    }
+};
+
+template <class Done> bool lobby_frames_until(OnlineLobby& l, MenuInput& m, Done done) {
+    for (int i = 0; i < 4000 && !done(); ++i) {
+        lobby_frame(l, m);
+        if (!done()) SDL_Delay(2);
+    }
+    return done();
+}
+
+} // namespace
+
+TEST(online_lobby_slow_name) {
+    // Creating a session, joining by code and joining by address go on drawing while the name is looked up.
+    net::online().close();
+    net::Session& ns = net::online();
+    const std::string progress[] = {"Connecting...", "Looking for session ABCD-2345...", "Connecting to slow.test..."};
+    for (int how = 0; how < 3; ++how) {
+        Names names;
+        MenuInput m;
+        NamedSide side("");
+        side.begin(how, "slow.test");
+        // The start page, showing what it waits for. The lookup keeps the rows from doing anything.
+        for (PadButton b : {PadButton::Cross, PadButton::Down, PadButton::Circle, PadButton::Cross}) lobby_frame(side, m, b);
+        CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart && side.status_text() == progress[how]);
+        CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 1; }));
+        CHECK(side.saves == 0 && side.start_actions == 0 && side.left == 0);
+        names.answer();
+        if (!lobby_frames_until(side, m, [&] { return ns.active(); })) SKIP("no UDP sockets here");
+        CHECK(side.page() == OnlineLobby::kPageLobby && side.saves == 1 && ns.is_host() == (how == 0));
+        CHECK(side.status_text() == (how ? progress[how] : ""));
+        CHECK(ns.server_text() == (how == 2 ? "" : "slow.test") && ns.via_server() == (how != 2));
+        CHECK(names.asked() == 1 && !names.on_test_thread());
+        ns.close();
+    }
+}
+
+TEST(online_lobby_name_not_found) {
+    // The lookup fails: the start page says why, nothing is kept, and the next try starts over.
+    net::online().close();
+    net::Session& ns = net::online();
+    for (int how = 0; how < 3; ++how) {
+        Names names;
+        MenuInput m;
+        NamedSide side("");
+        for (int tries = 1; tries <= 2; ++tries) {
+            side.begin(how, "gone.fail");
+            const std::string waiting = side.status_text();
+            CHECK(waiting.ends_with("..."));
+            names.answer();
+            CHECK(lobby_frames_until(side, m, [&] { return side.status_text() != waiting; }));
+            CHECK(side.status_text() == std::string(how ? "Cannot join: " : "Cannot create a session: ") + "cannot resolve gone.fail: unknown");
+            CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart && side.saves == 0 && names.asked() == tries);
+        }
+        lobby_frame(side, m, PadButton::Triangle); // nothing is waited for: Back leaves the page
+        CHECK(side.left == 1);
+    }
+}
+
+TEST(online_lobby_name_given_up) {
+    // Back gives up. What the abandoned lookup finds opens nothing, whether it ends before or after the next one.
+    net::online().close();
+    net::Session& ns = net::online();
+    Names names;
+    MenuInput m;
+    {
+        NamedSide side("");
+        side.begin(1, "first.test");
+        CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 1; }));
+        lobby_frame(side, m, PadButton::Triangle);
+        CHECK(side.left == 0 && side.page() == OnlineLobby::kPageStart && side.status_text() == "Left the session");
+        side.begin(0, "second.test");
+        CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 2; }));
+        names.answer(); // the first
+        for (int i = 0; i < 20; ++i) lobby_frame(side, m), SDL_Delay(1);
+        CHECK(!ns.active() && side.status_text() == "Connecting...");
+        names.answer();
+        if (!lobby_frames_until(side, m, [&] { return ns.active(); })) SKIP("no UDP sockets here");
+        CHECK(ns.is_host() && ns.server_text() == "second.test");
+        ns.close();
+        lobby_frame(side, m);
+        side.begin(2, "third.test"); // the page goes while this one runs
+        CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 3; }));
+    }
+    names.answer(100);
+    CHECK(!ns.active());
+}
+
+TEST(online_lobby_no_lookup_needed) {
+    // An address in numbers opens at once, and a code that cannot be one is refused at once.
+    net::online().close();
+    net::Session& ns = net::online();
+    Names names;
+    for (int how = 0; how < 3; ++how)
+        for (const char* to : {"127.0.0.1:7650", "[::1]:7650"}) {
+            NamedSide side("");
+            side.begin(how, to);
+            if (!ns.active() && to[0] == '[') continue; // no IPv6 here
+            if (!ns.active()) SKIP("no UDP sockets here");
+            CHECK(side.page() == OnlineLobby::kPageLobby);
+            ns.close();
+        }
+    struct Typo : TestSide {
+        Typo() : TestSide("slow.test") {
+            code_ = "ABC";
+            join_code();
+        }
+    } typo;
+    CHECK(!ns.active() && typo.status_text() == "Cannot join: a session code is 8 letters and digits");
+    CHECK(names.asked() == 0 && !names.on_test_thread());
+}
+
+TEST(online_lobby_slow_name_from_discord) {
+    // A Join taken in another session leaves it for the start page while the friend's server is looked up; the player's own
+    // server and code stay theirs. A session asked for at launch waits its turn.
+    net::online().close();
+    net::Session& ns = net::online();
+    Names names;
+    MenuInput m;
+    NamedSide side("127.0.0.1:7650");
+    side.discord_join = "ABCD2345|127.0.0.1:7650";
+    lobby_frame(side, m);
+    if (!ns.active()) SKIP("no UDP sockets here");
+    side.discord_join = "EFGH2345|friend.test";
+    lobby_frame(side, m);
+    lobby_frame(side, m, PadButton::Cross); // leaves this session
+    CHECK(!ns.active() && side.page() == OnlineLobby::kPageStart);
+    CHECK(side.status_text() == "Looking for session EFGH-2345...");
+    request_launch_session({LaunchSession::Kind::Join, "WXYZ2345", "other.test"});
+    CHECK(lobby_frames_until(side, m, [&] { return names.asked() == 1; }));
+    for (int i = 0; i < 5; ++i) lobby_frame(side, m);
+    CHECK(launch_session_requested() && names.asked() == 1);
+    names.answer();
+    CHECK(lobby_frames_until(side, m, [&] { return ns.active(); }));
+    CHECK(ns.session_code() == "EFGH2345" && ns.server_text() == "friend.test" && side.page() == OnlineLobby::kPageLobby);
+    CHECK(side.cfg.get("online", "server").value_or("") == "127.0.0.1:7650" && side.code().empty());
+    request_launch_session({});
+    ns.close();
 }
 
 TEST(online_lobby_lan) {

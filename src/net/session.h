@@ -171,15 +171,16 @@ public:
     Session& operator=(const Session&) = delete;
 
     bool host(u16 port, const std::string& name, const std::string& car, u8 paint, std::string* error = nullptr);
+    // join, host_via and join_code look a name up while the caller waits, unless `at` is its address already (net/lookup.h).
     bool join(const std::string& address, const std::string& name, const std::string& car, u8 paint,
-              std::string* error = nullptr);
+              std::string* error = nullptr, const Address& at = {});
     // Through a rendezvous / relay server (docs/dev/ONLINE.md "Server"): the host gets a
     // session code (code(), once registered) and needs no port forward; players join with
     // the code. Every pair punches through directly and falls back to the server's relay.
     bool host_via(const std::string& server, const std::string& name, const std::string& car, u8 paint,
-                  std::string* error = nullptr);
+                  std::string* error = nullptr, const Address& at = {});
     bool join_code(const std::string& server, const std::string& code, const std::string& name, const std::string& car,
-                   u8 paint, std::string* error = nullptr);
+                   u8 paint, std::string* error = nullptr, const Address& at = {});
     const std::string& code() const { return code_; } // empty until the server registered the host
     // The code players join this session with: the host's once the server registered it, a player's the
     // one they joined with. Empty for a direct or LAN session.
