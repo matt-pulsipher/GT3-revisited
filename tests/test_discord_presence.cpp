@@ -7,6 +7,8 @@
 #include "net/rendezvous.h"
 #include "platform/discord_presence.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -17,6 +19,7 @@
 #include <thread>
 
 #if !defined(_WIN32)
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -326,6 +329,86 @@ TEST(discord_presence_talks_to_the_app) {
         p.stop();
     }
     server2.join();
+
+    ::unlink(sock.c_str());
+    ::rmdir(dir);
+    if (old) ::setenv("XDG_RUNTIME_DIR", saved.c_str(), 1);
+    else ::unsetenv("XDG_RUNTIME_DIR");
+}
+
+// stop() doesn't wait for Discord to say something: while connected and idle, while the connection is not answered, and
+// with an app that has stopped reading. The quickest of a few tries counts: a busy computer slows some of them, a wait
+// for its time all. Connected, the profile is cleared every time.
+TEST(discord_presence_stops_at_once) {
+    if (!DiscordPresence::supported()) SKIP("no Discord on this platform");
+    char dir[] = "/tmp/gt3rd-XXXXXX";
+    if (!::mkdtemp(dir)) SKIP("no /tmp");
+    const std::string sock = std::string(dir) + "/discord-ipc-0";
+    const char* old = std::getenv("XDG_RUNTIME_DIR");
+    const std::string saved = old ? old : "";
+    ::setenv("XDG_RUNTIME_DIR", dir, 1);
+    FakeDiscord fake;
+    CHECK(fake.listen(sock));
+
+    using Clock = std::chrono::steady_clock;
+    enum class App { Idle, Mute, Stuck };
+    // One connection stopped once the app is as `kind` says: the time stop() took, in ms.
+    auto stop_ms = [&](App kind) {
+        std::atomic<bool> there{false}, stopped{false}, cleared{false};
+        std::thread app([&] {
+            pollfd p{fake.listen_fd, POLLIN, 0};
+            const int fd = ::poll(&p, 1, 5000) > 0 ? ::accept(fake.listen_fd, nullptr, nullptr) : -1;
+            if (fd < 0) return;
+            u32 op = 0;
+            std::string json;
+            bool ok = FakeDiscord::read_frame(fd, op, json, 5000);
+            if (kind != App::Mute) {
+                const auto ready = dc::frame(dc::Op::Frame, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\"}");
+                ::send(fd, ready.data(), ready.size(), 0);
+                for (int i = 0; i < 2 && ok; ++i) // the subscription, the activity
+                    ok = FakeDiscord::read_frame(fd, op, json, 5000);
+            }
+            if (kind == App::Stuck) { // pings until their unread answers leave no room for more
+                const auto ping = dc::frame(dc::Op::Ping, std::string(60000, 'x'));
+                ::fcntl(fd, F_SETFL, O_NONBLOCK);
+                pollfd room{fd, POLLOUT, 0};
+                for (size_t at = 0; ::poll(&room, 1, 200) > 0;)
+                    if (const ssize_t n = ::send(fd, ping.data() + at, ping.size() - at, 0); n > 0)
+                        at = (at + size_t(n)) % ping.size();
+            }
+            there = ok;
+            if (kind == App::Stuck) {
+                for (int i = 0; i < 500 && !stopped; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            } else {
+                while (!cleared && FakeDiscord::read_frame(fd, op, json, 5000))
+                    cleared = json.find("\"activity\":null") != std::string::npos;
+            }
+            ::close(fd);
+        });
+        DiscordPresence p;
+        DiscordActivity a;
+        a.details = "Arcade";
+        p.start("1234");
+        p.set(a);
+        for (int i = 0; i < 1000 && !there; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(there);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10)); // (it waits for Discord)
+        const auto start = Clock::now();
+        p.stop();
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        stopped = true;
+        app.join();
+        CHECK(cleared == (kind == App::Idle));
+        return ms;
+    };
+    auto quickest = [&](App kind, int tries, double enough) {
+        double best = 1e9;
+        for (int i = 0; i < tries && best >= enough; ++i) best = std::min(best, stop_ms(kind));
+        return best;
+    };
+    CHECK(quickest(App::Idle, 10, 100) < 100);  // (250 ms between looks)
+    CHECK(quickest(App::Mute, 3, 1500) < 1500); // (3 s for an answer)
+    CHECK(quickest(App::Stuck, 2, 2500) < 2500); // (the app gives up after 5 s)
 
     ::unlink(sock.c_str());
     ::rmdir(dir);

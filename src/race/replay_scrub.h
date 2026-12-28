@@ -27,6 +27,21 @@
 
 namespace gt3r::race {
 
+// How much memory a replay's keyframes may take, for a KeyframeStore limited by it alone (no entry cap).
+struct KeyframeLimit {
+    static constexpr size_t kAlways = 120;          // this many are kept however large each one is
+    static constexpr int kSmallComputer = 6 * 1024; // the system memory (MiB) under which a computer has a phone's limit
+
+    size_t bytes = size_t(64) << 20;
+
+    // `system_mib`: SDL_GetSystemRAM (0 or less: not known).
+    static KeyframeLimit of(bool phone, int system_mib) {
+        return {size_t(phone || system_mib < kSmallComputer ? 64 : 192) << 20};
+    }
+    // What a keyframe of `size` bytes counts for: never so much that kAlways of them pass the limit.
+    size_t counted(size_t size) const { return std::min(size, bytes / (kAlways + 1)); }
+};
+
 template <typename State>
 class KeyframeStore {
 public:
@@ -195,6 +210,27 @@ private:
     size_t max_near_bytes_ = 0, near_bytes_ = 0;
     size_t state_bytes_ = 0; // the last snapshot's memory
     std::vector<Entry> near_;
+};
+
+// The keyframes a store drops, kept until release() frees them one at a time: half of a long replay's freed in one step would
+// hold up a frame. (State: cheap to copy, its memory shared.)
+template <typename State>
+class DroppedKeyframes {
+public:
+    // Before `store` takes a keyframe of `bytes` at `frame`: past its limit it drops every other one.
+    void before_put(const KeyframeStore<State>& store, u32 frame, size_t bytes) {
+        if (frame % store.stride() != 0 || store.bytes() + bytes <= store.max_bytes()) return;
+        for (const auto& e : store.entries())
+            if (e.frame % (store.stride() * 2) != 0) states_.push_back(e.state);
+    }
+    void release() {
+        if (!states_.empty()) states_.pop_back();
+    }
+    void clear() { states_.clear(); }
+    size_t size() const { return states_.size(); }
+
+private:
+    std::vector<State> states_;
 };
 
 // A seek spread over display frames. The host (the game's replay) gives:

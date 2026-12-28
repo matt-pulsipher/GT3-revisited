@@ -130,6 +130,13 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
   dual-stack socket on it: there a dual-stack bind is not checked against IPv4 sockets,
   so a host on a port another program holds for IPv4 would hear none of its IPv4 guests.
   Name resolution goes through `getaddrinfo`, preferring IPv4.
+- `lookup.*`: a name looked up on a thread of its own. The lobby's start page looks up the relay
+  server's or the host's name this way before it opens the session, since a lookup can take half a
+  minute on a broken network. Meanwhile the page says what it waits for and takes only Back, which
+  gives up. The system's lookup cannot be stopped: the thread of one given up ends by itself and
+  nothing waits for it. An address in numbers opens at once. A side of the lobby hears of the session
+  once it is open (`session_opened`); a failed lookup leaves the start page with the reason.
+  `Session::join`, `host_via` and `join_code` given a name alone wait for it (scripted runs, tests).
 - `protocol.*`: the datagram format and messages (`Msg`). Every datagram is
   `"GT3N"`, protocol version, cumulative ack, then reliable messages
   (sequence numbered, resent until acked, delivered once in order) and
@@ -177,6 +184,20 @@ newest, and a lost datagram loses no frame (what a lockstep game would need).
     estimate improves. Once racing, a change is eased in (the race clock runs
     at most 5% fast or slow) rather than jumping: over a long link the
     estimate moves by a few ms whenever the best sample leaves the window.
+  - **The start signal** (`start_delay.*`). Once everyone has loaded, the host sends Go with a
+    countdown start that lies ahead, so that every machine hears it first. The full delay is
+    1,500 ms. The host shortens it when the lobby showed every guest's link to be steady: a
+    direct link whose pings were all answered for 5 s, each within 20 ms or a quarter of the
+    average round trip. The delay is then 300 ms for a stall, two resends (1.5 round trips
+    each, 100 ms at least), half a round trip and 100 ms for the machines' frames, by the
+    slowest guest: 600 ms at 0 ms, 750 ms at 100, 1,100 at 200, 1,450 at 300. A guest that is
+    relayed, new, uneven, silent for 400 ms or slower at the start than in the lobby keeps the
+    full delay for everyone. Only the host decides, and the message is the same either way, so
+    any two versions race together.
+    Until a guest answers the signal, or the countdown starts, it gets another copy of it 60
+    times a second (unreliable, the message unchanged), so a lost one costs a frame.
+    A guest that hears the signal late still starts on the shared clock: it runs the
+    countdown steps it missed, 30 a frame at most, and shows that much less of the countdown.
 - Peers time out after 8 s of silence. Bye is sent on close.
 - `net::online()` is the session shared by the lobby and the race screen.
 

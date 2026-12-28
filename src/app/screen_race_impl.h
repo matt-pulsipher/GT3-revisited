@@ -268,6 +268,7 @@ public:
     void render(App& app, Ui& ui) override;
     bool landscape_ui() const override { return stage_ == Stage::Select && !from_menu_ && !online_ && !launch_failed_; }
     bool menu_input_any_device() const override { return landscape_ui(); }
+    bool waits_for_picture() const override { return (from_menu_ || online_) && (!init_ || begin_pending_); } // (update: the loading picture first)
     bool clickable(float x, float y) const override;
     void cancel_contact() override;
     bool presence(App& app, PresenceText& t) override; // screen_race_presence.cpp
@@ -1389,14 +1390,14 @@ private:
     // Replay scrubbing (app/replay_scrubber.h: the transport, the scrub controls, the seek, the timeline; race/replay_scrub.h).
     ReplayScrubber scrubber_;
     race::KeyframeStore<ReplayKeyframe> keyframes_;
+    race::DroppedKeyframes<ReplayKeyframe> dropped_keyframes_;
     PointerInput scrub_pointer_;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-    static constexpr size_t kReplayKeyframeBytes = size_t(64) << 20; // the keyframes' memory at most (phones)
-    static constexpr size_t kReplayNearBytes = size_t(8) << 20;      // the near states' beside it
+    static constexpr size_t kReplayNearBytes = size_t(8) << 20; // the near states' memory at most, beside the keyframes' (phones)
 #else
-    static constexpr size_t kReplayKeyframeBytes = size_t(192) << 20; // the keyframes' memory at most
-    static constexpr size_t kReplayNearBytes = size_t(32) << 20;      // the near states' beside it
+    static constexpr size_t kReplayNearBytes = size_t(32) << 20; // the near states' memory at most, beside the keyframes'
 #endif
+    const race::KeyframeLimit keyframe_limit_ = race::KeyframeLimit::of(platform::is_mobile(), SDL_GetSystemRAM());
     bool seeking_ = false;     // tick() runs a seek's steps (no sounds)
     bool scrub_muted_ = false; // the car sounds were stopped for the scrubbing (paused, seeking, not 1x)
     std::optional<float> photo_focus_; // the focus set at the crosshair (m)

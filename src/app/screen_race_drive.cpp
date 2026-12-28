@@ -118,6 +118,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
         // the HUD's.
         const bool done = player_.done();
         if (race::replay_over(backdrop_ ? race::PlayMode::Backdrop : race::PlayMode::Replay, done)) return;
+        dropped_keyframes_.release();
         in = player_.next_inputs();
         if (done && !replay_.inputs.empty()) in.automatic = replay_.inputs.back().automatic; // (the car's gearbox)
     } else {

@@ -1598,7 +1598,7 @@ void RaceScreen::decide_passes(App& app, bool flat_view) {
     PassesFrame& p = passes_frame_;
     p = {};
     if (!passes_.any() || !flat_view || !app.gpu()) return;
-    app.gpu()->prepare_cinema(); // (started at startup or in the settings; here when neither did)
+    app.gpu()->prepare_cinema(passes_.rt_mode() > 0); // (started at startup or in the settings; here when neither did)
     if (!app.gpu()->cinema_ready()) return;
     p.on = true;
     p.full = passes_.full();

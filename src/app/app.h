@@ -98,6 +98,8 @@ public:
     // [video] settings changed while this screen is on top, without a restart (the device test switches them between
     // its samples): the screen takes again the ones it reads live.
     virtual void video_settings_changed(App&) {}
+    // An update waits for the next picture (a load that shows one first): it is drawn at once, also in a minimized window.
+    virtual bool waits_for_picture() const { return false; }
 };
 
 class App {
@@ -516,6 +518,11 @@ private:
     double frame_cap_ = 0; // set_frame_cap
     std::optional<platform::Aspect> aspect_override_; // set_aspect_override
     void apply_frame_limit();
+    // The window minimized or hidden: ten pictures a second, everything else at its rate (render::unseen_rates).
+    bool scripted_ = false;          // a scripted run or --browse, with a window or without
+    bool window_back_ = true;        // no event has put the window away since the last that showed it
+    bool unseen_ = false;
+    void follow_window();
     // Android phones and tablets. The player's refresh request stays in effect until a slower step needs another.
     bool thermal_allowed_ = false;
     render::RaceDiagnostics race_diagnostics_;

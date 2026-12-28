@@ -664,9 +664,10 @@ SDL's trigger rumble does nothing there.
   video track is written as it comes, not interleaved with the sound (interleaving held about a
   second of frames back for sound not made yet). Elsewhere for now (`Mp4Writer::available`), or when
   no encoder starts, PNG frames. With PNG output it goes to a `PngStreamWriter`
-  (formats/png_stream.h): a writer thread appends it as an RGB PNG (`encode_png_rgb`: Sub filter,
-  zlib level 1) to segment files of 600 frames, `videos/gt3r-video-<date>-<time>/frames-NNN.pngs` in
-  the save folder chosen in the settings ([saves] folder), with a README.txt giving the ffmpeg command
+  (formats/png_stream.h): encoder threads (half the device's cores, four at most; one with four cores
+  or fewer or under 6 GiB of memory; 256 MiB for all of them and the frames waiting) append it, in
+  the frames' order, as an RGB PNG (`encode_png_rgb`: Sub filter, zlib level 1) to segment files of
+  600 frames, `videos/gt3r-video-<date>-<time>/frames-NNN.pngs` in the save folder chosen in the settings ([saves] folder), with a README.txt giving the ffmpeg command
   (`-f image2pipe -c:v png -i "concat:..."`). The screen shows the frame as it builds, as large as
   fits above the progress panel: frames done, the percentage, time remaining (from the time per frame
   so far), the frame's renders, and Circle / Start (or a tap on the panel) to stop, which keeps the
@@ -848,8 +849,11 @@ textures as palette indices) to the race. `race::ClutAnimations` (owned by `Cour
 the scenery, backdrop and slot 5, by `WetRoad` for slot 9 and by `Billboards`) restarts them in
 `reset_run_state` (every live run and replay: back to frame 0, then the start signal for the
 run's countdown, 0 for rolling and flying starts), advances them 1/60 s per race step (`tick`,
-so not while paused) and uploads the recoloured textures once per drawn frame
-(`GpuModel::update_textures`, mipmaps rebuilt). The alpha test of a primitive whose texture an
+so not while paused) and hands the models the new colors once per drawn frame
+(`GpuModel::update_palettes`). A texture something sampled since its last upload is uploaded then, its mipmaps
+rebuilt; the others wait until a draw samples them (`GpuModel::sampled_texture`, which every view, mirror,
+reflection, shadow and lighting pass binds a model's textures through), so signs out of sight cost only their
+palettes. The alpha test of a primitive whose texture an
 animation feeds is decided over every frame's palette (`build_model`'s minimum alpha).
 
 ## HUD
@@ -1238,8 +1242,9 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
     (`exact_snapshot`: the race object with its cars, flow, random registers, sparks and collision bodies, the
     playback's place in its record, the field's car views) and everything `tick()` carries from step to step on the
     screen (the replay's inputs, the clocks, the lap timer, the lap list and lap events, the finish, the pylons, the
-    brake lamps' history, the course's animations, the heat haze, the turbo sounds). Past 120 keyframes or 192 MiB (64 MiB on phones) the store doubles its stride and drops
-    the keyframes off it; step 0 stays. A keyframe of a four-car race is about 0.12 MiB; the log gives each keyframe's
+    brake lamps' history, the course's animations, the heat haze, the turbo sounds). Past 192 MiB (64 MiB on phones and on
+    computers with under 6 GiB of memory; `race::KeyframeLimit`) the store doubles its stride and drops the keyframes off it, but
+    never while it holds 120 or fewer; step 0 stays. The dropped ones' memory is freed one keyframe a step. A keyframe of a four-car race is about 0.12 MiB; the log gives each keyframe's
     size and the store's total.
   - A seek puts back the latest keyframe at or before its target when that is closer than playing on, then runs
     `tick()` (its sounds off) up to the target, 8 ms of it each display frame, keeping a keyframe wherever one is due
@@ -1637,7 +1642,8 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
 - **Grid.** Courses keep six grid places (Trial Mountain eight, Smokey Mountain North five). With
   `FieldConfig::made_grid` (`RaceSetup::made_grid`, kept in the race record from version 7) a place past the
   course's table is made along the main line (`made_grid_slot`, sim/exact/start.cpp): the table's places measured
-  against the line at their race distance (the line's own points lie up to hundreds of metres apart), then its pattern
+  against the line at their race distance (the line's own points lie up to hundreds of metres apart; measured once for
+  all of a start's cars, and again at the next start), then its pattern
   continued behind the last row: two lanes as far apart as the last two places, each car 8 m behind the one before
   (half a row where the table's rows are closer; at least 6 m), closing up where the road is narrow and facing along the line. The road is the grid's own surface (not a kerb the line
   cuts across), to the first wall, and half way to the pit lane line where that leaves the main one; no wall may stand
@@ -1912,6 +1918,16 @@ during a build, for its spark points first, is the one its model is made from
 cut-out colouring, decided by their bytes alone) is made once for all of them
 (`gtm1::SharedBuilds`, keyed by the bytes' hash); a builder asking for a piece another is
 making waits for it. Both are let go when the build ends.
+
+Within a build, the pictures a texture pack has for a texture set are read and decoded on
+several threads (`texture_pack::for_each_picture`, from `gtm1::decode_texture_set`). The
+course's build and every car's share the same helper threads: three fewer than the device has
+processors and at most four, none on a device with less than 5 GB of memory. A helper takes a
+picture only while all the pictures being decoded stay within a 64th of the device's memory, at
+most 128 MB. A picture that has no room, or that fails while helpers run, is done again by the
+build's own thread alone, and only then counts as broken. A build never waits for memory. The
+helpers keep the build's own priority: it waits for the pictures they are on, and a system whose
+every core is busy may hold a low-priority thread back for seconds.
 
 The course is built ahead of all this: when the menus start a race (`GameFlow::request_race`), their
 transition runs for 40 frames before the race screen loads, and in that time one thread reads the course
