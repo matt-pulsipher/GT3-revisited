@@ -86,8 +86,8 @@ TEST(warm_keys_hold_the_cars_rims_and_the_overlays) {
     CHECK(keys.count(overlay.pack()) == 1);
 }
 
-// Passes Gran Turismo 4's races built late (PipelineKey::pack(), a sweep of 16 courses and a race of 32 cars): the blurred face
-// of a turning wheel and its full alpha, what is blended over a car without its depth, and the cars of the gap pop-ups.
+// Passes Gran Turismo 4's races draw with (PipelineKey::pack(), on a stencil device): the blurred face of a turning wheel
+// and its full alpha, what is blended over a car without its depth, and the cars of the gap pop-ups.
 TEST(warm_keys_hold_gran_turismo_4s_cars) {
     for (bool multisampled : {false, true}) {
         const std::set<u64> keys = packed(warm_keys(device(multisampled)));
