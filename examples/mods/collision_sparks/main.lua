@@ -11,9 +11,9 @@ function on_contact(c)
 
     -- Keep motion along the surface and kick the sparks away from it.
     local n, v = c.normal, c.velocity
-    local kick = 2 + burst - (n.x * v.x + n.z * v.z)
+    local kick = 1.5 + 0.25 * burst - (n.x * v.x + n.z * v.z)
     effects.emit("sparks", {
-        velocity = {x = v.x + kick * n.x, y = 1 + burst * 0.15, z = v.z + kick * n.z},
+        velocity = {x = v.x + kick * n.x, y = 0.6 + burst * 0.06, z = v.z + kick * n.z},
         count = count
     })
 end
