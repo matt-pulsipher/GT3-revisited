@@ -580,7 +580,6 @@ void OnlineLobby::to_start() {
     page_ = kPageStart, sel_ = start_row_;
     course_download_ = {};
     course_error_.clear();
-    pointer_.clear();
     reset_views();
 }
 

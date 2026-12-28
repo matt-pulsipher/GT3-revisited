@@ -830,7 +830,6 @@ render::DrawOptions RaceScreen::draw_options() const {
     // at F = 255 still takes a colour past the fog colour down a level (model.frag gs_fog).
     const SunParams& env = sun_.params();
     if (env.has_env && !no_course_fog_) {
-        o.fog = true;
         o.fog_gt3 = true;
         o.fog_start = std::max(env.fog_a, 0.0f);
         o.fog_max = std::clamp(1.0f - env.fog_b, 0.0f, 1.0f);

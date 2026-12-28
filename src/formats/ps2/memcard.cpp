@@ -60,7 +60,6 @@ std::string entry_name(ByteSpan e) {
 // A directory entry; `cluster` / `parent_entry` as the card stores them (0 in a .psu).
 void put_entry(Bytes& b, size_t o, u16 mode, u32 length, s64 t, u32 cluster, u32 parent_entry,
                const std::string& name) {
-    std::memset(&b[o], 0, kEntry);
     wr16(b, o, mode);
     wr32(b, o + 4, length);
     put_time(b, o + 8, t);

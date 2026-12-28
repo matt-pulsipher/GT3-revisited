@@ -964,7 +964,6 @@ void effects(Body& b) {
         b.sound_steps = n < 0 ? 0 : n;
         b.sound_level = b.sound_level * sim::exact::folded(b.behaviour, kSoundDecay.bits, 0x3F7AE147); // (Europe 0x1FB2C0's)
     }
-    s = b.strength;
     if (kOne < s) b.strength = s = kOne;
     if (b.rumble_steps > 0) {
         if (b.rumble_level < s) {

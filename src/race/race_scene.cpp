@@ -138,7 +138,6 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan data, const std::stri
     o.reflections = sheen; // road sheen (masked second pass)
     o.frame_alpha = frame_alpha_; // its mask: the frame alpha the passes leave (shadow masks included)
     o.backdrop = false;
-    o.sky = false;
     o.course_line = false; // its own model, below
     std::vector<gtm1::ClutSet> scenery_cluts, backdrop_cluts, env_cluts;
     std::vector<gtm1::AnimatedNodes> scenery_nodes, backdrop_nodes;
@@ -184,7 +183,6 @@ CourseScene::CourseScene(render::GpuContext& ctx, ByteSpan data, const std::stri
 
     course::CourseModelOptions bo;
     bo.scenery = bo.course_line = bo.sky = false;
-    bo.backdrop = true;
     scene::Model backdrop = course::build_course_model(data, bo, name + "/backdrop", &backdrop_cluts, &backdrop_nodes);
     occluder_.add(backdrop);
     if (!backdrop.meshes.empty()) {
@@ -426,7 +424,6 @@ CarVisual::CarVisual(render::GpuContext& ctx, ByteSpan car_file, const std::stri
     opt.even_menu_rim_light = true; // the rims turn (issue 272)
     showroom_rims_ = CarFile::is_car(showroom_car); // (load_car_model's test for LOD 0's menu wheels)
     opt.lod = -1;
-    opt.wheels = true;
     opt.effects = true; // shadow nodes
     opt.wheel_spec = ws;
     opt.paint = paint;

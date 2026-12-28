@@ -462,7 +462,6 @@ void add_custom_league(MenuScene& scene, const EventPlan& plan, const MblFile& m
     if (!row.alt.empty()) focus_colors = row.alt.front().colors;
     std::vector<Element> alt = row.alt;
     set_name_text(row, kCustomTitle);
-    row.text->font = "sw_20#1";
     if (!alt.empty()) {
         Element a = row;
         a.name = std::string(kCustomItem) + "_a";

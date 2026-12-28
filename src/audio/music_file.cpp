@@ -290,7 +290,6 @@ public:
             data_ = src.mem;
         } else {
             auto bytes = std::make_shared<Bytes>(size_t(size));
-            src.pos = 0;
             if (src.read(bytes->data(), bytes->size()) != bytes->size()) return false;
             data_ = std::move(bytes);
         }

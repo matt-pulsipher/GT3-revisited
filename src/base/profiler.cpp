@@ -22,9 +22,6 @@ Profiler::Profiler(ClockFn clock) : owner_thread_(std::this_thread::get_id()), c
     groups_.push_back(BudgetGroup{0, "Other", 0, 0});
 
     Node root;
-    root.id = 0;
-    root.parent = kNoNode;
-    root.group_id = 0;
     root.name = "Frame";
     nodes_.push_back(std::move(root));
 }
