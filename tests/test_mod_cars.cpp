@@ -761,6 +761,58 @@ TEST(modcar_electric_direction_change) {
     CHECK(s.gear == 1 && s.speed_kmh >= 15 && run.field->race_time() - t0 < 8);
 }
 
+// The reverse gear of a mod car made from a car whose gearbox GT3 computes (racing gearboxes: +0x28 set, -0.999 in the
+// record's ratios): it drives the car backwards, with its own ratio, the first gear's without one, and an electric car's.
+TEST(modcar_reverse_computed_gearbox) {
+    Disc* disc = test_disc();
+    if (!disc) SKIP("GT3R_DISC not set");
+    data::CarDatabase db;
+    CHECK(db.load(disc->volume()));
+    std::string donor;
+    for (const data::Car& c : db.cars())
+        if (const auto g = db.gearbox(c.parts[18]); g && g->reverse < 0 && donor.empty()) donor = c.label;
+    CHECK(!donor.empty());
+    if (donor.empty()) return;
+    const std::string head = "[car]\nname = Reverse\ndonor = " + donor + "\nlabel = ";
+    const std::string gears = "[drivetrain]\ngears = 3.20 2.10 1.50 1.15 0.95 0.80\nfinal_drive = 4.30\n";
+    const std::pair<std::string, float> mods[] = {
+        {head + "test_reverse\n" + gears + "reverse = 2.70\n", 2.70f},
+        {head + "test_no_reverse\n" + gears, 3.20f},
+        {head + "test_ev_reverse\n[powertrain]\ntype = electric\npower_kw = 300\ntorque_nm = 600\nmax_rpm = 16000\n[drivetrain]\ngears = 9.04\n", 1.0f}};
+    std::string err;
+    for (const auto& [text, ratio] : mods) {
+        const auto def = data::parse_mod_car(text, &err);
+        CHECK(def && data::add_mod_car(db, *def, &err));
+    }
+    db.rebuild();
+    std::vector<std::pair<std::string, float>> cars = {{donor, 0.0f}};
+    for (const auto& [text, ratio] : mods) cars.push_back({data::parse_mod_car(text, &err)->label, ratio});
+    for (const auto& [label, ratio] : cars) {
+        const data::Car* c = db.car(label);
+        const auto g = c ? db.gearbox(c->parts[18]) : std::nullopt;
+        CHECK(g.has_value());
+        if (!g) continue;
+        if (ratio > 0) CHECK(std::fabs(g->reverse - ratio) < 0.002f);
+        StraightRun run = straight_run(*disc, db, label);
+        CHECK(run.field != nullptr);
+        if (!run.field) continue;
+        const sim::VehicleState& s = run.field->player().state();
+        sim::ControlInputs in;
+        in.controller_kind = 2;
+        in.throttle = 1;
+        while (run.field->race_time() < 1) run.step(in);
+        const auto ahead = s.velocity; // (off the line, forwards)
+        in.throttle = 0, in.brake = 1;
+        while (run.field->race_time() < 6) run.step(in);
+        in.brake = 0;
+        run.field->player().set_reverse_request(true);
+        while (run.field->race_time() < 9) run.step(in);
+        const float along = (s.velocity.x * ahead.x + s.velocity.z * ahead.z) / std::hypot(ahead.x, ahead.z) * 3.6f;
+        std::printf("    %s: reverse ratio %.3f, after 3 s in reverse %.1f km/h along the car\n", label.c_str(), double(g->reverse), double(along));
+        CHECK(s.gear == -1 && along < -5);
+    }
+}
+
 // Regen far past the driven axle's grip (rear drive, 2,000 N m at the motor, 1 MW): it eases off as the rear tyres
 // slip, so they keep turning near the road's speed instead of being dragged down while the car slides on.
 TEST(modcar_electric_regen_grip) {
