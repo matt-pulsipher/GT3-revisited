@@ -15,6 +15,10 @@
 #include <utility>
 #include <vector>
 
+namespace gt3r {
+class GlbDocument;
+}
+
 namespace gt3r::course {
 
 // The road's triangles: every vertex of the road in order (a segment's after the one before), and every triangle,
@@ -82,6 +86,8 @@ struct RoadFromGlb {
 };
 RoadFromGlb road_from_glb(ByteSpan glb, const RoadMesh& original, const RoadSurfaceNames& names, const std::string& layer = "road",
                           bool always_reshaped = false);
+RoadFromGlb road_from_glb(const GlbDocument& glb, const RoadMesh& original, const RoadSurfaceNames& names, const std::string& layer = "road",
+                          bool always_reshaped = false);
 
 // Gran Turismo 3: a GTRW block's triangles (each segment's vertices, then its triangles), and the block with
 // another RoadMesh's materials, flags and light values written into it, every other byte as it was (the
@@ -91,5 +97,6 @@ Bytes gtrw_with_road_mesh(ByteSpan gtrw, const RoadMesh& road);
 // A GTRW block with what a course .glb's road layer holds (as it is when the file has no road layer): written in place
 // when the layer's triangles are the road's own, else the block made again around the layer's road (gtrw_build).
 Bytes gtrw_from_glb(ByteSpan glb, ByteSpan gtrw);
+Bytes gtrw_from_glb(const GlbDocument& glb, ByteSpan gtrw);
 
 } // namespace gt3r::course

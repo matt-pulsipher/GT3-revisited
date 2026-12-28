@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <random>
 #include <string_view>
 
 using namespace gt3r;
@@ -110,6 +111,54 @@ TEST(render_prepared_model_levels_and_indices) {
     p = GpuModel::prepare(BlockFormat::None, m);
     CHECK(!p.index16 && p.indices16.empty() && p.indices == std::vector<u32>({0, 1, 69999}));
     CHECK(!p.levels[1].compressed && p.levels[1].texels.size() + 1 == mip_levels(512, 512));
+}
+
+TEST(render_prepared_model_least_alphas) {
+    // Each texture's least alpha and each primitive's, over the region it draws: against every texel read by itself.
+    std::mt19937 rng(9);
+    for (int round = 0; round < 200; ++round) {
+        scene::Model m;
+        scene::Texture t;
+        t.no_mips = true;
+        t.width = 1 + rng() % (round % 4 ? 40 : 900), t.height = 1 + rng() % 40;
+        const u32 lowest = round % 5 == 0 ? 255 : round % 5 == 1 ? 0 : rng() % 256; // (opaque, clear or between)
+        std::vector<u32> texels(size_t(t.width) * t.height);
+        for (u32& x : texels) x = (lowest + (rng() % 8 ? 255 - lowest : rng() % (256 - lowest))) << 24 | (rng() & 0xFFFFFF);
+        t.rgba = texels;
+        m.textures = {t};
+        scene::Mesh mesh;
+        mesh.vertices.resize(3);
+        mesh.indices = {0, 1, 2};
+        for (int k = 0; k < 20; ++k) {
+            scene::Primitive p{0, 3, 0};
+            if (k)
+                for (float& uv : p.uv_region) uv = float(int(rng() % 1400) - 200) / 1000.0f; // (past the edges, or empty)
+            mesh.primitives.push_back(p);
+        }
+        m.meshes.push_back(mesh);
+        const GpuModel::Prepared made = GpuModel::prepare(BlockFormat::None, m);
+        const auto least = [&](int x0, int y0, int x1, int y1) {
+            u32 a = 255;
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) a = std::min(a, texels[size_t(y) * t.width + size_t(x)] >> 24);
+            return a;
+        };
+        const int w = int(t.width), h = int(t.height);
+        CHECK(made.min_alphas[0] == least(0, 0, w, h));
+        size_t wrong = 0;
+        for (size_t k = 0; k < mesh.primitives.size(); ++k) {
+            const float* uv = mesh.primitives[k].uv_region;
+            int from[2] = {0, 0}, to[2] = {w, h};
+            for (int c = 0; c < 2; ++c) {
+                if (uv[c + 2] <= uv[c]) continue; // (the whole width or height)
+                const int size = to[c];
+                from[c] = std::clamp(int(std::floor(uv[c] * float(size))), 0, size - 1);
+                to[c] = std::clamp(int(std::ceil(uv[c + 2] * float(size))), from[c] + 1, size);
+            }
+            wrong += made.meshes[0].primitive_tex_min_alpha[k] != least(from[0], from[1], to[0], to[1]);
+        }
+        CHECK(wrong == 0);
+    }
 }
 
 TEST(render_pending_gpu_work_waits_past_a_limit_until_a_frame) {

@@ -150,24 +150,6 @@ CarScalarType scalar_type() {
     else static_assert(!sizeof(T*), "unsupported exact-car persistent scalar");
 }
 
-template <typename T>
-u64 scalar_bits(const T& v) {
-    if constexpr (std::is_same_v<T, ee::F>) return v.bits;
-    else {
-        using U = std::make_unsigned_t<T>;
-        return u64(U(v));
-    }
-}
-
-template <typename T>
-void assign_scalar(T& out, u64 bits) {
-    if constexpr (std::is_same_v<T, ee::F>) out.bits = u32(bits);
-    else {
-        using U = std::make_unsigned_t<T>;
-        out = T(U(bits));
-    }
-}
-
 } // namespace
 
 const std::vector<CarFieldSchema>& car_field_schema() {
@@ -190,28 +172,23 @@ const std::vector<CarFieldSchema>& car_field_schema() {
     return schema;
 }
 
+// Ordinals are positions in slots(), so a field is found without walking the table. The low bytes of a u64 are the
+// field's own bytes (little endian, checked above).
 bool car_field_read(const Car& c, u16 ordinal, u64* bits) {
-    bool found = false;
-    u16 n = 0;
-    fields(const_cast<Car&>(c), [&](const char*, u32, u32, auto& member) {
-        if (n++ == ordinal) {
-            if (bits) *bits = scalar_bits(member);
-            found = true;
-        }
-    });
-    return found;
+    const std::vector<Slot>& table = slots();
+    if (ordinal >= table.size()) return false;
+    if (bits) {
+        *bits = 0;
+        copy(reinterpret_cast<u8*>(bits), at(c, table[ordinal]), table[ordinal].size);
+    }
+    return true;
 }
 
 bool car_field_write(Car& c, u16 ordinal, u64 bits) {
-    bool found = false;
-    u16 n = 0;
-    fields(c, [&](const char*, u32, u32, auto& member) {
-        if (n++ == ordinal) {
-            assign_scalar(member, bits);
-            found = true;
-        }
-    });
-    return found;
+    const std::vector<Slot>& table = slots();
+    if (ordinal >= table.size()) return false;
+    copy(at(c, table[ordinal]), reinterpret_cast<const u8*>(&bits), table[ordinal].size);
+    return true;
 }
 
 u64 car_field_schema_digest() {

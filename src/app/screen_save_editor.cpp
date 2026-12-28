@@ -63,7 +63,6 @@ struct Row {
     std::string label, desc, value;
     float frac = 0;      // Slider 0..1
     bool enabled = true; // false: greyed, nothing happens
-    bool accent = false; // Action: its value in the accent colour (the active car)
     bool chip = false;   // Choice: a paint chip of `rgb` before the value
     u32 rgb = 0;
     std::vector<std::string> options;
@@ -480,21 +479,19 @@ private:
                 r.enabled = false;
                 continue;
             }
-            Row& r = action(s.name + (playing ? "  (playing)" : ""),
-                            playing ? "Changes to this save apply to your current game." : "",
-                            summaries_[i], [this, i] {
-                                if (!library_) return open_save(saves_[i]);
-                                ask(saves_[i].name, {"Cancel", "Edit", "Select game"}, 0, [this, i](int choice) {
-                                    if (choice == 1) open_save(saves_[i]);
-                                    if (choice == 2) {
-                                        std::string error;
-                                        if (!game::select_saved_game(saves_[i].path, error)) return show_note(error);
-                                        show_note("Current game: " + saves_[i].name);
-                                        refresh_saves();
-                                    }
-                                });
-                            });
-            r.accent = playing;
+            action(s.name + (playing ? "  (playing)" : ""), playing ? "Changes to this save apply to your current game." : "",
+                   summaries_[i], [this, i] {
+                       if (!library_) return open_save(saves_[i]);
+                       ask(saves_[i].name, {"Cancel", "Edit", "Select game"}, 0, [this, i](int choice) {
+                           if (choice == 1) open_save(saves_[i]);
+                           if (choice == 2) {
+                               std::string error;
+                               if (!game::select_saved_game(saves_[i].path, error)) return show_note(error);
+                               show_note("Current game: " + saves_[i].name);
+                               refresh_saves();
+                           }
+                       });
+                   });
         }
     }
 
@@ -548,14 +545,13 @@ private:
             const bool ride = int(i) == s.ride;
             std::string value = i < garage_values_.size() ? garage_values_[i] : std::string();
             if (ride) value = "Active car   " + value;
-            Row& r = action(car_name(c.car), "Change this car, or remove it.", value, [this, i] {
+            action(car_name(c.car), "Change this car, or remove it.", value, [this, i] {
                 car_row_ = sel_;
                 car_ = int(i);
                 sel_ = -1;
                 table_.reset();
                 follow_sel_ = true;
             });
-            r.accent = ride;
         }
     }
 

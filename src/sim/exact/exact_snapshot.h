@@ -24,6 +24,7 @@ struct ExactRaceSnapshot {
     bool section = false;
 
     std::vector<Car> cars;
+    std::vector<gt3r::rules::Steward> stewards;
     std::vector<collide::exact::Body> bodies;
     std::vector<u8> posed;
     RaceOrder order{};

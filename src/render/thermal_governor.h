@@ -19,7 +19,6 @@
 // No see-saw: a step up followed within `probe_s` by warm or hot was one too many, and the wait before the next doubles (up
 // to `up_wait_max_s`; back down after `calm_s` without trouble); a rate tried by a step up and not kept is not tried again
 // for `failed_try_s` (a OnePlus Pad 4 that draws 121 at the most would try 144 every few minutes and fall back each time).
-// The gap between cool and warm and the waits keep it from pumping: a step changes every 20 s at the most either way.
 //
 // Pure: the app reads the system (platform/thermal.h), feeds the race's frames, and applies the step (its frame limit, its
 // display refresh). Times in seconds of a steady clock.

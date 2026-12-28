@@ -7,6 +7,7 @@
 #include "test_framework.h"
 
 #include "base/file.h"
+#include "base/host_copy.h"
 #include "game/gt_save.h"
 #include "game/save_folder.h"
 #include "game/save_library.h"
@@ -16,6 +17,9 @@
 #include <filesystem>
 
 #ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -151,6 +155,122 @@ TEST(save_folder_copy_failure_removes_copies) {
     CHECK(files_under(to) == std::vector<std::string>{"notes.txt"});
     CHECK(!fs::exists(to / "saves") && !fs::exists(to / "replays"));
     fs::permissions(from / "replays" / "zz_locked.gt3replay", fs::perms::owner_all);
+    fs::remove_all(from), fs::remove_all(to);
+}
+#endif
+
+// Moving many files flushes the drive as often as moving a few: once for the files and once for the
+// folders' names.
+TEST(save_folder_copy_flushes_the_drive_as_a_whole) {
+    for (int n : {2, 60}) {
+        const fs::path from = test::temp_dir("save_folder_many"), to = test::temp_dir("save_folder_many_to");
+        fill_folder(from);
+        for (int i = 0; i < n; ++i) write_text(from / "replays" / (std::to_string(i) + ".gt3replay"), std::string(size_t(i) * 9000, char('a' + i % 26)));
+        const u64 before = host_drive_flushes();
+        const SaveFolderCopy c = copy_save_folder(from.string(), to.string());
+        CHECK(c.ok && c.saves == 2 && c.replays == 2 + n);
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
+        CHECK(host_drive_flushes() - before == 2);
+#else
+        CHECK(host_drive_flushes() == before);
+#endif
+        CHECK(files_under(to) == files_under(from));
+        for (const std::string& f : files_under(from)) CHECK(read_text(from / f) == read_text(to / f));
+        fs::remove_all(from), fs::remove_all(to);
+    }
+}
+
+// host_copy_new: nothing that is there already is written over; everything or nothing is copied.
+TEST(save_folder_host_copy_new) {
+    const fs::path dir = test::temp_dir("host_copy_new");
+    const std::string d = dir.string() + "/";
+    write_text(dir / "from" / "a" / "b" / "deep.txt", "deep");
+    write_text(dir / "from" / "a" / "x.txt", "x");
+    write_text(dir / "from" / "empty.txt", "");
+    fs::create_directories(dir / "from" / "none");
+    write_text(dir / "one.txt", "one");
+    auto copy = [&](const std::string& from, const std::string& to, int levels = 1000) {
+        std::vector<HostCopy> c{{d + from, d + to}};
+        return host_copy_new(c, levels) ? int(c[0].files.size()) : -1;
+    };
+    CHECK(copy("from", "to") == 3 && files_under(dir / "to") == files_under(dir / "from") && fs::is_directory(dir / "to" / "none"));
+    CHECK(copy("from", "to1", 1) == 2 && files_under(dir / "to1") == std::vector<std::string>({"a/x.txt", "empty.txt"}));
+    CHECK(copy("one.txt", "two.txt") == 1 && read_text(dir / "two.txt") == "one");
+    // A file or a folder in the way stays as it is.
+    write_text(dir / "two.txt", "mine");
+    CHECK(copy("one.txt", "two.txt") == -1 && read_text(dir / "two.txt") == "mine");
+    CHECK(copy("one.txt", "from/none") == -1 && fs::is_empty(dir / "from" / "none"));
+    CHECK(copy("from", "to1") == -1 && files_under(dir / "to1").size() == 2);
+    // Into a folder inside the one copied: what was there before.
+    CHECK(copy("from", "from/none/from") == 3 && files_under(dir / "from" / "none" / "from").size() == 3);
+    // The second copy fails: the first is taken away too.
+    std::vector<HostCopy> both{{d + "to", d + "to2"}, {d + "gone", d + "to3"}};
+    CHECK(!host_copy_new(both) && !fs::exists(dir / "to2") && !fs::exists(dir / "to3") && both[0].files.empty());
+    std::vector<HostCopy> nothing;
+    CHECK(host_copy_new(nothing));
+    // The name a cut off copy has left is neither used nor removed.
+    write_text(dir / (std::string("to4") + kUnfinishedCopy) / "x.txt", "part");
+    CHECK(copy("to", "to4") == 3 && files_under(dir / "to4") == files_under(dir / "to"));
+    CHECK(read_text(dir / (std::string("to4") + kUnfinishedCopy) / "x.txt") == "part");
+    fs::remove_all(dir);
+}
+
+#ifndef _WIN32
+// Links are copied as what they lead to, one that leads nowhere is left out; a copied file has a
+// new file's permissions, as host_copy_file gives it.
+TEST(save_folder_copy_links_and_permissions) {
+    const fs::path from = test::temp_dir("save_folder_links"), to = test::temp_dir("save_folder_links_to");
+    fill_folder(from);
+    write_text(from / "elsewhere" / "Linked.sav", "linked");
+    fs::create_symlink(from / "elsewhere" / "Linked.sav", from / "saves" / "Linked.sav");
+    fs::create_symlink(from / "gone", from / "saves" / "gone.sav");
+    fs::create_directory_symlink(from / "elsewhere", from / "saves" / "more");
+    fs::permissions(from / "saves" / "Mine.sav", fs::perms::owner_all | fs::perms::others_exec);
+    const SaveFolderCopy c = copy_save_folder(from.string(), to.string());
+    CHECK(c.ok && c.saves == 4 && c.replays == 2);
+    CHECK(read_text(to / "saves" / "Linked.sav") == "linked" && !fs::is_symlink(to / "saves" / "Linked.sav"));
+    CHECK(read_text(to / "saves" / "more" / "Linked.sav") == "linked" && !fs::is_symlink(to / "saves" / "more"));
+    CHECK(!fs::exists(fs::symlink_status(to / "saves" / "gone.sav")));
+    CHECK(host_copy_file((from / "saves" / "Mine.sav").string(), (to / "plain").string()));
+    CHECK(fs::status(to / "saves" / "Mine.sav").permissions() == fs::status(to / "plain").permissions());
+    fs::remove_all(from), fs::remove_all(to);
+}
+
+// A write that fails part way (here: files may not grow past a limit, as on a full drive) leaves
+// nothing in the new folder; a game ended in the middle leaves no saves/ or replays/ there that the
+// next start could take for the folder's own. The originals stay, and the next try copies them all.
+TEST(save_folder_copy_cut_off) {
+    const fs::path from = test::temp_dir("save_folder_cut"), to = test::temp_dir("save_folder_cut_to");
+    fill_folder(from);
+    write_text(from / "replays" / "zz_long.gt3replay", std::string(900 * 1024, 'z'));
+    const std::vector<std::string> before = files_under(from);
+    rlimit was{};
+    CHECK(getrlimit(RLIMIT_FSIZE, &was) == 0);
+    rlimit small = was;
+    small.rlim_cur = 600 * 1024;
+    auto old = std::signal(SIGXFSZ, SIG_IGN);
+    setrlimit(RLIMIT_FSIZE, &small);
+    const SaveFolderCopy c = copy_save_folder(from.string(), to.string());
+    setrlimit(RLIMIT_FSIZE, &was);
+    CHECK(!c.ok && c.saves == 0 && c.replays == 0 && fs::is_empty(to) && files_under(from) == before);
+#if defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
+    const pid_t child = fork();
+    if (child == 0) { // (ended by the signal at the limit)
+        const rlimit none{0, 0};
+        setrlimit(RLIMIT_CORE, &none);
+        std::signal(SIGXFSZ, SIG_DFL);
+        setrlimit(RLIMIT_FSIZE, &small);
+        copy_save_folder(from.string(), to.string());
+        _exit(0);
+    }
+    int status = 0;
+    CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status));
+    CHECK(!fs::is_empty(to) && !fs::exists(to / "saves") && !fs::exists(to / "replays") && files_under(from) == before);
+#endif
+    std::signal(SIGXFSZ, old);
+    CHECK(copy_save_folder(from.string(), to.string()).ok);
+    CHECK(files_under(to / "saves") == files_under(from / "saves") && files_under(to / "replays") == files_under(from / "replays"));
+    CHECK(read_text(to / "replays" / "zz_long.gt3replay") == read_text(from / "replays" / "zz_long.gt3replay"));
     fs::remove_all(from), fs::remove_all(to);
 }
 #endif

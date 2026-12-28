@@ -66,6 +66,7 @@ public:
     const WetRoadParams& params() const { return p_; }
     // CLUT animations of the slot 9 texture sets.
     ClutAnimations& clut_animations() { return cluts_; }
+    const ClutAnimations& clut_animations() const { return cluts_; }
 
     // A car for the streaks: its lamps, model frame -> world (the body as drawn), the road
     // mirror under it (CarVisual::road_mirror), the lamp factor k/4 and the brake pedal now.

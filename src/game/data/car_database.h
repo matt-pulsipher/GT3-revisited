@@ -8,8 +8,8 @@
 // u64 id code (db::id_hash of its label). Purchasable part records share a
 // common prefix: u64 id, u64 car (label of the car the part fits),
 // u8 stage at +0x10 (0 = stock), and a u32 price in credits in the last
-// four bytes of the record (GT3's; Gran Turismo Concept's gear records append
-// 8 bytes after it).
+// four bytes of the record, except tires (+0x14) and Gran Turismo Concept's
+// gear records (+0x2C, GT3's last four bytes, with 8 bytes appended after it).
 //
 // Gran Turismo Concept's databases are the same container with the last six
 // tables in another order (table_layout below) and three longer part records
@@ -154,7 +154,7 @@ struct PartInfo {
     std::string label; // e.g. "tk_r34_gtr_v_99_c"
     std::string car;   // e.g. "r34_gtr_v_99"
     u8 stage = 0;      // 0 = stock, 1.. = sports/semi-racing/racing... (+0x10)
-    u32 price = 0;     // last u32 of the record (+0x14 for tires), in the disc's money units (GtMode::part_price)
+    u32 price = 0;     // the record's price (see above), in the disc's money units (GtMode::part_price)
 };
 
 // Engine (table 6, 88 bytes). Physics confirmed by the spec builder in

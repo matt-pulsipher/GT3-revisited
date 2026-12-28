@@ -158,8 +158,8 @@ void on_abort(int) {
 #else
 
 // --- POSIX signals -------------------------------------------------------------------
-// Only async-signal-safe work: fixed buffers, no allocation, no stdio (dladdr and
-// backtrace are not on the list but are what every crash reporter uses).
+// Fixed buffers, no allocation, no stdio; the backtrace and symbol lookup (backtrace,
+// dladdr) are not async-signal-safe and are best effort.
 
 constexpr int kSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
 struct sigaction g_old[sizeof(kSignals) / sizeof(kSignals[0])];

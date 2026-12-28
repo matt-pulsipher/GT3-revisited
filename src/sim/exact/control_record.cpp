@@ -171,8 +171,6 @@ void ControlRecorder::write(std::span<u8> mem, const RawPad& f) {
                 else if (k.size == 0) d = s32(s8(f[k.off])) - s32(s8(last[k.off]));
                 else d = s32(f[k.off]) - s32(last[k.off]);
                 put_diff(mem, *this, d);
-                last[k.off] = f[k.off];
-                if (k.size == 2) last[k.off + 1] = f[k.off + 1];
             }
             if (!(ptr - base + 0x40 < capacity)) close(mem);
             run = 1;
