@@ -20,11 +20,12 @@
 namespace gt3r::gb {
 std::shared_ptr<Picture> decode(ByteSpan data) {
     int w, h, c;
-    if (data.empty() || data.size() > 2 << 20 || !stbi_info_from_memory(data.data(), int(data.size()), &w, &h, &c) ||
-        w <= 0 || h <= 0 || w > 1600 || h > 1600 || w*h > 1500000) return {};
-    std::unique_ptr<u8, decltype(&stbi_image_free)> pixels(
-        stbi_load_from_memory(data.data(), int(data.size()), &w, &h, &c, 4), stbi_image_free);
+    if (data.empty() || data.size() > 2 << 20 || !stbi_info_from_memory(data.data(), int(data.size()), &w, &h, &c) || w <= 0 ||
+        h <= 0 || w > 1600 || h > 1600 || w * h > 1500000)
+        return {};
+    std::unique_ptr<u8, decltype(&stbi_image_free)> pixels(stbi_load_from_memory(data.data(), int(data.size()), &w, &h, &c, 4),
+                                                           stbi_image_free);
     if (!pixels) return {};
-    return std::make_shared<Picture>(Picture{w,h,Bytes(pixels.get(), pixels.get()+size_t(w)*h*4)});
+    return std::make_shared<Picture>(Picture{w, h, Bytes(pixels.get(), pixels.get() + size_t(w) * h * 4)});
 }
 } // namespace gt3r::gb

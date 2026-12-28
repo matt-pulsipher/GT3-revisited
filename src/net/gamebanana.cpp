@@ -25,9 +25,12 @@ std::string plain(std::string_view html, size_t limit = 4096) {
     std::string out;
     bool tag = false, space = false;
     for (char c : html) {
-        if (c == '<') tag = space = true;
-        else if (tag) tag = c != '>';
-        else if ((unsigned char)c <= 32) space = true;
+        if (c == '<')
+            tag = space = true;
+        else if (tag)
+            tag = c != '>';
+        else if ((unsigned char)c <= 32)
+            space = true;
         else {
             if (space && !out.empty()) out += ' ';
             space = false;
@@ -35,9 +38,15 @@ std::string plain(std::string_view html, size_t limit = 4096) {
             if (out.size() >= limit) break;
         }
     }
-    for (auto [entity, ch] : {std::pair{"&nbsp;", ' '}, {"&quot;", '"'}, {"&#39;", '\''}, {"&#039;", '\''},
-                              {"&lt;", '<'}, {"&gt;", '>'}, {"&amp;", '&'}})
-        for (size_t i = 0; (i = out.find(entity, i)) != out.npos; ++i) out.replace(i, strlen(entity), 1, ch);
+    for (auto [entity, ch] : {std::pair{"&nbsp;", ' '},
+                              {"&quot;", '"'},
+                              {"&#39;", '\''},
+                              {"&#039;", '\''},
+                              {"&lt;", '<'},
+                              {"&gt;", '>'},
+                              {"&amp;", '&'}})
+        for (size_t i = 0; (i = out.find(entity, i)) != out.npos; ++i)
+            out.replace(i, strlen(entity), 1, ch);
     return out;
 }
 
@@ -47,10 +56,10 @@ int positive(const Value& v) {
 }
 
 bool visible(const Value& v, int game) {
-    return game > 0 && positive(v["_aGame"]["_idRow"]) == game && positive(v["_idRow"]) &&
-        !v["_bHasContentRatings"].boolean() && !v["_bIsObsolete"].boolean() && !v["_bIsPrivate"].boolean() &&
-        !v["_bIsTrashed"].boolean() && !v["_bIsWithheld"].boolean() && !v["_bIsNsfw"].boolean() &&
-        !v["_aContentRatings"].size() && v["_sInitialVisibility"].string() == "show";
+    return game > 0 && positive(v["_aGame"]["_idRow"]) == game && positive(v["_idRow"]) && !v["_bHasContentRatings"].boolean() &&
+           !v["_bIsObsolete"].boolean() && !v["_bIsPrivate"].boolean() && !v["_bIsTrashed"].boolean() &&
+           !v["_bIsWithheld"].boolean() && !v["_bIsNsfw"].boolean() && !v["_aContentRatings"].size() &&
+           v["_sInitialVisibility"].string() == "show";
 }
 
 Mod summary(const Value& v, bool thumbnail) {
@@ -67,7 +76,10 @@ Mod summary(const Value& v, bool thumbnail) {
     for (auto& image : v["_aPreviewMedia"]["_aImages"].items()) {
         for (auto key : {thumbnail ? "_sFile220" : "_sFile800", "_sFile530", "_sFile"}) {
             auto url = image["_sBaseUrl"].string() + "/" + image[key].string();
-            if (resource(url, images)) { m.images.push_back(url); break; }
+            if (resource(url, images)) {
+                m.images.push_back(url);
+                break;
+            }
         }
         if (m.images.size() >= (thumbnail ? 1u : 8u)) break;
     }
@@ -85,11 +97,15 @@ FileInfo parse_file(const Value& f) {
     if (!a.id || f["_bIsArchived"].boolean() || f["_sDownloadUrl"].string() != dl + std::to_string(a.id))
         a.blocked = "File unavailable";
     else if (!to_lower(a.name).ends_with(".zip") || a.name.size() <= 4 || !safe_archive_path(a.name) ||
-             a.name.find('/') != a.name.npos || a.name.size() > 200) a.blocked = "Requires a ZIP";
-    else if (!a.size || a.size > 512 * 1024 * 1024) a.blocked = "Unknown size or over 512 MiB";
-    else if (f["_sAvState"].string() != "done") a.blocked = "Virus scan pending or unavailable";
+             a.name.find('/') != a.name.npos || a.name.size() > 200)
+        a.blocked = "Requires a ZIP";
+    else if (!a.size || a.size > 512 * 1024 * 1024)
+        a.blocked = "Unknown size or over 512 MiB";
+    else if (f["_sAvState"].string() != "done")
+        a.blocked = "Virus scan pending or unavailable";
     else if (f["_sAvResult"].string() != "clean" || f["_sAnalysisState"].string() != "done" ||
-             f["_sAnalysisResult"].string() != "ok") a.blocked = "Scan did not confirm a clean file";
+             f["_sAnalysisResult"].string() != "ok")
+        a.blocked = "Scan did not confirm a clean file";
     return a;
 }
 } // namespace
@@ -120,7 +136,8 @@ Mod parse_detail(int game, int id, std::string_view body) {
             m.credits += plain(author["_sName"].string(), 100);
             if (auto role = plain(author["_sRole"].string(), 100); !role.empty()) m.credits += " (" + role + ")";
         }
-    for (auto& f : v["_aFiles"].items()) m.files.push_back(parse_file(f));
+    for (auto& f : v["_aFiles"].items())
+        m.files.push_back(parse_file(f));
     return m;
 }
 
@@ -128,12 +145,11 @@ std::vector<Mod> filter(const std::vector<Mod>& mods, Sort sort, std::string_vie
     std::vector<Mod> result;
     auto q = to_lower(trim(search));
     for (auto& m : mods)
-        if ((category.empty() || m.category == category) &&
-            (q.empty() || to_lower(m.name + " " + m.author).find(q) != q.npos)) result.push_back(m);
+        if ((category.empty() || m.category == category) && (q.empty() || to_lower(m.name + " " + m.author).find(q) != q.npos))
+            result.push_back(m);
     if (sort != Sort::Popular)
-        std::stable_sort(result.begin(), result.end(), [sort](auto& a, auto& b) {
-            return sort == Sort::New ? a.added > b.added : a.modified > b.modified;
-        });
+        std::stable_sort(result.begin(), result.end(),
+                         [sort](auto& a, auto& b) { return sort == Sort::New ? a.added > b.added : a.modified > b.modified; });
     return result;
 }
 
@@ -143,7 +159,9 @@ bool newer(const Mod& mod, int installed_file, int added) {
     return false;
 }
 
-void Job::check() const { if (cancel) throw FormatError("Cancelled."); }
+void Job::check() const {
+    if (cancel) throw FormatError("Cancelled.");
+}
 
 void Client::request(Job& job, const std::string& url, size_t limit, bool archive, const Sink& sink) {
     if (Clock::now() < retry_) throw FormatError("GameBanana rate limit. Wait a minute before retrying.");
@@ -153,7 +171,10 @@ void Client::request(Job& job, const std::string& url, size_t limit, bool archiv
         size_t received = 0;
         bool failed = false;
         auto response = fetch_(next, job, [&](ByteSpan b) {
-            if (job.cancel || b.size() > limit - received || !sink(b)) { failed = true; return false; }
+            if (job.cancel || b.size() > limit - received || !sink(b)) {
+                failed = true;
+                return false;
+            }
             received += b.size();
             return true;
         });
@@ -165,8 +186,8 @@ void Client::request(Job& job, const std::string& url, size_t limit, bool archiv
             throw FormatError("GameBanana rate limit. Try again in a minute.");
         }
         if (response.status < 300 || response.status >= 400)
-            throw FormatError(response.status ? "GameBanana HTTP " + std::to_string(response.status) :
-                              "Cannot reach GameBanana. Check your connection and retry.");
+            throw FormatError(response.status ? "GameBanana HTTP " + std::to_string(response.status)
+                                              : "Cannot reach GameBanana. Check your connection and retry.");
         if (!archive || received || !resource(response.location, files)) throw FormatError("Untrusted download redirect.");
         next = response.location;
     }
@@ -177,7 +198,8 @@ std::string Client::read(Job& job, const std::string& url, bool refresh) {
     job.check();
     std::erase_if(cache_, [](auto& entry) { return entry.until <= Clock::now(); });
     if (!refresh)
-        for (auto& entry : cache_) if (entry.url == url) return entry.body;
+        for (auto& entry : cache_)
+            if (entry.url == url) return entry.body;
     std::string body;
     request(job, url, 2 << 20, false, [&](ByteSpan data) {
         body.append(reinterpret_cast<const char*>(data.data()), data.size());
@@ -197,7 +219,8 @@ std::vector<Mod> Client::catalog(Job& job, bool refresh) {
         auto url = api + "Index?_nPerpage=50&_aFilters%5BGeneric_Game%5D=" + std::to_string(game_) +
                    "&_sSort=Generic_MostDownloaded&_nPage=" + std::to_string(page);
         auto parsed = parse_page(game_, page, read(job, url, refresh));
-        for (auto& mod : parsed.mods) if (seen.insert(mod.id).second) result.push_back(std::move(mod));
+        for (auto& mod : parsed.mods)
+            if (seen.insert(mod.id).second) result.push_back(std::move(mod));
         if (!parsed.more) return result;
     }
     throw FormatError("Catalog exceeds 1,000 submissions.");
@@ -213,7 +236,10 @@ Mod Client::detail(Job& job, int id, bool refresh) {
                 m.notes = plain(u["_sName"].string() + " " + u["_sText"].string(), 2000);
                 break;
             }
-        } catch (const std::exception&) { job.check(); m.notes = "Update notes unavailable."; }
+        } catch (const std::exception&) {
+            job.check();
+            m.notes = "Update notes unavailable.";
+        }
     }
     return m;
 }

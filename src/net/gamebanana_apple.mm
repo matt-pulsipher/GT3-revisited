@@ -13,13 +13,17 @@ using namespace gt3r::gb;
 }
 @end
 @implementation GBTransfer
-- (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task
-    willPerformHTTPRedirection:(NSHTTPURLResponse*)response newRequest:(NSURLRequest*)request
-    completionHandler:(void (^)(NSURLRequest*))completion {
+- (void)URLSession:(NSURLSession*)session
+                          task:(NSURLSessionTask*)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse*)response
+                    newRequest:(NSURLRequest*)request
+             completionHandler:(void (^)(NSURLRequest*))completion {
     completion(nil);
 }
-- (void)URLSession:(NSURLSession*)session dataTask:(NSURLSessionDataTask*)task
-    didReceiveResponse:(NSURLResponse*)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
+- (void)URLSession:(NSURLSession*)session
+              dataTask:(NSURLSessionDataTask*)task
+    didReceiveResponse:(NSURLResponse*)response
+     completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {
     NSHTTPURLResponse* http = (NSHTTPURLResponse*)response;
     result.status = int(http.statusCode);
     if (NSString* location = [http valueForHTTPHeaderField:@"Location"]) result.location = location.UTF8String;
@@ -45,7 +49,7 @@ gt3r::gb::Response gt3r::gb::get(const std::string& url, const Job& job, const S
         config.HTTPShouldSetCookies = NO;
         config.timeoutIntervalForRequest = 15;
         config.timeoutIntervalForResource = 300;
-        config.HTTPAdditionalHeaders = @{@"User-Agent": @"Revisited-Mod-Browser/1.0"};
+        config.HTTPAdditionalHeaders = @{@"User-Agent" : @"Revisited-Mod-Browser/1.0"};
         auto* session = [NSURLSession sessionWithConfiguration:config delegate:transfer delegateQueue:nil];
         auto* task = [session dataTaskWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:url.c_str()]]];
         [task resume];

@@ -83,6 +83,7 @@ std::optional<ModArchivePlan> plan_mod_install(const ZipArchive& zip, std::strin
                                                const std::string& mods_dir, std::string* error = nullptr);
 
 struct ModInstallProgress {
+    const std::atomic<bool>* cancel = nullptr;
     std::atomic<u64> done{0}, total{0}; // bytes unpacked / to unpack
 };
 

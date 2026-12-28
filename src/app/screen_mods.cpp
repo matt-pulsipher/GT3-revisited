@@ -7,6 +7,8 @@
 
 #include "app/app.h"
 #include "app/landscape.h"
+#include "app/mod_browser.h"
+#include "base/app_identity.h"
 #include "app/screen_registry.h"
 #include "base/config.h"
 #include "base/file.h"
@@ -170,11 +172,13 @@ class ModsScreen : public Screen {
 public:
     bool landscape_ui() const override { return true; }
     bool clickable(float x, float y) const override {
+        if (browser_.active()) return browser_.clickable(x, y);
         if (confirm_) return yes_.contains(x, y) || no_.contains(x, y);
         if (texture_job_) return stop_.contains(x, y);
         return !job_ && (tools_.active() || controls_.at(x, y) != nullptr || list_.at(x, y) >= 0);
     }
     void cancel_contact() override {
+        browser_.cancel_contact();
         pointer_.clear();
         list_.cancel();
         details_.stop();
@@ -182,6 +186,10 @@ public:
     }
 
     void on_event(App& app, const SDL_Event& e) override {
+        if (browser_.active()) {
+            browser_.event(e);
+            return pointer_.event(e, true);
+        }
         if (e.type == SDL_EVENT_DROP_FILE && e.drop.data && is_zip_name(e.drop.data)) {
             if (!job_ && !confirm_) begin_install(app, e.drop.data);
             return;
@@ -193,6 +201,10 @@ public:
 
     void update(App& app, double dt) override {
         const auto actions = pointer_.take();
+        if (browser_.active()) {
+            if (browser_.update(app.menu(), actions, dt)) rescan(app);
+            return;
+        }
         const bool was_asking = bool(confirm_);
         const bool busy = job_ || texture_job_;
         // Testing and screenshots: GT3R_MOD_ZIP=<archive> installs it as if picked;
@@ -246,6 +258,7 @@ public:
         }
         if (tools_.active()) {
             const int choice = tools_.update(m, actions, dt);
+            if (choice == 3) browse(app);
             if (choice == 0) ask_add_pack(app);
             else if (choice == 1) ask_save_textures(app);
             else if (choice == 2) app.push(make_new_livery_screen());
@@ -262,9 +275,10 @@ public:
             if (const auto* h = controls_.at(a.x, a.y)) {
                 switch (h->id) {
                 case Back: return app.pop();
+                case Browse: return browse(app);
                 case Install: return pick(app);
                 case Open: return open_folder(app);
-                case Tools: return tools_.open("Mod tools", {"Add PCSX2 texture pack", "Save textures", "New livery"});
+                case Tools: return tools_.open("Mod tools", {"Add PCSX2 texture pack", "Save textures", "New livery", "Browse Mods"});
                 case Remove: if (n) ask_remove(app, list_.selected); return;
                 case Toggle: if (n) toggle(app, list_.selected); return;
                 }
@@ -283,6 +297,7 @@ public:
         if (list_.selected != before) details_.jump(0);
         if (m.pressed(PadButton::Cross) && n) toggle(app, list_.selected);
         else if (m.pressed(PadButton::Square) && n) ask_remove(app, list_.selected);
+        else if (m.pressed(PadButton::R2)) browse(app);
         else if (m.pressed(PadButton::Start)) pick(app);
         else if (m.pressed(PadButton::Select) && can_open_folder()) open_folder(app);
         else if (m.pressed(PadButton::Circle) && can_install()) ask_save_textures(app);
@@ -295,12 +310,13 @@ public:
     }
 
     void render(App& app, Ui& ui) override {
+        if (browser_.active()) return browser_.draw(ui);
         app.vfs()->list_textures(); // Include counts for disabled packs when the player opens Mods.
         const auto& mods = app.vfs()->mods();
         const auto safe = ui.safe();
         controls_.clear();
         UiRect back;
-        const float actions = (can_install() ? 178.0f : 0) + (can_open_folder() ? 108.0f : 0);
+        const float actions = 116 + (can_install() ? 178.0f : 0) + (can_open_folder() ? 108.0f : 0);
         float x = safe.right() - actions;
         menu_header(ui, "Mods", mods.empty() ? "" : std::to_string(mods.size()) + " installed", &back, "Back", x);
         controls_.add(back, Back);
@@ -310,6 +326,7 @@ public:
             controls_.add(r, id);
             x += w;
         };
+        button(Browse, "Browse Mods", 116);
         if (can_open_folder()) button(Open, "Open folder", 108);
         if (can_install()) {
             button(Tools, "Tools", 74);
@@ -335,7 +352,7 @@ public:
             render_details(app, ui, mods[size_t(list_.selected)], {left.right(), body.y, body.right() - left.right(), body.h});
         }
         ui.footer(reading_ ? "{Up/Down} Scroll   {Left} Mods   {Cross} On/off   {Square} Remove   {Triangle} Back" :
-                  "{Cross} On/off   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
+                  "{R2} Browse Mods   {Cross} On/off   {Right} Details   {Square} Remove   {Start} Install   {Select} Folder   {Circle} Textures   {R1} Pack   {L1} Livery   {Triangle} Back");
         tools_.draw(ui);
         if (job_ && !confirm_) render_progress(ui);
         if (texture_job_) render_progress(ui);
@@ -345,7 +362,7 @@ public:
     bool takes_dropped_file(const std::string& path) const override { return can_install() && is_zip_name(path); }
 
 private:
-    enum Action { Back = 1, Install, Open, Tools, Toggle, Remove };
+    enum Action { Back = 1, Browse, Install, Open, Tools, Toggle, Remove };
     struct Confirm {
         enum Kind { None, Remove, Replace, SaveTextures, Convert } kind = None;
         std::string title, yes;
@@ -843,6 +860,10 @@ private:
         }
     }
 
+    void browse(App& app) {
+        if (!pick_ && !pack_pick_) browser_.open(kGameBananaGame, app.data_dir(), app.window());
+    }
+    ModBrowser browser_;
     MenuList list_;
     MenuScroll details_, question_;
     PointerInput pointer_;

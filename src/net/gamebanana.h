@@ -35,11 +35,17 @@ struct Job {
     void check() const;
 };
 using Sink = std::function<bool(ByteSpan)>;
-struct Response { int status = 0; std::string location; };
+struct Response {
+    int status = 0;
+    std::string location;
+};
 // Exactly one GET. Redirects are checked in Client before another request.
 using Transport = std::function<Response(const std::string&, const Job&, const Sink&)>;
 Response get(const std::string& url, const Job& job, const Sink& sink);
-struct Picture { int w, h; Bytes rgba; };
+struct Picture {
+    int w, h;
+    Bytes rgba;
+};
 std::shared_ptr<Picture> decode(ByteSpan data);
 
 // One browser, one game. Accessed by one worker at a time.
@@ -50,10 +56,14 @@ public:
     Mod detail(Job& job, int id, bool refresh = false);
     std::shared_ptr<Picture> picture(Job& job, const std::string& url);
     Mod download(Job& job, int id, const FileInfo& file, const Sink& sink);
+
 private:
     void request(Job&, const std::string&, size_t limit, bool archive, const Sink&);
     std::string read(Job&, const std::string&, bool refresh);
-    struct Cached { std::string url, body; std::chrono::steady_clock::time_point until; };
+    struct Cached {
+        std::string url, body;
+        std::chrono::steady_clock::time_point until;
+    };
     int game_;
     Transport fetch_;
     std::vector<Cached> cache_;
