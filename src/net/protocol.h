@@ -55,8 +55,9 @@ enum class Msg : u8 {
     Lobby = 15,   // H->*  back to the lobby after a race
     Retire = 16,  // *     u8 id (left the race; reliable; relayed)
     CarInfo = 17, // C->H  bytes (game::OnlineCar); H->* u8 id, bytes (a CPU car's too)
-    PkgRequest = 18, // *  str sha256, u8 owner: send me that package (docs/dev/ONLINE.md "Mod cars")
-    PkgChunk = 19,   // *  str sha256, u32 total, u32 offset, bytes
+    PkgRequest = 18, // *  str sha256, u8 owner, u32 request number: send me that package (docs/dev/ONLINE.md "Mod cars");
+                     //    with the number, over the bulk channel (net/bulk.h; older games send none)
+    PkgChunk = 19,   // *  str sha256, u32 total, u32 offset, bytes (to older games)
     PkgError = 20,   // *  str sha256, str reason
     Contact = 21,    // *  u8 target, u8 from, u32 tick, f32 point x, z, f32 impulse x, z (reliable; relayed; a CPU
                      //    car's hits go to and come from the host)

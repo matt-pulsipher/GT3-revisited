@@ -27,6 +27,7 @@
 #include <array>
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <map>
@@ -265,7 +266,7 @@ public:
 
     // Mod packages: blobs addressed by their SHA-256 (lower-case hex). Ours are offered;
     // others' are fetched through the host (which keeps a verified copy for the next player).
-    // Transfers only run in the lobby, paced so lobby messages are not held up.
+    // Transfers only run in the lobby, beside its messages (net/bulk.h), which never wait for them.
     u32 package_limit(u8 owner) const; // both legs of an owner -> host -> guest download
     void offer_package(const std::string& hash, Bytes blob);
     void offer_package(const std::string& hash, std::shared_ptr<const Bytes> blob);
@@ -316,6 +317,9 @@ public:
     void set_clock_skew(double ms) { skew_ = ms; }
     void set_block_direct(bool on) { block_direct_ = on; }
     void set_punch_give_up_ms(double ms) { punch_give_up_ms_ = ms; }
+    // Tests: every datagram goes to `hook` instead of the socket; receive() is one that arrived now.
+    void set_send_hook(std::function<void(const Address& to, ByteSpan data)> hook) { send_hook_ = std::move(hook); }
+    void receive(const Address& from, ByteSpan data);
     size_t relay_channels() const { return binds_.size(); } // the relay channels kept bound (tests)
     // Tests on loopback: advertise no LAN addresses (on machines whose own LAN address drops
     // packets to itself, e.g. CI runners, a pair would otherwise link up over it and lose states).
@@ -341,7 +345,7 @@ private:
     void send_server(Writer w) { // a request: the game tag, padded (the server ignores short ones)
         if (tag_) put_game_tag(w, *tag_);
         rv_pad(w);
-        sock_.send_to(server_, w.data);
+        send_to(server_, w.data);
     }
     void server_failed(const std::string& why);
     void bind(u64 key, u64 token, u8 a, u8 b);
@@ -354,7 +358,9 @@ private:
     void send_reliable(Conn& c, const Writer& w);
     void send_unreliable(Conn& c, const Writer& w);
     void broadcast_reliable(const Writer& w, const Conn* except = nullptr);
+    bool send_to(const Address& to, ByteSpan data);
     void flush(Conn& c, double now);
+    bool send_datagram(Conn& c, const Writer& w); // false: the socket did not take it
     void drop(Conn& c, const std::string& reason);
     void push(Event e) { events_.push_back(std::move(e)); }
     void punch(double now);
@@ -370,6 +376,7 @@ private:
     Player* player_mut(u8 id);
 
     UdpSocket sock_;
+    std::function<void(const Address&, ByteSpan)> send_hook_;
     GameVersion version_ = this_game_version();
     std::optional<GameTag> tag_;
     const GameVersion& relay_version() const { return tag_ ? this_game_version() : version_; } // requests' header
@@ -424,17 +431,24 @@ private:
         Download d;
         Bytes data;
         std::shared_ptr<const Bytes> complete;
-        std::vector<int> waiting; // host: players who asked (0 = the host itself)
-        u8 owner = 0;             // host: the guest we asked for this package
-        bool asked = false;       // the request went out
+        std::map<int, u32> waiting; // host: players who asked (0 = the host itself), and their request numbers
+        u8 owner = 0;               // the player we asked for this package
+        u32 request = 0;            // our number for the request: what the bulk channel's pieces name
+        bool asked = false;         // the request went out
     };
     std::map<std::string, std::shared_ptr<const Bytes>> offers_; // packages we can send (ours; host: also cached)
     std::map<std::string, Incoming> downloads_;
-    void serve_package(Conn& to, const std::string& hash);
+    u32 requests_ = 0;
+    Writer package_request(const std::string& hash, Incoming& in);
+    void serve_package(Conn& to, const std::string& hash, u32 request);
     void package_error(Conn& to, const std::string& hash, const std::string& why);
     void package_chunk(Conn& from, Reader& r);
+    void package_data(Conn& from, const std::string& hash, u32 total, u32 offset, ByteSpan data);
     void package_finished(const std::string& hash, bool ok, const std::string& why);
-    void pump_transfers(Conn& c);
+    void pump_transfers(Conn& c); // to games without the bulk channel
+    size_t bulk_turn_ = 0;
+    void pump_bulk(Conn& c, double now, int sharing, double fair_pace);
+    void leave_bulk(Conn& c);
     Bytes my_car_info_;
     void send_car_info(Conn* to, u8 id, const Bytes& info); // host: to one client, or everyone (nullptr)
     std::map<u8, Punch> punches_;         // client: per other client
