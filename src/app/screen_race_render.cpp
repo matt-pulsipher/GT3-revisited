@@ -297,12 +297,10 @@ CarLook RaceScreen::car_look(const sim::VehicleState& s, bool player, size_t slo
     }
     if (player && dirt_dims_) look.reflection = 1.0f - std::clamp(float(car_dirt_), 0.0f, 0.8f);
     if (wheel_view_) {
-        // The camera's car: the player's, or a replay's followed opponent (slot 2 + i).
-        const bool followed_player = !(field_ && replay_focus_ >= 0);
         look.wheels = wheel_view_;
         while (wheel_tracks_.size() <= slot) wheel_tracks_.emplace_back();
         look.wheel_track = &wheel_tracks_[slot];
-        look.focus = followed_player ? slot == 0 : slot == 2 + size_t(replay_focus_);
+        look.focus = slot == own_slot(0); // the camera's car: the player's, or a replay's followed opponent
     }
     return look;
 }
@@ -440,16 +438,17 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     // The main view with the optional passes (passes_frame_): its cars marked for them, their thrown shadows and
     // headlamp pools left to the shadow maps and lights.
     const bool passes = view == ItemsView::Main && passes_frame_.cars;
-    const auto pass_look = [&](CarLook& look) {
+    const auto look_of = [&](const sim::VehicleState& s, bool is_player, size_t slot) {
+        CarLook look = car_look(s, is_player, slot);
+        look.lamp = brake_lamps_.factor(slot); look.brake_now = brake_lamps_.now(slot);
+        look.nearest = nearest(slot);
+        set_car_lod(look, slot, view, seat);
         look.cast_shadow = !(passes && passes_frame_.shadow_maps);
         look.headlamp_pool = !(passes && passes_frame_.full);
+        return look;
     };
     if (player) {
-        CarLook look = car_look(render_state_, true, 0);
-        look.lamp = brake_lamps_.factor(0); look.brake_now = brake_lamps_.now(0);
-        look.nearest = nearest(0);
-        set_car_lod(look, 0, view, seat);
-        pass_look(look);
+        CarLook look = look_of(render_state_, true, 0);
         const size_t body = car_visual_->add_items(items_, render_state_, vehicle_->setup(), eye, look);
         player_items_[1] = items_.size();
         if (passes) mark_car(0, body, items_.size(), car_visual_->body_matrix(render_state_, vehicle_->setup()));
@@ -457,11 +456,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
     }
     if (second && field_ && field_->has_second()) {
         const CarVisual* v2 = car2_visual_ ? car2_visual_.get() : car_visual_.get();
-        CarLook look = car_look(render_state2_, false, 1);
-        look.lamp = brake_lamps_.factor(1); look.brake_now = brake_lamps_.now(1);
-        look.nearest = nearest(1);
-        set_car_lod(look, 1, view, seat);
-        pass_look(look);
+        CarLook look = look_of(render_state2_, false, 1);
         const size_t first = items_.size();
         const size_t body = v2->add_items(items_, render_state2_, field_->second_setup(), eye, look);
         detail_plan_.add_items(1, first, items_.size());
@@ -472,11 +467,7 @@ void RaceScreen::collect_items(const render::Vec3& eye, const sim::Vec3& right, 
             if (opp_visuals_[size_t(i)] && i != hidden_opponent_)
             {
                 sim::VehicleState os = opponent_view_state(i);
-                CarLook look = car_look(os, false, 2 + size_t(i));
-                look.lamp = brake_lamps_.factor(2 + size_t(i)); look.brake_now = brake_lamps_.now(2 + size_t(i));
-                look.nearest = nearest(2 + size_t(i));
-                set_car_lod(look, 2 + size_t(i), view, seat);
-                pass_look(look);
+                CarLook look = look_of(os, false, 2 + size_t(i));
                 size_t first = items_.size();
                 const size_t body = opp_visuals_[size_t(i)]->add_items(items_, os, f->opponent_setup(i), eye, look);
                 detail_plan_.add_items(2 + size_t(i), first, items_.size());
@@ -940,6 +931,12 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
     // The game area (App::aspect): 640 x 360 at 16:9, 480 x 360 at 4:3 (GT3's 4:3 picture),
     // the window's shape with fill.
     const float W = ui.width(), H = ui.height();
+    const auto draw_toast = [&] {
+        if (toast_time_ <= 0) return;
+        float w = std::ceil(Ui::text_width(toast_)) + 16;
+        ui.fill(W / 2 - w / 2, 80, w, 18, Color{0, 0, 0, 170});
+        ui.text(W / 2 - w / 2 + 8, 85, toast_, colors::kText);
+    };
     const UiRect pic = ui.picture43();
     const SDL_FRect menu_dst{pic.x, pic.y, pic.w, pic.h};
     hud_.set_screen({0, 0, W, H});
@@ -980,11 +977,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         menu_frame_ = menu_dst;
         if (panel_ != Panel::None) draw_panel(app, menu_dst);
         else quick_menu_.draw(ui.renderer(), menu_dst);
-        if (toast_time_ > 0) {
-            float w = std::ceil(Ui::text_width(toast_)) + 16;
-            ui.fill(W / 2 - w / 2, 80, w, 18, Color{0, 0, 0, 170});
-            ui.text(W / 2 - w / 2 + 8, 85, toast_, colors::kText);
-        }
+        draw_toast();
         return;
     }
     if (!view_) view_ = std::make_unique<render::View3D>(*app.gpu()), view_->capture_from_env();
@@ -1172,8 +1165,8 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         proj = render::translate({2.0f * photo.sample.dx / float(view_->pixel_width()),
                                   2.0f * photo.sample.dy / float(view_->pixel_height()), 0}) * proj;
     view_->draw(ui.renderer(), rect, camera_.view(), proj, eye, items_, ov);
-    if (photo_add && export_) end_export_render(); // (the tick's own placement and car again)
-    else if (photo_add && ss) end_ss_render();
+    if (photo_add && export_) end_tick_render(export_->pose, export_->state);
+    else if (photo_add && ss) end_tick_render(ss_->pose, ss_->state);
     else if (photo_add) end_photo_render();   // (the paused moment again)
     if (photo_save_ && photo_ && view_->accumulated() >= race::kPhotoSamples) save_photo(app); // (the mean just drawn)
     remove_wet_road(wet_items); // (the wet road's frame items belong to this view only)
@@ -1377,11 +1370,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
         const u8 g = u8(std::lround(255.0f * w.r));
         ui.fill(0, 0, W, H, Color{g, g, g, u8(255 * w.a)});
     }
-    if (toast_time_ > 0) { // (photo mode's too: its file is the 3D picture alone)
-        float w = std::ceil(Ui::text_width(toast_)) + 16;
-        ui.fill(W / 2 - w / 2, 80, w, 18, Color{0, 0, 0, 170});
-        ui.text(W / 2 - w / 2 + 8, 85, toast_, colors::kText);
-    }
+    draw_toast(); // (photo mode's too: its file is the 3D picture alone)
     if (export_) render_export(app, ui);
     else if (export_setup_) render_export_setup(ui);
     else if (photo_) render_photo(ui);

@@ -63,19 +63,9 @@ void RaceScreen::start_preview() {
 
 void RaceScreen::stop_preview(App& app) {
     if (!preview_) return;
-    if (run_preview_) {
-        run_preview_ = preview_ = false;
-        replaying_ = false;
-        bool q = quick_;
-        restart();
-        quick_ = q;
-        camera_.set_mode(drive_camera_);
-        restore_pre_demo_run();
-        silence(app);
-        return;
-    }
     preview_ = false;
-    demo_ = false;
+    if (run_preview_) run_preview_ = false, replaying_ = false;
+    else demo_ = false;
     bool q = quick_;
     restart();
     quick_ = q;
@@ -91,14 +81,6 @@ void RaceScreen::end_demo(App& app) {
     restore_pre_demo_run();
     silence(app);
     quick_ = true;
-}
-
-// "L0B0003" -> "B-3", "LIA0007" -> "IA-7".
-std::string RaceScreen::license_title(const std::string& code) {
-    if (code.size() < 7) return code;
-    std::string cls = code.substr(1, 2);
-    if (cls[0] == '0') cls = cls.substr(1);
-    return cls + "-" + std::to_string(std::atoi(code.substr(3).c_str()));
 }
 
 void RaceScreen::begin_license() {

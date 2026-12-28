@@ -3,6 +3,7 @@
 // panels opened from them (options, settings, records, the session's data logger).
 // (Race screen code map: docs/dev/RACE.md.)
 
+#include "app/gt_mode_titles.h"
 #include "app/screen_race_impl.h"
 #include "race/exact_field.h"
 #include "sim/exact/race.h"
@@ -101,7 +102,7 @@ bool RaceScreen::concept_menus() const {
 // preview box (the disc's demonstration before a run, the run after it).
 void RaceScreen::fill_license_menu(App& app) {
     start_preview();
-    quick_menu_.set_text("qm_license_name", license_title(license_event_));
+    quick_menu_.set_text("qm_license_name", license_test_label(license_event_));
     std::string page = license_event_;
     for (char& c : page) c = char(std::tolower(static_cast<unsigned char>(c)));
     // Concept's briefing pages are lc000000 .. lc000009 in every release, by the test's number (the code's last digit).

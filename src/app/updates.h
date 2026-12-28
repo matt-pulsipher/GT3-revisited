@@ -90,6 +90,7 @@ private:
     void update_due();
     void close_dialog(App& app, bool later);
     void activate(App& app, int item);
+    int hit(float x, float y) const; // the dialog's button there, -1 none
 
     net::VersionCheck check_;
     net::GameVersion latest_, min_online_, dismissed_, shown_;

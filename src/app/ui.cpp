@@ -607,17 +607,10 @@ void PointerInput::event(const SDL_Event& e, bool presses) {
 }
 
 bool pointer_down(const SDL_Event& e, float& x, float& y) {
-    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && e.button.which != SDL_TOUCH_MOUSEID) {
-        x = e.button.x;
-        y = e.button.y;
-        return true;
-    }
-    if (e.type == SDL_EVENT_FINGER_DOWN && e.tfinger.touchID != SDL_MOUSE_TOUCHID) {
-        x = e.tfinger.x;
-        y = e.tfinger.y;
-        return true;
-    }
-    return false;
+    const PointerEvent p = pointer_event(e);
+    if (p.kind != PointerEvent::Kind::Down) return false;
+    x = p.x, y = p.y;
+    return true;
 }
 
 bool ui_to_menu(const Ui& ui, SDL_FPoint p, float& x, float& y) {

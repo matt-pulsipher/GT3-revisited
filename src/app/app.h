@@ -449,6 +449,8 @@ private:
     bool music_access_ = true;
     // The disc's race songs (with mods) to the library, to measure their loudness.
     void measure_disc_music();
+    // After the mods change: their shaders, textures, paints, GT Mode data and music from now on.
+    void reload_mods();
     std::vector<std::unique_ptr<Screen>> screens_;
     std::vector<std::unique_ptr<Screen>> pending_;
     int pops_ = 0;

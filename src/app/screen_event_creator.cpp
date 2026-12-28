@@ -392,15 +392,7 @@ private:
         data_ = std::make_shared<game::GtData>();
         if (!data_->load(menu::flow::vfs_reader(*app.vfs()))) LOG_WARN("Event creator: GT Mode data: %s", data_->error().c_str());
         const auto jis = disc_characters(*app.vfs());
-        for (const data::Car& c : db_.cars()) {
-            const std::string model = db_.model_of(c);
-            if (model.empty() || !app.vfs()->exists("cars/day/" + model)) continue; // as the race screen lists them
-            PickerCar e{c.label, text::game_text_for_ui(c.latin_name.empty() ? c.label : c.latin_name, &jis), model, -1,
-                        db_.mod_car(c.label) != nullptr, text::game_text_for_ui(c.maker, &jis), 0, {}, {}, 0, {}};
-            if (e.mod) e.name += " (mod)";
-            cars_.push_back(e);
-        }
-        std::sort(cars_.begin(), cars_.end(), [](const PickerCar& a, const PickerCar& b) { return a.name < b.name; });
+        add_disc_cars(app, db_, jis, cars_);
         for (const data::Course& c : db_.courses())
             if (c.label.rfind("L_", 0) != 0 && !c.name.empty() && c.name != "-" && !course_file_path(*app.vfs(), c.label).empty())
                 courses_.push_back({c.label, ascii(c.name)});
@@ -1083,11 +1075,10 @@ private:
         std::vector<Row> rows;
 
         static const char* const kPlaces[] = {"1st", "2nd", "3rd", "4th", "5th", "6th"};
-        static const char* const kPlaceNames[] = {"1st", "2nd", "3rd", "4th", "5th", "6th"};
         for (size_t p = 0; p < 6; ++p)
             rows.push_back(field_row(std::string(kPlaces[p]) + " place", "prize" + std::to_string(p), amount(ed_.prizes[p]), " Cr.",
                                      "Up to " + money(max_prize_) + ", what this disc's races pay", [this, &app, p] {
-                                         begin_number(app, std::string(kPlaceNames[p]) + " place prize", "prize" + std::to_string(p),
+                                         begin_number(app, std::string(kPlaces[p]) + " place prize", "prize" + std::to_string(p),
                                                       &ed_.prizes[p], max_prize_);
                                      }));
         if (ed_.championship)
@@ -1566,11 +1557,8 @@ private:
             row.choose();
             return;
         }
-        if (h && row.change) {
-            row.change(h);
-            picker_sound(app, "cursor");
-        } else if (cross && row.change) {
-            row.change(1);
+        if (row.change && (h || cross)) {
+            row.change(h ? h : 1);
             picker_sound(app, "cursor");
         }
     }

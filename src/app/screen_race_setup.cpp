@@ -26,6 +26,15 @@
 
 namespace gt3r::race_screen {
 
+race::GroundHeight RaceScreen::road_height() {
+    return [this](float x, float z, float y) -> std::optional<float> {
+        if (!track_) return std::nullopt;
+        const sim::SurfaceHit h = track_->query().probe(x, z, y);
+        if (!h.hit || h.normal.y < 0.05f) return std::nullopt;
+        return h.height;
+    };
+}
+
 // Loads course, car, track and vehicle for the selected entries. `replay`
 // (optional) is played back instead of driving.
 void RaceScreen::start(App& app, const Replay* replay) {
@@ -137,12 +146,7 @@ void RaceScreen::start(App& app, const Replay* replay) {
         track_.reset();
         track_ = make_track(*app.vfs(), *course, ce.label);
         // The road under a point, for view mode 1's procedural cameras (none off the road or on a wall).
-        camera_.set_ground([this](float x, float z, float y) -> std::optional<float> {
-            if (!track_) return std::nullopt;
-            const sim::SurfaceHit h = track_->query().probe(x, z, y);
-            if (!h.hit || h.normal.y < 0.05f) return std::nullopt;
-            return h.height;
-        });
+        camera_.set_ground(road_height());
         if (ahead && ahead->scene) {
             course_scene_ = std::move(ahead->scene);
             ahead->uploads.run();
@@ -822,8 +826,9 @@ bool RaceScreen::build_vehicle(App& app) {
         // The event's start (standing / rolling), car count and time limit.
         rolling_ = false;
         time_limit_ = 0;
-        if (const data::Event* sev = db_.event(race_event_)) {
-            EventStart es = event_start(*sev);
+        const data::Event* ev = db_.event(race_event_);
+        if (ev) {
+            EventStart es = event_start(*ev);
             music_start_type_ = es.type;
             // Demo races (start type 0 with a speed): every car starts moving, no countdown.
             demo_start_kmh_ = es.type == 0 && es.initial_kmh > 0 ? es.initial_kmh : 0.0f;
@@ -836,13 +841,13 @@ bool RaceScreen::build_vehicle(App& app) {
             // Ours (Expert mode > Opponents): the chosen count rules, cut by the course's
             // grid — except a championship, which keeps the field it started with: its entrants were drawn once at
             // the championship's start and size the race however the setting reads today.
-            const int event_opp = std::max(int(sev->cars_in_race), 1) - 1;
+            const int event_opp = std::max(int(ev->cars_in_race), 1) - 1;
             const int opponents = launch_.request.champ_round > 0
                                       ? int(race_opponents_.size())
                                       : game::career_opponents(event_opp, launch_.request.mode, race_event_,
                                                                launch_.request.expert_opponents);
             if (opponents != event_opp) {
-                const int grid = course_field_size(*app.vfs(), sev->course);
+                const int grid = course_field_size(*app.vfs(), ev->course);
                 cfg.max_opponents = grid > 0 ? std::min(opponents, grid - 1) : opponents;
             }
             // Ours (Expert mode > Opponents): a chosen count makes the grid ours too —
@@ -886,7 +891,6 @@ bool RaceScreen::build_vehicle(App& app) {
         if (online_) configure_online_field(cfg);
         // The race's laps: the event's (none: 3, or its time limit), the 2P battle's Options laps.
         {
-            const data::Event* ev = db_.event(race_event_);
             race_laps_ = race_chosen_laps_ > 0 ? race_chosen_laps_ : ev && ev->laps ? ev->laps : time_limit_ > 0 ? 0 : 3;
             // Ours (Expert mode > Race length): a GT Mode race runs its event's laps
             // multiplied (endurance keeps its own; a time-limited event has no laps to multiply); a replay
@@ -920,8 +924,7 @@ bool RaceScreen::build_vehicle(App& app) {
         o.section = race_section_ && !replaying_;
         o.section_start = race_section_start_, o.section_finish = race_section_finish_;
         // The tire wear multiplier (Expert mode > Tire wear): the same GT Mode scope
-        // as the laps above (`ev`, the laps block's, fetched again here).
-        const data::Event* ev = db_.event(race_event_);
+        // as the laps above.
         o.wear_x = game::career_wear_x(ev ? int(ev->laps) : 0, launch_.request.mode, race_event_,
                                        launch_.request.expert_wear_x);
         if (two_player_) {
@@ -1148,12 +1151,10 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
             const sim::exact::RaceRecord& rec = suspended_->record;
             const size_t player_entry = rec.entries.empty() ? 0 : std::min<size_t>(suspended_->context.player_entry_index, rec.entries.size() - 1);
             keys.push_back(!rec.entries.empty() ? db_.label(rec.entries[player_entry].eq.car) + "#player" : "player");
-            size_t opponent_ordinal = 0;
-            for (size_t i = 0; i < rec.entries.size() && opponent_ordinal < entries.size() - 1; ++i) {
+            for (size_t i = 0; i < rec.entries.size() && keys.size() < entries.size(); ++i) {
                 if (i == player_entry) continue;
                 const sim::exact::StartEntry& se = rec.entries[i];
                 keys.push_back(db_.label(se.eq.car) + "#entry" + std::to_string(i) + "#grid" + std::to_string(se.grid_slot));
-                ++opponent_ordinal;
             }
             while (keys.size() < entries.size()) keys.push_back("opponent" + std::to_string(keys.size()));
             paints = race::assign_paints_deterministic(colors_, entries, keys);

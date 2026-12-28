@@ -264,16 +264,6 @@ private:
         return o;
     }
 
-    void draw_checker(Ui& ui, const SDL_FRect& r) {
-        const float cell = 8;
-        for (float y = 0; y < r.h; y += cell)
-            for (float x = 0; x < r.w; x += cell) {
-                bool odd = (int(x / cell) + int(y / cell)) & 1;
-                ui.fill(r.x + x, r.y + y, std::min(cell, r.w - x), std::min(cell, r.h - y),
-                        odd ? Color{60, 60, 66} : Color{44, 44, 50});
-            }
-    }
-
     void render_view(App& app, Ui& ui) {
         if (imgs_) {
             render_imgs(ui);
