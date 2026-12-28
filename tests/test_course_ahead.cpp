@@ -52,7 +52,8 @@ TEST(course_ahead_for_something_else_is_let_go) {
         const char *path, *label;
         bool sheen;
     } others[] = {{disc_b(), "courses/trialmt", "trialmt", true},  // another disc
-                  {disc_a(), "courses/laguna", "laguna", true},    // another course
+                  {disc_a(), "courses/laguna", "trialmt", true},   // another course file
+                  {disc_a(), "courses/trialmt", "laguna", true},   // another course name
                   {disc_a(), "courses/trialmt", "trialmt", false}}; // other options
     for (const auto& o : others) {
         start_course_ahead(disc_a(), "courses/trialmt", "trialmt", true, made("TMTN"));

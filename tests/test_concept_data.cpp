@@ -358,10 +358,11 @@ TEST(concept_disc_data) {
         }
         CHECK(parsed);
 
-        // The arcade lists (GtData, which also wants GT Mode's menus: those may be missing, the lists not).
+        // The arcade lists (GtData, which also reads GT Mode's menus: every Concept disc has them).
         game::GtData gd;
         const bool gt = gd.load([&](const std::string& p) { return vfs.read(p); });
         std::printf("    GT Mode data: %s\n", gt ? "loads" : gd.error().c_str());
+        CHECK(gt);
         if (gt) {
             // A class lists arcade cars (CLASS_PREVIEW: cars). A class with no car in the database is another
             // release's, left in the file (the Tokyo-Geneva configs keep a GT3 class): reported, not counted.

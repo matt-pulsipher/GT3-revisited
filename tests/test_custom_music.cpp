@@ -258,8 +258,10 @@ TEST(music_file_wav_stream) {
     CHECK(l && l->read(buf.data(), 600) == 600 && buf[0] == 0 && l->position_seconds() < 0.03);
     CHECK(read_music_tags(utf8(p), MusicFileType::Wav).title == "Looped");
     CHECK(!open_music_file(utf8(test::temp_path("missing.wav")), false));
-    write(test::temp_path("bad.mp3"), bytes_of("not an mp3 at all"));
-    CHECK(!open_music_file(utf8(test::temp_path("bad.mp3")), false));
+    const std::filesystem::path bad = test::temp_path("bad.mp3");
+    write(bad, bytes_of("not an mp3 at all"));
+    CHECK(std::filesystem::exists(bad));
+    CHECK(!open_music_file(utf8(bad), false));
 }
 
 // A file's own loop: a WAV's smpl chunk, a FLAC's or Ogg's LOOPSTART with LOOPLENGTH or LOOPEND. The part
@@ -564,6 +566,7 @@ TEST(music_scan_moves_and_missing_folder) {
     CHECK(lib.find(two) && lib.find(two)->rel == "Rock/Album/two.wav");
     // The folder goes (a drive unplugged): no songs, the playlist and its file as they were.
     const std::optional<Bytes> saved = read_host_file(list_file);
+    CHECK(saved.has_value());
     std::filesystem::rename(d, d.parent_path() / "music_scan_moves_away");
     lib.rescan();
     CHECK(settle(lib) && lib.songs().empty() && !lib.folder_found());
@@ -580,6 +583,7 @@ TEST(music_scan_moves_and_missing_folder) {
     later.set_playlist_file(list_file);
     later.set_folder(utf8(d / "nowhere"));
     CHECK(settle(later) && later.songs().empty() && !later.folder_found());
+    CHECK(later.playlist() == lib.playlist());
 }
 
 // A two-channel 997 Hz sine at `amp` of full scale, `seconds` long, at 16 kHz.
@@ -1189,7 +1193,7 @@ TEST(music_file_odd_files) {
     }
     CHECK(!opens({}, MusicFileType::Wav) && !opens({}, MusicFileType::Mp3) && !opens({}, MusicFileType::Flac));
     CHECK(!opens(bytes_of("RIFF"), MusicFileType::Wav) && !opens(Bytes(4096, 0), MusicFileType::Mp3));
-    // The tiny MP3 (Xing header: its length known) and FLAC; a WAV named .mp3 doesn't open as one.
+    // The tiny MP3 (Xing header: its length known) and FLAC; a WAV opened as an MP3 doesn't crash.
     const Bytes mp3(test::kTinyMp3, test::kTinyMp3 + sizeof test::kTinyMp3), flac(test::kTinyFlac, test::kTinyFlac + sizeof test::kTinyFlac);
     std::unique_ptr<MusicStream> m = opens(mp3, MusicFileType::Mp3);
     CHECK(m && m->sample_rate() == 22050 && m->channels() == 1);
@@ -1199,7 +1203,7 @@ TEST(music_file_odd_files) {
     }
     std::unique_ptr<MusicStream> f = opens(flac, MusicFileType::Flac);
     CHECK(f && f->sample_rate() == 8000 && f->channels() == 1 && f->total_frames() == 800 && frames(*f) == 800);
-    CHECK(!opens(wav(10, 1, 8000), MusicFileType::Mp3) || true); // (dr_mp3 may find a frame in anything: no crash)
+    (void)opens(wav(10, 1, 8000), MusicFileType::Mp3); // (dr_mp3 may find a frame in anything)
     CHECK(!opens(mp3, MusicFileType::Flac) && !opens(flac, MusicFileType::Wav));
     // Truncated in the middle: fewer frames, no crash; a big ID3 tag (cover art) first: skipped.
     {
@@ -1827,12 +1831,18 @@ TEST(touch_song_buttons) {
     t.configure(on);
     const TouchControls::Widget next = song_button(TouchAction::NextSong), prev = song_button(TouchAction::PreviousSong);
     CHECK(!next.hidden && prev.x < next.x && next.w > 0);
+    CHECK(!prev.hidden && prev.w > 0);
     CHECK(t.finger_down(1, next.x, next.y, 1));
     t.update(1.0 / 60, 0);
     CHECK(t.action_pressed(TouchAction::NextSong) && !t.action_pressed(TouchAction::PreviousSong));
     t.update(1.0 / 60, 0);
     CHECK(!t.action_pressed(TouchAction::NextSong)); // held: once
     t.finger_up(1);
+    t.update(1.0 / 60, 0);
+    CHECK(t.finger_down(3, prev.x, prev.y, 1));
+    t.update(1.0 / 60, 0);
+    CHECK(t.action_pressed(TouchAction::PreviousSong) && !t.action_pressed(TouchAction::NextSong));
+    t.finger_up(3);
     t.update(1.0 / 60, 0);
     // A finger from the pause button sliding onto it.
     const TouchControls::Widget* pause = nullptr;
