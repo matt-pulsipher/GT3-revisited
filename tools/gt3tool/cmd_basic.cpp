@@ -34,9 +34,7 @@ int cmd_info(Disc& disc, const Args&) {
     return 0;
 }
 
-int cmd_ls(Disc& disc, const Args& a) {
-    std::string dir = a.empty() ? "" : a[0];
-    Volume& vol = disc.volume();
+void list_dir(Volume& vol, const std::string& dir) {
     for (const std::string& name : vol.list_dir(dir)) {
         std::string full = (dir.empty() || dir.back() == '/' ? dir : dir + "/") + name;
         if (const Volume::Entry* e = vol.find(full))
@@ -44,6 +42,11 @@ int cmd_ls(Disc& disc, const Args& a) {
         else
             std::printf("%10s   %s\n", "<dir>", name.c_str());
     }
+}
+
+int cmd_ls(Disc& disc, const Args& a) {
+    if (a.empty()) list_dir(disc.volume(), "");
+    for (const std::string& dir : a) list_dir(disc.volume(), dir);
     return 0;
 }
 
@@ -114,7 +117,7 @@ int cmd_bgm(Disc& disc, const Args&) {
 } // namespace
 
 GT3TOOL_COMMAND(info, "info", "", "identify the disc", 0, cmd_info);
-GT3TOOL_COMMAND(ls, "ls", "[dir]", "list GT3.VOL contents", 0, cmd_ls);
+GT3TOOL_COMMAND(ls, "ls", "[dir...]", "list GT3.VOL directories in order", 0, cmd_ls);
 GT3TOOL_COMMAND(extract, "extract", "<prefix> <outdir>", "extract VOL files under prefix (decompressed)", 2,
                 cmd_extract);
 #ifdef GT3R_PROGRAM_TOOLS

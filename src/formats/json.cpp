@@ -120,7 +120,6 @@ struct Parser {
             v.type_ = Value::Type::Object;
             if (!eat('}')) {
                 do {
-                    ws();
                     std::string k = string();
                     expect(':');
                     v.obj_[k] = value();

@@ -19,8 +19,9 @@
 // whose file has gone is passed over when it comes up, until the scan drops it.
 //
 // Loudness: the player's songs play as loud as the disc's race songs, on average. A thread of
-// the library measures the disc's race songs once (remembered with their names and sizes, so a
-// mod's songs are measured again), waiting while a race runs, and the player's songs one by
+// the library measures the disc's race songs once, when the folder has songs (remembered with
+// their names and sizes, so a mod's songs are measured again; stopped early, the ones done are
+// remembered too), waiting while a race runs, and the player's songs one by
 // one as they are asked for (audio/loudness.h): a song when it starts to play (RaceMusic eases
 // it to its level when that lands, about a second in on a phone) and the next one of its list
 // meanwhile, so it is ready. A whole library is never measured up front (a phone takes about
@@ -37,13 +38,21 @@
 // under the name) are counted and left out. A song is known by its folder's name, its file name
 // (any case) and its size, so it keeps its place and check mark when its folder moves (an album
 // into another folder); two songs that would share that, by their paths in the music folder.
+// Only new and changed files are opened: those whose size, dates or file number (base/file.h
+// HostFileState) aren't the ones they had when their tags were read; the others keep that title and
+// artist. A file changed less than kSettled before the scan is opened by the next one too (another
+// change could leave the same date, on a drive that keeps coarse ones), and so is one that didn't
+// open or couldn't be read in full. The player's Rescan opens every file.
 // When the music folder itself can't be read (a drive unplugged, a share gone), there are no
 // songs, but the custom playlist is left as it is until the folder is back.
 
 #include "audio/loudness.h"
+#include "base/file.h"
 #include "race/race_playlist.h"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -76,6 +85,7 @@ struct CustomSong {
     std::string title, artist; // from its tags; the title is the file's name without them
     bool measured = false;     // its loudness is known (or it has none: silence, unreadable)
     float lufs = 0, peak = 0;  // its loudness (audio/loudness.h); peak 0: none
+    std::optional<HostFileState> file; // its file when the tags were read; none: read them again
 };
 // A song's id in the custom playlist: a 64-bit FNV-1a hash of `key` (its folder's name and file
 // name, "folder/file"; any case) and its size.
@@ -114,8 +124,10 @@ public:
     bool set_folder(std::string folder);
     const std::string& folder() const { return folder_; }
     // Scans the folder again (files added or removed while the game ran). A scan under way stops
-    // and the new one starts after it, without waiting on the game's thread.
+    // and the new one starts after it, without waiting on the game's thread. rescan opens every
+    // file (the player asked for it), look_again only the new and changed ones (see the top).
     void rescan();
+    void look_again();
     // Every frame on the game's thread: takes a finished scan in, keeps the playlist in step
     // and saves it when it changed. True when the songs changed.
     bool poll();
@@ -126,8 +138,8 @@ public:
 
     // The disc's race songs, measured for the level the player's songs play at: `key` names the
     // set (their names and sizes); each opener gives one song's stream, called on the measuring
-    // thread (so it must read through a thread-safe reader, Vfs::Stream). Measured at once
-    // unless remembered with that key.
+    // thread (so it must read through a thread-safe reader, Vfs::Stream). Measured once the
+    // folder has songs, but for what is remembered with that key.
     using StreamOpener = std::function<std::unique_ptr<MusicStream>()>;
     void set_disc_songs(std::string key, std::vector<StreamOpener> songs);
     // The disc's race songs' loudness (their mean, LUFS), once measured.
@@ -140,8 +152,9 @@ public:
     // Called every frame a race runs: the disc's songs are measured between races (phones:
     // decoding beside a race costs frames); a song asked for is measured at once.
     void racing();
-    // The game is away (a phone's app in the background, its screen off): the measuring waits.
-    void set_away(bool away) { away_ = away; }
+    // The game is away (a phone's app in the background, its screen off): the measuring waits,
+    // what was measured remembered (the system may end the app there).
+    void set_away(bool away);
     // Songs measured so far.
     size_t measured() const;
     // Something is being measured or waits to be.
@@ -172,23 +185,34 @@ public:
         size_t broken = 0;     // MP3 / FLAC / WAV / Ogg files that don't open (damaged, or not what they're named)
         bool found = false;    // the folder could be read
         bool capped = false;   // more songs than the limit
+        size_t opened = 0;     // files opened (the others' tags were known)
     };
     static constexpr int kMaxDepth = 32;
+    static constexpr s64 kSettled = 3'000'000'000; // ns (see the top); FAT's dates are 2 s apart
     // The scan itself (also the tests'; see the top): the songs of `folder` that open, sorted by
     // their path in it (any case), at most `limit`, a file reached twice once. `stop` ends it
-    // early (no songs).
+    // early (no songs). `known`: an earlier scan's songs, whose files are opened only if they
+    // changed. `now`: the time (nanoseconds since 1970; none: the system's).
     static std::vector<CustomSong> scan(const std::string& folder, ScanInfo& info, const std::atomic<bool>* stop = nullptr,
-                                        size_t limit = RacePlaylist::kMaxCustomSongs);
+                                        size_t limit = RacePlaylist::kMaxCustomSongs, const std::vector<CustomSong>& known = {},
+                                        std::optional<s64> now = std::nullopt);
+    // The files the last scan opened.
+    size_t opened() const { return info_.opened; }
+    void set_clock(std::function<s64()> now) { clock_ = std::move(now); } // (tests: `now` of the scans)
 
     // The song list file's text (see the top), and the songs read back from it: those of
-    // `folder` (empty for another), the disc's level when remembered with `disc_key`.
+    // `folder` (empty for another), the disc's level when remembered with `disc_key`, or before
+    // it is known the disc's songs measured so far.
+    using DiscMeasured = std::vector<std::optional<float>>; // LUFS per disc song; NaN: it has none
     static std::string song_list_text(const std::string& folder, const std::vector<CustomSong>& songs,
-                                      const std::string& disc_key, std::optional<float> disc_lufs);
+                                      const std::string& disc_key, std::optional<float> disc_lufs,
+                                      const DiscMeasured& disc_measured = {});
     struct SongList {
         std::string folder;
         std::vector<CustomSong> songs;
         std::string disc_key;
         std::optional<float> disc_lufs;
+        DiscMeasured disc_measured;
     };
     static std::optional<SongList> parse_song_list(std::string_view text);
 
@@ -200,10 +224,12 @@ private:
     bool take(std::vector<CustomSong> songs, const ScanInfo& info, bool remembered);
     void read_song_list(); // once, into remembered_
     void save_song_list();
+    void save_measured();    // what landed and isn't saved yet
+    bool work_waiting() const { return !wanted_.empty() || (level_needed_ && !disc_work_.empty()); } // (measured_mutex_ held)
     void ensure_measuring(); // the thread running while there is work
     void stop_measuring();
     void measure_loop();
-    bool take_measured(); // the measuring thread's results; true when any landed
+    void take_measured(); // the measuring thread's results
 
     std::string folder_, playlist_file_, song_list_file_;
     std::vector<CustomSong> songs_;
@@ -216,6 +242,8 @@ private:
     std::atomic<bool> stop_{false};
     bool scanning_ = false;
     bool again_ = false; // a scan asked for while one ran: started when that one ends
+    bool open_all_ = false; // the scan opens every file (rescan), until one has landed
+    std::function<s64()> clock_;
     std::mutex mutex_;
     std::optional<std::vector<CustomSong>> result_; // a finished scan, for poll()
     ScanInfo result_info_;
@@ -224,12 +252,12 @@ private:
     bool list_tried_ = false;           // its songs were offered (the first set_folder)
     bool from_list_ = false;            // songs taken from it, for poll() to report
     bool list_dirty_ = false;    // measured since the list was saved
+    bool disc_dirty_ = false;    // some of the disc's songs too, its level not known yet
     bool persistent_writes_ = true;
 
-    // Loudness: the disc's songs, then the folder's songs not measured yet, on a thread.
     std::string disc_key_;
     std::vector<StreamOpener> disc_songs_;
-    std::vector<std::optional<float>> disc_measured_; // per disc song, as they land
+    DiscMeasured disc_measured_; // per disc song, as they land
     std::optional<float> disc_lufs_;
     struct Measured {
         bool disc = false;
@@ -240,11 +268,13 @@ private:
     };
     std::thread measure_thread_;
     std::atomic<bool> measure_stop_{false};
+    std::condition_variable measure_wake_; // measure_stop_ was set: ends the thread's wait
     std::atomic<u64> racing_until_{0}; // SDL ticks (ms)
     std::atomic<bool> away_{false};
     mutable std::mutex measured_mutex_;   // the work below and the results
     bool worker_running_ = false;         // measure_thread_ is taking work
     std::vector<size_t> disc_work_;       // disc songs to measure (indices of disc_songs_)
+    bool level_needed_ = false;           // the folder has songs, played at the disc's level
     std::deque<std::pair<u64, std::string>> wanted_; // songs asked for, the latest first
     u64 measuring_id_ = 0;                // the song being measured now
     std::vector<Measured> measured_;      // landed, for poll()

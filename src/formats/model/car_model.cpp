@@ -240,7 +240,6 @@ scene::Model car_lod(const CarFile& f, const gtm1::Gtm1& g, const CarModelOption
             if (mesh.name == "node0") mesh.name = "body";
             mesh.lod = lod;
         }
-        brake_body->compute_bounds();
     }
     std::array<std::vector<scene::Mesh>, 2> brake_parts;
     if (brakes || (opt.floor_shadow && !opt.effects)) {

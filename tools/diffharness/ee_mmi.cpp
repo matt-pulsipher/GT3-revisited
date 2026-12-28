@@ -310,8 +310,7 @@ void Ee::exec_mmi(u32 op) {
                 u64& H_ = k ? hi.hi : hi.lo;
                 s64 p = s64(s32(S.w(2 * k))) * s64(s32(T.w(2 * k)));
                 s64 acc = sub == 0x0C ? 0 : s64((H_ << 32) | (L_ & 0xFFFFFFFFu));
-                u64 t = u64(sub == 0x04 ? acc - p : acc + p);
-                if (sub == 0x0C) t = u64(p);
+                const u64 t = u64(sub == 0x04 ? acc - p : acc + p);
                 L_ = sx(u32(t));
                 H_ = sx(u32(t >> 32));
                 if (rd) (k ? gpr[rd].hi : gpr[rd].lo) = t;

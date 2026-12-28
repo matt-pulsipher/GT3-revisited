@@ -169,8 +169,7 @@ void MusicListPage::move(int d, std::vector<std::string>& sounds) {
             return;
         }
         std::swap(songs_[size_t(f)], songs_[size_t(t)]);
-        std::swap(columns_[size_t(f)], columns_[size_t(t)]);
-        columns_[size_t(f)] = columns_[size_t(t)];
+        columns_[size_t(t)] = columns_[size_t(f)];
         focus_ = t;
         sounds.push_back("cursor");
         scroll_to_focus(d);

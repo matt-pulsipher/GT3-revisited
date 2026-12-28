@@ -224,7 +224,7 @@ private:
         std::optional<Bytes> data = app.vfs()->read(path);
         if (!data) return;
         const std::string root = app.data_dir() + texture_pack::dump_folder(app.disc() ? app.disc()->info().serial : "");
-        texture_pack::Dump dump(root);
+        texture_pack::Dump dump(root, 0); // (one file: written when add_file returns)
         bool ok = true;
         dump.add_file(path, *data, &ok);
         preview_.summary = ok ? "Saved " + std::to_string(dump.textures()) + " texture(s) to " + root + "/" + path

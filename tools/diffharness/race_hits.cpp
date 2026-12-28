@@ -67,7 +67,6 @@ Lane find_lane(const track::Track& trk) {
         best.r = {-best.t.z, best.t.x};
         best.y = p.y;
         best.distance = s;
-        best.bend = bend;
         best.ok = true;
     }
     return best;
@@ -127,10 +126,8 @@ Lane find_wall_lane(const track::Track& trk, double offset) {
             best.r = {-best.t.z, best.t.x};
             best.side = nn.dot(best.r) < 0 ? 1.0 : -1.0; // the wall is on the right when the normal into the track points left
             best.m = mid + nn * offset;
-            best.wall_d = offset;
             best.y = y;
             best.distance = tp.distance;
-            best.bend = dev;
             best.ok = true;
         }
     }
@@ -175,44 +172,12 @@ void start_poses(const Lane& ln, const Extents& ext, const Scenario& sc, Pose& t
     stk.cog = ln.m + rel - stk.fwd * (stk.v * T);
 }
 
-
-
-
-
-void fill(CarRow& r, const Lane& ln, double x, double z, V2 f, V2 v, double yaw_y) {
-    r.x = x;
-    r.z = z;
-    r.vt = v.dot(ln.t);
-    r.vr = v.dot(ln.r);
-    r.speed = v.len() * 3.6;
-    r.hdg = std::atan2(f.dot(ln.r), f.dot(ln.t));
-    // yaw about +Y turns the forward vector by (f.z, -f.x) per rad: + about +Y = to the left in this frame when right = (-t.z, t.x)
-    V2 df{f.z, -f.x};
-    r.yaw = df.dot(ln.r) > 0 ? yaw_y : -yaw_y;
-}
-
-// The outline's distance from the wall line of a wall lane (CoG (x, z), forward f).
-double wall_gap(const Lane& ln, const Extents& ext, double x, double z, V2 f) {
-    if (ln.wall_d <= 0) return 1e9;
-    const double fl = f.len();
-    if (fl > 0) f = f * (1.0 / fl);
-    V2 right{-f.z, f.x}, to_wall = ln.r * ln.side;
-    double g = 1e9;
-    for (const V2& p : octagon(ext)) {
-        V2 w = V2{x, z} + right * p.x + f * p.z;
-        g = std::min(g, ln.wall_d - (w - ln.m).dot(to_wall));
-    }
-    return g;
-}
-
 // ---- original ---------------------------------------------------------------------------------------------------------------
 u8 g_frame[2][16];
-u32 g_car[2], g_body[2];
+u32 g_car[2];
 const Scenario* g_scenario = nullptr;
 int g_tick = 0;
-int g_responses = 0, g_wall[2] = {0, 0};
-// Called at the collision step's entry and exit (probes) and after each tick (false ends the run early).
-std::function<void(Ee&, bool)> g_step_probe;
+// Called after each tick (false ends the run early).
 std::function<bool(Ee&, int)> g_after_tick;
 std::function<void(Ee&)> g_install; // more probes, after the race is set up
 bool g_race_display = false;
@@ -252,16 +217,7 @@ Run run_original(Ee& ee, const data::CarDatabase& db, const Bytes& gtar, const d
                e.write_bytes(u32(e.a(1)), ByteSpan(f, 16));
            },
            "pad read (a frame per car)");
-    ee.probe(kPairResponse, [](Ee&) { ++g_responses; });
-    for (int i = 0; i < 2; ++i) g_body[i] = body_addr(race.cond, i);
-    auto wall_probe = [](Ee& e) { ++g_wall[u32(e.a(0)) == g_body[1] ? 1 : 0]; };
-    ee.probe(pa(0x001FDEC0), wall_probe); // point-wall impulse
-    ee.probe(pa(0x001FE3A0), wall_probe); // wall-corner impulse
     if (g_install) g_install(ee);
-    if (g_step_probe) {
-        ee.probe(pa(0x001FA8F8), [](Ee& e) { g_step_probe(e, true); });  // all-bodies step: entry
-        ee.probe(pa(0x001FAC88), [](Ee& e) { g_step_probe(e, false); }); // its epilogue
-    }
     const u32 C0 = car_addr(race.cond, 0);
     Extents ext{ee.rf(C0 + 0x10), ee.rf(C0 + 0x14), 0.5 * ee.rf(C0 + 0x18)};
     ext_out = ext;
@@ -314,31 +270,12 @@ Run run_original(Ee& ee, const data::CarDatabase& db, const Bytes& gtar, const d
                 std::memcpy(g_frame[i] + 0xE, &h, 2);
             }
         };
-        run.init = fmt("orig: extents front %.3f rear %.3f width %.3f, mass %.0f", ext.front, ext.rear, 2 * ext.half_w,
-                       1.0 / ee.rf(body_addr(race.cond, 0)));
         for (int k = 0; k < (sc.ticks ? sc.ticks : ticks); ++k) {
             g_tick = k;
             if (k == sc.from) set_frames();
             if (sc.prep)
                 for (int i = 0; i < 2; ++i) sc.prep(ee, car_addr(race.cond, i), i, k);
-            g_responses = 0;
-            g_wall[0] = g_wall[1] = 0;
             ee.call(kCondStep, {Arg::ptr(race.cond), Arg::integer(0)}, 800'000'000);
-            Row r;
-            for (int i = 0; i < 2; ++i) {
-                const u32 C = car_addr(race.cond, i), F = C + kF, B = body_addr(race.cond, i);
-                double x = ee.rf(F + 0), z = -double(ee.rf(F + 4)), c = ee.rf(F + f_off(0x470));
-                fill(r.c[i], ln, x, z, {-std::sin(c), -std::cos(c)}, {ee.rf(F + f_off(0x44C)), -double(ee.rf(F + f_off(0x450)))}, ee.rf(F + f_off(0x47C)));
-                r.c[i].dt = ee.rf(C + 0xEC0);
-                for (u32 w = 0; w < 4; ++w) r.c[i].fz += ee.rf(C + 0xFE4 + 0xA4 * w + 0x08);
-                r.c[i].pitch = ee.rf(F + f_off(0x468));
-                r.c[i].roll = ee.rf(F + f_off(0x46C));
-                r.c[i].wgap = wall_gap(ln, ext, x, z, {-std::sin(c), -std::cos(c)});
-                r.c[i].wall_hits = g_wall[i];
-                for (u32 p = 0; p < 8; ++p) r.flagged += (ee.r32(B + 0x28 + 0x44 * p) >> 1) & 1;
-            }
-            r.contacts = g_responses;
-            run.rows.push_back(r);
             if (g_after_tick && !g_after_tick(ee, k)) break;
         }
     } catch (const EeTrap& t) {

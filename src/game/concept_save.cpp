@@ -61,8 +61,7 @@ std::optional<size_t> present_flag(const GtData& d, const std::string& name) {
 }
 
 // What makes a garage car another one than the entry's new car (the serial is the garage's own count).
-bool same_car(const GarageCar& a, const GarageCar& b) {
-    const GarageCar &p = a, &q = b;
+bool same_car(const GarageCar& p, const GarageCar& q) {
     return p.car == q.car && p.color == q.color && p.parts == q.parts && p.owned == q.owned && p.ref_final == q.ref_final &&
            p.wheel == q.wheel && std::memcmp(&p.settings, &q.settings, sizeof p.settings) == 0 &&
            p.cond.odometer_m == q.cond.odometer_m && p.cond.engine_wear_m == q.cond.engine_wear_m &&

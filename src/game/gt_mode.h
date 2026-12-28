@@ -683,6 +683,8 @@ std::string prize_remain_text(std::string_view prefix, s64 v);
 // default texts (game text), in the program's order: what the game shows for a slot whose value the language's file
 // leaves empty or lacks. Empty when the program has no such group.
 std::vector<std::pair<std::string, std::string>> find_realtime_group(const CoreImage& img, std::string_view group);
+// The program's table of built-in record names (GtData::builtin_names). Empty when the program has none.
+std::vector<std::string> find_builtin_names(const CoreImage& img);
 // A time in the menus' format (race::menu_time_text): "1'02.400", "1:02'03.400" from an hour on,
 // the font's dashes for the "no time" value 359,999,999 ms.
 std::string format_time_ms(u32 ms);

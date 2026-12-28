@@ -36,6 +36,7 @@ public:
     size_t count() const { return sprites_.size(); }
     // CLUT animations of the billboards' texture set.
     ClutAnimations& clut_animations() { return cluts_; }
+    const ClutAnimations& clut_animations() const { return cluts_; }
     // Turns every sprite to the camera (its right axis, flattened) and appends the item: the lists
     // of `nodes` in that order, as GT3 draws them after the view's scenery nodes
     // (CourseScene::visible_nodes; null = every list), with `fade` < 1 dithered (nodes fading in

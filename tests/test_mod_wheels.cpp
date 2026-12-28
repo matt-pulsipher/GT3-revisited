@@ -470,8 +470,8 @@ TEST(mod_wheel_disc_shop) {
     // The layouts: tiles with the mod's picture, the new maker's page and logo, the garage's tiles.
     menu::flow::MenuSet set(w.read, "gt_mode", text::language_code(w.vfs->language()));
     auto image_size = [](const menu::MenuScene& sc, const menu::Element* e) {
-        return e && e->image && e->image->image < sc.images().size()
-                   ? std::make_pair(sc.images()[e->image->image].width, sc.images()[e->image->image].height)
+        return e && e->image && e->image->image < sc.image_count()
+                   ? std::make_pair(sc.image(e->image->image).width, sc.image(e->image->image).height)
                    : std::make_pair(0u, 0u);
     };
     const menu::flow::MenuSet::PageRef b = set.page("at/ws/ws_bbs");

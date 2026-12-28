@@ -13,9 +13,6 @@ const F kHandbrakeClutch = F::raw(0x3F4CCCCD); // $gp 0x350408 (0.8)
 // An analog axis: x + c (1 - x) once it moves.
 F analog(const PadConstants& k, F x) { return x + k.analog_jump * (kOne - x); }
 
-// (the later builds' gearbox kinds, D +0x12: 1 and 2 are without steps)
-bool stepless(const Driveline& d) { return u8(d.kind - 1) < 2; }
-
 } // namespace
 
 F pedal_curve(const PedalCurve& k, F x) {
@@ -266,16 +263,19 @@ void pad_controls(Car& c, const PadConstants& k, const PadFrame& f, u8 course_ki
     if (state == 0 && f.kind == 4) x = pedal_curve(k.wheel_throttle, x);
     c.throttle_pedal = x;
 
-    // Brake.
-    if (!(f.flags & 4)) {
-        if (s16(f.brake) != 0) {
-            c.brake_pedal = c.brake_pedal + k.brake_up;
-            if (kOne < c.brake_pedal) c.brake_pedal = kOne;
+    // A digital axis: its pedal up by `up` while pressed (to at most 1), else down by `down` (to at least 0).
+    auto ramp = [](F& pedal, bool pressed, F up, F down) {
+        if (pressed) {
+            pedal = pedal + up;
+            if (kOne < pedal) pedal = kOne;
         } else {
-            c.brake_pedal = c.brake_pedal - k.brake_down;
-            if (c.brake_pedal < kZero) c.brake_pedal = kZero;
+            pedal = pedal - down;
+            if (pedal < kZero) pedal = kZero;
         }
-    } else {
+    };
+    // Brake.
+    if (!(f.flags & 4)) ramp(c.brake_pedal, s16(f.brake) != 0, k.brake_up, k.brake_down);
+    else {
         F b = ee::int_to_f(s16(f.brake)) * kStick;
         if (!(b == kZero)) b = analog(k, b);
         if (f.kind == 4) b = pedal_curve(k.wheel_brake, b);
@@ -284,15 +284,8 @@ void pad_controls(Car& c, const PadConstants& k, const PadFrame& f, u8 course_ki
     c.shift_req = c.hold != 0 ? 0 : f.shift;
 
     // Third axis.
-    if (!(f.flags & 0x10)) {
-        if (s16(f.third) != 0) {
-            c.handbrake = c.handbrake + k.third_up;
-            if (kOne < c.handbrake) c.handbrake = kOne;
-        } else {
-            c.handbrake = c.handbrake - k.third_down;
-            if (c.handbrake < kZero) c.handbrake = kZero;
-        }
-    } else {
+    if (!(f.flags & 0x10)) ramp(c.handbrake, s16(f.third) != 0, k.third_up, k.third_down);
+    else {
         const F h = ee::int_to_f(s16(f.third)) * kStick;
         c.handbrake = h == kZero ? h : analog(k, h);
     }
