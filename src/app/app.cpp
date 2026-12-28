@@ -1990,7 +1990,7 @@ void App::set_music_folder(const std::string& path) {
 void App::follow_music_folder(bool rescan) {
     const std::string folder = music_folder();
     music_access_ = platform::music_access(folder, data_dir_);
-    if (!music_.set_folder(music_access_ ? folder : std::string()) && rescan) music_.rescan();
+    if (!music_.set_folder(music_access_ ? folder : std::string()) && rescan) music_.look_again();
 }
 
 std::string App::save_folder() const { return game::save_folder(); }

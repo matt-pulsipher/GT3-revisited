@@ -7,6 +7,16 @@
 
 #include <algorithm>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <filesystem>
+#else
+#include <sys/stat.h>
+#endif
+
 namespace gt3r {
 
 namespace {
@@ -115,6 +125,45 @@ bool host_is_directory(const std::string& path) {
 #endif
     SDL_PathInfo info;
     return SDL_GetPathInfo(path.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+}
+
+std::optional<HostFileState> host_file_state(const std::string& path) {
+    if (in_tree(path)) return std::nullopt;
+    HostFileState s;
+#ifdef _WIN32
+    // (opened for its attributes only: nothing is read, and a file others write can be asked about)
+    const std::filesystem::path p(std::u8string(path.begin(), path.end()));
+    const HANDLE h = CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return std::nullopt;
+    BY_HANDLE_FILE_INFORMATION info;
+    FILE_BASIC_INFO basic;
+    const bool ok = GetFileInformationByHandle(h, &info) && GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof(basic)) &&
+                    !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    CloseHandle(h);
+    if (!ok) return std::nullopt;
+    const auto time = [](const LARGE_INTEGER& t) { // 100 ns since 1601
+        return t.QuadPart <= 0 ? s64(0) : s64((u64(t.QuadPart) - 116444736000000000ull) * 100);
+    };
+    s.size = u64(info.nFileSizeHigh) << 32 | info.nFileSizeLow;
+    s.modified = time(basic.LastWriteTime);
+    s.changed = time(basic.ChangeTime);
+    s.number = u64(info.nFileIndexHigh) << 32 | info.nFileIndexLow;
+#else
+    struct stat st;
+    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return std::nullopt;
+    const auto time = [](const timespec& t) { return s64(u64(t.tv_sec) * 1'000'000'000u + u64(t.tv_nsec)); };
+    s.size = u64(st.st_size);
+#ifdef __APPLE__
+    s.modified = time(st.st_mtimespec);
+    s.changed = time(st.st_ctimespec);
+#else
+    s.modified = time(st.st_mtim);
+    s.changed = time(st.st_ctim);
+#endif
+    s.number = u64(st.st_ino);
+#endif
+    return s;
 }
 
 std::optional<s64> host_file_mtime(const std::string& path) {

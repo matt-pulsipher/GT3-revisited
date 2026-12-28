@@ -38,10 +38,16 @@
 // under the name) are counted and left out. A song is known by its folder's name, its file name
 // (any case) and its size, so it keeps its place and check mark when its folder moves (an album
 // into another folder); two songs that would share that, by their paths in the music folder.
+// Only new and changed files are opened: those whose size, dates or file number (base/file.h
+// HostFileState) aren't the ones they had when their tags were read; the others keep that title and
+// artist. A file changed less than kSettled before the scan is opened by the next one too (another
+// change could leave the same date, on a drive that keeps coarse ones), and so is one that didn't
+// open or couldn't be read in full. The player's Rescan opens every file.
 // When the music folder itself can't be read (a drive unplugged, a share gone), there are no
 // songs, but the custom playlist is left as it is until the folder is back.
 
 #include "audio/loudness.h"
+#include "base/file.h"
 #include "race/race_playlist.h"
 
 #include <atomic>
@@ -77,6 +83,7 @@ struct CustomSong {
     std::string title, artist; // from its tags; the title is the file's name without them
     bool measured = false;     // its loudness is known (or it has none: silence, unreadable)
     float lufs = 0, peak = 0;  // its loudness (audio/loudness.h); peak 0: none
+    std::optional<HostFileState> file; // its file when the tags were read; none: read them again
 };
 // A song's id in the custom playlist: a 64-bit FNV-1a hash of `key` (its folder's name and file
 // name, "folder/file"; any case) and its size.
@@ -115,8 +122,10 @@ public:
     bool set_folder(std::string folder);
     const std::string& folder() const { return folder_; }
     // Scans the folder again (files added or removed while the game ran). A scan under way stops
-    // and the new one starts after it, without waiting on the game's thread.
+    // and the new one starts after it, without waiting on the game's thread. rescan opens every
+    // file (the player asked for it), look_again only the new and changed ones (see the top).
     void rescan();
+    void look_again();
     // Every frame on the game's thread: takes a finished scan in, keeps the playlist in step
     // and saves it when it changed. True when the songs changed.
     bool poll();
@@ -174,13 +183,20 @@ public:
         size_t broken = 0;     // MP3 / FLAC / WAV / Ogg files that don't open (damaged, or not what they're named)
         bool found = false;    // the folder could be read
         bool capped = false;   // more songs than the limit
+        size_t opened = 0;     // files opened (the others' tags were known)
     };
     static constexpr int kMaxDepth = 32;
+    static constexpr s64 kSettled = 3'000'000'000; // ns (see the top); FAT's dates are 2 s apart
     // The scan itself (also the tests'; see the top): the songs of `folder` that open, sorted by
     // their path in it (any case), at most `limit`, a file reached twice once. `stop` ends it
-    // early (no songs).
+    // early (no songs). `known`: an earlier scan's songs, whose files are opened only if they
+    // changed. `now`: the time (nanoseconds since 1970; none: the system's).
     static std::vector<CustomSong> scan(const std::string& folder, ScanInfo& info, const std::atomic<bool>* stop = nullptr,
-                                        size_t limit = RacePlaylist::kMaxCustomSongs);
+                                        size_t limit = RacePlaylist::kMaxCustomSongs, const std::vector<CustomSong>& known = {},
+                                        std::optional<s64> now = std::nullopt);
+    // The files the last scan opened.
+    size_t opened() const { return info_.opened; }
+    void set_clock(std::function<s64()> now) { clock_ = std::move(now); } // (tests: `now` of the scans)
 
     // The song list file's text (see the top), and the songs read back from it: those of
     // `folder` (empty for another), the disc's level when remembered with `disc_key`, or before
@@ -224,6 +240,8 @@ private:
     std::atomic<bool> stop_{false};
     bool scanning_ = false;
     bool again_ = false; // a scan asked for while one ran: started when that one ends
+    bool open_all_ = false; // the scan opens every file (rescan), until one has landed
+    std::function<s64()> clock_;
     std::mutex mutex_;
     std::optional<std::vector<CustomSong>> result_; // a finished scan, for poll()
     ScanInfo result_info_;

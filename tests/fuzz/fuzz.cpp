@@ -276,7 +276,7 @@ std::vector<Target> targets() {
                  std::abort();
              for (size_t i = 0; i < list->songs.size(); ++i)
                  if (again->songs[i].path != list->songs[i].path || again->songs[i].title != list->songs[i].title ||
-                     again->songs[i].id != list->songs[i].id)
+                     again->songs[i].id != list->songs[i].id || again->songs[i].file != list->songs[i].file)
                      std::abort();
          },
          [] {
@@ -284,6 +284,7 @@ std::vector<Target> targets() {
              s.id = 0x1234, s.path = "/m/a\tb.wav", s.rel = "a\tb.wav", s.title = "A\tB", s.artist = "C\nD";
              race::CustomSong m = s;
              m.id = 0x5678, m.measured = true, m.lufs = -12.5f, m.peak = 0.9f;
+             m.file = HostFileState{5'000'000, 1'700'000'000'123'456'789, 1'700'000'001'000'000'000, 42};
              const std::string t = race::MusicLibrary::song_list_text("/m/", {s, m}, "key", -14.0f);
              const std::string part = race::MusicLibrary::song_list_text("/m/", {s, m}, "key", {}, {-14.25f, {}, -7.7123456f});
              return std::vector<Bytes>{Bytes(t.begin(), t.end()), Bytes(part.begin(), part.end())};
