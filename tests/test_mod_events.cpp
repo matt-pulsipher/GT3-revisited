@@ -1275,3 +1275,43 @@ TEST(mod_event_driver_line_clearance) {
     CHECK(rules::line_offset(d, 1, kerb) == full / 2);
     CHECK(rules::line_offset(d, 1, [](float) { return Surface::Outside; }) == 0);
 }
+
+TEST(mod_event_wear_and_fuel_scales) {
+    std::string why;
+    std::vector<std::string> warnings;
+    const auto event = data::parse_mod_event(R"(
+[event]
+title = Scales
+[race1]
+course = trialmt
+tire_wear_scale = 2X
+fuel_usage_scale = 4x
+[race2]
+course = trialmt
+tire_wear = off
+tire_wear_scale = 1x
+fuel_usage_scale = 3x
+[race3]
+course = trialmt
+tire_wear_scale = default
+)", "scales", &why, &warnings);
+    CHECK(event && event->races.size() == 3);
+    if (!event || event->races.size() != 3) return;
+    const auto& r = event->races;
+    CHECK(r[0].tire_wear_scale == 2 && r[0].fuel_usage_scale == 4);
+    // (a scale turns wear on; a value not a choice warns and stays the race's own)
+    CHECK(r[1].tire_wear_scale == 1 && r[1].wear == -1 && r[1].fuel_usage_scale == 0);
+    CHECK(r[2].tire_wear_scale == 0 && r[2].fuel_usage_scale == 0);
+    CHECK(warnings.size() == 2);
+    const std::string text = data::format_mod_event(*event);
+    CHECK(text.find("tire_wear_scale = 2x") != std::string::npos && text.find("fuel_usage_scale = 4x") != std::string::npos);
+    CHECK(text.find("default") == std::string::npos); // (the race's own is left out)
+    const auto copy = data::parse_mod_event(text, "copy", &why);
+    CHECK(copy && copy->races.size() == 3 && copy->races[0].tire_wear_scale == 2 && copy->races[1].tire_wear_scale == 1 &&
+          copy->races[0].fuel_usage_scale == 4 && copy->races[2].tire_wear_scale == 0);
+    CHECK(data::mod_event_scale(" 4X ") == 4 && !data::mod_event_scale("8x") && !data::mod_event_scale(""));
+    // Required stops need wear: a scale gives it.
+    const auto stops = data::parse_mod_event(
+        "[event]\ntitle=Stops\n[race1]\ncourse=trialmt\nlaps=4\ntire_wear_scale=4x\n[race1.rules]\nmandatory_stops=1\n", "stops", &why);
+    CHECK(stops && stops->races.front().tire_wear_scale == 4);
+}

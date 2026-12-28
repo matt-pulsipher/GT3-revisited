@@ -334,9 +334,14 @@ public:
         }
         // The setup.
         ex::RaceSetup rs;
+        // The tire wear multiplier: the player's own (Expert mode), else the mod event race's tire_wear_scale.
+        int wear_x = opts_.wear_x;
         if (opts_.kind == ex::Conductor::SinglePlayer && cfg_.remote.empty() && humans_ == 1) {
             if (const auto* event = db.mod_event(cfg_.event))
-                if (const auto* race = event->race_of(cfg_.event)) rs.behavior = race->rules;
+                if (const auto* race = event->race_of(cfg_.event)) {
+                    rs.behavior = race->rules;
+                    if (wear_x <= 0) wear_x = race->tire_wear_scale;
+                }
         }
         rs.data = data_.get();
         rs.db = &db;
@@ -347,10 +352,10 @@ public:
         static const std::vector<u8> kNoEvent(0x200, 0);
         rs.event = ev && ev->bytes.size() >= 0x1F4 ? ev->bytes : ByteSpan(kNoEvent.data(), kNoEvent.size());
         ex::RaceConfig own_rules{};
-        if (cfg_.no_rubber_band || opts_.wear_x > 0) {
+        if (cfg_.no_rubber_band || wear_x > 0) {
             own_rules = ex::race_config(rs.event);
             if (cfg_.no_rubber_band) ex::clear_rubber_band(own_rules);
-            if (opts_.wear_x > 0) apply_wear_x(own_rules, opts_.wear_x, db);
+            if (wear_x > 0) apply_wear_x(own_rules, wear_x, db);
             rs.rules = &own_rules;
         }
         rs.course_category = exact_course_category(db, opts_.course);

@@ -221,6 +221,17 @@ std::vector<int> mod_event_places(size_t opponents, int place) {
     return slots;
 }
 
+std::optional<int> mod_event_scale(std::string_view text) {
+    const std::string t = to_lower(std::string(trim(text)));
+    if (t == "default") return 0;
+    if (t == "1x") return 1;
+    if (t == "2x") return 2;
+    if (t == "4x") return 4;
+    return std::nullopt;
+}
+
+const char* mod_event_scale_key(int scale) { return scale == 1 ? "1x" : scale == 2 ? "2x" : scale == 4 ? "4x" : "default"; }
+
 bool mod_event_rule_section(std::string_view section) {
     const auto dot = section.find('.');
     if (!section.starts_with("race") || dot == section.npos) return false;
@@ -365,6 +376,16 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
         r.start = keyword(get(sec.c_str(), "start"), kStarts, "start", "[" + sec + "] start", warnings) - 1;
         r.wear = keyword(get(sec.c_str(), "tire_wear"), kWears, "tire wear", "[" + sec + "] tire_wear", warnings) - 1;
         r.catch_up = keyword(get(sec.c_str(), "catch_up"), kCatchUps, "catch-up", "[" + sec + "] catch_up", warnings) - 1;
+        for (auto [key, scale] : {std::pair{"tire_wear_scale", &r.tire_wear_scale}, {"fuel_usage_scale", &r.fuel_usage_scale}}) {
+            const std::string value = get(sec.c_str(), key);
+            if (value.empty()) continue;
+            if (const std::optional<int> n = mod_event_scale(value)) *scale = *n;
+            else if (warnings) warnings->push_back("[" + sec + "] " + key + ": default, 1x, 2x or 4x, not '" + value + "'");
+        }
+        if (r.tire_wear_scale && r.wear == 0) {
+            if (warnings) warnings->push_back("[" + sec + "] tire_wear = off with tire_wear_scale: the scale turns wear on");
+            r.wear = -1;
+        }
         r.grid = keyword(get(sec.c_str(), "grid"), kGrids, "grid", "[" + sec + "] grid", warnings);
         if (const std::string place = get(sec.c_str(), "place"); !place.empty() && to_lower(place) != "last") {
             const std::optional<long> n = integer(place);
@@ -389,7 +410,7 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
                 if (r.section || r.laps <= stops || minutes)
                     why = "[" + sec + "] Mandatory stops need a lap race longer than the number of stops.";
                 if (r.wear == 0) why = "[" + sec + "] Mandatory stops need tire wear enabled.";
-                if (r.wear < 0) r.wear = 1;
+                if (r.wear < 0 && !r.tire_wear_scale) r.wear = 1;
             }
         }
         if (!why.empty()) {
@@ -501,6 +522,8 @@ std::string format_mod_event(const ModEventDef& d) {
         if (r.start >= 0) ini.set(sec, "start", kStarts[std::clamp(r.start, -1, 1) + 1]);
         if (r.wear >= 0) ini.set(sec, "tire_wear", kWears[std::clamp(r.wear, -1, 1) + 1]);
         if (r.catch_up >= 0) ini.set(sec, "catch_up", kCatchUps[std::clamp(r.catch_up, -1, 1) + 1]);
+        if (r.tire_wear_scale) ini.set(sec, "tire_wear_scale", mod_event_scale_key(r.tire_wear_scale));
+        if (r.fuel_usage_scale) ini.set(sec, "fuel_usage_scale", mod_event_scale_key(r.fuel_usage_scale));
         if (r.grid > 0) ini.set(sec, "grid", kGrids[std::clamp(r.grid, 0, 1)]);
         if (r.place > 0) ini.set(sec, "place", std::to_string(r.place));
         if (r.rules) r.rules->write(ini, sec + ".");
@@ -567,6 +590,11 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
     for (const auto& race : def.races)
         if (race.rules && race.rules->refuel_dl_s) {
             warn("GT3 has tire service only. refuel_dl_s has no effect here.");
+            break;
+        }
+    for (const auto& race : def.races)
+        if (race.fuel_usage_scale) {
+            warn("GT3 has no fuel use. fuel_usage_scale has no effect here.");
             break;
         }
     if (def.races.empty()) return fail("no races");

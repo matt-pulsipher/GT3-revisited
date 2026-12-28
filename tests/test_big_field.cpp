@@ -402,6 +402,54 @@ care_pct = 125
     CHECK(resume.steward(1).stops == 1);
 }
 
+// A mod event race's tire_wear_scale: its race runs on the wear curve the player's own Tire wear multiplier of the same
+// factor gives (race::apply_wear_x), recorded for its replay; the same race without one keeps its own rules.
+TEST(mod_event_race_tire_wear_scale) {
+    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    std::string error;
+    std::vector<std::string> warnings;
+    const char* text = R"(
+[event]
+title = Worn tires
+[field]
+opponents = r34_gtr_v_99
+[race1]
+course = midfield
+laps = 2
+tire_wear_scale = 2x
+fuel_usage_scale = 4x
+[race2]
+course = midfield
+laps = 2
+)";
+    auto def = data::parse_mod_event(text, "wear_scale_test", &error, &warnings);
+    CHECK(def && def->races.size() == 2);
+    if (!def || def->races.size() != 2) return;
+    CHECK(def->races[0].tire_wear_scale == 2 && def->races[0].fuel_usage_scale == 4 && def->races[1].tire_wear_scale == 0);
+    warnings.clear();
+    CHECK(data::add_mod_event(*database(), *def, &error, &warnings));
+    CHECK(std::any_of(warnings.begin(), warnings.end(), [](const std::string& w) { return w.find("fuel_usage_scale") != w.npos; }));
+    database()->rebuild();
+    const std::string series = data::mod_event_series("", def->id);
+    auto rules_of = [](const std::string& label) -> std::optional<ex::RaceConfig> {
+        auto f = make_field(label, 1, true);
+        if (!f.race) return std::nullopt;
+        auto record = race::exact_recording(*f.field);
+        if (!record) return std::nullopt;
+        return record->rules;
+    };
+    const auto scaled = rules_of(series + "_0001"), plain = rules_of(series + "_0002");
+    CHECK(scaled && plain);
+    if (!scaled || !plain) return;
+    const data::Event* own = database()->event(series + "_0002");
+    CHECK(own != nullptr);
+    if (!own) return;
+    ex::RaceConfig expected = ex::race_config(own->bytes);
+    CHECK(*plain == expected);
+    race::apply_wear_x(expected, 2, *database());
+    CHECK(*scaled == expected && (*scaled)[0x2C] != 0);
+}
+
 // A point-to-point section (issue 707): the grid behind its start on the racing line, apart and close to it; the CPU cars
 // finish at its finish, each once, with their time from the green light, ahead of the cars still racing; the start line on
 // the way (a section over it) counts no lap and ends nothing.
