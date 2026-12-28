@@ -4,7 +4,6 @@ namespace gt3r::game {
 
 namespace {
 
-// Goods ranges: first id, table, stage of the first id (consecutive stages).
 struct Range {
     int first, last, table;
 };

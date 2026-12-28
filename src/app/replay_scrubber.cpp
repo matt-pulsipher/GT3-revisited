@@ -24,10 +24,9 @@ void ReplayScrubber::request(u32 target, u32 total) { seek_.request(std::min(tar
 
 bool ReplayScrubber::update(const race::ReplayScrubPad& pad, std::span<const PointerInput::Action> pointer, u32 shown, u32 total,
                             double dt) {
-    bool toggle = false;
     const race::ReplayScrubAction a = controls_.update(pad, transport_.paused(), dt);
+    bool toggle = a.toggle_pause;
     const u32 from = base(shown);
-    if (a.toggle_pause) toggle = true;
     if (a.cycle_speed) transport_.cycle_speed(), timeline_.poke();
     if (a.seek != 0) {
         timeline_.poke();

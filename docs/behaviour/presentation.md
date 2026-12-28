@@ -2975,7 +2975,8 @@ halo-sized square is on screen. Per kept lamp:
 3. **Visibility.** The fraction of a 10 x 10 pixel box (of the 448-line frame)
    at the lamp, 0.2 m nearer than it, that passes the depth test, doubled and
    capped at 1; the engine casts a 3 x 3 grid of rays against the scenery and
-   the bodies of the cars the camera draws.
+   the bodies and wheels of the cars the camera draws, averaged over 8
+   frames unless the whole box is covered or clear.
 4. **Glow.** The disc's `race/flare.bin` (three untextured meshes: a 0.425 m disc
    and three thin rays 60 degrees apart, a six-point star) at the lamp pulled
    0.5 m towards the camera, scaled by the glow size, not depth-tested: vertex

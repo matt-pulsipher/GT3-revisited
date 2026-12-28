@@ -178,7 +178,6 @@ void RaceScreen::start(App& app, const Replay* replay) {
         for (const data::Course& c : db_.courses())
             if (c.label == ce.label) title_name_ = c.name;
         course_label_for_dirt_ = ce.label;
-        course_dirt_ = dirt_course();
         if (replay) {
             paint_seed_override_ = replay->paint_seed;
             race_event_ = replay->event, race_opponents_ = replay->opponents;
@@ -952,7 +951,6 @@ bool RaceScreen::build_vehicle(App& app) {
             camera2_car_.reset();
             // Player 2's car as the battle has it (a garage car: its own model and bought wheels).
             const int paint2 = battle_.paint2;
-            std::string car2 = preset_.car2.empty() ? car_.label : preset_.car2;
             const std::string& model2 = battle_.model2;
             const std::string& wheel2 = battle_.wheel2;
             if (field_->has_second() &&
@@ -1353,6 +1351,9 @@ ReplayBattle RaceScreen::live_battle(App& app) const {
 }
 
 void RaceScreen::reset_run_state() {
+    reset_overlays_ = true;
+    overlay_entries_.clear();
+    overlay_manual_ = overlay_follow_ = false;
     script_time_ = 0;
     demo_drive_tick_ = 0;
     photo_history_.clear(); // (photo mode's past: this run's ticks only)
@@ -1384,8 +1385,9 @@ void RaceScreen::reset_run_state() {
     camera_.snap(vehicle_->state());
     paused_ = false;
     scrubber_.reset();
-    keyframes_.reset(race::KeyframeStore<ReplayKeyframe>::kDefaultStride, race::KeyframeStore<ReplayKeyframe>::kDefaultMaxEntries,
-                     kReplayKeyframeBytes);
+    keyframes_.reset(race::KeyframeStore<ReplayKeyframe>::kDefaultStride, std::numeric_limits<size_t>::max(), keyframe_limit_.bytes,
+                     kReplayNearBytes);
+    dropped_keyframes_.clear();
     scrub_muted_ = seeking_ = false;
     if (!replaying_) best_lap_in_run_ = false;
     lap_ticks_ = 0;

@@ -138,13 +138,19 @@ A switch between controls (any menu, `GameFlow::switch_control`) ends in a
 it is black and stays up while that frame waits (`ScreenTransition::cover`,
 behaviour/menus.md §6). When the switch
 starts, `GameFlow` loads the next set (its `.mbl`, with the flow patches) on the
-menu's thread, then reads and decodes the pmbs its page and import page draw from
+menu's thread, then reads and parses the pmbs its page and import page draw from
 on another thread (`MenuSet::load_scene`); the last frame waits for that thread
 and hands the layouts to the set (`MenuSet::adopt`), where the layout patches run
 as they do for `MenuSet::scene`. Layouts the set keeps are not read again. A set
 that cannot be loaded, or a thread that cannot start, is left to the last frame; a
 layout that cannot be read is reported once, by the thread. Destroying the flow
 waits for the thread first (it reads through a copy of the flow's reader).
+
+A layout's pictures are not decoded with it: a set has up to 756 and a page shows a
+part of them. `MenuScene` keeps the pmb and the texture pack of its load, and
+`MenuRenderer` decodes and uploads a picture before the first draw that shows it
+(`MenuScene::decode_image`, nothing kept but the texture). Code that needs the pixels
+themselves (the showroom's reflection map) asks `MenuScene::image`, which keeps them.
 
 `App::close_disc` does not wait for it: a reader made from the app's `Vfs`
 (`vfs_reader`) keeps that `Vfs` and its disc until the reader goes. The streams of
@@ -737,8 +743,10 @@ files, any number of them (`game/save_library.*`):
   regions, `current.txt` and saves set aside included), and one without `replays/` a copy of
   its `replays/` (`copy_save_folder`); a folder that has its own is used as it is, so a second
   device picking the synced folder continues the first one's game. Nothing is written over and
-  the old folder keeps its files; a copy that fails is removed again and nothing changes. The
-  GT-mode session starts again from the new library (`close_gt_mode`). On Android the folder
+  the old folder keeps its files; a copy that fails is removed again and nothing changes. On
+  macOS, iOS and Linux a copy is called `saves.unfinished-copy` until all of it is on the drive
+  (`host_copy_new`: flushed as a whole, not file by file), so one that was cut off is not taken
+  for the folder's own. The GT-mode session starts again from the new library (`close_gt_mode`). On Android the folder
   can be any the system's picker offers, used through its documents provider
   (`platform/document_tree.h`, docs/dev/PLATFORMS.md "Android"). Settings opened over the
   game's menus (Key Configuration) shows the folder but doesn't change it.

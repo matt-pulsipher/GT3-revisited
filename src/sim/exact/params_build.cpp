@@ -867,7 +867,6 @@ s32 convert_params(Spec& spec, const ConvertInputs& in, ParamImage& image) {
     const F cd = cvt(s.b(0x32)) * k001;
     F drag = area * cd;
     p.set(0xE5C, cd);
-    p.set(0xE60, drag);
     F lf = area * (cvt(s.b(0x33)) * k001);
     p.set(0xE64, lf);
     const F lr = area * (cvt(s.b(0x34)) * k001);
@@ -983,7 +982,6 @@ s32 convert_params(Spec& spec, const ConvertInputs& in, ParamImage& image) {
         if (const s16 kg = s.sh(0x2A); kg != 0) {
             F m = cvt(kg);
             const F unsprung = p.f(0x2F0) + p.f(0x334);
-            p.set(0x48, m);
             const F u2 = unsprung + unsprung;
             // (the later builds: a layout 7 car carries the static block's first weight alone)
             if (!gt3_program(conv) && p.b(0x1F8) == 7) m = m + cvt(c.st(3));

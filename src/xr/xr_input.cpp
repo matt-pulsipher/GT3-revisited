@@ -215,7 +215,6 @@ void Session::Impl::destroy_input() {
         if (in.aim_space[h]) xrDestroySpace(in.aim_space[h]);
     }
     if (in.set) xrDestroyActionSet(in.set);
-    in = Input{};
 }
 
 void Session::update_input(double dt, bool pointer_allowed) {

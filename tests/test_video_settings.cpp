@@ -88,6 +88,45 @@ TEST(frame_rate_update_and_draw_clocks) {
         CHECK(clock.advance(i * 1000000000ULL / 30, 1.0 / 30, rates).has_value());
 }
 
+TEST(frame_rate_unseen_window) {
+    using render::UnseenRun;
+    const auto with = [](bool UnseenRun::*field, bool value = true) {
+        UnseenRun r;
+        r.minimized = true, r.shown_again = false;
+        r.*field = value;
+        return render::unseen(r);
+    };
+    CHECK(with(&UnseenRun::minimized));
+    CHECK(!with(&UnseenRun::minimized, false)); // on the screen, or only covered
+    UnseenRun hidden;
+    hidden.hidden = true, hidden.shown_again = false;
+    CHECK(render::unseen(hidden));
+    CHECK(!render::unseen({}));
+    // Every kind of run whose pictures count, or are not the display's to hold, and either sign that the window is back.
+    for (bool UnseenRun::*field : {&UnseenRun::shown_again, &UnseenRun::focused, &UnseenRun::mobile, &UnseenRun::windowless, &UnseenRun::scripted,
+                                   &UnseenRun::fixed_clock, &UnseenRun::benchmark, &UnseenRun::unpaced, &UnseenRun::device_test, &UnseenRun::headset,
+                                   &UnseenRun::film, &UnseenRun::loading})
+        CHECK(!with(field));
+}
+
+TEST(frame_rate_unseen_rates) {
+    using enum render::FrameRateTarget;
+    for (const double hz : {0., 30., 59.94, 60., 120., 144.})
+        for (const auto target : {Fps30, Fps60, Unlimited, Fps90, Fps120}) {
+            const auto seen = render::frame_rates(target, hz, 0, false), away = render::unseen_rates(seen, hz);
+            CHECK(away.draw == 10);
+            CHECK(away.update == (seen.update > 0 ? seen.update : hz > 0 ? hz : 60)); // the updates as before
+            // One picture in every tenth of a second, all of the updates, and a picture at once when the window is back.
+            render::DrawClock clock;
+            int draws = 0;
+            const int updates = int(away.update * 10);
+            for (int i = 0; i < updates; ++i) draws += clock.advance(std::uint64_t(i * 1e9 / away.update), 1 / away.update, away).has_value();
+            CHECK(draws >= 99 && draws <= 101);
+            clock = {};
+            CHECK(clock.advance(10'000'000'000ULL, 1 / away.update, seen).has_value());
+        }
+}
+
 TEST(frame_rate_display_link) {
     for (int hz : {60, 90, 120}) {
         for (int target : {30, 60, 0}) {

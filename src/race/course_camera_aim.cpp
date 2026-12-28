@@ -184,9 +184,8 @@ float AimFilter::step(float theta_in, float k_in, float scale, bool full_gain) {
     return out;
 }
 
-float ZoomSpring::step(float want_in, float progress) {
-    const F x0 = F(x), w = F(want_in);
-    want = want_in;
+float ZoomSpring::step(float want, float progress) {
+    const F x0 = F(x), w = F(want);
     F pull = (w - x0) * F(30.0f);
     if (x0 < w) pull = pull * F(progress);
     F nv = F(v) + (pull + F(v) * F(-10.0f)) / F(60.0f);

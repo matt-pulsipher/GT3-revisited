@@ -86,56 +86,56 @@ void draw_text_debug_font(SDL_Renderer* r, const TextDrawRequest& req) {
 }
 
 MenuRenderer::~MenuRenderer() {
-    release();
+    destroy(textures_);
     clear_cache();
 }
 
-void MenuRenderer::release() {
-    for (SDL_Texture* t : textures_)
-        if (t) SDL_DestroyTexture(t);
-    textures_.clear();
+void MenuRenderer::destroy(Textures& textures) {
+    for (const std::optional<SDL_Texture*>& t : textures)
+        if (t && *t) SDL_DestroyTexture(*t);
+    textures.clear();
 }
 
 void MenuRenderer::clear_cache() {
-    for (auto& [scene, list] : cache_)
-        for (SDL_Texture* t : list)
-            if (t) SDL_DestroyTexture(t);
+    for (auto& [scene, textures] : cache_) destroy(textures);
     cache_.clear();
 }
 
-std::vector<SDL_Texture*> MenuRenderer::upload(const MenuScene* scene) {
-    std::vector<SDL_Texture*> out;
-    for (const MenuImage& img : scene->images()) {
-        SDL_Texture* t = nullptr;
-        if (!img.rgba.empty()) {
-            t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width),
-                                  int(img.height));
-            if (t) {
-                SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
-                SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
-                SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
-            }
-        }
-        out.push_back(t);
+SDL_Texture* MenuRenderer::upload(const MenuImage& img) {
+    if (img.rgba.empty()) return nullptr;
+    SDL_Texture* t = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width),
+                                       int(img.height));
+    if (t) {
+        SDL_UpdateTexture(t, nullptr, img.rgba.data(), int(img.width * 4));
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
     }
-    return out;
+    return t;
+}
+
+SDL_Texture* MenuRenderer::texture(const MenuScene* scene, const Element& e) {
+    if (!scene || !e.image) return nullptr;
+    Textures& textures = scene == scene_ ? textures_ : cache_[scene];
+    if (textures.empty()) textures.resize(scene->image_count());
+    if (e.image->image >= textures.size()) return nullptr;
+    std::optional<SDL_Texture*>& t = textures[e.image->image];
+    if (!t) t = upload(scene->decode_image(e.image->image));
+    return *t;
 }
 
 void MenuRenderer::set_scene(const MenuScene* scene) {
-    release();
-    scene_ = scene;
-    if (scene) textures_ = upload(scene);
-}
-
-const std::vector<SDL_Texture*>& MenuRenderer::textures_for(const MenuScene* scene) {
-    if (!scene || scene == scene_) return textures_;
-    auto it = cache_.find(scene);
-    if (it == cache_.end()) it = cache_.emplace(scene, upload(scene)).first;
-    return it->second;
+    const u64 load = scene ? scene->load_id() : 0;
+    if (scene == scene_ && load == scene_load_) return; // (some callers set it before every draw)
+    destroy(textures_);
+    scene_ = scene, scene_load_ = load;
 }
 
 void MenuRenderer::draw_elements(const std::vector<ElementDraw>& list, const RenderOptions& ro,
                                  const SDL_FRect& dst) {
+    if (ro.images)
+        for (const ElementDraw& d : list)
+            if (d.kind == ElementDraw::Kind::Element && d.element && d.alpha > 0.0f && !d.hide_parts)
+                texture(d.scene ? d.scene : scene_, *d.element);
     SDL_Rect old_clip;
     bool had_clip = SDL_RenderClipEnabled(r_);
     SDL_GetRenderClipRect(r_, &old_clip);
@@ -163,7 +163,7 @@ void MenuRenderer::draw_elements(const std::vector<ElementDraw>& list, const Ren
         if (d.kind != ElementDraw::Kind::Element) draw_effect(d, dst);
         else if (d.element) {
             drawing_ = d.scene ? d.scene : scene_;
-            draw_element(*d.element, textures_for(d.scene), d, ro, dst);
+            draw_element(*d.element, d, ro, dst);
             drawing_ = nullptr;
         }
         if (d.has_clip) SDL_SetRenderClipRect(r_, &clip);
@@ -173,6 +173,9 @@ void MenuRenderer::draw_elements(const std::vector<ElementDraw>& list, const Ren
 
 void MenuRenderer::draw(int page, const SceneOptions& so, const RenderOptions& ro, const SDL_FRect& dst) {
     if (!scene_) return;
+    const std::vector<DrawItem> items = scene_->draw_list(page, so);
+    if (ro.images)
+        for (const DrawItem& it : items) texture(scene_, *it.element);
     SDL_Rect old_clip;
     bool had_clip = SDL_RenderClipEnabled(r_);
     SDL_GetRenderClipRect(r_, &old_clip);
@@ -180,17 +183,16 @@ void MenuRenderer::draw(int page, const SceneOptions& so, const RenderOptions& r
     SDL_SetRenderClipRect(r_, &clip);
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     drawing_ = scene_;
-    for (const DrawItem& it : scene_->draw_list(page, so)) {
+    for (const DrawItem& it : items) {
         ElementDraw t;
         t.widget = it.widget;
-        draw_element(*it.element, textures_, t, ro, dst);
+        draw_element(*it.element, t, ro, dst);
     }
     drawing_ = nullptr;
     SDL_SetRenderClipRect(r_, had_clip ? &old_clip : nullptr);
 }
 
-void MenuRenderer::draw_element(const Element& e, const std::vector<SDL_Texture*>& textures, const ElementDraw& t,
-                                const RenderOptions& ro, const SDL_FRect& dst) {
+void MenuRenderer::draw_element(const Element& e, const ElementDraw& t, const RenderOptions& ro, const SDL_FRect& dst) {
     const bool widget = t.widget;
     const float sx = dst.w / kMenuWidth, sy = dst.h / kMenuHeight;
     // Menu space has y up; (x, y) is the bottom-left corner. The transform
@@ -213,8 +215,7 @@ void MenuRenderer::draw_element(const Element& e, const std::vector<SDL_Texture*
     if (widget && widget_ && e.widget_class && !e.widget_class->empty())
         widget_(r_, e, SDL_FRect{left, top, right - left, bottom - top}, t.alpha);
 
-    SDL_Texture* tex = nullptr;
-    if (e.image && ro.images && e.image->image < textures.size()) tex = textures[e.image->image];
+    SDL_Texture* tex = ro.images && !t.hide_parts ? texture(drawing_, e) : nullptr;
     if ((e.colors || tex || t.has_colors) && !t.hide_parts) {
         SDL_Vertex v[4];
         for (int i = 0; i < 4; ++i) {

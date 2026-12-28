@@ -185,7 +185,7 @@ private:
     int camera_presses_ = 0;
     std::optional<float> seek_;
     u16 held_ = 0, ignore_ = 0xFFFF;
-    int repeat_ = 0, frames_ = 0;
+    int repeat_ = 0;
     std::vector<std::string> sounds_;
 
 public:

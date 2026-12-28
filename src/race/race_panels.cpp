@@ -105,7 +105,8 @@ std::vector<RecordEntry> course_records(const std::string& dir, const std::strin
         std::optional<Bytes> b = read_host_file(f.path);
         if (!b) continue;
         try {
-            Replay r = Replay::parse(*b);
+            u32 ticks = 0;
+            const Replay r = Replay::parse_header(*b, ticks);
             if (r.course != course || r.best_lap <= 0) continue;
             out.push_back({r.car, r.best_lap, record_date(f.name)});
         } catch (const std::exception& e) {
@@ -136,11 +137,9 @@ void RecordsPanel::draw(SDL_Renderer* r, text::GameFonts& fonts, const std::vect
                         const std::vector<std::string>& names, const std::string& course_name, const SDL_FRect& dst) {
     Frame f{dst};
     if (scene_ && page_ >= 0) {
-        const menu::Page& p = scene_->file().pages.at(size_t(page_));
         menu::SceneOptions so;
         so.show_items = false;
         so.show_widgets = false;
-        so.layer_visible.assign(p.layers.size(), -1); // defaults (the column heads)
         renderer_->draw(page_, so, menu::RenderOptions{false, false, true, true}, dst);
     } else {
         fill(r, f, 0, 0, kMenuW, kMenuH, SDL_Color{20, 20, 20, 255});
