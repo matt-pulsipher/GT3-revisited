@@ -148,10 +148,8 @@ struct PickerArt::Art {
     std::vector<std::unique_ptr<menu::flow::MenuSet>> sets;
     std::vector<const menu::MenuScene*> scenes;
     std::map<std::string, Ref> car_icons, course_icons, course_maps, course_logos;
-    std::map<std::string, Ref> makers, tuner_logos; // by maker_key()
     std::map<std::string, Ref> class_logos;        // "class_c" ... "class_dirt", "home_garage"
-    std::map<std::string, int> maker_region;       // by maker_key(): index into region_flags
-    std::vector<Ref> region_flags;
+    std::map<std::string, int> maker_region;       // by maker_key(): its dealer region, in GT Mode's order
     Ref reflection;
     video::CoursePreviews previews;
     bool previews_ok = false;
@@ -246,24 +244,17 @@ void PickerArt::load(App& app) {
     });
     // GT Mode's car dealers (gt_mode.mbl): "cd/cd" lists the regions (Japan, USA, Germany,
     // ...), each region page its dealers: item "dealer<n>" links "cd/cd_<region>_<maker>",
-    // and its layer (str80, "s_0<n>") holds the maker's logo "logo<n>" (475 x 190); the
-    // region page's "flag" is the country's flag.
+    // and its layer (str80, "s_0<n>") holds the maker's logo "logo<n>" (475 x 190).
     page("gt_mode", "cd/cd", [](const menu::Element&, const Ref&) {});
     for (auto& set : a.sets) {
         if (set->name() != "gt_mode") continue;
         menu::flow::MenuSet::PageRef top = set->page("cd/cd");
         if (!top.flow) break;
+        int regions = 0;
         for (const menu::MblItem& region : top.flow->items) {
             menu::flow::MenuSet::PageRef rp = set->page(region.link);
             if (!rp || !rp.flow) continue;
-            int scene = int(a.scenes.size());
-            a.scenes.push_back(rp.scene);
-            int ri = int(a.region_flags.size());
-            Ref flag;
-            for (const menu::Layer& l : rp.layout().layers)
-                for (const menu::Element& e : l.elements)
-                    if (e.name == "flag" && e.image) flag = ref_of(scene, e);
-            a.region_flags.push_back(flag);
+            const int ri = regions++;
             for (const menu::MblItem& it : rp.flow->items) {
                 if (it.link.size() <= region.link.size() + 1) continue;
                 std::string maker = maker_key(it.link.substr(region.link.size() + 1));
@@ -271,21 +262,14 @@ void PickerArt::load(App& app) {
                     if (l.name == it.str80)
                         for (const menu::Element& e : l.elements)
                             if (e.name.rfind("logo", 0) == 0 && e.image &&
-                                e.image->image < rp.scene->images().size()) {
-                                a.makers[maker] = ref_of(scene, e);
+                                e.image->image < rp.scene->images().size())
                                 a.maker_region[maker] = ri;
-                            }
             }
         }
     }
-    // Makers without a dealer (tuners such as Mines or Spoon): the tune shop's logos
-    // (ts/ts, 300 x 100). Only exact names: the shop shows tuners (Nissan's is Nismo's).
-    page("gt_mode", "ts/ts", [&](const menu::Element& e, const Ref& r) {
-        if (std::fabs(e.w - 300) < 1 && std::fabs(e.h - 100) < 1) a.tuner_logos.emplace(maker_key(e.name), r);
-    });
     a.previews_ok = a.previews.load(*app.vfs());
     LOG_INFO("online pickers: %zu car icons, %zu maker logos, %zu course icons, %zu course stills",
-             a.car_icons.size(), a.makers.size(), a.course_icons.size(),
+             a.car_icons.size(), a.maker_region.size(), a.course_icons.size(),
              a.previews_ok ? a.previews.entries().size() : size_t(0));
 }
 
@@ -361,25 +345,10 @@ bool PickerArt::course_logo(App& app, const std::string& course, const SDL_FRect
     return draw_ref(app, lookup(art_->course_logos, course), dst, alpha);
 }
 
-bool PickerArt::maker_logo(App& app, const std::string& maker, const SDL_FRect& dst, float alpha) {
-    load(app);
-    const Ref* r = find_maker(art_->makers, maker);
-    if (!r)
-        if (auto it = art_->tuner_logos.find(maker_key(maker)); it != art_->tuner_logos.end()) r = &it->second;
-    return draw_ref(app, r, dst, alpha);
-}
-
 int PickerArt::maker_region(App& app, const std::string& maker) {
     load(app);
     const int* r = find_maker(art_->maker_region, maker);
     return r ? *r : -1;
-}
-
-bool PickerArt::region_flag(App& app, int region, const SDL_FRect& dst, float alpha) {
-    load(app);
-    if (region < 0 || size_t(region) >= art_->region_flags.size()) return false;
-    const Ref& r = art_->region_flags[size_t(region)];
-    return r.scene >= 0 && draw_ref(app, &r, dst, alpha);
 }
 
 bool PickerArt::course_still(App& app, const std::string& course, const SDL_FRect& dst, bool cover, float alpha) {
@@ -775,9 +744,7 @@ struct Gt3Side : PickerSide {
         else if (c.mod) spec("Mod car", "others are offered it");
         return out;
     }
-    bool maker_logo(const std::string& maker, const SDL_FRect& dst, float alpha) override { return art->maker_logo(*app, maker, dst, alpha); }
     int maker_region(const std::string& maker) override { return art->maker_region(*app, maker); }
-    bool region_flag(int region, const SDL_FRect& dst, float alpha) override { return art->region_flag(*app, region, dst, alpha); }
     bool favorite(const PickerCar& c) override { return is_favorite && is_favorite(c); }
     bool can_change_favorites() const override { return bool(set_favorite_to); }
     void set_favorite(const PickerCar& c, bool on) override {

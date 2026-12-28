@@ -430,8 +430,8 @@ private:
     void update_drive(App& app, double dt);
     static ForceFeedbackState feedback(const sim::VehicleState& s, const sim::VehicleTelemetry& t, const sim::ControlInputs& in,
                                        float wall, float car_hit);
-    void update_gear_hint(const sim::VehicleState& s);
-    void update_dirt(double dt);
+    void update_gear_hint();
+    void update_dirt();
     void update_pylons(double dt);
     void update_smoke(double dt);
     void update_weather_sound(App& app);
@@ -869,7 +869,7 @@ private:
     bool scrub_possible() const; // a replay that can be scrubbed (keyframes are kept)
     bool scrub_allowed() const;  // ... and its controls work now
     void capture_replay_keyframe();
-    void restore_replay_keyframe(App& app, const ReplayKeyframe& k);
+    void restore_replay_keyframe(const ReplayKeyframe& k);
     std::shared_ptr<const ScrubState> scrub_state() const;
     void set_scrub_state(const ScrubState& s);
     u32 replay_frame() const;
@@ -936,9 +936,9 @@ private:
     bool exact_analysis_pass(App& app, const Replay& a, std::shared_ptr<const sim::exact::RaceRecord> b, AnalyzerTrack& ta,
                              AnalyzerTrack& tb);
     // The REPLAY view of it: its race (a replay of track A, built with the analysis) jumped to the logger's entry k.
-    void exact_analysis_jump(App& app, int k);
+    void exact_analysis_jump(int k);
     void logger_seek(App& app, float d);
-    bool update_logger(App& app, double dt);
+    void update_logger(App& app, double dt);
 
     // The camera editor (screen_race_camera_editor.cpp): the race a few seconds after its start (the
     // computer drives), frozen, seen through the camera being edited; nothing of it is kept.

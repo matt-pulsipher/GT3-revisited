@@ -132,8 +132,6 @@ void RaceScreen::open_photo(App& app) {
         toast("Photo mode is not available in VR");
         return;
     }
-#else
-    (void)app;
 #endif
     photo_anims_ = CourseAnimations{course_scene_ ? course_scene_->animation_state() : CourseScene::AnimationState{},
                                     wet_.clut_animations().state(), billboards_.clut_animations().state()};

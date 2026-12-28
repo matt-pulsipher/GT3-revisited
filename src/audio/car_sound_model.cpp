@@ -45,8 +45,7 @@ Loop whine(bool enabled, int clutch_state, float torque, float ratio, float firs
     return l;
 }
 
-void Turbo::step(bool turbo, float throttle, float prev_load, float load, float torque, int lag0, int lag1) {
-    (void)load;
+void Turbo::step(bool turbo, float throttle, float prev_load, float torque, int lag0, int lag1) {
     if (!turbo) {
         level_ = 0;
         return;

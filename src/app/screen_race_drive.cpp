@@ -331,8 +331,8 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
         opp_trip_m_.resize(size_t(field_->opponents()), 0.0);
         for (int i = 0; i < field_->opponents(); ++i) opp_trip_m_[size_t(i)] += double(field_->opponent_state(i).speed_kmh) / 3.6 * dt;
     }
-    update_gear_hint(s);
-    update_dirt(dt);
+    update_gear_hint();
+    update_dirt();
     update_smoke(dt);
     weather_t_ += dt; // (the weather's clock: the run's ticks)
     // The heat haze lenses drift every frame, whatever the camera (presentation §L6). Live views
@@ -516,7 +516,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     }
     const MenuInput& m = app.menu();
     if (online_ && !online_update(app, dt)) return;
-    if (logger_mode_ && update_logger(app, dt)) return;
+    if (logger_mode_) {
+        update_logger(app, dt);
+        return;
+    }
     if (preset_.export_video && replaying_ && !paused_ && !export_ && !export_setup_) { // (tests: export=1)
         preset_.export_video = false;
         open_export_setup(app);
@@ -886,16 +889,14 @@ ForceFeedbackState RaceScreen::feedback(const sim::VehicleState& s, const sim::V
 
 // The recommended-gear hint: the one the car's own AI driver object keeps (+0xAC / +0xAD, its gear and whether it blinks
 // in a braking zone), live runs only.
-void RaceScreen::update_gear_hint(const sim::VehicleState& s) {
-    (void)s;
+void RaceScreen::update_gear_hint() {
     hint_gear_ = -1, hint_blink_ = false;
     if (vehicle_ && !replaying_) hint_gear_ = vehicle_->gear_hint(hint_blink_);
 }
 
 // Dirt (GT3: the car's condition word, 0..0.8, weakens the reflection passes as 1 - dirt): the car's own, as its tyre
 // effects keep it (physics §8.3b); the wet Route 5 shows none.
-void RaceScreen::update_dirt(double dt) {
-    (void)dt;
+void RaceScreen::update_dirt() {
     const sim::VehicleTelemetry* tp = vehicle_ ? vehicle_->telemetry() : nullptr;
     if (!tp || replaying_) return;
     for (const data::Course& c : db_.courses())

@@ -11,7 +11,6 @@
 #include "game/gt_setting.h"
 #include "sim/car_spec.h"
 #include "sim/exact/params_build.h"
-#include "sim/exact/params_build.h"
 
 #include <cmath>
 #include <cstdio>

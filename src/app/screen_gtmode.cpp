@@ -584,21 +584,19 @@ private:
     }
 
     // Turntable render, composited exactly (composite: one transmission picture).
-    void render(App& app, SDL_Renderer* r, const SDL_FRect& dst, const Loaded& m, float zoom, float pitch,
-                float yaw = -1000, float ambient = -1, float fovy = 0.8f, int lights = 0) {
+    void render(App& app, SDL_Renderer* r, const SDL_FRect& dst, const Loaded& m, float zoom, float pitch) {
         if (!view_) view_ = std::make_unique<render::View3D>(*app.gpu());
         view_used_ = frame_;
+        constexpr float fovy = 0.8f;
         render::OrbitCamera cam;
         cam.frame(m.bmin, m.bmax);
-        cam.distance *= zoom * std::tan(cam.fovy * 0.5f) / std::tan(fovy * 0.5f); // same framing, longer lens
+        cam.distance *= zoom * std::tan(cam.fovy * 0.5f) / std::tan(fovy * 0.5f); // the same framing with this lens
         cam.fovy = fovy;
         cam.pitch = pitch;
-        cam.yaw = yaw > -999 ? yaw : 0.6f + float(double(frame_clock::now_ns() / 1000000 % 18000) / 18000.0 * 6.283185307); // 1 turn / 18 s
+        cam.yaw = 0.6f + float(double(frame_clock::now_ns() / 1000000 % 18000) / 18000.0 * 6.283185307); // 1 turn / 18 s
         composite(r, dst, [&](SDL_Texture*, int w, int h) {
             render::DrawOptions o;
-            (void)lights;
             picture_options(o);
-            if (ambient >= 0) o.ambient = ambient;
             view_->draw(r, SDL_FRect{0, 0, float(w), float(h)}, cam, {{m.model.get(), {}, 0}}, o);
         });
     }

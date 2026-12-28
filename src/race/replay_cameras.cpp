@@ -382,15 +382,13 @@ ReplayDirector::Shot ReplayDirector::update(float s, int lap, const render::Vec3
                                             const Pair* pair) {
     lap = seam_lap(s, lap); // (issue 402: a frame's flicker as the followed car crossed the line)
     render::Vec3 at = car;
-    Shot shot = update_shot(s, lap, at, dt, aspect, pair);
+    Shot shot = update_shot(s, lap, at, dt, pair);
     aim_.remember(at); // the target state's aim point, after the cameras (fn_001FF380)
     settled_aim_.reset();
     return shot;
 }
 
-ReplayDirector::Shot ReplayDirector::update_shot(float s, int lap, render::Vec3& car, double dt, float aspect,
-                                                 const Pair* pair) {
-    (void)aspect;
+ReplayDirector::Shot ReplayDirector::update_shot(float s, int lap, render::Vec3& car, double dt, const Pair* pair) {
     Shot shot;
     if (!s_ || s_->records.empty() || s_->lap_length <= 0) return shot;
     const float L = s_->lap_length;

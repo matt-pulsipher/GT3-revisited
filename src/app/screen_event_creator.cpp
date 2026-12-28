@@ -364,7 +364,7 @@ private:
 
     // A row of a page: a value with arrows, an action, a button, or a row of a lineup.
     struct Row {
-        enum class Kind { Value, Action, Button, Field } kind = Kind::Value;
+        enum class Kind { Value, Field } kind = Kind::Value;
         std::string field;  // Field: what it edits ("title", "prize0" ...), the text typed in place while editing
         std::string suffix; // Field: after its box (" Cr.")
         std::string label, value, hint;
@@ -372,7 +372,7 @@ private:
         std::string remove; // non-empty only for a destructive action or secondary removal
         std::function<void(int)> change; // left / right (and L1 / R1: +-10)
         std::function<void()> choose;    // Cross
-        bool primary = false, dim = false;
+        bool dim = false;
     };
 
 
@@ -747,14 +747,12 @@ private:
     }
     Row action_row(std::string label, std::string value, std::string hint, std::function<void()> choose, Side side = Side::Left) {
         Row r = value_row(std::move(label), std::move(value), std::move(hint), {}, side);
-        r.kind = Row::Kind::Action;
         r.choose = std::move(choose);
         return r;
     }
-    Row button(std::string label, Side side, std::function<void()> choose, bool primary = false, std::string hint = {}) {
+    Row button(std::string label, Side side, std::function<void()> choose, std::string hint = {}) {
         Row r;
-        r.kind = Row::Kind::Button;
-        r.label = std::move(label), r.hint = std::move(hint), r.side = side, r.choose = std::move(choose), r.primary = primary;
+        r.label = std::move(label), r.hint = std::move(hint), r.side = side, r.choose = std::move(choose);
         return r;
     }
     Row field_row(std::string label, std::string key, std::string value, std::string suffix, std::string hint,
@@ -770,7 +768,6 @@ private:
     std::vector<Row> list_rows(App& app) {
         std::vector<Row> rows;
         rows.push_back(action_row("New event", "", "Make a new event for GT Mode", [this, &app] { new_event(app); }));
-        rows.back().primary = true;
         for (size_t i = 0; i < events_.size(); ++i) {
             const data::ModEventDef& d = events_[i];
             const std::string races = std::to_string(d.races.size()) + (d.races.size() == 1 ? " race" : " races");
@@ -842,11 +839,11 @@ private:
         }
         if (int(ed_.races.size()) < data::ModEventDef::kMaxRaces)
             rows.push_back(action_row("", "Add a race", "Up to 10 races", [this, &app] { add_race(app); }, Side::Right));
-        rows.push_back(button("Export .zip", Side::Header, [this, &app] { export_event(app); }, false,
+        rows.push_back(button("Export .zip", Side::Header, [this, &app] { export_event(app); },
                               "Saves it as a .zip others install from the Mods screen"));
         if (!id_.empty()) {
             rows.push_back(button("Delete", Side::Header,
-                                  [this, &app] { delete_event(app); }, false));
+                                  [this, &app] { delete_event(app); }));
             rows.back().remove = ed_.title;
         }
         rows.push_back(back_row(app));
@@ -961,8 +958,7 @@ private:
                                      "Where you start: behind the opponents, as GT3, or any place on the grid",
                                      [this, &r, place, places](int h) { r.place = (place + (h < 0 ? -1 : 1) + places) % places, dirty_ = true; }));
         }
-        rows.push_back(button("Remove race", Side::Header, [this, &app] { remove_race(app); },
-                              false));
+        rows.push_back(button("Remove race", Side::Header, [this, &app] { remove_race(app); }));
         rows.back().remove = course_name(r.course);
         editing_buttons(rows);
         return rows;
@@ -1066,7 +1062,7 @@ private:
             pool().erase(pool().begin() + entry_);
             dirty_ = true;
             leave_sub(true);
-        }, false));
+        }));
         rows.back().remove = entry_name(p[size_t(entry_)]);
         editing_buttons(rows);
         return rows;
@@ -1253,7 +1249,7 @@ private:
                                       if (may_enter(i, true, false)) ed_.allowed.push_back(cars_[size_t(i)].label);
                                   trim_list();
                               },
-                              true, "The list becomes the cars that pass the filters above and the event's rules"));
+                              "The list becomes the cars that pass the filters above and the event's rules"));
         if (!ed_.allowed.empty()) rows.back().remove = "Replace the current list with the filtered cars.";
         if (ed_.allowed.size() < list_room())
             rows.push_back(action_row("", "Add a car", "{Cross}: choose a car", [this, &app] { open_cars(app, Pick::AllowedCar, -1, 0); }));
@@ -1346,7 +1342,7 @@ private:
                                          dirty_ = true;
                                      }, p < (places + 1) / 2 ? Side::Left : Side::Right));
         }
-        rows.push_back(button("GT3's points", Side::Header, [this] { ed_.points.clear(), dirty_ = true; }, false,
+        rows.push_back(button("GT3's points", Side::Header, [this] { ed_.points.clear(), dirty_ = true; },
                               "10, 6, 4, 3, 2, 1, and none past 6th"));
         editing_buttons(rows);
         return rows;
@@ -1454,9 +1450,9 @@ private:
         reset_views();
     }
     void editing_buttons(std::vector<Row>& rows) {
-        rows.push_back(button("Cancel", Side::Header, [this] { leave_sub(false); }, false,
+        rows.push_back(button("Cancel", Side::Header, [this] { leave_sub(false); },
                               "Puts back what this page held when it opened"));
-        rows.push_back(button("Save", Side::Header, [this] { leave_sub(true); }, true));
+        rows.push_back(button("Save", Side::Header, [this] { leave_sub(true); }));
     }
 
     void open_pool(int race) {

@@ -62,7 +62,7 @@ float completion_key_ratio(const std::string& key) {
 }
 
 // Event record (table 32) offsets (docs/formats/database.md).
-constexpr size_t kEvRegulation = 0x190, kEvLaps = 0x199, kEvLicKind = 0x19A, kEvLicense = 0x19B, kEvCars = 0x1B5,
+constexpr size_t kEvLaps = 0x199, kEvLicKind = 0x19A, kEvLicense = 0x19B, kEvCars = 0x1B5,
                  kEvGold = 0x1C4, kEvSpecial = 0x1D2, kEvPrize = 0x1D4, kEvBonus = 0x1E2, kEvLeague = 0x1E5,
                  kEvClass = 0x1F4, kEvAspiration = 0x1F5, kEvDrive = 0x1F6;
 
@@ -1384,7 +1384,6 @@ std::optional<EventRules> GtMode::rules(const std::string& code) const {
     x.trophy_class = r[kEvSpecial + 1];
     x.regulation = e->regulation;
     if (x.regulation == "-") x.regulation.clear();
-    (void)kEvRegulation;
     for (int m = 0; m < 3; ++m) x.license_ms[size_t(m)] = license_time(r, kEvGold + 4 * size_t(m));
     x.license_kind = r[kEvLicKind];
     x.entries = e->entries;

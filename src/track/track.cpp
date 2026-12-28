@@ -4,8 +4,6 @@
 #include "vfs/vfs.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 #include <cmath>
 #include <limits>
 #include <numbers>

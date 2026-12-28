@@ -2,7 +2,7 @@
 
 // GT3's side of the car and course pages (app/lobby_pickers.h; docs/dev/ONLINE.md "Pickers"), with the disc's own art:
 //
-//   Car: the maker page has GT Mode's dealers (the makers' logos and flags by region, as cd/cd_<region> shows them), the class
+//   Car: the maker page lists the makers by GT Mode's dealer regions (as cd/cd_<region> shows them), the class
 //   page the arcade's classes C, B, A, S and rally cars with ar/select_class's logos; the cars are shown as the arcade car page
 //   shows them: the strip of "<car>_mini" icons (ar/select_car), the car turning in the arcade showroom
 //   (menu/showroom_single.fbi, the page's reflection map) and the paints (carcolor.db / carcolor.sdb).
@@ -67,12 +67,9 @@ public:
     // there is no art for the name.
     bool car_icon(App& app, const std::string& car, const SDL_FRect& dst, float alpha = 1, float bright = 1);
     bool has_car_icon(App& app, const std::string& car);
-    // The maker's logo from GT Mode's dealers (a tuner's from the tune shop).
-    bool maker_logo(App& app, const std::string& maker, const SDL_FRect& dst, float alpha = 1);
     // The dealer region of a maker (0 Japan, 1 USA, 2 Germany, ... as GT Mode lists them;
-    // -1 = none) and the region's flag.
+    // -1 = none).
     int maker_region(App& app, const std::string& maker);
-    bool region_flag(App& app, int region, const SDL_FRect& dst, float alpha = 1);
     bool course_icon(App& app, const std::string& course, const SDL_FRect& dst, float alpha = 1);
     bool course_map(App& app, const std::string& course, const SDL_FRect& dst, float alpha = 1);
     bool course_logo(App& app, const std::string& course, const SDL_FRect& dst, float alpha = 1);

@@ -18,12 +18,10 @@ float rdf(ByteSpan d, size_t o) {
 } // namespace
 
 void CoursePointLights::load(ByteSpan g) {
-    active_ = false;
     lamps_.clear();
     if (g.size() < 0x60 || std::memcmp(g.data(), "GTRW", 4) != 0) return;
-    active_ = g[0x21] == 1;
     u32 n = rd32(g, 0x58), off = rd32(g, 0x5C);
-    if (!active_ || n == 0 || n > 4096 || off + size_t(n) * 0x20 > g.size()) return;
+    if (g[0x21] != 1 || n == 0 || n > 4096 || off + size_t(n) * 0x20 > g.size()) return;
     for (u32 i = 0; i < n; ++i) {
         size_t o = off + 0x20 * size_t(i);
         CourseLamp l;

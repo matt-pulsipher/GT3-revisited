@@ -72,7 +72,6 @@ struct Row {
     bool on = false;       // Toggle
     float frac = 0;        // Slider position 0..1
     bool enabled = true;   // false: shown greyed, changes ignored
-    bool dim = false;      // greyed but still adjustable (touch settings on desktop)
     bool restart = false;  // takes effect after a restart (and differs from the running state)
     bool columns = false;  // Heading over binding rows: their column titles
     bool field = false;    // Action: a text field (its value drawn in a box; Cross / a tap types into it)
@@ -365,8 +364,8 @@ private:
 
     Row& heading(std::string label) { return add(Row::Kind::Heading, std::move(label), ""); }
 
-    Row& info(std::string label, std::string value, std::string desc = "") {
-        Row& r = add(Row::Kind::Info, std::move(label), std::move(desc));
+    Row& info(std::string label, std::string value) {
+        Row& r = add(Row::Kind::Info, std::move(label), "");
         r.value = std::move(value);
         return r;
     }
@@ -512,12 +511,12 @@ private:
 
         bool vsync = cfg.get("video", "vsync").value_or("1") != "0";
         if (vr) // (App::apply_frame_limit)
-            info("VSync", "Set by the headset", "The headset draws a frame for each of its refreshes.");
+            info("VSync", "Set by the headset");
         else
             toggle("VSync", "Wait for the display refresh: no tearing. Off: lower input latency.", vsync,
                    [a](bool v) { a->set_vsync(v); });
         if (vr)
-            info("Frame rate target", "Set by the headset", "The headset draws a frame for each of its refreshes.");
+            info("Frame rate target", "Set by the headset");
         else {
             auto rates = frame_rates_.choices(app.window(), app.frame_rate_target());
             choice("Frame rate target",
@@ -906,9 +905,7 @@ private:
                    });
         }
         if (!x) {
-            info("Headset", "Not in use",
-                 "No VR headset found when the game started; it runs in a window. Start your headset's software "
-                 "first, then the game.");
+            info("Headset", "Not in use");
             return;
         }
         if (!x->runtime_name().empty()) info("Running in", x->runtime_name());
@@ -1141,7 +1138,7 @@ private:
                        a->save_config();
                    });
         }
-        if (!au.ok()) info("Audio device", "Not available", "No audio output device was found.");
+        if (!au.ok()) info("Audio device", "Not available");
         // Ours ([music] next_race; race/race_audio.h RaceMusic::set_first_song).
         const bool same = race::same_song_next_race(app.config().get("music", "next_race").value_or(""));
         choice("Music at race start",
@@ -1241,8 +1238,7 @@ private:
                         saves_view_.shown, [this, a] { choose_save_folder(*a); });
         r.enabled = !to_game_;
         if (chosen && !saves_view_.reachable)
-            info("Folder access", "Unavailable",
-                 "Check the drive and folder permissions. Choose the folder again or restore the default.");
+            info("Folder access", "Unavailable");
         if (chosen) {
             Row& back = action("Use default save folder",
                                "Use the default folder. If it has no saves, the game copies yours there.",
@@ -2078,7 +2074,6 @@ private:
                                            : status;
         Row& apply = action("Apply recommended settings", help, status, [a] { a->use_device_result(); });
         apply.enabled = can_apply;
-        apply.dim = !can_apply;
         if (!recommended && !measured) return;
         info("Graphics", app.device_test_gpu());
 
@@ -2371,8 +2366,7 @@ private:
         if (!c.wheel)
             for (size_t i = base + 4; i < base + 10; ++i) rows_[i].enabled = false;
         if (c.gt3_wheel()) rows_[base + 8].enabled = false;
-        info("Device (player 1)", app.input().device_name(0),
-             "Effects are felt while driving.");
+        info("Device (player 1)", app.input().device_name(0));
     }
 
     void build_touch(App& app) {
@@ -2385,7 +2379,6 @@ private:
         bool desktop = touch_hidden();
         if (desktop) info("On this computer", "Only used with a touchscreen");
         add(Row::Kind::Preview, "Preview", "");
-        size_t first = rows_.size();
         const bool custom = c.customized(TouchLayout::Driving) || c.customized(TouchLayout::Menu);
         action("Customize layout...", "Drag each control where you want it, resize it with a pinch or +/-, or hide it.",
                custom ? "Custom" : "Default", [a, this] { a->push(make_touch_editor_screen(exit_to_game())); });
@@ -2457,8 +2450,6 @@ private:
                    n.left_handed = v;
                    apply(n);
                });
-        if (desktop)
-            for (size_t i = first; i < rows_.size(); ++i) rows_[i].dim = true;
     }
 
     // The Disc & saves page's slow answers, found once per disc and visit: its rows are built on every
@@ -2468,7 +2459,7 @@ private:
         const Disc* disc = nullptr;
         std::vector<std::string> library; // App::recent_discs() as of the last look
         bool stale = true;                // look again (another page, back in the foreground)
-        std::string physics, physics_desc;
+        std::string physics;
         std::vector<char> there; // per library image: found
         std::vector<std::optional<platform::DiscRecord>> records;
     } disc_view_;
@@ -2482,21 +2473,18 @@ private:
         v.library = std::move(library);
         v.there.clear(), v.records.clear();
         for (const std::string& p : v.library) v.there.push_back(disc_available(p)), v.records.push_back(app.disc_record(p));
-        v.physics.clear(), v.physics_desc.clear();
+        v.physics.clear();
         if (!app.disc()) return;
         // The race physics (race_physics: the disc's own, or GT3's standing in for a program it does not know).
         std::string why;
         if (const auto exact = race::exact_program_data(*app.vfs(), &why); !exact) {
-            v.physics = "Unavailable", v.physics_desc = "Could not read the game program. See the log for details.";
+            v.physics = "Unavailable";
         } else if (const race::RacePhysics how = race::race_physics(*exact); how.own && exact->changed()) {
             v.physics = std::string(race::race_core_name(how.core)) + " (modified)";
-            v.physics_desc = "Offline races use the modified physics values from this disc. Online races and demos "
-                             "use the original Gran Turismo 3 values.";
         } else if (how.own) {
             v.physics = race::race_core_name(how.core);
         } else {
             v.physics = std::string(race::race_core_name(how.core)) + " (fallback)";
-            v.physics_desc = "This disc uses an unsupported physics model. Races use Gran Turismo 3 physics instead.";
         }
     }
 
@@ -2517,11 +2505,9 @@ private:
                 info("Disc status", "Recognized by disc ID");
             else info("Disc status", "Unknown release");
             if (d.key != region_key(d.region))
-                info("Saves and replays", "Separate (" + d.key + ")",
-                     "This disc has separate saves, replays and mod settings. Find the files in saves/" + d.key +
-                         " and replays/" + d.key + ".");
-            info("Race physics", disc_view_.physics, disc_view_.physics_desc);
-            info("File name", platform::disc_file_name(current), "");
+                info("Saves and replays", "Separate (" + d.key + ")");
+            info("Race physics", disc_view_.physics);
+            info("File name", platform::disc_file_name(current));
         } else {
             info("Current disc", "None");
         }
@@ -2531,7 +2517,7 @@ private:
                incomplete ? app.disc()->info().problem : "Choose an ISO or CHD file to open it and add it to your disc library.",
                "", [a] { a->show_open_dialog(); });
         if (!app.last_error().empty())
-            info("Last error", app.last_error(), elide_middle(app.failed_disc_path(), 77));
+            info("Last error", app.last_error());
 
         build_saves(app);
 
@@ -2555,7 +2541,6 @@ private:
                                 if (!is_current) a->request_disc(p);
                             });
             r.enabled = ok;
-            r.dim = is_current;
             r.remove = [a, p] { a->forget_recent_disc(p); };
         }
     }
@@ -2621,7 +2606,7 @@ private:
         App* a = &app;
         // PAL: the language chosen at the first start; the other discs have one.
         if (!app.vfs()) {
-            info("Language", "No disc", "The disc's language: menus, race screens and units follow it.");
+            info("Language", "No disc");
         } else if (const std::vector<Language> langs = app.vfs()->region().languages(); langs.size() > 1) {
             std::vector<std::string> names;
             int cur = 0;
@@ -2633,8 +2618,7 @@ private:
                 a->set_language(text::language_code(langs[size_t(i)]));
             });
         } else {
-            info("Language", text::language_name(app.vfs()->language()),
-                 "This disc has one language. Menus, race screens and units follow it.");
+            info("Language", text::language_name(app.vfs()->language()));
         }
         // [race] units: the disc's own (its language's: mph on the North American disc, km/h on
         // the European and Japanese ones) unless one is picked; menus and races follow it.
@@ -2748,8 +2732,7 @@ private:
                    });
         }
         std::string server = app.config().get("online", "server").value_or(kDefaultServer);
-        info("Relay server", server.empty() ? kDefaultServer : server,
-             "Change it in the online lobby (Relay server). The update check asks the same server.");
+        info("Relay server", server.empty() ? kDefaultServer : server);
 
         heading("Startup");
         bool hub = to_lower(app.config().get("app", "start").value_or("")) == "hub";

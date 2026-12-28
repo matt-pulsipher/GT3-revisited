@@ -244,9 +244,6 @@ public:
     // The AT / MT label's pen (presentation §D1; left end of the baseline) from the tachometer
     // box's centre: (-10, -15) in the in-car cluster, (-2, 28) in the outside one.
     static SDL_FPoint transmission_pen(float cx, float cy, bool onboard);
-
-private:
-public:
     static SDL_Color tire_color(int level);
 
 private:
@@ -287,14 +284,14 @@ private:
     // otherwise the top of the line. `spacing`: extra pixels after each glyph.
     void text(SDL_Renderer* r, float x, float y, const std::string& s, const char* font, float scale, SDL_Color c,
               text::HAlign a, bool baseline = false, float spacing = 0);
-    float text_width(const std::string& s, const char* font, float scale = 1, float spacing = 0);
+    float text_width(const std::string& s, const char* font);
     // The same for game text (database names: escapes and JIS pairs, drawn as the game draws them).
     void game_text(SDL_Renderer* r, float x, float y, const std::string& s, const char* font, float scale, SDL_Color c,
                    text::HAlign a, bool baseline = false, float spacing = 0);
-    float game_text_width(const std::string& s, const char* font, float scale = 1, float spacing = 0);
+    float game_text_width(const std::string& s, const char* font);
     void draw_text(SDL_Renderer* r, float x, float y, const std::string& s, bool game, const char* font, float scale,
                    SDL_Color c, text::HAlign a, bool baseline, float spacing);
-    float width_of(const std::string& s, bool game, const char* font, float scale, float spacing);
+    float width_of(const std::string& s, bool game, const char* font);
     // Lamp row / glyph runs in individual colours (odometer font glyphs), pen = left baseline.
     void glyph_run(SDL_Renderer* r, float x, float y, const std::vector<std::pair<std::string, SDL_Color>>& run,
                    const char* font);

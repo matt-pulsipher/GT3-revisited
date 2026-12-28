@@ -170,7 +170,6 @@ CarShadowParams RaceScreen::shadow_params() const {
         for (int i = 0; i < 3; ++i) p.rgb[i] = e.lamps[0].shadow_rgb[size_t(i)];
         p.alpha_scale = 1;
     }
-    p.brightness = 1; // F per frame from the road shade (car_look)
     p.headlamp = e.headlamp_pool;
     float el = -e.shadow_elev * 3.14159265f / 180.0f, az = -e.shadow_az * 3.14159265f / 180.0f;
     p.shear = render::Vec3{std::sin(az), 0, std::cos(az)} * (e.shadow_len * std::cos(el));

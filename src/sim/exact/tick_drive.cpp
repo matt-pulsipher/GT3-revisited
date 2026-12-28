@@ -111,7 +111,6 @@ F awd5_gain_later(const Car& c, F tg, F ff, F fr, const Awd3& k) {
 
 F awd5_gain(const Car& c, F tg, F ff, F fr, const Awd3& k) {
     if (!gt3_program(c.behaviour.rule(Rule::AwdGain))) return awd5_gain_later(c, tg, ff, fr, k);
-    (void)ff;
     F g = c.lat_g;
     if (g < F()) g = -g;
     const F quarter = F::raw(0x3E800000), three_q = F::raw(0x3F400000);
@@ -588,14 +587,13 @@ void wheel_speeds(Car& c) {
             const F ta = c.drive_torque[a];
             F cap = F() <= ta ? ta * d.diff_accel[a] : d.diff_decel[a] * -ta;
             if (cap < d.diff_initial[a]) cap = d.diff_initial[a];
-            bool slip = true;
             if (c.diff_lock[a] != 0) {
                 const F x = te.torque - to.torque;
                 const F c2 = cap + cap;
                 if (c2 < x || x < -c2) c.diff_lock[a] = 0;
-                else locked = true, slip = false;
+                else locked = true;
             }
-            if (slip) transfer(cap);
+            if (!locked) transfer(cap);
         } else if (type == 5) { // viscous
             F x = dw * dw;
             if (d.diff_initial[a] < x) x = d.diff_initial[a];

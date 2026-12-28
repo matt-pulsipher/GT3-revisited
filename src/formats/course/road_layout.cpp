@@ -460,7 +460,6 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
         for (int li = 0; li < 7; ++li) {
             const auto& old = was.lines[size_t(li)];
             std::vector<std::array<s32, 10>> line;
-            std::vector<bool> keep_heading;
             if (const GlbPlainMesh* m = mesh[size_t(li)]) {
                 const LayoutAiLine p = layout_ai_line(*m, fresh);
                 // Each point: its record where it was (its words), else made: the place, the arc's radius, the segment
@@ -560,7 +559,6 @@ LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, co
                 out.ai_lines[size_t(li)] = true;
                 any = true;
             }
-            (void)keep_heading;
         }
         if (any) out.ai = write_ai_section(s);
     }

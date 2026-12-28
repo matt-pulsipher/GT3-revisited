@@ -470,10 +470,6 @@ gtm1::Source native_source(const scene::Model& model, const std::vector<Value>& 
     if (!mv.is_object()) return s;
     if (!moving) throw FormatError("course layer: its moving parts are missing");
     if (moving->animators.size() != mv["animators"].size()) throw FormatError("course moving parts: the animators do not match");
-    struct Use {
-        size_t node, op; // the draw op
-        u32 chunk;       // the chunk number it draws (a range's first)
-    };
     std::map<u32, const gtm1::MovingParts::Piece*> piece_of; // chunk number -> its part
     std::vector<std::pair<u32, std::vector<gtm1::SourceOp>>> programs;
     for (const Value& n : mv["nodes"].items()) {

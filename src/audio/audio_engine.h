@@ -159,8 +159,8 @@ public:
 private:
     bool load_sequences(Vfs& vfs);
     bool play_sequence_file(Vfs& vfs, const std::string& path, int index, float volume);
-    void start_stream(std::unique_ptr<MusicStream> stream, std::shared_ptr<Bytes> data, float volume, bool resume,
-                      const std::string& what, float trim = 1.0f);
+    void start_stream(std::unique_ptr<MusicStream> stream, float volume, bool resume, const std::string& what,
+                      float trim = 1.0f);
     void stop_stream();
     // Puts both streams on physical device `phys`, else on the default; false if neither opens.
     bool use_device(SDL_AudioDeviceID phys);
@@ -177,7 +177,6 @@ private:
     mutable double buffer_seconds_ = 0;
     mutable std::mutex mutex_;
     std::unique_ptr<MusicStream> music_;
-    std::shared_ptr<Bytes> music_data_; // backing store when not streamed from disc
     double music_length_ = 0.0;
     float music_volume_ = 0.8f;
     float stream_level_ = 1.0f; // the current stream request's level

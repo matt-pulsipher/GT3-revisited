@@ -25,7 +25,6 @@ void align(Bytes& b, size_t a) { b.resize((b.size() + a - 1) / a * a, 0); }
 // The program of the node at `start`, op by op, with each op's offset (and the end: the offset past op 0x00).
 std::vector<SourceOp> parse_program(ByteSpan d, size_t start, std::vector<size_t>& at) {
     std::vector<SourceOp> ops;
-    std::vector<size_t> skips; // per op 0x0A: the offset it jumps to
     size_t pc = start;
     for (;;) {
         if (pc >= d.size()) throw FormatError("GTM1 program runs off the end");
@@ -42,8 +41,7 @@ std::vector<SourceOp> parse_program(ByteSpan d, size_t start, std::vector<size_t
         if (op.code == 0x0A) {
             n = 1 + 12 * size_t(d[a]);
             const size_t f = a + n;
-            skips.push_back(f + size_t(s32(s16(rd16(d, f)))));
-            op.skip_to = skips.size() - 1; // resolved below
+            op.skip_to = f + size_t(s32(s16(rd16(d, f)))); // the offset it jumps to, resolved below
             op.operands.assign(d.begin() + ptrdiff_t(a), d.begin() + ptrdiff_t(a + n));
             ops.push_back(std::move(op));
             pc = a + n + 2;
@@ -59,8 +57,7 @@ std::vector<SourceOp> parse_program(ByteSpan d, size_t start, std::vector<size_t
     }
     for (SourceOp& op : ops)
         if (op.code == 0x0A) {
-            const size_t target = skips[op.skip_to];
-            auto it = std::find(at.begin(), at.end(), target);
+            auto it = std::find(at.begin(), at.end(), op.skip_to);
             if (it == at.end()) throw FormatError("GTM1 box cull jumps into an op");
             op.skip_to = size_t(it - at.begin()); // (the end: ops.size())
         }

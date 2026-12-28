@@ -255,7 +255,6 @@ void MenuRenderer::draw_element(const Element& e, const std::vector<SDL_Texture*
             req.style = &cut;
         }
         SDL_Rect old_clip{};
-        bool clipped = false;
         if (t.text_clip) {
             bool had = SDL_RenderClipEnabled(r_);
             SDL_GetRenderClipRect(r_, &old_clip);
@@ -263,7 +262,6 @@ void MenuRenderer::draw_element(const Element& e, const std::vector<SDL_Texture*
             SDL_Rect both = c;
             if (had) SDL_GetRectIntersection(&c, &old_clip, &both);
             SDL_SetRenderClipRect(r_, &both);
-            clipped = true;
             if (!had) old_clip = {0, 0, 0, 0};
         }
         req.box = {left + t.text_dx * sx, top, right - left, bottom - top};
@@ -274,7 +272,7 @@ void MenuRenderer::draw_element(const Element& e, const std::vector<SDL_Texture*
         if (t.has_text_color) tc = {t.text_color.r, t.text_color.g, t.text_color.b, tc.a};
         req.color = modulate(tc);
         text_(r_, req);
-        if (clipped) SDL_SetRenderClipRect(r_, old_clip.w ? &old_clip : nullptr);
+        if (t.text_clip) SDL_SetRenderClipRect(r_, old_clip.w ? &old_clip : nullptr);
     }
     if (ro.outlines || (widget && ro.widget_labels)) {
         SDL_FRect box{left, top, right - left, bottom - top};

@@ -74,9 +74,9 @@ public:
     bool load(Vfs& vfs, int sound_id, int variant, std::string* error = nullptr, const std::string& dir = {},
               EngineBanks* shared = nullptr);
     void set_banks(std::shared_ptr<const sound::EngineBank> engine, std::shared_ptr<const sound::EngineBank> exhaust);
-    bool loaded() const { return engine_ || exhaust_; }
-    const sound::EngineBank* engine_bank() const { return engine_.get(); }
-    const sound::EngineBank* exhaust_bank() const { return exhaust_.get(); }
+    bool loaded() const { return players_[0].bank || players_[1].bank; }
+    const sound::EngineBank* engine_bank() const { return players_[0].bank.get(); }
+    const sound::EngineBank* exhaust_bank() const { return players_[1].bank.get(); }
 
     void set_view(View v) { view_ = v; }
     View view() const { return view_; }
@@ -121,7 +121,6 @@ private:
     // Unit volume (14-bit L/R) for a gain and the constant-power pan.
     static void unit_volume(float gain, float pan, s32& l, s32& r);
 
-    std::shared_ptr<const sound::EngineBank> engine_, exhaust_;
     Player players_[2];
     View view_ = View::ChaseOwn;
     float volume_ = 1.0f;

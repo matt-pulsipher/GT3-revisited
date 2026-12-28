@@ -806,8 +806,8 @@ size_t CarVisual::add_items(std::vector<render::DrawItem>& items, const sim::Veh
             for (int k = 0; shadow_[0] && look.cast_shadow && k < look.lamp_shadows && k < 4; ++k)
                 if (look.lamp_alpha[k] > 0.01f)
                     shadow(shadow_[0].get(), bias * g * shear(look.lamp_shear[k]), look.lamp_alpha[k]);
-            if (shadow_[0] && look.cast_shadow && look.lamp_shadows == 0 && look.shadow * shadow_params_.brightness > 0.01f)
-                shadow(shadow_[0].get(), bias * g * sh, look.shadow * shadow_params_.brightness); // > 1: blend clamps
+            if (shadow_[0] && look.cast_shadow && look.lamp_shadows == 0 && look.shadow > 0.01f)
+                shadow(shadow_[0].get(), bias * g * sh, look.shadow); // > 1: blend clamps
             if (shadow_[2] && look.headlamp_pool) shadow(shadow_[2].get(), bias * g * flat, 1);
             if (shadow_[1]) shadow(shadow_[1].get(), bias * g * flat, look.cast_shadow ? 1.0f : 0.85f);
         }

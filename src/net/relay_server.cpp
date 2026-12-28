@@ -902,10 +902,6 @@ void RelayServer::slot_status(const Address& to, const Session& s, double now) {
             w.u16_(wait < 0 ? kWaitUnknown : u16(std::min(65534.0, std::ceil(wait / 1000))));
             return send(to, w);
         }
-    w.u8_(u8(RvSlot::Released));
-    w.u8_(0);
-    w.u16_(0), w.u16_(0);
-    send(to, w);
 }
 
 // --- versions file ---

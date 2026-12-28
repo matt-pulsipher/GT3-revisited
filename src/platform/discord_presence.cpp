@@ -186,11 +186,11 @@ std::vector<std::string> socket_paths(const std::function<const char*(const char
 
 namespace {
 
-// The string value of the first "key" in a JSON object from `from` on (no unescaping beyond \"
-// and \\; "" when it is not a string).
-std::string string_value(std::string_view json, std::string_view key, size_t from = 0) {
+// The string value of the first "key" in a JSON object (no unescaping beyond \" and \\; "" when
+// it is not a string).
+std::string string_value(std::string_view json, std::string_view key) {
     std::string pat = "\"" + std::string(key) + "\"";
-    size_t at = json.find(pat, from);
+    size_t at = json.find(pat);
     if (at == std::string_view::npos) return "";
     at = json.find(':', at + pat.size());
     if (at == std::string_view::npos) return "";

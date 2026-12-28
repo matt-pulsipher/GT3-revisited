@@ -340,7 +340,7 @@ void arcade_entries(const std::string& page, const std::string& game, const std:
                     std::vector<std::string>& entries) {
     GtModeSession* s = S();
     if (!s) return;
-    if (concept_active()) return concept_arcade_entries(page, game, car_class, entries);
+    if (concept_active()) return concept_arcade_entries(page, game, entries);
     const GtMode& gt = s->gt();
     auto keep_in_order = [&](const std::vector<std::string>& wanted) {
         std::vector<std::string> out;

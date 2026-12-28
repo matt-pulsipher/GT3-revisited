@@ -120,9 +120,6 @@ std::string state_extras(const scene::Primitive& p, bool texel_scaled) {
     return "{\"gt3r\":{" + e + "}}";
 }
 
-// The bytes of primitives' draw state that tell pieces apart (their indices, texture, flags and state extras).
-std::string state_extras_key(const std::vector<scene::Primitive>& prims);
-
 // A node's "matrix" for a transform in GT3's axes (row vectors, translation in row 3: the same order as glTF's
 // column-major), turned with the vertices: R M R (R its own inverse). Empty for the identity.
 std::string turned_matrix(const std::array<float, 16>& m) {
@@ -134,6 +131,7 @@ std::string turned_matrix(const std::array<float, 16>& m) {
     return out + "]";
 }
 
+// The bytes of primitives' draw state that tell pieces apart (their indices, texture, flags and state extras).
 std::string state_extras_key(const std::vector<scene::Primitive>& prims) {
     std::string k;
     for (const scene::Primitive& p : prims)
@@ -186,7 +184,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                         const std::vector<GlbPlainLayer>& plain) {
     Writer w;
     std::string images, textures, sampler_list, materials, meshes, nodes, animations;
-    int image_count = 0, texture_count = 0, sampler_count = 0, mesh_count = 0, node_count = 0, animation_count = 0;
+    int image_count = 0, sampler_count = 0, mesh_count = 0, node_count = 0;
     std::map<int, int> samplers; // (clamp u, clamp v, nearest, no mips) -> sampler
     std::map<std::string, int> material_of; // material JSON (without its name) -> material
     std::map<std::string, int> names;       // material name -> uses
@@ -242,12 +240,11 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                                 ",\"wrapT\":" + (tx.clamp_v ? "33071" : "10497") + "}";
                 it = samplers.emplace(s, sampler_count++).first;
             }
-            textures += std::string(texture_count ? "," : "") + "{\"source\":" + std::to_string(image_count) +
+            textures += std::string(image_count ? "," : "") + "{\"source\":" + std::to_string(image_count) +
                         ",\"sampler\":" + std::to_string(it->second) + extras + "}";
-            ++image_count;
-            return texture_count++;
+            return image_count++;
         };
-        const int first_texture = texture_count;
+        const int first_texture = image_count;
         std::vector<std::string> image_of, seen_of(model.textures.size());
         for (const scene::Texture& tx : model.textures) add_image(tx, nullptr, {}), image_of.push_back(last_image);
         std::map<int, int> scaled_of; // model texture -> its copy as seen (-1: a texel past 0x80, none)
@@ -868,7 +865,6 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
         int k = 0;
         for (const Channel& c : channels) {
             const size_t keys = c.times.size();
-            if (keys == 0) continue;
             const int in = w.accessor(w.view(c.times.data(), keys * 4, 0), 5126, keys, "SCALAR",
                                       ",\"min\":[" + num(c.times.front()) + "],\"max\":[" + num(c.times.back()) + "]");
             const size_t comps = c.values.size() / keys;
@@ -880,7 +876,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
                   ",\"path\":\"" + c.path + "\"}}";
             ++k;
         }
-        if (k) animations = "{\"name\":\"moving parts\",\"channels\":[" + ch + "],\"samplers\":[" + sm + "]}", animation_count = 1;
+        animations = "{\"name\":\"moving parts\",\"channels\":[" + ch + "],\"samplers\":[" + sm + "]}";
     }
 
     // The course's other sections, in a node's extras (a 3D program keeps those; docs/formats/gltf.md "Course files").
@@ -904,7 +900,7 @@ Bytes export_glb_layers(const std::vector<GlbLayer>& layers, const GlbExportOpti
     json += ",\"scene\":0,\"scenes\":[{\"name\":" + quoted(scene_name) + ",\"nodes\":[" + join(roots) + "]}]";
     if (node_count) json += ",\"nodes\":[" + nodes + "]";
     if (mesh_count) json += ",\"meshes\":[" + meshes + "]";
-    if (animation_count) json += ",\"animations\":[" + animations + "]";
+    if (!animations.empty()) json += ",\"animations\":[" + animations + "]";
     if (!materials.empty()) json += ",\"materials\":[" + materials + "]";
     if (image_count)
         json += ",\"images\":[" + images + "],\"textures\":[" + textures + "],\"samplers\":[" + sampler_list + "]";

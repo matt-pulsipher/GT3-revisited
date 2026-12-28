@@ -800,8 +800,7 @@ void RaceScreen::set_scrub_state(const ScrubState& s) {
     pylons_.set_bodies(s.pylons);
 }
 
-void RaceScreen::restore_replay_keyframe(App& app, const ReplayKeyframe& k) {
-    (void)app;
+void RaceScreen::restore_replay_keyframe(const ReplayKeyframe& k) {
     RaceField* f = exact_field();
     if (!f || !k.field || !k.screen || !exact_restore(*f, *k.field)) return;
     set_scrub_state(*k.screen);
@@ -940,7 +939,7 @@ bool RaceScreen::update_replay_scrub(App& app, const MenuInput& m, double dt) {
             }
             void capture() { s.capture_replay_keyframe(); }
             bool restore(const ReplayKeyframe& k) {
-                s.restore_replay_keyframe(app, k);
+                s.restore_replay_keyframe(k);
                 return true;
             }
             void restart() {} // (frame 0 is always kept)

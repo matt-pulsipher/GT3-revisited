@@ -190,7 +190,7 @@ void RaceScreen::restore_suspended_shell(const race::suspend::RestoredCheckpoint
     } catch (const std::exception& e) {
         LOG_WARN("Suspend: the visit's ghost cannot be read: %s", e.what());
     }
-    update_dirt(0); // (the car as the race has it, also when the player leaves before another step)
+    update_dirt(); // (the car as the race has it, also when the player leaves before another step)
 }
 
 // Maps the menu's identifiers to a course label and a database car label:

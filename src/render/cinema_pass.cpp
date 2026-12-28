@@ -1801,7 +1801,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     }
 
     // The passes sample src_color in place, scaled to its active rectangle (src_uv_scale), with no copy.
-    (void)src_is_hdr;
     SDL_GPUTexture* scene_src = src_color;
 
     // The aux G-buffer: view normals, screen velocity, roughness and material class, albedo, reversed-Z depth.

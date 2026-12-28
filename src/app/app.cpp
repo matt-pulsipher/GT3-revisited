@@ -1190,7 +1190,7 @@ SDL_AppResult App::iterate() {
     apply_screen_changes();
     Screen* top = screens_.empty() ? nullptr : screens_.back().get();
     discord_status().frame(*this, top && top->update_prompts());
-    updates().frame(*this, !shader_wait_.active() && top && top->update_prompts());
+    updates().frame(!shader_wait_.active() && top && top->update_prompts());
     const bool modal = updates().modal(); // the update dialog takes the input
     const Uint64 input_start = SDL_GetTicksNS();
     if (modal && top && top->landscape_ui()) top->cancel_contact();

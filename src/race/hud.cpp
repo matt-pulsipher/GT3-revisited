@@ -28,7 +28,6 @@ constexpr float kSy = 360.0f / 448.0f;
 // verified against captures of the original: amber text measures (200..208, 120..128, 16..24)).
 constexpr SDL_Color kAmber{208, 128, 24, 255};   // 0x801880D0
 constexpr SDL_Color kRed{240, 0, 0, 255};        // 0x800000F0
-constexpr SDL_Color kGrey{200, 205, 215, 255};
 constexpr SDL_Color kTransmission{136, 160, 160, 255}; // 0x80A0A088: the AT / MT label (tachometers)
 
 // A packed GS colour (R in the low byte) as drawn: the RGB as is, the alpha x 2 (0x80 opaque).
@@ -36,9 +35,8 @@ SDL_Color gs_colour(u32 c) {
     return {u8(c), u8(c >> 8), u8(c >> 16), u8(std::min<u32>(255, (c >> 24) * 2))};
 }
 
-// The game area (UI units, Hud::set_screen) and the HUD's target rectangle in it (the whole
-// area, or the 4:3 frame of the original-resolution picture); set by Hud::draw.
-SDL_FRect g_screen{0, 0, 640, 360};
+// The HUD's target rectangle in the game area (Hud::set_screen, UI units): the whole area, or the
+// 4:3 frame of the original-resolution picture; set by Hud::draw.
 SDL_FRect g_vp{0, 0, 640, 360};
 // Per-block transform (touch-control safe area): the block is scaled by g_s about the
 // pivot (UI units, before the shift) and shifted by (g_dx, g_dy). Identity normally.
@@ -311,21 +309,15 @@ std::vector<SDL_FRect> Hud::measure(const std::function<void()>& block) {
     return measured_;
 }
 
-float Hud::text_width(const std::string& s, const char* font, float scale, float spacing) {
-    return width_of(s, false, font, scale, spacing);
-}
+float Hud::text_width(const std::string& s, const char* font) { return width_of(s, false, font); }
 
-float Hud::game_text_width(const std::string& s, const char* font, float scale, float spacing) {
-    return width_of(s, true, font, scale, spacing);
-}
+float Hud::game_text_width(const std::string& s, const char* font) { return width_of(s, true, font); }
 
-float Hud::width_of(const std::string& s, bool game, const char* font, float scale, float spacing) {
-    if (!fonts_ok_) return float(s.size()) * 8 * scale;
+float Hud::width_of(const std::string& s, bool game, const char* font) {
+    if (!fonts_ok_) return float(s.size()) * 8;
     text::TextStyle st;
     text::GameFont* f = fonts_.resolve(font, st);
     if (!f) return 0;
-    st.scale = scale;
-    st.spacing = spacing;
     return (game ? f->measure_game(s, st) : f->measure(s, st)).x;
 }
 
@@ -450,7 +442,6 @@ SDL_FPoint Hud::transmission_pen(float cx, float cy, bool onboard) {
 }
 
 void Hud::draw_replay_mark(SDL_Renderer* r, float alpha, const SDL_FRect* viewport, bool four_three) {
-    g_screen = screen_;
     g_vp = viewport ? *viewport : screen_;
     g_43 = four_three;
     g_dx = g_dy = 0, g_s = 1;
@@ -465,7 +456,6 @@ void Hud::draw_replay_mark(SDL_Renderer* r, float alpha, const SDL_FRect* viewpo
 }
 
 void Hud::draw_title(SDL_Renderer*, const HudData& d, const SDL_FRect* viewport) {
-    g_screen = screen_;
     g_vp = viewport ? *viewport : screen_;
     g_43 = d.four_three;
     g_dx = g_dy = 0, g_s = 1;
@@ -492,7 +482,6 @@ void Hud::draw_title(SDL_Renderer*, const HudData& d, const SDL_FRect* viewport)
 }
 
 void Hud::draw_pause(SDL_Renderer* r, int selected, const SDL_FRect* viewport, bool four_three) {
-    g_screen = screen_;
     g_vp = viewport ? *viewport : screen_;
     g_43 = four_three;
     g_dx = g_dy = 0, g_s = 1;
@@ -509,13 +498,12 @@ void Hud::draw_pause(SDL_Renderer* r, int selected, const SDL_FRect* viewport, b
 }
 
 void Hud::draw_replay_pause(SDL_Renderer* r, int selected, const SDL_FRect* viewport, bool four_three) {
-    g_screen = screen_;
     g_vp = viewport ? *viewport : screen_;
     g_43 = four_three;
     g_dx = g_dy = 0, g_s = 1;
     // Measured on the captures: the frame dimmed, a dark strip 96..536 x 183..240, buttons
     // 124..236 / 244..356 / 364..508 x 192..216 (selected light orange).
-    fill(r, g_screen.x, g_screen.y, g_screen.w, g_screen.h, SDL_Color{0, 0, 0, 110}); // (the whole screen)
+    fill(r, screen_.x, screen_.y, screen_.w, screen_.h, SDL_Color{0, 0, 0, 110}); // (the whole screen)
     fill(r, ux(96), uy(183), 440 * vsx(), 57 * vsy(), SDL_Color{0, 0, 0, 90});
     static const char* const kLabel[3] = {"CONTINUE", "EXIT", "REPLAY OPTIONS"};
     const float x0[3] = {124, 244, 364}, x1[3] = {236, 356, 508};
@@ -864,7 +852,6 @@ void Hud::draw_rank(SDL_Renderer* r, const HudData& d, int view) {
 }
 
 void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
-    g_screen = screen_;
     g_vp = viewport ? *viewport : screen_;
     g_43 = d.four_three;
     ++blink_;
@@ -877,7 +864,7 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     // Touch controls: the full meter clusters move inside the uncovered area, the top blocks
     // only where a control would cover them (full screen, no controls = no shift).
     const SDL_FRect& sa = d.safe_area;
-    const float sr = g_screen.x + g_screen.w, sb = g_screen.y + g_screen.h;
+    const float sr = screen_.x + screen_.w, sb = screen_.y + screen_.h;
     float left = std::max(0.0f, sa.x), right = std::min(0.0f, sa.x + sa.w - sr),
           bottom = std::min(0.0f, sa.y + sa.h - sb), top = std::max(0.0f, sa.y);
     // The mode's rows for this camera view (0 in-car, 1 outside; presentation §D4).
@@ -890,7 +877,7 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
             // Shrink about the bottom centre in-car, the bottom right in the outside view.
             g_px = d.onboard ? g_vp.x + g_vp.w / 2 : sr, g_py = sb;
             g_dx = d.onboard ? 0 : right, g_dy = bottom;
-            g_s = std::clamp(sa.w / std::min(560.0f, g_screen.w - 80.0f), 0.7f, 1.0f);
+            g_s = std::clamp(sa.w / std::min(560.0f, screen_.w - 80.0f), 0.7f, 1.0f);
             draw_meters(r, d);
         } else if (const HudRow* panel = row(HudPart::Meters, 64)) {
             // The outside replay's speed and gear share the pedals' left anchor (§D9).
@@ -1018,7 +1005,7 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     // outlines dark grey.
     const HudRow* tyres = row(HudPart::Tires);
     if (tyres && (d.items & kItemTires) && d.show_tires && tire_outline_.tex) {
-        g_dx = 0, g_dy = std::min(0.0f, d.safe_area.y + d.safe_area.h - (g_screen.y + g_screen.h));
+        g_dx = 0, g_dy = std::min(0.0f, d.safe_area.y + d.safe_area.h - (screen_.y + screen_.h));
         float x = anchor(tyres->x, 0, tyres->align), y = tyres->y - tire_outline_.h;
         SDL_FRect rc{ux(x), uy(y), tire_outline_.w * vsx(), tire_outline_.h * vsy()};
         for (int i = 0; i < 4; ++i) {
@@ -1048,7 +1035,6 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     if (const HudRow* sw = row(HudPart::Steering); sw && (d.items & kItemSteering)) draw_steering_row(r, d, *sw, 0);
     if (const HudRow* ab = row(HudPart::AccelBrake, 0); ab && (d.items & kItemAccelBrake)) draw_pedals_row(r, d, *ab, 0);
     SDL_SetRenderDrawBlendMode(r, prev_blend);
-    (void)kGrey;
 }
 
 // The logger display (the Analyzer's REPLAY; RaceSolitaire's display of mode LOGGER): its rows for one car, `dx` frame
@@ -1057,7 +1043,6 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
 // Analyzer's own page. The parts are the race display's: a release's own pictures say which kind it draws (Gran
 // Turismo 3's "steering" wheel and accel / brake gauges, Concept's "replay_sign_*" boxes).
 void Hud::draw_logger(SDL_Renderer* r, const HudData& d, float dx, const SDL_FRect* viewport) {
-    g_screen = screen_;
     g_vp = viewport ? *viewport : screen_;
     g_43 = d.four_three;
     g_dx = 0, g_dy = 0, g_s = 1;
