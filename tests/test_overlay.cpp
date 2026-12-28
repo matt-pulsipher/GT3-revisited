@@ -992,7 +992,7 @@ TEST(overlay_camera_example_mods) {
             CHECK(m.host.camera(in, out) || i == 0);
             widen = std::tan(out.fov / 2) / std::tan(in.fov / 2);
         }
-        CHECK(widen > 1.19f && widen <= 1.2f);
+        CHECK(widen > 1.19f && widen < 1.2001f); // (the lens goes through tan and atan: a last bit over 1.2 on some libraries)
         // The shake grows when the wheels move: all four 2 cm up, then down, every step.
         in.has_wheels = true;
         float shake[2] = {};
