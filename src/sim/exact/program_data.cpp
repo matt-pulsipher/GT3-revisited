@@ -223,11 +223,13 @@ bool check_stick_curve(ByteSpan b) { // 256 bytes not falling from 0 to 255, sym
         if (b[k] + b[255 - k] != 255 && b[k] + b[255 - k] != 256) return false;
     return true;
 }
-bool check_effect_kinds(ByteSpan b) { // a kind 0 .. 15 per surface
+// A surface's effect kind: one of the 16 effect records of the course (ExactRace::emit); also its table's limit.
+bool limit_effect_kinds(ByteSpan b) {
     for (size_t o = 0; o < b.size(); o += 4)
         if (word_at(b, o) > 15) return false;
-    return any_set(b);
+    return true;
 }
+bool check_effect_kinds(ByteSpan b) { return limit_effect_kinds(b) && any_set(b); } // a kind 0 .. 15 per surface
 bool check_effect_scales(ByteSpan b) { // 8 scales 0 .. 4
     for (size_t o = 0; o < b.size(); o += 4) {
         const float f = float_at(b, o);
@@ -245,12 +247,6 @@ bool check_pod_messages(ByteSpan b) { // the HUD messages 0x10 and 0x11: their n
 // ---- the limits: what the engine needs of any table, whatever its values (GT3's code takes the rest) --------------------
 // The rolling-resistance curve's 1 .. 8 points (statics()).
 bool limit_static(ByteSpan b) { return b[0x0B] >= 1 && b[0x0B] <= 8; }
-// A surface's effect kind: one of the 16 effect records of the course (ExactRace::emit).
-bool limit_effect_kinds(ByteSpan b) {
-    for (size_t o = 0; o < b.size(); o += 4)
-        if (word_at(b, o) > 15) return false;
-    return true;
-}
 
 using T = ProgramData::Table;
 struct TableDef {
@@ -968,12 +964,8 @@ u64 ProgramData::fingerprint() const {
     // (and on its own store layout for the races' solo recorders, Rule::RecordStore: a record made when they had GT3's is
     // another program's)
     if (!gt3_program(own_.rule(Rule::RecordStore))) mix(0x1B), mix(0x04);
-    for (size_t i = 0; i < kTables_n; ++i) {
-        mix(u8(i));
-        for (u8 c : ranges_[i].bytes) mix(c);
-    }
-    for (size_t i = kTables_n; i < kAllTables_n; ++i) { // (the later builds' own tables: only where the disc has one)
-        if (ranges_[i].bytes.empty()) continue;
+    for (size_t i = 0; i < kAllTables_n; ++i) {
+        if (i >= kTables_n && ranges_[i].bytes.empty()) continue; // (the later builds' own tables: only where the disc has one)
         mix(u8(i));
         for (u8 c : ranges_[i].bytes) mix(c);
     }

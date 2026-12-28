@@ -51,6 +51,16 @@ public:
         const std::vector<u32>* rgba = nullptr;
     };
     bool update_textures(const std::vector<TextureUpdate>& updates);
+    // Texture `index`'s texels as palette indices (one byte each, its width x height), for update_palettes.
+    void index_texture(size_t index, std::vector<u8> texels);
+    // New colors for textures given to index_texture, once per drawn frame, before anything of the frame is drawn: as
+    // update_textures with those colors, for the textures sampled since their last upload. The others are uploaded when
+    // something next samples them (sampled_texture), with the colors they have by then. For a headset, all are uploaded here.
+    struct PaletteUpdate {
+        size_t index = 0;
+        u32 colors[256] = {}; // RGBA8 by palette index
+    };
+    bool update_palettes(const std::vector<PaletteUpdate>& updates);
     // Replaces the geometry: the meshes and the vertex and index buffers (grown when needed);
     // no wireframe lines. E.g. the course's animated nodes, every frame.
     bool update_geometry(const std::vector<scene::Mesh>& meshes);
@@ -92,14 +102,17 @@ public:
         std::vector<u8> primitive_tex_min_alpha; // parallel to `primitives`: minimum texel alpha in uv_region (empty: use TextureInfo::min_alpha)
     };
     struct TextureInfo {
-        SDL_GPUTexture* texture = nullptr;
+        bool has_texture() const { return texture != nullptr; } // (the texture itself: sampled_texture)
         bool clamp_u = false, clamp_v = false;
         bool no_mips = false;    // scene::Texture::no_mips
         u8 coverage_ref = 0;     // scene::Texture::coverage_ref
         bool compressed = false; // made in GpuContext::compressed_format()
-        bool dynamic = false;    // modified via update_textures() (CLUT animation)
+        bool dynamic = false;    // modified via update_textures() or update_palettes() (CLUT animation)
         u32 width = 0, height = 0;
         u8 min_alpha = 0;        // minimum texel alpha byte (0..255; 255 when fully opaque)
+    private:
+        friend class GpuModel;
+        SDL_GPUTexture* texture = nullptr;
     };
 
     // A model made ready for the GPU off its thread (prepare): its buffers' contents and its textures' levels, so that
@@ -158,7 +171,21 @@ public:
         if (size_t(node) + 1 >= node_start_.size()) return {};
         return {node_meshes_.data() + node_start_[node], node_meshes_.data() + node_start_[size_t(node) + 1]};
     }
+    // What is known of the textures, all but the textures themselves: sampled_texture() is the only way to one.
     const std::vector<TextureInfo>& textures() const { return texture_source_ ? texture_source_->textures_ : textures_; }
+    // Texture `index` (null: none) for a draw of this frame, to be asked for again in the next: its latest colors are
+    // uploaded first when they are not there yet, in a command buffer submitted at once and so ahead of the one the draw is
+    // recorded in. On the thread that draws.
+    SDL_GPUTexture* sampled_texture(size_t index) const {
+        const GpuModel& m = texture_source_ ? *texture_source_ : *this;
+        if (index < m.indexed_.size() && m.indexed_[index]) m.sample_indexed(index);
+        return m.textures_[index].texture;
+    }
+    // False while an index_texture has colors that are not uploaded (nothing sampled it since).
+    bool texture_current(size_t index) const {
+        const GpuModel& m = texture_source_ ? *texture_source_ : *this;
+        return index >= m.indexed_.size() || !m.indexed_[index] || !m.indexed_[index]->stale;
+    }
     SDL_GPUBuffer* vertex_buffer() const { return vertices_; }
     SDL_GPUBuffer* index_buffer() const { return indices_; }
     SDL_GPUIndexElementSize index_element_size() const {
@@ -193,6 +220,16 @@ private:
     void index_nodes();
     // update_geometry's and update_geometry_raw's upload of the new meshes_' vertices and u32 indices.
     bool upload_geometry(const std::vector<scene::Vertex>& verts, const std::vector<u32>& indices);
+    // A texture of index_texture.
+    struct IndexedTexture {
+        std::vector<u8> texels;
+        bool used[256] = {}; // the palette indices among `texels`
+        u32 colors[256] = {}; // the latest
+        bool stale = false;   // `colors` are not uploaded yet
+        bool sampled = false; // by a draw, since the last upload
+        std::vector<u32> rgba() const;
+    };
+    void sample_indexed(size_t index) const;
 
     GpuContext* ctx_;
     SDL_GPUDevice* device_;
@@ -202,6 +239,7 @@ private:
     // node_meshes(n) = node_meshes_[node_start_[n], node_start_[n + 1]).
     std::vector<u32> node_start_, node_meshes_;
     std::vector<TextureInfo> textures_;
+    std::vector<std::unique_ptr<IndexedTexture>> indexed_; // by texture index; null for the others
     const GpuModel* texture_source_ = nullptr; // the model whose textures this one draws with
     u32 vertex_capacity_ = 0, index_capacity_ = 0; // update_geometry's buffers (bytes)
     size_t vertex_count_ = 0;

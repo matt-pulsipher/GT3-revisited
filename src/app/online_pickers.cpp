@@ -217,7 +217,7 @@ void PickerArt::load(App& app) {
         a.scenes.push_back(ref.scene);
         for (const menu::Layer& l : ref.layout().layers)
             for (const menu::Element& e : l.elements)
-                if (e.image && e.image->image < ref.scene->images().size()) each(e, ref_of(scene, e));
+                if (e.image && e.image->image < ref.scene->image_count()) each(e, ref_of(scene, e));
     };
     auto ends = [](const std::string& s, const char* suffix) {
         size_t n = std::strlen(suffix);
@@ -271,7 +271,7 @@ void PickerArt::load(App& app) {
                     if (l.name == it.str80)
                         for (const menu::Element& e : l.elements)
                             if (e.name.rfind("logo", 0) == 0 && e.image &&
-                                e.image->image < rp.scene->images().size()) {
+                                e.image->image < rp.scene->image_count()) {
                                 a.makers[maker] = ref_of(scene, e);
                                 a.maker_region[maker] = ri;
                             }
@@ -293,7 +293,7 @@ SDL_Texture* PickerArt::texture(App& app, int scene, int image) {
     auto key = std::make_pair(scene, image);
     if (auto it = textures_.find(key); it != textures_.end()) return it->second;
     SDL_Texture* t = nullptr;
-    const menu::MenuImage& img = art_->scenes[size_t(scene)]->images()[size_t(image)];
+    const menu::MenuImage img = art_->scenes[size_t(scene)]->decode_image(size_t(image));
     if (!img.rgba.empty()) {
         t = SDL_CreateTexture(app.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, int(img.width),
                               int(img.height));
@@ -448,7 +448,7 @@ PickerArt::Image PickerArt::reflection_map(App& app) {
     load(app);
     const Ref& r = art_->reflection;
     if (r.scene < 0) return kNoImage;
-    const menu::MenuImage& img = art_->scenes[size_t(r.scene)]->images()[size_t(r.image)];
+    const menu::MenuImage& img = art_->scenes[size_t(r.scene)]->image(size_t(r.image));
     if (img.rgba.empty()) return kNoImage;
     return {img.width, img.height, &img.rgba};
 }

@@ -6,6 +6,7 @@
 
 #include "base/flight_recorder.h"
 #include "base/log.h"
+#include "base/parallel_for.h"
 #include "platform/render_scale.h"
 #include "render/guard_band.h"
 #include "render/mod_shaders.h"
@@ -180,6 +181,26 @@ bool GpuContext::open_gles(SDL_Window* window, const GpuOptions& options) {
 #endif
 }
 
+unsigned gpu_build_threads(std::string_view driver, bool mobile, unsigned cores) {
+    if (driver != "metal" || mobile) return 1;
+    return std::clamp(cores / 2, 1u, 6u); // (cores 0: not known)
+}
+
+template <class Work>
+void GpuContext::build_each(size_t n, const Work& work) const {
+    constexpr Uint64 kCompiled = SDL_NS_PER_MS; // (kept by the driver: about 0.02 ms on an M1 Max; compiled: from 2 ms)
+    const char* driver = SDL_GetGPUDeviceDriver(device_);
+    const unsigned threads = gpu_build_threads(driver ? driver : "", platform::is_mobile(), std::thread::hardware_concurrency());
+    size_t done = 0;
+    for (Uint64 took = 0; done < n && (threads < 2 || took < kCompiled); ++done) {
+        const Uint64 start = SDL_GetTicksNS();
+        work(done, true);
+        took = SDL_GetTicksNS() - start;
+    }
+    if (const size_t again = parallel_for_retry(n - done, threads, [&](size_t i, bool last) { return work(done + i, last); }))
+        LOG_INFO("3D renderer: %zu of %zu failed among others; made again alone", again, n);
+}
+
 namespace {
 
 SDL_GPUTextureFormat sdl_block_format(BlockFormat fmt) {
@@ -209,33 +230,44 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
     if (!open) return false;
     if (renderer_ && SDL_GetRenderWindow(renderer_)) SDL_SetRenderVSync(renderer_, options.vsync ? 1 : 0);
 
-    vs_ = make_shader(Stage::Vertex);
-    vs_clipped_ = make_shader(Stage::ClippedVertex);
-    vs_fast_ = make_shader(Stage::FastVertex);
-    vs_depth_ = make_shader(Stage::DepthVertex);
-    fs_ = make_shader(Stage::Fragment);
-    fs_plain_ = make_shader(Stage::PlainFragment);
-    fs_opaque_ = make_shader(Stage::OpaqueFragment);
-    fs_fast_plain_ = make_shader(Stage::FastPlainFragment);
-    fs_fast_opaque_ = make_shader(Stage::FastOpaqueFragment);
-    fs_fast_uvr_ = make_shader(Stage::FastUvrFragment);
-    fs_fast_uvr_opaque_ = make_shader(Stage::FastUvrOpaqueFragment);
-    fs_post_ = make_shader(Stage::PostFragment);
-    fs_env_ = make_shader(Stage::EnvReflFragment);
-    fs_filter_ = make_shader(Stage::FilterFragment);
-    fs_resample_ = make_shader(Stage::ResampleFragment);
-    fs_fx_ = make_shader(Stage::FxFragment);
-    fs_no_color_ = make_shader(Stage::NoColorFragment);
-    fs_alpha_fill_ = make_shader(Stage::AlphaFillFragment);
-    fs_alpha_zero_ = make_shader(Stage::AlphaZeroFragment);
-    fs_present_grade_ = make_shader(Stage::PresentGradeFragment);
-    if (!vs_ || !vs_clipped_ || !vs_fast_ || !vs_depth_ || !fs_ || !fs_plain_ || !fs_opaque_ || !fs_fast_plain_ ||
-        !fs_fast_opaque_ || !fs_fast_uvr_ || !fs_fast_uvr_opaque_ || !fs_post_ || !fs_env_ || !fs_filter_ ||
-        !fs_resample_ || !fs_fx_ || !fs_no_color_ || !fs_alpha_fill_ || !fs_alpha_zero_ || !fs_present_grade_)
-        return false;
-    vs_copy_ = make_shader(Stage::CopyVertex);
-    fs_copy_ = make_shader(Stage::CopyFragment);
-    if (!gles_) fs_half_ = make_shader(Stage::HalfFragment);
+    // Metal compiles these from source on the first start. A small one first, which tells whether it has to (build_each);
+    // then the slowest, so that no thread is left with one of those at the end.
+    static constexpr struct {
+        SDL_GPUShader* GpuContext::*shader;
+        Stage stage;
+        bool needed; // (without the others, spin_copies and half_samples are off)
+    } kShaders[] = {
+        {&GpuContext::fs_no_color_, Stage::NoColorFragment, true},
+        {&GpuContext::fs_, Stage::Fragment, true},
+        {&GpuContext::fs_fx_, Stage::FxFragment, true},
+        {&GpuContext::fs_copy_, Stage::CopyFragment, false},
+        {&GpuContext::fs_half_, Stage::HalfFragment, false},
+        {&GpuContext::fs_plain_, Stage::PlainFragment, true},
+        {&GpuContext::fs_opaque_, Stage::OpaqueFragment, true},
+        {&GpuContext::fs_fast_plain_, Stage::FastPlainFragment, true},
+        {&GpuContext::fs_fast_uvr_, Stage::FastUvrFragment, true},
+        {&GpuContext::fs_post_, Stage::PostFragment, true},
+        {&GpuContext::fs_env_, Stage::EnvReflFragment, true},
+        {&GpuContext::fs_filter_, Stage::FilterFragment, true},
+        {&GpuContext::fs_resample_, Stage::ResampleFragment, true},
+        {&GpuContext::fs_present_grade_, Stage::PresentGradeFragment, true},
+        {&GpuContext::fs_fast_opaque_, Stage::FastOpaqueFragment, true},
+        {&GpuContext::fs_fast_uvr_opaque_, Stage::FastUvrOpaqueFragment, true},
+        {&GpuContext::vs_, Stage::Vertex, true},
+        {&GpuContext::vs_clipped_, Stage::ClippedVertex, true},
+        {&GpuContext::vs_fast_, Stage::FastVertex, true},
+        {&GpuContext::vs_depth_, Stage::DepthVertex, true},
+        {&GpuContext::vs_copy_, Stage::CopyVertex, false},
+        {&GpuContext::fs_alpha_fill_, Stage::AlphaFillFragment, true},
+        {&GpuContext::fs_alpha_zero_, Stage::AlphaZeroFragment, true},
+    };
+    build_each(std::size(kShaders), [&](size_t i, bool) {
+        if (gles_ && kShaders[i].stage == Stage::HalfFragment) return true;
+        this->*kShaders[i].shader = make_shader(kShaders[i].stage);
+        return this->*kShaders[i].shader != nullptr;
+    });
+    for (const auto& s : kShaders)
+        if (s.needed && !(this->*s.shader)) return false;
 
     stencil_ = stencil_supported_ = false;
     if (!gles_)
@@ -597,17 +629,48 @@ bool GpuContext::cinema_supported() const {
            (SDL_GetGPUShaderFormats(device_) & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)) != 0;
 }
 
-void GpuContext::prepare_cinema() {
-    if (cinema_ || !cinema_supported()) return;
-    cinema_ = std::make_unique<CinemaPipelines>();
-    cinema_stop_ = false;
-    cinema_thread_ = std::thread([this] {
-        const u64 t0 = SDL_GetTicksNS();
-        if (cinema_->build(*this, cinema_stop_)) {
-            cinema_ready_.store(true, std::memory_order_release);
-            LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+void GpuContext::prepare_cinema(bool ray_tracing) {
+    if (!cinema_supported()) return;
+    const bool passes = !cinema_;
+    {
+        std::lock_guard lock(cinema_mutex_);
+        if (!passes && (!ray_tracing || cinema_rt_asked_)) return;
+        cinema_rt_asked_ = ray_tracing;
+        if (cinema_building_) return; // (it takes them next)
+        cinema_building_ = true;
+    }
+    if (cinema_thread_.joinable()) cinema_thread_.join(); // (done with the passes' own)
+    if (passes) cinema_ = std::make_unique<CinemaPipelines>();
+    cinema_thread_ = std::thread([this, passes] { build_cinema(passes); });
+}
+
+void GpuContext::build_cinema(bool passes) {
+    u64 t0 = SDL_GetTicksNS();
+    if (passes && cinema_->build(*this, cinema_stop_)) {
+        cinema_ready_.store(true, std::memory_order_release);
+        LOG_INFO("Optional rendering passes' pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+    }
+    {
+        std::lock_guard lock(cinema_mutex_);
+        if (!cinema_rt_asked_ || !cinema_ready_) {
+            cinema_building_ = false;
+            return;
         }
-    });
+    }
+    t0 = SDL_GetTicksNS();
+    cinema_rt_ = std::make_unique<CinemaRtPipelines>();
+    if (cinema_rt_->build(device_, cinema_stop_, cinema_rt_make_ ? cinema_rt_make_ : CinemaRtPipelines::make)) {
+        cinema_rt_state_.store(RtState::Ready, std::memory_order_release);
+        LOG_INFO("Ray tracing pipelines built in %.0f ms", double(SDL_GetTicksNS() - t0) / 1e6);
+    } else if (!cinema_stop_) {
+        cinema_rt_state_.store(RtState::Failed, std::memory_order_release);
+        LOG_WARN("Ray tracing: the device could not make its pipelines; drawn without it");
+    }
+}
+
+const CinemaRtPipelines* GpuContext::cinema_rt_pipelines() {
+    if (cinema_rt_wait_ && cinema_rt_state_ == RtState::None && cinema_thread_.joinable()) cinema_thread_.join();
+    return cinema_rt_state_.load(std::memory_order_acquire) == RtState::Ready ? cinema_rt_.get() : nullptr;
 }
 
 void GpuContext::stop_cinema() {
@@ -616,6 +679,9 @@ void GpuContext::stop_cinema() {
     cinema_ready_ = false;
     if (cinema_) cinema_->release(device_);
     cinema_.reset();
+    if (cinema_rt_) cinema_rt_->release(device_);
+    cinema_rt_.reset();
+    cinema_rt_state_ = RtState::None;
 }
 
 std::vector<int> GpuContext::msaa_levels() const {
@@ -693,14 +759,18 @@ void GpuContext::warm_pipelines() {
     LOG_INFO("3D pipelines to warm: %zu", keys.size());
     warm_thread_ = std::thread([this, keys = std::move(keys)] {
         const u64 t0 = SDL_GetTicksNS();
-        int made = 0;
-        for (const PipelineKey& k : keys) {
-            if (warm_stop_) return;
-            made += build_pipeline(k);
+        std::atomic<int> made{0};
+        build_each(keys.size(), [&](size_t i, bool last) { // (in the list's order)
+            if (warm_stop_) return true;
+            const Built built = build_pipeline(keys[i], last);
+            if (built == Built::Failed) return false; // (counted once it is made again)
+            made += built == Built::Made;
             if (const int ms = warm_test_delay_ms()) SDL_Delay(Uint32(ms));
             ++warm_done_;
-        }
-        LOG_INFO("3D pipelines warmed: %d in %.0f ms", made, double(SDL_GetTicksNS() - t0) / 1e6);
+            return true;
+        });
+        if (warm_stop_) return;
+        LOG_INFO("3D pipelines warmed: %d in %.0f ms", made.load(), double(SDL_GetTicksNS() - t0) / 1e6);
     });
 }
 
@@ -730,16 +800,22 @@ int GpuContext::warm_test_delay_ms() {
     return ms;
 }
 
-bool GpuContext::build_pipeline(const PipelineKey& key) { // (canonical: warm_keys)
+GpuContext::Built GpuContext::build_pipeline(const PipelineKey& key, bool last) { // (canonical: warm_keys)
     const u64 packed = key.pack();
     {
         std::lock_guard lock(pipelines_mutex_);
-        if (pipelines_.count(packed)) return false;
+        if (pipelines_.count(packed)) return Built::There;
     }
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
+    if (!p && !last) return Built::Failed;
     std::lock_guard lock(pipelines_mutex_);
     if (!pipelines_.emplace(packed, p).second && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // built meanwhile
-    return true;
+    return Built::Made;
+}
+
+size_t GpuContext::pipeline_count() {
+    std::lock_guard lock(pipelines_mutex_);
+    return pipelines_.size();
 }
 
 SDL_GPUGraphicsPipeline* GpuContext::pipeline(const PipelineKey& wanted) {
@@ -793,9 +869,8 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     SDL_GPUColorTargetDescription color{};
     color.format = key.hdr ? kHdrFormat : (key.accum ? accum_format_ : kColorFormat);
     SDL_GPUColorTargetBlendState& b = color.blend_state;
-    // Never write alpha: the target is cleared to opaque and must stay opaque, otherwise
-    // translucent texels (e.g. car paint layers, alpha-tested foliage) leak into the
-    // composited view and into screenshots.
+    // RGB only unless the key asks for alpha (below): the view is cleared to opaque and stays opaque, otherwise
+    // translucent texels (car paint layers, alpha-tested foliage) leak into the composited view and screenshots.
     b.enable_color_write_mask = true;
     b.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
     if (key.coverage) b.color_write_mask |= SDL_GPU_COLORCOMPONENT_A;

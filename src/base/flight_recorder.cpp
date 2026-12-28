@@ -137,7 +137,6 @@ size_t FlightRecorder::snapshot_sorted(Entry* out) const noexcept {
 }
 
 void FlightRecorder::format_entry(const Entry& e, char* buf) noexcept {
-    buf[0] = '\0';
     LineBuf lb{buf, kLineSize, 0};
     lb.str("  ");
     lb.uint_pad(e.time_ms / 1000, 6, ' ');
@@ -205,7 +204,6 @@ void set_render_ceiling(int percent) noexcept { g_render_ceiling.store(percent, 
 bool render_scale_line(char* out, size_t cap) noexcept {
     const int scale = g_render_scale.load(std::memory_order_relaxed), ceiling = g_render_ceiling.load(std::memory_order_relaxed);
     if (scale < 0 || !out || cap == 0) return false;
-    out[0] = '\0';
     LineBuf lb{out, cap, 0};
     lb.str("Render scale: ");
     lb.uint_pad(u64(scale), 1, ' ');
