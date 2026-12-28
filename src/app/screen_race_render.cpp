@@ -4,6 +4,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "app/overlay_draw.h"
 
 #include <limits>
 #include "base/frame_clock.h"
@@ -926,6 +927,33 @@ void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect
     }
 }
 
+void RaceScreen::draw_overlays(App& app, Ui& ui, const HudData& d) {
+    if (!app.overlays.active(overlay::Hook::Hud) || online_ || !live_view() || paused_ || finished_ ||
+        editor_ || benchmark_ || preview_ || logger_mode_ || !vehicle_ || !track_) return;
+    if (reset_overlays_) {
+        app.overlays.begin_race();
+        reset_overlays_ = false;
+    }
+    auto vehicle = [](const sim::VehicleState& car, const sim::VehicleSetup& spec) {
+        const auto forward = race::rotate(car.orientation, {0, 0, -1});
+        const auto right = race::rotate(car.orientation, {1, 0, 0});
+        return overlay::Vehicle{car.position.x, car.position.z, forward.x, forward.z, right.x, right.z, spec.width, spec.length};
+    };
+    overlay::Hud frame;
+    frame.width = ui.width(), frame.height = ui.height();
+    frame.time = field_ ? field_->race_time() : race_time_;
+    frame.speed = d.speed_kmh / 3.6f, frame.rpm = d.rpm, frame.redline = d.rev_limit_rpm;
+    frame.gear = d.gear, frame.throttle = d.throttle, frame.brake = d.brake;
+    frame.onboard = d.onboard, frame.lap = d.lap, frame.position = d.position;
+    frame.lap_time = d.lap_time, frame.best_lap = d.best_lap;
+    frame.progress = track_->lap_progress();
+    frame.player = vehicle(render_state_, vehicle_->setup());
+    if (const RaceField* f = exact_field())
+        for (int i = 0; i < f->opponents(); ++i)
+            frame.opponents.push_back(vehicle(opponent_view_state(i), f->opponent_setup(i)));
+    overlay::render(ui, app.overlays.draw(frame));
+}
+
 void RaceScreen::render_drive(App& app, Ui& ui) {
     const Uint64 now = SDL_GetPerformanceCounter();
     frame_ms_ = last_counter_ ? double(now - last_counter_) * 1000.0 / double(SDL_GetPerformanceFrequency()) : 0;
@@ -1269,6 +1297,7 @@ void RaceScreen::render_drive(App& app, Ui& ui) {
                 hud_.draw(ui.renderer(), d);
             }
             draw_event_icons(app, 0);
+            draw_overlays(app, ui, d);
             if (online_) draw_online_field(ui, rect);
         }
         if (show_perf_) {

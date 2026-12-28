@@ -48,6 +48,12 @@ What a .zip may hold:
 
 To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 
+## Lua overlays
+
+Enable an installed overlay in **Mods → Overlay → Run Lua overlay**. Installing a ZIP leaves
+the script off until you allow it. The [overlay guide](OVERLAYS.md) covers per-mod controls,
+the offline HUD API, its limits and four examples.
+
 ## Layout
 
 Mods live in `mods/` in the user data folder (the Mods screen shows where;

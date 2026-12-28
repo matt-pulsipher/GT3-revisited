@@ -1359,6 +1359,7 @@ ReplayBattle RaceScreen::live_battle(App& app) const {
 }
 
 void RaceScreen::reset_run_state() {
+    reset_overlays_ = true;
     script_time_ = 0;
     demo_drive_tick_ = 0;
     photo_history_.clear(); // (photo mode's past: this run's ticks only)

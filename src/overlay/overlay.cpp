@@ -1,0 +1,464 @@
+#include "overlay/overlay.h"
+
+#include "base/app_identity.h"
+#include "base/config.h"
+#include "base/file.h"
+#include "base/log.h"
+#include "base/sha256.h"
+#include "vfs/vfs.h"
+#include "net/session.h"
+
+#include <lua.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace gt3r::overlay {
+namespace {
+
+constexpr size_t kHeap = 2 * 1024 * 1024, kMaxSource = 64 * 1024;
+constexpr size_t kMaxCommands = 256, kMaxExtensions = 8;
+constexpr size_t kTextBytes = 1024;
+
+// Count only time spent running this thread. A long frame, a suspended app or
+// descheduling on a busy machine must not permanently stop a healthy overlay.
+// Instruction and allocation limits are independent of clock availability.
+u64 thread_cpu_ns() {
+#ifdef _WIN32
+    FILETIME created, exited, kernel, user;
+    if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        auto ns = [](FILETIME t) { return ((u64(t.dwHighDateTime) << 32) | t.dwLowDateTime) * 100; };
+        return ns(kernel) + ns(user);
+    }
+#elif defined(CLOCK_THREAD_CPUTIME_ID)
+    timespec t;
+    if (!clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) return u64(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
+#endif
+    return 0;
+}
+
+// Every allocation, including copying the frame into Lua, occurs inside a protected call.
+// Lua errors can longjmp. Callbacks below keep only trivial objects across Lua API calls.
+struct Vm {
+    lua_State* state = nullptr;
+    const Extension& mod;
+    std::vector<Command>& commands;
+    const Hud* hud = nullptr;
+    const Graph* graph = nullptr;
+    size_t used = 0, growth = 0, start = 0;
+    int ticks = 0;
+    u64 deadline = 0;
+    size_t text_bytes = 0;
+
+    Vm(const Extension& m, std::vector<Command>& out) : mod(m), commands(out) {}
+    ~Vm() { if (state) lua_close(state); }
+
+    static void* alloc(void* data, void* ptr, size_t old, size_t size) {
+        auto& vm = *static_cast<Vm*>(data);
+        if (!ptr) old = 0; // on new allocations old is a Lua type tag
+        if (!size) {
+            vm.used -= old;
+            std::free(ptr);
+            return nullptr;
+        }
+        if (size > old && (size - old > kHeap - vm.used || size - old > vm.growth)) return nullptr;
+        void* result = std::realloc(ptr, size);
+        if (result) {
+            vm.used = vm.used - old + size;
+            if (size > old) vm.growth -= size - old;
+        }
+        return result;
+    }
+
+    static Vm& get(lua_State* l) {
+        void* data;
+        lua_getallocf(l, &data);
+        return *static_cast<Vm*>(data);
+    }
+    static void limit(lua_State* l, lua_Debug*) {
+        auto& vm = get(l);
+        if (--vm.ticks <= 0) luaL_error(l, "overlay instruction limit exceeded");
+        if (thread_cpu_ns() > vm.deadline) luaL_error(l, "overlay CPU limit exceeded");
+    }
+
+    static float number(lua_State* l, int arg, float lo = -8192, float hi = 8192) {
+        const auto n = luaL_checknumber(l, arg);
+        if (!std::isfinite(n) || n < lo || n > hi) luaL_argerror(l, arg, "number out of range");
+        return float(n);
+    }
+    static u32 color(lua_State* l, int arg) {
+        if (lua_isnoneornil(l, arg)) return 0xffffffff;
+        if (lua_isinteger(l, arg)) {
+            const auto n = lua_tointeger(l, arg);
+            if (n >= 0 && n <= 0xffffffffLL) return u32(n);
+        }
+        size_t len;
+        const char* s = luaL_checklstring(l, arg, &len);
+        if ((len == 7 || len == 9) && *s == '#') {
+            u32 v = 0;
+            const auto [p, ec] = std::from_chars(s + 1, s + len, v, 16);
+            if (ec == std::errc{} && p == s + len) return len == 7 ? (v << 8) | 255 : v;
+        }
+        return luaL_argerror(l, arg, "expected #RRGGBB, #RRGGBBAA or a packed RGBA integer");
+    }
+
+    static int draw(lua_State* l) {
+        auto& vm = get(l);
+        if (vm.commands.size() - vm.start >= kMaxCommands) return luaL_error(l, "too many draw commands");
+        const auto kind = Command::Kind(lua_tointeger(l, lua_upvalueindex(1)));
+        const int first = kind == Command::Sprite ? 2 : 1;
+        const float x = number(l, first), y = number(l, first + 1);
+        float w = 0, h = 0, angle = 0;
+        u32 rgba;
+        size_t len = 0;
+        const char* text = "";
+        switch (kind) {
+        case Command::Text:
+            text = luaL_checklstring(l, 3, &len);
+            if (len > 96 || std::memchr(text, 0, len)) return luaL_error(l, "invalid or long text");
+            if ((vm.text_bytes += len) > kTextBytes) return luaL_error(l, "too much text");
+            rgba = color(l, 4);
+            h = lua_isnoneornil(l, 5) ? 12 : number(l, 5, 4, 64);
+            break;
+        case Command::Circle:
+            w = number(l, 3, 0, 2048);
+            rgba = color(l, 4);
+            break;
+        case Command::Line:
+            w = number(l, 3);
+            h = number(l, 4);
+            rgba = color(l, 5);
+            angle = lua_isnoneornil(l, 6) ? 1 : number(l, 6, 0, 64);
+            break;
+        case Command::Rect:
+            w = number(l, 3, 0);
+            h = number(l, 4, 0);
+            rgba = color(l, 5);
+            break;
+        case Command::Sprite:
+            text = luaL_checklstring(l, 1, &len);
+            if (std::string_view(text, len) != "vehicle" && std::string_view(text, len) != "gt4.tire_diagram_car")
+                return luaL_error(l, "unknown sprite");
+            w = number(l, 4, 0, 2048);
+            h = number(l, 5, 0, 2048);
+            angle = number(l, 6);
+            rgba = color(l, 7);
+            break;
+        default: return luaL_error(l, "unknown command");
+        }
+        vm.commands.push_back({kind, x, y, w, h, angle, rgba, std::string(text, len)});
+        return 0;
+    }
+
+    static int anchor(lua_State* l) {
+        auto& vm = get(l);
+        if (!vm.hud) return luaL_error(l, "anchors are only available in on_hud");
+        size_t len;
+        const char* text = luaL_checklstring(l, 1, &len);
+        const std::string_view name(text, len);
+        constexpr std::string_view positions[] = {"top_left", "top_center", "top_right", "left", "center", "right",
+                                                  "bottom_left", "bottom_center", "bottom_right"};
+        if (std::find(std::begin(positions), std::end(positions), name) == std::end(positions))
+            return luaL_argerror(l, 1, "unknown HUD anchor");
+        const float x = name.ends_with("left") ? 0 : name.ends_with("right") ? 1 : .5f;
+        const float y = name.starts_with("top") ? 0 : name.starts_with("bottom") ? 1 : .5f;
+        const float dx = lua_isnoneornil(l, 2) ? 0 : number(l, 2);
+        const float dy = lua_isnoneornil(l, 3) ? 0 : number(l, 3);
+        lua_pushnumber(l, x * vm.hud->width + dx);
+        lua_pushnumber(l, y * vm.hud->height + dy);
+        return 2;
+    }
+
+    static void field(lua_State* l, const char* name, double value) {
+        lua_pushnumber(l, value);
+        lua_setfield(l, -2, name);
+    }
+
+    static void vehicle(lua_State* l, const Vehicle& v) {
+        lua_createtable(l, 0, 7);
+        field(l, "width", v.width);
+        field(l, "length", v.length);
+    }
+    static void frame(lua_State* l, const Hud& h) {
+        lua_createtable(l, 0, 18);
+        field(l, "width", h.width);
+        field(l, "height", h.height);
+        field(l, "time", h.time);
+        field(l, "speed", h.speed);
+        field(l, "rpm", h.rpm);
+        field(l, "redline", h.redline);
+        field(l, "gear", h.gear);
+        field(l, "throttle", h.throttle);
+        field(l, "brake", h.brake);
+        field(l, "lap", h.lap);
+        field(l, "position", h.position);
+        if (h.progress >= 0) field(l, "progress", h.progress);
+        if (h.lap_time >= 0) field(l, "lap_time", h.lap_time);
+        if (h.best_lap >= 0) field(l, "best_lap", h.best_lap);
+        lua_pushboolean(l, h.onboard);
+        lua_setfield(l, -2, "onboard");
+        const auto& p = h.player;
+        vehicle(l, p);
+        lua_setfield(l, -2, "player");
+        lua_createtable(l, int(h.opponents.size()), 0);
+        int i = 0;
+        for (const auto& v : h.opponents) {
+            vehicle(l, v);
+            const float x = v.x - p.x, z = v.z - p.z;
+            field(l, "right", x * p.right_x + z * p.right_z);
+            field(l, "forward", x * p.forward_x + z * p.forward_z);
+            field(l, "distance", std::hypot(x, z));
+            field(l, "relative_heading", std::atan2(v.forward_x * p.right_x + v.forward_z * p.right_z,
+                                                    v.forward_x * p.forward_x + v.forward_z * p.forward_z));
+            lua_rawseti(l, -2, ++i);
+        }
+        lua_setfield(l, -2, "opponents");
+    }
+    static void curve(lua_State* l, const Graph& g) {
+        lua_createtable(l, 0, 7);
+        lua_pushstring(l, g.power ? "power" : "torque");
+        lua_setfield(l, -2, "kind");
+        field(l, "width", g.width);
+        field(l, "height", g.height);
+        field(l, "min_rpm", g.min_rpm);
+        field(l, "max_rpm", g.max_rpm);
+        lua_pushinteger(l, g.color);
+        lua_setfield(l, -2, "color");
+        lua_createtable(l, int(g.points.size()), 0);
+        int i = 0;
+        for (const auto& p : g.points) {
+            lua_createtable(l, 0, 2);
+            field(l, "x", p.x);
+            field(l, "y", p.y);
+            lua_rawseti(l, -2, ++i);
+        }
+        lua_setfield(l, -2, "points");
+    }
+
+    static int init(lua_State* l) {
+        const auto& mod = get(l).mod;
+        // Copy an allowlist into a fresh environment. No loaders, protected calls (which
+        // could swallow the count hook), finalizers, metatables or access to the host.
+        luaopen_base(l);
+        lua_newtable(l);
+        for (const auto* key : {"assert", "error", "ipairs", "next", "pairs", "select", "tonumber", "tostring", "type"}) {
+            lua_getfield(l, -2, key);
+            lua_setfield(l, -2, key);
+        }
+        lua_rawseti(l, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+        lua_pop(l, 1);
+        luaopen_math(l);
+        lua_setglobal(l, "math");
+        lua_newtable(l);
+        lua_pushcfunction(l, anchor);
+        lua_setfield(l, -2, "anchor");
+        lua_setglobal(l, "hud");
+        lua_newtable(l);
+        const char* names[] = {"line", "rect", "circle", "text", "sprite"};
+        for (int i = 0; i < 5; ++i) {
+            lua_pushinteger(l, i);
+            lua_pushcclosure(l, draw, 1);
+            lua_setfield(l, -2, names[i]);
+        }
+        lua_setglobal(l, "draw");
+        lua_newtable(l);
+        for (const auto& s : mod.settings) {
+            if (s.toggle) lua_pushboolean(l, s.value);
+            else lua_pushinteger(l, s.value);
+            lua_setfield(l, -2, s.key.c_str());
+        }
+        lua_setglobal(l, "settings");
+        lua_pushstring(l, app_identity().file_stem.c_str());
+        lua_setglobal(l, "game");
+        if (luaL_loadbufferx(l, reinterpret_cast<const char*>(mod.source.data()), mod.source.size(), "@overlay", "t") != LUA_OK)
+            return lua_error(l);
+        lua_call(l, 0, 0);
+        const char* callback = mod.hook == Hook::Hud ? "on_hud" : "on_engine_curve";
+        lua_getglobal(l, callback);
+        if (!lua_isfunction(l, -1)) return luaL_error(l, "expected function %s", callback);
+        lua_rawsetp(l, LUA_REGISTRYINDEX, &get(l));
+        return 0;
+    }
+
+    static int invoke(lua_State* l) {
+        auto& vm = get(l);
+        lua_rawgetp(l, LUA_REGISTRYINDEX, &vm);
+        if (vm.hud) frame(l, *vm.hud);
+        else curve(l, *vm.graph);
+        lua_call(l, 1, 0);
+        return 0;
+    }
+
+    std::string call(const Hud* h, const Graph* g) {
+        start = commands.size();
+        if (!state) {
+            growth = 2 * kHeap;
+            state = lua_newstate(alloc, this, luaL_makeseed(nullptr));
+            if (!state) return "Could not allocate a Lua state.";
+            if (auto why = protected_call(init); !why.empty()) return why;
+            commands.resize(start); // never draw during module initialization
+        }
+        hud = h;
+        graph = g;
+        growth = kHeap / 2;
+        auto why = protected_call(invoke);
+        hud = nullptr;
+        graph = nullptr;
+        return why;
+    }
+
+    std::string protected_call(lua_CFunction f) {
+        ticks = 100;
+        text_bytes = 0;
+        deadline = thread_cpu_ns() + 20'000'000; // 20 ms, above a coarse Windows clock tick
+        lua_sethook(state, limit, LUA_MASKCOUNT, 1000);
+        lua_pushcfunction(state, f);
+        if (lua_pcall(state, 0, 0, 0) == LUA_OK) return {};
+        if (lua_type(state, -1) != LUA_TSTRING) return "Lua callback failed.";
+        size_t n;
+        const char* error = lua_tolstring(state, -1, &n);
+        std::string why(error, std::min<size_t>(n, 160));
+        for (char& c : why) if (u8(c) < 32) c = ' ';
+        return why.empty() ? "Lua callback failed." : why;
+    }
+};
+
+std::string section_for(const std::string& disc, const std::string& id) {
+    // A folder name can contain characters with special meaning in an INI section.
+    std::string section = "overlay." + disc + ".";
+    constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char c : id) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') section += char(c);
+        else section += '%', section += hex[c >> 4], section += hex[c & 15];
+    }
+    return section;
+}
+
+} // namespace
+
+struct Host::Instance : Extension {
+    std::unique_ptr<Vm> vm;
+    bool stopped = false;
+};
+
+Host::Host() = default;
+Host::~Host() = default;
+
+void Host::reload(const Vfs* vfs, const IniDocument& config, std::string_view disc) {
+    // Opening the Mods page rescans the directory. Preserve each unchanged instance,
+    // including any failure the player came to inspect, until it is turned off or edited.
+    std::vector<std::unique_ptr<Instance>> previous;
+    previous.swap(mods_);
+    if (!vfs) return;
+    std::erase_if(previous, [](const auto& m) { return !m->vm && !m->stopped; });
+    const auto key = disc.empty() ? vfs->disc_key() : std::string(disc);
+    size_t active = 0;
+    const auto& installed = vfs->mods();
+    for (auto it = installed.rbegin(); it != installed.rend(); ++it) {
+        const auto& m = *it; // highest priority gets the first slot
+        if (!m.overlay || !m.for_disc) continue;
+        auto& e = *mods_.emplace_back(std::make_unique<Instance>());
+        e.id = m.id;
+        e.hook = m.overlay->hook;
+        e.error = m.overlay->error;
+        if (!e.error.empty()) continue;
+        if (e.hook == Hook::EngineCurve && app_identity().file_stem != "gt4r") {
+            e.error = "This overlay uses the GT4 Engine Curve page.";
+            continue;
+        }
+        const auto file = File::open(m.root + "/" + m.overlay->script);
+        if (!file || !file->size() || file->size() > kMaxSource) {
+            e.error = "Missing or empty script, or over 64 KiB.";
+            continue;
+        }
+        try {
+            e.source = file->read_at(0, size_t(file->size()));
+        } catch (const FormatError&) {
+            e.error = "Could not read overlay script.";
+            continue;
+        }
+        e.digest = sha256_hex(e.source);
+        e.section = section_for(key, m.id);
+        e.approved = config.get(e.section, "approved") == e.digest;
+        e.settings = m.overlay->settings;
+        for (auto& s : e.settings) {
+            if (const auto saved = config.get(e.section, "value." + s.key)) {
+                int value;
+                const char* end = saved->data() + saved->size();
+                const auto [p, ec] = std::from_chars(saved->data(), end, value);
+                if (ec == std::errc{} && p == end && value >= s.min && value <= s.max && !((value - s.min) % s.step))
+                    s.value = value;
+            }
+        }
+        if (e.approved && m.enabled) {
+            if (active++ >= kMaxExtensions) e.error = "Too many overlays enabled (maximum 8).";
+            else {
+                e.active = true;
+                for (auto& old : previous) {
+                    if (old && old->section == e.section && old->digest == e.digest && old->hook == e.hook && old->settings == e.settings) {
+                        mods_.back() = std::move(old);
+                        break;
+                    }
+                }
+                continue;
+            }
+        }
+        Bytes{}.swap(e.source);
+    }
+    std::reverse(mods_.begin(), mods_.end()); // draw the highest priority last
+}
+
+const Extension* Host::find(std::string_view id) const {
+    for (const auto& m : mods_)
+        if (m->id == id) return m.get();
+    return nullptr;
+}
+
+bool Host::active(Hook hook) const {
+    for (const auto& m : mods_)
+        if (m->hook == hook && m->active) return true;
+    return false;
+}
+
+void Host::begin_race() {
+    for (auto& m : mods_)
+        if (m->hook == Hook::Hud) m->vm.reset();
+}
+
+std::span<const Command> Host::draw(const Hud& hud) { return run(Hook::Hud, &hud, nullptr); }
+std::span<const Command> Host::draw(const Graph& graph) { return run(Hook::EngineCurve, nullptr, &graph); }
+
+std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph) {
+    commands_.clear();
+    if (net::online().active()) return {};
+    for (auto& e : mods_) {
+        if (e->hook != hook || !e->active) continue;
+        if (!e->vm) {
+            LOG_INFO("Starting Lua overlay '%s' (%.12s)", e->id.c_str(), e->digest.c_str());
+            e->vm = std::make_unique<Vm>(*e, commands_);
+        }
+        const auto start = commands_.size();
+        e->error = e->vm->call(hud, graph);
+        if (!e->error.empty()) {
+            commands_.resize(start);
+            e->active = false;
+            e->stopped = true;
+            e->vm.reset();
+            LOG_WARN("Overlay %s stopped: %s", e->id.c_str(), e->error.c_str());
+        }
+    }
+    return commands_;
+}
+
+} // namespace gt3r::overlay

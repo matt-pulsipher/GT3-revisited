@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/benchmark.h"
+#include "overlay/overlay.h"
 #include "app/screen_touch_overlay.h"
 #include "app/shader_wait.h"
 #include "app/ui.h"
@@ -274,6 +275,7 @@ public:
     bool device_test_ray_tracing() const { return device_testing() && device_test_rt_; }
 
     Disc* disc() { return disc_.get(); }
+    overlay::Host overlays;
     Vfs* vfs() { return vfs_.get(); }
     InputManager& input() { return *input_; }
     // A race calls this on each frame the players drive (not paused, not a replay): with mouse
@@ -346,8 +348,8 @@ public:
     // or turns a mod on or off and keeps that in the config; the game's next start (title menu,
     // GT Mode, arcade) has the mods as they are now.
     void rescan_mods();
-    // The active mods' shader passes to the 3D renderer (render/mod_shaders.h), after the mods change.
-    void apply_mod_shaders();
+    // Refresh shader passes and Lua overlays when the disc or its mods change.
+    void apply_mod_effects();
     void set_mod_enabled(const std::string& id, bool enabled);
     // Set by the async file dialog callback; consumed on the main thread.
     void set_dialog_result(std::string path);
