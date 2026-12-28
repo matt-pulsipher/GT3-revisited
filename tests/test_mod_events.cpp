@@ -367,7 +367,7 @@ TEST(mod_event_disc_icon) {
     EventWorld w = event_world(*disc);
     menu::flow::MenuSet set(w.read, "gt_mode", "US");
     auto size_of = [](const menu::MenuScene& sc, const menu::Element& e) {
-        return e.image && e.image->image < sc.images().size() ? std::make_pair(sc.images()[e.image->image].width, sc.images()[e.image->image].height)
+        return e.image && e.image->image < sc.image_count() ? std::make_pair(sc.image(e.image->image).width, sc.image(e.image->image).height)
                                                                : std::make_pair(0u, 0u);
     };
     const menu::flow::MenuSet::PageRef lg = set.page("r/beginner/beginner");

@@ -107,6 +107,13 @@ std::shared_ptr<const Image> Pack::find(u64 key) const {
     return file == files_.end() ? nullptr : load(file->second);
 }
 
+void Pack::forget_pictures() const {
+    std::lock_guard lock(mutex_);
+    cache_.clear();
+    uses_.clear();
+    cache_bytes_ = 0;
+}
+
 bool Pack::add_pcsx2_file(std::string name, std::string path, std::string source, size_t priority) {
     return pcsx2_files_.emplace(std::move(name), File{std::move(path), std::move(source), priority}).second;
 }
@@ -187,8 +194,12 @@ std::shared_ptr<const Pack> g_pack;
 
 void set_pack(std::shared_ptr<const Pack> pack) {
     if (pack && pack->size() == 0) pack.reset();
-    std::lock_guard lock(g_pack_mutex);
-    g_pack = std::move(pack);
+    {
+        std::lock_guard lock(g_pack_mutex);
+        g_pack.swap(pack);
+        if (g_pack == pack) return;
+    }
+    if (pack) pack->forget_pictures();
 }
 
 std::shared_ptr<const Pack> current_pack() {
@@ -232,8 +243,8 @@ u64 digest_of(ByteSpan b) {
 
 } // namespace
 
-std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region& region) {
-    std::shared_ptr<const Pack> pack = current_pack();
+std::optional<Image> replacement(ByteSpan tex1, size_t index, const Tex1::Region& region,
+                                 std::shared_ptr<const Pack> pack) {
     if (!pack) return std::nullopt;
     if (!Tex1::is_tex1(tex1)) return std::nullopt;
     tex1 = tex1.subspan(0, std::min<size_t>(tex1.size(), rd32(tex1, 0x0C)));
@@ -290,15 +301,15 @@ std::optional<Image> crop_picture(const Image& picture, u32 fw, u32 fh, const Te
     return out;
 }
 
-std::optional<Image> replacement(ByteSpan tex1, size_t index) {
-    if (!current_pack()) return std::nullopt;
+std::optional<Image> replacement(ByteSpan tex1, size_t index, std::shared_ptr<const Pack> pack) {
+    if (!pack) return std::nullopt;
     const Tex1 set = Tex1::parse(tex1);
     if (index >= set.textures.size()) return std::nullopt;
-    return replacement(tex1, index, set.region(index));
+    return replacement(tex1, index, set.region(index), std::move(pack));
 }
 
-bool replace_decoded(ByteSpan tex1, size_t index, Tex1::Image& img) {
-    std::optional<Image> r = replacement(tex1, index);
+bool replace_decoded(ByteSpan tex1, size_t index, Tex1::Image& img, std::shared_ptr<const Pack> pack) {
+    std::optional<Image> r = replacement(tex1, index, std::move(pack));
     if (!r) return false;
     img.width = r->width, img.height = r->height, img.rgba = std::move(r->rgba);
     return true;
