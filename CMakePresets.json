@@ -1,0 +1,34 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "dev",
+      "displayName": "Desktop Release with Ninja and ccache",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER_LAUNCHER": "ccache;base_dir=${sourceDir}",
+        "CMAKE_CXX_COMPILER_LAUNCHER": "ccache;base_dir=${sourceDir}"
+      },
+      "environment": {
+        "CMAKE_OBJC_COMPILER_LAUNCHER": "ccache;base_dir=${sourceDir}",
+        "CMAKE_OBJCXX_COMPILER_LAUNCHER": "ccache;base_dir=${sourceDir}"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "dev",
+      "configurePreset": "dev",
+      "targets": ["gt3r", "gt3tool", "gt3r_tests"]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "dev",
+      "configurePreset": "dev",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
