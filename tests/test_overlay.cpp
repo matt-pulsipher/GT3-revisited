@@ -414,6 +414,36 @@ TEST(overlay_trackside_shots) {
     CHECK(car.shots.size() == 2 && car.shots[0] == 1 && car.shots[1] == 3);
 }
 
+TEST(overlay_laps_service_and_driver) {
+    overlay::RaceFeed feed;
+    auto r = sample_race();
+    auto& a = r.standings.front();
+    a.stops = -1;
+    a.driver = "First";
+    feed.observe(r, true);
+    a.pit = true;
+    feed.observe(r, true);
+    a.pit = false;
+    feed.observe(r, true);
+    CHECK(feed.race().standings.front().stops == 0);
+    feed.consume();
+    a.pit = a.servicing = true;
+    a.driver = "Second";
+    a.penalty = 3;
+    feed.observe(r, true);
+    CHECK(feed.events().size() == 4);
+    feed.consume();
+    feed.observe(r, true);
+    CHECK(feed.events().empty());
+    a.pit = a.servicing = false;
+    a.laps = 1;
+    a.last_lap = r.elapsed = 80;
+    feed.observe(r, true);
+    a.last_lap = -1;
+    feed.observe(r, true);
+    CHECK(feed.race().standings.front().stops == 1 && feed.race().standings.front().last_lap == 80);
+}
+
 TEST(overlay_race_feed_events_and_intervals) {
     overlay::RaceFeed feed;
     auto r = sample_race();

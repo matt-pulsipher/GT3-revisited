@@ -987,10 +987,14 @@ void RaceScreen::sample_overlay(App& app) {
         if (!lap.started && e.distance > r.length * .5) e.distance -= r.length;
         if (lap.started && !s.finished) e.lap_time = lap.current;
         e.best_lap = lap.best;
+        // In runs with record keeping disabled the lap list is empty. The field still
+        // times every crossing (including AI and the final lap) to the millisecond.
+        for (const auto& x : f->last_crossings())
+            if (x.car == i && x.crossing.line && x.crossing.split_ms > 0) e.last_lap = double(x.crossing.split_ms) * .001;
         const size_t slot = size_t(i + 1 + (i >= 0 && race && race->ghost_car() == 1));
         if (race && slot < race->flow().entries.size()) {
             const auto& laps = race->flow().entries[slot].laps.laps;
-            if (!laps.empty()) e.last_lap = double(laps.back()) * .001;
+            if (e.last_lap < 0 && !laps.empty()) e.last_lap = double(laps.back()) * .001;
         }
         e.pit = e.player ? driver_kind() >= 2 && driver_kind() <= 4 : f->opponent_in_pits(i);
         e.stops = -1;
@@ -1011,6 +1015,15 @@ void RaceScreen::sample_overlay(App& app) {
             for (size_t w = 0; w < 4; ++w) e.tires[w] = 1.f - std::clamp(float(t->wear_level[w]) / 127.f, 0.f, 1.f);
         if ((e.player ? vehicle_->car_impulse() : f->opponent_car_impulse(i)) != 0) e.contact = 2;
         else if (t && t->wall_impulse != 0) e.contact = 1;
+        if (race) {
+            for (const auto& hit : race->car_contacts()) {
+                const int other = hit.struck == int(slot) ? hit.striker : hit.striker == int(slot) ? hit.struck : -1;
+                if (other < 0 || other == race->ghost_car()) continue;
+                e.contact = 2;
+                e.other = other + 1 - (other > 1 && race->ghost_car() == 1);
+                break;
+            }
+        }
         e.off_track = !course_dirt_ && !e.pit && track_->is_offroad(track_->query().probe(v.position.x, v.position.z, v.position.y + 2));
         if (r.can_direct) {
             for (int n = 0; n < r.cameras; ++n) {

@@ -106,6 +106,7 @@ void RaceFeed::observe(Race next, bool full) {
         const auto it = previous.find(e.id);
         if (it == previous.end()) continue;
         const Entry& old = *it->second;
+        if (e.last_lap < 0 && e.laps == old.laps) e.last_lap = old.last_lap;
         if (e.laps > old.laps) {
             post("lap", e.id, 0, e.laps, e.last_lap);
             if (e.laps <= 10000) {
