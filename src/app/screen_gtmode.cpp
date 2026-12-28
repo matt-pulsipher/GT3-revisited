@@ -790,8 +790,6 @@ private:
     }
 
 public:
-    // Before a race: the models, views and targets kept between frames (the pages load them
-    // again when drawn).
     // After each menu frame: the prize model and the 3D view no page drew for kIdleFrames (a
     // presentation that closed, a car page left), and targets unused for 8 frames. Their GPU
     // memory goes back at once instead of staying until the next race.
@@ -816,6 +814,8 @@ public:
         }
     }
 
+    // Before a race: the models, views and targets kept between frames (the pages load them
+    // again when drawn).
     void release(App& app) {
         cars_.clear();
         prize_.reset();

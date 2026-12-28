@@ -23,11 +23,11 @@ namespace {
 constexpr std::array<u16, 31> kGt3RecordSize = {24, 32, 64, 32, 24, 72, 88, 24, 32, 24, 24, 32, 40, 40, 32, 32,
                                                 32, 48, 128, 24, 24, 48, 32, 48, 16, 16, 24, 88, 96, 96, 264};
 
-// The tables whose records belong to one car (its label at +8).
 void put64(Bytes& b, size_t o, u64 v) {
     for (int i = 0; i < 8; ++i) b[o + size_t(i)] = u8(v >> (8 * i));
 }
 
+// The tables whose records belong to one car (its label at +8).
 bool part_table(int t) { return (t <= 21 && t != 2) || t == 28 || t == 29; }
 
 std::string utf8(const std::string& game_text, const text::JisTable* jis) {

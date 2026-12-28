@@ -118,7 +118,7 @@ public:
         std::deque<int> q;
         for (size_t i = 0; i < set.size(); ++i)
             if (set[i]) q.push_back(int(i));
-        if (q.empty()) { // (only edge-on triangles)
+        if (q.empty()) { // (no triangle reached a cell's center)
             float y = 0;
             for (const auto& t : tris_) y += t[0][1];
             std::fill(h_.begin(), h_.end(), y / float(tris_.size()));

@@ -592,9 +592,9 @@ DecodedPacket Gtm1::decode_packet(const Packet& pk, bool prelit) const {
 
 namespace {
 
-// 4/8-bit indexed texture with a 32-bit CSM1 CLUT, honouring TEX0.CSA (the
-// CLUT entry offset in units of 16). GsMemory::decode_rgba ignores CSA, and
-// car paint variants depend on it.
+// 4/8-bit indexed texture with a 32-bit CSM1 CLUT, honoring all of TEX0.CSA
+// (the CLUT entry offset in units of 16). GsMemory::decode_rgba uses only its
+// low four bits, and car paint variants depend on it.
 std::vector<u32> decode_indexed_csa(const GsMemory& gs, const Tex0& t, u32 width, u32 height) {
     bool is4 = t.psm == u32(Psm::T4) || t.psm == u32(Psm::T4HL) || t.psm == u32(Psm::T4HH);
     u32 n = is4 ? 16 : 256;

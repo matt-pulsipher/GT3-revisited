@@ -29,7 +29,7 @@ struct MovieInfo {
     double audio_seconds = 0;   // from the ADS header
     u64 file_size = 0;
     u32 bit_rate = 0;           // from the sequence header
-    double estimated_seconds() const; // from file size and bit rate (no PTS scan)
+    double estimated_seconds() const; // audio_seconds when known, else from file size and bit rate (no PTS scan)
 };
 
 class Movie {

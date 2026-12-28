@@ -4,7 +4,7 @@ layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_out;
 
 layout(set = 2, binding = 0) uniform sampler2D u_src;
-layout(set = 2, binding = 1) uniform sampler2D u_dn; // full-res view normal (xyz) + linear depth (w)
+layout(set = 2, binding = 1) uniform sampler2D u_dn; // half-res view normal (xyz) + linear depth (w): half_dn_
 
 layout(set = 3, binding = 0) uniform BilateralUniforms {
     vec4 dir_step;  // xy: step in u_src UV space, zw: uv_scale for u_dn (pw/W, ph/H)

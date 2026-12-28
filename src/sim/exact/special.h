@@ -24,7 +24,8 @@ struct GapMatrix; // race_flow.h
 struct MoodTables {
     std::array<u8, 16> time{}; // +0x00 the steps a mood lasts when the caller gives none
     std::array<s8, 16> lean{}; // +0x10 1 / -1: the lean grows that way; 2: the nod runs on
-    std::array<u8, 16> lamp{}; // +0x20 the lamps' class: a change of class fades through 24 steps (36 from a class not 0)
+    std::array<u8, 16> lamp{}; // +0x20 the lamps' class: a change of class fades through 24 steps (36 from a class not 0;
+                               // 20 and 30 at 50 steps a second)
 };
 // The tables from the disc's program; all zero where it has none (GT3's releases).
 MoodTables mood_tables(const ProgramData& d);
@@ -95,8 +96,8 @@ void stop_count_step(Car& c);
 // steps a second). Any car's byte (the rule reads it without the special kind).
 bool sitting(const Car& c);
 // Rule::PodSpring (later 0x1DBB28, the suspension's spring rate of wheel i, given P's rate k): special car 1's wheels lose
-// their spring one after another while its stop count n is not 0, wheel i once n is past 7 r (r = (i + its index) mod 4,
-// mirrored for an index of 4 and up; 6 r at 50 steps a second): from then on k x max(0, 1 - (n - 7 r)).
+// their spring one after another while its stop count n is not 0, wheel i once n reaches t = 7 r (r = (i + its index) mod 4,
+// mirrored when its index mod 8 is 4 and up; t = 6 r at 50 steps a second): from then on k x max(0, 1 - (n - t)).
 F pod_spring(const Car& c, int i, F k);
 // Rule::HitReport (0x1DFEB8, later 0x1D8758: the collision report's moods): special car 1 hit, by the report's kind (0 a wall:
 // mood 9; 2: 5) and, for a car (1), by the part hit: 1, 2 mood 5; 5, 6 mood 8; 0, 3, 4, 7 mood 4, each for its own time; 8 to

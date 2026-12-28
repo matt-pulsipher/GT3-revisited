@@ -251,7 +251,7 @@ void OnlineLobby::lobby_update(MenuInput& m) {
         update_discord_prompt(m);
         return;
     }
-    if (editing_) { // text entry has the keyboard (lobby_event); a click elsewhere finishes it
+    if (editing_) { // text entry has the keyboard (lobby_event); a click outside its dialog does nothing
         if (!keyboard_.is_open()) edit_pointer(m);
         else if (TextKeyboard::Result r = keyboard_.update(m, pointer_.take(), edit_target()); r != TextKeyboard::Result::None)
             end_edit(m, r == TextKeyboard::Result::Done);
@@ -502,7 +502,7 @@ void OnlineLobby::copy_code(bool link) {
     status(link ? "Invite link copied" : "Session code " + code + " copied", false);
 }
 
-// Only explicit confirmation can join a session. Clicking away cancels.
+// Only explicit confirmation can join a session. A right click cancels; a click off the two buttons does nothing.
 void OnlineLobby::edit_pointer(MenuInput& m) {
     // The first controller press can arrive before its keyboard is drawn.
     if (m.pressed(PadButton::Triangle) || m.pressed(PadButton::Circle)) return end_edit(m, false);

@@ -6,7 +6,7 @@
 //
 // File format (little endian), ".gt3replay" in <user data>/replays/:
 //   0x00 "GT3RRPL1"
-//   u32 version (13; files before version 12, and version 11 files without a race record, are refused: ReplayTooOld),
+//   u32 version (14; files before version 12, and files without a race record, are refused: ReplayTooOld),
 //   u32 tick count N, f64 tick rate (Hz)
 //   string course, string car (u16 length + bytes), u8 automatic, u8 paint
 //   pose start (f32 x, y, z, qw, qx, qy, qz)
@@ -99,7 +99,7 @@ enum class ReplayKind : u8 {
     Practice = 6,   // GT mode free run / machine test, quick race practice
     Online = 7,
 };
-const char* replay_kind_name(ReplayKind k); // "Arcade", "GT", "License", ...
+const char* replay_kind_name(ReplayKind k); // "Arcade", "GT Mode", "License", ...
 
 struct Replay {
     static constexpr u32 kVersion = 14;
@@ -156,7 +156,7 @@ struct Replay {
     u32 runup_ticks() const;
 
     Bytes serialize() const;
-    static Replay parse(ByteSpan data); // throws FormatError (ReplayTooOld: before 11, or no race record)
+    static Replay parse(ByteSpan data); // throws FormatError (ReplayTooOld: before 12, or no race record)
     // What a list shows: everything but the inputs (inputs, inputs2, driver_kind, reverse, reverse2 empty) and `exact`
     // (null); their length in `ticks`. Throws for the same files as parse, with the same error.
     static Replay parse_header(ByteSpan data, u32& ticks);
@@ -176,7 +176,8 @@ public:
         if (active_ && !replay_.inputs.empty()) replay_.inputs.back() = q;
         return q;
     }
-    // 2P: player 2's inputs for the same tick (call before record()).
+    // 2P: player 2's inputs for the same tick (one call per tick, before or after record();
+    // replace_last_second after it).
     sim::ControlInputs record_second(const sim::ControlInputs& in);
     // Replaces this tick's recorded input of player 2; returns the quantised value.
     sim::ControlInputs replace_last_second(const sim::ControlInputs& in) {

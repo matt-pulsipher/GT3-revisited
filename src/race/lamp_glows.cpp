@@ -446,7 +446,8 @@ void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const rend
                             m.at(2, 0) * d.x + m.at(2, 1) * d.y + m.at(2, 2) * d.z};
     };
     int kept = 0;
-    // `glow`: head and brake lamps (tail lamps only ever get the halo); `I` the brake factor.
+    // `glow`: head and brake lamps, and tail lamps whose record asks for it (a mod car's "glow 1"; other tail
+    // lamps get only the halo); `I` the brake factor.
     auto lamp = [&](const Car& car, const CarLampRecord& l, bool glow, float I) {
         if (kept >= 100) return;
         // Screen test at the test point: in front, within the max distance, the square of
@@ -461,7 +462,7 @@ void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const rend
         ++kept;
         const bool bar = std::fabs(l.a - l.b) >= 0.01f;
         render::Vec3 axis = xdir(car.model, l.view_axis);
-        // Directional factor at the test point (round head and brake lamps only).
+        // Directional factor at the test point (round glowing lamps only).
         float D = -1;
         if (glow && !bar && l.exponent == 0) {
             D = 1; // n = 0: no directional factor, whatever the side

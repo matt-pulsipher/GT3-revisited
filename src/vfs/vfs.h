@@ -186,7 +186,7 @@ public:
     Language language() const { return language_ ? *language_ : region().default_language(); }
     void set_language(Language l);
 
-    // Virtual file listing the enabled mods' definitions (makers, cars, then events), one
+    // Virtual file listing the enabled mods' definitions (makers, cars, courses, then events), one
     // "<mod id>\t<host path>" line each (ascending priority), so loaders that only get a reader
     // (game/data/mod_cars.h, mod_events.h) still see them.
     static constexpr const char* kModCarsList = "mods/.cars";

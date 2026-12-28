@@ -62,7 +62,7 @@ struct FragmentUniforms {
     float tint[4];       // final colour multiplier
     float view_row0[4];  // rows 0 and 1 of the view matrix (sphere-mapped primitives)
     float view_row1[4];
-    float grade[4];      // colour-grade curve g (rgb), saturation (w; 0 = off)
+    float grade[4];      // color-grade curve g (rgb), saturation (w, applied after the curve)
     float light_ambient[4]; // rgb, w: 1 = GT3 car lighting
     float light_diffuse[4]; // rgb
     float env_sky[4];       // rgb, w: reflection Fresnel C1
@@ -82,7 +82,7 @@ struct FragmentUniforms {
     float light4_dir[4];
     float light4_diffuse[4];
     float light4_specular[4];
-    float grade2[4]; // x black, y white, z 1 = saturation before the curve, w 1 = alpha = coverage
+    float grade2[4]; // x black, y white, z the grade: 0 off, 1 the curve, 2 the app's table; w 1 = alpha = coverage
     float env_c0[4]; // reflection weight rows (scene::Primitive::env_c0/c1); c0.w = 1: valid
     float env_c1[4]; // car reflection passes: w = scene::Primitive::under_alpha (params x: under_ref)
     float output[4]; // x = 1: quantise the colour to 5 bits per channel (DrawOptions::quantize_rgb5);

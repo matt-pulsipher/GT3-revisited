@@ -2,7 +2,8 @@
 """Regenerates src/render/shaders/generated/*.h from the GLSL sources.
 
 Shaders are authored once in Vulkan GLSL (model.vert, model.frag) and
-compiled offline (model.vert twice: model_clip_vert with CLIPPED defined):
+compiled offline, each once per entry of SHADERS below with its defines (model.vert as
+model_vert, model_clip_vert with CLIPPED defined, and more):
 
     GLSL --glslangValidator--> SPIR-V --spirv-opt (-O less redundancy elimination)--> SPIR-V (Vulkan: Linux, Android, Windows)
     SPIR-V --spirv-cross-----> MSL      (Metal: macOS, iOS)

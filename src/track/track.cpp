@@ -422,7 +422,7 @@ Track::Track(course::Road road, course::AiLines ai, std::string label)
                 if (!ok && in_run) {
                     in_run = false;
                     float hi = d - kStep;
-                    // Prefer the run containing the gate midpoint, else the nearest, then the widest.
+                    // At least 3 m wide; the lowest 4 x distance from the gate midpoint less the width wins.
                     float dist = (run_lo <= 0 && hi >= 0) ? 0.f : std::min(std::fabs(run_lo), std::fabs(hi));
                     float score = dist * 4 - (hi - run_lo);
                     if (hi - run_lo >= 3.0f && score < best_score)

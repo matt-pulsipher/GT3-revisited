@@ -103,7 +103,7 @@ public:
     // view turns about the car's up axis with the eye in place; the chase views go round the car.
     // Look back takes over while held.
     void set_look(float x, float y) { look_x_ = x, look_y_ = y; }
-    // The look's turn as of the last update(): radians, + right (past pi on the side it turned to).
+    // The look's turn as of the last update(): radians, + right, -pi..pi.
     float look_yaw() const { return look_; }
     // The onboard view (or a custom camera with its mirror on) shows the rear-view mirror now: not
     // looking back or turned to the side.
@@ -371,7 +371,7 @@ private:
     std::vector<CustomCamera> customs_;
     int custom_id_ = 0;
     HoodCameraProfile hood_profile_;
-    bool body_blocks_ = false; // the custom camera's view across its own car's body (hides_car)
+    bool body_blocks_ = false; // the custom camera's view across its own car's body (body_blocks_view)
     render::Mat4 mount_frame_; // the custom camera's mount frame (rotation, frame -> world; custom_seat)
     render::Vec3 mirror_eye_{};
     render::Mat4 mirror_view_;

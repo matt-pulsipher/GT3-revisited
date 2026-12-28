@@ -13,7 +13,7 @@
 //     the point: 1 m above the car, along its motion, pitch +-10.
 //   1 Hover: carried with the car (its yaw only), 1 .. 9 m away on a random bearing and
 //     3 .. 7 m up, looking down at the car; FOV 55 .. 85, roll +-20; four springs wobble the
-//     eye (+-1 m) and the aim (+-FOV / 14) like a hand-held camera.
+//     eye (-3 .. 1 m) and the aim (-3 FOV / 14 .. FOV / 14) like a hand-held camera.
 //   2 Orbit: an orbit carried with the car, the body's outline + 0.2 .. 5.2 m out, sweeping
 //     100 + 220 r min(x, 3) degrees over x seconds (eased: fast through the front and the
 //     back, slow at the sides) to end within 30 degrees of behind the car, dropping from up

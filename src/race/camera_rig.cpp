@@ -422,7 +422,7 @@ void CameraRig::place(const sim::VehicleState& s, const sim::VehicleSetup& setup
         const render::Vec3 r = render::normalize(render::cross(f, u));
         // Look back and the look around turn the camera round the car's up axis through the
         // driver's eye: a chase-like camera goes round the car, a hood camera looks behind (its
-        // car is left out then: CameraRig::hides_car).
+        // car fades out when the body blocks the view: CameraRig::body_blocks_view).
         const render::Mat4 turn = render::rotate_y(-(look_back_ ? kPi : look_));
         render::Vec3 d, du;
         c->axes(d, du);

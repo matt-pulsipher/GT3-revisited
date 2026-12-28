@@ -432,7 +432,8 @@ private:
         return true;
     }
 
-    // The title's note that a race is suspended. Looked for once a second, and the files are only read when they changed.
+    // The title's note that a race is suspended. Looked for on the first title draw and then every 60th, and the
+    // files are only read when they changed.
     void refresh_resume_hint(App& app) {
         if (--hint_cooldown_ > 0) return;
         hint_cooldown_ = 60;

@@ -91,7 +91,8 @@ std::vector<float> widened(std::vector<float> bp, float lo, float hi, bool& chan
     return bp;
 }
 
-// Separated (seen from above) along one of the polygons' edge normals.
+// Whether two convex polygons overlap seen from above, touching included: false when they are
+// separated along one of their edge normals.
 bool overlap_2d(const std::vector<std::array<float, 2>>& a, const std::vector<std::array<float, 2>>& b) {
     for (const auto* p : {&a, &b}) {
         const size_t n = p->size();
@@ -162,8 +163,6 @@ std::vector<std::vector<u16>> sharing(const RoadMesh& road, u32 nseg) {
     return out;
 }
 
-// Per segment `which` names, the checkpoints whose stretch (to the next checkpoint) overlaps one of its triangles seen
-// from above, with the stretches before and after them; ascending.
 std::vector<Checkpoint> checkpoint_records(ByteSpan d) {
     const u32 ncp = rd32(d, 0x40), cp_off = rd32(d, 0x44);
     if (u64(cp_off) + 32 * u64(ncp) > d.size()) throw FormatError("GTRW: checkpoint table out of range");
@@ -175,6 +174,8 @@ std::vector<Checkpoint> checkpoint_records(ByteSpan d) {
     return out;
 }
 
+// Per segment `which` names, the checkpoints whose stretch (to the next checkpoint) overlaps one of its triangles seen
+// from above, with the stretches before and after them when `either_side`; ascending.
 std::vector<std::vector<u16>> checkpoints_over(const std::vector<Checkpoint>& cps, bool wraps, const RoadMesh& road, u32 nseg,
                                                const std::vector<bool>& which, bool either_side = true) {
     const u32 ncp = u32(cps.size());

@@ -62,9 +62,10 @@ struct Tri {
     u32 flags = 0; // the primitive's scene::PrimitiveFlags
 };
 
-// A triangle clipped by up to four planes, in fixed arrays: the profile clips every body triangle for every
-// mount, and a std::vector per clip allocated each time. Each input vertex adds at most two, so
-// 3 -> 6 -> 12 -> 24 -> 48 bounds it whatever the rounding.
+// A triangle clipped by up to six planes (four, then two per roof slice), in fixed arrays: the profile clips
+// every body triangle for every mount, and a std::vector per clip allocated each time. A clip keeps the
+// inside points and adds one per crossing (at most 1.5 times its input), so 3 -> 4 -> 6 -> 9 -> 13 -> 19
+// -> 28 stays within 48 whatever the rounding.
 struct Poly {
     render::Vec3 v[48];
     int n = 0;

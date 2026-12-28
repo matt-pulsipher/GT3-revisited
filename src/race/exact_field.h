@@ -3,12 +3,13 @@
 // A race on the exact core: RaceField over sim::exact::ExactRace (GT3's own race step, its cars' records and its race flow),
 // so the race screen, HUD, sounds, cameras, results and GT-mode rewards run on it unchanged.
 //
-// Car 0 is player 1 (car 1 player 2 in a split-screen battle), the opponents follow (opponent i = car humans + i), as GT3
-// orders its race entries. The players' cars read their race pads through the pad read (pad_read.h; RaceVehicle::set_pad),
-// or, where the screen gives no pad (scripts, demos, replays), a frame made from its ControlInputs. Everything else is the
-// race's own: the start countdown and the holds, the AI of every CPU car and of a player's car when it drives it (the
-// rolling start's run-up, the pit lane, the end of a run), laps, splits, finishes, the ranking, the rubber band, tyre wear
-// and pit stops. No respawns (the original has none). Online races: below.
+// Car 0 is player 1 (car 1 player 2 in a split-screen battle), then a ghost car when the race has one, then the
+// opponents (opponent i = car humans + i, one more with a ghost), as GT3 orders its race entries. The players' cars
+// read their race pads through the pad read (pad_read.h; RaceVehicle::set_pad), or, where the screen gives no pad
+// (scripts, demos, replays), a frame made from its ControlInputs. Everything else is the race's own: the start
+// countdown and the holds, the AI of every CPU car and of a player's car when it drives it (the rolling start's run-up,
+// the pit lane, the end of a run), laps, splits, finishes, the ranking, the rubber band, tyre wear and pit stops. No
+// respawns (the original has none). Online races: below.
 
 #include "net/protocol.h"
 #include "race/field.h"
