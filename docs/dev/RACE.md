@@ -1153,6 +1153,9 @@ rebuilds its field from the record wherever it is played (`build_vehicle` while 
   arcade, licence, quick race, 2P) writes at once (a toast, no slot page) to
   `<save folder>/replays/<course>_<car>_<stamp>.gt3replay` (two saves in one second get the next
   stamp). That folder is all the theater lists: no slots, no capacity limit.
+  The lists (the theater, the quick menus' records) read each file's header (`Replay::parse_header`): the race record is
+  checked to its end and the inputs' length counted, without keeping either, so they leave out exactly the files that
+  `Replay::parse` refuses.
 - Selection screen: Circle lists saved replays; Cross plays one.
 - During playback: the replay cameras, GT3's replay pad (see REPLAY OPTIONS below),
   Start pauses (the replay pause; Select there: Resume, Restart replay, Camera, Save, Stop

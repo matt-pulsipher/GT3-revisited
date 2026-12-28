@@ -200,17 +200,19 @@ Bytes encode_pads(const std::vector<PadFrame>& pads, u32 frames) {
     return std::move(w.out);
 }
 
-std::vector<PadFrame> decode_pads(ByteSpan b, u32 frames) {
+// `keep` false: the stream is checked to its end all the same, and no frame is returned.
+std::vector<PadFrame> decode_pads(ByteSpan b, u32 frames, bool keep = true) {
     Reader r(b);
     std::vector<PadFrame> out;
-    out.reserve(frames);
+    if (keep) out.reserve(frames);
     PadFrame f;
-    while (out.size() < frames) {
+    for (u32 t = 0; t < frames;) {
         const u8 mask = r.get<u8>();
         if (!mask) {
             const u32 run = r.var();
-            if (run == 0 || run > frames - out.size()) throw FormatError("race record: bad frame run");
-            out.insert(out.end(), run, f);
+            if (run == 0 || run > frames - t) throw FormatError("race record: bad frame run");
+            if (keep) out.insert(out.end(), run, f);
+            t += run;
             continue;
         }
         if (mask & 1) f.flags = r.get<u8>();
@@ -222,7 +224,8 @@ std::vector<PadFrame> decode_pads(ByteSpan b, u32 frames) {
         if (mask & 64) f.back = r.get<u16>();
         if (mask & 128) f.third = r.get<u16>();
         f.clutch = clutch_frame(f) ? r.get<u8>() : 0;
-        out.push_back(f);
+        if (keep) out.push_back(f);
+        ++t;
     }
     if (!r.at_end()) throw FormatError("race record: frames past the end");
     return out;
@@ -565,7 +568,7 @@ Bytes RaceRecord::serialize() const {
     return std::move(w.out);
 }
 
-RaceRecord RaceRecord::parse(ByteSpan data) {
+RaceRecord RaceRecord::parse(ByteSpan data, bool keep_pads) {
     Reader rd(data);
     if (std::memcmp(rd.bytes(4).data(), kMagic, 4) != 0) throw FormatError("not a race record");
     const u32 version = rd.get<u32>();
@@ -608,7 +611,7 @@ RaceRecord RaceRecord::parse(ByteSpan data) {
     if (r.frames > 60u * 60 * 60 * 24) throw FormatError("race record: bad frame count");
     for (u8 i = 0; i < n; ++i) {
         const u32 len = rd.var();
-        std::vector<PadFrame> p = decode_pads(rd.bytes(len), r.frames);
+        std::vector<PadFrame> p = decode_pads(rd.bytes(len), r.frames, keep_pads);
         while (!p.empty() && same(p.back(), PadFrame{})) p.pop_back(); // (empty frames past a stream's end)
         r.pads.push_back(std::move(p));
     }

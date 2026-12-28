@@ -120,8 +120,9 @@ struct RaceRecord {
     PadFrame pad(int i, u32 t) const;
 
     Bytes serialize() const;
-    // Throws FormatError.
-    static RaceRecord parse(ByteSpan data);
+    // Throws FormatError. `keep_pads` false: the same files are refused, and the cars' streams come back empty (a replay
+    // list's check of a record it does not play).
+    static RaceRecord parse(ByteSpan data, bool keep_pads = true);
 };
 
 // The player's recording of a run (its run_recording; for a record from before version 3, its car 0's frames recorded as the
