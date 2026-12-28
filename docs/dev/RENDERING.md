@@ -158,7 +158,7 @@ game with a message.
 ## Shaders
 
 Shaders are authored once in Vulkan GLSL (`src/render/shaders/model.vert`,
-`model.frag`; `present.vert` / `.frag` are VR's present pass, [VR](VR.md); `gamma.frag` /
+`model.frag`; `present.vert` / `.frag` are VR's present pass, [VR](VR.md) (`present.vert` the cinema passes' too); `gamma.frag` /
 `.vert` the player's gamma, "Frame structure"; `no_color.frag` the depth reset, "GT3 lighting") and
 compiled **offline**. The outputs are committed, so CI and
 the Android Gradle build need no shader tools:

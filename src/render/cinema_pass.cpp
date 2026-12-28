@@ -52,6 +52,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
+#include <iterator>
 
 namespace gt3r::render {
 
@@ -610,28 +612,33 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
                   : kHdr;
     const SDL_GPUTextureFormat kHdrRgb = hdr_rgb_fmt_;
 
+    // The scene's vertices (scene::Vertex) as the mesh pipelines below read them.
+    SDL_GPUVertexBufferDescription vb{};
+    vb.slot = 0;
+    vb.pitch = sizeof(scene::Vertex);
+    vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    SDL_GPUVertexAttribute attrs[4]{};
+    attrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, pos))};
+    attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, normal))};
+    attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, Uint32(offsetof(scene::Vertex, uv))};
+    attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, Uint32(offsetof(scene::Vertex, color))};
+    auto scene_vertices = [&](SDL_GPUGraphicsPipelineCreateInfo& pi) {
+        pi.vertex_input_state.vertex_buffer_descriptions = &vb;
+        pi.vertex_input_state.num_vertex_buffers = 1;
+        pi.vertex_input_state.vertex_attributes = attrs;
+        pi.vertex_input_state.num_vertex_attributes = 4;
+    };
+
     // The aux G-buffer pipelines: three targets (normal dn_fmt_, velocity and material RGBA16F, albedo
     // RGBA8) and reversed-Z depth. The opaque variant has no discard, so early depth testing stays on; the
     // alpha variant handles alpha-tested foliage and the own car's clip.
     auto make_aux_pipe = [&](SDL_GPUCullMode cull, SDL_GPUShader* fs) {
-        SDL_GPUVertexBufferDescription vb{};
-        vb.slot = 0;
-        vb.pitch = sizeof(scene::Vertex);
-        vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attrs[4]{};
-        attrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, pos))};
-        attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, normal))};
-        attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, Uint32(offsetof(scene::Vertex, uv))};
-        attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, Uint32(offsetof(scene::Vertex, color))};
         SDL_GPUColorTargetDescription cts[3]{};
         cts[0].format = dn_fmt_;
         cts[1].format = kHdr;
         cts[2].format = kCol;
         auto pi = triangle_pipeline_info(vs_aux_, fs, cull);
-        pi.vertex_input_state.vertex_buffer_descriptions = &vb;
-        pi.vertex_input_state.num_vertex_buffers = 1;
-        pi.vertex_input_state.vertex_attributes = attrs;
-        pi.vertex_input_state.num_vertex_attributes = 4;
+        scene_vertices(pi);
         pi.depth_stencil_state.enable_depth_test = true;
         pi.depth_stencil_state.enable_depth_write = true;
         pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // reversed-Z
@@ -650,15 +657,6 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
 
     // The cars' emissive pipeline: additive HDR light from emissive car materials, depth-tested against aux_depth_.
     {
-        SDL_GPUVertexBufferDescription vb{};
-        vb.slot = 0;
-        vb.pitch = sizeof(scene::Vertex);
-        vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attrs[4]{};
-        attrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, pos))};
-        attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, normal))};
-        attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, Uint32(offsetof(scene::Vertex, uv))};
-        attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, Uint32(offsetof(scene::Vertex, color))};
         SDL_GPUColorTargetDescription ct{};
         ct.format = kHdrRgb;
         ct.blend_state.enable_blend = true;
@@ -669,10 +667,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
         auto pi = triangle_pipeline_info(vs_emissive_, fs_emissive_);
-        pi.vertex_input_state.vertex_buffer_descriptions = &vb;
-        pi.vertex_input_state.num_vertex_buffers = 1;
-        pi.vertex_input_state.vertex_attributes = attrs;
-        pi.vertex_input_state.num_vertex_attributes = 4;
+        scene_vertices(pi);
         pi.depth_stencil_state.enable_depth_test = true;
         pi.depth_stencil_state.enable_depth_write = false;
         pi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // reversed-Z against aux_depth_
@@ -685,20 +680,8 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
 
     // The shadow cascades' depth-only pipelines (D32_FLOAT, forward 0..1 depth, slope-scaled bias).
     auto make_csm_pipe = [&](SDL_GPUCullMode cull) {
-        SDL_GPUVertexBufferDescription vb{};
-        vb.slot = 0;
-        vb.pitch = sizeof(scene::Vertex);
-        vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attrs[4]{};
-        attrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, pos))};
-        attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, normal))};
-        attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, Uint32(offsetof(scene::Vertex, uv))};
-        attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, Uint32(offsetof(scene::Vertex, color))};
         auto pi = triangle_pipeline_info(vs_shadow_, fs_shadow_, cull);
-        pi.vertex_input_state.vertex_buffer_descriptions = &vb;
-        pi.vertex_input_state.num_vertex_buffers = 1;
-        pi.vertex_input_state.vertex_attributes = attrs;
-        pi.vertex_input_state.num_vertex_attributes = 4;
+        scene_vertices(pi);
         pi.rasterizer_state.enable_depth_bias = true;
         pi.rasterizer_state.depth_bias_constant_factor = 1.25f;
         pi.rasterizer_state.depth_bias_slope_factor = 2.0f;
@@ -716,15 +699,6 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
     // The veil pipeline: translucent smoke, dust and spray blend ao_blur_ toward 1 (no occlusion) where they
     // cover opaque scenery.
     {
-        SDL_GPUVertexBufferDescription vb{};
-        vb.slot = 0;
-        vb.pitch = sizeof(scene::Vertex);
-        vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attrs[4]{};
-        attrs[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, pos))};
-        attrs[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, Uint32(offsetof(scene::Vertex, normal))};
-        attrs[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, Uint32(offsetof(scene::Vertex, uv))};
-        attrs[3] = {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, Uint32(offsetof(scene::Vertex, color))};
         SDL_GPUColorTargetDescription ct{};
         ct.format = kCol;
         ct.blend_state.enable_blend = true;
@@ -735,10 +709,7 @@ bool CinemaPipelines::build(GpuContext& ctx, const std::atomic<bool>& stop) {
         ct.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
         ct.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
         auto pi = triangle_pipeline_info(vs_aux_, fs_veil_);
-        pi.vertex_input_state.vertex_buffer_descriptions = &vb;
-        pi.vertex_input_state.num_vertex_buffers = 1;
-        pi.vertex_input_state.vertex_attributes = attrs;
-        pi.vertex_input_state.num_vertex_attributes = 4;
+        scene_vertices(pi);
         pi.target_info.color_target_descriptions = &ct;
         pi.target_info.num_color_targets = 1;
         pipe_veil_ = SDL_CreateGPUGraphicsPipeline(dev, &pi);
@@ -1810,8 +1781,8 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     const float mblur_shutter_scale = ci.on_board ? (mblur_base_shutter * 0.65f) : mblur_base_shutter;
     const float mblur_max_uv = ci.on_board ? 0.017f : 0.028f;
     const float mblur_car_cap_uv = ci.on_board ? 0.0032f : 0.0045f;
-    const float p22_early = proj.at(2, 2);
-    const float p23_early = proj.at(2, 3);
+    const float p22 = proj.at(2, 2);
+    const float p23 = proj.at(2, 3);
     if (need_aux) {
         encode_aux(cmd, view, proj, eye, items, opt, use_prev_vp, prev_vp_, targets);
 
@@ -1826,8 +1797,8 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             SDL_GPUTextureSamplerBinding htbs[3]{{aux_dn_, nearest_clamp_}, {aux_vm_, nearest_clamp_}, {aux_depth_, nearest_clamp_}};
             SDL_BindGPUFragmentSamplers(hp, 0, htbs, 3);
             HalfPrepUBO hpu{};
-            hpu.proj_info[0] = p22_early;
-            hpu.proj_info[1] = p23_early;
+            hpu.proj_info[0] = p22;
+            hpu.proj_info[1] = p23;
             hpu.proj_info[2] = mblur_shutter_scale;
             hpu.proj_info[3] = mblur_max_uv;
             hpu.params[0] = mblur_car_cap_uv;
@@ -1869,8 +1840,6 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
     // Where the lens's axis is in the picture (NDC; 0 but for a VR eye, whose lens is off center): a pixel's place from
     // its depth is (ndc + lens) * tan * depth.
     const float lens_x = proj.at(0, 2), lens_y = proj.at(1, 2);
-    const float p22 = proj.at(2, 2);
-    const float p23 = proj.at(2, 3);
     const Mat4 inv_view = inverse(view);
 
     const float sun_lum = 0.2126f * s2l(opt.light_diffuse[0]) + 0.7152f * s2l(opt.light_diffuse[1]) +
@@ -1956,6 +1925,18 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         light_mask_b = light_mask_;
     }
 
+    // The dynamic lights a uniform block has room for, into its light_pos, light_dir and light_col: their count.
+    auto pack_lights = [&](auto& u) {
+        const int cnt = std::min(int(ci.lights->size()), int(std::size(u.light_pos)));
+        for (int i = 0; i < cnt; ++i) {
+            const CinemaLight& L = (*ci.lights)[size_t(i)];
+            u.light_pos[i][0] = L.pos.x, u.light_pos[i][1] = L.pos.y, u.light_pos[i][2] = L.pos.z, u.light_pos[i][3] = L.range;
+            u.light_dir[i][0] = L.dir.x, u.light_dir[i][1] = L.dir.y, u.light_dir[i][2] = L.dir.z, u.light_dir[i][3] = L.cos_outer;
+            u.light_col[i][0] = L.rgb[0], u.light_col[i][1] = L.rgb[1], u.light_col[i][2] = L.rgb[2], u.light_col[i][3] = L.cos_inner;
+        }
+        return cnt;
+    };
+
     // Ray-tracing BVH update & compute passes (lazy-allocated; zero work when rt_mode == 0).
     bool rt_active = false;
     bool rt_full_res = (rt_mode >= 3);
@@ -1989,16 +1970,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         ru.horizon_color[3] = half_input ? 1.0f : 0.0f;
         ru.extra[0] = float(pw);
         ru.extra[1] = float(ph);
-        int nl_rt = 0;
-        if (do_dyn_lights) {
-            nl_rt = std::min(int(ci.lights->size()), kMaxRtLights);
-            for (int i = 0; i < nl_rt; ++i) {
-                const CinemaLight& L = (*ci.lights)[size_t(i)];
-                ru.light_pos[i][0] = L.pos.x; ru.light_pos[i][1] = L.pos.y; ru.light_pos[i][2] = L.pos.z; ru.light_pos[i][3] = L.range;
-                ru.light_dir[i][0] = L.dir.x; ru.light_dir[i][1] = L.dir.y; ru.light_dir[i][2] = L.dir.z; ru.light_dir[i][3] = L.cos_outer;
-                ru.light_col[i][0] = L.rgb[0]; ru.light_col[i][1] = L.rgb[1]; ru.light_col[i][2] = L.rgb[2]; ru.light_col[i][3] = L.cos_inner;
-            }
-        }
+        const int nl_rt = do_dyn_lights ? pack_lights(ru) : 0;
         ru.extra[2] = float(nl_rt);
         ru.extra[3] = rt_full_res ? 1.0f : 0.0f;
         ru.rt_extra[0] = rt_scene_ ? rt_scene_->car_tlas_root() : ~0u;
@@ -2105,16 +2077,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
                 for (int i = 0; i < n_sh_cars; ++i) {
                     for (int k = 0; k < 4; ++k) rsu.car_shade[i][k] = ci.car_shade[i][k];
                 }
-                int nl_sh = 0;
-                if (do_dyn_lights) {
-                    nl_sh = std::min(int(ci.lights->size()), kMaxLights);
-                    for (int i = 0; i < nl_sh; ++i) {
-                        const CinemaLight& L = (*ci.lights)[size_t(i)];
-                        rsu.light_pos[i][0] = L.pos.x; rsu.light_pos[i][1] = L.pos.y; rsu.light_pos[i][2] = L.pos.z; rsu.light_pos[i][3] = L.range;
-                        rsu.light_dir[i][0] = L.dir.x; rsu.light_dir[i][1] = L.dir.y; rsu.light_dir[i][2] = L.dir.z; rsu.light_dir[i][3] = L.cos_outer;
-                        rsu.light_col[i][0] = L.rgb[0]; rsu.light_col[i][1] = L.rgb[1]; rsu.light_col[i][2] = L.rgb[2]; rsu.light_col[i][3] = L.cos_inner;
-                    }
-                }
+                const int nl_sh = do_dyn_lights ? pack_lights(rsu) : 0;
                 rsu.extra[3] = float(nl_sh);
                 rsu.tlas_roots[0] = rt_scene_->car_tlas_root();
                 rsu.tlas_roots[1] = rt_scene_->shadow_tlas_root();
@@ -2297,26 +2260,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         u.flags[2] = do_dyn_lights ? 1.0f : 0.0f;
         u.flags[3] = (do_tier3 && ci.atmo) ? 1.0f : 0.0f;
 
-        int nl = 0;
-        if (do_dyn_lights) {
-            const int cnt = std::min(int(ci.lights->size()), kMaxLights);
-            for (int i = 0; i < cnt; ++i) {
-                const CinemaLight& L = (*ci.lights)[size_t(i)];
-                u.light_pos[i][0] = L.pos.x;
-                u.light_pos[i][1] = L.pos.y;
-                u.light_pos[i][2] = L.pos.z;
-                u.light_pos[i][3] = L.range;
-                u.light_dir[i][0] = L.dir.x;
-                u.light_dir[i][1] = L.dir.y;
-                u.light_dir[i][2] = L.dir.z;
-                u.light_dir[i][3] = L.cos_outer;
-                u.light_col[i][0] = L.rgb[0];
-                u.light_col[i][1] = L.rgb[1];
-                u.light_col[i][2] = L.rgb[2];
-                u.light_col[i][3] = L.cos_inner;
-            }
-            nl = cnt;
-        }
+        const int nl = do_dyn_lights ? pack_lights(u) : 0;
         u.sky_color[3] = float(nl);
 
         SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
@@ -2682,6 +2626,17 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             constexpr Uint32 gx = kFluidNx / 8;
             constexpr Uint32 gy = kFluidNy / 8;
             constexpr Uint32 gz = kFluidNz / 8;
+            // A grid pass: `dst` written from the storage textures `ro`.
+            auto fluid_pass = [&](SDL_GPUTexture* dst, SDL_GPUComputePipeline* pipe, std::initializer_list<SDL_GPUTexture*> ro,
+                                  const FluidPassUBO& ubo) {
+                SDL_GPUStorageTextureReadWriteBinding rw{dst, 0, 0, false, 0, 0, 0};
+                SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
+                SDL_BindGPUComputePipeline(cp, pipe);
+                SDL_BindGPUComputeStorageTextures(cp, 0, ro.begin(), Uint32(ro.size()));
+                SDL_PushGPUComputeUniformData(cmd, 0, &ubo, sizeof(ubo));
+                SDL_DispatchGPUCompute(cp, gx, gy, gz);
+                SDL_EndGPUComputePass(cp);
+            };
 
             // Advection (semi-Lagrangian, RK2) with the cars as obstacles and the forces from their bodies and tires
             // (vel_a -> vel_b).
@@ -2697,69 +2652,26 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
             }
 
             // Curl (vel_b -> curl).
-            {
-                SDL_GPUStorageTextureReadWriteBinding rw{fluid_curl_, 0, 0, false, 0, 0, 0};
-                SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
-                SDL_BindGPUComputePipeline(cp, pipe_fluid_curl_);
-                SDL_GPUTexture* ro[1] = {fluid_vel_b_};
-                SDL_BindGPUComputeStorageTextures(cp, 0, ro, 1);
-                SDL_PushGPUComputeUniformData(cmd, 0, &pu, sizeof(pu));
-                SDL_DispatchGPUCompute(cp, gx, gy, gz);
-                SDL_EndGPUComputePass(cp);
-            }
+            fluid_pass(fluid_curl_, pipe_fluid_curl_, {fluid_vel_b_}, pu);
 
             // Vorticity confinement (vel_b, curl -> vel_a).
-            {
-                SDL_GPUStorageTextureReadWriteBinding rw{fluid_vel_a_, 0, 0, false, 0, 0, 0};
-                SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
-                SDL_BindGPUComputePipeline(cp, pipe_fluid_vort_);
-                SDL_GPUTexture* ro[2] = {fluid_vel_b_, fluid_curl_};
-                SDL_BindGPUComputeStorageTextures(cp, 0, ro, 2);
-                SDL_PushGPUComputeUniformData(cmd, 0, &pu, sizeof(pu));
-                SDL_DispatchGPUCompute(cp, gx, gy, gz);
-                SDL_EndGPUComputePass(cp);
-            }
+            fluid_pass(fluid_vel_a_, pipe_fluid_vort_, {fluid_vel_b_, fluid_curl_}, pu);
 
             // Divergence (vel_a -> div).
-            {
-                SDL_GPUStorageTextureReadWriteBinding rw{fluid_div_, 0, 0, false, 0, 0, 0};
-                SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
-                SDL_BindGPUComputePipeline(cp, pipe_fluid_div_);
-                SDL_GPUTexture* ro[1] = {fluid_vel_a_};
-                SDL_BindGPUComputeStorageTextures(cp, 0, ro, 1);
-                SDL_PushGPUComputeUniformData(cmd, 0, &pu, sizeof(pu));
-                SDL_DispatchGPUCompute(cp, gx, gy, gz);
-                SDL_EndGPUComputePass(cp);
-            }
+            fluid_pass(fluid_div_, pipe_fluid_div_, {fluid_vel_a_}, pu);
 
             // Pressure: Jacobi iterations of the Poisson equation on the anisotropic cells (pres_a <-> pres_b).
             constexpr int kJacobiIters = 6;
             for (int it = 0; it < kJacobiIters; ++it) {
                 FluidPassUBO jpu = pu;
                 if (do_reset && it == 0) jpu.cell_dt[3] = -1.0f; // a reset starts the pressure at zero
-                SDL_GPUStorageTextureReadWriteBinding rw{fluid_pres_b_, 0, 0, false, 0, 0, 0};
-                SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
-                SDL_BindGPUComputePipeline(cp, pipe_fluid_jacobi_);
-                SDL_GPUTexture* ro[3] = {fluid_pres_a_, fluid_div_, fluid_vel_a_};
-                SDL_BindGPUComputeStorageTextures(cp, 0, ro, 3);
-                SDL_PushGPUComputeUniformData(cmd, 0, &jpu, sizeof(jpu));
-                SDL_DispatchGPUCompute(cp, gx, gy, gz);
-                SDL_EndGPUComputePass(cp);
+                fluid_pass(fluid_pres_b_, pipe_fluid_jacobi_, {fluid_pres_a_, fluid_div_, fluid_vel_a_}, jpu);
                 std::swap(fluid_pres_a_, fluid_pres_b_);
             }
 
             // Projection (vel_a, pres_a -> vel_b), then the swap leaves the divergence-free velocity in vel_a.
-            {
-                SDL_GPUStorageTextureReadWriteBinding rw{fluid_vel_b_, 0, 0, false, 0, 0, 0};
-                SDL_GPUComputePass* cp = SDL_BeginGPUComputePass(cmd, &rw, 1, nullptr, 0);
-                SDL_BindGPUComputePipeline(cp, pipe_fluid_project_);
-                SDL_GPUTexture* ro[2] = {fluid_vel_a_, fluid_pres_a_};
-                SDL_BindGPUComputeStorageTextures(cp, 0, ro, 2);
-                SDL_PushGPUComputeUniformData(cmd, 0, &pu, sizeof(pu));
-                SDL_DispatchGPUCompute(cp, gx, gy, gz);
-                SDL_EndGPUComputePass(cp);
-                std::swap(fluid_vel_a_, fluid_vel_b_);
-            }
+            fluid_pass(fluid_vel_b_, pipe_fluid_project_, {fluid_vel_a_, fluid_pres_a_}, pu);
+            std::swap(fluid_vel_a_, fluid_vel_b_);
 
             // Spawn new particles first; each carries a just-spawned flag (+256 in phys.w), so the step pass lists it
             // without moving it this frame.
@@ -2828,26 +2740,7 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         ru.horizon_col[2] = s2l(opt.env_ground[2]);
         ru.horizon_col[3] = ci.night_course ? 1.0f : 0.0f;
 
-        int nl = 0;
-        if (do_dyn_lights) {
-            const int cnt = std::min(int(ci.lights->size()), kMaxSprayLights);
-            for (int i = 0; i < cnt; ++i) {
-                const CinemaLight& L = (*ci.lights)[size_t(i)];
-                ru.light_pos[i][0] = L.pos.x;
-                ru.light_pos[i][1] = L.pos.y;
-                ru.light_pos[i][2] = L.pos.z;
-                ru.light_pos[i][3] = L.range;
-                ru.light_dir[i][0] = L.dir.x;
-                ru.light_dir[i][1] = L.dir.y;
-                ru.light_dir[i][2] = L.dir.z;
-                ru.light_dir[i][3] = L.cos_outer;
-                ru.light_col[i][0] = L.rgb[0];
-                ru.light_col[i][1] = L.rgb[1];
-                ru.light_col[i][2] = L.rgb[2];
-                ru.light_col[i][3] = L.cos_inner;
-            }
-            nl = cnt;
-        }
+        const int nl = do_dyn_lights ? pack_lights(ru) : 0;
         ru.sun_dir[3] = float(nl);
 
         // The mist, dust, snow and smoke: weighted blended OIT into spray_accum_ and spray_reveal_.
@@ -2955,65 +2848,28 @@ SDL_GPUTexture* CinemaPass::encode(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* sr
         u.depth_proj[2] = 0.0f;
         u.depth_proj[3] = 0.0f;
 
+        // A half-resolution pass of shader mode `mode` into `dst`, reading the scene, its depth, `a` and `b`.
+        auto half_pass = [&](SDL_GPUTexture* dst, SDL_GPUGraphicsPipeline* pipe, SDL_GPUTexture* a, SDL_GPUTexture* b,
+                             float mode) {
+            const auto ct = targets.color(dst);
+            SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+            set_vp(p, hw, hh);
+            SDL_BindGPUGraphicsPipeline(p, pipe);
+            SDL_GPUTextureSamplerBinding tbs[4]{{cur_hdr, lin_clamp}, {depth_b, nearest_clamp_}, {a, lin_clamp}, {b, lin_clamp}};
+            SDL_BindGPUFragmentSamplers(p, 0, tbs, 4);
+            u.size_info[3] = mode;
+            SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
+            SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(p);
+        };
         // Mode 0: the 2x2 prefilter and the signed CoC -> dof_src_
-        {
-            const auto ct = targets.color(dof_src_);
-            SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
-            set_vp(p, hw, hh);
-            SDL_BindGPUGraphicsPipeline(p, pipe_dof_);
-            SDL_GPUTextureSamplerBinding tbs[4]{
-                {cur_hdr, lin_clamp}, {depth_b, nearest_clamp_}, {dummy_black_, lin_clamp}, {dummy_black_, lin_clamp}};
-            SDL_BindGPUFragmentSamplers(p, 0, tbs, 4);
-            u.size_info[3] = 0.0f;
-            SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
-            SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
-            SDL_EndGPURenderPass(p);
-        }
-
+        half_pass(dof_src_, pipe_dof_, dummy_black_, dummy_black_, 0.0f);
         // Mode 3: the near CoC dilated horizontally -> dof_coc_tmp_
-        {
-            const auto ct = targets.color(dof_coc_tmp_);
-            SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
-            set_vp(p, hw, hh);
-            SDL_BindGPUGraphicsPipeline(p, pipe_dof_coc_);
-            SDL_GPUTextureSamplerBinding tbs[4]{
-                {cur_hdr, lin_clamp}, {depth_b, nearest_clamp_}, {dof_src_, lin_clamp}, {dummy_black_, lin_clamp}};
-            SDL_BindGPUFragmentSamplers(p, 0, tbs, 4);
-            u.size_info[3] = 3.0f;
-            SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
-            SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
-            SDL_EndGPURenderPass(p);
-        }
-
+        half_pass(dof_coc_tmp_, pipe_dof_coc_, dof_src_, dummy_black_, 3.0f);
         // Mode 4: the near CoC dilated vertically -> dof_coc_
-        {
-            const auto ct = targets.color(dof_coc_);
-            SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
-            set_vp(p, hw, hh);
-            SDL_BindGPUGraphicsPipeline(p, pipe_dof_coc_);
-            SDL_GPUTextureSamplerBinding tbs[4]{
-                {cur_hdr, lin_clamp}, {depth_b, nearest_clamp_}, {dof_src_, lin_clamp}, {dof_coc_tmp_, lin_clamp}};
-            SDL_BindGPUFragmentSamplers(p, 0, tbs, 4);
-            u.size_info[3] = 4.0f;
-            SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
-            SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
-            SDL_EndGPURenderPass(p);
-        }
-
+        half_pass(dof_coc_, pipe_dof_coc_, dof_src_, dof_coc_tmp_, 4.0f);
         // Mode 1: the circular bokeh gather (16 or 24 taps) with a slight color fringe -> dof_out_
-        {
-            const auto ct = targets.color(dof_out_);
-            SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
-            set_vp(p, hw, hh);
-            SDL_BindGPUGraphicsPipeline(p, pipe_dof_);
-            SDL_GPUTextureSamplerBinding tbs[4]{
-                {cur_hdr, lin_clamp}, {depth_b, nearest_clamp_}, {dof_src_, lin_clamp}, {dof_coc_, lin_clamp}};
-            SDL_BindGPUFragmentSamplers(p, 0, tbs, 4);
-            u.size_info[3] = 1.0f;
-            SDL_PushGPUFragmentUniformData(cmd, 0, &u, sizeof(u));
-            SDL_DrawGPUPrimitives(p, 3, 1, 0, 0);
-            SDL_EndGPURenderPass(p);
-        }
+        half_pass(dof_out_, pipe_dof_, dof_src_, dof_coc_, 1.0f);
 
         // Mode 2: a 3x3 tent upsample (4 bilinear taps), alpha-blended onto cur_hdr
         {

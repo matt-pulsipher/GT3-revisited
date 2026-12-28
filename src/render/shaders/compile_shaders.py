@@ -61,7 +61,7 @@ SHADERS = [("model_vert", "model.vert", [], []), ("model_clip_vert", "model.vert
            ("texture_check_frag", "texture_check.frag", [], [])]
 # The optional lighting, post-processing and spray passes (render/cinema_pass.*): (name, source, definitions).
 # Vulkan and Metal only (CinemaPass is off on OpenGL ES), so no GLSL ES; compute shaders among them.
-CINEMA = [("cinema_quad_vert", "cinema_quad.vert", []),
+CINEMA = [("cinema_quad_vert", "present.vert", []),
           ("cinema_aux_vert", "cinema_aux.vert", []), ("cinema_aux_frag", "cinema_aux.frag", []),
           ("cinema_aux_opaque_frag", "cinema_aux.frag", ["AUX_OPAQUE"]),
           ("cinema_emissive_vert", "cinema_emissive.vert", []), ("cinema_emissive_frag", "cinema_emissive.frag", []),
