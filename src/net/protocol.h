@@ -38,7 +38,7 @@ enum class Msg : u8 {
     Reject = 3,   // H->C  str reason
     Roster = 4,   // H->*  u8 n, {u8 id, str name, str car, u8 paint, u8 flags (1 ready, 2 loaded, 4 relayed to host), u16 ping ms,
                   //       u8 n, {str endpoint}}
-    Settings = 5, // H->*  str course, u8 laps, u8 mods, u16 ghost ms, u8 stock only, u16 max PS,
+    Settings = 5, // H->*  str course, u8 laps, u8 mods (bit 0 cars, bits 1-2 HUD policy), u16 ghost ms, u8 stock only, u16 max PS,
                   //       u8 class, u8 category, u8 drive, u8 aspiration, u16 tires, u8 tire wear,
                   //       u8 stock settings, u8 CPU cars ahead of the players,
                   //       u8 n, {u8 paint, u8 skill, 16 bytes driver overrides}, u8 favorites only,

@@ -209,7 +209,7 @@ public:
         menu_header(ui, title_, "HUD overlay", &back_);
         auto body = menu_body(ui);
         if (!ext->error.empty()) body = menu_message(ui, body, ext->error, true);
-        else if (!ext->approved) body = menu_message(ui, body, "Only allow scripts from authors you trust. Runs in offline races.");
+        else if (!ext->approved) body = menu_message(ui, body, "Only allow scripts from authors you trust. Online play follows host rules.");
         else if (!ext->active) body = menu_message(ui, body, "Enable this mod in Mods to use its overlay.");
         rows_.draw(ui, body, 1 + int(ext->settings.size()), [&](int i, UiRect r, bool selected, bool pressed) {
             if (i == 0) {

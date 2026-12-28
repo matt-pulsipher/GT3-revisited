@@ -2348,6 +2348,55 @@ TEST(net_settings_carry_rules) {
           c1.settings().aspiration == 2);
 }
 
+TEST(net_hud_overlays_follow_the_host_for_one_round) {
+    using net::HudPolicy;
+    FakeClock clock;
+    net::Session host, guest;
+    if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
+    net::Settings st;
+    CHECK(st.hud_overlays == HudPolicy::Off);
+    st.course = "trialmt";
+    st.allow_mods = false;
+    st.hud_overlays = HudPolicy::Player;
+    host.set_settings(st);
+    CHECK(guest.join("127.0.0.1:" + std::to_string(host.port()), "Guest", "b", 0));
+    const std::vector<net::Session*> both{&host, &guest};
+    CHECK(pump(both, [&] { return guest.joined() && guest.settings().hud_overlays == HudPolicy::Player; }));
+    CHECK(!guest.settings().allow_mods);
+    st.hud_overlays = HudPolicy::Full;
+    guest.set_settings(st);
+    CHECK(guest.settings().hud_overlays == HudPolicy::Player);
+    for (auto policy : {HudPolicy::Player, HudPolicy::Full, HudPolicy::Off}) {
+        st.allow_mods = policy != HudPolicy::Full;
+        st.hud_overlays = policy;
+        host.set_settings(st);
+        CHECK(pump(both, [&] {
+            return guest.settings().hud_overlays == policy && guest.settings().allow_mods == st.allow_mods;
+        }));
+        CHECK(guest.race_hud_policy() == HudPolicy::Off);
+        host.load();
+        CHECK(pump(both, [&] { return !guest.in_lobby(); }));
+        CHECK(guest.race_hud_policy() == HudPolicy::Off);
+        host.loaded();
+        guest.loaded();
+        CHECK(pump(both, [&] { return host.all_loaded(); }));
+        host.go(1000);
+        CHECK(pump(both, [&] { return has(drain(guest), net::Event::Kind::Go); }));
+        CHECK(host.race_hud_policy() == policy && guest.race_hud_policy() == policy);
+        // Late settings must not change the policy both peers loaded.
+        st.hud_overlays = policy == HudPolicy::Full ? HudPolicy::Off : HudPolicy::Full;
+        host.set_settings(st);
+        CHECK(pump(both, [&] { return guest.settings().hud_overlays == st.hud_overlays; }));
+        CHECK(host.race_hud_policy() == policy && guest.race_hud_policy() == policy);
+        host.lobby();
+        CHECK(pump(both, [&] { return guest.in_lobby(); }));
+        CHECK(host.race_hud_policy() == HudPolicy::Off && guest.race_hud_policy() == HudPolicy::Off);
+    }
+    st.hud_overlays = HudPolicy(3);
+    host.set_settings(st);
+    CHECK(pump(both, [&] { return guest.settings().hud_overlays == HudPolicy::Off; }));
+}
+
 TEST(net_hello_caps) {
     // The host knows what each player's game supports (tire wear): a game from before it sends nothing.
     FakeClock clock;

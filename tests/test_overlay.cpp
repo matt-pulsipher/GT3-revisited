@@ -185,7 +185,7 @@ TEST(overlay_limits_and_failure_recovery) {
     CHECK(m.host.find("a") && !m.host.find("a")->available());
 }
 
-TEST(overlay_offline_only) {
+TEST(overlay_offline_callbacks_require_no_active_session) {
     Game game("gt4r");
     Mods m;
     m.add("clock", "local n=0 function on_hud(f) n=n+1 draw.text(1,2,n) end");
@@ -202,6 +202,64 @@ TEST(overlay_offline_only) {
     const auto c = m.host.draw(overlay::Hud{});
     CHECK(c.size() == 1 && c.front().text == "1");
     CHECK(m.host.draw(overlay::Graph{}).size() == 1);
+}
+
+TEST(overlay_host_enforces_online_hud_policy) {
+    using net::HudPolicy;
+    Game game("gt4r");
+    Mods m;
+    m.add("meter", R"(
+        local n = 0
+        function on_hud(f)
+            n = n + 1
+            assert(f.online and f.player.width == 2 and f.rpm == 5000)
+            if f.opponents_available then
+                assert(#f.opponents == 1 and f.opponents[1].right == 4)
+                draw.text(0, 0, "radar " .. n)
+            else
+                assert(#f.opponents == 0 and next(f.opponents) == nil)
+                draw.text(0, 0, "meter " .. n)
+            end
+        end)");
+    m.add("unapproved", "function on_hud(f) draw.text(0,0,'no') end");
+    m.add("chart", "function on_engine_curve(g) draw.circle(0,0,1) end",
+          "[extension]\napi=1\ntype=engine_curve\n");
+    m.load();
+    m.allow("meter");
+    m.allow("chart");
+    auto& session = net::online();
+    session.close();
+    if (!session.host(0, "Host", "test", 0)) SKIP("no UDP sockets here");
+    overlay::Hud frame;
+    frame.online = true;
+    frame.player.width = 2;
+    frame.rpm = 5000;
+    frame.opponents.push_back({4, 0});
+    for (auto policy : {HudPolicy::Off, HudPolicy::Full, HudPolicy::Player, HudPolicy::Off}) {
+        net::Settings rules;
+        rules.hud_overlays = policy;
+        session.set_settings(rules);
+        m.host.begin_race();
+        CHECK(m.host.draw(frame).empty()); // lobby
+        session.load();
+        CHECK(m.host.draw(frame).empty()); // loading
+        session.loaded();
+        session.go(1);
+        CHECK(m.host.draw(overlay::Hud{}).empty()); // an offline view while connected
+        CHECK(m.host.draw(overlay::Graph{}).empty());
+        CHECK(m.host.active(overlay::Hook::Hud, true) == (policy != HudPolicy::Off));
+        auto commands = m.host.draw(frame);
+        if (policy == HudPolicy::Off) CHECK(commands.empty());
+        else {
+            CHECK(commands.size() == 1);
+            if (!commands.empty()) CHECK(commands.front().text == (policy == HudPolicy::Full ? "radar 1" : "meter 1"));
+        }
+        CHECK(m.host.find("meter") && m.host.find("meter")->error.empty());
+        session.lobby();
+        CHECK(m.host.draw(frame).empty());
+    }
+    session.close();
+    CHECK(m.host.draw(frame).empty()); // a lost online race never gains offline access
 }
 
 TEST(overlay_failure_survives_mod_rescan) {

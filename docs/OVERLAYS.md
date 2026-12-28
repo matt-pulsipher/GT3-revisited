@@ -20,6 +20,20 @@ Turn on **Run Lua overlay**. The script's own controls are on that page. Approva
 
 If a script fails, the game discards its drawing for that frame, stops that script and reports the error on the mod's page and in the log. Other overlays can keep drawing. The error stays visible when the game rescans your mods. Toggle the script off and on to retry it, or restart the game. For a display issue, first try disabling the mod. Report issues with a specific script to its author. For an engine issue include the game version, disc, log and a minimal example.
 
+## Online races
+
+The host sets **HUD overlays** under **Race rules** in the lobby. Everyone can see the policy. Ask ready guests to unready before changing it. The game remembers your own hosting preference. Joining another room leaves it alone.
+
+| Host policy | What an approved HUD script can use |
+| --- | --- |
+| **Off** (default) | No HUD script runs. Compatible hosts that predate this rule also use Off. |
+| **Player only** | The player's instruments, race position, timing and lap progress. Shift Gauge and Lap Delta work. The opponents table is empty. |
+| **Full** | Player data plus opponent positions, headings and sizes. Proximity Radar can run when vehicles are close. |
+
+A room grants access to data. It never distributes or enables scripts. Each player still installs and approves their own mods. The policy applies to all Lua HUD scripts, independent of car or bike rules. It stays fixed for the race and access ends if the connection is lost. The game keeps menu overlays off while connected.
+
+This rule governs the shared overlay API. It cannot control a separate radar built into a custom game client.
+
 ## Make a HUD mod
 
 Create `mods/my_gauge/mod.ini` with the following contents.
@@ -71,11 +85,13 @@ The global `game` is `"gt3r"`, `"gt4r"` or `"ttr"`. The `settings` table holds t
 
 ### on_hud(frame)
 
-Called while drawing the live, offline, single-player race HUD. Online play, replays, demonstrations, split screen and B-Spec do not run HUD scripts. The callback follows drawing, so use the supplied time for animation. Multiple draws can have the same time. A frame is a copy and changes to it have no effect on the game.
+Called while drawing the live race HUD for one local player, subject to the [online policy](#online-races). Replays, demonstrations, split screen and B-Spec do not run HUD scripts. The callback follows drawing, so use the supplied time for animation. Multiple draws can have the same time. A frame is a copy and changes to it have no effect on the game.
 
 | Field | Meaning |
 | --- | --- |
 | `width`, `height` | HUD drawing area in logical units, with the origin at the upper left. Width varies with aspect ratio. |
+| `online` | True during an online race. |
+| `opponents_available` | False in a **Player only** room. When true, an empty `opponents` table means there are no opponents to show. |
 | `time` | Simulation time in seconds. The origin depends on the game. |
 | `speed`, `rpm`, `redline`, `gear` | Speed in metres per second, engine speed and redline in RPM, current gear. |
 | `throttle`, `brake` | Pedal or lever values from 0 to 1. TT reports the front brake. |
@@ -84,7 +100,7 @@ Called while drawing the live, offline, single-player race HUD. Online play, rep
 | `progress` | Approximate fraction of the lap, when available. |
 | `lap_time`, `best_lap` | Current and best lap in seconds, omitted when unavailable. |
 | `player` | Table with vehicle `width` and `length` in metres. |
-| `opponents` | Array of other vehicles, excluding ghosts, each with `width`, `length`, `right`, `forward`, `distance` in metres and `relative_heading` in radians. Positive angles turn clockwise on the display. |
+| `opponents` | Array of other vehicles, excluding time trial ghosts. Online races omit retired players and include racers with temporarily disabled collisions. Each entry has `width`, `length`, `right`, `forward`, `distance` in metres and `relative_heading` in radians. Positive angles turn clockwise on the display. |
 
 For a top-down view use `x + car.right * scale` and `y - car.forward * scale`. Distance is between vehicle reference positions in the ground plane, so it can include vehicles above or below the player at a crossing.
 

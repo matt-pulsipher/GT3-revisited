@@ -52,7 +52,8 @@ To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 
 Enable an installed overlay in **Mods → Overlay → Run Lua overlay**. Installing a ZIP leaves
 the script off until you allow it. The [overlay guide](OVERLAYS.md) covers per-mod controls,
-the offline HUD API, its limits and four examples.
+the HUD API, its limits and four examples. Online, the host's **HUD overlays** rule defaults to **Off**.
+Choose **Player only** for instruments and lap timing or **Full** to allow radar as well.
 
 ## Layout
 

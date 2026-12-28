@@ -31,6 +31,14 @@ constexpr size_t kHeap = 2 * 1024 * 1024, kMaxSource = 64 * 1024;
 constexpr size_t kMaxCommands = 256, kMaxExtensions = 8;
 constexpr size_t kTextBytes = 1024;
 
+// Check both the source of the frame and the live connection. A disconnected
+// online race must never fall back to offline access. Menus stay offline only.
+net::HudPolicy access(Hook hook, bool online) {
+    const auto& session = net::online();
+    if (online) return hook == Hook::Hud ? session.race_hud_policy() : net::HudPolicy::Off;
+    return session.active() ? net::HudPolicy::Off : net::HudPolicy::Full;
+}
+
 // Count only time spent running this thread. A long frame, a suspended app or
 // descheduling on a busy machine must not permanently stop a healthy overlay.
 // Instruction and allocation limits are independent of clock availability.
@@ -56,6 +64,7 @@ struct Vm {
     std::vector<Command>& commands;
     const Hud* hud = nullptr;
     const Graph* graph = nullptr;
+    bool opponents_available = false;
     size_t used = 0, growth = 0, start = 0;
     int ticks = 0;
     u64 deadline = 0;
@@ -191,7 +200,12 @@ struct Vm {
         field(l, "length", v.length);
     }
     static void frame(lua_State* l, const Hud& h) {
-        lua_createtable(l, 0, 18);
+        lua_createtable(l, 0, 20);
+        lua_pushboolean(l, h.online);
+        lua_setfield(l, -2, "online");
+        const bool opponents_available = get(l).opponents_available;
+        lua_pushboolean(l, opponents_available);
+        lua_setfield(l, -2, "opponents_available");
         field(l, "width", h.width);
         field(l, "height", h.height);
         field(l, "time", h.time);
@@ -211,9 +225,11 @@ struct Vm {
         const auto& p = h.player;
         vehicle(l, p);
         lua_setfield(l, -2, "player");
-        lua_createtable(l, int(h.opponents.size()), 0);
+        // Never expose even the opponent count under the player-only rule.
+        const auto opponents = opponents_available ? std::span<const Vehicle>(h.opponents) : std::span<const Vehicle>{};
+        lua_createtable(l, int(opponents.size()), 0);
         int i = 0;
-        for (const auto& v : h.opponents) {
+        for (const auto& v : opponents) {
             vehicle(l, v);
             const float x = v.x - p.x, z = v.z - p.z;
             field(l, "right", x * p.right_x + z * p.right_z);
@@ -425,9 +441,9 @@ const Extension* Host::find(std::string_view id) const {
     return nullptr;
 }
 
-bool Host::active(Hook hook) const {
+bool Host::active(Hook hook, bool online) const {
     for (const auto& m : mods_)
-        if (m->hook == hook && m->active) return true;
+        if (m->hook == hook && m->active) return access(hook, online) != net::HudPolicy::Off;
     return false;
 }
 
@@ -441,7 +457,8 @@ std::span<const Command> Host::draw(const Graph& graph) { return run(Hook::Engin
 
 std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph) {
     commands_.clear();
-    if (net::online().active()) return {};
+    const auto policy = access(hook, hud && hud->online);
+    if (policy == net::HudPolicy::Off) return {};
     for (auto& e : mods_) {
         if (e->hook != hook || !e->active) continue;
         if (!e->vm) {
@@ -449,6 +466,7 @@ std::span<const Command> Host::run(Hook hook, const Hud* hud, const Graph* graph
             e->vm = std::make_unique<Vm>(*e, commands_);
         }
         const auto start = commands_.size();
+        e->vm->opponents_available = policy == net::HudPolicy::Full;
         e->error = e->vm->call(hud, graph);
         if (!e->error.empty()) {
             commands_.resize(start);

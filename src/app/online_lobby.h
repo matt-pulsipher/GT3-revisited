@@ -70,6 +70,9 @@ struct RosterExtra {
     std::string figures{};
 };
 
+// The saved room rule for hosts, including races started without the lobby.
+net::HudPolicy host_hud_policy(const IniDocument& cfg);
+
 // A session the app was started to open (`--host`, `--join <code>`; a Join from Discord): the next lobby to reach its start page opens it,
 // once, as if the player had chosen Create session (Host (IP) when no relay server is set) or Join with a code.
 // A host's session code goes to standard output and the log ("Session code: ABCD-EFGH") once the relay gives it.
@@ -319,6 +322,7 @@ protected:
     std::vector<LobbyCourse> courses_;
     int course_sel_ = 0, laps_ = 2;
     u16 ghost_ms_ = 150;
+    net::HudPolicy hud_overlays_ = net::HudPolicy::Off; // this machine's host preference
     std::string name_, address_, server_, code_;
     u16 port_ = net::kDefaultPort;
 
@@ -328,7 +332,7 @@ private:
     enum class After { Nothing, JoinCode, JoinAddress };
     // The lobby page's rows: the grid's scroll, the side's under the grid, Course, Laps, Ghost cars, the side's rules,
     // the side's car rows, Start / Ready, Remove a player.
-    enum class Slot { Roster, Grid, Course, Laps, Ghost, Rules, Car, Go, Kick };
+    enum class Slot { Roster, Grid, Course, Laps, Ghost, Overlays, Rules, Car, Go, Kick };
     struct Row {
         Slot slot;
         int id = 0; // the side's
@@ -380,6 +384,7 @@ private:
     int row_of(Slot s, int id = 0) const;
     static int roster_rows(const OnlineLobby& l);
     void update_lobby(MenuInput& m);
+    bool can_change_overlays() const;
     void lobby_action(int row, int h, bool cross);
     void render_room_header(Ui& ui, const net::Session& ns, int waiting, bool blocked, int go);
     void render_compact_field(Ui& ui, MenuTable& table, UiRect box, int index, const LobbyRow& item, bool remove);
@@ -408,7 +413,7 @@ private:
     double notice_seconds_ = 0;
     int last_page_ = -1;
     MenuChoices choices_;
-    enum class Choice { Laps, Ghost, Address };
+    enum class Choice { Laps, Ghost, Overlays, Address };
     Choice choice_ = Choice::Laps;
     int kick_sel_ = 0;
     bool in_race_ = false;

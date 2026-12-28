@@ -47,6 +47,7 @@ struct Hud {
     double lap_time = -1, best_lap = -1;
     float progress = -1; // fraction of a lap, if available
     bool onboard = false;
+    bool online = false; // remains true even if this online race loses the connection
     Vehicle player;
     std::vector<Vehicle> opponents;
 };
@@ -84,7 +85,7 @@ public:
     // Load metadata only. A script starts on the first eligible draw, never at mod installation.
     void reload(const Vfs* vfs, const IniDocument& config, std::string_view disc = {});
     const Extension* find(std::string_view id) const;
-    bool active(Hook hook) const;
+    bool active(Hook hook, bool online = false) const;
     void begin_race();
     // Valid until the next call. A failing callback loses its entire batch.
     std::span<const Command> draw(const Hud& hud);

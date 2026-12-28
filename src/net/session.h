@@ -57,6 +57,10 @@ struct CourseMod {
     bool operator==(const CourseMod&) const = default;
 };
 
+// What approved local HUD scripts can see during an online race. Zero is
+// also the policy of rooms hosted by builds that predate this rule.
+enum class HudPolicy : u8 { Off, Player, Full };
+
 // Lobby settings (the host chooses).
 struct Settings {
     std::string course;
@@ -72,6 +76,7 @@ struct Settings {
     u16 tires = 0x0FFF;     // the tire types allowed (game::CarRules::tires; bit n: type n)
     bool tire_wear = false; // the race wears tires (the i.LINK battle's tyre wear setting)
     bool stock_settings = false; // game::CarRules::stock_settings
+    HudPolicy hud_overlays = HudPolicy::Off;
     // CPU cars on the grid's empty places (docs/dev/ONLINE.md "CPU cars"), pole first; car k races as id kCpuId + k, its car
     // the host's CarInfo for that id. The host runs them. `cpu_place`: how many of them start ahead of the players.
     struct CpuCar {
@@ -220,6 +225,11 @@ public:
     int laps() const { return settings_.laps; }
     const std::vector<u8>& grid() const { return grid_; } // the last Load's grid (pole first)
     bool in_lobby() const { return phase_ == Phase::Lobby; }
+    // Load takes a snapshot. A lobby, a disconnected race and a future round's
+    // settings can never grant access to a running race.
+    HudPolicy race_hud_policy() const {
+        return joined() && phase_ == Phase::Racing ? race_hud_policy_ : HudPolicy::Off;
+    }
     double rtt_ms() const; // client: to the host; host: the largest to any client
     Link link(u8 id) const;
     // Host clock - our clock in ms (0 on the host), from the best ping exchange so far.
@@ -438,6 +448,7 @@ private:
     void collect_local_endpoints();
     std::deque<Event> events_;
     Settings settings_;
+    HudPolicy race_hud_policy_ = HudPolicy::Off;
     bool course_confirmed_ = false; // guest, survives roster updates
     std::vector<u8> grid_;
     double start_host_ms_ = 0;            // host clock at the countdown start

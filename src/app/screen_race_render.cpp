@@ -928,7 +928,8 @@ void RaceScreen::add_screen_passes(render::DrawOptions& o, const SDL_FRect& rect
 }
 
 void RaceScreen::draw_overlays(App& app, Ui& ui, const HudData& d) {
-    if (!app.overlays.active(overlay::Hook::Hud) || online_ || !live_view() || paused_ || finished_ ||
+    if (!app.overlays.active(overlay::Hook::Hud, online_) || !live_view() || paused_ || finished_ ||
+        (online_ && (net_.wait != NetWait::None || net_.lost || net_.left)) ||
         editor_ || benchmark_ || preview_ || logger_mode_ || !vehicle_ || !track_) return;
     if (reset_overlays_) {
         app.overlays.begin_race();
@@ -940,6 +941,7 @@ void RaceScreen::draw_overlays(App& app, Ui& ui, const HudData& d) {
         return overlay::Vehicle{car.position.x, car.position.z, forward.x, forward.z, right.x, right.z, spec.width, spec.length};
     };
     overlay::Hud frame;
+    frame.online = online_;
     frame.width = ui.width(), frame.height = ui.height();
     frame.time = field_ ? field_->race_time() : race_time_;
     frame.speed = d.speed_kmh / 3.6f, frame.rpm = d.rpm, frame.redline = d.rev_limit_rpm;
@@ -948,9 +950,12 @@ void RaceScreen::draw_overlays(App& app, Ui& ui, const HudData& d) {
     frame.lap_time = d.lap_time, frame.best_lap = d.best_lap;
     frame.progress = track_->lap_progress();
     frame.player = vehicle(render_state_, vehicle_->setup());
-    if (const RaceField* f = exact_field())
-        for (int i = 0; i < f->opponents(); ++i)
+    if (const RaceField* f = exact_field()) {
+        for (int i = 0; i < f->opponents(); ++i) {
+            if (online_ && f->opponent_retired(i)) continue;
             frame.opponents.push_back(vehicle(opponent_view_state(i), f->opponent_setup(i)));
+        }
+    }
     overlay::render(ui, app.overlays.draw(frame));
 }
 
