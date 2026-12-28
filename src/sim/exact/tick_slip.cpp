@@ -36,7 +36,6 @@ void slip_ratio(Drive& t, Wheel& w, F x, const Statics& sb, const SlipK& K) {
     const F kEps = K.eps, kMinusEps = K.minus_eps;
     const F rim = w.rim_speed;
     F s, g;
-    t.slip_state = 0;
     if (kMinusEps < rim && rim < kEps) {
         // The wheel is stopped: full slip whenever the hub moves.
         g = slip_gain(sb, 0, w.hub_vx, K);

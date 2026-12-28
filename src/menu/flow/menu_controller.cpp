@@ -577,7 +577,6 @@ void MenuController::confirm() {
     if (intercept) {
         std::string popup = intercept(lv.name, *s.flow);
         if (!popup.empty()) {
-            feedback_item_ = index;
             // The popup opens at once, with no confirm feedback: a refusal ("no money", "not
             // for sale", ...) with SE "disable", the dealer's "Get in now?" with SE "ok". GT3's
             // checks play their own sound (0x11BC18, 0x11C5B8).

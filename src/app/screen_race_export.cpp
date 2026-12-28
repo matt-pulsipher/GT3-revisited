@@ -95,7 +95,6 @@ void RaceScreen::start_video_export(App& app) {
         return;
     }
     paused_ = false;
-    e->prev = e->pose = camera_.pose();
     silence(app);
     step_.reset();
     if (view_) view_->reset_accumulation();

@@ -2245,7 +2245,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
     if (opt.brake_variant) {
         if (!lit) lit.emplace().model.name = name; // (no node 0)
         std::swap(built, *lit);
-        branched = true;
         colour_cuts();
         *opt.brake_variant = std::move(model);
         std::swap(built, *lit);
