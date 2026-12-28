@@ -197,8 +197,7 @@ private:
     std::array<u8, kVu0MemSize> vu0mem_{};
     u32 heap_ = kHeapBase;
     u32 gp_ = 0;
-    struct Hle { std::function<void(Ee&)> fn; std::string name; };
-    std::unordered_map<u32, Hle> hle_;
+    std::unordered_map<u32, std::function<void(Ee&)>> hle_;
     std::unordered_map<u32, std::function<void(Ee&)>> probes_;
     std::unordered_set<u32> allowed_calls_;
 };

@@ -141,7 +141,6 @@ const PlanSite kPlanSites[] = {
 };
 struct PlanCall {
     PlanKind kind{};
-    u32 ra = 0;
     u64 a[4]{};
     u32 f12 = 0, f13 = 0;
     u32 car = 0;          // the record the call works on (0: none)
@@ -3195,7 +3194,6 @@ private:
     ex::RaceFlow flow_state_;
     std::vector<s32> order_;
     std::vector<u8> hit_, hit43_;
-    bool rolling_ = false;
     size_t first_ = 0, queue0_ = 0, pev0_ = 0, flow_tape0_ = 0, rec0_ = 0;
     std::unique_ptr<PitIn> pit_in_;
 
@@ -3215,7 +3213,6 @@ private:
             hit_[size_t(i)] = ee.r32(body + 0x43C) != 0 || ee.r32(body + 0x440) != 0;
             hit43_[size_t(i)] = ee.r32(body + 0x43C) != 0;
         }
-        rolling_ = true; // the step's first entry mode: virtual 13 runs
         first_ = program() == Program::NtscJ ? ee.g32(23) : ee.r32(sp + 4); // the loop's first position (NTSC-J's step: $s7)
         queue0_ = ee.r32(ee.r32(cond_) + 0x84 + queue_count_off());
         pev0_ = g_pit_events.size(), flow_tape0_ = tape->size(), rec0_ = g_rec_calls.size();
@@ -3229,7 +3226,7 @@ private:
         f.in = flow_in_;
         f.flow = &flow_state_;
         f.order = order_, f.hit = hit_, f.hit_43c = hit43_;
-        f.first = first_, f.mode_start = rolling_;
+        f.first = first_, f.mode_start = true; // the step's first entry mode: virtual 13 runs
         f.pit = pit_in_->pit;
         std::vector<ex::RaceEvent> events;
         std::vector<ex::PitEvent> pit_events;
@@ -4104,7 +4101,6 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
         c.vr = ee.vr;
         c.tap = {};
         c.tapped = {};
-        c.vary = false;
         c.course = ground.get();
         c.out.clear();
     };
@@ -4177,7 +4173,7 @@ DIFF_TEST_ALL(race_tick_exact, "Vehicle tick phases of the race step 0x1F39D8 (t
                 const PlanSite& ps = kPlanSites[s];
                 if (u32(ee.gpr[31].lo) != ps.ra) return;
                 PlanCall c;
-                c.kind = ps.kind, c.ra = ps.ra;
+                c.kind = ps.kind;
                 for (int i = 0; i < 4; ++i) c.a[i] = ee.a(i);
                 c.f12 = ee.fpr[12], c.f13 = ee.fpr[13];
                 c.t0 = u32(ee.g64(8)), c.t1 = u32(ee.g64(9));
@@ -5108,7 +5104,6 @@ public:
         }
         if (race_->size() != n_) {
             fail(rh::fmt("our race has %d cars, the original's %d", race_->size(), n_));
-            race_.reset();
             return false;
         }
         ++races, ++conductors[ex::conductor_name(setup.kind)];
@@ -5118,7 +5113,6 @@ public:
             missed_ground += ce::take_missed_ground(race_->cars()[size_t(i)], last_[size_t(i)]); // (a start off the road)
             if (const std::string d = ce::first_difference(race_->cars()[size_t(i)], last_[size_t(i)]); !d.empty()) {
                 fail(rh::fmt("start, car %d: ", i) + d);
-                race_.reset();
                 return false;
             }
         }
@@ -5126,7 +5120,6 @@ public:
         last_bodies_ = collide_exact::read_bodies(ee, cm_, walls_);
         if (const std::string d = collide_exact::first_difference(race_->bodies(), last_bodies_); !d.empty()) {
             fail("start, bodies: " + d);
-            race_.reset();
             return false;
         }
         t_ = 0;
@@ -5776,7 +5769,6 @@ DIFF_TEST(race_exact_lockstep, "Whole races as sim::exact::ExactRace (built from
                 run_ev = gv, run_course = &file;
                 scenario = "pad race: the pit lane";
                 if (lane.ok && trk) run(rh::Scenario{"pit lane", 0.0, 0, 60, 60, std::nan(""), 0.3, 0.3}, lane, *trk, ticks);
-                run_ev = hs.ev, run_course = &hs.course_file;
             }
         }
         rh::g_install = nullptr;
@@ -5871,8 +5863,7 @@ struct OrigSolo {
 OrigSolo build_solo(Ee& e, u32 info, u32 cond, bool free_run, const std::vector<u8>* memory, bool ghost_empty) {
     OrigSolo s;
     s.pools = e.alloc(2 * ex::kRecordPool, 64);
-    const std::vector<u8> zero(2 * ex::kRecordPool, 0);
-    e.write_bytes(s.pools, ByteSpan(memory ? memory->data() : zero.data(), zero.size()));
+    if (memory) e.write_bytes(s.pools, ByteSpan(memory->data(), 2 * ex::kRecordPool));
     e.w32(kRecPoolBase, s.pools), e.w32(kRecPoolSize, ex::kRecordPool);
     const u32 status = e.alloc(0x30000, 16); // the game's status: the Options menu's Ghost on
     e.w32(status + 0x2FF38 + 0x28, 1);
