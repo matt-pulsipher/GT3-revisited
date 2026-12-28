@@ -59,6 +59,7 @@ Testing variables (in the environment, or --env NAME=value):
  Screenshots and scripted input (docs/dev/PLATFORMS.md)
   GT3R_SHOT_FRAME=<n>          --shot saves frame n (default 30)
   GT3R_SHOT_COUNT=<n>          n frames from there, as <out>-<k>.png
+  GT3R_SHOT_FRAMES=30,90,120   save selected frames as <out>-<frame>.png instead
   GT3R_CAPTURE3D=<first>,<count>,<path>  the 3D view's frames, without waiting for the display
   GT3R_POINTER_SCRIPT=<steps>  mouse and touch in 640x360 UI units, steps split by ';':
                                wait:<frames> move:<x> <y> click:<x> <y> rclick:<x> <y>
