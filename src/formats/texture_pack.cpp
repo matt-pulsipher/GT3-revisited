@@ -108,7 +108,10 @@ thread_local InHand* InHand::current = nullptr;
 // to, then with the rows and the texels.
 Bytes read_picture(const std::string& path) {
     const std::unique_ptr<File> file = File::open(path);
-    if (!file) throw FormatError("cannot read the file");
+    if (!file) { // (a file of unknown size, as some Android folders give, is read to its end)
+        if (std::optional<Bytes> data = read_host_file(path)) return std::move(*data);
+        throw FormatError("cannot read the file");
+    }
     if (InHand::current) {
         u8 head[24];
         const size_t n = size_t(std::min<u64>(file->size(), sizeof head));
