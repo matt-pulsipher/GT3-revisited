@@ -801,6 +801,37 @@ TEST(music_want_measured) {
     }
 }
 
+// Quitting while the measuring waits (a race runs, the game is away) doesn't last until its next look. The quickest
+// of a few tries counts: a busy computer slows some of them, a wait of its 200 ms all.
+TEST(music_cancel_ends_measuring_wait) {
+    const std::filesystem::path d = test::temp_dir("music_cancel");
+    write(d / "song.wav", sine_wav(0.6, 0.1));
+    MusicLibrary lib;
+    lib.set_folder(utf8(d));
+    CHECK(settle(lib) && lib.songs().size() == 1);
+    lib.set_away(true);
+    const auto bytes = std::make_shared<const Bytes>(sine_wav(3.0, 0.1));
+    std::atomic<int> opened{0};
+    const MusicLibrary::StreamOpener song = [&] {
+        ++opened;
+        return open_music_memory(bytes, MusicFileType::Wav, false);
+    };
+    Uint64 quickest = 1000;
+    for (int i = 0; i < 10 && quickest >= 100; ++i) {
+        lib.set_disc_songs("disc " + std::to_string(i), {song});
+        SDL_Delay(20); // (the thread is waiting)
+        CHECK(lib.measuring());
+        const Uint64 start = SDL_GetTicks();
+        lib.cancel();
+        quickest = std::min(quickest, SDL_GetTicks() - start);
+    }
+    CHECK(quickest < 100);
+    CHECK(opened == 0 && !lib.disc_loudness());
+    lib.set_away(false); // measured after all
+    lib.set_disc_songs("disc", {song});
+    CHECK(wait_measured(lib) && opened == 1 && lib.disc_loudness());
+}
+
 // No access to the folder (Android's permission taken back): the library reads none, which keeps
 // the playlist and its file. same_folder sees through "..", and needs both folders there.
 TEST(music_no_folder_and_same_folder) {

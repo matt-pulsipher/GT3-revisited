@@ -481,7 +481,11 @@ bool MusicLibrary::measuring() const {
 }
 
 void MusicLibrary::stop_measuring() {
-    measure_stop_ = true;
+    {
+        std::lock_guard lock(measured_mutex_);
+        measure_stop_ = true;
+    }
+    measure_wake_.notify_all();
     if (measure_thread_.joinable()) measure_thread_.join();
     measure_stop_ = false;
     std::lock_guard lock(measured_mutex_);
@@ -532,7 +536,8 @@ void MusicLibrary::measure_loop() {
             }
         }
         if (wait) {
-            SDL_Delay(200);
+            std::unique_lock lock(measured_mutex_);
+            measure_wake_.wait_for(lock, std::chrono::milliseconds(200), [this] { return measure_stop_.load(); });
             continue;
         }
         std::optional<Loudness> l;
