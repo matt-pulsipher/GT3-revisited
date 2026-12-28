@@ -102,6 +102,14 @@ bool write_text(const std::filesystem::path& p, std::string_view text) {
 
 } // namespace
 
+TEST(mod_event_starting_places_keep_entry_ids) {
+    CHECK(data::mod_event_places(0, 0) == std::vector<int>{0});
+    CHECK(data::mod_event_places(3, 0) == (std::vector<int>{3, 0, 1, 2}));
+    CHECK(data::mod_event_places(3, 7) == (std::vector<int>{3, 0, 1, 2}));
+    CHECK(data::mod_event_places(5, 3) == (std::vector<int>{2, 0, 1, 3, 4, 5}));
+    CHECK(data::mod_event_places(31, 1).back() == 31);
+}
+
 // The files with colour ids in place of their {NAME}s.
 std::string with_colors(std::string text, u32 vitz2, u32 r34_1) {
     auto put = [&](const std::string& key, u32 v) {

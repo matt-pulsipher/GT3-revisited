@@ -210,6 +210,17 @@ const char* drivetrain_key(int v) { return kDrives[std::clamp(v, 0, 5)]; }
 const char* aspiration_key(int v) { return kAspirations[std::clamp(v, 0, 2)]; }
 const char* car_class_key(int v) { return kClasses[std::clamp(v, 0, 3)]; }
 
+int mod_event_player_slot(size_t opponents, int place) {
+    return place > 0 ? std::min(place - 1, int(opponents)) : int(opponents);
+}
+
+std::vector<int> mod_event_places(size_t opponents, int place) {
+    std::vector<int> slots(opponents + 1);
+    slots[0] = mod_event_player_slot(opponents, place);
+    for (size_t i = 0; i < opponents; ++i) slots[i + 1] = int(i) + (int(i) >= slots[0]);
+    return slots;
+}
+
 bool mod_event_rule_section(std::string_view section) {
     const auto dot = section.find('.');
     if (!section.starts_with("race") || dot == section.npos) return false;
