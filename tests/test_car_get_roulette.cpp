@@ -168,9 +168,7 @@ TEST(car_get_roulette_silhouettes_and_fades) {
     for (int f = 1; f <= 2000 && release < 0; ++f) {
         r.step();
         if (!r.alone()) CHECK(r.shade() == 0.0f);
-        if (r.state < 4 || (r.state == 4 && glow_start < 0)) {
-            if (r.state < 4) CHECK(r.others_opacity() == 1.0f);
-        }
+        if (r.state < 4) CHECK(r.others_opacity() == 1.0f);
         if (r.state >= 4 && glow_start < 0) glow_start = f;
         if (glow_start > 0 && !r.slowing) {
             // The constant alpha int((1 - glow) x 128) / 128 put back over the others.

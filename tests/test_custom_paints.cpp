@@ -256,13 +256,11 @@ TEST(custom_paint_online_car) {
         CHECK(old.back() == 0 && b[old.size() - 1] == 2);
     }
     // Garage cars wear their own paints: no colour sent.
-    for (game::OnlineCar::Kind k : {game::OnlineCar::Kind::Garage}) {
-        game::OnlineCar o = c;
-        o.kind = k;
-        o.package = std::string(64, 'a');
-        d = game::decode_online_car(game::encode_online_car(o));
-        CHECK(d && !d->color);
-    }
+    game::OnlineCar o = c;
+    o.kind = game::OnlineCar::Kind::Garage;
+    o.package = std::string(64, 'a');
+    d = game::decode_online_car(game::encode_online_car(o));
+    CHECK(d && !d->color);
 }
 
 // Replay v14: the custom colours among the paints, put back as this game's paint indices when read.
