@@ -15,8 +15,11 @@ to the pinned base before applying TT's existing patches.
 Only opening Browse Mods starts a catalog request. Each open creates a new
 session and a worker reads the public [GameBanana API](https://api.gamebanana.com/).
 The v11 Mod Index uses Generic_Game and Generic_MostDownloaded. Up to 20 pages
-of 50 records are checked for game ID, visibility and content ratings. Category,
-author/title search and sorting by added/modified date use that title's index.
+of 50 records are checked for game ID, visibility and content ratings. The game-scoped
+`Util/ModCategory/NestedStructure` endpoint provides the category tree on open
+and refresh, including empty categories. Match the numeric category IDs on
+listings to this tree and count visible mods under each ancestor. A failed
+category request falls back to the index. Category filtering, author/title search and sorting by added/modified date use that title's index.
 Search terms stay local. Results display eight at a time. A larger catalog
 requires a pagination change before the 1,000-record safety limit is reached.
 

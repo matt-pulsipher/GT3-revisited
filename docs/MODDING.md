@@ -53,9 +53,19 @@ To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 Open **Mods → Browse Mods** (R2, or **Mod tools** on small screens) to load the
 [GT3 Revisited catalog](https://gamebanana.com/games/26834). The game makes no
 GameBanana requests at startup. The catalog excludes rated content. Use **Sort**
-for popular, new or recently updated submissions. Search by title or author,
-cycle categories, or use the page controls below the results. Select a mod to
-read its credits and notes. Press Right to scroll the description and Left to
+for popular, new or recently updated submissions.
+
+Select a category on the left to filter the cards. A parent category includes
+its subcategories. The numbers count visible mods before search. A zero means
+the category is available for new submissions. **Refresh** loads the latest
+categories and mods for this game. If the category list is unavailable, you
+can still browse categories found in the mod listings.
+
+Use the search field or press Square to search the current category by title
+or author. **Clear** removes the search. With a controller, press Left from the
+first column for categories and Right to enter the results. Use L1 and R1 to
+change pages or select **Previous** and **Next**. Select a card for screenshots,
+files, credits and notes. Press Right to scroll the description and Left to
 return to the files, or swipe either pane.
 
 Pick the ZIP for your disc and game version. **Download & review** checks the

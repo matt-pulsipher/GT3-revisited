@@ -3,6 +3,8 @@
 #include "formats/json.h"
 #include <algorithm>
 #include <set>
+#include <map>
+#include <charconv>
 
 namespace gt3r::gb {
 namespace {
@@ -71,6 +73,18 @@ bool visible(const Value& v, int game) {
            v["_sInitialVisibility"].string() == "show";
 }
 
+// The public index can omit _idRow on categories, but includes the numeric
+// category permalink. Never use the server-supplied URL for navigation.
+int category_id(const Value& v) {
+    if (int id = positive(v["_idRow"])) return id;
+    constexpr std::string_view prefix = "https://gamebanana.com/mods/cats/";
+    const auto url = v["_sProfileUrl"].string();
+    if (!url.starts_with(prefix)) return 0;
+    int id = 0;
+    auto [end, ec] = std::from_chars(url.data() + prefix.size(), url.data() + url.size(), id);
+    return ec == std::errc() && end == url.data() + url.size() && id > 0 ? id : 0;
+}
+
 Mod summary(const Value& v, bool thumbnail) {
     Mod m;
     m.game = positive(v["_aGame"]["_idRow"]);
@@ -78,12 +92,17 @@ Mod summary(const Value& v, bool thumbnail) {
     m.name = plain(v["_sName"].string(), 150);
     m.author = plain(v["_aSubmitter"]["_sName"].string(), 100);
     m.version = plain(v["_sVersion"].string(), 64);
-    m.category = plain(v["_aRootCategory"]["_sName"].string(), 100);
+    const auto& root = v["_aRootCategory"];
+    auto& sub = v["_aSubCategory"].is_object() ? v["_aSubCategory"] : v["_aCategory"];
+    m.root = category_id(root);
+    m.leaf = category_id(sub);
+    m.category = plain(root["_sName"].string(), 100);
+    if (m.category.empty()) m.category = plain(sub["_sName"].string(), 100);
     m.added = positive(v["_tsDateAdded"]);
     m.modified = std::max(m.added, positive(v["_tsDateModified"]));
     m.downloads = v["_nDownloadCount"].integer(-1);
     for (auto& image : v["_aPreviewMedia"]["_aImages"].items()) {
-        for (auto key : {thumbnail ? "_sFile220" : "_sFile800", "_sFile530", "_sFile"}) {
+        for (auto key : {thumbnail ? "_sFile530" : "_sFile800", thumbnail ? "_sFile220" : "_sFile530", "_sFile"}) {
             auto url = image["_sBaseUrl"].string() + "/" + image[key].string();
             if (resource(url, images)) {
                 m.images.push_back(url);
@@ -152,11 +171,67 @@ Mod parse_detail(int game, int id, std::string_view body) {
     return m;
 }
 
-std::vector<Mod> filter(const std::vector<Mod>& mods, Sort sort, std::string_view search, const std::string& category) {
+std::vector<Category> parse_categories(int game, std::string_view body) {
+    auto root = Value::parse(body);
+    if (!root.is_array() || game <= 0) throw FormatError("Invalid GameBanana category list.");
+    std::vector<Category> result;
+    std::set<int> seen;
+    auto visit = [&](auto&& self, const Value& nodes, int parent, int depth) -> void {
+        if (depth > 12) throw FormatError("Too many nested categories.");
+        for (const auto& node : nodes.items()) {
+            if (result.size() >= 2048) throw FormatError("Too many categories.");
+            const int id = positive(node["_idRow"]);
+            auto name = plain(node["_sName"].string(), 100);
+            if (!id || name.empty() || node["_bIsObsolete"].boolean() || node["_bHasContentRatings"].boolean() ||
+                node["_bIsNsfw"].boolean() || (!node["_idGameRow"].is_null() && positive(node["_idGameRow"]) != game) ||
+                (!node["_aGame"].is_null() && positive(node["_aGame"]["_idRow"]) != game) || !seen.insert(id).second)
+                continue;
+            result.push_back({id, parent, depth, std::move(name)});
+            if (node["_aChildren"].size()) self(self, node["_aChildren"], id, depth + 1);
+        }
+    };
+    visit(visit, root, 0, 0);
+    return result;
+}
+
+std::vector<Category> organize_categories(std::vector<Mod>& mods, std::vector<Category> tree) {
+    tree.insert(tree.begin(), Category{0, 0, 0, "All mods", int(mods.size())});
+    std::map<int, size_t> index;
+    std::map<std::string, int> roots;
+    for (size_t i = 1; i < tree.size(); ++i) {
+        index[tree[i].id] = i;
+        if (!tree[i].parent) roots[tree[i].name] = tree[i].id;
+    }
+    for (auto& m : mods) {
+        // An index response may arrive before the new category is in the tree.
+        int id = index.contains(m.leaf) ? m.leaf : m.root;
+        if (!id && roots.contains(m.category)) id = roots.at(m.category);
+        if (!index.contains(id) && !m.category.empty()) {
+            if (!id) id = -int(tree.size());
+            index[id] = tree.size();
+            roots[m.category] = id;
+            tree.push_back({id, 0, 0, m.category});
+        }
+        m.categories.clear();
+        if (!index.contains(id)) continue;
+        m.category = tree[index.at(id)].name;
+        // Count only this game's visible submissions, including descendants.
+        while (id && index.contains(id)) {
+            auto& category = tree[index.at(id)];
+            ++category.count;
+            m.categories.push_back(id);
+            id = category.parent;
+        }
+    }
+    return tree;
+}
+
+std::vector<Mod> filter(const std::vector<Mod>& mods, Sort sort, std::string_view search, int category) {
     std::vector<Mod> result;
     auto q = to_lower(trim(search));
     for (auto& m : mods)
-        if ((category.empty() || m.category == category) && (q.empty() || to_lower(m.name + " " + m.author).find(q) != q.npos))
+        if ((!category || std::find(m.categories.begin(), m.categories.end(), category) != m.categories.end()) &&
+            (q.empty() || to_lower(m.name + " " + m.author).find(q) != q.npos))
             result.push_back(m);
     if (sort != Sort::Popular)
         std::stable_sort(result.begin(), result.end(),
@@ -235,6 +310,12 @@ std::vector<Mod> Client::catalog(Job& job, bool refresh) {
         if (!parsed.more) return result;
     }
     throw FormatError("Catalog exceeds 1,000 submissions.");
+}
+
+std::vector<Category> Client::categories(Job& job, bool refresh) {
+    return parse_categories(
+        game_,
+        read(job, "https://gamebanana.com/apiv11/Util/ModCategory/NestedStructure?_idGameRow=" + std::to_string(game_), refresh));
 }
 
 Mod Client::detail(Job& job, int id, bool refresh) {

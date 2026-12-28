@@ -11,9 +11,16 @@ struct FileInfo {
     int id = 0, size = 0, added = 0;
     std::string name, version, description, blocked;
 };
+struct Category {
+    int id, parent, depth;
+    std::string name;
+    int count = 0;
+};
 struct Mod {
     int game = 0, id = 0, added = 0, modified = 0, downloads = -1;
     std::string name, author, version, category, text, credits, notes;
+    int root = 0, leaf = 0;
+    std::vector<int> categories;
     std::vector<std::string> images;
     std::vector<FileInfo> files;
     bool updates = false;
@@ -26,7 +33,10 @@ struct Page {
 enum class Sort { Popular, New, Updated };
 Page parse_page(int game, int page, std::string_view json);
 Mod parse_detail(int game, int id, std::string_view json);
-std::vector<Mod> filter(const std::vector<Mod>& mods, Sort sort, std::string_view search, const std::string& category);
+std::vector<Category> parse_categories(int game, std::string_view json);
+// Join the title's tree with its visible index. The first row is always All mods.
+std::vector<Category> organize_categories(std::vector<Mod>& mods, std::vector<Category> tree);
+std::vector<Mod> filter(const std::vector<Mod>& mods, Sort sort, std::string_view search, int category);
 bool newer(const Mod& mod, int installed_file, int added);
 
 struct Job {
@@ -53,6 +63,7 @@ class Client {
 public:
     explicit Client(int game, Transport fetch = get) : game_(game), fetch_(std::move(fetch)) {}
     std::vector<Mod> catalog(Job& job, bool refresh = false);
+    std::vector<Category> categories(Job& job, bool refresh = false);
     Mod detail(Job& job, int id, bool refresh = false);
     std::shared_ptr<Picture> picture(Job& job, const std::string& url);
     Mod download(Job& job, int id, const FileInfo& file, const Sink& sink);

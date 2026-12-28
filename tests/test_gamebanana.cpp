@@ -101,8 +101,12 @@ TEST(gamebanana_api_paging_filters_cache_and_game) {
     auto catalog = c.catalog(job);
     CHECK(catalog.size() == 2);
     CHECK(c.catalog(job).size() == 2 && calls == 2);
-    CHECK(filter(catalog, Sort::Updated, "oCeAn", "Shaders").front().id == 2);
-    CHECK(filter(catalog, Sort::Popular, "", "Cars").empty());
+    auto fallback = organize_categories(catalog, {});
+    CHECK(fallback.size() == 2);
+    CHECK(fallback[1].count == 2 && fallback[1].name == "Shaders");
+    auto matching = filter(catalog, Sort::Updated, "oCeAn", fallback[1].id);
+    CHECK(matching.size() == 2 && matching.front().id == 2);
+    CHECK(filter(catalog, Sort::Popular, "", 900).empty());
     CHECK(parse_page(26837, 1, listing(26838, 1)).mods.empty());
     auto rated = listing(26834, 1);
     rated.insert(rated.find("\"_sName\""), R"("_bHasContentRatings":true,)");
@@ -111,6 +115,46 @@ TEST(gamebanana_api_paging_filters_cache_and_game) {
     CHECK(refused([&] { parse_detail(26838, 1, submission("")); }));
     CHECK(refused([&] { parse_detail(26834, 2, submission("")); }));
     CHECK(!decode(blob("no picture")));
+}
+TEST(gamebanana_dynamic_categories_nested_empty_and_refresh) {
+    Job job;
+    int calls = 0;
+    std::string path;
+    Client c(26837, [&](auto& url, auto&, const Sink& sink) -> Response {
+        path = url;
+        ++calls;
+        if (calls == 1)
+            sink(blob(R"([
+          {"_idRow":10,"_sName":"Cars","_nItemCount":0},
+          {"_idRow":20,"_sName":"Shaders","_nItemCount":20,"_aChildren":[
+              {"_idRow":21,"_sName":"Lighting","_aChildren":[{"_idRow":22,"_sName":"Night"}]}]},
+          {"_idRow":30,"_sName":"Other","_idGameRow":26838},
+          {"_idRow":40,"_sName":"Rated","_bHasContentRatings":true},
+          {"_idRow":20,"_sName":"Duplicate"}])"));
+        else
+            sink(blob(R"([{"_idRow":50,"_sName":"Newly added"}])"));
+        return {200, {}};
+    });
+    auto tree = c.categories(job);
+    CHECK(path == "https://gamebanana.com/apiv11/Util/ModCategory/NestedStructure?_idGameRow=26837");
+    CHECK(tree.size() == 4 && tree.back().depth == 2);
+    CHECK(c.categories(job).size() == 4 && calls == 1);
+    auto page = parse_page(26837, 1, R"({"_aMetadata":{"_nPerpage":50,"_nRecordCount":1},"_aRecords":[
+        {"_sModelName":"Mod","_sName":"Twilight","_idRow":123,"_sInitialVisibility":"show",
+         "_aGame":{"_idRow":26837},"_aSubmitter":{"_sName":"Anon"},
+         "_aRootCategory":{"_sName":"Shaders","_sProfileUrl":"https://gamebanana.com/mods/cats/20"},
+         "_aSubCategory":{"_sName":"Night","_sProfileUrl":"https://gamebanana.com/mods/cats/22"}}]})");
+    CHECK(page.mods.size() == 1 && page.mods.front().root == 20 && page.mods.front().leaf == 22);
+    auto categories = organize_categories(page.mods, tree);
+    CHECK(categories.size() == 5 && categories[1].name == "Cars" && categories[1].count == 0);
+    for (int id : {20, 21, 22})
+        CHECK(filter(page.mods, Sort::New, "ANON", id).size() == 1);
+    CHECK(categories[2].count == 1 && categories[3].count == 1 && categories[4].count == 1);
+    CHECK(filter(page.mods, Sort::New, "", 10).empty());
+    CHECK(filter(page.mods, Sort::New, "missing", 20).empty());
+    auto refreshed = c.categories(job, true);
+    CHECK(calls == 2 && refreshed.size() == 1 && refreshed[0].id == 50);
+    CHECK(refused([&] { parse_categories(26837, "{}"); }));
 }
 TEST(gamebanana_multiple_files_scan_and_updates) {
     auto m = parse_detail(26834, 1,
@@ -244,6 +288,8 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         if (offline) return {};
         if (url.find("Index?") != url.npos)
             sink(blob(listing(26834, url.back() - '0')));
+        else if (url.find("NestedStructure") != url.npos)
+            sink(blob(R"([{"_idRow":1,"_sName":"Empty"},{"_idRow":2,"_sName":"Shaders"}])"));
         else if (url.ends_with("ProfilePage"))
             sink(blob(s.profile()));
         else
@@ -273,7 +319,7 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
     CHECK(calls == 1);
     offline = false;
     press(PadButton::Cross); // Retry
-    CHECK(calls == 3);
+    CHECK(calls == 4);
     auto surface = SDL_CreateSurface(1024, 768, SDL_PIXELFORMAT_RGBA32);
     CHECK(surface);
     auto renderer = SDL_CreateSoftwareRenderer(surface);
@@ -285,14 +331,25 @@ TEST(gamebanana_menu_touch_pad_cancel_confirm_and_offline) {
         MenuAction tap{MenuAction::Kind::Click};
         tap.finger = true;
         tap.x = 120;
-        tap.y = 48 + 4 * 53 + 20;
+        tap.y = 48 + 56 + 33 + 48 + 20; // empty category
+        CHECK(browser.clickable(tap.x, tap.y));
+        browser.update({}, {tap}, .016);
+        browser.draw(ui);
+        CHECK(!browser.clickable(400, 225));
+        press(PadButton::Down);
+        press(PadButton::Cross);
+        browser.draw(ui);
+        CHECK(browser.clickable(400, 225));
+        press(PadButton::Right);
+        tap.x = 400;
+        tap.y = 225;
         CHECK(browser.clickable(tap.x, tap.y));
         browser.update({}, {tap}, .016);
         settle();
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
-    CHECK(calls == 4);
+    CHECK(calls == 5);
     press(PadButton::Cross);
     press(PadButton::Cross); // Default is cancel
     CHECK(!fs::exists(s.mods / "blue-sky"));
@@ -334,4 +391,92 @@ TEST(gamebanana_staging_links_limits_and_concurrent_conflicts) {
     fs::create_directory_symlink(s.root, s.mods / "blue-sky/link");
     CHECK(refused([&] { s.install(); }));
 #endif
+}
+
+TEST(gamebanana_grid_navigation_paging_and_category_fallback) {
+    Store s;
+    std::string selected;
+    int refreshes = 0;
+    ModBrowser browser([&](const std::string& url, const Job&, const Sink& sink) -> Response {
+        if (url.find("Index?") != url.npos) {
+            std::string page = R"({"_aMetadata":{"_nPerpage":50,"_nRecordCount":10},"_aRecords":[)";
+            for (int i = 1; i <= 10; ++i)
+                page += (i == 1 ? "{" : ",{") + entry(26834, i) + "}";
+            sink(blob(page + "]}"));
+        } else if (url.find("NestedStructure") != url.npos) {
+            if (++refreshes == 1) return {503, {}};
+            sink(blob(R"([{"_idRow":51,"_sName":"Shaders"},{"_idRow":52,"_sName":"Added later"}])"));
+        } else {
+            selected = url;
+            auto end = url.rfind('/');
+            int id = std::stoi(url.substr(url.rfind('/', end - 1) + 1));
+            sink(blob("{" + entry(26834, id) + "}"));
+        }
+        return {200, {}};
+    });
+    auto settle = [&] {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (browser.busy() && std::chrono::steady_clock::now() < deadline) {
+            browser.update({}, {}, .016);
+            std::this_thread::yield();
+        }
+        CHECK(!browser.busy());
+    };
+    auto press = [&](PadButton button) {
+        MenuInput m;
+        PadState p{};
+        p.connected = true;
+        p.buttons = u16(1u << unsigned(button));
+        m.update(p, .016);
+        browser.update(m, {}, .016);
+        settle();
+    };
+    browser.open(26834, s.data, nullptr, nullptr, IniDocument{});
+    settle();
+    auto surface = SDL_CreateSurface(1024, 768, SDL_PIXELFORMAT_RGBA32);
+    CHECK(surface);
+    auto renderer = SDL_CreateSoftwareRenderer(surface);
+    CHECK(renderer);
+    {
+        Ui ui(renderer, MenuTitle::GT4);
+        ui.set_layout(1024, 768, {0, 0, 1024, 768}, false);
+        browser.draw(ui);
+        press(PadButton::Right);
+        press(PadButton::Down);
+        press(PadButton::Cross);
+        CHECK(selected.ends_with("/5/ProfilePage"));
+        press(PadButton::Triangle);
+        press(PadButton::R1);
+        browser.draw(ui);
+        press(PadButton::Cross);
+        CHECK(selected.ends_with("/9/ProfilePage"));
+        press(PadButton::Triangle);
+        press(PadButton::L1);
+        browser.draw(ui);
+        press(PadButton::Up);
+        for (int i = 0; i < 3; ++i)
+            press(PadButton::Right);
+        press(PadButton::Cross);
+        CHECK(refreshes == 2);
+        ui.set_layout(768, 480, {0, 0, 768, 480}, true);
+        browser.draw(ui);
+        MenuAction tap{MenuAction::Kind::Click};
+        tap.finger = true;
+        tap.x = 83;
+        tap.y = 48 + 56 + 33 + 2 * 48 + 16;
+        CHECK(browser.clickable(tap.x, tap.y));
+        browser.update({}, {tap}, .016);
+        browser.draw(ui);
+        CHECK(!browser.clickable(375, 198));
+        press(PadButton::Up);
+        press(PadButton::Right);
+        browser.draw(ui);
+        tap.x = 610;
+        tap.y = 185;
+        browser.update({}, {tap}, .016);
+        settle();
+        CHECK(selected.ends_with("/2/ProfilePage"));
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
 }

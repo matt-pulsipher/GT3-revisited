@@ -13,22 +13,7 @@ namespace {
 using namespace gb;
 constexpr int per_page = 8;
 const char* sorts[] = {"Popular", "Newly added", "Recently updated"};
-enum Action {
-    Listing,
-    Details,
-    Check,
-    Download,
-    Install,
-    PictureFetch,
-    Search,
-    Order,
-    Category,
-    Previous,
-    Next,
-    Link,
-    Slide,
-    Local
-};
+enum Action { Listing, Details, Check, Download, Install, PictureFetch, Search, Order, Link, Slide, Local };
 struct Row {
     Action action;
     std::string label, value;
@@ -49,6 +34,7 @@ struct Task : Job {
     std::atomic<bool> done{false};
     std::string error, url, message;
     std::vector<Mod> catalog;
+    std::vector<Category> categories;
     Inventory installed;
     std::set<int> updates;
     Mod detail;
@@ -79,7 +65,22 @@ struct ModBrowser::State {
     TextKeyboard keyboard;
     TextKeyboard::Result typed = TextKeyboard::Result::None;
     UiRect back, cancel, accept;
-    std::string query, editing, category, message, texture_url;
+    std::string query, editing, message, texture_url;
+    std::vector<Category> categories{{0, 0, 0, "All mods"}};
+    int category = 0;
+    MenuList sections;
+    MenuScroll cards;
+    bool sidebar = false, follow = true;
+    int columns = 1, hover = -1;
+    static constexpr int firstCard = 4;
+    UiRect controls[firstCard]{}, clearSearch{}, previous{}, next{};
+    float columnWidth = 0;
+    using Texture = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
+    // Keep only textures on this page. A single worker streams visible thumbnails
+    // in reading order. Texture creation and destruction stay on the SDL thread.
+    std::map<std::string, Texture> thumbnails;
+    std::string pendingUrl;
+    std::shared_ptr<Picture> pendingThumb;
     std::vector<Mod> catalog, results;
     Inventory installed;
     std::set<int> updates;
@@ -89,7 +90,7 @@ struct ModBrowser::State {
     bool reading = false, affirmative = false, failed = false;
     std::shared_ptr<Task> task;
     std::shared_ptr<Preview> preview;
-    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture{nullptr, SDL_DestroyTexture};
+    Texture texture{nullptr, SDL_DestroyTexture};
     std::shared_ptr<Picture> image;
     Row retry{};
     ~State() {
@@ -126,24 +127,22 @@ struct ModBrowser::State {
         } else {
             results = filter(catalog, Sort(order), query, category);
             page = std::clamp(page, 0, std::max(0, (int(results.size()) - 1) / per_page));
-            rows.push_back({Order, "Sort", sorts[order]});
-            rows.push_back({Search, "Search", query.empty() ? "Title or author" : query});
-            rows.push_back({Category, "Category", category.empty() ? "All" : category});
-            rows.push_back({Check, "Check for updates", "Installed mods"});
+            rows.push_back({Search, "Search", query});
+            rows.push_back({Order, sorts[order], ""});
+            rows.push_back({Check, "Check for updates", ""});
+            rows.push_back({Listing, failed ? "Retry" : "Refresh", ""});
             for (int i = page * per_page; i < std::min((page + 1) * per_page, int(results.size())); ++i)
                 rows.push_back({Details, results[i].name, status(results[i].id), i});
-            if (page) rows.push_back({Previous, "Previous page", std::to_string(page)});
-            if (int(results.size()) > (page + 1) * per_page) rows.push_back({Next, "Next page", std::to_string(page + 2)});
-            rows.push_back({Listing, "Refresh catalog", "GameBanana"});
+            if (failed)
+                focus = firstCard - 1;
+            else if (focus >= firstCard && results.empty())
+                focus = 0;
+            follow = true;
+            hover = -1;
+            std::erase_if(thumbnails, [&](const auto& item) { return !onPage(item.first); });
         }
-        if (failed) rows.insert(rows.begin(), {retry.action, "Retry", "", retry.index});
+        if (failed && detail.id) rows.insert(rows.begin(), {retry.action, "Retry", "", retry.index});
         list.reset(std::clamp(focus, 0, int(rows.size()) - 1));
-    }
-    const Mod* selected() const {
-        if (detail.id) return &detail;
-        if (results.empty()) return nullptr;
-        auto& r = rows[list.selected];
-        return &results[r.action == Details ? r.index : page * per_page];
     }
     void launch(Row row, std::string url = {}) {
         if (task) task->cancel = true;
@@ -171,6 +170,13 @@ struct ModBrowser::State {
                 switch (t->action) {
                 case Listing:
                     t->catalog = s->client.catalog(*t, true);
+                    try {
+                        t->categories = s->client.categories(*t, true);
+                    } catch (const std::exception&) {
+                        t->check();
+                        t->message = "Category list unavailable. Showing categories from mods. Refresh to retry.";
+                    }
+                    t->categories = organize_categories(t->catalog, std::move(t->categories));
                     t->installed = inventory(*t, s->data, s->game, t->catalog);
                     break;
                 case Check: {
@@ -221,6 +227,11 @@ struct ModBrowser::State {
     void poll() {
         auto t = std::move(task);
         if (t->action == PictureFetch) {
+            if (!detail.id) {
+                pendingUrl = t->url;
+                pendingThumb = std::move(t->image);
+                return;
+            }
             texture_url = t->url;
             image = t->image;
             texture.reset();
@@ -247,12 +258,19 @@ struct ModBrowser::State {
         case Listing:
             catalog = std::move(t->catalog);
             installed = std::move(t->installed);
-            build(catalog.empty() ? 0 : 4);
+            categories = std::move(t->categories);
+            if (category < 0 || std::none_of(categories.begin(), categories.end(), [&](auto& c) { return c.id == category; }))
+                category = 0;
+            sections.reset(categoryIndex());
+            thumbnails.clear();
+            pendingThumb.reset();
+            pendingUrl.clear();
+            build(firstCard);
             break;
         case Check:
             installed = std::move(t->installed);
             updates = std::move(t->updates);
-            build(3);
+            build(2);
             break;
         case Details:
             detail = std::move(t->detail);
@@ -278,11 +296,11 @@ struct ModBrowser::State {
             break;
         }
     }
-    void activate(Row row, int step = 1) {
-        if (failed && list.selected == 0) return launch(retry);
+    void activate(Row row) {
+        if (failed && list.selected == (detail.id ? 0 : firstCard - 1)) return launch(retry);
         if (failed) {
             failed = false;
-            build(list.selected - 1);
+            build(list.selected - (detail.id ? 1 : 0));
         }
         message.clear();
         switch (row.action) {
@@ -292,30 +310,10 @@ struct ModBrowser::State {
             start_text_input(window, true);
             return;
         case Order:
-            order = (order + step + 3) % 3;
+            order = (order + 1) % 3;
+            cards.jump(0);
             page = 0;
-            return build();
-        case Category: {
-            std::set<std::string> names{""};
-            for (auto& m : catalog)
-                names.insert(m.category);
-            auto it = names.find(category);
-            if (it == names.end()) it = names.begin();
-            if (step < 0) {
-                if (it == names.begin()) it = names.end();
-                --it;
-            } else if (++it == names.end())
-                it = names.begin();
-            category = *it;
-            page = 0;
-            return build(2);
-        }
-        case Previous:
-            --page;
-            return build(4);
-        case Next:
-            ++page;
-            return build(4);
+            return build(1);
         case Slide:
             slide = (slide + 1) % int(detail.images.size());
             return build(list.selected);
@@ -349,8 +347,12 @@ struct ModBrowser::State {
             if (result != TextKeyboard::Result::None) {
                 keyboard.close();
                 stop_text_input(window);
-                if (result == TextKeyboard::Result::Done) query = editing, page = 0;
-                build(1);
+                if (result == TextKeyboard::Result::Done) {
+                    query = editing;
+                    cards.jump(0);
+                    page = 0;
+                }
+                build(0);
             }
             return false;
         }
@@ -393,6 +395,10 @@ struct ModBrowser::State {
                 launch({Local, "", ""});
             return false;
         }
+        if (!detail.id) {
+            browseInput(m, a, dt);
+            return false;
+        }
         scroll.tick(dt);
         for (auto& p : a)
             scroll.input(p);
@@ -410,30 +416,301 @@ struct ModBrowser::State {
         auto row = rows[list.selected];
         if (click >= 0)
             activate(row);
-        else if (int d = m.horizontal()) {
-            if (row.action == Category || row.action == Order)
-                activate(row, d);
-            else if (d > 0)
-                reading = true;
-        }
+        else if (m.horizontal() > 0)
+            reading = true;
         return false;
     }
-    void panel(Ui& ui, UiRect r) {
-        auto* m = selected();
-        auto& p = ui.palette();
-        ui.fill(r.x, r.y, r.w, r.h, p.panel);
-        if (!m) {
-            ui.label(inset(r, 12), "No matching mods", 18, p.muted, .5f);
+    bool onPage(const std::string& url) const {
+        return std::any_of(rows.begin() + firstCard, rows.end(), [&](auto& row) {
+            const auto& pics = results[row.index].images;
+            return !pics.empty() && pics.front() == url;
+        });
+    }
+    int categoryIndex() const {
+        for (int i = 0; i < int(categories.size()); ++i)
+            if (categories[i].id == category) return i;
+        return 0;
+    }
+    int cardCount() const { return int(rows.size()) - firstCard; }
+    bool more() const { return (page + 1) * per_page < int(results.size()); }
+    int hit(float x, float y) const {
+        for (int i = 0; i < firstCard; ++i)
+            if (controls[i].contains(x, y)) return i;
+        int row = cards.at(x, y);
+        if (row < 0 || columnWidth <= 0) return -1;
+        int col = int((x - cards.view().x) / columnWidth);
+        int i = row * columns + col;
+        if (col >= columns || i >= cardCount() || !cardBox(i).contains(x, y)) return -1;
+        return firstCard + i;
+    }
+    bool catalogHit(float x, float y) const {
+        return hit(x, y) >= 0 || sections.at(x, y) >= 0 || previous.contains(x, y) || next.contains(x, y);
+    }
+    UiRect cardBox(int i) const {
+        auto box = cards.row(i / columns);
+        return inset({box.x + columnWidth * (i % columns), box.y, columnWidth, box.h}, 5, 5);
+    }
+    void focus(int i) {
+        sidebar = false;
+        list.selected = i;
+        hover = -1;
+        follow = true;
+    }
+    void changePage(int delta) {
+        if ((delta < 0 && page == 0) || (delta > 0 && !more())) return;
+        page += delta;
+        failed = false;
+        message.clear();
+        sidebar = false;
+        build(firstCard);
+    }
+    void chooseCategory(int index) {
+        category = categories[index].id;
+        failed = false;
+        message.clear();
+        page = 0;
+        cards.jump(0);
+        build(firstCard);
+        sidebar = true;
+    }
+    void browseInput(const MenuInput& m, const std::vector<MenuAction>& actions, double dt) {
+        using Kind = MenuAction::Kind;
+        cards.tick(dt);
+        int dx = m.horizontal(), dy = m.vertical();
+        if (m.pressed(PadButton::Square)) {
+            focus(0);
+            return activate(rows[0]);
+        }
+        if (m.pressed(PadButton::L1)) return changePage(-1);
+        if (m.pressed(PadButton::R1)) return changePage(1);
+        // The rail owns vertical navigation while focused. Right enters its results.
+        bool top = sidebar && dy < 0 && sections.selected == 0;
+        int pick = sections.update(sidebar ? m : MenuInput{}, actions, dt, int(categories.size()), 0);
+        if (pick >= 0) return chooseCategory(pick);
+        for (const auto& a : actions) {
+            if (cards.input(a)) continue;
+            if (a.kind == Kind::Hover || a.kind == Kind::Press) hover = hit(a.x, a.y);
+            if (a.kind != Kind::Click) continue;
+            if (previous.contains(a.x, a.y)) return changePage(-1);
+            if (next.contains(a.x, a.y)) return changePage(1);
+            if (clearSearch.contains(a.x, a.y)) {
+                query.clear();
+                cards.jump(0);
+                page = 0;
+                failed = false;
+                message.clear();
+                focus(0);
+                return build(0);
+            }
+            int i = hit(a.x, a.y);
+            if (i >= 0) {
+                focus(i);
+                return activate(rows[i]);
+            }
+        }
+        if (sidebar) {
+            if (top)
+                focus(0);
+            else if (dx > 0) {
+                if (categories[sections.selected].id != category) chooseCategory(sections.selected);
+                focus(cardCount() ? firstCard : 0);
+            }
             return;
         }
-        auto url = m->images.empty() ? std::string() : m->images[detail.id ? slide : 0];
-        if (!url.empty() && url != texture_url && !task && !preview) launch({PictureFetch, "", ""}, url);
-        if (url == texture_url && image && !texture) {
-            texture.reset(SDL_CreateTexture(ui.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, image->w, image->h));
-            if (texture) SDL_UpdateTexture(texture.get(), nullptr, image->rgba.data(), image->w * 4);
+        int i = list.selected;
+        if (m.pressed(PadButton::Cross)) return activate(rows[i]);
+        if (!dx && !dy) return;
+        if (i < firstCard) {
+            if ((dx < 0 && i == 0) || (dy > 0 && !cardCount())) {
+                sidebar = true;
+                sections.focus(categoryIndex());
+                hover = -1;
+            } else if (dy > 0)
+                focus(firstCard);
+            else if (dx)
+                focus(std::clamp(i + dx, 0, firstCard - 1));
+            return;
         }
+        int pos = i - firstCard, col = pos % columns;
+        if (dx < 0 && !col) {
+            sidebar = true;
+            sections.focus(categoryIndex());
+            hover = -1;
+        } else if (dx && col + dx < columns && i + dx < int(rows.size()))
+            focus(i + dx);
+        else if (dy < 0)
+            focus(pos < columns ? 0 : i - columns);
+        else if (dy > 0 && (pos / columns + 1) * columns < cardCount())
+            focus(std::min(i + columns, int(rows.size()) - 1));
+    }
+    Texture upload(Ui& ui, const std::shared_ptr<Picture>& picture) {
+        Texture out(nullptr, SDL_DestroyTexture);
+        if (!picture) return out;
+        out.reset(SDL_CreateTexture(ui.renderer(), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, picture->w, picture->h));
+        if (out && !SDL_UpdateTexture(out.get(), nullptr, picture->rgba.data(), picture->w * 4)) out.reset();
+        return out;
+    }
+    void thumbnail(Ui& ui, UiRect r, const Mod& mod) {
+        auto& p = ui.palette();
+        ui.fill(r.x, r.y, r.w, r.h, p.deep);
+        bool loading = false;
+        if (!mod.images.empty()) {
+            auto& url = mod.images.front();
+            auto it = thumbnails.find(url);
+            if (it == thumbnails.end()) {
+                loading = true;
+                if (!task) launch({PictureFetch, "", ""}, url);
+            } else if (auto* tex = it->second.get()) {
+                float scale = std::max(r.w / tex->w, r.h / tex->h);
+                float w = r.w / scale, h = r.h / scale;
+                SDL_FRect src{(tex->w - w) / 2, (tex->h - h) / 2, w, h}, dest{r.x, r.y, r.w, r.h};
+                SDL_RenderTexture(ui.renderer(), tex, &src, &dest);
+                return;
+            }
+        }
+        ui.label(r, loading ? "Loading preview..." : "No preview", 16, p.muted, .5f);
+    }
+    void card(Ui& ui, int i) {
+        auto& p = ui.palette();
+        auto box = cardBox(i);
+        const auto& row = rows[firstCard + i];
+        const auto& mod = results[row.index];
+        bool active = !sidebar && list.selected == i + firstCard;
+        bool over = hover == i + firstCard;
+        if (active || over)
+            ui.selection(box, over);
+        else
+            ui.fill(box.x, box.y, box.w, box.h, p.panel);
+        float caption = cardCount() == 1 ? 69 : 59;
+        UiRect picture{box.x + 2, box.y + 2, box.w - 4, box.h - caption - 2};
+        thumbnail(ui, picture, mod);
+        auto tag = [&](const std::string& label, float y, Color color) {
+            if (label.empty()) return;
+            float w = std::min(picture.w - 14, Ui::measure(label, 14) + 16);
+            UiRect bg{picture.x + 7, y, w, 23};
+            ui.fill(bg.x, bg.y, bg.w, bg.h, {7, 12, 24, 218});
+            ui.label(inset(bg, 6), label, 14, color, .5f);
+        };
+        tag(mod.category, picture.y + 7, p.ink);
+        tag(row.value, picture.bottom() - 30, p.edge);
+        auto x = box.x + 12, y = picture.bottom();
+        ui.label({x, y + 3, box.w - 24, caption * .5f}, mod.name, cardCount() == 1 ? 24 : 19, p.ink, 0, FontFace::Title);
+        ui.label({x, y + caption * .5f, box.w - 24, caption * .45f}, byline(mod), 15, active ? p.ink : p.muted);
+        if (active)
+            ui.frame(box.x, box.y, box.w, box.h, p.edge);
+        else if (over)
+            ui.frame(box.x, box.y, box.w, box.h, p.bright);
+    }
+    void drawCatalog(Ui& ui, UiRect area) {
+        auto& p = ui.palette();
+        if (!pendingUrl.empty()) {
+            if (onPage(pendingUrl)) thumbnails.insert_or_assign(pendingUrl, upload(ui, pendingThumb));
+            pendingUrl.clear();
+            pendingThumb.reset();
+        }
+        const float bar = ui.touch() ? 56 : 49;
+        const float unit = std::min(1.f, area.w / 800);
+        float right = area.right() - 6;
+        const float widths[] = {0, 178, 152, 90};
+        auto on = [&](int i) { return (!sidebar && list.selected == i) || hover == i; };
+        for (int i = firstCard - 1; i >= 1; --i) {
+            float w = widths[i] * unit;
+            controls[i] = {right - w, area.y, w, bar};
+            right -= w;
+            auto label = rows[i].label;
+            if (i == 1 && unit > .95f) label = "Sort   " + label;
+            menu_button(ui, controls[i], label, on(i));
+        }
+        controls[0] = {area.x + 6, area.y, right - area.x - 8, bar};
+        auto field = inset(controls[0], 2, 6);
+        ui.fill(field.x, field.y, field.w, field.h, p.deep);
+        ui.frame(field.x, field.y, field.w, field.h, on(0) ? p.edge : p.muted);
+        float cx = field.x + 17, cy = field.y + field.h / 2 - 2;
+        auto color = on(0) ? p.edge : p.ink;
+        ui.fill_circle(cx, cy, 7, color);
+        ui.fill_circle(cx, cy, 5, p.deep);
+        for (int k = 4; k <= 10; ++k)
+            ui.fill(cx + k, cy + k, 2, 2, color);
+        clearSearch = {};
+        if (!query.empty()) {
+            clearSearch = {field.right() - 54, area.y, 54, bar};
+            ui.label(clearSearch, "Clear", 15, p.bright, .5f);
+        }
+        ui.label({field.x + 37, field.y, field.w - 43 - clearSearch.w, field.h},
+                 query.empty() ? "Search by title or author" : query, 18, query.empty() ? p.muted : p.ink);
+        area.y += bar;
+        area.h -= bar;
+        const float rail = std::clamp(area.w * .225f, 155.f, 295.f);
+        ui.fill(area.x, area.y, rail, area.h, p.deep);
+        ui.label({area.x + 13, area.y, rail - 21, 33}, "Categories", 18, p.ink, 0, FontFace::Title);
+        sections.draw(
+            ui, {area.x, area.y + 33, rail, area.h - 33}, int(categories.size()),
+            [&](int i, UiRect r, bool selected, bool pressed) {
+                auto& c = categories[i];
+                bool focus = selected && sidebar;
+                if (focus || pressed)
+                    ui.selection(r, pressed);
+                else if (category == c.id)
+                    ui.fill(r.x, r.y, r.w, r.h, p.panel);
+                if (category == c.id) ui.fill(r.x, r.y, 4, r.h, p.edge);
+                float indent = 14 + std::min(c.depth, 4) * 12;
+                ui.label({r.x + indent, r.y, r.w - indent - 40, r.h}, c.name, 17, p.ink);
+                ui.label({r.right() - 40, r.y, 29, r.h}, std::to_string(c.count), 15, focus ? p.ink : p.muted, 1);
+            },
+            false, ui.touch() ? 48 : 38);
+        area.x += rail + 3;
+        area.w -= rail + 6;
+        previous = next = {};
+        if (results.size() > per_page) {
+            float height = ui.touch() ? 46 : 39;
+            area.h -= height;
+            if (page) {
+                previous = {area.x, area.bottom(), 105, height};
+                menu_button(ui, previous, "Previous");
+            }
+            if (more()) {
+                next = {area.right() - 105, area.bottom(), 105, height};
+                menu_button(ui, next, "Next");
+            }
+            ui.label({area.x, area.bottom(), area.w, height},
+                     std::to_string(page + 1) + " / " + std::to_string((results.size() + per_page - 1) / per_page), 16, p.ink,
+                     .5f);
+        }
+        const int cols = std::clamp(int(area.w / 245), 1, std::clamp(cardCount(), 1, 4));
+        if (columns != cols || area.h != cards.view().h || area.w != cards.view().w) follow = true;
+        columns = cols;
+        columnWidth = area.w / columns;
+        float pitch = columnWidth * .5625f + 61;
+        if (cardCount() == 1) pitch = std::clamp(pitch + 10, 185.f, std::max(185.f, area.h));
+        cards.layout(area, ((cardCount() + columns - 1) / columns) * pitch, pitch);
+        if (follow && list.selected >= firstCard) cards.show_row((list.selected - firstCard) / columns);
+        follow = false;
+        {
+            MenuClip clip(ui, area);
+            if (!cardCount()) {
+                ui.label({area.x, area.y + area.h * .4f, area.w, 32}, query.empty() ? "No mods yet" : "No matches", 22, p.ink,
+                         .5f, FontFace::Title);
+                ui.label({area.x, area.y + area.h * .4f + 34, area.w, 28},
+                         query.empty() ? "Choose another category or refresh later."
+                                       : "Try a different title, author or category.",
+                         16, p.muted, .5f);
+            }
+            for (int i = cards.first() * columns; i < std::min(cardCount(), cards.end() * columns); ++i)
+                card(ui, i);
+            cards.draw(ui);
+        }
+        ui.footer(results.size() > per_page ? "{Cross} Select   {Square} Search   {L1} {R1} Page   {Triangle} Back"
+                                            : "{Cross} Select   {Square} Search   {Left} Categories   {Triangle} Back");
+    }
+    void panel(Ui& ui, UiRect r) {
+        const auto* m = &detail;
+        auto& p = ui.palette();
+        ui.fill(r.x, r.y, r.w, r.h, p.panel);
+        auto url = m->images.empty() ? std::string() : m->images[slide];
+        if (!url.empty() && url != texture_url && !task && !preview) launch({PictureFetch, "", ""}, url);
+        if (url == texture_url && image && !texture) texture = upload(ui, image);
         auto box = inset(r, 14, 8);
-        float height = std::min(box.w * .5625f, box.h * (detail.id ? .46f : .60f));
+        float height = std::min(box.w * .5625f, box.h * .46f);
         std::vector<std::string> lines;
         auto append = [&](const std::string& s) {
             if (s.empty()) return;
@@ -443,7 +720,7 @@ struct ModBrowser::State {
         };
         if (auto it = installed.find(m->id); it != installed.end())
             append(it->second.conflict.empty() ? status(m->id) : it->second.conflict);
-        if (detail.id && rows[list.selected].action == Download) append(detail.files[rows[list.selected].index].description);
+        if (rows[list.selected].action == Download) append(detail.files[rows[list.selected].index].description);
         append(m->text);
         if (!m->credits.empty()) append("Credits   " + m->credits);
         if (!m->notes.empty()) append("Latest update   " + m->notes);
@@ -496,20 +773,20 @@ struct ModBrowser::State {
             return;
         }
         if (!message.empty()) r = menu_message(ui, r, message, failed);
+        if (!detail.id) return drawCatalog(ui, r);
         auto left = UiRect{r.x, r.y, r.w * .49f, r.h};
         list.draw(
             ui, left, int(rows.size()),
             [&](int i, UiRect box, bool on, bool pressed) {
                 auto& row = rows[i];
-                if (row.action != Details && row.action != Download)
-                    return menu_row(ui, box, row.label, row.value, on && !reading, false, true, pressed);
+                if (row.action != Download) return menu_row(ui, box, row.label, row.value, on && !reading, false, true, pressed);
                 if ((on && !reading) || pressed)
                     ui.selection(box, pressed);
                 else
                     ui.fill(box.x, box.bottom() - 1, box.w, 1, p.line);
-                auto sub = row.action == Details ? byline(results[row.index]) + "   " + row.value : row.value;
+
                 ui.label({box.x + 13, box.y + 1, box.w - 25, box.h * .52f}, row.label, 17, p.ink);
-                ui.label({box.x + 13, box.y + box.h * .52f, box.w - 25, box.h * .45f}, sub, 14, p.muted);
+                ui.label({box.x + 13, box.y + box.h * .52f, box.w - 25, box.h * .45f}, row.value, 14, p.muted);
             },
             false, ui.touch() ? 53 : 44);
         panel(ui, {left.right(), r.y, r.w - left.w, r.h});
@@ -551,11 +828,14 @@ bool ModBrowser::clickable(float x, float y) const {
     auto& s = *state_;
     if (s.keyboard.is_open()) return s.keyboard.clickable(x, y);
     if (s.preview) return s.cancel.contains(x, y) || s.accept.contains(x, y);
-    return s.back.contains(x, y) || (!s.busy() && s.list.at(x, y) >= 0);
+    return s.back.contains(x, y) || (!s.busy() && (s.detail.id ? s.list.at(x, y) >= 0 : s.catalogHit(x, y)));
 }
 void ModBrowser::cancel_contact() {
     if (state_) {
         state_->list.cancel();
+        state_->sections.cancel();
+        state_->cards.stop();
+        state_->hover = -1;
         state_->scroll.stop();
         state_->question.stop();
     }
