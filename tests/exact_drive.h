@@ -62,4 +62,14 @@ inline ee::F heading_angle(const sim::exact::Car& c, ee::F x, ee::F y) {
     return ee::atan2(c.fwd.x * y - c.fwd.y * x, c.fwd.x * x + c.fwd.y * y);
 }
 
+// The ControlInputs whose frame (race::exact_inputs_frame) is f.
+inline sim::ControlInputs inputs_of(const sim::exact::PadFrame& f) {
+    sim::ControlInputs in;
+    in.steer = -float(f.steer) / 4096.0f;
+    in.throttle = float(f.throttle) / 4096.0f;
+    in.brake = float(f.brake) / 4096.0f;
+    in.controller_kind = 2;
+    return in;
+}
+
 } // namespace gt3r::test

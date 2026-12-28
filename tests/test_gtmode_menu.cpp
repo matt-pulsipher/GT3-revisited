@@ -2,6 +2,8 @@
 // hooks of game/gt_mode_menu.cpp), on the real menus. Never writes a save.
 
 #include "test_framework.h"
+#include "menu_steps.h"
+#include "test_env.h"
 
 #include "disc/region.h"
 #include "formats/db/gt_db.h"
@@ -31,19 +33,11 @@ using namespace gt3r::menu::flow;
 
 namespace {
 
-void settle(GameFlow& f) {
-    for (int i = 0; i < 300; ++i) {
-        if (!f.switching() && f.controller() && !f.controller()->busy()) break;
-        f.tick(0);
-    }
-    f.tick(0);
-}
+using test::set_env;
+using test::unset_env;
 
-void press(GameFlow& f, MenuKey k) {
-    f.tick(key_bit(k));
-    f.tick(0);
-    settle(f);
-}
+using test::settle;
+using test::press;
 
 // The race-prize presentations a result shows first (arcade / GT-mode cups, the
 // consolation prize): checked and confirmed once OK is accepted. Returns the pages seen.
@@ -70,23 +64,6 @@ std::string widget_text(const GameFlow& f, const char* cls) {
     for (const menu::ElementDraw& d : f.draw_list())
         if (d.element && d.element->widget_class && *d.element->widget_class == cls && d.text) return *d.text;
     return "<none>";
-}
-
-// setenv is POSIX-only; the Windows CRT has _putenv_s (same effect for std::getenv).
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
-
-void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, ""); // an empty value removes it from the CRT environment
-#else
-    unsetenv(name);
-#endif
 }
 
 } // namespace

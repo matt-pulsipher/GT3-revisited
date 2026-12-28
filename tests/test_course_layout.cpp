@@ -4,6 +4,7 @@
 // checkpoints and AI line, on another course's scenery) is raced and lapped by CPU cars.
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 
 #include "disc/core_image.h"
 #include "formats/course/ai_lines.h"
@@ -521,7 +522,6 @@ TEST(course_layout_disc_round_trip) {
     CHECK(same_road == files && same_ai == files && ai_rewritten == files);
 }
 
-
 namespace {
 
 // A disc course's file by name ("trialmt"), from the US folder (or the first region's).
@@ -531,27 +531,6 @@ Bytes disc_course(Disc* disc, const std::string& name) {
             e.path.compare(e.path.size() - name.size() - 1, name.size() + 1, "/" + name) == 0)
             return disc->volume().read(e);
     return {};
-}
-
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-std::shared_ptr<const sim::exact::ProgramData> program() {
-    static std::shared_ptr<const sim::exact::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const sim::exact::ProgramData>(sim::exact::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
 }
 
 } // namespace
@@ -646,7 +625,7 @@ TEST(course_layout_disc_new_course) {
     // it (the Vfs serving the mod's recipe), it loads, draws the ring where the cars drive it, and every car's laps are
     // counted from the start line as the race's lap counter shows them.
     Disc* disc = test::test_disc();
-    if (!disc || !database() || !program()) SKIP("needs GT3R_DISC (US)");
+    if (!disc || !test::database() || !test::program()) SKIP("needs GT3R_DISC (US)");
     const Bytes base = disc_course(disc, "trialmt");
     const CourseFile file = CourseFile::parse(base);
     const Road trial = Road::parse(file.section(base, kSlotRoad));
@@ -762,7 +741,7 @@ TEST(course_layout_disc_new_course) {
     auto track = race::make_track(*vfs, course, "ring");
     CHECK(track != nullptr);
     if (!track) return;
-    const data::Event* ev = database()->event("Gsunday_e_0001");
+    const data::Event* ev = test::database()->event("Gsunday_e_0001");
     CHECK(ev != nullptr);
     if (!ev) return;
     race::FieldConfig cfg;
@@ -770,7 +749,7 @@ TEST(course_layout_disc_new_course) {
     for (int k = 0; k < 5; ++k) cfg.opponents.push_back(ev->entries[size_t(k) % ev->entries.size()]);
     cfg.max_opponents = 5;
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(course);
     o.course = "ring";
     o.laps = 30;
@@ -778,7 +757,7 @@ TEST(course_layout_disc_new_course) {
     o.config = 3; // (the race's AI drives the player's car too)
     cfg.exact = o;
     std::string err;
-    auto field = race::RaceField::create(*track, *database(), cfg, &err);
+    auto field = race::RaceField::create(*track, *test::database(), cfg, &err);
     if (!field) std::printf("  %s\n", err.c_str());
     CHECK(field != nullptr);
     if (!field) return;

@@ -3,6 +3,7 @@
 // grid size races as before with the switch on; a 32-car field starts with its cars apart and on the road on every course, races, and practises.
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 
 #include "disc/core_image.h"
 #include "disc/volume.h"
@@ -24,28 +25,6 @@ namespace ex = gt3r::sim::exact;
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
 struct BigField {
     std::unique_ptr<race::RaceTrack> track;
     std::unique_ptr<race::RaceField> field;
@@ -58,7 +37,7 @@ BigField make_field(const std::string& event, int opponents, bool made, std::str
                     ex::Conductor kind = ex::Conductor::SinglePlayer, std::vector<int> grid = {}, int remote = 0,
                     float section_start = -1, float section_finish = 0) {
     BigField out;
-    data::CarDatabase& db = *database();
+    data::CarDatabase& db = *test::database();
     const data::Event* ev = db.event(event);
     CHECK(ev != nullptr);
     if (!ev || ev->entries.empty()) return out;
@@ -78,7 +57,7 @@ BigField make_field(const std::string& event, int opponents, bool made, std::str
     cfg.grid_slots = std::move(grid);
     for (int k = 0; k < remote; ++k) cfg.remote.push_back({"r34_gtr_v_99", opponents + 1 + k, {}, {}, std::nullopt});
     race::ExactFieldOptions o;
-    o.data = program();
+    o.data = test::program();
     o.course_file = std::make_shared<const Bytes>(file);
     o.course = course;
     o.kind = kind;
@@ -103,7 +82,7 @@ void run(BigField& f, int steps) {
 
 // A race of the course's own size races exactly as before with the switch on (no grid place is made).
 TEST(big_field_small_race_unchanged) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     BigField a = make_field("Gsunday_e_0001", 5, false), b = make_field("Gsunday_e_0001", 5, true);
     CHECK(a.race && b.race);
     if (!a.race || !b.race) return;
@@ -116,7 +95,7 @@ TEST(big_field_small_race_unchanged) {
 // 32 cars: every one on the grid apart from the others, on the road, facing on along the lap; after a minute of racing every
 // CPU car has driven on (none stuck in a wall at its start) and the ranking holds all 32.
 TEST(big_field_32_cars) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     for (const char* event : {"Gsunday_e_0001", "Dr_tahitimaze_0001"}) {
         BigField f = make_field(event, 31, true);
         CHECK(f.race != nullptr);
@@ -159,7 +138,7 @@ TEST(big_field_32_cars) {
 // lap (on courses with long straights or a part of the lap beside the grid too), and clear of the walls: nothing pushes a car
 // in the two seconds it stands there. On the courses whose grid runs past a pit lane's mouth every CPU car drives away from it.
 TEST(big_field_grid_every_course) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     const std::vector<std::string> drive = {"apricot", "deepforest", "midfield", "route11", "r_apricot", "r_midfield", "r_route11"};
     int courses = 0;
     for (const Volume::Entry& e : test::test_disc()->volume().entries()) {
@@ -207,7 +186,7 @@ TEST(big_field_grid_every_course) {
 // Free practice (QUALIFY) with a bigger field: every one of the race's cars runs it, apart on the line behind (on a lap too
 // short for 200 m a car as well), and the grid its times leave (race::practice_grid) fits the race.
 TEST(big_field_practice) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     for (const int opponents : {9, 31}) {
         BigField f = make_field("Gsunday_e_0001", opponents, true, "", ex::Conductor::FreePractice); // (Super Speedway: 2,404 m)
         CHECK(f.race != nullptr);
@@ -246,7 +225,7 @@ TEST(big_field_practice) {
 // An online race (the i.LINK battle's conductor, issue 453) of 32 cars: the CPU cars on the first places, the player and two
 // other players behind them past the course's grid.
 TEST(big_field_online) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     for (const char* course : {"midfield", "route11"}) {
         BigField f = make_field("Gsunday_e_0001", 29, true, course, ex::Conductor::BattleMP, {}, 2);
         CHECK(f.race != nullptr);
@@ -266,7 +245,7 @@ TEST(big_field_online) {
 // The pit boxes: a stop line has boxes for six cars; a bigger field's other cars share them (but the player's), so every car
 // sent in for tyres gets its stop and leaves the lane. A field of six keeps its own boxes.
 TEST(big_field_pit_stops) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     BigField f = make_field("Gsunday_e_0001", 15, true, "midfield");
     CHECK(f.race != nullptr);
     if (!f.race) return;
@@ -314,7 +293,7 @@ TEST(big_field_race_record) {
 // finish at its finish, each once, with their time from the green light, ahead of the cars still racing; the start line on
 // the way (a section over it) counts no lap and ends nothing.
 TEST(point_to_point_section) {
-    if (!database() || !program()) SKIP("needs GT3R_DISC");
+    if (!test::database() || !test::program()) SKIP("needs GT3R_DISC");
     struct Case {
         float start, finish;
     };

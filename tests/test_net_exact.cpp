@@ -4,6 +4,7 @@
 // from the disc (GT3R_DISC).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 #include "exact_drive.h"
 
 #include "disc/core_image.h"
@@ -34,34 +35,9 @@ namespace ex = gt3r::sim::exact;
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
-std::optional<Bytes> course_file(const std::string& label) {
-    Disc* d = test::test_disc();
-    const Volume::Entry* e = d ? d->volume().find("courses/US/" + label) : nullptr;
-    if (!e) return std::nullopt;
-    return d->volume().read(*e);
-}
+using test::course_file;
+using test::database;
+using test::program;
 
 // A test driver on the pad path: aim at the AI line ahead, full throttle below a speed that falls with the aim's angle,
 // the brake above it; `weave` adds a slow steering wave (the inputs keep changing, as a player's do).
@@ -79,15 +55,6 @@ ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course, int ste
     if (c.speed * ex::F(3.6f) < ee::max(ex::F(200.0f) - ex::F(260.0f) * ee::abs(angle), ex::F(10.0f))) f.throttle = 4096;
     else f.brake = 2048;
     return f;
-}
-
-sim::ControlInputs inputs_of(const ex::PadFrame& f) {
-    sim::ControlInputs in;
-    in.steer = -float(f.steer) / 4096.0f;
-    in.throttle = float(f.throttle) / 4096.0f;
-    in.brake = float(f.brake) / 4096.0f;
-    in.controller_kind = 2;
-    return in;
 }
 
 // One player's machine: its field (its car 0 on its grid slot, the other player's car posed), its view of the other car.
@@ -145,7 +112,7 @@ net::CarSnapshot machine_step(Machine& m, const ex::PadFrame& frame, bool physic
         m.remote.receive(s, now);
     }
     if (m.remote.has()) f.set_remote_pose(0, m.remote.predict(now + dt));
-    f.player().step(inputs_of(frame), dt);
+    f.player().step(test::inputs_of(frame), dt);
     std::copy_backward(m.inputs, m.inputs + net::kInputHistory - 1, m.inputs + net::kInputHistory);
     const ex::PadFrame& g = (*race::exact_frames_of(f))[0];
     m.inputs[0] = {g.flags, g.kind, g.shift, g.steer, g.throttle, g.brake, g.back, g.third};

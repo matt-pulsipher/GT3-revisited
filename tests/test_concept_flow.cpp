@@ -3,6 +3,8 @@
 // GT3R_DISC_CONCEPT (disc images separated by ';'; skipped without it). The rules alone are in test_concept_state.cpp.
 
 #include "test_framework.h"
+#include "menu_steps.h"
+#include "test_env.h"
 
 #include "concept_discs.h"
 #include "disc/disc.h"
@@ -25,35 +27,11 @@ using namespace gt3r::menu::flow;
 
 namespace {
 
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
+using test::set_env;
+using test::unset_env;
 
-void unset_env(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, "");
-#else
-    unsetenv(name);
-#endif
-}
-
-void settle(GameFlow& f) {
-    for (int i = 0; i < 300; ++i) {
-        if (!f.switching() && f.controller() && !f.controller()->busy()) break;
-        f.tick(0);
-    }
-    f.tick(0);
-}
-
-void press(GameFlow& f, MenuKey k) {
-    f.tick(key_bit(k));
-    f.tick(0);
-    settle(f);
-}
+using test::settle;
+using test::press;
 
 std::string page(const GameFlow& f) { return f.controller() && f.controller()->has_page() ? f.controller()->page_name() : std::string(); }
 
@@ -521,7 +499,6 @@ TEST(concept_disc_presents) {
     unset_env("GT3R_DATA_DIR");
     game::reset_gt_mode_menu_for_tests();
 }
-
 
 // Options → Race on the discs (issue 484): the Driving Assist Type row is one three-choice item, kept in
 // [options] assist_asm / assist_tcs; leaving the page and coming back shows the choice made.

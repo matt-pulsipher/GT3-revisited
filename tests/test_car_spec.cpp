@@ -3,6 +3,7 @@
 // the disc (GT3R_DISC).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 
 #include "disc/volume.h"
 #include "game/data/car_database.h"
@@ -16,22 +17,8 @@
 using namespace gt3r;
 using namespace gt3r::sim;
 
-namespace {
-
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-} // namespace
-
 TEST(car_spec_r34_gtr) {
-    data::CarDatabase* db = database();
+    data::CarDatabase* db = test::database();
     if (!db) SKIP("needs GT3R_DISC");
     std::string err;
     auto spec = build_car_spec(*db, "r34_gtr_v_99", &err);
@@ -60,7 +47,7 @@ TEST(car_spec_r34_gtr) {
 TEST(car_spec_settings) {
     // User settings (physics §6.6) feed the spec with the spec's conversions; the stock settings reproduce the default build
     // exactly.
-    data::CarDatabase* db = database();
+    data::CarDatabase* db = test::database();
     if (!db) SKIP("needs GT3R_DISC");
     const data::Car* car = db->car("r34_gtr_v_99");
     CHECK(car != nullptr);
@@ -99,7 +86,7 @@ TEST(car_spec_settings) {
 
 TEST(car_spec_computed_gearbox_slider) {
     // Computed gearboxes regenerate from the slider (physics §6.7): a higher design speed gives a taller (smaller) top gear.
-    data::CarDatabase* db = database();
+    data::CarDatabase* db = test::database();
     if (!db) SKIP("needs GT3R_DISC");
     const data::Car* car = db->car("zz2_00");
     if (!car) SKIP("zz2_00 not in this database");
@@ -133,7 +120,7 @@ TEST(car_gear_chart) {
     // the rpm after the shift into it up to the upshift rpm, the top gear's up to the rev limit, at road speeds from the
     // gear's ratio x final. A taller final moves every line; a gear's ratio moves its own line alone (its start rpm
     // follows the gear below).
-    data::CarDatabase* db = database();
+    data::CarDatabase* db = test::database();
     if (!db) SKIP("needs GT3R_DISC");
     const data::Car* car = db->car("r34_gtr_v_99");
     CHECK(car != nullptr);
@@ -179,7 +166,7 @@ TEST(car_gear_chart) {
 TEST(car_spec_showroom_top_speed) {
     // The arcade car pages' speed gauge (menus §9.3): km/h as read off the original's gauges (reference captures, about
     // +-2 km/h).
-    data::CarDatabase* db = database();
+    data::CarDatabase* db = test::database();
     if (!db) SKIP("needs GT3R_DISC");
     const struct {
         const char* car;
@@ -198,7 +185,7 @@ TEST(car_spec_showroom_top_speed) {
 
 TEST(car_spec_every_car_builds) {
     // Every car of the database builds, with a usable curve, gearing and tyres.
-    data::CarDatabase* db = database();
+    data::CarDatabase* db = test::database();
     if (!db) SKIP("needs GT3R_DISC");
     int built = 0, failed = 0;
     for (const data::Car& car : db->cars()) {

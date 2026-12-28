@@ -3,6 +3,7 @@
 // car's facts (race::CarFacts::sound_*), for the player's garage car and for the opponents' event cars alike.
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 
 #include "disc/core_image.h"
 #include "disc/volume.h"
@@ -22,27 +23,8 @@ namespace ex = gt3r::sim::exact;
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::any_region_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::any_region_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
+using test::any_region::database;
+using test::any_region::program;
 
 struct Field {
     std::unique_ptr<race::RaceTrack> track;

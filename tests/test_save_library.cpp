@@ -2,6 +2,7 @@
 // (game/gt_mode_menu.cpp through GtModeHooks::save_run). Works in the run's temporary folder only.
 
 #include "test_framework.h"
+#include "test_env.h"
 
 #include "base/file.h"
 #include "disc/volume.h"
@@ -20,20 +21,14 @@ namespace fs = std::filesystem;
 
 namespace {
 
+using test::set_env;
+
 GameState make_game(s64 credits, const std::string& comment = {}) {
     GameState s;
     s.credits = credits;
     s.day = 3;
     s.file_comment = comment;
     return s;
-}
-
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
 }
 
 void touch_time(const std::string& path, int seconds_ago) {

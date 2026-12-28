@@ -5,6 +5,7 @@
 // the disc (GT3R_DISC).
 
 #include "test_framework.h"
+#include "disc_fixtures.h"
 #include "exact_drive.h"
 
 #include "disc/core_image.h"
@@ -33,38 +34,9 @@ namespace ex = gt3r::sim::exact;
 
 namespace {
 
-data::CarDatabase* database() {
-    static data::CarDatabase db;
-    static bool tried = false, ok = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* d = test::test_disc()) ok = db.load(d->volume());
-    }
-    return ok ? &db : nullptr;
-}
-
-std::shared_ptr<const ex::ProgramData> program() {
-    static std::shared_ptr<const ex::ProgramData> d;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (Disc* disc = test::test_disc())
-            if (std::optional<Bytes> core = disc->volume().read_program())
-                d = std::make_shared<const ex::ProgramData>(ex::ProgramData::load(CoreImage::decode(*core)));
-    }
-    return d;
-}
-
-std::optional<Bytes> course_file(const std::string& label) {
-    Disc* d = test::test_disc();
-    const Volume::Entry* e = d ? d->volume().find("courses/US/" + label) : nullptr;
-    if (!e) return std::nullopt;
-    return d->volume().read(*e);
-}
-
 // The arcade race's driver overrides for a skill, as the lobby takes them from the host's disc (A{E,N,H,P}ST0001).
 std::optional<std::array<u8, 16>> skill_driver(char skill) {
-    const data::Event* ev = database()->event(std::string("A") + skill + "ST0001");
+    const data::Event* ev = test::database()->event(std::string("A") + skill + "ST0001");
     if (!ev || ev->bytes.size() < 0x1F4) return std::nullopt;
     return ex::driver_overrides(ex::race_config(ev->bytes));
 }
@@ -83,15 +55,6 @@ ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course, int ste
     if (c.speed * ex::F(3.6f) < ee::max(ex::F(200.0f) - ex::F(260.0f) * ee::abs(angle), ex::F(10.0f))) f.throttle = 4096;
     else f.brake = 2048;
     return f;
-}
-
-sim::ControlInputs inputs_of(const ex::PadFrame& f) {
-    sim::ControlInputs in;
-    in.steer = -float(f.steer) / 4096.0f;
-    in.throttle = float(f.throttle) / 4096.0f;
-    in.brake = float(f.brake) / 4096.0f;
-    in.controller_kind = 2;
-    return in;
 }
 
 // A place on the grid: a player's car (its machine), or one of the host's CPU cars (machine -1) with its skill.
@@ -134,8 +97,8 @@ struct Options {
 };
 
 bool make_machine(Machine& m, const std::vector<Seat>& seats, int id, const Options& o) {
-    data::CarDatabase& db = *database();
-    std::optional<Bytes> file = course_file(o.course);
+    data::CarDatabase& db = *test::database();
+    std::optional<Bytes> file = test::course_file(o.course);
     if (!file) return false;
     Disc* disc = test::test_disc();
     Vfs vfs(&disc->volume());
@@ -173,7 +136,7 @@ bool make_machine(Machine& m, const std::vector<Seat>& seats, int id, const Opti
         cfg.remote.push_back(rm);
     }
     race::ExactFieldOptions x;
-    x.data = program();
+    x.data = test::program();
     x.course_file = std::make_shared<const Bytes>(*file);
     x.course = o.course;
     x.kind = ex::Conductor::BattleMP;
@@ -313,7 +276,7 @@ Result run(const std::vector<Seat>& seats, const Options& o, int max_steps = 60 
                 if (rc.has()) f.set_remote_pose(opp, rc.predict(now + dt));
             }
             const ex::PadFrame frame = line_driver(m.race().cars()[0], m.race().course(), k);
-            f.player().step(inputs_of(frame), dt);
+            f.player().step(test::inputs_of(frame), dt);
             std::copy_backward(m.inputs, m.inputs + net::kInputHistory - 1, m.inputs + net::kInputHistory);
             const ex::PadFrame& g = (*race::exact_frames_of(f))[0];
             m.inputs[0] = {g.flags, g.kind, g.shift, g.steer, g.throttle, g.brake, g.back, g.third};
@@ -395,7 +358,7 @@ Result run(const std::vector<Seat>& seats, const Options& o, int max_steps = 60 
 }
 
 bool have_disc() {
-    if (!database() || !program() || !course_file("trialmt")) {
+    if (!test::database() || !test::program() || !test::course_file("trialmt")) {
         std::printf("    skip: no disc (GT3R_DISC)\n");
         return false;
     }
@@ -414,7 +377,7 @@ TEST(net_cpu_cars_race) {
     };
     std::vector<Seat> s = seats;
     for (Seat& x : s)
-        if (!database()->car(x.car)) x.car = "r34_gtr_v_99"; // (labels differ between releases: any car will do)
+        if (!test::database()->car(x.car)) x.car = "r34_gtr_v_99"; // (labels differ between releases: any car will do)
     Options o;
     o.loss_pct = 5;
     const Result r = run(s, o);

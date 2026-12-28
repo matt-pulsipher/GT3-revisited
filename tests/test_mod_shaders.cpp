@@ -3,6 +3,7 @@
 // No disc needed. GT3R_TEST_GPU=1 also checks depth values on a GPU.
 
 #include "test_framework.h"
+#include "text_file.h"
 
 #include "base/file.h"
 #include "render/gpu_context.h"
@@ -34,10 +35,7 @@ bool note(bool ok, const std::string& message) {
     return ok;
 }
 
-bool write_text(const std::filesystem::path& p, std::string_view text) {
-    std::filesystem::create_directories(p.parent_path());
-    return write_host_file(p.generic_string(), ByteSpan(reinterpret_cast<const u8*>(text.data()), text.size()));
-}
+using test::write_text;
 
 constexpr const char* kPass = R"(// a pass
 void main() {

@@ -5,6 +5,7 @@
 // GT3R_DISC_CONCEPT (disc images separated by ';').
 
 #include "test_framework.h"
+#include "concept_discs.h"
 
 #include "disc/disc.h"
 #include "formats/course/ai_lines.h"
@@ -20,7 +21,6 @@
 #include <cstring>
 #include <memory>
 #include <set>
-#include <sstream>
 
 using namespace gt3r;
 
@@ -64,16 +64,6 @@ Bytes mltx_with_pools(int pools) {
     b[0x1C] = 'K';
     for (int p = 0; p < pools; ++p) b[0x20 + 4 * size_t(p)] = u8('a' + p);
     return b;
-}
-
-std::vector<std::string> concept_discs() {
-    std::vector<std::string> out;
-    const char* list = std::getenv("GT3R_DISC_CONCEPT");
-    if (!list) return out;
-    std::istringstream in(list);
-    for (std::string path; std::getline(in, path, ';');)
-        if (!path.empty()) out.push_back(path);
-    return out;
 }
 
 } // namespace
@@ -250,7 +240,7 @@ TEST(sound_effect_banks) {
 // models decode, the string table's Korean and Chinese pools are what their fonts draw, and
 // every named effect resolves to audible data.
 TEST(concept_assets_disc) {
-    const std::vector<std::string> discs = concept_discs();
+    const std::vector<std::string> discs = test::concept_discs();
     if (discs.empty()) SKIP("needs GT3R_DISC_CONCEPT");
     for (const std::string& path : discs) {
         std::printf("  %s\n", path.c_str());

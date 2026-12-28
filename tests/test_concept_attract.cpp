@@ -3,6 +3,8 @@
 // GT3R_DISC_CONCEPT (disc images separated by ';'; skipped without it).
 
 #include "test_framework.h"
+#include "menu_steps.h"
+#include "test_env.h"
 
 #include "concept_discs.h"
 #include "disc/disc.h"
@@ -21,13 +23,7 @@ using namespace gt3r::menu::flow;
 
 namespace {
 
-void set_env(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value);
-#else
-    setenv(name, value, 1);
-#endif
-}
+using test::set_env;
 
 RegionData release(const char* gcf) {
     RegionData rd{Region::Japan};
@@ -36,13 +32,7 @@ RegionData release(const char* gcf) {
     return rd;
 }
 
-void settle(GameFlow& f) {
-    for (int i = 0; i < 300; ++i) {
-        if (!f.switching() && f.controller() && !f.controller()->busy()) break;
-        f.tick(0);
-    }
-    f.tick(0);
-}
+using test::settle;
 
 // The title left alone until something is asked of the game (at most `frames` steps).
 std::optional<GameRequest> idle(GameFlow& f, int frames) {
