@@ -34,6 +34,9 @@ struct Address {
     bool operator!=(const Address& o) const { return !(*this == o); }
 };
 
+// The first 12 bytes of an IPv4 address in IPv6 form (::ffff:a.b.c.d, as Address::ip16 gives it).
+inline constexpr u8 kV4Mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+
 // "host", "host:port", "[v6]:port", "1.2.3.4". Blocking DNS lookup.
 bool resolve(const std::string& text, u16 default_port, Address& out, std::string* error = nullptr);
 // The same for an address written as numbers only: never a DNS lookup (addresses other players' games sent).

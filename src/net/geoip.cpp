@@ -18,8 +18,6 @@ namespace gt3r::net {
 
 namespace {
 
-constexpr u8 kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
-
 u64 be(const u8* p, int n) {
     u64 v = 0;
     for (int i = 0; i < n; ++i) v = v << 8 | p[i];
@@ -90,7 +88,7 @@ bool GeoIp::add(std::string_view line, std::vector<V4>& v4, std::vector<V6>& v6)
     u8 a[16], b[16];
     int fa = parse_ip(field(line.substr(0, c1)), a), fb = parse_ip(field(line.substr(c1 + 1, c2 - c1 - 1)), b);
     if (!fa || fa != fb || cc.size() != 2 || cc[0] < 'A' || cc[0] > 'Z' || cc[1] < 'A' || cc[1] > 'Z') return false;
-    if (fa == 6 && !std::memcmp(a, kMapped, 12) && !std::memcmp(b, kMapped, 12)) { // ::ffff:a.b.c.d
+    if (fa == 6 && !std::memcmp(a, kV4Mapped, 12) && !std::memcmp(b, kV4Mapped, 12)) { // ::ffff:a.b.c.d
         std::memmove(a, a + 12, 4);
         std::memmove(b, b + 12, 4);
         fa = 4;
@@ -153,7 +151,7 @@ std::string GeoIp::country(const Address& a) const {
     if (!a.valid()) return "";
     u8 ip[16];
     a.ip16(ip);
-    if (!std::memcmp(ip, kMapped, 12)) {
+    if (!std::memcmp(ip, kV4Mapped, 12)) {
         const V4* r = find(v4_, u32(be(ip + 12, 4)));
         return r ? std::string(r->cc, 2) : "";
     }

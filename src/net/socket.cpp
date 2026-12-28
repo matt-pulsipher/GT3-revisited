@@ -61,8 +61,7 @@ std::string Address::to_string() const {
     if (family() == AF_INET6) {
         auto* s = reinterpret_cast<const sockaddr_in6*>(storage);
         const u8* b = reinterpret_cast<const u8*>(&s->sin6_addr);
-        static const u8 kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
-        if (std::memcmp(b, kMapped, 12) == 0) { // IPv4 peer on a dual-stack socket
+        if (std::memcmp(b, kV4Mapped, 12) == 0) { // IPv4 peer on a dual-stack socket
             inet_ntop(AF_INET, b + 12, buf, sizeof buf);
             return std::string(buf) + ":" + std::to_string(port());
         }
