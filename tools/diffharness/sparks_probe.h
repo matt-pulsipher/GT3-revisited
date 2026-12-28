@@ -25,6 +25,7 @@ template <class... A> std::string fmt(const char* f, A... a) {
     std::snprintf(s, sizeof s, f, a...);
     return s;
 }
+
 // The car record of the model holder the emission is given (its +0x6AC; the later builds' holder is 0x1C bytes longer).
 u32 model_car();
 

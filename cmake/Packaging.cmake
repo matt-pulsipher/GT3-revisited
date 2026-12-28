@@ -77,8 +77,8 @@ if(TARGET gt3tool)
   set(_tools gt3tool)
 endif()
 
-# The README, the license and notices, the fonts' licenses and the shader mods' compilers' (cmake/Dependencies.cmake,
-# GT3R_SHADER_MODS: their own license files, from the fetched sources), in `dest`.
+# The README, the license, the notices and the fonts' licenses in `dest`, and with the shader mods (cmake/Dependencies.cmake,
+# GT3R_SHADER_MODS) their compilers' own license files, from the fetched sources.
 function(gt3r_install_notices dest)
   install(FILES ${CMAKE_SOURCE_DIR}/README.md ${CMAKE_SOURCE_DIR}/LICENSE
           ${CMAKE_SOURCE_DIR}/THIRD-PARTY-NOTICES.md DESTINATION ${dest})

@@ -2739,7 +2739,7 @@ struct Follower {
     }
 };
 
-// The follower on the AI's race line (race_tick_exact's #follow), else (fewer than 4 points) on the road's centre line of
+// The follower on the AI's race line (race_tick_exact's #follow), else (fewer than 4 points) on the road's center line of
 // `course`.
 void follow_line(Follower& f, const Bytes& course) {
     for (const ex::AiPoint& q : ti::built().ai.lines[0]) f.line.push_back({double(q.x.host()), double(q.y.host())});
