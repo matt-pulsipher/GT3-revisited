@@ -1138,3 +1138,112 @@ TEST(mod_event_disc_duplicate_localized) {
                     }
     CHECK(us && description && !plain);
 }
+
+TEST(mod_event_optional_offline_rules) {
+    std::string why;
+    constexpr auto base = "[event]\ntitle=Endurance\n[race1]\ncourse=trialmt\nlaps=6\ngrid=listed\ntire_wear=on\n";
+    const auto vanilla = data::parse_mod_event(base, "plain", &why);
+    CHECK(vanilla && !vanilla->races.front().rules);
+    const auto event = data::parse_mod_event(std::string(base) + R"(
+[race1.rules]
+mandatory_stops = 1
+missed_stop_s = 45
+off_track_s = 3
+contact_s = 2
+refuel_dl_s = 35
+speed_pct = 96
+
+[race1.car2]
+driver = First
+class = GT
+relief = Second
+change_at = 1
+ballast_kg = 40
+penalty_s = 5
+brake_pct = 105
+relief_speed_pct = 102
+
+[race1.corner2]
+car = 2
+from_m = 920
+to_m = 20
+speed_pct = 89
+kerb_pct = 60
+
+[race1.corner1]
+from_m = 900
+to_m = 1000
+speed_pct = 95
+edge_cm = 50
+care_pct = 130
+
+[race2]
+course = trialmt
+laps = 2
+)", "stints", &why);
+    CHECK(event && why.empty());
+    if (!event) return;
+    const auto roundtrip = data::parse_mod_event(data::format_mod_event(*event), "copy", &why);
+    CHECK(roundtrip && roundtrip->races.size() == 2 && !roundtrip->races[1].rules);
+    if (!roundtrip || roundtrip->races.empty()) return;
+    const auto& b = roundtrip->races.front().rules;
+    CHECK(b);
+    if (!b) return;
+    CHECK(b->cars[1].ballast_kg == 40 && b->refuel_dl_s == 35 && b->cars[1].category == "GT");
+    CHECK(b->profile(1, 19, 0).speed == 89 && b->profile(1, 20, 0).speed == 96);
+    CHECK(b->profile(1, 20, 1).speed == 102 && b->profile(1, 925, 1).speed == 89);
+    CHECK(b->profile(0, 940, 0).speed == 95 && b->profile(0, 940, 0).braking == 100);
+    CHECK(b->profile(1, 940, 0).edge == 50 && b->profile(1, 940, 0).kerbs == 60);
+    CHECK(b->profile(1, 940, 0).care == 130 && b->profile(1, 940, 0).braking == 105);
+    CHECK(!b->due(1, 0, 2, 6) && b->due(1, 0, 3, 6) && !b->due(1, 1, 4, 6));
+    rules::Steward s;
+    CHECK(b->driver(1, s.stops) == "First");
+    s.observe(*b, 1, 2000, true, true, false, false);
+    s.observe(*b, 1, 2016, true, true, false, false);
+    s.observe(*b, 1, 2032, false, false, false, false);
+    s.observe(*b, 1, 2050, false, true, false, false);
+    CHECK(s.seconds(*b, 1) == 10);
+    s.observe(*b, 1, 5000, false, false, true, false);
+    s.observe(*b, 1, 5100, false, false, true, false);
+    CHECK(s.stops == 1 && b->driver(1, s.stops) == "Second");
+    s.observe(*b, 1, 6000, false, false, false, true);
+    CHECK(s.seconds(*b, 1) == 10);
+    rules::Steward missed;
+    missed.observe(*b, 1, 6000, false, false, false, true);
+    missed.observe(*b, 1, 6016, false, false, false, true);
+    CHECK(missed.seconds(*b, 1) == 50);
+}
+
+TEST(mod_event_reject_invalid_offline_rules) {
+    for (const auto* invalid : {
+             "rules]\nmandatory_stops=3", "rules]\ncontact_s=-1", "rules]\nrefuel_dl_s=0",
+             "rules]\ncare_pct=201", "rules]\nedge_cm=5m", "rules]\nbrake_pct=0",
+             "car2]\nspeed_pct=nan", "car3]\nballast_kg=201", "car2]\nrelief_speed_pct=100",
+             "car2]\nchange_at=1\ndriver=One", "car2]\nunknown=10", "car0]\npenalty_s=3",
+             "car33]\nballast_kg=50", "car1]\nballast_kg=1\nballast_kg=1",
+             "corner2]\nfrom_m=0\nto_m=0\ncare_pct=105", "corner1]\nfrom_m=2\nto_m=4",
+             "corner2]\ncar=33\nfrom_m=10\nto_m=20\nedge_cm=55"}) {
+        std::string error;
+        const auto event = data::parse_mod_event(std::string("[event]\ntitle=Test\n[race1]\ncourse=trialmt\nlaps=3\n[race1.") +
+                                                 invalid, "invalid", &error);
+        CHECK(!event && !error.empty());
+    }
+}
+
+TEST(mod_event_driver_line_clearance) {
+    using rules::Surface;
+    rules::Driving d;
+    int probes = 0;
+    auto road = [&](float x) { ++probes; return x < -.8f ? Surface::Outside : Surface::Road; };
+    CHECK(rules::line_offset(d, 1, road) == 0 && probes == 0);
+    d.edge = 50;
+    CHECK(rules::line_offset(d, 1, road) >= .7f);
+    auto kerb = [](float x) { return x > .8f ? Surface::Kerb : Surface::Road; };
+    CHECK(rules::line_offset(d, 1, kerb) == 0);
+    d.kerbs = 0;
+    const float full = rules::line_offset(d, 1, kerb);
+    CHECK(full <= -.7f);
+    d.kerbs = 50;
+    CHECK(rules::line_offset(d, 1, kerb) == full / 2);
+    CHECK(rules::line_offset(d, 1, [](float) { return Surface::Outside; }) == 0);
+}

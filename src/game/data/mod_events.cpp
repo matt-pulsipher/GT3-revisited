@@ -348,13 +348,30 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
             if (n && *n >= 1) r.place = int(std::min<long>(*n, ModEventDef::kMaxOpponents + 1));
             else if (warnings) warnings->push_back("[" + sec + "] place: last or a place from 1 (pole), not '" + place + "'");
         }
-        if (const int minutes = number(sec, "time_limit", 1, kModEventMaxTimeLimit, 1)) {
+        const int minutes = number(sec, "time_limit", 1, kModEventMaxTimeLimit, 1);
+        if (minutes) {
             if (r.section) {
                 if (warnings) warnings->push_back("[" + sec + "] time_limit: a point-to-point race runs once; left out");
             } else {
                 d.limits.time_limits.resize(size_t(k) - 1, 0);
                 d.limits.time_limits.push_back(minutes);
             }
+        }
+        std::string why;
+        r.rules = rules::read(ini, sec + ".", why);
+        if (r.rules) {
+            for (int i = 0; i < rules::Book::kCars; ++i) {
+                const int stops = r.rules->required(i);
+                if (stops == 0) continue;
+                if (r.section || r.laps <= stops || minutes)
+                    why = "[" + sec + "] Mandatory stops need a lap race longer than the number of stops.";
+                if (r.wear == 0) why = "[" + sec + "] Mandatory stops need tire wear enabled.";
+                if (r.wear < 0) r.wear = 1;
+            }
+        }
+        if (!why.empty()) {
+            if (error) *error = why;
+            return std::nullopt;
         }
         d.races.push_back(std::move(r));
     }
@@ -452,6 +469,7 @@ std::string format_mod_event(const ModEventDef& d) {
         if (r.catch_up >= 0) ini.set(sec, "catch_up", kCatchUps[std::clamp(r.catch_up, -1, 1) + 1]);
         if (r.grid > 0) ini.set(sec, "grid", kGrids[std::clamp(r.grid, 0, 1)]);
         if (r.place > 0) ini.set(sec, "place", std::to_string(r.place));
+        if (r.rules) r.rules->write(ini, sec + ".");
         if (r.cars >= 0) ini.set(sec, "cars", std::to_string(r.cars));
         if (!r.opponents.empty() && !d.championship) ini.set(sec, "opponents", format_lineup(r.opponents));
     }

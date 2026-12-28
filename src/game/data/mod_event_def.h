@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/bytes.h"
+#include "game/data/event_rules.h"
 
 namespace gt3r::data {
 
@@ -66,6 +67,7 @@ struct ModEventRace {
     int grid = 0;
     // The player's place on the grid: 1 pole; 0 behind the opponents (GT3's).
     int place = 0;
+    rules::Options rules; // optional race-only behavior, captured when the event is loaded
 };
 
 // The entry limits and time limits a file sets, as the files write them, for every game that reads this format
