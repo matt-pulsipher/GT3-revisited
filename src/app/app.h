@@ -475,6 +475,7 @@ private:
 
     bool screenshot_requested_ = false;
     std::string auto_shot_path_; // --shot: capture after a few frames, then exit
+    std::vector<int> shot_frames_;      // GT3R_SHOT_FRAMES
     // Windowless (platform/windowless.h): the window hidden and never presented, the player's
     // input dropped (on_event_filter), frames paced by --pace.
     bool windowless_ = false;
