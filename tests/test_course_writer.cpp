@@ -25,6 +25,17 @@ Bytes rewrite_gtm1(ByteSpan block) {
     return gtm1::write_gtm1(s);
 }
 
+// Moving nodes as drawn `seconds` after their start, as a model: the meshes with a triangle (as model_diff compares them).
+scene::Model drawn(gtm1::AnimatedNodes& n, float seconds) {
+    n.update(seconds);
+    scene::Model m;
+    for (scene::Mesh& x : n.meshes()) {
+        std::erase_if(x.primitives, [](const scene::Primitive& p) { return p.index_count < 3; });
+        if (!x.primitives.empty() && !x.vertices.empty()) m.meshes.push_back(std::move(x));
+    }
+    return m;
+}
+
 // What differs between the scenes courses `a` and `b` build (empty: nothing).
 std::string course_diff(ByteSpan a, ByteSpan b) {
     course::CourseModelOptions all;
@@ -36,7 +47,12 @@ std::string course_diff(ByteSpan a, ByteSpan b) {
         const scene::Model ma = course::build_course_model(a, o, "c", &ca, &na);
         const scene::Model mb = course::build_course_model(b, o, "c", &cb, &nb);
         if (std::string d = test::model_diff(ma, mb); !d.empty()) return d;
-        if (ca.size() != cb.size() || na.size() != nb.size()) return "animated sets or nodes";
+        if (ca.size() != cb.size()) return "animated sets";
+        if (na.size() != nb.size()) return "moving node sets";
+        for (size_t i = 0; i < na.size(); ++i) {
+            if (na[i].nodes() != nb[i].nodes()) return "moving nodes";
+            if (std::string d = test::model_diff(drawn(na[i], 0.5f), drawn(nb[i], 0.5f)); !d.empty()) return "moving " + d;
+        }
         for (size_t i = 0; i < ca.size(); ++i) {
             if (ca[i].first != cb[i].first || ca[i].textures.records() != cb[i].textures.records()) return "animated records";
             for (u32 r : ca[i].textures.records())

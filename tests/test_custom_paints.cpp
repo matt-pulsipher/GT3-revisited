@@ -462,10 +462,16 @@ TEST(livery_package_disc) {
     if (!pkg) return;
     CHECK(game::validate_livery_package(*pkg, vfs, "ni0137", &err));
     CHECK(!game::validate_livery_package(*pkg, vfs, "am0006", &err)); // not the car the lobby named
+    // The block as painted; every other pixel clear (no disc pixels).
     const PngImage img = decode_png(pkg->files[1].data);
-    size_t painted = 0, clear = 0;
-    for (u32 c : img.rgba) (c >> 24) ? ++painted : ++clear;
-    CHECK(painted == size_t(p.width / 2) * (p.height / 2) && clear == img.rgba.size() - painted); // no disc pixels
+    CHECK(img.width == p.width && img.height == p.height && img.rgba.size() == size_t(p.width) * p.height);
+    size_t wrong = 0;
+    for (u32 y = 0; y < p.height && img.rgba.size() == size_t(p.width) * p.height; ++y)
+        for (u32 x = 0; x < p.width; ++x) {
+            const u32 c = img.rgba[size_t(y) * p.width + x];
+            wrong += x < p.width / 2 && y < p.height / 2 ? (c >> 24) == 0 || (c & 0xFFFFFF) != rgb(255, 0, 255) : c != 0;
+        }
+    CHECK(wrong == 0);
     // A picture for a texture this car does not have, or a file of another kind: refused.
     game::LiveryPackage bad = *pkg;
     bad.files[1].name = "p-0123456789abcdef.png";

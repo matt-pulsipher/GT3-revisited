@@ -583,16 +583,15 @@ TEST(online_lobby_guest_focus) {
 TEST(online_lobby_joins_from_discord) {
     // A Join from Discord: the session through the friend's relay server, the player's own server kept.
     net::online().close();
-    TestSide side;
+    TestSide side("mine.example.org");
     MenuInput m;
-    side.cfg.set("online", "server", "mine.example.org");
     side.discord_join = "ABCD2345|127.0.0.1:7650";
     lobby_frame(side, m);
     net::Session& ns = net::online();
     if (!ns.active()) SKIP("no UDP sockets here");
     CHECK(ns.session_code() == "ABCD2345" && ns.server_text() == "127.0.0.1:7650");
     CHECK(side.page() == OnlineLobby::kPageLobby);
-    CHECK(side.cfg.get("online", "server").value_or("") != "127.0.0.1:7650");
+    CHECK(side.cfg.get("online", "server").value_or("") == "mine.example.org");
 
     // Another session's Join while in one: asked first; Circle stays.
     side.discord_join = "EFGH2345|127.0.0.1:7650";
@@ -624,10 +623,11 @@ TEST(online_lobby_joins_from_discord) {
     // A Join from Discord taken in the menus: the next lobby's start page joins through the friend's relay server.
     {
         TestSide fresh;
+        const std::string before = fresh.cfg.get("online", "server").value_or(""); // (none: the default, "")
         request_launch_session({LaunchSession::Kind::Join, "abcd-2345", "127.0.0.1:7651"});
         lobby_frame(fresh, m);
         CHECK(fresh.page() == OnlineLobby::kPageLobby && ns.session_code() == "ABCD2345" && ns.server_text() == "127.0.0.1:7651");
-        CHECK(fresh.cfg.get("online", "server").value_or("") != "127.0.0.1:7651");
+        CHECK(fresh.cfg.get("online", "server").value_or("") == before);
         net::online().close();
     }
 }

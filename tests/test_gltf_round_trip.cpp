@@ -815,15 +815,15 @@ TEST(gltf_moving_parts_playback) {
         const float phase = [&] { float f; std::memcpy(&f, &mp.state().outputs[2], 4); return f; }();
         const int k = std::min(int(phase * 3), 2);
         const float weight = phase * 3 - float(k);
-        int wshown = -1;
+        int wshown = -1, wcount = 0;
         float wweight = -1;
         for (int c = 0; c < 3; ++c) {
             const int n = node_named("node4 draw 2 chunk " + std::to_string(c));
             const json::Value& sc = doc["nodes"][size_t(n)]["scale"];
             if (sample(n, "scale", now, {float(sc[0].number(1)), 1, 1})[0] != 0)
-                wshown = c, wweight = sample(n, "weights", now, {float(doc["nodes"][size_t(n)]["weights"][0].number(0))})[0];
+                wshown = c, ++wcount, wweight = sample(n, "weights", now, {float(doc["nodes"][size_t(n)]["weights"][0].number(0))})[0];
         }
-        CHECK(wshown == k);
+        CHECK(wcount == 1 && wshown == k);
         CHECK(std::fabs(wweight - weight) < 1e-3f);
     }
 }

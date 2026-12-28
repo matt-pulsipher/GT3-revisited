@@ -79,7 +79,9 @@ std::vector<Run> runs_of(const scene::Mesh& m) {
 std::string scene_diff(const scene::Model& a, const scene::Model& b) {
     if (a.textures.size() != b.textures.size()) return "texture count";
     for (size_t i = 0; i < a.textures.size(); ++i)
-        if (a.textures[i].name != b.textures[i].name || !(a.textures[i].rgba == b.textures[i].rgba)) return "texture " + a.textures[i].name;
+        if (a.textures[i].name != b.textures[i].name || a.textures[i].width != b.textures[i].width ||
+            a.textures[i].height != b.textures[i].height || !(a.textures[i].rgba == b.textures[i].rgba))
+            return "texture " + a.textures[i].name;
     std::map<int, const scene::Mesh*> mb;
     for (const scene::Mesh& m : b.meshes)
         if (!runs_of(m).empty()) mb[m.node] = &m;
@@ -207,8 +209,13 @@ TEST(course_textures_resample_quantize) {
     const std::vector<u32> sixteen = course::quantize(ramp, 16);
     CHECK(sixteen.size() == 16);
     for (u32 c : ramp) {
+        // The nearest color by its largest channel difference (alpha too).
         u32 best = 255;
-        for (u32 p : sixteen) best = std::min<u32>(best, u32(std::abs(int(c & 0xFF) - int(p & 0xFF))));
+        for (u32 p : sixteen) {
+            u32 worst = 0;
+            for (int k = 0; k < 32; k += 8) worst = std::max<u32>(worst, u32(std::abs(int(c >> k & 0xFF) - int(p >> k & 0xFF))));
+            best = std::min(best, worst);
+        }
         CHECK(best <= 12);
     }
 }
@@ -350,6 +357,6 @@ TEST(course_limits_disc) {
     auto has = [&](const char* text) {
         return std::any_of(r.warnings.begin(), r.warnings.end(), [&](const std::string& w) { return w.find(text) != std::string::npos; });
     };
-    CHECK(has("texture set") && has("the course's texture sets") && has("the course file is"));
+    CHECK(has(" texture set ") && has("the course's texture sets") && has("the course file is")); // (one set, the course, the file)
     CHECK(r.pictures.empty());
 }

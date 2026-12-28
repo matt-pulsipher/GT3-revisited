@@ -337,17 +337,20 @@ TEST(point_to_point_section) {
                                                        cars[i].pos.y.host() - cars[j].pos.y.host()));
         }
         CHECK(closest > 2.5f);
-        // The screen's lap crossings: one per car, its finish, with its run's time (the start line on the way none).
-        int line_crossings = 0;
+        // The screen's lap crossings: one per CPU car (opponent 0 up; the player's car, -1, stands), its finish, with its run's
+        // time (the start line on the way none).
+        std::vector<int> line_crossings(cars.size() - 1);
         for (int k = 0; k < 60 * 240; ++k) {
             run(f, 1);
             for (const race::RaceField::CarCrossing& x : f.field->last_crossings())
                 if (x.crossing.line) {
-                    ++line_crossings;
+                    const bool opponent = x.car >= 0 && size_t(x.car) < line_crossings.size();
+                    CHECK(opponent);
+                    if (opponent) ++line_crossings[size_t(x.car)];
                     CHECK(x.crossing.lap == 0 && x.crossing.split_ms > 0);
                 }
         }
-        CHECK(line_crossings == int(cars.size()) - 1);
+        CHECK((line_crossings == std::vector<int>(cars.size() - 1, 1)));
         int finished = 0;
         for (size_t i = 1; i < cars.size(); ++i)
             if (cars[i].finished != 0) {
