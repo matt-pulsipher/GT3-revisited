@@ -54,8 +54,6 @@ Matrix rotation(float ax, float ay, float az, float radians) {
             0, 0, 0, 1};
 }
 
-// Operand bytes after each opcode for the fixed-size ops. -1 = variable or
-// control flow handled explicitly, -2 = unknown.
 // A GS vertex colour in our 0..255 terms, 0x80 = 1.0: alpha is a blend weight, RGB a factor (a
 // texture's MODULATE, or the VU's lighting / reflection maths). `rgb_as_is`: the RGB bytes as
 // they are: a pre-lit packet's colour that the VU passes straight to an untextured primitive,
@@ -2245,7 +2243,6 @@ scene::Model build_model(const Gtm1& g, const Options& opt, const std::string& n
     if (opt.brake_variant) {
         if (!lit) lit.emplace().model.name = name; // (no node 0)
         std::swap(built, *lit);
-        branched = true;
         colour_cuts();
         *opt.brake_variant = std::move(model);
         std::swap(built, *lit);

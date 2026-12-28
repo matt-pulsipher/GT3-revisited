@@ -10,8 +10,7 @@
 // everyone comes back here.
 //
 // Every page takes the pad, the keyboard and pointers (mouse, touch, the VR controller's
-// pointer): rows follow a hovering pointer and act on a click (a finger's first tap
-// focuses), the "<" ">" around a value are buttons, the footer's actions are buttons, and
+// pointer): a row acts on the first click or tap, the "<" ">" around a value are buttons, and
 // a click on the session code copies it. In a VR headset the code, name, address and relay
 // server are typed on the game's own keyboard (app/text_keyboard.h).
 //

@@ -131,7 +131,6 @@ DIFF_TEST_ALL(prep_leaves_exact, "0x1D8FB8 / 0x1D8E50 lookups, 0x1DAD28 conditio
     for (int i = 0; i < ctx.iterations * 2; ++i) {
         ee.free_all();
         const u32 car = ee.alloc(car_stride(), 64), cp = ee.alloc(0x40);
-        ee.write_bytes(car, std::vector<u8>(car_stride(), 0));
         const u32 Fb = car + ce::kF, P = car + ce::kParams;
         ex::WearParams w = {F(-20000.0f), F(0.06f), F(40000.0f), F(), F(150000.0f), F(0.05f), F(210000.0f), F(0.30f), F(), F()};
         if (i % 4) {

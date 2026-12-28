@@ -69,16 +69,15 @@ ModWheelDef parse_mod_wheel(std::string_view text, const std::string& file, cons
     d.file = file;
     d.mod_id = mod_id;
     const IniDocument parsed = IniDocument::parse(text);
-    const IniDocument* ini = &parsed;
-    d.label = to_lower(value_of(*ini, "wheel", "label"));
+    d.label = to_lower(value_of(parsed, "wheel", "label"));
     if (d.label.empty()) d.label = to_lower(stem_of(file));
-    d.brand = value_of(*ini, "wheel", "brand");
+    d.brand = value_of(parsed, "wheel", "brand");
     auto path = [&](const char* section, const char* key) {
-        const std::string v = value_of(*ini, section, key);
+        const std::string v = value_of(parsed, section, key);
         return v.empty() ? v : root + "/" + v;
     };
     auto rim = [&](const char* key) { // (a disc rim as written, lower case)
-        const std::string v = value_of(*ini, "wheel", key);
+        const std::string v = value_of(parsed, "wheel", key);
         return to_lower(v).rfind("disc:", 0) == 0 ? "disc:" + to_lower(trim(v.substr(5))) : path("wheel", key);
     };
     d.model = rim("model");
@@ -86,7 +85,7 @@ ModWheelDef parse_mod_wheel(std::string_view text, const std::string& file, cons
     d.race = rim("race");
     std::string shape_error;
     auto number = [&](const char* key, float& out) {
-        const std::string v = value_of(*ini, "shape", key);
+        const std::string v = value_of(parsed, "shape", key);
         if (v.empty()) return;
         char* end = nullptr;
         const float f = std::strtof(v.c_str(), &end);
@@ -100,9 +99,9 @@ ModWheelDef parse_mod_wheel(std::string_view text, const std::string& file, cons
     d.picture = path("wheel", "picture");
     d.race_blur = path("wheel", "race_blur");
     d.brand_logo = path("brand", "logo");
-    const std::string texture = to_lower(value_of(*ini, "wheel", "race_texture"));
+    const std::string texture = to_lower(value_of(parsed, "wheel", "race_texture"));
     d.race_texture = texture == "yes" || texture == "true" || texture == "on" || texture == "1";
-    const std::string sale = to_lower(value_of(*ini, "wheel", "for_sale"));
+    const std::string sale = to_lower(value_of(parsed, "wheel", "for_sale"));
     d.for_sale = !(sale == "no" || sale == "false" || sale == "off" || sale == "0");
     if (!shape_error.empty())
         d.error = shape_error;

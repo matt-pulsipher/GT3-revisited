@@ -342,9 +342,7 @@ vec3 gt3_grade(vec3 c) {
 // clamp to its edge), at the weight tint.a. flat_color.z = 1 (View3D::spin_resolve): u_sphere is a
 // mask, black where the taps count; each tap weighs by its coverage (1 - the mask), and the result
 // by the pixel's own (none: left as it is). flat_color.w > 0 (the glow): each tap less it, held to 0;
-// the mean times tint.rgb. picture.x > 0 (the off-screen particles' composite, View3D::encode_osp_composite): u_sphere is
-// a guide (the particles' transmittance) read first at the four diagonal taps; where those differ by less than picture.x
-// (no edge), the plain bilinear sample at the middle instead, and the taps are not read.
+// the mean times tint.rgb.
 vec4 dof_sample() {
     vec2 uv = v_uv * u.view_row0.xy + u.view_row0.zw;
     vec2 n = max(u.grade.xy, vec2(1.0));

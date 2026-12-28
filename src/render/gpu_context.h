@@ -149,7 +149,7 @@ struct PipelineKey {
     // With plain: the hot path without uv_region, fade, sheen, tint, forced alpha, 5-bit quantization or HDR:
     // model.frag's FAST variant (1 sampler, 48-byte FastFragmentUniforms).
     bool fast_plain = false;
-    // With plain + fast_plain: same lean fast path with region_uv (FAST + FAST_UVR, 64-byte UBO).
+    // With plain + fast_plain: same lean fast path with region_uv (FAST + FAST_UVR).
     bool fast_uvr = false;
     // Constant alpha 0 write (WetRoad's frame-alpha clear quad): alpha_zero_frag (0 samplers, 0 UBOs).
     bool alpha_zero = false;

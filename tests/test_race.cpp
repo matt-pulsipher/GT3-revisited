@@ -1183,9 +1183,6 @@ TEST(race_replay_demo_openings_disc) {
     }
 }
 
-// A race replay's first shot at Grand Valley (issue 306): the grid, 50 m before the line, is in
-// the start record 0 (from 397 m back), a telephoto of the grid from 125 m (its zoom fixed at
-// 22.904 by min = max), not a wide view.
 // Issue 306: a replay's opening shot on courses whose first record fixes the zoom (min = max):
 // Grand Valley's telephoto of the grid (zoom(0) = 0 there), Deep Forest's in both directions
 // (zoom(0) = 1 at ~105 m, which had zoomed far past the record's limit).

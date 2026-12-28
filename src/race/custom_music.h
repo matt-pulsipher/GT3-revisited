@@ -229,7 +229,7 @@ private:
     void ensure_measuring(); // the thread running while there is work
     void stop_measuring();
     void measure_loop();
-    bool take_measured(); // the measuring thread's results; true when any landed
+    void take_measured(); // the measuring thread's results
 
     std::string folder_, playlist_file_, song_list_file_;
     std::vector<CustomSong> songs_;
@@ -255,7 +255,6 @@ private:
     bool disc_dirty_ = false;    // some of the disc's songs too, its level not known yet
     bool persistent_writes_ = true;
 
-    // Loudness: the disc's songs, then the folder's songs not measured yet, on a thread.
     std::string disc_key_;
     std::vector<StreamOpener> disc_songs_;
     DiscMeasured disc_measured_; // per disc song, as they land

@@ -33,14 +33,13 @@ void ai_begin(Car& c) {
     const F w = d.blend;
     d.steer = c.steer_cmd;
     d.throttle = kZero;
-    const F zero = d.throttle;
     d.brake = kZero;
     d.reverse = 0, d.xa9 = 0;
     d.shift_lock = 0;
-    if (zero < w) {
+    if (kZero < w) {
         const F left = w - c.dt;
         d.blend = left;
-        if (left < zero) d.blend = zero;
+        if (left < kZero) d.blend = kZero;
     }
 }
 

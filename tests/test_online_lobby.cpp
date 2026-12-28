@@ -1421,15 +1421,17 @@ TEST(opponent_grid_skill_names) {
     grid.action(OpponentGrid::kCountRow, 1, false);
     grid.action(OpponentGrid::kCountRow, 1, false);
     CHECK(grid.shown() == 2 && grid.car(0).car == 0 && grid.car(1).car == 1 && grid.car(0).skill == 1);
-    for (int k = 0; k < 4; ++k) grid.action(OpponentGrid::kSkillRow, 1, false);
-    CHECK(grid.car(0).skill >= 0 && grid.car(0).skill < 3 && grid.car(0).skill == grid.car(1).skill);
+    for (int want : {2, 0, 1, 2}) { // (round the three names)
+        grid.action(OpponentGrid::kSkillRow, 1, false);
+        CHECK(grid.car(0).skill == want && grid.car(1).skill == want);
+    }
     IniDocument cfg;
     grid.write(cfg, "cpu");
     OpponentGrid again;
     again.attach(cars, side, [&](const std::string& l) { return l == "a" ? 0 : l == "b" ? 1 : -1; });
     again.set_skill_names({"Beginner", "Professional", "Extreme"}, 1);
     again.read(cfg, "cpu");
-    CHECK(again.count() == 2 && again.car(1).label == "b" && again.car(1).skill == grid.car(1).skill);
+    CHECK(again.count() == 2 && again.car(1).label == "b" && again.car(1).skill == 2);
 }
 
 // The choices' two boxes: the kinds a car has (Default first), a kind's sets, a stage not among them read as Default, none on

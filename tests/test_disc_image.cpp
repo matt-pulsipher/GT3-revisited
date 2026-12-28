@@ -147,14 +147,17 @@ TEST(volume_keeps_the_first_copy_in_file_order) {
 }
 
 // A dual-layer image (a file system per layer, the second's descriptor right after the first's volume): both layers are
-// found, CORE.GT3 and the game volumes come from the second, and two *.VOL files read as one volume set (the one with the
-// larger index first; a path both have stays its).
+// found, CORE.GT3 and the game volumes come from the second, and three *.VOL files read as one volume set (the ones with
+// larger indexes first, listed first between equal ones; a path more than one has stays the first's).
 TEST(disc_image_two_layers) {
     std::vector<u8> img(size_t(24 + 40) * kSector, 0);
     file_system(img, 0, 40, {{"SYSTEM.CNF", 19, ascii_bytes("BOOT2 = cdrom0:\\TEST_000.00;1\nVER = 1.00\n")}});
     const Bytes main = vol({{"a.bin", Bytes{1, 2, 3}}, {"same.bin", Bytes{7}}}), media = vol({{"b.bin", Bytes{4, 5}}, {"same.bin", Bytes{9}}});
+    const Bytes small = vol({{"c", Bytes{6}}, {"same.bin", Bytes{8}}}); // a smaller index, listed first
+    const u32 main_at = 20 + u32(small.size() / kSector), media_at = main_at + u32(main.size() / kSector);
     file_system(img, 24, 40,
-                {{"CORE.GT3", 19, Bytes{1, 1, 0, 0, 0, 0}}, {"GTC1.VOL", 20, main}, {"GTC0.VOL", 20 + u32(main.size() / kSector), media}});
+                {{"CORE.GT3", 19, Bytes{1, 1, 0, 0, 0, 0}}, {"GTC2.VOL", 20, small}, {"GTC1.VOL", main_at, main},
+                 {"GTC0.VOL", media_at, media}});
     const std::string path = test::temp_path("two_layers.iso").string();
     CHECK(write_host_file(path, ByteSpan(img.data(), img.size())));
     {
@@ -171,9 +174,10 @@ TEST(disc_image_two_layers) {
         CHECK(disc != nullptr);
         if (disc) {
             Volume& v = disc->volume();
-            CHECK(v.entries().size() == 3 && v.find("a.bin") && v.find("b.bin") && v.find("same.bin"));
-            if (v.find("a.bin") && v.find("b.bin") && v.find("same.bin")) {
+            CHECK(v.entries().size() == 4 && v.find("a.bin") && v.find("b.bin") && v.find("c") && v.find("same.bin"));
+            if (v.find("a.bin") && v.find("b.bin") && v.find("c") && v.find("same.bin")) {
                 CHECK(v.read(*v.find("a.bin")) == (Bytes{1, 2, 3}) && v.read(*v.find("b.bin")) == (Bytes{4, 5}));
+                CHECK(v.read(*v.find("c")) == Bytes{6});
                 CHECK(v.read(*v.find("same.bin")) == Bytes{7}); // the main volume's
             }
             CHECK(disc->info().serial == "TEST_000.00" && disc->info().problem.empty());

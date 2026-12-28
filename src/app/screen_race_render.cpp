@@ -630,7 +630,6 @@ HudData RaceScreen::hud_data(int player) {
             d.clutch_engaged = t->clutch_locked;
         }
     }
-    d.rev_limiter = s.rev_limiter;
     d.throttle = in.throttle;
     d.brake = in.brake;
     d.steer = in.steer;
@@ -760,8 +759,6 @@ HudData RaceScreen::hud_data(int player) {
         else d.lap_time = std::max(0.0, race_time_ - license_clock_start_);
     }
     d.car_name = car_.name;
-    d.course_name = course_name_;
-    d.camera = cam.view_name();
     d.split = two_player_;
     if (app_) {
         const TouchRect sa = app_->touch().safe_area(); // touch controls: keep the HUD clear of them

@@ -1,8 +1,7 @@
 #pragma once
 
-// GPU-side scene of a time trial: the course (scenery, the licence course line,
-// distant backdrop, camera-centred sky domes) and the player's car (body LODs plus
-// four separately transformed wheels).
+// GPU-side scene of a race or a replay: the course (scenery, the licence course line, distant backdrop,
+// camera-centred sky domes) and each car (body LODs plus four separately transformed wheels).
 
 #include "formats/course/visibility.h"
 #include "formats/model/brake_model.h"
@@ -29,7 +28,7 @@
 namespace gt3r::race {
 
 struct CourseStats {
-    size_t meshes = 0, triangles = 0, textures = 0;
+    size_t meshes = 0, triangles = 0;
 };
 
 class CourseScene {

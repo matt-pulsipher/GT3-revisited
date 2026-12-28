@@ -215,7 +215,6 @@ TEST(course_textures_resample_quantize) {
 
 namespace {
 
-// The disc's limits, from its US courses.
 course::Ps2Limits disc_limits(Disc* disc) {
     course::Ps2Limits limits;
     const std::string dir = test::course_dir(disc);

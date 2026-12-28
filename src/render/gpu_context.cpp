@@ -871,9 +871,8 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
     SDL_GPUColorTargetDescription color{};
     color.format = key.hdr ? kHdrFormat : (key.accum ? accum_format_ : kColorFormat);
     SDL_GPUColorTargetBlendState& b = color.blend_state;
-    // Never write alpha: the target is cleared to opaque and must stay opaque, otherwise
-    // translucent texels (e.g. car paint layers, alpha-tested foliage) leak into the
-    // composited view and into screenshots.
+    // RGB only unless the key asks for alpha (below): the view is cleared to opaque and stays opaque, otherwise
+    // translucent texels (car paint layers, alpha-tested foliage) leak into the composited view and screenshots.
     b.enable_color_write_mask = true;
     b.color_write_mask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
     if (key.coverage) b.color_write_mask |= SDL_GPU_COLORCOMPONENT_A;

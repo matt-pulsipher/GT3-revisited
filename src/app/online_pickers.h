@@ -2,11 +2,11 @@
 
 // GT3's side of the car and course pages (app/lobby_pickers.h; docs/dev/ONLINE.md "Pickers"), with the disc's own art:
 //
-//   Car: the maker page has GT Mode's dealers (the makers' logos and flags by region, as cd/cd_<region> shows them), the class
-//   page the arcade's classes C, B, A, S and rally cars with ar/select_class's logos; the cars are shown as the arcade car page
-//   shows them: the strip of "<car>_mini" icons (ar/select_car), the car turning in the arcade showroom
-//   (menu/showroom_single.fbi, the page's reflection map) and the paints (carcolor.db / carcolor.sdb).
-//   Course: the arcade course page: the course's still (stream/course.ipic), its logo and map, the "<course>_mini" icons.
+//   Car: the maker page lists the makers by name in the order of GT Mode's dealer regions (cd/cd_<region>), the
+//   class page the arcade's classes C, B, A, S and rally cars with ar/select_class's logos; a maker's cars are a list
+//   of names, the chosen car turning in the arcade showroom (menu/showroom_single.fbi, the page's reflection map), its
+//   "<car>_mini" icon (ar/select_car) while the model loads or without 3D, and the paints (carcolor.db / carcolor.sdb).
+//   Course: the course's still (stream/course.ipic), its map and logo.
 //
 // Entries without disc art (courses the arcade lists lack, mod cars outside arcade mode) are drawn as text.
 
