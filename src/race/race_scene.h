@@ -242,9 +242,10 @@ public:
     // The car's camera mounts (GTCI): view mode 1's car-mounted shots.
     const std::vector<CarMount>& mounts() const { return mounts_; }
     render::Mat4 body_matrix(const sim::VehicleState& s, const sim::VehicleSetup& setup) const;
-    // The body's opaque LOD-0 triangles in the model frame: what the lamp glows' ray tests see of
-    // the car (GT3's depth test sees the drawn car).
+    // The body's opaque LOD-0 triangles in the model frame, and the car as the lamp glows' ray tests see it for a
+    // state: that body and its wheels as drawn (GT3's depth test sees the drawn car).
     const Occluder& occluder() const { return occluder_; }
+    CarOccluder occluder(const sim::VehicleState& s, const sim::VehicleSetup& setup) const;
     // The bonnet camera's mounts on the body (race/hood_camera.h), from its LOD-0 mesh.
     const HoodCameraProfile& hood_profile() const { return hood_profile_; }
     // The seat its driver sits in (race/driver_seat.h), from the same mesh.
@@ -259,6 +260,10 @@ private:
     // whose wheels GT3 draws as its farthest level).
     void add_body_items(std::vector<render::DrawItem>& items, const sim::VehicleState& s, const sim::VehicleSetup& setup,
                         const CarLook& look, const render::Mat4& pre, int lod, bool wheel_fx) const;
+    // Wheel `i`'s centre in the car frame, and its turn there by the steering and the camber (its hub's frame, before
+    // the spin).
+    render::Vec3 wheel_place(int i, const sim::VehicleState& s, const sim::VehicleSetup& setup) const;
+    static render::Mat4 wheel_turn(int i, const sim::WheelState& w);
     // What one wheel shows this frame (race/wheel_fx.h).
     struct WheelLook {
         bool parts = false;     // the rotor and caliper

@@ -28,6 +28,7 @@
 #include "game/mod_package.h"
 #include "game/net_car.h"
 #include "game/wheel_package.h"
+#include "net/bulk.h"
 #include "net/protocol.h"
 #include "net/relay_server.h"
 #include "net/rendezvous.h"
@@ -363,6 +364,40 @@ std::vector<Target> targets() {
              net::Writer w;
              net::write_snapshot(w, s);
              return std::vector<Bytes>{w.data};
+         }},
+        {"bulk", // byte 0: 0 a piece, else an acknowledgment (bit 1: with the mark of the newest piece sent)
+         [](ByteSpan d) {
+             if (d.empty()) return;
+             net::BulkSender out;
+             net::BulkReceiver in;
+             const auto blob = std::make_shared<const Bytes>(Bytes(net::kBulkPiece * 8, 7));
+             double t = 1000;
+             net::Writer last;
+             for (int i = 0; i < 40; ++i) {
+                 out.tick(t += 17, 1, out.pace(), true);
+                 while (out.may_send() && (out.repeats() || !out.full())) {
+                     if (!out.repeats()) out.add(1, blob, 0, net::kBulkPiece);
+                     last = {};
+                     out.write(last);
+                     out.sent(t);
+                 }
+                 Bytes b(d.begin() + 1, d.end());
+                 if (d[0] & 2 && b.size() >= 8) std::copy_n(last.data.begin() + 4, 4, b.begin() + 4);
+                 if (!b.empty()) b[0] = u8(b[0] + i);
+                 net::Reader r(b);
+                 if (d[0]) out.acknowledge(r, t, t);
+                 else in.receive(r, t);
+                 while (in.next()) {}
+                 net::Writer ack;
+                 in.write_ack(ack, t);
+                 if (out.flying() > net::kBulkWindow || in.kept() >= net::kBulkWindow) std::abort();
+             }
+         },
+         [] {
+             net::Writer piece, ack;
+             piece.u8_(0), piece.u32_(0), piece.u32_(5), piece.u32_(1), piece.u32_(2000), piece.u32_(0), piece.bytes(Bytes(50, 3));
+             ack.u8_(3), ack.u32_(1), ack.u32_(0), ack.u16_(80), ack.bytes(Bytes(8, 0x55));
+             return std::vector<Bytes>{piece.data, ack.data};
          }},
         {"online_car",
          [](ByteSpan d) { game::decode_online_car(d); },

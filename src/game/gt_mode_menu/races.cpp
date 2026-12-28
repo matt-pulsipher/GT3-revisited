@@ -6,6 +6,7 @@
 #include "game/gt_mode_menu/internal.h"
 
 #include "base/log.h"
+#include "game/data/mod_events.h"
 #include "game/language_rules.h"
 
 #include <algorithm>
@@ -91,7 +92,7 @@ void prepare_request(GameRequest& r) {
         if (const data::ModEvent* me = gt.db().mod_event(r.race_code))
             if (const data::ModEventRace* mr = me->race_of(r.race_code)) {
                 r.listed_grid = mr->grid == 1;
-                r.player_slot = mr->place > 0 ? std::min(mr->place - 1, int(r.opponents.size())) : -1;
+                r.player_slot = mr->place > 0 ? data::mod_event_player_slot(r.opponents.size(), mr->place) : -1;
             }
         fill_car(r, gt);
         fill_condition(r, gt, gt.state().ride_car());

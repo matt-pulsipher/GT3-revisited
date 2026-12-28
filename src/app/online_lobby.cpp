@@ -26,6 +26,15 @@ constexpr u16 kGhostMs[] = {0, 80, 100, 150, 200, 300};
 constexpr int kGhostSteps = int(sizeof(kGhostMs) / sizeof(kGhostMs[0]));
 std::string ghost_text(u16 ms) { return ms ? "Above " + std::to_string(ms) + " ms ping" : "Never"; }
 
+// The same rule and labels in every game's lobby. This never installs or
+// approves a script on another player's machine.
+struct OverlayChoice { const char* key; const char* label; const char* hint; };
+constexpr OverlayChoice kOverlays[] = {
+    {"off", "Off", "Race display mods are off for everyone."},
+    {"player", "Player only", "Mods can show your own gauges and lap times."},
+    {"full", "Full", "Mods can also show opponents on a radar or leaderboard."},
+};
+
 // Host: the players that can be removed (everyone but us), and their warnings.
 std::vector<const net::Player*> kickable(const net::Session& ns) {
     std::vector<const net::Player*> out;
@@ -374,6 +383,13 @@ void OnlineLobby::lobby_event(MenuInput& m, const SDL_Event& e) {
 
 // ---- The lobby's settings.
 
+net::HudPolicy host_hud_policy(const IniDocument& cfg) {
+    const auto policy = cfg.get("online", "hud_overlays");
+    for (size_t i = 0; i < std::size(kOverlays); ++i)
+        if (policy == kOverlays[i].key) return net::HudPolicy(i);
+    return net::HudPolicy::Off;
+}
+
 void OnlineLobby::load_lobby_config(const std::string& course) {
     IniDocument& cfg = config();
     auto num = [&](const char* key, const std::string& def, int lo, int hi) {
@@ -388,6 +404,7 @@ void OnlineLobby::load_lobby_config(const std::string& course) {
     course_sel_ = find_course(cfg.get("online", "course").value_or(course), 0);
     laps_ = num("laps", "2", 1, 99);
     ghost_ms_ = u16(num("ghost_ms", "150", 0, 1000));
+    hud_overlays_ = host_hud_policy(cfg);
 }
 
 void OnlineLobby::remember() {
@@ -399,6 +416,7 @@ void OnlineLobby::remember() {
     cfg.set("online", "course", course_label());
     cfg.set("online", "laps", std::to_string(laps_));
     cfg.set("online", "ghost_ms", std::to_string(ghost_ms_));
+    cfg.set("online", "hud_overlays", kOverlays[size_t(hud_overlays_)].key);
     remember_side(cfg);
     save_config();
 }
@@ -1017,6 +1035,7 @@ std::vector<OnlineLobby::Row> OnlineLobby::rows() const {
     r.push_back({Slot::Course});
     r.push_back({Slot::Laps});
     r.push_back({Slot::Ghost});
+    r.push_back({Slot::Overlays});
     for (int id : l.rules) r.push_back({Slot::Rules, id});
     for (int id : l.car) r.push_back({Slot::Car, id});
     r.push_back({Slot::Go});
@@ -1076,6 +1095,8 @@ void OnlineLobby::update_lobby(MenuInput& m) {
             if (choice_ == Choice::Address) return copy_address(i);
             if (choice_ == Choice::Laps) laps_ = std::clamp(i + 1, 1, 99);
             else if (choice_ == Choice::Ghost && i < kGhostSteps) ghost_ms_ = kGhostMs[i];
+            else if (choice_ == Choice::Overlays && size_t(i) < std::size(kOverlays) && can_change_overlays())
+                hud_overlays_ = net::HudPolicy(i);
             else return;
             settings_changed();
             remember();
@@ -1127,6 +1148,7 @@ void OnlineLobby::update_lobby(MenuInput& m) {
             switch (row.slot) {
             case Slot::Grid: case Slot::Rules: case Slot::Car: return lobby_row(row.id).enabled;
             case Slot::Course: case Slot::Laps: case Slot::Ghost: return ns.is_host();
+            case Slot::Overlays: return can_change_overlays();
             default: return true; // Start / Ready is always present.
             }
         };
@@ -1140,6 +1162,16 @@ void OnlineLobby::update_lobby(MenuInput& m) {
     if (m.pressed(PadButton::R1)) h = 10;
     const bool cross = m.pressed(PadButton::Cross);
     if (h || cross) lobby_action(sel_, h, cross);
+}
+
+// Once a guest is ready, keep the policy they agreed to. Some games
+// track readiness in their own lobby records instead of Player::ready.
+bool OnlineLobby::can_change_overlays() const {
+    const auto& ns = net::online();
+    if (!ns.is_host() || !ns.in_lobby() || ns.relay_wait().waiting) return false;
+    for (const auto& p : ns.players())
+        if (p.id != 0 && player_ready(p)) return false;
+    return true;
 }
 
 // Left / Right (`h`, or an arrow) and Cross (or a click) on a lobby row.
@@ -1192,6 +1224,21 @@ void OnlineLobby::lobby_action(int index, int h, bool cross) {
         for (int j = 0; j < kGhostSteps; ++j)
             if (kGhostMs[j] == ghost_ms_) k = j;
         ghost_ms_ = kGhostMs[std::clamp(k + (h > 0 ? 1 : -1), 0, kGhostSteps - 1)];
+        settings_changed();
+        break;
+    }
+    case Slot::Overlays: {
+        if (!can_change_overlays()) return;
+        if (cross) {
+            choice_ = Choice::Overlays;
+            std::vector<std::string> options;
+            for (const auto& opt : kOverlays) options.emplace_back(opt.label);
+            choices_.open("Race display mods", std::move(options), int(hud_overlays_));
+            return;
+        }
+        if (!h) return;
+        const int next = std::clamp(int(hud_overlays_) + (h > 0 ? 1 : -1), 0, int(std::size(kOverlays)) - 1);
+        hud_overlays_ = net::HudPolicy(next);
         settings_changed();
         break;
     }
@@ -1559,6 +1606,13 @@ void OnlineLobby::render_lobby(Ui& ui, const net::Session& ns) {
             break;
         case Slot::Laps: r = lobby_row_of(0, "Laps", std::to_string(host ? laps_ : shown_laps()), host, host); break;
         case Slot::Ghost: r = lobby_row_of(0, bike ? "Ghost bikes" : "Ghost cars", ghost_text(shown_ghost_ms()), host, host); break;
+        case Slot::Overlays: {
+            const auto& opt = kOverlays[size_t(host ? hud_overlays_ : ns.settings().hud_overlays)];
+            const bool edit = can_change_overlays();
+            r = lobby_row_of(0, "Race display mods", opt.label, edit, edit,
+                             host && !edit ? "Locked while guests are ready." : opt.hint);
+            break;
+        }
         case Slot::Kick: {
             if (!host) continue;
             const auto targets = kickable(ns);

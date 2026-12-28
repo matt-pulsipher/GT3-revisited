@@ -140,6 +140,7 @@ menu::flow::GameResult RaceScreen::build_result() const {
             double sum = 0;
             for (double t : lap_times_) sum += t;
             r.total_time = sum;
+            if (const auto* er = exact_race_of(*field_); er && er->behavior()) r.total_time = field_->player_finish();
         }
     } else {
         r.cars = 1;

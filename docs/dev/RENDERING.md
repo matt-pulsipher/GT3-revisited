@@ -173,8 +173,13 @@ To regenerate after editing a shader:
 
 ```bash
 brew install glslang spirv-tools spirv-cross     # or the LunarG Vulkan SDK on Linux/Windows
-python3 src/render/shaders/compile_shaders.py
+python3 src/render/shaders/compile_shaders.py model.vert cinema_aux.frag
 ```
+
+Pass the filenames of the sources you changed. Each one rebuilds all its variants.
+Omit the filenames to regenerate everything, including after a change to the generator
+or shader tools. Unchanged headers keep their timestamps, so the next build can
+reuse the objects that include them.
 
 This writes `src/render/shaders/generated/model_{vert,clip_vert,frag,frag_plain,frag_filter,frag_resample,frag_fx}.h` (`model_clip_vert`
 is `model.vert` with `CLIPPED` defined: the corners of the triangles GT3 clips at the guard
@@ -560,6 +565,15 @@ cull, depth write, lines, coverage, alpha, "x" MSAA, e.g. `pipe100000x4`), so a 
 names the pipeline, and the start-up log line "3D renderer: GPU …, driver …" gives the device
 name and driver version.
 
+On Metal the shaders reach the driver as source text, and the first start after an install compiles each of the model
+shaders (up to 0.8 s apiece on an M1 Max) before anything can be drawn. `GpuContext::init` makes them, and the warm-up its
+list, through `build_each`: on one thread as long as the driver has them kept, as on a later start. On a Mac the first
+that takes 1 ms or more, which it has to compile (on a very busy Mac a kept one can take that long too), moves the rest to
+several threads, half the cores, 6 at most (`gpu_build_threads`). The threads take the list's keys in its order, and stop
+after the one each is on. One that fails there is made once more alone, and only that failure counts. SDL's Metal backend
+keeps nothing between two of these calls and `MTLDevice` takes them from any thread. iPhone, iPad and the other drivers get
+one thread: OpenGL ES's objects belong to its context's thread, and SDL's documentation does not promise it for Vulkan.
+
 A Mali-G52 driver (r25p1, Android 11: Moto G20, realme C21Y) crashed in its shader compiler
 (a null read in `cmpbe_v2_compile_multiple_shaders`) on the first pipeline it built, on any
 thread, at any MSAA level. Tried one by one on a Moto G20 (Firebase Test Lab, see
@@ -850,8 +864,10 @@ Coordinate conventions:
   about 0.5 mm at 60 m, under GT3's Z step there) plus a slope factor of 1/16. A larger
   slope factor lifts the face by a share of a pixel's depth change, centimetres of road at a
   grazing angle in a small or low-resolution view: at 1 the road hid the start line painted
-  1 cm above it in A-4's preview box (issue 429), and faces other models draw over it later. It takes
-  16-75 ms per course on the development Mac (Seattle the most).
+  1 cm above it in A-4's preview box (issue 429), and faces other models draw over it later. Marking
+  compares a triangle only with those whose normals have about the same x, and takes 6-60 ms per
+  course on the development Mac (Seattle the most). A mesh whose faces all look one way gains nothing
+  from that: 180,000 triangles in one flat mesh take 0.4 s.
 - `scene::Mesh::transform` is column-major and applied as
   `item.transform * mesh.transform`.
 - `Model::compute_bounds` ignores mesh transforms. Decoders with

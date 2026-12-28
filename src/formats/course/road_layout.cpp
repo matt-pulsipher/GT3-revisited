@@ -307,12 +307,16 @@ GlbPlainLayer layout_glb_layer(ByteSpan gtrw, ByteSpan ai, const std::string& na
 }
 
 LayoutFromGlb layout_from_glb(ByteSpan glb, ByteSpan gtrw, ByteSpan ai_bytes, const LayoutFromGlbOptions& opt) {
+    return layout_from_glb(GlbDocument(glb), gtrw, ai_bytes, opt);
+}
+
+LayoutFromGlb layout_from_glb(const GlbDocument& glb, ByteSpan gtrw, ByteSpan ai_bytes, const LayoutFromGlbOptions& opt) {
     LayoutFromGlb out;
     out.gtrw.assign(gtrw.begin(), gtrw.end());
     out.ai.assign(ai_bytes.begin(), ai_bytes.end());
-    const std::vector<std::string> layers = glb_layers(glb);
+    const std::vector<std::string> layers = glb.layers();
     if (std::find(layers.begin(), layers.end(), "layout") == layers.end()) return out;
-    const GlbPlainLayer layer = glb_plain_layer(glb, "layout");
+    const GlbPlainLayer layer = glb.plain_layer("layout");
     layout_require_lines(layer, layout_glb_layer(gtrw, ai_bytes));
     const Road road = Road::parse(gtrw);
     const bool fresh = opt.always_rebuilt;

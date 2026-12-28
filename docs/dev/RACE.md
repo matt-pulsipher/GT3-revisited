@@ -595,7 +595,7 @@ SDL's trigger rumble does nothing there.
   cancelling that): the 3D picture alone, read back at the size it was rendered
   (`View3D::read_picture`: supersampled pictures at their full size, the original resolution's
   640 x 448), as `screenshots/gt3r-photo-<date>-<time>.png` in the save folder chosen in
-  the settings ([saves] folder; by default the user data folder, where F12's screenshots go). "Photo saved" shows as a toast; the crosshair, menu and hints are not in the file.
+  the settings ([saves] folder; by default the user data folder, where F12's screenshots go). The app's `PictureWriter` (`formats/picture_writer.h`) compresses and writes it while the game goes on, as F12's screenshots; "Photo saved" shows as a toast once the file is there; the crosshair, menu and hints are not in the file.
   A replay's list also has Video export (ours, screen_race_export.cpp, on the shared `app/video_export.h`).
   It opens the setup panel first, the replay still paused (`open_export_setup`, `VideoExportSetup`):
   output MP4 or PNG frames, frame rate 30 / 60 fps, size 480p / 720p / 1080p / 4K, aspect 16:9 / 4:3,
@@ -1153,6 +1153,9 @@ rebuilds its field from the record wherever it is played (`build_vehicle` while 
   arcade, licence, quick race, 2P) writes at once (a toast, no slot page) to
   `<save folder>/replays/<course>_<car>_<stamp>.gt3replay` (two saves in one second get the next
   stamp). That folder is all the theater lists: no slots, no capacity limit.
+  The lists (the theater, the quick menus' records) read each file's header (`Replay::parse_header`): the race record is
+  checked to its end and the inputs' length counted, without keeping either, so they leave out exactly the files that
+  `Replay::parse` refuses.
 - Selection screen: Circle lists saved replays; Cross plays one.
 - During playback: the replay cameras, GT3's replay pad (see REPLAY OPTIONS below),
   Start pauses (the replay pause; Select there: Resume, Restart replay, Camera, Save, Stop
@@ -1235,13 +1238,20 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
     (`exact_snapshot`: the race object with its cars, flow, random registers, sparks and collision bodies, the
     playback's place in its record, the field's car views) and everything `tick()` carries from step to step on the
     screen (the replay's inputs, the clocks, the lap timer, the lap list and lap events, the finish, the pylons, the
-    brake lamps' history). Past 120 keyframes or 192 MiB (64 MiB on phones) the store doubles its stride and drops
+    brake lamps' history, the course's animations, the heat haze, the turbo sounds). Past 120 keyframes or 192 MiB (64 MiB on phones) the store doubles its stride and drops
     the keyframes off it; step 0 stays. A keyframe of a four-car race is about 0.12 MiB; the log gives each keyframe's
     size and the store's total.
   - A seek puts back the latest keyframe at or before its target when that is closer than playing on, then runs
     `tick()` (its sounds off) up to the target, 8 ms of it each display frame, keeping a keyframe wherever one is due
     (`race::KeyframeSeekHost`); the timeline shows how far it has come. A newer target replaces the one in flight. The race lands bit for bit where an uninterrupted replay is
     (`race_hash`), with the same laps, lap times and camera lap (test `replay_exact_seek_disc`).
+  - Near states (`KeyframeStore::aim`, `start_for`): a seek also keeps the states of frames it steps past before its
+    target, in the target's stride: every 8th frame, and the last 8 up to the target. A frame back then puts back the
+    frame before its target and runs one step; every 8th runs up to 8 and keeps the next run. The first frame back, and
+    the first past a keyframe, run on from the keyframe. They have 32 MiB of their own (8 MiB on phones); where that
+    holds fewer states than the stride needs, the spacing widens to fit (32 cars, or a replay long enough to have
+    doubled its stride). A seek drops the ones of no use to its target, and a new or restarted replay drops them all with
+    the keyframes. A game that gives `KeyframeStore::reset` no `near_bytes` keeps none.
   - Sound: a seek stops the car sounds; they stay off while the replay is paused, seeking or not at 1x, and start
     again from the replay's state when it plays at 1x. The music plays on.
   - The timeline (`app/replay_timeline.*`) shows only while the replay is paused, dragged or seeking, and for 1.5 s
@@ -1257,7 +1267,8 @@ original's pages: theater, DEMONSTRATION list, Analyzer top, REPLAY OPTIONS):
     owns pausing and gives its keyframes. A seek's progress shows only once it has run 0.25 s (the playhead at the
     target until then, so seeks that land within a frame or two never flash it), and the last picture before a seek
     is held while it runs (the dissolve's frozen picture at full weight: `picture_held`, `take_freeze`) instead of the
-    frames it passes through.
+    frames it passes through. In GT3 a paused replay's seek lands with no dissolve running, so no earlier picture stays
+    over the frame.
 - **Demonstration**: the disc's demonstration runs (`demo/<event>`, 48 licence tests then 10
   arcade time trials, the original's order, names and info) on the same page; one plays as its
   licence test / time trial driven by the demo's inputs, TV cameras (the REPLAY OPTIONS view
@@ -1642,6 +1653,12 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
   its times set the race's grid only when every car of the race ran it. Past what the lap holds at GT3's 200 m a car
   (300 m + 200 m a car behind the line), the cars start it closer together. The quick menus' six-row lists show the
   player's own row, with its place, in the sixth when they are further down.
+- **Drivers** (`RaceSetup::field_traffic`, kept in the race record from version 11; never online). With more than six
+  cars, a computer driver takes a quarter of GT3's corner bonus, and one more than a metre inside its line in a corner
+  aims as far to the outside of it, at most 3 m (`ai_inside`). It also leaves the others room (`ai_room`). Behind a car
+  on its path, a driver goes no faster than it can slow from to that car's speed within the gap (0.8 m and a hundredth
+  of its speed kept). For a car alongside, it moves its aim aside, as far as the road goes (`ai_road_shift`), to keep a
+  metre between the two, now and where both aim. Six cars or fewer drive as GT3's.
 - **Pit boxes.** A stop line has boxes for six cars, counted back from its end by the car's index. The cars past them
   share the boxes behind the player's, in turn (GT3's count gives them points before the boxes, and no stop).
 - **HUD place.** GT3's rank strings stop at "12th"; past it the place is made of the same rank-font glyphs
@@ -2451,9 +2468,13 @@ by the course area):
   slivers, soft and broken up; compared with a PCSX2 capture, 2026-10-22). VR eyes draw
   them with the 2D renderer (`render::submit_2d`). Visibility: a 3 × 3 ray
   grid over the original's 10-pixel box, to 0.2 m in front of the lamp, against
-  the course occluder and the bodies of the cars the view draws (`CarVisual::occluder`:
-  each body's opaque LOD-0 triangles in its own frame; `RaceScreen::glow_blocked`), as
-  GT3's depth test sees them. The halo is the flare system's 14-segment disc
+  the course occluder and the cars the view draws (`CarVisual::occluder`, a
+  `race::CarOccluder`: the body's opaque LOD-0 triangles in its own frame, and each wheel a
+  closed cylinder where it stands, steered and on its suspension; `RaceScreen::glow_blocked`), as
+  GT3's depth test sees them. The grid is shifted each frame and averaged over 8 (`race::OcclusionHistory`,
+  one history per lamp of each car), or this frame's rays alone once the whole box is covered or clear. Glass drawn
+  with depth writes (or followed by a depth-only pass) hides the lamps behind it, and glass drawn without them does
+  not (`Occluder::add` leaves those primitives out), as GT3's depth test reads them. The halo is the flare system's 14-segment disc
   (`Flare::disc_mesh`, the sun disc's mesh) in the same batch as the glows, at the pulled
   point's depth (`ScreenBatch::Vertex::depth`), so the view's depth test hides it per pixel
   behind the scenery and the cars, as the GS's does; VR eyes test it with one ray at its centre. Seattle 69 lamps
@@ -2487,8 +2508,8 @@ by the course area):
   n = 0; a negative product: no glow) and the occlusion box's visibility at the test point;
   tail lamps never get it. Every kept record gets a halo (colour x gain x 0.5, not D or I);
   stretched (bar) lamps an elliptical one. No reversing lamps and no headlight switch exist.
-  The 10x10 depth-box occlusion test is a 3 x 3 ray grid here (`race::Occluder`: the course and
-  the drawn cars' bodies). The car lamps' streaks on wet roads
+  The 10x10 depth-box occlusion test is a 3 x 3 ray grid here (`race::Occluder`: the course;
+  `race::CarOccluder`: the drawn cars, wheels included). The car lamps' streaks on wet roads
   belong to the wet-road reflection (below).
 - **Wet-road reflection** (`race::WetRoad`; courses with a slot 9
   model: route5, route5_dry, route11 and their reverse layouts, three L_circle tests). After the

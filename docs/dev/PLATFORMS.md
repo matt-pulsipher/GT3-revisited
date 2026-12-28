@@ -298,6 +298,19 @@ GT3R_POINTER_SCRIPT="wait:40;click:100 191;wait:15;rclick:5 5;wait:10;click:90 3
 GT3R_SHOT_FRAME=120 GT3R_ONLINE="host" ./build/gt3r.app/Contents/MacOS/gt3r disc.iso --screen online --shot out.png
 ```
 
+### Capture several points in one run
+
+```sh
+GT3R_SHOT_FRAMES=60,120,180 GT3R_DATA_DIR="$scratch" SDL_AUDIODRIVER=dummy \
+  ./build/gt3r.app/Contents/MacOS/gt3r "$disc" --screen settings --pace off --shot "$scratch/menu.png"
+```
+
+With `--shot`, `GT3R_SHOT_FRAMES` takes precedence over `GT3R_SHOT_FRAME` and
+`GT3R_SHOT_COUNT`. Use increasing positive frame numbers separated by commas.
+The command saves `menu-60.png`, `menu-120.png` and `menu-180.png` and exits
+after the last picture. A pointer script runs once. Captures do not insert
+input steps. Omit `--pace off` to check real-time playback.
+
 ## Memory in the game log
 
 The game logs memory at startup, when entering a course, after the load frame, every 15 seconds

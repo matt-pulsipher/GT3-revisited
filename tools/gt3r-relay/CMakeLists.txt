@@ -13,6 +13,8 @@ add_executable(gt3r-relay
   ${GT3R_SRC}/net/relay_server.cpp
   ${GT3R_SRC}/net/geoip.cpp)
 target_include_directories(gt3r-relay PRIVATE ${GT3R_SRC})
+find_package(Threads REQUIRED)
+target_link_libraries(gt3r-relay PRIVATE Threads::Threads)
 if(WIN32)
   target_link_libraries(gt3r-relay PRIVATE ws2_32)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")

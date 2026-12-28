@@ -1359,6 +1359,9 @@ ReplayBattle RaceScreen::live_battle(App& app) const {
 }
 
 void RaceScreen::reset_run_state() {
+    reset_overlays_ = true;
+    overlay_entries_.clear();
+    overlay_manual_ = overlay_follow_ = false;
     script_time_ = 0;
     demo_drive_tick_ = 0;
     photo_history_.clear(); // (photo mode's past: this run's ticks only)
@@ -1391,7 +1394,7 @@ void RaceScreen::reset_run_state() {
     paused_ = false;
     scrubber_.reset();
     keyframes_.reset(race::KeyframeStore<ReplayKeyframe>::kDefaultStride, race::KeyframeStore<ReplayKeyframe>::kDefaultMaxEntries,
-                     kReplayKeyframeBytes);
+                     kReplayKeyframeBytes, kReplayNearBytes);
     scrub_muted_ = seeking_ = false;
     if (!replaying_) best_lap_in_run_ = false;
     lap_ticks_ = 0;

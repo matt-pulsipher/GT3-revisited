@@ -48,6 +48,14 @@ What a .zip may hold:
 
 To share a mod, zip its folder (`my_mod/` with its `mod.ini` inside).
 
+## Lua overlays
+
+In **Mods**, select the mod and open **Settings**. Turn on the feature you want, such as
+**Show during races** for TV Timing. Installation alone leaves it off. Only turn on code
+from authors you trust. The [overlay guide](OVERLAYS.md) covers the settings, race data,
+offline cameras and results, and examples. Online, the host's **Race display mods** rule defaults to **Off**.
+Choose **Player only** for instruments and lap timing or **Full** to allow radar, standings and race events as well.
+
 ## Layout
 
 Mods live in `mods/` in the user data folder (the Mods screen shows where;
@@ -1584,6 +1592,7 @@ skill = league         ; league, easy, normal, hard, professional
 cars = 3               ; opponents it draws, 0 to 31 (0: you race alone), repeating the pool's cars when it has fewer (default: as many as the pool has, at most 5)
 start = rolling        ; league, standing, rolling (default: league, the base race's)
 tire_wear = on         ; league, off, on (default: league, the base race's)
+tire_wear_scale = 2x   ; default, 1x, 2x, 4x: wear on, that many times as fast (default: the race's own)
 catch_up = off         ; league, off, on (default: league, the base race's)
 grid = listed          ; drawn, listed (default: drawn, as GT3)
 place = 1              ; your place on the grid, 1 = pole, or last (default: last, as GT3)
@@ -1679,10 +1688,17 @@ opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
   after 5 seconds), `standing` a series race's; `on` an endurance race's tire
   wear (GT3 has one wear curve), `off` a race without wear. Races on dirt never
   wear their tires, as in GT3.
+- `tire_wear_scale` turns tire wear on and makes the tires wear 1, 2 or 4
+  times as fast, as **Expert mode → Tire wear** does; a race that has no wear
+  of its own takes an endurance race's. The player's own Tire wear choice, when
+  not Default, comes first. `fuel_usage_scale` is GT4's (GT3 has no fuel use)
+  and has no effect here.
 - `catch_up` is the race's rubber band (cars far ahead of you slow down, cars
   far behind you speed up): `off` clears it, `on` copies the arcade Normal
   race's (`ANST0001`, on dirt `ANAD0001`, as Quick race's custom race with
   catch-up on), `league` keeps the base race's.
+- [Offline event rules](EVENT_RULES.md) add optional pit requirements, driver changes, time penalties,
+  ballast and driver settings for specific parts of a lap. The settings belong to the selected event.
 - `grid` and `place` are ours, as `points` is: GT3's records have no field for
   them. GT3 draws a race's opponents from its pool at random, lines them up by
   weight per power (the best on pole) and starts you last. `grid = listed`

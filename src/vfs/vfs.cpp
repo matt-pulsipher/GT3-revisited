@@ -3,6 +3,7 @@
 
 #include "base/config.h"
 #include "base/file.h"
+#include "overlay/overlay.h"
 #include "base/log.h"
 #include "base/texel_hash.h"
 #include "disc/disc.h"
@@ -233,6 +234,7 @@ void Vfs::scan_mods(const std::string& mods_dir, const IniDocument* config) {
                 mod.pcsx2_folder = rel == "." ? *folder : *folder + "/" + rel;
             }
             mod.priority = std::atoi(ini->get("mod", "priority").value_or("0").c_str());
+            if (ini->find("extension")) mod.overlay = std::make_shared<overlay::Manifest>(overlay::manifest(*ini));
             shader_list = read_mod_shaders(*ini, root, mod);
             const std::string discs = ini->get("mod", "discs").value_or("");
             for (std::string_view d : split(discs, ','))
