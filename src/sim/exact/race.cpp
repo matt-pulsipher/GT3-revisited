@@ -222,6 +222,7 @@ ExactRace::ExactRace(const RaceSetup& s) {
     }
     const StartResult sr = start_cars(r, s.entries);
     cars_.resize(n);
+    field_traffic_ = s.field_traffic && n > 6;
     for (size_t i = 0; i < n; ++i) {
         cars_[i].behaviour = how, cars_[i].ev = electric_drive(s.db, s.entries[i].eq);
         load_image(cars_[i], sr.records[i].data()), cars_[i].later = sr.later[i];
@@ -589,6 +590,7 @@ void ExactRace::run(std::span<const PadFrame> pads, int mode) {
             k.ai.hit_x = 0, k.ai.hit_front = b.front, k.ai.hit_rear = b.rear;
             k.ai.course_category = category_;
             k.ai.start_speed = cfg_[0];
+            if (field_traffic_) k.ai.field_traffic = true, k.ai.room = ai_room(cars_, i, course_->ai);
             k.mark_flagged = pits;
             k.box_heading = pit_box_heading(course_->ai, c.pit_box);
             // 0x1E0668 reads the switch only with +0x70 clear; NTSC-J's (0x1DE040) reads only the switch

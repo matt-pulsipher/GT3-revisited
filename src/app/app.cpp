@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "app/shot_frames.h"
 #include "net/join_link.h"
 #include "base/hitch.h"
 #include "base/profiler.h"
@@ -431,6 +432,13 @@ bool App::init(int argc, char** argv) {
             ++i;
         else if (a == "--hub") hub = true;
         else if (!a.empty() && a[0] != '-') disc_path = a;
+    }
+    if (const char* frames = SDL_getenv("GT3R_SHOT_FRAMES"); frames && !auto_shot_path_.empty()) {
+        shot_frames_ = parse_shot_frames(frames);
+        if (shot_frames_.empty()) {
+            LOG_ERROR("GT3R_SHOT_FRAMES needs increasing positive frame numbers separated by commas");
+            return false;
+        }
     }
 #if defined(SDL_PLATFORM_ANDROID)
     // Files may have returned to a fresh process. Its answer takes priority over the remembered disc.
@@ -1317,7 +1325,12 @@ SDL_AppResult App::iterate() {
         return f && *f == '1';
     }();
     if (gamma_frame_ && shot_gamma) gamma_pass_->end(gamma_), gamma_frame_ = false;
-    if (!auto_shot_path_.empty() && frame_ >= shot_frame && frame_ < shot_frame + shot_count) {
+    if (!shot_frames_.empty()) {
+        if (std::binary_search(shot_frames_.begin(), shot_frames_.end(), frame_)) {
+            save_screenshot(shot_frame_path(auto_shot_path_, frame_));
+            if (frame_ == shot_frames_.back()) quit_ = true;
+        }
+    } else if (!auto_shot_path_.empty() && frame_ >= shot_frame && frame_ < shot_frame + shot_count) {
         std::string path = auto_shot_path_;
         if (shot_count > 1) {
             size_t dot = path.rfind('.');

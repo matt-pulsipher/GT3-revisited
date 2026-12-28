@@ -51,8 +51,8 @@ void print_element(const Element& e, int indent, const char* tag) {
     for (const Element& a : e.alt) print_element(a, indent + 4, "alt");
 }
 
-int cmd_pmb(Disc& disc, const Args& a) {
-    Bytes data = disc.volume().read(need(disc.volume(), a[0]));
+void print_pmb(Volume& vol, const std::string& path) {
+    Bytes data = vol.read(need(vol, path));
     PmbFile f = PmbFile::parse(data);
     std::printf("%zu page(s), %zu image(s), name size %u\n", f.pages.size(), f.images.size(), f.name_size);
     for (size_t i = 0; i < f.images.size(); ++i)
@@ -70,6 +70,10 @@ int cmd_pmb(Disc& disc, const Args& a) {
             for (const Element& e : l.widgets) print_element(e, 4, "widget");
         }
     }
+}
+
+int cmd_pmb(Disc& disc, const Args& a) {
+    for (const std::string& path : a) print_pmb(disc.volume(), path);
     return 0;
 }
 
@@ -80,8 +84,8 @@ void print_item(const MblItem& it, int indent) {
     for (const MblItem& c : it.children) print_item(c, indent + 2);
 }
 
-int cmd_mbl(Disc& disc, const Args& a) {
-    Bytes data = disc.volume().read(need(disc.volume(), a[0]));
+void print_mbl(Volume& vol, const std::string& path) {
+    Bytes data = vol.read(need(vol, path));
     MblFile f = MblFile::parse(data);
     std::printf("%zu page(s), page header 0x%x%s\n", f.pages.size(), f.page_header, f.legacy ? " (legacy)" : "");
     for (const MblPage& p : f.pages) {
@@ -89,6 +93,10 @@ int cmd_mbl(Disc& disc, const Args& a) {
                     p.flags42, p.back.c_str(), p.back_action.c_str(), p.str44.c_str());
         for (const MblItem& it : p.items) print_item(it, 2);
     }
+}
+
+int cmd_mbl(Disc& disc, const Args& a) {
+    for (const std::string& path : a) print_mbl(disc.volume(), path);
     return 0;
 }
 
@@ -222,8 +230,8 @@ int cmd_pmb_image(Disc& disc, const Args& a) {
 } // namespace
 
 GT3TOOL_COMMAND(menu_image, "menu-image", "<pmb> <index> <out.png>", "decode one .pmb image to PNG", 3, cmd_pmb_image);
-GT3TOOL_COMMAND(menu_pmb, "menu-pmb", "<vol-path>", "dump a .pmb menu layout", 1, cmd_pmb);
-GT3TOOL_COMMAND(menu_mbl, "menu-mbl", "<vol-path>", "dump a .mbl menu flow file", 1, cmd_mbl);
+GT3TOOL_COMMAND(menu_pmb, "menu-pmb", "<vol-path>...", "dump .pmb menu layouts", 1, cmd_pmb);
+GT3TOOL_COMMAND(menu_mbl, "menu-mbl", "<vol-path>...", "dump .mbl menu flow files", 1, cmd_mbl);
 GT3TOOL_COMMAND(menu_imgs, "menu-imgs", "<vol-path> [outdir]", "list (and decode to PNGs) an IMGS image set", 1,
                 cmd_imgs);
 GT3TOOL_COMMAND(menu_shot, "menu-shot", "<pmb> <outdir> [page] [--all-layers] [--outlines] [--no-labels] [--debug-font] [--focus N]",

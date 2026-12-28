@@ -173,8 +173,13 @@ To regenerate after editing a shader:
 
 ```bash
 brew install glslang spirv-tools spirv-cross     # or the LunarG Vulkan SDK on Linux/Windows
-python3 src/render/shaders/compile_shaders.py
+python3 src/render/shaders/compile_shaders.py model.vert cinema_aux.frag
 ```
+
+Pass the filenames of the sources you changed. Each one rebuilds all its variants.
+Omit the filenames to regenerate everything, including after a change to the generator
+or shader tools. Unchanged headers keep their timestamps, so the next build can
+reuse the objects that include them.
 
 This writes `src/render/shaders/generated/model_{vert,clip_vert,frag,frag_plain,frag_filter,frag_resample,frag_fx}.h` (`model_clip_vert`
 is `model.vert` with `CLIPPED` defined: the corners of the triangles GT3 clips at the guard

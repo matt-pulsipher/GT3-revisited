@@ -587,19 +587,37 @@ TEST(net_cpu_cars_session) {
         if (e.kind == net::Event::Kind::Contact) CHECK(e.target == 2 && e.player == 1);
 }
 
+static constexpr double kBlockedPunchMs = 300;
+
+static void block_peer_link(net::Session& c1, net::Session& c2) {
+    c1.set_block_direct(true);
+    c1.set_punch_give_up_ms(kBlockedPunchMs);
+    c2.set_punch_give_up_ms(kBlockedPunchMs);
+}
+
+// three() has delivered the roster to both clients and started their direct-link attempts.
+// Cross the configured deadline, then wait for each client to report its actual fallback.
+static void check_host_fallback(net::Session& host, net::Session& c1, net::Session& c2) {
+    FakeClock::advance(kBlockedPunchMs + 1);
+    bool one = false, two = false;
+    CHECK(pump({&host, &c1, &c2}, [&] {
+        for (const auto& e : drain(c1))
+            if (e.kind == net::Event::Kind::Link && e.player == 2) one = true;
+        for (const auto& e : drain(c2))
+            if (e.kind == net::Event::Kind::Link && e.player == 1) two = true;
+        return one && two;
+    }));
+    CHECK(c1.link(2).known && !c1.link(2).direct);
+    CHECK(c2.link(1).known && !c2.link(1).direct);
+}
+
 TEST(net_mesh_relay_fallback) {
     // Punching blocked (symmetric NAT): the pair gives up and the host relays their states.
     FakeClock clock;
     net::Session host, c1, c2;
-    c1.set_block_direct(true);
-    c1.set_punch_give_up_ms(300), c2.set_punch_give_up_ms(300);
+    block_peer_link(c1, c2);
     if (!three(host, c1, c2)) SKIP("no UDP sockets here");
-    std::vector<net::Event> ev;
-    CHECK(pump({&host, &c1, &c2}, [&] {
-        for (auto& e : drain(c2)) ev.push_back(e);
-        return has(ev, net::Event::Kind::Link);
-    }));
-    CHECK(!c2.link(1).direct && c2.link(1).known);
+    check_host_fallback(host, c1, c2);
     for (u32 t = 1; t <= 10; ++t) {
         net::CarSnapshot s;
         s.tick = t;
@@ -653,9 +671,9 @@ TEST(net_clock_sync) {
     if (!host.host(0, "Host", "a", 0)) SKIP("no UDP sockets here");
     c1.join("127.0.0.1:" + std::to_string(host.port()), "One", "b", 0);
     CHECK(pump({&host, &c1}, [&] { return c1.my_id() == 1; }));
-    pump({&host, &c1}, [&] { return false; }); // 3 s of polling: a dozen ping exchanges
+    // Wait for an accurate clock sample before comparing the two start times.
+    CHECK(pump({&host, &c1}, [&] { return std::fabs(c1.clock_offset_ms() + 5000) < 5; }));
     std::printf("  clock offset %.2f ms (true -5000)\n", c1.clock_offset_ms());
-    CHECK(std::fabs(c1.clock_offset_ms() + 5000) < 5);
     host.load();
     pump({&host, &c1}, [&] { return !c1.in_lobby(); });
     host.go(500);
@@ -2122,10 +2140,10 @@ TEST(net_contact_routing) {
     for (bool blocked : {false, true}) {
         FakeClock clock;
         net::Session host, c1, c2;
-        if (blocked) c1.set_block_direct(true), c1.set_punch_give_up_ms(300), c2.set_punch_give_up_ms(300);
+        if (blocked) block_peer_link(c1, c2);
         if (!three(host, c1, c2)) SKIP("no UDP sockets here");
         if (!blocked) CHECK(pump({&host, &c1, &c2}, [&] { return c1.link(2).direct && c2.link(1).direct; }));
-        else pump({&host, &c1, &c2}, [&] { return false; }); // punching gives up
+        else check_host_fallback(host, c1, c2);
         net::Event::Hit h{120, 10, -5, 2500, -800};
         c1.send_contact(2, h);
         c1.send_contact(0, h);
@@ -2514,18 +2532,20 @@ TEST(net_flags_and_kick) {
     if (!three(host, c1, c2)) SKIP("no UDP sockets here");
     c1.report_flag(2, net::FlagKind::Speed, 412);
     host.report_flag(2, net::FlagKind::Teleport, 30);
-    std::vector<net::Event> eh;
-    CHECK(pump({&host, &c1, &c2}, [&] {
-        for (auto& e : drain(host)) eh.push_back(e);
-        return host.flags().size() == 2;
-    }));
+    CHECK(pump({&host, &c1, &c2}, [&] { return host.flags().size() == 2; }));
+    if (host.flags().size() != 2) return;
     CHECK(host.flags()[0].suspect == 2 || host.flags()[1].suspect == 2);
     bool by_c1 = false;
     for (const auto& f : host.flags()) by_c1 = by_c1 || (f.reporter == 1 && f.kind == net::FlagKind::Speed && f.reporter_name == "One" && f.suspect_name == "Two");
     CHECK(by_c1);
-    // The same report again adds no line.
+    // The host still receives the duplicate, but adds no second line to its log.
     c1.report_flag(2, net::FlagKind::Speed, 415);
-    pump({&host, &c1, &c2}, [&] { return false; });
+    CHECK(pump({&host, &c1, &c2}, [&] {
+        for (const auto& e : drain(host))
+            if (e.kind == net::Event::Kind::Flag && e.player == 2 && e.flag.reporter == 1 &&
+                e.flag.kind == net::FlagKind::Speed && e.flag.value == 415) return true;
+        return false;
+    }));
     CHECK(host.flags().size() == 2);
     // The host removes Two: Two is told, everyone's roster drops it.
     host.kick(2);
