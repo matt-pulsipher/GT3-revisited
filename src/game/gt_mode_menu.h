@@ -224,7 +224,6 @@ public:
     bool wheel_row_set = false;
     std::string race_code;     // set_race_code*
     bool champ = false;        // set_race_code_champ
-    std::string last_page;
     // Car settings menu.
     std::optional<GarageCar> setting_work;          // working copy (sliders edit it)
     std::string setting_event;                      // race whose rules apply ("" = none)

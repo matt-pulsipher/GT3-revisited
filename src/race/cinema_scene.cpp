@@ -68,7 +68,6 @@ void add_car_lights(std::vector<render::CinemaLight>& out, const CarLights& car,
             l.cos_outer = 0.64f; // (about 50 degrees)
             l.cos_inner = 0.90f; // (about 26 degrees)
             l.rgb[0] = gain * 1.00f, l.rgb[1] = gain * 0.95f, l.rgb[2] = gain * 0.85f;
-            l.volumetric = !car.ray_traced;
             out.push_back(l);
         };
         if (lamps.head.size() >= 2) {

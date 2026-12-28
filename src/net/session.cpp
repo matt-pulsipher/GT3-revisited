@@ -4,6 +4,7 @@
 #include "base/log.h"
 #include "base/sha256.h"
 #include "gt3r_version.h"
+#include "net/bulk.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,11 +74,19 @@ constexpr double kTimeoutMs = 8000;     // no datagram for this long: the peer i
 constexpr double kKeepaliveMs = 250;    // an empty datagram (ack) at least this often
 constexpr double kPingMs = 250;         // also the clock-sync sample rate
 constexpr double kRosterRefreshMs = 2000;
+constexpr double kGoEveryMs = 15;       // copies of an unanswered start signal
 constexpr double kPunchEveryMs = 100;
 constexpr double kPunchRetryMs = 30000; // a relayed pair tries again this much later
+constexpr double kAskAgainMs = 1000;    // a joining player's open relay channel silent this long: the host may not know of us
 constexpr size_t kWindow = 32;          // reliable messages in flight per datagram train
 constexpr u16 kMaxEarly = 512;          // out-of-order reliable messages kept
+constexpr size_t kMaxUnacked = 2048;    // reliable messages kept for a peer that acknowledges none: then it is dropped
+constexpr size_t kMaxFetches = 256;     // packages a host fetches for its guests at once
 constexpr size_t kClockSamples = 16;
+// The bulk channel (net/bulk.h; both unreliable): package data for a peer whose PkgRequest carried a request number.
+// 40 is kMsgLink below; 41 is taken by a game's own race messages (TT Revisited's).
+constexpr u8 kMsgBulk = 43;    // u32 piece, u32 mark, u32 request, u32 total, u32 offset, bytes
+constexpr u8 kMsgBulkAck = 44; // u32 next piece expected, u32 newest mark, u16 held (0.1 ms), bitmap of the pieces after it
 
 } // namespace
 
@@ -120,8 +129,14 @@ struct Session::Conn {
         std::string hash;
         std::shared_ptr<const Bytes> blob;
         size_t offset = 0;
+        u32 request = 0; // the peer's number for it: over the bulk channel (0, older games: the reliable one)
     };
     std::deque<Send> sends; // package transfers to this connection
+    std::deque<Send> bulk_sends; // those whose last piece is out
+    BulkSender bulk_out;
+    bool no_bulk = false; // its pieces do not get through: the reliable channel only
+    BulkReceiver bulk_in;
+    double relay_bytes = 0, relay_at = 0; // what we may still send on the relay's lobby channel now
     u64 join_nonce = 0; // host: the server-announced join it came from
     // Reliable channel.
     struct Out {
@@ -136,6 +151,8 @@ struct Session::Conn {
     bool ack_owed = false;
     std::vector<Bytes> unreliable;
     double last_recv = 0, last_send = 0, last_ping = 0;
+    bool heard = false;  // a datagram came from it
+    double opened = 0;   // client, through the relay: when it began trying this channel
     double rtt = 0;      // smoothed, ms
     double close_at = 0; // > 0: drop after this time (rejected peers)
     // Clock sync: (round trip, their clock - ours) samples; the smallest round trip is the
@@ -180,6 +197,17 @@ void Session::stop_rx() {
 
 double Session::now() const { return now_ms() + skew_; }
 
+bool Session::send_to(const Address& to, ByteSpan data) {
+    if (!send_hook_) return sock_.send_to(to, data);
+    send_hook_(to, data);
+    return true;
+}
+
+void Session::receive(const Address& from, ByteSpan data) {
+    std::lock_guard<std::mutex> lock(rx_mu_);
+    rx_q_.push_back({from, Bytes(data.begin(), data.end()), now()});
+}
+
 bool Session::host(u16 port, const std::string& name, const std::string& car, u8 paint, std::string* error) {
     close();
     update_required_.reset();
@@ -218,11 +246,11 @@ Writer Session::hello_msg(const std::string& name, const std::string& car, u8 pa
 }
 
 bool Session::join(const std::string& address, const std::string& name, const std::string& car, u8 paint,
-                   std::string* error) {
+                   std::string* error, const Address& at) {
     close();
     update_required_.reset();
-    Address a;
-    if (!resolve(address, kDefaultPort, a, error)) return false;
+    Address a = at;
+    if (!a.valid() && !resolve(address, kDefaultPort, a, error)) return false;
     if (!sock_.open_for(a, error)) return false;
     host_ = false;
     my_id_ = -1;
@@ -240,11 +268,11 @@ bool Session::join(const std::string& address, const std::string& name, const st
 }
 
 bool Session::host_via(const std::string& server, const std::string& name, const std::string& car, u8 paint,
-                       std::string* error) {
+                       std::string* error, const Address& at) {
     close();
     update_required_.reset();
-    Address srv;
-    if (!resolve(server, kDefaultRelayPort, srv, error)) return false;
+    Address srv = at;
+    if (!srv.valid() && !resolve(server, kDefaultRelayPort, srv, error)) return false;
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
     server_text_ = server;
@@ -270,7 +298,7 @@ bool Session::host_via(const std::string& server, const std::string& name, const
 }
 
 bool Session::join_code(const std::string& server, const std::string& code, const std::string& name,
-                        const std::string& car, u8 paint, std::string* error) {
+                        const std::string& car, u8 paint, std::string* error, const Address& at) {
     close();
     update_required_.reset();
     std::string c = normalize_code(code);
@@ -278,12 +306,13 @@ bool Session::join_code(const std::string& server, const std::string& code, cons
         if (error) *error = "a session code is 8 letters and digits";
         return false;
     }
-    Address srv;
-    if (!resolve(server, kDefaultRelayPort, srv, error)) return false;
+    Address srv = at;
+    if (!srv.valid() && !resolve(server, kDefaultRelayPort, srv, error)) return false;
     if (!sock_.open_for(srv, error)) return false;
     server_ = srv;
     server_text_ = server;
     lookup_code_ = c;
+    ask_again_ = true;
     host_ = false;
     my_id_ = -1;
     collect_local_endpoints();
@@ -324,6 +353,7 @@ void Session::close() {
     offers_.clear();
     downloads_.clear();
     settings_ = {};
+    race_hud_policy_ = HudPolicy::Off;
     course_confirmed_ = false;
     host_ = false;
     my_id_ = -1;
@@ -475,7 +505,9 @@ Writer Session::settings_msg() const {
     w.u8_(u8(Msg::Settings));
     w.str(settings_.course);
     w.u8_(u8(settings_.laps));
-    w.u8_(settings_.allow_mods ? 1 : 0);
+    // Protocol 8 readers use only bit zero for mod cars. Keep the packet
+    // length and all following fields (including TT's trailer) unchanged.
+    w.u8_(u8(settings_.allow_mods) | (u8(settings_.hud_overlays) << 1));
     w.u16_(settings_.ghost_ping_ms);
     w.u8_(settings_.stock_only ? 1 : 0);
     w.u16_(settings_.max_ps);
@@ -549,28 +581,27 @@ void Session::flush(Conn& c, double now) {
         w.data[count_at] = unrel;
         bool more = ri < in_flight || ui < c.unreliable.size();
         if (rel == 0 && unrel == 0 && (sent_any || (!c.ack_owed && now - c.last_send < kKeepaliveMs))) break;
-        bool lose = false;
-        if (loss_ > 0) {
-            rng_ = rng_ * 1664525u + 1013904223u;
-            lose = float(rng_ >> 8) / float(1 << 24) < loss_;
-        }
-        if (!lose) {
-            if (c.relay_key) { // through the relay server's channel
-                Writer rw;
-                rw.bytes(ByteSpan(reinterpret_cast<const u8*>(kRelayMagic), 4));
-                put_u64(rw, c.relay_key);
-                rw.bytes(w.data);
-                sock_.send_to(server_, rw.data);
-            } else {
-                sock_.send_to(c.addr, w.data);
-            }
-        }
+        send_datagram(c, w);
         sent_any = true;
         c.last_send = now;
         c.ack_owed = false;
         if (!more) break;
     }
     c.unreliable.clear();
+}
+
+bool Session::send_datagram(Conn& c, const Writer& w) {
+    if (loss_ > 0) {
+        rng_ = rng_ * 1664525u + 1013904223u;
+        if (float(rng_ >> 8) / float(1 << 24) < loss_) return true;
+    }
+    if (!c.relay_key) return send_to(c.addr, w.data);
+    Writer rw; // through the relay server's channel
+    rw.bytes(ByteSpan(reinterpret_cast<const u8*>(kRelayMagic), 4));
+    put_u64(rw, c.relay_key);
+    rw.bytes(w.data);
+    c.relay_bytes -= double(rw.data.size());
+    return send_to(server_, rw.data);
 }
 
 void Session::send_punch(const Address& to, u8 target, bool heard) {
@@ -582,7 +613,7 @@ void Session::send_punch(const Address& to, u8 target, bool heard) {
     w.u8_(u8(my_id_));
     w.u8_(target);
     w.u8_(heard ? 1 : 0);
-    sock_.send_to(to, w.data);
+    send_to(to, w.data);
 }
 
 void Session::handle_punch(const Address& from, ByteSpan data) {
@@ -804,6 +835,7 @@ void Session::process(Conn& conn, ByteSpan data, double arrived) {
     u16 ack = r.u16_();
     if (!r.ok()) return;
     c->last_recv = now();
+    c->heard = true;
     while (!c->out.empty() && seq_before(c->out.front().seq, ack)) c->out.pop_front();
     u8 nrel = r.u8_();
     for (u8 i = 0; i < nrel && r.ok(); ++i) {
@@ -854,16 +886,34 @@ void Session::send_join_punch(const Address& to, u64 nonce, bool from_host, bool
     w.u8_(from_host ? 0 : 0xFF);
     w.u8_(from_host ? 0xFF : 0);
     w.u8_(heard ? 1 : 0);
-    sock_.send_to(to, w.data);
+    send_to(to, w.data);
 }
 
+// Client: is this our join through the relay, with no word from the host so far?
+bool Session::unanswered(const Conn& c) const { return !host_ && !c.peer && c.relay_key && !c.heard; }
+
 void Session::connect_host(const Address& addr, u64 relay_key) {
-    if (host_conn() || hello_.empty()) return;
+    if (hello_.empty()) return;
+    if (Conn* c = host_conn()) {
+        if (!unanswered(*c) || c->relay_key == join_nonce_) return;
+        // A later join of ours takes over (same Hello, same time-out). Should the host know the silent one after all, it
+        // is told to forget it: we would be in its lobby twice.
+        for (int i = 0; i < 3; ++i) {
+            c->unreliable.push_back({u8(Msg::Bye)});
+            flush(*c, now());
+        }
+        c->addr = addr;
+        c->relay_key = relay_key;
+        c->out.front().sent = -1;
+        c->opened = now();
+        LOG_INFO("Online: trying the host again %s", relay_key ? "through the relay" : ("at " + addr.to_string()).c_str());
+        return;
+    }
     auto c = std::make_unique<Conn>();
     c->addr = addr;
     c->player = 0;
     c->relay_key = relay_key;
-    c->last_recv = now();
+    c->last_recv = c->opened = now();
     Writer w;
     w.data = hello_;
     send_reliable(*c, w);
@@ -981,6 +1031,10 @@ void Session::handle_server(Rv type, Reader& r) {
                 return;
             }
         }
+        if (Conn* c = host_conn(); c && unanswered(*c)) { // the silent join goes on alone
+            ask_again_ = false;
+            if (!join_nonce_) join_nonce_ = c->relay_key;
+        }
         bool fatal = (host_ && !registered_) || (!host_ && !host_conn());
         if (!fatal) return;
         Event e;
@@ -1072,9 +1126,13 @@ void Session::server_tick(double t) {
             }
             ++it;
         }
-    } else if (!host_conn()) {
-        if (!join_nonce_) {
-            if (t - server_started_ > 10000) return fail("the relay server does not answer");
+    } else if (Conn* c = host_conn(); !c || unanswered(*c)) {
+        // The relay tells the host of a join once, and that datagram may be lost: when our channel is open and the host
+        // stays silent, we look the code up again (a new join) while the silent one goes on until the new one can take over.
+        if (c && c->relay_key == join_nonce_) {
+            if (ask_again_ && t - c->opened > kAskAgainMs) join_nonce_ = 0, server_sent_ = 0;
+        } else if (!join_nonce_) {
+            if (!c && t - server_started_ > 10000) return fail("the relay server does not answer");
             if (t - server_sent_ > 500) {
                 Writer w = rv_request(Rv::Lookup, cookie_, relay_version());
                 w.str(lookup_code_);
@@ -1175,6 +1233,13 @@ void Session::drop(Conn& c, const std::string& reason) {
     e.kind = Event::Kind::Retire;
     e.player = u8(pid);
     push(std::move(e));
+    // Their half-sent packages will not finish, and what they asked for has nowhere to go.
+    std::vector<std::string> gone;
+    for (auto& [hash, in] : downloads_) {
+        in.waiting.erase(pid);
+        if (in.asked && in.owner == pid && !in.d.done && !in.d.failed) gone.push_back(hash);
+    }
+    for (const std::string& hash : gone) package_finished(hash, false, "that player is gone");
 }
 
 void Session::handle(Conn& c, ByteSpan msg, double arrived) {
@@ -1199,6 +1264,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         double sample = (t2 - t0) - (t1s - t1); // time on the wire (the other side's hold removed)
         if (!r.ok() || !std::isfinite(sample) || sample < 0 || sample > 10000 || t1s < t1) return;
         c.rtt = c.rtt <= 0 ? sample : c.rtt * 0.8 + sample * 0.2;
+        c.bulk_out.round_trip(sample);
         c.clock.emplace_back(sample, ((t1 - t0) + (t1s - t2)) * 0.5);
         if (c.clock.size() > kClockSamples) c.clock.pop_front();
         if (!host_ && !c.peer && c.clock.size() == 1) client_countdown(c);
@@ -1265,6 +1331,18 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
     default: break;
     }
     if (c.peer) return; // peer links carry only race traffic
+    if (raw == kMsgBulkAck) return c.bulk_out.acknowledge(r, arrived, t_now);
+    if (raw == kMsgBulk) {
+        if (c.player < 0) return; // not let in yet
+        c.bulk_in.receive(r, arrived);
+        while (std::optional<BulkPiece> p = c.bulk_in.next())
+            for (const auto& [hash, in] : downloads_)
+                if (in.request == p->request) { // (none: a download given up)
+                    package_data(c, std::string(hash), p->total, p->offset, p->data);
+                    break;
+                }
+        return;
+    }
 
     if (host_) {
         if (type == Msg::Hello) {
@@ -1350,10 +1428,12 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         if (type == Msg::PkgRequest) {
             std::string hash = r.str();
             u8 owner = r.u8_();
+            const u32 request = r.remaining() ? r.u32_() : 0; // (older games send none)
             if (!r.ok()) return;
-            if (offers_.count(hash)) return serve_package(c, hash);
+            if (offers_.count(hash)) return serve_package(c, hash, request);
+            if (downloads_.size() >= kMaxFetches && !downloads_.count(hash)) return package_error(c, hash, "not available");
             Incoming& in = downloads_[hash];
-            if (std::find(in.waiting.begin(), in.waiting.end(), c.player) == in.waiting.end()) in.waiting.push_back(c.player);
+            in.waiting[c.player] = request;
             if (in.asked && !in.d.failed) return; // already fetching it from the owner
             Conn* oc = nullptr;
             for (auto& x : conns_)
@@ -1366,11 +1446,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
             in.owner = owner;
             in.d = Download{};
             in.data.clear();
-            Writer w;
-            w.u8_(u8(Msg::PkgRequest));
-            w.str(hash);
-            w.u8_(owner);
-            send_reliable(*oc, w);
+            send_reliable(*oc, package_request(hash, in));
             return;
         }
         if (type == Msg::PkgChunk) return package_chunk(c, r);
@@ -1446,7 +1522,9 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
     switch (type) {
     case Msg::PkgRequest: { // the host fetches our package for another player
         std::string hash = r.str();
-        if (r.ok()) serve_package(c, hash);
+        r.u8_(); // the owner: us
+        const u32 request = r.remaining() ? r.u32_() : 0;
+        if (r.ok()) serve_package(c, hash, request);
         break;
     }
     case Msg::PkgChunk: package_chunk(c, r); break;
@@ -1561,7 +1639,10 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         Settings s;
         s.course = r.str();
         s.laps = r.u8_();
-        s.allow_mods = r.u8_() & 1;
+        const u8 mods = r.u8_();
+        s.allow_mods = mods & 1;
+        const u8 policy = (mods >> 1) & 3;
+        if (policy <= u8(HudPolicy::Full)) s.hud_overlays = HudPolicy(policy);
         s.ghost_ping_ms = r.u16_();
         s.stock_only = r.u8_() & 1;
         s.max_ps = r.u16_();
@@ -1623,6 +1704,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         grid_ = e.grid;
         remotes_.clear();
         start_host_ms_ = 0;
+        race_hud_policy_ = settings_.hud_overlays;
         phase_ = Phase::Loading;
         push(std::move(e));
         break;
@@ -1644,6 +1726,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         break;
     }
     case Msg::Lobby:
+        race_hud_policy_ = HudPolicy::Off;
         phase_ = Phase::Lobby;
         remotes_.clear();
         start_host_ms_ = 0;
@@ -1675,6 +1758,10 @@ void Session::poll() {
             drop(c, c.close_at > 0 ? "rejected" : "connection timed out");
             if (!sock_.is_open()) return;
             if (conns_.size() < before) continue;
+        } else if (c.out.size() > kMaxUnacked) {
+            drop(c, "does not acknowledge messages");
+            if (!sock_.is_open()) return;
+            continue;
         }
         ++i;
     }
@@ -1687,6 +1774,10 @@ void Session::poll() {
     server_tick(t);
     if (!sock_.is_open()) return;
     punch(t);
+    // Host: until the countdown starts, a guest that has not answered the start signal gets another copy of it as often as
+    // a state in the race. (Out of order as well: a copy is taken as the signal itself, and what follows it is ignored.)
+    const bool again = host_ && phase_ == Phase::Racing && t < start_host_ms_ && t - go_sent_ >= kGoEveryMs;
+    if (again) go_sent_ = t;
     for (auto& c : conns_) {
         if (t - c->last_ping > kPingMs) {
             Writer w;
@@ -1695,9 +1786,27 @@ void Session::poll() {
             send_unreliable(*c, w);
             c->last_ping = t;
         }
+        if (c->bulk_in.ack_owed()) {
+            Writer w;
+            w.u8_(kMsgBulkAck);
+            c->bulk_in.write_ack(w, t);
+            send_unreliable(*c, w);
+        }
         pump_transfers(*c);
+        if (again)
+            for (const Conn::Out& o : c->out)
+                if (o.sent >= 0 && o.msg[0] == u8(Msg::Go)) c->unreliable.push_back(o.msg);
         flush(*c, t);
     }
+    if (phase_ != Phase::Lobby) return; // package data never flows during a race
+    // After everyone's own messages. The first in line changes: the later ones wait behind it in our uplink.
+    int sharing = 0;
+    double pace = 0;
+    for (const auto& c : conns_)
+        if (!c->bulk_out.idle() || (!c->sends.empty() && c->sends.front().request)) ++sharing, pace += c->bulk_out.pace();
+    if (!sharing) return;
+    ++bulk_turn_;
+    for (size_t i = 0; i < conns_.size(); ++i) pump_bulk(*conns_[(i + bulk_turn_) % conns_.size()], t, sharing, pace / sharing);
 }
 
 std::optional<Event> Session::next_event() {
@@ -1782,15 +1891,19 @@ void Session::set_settings(const Settings& s) {
         cancel_start();
         for (Player& p : players_) p.course_ready = p.ready = false;
         roster_dirty_ = true;
-        // An abandoned course can be much larger than the next one. Stop sending it. Already queued chunks
-        // precede the new Settings on the reliable channel, so a later selection starts cleanly at offset zero.
+        // An abandoned course can be much larger than the next one. Stop sending it. What is already on its
+        // way names the old request (to older games it precedes the new Settings), so a later selection starts cleanly
+        // at offset zero.
         if (settings_.course_mod && (!s.course_mod || settings_.course_mod->hash != s.course_mod->hash)) {
             const std::string& old = settings_.course_mod->hash;
-            for (auto& c : conns_) std::erase_if(c->sends, [&](const Conn::Send& send) { return send.hash == old; });
+            for (auto& c : conns_)
+                for (auto* sends : {&c->sends, &c->bulk_sends})
+                    std::erase_if(*sends, [&](const Conn::Send& send) { return send.hash == old; });
             offers_.erase(old);
         }
     }
     settings_ = s;
+    if (settings_.hud_overlays > HudPolicy::Full) settings_.hud_overlays = HudPolicy::Off;
     settings_.laps = std::clamp(s.laps, 1, 99);
     broadcast_reliable(settings_msg());
 }
@@ -1876,6 +1989,7 @@ int Session::relay_links_needed() const {
 }
 
 void Session::start_load() {
+    race_hud_policy_ = settings_.hud_overlays;
     phase_ = Phase::Loading;
     remotes_.clear();
     start_host_ms_ = 0;
@@ -1936,6 +2050,7 @@ void Session::go(u32 delay_ms) {
     if (!host_) return;
     phase_ = Phase::Racing;
     start_host_ms_ = now() + double(delay_ms);
+    go_sent_ = 0;
     Writer w;
     w.u8_(u8(Msg::Go));
     w.f64_(start_host_ms_);
@@ -1950,6 +2065,7 @@ void Session::lobby() {
     if (!host_) return;
     if (reserved_) release_slots(); // the race's link slots are free for the next lobby
     reserved_ = false;
+    race_hud_policy_ = HudPolicy::Off;
     phase_ = Phase::Lobby;
     remotes_.clear();
     start_host_ms_ = 0;
@@ -2094,6 +2210,8 @@ void Session::retire() {
 namespace {
 constexpr size_t kChunk = 1000;
 constexpr size_t kChunksInFlight = 24;
+constexpr int kBulkPerPoll = 256;             // datagrams, all transfers together: a fast LAN must not hold up a frame
+constexpr double kRelayLobbyRate = 30e3 / 1000; // bytes per ms: under the relay's lobby channel limit (32e3 a second)
 } // namespace
 
 u32 Session::package_limit(u8 owner) const {
@@ -2125,14 +2243,18 @@ std::shared_ptr<const Bytes> Session::take_package(const std::string& hash) {
     return b;
 }
 
-void Session::serve_package(Conn& to, const std::string& hash) {
+void Session::serve_package(Conn& to, const std::string& hash, u32 request) {
     auto it = offers_.find(hash);
     if (it == offers_.end()) return package_error(to, hash, "not available");
     if (it->second->size() > package_limit_for_link(to.relay_key != 0))
         return package_error(to, hash, "exceeds the 32 MiB relay limit");
-    for (const Conn::Send& s : to.sends)
-        if (s.hash == hash) return; // already on its way
-    to.sends.push_back({hash, it->second, 0});
+    if (to.no_bulk) request = 0;
+    for (Conn::Send& s : to.sends)
+        if (s.hash == hash) { // already on its way
+            if (s.request != request) s.request = request, s.offset = 0; // asked again, from the start
+            return;
+        }
+    to.sends.push_back({hash, it->second, 0, request});
 }
 
 void Session::package_error(Conn& to, const std::string& hash, const std::string& why) {
@@ -2145,7 +2267,7 @@ void Session::package_error(Conn& to, const std::string& hash, const std::string
 
 void Session::pump_transfers(Conn& c) {
     if (phase_ != Phase::Lobby) return; // never during a race
-    while (!c.sends.empty() && c.out.size() < kChunksInFlight) {
+    while (!c.sends.empty() && !c.sends.front().request && c.out.size() < kChunksInFlight) {
         Conn::Send& s = c.sends.front();
         size_t n = std::min(kChunk, s.blob->size() - s.offset);
         Writer w;
@@ -2160,13 +2282,72 @@ void Session::pump_transfers(Conn& c) {
     }
 }
 
+void Session::pump_bulk(Conn& c, double t, int sharing, double fair_pace) {
+    BulkSender& b = c.bulk_out;
+    b.tick(t, sharing, fair_pace, t - c.last_recv < 1000);
+    if (b.stuck()) return leave_bulk(c);
+    if (c.relay_key) {
+        c.relay_bytes = std::clamp(c.relay_bytes, -32e3, 0.0) + std::min(t - c.relay_at, 100.0) * kRelayLobbyRate;
+        c.relay_at = t;
+    }
+    for (int n = std::max(1, kBulkPerPoll / sharing); n > 0 && b.may_send() && (!c.relay_key || c.relay_bytes > 0); --n) {
+        if (!b.repeats()) {
+            if (b.full() || c.sends.empty() || !c.sends.front().request) return;
+            Conn::Send& s = c.sends.front();
+            const size_t size = std::min(kBulkPiece, s.blob->size() - s.offset);
+            b.add(s.request, s.blob, s.offset, size);
+            s.offset += size;
+            if (s.offset >= s.blob->size()) {
+                std::erase_if(c.bulk_sends, [&](const Conn::Send& x) { return !b.missing(x.request); });
+                c.bulk_sends.push_back(std::move(s));
+                c.sends.pop_front();
+            }
+        }
+        Writer m, w;
+        m.u8_(kMsgBulk);
+        b.write(m);
+        w.bytes(ByteSpan(reinterpret_cast<const u8*>(kMagic), 4));
+        w.u16_(kProtocolVersion);
+        w.u16_(c.recv_next);
+        w.u8_(0);
+        w.u8_(1);
+        w.u16_(u16(m.data.size()));
+        w.bytes(m.data);
+        if (!send_datagram(c, w)) return; // the socket is full: at the next poll
+        b.sent(t);
+    }
+}
+
+void Session::leave_bulk(Conn& c) {
+    LOG_INFO("Online: package data does not get through to %s: over the reliable channel instead", c.addr.to_string().c_str());
+    c.sends.insert(c.sends.begin(), c.bulk_sends.begin(), c.bulk_sends.end());
+    std::erase_if(c.sends, [&](Conn::Send& s) {
+        const std::optional<size_t> from = s.request ? c.bulk_out.missing(s.request) : std::nullopt;
+        if (from) s.offset = *from;
+        s.request = 0;
+        return s.offset >= s.blob->size(); // (it got there)
+    });
+    c.bulk_sends.clear();
+    c.bulk_out = BulkSender();
+    c.no_bulk = true;
+}
+
+Writer Session::package_request(const std::string& hash, Incoming& in) {
+    in.request = ++requests_;
+    Writer w;
+    w.u8_(u8(Msg::PkgRequest));
+    w.str(hash);
+    w.u8_(in.owner);
+    w.u32_(in.request); // we take it over the bulk channel (older games ignore this and use the reliable one)
+    return w;
+}
+
 void Session::request_package(const std::string& hash, u8 owner, u32 size) {
     Incoming& in = downloads_[hash];
     if (in.d.done) return;
     if (in.asked && !in.d.failed) {
         // A guest may already be fetching this through us when we accept.
-        if (host_ && std::find(in.waiting.begin(), in.waiting.end(), 0) == in.waiting.end()) {
-            in.waiting.push_back(0);
+        if (host_ && in.waiting.emplace(0, 0).second) {
             if (size && in.d.total && size != in.d.total) return package_finished(hash, false, "bad transfer");
             if (size) in.d.total = size;
         }
@@ -2176,7 +2357,7 @@ void Session::request_package(const std::string& hash, u8 owner, u32 size) {
     in.asked = true;
     in.owner = owner;
     in.d.total = size;
-    if (host_) in.waiting.push_back(0);
+    if (host_) in.waiting[0] = 0;
     // The host may also accept after forwarding is complete. A verified
     // package in the session cache still needs to reach the installer.
     if (auto it = offers_.find(hash); it != offers_.end()) {
@@ -2186,19 +2367,15 @@ void Session::request_package(const std::string& hash, u8 owner, u32 size) {
         return package_finished(hash, true, "");
     }
     if (size > package_limit(owner)) return package_finished(hash, false, "package too large for this connection");
-    Writer w;
-    w.u8_(u8(Msg::PkgRequest));
-    w.str(hash);
-    w.u8_(owner);
     if (host_) {
         for (auto& c : conns_)
             if (c->player == int(owner) && !c->peer) {
-                send_reliable(*c, w);
+                send_reliable(*c, package_request(hash, in));
                 return;
             }
         package_finished(hash, false, "that player is gone");
     } else if (Conn* h = host_conn()) {
-        send_reliable(*h, w);
+        send_reliable(*h, package_request(hash, in));
     }
 }
 
@@ -2209,14 +2386,14 @@ void Session::package_finished(const std::string& hash, bool ok, const std::stri
     in.d.done = ok;
     in.d.failed = !ok;
     if (ok && !in.complete) in.complete = std::make_shared<const Bytes>(std::move(in.data));
-    const bool self = !host_ || std::find(in.waiting.begin(), in.waiting.end(), 0) != in.waiting.end();
+    const bool self = !host_ || in.waiting.count(0);
     if (host_) {
         if (ok) offers_[hash] = in.complete;
-        for (int pid : in.waiting) {
+        for (const auto& [pid, request] : in.waiting) {
             if (pid == 0) continue;
             for (auto& c : conns_)
                 if (c->player == pid && !c->peer) {
-                    if (ok) serve_package(*c, hash);
+                    if (ok) serve_package(*c, hash, request);
                     else package_error(*c, hash, why);
                 }
         }
@@ -2239,6 +2416,16 @@ void Session::package_chunk(Conn& from, Reader& r) {
     u32 total = r.u32_(), offset = r.u32_();
     ByteSpan data = r.bytes(r.remaining());
     if (!r.ok()) return;
+    // The sender may turn to this channel midway. It goes on from the last piece it knows we have, or before.
+    if (auto it = downloads_.find(hash); it != downloads_.end() && (!host_ || from.player == it->second.owner)) {
+        Incoming& in = it->second;
+        if (in.request && offset < in.data.size()) in.data.resize(offset);
+        in.request = 0; // (pieces still on their way are late)
+    }
+    package_data(from, hash, total, offset, data);
+}
+
+void Session::package_data(Conn& from, const std::string& hash, u32 total, u32 offset, ByteSpan data) {
     auto it = downloads_.find(hash);
     if (it == downloads_.end() || it->second.d.done || it->second.d.failed) return; // not asked for
     Incoming& in = it->second;

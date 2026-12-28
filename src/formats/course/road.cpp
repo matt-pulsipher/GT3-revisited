@@ -23,8 +23,7 @@ void check_table(ByteSpan d, u32 off, u64 count, u32 stride, const char* what) {
 
 // Lookup grid: u32 cells_off, s16 nx, s16 nz, f32 xs[nx], f32 zs[nz]; at
 // cells_off (nx-1)*(nz-1) u32 offsets, each to groups {u16 n, u16 segment,
-// u16 triangle[n]} ending with n = 0.
-// A lookup grid: breakpoints, then per cell a list of groups {u16 n, u16 segment, u16 id[n]} ending with n = 0.
+// u16 id[n]} ending with n = 0.
 // `id_count(segment)` bounds the ids (triangles of the segment, or wall points).
 template <typename IdCount> RoadGrid parse_grid(ByteSpan d, u32 off, u32 nseg, IdCount id_count) {
     RoadGrid g;

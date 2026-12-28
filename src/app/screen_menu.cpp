@@ -172,6 +172,7 @@ private:
             } else {
                 scene_ = std::make_unique<MenuScene>(MenuScene::load(*app.vfs(), path));
                 renderer_->set_scene(scene_.get());
+                missing_images_ = scene_->image_failures() != 0;
             }
             viewing_ = true;
         } catch (const std::exception& e) {
@@ -302,7 +303,7 @@ private:
                                       "Focus   /   " + std::to_string(pg->items.size()) + " items";
             tools_.draw(ui, {body.x, panel.bottom(), pw, row}, {{FocusUp, "-"}, {0, focus, false, pw - 92}, {FocusDown, "+"}});
             ui.label({body.x + 10, body.bottom() - 24, pw - 20, 24}, std::to_string(f.images.size()) + " images" +
-                     (scene_->image_failures() ? "   /   Missing images" : ""), 14, ui.palette().muted);
+                     (missing_images_ ? "   /   Missing images" : ""), 14, ui.palette().muted);
         }
 
         // Compose at native 640x448 into a texture, then show it at 4:3.
@@ -388,6 +389,7 @@ private:
     bool viewing_ = false;
     std::string path_;
     std::unique_ptr<MenuScene> scene_;
+    bool missing_images_ = false; // scene_ has some that do not decode
     int page_ = 0, focus_ = -1, layer_sel_ = 0;
     std::vector<int> layers_;
     RenderOptions render_opts_;

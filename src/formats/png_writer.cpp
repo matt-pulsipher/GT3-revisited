@@ -4,6 +4,8 @@
 
 #include <zlib.h>
 
+#include <algorithm>
+
 namespace gt3r {
 
 namespace {
@@ -31,6 +33,63 @@ void chunk(Bytes& out, const char* type, const Bytes& data) {
 }
 
 } // namespace
+
+namespace {
+
+size_t rgb_rows_bytes(u32 width, u32 height) { return size_t(height) * (size_t(width) * 3 + 1); }
+
+constexpr size_t kBeforeData = 8 + 25 + 8; // the signature, the IHDR chunk, the IDAT chunk's length and type
+constexpr size_t kAfterData = 4 + 12;      // its CRC, the IEND chunk
+
+void put(u8*& at, const Bytes& b) { at = std::copy(b.begin(), b.end(), at); }
+
+} // namespace
+
+size_t RgbPngEncoder::bytes(u32 width, u32 height) {
+    const size_t rows = rgb_rows_bytes(width, height);
+    return rows + kBeforeData + compressBound(uLong(rows)) + kAfterData;
+}
+
+void RgbPngEncoder::take(u32 width, u32 height, const std::vector<u32>& rgba) {
+    if (rgba.size() < size_t(width) * height) throw FormatError("a picture smaller than its size");
+    w_ = width, h_ = height;
+    rows_.resize(rgb_rows_bytes(width, height));
+    u8* o = rows_.data();
+    for (u32 y = 0; y < height; ++y) {
+        *o++ = 1; // filter: Sub
+        const u8* row = reinterpret_cast<const u8*>(rgba.data() + size_t(y) * width);
+        u8 left[3] = {0, 0, 0};
+        for (u32 x = 0; x < width; ++x, row += 4)
+            for (int c = 0; c < 3; ++c) *o++ = u8(row[c] - left[c]), left[c] = row[c];
+    }
+}
+
+ByteSpan RgbPngEncoder::encode(int level) {
+    uLongf size = compressBound(uLong(rows_.size()));
+    if (const size_t need = kBeforeData + size + kAfterData; need > png_bytes_) {
+        png_.reset(), png_bytes_ = 0; // (the old one first: never both)
+        png_.reset(new u8[need]); // (not cleared: only what is written takes memory)
+        png_bytes_ = need;
+    }
+    u8* const data = png_.get() + kBeforeData;
+    if (compress2(data, &size, rows_.data(), uLong(rows_.size()), level) != Z_OK) throw FormatError("deflate failed");
+    Bytes head = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    Bytes ihdr;
+    put32be(ihdr, w_);
+    put32be(ihdr, h_);
+    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0}); // 8-bit RGB
+    chunk(head, "IHDR", ihdr);
+    put32be(head, u32(size));
+    head.insert(head.end(), {'I', 'D', 'A', 'T'});
+    u8* at = png_.get();
+    put(at, head);
+    at += size;
+    Bytes tail;
+    put32be(tail, u32(crc32(0, data - 4, uInt(size + 4)))); // (the type and the data)
+    chunk(tail, "IEND", {});
+    put(at, tail);
+    return {png_.get(), size_t(at - png_.get())};
+}
 
 Bytes encode_png_rgb(u32 width, u32 height, const std::vector<u32>& rgba, int level) {
     Bytes raw(size_t(height) * (size_t(width) * 3 + 1));
