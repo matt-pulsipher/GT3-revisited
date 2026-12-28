@@ -105,14 +105,17 @@ std::vector<std::pair<u64, std::string>> pictures_in(const std::string& dir);
 void set_pack(std::shared_ptr<const Pack> pack);
 std::shared_ptr<const Pack> current_pack();
 
-// work(k) for every k < n, each putting one of the pack's pictures in place, on this thread and as many more as are free:
-// every caller shares one set of helper threads (three fewer than the device has processors, at most seven), and
-// the pictures being read and decoded wait for one another so that together they stay within a share of the device's
-// memory (one larger than that goes alone). An error in one is thrown here once the others have ended.
+// work(k) for every k < n, each putting one of the pack's pictures in place, on this thread and as many helpers as are
+// free. Every caller shares them: three fewer than the device has processors and at most seven, none with less than 5 GB of
+// memory. A helper takes a picture only while all those in hand stay within a share of the device's memory. What fails
+// beside helpers, or has no room, is done again by this thread alone, and only then does an error count: `work` must
+// leave everything as it was when it throws.
 void for_each_picture(size_t n, const std::function<void(size_t)>& work);
-// The most for_each_picture had in hand at once since the last call, in bytes, and the memory the pictures share.
+// The most for_each_picture had in hand at once since the last call, in bytes; the memory the pictures share; the
+// helpers that are free.
 struct PicturesInHand {
     u64 most = 0, limit = 0;
+    unsigned helpers = 0;
 };
 PicturesInHand pictures_in_hand();
 

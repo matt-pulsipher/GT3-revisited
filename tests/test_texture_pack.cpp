@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <new>
 #include <system_error>
 #include <thread>
 
@@ -250,39 +251,53 @@ TEST(texture_pack_replaces_a_large_set) {
     }
 }
 
-// Large pictures wait for one another: what is in hand at once stays within the limit, however many threads ask.
+// Helpers take a large picture only while there is room for it; the callers go ahead on their own, as without helpers.
 TEST(texture_pack_pictures_in_hand_are_bounded) {
     const auto dir = test::temp_dir("tp-in-hand");
-    const std::string path = write_png(dir / "large.png", 4096, 2048, std::vector<u32>(4096 * 2048, 0xFF102030u));
-    texture_pack::Pack pack; // (one file under many keys: a picture each)
-    for (u64 k = 0; k < 24; ++k) pack.add_file(k, path);
-    texture_pack::pictures_in_hand();
-    std::atomic<int> right{0};
-    parallel_for(3, 3, [&](size_t caller) { // (cars are built on several threads)
-        texture_pack::for_each_picture(8, [&](size_t k) {
-            const auto image = pack.find(caller * 8 + k);
-            if (image && image->width == 4096 && image->rgba.back() == 0xFF102030u) ++right;
+    for (const u32 height : {2048u, 4096u}) { // (a helper has room for the first, if any)
+        const std::string path = write_png(dir / "large.png", 4096, height, std::vector<u32>(4096 * height, 0xFF102030u));
+        texture_pack::Pack pack; // (one file under many keys: a picture each)
+        for (u64 k = 0; k < 24; ++k) pack.add_file(k, path);
+        texture_pack::pictures_in_hand();
+        std::atomic<int> right{0};
+        parallel_for(3, 3, [&](size_t caller) { // (cars are built on several threads)
+            texture_pack::for_each_picture(8, [&](size_t k) {
+                const auto image = pack.find(caller * 8 + k);
+                if (image && image->width == 4096 && image->rgba.back() == 0xFF102030u) ++right;
+            });
         });
-    });
-    CHECK(right == 24);
-    const texture_pack::PicturesInHand hand = texture_pack::pictures_in_hand();
-    const u64 one = 8ull * 4096 * 2048;
-    CHECK(hand.most >= one && hand.most <= std::max(hand.limit, one + (1 << 20)));
-    CHECK(texture_pack::pictures_in_hand().most == 0); // (all given back)
+        CHECK(right == 24);
+        const texture_pack::PicturesInHand hand = texture_pack::pictures_in_hand();
+        const u64 one = 8ull * 4096 * height + (1 << 20);
+        CHECK(hand.most <= 3 * one + (height == 2048 ? hand.limit : 0));
+        CHECK(texture_pack::pictures_in_hand().most == 0); // (all given back)
+    }
 }
 
-TEST(texture_pack_for_each_picture_passes_errors_on) {
-    std::atomic<int> ran{0};
+// What fails beside helpers is done again by the caller alone; an error there is the caller's.
+TEST(texture_pack_for_each_picture_does_failures_again) {
+    const unsigned helpers = texture_pack::pictures_in_hand().helpers;
+    const std::thread::id caller = std::this_thread::get_id();
+    std::vector<std::atomic<int>> tries(20);
+    std::atomic<bool> alone{true};
+    if (helpers) {
+        texture_pack::for_each_picture(tries.size(), [&](size_t k) {
+            if (++tries[k] == 1 && k % 3 != 1) throw std::bad_alloc();
+            if (tries[k] == 2 && std::this_thread::get_id() != caller) alone = false;
+        });
+        for (size_t k = 0; k < tries.size(); ++k) CHECK(tries[k] == (k % 3 != 1 ? 2 : 1));
+        CHECK(alone);
+    }
     std::string error;
     try {
         texture_pack::for_each_picture(20, [&](size_t k) {
-            ++ran;
-            if (k == 7) throw FormatError("picture 7");
+            if (k == 7 || k == 12) throw FormatError("picture " + std::to_string(k));
         });
     } catch (const FormatError& e) {
         error = e.what();
     }
-    CHECK(error == "picture 7" && ran == 20);
+    CHECK(error == "picture 7");
+    CHECK(texture_pack::pictures_in_hand().helpers == helpers); // (all given back)
     // However many ask at once, the threads at work are the callers and the helpers they share.
     std::atomic<int> now{0}, most{0};
     parallel_for(6, 6, [&](size_t) {
@@ -293,7 +308,7 @@ TEST(texture_pack_for_each_picture_passes_errors_on) {
             --now;
         });
     });
-    CHECK(most <= 6 + 7);
+    CHECK(most <= 6 + int(helpers) && helpers <= 7);
 }
 
 TEST(texture_set_mip_levels_follow_tex1) {

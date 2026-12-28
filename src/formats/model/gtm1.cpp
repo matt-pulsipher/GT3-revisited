@@ -927,7 +927,8 @@ int decode_texture_set(ByteSpan tex1, std::vector<scene::Texture>& out, const st
             scene::Texture& st = out[size_t(first) + f.index];
             const auto r = texture_pack::replacement_for_set(*pack, t, f.index, memory, st.rgba.vec().data(), f.key, &f.tex0);
             if (!r) return;
-            st.width = r->width, st.height = r->height, st.rgba = r->rgba, st.nearest = false, st.no_mips = false;
+            st.rgba = r->rgba; // (first: the copy can fail)
+            st.width = r->width, st.height = r->height, st.nearest = false, st.no_mips = false;
             f.done = true;
         });
         for (const Found& f : found)

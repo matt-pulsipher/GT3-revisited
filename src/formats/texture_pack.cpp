@@ -14,8 +14,8 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -67,48 +67,48 @@ namespace {
 // What every for_each_picture shares.
 struct Hands {
     std::mutex mutex;
-    std::condition_variable freed;
-    unsigned helpers = std::clamp(std::thread::hardware_concurrency(), 3u, 10u) - 3; // threads not lent yet
-    const u64 limit = u64(std::clamp(SDL_GetSystemRAM() / 64, 32, 256)) << 20;
+    const int memory = SDL_GetSystemRAM(); // MB; 0 when not known
+    // Threads not lent yet: none on a device sold with 4 GB or less, where a race load leaves no memory to spare.
+    unsigned helpers = memory < 5 * 1024 ? 0 : std::clamp(std::thread::hardware_concurrency(), 3u, 10u) - 3;
+    const u64 limit = u64(std::clamp(memory / 64, 0, 128)) << 20;
     u64 bytes = 0, most = 0; // in hand
 };
 
 Hands& hands() {
-    static Hands h;
+    static Hands& h = *new Hands; // (kept to the end: a course may still be building as the program exits)
     return h;
 }
 
+// Thrown on a helper whose picture has no room.
+struct NoRoom {};
+
 // The memory the picture this thread is putting in place takes, from reading its file until its texels are the
-// texture's.
+// texture's. A calling thread goes ahead whatever is in hand, as it does without helpers; nothing waits.
 struct InHand {
-    InHand() { current = this; }
+    explicit InHand(bool on_helper) : helper(on_helper) { current = this; }
     ~InHand() {
         current = nullptr;
         Hands& h = hands();
-        {
-            std::lock_guard lock(h.mutex);
-            h.bytes -= bytes;
-        }
-        h.freed.notify_all();
+        std::lock_guard lock(h.mutex);
+        h.bytes -= bytes;
     }
     void take(u64 more) {
         Hands& h = hands();
-        std::unique_lock lock(h.mutex);
-        // (One that has a picture and needs another, the native one a PCSX2 picture gives way to, does not wait: two such
-        // would wait for each other.)
-        if (!bytes) h.freed.wait(lock, [&] { return !h.bytes || h.bytes + more <= h.limit; });
+        std::lock_guard lock(h.mutex);
+        if (helper && h.bytes + more > h.limit) throw NoRoom{};
         bytes += more, h.bytes += more, h.most = std::max(h.most, h.bytes);
     }
+    const bool helper;
     u64 bytes = 0;
-    static thread_local InHand* current; // (none outside for_each_picture)
+    static thread_local InHand* current; // (none where one thread does all)
 };
 thread_local InHand* InHand::current = nullptr;
 
-// A picture's file; within for_each_picture once there is room for it: the file, with its image data and the rows that
-// inflates to, then with the rows and the texels.
-std::optional<Bytes> read_picture(const std::string& path) {
+// A picture's file; beside helpers once there is room for it: the file, with its image data and the rows that inflates
+// to, then with the rows and the texels.
+Bytes read_picture(const std::string& path) {
     const std::unique_ptr<File> file = File::open(path);
-    if (!file) return std::nullopt;
+    if (!file) throw FormatError("cannot read the file");
     if (InHand::current) {
         u8 head[24];
         const size_t n = size_t(std::min<u64>(file->size(), sizeof head));
@@ -126,42 +126,53 @@ std::optional<Bytes> read_picture(const std::string& path) {
 } // namespace
 
 void for_each_picture(size_t n, const std::function<void(size_t)>& work) {
-    if (!n) return;
+    std::vector<size_t> again; // done by this thread alone in the end
+    again.reserve(n);
     Hands& h = hands();
     unsigned lent;
     {
         std::lock_guard lock(h.mutex);
-        lent = unsigned(std::min<size_t>(h.helpers, n - 1));
+        lent = unsigned(std::min<size_t>(h.helpers, n ? n - 1 : 0));
         h.helpers -= lent;
     }
+    if (!lent) {
+        for (size_t k = 0; k < n; ++k) work(k);
+        return;
+    }
     std::mutex mutex;
-    std::exception_ptr error;
+    std::atomic<size_t> next{0};
     const std::thread::id caller = std::this_thread::get_id();
-    parallel_for(n, lent + 1, [&](size_t k) { // (its work must not throw)
+    parallel_for(lent + 1, lent + 1, [&](size_t) { // (its work must not throw)
         // A helper gives way to the threads that draw: a course is also built while the menus run.
-        if (std::this_thread::get_id() != caller) {
-            thread_local const bool gives_way = SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
-            (void)gives_way;
-        }
-        try {
-            InHand in_hand;
-            work(k);
-        } catch (...) {
+        const bool helper = std::this_thread::get_id() != caller;
+        if (helper) SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+        for (size_t k; (k = next++) < n;) {
+            bool room = true;
+            try {
+                InHand in_hand(helper);
+                work(k);
+                continue;
+            } catch (const NoRoom&) {
+                room = false;
+            } catch (...) { // (memory or open files may have run short because of the others)
+            }
             std::lock_guard lock(mutex);
-            if (!error) error = std::current_exception();
+            again.push_back(k);
+            if (!room) return;
         }
     });
     {
         std::lock_guard lock(h.mutex);
         h.helpers += lent;
     }
-    if (error) std::rethrow_exception(error);
+    std::sort(again.begin(), again.end());
+    for (size_t k : again) work(k);
 }
 
 PicturesInHand pictures_in_hand() {
     Hands& h = hands();
     std::lock_guard lock(h.mutex);
-    return {std::exchange(h.most, h.bytes), h.limit};
+    return {std::exchange(h.most, h.bytes), h.limit, h.helpers};
 }
 
 // --- Pack ----------------------------------------------------------------------
@@ -245,14 +256,11 @@ std::shared_ptr<const Image> Pack::load(const File& file) const {
     std::string error;
     const std::string& path = file.path;
     try {
-        if (std::optional<Bytes> data = read_picture(path)) {
-            PngImage png = decode_png(*data, kMaxReplacementSide, kMaxReplacementPixels);
-            img = std::make_shared<Image>();
-            img->width = png.width, img->height = png.height, img->rgba = std::move(png.rgba);
-        } else {
-            error = "cannot read the file";
-        }
+        PngImage png = decode_png(read_picture(path), kMaxReplacementSide, kMaxReplacementPixels);
+        img = std::make_shared<Image>();
+        img->width = png.width, img->height = png.height, img->rgba = std::move(png.rgba);
     } catch (const std::exception& e) {
+        if (InHand::current) throw; // (for_each_picture tries it again without helpers)
         error = e.what();
     }
     std::lock_guard lock(mutex_);
