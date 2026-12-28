@@ -51,6 +51,8 @@
 #include "race/race_playlist.h"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -267,6 +269,7 @@ private:
     };
     std::thread measure_thread_;
     std::atomic<bool> measure_stop_{false};
+    std::condition_variable measure_wake_; // measure_stop_ was set: ends the thread's wait
     std::atomic<u64> racing_until_{0}; // SDL ticks (ms)
     std::atomic<bool> away_{false};
     mutable std::mutex measured_mutex_;   // the work below and the results
