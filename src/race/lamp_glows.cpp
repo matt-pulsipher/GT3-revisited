@@ -446,13 +446,6 @@ void CarLampGlows::draw(SDL_Renderer* r, const SDL_FRect& rect, const render::Ma
 }
 
 void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
-                       const render::Frustum& fr, const std::vector<Car>& cars, const Blocked& blocked,
-                       const render::Mat4* proj, OcclusionHistory* hist) const {
-    add(b, rect, view, eye, fr, cars, Through([&](const render::Vec3& from, const render::Vec3& to, int) { return blocked(from, to) ? 0.0f : 1.0f; }),
-        proj, hist);
-}
-
-void CarLampGlows::add(render::ScreenBatch& b, const SDL_FRect& rect, const render::Mat4& view, const render::Vec3& eye,
                        const render::Frustum& fr, const std::vector<Car>& cars, const Through& through,
                        const render::Mat4* proj, OcclusionHistory* hist) const {
     if (!active_) return;
