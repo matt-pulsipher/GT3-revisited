@@ -9,11 +9,10 @@
 namespace gt3r::net {
 
 namespace {
-constexpr double kQueueMs = 15;        // the queue a transfer may build in the network
-constexpr double kTooMuchLoss = 0.18;  // more than this is a full link, not a bad one
+constexpr double kQueueMs = 5;         // the queue the pieces beyond the smallest window may build in the network
+constexpr double kTooMuchLoss = 0.12;  // more than this is a full link, not a bad one
 constexpr double kMaxHoldMs = 50;      // the most a receiver may say it held an acknowledgment (else it could hide a queue)
-constexpr double kBaseMs = 30000;      // the shortest round trip is of the last one to two of these
-constexpr double kRoomMs = 5000;       // without a cut for this long, the window doubles again
+constexpr double kRoomMs = 5000;       // without a cut for this long, the window ramps up again
 } // namespace
 
 // --- sending ---
@@ -30,26 +29,32 @@ void BulkSender::changed(double now) {
     limited_ = false;
 }
 
-void BulkSender::tick(double now, int sharing, double fair_pace) {
+std::optional<size_t> BulkSender::missing(u32 request) const {
+    for (const Piece& p : out_) // (the first one has not arrived, so none after it was handed over for certain)
+        if (p.request == request) return p.offset;
+    return std::nullopt;
+}
+
+void BulkSender::tick(double now, int sharing, double fair_pace, bool heard) {
     sharing_ = std::max(1, sharing);
     behind_ = std::clamp(fair_pace / pace(), 0.25, 4.0);
     const double dt = std::clamp(now - ticked_, 0.0, 100.0);
     ticked_ = now;
-    const double add = (ramp_ ? 2.0 : 1.25) * window_ * dt / std::max(turn_, 1.0);
+    const double add = 1.25 * window_ * dt / std::max(turn_, 1.0);
     allowance_ = std::min(allowance_ + add, add + 1);
     // Sent before one that arrived, and not there well after it should have been: lost.
-    const double late = std::max({5.0, base() < kNone ? base() / 8 : 0, 3 * jitter_});
+    const double late = std::max({5.0, least_ < kNone ? least_ / 8 : 0, 3 * jitter_});
     for (Piece& p : out_)
         if (p.state == State::Flying && p.sent <= newest_ && (p.sent + late < newest_ || p.sent + turn_ + late < now)) lose(p);
     if (flying_ == 0) progress_ = now;
+    else if (heard) unheard_ += dt;
     const double wait = std::max(1.5 * turn_ + 50, 100.0);
     if (now - progress_ < std::min(wait * backoff_, std::max(wait, 1000.0))) return;
-    // Nothing came back: the link is down or everything was lost. Feel for it with a few pieces.
+    // Nothing came back: the link is down or everything was lost.
     for (Piece& p : out_)
         if (p.state == State::Flying) lose(p);
-    window_ = 2;
+    window_ = kLeastWindow;
     ramp_ = true;
-    feeling_ = false;
     batch_ = lost_ = 0;
     backoff_ *= 2;
     progress_ = now;
@@ -96,6 +101,7 @@ void BulkSender::arrived(Piece& p) {
     p.state = State::Arrived;
     p.blob.reset();
     ++batch_;
+    unheard_ = 0;
 }
 
 void BulkSender::lose(Piece& p) {
@@ -122,15 +128,14 @@ void BulkSender::acknowledge(Reader& r, double arrived_at, double now) {
     turn_ += (now - sent - turn_) / 8;
     const double sample = arrived_at - sent - std::min(hold, kMaxHoldMs);
     if (sample >= 0) {
-        round_trip(sample, now);
+        round_trip(sample);
         adapt(sample, sent, now);
     }
     while (!out_.empty() && out_.front().state == State::Arrived) out_.pop_front(), ++front_;
 }
 
-void BulkSender::round_trip(double ms, double now) {
-    if (now - base_at_ > kBaseMs) base_[1] = base_[0], base_[0] = kNone, base_at_ = now;
-    base_[0] = std::min(base_[0], ms);
+void BulkSender::round_trip(double ms) {
+    least_ = std::min(least_, ms);
     turn_ = std::max(turn_, ms);
 }
 
@@ -138,30 +143,20 @@ void BulkSender::adapt(double sample, double sent, double now) {
     if (last_ > 0) jitter_ += (std::abs(sample - last_) - jitter_) / 16;
     last_ = sample;
     if (sent < changed_) return; // (it saw the window before)
-    if (feeling_) { // alone on the way: the path itself takes this long
-        base_[0] = base_[1] = sample, base_at_ = now;
-        feeling_ = false;
-        return changed(now);
-    }
     low_ = std::min(low_, sample);
     if (++samples_ < 3 + int(jitter_ / 4)) return;
-    const double queue = low_ - base(), share = 4.0 / sharing_;
-    const bool queued = queue > (kQueueMs + jitter_ / 2) * std::clamp(behind_, 1.0, 2.0);
+    const double queue = low_ - least_;
+    const bool queued = queue > (kQueueMs + jitter_) * std::clamp(behind_, 1.0, 2.0);
     const bool lossy = batch_ >= 200 && lost_ > kTooMuchLoss * batch_;
     if (batch_ >= 200) batch_ = lost_ = 0;
-    if (!queued) stuck_ = 0;
-    if (lossy) {
-        window_ = std::max(window_ * 0.7, 1.0);
-    } else if (queued) {
-        const double least = std::min(window_, std::max(1.0, share));
-        // Still a queue with next to nothing on its way: it is not ours, or the path got longer. Measure it again.
-        if (window_ <= least && ++stuck_ >= 3) feeling_ = true, stuck_ = 0;
-        window_ = std::max(window_ * std::clamp(1 - queue / std::max(turn_, 1.0), 0.5, 0.95), least); // (drains it)
+    if (lossy || queued) {
+        const double keep = lossy ? 0.7 : std::clamp(1 - queue / std::max(turn_, 1.0), 0.5, 0.95); // (drains it)
+        window_ = std::max(window_ * keep, kLeastWindow);
+        ramp_ = false, cut_ = now;
     } else if (limited_ && (batch_ < 20 || lost_ <= kTooMuchLoss * batch_)) {
         if (now - cut_ > kRoomMs) ramp_ = true; // the link got faster
-        window_ = std::min(ramp_ ? window_ * 2 : window_ + share * behind_, double(kBulkWindow));
+        window_ = std::min(ramp_ ? window_ * 1.25 : window_ + 4.0 / sharing_ * behind_, double(kBulkWindow));
     }
-    if (lossy || queued) ramp_ = false, cut_ = now;
     changed(now);
 }
 

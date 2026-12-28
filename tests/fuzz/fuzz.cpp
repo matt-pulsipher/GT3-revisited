@@ -374,7 +374,7 @@ std::vector<Target> targets() {
              double t = 1000;
              net::Writer last;
              for (int i = 0; i < 40; ++i) {
-                 out.tick(t += 17, 1, out.pace());
+                 out.tick(t += 17, 1, out.pace(), true);
                  while (out.may_send() && (out.repeats() || !out.full())) {
                      if (!out.repeats()) out.add(1, blob, 0, net::kBulkPiece);
                      last = {};

@@ -16,19 +16,25 @@
 
 namespace gt3r::net {
 
-constexpr size_t kBulkPiece = 1100;   // package bytes per datagram
+constexpr size_t kBulkPiece = 1056;   // package bytes per datagram, as large then as one with a PkgChunk: both get through or neither
+constexpr double kLeastWindow = 23;   // pieces a sender may always have out: in bytes, the 24 chunks of the reliable channel
 constexpr size_t kBulkWindow = 512;   // pieces past the oldest missing one: the most a receiver keeps and a sender has out
 
 class BulkSender {
 public:
     BulkSender();
     // Lets time pass: paces sending and gives up on what was not acknowledged for long. `sharing`: transfers this
-    // machine is sending at once (they split the additive growth and the smallest window), at `fair_pace` on average:
+    // machine is sending at once (they split the additive growth), at `fair_pace` on average:
     // one below it bears a longer queue, so those above it give way when they share a full link.
-    void tick(double now, int sharing, double fair_pace);
+    // `heard`: the other side is there (other datagrams of its arrive).
+    void tick(double now, int sharing, double fair_pace, bool heard);
+    // Nothing gets through although the other side is there: something on the way drops these datagrams.
+    bool stuck() const { return unheard_ > 4000; }
+    // From where on the other side may miss a request's package (nothing: no piece of it is out).
+    std::optional<size_t> missing(u32 request) const;
     double pace() const { return window_ / std::max(turn_, 1.0); } // pieces per ms
     bool idle() const { return out_.empty(); }
-    bool may_send() const { return allowance_ >= 1 && flying_ < (feeling_ ? 1 : std::max<size_t>(1, size_t(window_))); }
+    bool may_send() const { return allowance_ >= 1 && flying_ < size_t(window_); }
     bool repeats() const { return waiting_ > 0; } // pieces to send again go first
     bool full() const { return out_.size() >= kBulkWindow; }
     void add(u32 request, std::shared_ptr<const Bytes> blob, size_t offset, size_t size);
@@ -37,7 +43,7 @@ public:
     void sent(double now);
     void acknowledge(Reader& r, double arrived, double now);
     // A round trip without the other side's hold (a ping's, or an acknowledged piece's).
-    void round_trip(double ms, double now);
+    void round_trip(double ms);
 
     double window() const { return window_; } // tests
     size_t flying() const { return flying_; }
@@ -52,7 +58,6 @@ private:
         State state = State::Waiting;
         double sent = 0, last_sent = 0;
     };
-    double base() const { return std::min(base_[0], base_[1]); }
     void arrived(Piece& p);
     void lose(Piece& p);
     void adapt(double sample, double sent, double now);
@@ -68,15 +73,15 @@ private:
     static constexpr double kNone = std::numeric_limits<double>::infinity();
     int sharing_ = 1;
     double behind_ = 1; // the fair pace over ours
-    double window_ = 20, allowance_ = 0;
-    bool ramp_ = true;             // doubling until the first sign of a full link
+    double window_ = kLeastWindow, allowance_ = 0;
+    bool ramp_ = true;             // growing by a quarter each time until the first sign of a full link
     bool limited_ = false;         // the window held something back since it changed
     double ticked_ = 0, changed_ = 0, cut_ = 0;
-    double base_[2] = {kNone, kNone}, base_at_ = 0; // the shortest round trips of this half minute and the last
+    double least_ = kNone;         // the shortest round trip of the connection. More is a queue, or a longer path: a small window either way
     double turn_ = 100;            // from sending a piece to handling its acknowledgment, polls included (smoothed)
     double low_ = kNone;           // the shortest round trip since the window changed
-    int samples_ = 0, stuck_ = 0;
-    bool feeling_ = false; // one piece at a time, to measure the empty path
+    int samples_ = 0;
+    double unheard_ = 0;           // time with pieces out and none arriving, while the other side is there
     double last_ = 0, jitter_ = 0; // between one round trip and the next
     int batch_ = 0, lost_ = 0;     // of the latest pieces: how many settled, and were lost
     double newest_ = 0;            // when the newest piece known to be there was sent

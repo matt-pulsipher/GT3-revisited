@@ -44,7 +44,9 @@ struct Net {
 
     double rtt = 50, loss = 0, queue_ms = 100, jitter = 0;
     double down_from = 0, down_until = 0;                          // the network drops everything
+    double repeats = 0;                                            // share that arrives twice
     std::function<void(Bytes&)> rewrite;                           // each datagram on its way
+    std::function<bool(const Bytes&)> lose;                        // these do not arrive
     std::function<void(const Machine& from, const Bytes&)> watch;  // each datagram sent
     std::vector<std::unique_ptr<Machine>> machines;
     std::unique_ptr<net::RelayServer> relay;
@@ -58,7 +60,7 @@ struct Net {
         net::Session::set_advertise_lan(false);
     }
     ~Net() {
-        watch = nullptr, rewrite = nullptr; // (what they refer to is gone)
+        watch = nullptr, rewrite = nullptr, lose = nullptr; // (what they refer to is gone)
         for (auto& m : machines) m->s->close();
         machines.clear();
         net::set_clock(nullptr);
@@ -73,7 +75,8 @@ struct Net {
         return a;
     }
     void carry(u16 from, u16 to, double at, ByteSpan data) {
-        if (random() < loss) return;
+        if (random() < loss || (lose && lose(Bytes(data.begin(), data.end())))) return;
+        if (random() < repeats) carry(from, to, at + 1, data);
         const bool half = from == kRelayPort || to == kRelayPort; // (through the relay: the same round trip in all)
         Datagram d{at + rtt / (half ? 4 : 2) + jitter * random(), orders++, from, to, Bytes(data.begin(), data.end())};
         if (rewrite) rewrite(d.data);
@@ -98,6 +101,23 @@ struct Net {
         relay = std::make_unique<net::RelayServer>();
         relay->set_send_hook([this](const net::Address& to, ByteSpan data) { carry(kRelayPort, to.port(), g_ms, data); });
     }
+    // Another upload on the host's line, as TCP does it: more and more on its way until the queue overflows.
+    double other = 0, other_cut = 0;
+    int other_out = 0;
+    void other_send() {
+        for (Machine& m = *machines[0]; other_out < int(other); ++other_out) {
+            const double start = std::max(g_ms.load(), m.idle_at);
+            const bool fits = start - g_ms <= queue_ms;
+            if (fits) m.idle_at = start + 1460 * 8 / (m.mbit * 1000);
+            wire.push({(fits ? m.idle_at : g_ms + queue_ms) + rtt, orders++, 0, u16(fits ? 1 : 2), {}});
+        }
+    }
+    void other_answer(bool arrived) {
+        --other_out;
+        if (arrived) other += 1 / other;
+        else if (g_ms > other_cut) other *= 0.7, other_cut = g_ms + rtt + queue_ms;
+        other_send();
+    }
     // Polls every machine 60 times a second until `done`, or for `ms`.
     bool run(double ms, const std::function<bool()>& done = {}) {
         for (const double end = g_ms + ms; g_ms < end;) {
@@ -108,6 +128,7 @@ struct Net {
                 const Datagram d = wire.top();
                 wire.pop();
                 g_ms = std::max(g_ms.load(), d.at);
+                if (d.from == 0) other_answer(d.to == 1);
                 if (relay && d.to == kRelayPort) relay->receive(address(d.from), d.data, g_ms);
                 for (auto& x : machines)
                     if (x->on && x->s->port() == d.to) x->s->receive(address(d.from), d.data);
@@ -161,6 +182,34 @@ bool is_piece(const Bytes& d) {
     return d.size() > at + 12 && d[at + 8] == 0 && d[at + 9] == 1 && d[at + 12] == 43;
 }
 
+// Does it hold an unreliable message of this type?
+bool holds(const Bytes& d, u8 type) {
+    const size_t at = d.size() > net::kRelayHeader && std::memcmp(d.data(), net::kRelayMagic, 4) == 0 ? net::kRelayHeader : 0;
+    net::Reader r(ByteSpan(d).subspan(std::min(d.size(), at + 8)));
+    for (int n = r.u8_(); n > 0 && r.ok(); --n) r.u16_(), r.bytes(r.u16_());
+    for (int n = r.u8_(); n > 0 && r.ok(); --n)
+        if (const ByteSpan m = r.bytes(r.u16_()); !m.empty() && m[0] == type) return true;
+    return false;
+}
+
+// A game from before the bulk channel sends no number with its request, and does not read ours.
+void as_older_games(Bytes& d) {
+    net::Reader r(d);
+    net::Writer w;
+    w.bytes(r.bytes(8));
+    const u8 count = r.u8_();
+    w.u8_(count);
+    for (int i = 0; i < count && r.ok(); ++i) {
+        w.u16_(r.u16_());
+        ByteSpan m = r.bytes(r.u16_());
+        if (m.size() > 4 && m[0] == u8(net::Msg::PkgRequest)) m = m.first(m.size() - 4);
+        w.u16_(u16(m.size()));
+        w.bytes(m);
+    }
+    w.bytes(r.bytes(r.remaining()));
+    if (r.ok()) d = w.data;
+}
+
 // How long a lobby message of the host needs to reach guest 1, one after the other.
 struct Chat {
     Net& n;
@@ -204,7 +253,7 @@ Result download(Net& n, size_t size, double limit_s) {
 
 TEST(net_bulk_fills_the_link) {
     // On the reliable channel, 24 KB a round trip: 4 MB takes 12 s at 50 ms and 30 s at 150 ms.
-    for (const auto& [rtt, limit] : {std::pair{0.0, 1.5}, {50.0, 2.0}, {150.0, 4.0}, {300.0, 7.0}}) {
+    for (const auto& [rtt, limit] : {std::pair{0.0, 1.5}, {50.0, 3.0}, {150.0, 5.5}, {300.0, 9.0}}) {
         Net n;
         n.rtt = rtt;
         if (!n.lobby(1)) SKIP("no UDP sockets here");
@@ -273,41 +322,32 @@ TEST(net_bulk_guests_share_the_uplink) {
 }
 
 TEST(net_bulk_link_drops) {
+    // No later than on the reliable channel, and no more sent into the dead link than there.
     for (const double length : {3000.0, 7000.0}) {
-        Net n;
-        if (!n.lobby(1, 10)) SKIP("no UDP sockets here");
-        n.down_from = g_ms + 800, n.down_until = n.down_from + length;
-        int during = 0;
-        n.watch = [&](const Net::Machine&, const Bytes& d) {
-            during += g_ms > n.down_from + 500 && g_ms < n.down_until && is_piece(d);
-        };
-        const Result r = download(n, 4 << 20, 60);
-        std::printf("  down for %.0f s: %.2f s, %d pieces sent into it\n", length / 1000, r.seconds, during);
-        CHECK(r.seconds < length / 1000 + 7 && during < 40);
+        double took[2] = {};
+        int during[2] = {};
+        for (const bool older : {true, false}) {
+            Net n;
+            if (older) n.rewrite = as_older_games;
+            if (!n.lobby(1, 10)) SKIP("no UDP sockets here");
+            n.down_from = g_ms + 800, n.down_until = n.down_from + length;
+            n.watch = [&](const Net::Machine&, const Bytes& d) {
+                during[older] += g_ms > n.down_from + 500 && g_ms < n.down_until && d.size() > 1000;
+            };
+            took[older] = download(n, 4 << 20, 60).seconds;
+        }
+        std::printf("  down for %.0f s: %.2f s, %d pieces sent into it; on the reliable channel %.2f s, %d\n", length / 1000, took[0],
+                    during[0], took[1], during[1]);
+        CHECK(took[0] < took[1] && during[0] <= during[1]);
     }
 }
 
 TEST(net_bulk_older_games) {
-    // A game from before the bulk channel sends no number with its request, and does not read ours.
     Net n;
     int pieces = 0;
     n.rewrite = [&](Bytes& d) {
         pieces += is_piece(d);
-        net::Reader r(d);
-        net::Writer w;
-        w.bytes(r.bytes(8));
-        const u8 count = r.u8_();
-        w.u8_(count);
-        for (int i = 0; i < count && r.ok(); ++i) {
-            w.u16_(r.u16_());
-            const u16 size = r.u16_();
-            ByteSpan m = r.bytes(size);
-            if (m.size() > 4 && m[0] == u8(net::Msg::PkgRequest)) m = m.first(m.size() - 4);
-            w.u16_(u16(m.size()));
-            w.bytes(m);
-        }
-        w.bytes(r.bytes(r.remaining()));
-        if (r.ok()) d = w.data;
+        as_older_games(d);
     };
     if (!n.lobby(2)) SKIP("no UDP sockets here");
     const Result r = download(n, 1 << 20, 60);
@@ -319,6 +359,93 @@ TEST(net_bulk_older_games) {
     n[1].request_package(hash, 2, u32(blob.size()));
     CHECK(n.run(20000, [&] { return have(n, 1, hash); }));
     CHECK(pieces == 0);
+}
+
+TEST(net_bulk_gives_way_to_the_reliable_channel) {
+    // Something on the way drops the pieces, or the acknowledgments, from the start or midway: the package still arrives.
+    for (const u8 type : {u8(43), u8(44)})
+        for (const double after : {0.0, 900.0}) {
+            Net n;
+            if (!n.lobby(2, 10)) SKIP("no UDP sockets here");
+            const double from = g_ms + after;
+            int late = 0;
+            n.lose = [&](const Bytes& d) { return g_ms >= from && holds(d, type); };
+            n.watch = [&](const Net::Machine&, const Bytes& d) { late += g_ms > from + 7000 && is_piece(d); };
+            const Bytes ours = package(300000), more = package(70001);
+            const std::string a = sha256_hex(ours), b = sha256_hex(more);
+            n[0].offer_package(a, ours);
+            n[0].offer_package(b, more);
+            n[1].request_package(a, 0, u32(ours.size())); // (two small ones first: all pieces of theirs may be out)
+            n[1].request_package(b, 0, u32(more.size()));
+            const Result r = download(n, 2 << 20, 60);
+            std::printf("  message %d lost from %.1f s on: %.2f s, a lobby message in %.0f ms\n", type, after / 1000, r.seconds, r.chat_ms);
+            const auto x = n[1].take_package(a), y = n[1].take_package(b);
+            CHECK(x && *x == ours && y && *y == more);
+            CHECK(r.seconds < 14 && r.chat_ms < 65 && late == 0);
+        }
+}
+
+TEST(net_bulk_beside_another_upload) {
+    // An upload that keeps the host's line full: no slower than on the reliable channel, which takes no notice of it.
+    double took[2] = {};
+    for (const bool older : {true, false}) {
+        Net n;
+        if (older) n.rewrite = as_older_games;
+        if (!n.lobby(1, 10)) SKIP("no UDP sockets here");
+        n.other = 10;
+        n.other_send();
+        took[older] = download(n, 3 << 20, 120).seconds;
+    }
+    std::printf("  3 MB in %.1f s, on the reliable channel %.1f s\n", took[0], took[1]);
+    CHECK(took[0] < took[1] * 1.1);
+}
+
+TEST(net_bulk_random_networks) {
+    // Whatever the network does, everyone gets the package whole, and no later than on the reliable channel.
+    double sum[2] = {};
+    for (u32 seed = 1; seed <= 16; ++seed) {
+        double took[2] = {};
+        for (const bool older : {true, false}) {
+            Net n;
+            n.rng = seed * 7919;
+            const auto pick = [&](double from, double to) { return from + (to - from) * n.random(); };
+            const int guests = 1 + int(pick(0, 5));
+            const double mbit = pick(2, 30);
+            if (older) n.rewrite = as_older_games;
+            if (!n.lobby(guests, mbit)) SKIP("no UDP sockets here");
+            n.rng = seed * 104729;
+            n.rtt = pick(5, 200), n.queue_ms = pick(20, 300);
+            const double loss = pick(-0.05, 0.08), jitter = pick(-20, 25), change = pick(0, 4), at = g_ms + pick(300, 2500);
+            n.loss = std::max(0.0, loss), n.jitter = std::max(0.0, jitter), n.repeats = pick(0, 0.03);
+            const Bytes blob = package(size_t(pick(200000, 1500000)));
+            const std::string hash = sha256_hex(blob);
+            n[0].offer_package(hash, blob);
+            for (int i = 1; i <= guests; ++i) n[size_t(i)].request_package(hash, 0, u32(blob.size()));
+            const double start = g_ms;
+            bool changed = false;
+            CHECK(n.run(400000, [&] {
+                if (!changed && g_ms >= at) {
+                    changed = true;
+                    if (change < 1) n.down_from = g_ms, n.down_until = g_ms + 6000;
+                    else if (change < 2) n.machines[0]->mbit = mbit / 3;
+                    else if (change < 3) n.rtt *= 2;
+                    else if (guests > 1) n[size_t(guests)].close(), n.machines[size_t(guests)]->on = false;
+                }
+                for (int i = 1; i <= guests; ++i)
+                    if (n.machines[size_t(i)]->on && !have(n, size_t(i), hash)) return false;
+                return true;
+            }));
+            took[older] = (g_ms - start) / 1000, sum[older] += took[older];
+            for (int i = 1; i <= guests; ++i)
+                if (n.machines[size_t(i)]->on) {
+                    const auto got = n[size_t(i)].take_package(hash);
+                    CHECK(got && *got == blob);
+                }
+        }
+        if (took[0] > took[1] * 1.15 + 0.3) std::printf("  seed %u: %.1f s, on the reliable channel %.1f s\n", seed, took[0], took[1]);
+        CHECK(took[0] <= took[1] * 1.15 + 0.3);
+    }
+    std::printf("  16 networks: %.0f s, on the reliable channel %.0f s\n", sum[0], sum[1]);
 }
 
 TEST(net_bulk_within_the_relay_limits) {
@@ -405,7 +532,7 @@ struct Sender {
     std::vector<Bytes> sent{};
     size_t poll() {
         t += 1000.0 / 60;
-        out.tick(t, 1, out.pace());
+        out.tick(t, 1, out.pace(), false);
         size_t n = 0;
         for (; out.may_send() && (out.repeats() || !out.full()); ++n) {
             if (!out.repeats()) out.add(1, blob, 0, net::kBulkPiece);
@@ -433,7 +560,7 @@ u32 mark(const Bytes& piece) {
 } // namespace
 
 TEST(net_bulk_hostile_acknowledgments) {
-    // Someone who receives nothing (at a forged address) and guesses: a few datagrams a second, as with no answer at all.
+    // Someone who receives nothing (at a forged address) and guesses: the smallest window once a second, as with no answer at all.
     for (const bool guess : {false, true}) {
         Sender s;
         size_t n = 0;
@@ -442,7 +569,7 @@ TEST(net_bulk_hostile_acknowledgments) {
             for (u32 k = 0; guess && k < 20; ++k) s.ack(k * 7, 0x1234567u * k + u32(i), u16(k), Bytes(64, 0xFF));
         }
         std::printf("  10 s %s: %zu datagrams\n", guess ? "with guessed marks" : "without an answer", n);
-        CHECK(n < 60);
+        CHECK(n < 300);
     }
     // Someone who says at once that everything arrived, and hides the queue: never more than a window at a time.
     Sender liar;
@@ -468,6 +595,50 @@ TEST(net_bulk_hostile_acknowledgments) {
     CHECK(s.out.flying() == 0 && s.out.idle());
     s.ack(0, mark(last), 0, {});
     CHECK(s.out.idle());
+}
+
+TEST(net_bulk_random_acknowledgments) {
+    // Random and damaged acknowledgments between honest ones: never more out than a window, never a crash. What such an
+    // acknowledgment does not claim to have arrived still does.
+    u32 rng = 77;
+    const auto random = [&](u32 below) { return (rng = rng * 1664525u + 1013904223u, (rng >> 8) % below); };
+    for (int round = 0; round < 60; ++round) {
+        Sender s;
+        net::BulkReceiver in;
+        size_t seen = 0, handed = 0, most = 0;
+        for (int i = 0; i < 400; ++i) {
+            s.poll();
+            most = std::max(most, s.out.flying());
+            for (; seen < s.sent.size(); ++seen)
+                if (random(10)) {
+                    net::Reader r(s.sent[seen]);
+                    in.receive(r, s.t);
+                }
+            while (in.next()) ++handed;
+            net::Writer w;
+            in.write_ack(w, s.t);
+            if (i >= 200) { // (honest again)
+                net::Reader r(w.data);
+                s.out.acknowledge(r, s.t, s.t);
+                continue;
+            }
+            for (int k = 0; k < 4; ++k) {
+                Bytes b = w.data;
+                const u32 kind = random(4);
+                if (kind == 0) b.resize(random(u32(b.size()) + 1));
+                if (kind == 1) for (int j = 0; j < 3; ++j) b[4 + random(u32(b.size()) - 4)] = u8(random(256)); // (its mark or hold or map)
+                if (kind == 2) for (int j = 0; j < 4; ++j) b[size_t(j)] = u8(random(256));                     // (next: anything)
+                if (kind == 3) b.resize(b.size() + random(80), u8(random(256)));
+                // Where the mark is right the map counts: leave only claims that are true.
+                if (b.size() >= 10 && kind != 0) b.resize(10);
+                if (kind == 2 && net::Reader(b).u32_() > net::Reader(w.data).u32_()) std::copy_n(w.data.begin(), 4, b.begin());
+                net::Reader r(b);
+                s.out.acknowledge(r, s.t, s.t + random(3));
+            }
+        }
+        CHECK(most <= net::kBulkWindow && in.kept() < net::kBulkWindow);
+        CHECK(handed > 400);
+    }
 }
 
 TEST(net_bulk_hostile_pieces) {

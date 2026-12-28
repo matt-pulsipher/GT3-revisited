@@ -438,6 +438,7 @@ private:
     void pump_transfers(Conn& c); // to games without the bulk channel
     size_t bulk_turn_ = 0;
     void pump_bulk(Conn& c, double now, int sharing, double fair_pace);
+    void leave_bulk(Conn& c);
     Bytes my_car_info_;
     void send_car_info(Conn* to, u8 id, const Bytes& info); // host: to one client, or everyone (nullptr)
     std::map<u8, Punch> punches_;         // client: per other client

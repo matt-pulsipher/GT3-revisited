@@ -130,7 +130,9 @@ struct Session::Conn {
         u32 request = 0; // the peer's number for it: over the bulk channel (0, older games: the reliable one)
     };
     std::deque<Send> sends; // package transfers to this connection
+    std::deque<Send> bulk_sends; // those whose last piece is out
     BulkSender bulk_out;
+    bool no_bulk = false; // its pieces do not get through: the reliable channel only
     BulkReceiver bulk_in;
     double relay_bytes = 0, relay_at = 0; // what we may still send on the relay's lobby channel now
     u64 join_nonce = 0; // host: the server-announced join it came from
@@ -1227,7 +1229,7 @@ void Session::handle(Conn& c, ByteSpan msg, double arrived) {
         double sample = (t2 - t0) - (t1s - t1); // time on the wire (the other side's hold removed)
         if (!r.ok() || !std::isfinite(sample) || sample < 0 || sample > 10000 || t1s < t1) return;
         c.rtt = c.rtt <= 0 ? sample : c.rtt * 0.8 + sample * 0.2;
-        c.bulk_out.round_trip(sample, t_now);
+        c.bulk_out.round_trip(sample);
         c.clock.emplace_back(sample, ((t1 - t0) + (t1s - t2)) * 0.5);
         if (c.clock.size() > kClockSamples) c.clock.pop_front();
         if (!host_ && !c.peer && c.clock.size() == 1) client_countdown(c);
@@ -1847,7 +1849,9 @@ void Session::set_settings(const Settings& s) {
         // at offset zero.
         if (settings_.course_mod && (!s.course_mod || settings_.course_mod->hash != s.course_mod->hash)) {
             const std::string& old = settings_.course_mod->hash;
-            for (auto& c : conns_) std::erase_if(c->sends, [&](const Conn::Send& send) { return send.hash == old; });
+            for (auto& c : conns_)
+                for (auto* sends : {&c->sends, &c->bulk_sends})
+                    std::erase_if(*sends, [&](const Conn::Send& send) { return send.hash == old; });
             offers_.erase(old);
         }
     }
@@ -2193,6 +2197,7 @@ void Session::serve_package(Conn& to, const std::string& hash, u32 request) {
     if (it == offers_.end()) return package_error(to, hash, "not available");
     if (it->second->size() > package_limit_for_link(to.relay_key != 0))
         return package_error(to, hash, "exceeds the 32 MiB relay limit");
+    if (to.no_bulk) request = 0;
     for (Conn::Send& s : to.sends)
         if (s.hash == hash) { // already on its way
             if (s.request != request) s.request = request, s.offset = 0; // asked again, from the start
@@ -2228,7 +2233,8 @@ void Session::pump_transfers(Conn& c) {
 
 void Session::pump_bulk(Conn& c, double t, int sharing, double fair_pace) {
     BulkSender& b = c.bulk_out;
-    b.tick(t, sharing, fair_pace);
+    b.tick(t, sharing, fair_pace, t - c.last_recv < 1000);
+    if (b.stuck()) return leave_bulk(c);
     if (c.relay_key) {
         c.relay_bytes = std::clamp(c.relay_bytes, -32e3, 0.0) + std::min(t - c.relay_at, 100.0) * kRelayLobbyRate;
         c.relay_at = t;
@@ -2240,7 +2246,11 @@ void Session::pump_bulk(Conn& c, double t, int sharing, double fair_pace) {
             const size_t size = std::min(kBulkPiece, s.blob->size() - s.offset);
             b.add(s.request, s.blob, s.offset, size);
             s.offset += size;
-            if (s.offset >= s.blob->size()) c.sends.pop_front();
+            if (s.offset >= s.blob->size()) {
+                std::erase_if(c.bulk_sends, [&](const Conn::Send& x) { return !b.missing(x.request); });
+                c.bulk_sends.push_back(std::move(s));
+                c.sends.pop_front();
+            }
         }
         Writer m, w;
         m.u8_(kMsgBulk);
@@ -2255,6 +2265,20 @@ void Session::pump_bulk(Conn& c, double t, int sharing, double fair_pace) {
         if (!send_datagram(c, w)) return; // the socket is full: at the next poll
         b.sent(t);
     }
+}
+
+void Session::leave_bulk(Conn& c) {
+    LOG_INFO("Online: package data does not get through to %s: over the reliable channel instead", c.addr.to_string().c_str());
+    c.sends.insert(c.sends.begin(), c.bulk_sends.begin(), c.bulk_sends.end());
+    std::erase_if(c.sends, [&](Conn::Send& s) {
+        const std::optional<size_t> from = s.request ? c.bulk_out.missing(s.request) : std::nullopt;
+        if (from) s.offset = *from;
+        s.request = 0;
+        return s.offset >= s.blob->size(); // (it got there)
+    });
+    c.bulk_sends.clear();
+    c.bulk_out = BulkSender();
+    c.no_bulk = true;
 }
 
 Writer Session::package_request(const std::string& hash, Incoming& in) {
@@ -2340,7 +2364,14 @@ void Session::package_chunk(Conn& from, Reader& r) {
     std::string hash = r.str();
     u32 total = r.u32_(), offset = r.u32_();
     ByteSpan data = r.bytes(r.remaining());
-    if (r.ok()) package_data(from, hash, total, offset, data);
+    if (!r.ok()) return;
+    // The sender may turn to this channel midway. It goes on from the last piece it knows we have, or before.
+    if (auto it = downloads_.find(hash); it != downloads_.end() && (!host_ || from.player == it->second.owner)) {
+        Incoming& in = it->second;
+        if (in.request && offset < in.data.size()) in.data.resize(offset);
+        in.request = 0; // (pieces still on their way are late)
+    }
+    package_data(from, hash, total, offset, data);
 }
 
 void Session::package_data(Conn& from, const std::string& hash, u32 total, u32 offset, ByteSpan data) {

@@ -668,7 +668,7 @@ message does not wait for one (`src/net/bulk.*`; the session sends and receives 
 | Message | Body |
 |---|---|
 | PkgRequest (18, reliable) | string SHA-256, u8 owner, u32 request number (1 and up, the asking game's own count) |
-| Piece (43) | u32 piece number, u32 mark, u32 request number, u32 package size, u32 offset, up to 1100 bytes |
+| Piece (43) | u32 piece number, u32 mark, u32 request number, u32 package size, u32 offset, up to 1056 bytes |
 | Acknowledgment (44) | u32 next piece expected, u32 mark, u16 time held in 0.1 ms, then a bitmap: bit k is piece next + k |
 
 - Message 41 is not free: a game built on this engine uses it for its own race messages (TT Revisited).
@@ -678,20 +678,25 @@ message does not wait for one (`src/net/bulk.*`; the session sends and receives 
   mark of the newest piece that arrived.
 - **Older games** send no request number and ignore ours. Whenever either side is one, the package
   goes as PkgChunk messages on the reliable channel: 1000 bytes each, at most 24 unacknowledged.
+- The datagram with a piece is exactly as large as one with a PkgChunk, so a path that carries one carries the other.
 
-**Pace.** The sender keeps a window (1 to 512 pieces on their way, 20 at first) and spreads it over the round trip.
-- It doubles the window each time it has seen the effect of the last one, until the shortest recent round trip is
-  15 ms (plus half the link's jitter) over the shortest of the last 30 to 60 s: that is a queue on the way. Then it
-  shrinks the window by what is queued, and grows it by a few pieces at a time. After 5 s without a queue it
-  doubles again.
-- Loss alone does not slow it, up to 18 % of 200 pieces. More is a full link with a short queue: the window
+**Pace.** The sender keeps a window (23 to 512 pieces on their way, 23 at first) and spreads it over the round trip.
+- 23 pieces are as many bytes as the 24 chunks on the reliable channel. The window is never smaller, whatever the
+  network does, so a transfer is never held back more than on that channel.
+- It widens the window by a quarter each time it has seen the effect of the last one, until the round trip is
+  5 ms (plus the link's jitter) over the shortest of the connection: that is a queue on the way. Then it
+  shrinks the window by what is queued, and widens it by a few pieces at a time. After 5 s without a queue it
+  widens by a quarter again.
+- If the path itself gets longer, or another upload keeps the line full, that looks like a queue too: the window
+  stays at 23 pieces.
+- Loss alone does not slow it, up to 12 % of 200 pieces. More is a full link with a short queue: the window
   shrinks by 30 %.
 - Transfers a host sends at once split the growth, and one slower than their average bears twice the queue before it
   gives way, so they even out. They take turns at going first in each poll.
-- If the queue stays with the window at its smallest, the path itself got longer: the sender measures it again with
-  one piece at a time.
-- With no acknowledgment for 1.5 round trips and a little more, it starts over with 2 pieces, then waits up to a second
+- With no acknowledgment for 1.5 round trips and a little more, it starts over with 23 pieces, then waits up to a second
   between attempts. A link that comes back within the 8 s time-out resumes where it was.
+- If no piece gets through for 4 s although the other side is heard, the sender leaves the bulk channel: what is missing,
+  and every later package of that connection, goes as PkgChunk messages. The receiver takes them for the same request.
 - All transfers together send at most 256 pieces in one poll.
 
 **What it never does.**
@@ -701,9 +706,9 @@ message does not wait for one (`src/net/bulk.*`; the session sends and receives 
   every datagram counts towards 30,000 bytes/s, and pieces only use what the lobby's messages leave.
 
 **Hostile peers.** A sender holds at most 512 pieces per connection as references to the package, a receiver
-at most 512 pieces of 1100 bytes. An acknowledgment counts only with the mark of a piece on its way. Marks are
+at most 512 pieces of 1056 bytes. An acknowledgment counts only with the mark of a piece on its way. Marks are
 32 bits of a keyed SipHash, so someone who does not receive the pieces (a forged address) cannot acknowledge them,
-and draws the first 20 pieces and about two a second after them. The receiver may subtract at most 50 ms of holding time,
+and draws 23 pieces about once a second. The receiver may subtract at most 50 ms of holding time,
 so it cannot hide a long queue. A peer with 2048 unacknowledged reliable messages is dropped, and a host
 fetches at most 256 packages for guests at once.
 
@@ -713,15 +718,17 @@ to reach a guest during the transfer.
 
 | Transfer | Chunks | Bulk channel | Lobby message, chunks | Lobby message, bulk |
 |---|---|---|---|---|
-| 32 MB, 50 Mbit/s, 50 ms round trip | 94.5 s | 6.7 s | 54 ms | 53 ms |
-| 32 MB, 50 Mbit/s, 150 ms | 240.6 s | 11.1 s | 103 ms | 103 ms |
-| 32 MB, 50 Mbit/s, 150 ms, 2 % lost | 325.0 s | 22.3 s | 151 ms | 108 ms |
-| 2 MB, 2 Mbit/s, 40 ms | 10.0 s | 9.2 s | 98 ms | 59 ms |
-| 8 MB to each of five guests, 10 Mbit/s, 50 ms | 40.0 s | 36.1 s | 83 ms | 52 ms |
-| 0.5 MB through the relay, 50 ms | 42.5 s | 18.5 s | 1633 ms | 37 ms |
+| 32 MB, 50 Mbit/s, 50 ms round trip | 96.8 s | 12.0 s | 37 ms | 39 ms |
+| 32 MB, 50 Mbit/s, 150 ms | 250.7 s | 16.0 s | 88 ms | 88 ms |
+| 32 MB, 50 Mbit/s, 150 ms, 2 % lost | 333.9 s | 25.4 s | 162 ms | 92 ms |
+| 2 MB, 2 Mbit/s, 40 ms | 10.0 s | 9.0 s | 94 ms | 82 ms |
+| 8 MB to each of five guests, 10 Mbit/s, 50 ms | 40.0 s | 36.2 s | 80 ms | 68 ms |
+| 8 MB beside another upload, 10 Mbit/s, 50 ms | 58.4 s | 53.0 s | 132 ms | 124 ms |
+| 0.5 MB through the relay, 50 ms | 36.5 s | 18.6 s | 1231 ms | 37 ms |
 
 Tests: `net_bulk_*` (rates, loss, reordering, slow links, five guests on one uplink, outages, older games,
-the relay's limits, races, players leaving, forged and malformed messages); fuzz `bulk`.
+the relay's limits, races, players leaving, another upload on the line, pieces that never get through, random
+networks against the reliable channel, forged, malformed and random messages); fuzz `bulk`.
 
 ## Mod cars
 
