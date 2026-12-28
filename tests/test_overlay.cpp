@@ -1097,7 +1097,10 @@ TEST(overlay_collision_sparks_example) {
     c.sliding_speed = 50;
     auto scrape = emit();
     CHECK(scrape.size() == 1 && scrape[0].count == 3);
+    c.sliding_speed = 2;
+    CHECK(emit().empty()); // slow drift along a wall
     c.other = 2;
+    CHECK(emit().size() == 1); // a sideswipe at the same relative speed
     c.sliding_speed = 0;
     CHECK(emit().empty());
     c.sliding_speed = 10;

@@ -1,6 +1,7 @@
 -- Fast cars running side by side barely rub if their speeds match.
 function on_contact(c)
-    local slide = math.max(0, c.sliding_speed - 5)
+    local minimum = c.kind == "vehicle" and 1.5 or 5
+    local slide = math.max(0, c.sliding_speed - minimum)
     local impact = math.max(0, c.impulse - 2500)
     if slide == 0 and impact == 0 then return end
 
