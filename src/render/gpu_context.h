@@ -180,9 +180,9 @@ struct WarmProgress {
     bool ready() const { return done >= total; }
 };
 
-// How many shaders or pipelines a device makes at once. Metal: up to half the processor's cores, 6 at most, 2 on a phone or a
-// tablet. SDL's Metal backend keeps nothing between the two calls and Metal's device takes them from any thread. One at a time
-// on every other driver (SDL_GetGPUDeviceDriver).
+// How many shaders or pipelines a device makes at once. Metal on a Mac: half the processor's cores, 6 at most. SDL's Metal
+// backend keeps nothing between the two calls and Metal's device takes them from any thread. One at a time on a phone or a
+// tablet, and on every other driver (SDL_GetGPUDeviceDriver).
 unsigned gpu_build_threads(std::string_view driver, bool mobile, unsigned cores);
 
 struct GpuOptions {
@@ -452,10 +452,13 @@ private:
     void next_block_format(); // hw_compressed_format_: the next one offered after it, or None
     void release_samplers();
     SDL_GPUGraphicsPipeline* create_pipeline(const PipelineKey& key);
-    bool build_pipeline(const PipelineKey& key); // into pipelines_ unless there; true when built
+    enum class Built { Made, There, Failed };
+    // Into pipelines_ unless there. A failure is kept too when `last`; otherwise it is Failed, to be made again.
+    Built build_pipeline(const PipelineKey& key, bool last);
     WarmDevice warm_device() const;
-    // work(i), which makes a shader or a pipeline, for every i < n: on this thread as long as the driver has them kept, then
-    // on gpu_build_threads from the first it has to compile. Returns when all are done.
+    // work(i, last), which makes a shader or a pipeline, for every i < n: on this thread as long as the driver has them kept,
+    // then on gpu_build_threads from the first it has to compile. One that fails there (false) is made once more on this
+    // thread, alone; `last`: no more tries follow. Returns when all are done.
     template <class Work> void build_each(size_t n, const Work& work) const;
     void stop_warming();
     void release_pipelines();

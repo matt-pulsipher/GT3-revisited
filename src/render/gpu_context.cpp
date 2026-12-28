@@ -182,22 +182,23 @@ bool GpuContext::open_gles(SDL_Window* window, const GpuOptions& options) {
 }
 
 unsigned gpu_build_threads(std::string_view driver, bool mobile, unsigned cores) {
-    if (driver != "metal") return 1;
-    return std::clamp(cores / 2, 1u, mobile ? 2u : 6u); // (cores 0: not known)
+    if (driver != "metal" || mobile) return 1;
+    return std::clamp(cores / 2, 1u, 6u); // (cores 0: not known)
 }
 
 template <class Work>
 void GpuContext::build_each(size_t n, const Work& work) const {
     constexpr Uint64 kCompiled = SDL_NS_PER_MS; // (kept by the driver: about 0.02 ms on an M1 Max; compiled: from 2 ms)
+    const char* driver = SDL_GetGPUDeviceDriver(device_);
+    const unsigned threads = gpu_build_threads(driver ? driver : "", platform::is_mobile(), std::thread::hardware_concurrency());
     size_t done = 0;
-    for (Uint64 took = 0; done < n && took < kCompiled; ++done) {
+    for (Uint64 took = 0; done < n && (threads < 2 || took < kCompiled); ++done) {
         const Uint64 start = SDL_GetTicksNS();
-        work(done);
+        work(done, true);
         took = SDL_GetTicksNS() - start;
     }
-    const char* driver = SDL_GetGPUDeviceDriver(device_);
-    parallel_for(n - done, gpu_build_threads(driver ? driver : "", platform::is_mobile(), std::thread::hardware_concurrency()),
-                 [&](size_t i) { work(done + i); });
+    if (const size_t again = parallel_for_retry(n - done, threads, [&](size_t i, bool last) { return work(done + i, last); }))
+        LOG_INFO("3D renderer: %zu of %zu failed among others; made again alone", again, n);
 }
 
 namespace {
@@ -260,9 +261,10 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
         {&GpuContext::fs_alpha_fill_, Stage::AlphaFillFragment, true},
         {&GpuContext::fs_alpha_zero_, Stage::AlphaZeroFragment, true},
     };
-    build_each(std::size(kShaders), [&](size_t i) {
-        if (gles_ && kShaders[i].stage == Stage::HalfFragment) return;
+    build_each(std::size(kShaders), [&](size_t i, bool) {
+        if (gles_ && kShaders[i].stage == Stage::HalfFragment) return true;
         this->*kShaders[i].shader = make_shader(kShaders[i].stage);
+        return this->*kShaders[i].shader != nullptr;
     });
     for (const auto& s : kShaders)
         if (s.needed && !(this->*s.shader)) return false;
@@ -724,11 +726,14 @@ void GpuContext::warm_pipelines() {
     warm_thread_ = std::thread([this, keys = std::move(keys)] {
         const u64 t0 = SDL_GetTicksNS();
         std::atomic<int> made{0};
-        build_each(keys.size(), [&](size_t i) { // (in the list's order)
-            if (warm_stop_) return;
-            made += build_pipeline(keys[i]);
+        build_each(keys.size(), [&](size_t i, bool last) { // (in the list's order)
+            if (warm_stop_) return true;
+            const Built built = build_pipeline(keys[i], last);
+            if (built == Built::Failed) return false; // (counted once it is made again)
+            made += built == Built::Made;
             if (const int ms = warm_test_delay_ms()) SDL_Delay(Uint32(ms));
             ++warm_done_;
+            return true;
         });
         if (warm_stop_) return;
         LOG_INFO("3D pipelines warmed: %d in %.0f ms", made.load(), double(SDL_GetTicksNS() - t0) / 1e6);
@@ -761,16 +766,17 @@ int GpuContext::warm_test_delay_ms() {
     return ms;
 }
 
-bool GpuContext::build_pipeline(const PipelineKey& key) { // (canonical: warm_keys)
+GpuContext::Built GpuContext::build_pipeline(const PipelineKey& key, bool last) { // (canonical: warm_keys)
     const u64 packed = key.pack();
     {
         std::lock_guard lock(pipelines_mutex_);
-        if (pipelines_.count(packed)) return false;
+        if (pipelines_.count(packed)) return Built::There;
     }
     SDL_GPUGraphicsPipeline* p = create_pipeline(key);
+    if (!p && !last) return Built::Failed;
     std::lock_guard lock(pipelines_mutex_);
     if (!pipelines_.emplace(packed, p).second && p) SDL_ReleaseGPUGraphicsPipeline(device_, p); // built meanwhile
-    return true;
+    return Built::Made;
 }
 
 size_t GpuContext::pipeline_count() {
