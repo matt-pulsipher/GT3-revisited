@@ -36,7 +36,7 @@ int MenuSet::page_pmb(const MblFile& flow, std::string_view page) {
 
 std::unique_ptr<MenuScene> MenuSet::load_scene(const FileReader& reader, const std::string& path) {
     try {
-        if (auto data = reader(path)) return std::make_unique<MenuScene>(MenuScene::load(*data, path));
+        if (auto data = reader(path)) return std::make_unique<MenuScene>(MenuScene::load(std::move(*data), path));
         LOG_WARN("menu: cannot load [%s]", path.c_str());
     } catch (const std::exception& e) {
         LOG_WARN("menu: %s: %s", path.c_str(), e.what());

@@ -149,14 +149,14 @@ std::vector<SavePage::File> save_page_files(SavePage::Mode m) {
         return out;
     }
     if (m == SavePage::Mode::Transfer) return concept_transfer_files();
-    SaveLibrary& lib = save_library();
+    std::vector<SaveInfo> saves = save_library().list();
     if (m == SavePage::Mode::LoadGame || m == SavePage::Mode::SaveGame) {
         SavePage::File n;
         n.kind = SavePage::File::Kind::New;
-        n.name = lib.unique_name("GAME");
+        n.name = SaveLibrary::unique_name(saves, "GAME");
         out.push_back(n);
     }
-    for (SaveInfo& info : lib.list()) {
+    for (SaveInfo& info : saves) {
         SavePage::File f;
         f.id = info.path;
         f.current = same_save_file(info.path, s->save_path());

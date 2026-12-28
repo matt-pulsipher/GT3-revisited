@@ -387,7 +387,6 @@ void RaceScreen::resolve_launch() {
         int tire_mode = 0;
         if constexpr (requires { rq.tire_mode; }) tire_mode = std::max(0, rq.tire_mode);
         if (std::optional<ArcadeCar> ac = arcade_car(db_, launch_.request.car, tire_mode, preset_.course)) {
-            launch_tire_stage_ = ac->stage;
             launch_source_ = ExactCarSource{ac->label, std::nullopt, std::nullopt, ac->stage};
             LOG_INFO("Race: arcade car %s, tyres stage %d (%s)", ac->label.c_str(), ac->stage,
                      tire_mode == 1 ? "drift" : "racing");

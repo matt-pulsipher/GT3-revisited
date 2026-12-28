@@ -1,35 +1,16 @@
 // The course's ground query; see course_ground.h. 0x2280C8 with its cell lookup 0x2274A0 (RoadCells), breakpoint search
-// 0x2273F0 and neighbour test 0x227758. The program groups the records by grid cell and tests each triangle of a cell against
-// every record in it; each record's result depends only on its own point, so here each record walks its cell alone.
+// 0x2273F0 and neighbour test 0x227758. The records are grouped by grid cell and each triangle of a cell is tested
+// against every record in it.
 
 #include "sim/exact/course_ground.h"
 
+#include "sim/exact/road_walk.h"
+
 #include <bit>
-#include <climits>
 #include <cmath>
 #include <limits>
 
 namespace gt3r::sim::exact {
-
-namespace {
-
-constexpr int kBelow = INT_MIN + 1, kAbove = INT_MAX - 1;
-
-// 0x2273F0: the last i with bp[i] <= v; kBelow / kAbove off the ends.
-int search(const std::vector<F>& bp, F v) {
-    int hi = int(bp.size()) - 1;
-    if (v < bp[0]) return kBelow;
-    if (bp[size_t(hi)] <= v) return kAbove;
-    int lo = 0;
-    while (lo < hi) {
-        int mid = (lo + hi) >> 1;
-        if (v < bp[size_t(mid)]) hi = mid;
-        else lo = mid + 1;
-    }
-    return lo - 1;
-}
-
-} // namespace
 
 RoadCells::RoadCells(const course::RoadGrid& g) {
     if (g.empty()) return;
@@ -39,8 +20,8 @@ RoadCells::RoadCells(const course::RoadGrid& g) {
 
 int RoadCells::cell(F x, F z) const {
     if (xs_.size() < 2 || zs_.size() < 2) return -1;
-    const int ix = search(xs_, x), iz = search(zs_, z);
-    if (ix == kBelow || ix == kAbove || iz == kBelow || iz == kAbove) return -1;
+    const int ix = road_search(xs_, x), iz = road_search(zs_, z);
+    if (ix == kRoadBelow || ix == kRoadAbove || iz == kRoadBelow || iz == kRoadAbove) return -1;
     return int(xs_.size() - 1) * iz + ix;
 }
 
@@ -121,15 +102,6 @@ unsigned CourseGround::maybe_inside(const TriTest& t, const float (&qx)[4], cons
     return maybe & lanes;
 }
 
-// The group filter: the hint's segment, its neighbours (seg + 0x16: u16 count, ids), or everything without a hint.
-bool CourseGround::passes(u32 seg, int hint) const {
-    if (hint < 0 || seg == u32(hint)) return true;
-    if (size_t(hint) >= neighbours_.size()) return false;
-    for (u16 n : neighbours_[size_t(hint)])
-        if (n == seg) return true;
-    return false;
-}
-
 void CourseGround::query(std::array<Ground, 4>& g, const Behaviour& how) const {
     const F lowest = F::raw(gt3_program(how.rule(Rule::GroundMiss)) ? 0xFF7FFFFF : 0xFFFFFFFF);
     const int hint = g[0].seg;
@@ -155,7 +127,7 @@ void CourseGround::query(std::array<Ground, 4>& g, const Behaviour& how) const {
         done |= lanes;
         for (u32 k = cell_runs_[size_t(cells[r])]; k < cell_runs_[size_t(cells[r]) + 1]; ++k) {
             const Run& run = runs_[k];
-            if (!passes(run.segment, hint)) continue;
+            if (!road_group_passes(int(run.segment), hint, neighbours_)) continue;
             for (u32 j = run.begin; j < run.end; ++j) {
                 const TriTest& t = test_[tris_[j]];
                 for (unsigned m = maybe_inside(t, qx, qz, lanes & ranged) | (lanes & ~ranged); m; m &= m - 1) {

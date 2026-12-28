@@ -1,42 +1,61 @@
 #include "menu/menu_scene.h"
 
 #include "base/log.h"
-#include "formats/texture_pack.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
+#include <atomic>
 
 namespace gt3r::menu {
 
 const char* const kMenuLanguages[] = {"US", "JP", "BR", "FR", "GR", "IT", "SP", nullptr};
 
-MenuScene MenuScene::load(ByteSpan data, std::string path) {
+MenuScene MenuScene::load(Bytes data, std::string path) {
+    static std::atomic<u64> loads{0};
     MenuScene s;
     s.path_ = std::move(path);
+    s.load_id_ = ++loads;
     s.file_ = PmbFile::parse(data);
     s.images_.resize(s.file_.images.size());
-    for (size_t i = 0; i < s.file_.images.size(); ++i) {
-        try {
-            Bytes tex = s.file_.image_data(data, i);
-            Tex1 set = Tex1::parse(tex);
-            if (set.textures.empty()) throw FormatError("empty Tex1 set");
-            GsMemory gs;
-            set.upload(tex, gs);
-            Tex1::Image img = set.decode(gs, 0);
-            texture_pack::replace_decoded(tex, 0, img); // the elements' UVs address a pack's picture the same way
-            s.images_[i] = {img.width, img.height, std::move(img.rgba)};
-        } catch (const std::exception& e) {
-            ++s.image_failures_;
-            LOG_WARN("%s: image %zu: %s", s.path_.c_str(), i, e.what());
-        }
-    }
+    s.data_ = std::move(data);
+    s.pack_ = texture_pack::current_pack();
     return s;
+}
+
+MenuImage MenuScene::decode_image(size_t i) const {
+    if (images_.at(i).kept) return images_[i].image;
+    ++decoded_;
+    try {
+        Bytes tex = file_.image_data(data_, i);
+        Tex1 set = Tex1::parse(tex);
+        if (set.textures.empty()) throw FormatError("empty Tex1 set");
+        GsMemory gs;
+        set.upload(tex, gs);
+        Tex1::Image img = set.decode(gs, 0);
+        texture_pack::replace_decoded(tex, 0, img, pack_); // the elements' UVs address a pack's picture the same way
+        return {img.width, img.height, std::move(img.rgba)};
+    } catch (const std::exception& e) {
+        LOG_WARN("%s: image %zu: %s", path_.c_str(), i, e.what());
+        return {};
+    }
+}
+
+const MenuImage& MenuScene::image(size_t i) const {
+    Slot& s = images_.at(i);
+    if (!s.kept) s.image = decode_image(i), s.kept = true;
+    return s.image;
+}
+
+size_t MenuScene::image_failures() const {
+    size_t n = 0;
+    for (size_t i = 0; i < file_.images.size(); ++i) n += decode_image(i).rgba.empty();
+    return n;
 }
 
 MenuScene MenuScene::load(const Vfs& vfs, const std::string& path) {
     auto data = vfs.read(path);
     if (!data) throw FormatError("cannot read " + path);
-    return load(*data, path);
+    return load(std::move(*data), path);
 }
 
 bool MenuScene::default_layer_visible(int page, int layer) const {

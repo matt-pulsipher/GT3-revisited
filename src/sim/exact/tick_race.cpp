@@ -68,28 +68,24 @@ F band_scale(const RubberBand& k, const Car& ref, Car& car, F lap, F scale, bool
     }
     // PAL's virtual 4 caps every mode's scale at 1.3 (0x351F18); its i.LINK battle (0x1F13F0) adds no cap of its own.
     if (pal_rules(car, Rule::RubberBand) && F::raw(0x3FA66666) < s) s = F::raw(0x3FA66666);
-    car.time_scale = s * k.global;
     if (cap && !pal_rules(car, Rule::BattleCap)) {
         const F top = k.fast + kOne;
-        if (!(s <= top)) {
-            car.time_scale = top * k.global;
-            return top;
-        }
+        if (!(s <= top)) s = top;
     }
+    car.time_scale = s * k.global;
     return s;
 }
 
 void rubber_band(std::span<Car> cars, std::span<const s32> order, s32 mode, const RubberBand& k, F lap, bool cap) {
     const s32 n = s32(cars.size());
-    s32 last = -1, ref = -1; // the last and the first car of the order the AI does not drive
+    s32 ref = 0; // the first car of the order the AI does not drive (none: car 0)
     for (s32 i = 0; i < n; ++i) {
         const s32 idx = order[size_t(i)];
         if (cars[size_t(idx)].control != 2) {
-            last = idx;
-            if (ref == -1) ref = idx;
+            ref = idx;
+            break;
         }
     }
-    if (last == -1) ref = 0;
     // (the program reads the words before the order for a reference ranked 0: cannot happen, the start and the ranking number
     // the cars 1 .. n; with the reference's rank in 1 .. n every position below is inside the order)
     if ((mode == 0 || mode == 2) && (cars[size_t(ref)].rank < 1 || cars[size_t(ref)].rank > n)) return;

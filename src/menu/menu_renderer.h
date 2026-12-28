@@ -10,13 +10,13 @@
 #include <functional>
 #include <memory>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace gt3r::menu {
 
-// Text is drawn through a replaceable hook so the game font (text
-// workstream) can take over from the debug font without touching the
-// renderer. `box` is the element box in target pixels, `scale` the target
+// Text is drawn through a replaceable hook (the game font's drawer, else the
+// debug font). `box` is the element box in target pixels, `scale` the target
 // pixels per menu unit (x, y).
 struct TextDrawRequest {
     const TextStyle* style = nullptr;
@@ -114,7 +114,7 @@ public:
     MenuRenderer(const MenuRenderer&) = delete;
     MenuRenderer& operator=(const MenuRenderer&) = delete;
 
-    // Uploads the scene's images. The scene must outlive draw calls.
+    // The scene draw() shows and draw_elements() takes for draws without one. It must outlive draw calls.
     void set_scene(const MenuScene* scene);
     const MenuScene* scene() const { return scene_; }
     // While a widget drawer runs: the scene that owns the element being drawn (its images).
@@ -132,29 +132,35 @@ public:
     using BlurDrawer = std::function<void(SDL_Renderer*, float radius)>;
     void set_blur_drawer(BlurDrawer d) { blur_ = std::move(d); }
 
+    // An image is decoded and uploaded the first time a drawn element shows it, before anything of
+    // that draw call is drawn, and kept as long as its scene's others.
+
     // Draws `page` so that the 640x448 menu space maps onto `dst`.
     void draw(int page, const SceneOptions& so, const RenderOptions& ro, const SDL_FRect& dst);
 
     // Draws elements in the given order (back to front). Images of scenes
-    // other than set_scene()'s are uploaded on first use and kept until
-    // clear_cache() or destruction; the scenes must outlive that.
+    // other than set_scene()'s are kept until clear_cache() or destruction;
+    // the scenes must outlive that.
     void draw_elements(const std::vector<ElementDraw>& list, const RenderOptions& ro, const SDL_FRect& dst);
     void clear_cache();
 
 private:
-    void draw_element(const Element& e, bool widget, const RenderOptions& ro, const SDL_FRect& dst);
-    void draw_element(const Element& e, const std::vector<SDL_Texture*>& textures, const ElementDraw& t,
-                      const RenderOptions& ro, const SDL_FRect& dst);
+    // A scene's images: nullopt until one is first drawn, nullptr when it does not decode.
+    using Textures = std::vector<std::optional<SDL_Texture*>>;
+
+    void draw_element(const Element& e, const ElementDraw& t, const RenderOptions& ro, const SDL_FRect& dst);
     void draw_effect(const ElementDraw& t, const SDL_FRect& dst);
-    const std::vector<SDL_Texture*>& textures_for(const MenuScene* scene);
-    std::vector<SDL_Texture*> upload(const MenuScene* scene);
-    void release();
+    // The image `e` shows, uploaded the first time; nullptr without one.
+    SDL_Texture* texture(const MenuScene* scene, const Element& e);
+    SDL_Texture* upload(const MenuImage& img);
+    static void destroy(Textures& textures);
 
     SDL_Renderer* r_;
     const MenuScene* scene_ = nullptr;
+    u64 scene_load_ = 0; // its load_id()
     const MenuScene* drawing_ = nullptr; // drawing_scene()
-    std::vector<SDL_Texture*> textures_;
-    std::map<const MenuScene*, std::vector<SDL_Texture*>> cache_;
+    Textures textures_; // scene_'s
+    std::map<const MenuScene*, Textures> cache_;
     TextDrawer text_ = draw_text_debug_font;
     WidgetDrawer widget_;
     WidgetDrawer widget_overlay_;
