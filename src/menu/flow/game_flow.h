@@ -328,6 +328,10 @@ private:
     std::string entry_image(const std::string& id) const;
     std::string carousel_disabled() const; // why the shown carousel entry cannot be chosen, or ""
     void request_race(GameRequest r);
+    // i.LINK Battle over IP: the online lobby (docs/dev/ONLINE.md); `set`'s ar/top resumes when it closes.
+    void request_online_lobby(const char* set);
+    // A 2P Battle's cars (two_): each player's car, paint, transmission and tires.
+    void fill_two_player_cars(GameRequest& r) const;
     // The save page (control "memorycard", page file_operation; save_page.h): when it
     // ends the flow switches to `ok` after a load / save, else to `back`.
     void open_save_page(SavePage::Mode m, Target back, Target ok, bool transition, std::string title = {});
