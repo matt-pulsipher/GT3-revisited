@@ -1984,15 +1984,6 @@ Bytes tiny_glb(u32 texture_dim = 0) {
     return glb;
 }
 
-struct ModPackageFileFinder {
-    const game::ModPackage& p;
-    Bytes operator()(const std::string& path) const {
-        for (const game::ModPackage::File& f : p.files)
-            if (f.path == path) return f.data;
-        return {};
-    }
-};
-
 game::ModPackage ev_package(const std::string& extra = "") {
     game::ModPackage p;
     p.label = "online_test_ev";
@@ -2080,8 +2071,8 @@ TEST(net_mod_package_validation_disc) {
         CHECK(read_host_file(*where + "/models/body.glb").has_value());
         // The body as our own encoding: it loads the same.
         if (std::optional<Bytes> body = read_host_file(*where + "/models/body.glb")) {
-            const ModPackageFileFinder find{good};
-            const scene::Model sent = load_glb(find("models/body.glb")), kept = load_glb(*body);
+            CHECK(good.files[1].path == "models/body.glb");
+            const scene::Model sent = load_glb(good.files[1].data), kept = load_glb(*body);
             CHECK(sent.meshes.size() == kept.meshes.size() && sent.textures.size() == kept.textures.size());
             for (size_t i = 0; i < sent.textures.size() && i < kept.textures.size(); ++i) CHECK(sent.textures[i].rgba == kept.textures[i].rgba);
         }

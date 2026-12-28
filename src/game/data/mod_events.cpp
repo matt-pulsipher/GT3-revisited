@@ -142,15 +142,11 @@ u64 fnv(std::string_view s) {
 const Event* base_event(const CarDatabase& db, const ModEventDef& def) {
     auto usable = [](const Event* e) { return e && e->bytes.size() >= kMinSize && e->race_mode == "RACE_MODE_SINGLE"; };
     if (const Event* e = db.event(def.base); !def.base.empty() && usable(e)) return e;
-    auto ends = [](const std::string& s, const char* t) {
-        size_t n = std::strlen(t);
-        return s.size() >= n && s.compare(s.size() - n, n, t) == 0;
-    };
     const Event* any = nullptr;
     for (const Event& e : db.events()) {
         if (e.label.empty() || e.label[0] != 'G' || !usable(&e) || e.cars_in_race < 2) continue;
         if (!any) any = &e;
-        if (ends(e.label, def.championship ? "_0501" : "_0001")) return &e;
+        if (e.label.ends_with(def.championship ? "_0501" : "_0001")) return &e;
     }
     return any;
 }
@@ -594,14 +590,13 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error, 
         if (allowed.empty()) return fail("none of its allowed cars is on this disc");
         const db::Table& t = db.table(TableId::Regulation);
         if (t.records.empty()) return fail("this disc has no regulations to build one on");
-        Bytes reg(t.records.front().begin(), t.records.front().end());
+        Bytes reg(t.records.front().size(), u8(0));
         const size_t slots = (reg.size() - 8) / 8;
         if (allowed.size() > slots) {
             warn(std::to_string(allowed.size()) + " allowed cars, only the first " + std::to_string(slots) + " fit");
             allowed.resize(slots);
         }
         regulation = ev.series + "_reg";
-        std::fill(reg.begin(), reg.end(), u8(0));
         put64(reg, 0, db::id_hash(regulation));
         for (size_t i = 0; i < allowed.size(); ++i) put64(reg, 8 + 8 * i, db::id_hash(allowed[i]));
         db.add_label(regulation);

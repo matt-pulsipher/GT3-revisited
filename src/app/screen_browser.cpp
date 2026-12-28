@@ -38,10 +38,6 @@ struct Preview {
     }
 };
 
-bool ends_with(const std::string& s, std::string_view suffix) {
-    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
 class BrowserScreen : public Screen {
 public:
     explicit BrowserScreen(std::string open_path) : open_path_(std::move(open_path)) {}
@@ -234,7 +230,7 @@ private:
     void open(App& app, const std::string& path) {
         preview_.clear();
         preview_.path = path;
-        if (ends_with(path, ".ads")) {
+        if (path.ends_with(".ads")) {
             preview_.summary = app.audio().play_music(*app.vfs(), path, false) ? "Playing audio stream"
                                                                                 : "Could not play this stream";
             return;

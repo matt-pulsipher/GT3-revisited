@@ -1707,12 +1707,11 @@ private:
         return car_problem(ns, i, true);
     }
     // How many cars a course's grid holds (0: unknown).
-    int grid_size(const std::string& course) {
+    int grid_size(const std::string& course) const {
         auto [it, fresh] = grid_sizes_.try_emplace(course, 0);
         if (fresh && app_ && app_->vfs()) it->second = course_field_size(*app_->vfs(), course);
         return it->second;
     }
-    int grid_size(const std::string& course) const { return const_cast<OnlineScreen*>(this)->grid_size(course); }
     // Room for CPU cars: the course's field (course_field_size: up to 32 cars) less the players.
     int cpu_limit(const net::Session& ns) const {
         const int slots = grid_size(ns.is_host() ? course_label() : ns.course());
@@ -2049,7 +2048,7 @@ private:
     OpponentGrid cpu_grid_; // the host's CPU cars (as set here, kept in [online_cpu])
     OpponentGrid cpu_view_; // everyone else's view of the host's
     int picking_cpu_ = -1;  // the CPU car whose car page is open
-    std::map<std::string, int> grid_sizes_; // by course label
+    mutable std::map<std::string, int> grid_sizes_; // by course label
     bool tire_wear_ = false; // the host's
     // The chosen car's lobby tires (a tire type; -1: its own) and settings (none: its own), kept per car ([online_tune]).
     int lobby_tires_ = -1;

@@ -34,22 +34,22 @@ constexpr u8 kVersion = 2; // protocol 8 includes wheel offers
 constexpr u8 kArcadePackage = 32; // lobby flag, after the colour and livery
 
 // Every CarSettings value in a fixed order (encode / decode walk the same list).
-template <class F>
-void each_setting(sim::CarSettings& s, F&& f) {
-    for (int& v : s.gears) f(v);
+template <class S, class F>
+void each_setting(S& s, F&& f) {
+    for (auto& v : s.gears) f(v);
     f(s.final_drive), f(s.gear_slider), f(s.front_torque), f(s.brake_front), f(s.brake_rear);
     f(s.downforce_front), f(s.downforce_rear);
-    for (int& v : s.turbo) f(v);
-    for (int& v : s.camber) f(v);
-    for (int& v : s.ride_height) f(v);
-    for (int& v : s.toe) f(v);
-    for (int& v : s.spring) f(v);
-    for (int& v : s.motion_ratio) f(v);
-    for (int& v : s.damper) f(v);
-    for (int& v : s.arb) f(v);
-    for (int& v : s.lsd) f(v);
+    for (auto& v : s.turbo) f(v);
+    for (auto& v : s.camber) f(v);
+    for (auto& v : s.ride_height) f(v);
+    for (auto& v : s.toe) f(v);
+    for (auto& v : s.spring) f(v);
+    for (auto& v : s.motion_ratio) f(v);
+    for (auto& v : s.damper) f(v);
+    for (auto& v : s.arb) f(v);
+    for (auto& v : s.lsd) f(v);
     f(s.tcs);
-    for (int& v : s.ascc) f(v);
+    for (auto& v : s.ascc) f(v);
 }
 
 // A package's identity: 64 lower-case hex digits (its SHA-256).
@@ -77,8 +77,7 @@ Bytes encode_online_car(const OnlineCar& c) {
     w.u8_(c.paint);
     if (c.kind == OnlineCar::Kind::Garage) {
         for (u64 p : c.parts) w.u32_(u32(p)), w.u32_(u32(p >> 32));
-        sim::CarSettings s = c.settings;
-        each_setting(s, [&](int& v) { w.u32_(u32(s32(v))); });
+        each_setting(c.settings, [&](int v) { w.u32_(u32(s32(v))); });
         w.f32_(c.engine_wear_m);
         w.f32_(c.oil_m);
         w.str(c.wheel);
@@ -113,10 +112,7 @@ Bytes encode_online_car(const OnlineCar& c) {
         w.u8_(c.tires >= 0 ? u8(c.tires) : u8(0xFF));
         w.u8_((tune ? 1 : 0) | (color ? (mod ? 8 : 2) : 0) | (livery ? (mod ? 16 : 4) : 0) |
               (arcade_package ? kArcadePackage : 0));
-        if (tune) {
-            sim::CarSettings t = *c.tune;
-            each_setting(t, [&](int& v) { w.u32_(u32(s32(v))); });
-        }
+        if (tune) each_setting(*c.tune, [&](int v) { w.u32_(u32(s32(v))); });
         if (color)
             for (int k = 0; k < 3; ++k) w.u8_(u8(*c.color >> (8 * k)));
         if (livery) {
@@ -405,8 +401,7 @@ void set_online_car_settings(const data::CarDatabase& db, OnlineCar& c, const si
 
 std::string settings_text(const sim::CarSettings& s) {
     std::string out;
-    sim::CarSettings t = s;
-    each_setting(t, [&](int& v) { out += (out.empty() ? "" : ",") + std::to_string(v); });
+    each_setting(s, [&](int v) { out += (out.empty() ? "" : ",") + std::to_string(v); });
     return out;
 }
 

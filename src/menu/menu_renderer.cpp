@@ -180,15 +180,13 @@ void MenuRenderer::draw(int page, const SceneOptions& so, const RenderOptions& r
     SDL_SetRenderClipRect(r_, &clip);
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     drawing_ = scene_;
-    for (const DrawItem& it : scene_->draw_list(page, so)) draw_element(*it.element, it.widget, ro, dst);
+    for (const DrawItem& it : scene_->draw_list(page, so)) {
+        ElementDraw t;
+        t.widget = it.widget;
+        draw_element(*it.element, textures_, t, ro, dst);
+    }
     drawing_ = nullptr;
     SDL_SetRenderClipRect(r_, had_clip ? &old_clip : nullptr);
-}
-
-void MenuRenderer::draw_element(const Element& e, bool widget, const RenderOptions& ro, const SDL_FRect& dst) {
-    ElementDraw t;
-    t.widget = widget;
-    draw_element(e, textures_, t, ro, dst);
 }
 
 void MenuRenderer::draw_element(const Element& e, const std::vector<SDL_Texture*>& textures, const ElementDraw& t,

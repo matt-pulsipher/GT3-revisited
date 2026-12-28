@@ -541,7 +541,7 @@ Text is drawn with the game fonts (`menu::make_game_font_drawer`). When the
 fonts are missing it falls back to SDL's debug font at the font's pixel size.
 The low nibble of the text style's align field picks a 3 × 3 anchor in the
 element's box (0 top-left … 4 center … 8 bottom-right; values above 8 count
-as center). Two align flags animate text (`apply_text_effects`):
+as center). Two align flags animate text (`text_effects`):
 
 - **0x10, marquee.** The text enters from the box's right edge and scrolls
   left by one box width every 240 frames, clipped to the box. It restarts once

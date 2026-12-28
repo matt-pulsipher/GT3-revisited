@@ -142,7 +142,6 @@ public:
     void clear_cache();
 
 private:
-    void draw_element(const Element& e, bool widget, const RenderOptions& ro, const SDL_FRect& dst);
     void draw_element(const Element& e, const std::vector<SDL_Texture*>& textures, const ElementDraw& t,
                       const RenderOptions& ro, const SDL_FRect& dst);
     void draw_effect(const ElementDraw& t, const SDL_FRect& dst);

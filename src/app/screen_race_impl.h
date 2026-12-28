@@ -192,9 +192,6 @@ struct DebugPreset {
 // The GT3R_RACE debug preset (have = false when the variable is not set).
 DebugPreset read_preset();
 
-// The course file of a course label (any region's folder), or "".
-std::string course_path(const Vfs& vfs, const std::string& label);
-
 // Rolling frame statistics, logged every few seconds.
 struct Perf {
     double acc_frame = 0, acc_draw = 0, max_frame = 0, window = 0;
@@ -689,7 +686,6 @@ private:
         void notice(const std::string& text) override { r.toast(text); }
         void settings_changed(const VideoExportSettings& s) override;
     };
-    static VideoExportSettings export_defaults();
     void open_export_setup(App& app);
     void update_export_setup(App& app, double dt);
     void render_export_setup(Ui& ui);
@@ -853,9 +849,6 @@ private:
     void avant_garde_frame();
     // The standing-start hold (the cars held on the grid before the signal).
     bool start_hold() const;
-    // A dissolve from the last picture over `seconds` (presentation §G16), and its 60 Hz step.
-    void start_dissolve(float seconds);
-    void step_dissolve();
     // The followed car and its battle partner (presentation §G3): the pad (Up / Down, Cross; view
     // mode 1's cut buttons), TARGET, then the camera's aim (screen_race_replay.cpp).
     void replay_pad(const MenuInput& m);
@@ -1184,7 +1177,7 @@ private:
     int level_step_ = 0, music_cut_step_ = 0; // view mode 1's Up / Down, Right / Left (+1 / -1)
     race::CutClock cut_clock_;               // the camera manager's requests and shot length
     double cut_acc_ = 0;
-    race::DissolveClock dissolve_; // the post pass's dissolve
+    race::DissolveClock dissolve_; // the post pass's dissolve from the last picture (presentation §G16)
     race::FinishCue replay_finish_; // a field replay's finish jingle (the followed car's finish)
     int hidden_opponent_ = -1;      // collect_items: an opponent not drawn (an on-board replay view)
     bool driver_view_ = false;

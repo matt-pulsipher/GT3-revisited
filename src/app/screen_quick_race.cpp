@@ -98,8 +98,6 @@ std::string ascii(const std::string& s) {
     return out;
 }
 
-bool starts(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
-
 enum class Kind { Race, Arcade, License, Machine, TimeAttack, Pod };
 
 struct QuickEvent {
@@ -381,7 +379,6 @@ private:
     }
 
     void center_row() { reveal_ = true; info_.reset(); }
-    void follow_grid() { reveal_ = true; }
 
     // --- data -------------------------------------------------------------------
 
@@ -554,7 +551,7 @@ private:
                         if (has_course(app, ac.course)) arcade_courses_.push_back(ac.course);
             if (arcade_courses_.empty())
                 for (const data::Course& co : db_.courses())
-                    if (!starts(co.label, "L_") && !co.name.empty() && has_course(app, co.label)) arcade_courses_.push_back(co.label);
+                    if (!co.label.starts_with("L_") && !co.name.empty() && has_course(app, co.label)) arcade_courses_.push_back(co.label);
         }
         // Arcade time trials (compulsory): the course with its fixed car.
         {
@@ -1481,7 +1478,7 @@ private:
         if (int v = m.vertical()) {
             custom_sel_ = (custom_sel_ + v + n) % n;
             picker_sound(app, "cursor");
-            follow_grid();
+            reveal_ = true;
         }
         custom_sel_ = std::clamp(custom_sel_, 0, n - 1);
         int h = m.horizontal();

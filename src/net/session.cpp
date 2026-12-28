@@ -1011,10 +1011,9 @@ void Session::server_failed(const std::string& why) {
 
 void Session::server_tick(double t) {
     if (!server_.valid() || !sock_.is_open()) return;
-    auto fail = [&](const std::string& why) { server_failed(why); };
     if (host_) {
         if (!registered_) {
-            if (t - server_started_ > 10000) return fail("the relay server does not answer");
+            if (t - server_started_ > 10000) return server_failed("the relay server does not answer");
             if (t - server_sent_ > 500) {
                 Writer w = rv_request(Rv::Register, cookie_, relay_version());
                 put_u64(w, token_);
@@ -1074,7 +1073,7 @@ void Session::server_tick(double t) {
         }
     } else if (!host_conn()) {
         if (!join_nonce_) {
-            if (t - server_started_ > 10000) return fail("the relay server does not answer");
+            if (t - server_started_ > 10000) return server_failed("the relay server does not answer");
             if (t - server_sent_ > 500) {
                 Writer w = rv_request(Rv::Lookup, cookie_, relay_version());
                 w.str(lookup_code_);

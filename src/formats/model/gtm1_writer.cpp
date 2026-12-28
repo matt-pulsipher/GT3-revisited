@@ -219,8 +219,7 @@ Source source_of(const Gtm1& g) {
     // Animator targets: the op whose operand each writes.
     for (const Gtm1::Animator& a : g.animators) {
         SourceAnimator sa;
-        sa.animator = a;
-        sa.animator.targets.clear();
+        sa.animator = {a.type, a.speed, a.start, a.first, a.end, {}};
         for (u32 t : a.targets) {
             bool found = false;
             for (size_t n = 0; n < at.size() && !found; ++n)

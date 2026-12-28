@@ -88,8 +88,6 @@ DebugPreset read_preset() {
     return p;
 }
 
-std::string course_path(const Vfs& vfs, const std::string& label) { return course_file_path(vfs, label); }
-
 // Online: our car from its descriptor (a garage car runs with its parts and settings, an
 // arcade car with its own parts and arcade tyres for the course).
 void RaceScreen::resolve_online() {
@@ -213,8 +211,10 @@ void RaceScreen::resolve_launch() {
     if (rq.course.size() == 4 && rq.course.rfind("tt", 0) == 0) code = "AT" + rq.course.substr(2) + "0001";
     const data::Event* ev = db_.event(code);
     std::string course = launch_.request.course;
-    if ((course.empty() || course_path(*app_->vfs(), course).empty()) && ev) course = ev->course;
-    if (course.empty() || course_path(*app_->vfs(), course).empty()) course = "trialmt";
+    if (course.empty() || course_file_path(*app_->vfs(), course).empty()) {
+        if (ev) course = ev->course;
+        if (course.empty() || course_file_path(*app_->vfs(), course).empty()) course = "trialmt";
+    }
     // Menu car ids are database labels without their leading '_'; variants map to their base car.
     auto base_car = [&](const std::string& id) -> std::string {
         for (const std::string& l : {id, "_" + id}) {

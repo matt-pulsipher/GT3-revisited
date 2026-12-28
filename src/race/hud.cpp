@@ -856,10 +856,9 @@ void Hud::draw_rank(SDL_Renderer* r, const HudData& d, int view) {
         // GT3's strings stop at "12th"; a bigger field's places ("13th", "21st", "32nd") are made
         // of the same glyphs (every digit and suffix letter is in the font's twelve).
         const std::string ord = rank_ordinal(d.position);
-        const char* s = ord.c_str();
         const float k = rank_row->w / 100.0f, x = rank_row->x - margin(), y = rank_row->y;
-        text(r, ux(x + 4), uy(y + 4), s, "rank#1", k, SDL_Color{0, 0, 0, 192}, text::HAlign::Left, true, 3);
-        text(r, ux(x), uy(y), s, "rank#1", k, kAmber, text::HAlign::Left, true, 3);
+        text(r, ux(x + 4), uy(y + 4), ord, "rank#1", k, SDL_Color{0, 0, 0, 192}, text::HAlign::Left, true, 3);
+        text(r, ux(x), uy(y), ord, "rank#1", k, kAmber, text::HAlign::Left, true, 3);
     }
 }
 

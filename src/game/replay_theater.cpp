@@ -52,9 +52,6 @@ std::string power_text(float ps, const Vfs* vfs) {
     return std::to_string(display_power(ps, u)) + power_unit(u);
 }
 
-// The menus' time format; no time: the font's dashes.
-std::string record_text(double s) { return race::menu_time_text(s); }
-
 // MM/DD/YYYY as the US menus show dates.
 std::string date_text(const race::ReplayEntry& e) {
     std::string d = race::replay_date(e); // YYYY/MM/DD
@@ -121,7 +118,7 @@ std::vector<TheaterEntry> replay_theater_entries(int kind, const std::string& re
             t.texts = {{"course", course_name(db, r.course)},
                        {"car", car_name(db, r.car) + (r.car2.empty() ? "" : " / " + car_name(db, r.car2))},
                        {"power", power_text(ps, vfs)},
-                       {"time", record_text(record)},
+                       {"time", race::menu_time_text(record)},
                        {"laps", r.laps > 0 ? std::to_string(r.laps) : "-"},
                        {"mode", race::replay_kind_name(r.kind)},
                        {"date", date_text(e)},
@@ -154,7 +151,7 @@ std::vector<TheaterEntry> replay_theater_entries(int kind, const std::string& re
         t.texts = {{"course", ev ? course_name(db, ev->course) : std::string()},
                    {"car", car.empty() ? std::string() : car_name(db, car)},
                    {"power", power_text(ps, vfs)},
-                   {"time", record_text(rec)},
+                   {"time", race::menu_time_text(rec)},
                    {"mode", demonstration_mode(code)},
                    {"date", "--/--/----"},
                    {"size", "----"},

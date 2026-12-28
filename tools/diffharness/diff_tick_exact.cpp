@@ -3816,9 +3816,8 @@ public:
                 if (++direct.bad == 1) direct.first = where + ": the original's virtual " + std::to_string(vf) + ": " + x.what();
                 continue;
             }
-            const std::string label = where + rh::fmt(" case %d (virtual %d, car %d)", k, vf, i);
             std::string* keep_scenario = scenario;
-            std::string tmp = label;
+            std::string tmp = where + rh::fmt(" case %d (virtual %d, car %d)", k, vf, i);
             scenario = &tmp;
             finish(ee, direct, [&](std::vector<ex::Car>& cars, ex::RaceFlow& flow, std::vector<ex::RaceEvent>& events, const ex::RaceFlowHooks& hooks) {
                 switch (vf) {

@@ -217,9 +217,8 @@ public:
             if (float mx, my; ui_to_menu(app.ui(), at, mx, my)) flow_->scroll(mx, my, dy);
         wheels_.clear();
         const bool title = on_title();
-        const UiRect gt3r_button = gt3r_button_;
         for (SDL_FPoint p : taps_) {
-            if (title && gt3r_button.contains(p.x, p.y)) {
+            if (title && gt3r_button_.contains(p.x, p.y)) {
                 taps_.clear();
                 app.pop();
                 return;

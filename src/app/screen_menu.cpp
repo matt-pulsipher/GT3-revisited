@@ -23,10 +23,6 @@ namespace {
 
 using namespace gt3r::menu;
 
-bool ends_with(const std::string& s, std::string_view suf) {
-    return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
-}
-
 class MenuScreen : public Screen {
 public:
     ~MenuScreen() override { clear_view(); }
@@ -78,7 +74,7 @@ public:
         if (!error_.empty()) body = menu_message(ui, body, error_, true);
         files_list_.draw(ui, body, int(files_.size()), [&](int i, UiRect box, bool selected, bool held) {
             const auto& file = files_[size_t(i)];
-            menu_row(ui, box, file, ends_with(file, ".imgs") ? "Images" : "Layout", selected, false, true, held);
+            menu_row(ui, box, file, file.ends_with(".imgs") ? "Images" : "Layout", selected, false, true, held);
         });
         if (files_.empty()) menu_note(ui, body, "No menu files");
         menu_footer(ui, "{Cross} Open   {L1}/{R1} Language   {L2}/{R2} Page   {Triangle} Back");
@@ -101,9 +97,9 @@ private:
         for (auto& f : list_menu_files(*app.vfs(), lang, ".imgs")) files_.push_back(f);
         for (auto& f : list_menu_files(*app.vfs(), "", ".imgs")) files_.push_back(f);
         for (const std::string& name : app.vfs()->list_dir("race/" + lang + "/"))
-            if (ends_with(name, ".imgs")) files_.push_back("race/" + lang + "/" + name);
+            if (name.ends_with(".imgs")) files_.push_back("race/" + lang + "/" + name);
         for (const std::string& name : app.vfs()->list_dir("race/"))
-            if (ends_with(name, ".imgs")) files_.push_back("race/" + name);
+            if (name.ends_with(".imgs")) files_.push_back("race/" + name);
         files_list_.reset(std::clamp(files_list_.selected, 0, std::max(0, int(files_.size()) - 1)));
     }
 
@@ -152,7 +148,7 @@ private:
         focus_ = -1;
         layers_.clear();
         try {
-            if (ends_with(path, ".imgs")) {
+            if (path.ends_with(".imgs")) {
                 auto data = app.vfs()->read(path);
                 if (!data) throw FormatError("cannot read " + path);
                 imgs_ = std::make_unique<Imgs>(Imgs::parse(*data));

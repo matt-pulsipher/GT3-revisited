@@ -172,7 +172,7 @@ void CarSfx::update(RaceSfx& sfx, VoiceMixer& mixer, const Step& st) {
         int bank = -1, region = -1;
         if (const char* name = mood_effect(st.state->special.mood_new); name && LoopEffect::resolve(sfx.index(), name, 0, bank, region)) {
             mood_.stop(mixer);
-            const auto banks = sfx.banks();
+            const auto& banks = sfx.banks();
             mood_.set(bank >= 0 && size_t(bank) < banks.size() ? banks[size_t(bank)] : nullptr, region);
             mood_.restart(mixer, left, right, 1.0f, p.priority);
         } else {

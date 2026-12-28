@@ -69,7 +69,7 @@ bool RaceScreen::select_entries(const std::string& course, const std::string& ca
         if (cars_[i].label == car) ki = int(i);
     // A replay of a course the list leaves out: arcade Time Trial 06 runs on a licence layout (L_apricot2), which the
     // live run added to the list from its event (resolve_launch) and a replay has to add the same way.
-    if (ci < 0 && app_ && app_->vfs() && !course_path(*app_->vfs(), course).empty()) {
+    if (ci < 0 && app_ && app_->vfs() && !course_file_path(*app_->vfs(), course).empty()) {
         ci = int(courses_.size());
         courses_.push_back({course, course});
     }
