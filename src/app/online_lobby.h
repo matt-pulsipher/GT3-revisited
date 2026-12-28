@@ -19,6 +19,7 @@
 #include "game/wheel_offer.h"
 #include "game/course_package.h"
 #include "net/discovery.h"
+#include "net/lookup.h"
 #include "net/session.h"
 
 #include <memory>
@@ -69,6 +70,9 @@ struct RosterExtra {
     bool blocked = false;
     std::string figures{};
 };
+
+// The saved room rule for hosts, including races started without the lobby.
+net::HudPolicy host_hud_policy(const IniDocument& cfg);
 
 // A session the app was started to open (`--host`, `--join <code>`; a Join from Discord): the next lobby to reach its start page opens it,
 // once, as if the player had chosen Create session (Host (IP) when no relay server is set) or Join with a code.
@@ -239,6 +243,7 @@ protected:
         status_bad_ = bad;
         notice_seconds_ = bad ? 6 : 3;
     }
+    const std::string& status_text() const { return status_; }
     void set_courses(std::vector<LobbyCourse> courses) { courses_ = std::move(courses); }
     int find_course(const std::string& label, int fallback) const;
     const std::string& course_label() const;
@@ -319,6 +324,7 @@ protected:
     std::vector<LobbyCourse> courses_;
     int course_sel_ = 0, laps_ = 2;
     u16 ghost_ms_ = 150;
+    net::HudPolicy hud_overlays_ = net::HudPolicy::Off; // this machine's host preference
     std::string name_, address_, server_, code_;
     u16 port_ = net::kDefaultPort;
 
@@ -328,7 +334,7 @@ private:
     enum class After { Nothing, JoinCode, JoinAddress };
     // The lobby page's rows: the grid's scroll, the side's under the grid, Course, Laps, Ghost cars, the side's rules,
     // the side's car rows, Start / Ready, Remove a player.
-    enum class Slot { Roster, Grid, Course, Laps, Ghost, Rules, Car, Go, Kick };
+    enum class Slot { Roster, Grid, Course, Laps, Ghost, Overlays, Rules, Car, Go, Kick };
     struct Row {
         Slot slot;
         int id = 0; // the side's
@@ -342,6 +348,16 @@ private:
     void render_form(Ui& ui, const std::string& title, const std::string& hint, const std::string& text,
                      const std::vector<PageRow>& rows, int sel, std::string note, bool warning);
     void reset_views();
+    // A session asked for on the start page, by code or by address.
+    struct Opening {
+        StartRow row = kCreate;              // what asked for it
+        std::string server, code{};          // the relay server or the host's address; the code to join
+        std::optional<net::Lookup> lookup{}; // of `server`'s name
+    };
+    void open_session(Opening o);
+    void opening_frame();
+    void open_session_at(const Opening& o, const net::Address& at, std::string err = {}); // `err`: why the lookup failed
+    std::string opening_text(const Opening& o) const;
     void open_launch_session();
     void announce_session();
     // A Join from Discord or a join link that would leave this session, or a link through a relay server that is not the
@@ -380,6 +396,7 @@ private:
     int row_of(Slot s, int id = 0) const;
     static int roster_rows(const OnlineLobby& l);
     void update_lobby(MenuInput& m);
+    bool can_change_overlays() const;
     void lobby_action(int row, int h, bool cross);
     void render_room_header(Ui& ui, const net::Session& ns, int waiting, bool blocked, int go);
     void render_compact_field(Ui& ui, MenuTable& table, UiRect box, int index, const LobbyRow& item, bool remove);
@@ -391,6 +408,7 @@ private:
     std::vector<net::FoundLobby> lan_found_; // the lobbies listed
     int sel_ = 0;
     int start_row_ = kCreate; // the row the session was started from
+    std::optional<Opening> opening_; // waiting for its lookup
     Edit edit_ = Edit::Address;
     After after_edit_ = After::Nothing;
     bool editing_ = false;
@@ -408,7 +426,7 @@ private:
     double notice_seconds_ = 0;
     int last_page_ = -1;
     MenuChoices choices_;
-    enum class Choice { Laps, Ghost, Address };
+    enum class Choice { Laps, Ghost, Overlays, Address };
     Choice choice_ = Choice::Laps;
     int kick_sel_ = 0;
     bool in_race_ = false;

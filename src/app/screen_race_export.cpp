@@ -95,7 +95,6 @@ void RaceScreen::start_video_export(App& app) {
         return;
     }
     paused_ = false;
-    e->prev = e->pose = camera_.pose();
     silence(app);
     step_.reset();
     if (view_) view_->reset_accumulation();
@@ -149,7 +148,7 @@ void RaceScreen::export_drawn(App& app) {
     const VideoExport::Render& r = e.render;
     e.run.rendered(r, e.cube_ok);
     if (r.ends_frame) { // the frame is built: to the writer
-        std::vector<u32> px;
+        std::vector<u32> px = e.run.frame_buffer();
         int w = 0, h = 0;
         if (!view_ || !view_->read_picture(px, w, h)) e.run.fail();
         else e.run.push_frame(std::move(px), w, h);

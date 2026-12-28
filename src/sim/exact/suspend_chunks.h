@@ -183,7 +183,8 @@ constexpr u32 kFeaturePointToPoint = 1u << 3;
 constexpr u32 kFeatureLaterBuild = 1u << 4;
 constexpr u32 kFeatureElectricDrive = 1u << 5;
 constexpr u32 kFeatureLeafParticles = 1u << 6;
-constexpr u32 kKnownFeatureFlags = 0x7f;
+constexpr u32 kFeatureEventRules = 1u << 7;
+constexpr u32 kKnownFeatureFlags = 0xff;
 
 // Strict fixed-order chunk codecs. Every parse rejects trailing bytes and out-of-range enum/boolean/reserved values.
 Bytes encode_identity(const Identity& v);

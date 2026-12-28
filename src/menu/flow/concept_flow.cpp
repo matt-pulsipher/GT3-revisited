@@ -242,8 +242,7 @@ void GameFlow::handle_concept(const MenuEvent& e) {
             concept_lead_ = a == "with_lead_car";
             concept_start_race();
         } else if (a == "go_present") {
-            // Game Status: MOVIE0 / MOVIE1 play their movie and the page comes back; the credit transfer is not
-            // available yet (concept §7.6).
+            // Game Status: MOVIE0 / MOVIE1 play their movie and the page comes back.
             const ConceptHooks& h = concept_hooks();
             if (e.item == "TRANSFER" && h.status_reached && h.status_reached(e.item)) {
                 // The credit transfer (concept §7.6): the save page over the Gran Turismo 3 saves it can go to, with

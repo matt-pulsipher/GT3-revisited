@@ -689,7 +689,7 @@ void Hud::draw_times(SDL_Renderer* r, const HudData& d, int view) {
         return f ? f->measure(s).x : fallback;
     };
     // The lap count is always pushed right in 16:9, whatever its row's alignment.
-    if (const HudRow* row = hud_row(d.mode, HudPart::LapCount, -1, view)) {
+    if (const HudRow* row = hud_row(d.mode, HudPart::LapCount, -1, view); row && !d.hide_lap) {
         const float R = row->x + margin(), y = row->y;
         const int lap = std::min(std::max(d.lap, 1), 9999);
         if (d.total_laps > 0) std::snprintf(buf, sizeof(buf), "%d/%d", std::min(lap, d.total_laps), d.total_laps);
@@ -939,7 +939,6 @@ void Hud::draw(SDL_Renderer* r, const HudData& d, const SDL_FRect* viewport) {
     draw_rank(r, d, view);
 
     // --- start countdown, title, wrong way --------------------------------------------------
-    g_dx = 0, g_dy = 0, g_s = 1;
     draw_title(r, d, viewport);
     const HudRow* title = row(HudPart::Title, 0);
     if (d.countdown >= 0) {
@@ -1260,8 +1259,6 @@ SplitLayout split_layout(bool horizontal, float& event_w) {
 }
 
 void Hud::draw_split(SDL_Renderer* r, const HudData& d, const SDL_FRect& half, bool horizontal) {
-    g_43 = false;
-    g_dx = g_dy = 0, g_s = 1;
     pole_icon_rect_ = {0, 0, 0, 0};
     float event_w = 0;
     const SplitLayout L = split_layout(horizontal, event_w);

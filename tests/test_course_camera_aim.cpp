@@ -263,8 +263,8 @@ TEST(replay_director_seam_lap) {
     CHECK(d.seam_lap(999, 4) == 4);  // another car: taken as it is
 }
 
-// Issue 442: the replay cameras' car changes (presentation §G4e, §H8), on three records side by
-// side: two at the car along the first 900 m of lap variant 1 and a third after them.
+// Issue 442: the replay cameras' car changes (presentation §G4e, §H8), on two records at the car side by
+// side: 1000-1400 and 1400-1900 m of the script (the first 900 m of lap variant 1).
 namespace {
 GtrcRecord at_car_record(float start, float end, float x, float z) {
     GtrcRecord r;

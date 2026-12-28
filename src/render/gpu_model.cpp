@@ -136,19 +136,23 @@ bool ensure_buffer(SDL_GPUDevice* device, SDL_GPUBufferUsageFlags usage, SDL_GPU
     return true;
 }
 
+// The least alpha byte of a run of texels, all of them read (without a way out in the middle the compiler reads several at
+// a time). Alpha is a texel's top byte, so the least texel has the least alpha.
+u8 run_min_alpha(const u32* rgba, size_t count) {
+    u32 least = ~u32(0);
+    for (size_t i = 0; i < count; ++i) least = std::min(least, rgba[i]);
+    return u8(least >> 24);
+}
+
 u8 texture_min_alpha(const u32* rgba, size_t count) {
+    constexpr size_t kRun = 256;
     u8 m = 255;
-    for (size_t i = 0; i < count; ++i) {
-        const u8 a = u8(rgba[i] >> 24);
-        if (a < m) {
-            m = a;
-            if (m == 0) break;
-        }
-    }
+    for (size_t i = 0; i < count && m > 0; i += kRun) m = std::min(m, run_min_alpha(rgba + i, std::min(kRun, count - i)));
     return m;
 }
 
-u8 texture_region_min_alpha(const scene::Texture& t, const float uvr[4]) {
+// The least alpha in the texture's region `uvr`. `whole`: the whole texture's, which ends the search where it is met.
+u8 texture_region_min_alpha(const scene::Texture& t, const float uvr[4], u8 whole) {
     const int w = int(t.width), h = int(t.height);
     if (w <= 0 || h <= 0 || t.rgba.size() < size_t(w) * size_t(h)) return 255;
     const bool has_u = uvr[2] > uvr[0], has_v = uvr[3] > uvr[1];
@@ -157,16 +161,8 @@ u8 texture_region_min_alpha(const scene::Texture& t, const float uvr[4]) {
     const int y0 = has_v ? std::clamp(int(std::floor(uvr[1] * float(h))), 0, h - 1) : 0;
     const int y1 = has_v ? std::clamp(int(std::ceil(uvr[3] * float(h))), y0 + 1, h) : h;
     u8 m = 255;
-    for (int y = y0; y < y1; ++y) {
-        const u32* row = t.rgba.data() + size_t(y) * size_t(w);
-        for (int x = x0; x < x1; ++x) {
-            const u8 a = u8(row[x] >> 24);
-            if (a < m) {
-                m = a;
-                if (m == 0) return 0;
-            }
-        }
-    }
+    for (int y = y0; y < y1 && m > whole; ++y)
+        m = std::min(m, run_min_alpha(t.rgba.data() + size_t(y) * size_t(w) + size_t(x0), size_t(x1 - x0)));
     return m;
 }
 
@@ -184,7 +180,8 @@ void compute_primitive_tex_min_alphas(std::vector<GpuModel::MeshInfo>& meshes, c
             if (p.texture < 0 || size_t(p.texture) >= textures.size()) continue;
             if (whole[size_t(p.texture)] == 255) continue;
             if (p.uv_region[2] > p.uv_region[0] || p.uv_region[3] > p.uv_region[1])
-                m.primitive_tex_min_alpha[pi] = texture_region_min_alpha(textures[size_t(p.texture)], p.uv_region);
+                m.primitive_tex_min_alpha[pi] =
+                    texture_region_min_alpha(textures[size_t(p.texture)], p.uv_region, whole[size_t(p.texture)]);
             else
                 m.primitive_tex_min_alpha[pi] = whole[size_t(p.texture)];
         }
@@ -483,6 +480,68 @@ bool GpuModel::update_textures(const std::vector<TextureUpdate>& updates) {
         }
     }
     return up.submit() && ok;
+}
+
+void GpuModel::index_texture(size_t index, std::vector<u8> texels) {
+    if (index >= textures_.size()) return; // (its size is checked when it is uploaded: DeferredUploads may not have made it yet)
+    if (indexed_.size() < textures_.size()) indexed_.resize(textures_.size());
+    auto t = std::make_unique<IndexedTexture>();
+    for (u8 i : texels) t->used[i] = true;
+    t->texels = std::move(texels);
+    indexed_[index] = std::move(t);
+}
+
+std::vector<u32> GpuModel::IndexedTexture::rgba() const {
+    std::vector<u32> out(texels.size());
+    for (size_t i = 0; i < texels.size(); ++i) out[i] = colors[texels[i]];
+    return out;
+}
+
+bool GpuModel::update_palettes(const std::vector<PaletteUpdate>& updates) {
+#if GT3R_XR
+    // (A headset's device has no window, and SDL's Vulkan backend may then move textures in memory at any submit: none in
+    // the middle of its frames.)
+    const bool all_now = ctx_->xr();
+#else
+    constexpr bool all_now = false;
+#endif
+    bool ok = true;
+    std::vector<std::vector<u32>> rgba;
+    std::vector<TextureUpdate> now;
+    rgba.reserve(updates.size()); // (`now` points into it)
+    for (const PaletteUpdate& u : updates) {
+        IndexedTexture* t = u.index < indexed_.size() ? indexed_[u.index].get() : nullptr;
+        if (!t) {
+            ok = false;
+            continue;
+        }
+        std::copy(std::begin(u.colors), std::end(u.colors), t->colors);
+        TextureInfo& info = textures_[u.index];
+        // (The first upload makes the texture this model's own, so a later one, in the middle of a frame, keeps it.)
+        if (t->sampled || !info.dynamic || all_now) {
+            rgba.push_back(t->rgba());
+            now.push_back({u.index, &rgba.back()});
+            t->sampled = t->stale = false;
+            continue;
+        }
+        t->stale = true;
+        // What a draw asks before it samples: the smallest alpha of the texels as they will be.
+        info.min_alpha = 255;
+        for (size_t i = 0; i < 256; ++i)
+            if (t->used[i]) info.min_alpha = std::min(info.min_alpha, u8(t->colors[i] >> 24));
+    }
+    return (now.empty() || update_textures(now)) && ok;
+}
+
+void GpuModel::sample_indexed(size_t index) const {
+    IndexedTexture& t = *indexed_[index];
+    t.sampled = true;
+    if (!t.stale) return;
+    t.stale = false;
+    const TextureInfo& info = textures_[index];
+    Uploader up(device_);
+    up.update_rgba(info.texture, info.width, info.height, t.rgba().data(), true, true, info.coverage_ref);
+    if (!up.submit()) LOG_WARN("Texture upload failed: %s", SDL_GetError());
 }
 
 GpuModel::GpuModel(GpuContext& ctx, const GpuModel& textures)

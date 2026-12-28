@@ -78,6 +78,17 @@ Useful first steps:
 4. Implement a decoder in `src/formats/`, expose it in the asset browser, and
    document the layout in [FORMATS.md](FORMATS.md).
 
+When inspecting several directories or menu files, open the image once.
+Each command prints the same output as the individual queries in argument
+order, including repeats. A missing or malformed menu file stops the command
+with a nonzero exit status.
+
+```sh
+gt3tool ls "$disc" "$dir1" "$dir2"
+gt3tool menu-pmb "$disc" "$layout1" "$layout2"
+gt3tool menu-mbl "$disc" "$flow1" "$flow2"
+```
+
 ## Behavioural verification
 
 `tools/diffharness` runs single original functions, up to whole physics

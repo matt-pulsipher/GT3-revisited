@@ -86,26 +86,18 @@ int shift_auto(Car& c, const GearSettings& s, bool kickdown) {
     if (s.mode == 1) {
         if (c.shift_req != 0) return -1;
     } else if (s.mode == 2) {
-        if (c.shift_req > 0 && g < d.gears) {
-            c.shift_lockout = 1;
+        if (const int n = manual_step(c, 1); n >= 0) {
             c.antihunt = pal_rate(c) ? 200 : 240; // 4 s
-            return g + 1;
-        }
-        if (c.shift_req < 0 && !(g < 2)) {
-            c.antihunt = pal_rate(c) ? 200 : 240; // 4 s
-            c.shift_lockout = 1;
-            return g - 1;
+            return n;
         }
         if (c.antihunt != 0) return -1;
     }
-    if (c.clutch != 1) return -1;
+    if (c.clutch != 1 || g == 0) return -1;
     if (kickdown) {
-        if (g == 0) return -1;
         int n = gear_for_speed(c, c.speed) + c.kickdown;
         if (d.gears < n) n = d.gears;
         return g == n ? -1 : n;
     }
-    if (g == 0) return -1;
     s32 down, up;
     if (g == 1) {
         if (d.gears == 1) return -1;

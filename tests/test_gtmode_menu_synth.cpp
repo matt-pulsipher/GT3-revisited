@@ -1485,7 +1485,6 @@ TEST(gtmode_synth_game_complete_prize) {
         gt.state().credits = 100000;
         CHECK(gt.buy_car(w::kWagon) == 0);
         gt.state().prizes_given.insert("Gsyn_e_0000"); // the series set already given
-        // Four of the five results won: nothing.
         for (const std::string& c : data->race_codes)
             if (c != "Gsyn_e_0002") gt.state().race_best[c] = 0;
         CHECK(!gt.all_races_won());

@@ -377,7 +377,6 @@ void Analyzer::jump(int dir) {
 }
 
 bool Analyzer::tick(u16 held) {
-    ++frames_;
     ignore_ &= held;
     held &= u16(~ignore_);
     const u16 pressed = held & u16(~held_);
@@ -499,7 +498,6 @@ void Analyzer::draw(SDL_Renderer* r, const SDL_FRect& dst) {
         if (!inst) continue;
         const float dx = inst->x - tmpl->x, dy = inst->y - tmpl->y;
         const SDL_Color c = t == 0 ? kRed : kBlue;
-        // The panel's title: TRACK A / TRACK B and the car.
         // TRACK A / TRACK B where the template's icon goes, the car's name at its title.
         if (const menu::Element* ic = find(*scene_, "r_icon"))
             text(fonts_, f, ic->x + dx - 32, ic->y + dy + ic->h / 2, t == 0 ? "TRACK A" : "TRACK B", "sw_16#!1", 1, c);

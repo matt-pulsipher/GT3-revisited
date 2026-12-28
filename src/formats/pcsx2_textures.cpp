@@ -34,19 +34,9 @@ std::vector<u32> cut(const scene::Texture& t, const Tex1::Region& r) {
 // Files under `dir` (any depth), by name.
 void files_in(const std::string& dir, int depth, std::vector<std::pair<std::string, std::string>>& out) {
     if (depth > 16) return;
-    std::vector<std::string> names;
-    SDL_EnumerateDirectory(
-        dir.c_str(),
-        [](void* user, const char*, const char* name) {
-            static_cast<std::vector<std::string>*>(user)->push_back(name);
-            return SDL_ENUM_CONTINUE;
-        },
-        &names);
-    std::sort(names.begin(), names.end());
-    for (const std::string& name : names) {
-        const std::string path = dir + "/" + name;
-        if (host_is_directory(path)) files_in(path, depth + 1, out);
-        else out.emplace_back(name, path);
+    for (const HostName& e : host_dir_names(dir)) {
+        if (e.dir) files_in(dir + "/" + e.name, depth + 1, out);
+        else out.emplace_back(e.name, dir + "/" + e.name);
     }
 }
 
@@ -232,18 +222,11 @@ void collect_pictures(const std::string& dir, int depth, std::vector<std::pair<s
         return;
     }
 #endif
-    std::vector<std::string> names;
-    SDL_EnumerateDirectory(dir.c_str(), [](void* out, const char*, const char* name) {
-        static_cast<std::vector<std::string>*>(out)->emplace_back(name);
-        return SDL_ENUM_CONTINUE;
-    }, &names);
-    std::sort(names.begin(), names.end());
-    for (const auto& filename : names) {
-        if (ends_with_png(filename)) {
-            if (auto name = pcsx2_lookup_name(filename)) out.emplace_back(std::move(*name), dir + "/" + filename);
-        } else {
-            const std::string path = dir + "/" + filename;
-            if (host_is_directory(path)) collect_pictures(path, depth + 1, out);
+    for (const HostName& e : host_dir_names(dir)) {
+        if (ends_with_png(e.name)) {
+            if (auto name = pcsx2_lookup_name(e.name)) out.emplace_back(std::move(*name), dir + "/" + e.name);
+        } else if (e.dir) {
+            collect_pictures(dir + "/" + e.name, depth + 1, out);
         }
     }
 }
@@ -367,6 +350,11 @@ std::shared_ptr<const Image> lookup_set_picture(const Pack& pack, const Tex0& te
 }
 
 } // namespace
+
+bool has_picture_for(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs, u64 native_key, const Tex0& tex0) {
+    return pack.contains(native_key) ||
+           (gs && pack.has_pcsx2() && pack.contains_pcsx2(name_of(tex0, set.textures[index].clamp, *gs).name));
+}
 
 std::shared_ptr<const Image> replacement_for_set(const Pack& pack, const Tex1& set, size_t index, const GsMemory* gs,
                                                 const u32* base, u64 native_key, const Tex0* effective_tex0) {

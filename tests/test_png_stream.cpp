@@ -8,9 +8,17 @@
 #include "formats/png_stream.h"
 #include "formats/png_writer.h"
 
+#include <chrono>
 #include <filesystem>
+#include <future>
+#include <thread>
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 using namespace gt3r;
+using namespace std::chrono_literals;
 
 namespace {
 
@@ -41,6 +49,40 @@ std::vector<Bytes> split_pngs(const Bytes& s) {
         at = p;
     }
     return out;
+}
+
+// Pixels no filter or compression makes smaller: the slowest picture of its size to encode.
+std::vector<u32> noise(u32 w, u32 h, u32 seed) {
+    std::vector<u32> px(size_t(w) * h);
+    for (u32& p : px) seed = seed * 1664525u + 1013904223u, p = seed ^ seed >> 15;
+    return px;
+}
+
+// An empty folder for one test.
+std::string folder(const char* name) {
+    const std::filesystem::path d = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(d);
+    std::filesystem::create_directories(d);
+    return d.generic_string();
+}
+
+// The segment files of `frames` written one after another by encode_png_rgb.
+std::vector<Bytes> segments_of(const std::vector<std::vector<u32>>& frames, u32 w, u32 h, u32 per_file) {
+    std::vector<Bytes> out;
+    for (size_t i = 0; i < frames.size(); ++i) {
+        if (i % per_file == 0) out.emplace_back();
+        const Bytes png = encode_png_rgb(w, h, frames[i]);
+        out.back().insert(out.back().end(), png.begin(), png.end());
+    }
+    return out;
+}
+
+bool same_files(const std::string& dir, const std::vector<Bytes>& want) {
+    for (size_t i = 0; i < want.size(); ++i) {
+        const std::optional<Bytes> b = read_host_file(dir + "/" + PngStreamWriter::segment_name(u32(i)));
+        if (!b || *b != want[i]) return false;
+    }
+    return host_dir_entries(dir).size() == want.size();
 }
 
 } // namespace
@@ -87,3 +129,140 @@ TEST(png_stream_segments) {
     CHECK(PngStreamWriter::segment_name(12) == "frames-012.pngs");
     std::filesystem::remove_all(dir, ec);
 }
+
+// Slow frames among quick ones, so encoders finish out of order: the files are those of one encoder, byte for byte.
+TEST(png_stream_keeps_the_order_of_the_frames) {
+    const std::string dir = folder("gt3r_png_stream_order");
+    constexpr u32 kW = 320, kH = 180;
+    std::vector<std::vector<u32>> frames;
+    for (u32 i = 0; i < 40; ++i) frames.push_back(i % 5 ? std::vector<u32>(size_t(kW) * kH, i * 0x010305u) : noise(kW, kH, i));
+    const std::vector<Bytes> want = segments_of(frames, kW, kH, 7);
+    for (unsigned encoders : {1u, 2u, 4u, 9u}) {
+        std::filesystem::remove_all(dir);
+        PngStreamWriter w;
+        CHECK(w.start(dir, 7, 1, encoders));
+        CHECK(w.encoders() == 0); // (none before a frame)
+        for (const std::vector<u32>& f : frames) {
+            std::vector<u32> px = w.frame_buffer(); // (an earlier frame's: its size, overwritten)
+            px = f;
+            CHECK(w.push(kW, kH, std::move(px)));
+            CHECK(w.encoders() == encoders);
+        }
+        w.finish();
+        CHECK(w.encoders() == 0 && w.bytes() == 0);
+        CHECK(w.frames_written() == frames.size() && w.files() == want.size() && !w.error());
+        CHECK(same_files(dir, want));
+    }
+    // Started and stopped with no frame: no file. Ended by its destructor: every frame is there.
+    std::filesystem::remove_all(dir);
+    {
+        PngStreamWriter w;
+        CHECK(w.start(dir, 7, 1, 4));
+        w.finish();
+        CHECK(host_dir_entries(dir).empty());
+        CHECK(w.start(dir, 7, 1, 4));
+        for (const std::vector<u32>& f : frames) CHECK(w.push(kW, kH, f));
+    }
+    CHECK(same_files(dir, want));
+    std::filesystem::remove_all(dir);
+}
+
+TEST(png_stream_encoders_fit_the_device_and_the_memory) {
+    CHECK(PngStreamWriter::encoders_for(0, 16384) == 1); // (cores not known)
+    CHECK(PngStreamWriter::encoders_for(4, 16384) == 1);
+    CHECK(PngStreamWriter::encoders_for(6, 16384) == 3);
+    CHECK(PngStreamWriter::encoders_for(8, 6144) == 4);
+    CHECK(PngStreamWriter::encoders_for(32, 65536) == 4);
+    CHECK(PngStreamWriter::encoders_for(8, 6143) == 1);
+    CHECK(PngStreamWriter::encoders_for(8, 0) == 1); // (memory not known)
+    const std::string dir = folder("gt3r_png_stream_memory");
+    constexpr u32 kW = 320, kH = 180;
+    constexpr size_t kFrame = size_t(kW) * kH * 4;
+    const size_t encoder = RgbPngEncoder::bytes(kW, kH);
+    struct Case {
+        size_t max_bytes;
+        unsigned encoders;
+        size_t frames; // waiting at most
+    };
+    for (const Case& c : {Case{4 * encoder + 3 * kFrame, 4, 3}, Case{4 * encoder + 2 * kFrame, 4, 2}, Case{4 * encoder + kFrame, 4, 1},
+                          Case{4 * encoder + kFrame - 1, 3, 2}, Case{encoder, 1, 3}, Case{0, 1, 3}}) {
+        PngStreamWriter w;
+        CHECK(w.start(dir, 600, 1, 4, c.max_bytes));
+        size_t peak = 0;
+        for (u32 i = 0; i < 24; ++i) {
+            CHECK(w.push(kW, kH, noise(kW, kH, i)));
+            peak = std::max(peak, w.bytes());
+        }
+        CHECK(w.encoders() == c.encoders);
+        CHECK(peak <= c.encoders * encoder + c.frames * kFrame);
+        CHECK(c.encoders == 1 || peak <= c.max_bytes);
+        w.finish();
+        CHECK(w.frames_written() == 24 && !w.error());
+    }
+    // 3840 x 2160: every encoder, two frames waiting.
+    const size_t uhd = size_t(3840) * 2160 * 4;
+    CHECK(PngStreamWriter::kEncoders * RgbPngEncoder::bytes(3840, 2160) + 2 * uhd <= PngStreamWriter::kMaxBytes);
+    std::filesystem::remove_all(dir);
+}
+
+// A file that cannot be made, a frame that cannot be encoded: the frames before it stay, none comes after it.
+TEST(png_stream_stops_at_a_failure) {
+    const std::string dir = folder("gt3r_png_stream_fail");
+    constexpr u32 kW = 160, kH = 90;
+    std::vector<std::vector<u32>> frames;
+    for (u32 i = 0; i < 5; ++i) frames.push_back(noise(kW, kH, i));
+    const std::vector<Bytes> want = segments_of(frames, kW, kH, 5);
+    for (const bool blocked : {true, false}) {
+        for (unsigned encoders : {1u, 4u}) {
+            std::filesystem::remove_all(dir);
+            if (blocked) std::filesystem::create_directories(dir + "/" + PngStreamWriter::segment_name(1)); // (a folder has its name)
+            PngStreamWriter w;
+            CHECK(w.start(dir, 5, 1, encoders));
+            for (u32 i = 0; i < 5; ++i) CHECK(w.push(kW, kH, frames[i]));
+            bool refused = false;
+            for (u32 i = 0; i < 50 && !refused; ++i) refused = !w.push(kW, kH, blocked ? noise(kW, kH, i) : std::vector<u32>(3));
+            CHECK(refused); // (a push that waits is let go)
+            w.finish();
+            CHECK(w.error() && w.frames_written() == 5 && w.files() == 1);
+            const std::optional<Bytes> first = read_host_file(dir + "/" + PngStreamWriter::segment_name(0));
+            CHECK(first && *first == want[0]);
+            // It starts again.
+            std::filesystem::remove_all(dir);
+            CHECK(w.start(dir, 5, 1, encoders));
+            for (const std::vector<u32>& f : frames) CHECK(w.push(kW, kH, f));
+            w.finish();
+            CHECK(!w.error() && same_files(dir, want));
+        }
+    }
+    std::filesystem::remove_all(dir);
+}
+
+#if !defined(_WIN32)
+// The file is a pipe nobody reads yet (a disk that stands still): the frames fill their room and the next push waits; all are
+// written once it goes on.
+TEST(png_stream_waits_for_a_slow_disk) {
+    const std::string dir = folder("gt3r_png_stream_slow");
+    constexpr u32 kW = 320, kH = 180;
+    const std::string pipe = dir + "/" + PngStreamWriter::segment_name(0);
+    CHECK(mkfifo(pipe.c_str(), 0600) == 0);
+    std::vector<std::vector<u32>> frames;
+    for (u32 i = 0; i < 9; ++i) frames.push_back(noise(kW, kH, i));
+    const size_t limit = 4 * RgbPngEncoder::bytes(kW, kH) + 2 * size_t(kW) * kH * 4;
+    PngStreamWriter w;
+    CHECK(w.start(dir, 600, 1, 4, limit));
+    for (u32 i = 0; i < 6; ++i) CHECK(w.push(kW, kH, frames[i])); // (four with the encoders, two waiting)
+    std::future<bool> more = std::async(std::launch::async, [&] {
+        bool ok = true;
+        for (u32 i = 6; i < 9; ++i) ok &= w.push(kW, kH, frames[i]);
+        w.finish();
+        return ok;
+    });
+    CHECK(more.wait_for(100ms) == std::future_status::timeout);
+    CHECK(w.frames_written() == 0 && w.bytes() == limit);
+    const std::optional<Bytes> got = read_host_file(pipe);
+    CHECK(more.get());
+    CHECK(got && *got == segments_of(frames, kW, kH, 600)[0]);
+    CHECK(w.frames_written() == 9 && !w.error());
+    std::filesystem::remove_all(dir);
+}
+#endif

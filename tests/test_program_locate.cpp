@@ -249,8 +249,7 @@ TEST(program_locate_other_builds) {
             const ex::ProgramData d = load(CoreImage::decode(disc->read_core_gt3()));
             std::printf("    %s program, %s\n", ex::program_name(d.program()), d.known() ? "known" : "not known (GT3's core)");
             // A later build of the engine is told by its own code: every table through the routine that addresses it, the
-            // routines whose changes are ported recognised; it races on GT3's core (NTSC-U's rules) until its own is
-            // complete, and its own rules are there for the asking.
+            // routines whose changes are ported recognised; it races on GT3's core with its own rules.
             if (ex::concept_program(d.program())) {
                 for (int i = 0; i < ex::ProgramData::kTables; ++i) CHECK(d.tier(T(i)) == 1);
                 for (const ex::Rule r : {ex::Rule::Atan2, ex::Rule::FloatToDouble, ex::Rule::EngineCondition, ex::Rule::SlipAngle,
