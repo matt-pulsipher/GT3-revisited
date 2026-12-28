@@ -9,6 +9,7 @@
 
 #include "sim/exact/sparks.h"
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,13 @@ namespace gt3r::diff::leaves_probe {
 
 constexpr Pa kManagerCtor = 0x0019EEF8, kUpdate = 0x0019F698, kEmitter = 0x001DF150;
 constexpr u32 kShapes = 0xC, kShapeSize = 0x74, kReq = 0x40;
+
+// (the arguments passed as they are: integers to %d / %X, doubles to %f)
+template <class... A> std::string fmt(const char* f, A... a) {
+    char s[256];
+    std::snprintf(s, sizeof s, f, a...);
+    return s;
+}
 
 // The original's manager: +0 the pool, +4 the active list, +8 the free list (pointers); the leaves' shapes from +0xC.
 struct Manager {
