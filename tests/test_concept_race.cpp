@@ -7,6 +7,7 @@
 #include "concept_discs.h"
 #include "disc/core_image.h"
 #include "disc/disc.h"
+#include "disc/region.h"
 #include "game/data/car_database.h"
 #include "race/backend.h"
 #include "race/exact_field.h"

@@ -291,7 +291,8 @@ TEST(clutch_pedal_drive) {
             const DriveLog d = drive_clutch(*disc, db, car, release, 0.4f, log);
             std::printf("  %s release %.1f s: %d grabs, %d lock flips, worst jolt %.1f m/s^2, %.0f km/h at 4 s\n", car, release,
                         d.grabs, d.lock_flips, d.worst_jolt, d.launch_kmh);
-            CHECK(d.grabs <= 2 && d.launch_kmh > 0 && d.gear_before == 1 && d.gear_after == 2); // (the launch's, and the shift's)
+            CHECK(d.grabs <= 2); // (the launch's, and the shift's)
+            CHECK(d.launch_kmh > 0 && d.gear_before == 1 && d.gear_after == 2);
             CHECK(d.lock_flips == 0 && d.worst_jolt < 2.5f);
         }
 }
