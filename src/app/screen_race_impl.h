@@ -1066,6 +1066,7 @@ private:
     int car2_paint_ = -1, manual2_ = -1; // 2P: player 2's paint and gearbox (-1 = default)
     bool dirt_dims_ = true;               // false on the wet Route 5 (GT3 uses 0 there)
     std::string course_label_for_dirt_;   // course label (course table category)
+    bool course_dirt_ = false;            // a dirt course (course table +0x08 = 2): no course-out
     CoursePointLights point_lights_;
     // Point-light courses: each car's lamp index (by car_look slot), set from its front-left
     // wheel's road attribute A on a road hit and kept while the wheel finds no road.
