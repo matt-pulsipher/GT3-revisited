@@ -1641,7 +1641,8 @@ too: `race_hash` takes GT3's eight places of the order, or every car of a bigger
 - **Grid.** Courses keep six grid places (Trial Mountain eight, Smokey Mountain North five). With
   `FieldConfig::made_grid` (`RaceSetup::made_grid`, kept in the race record from version 7) a place past the
   course's table is made along the main line (`made_grid_slot`, sim/exact/start.cpp): the table's places measured
-  against the line at their race distance (the line's own points lie up to hundreds of metres apart), then its pattern
+  against the line at their race distance (the line's own points lie up to hundreds of metres apart; measured once for
+  all of a start's cars, and again at the next start), then its pattern
   continued behind the last row: two lanes as far apart as the last two places, each car 8 m behind the one before
   (half a row where the table's rows are closer; at least 6 m), closing up where the road is narrow and facing along the line. The road is the grid's own surface (not a kerb the line
   cuts across), to the first wall, and half way to the pit lane line where that leaves the main one; no wall may stand
