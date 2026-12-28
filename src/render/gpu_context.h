@@ -39,6 +39,8 @@
 namespace gt3r::render {
 
 struct CinemaPipelines;
+struct CinemaRtPipelines;
+using RtPipelineMaker = SDL_GPUComputePipeline* (*)(SDL_GPUDevice* dev, int index);
 class ModShaders;     // render/mod_shaders.h
 struct ModShaderPass;
 
@@ -279,11 +281,21 @@ public:
     // Starts building those passes' shaders and pipelines on a background thread, once (later calls do
     // nothing): when a setting that uses them is on at startup or is switched on, so they are ready
     // before a race needs them. cinema_pipelines(): null until they are built (and when they cannot be).
-    void prepare_cinema();
+    // `ray_tracing`: then the ray tracing's as well, on the same thread after them, or alone when they are there.
+    void prepare_cinema(bool ray_tracing = false);
     const CinemaPipelines* cinema_pipelines() const {
         return cinema_ready_.load(std::memory_order_acquire) ? cinema_.get() : nullptr;
     }
     bool cinema_ready() const { return cinema_pipelines() != nullptr; }
+    // The ray tracing's pipelines: null until they are built. cinema_rt_failed: the device cannot make them (logged; not
+    // tried again).
+    const CinemaRtPipelines* cinema_rt_pipelines();
+    bool cinema_rt_failed() const { return cinema_rt_state_.load(std::memory_order_acquire) == RtState::Failed; }
+    // Whether a frame that wants ray tracing waits for its pipelines: a run that records or measures frames needs each of
+    // them traced. The game turns it off for a player, whose race goes on with the shadow maps until they are built.
+    void wait_for_ray_tracing(bool on) { cinema_rt_wait_ = on; }
+    // Tests: what makes each ray tracing pipeline (before prepare_cinema).
+    void set_rt_pipeline_maker(RtPipelineMaker make) { cinema_rt_make_ = make; }
     // Ray tracing chosen ([video] ray_tracing with Full lighting): the models loaded while it is on keep the triangles
     // their ray tracing trees are built from (GpuModel::rt_blas); with it off they keep none. Set by the game before it
     // loads a race's models.
@@ -527,6 +539,14 @@ private:
     std::thread cinema_thread_;
     std::atomic<bool> cinema_ready_{false}, cinema_stop_{false};
     void stop_cinema(); // waits for cinema_thread_ (stopping it) and releases cinema_
+    enum class RtState { None, Ready, Failed };
+    std::unique_ptr<CinemaRtPipelines> cinema_rt_; // cinema_thread_'s until Ready
+    RtPipelineMaker cinema_rt_make_ = nullptr;     // (null: CinemaRtPipelines::make)
+    std::atomic<RtState> cinema_rt_state_{RtState::None};
+    bool cinema_rt_wait_ = true;
+    std::mutex cinema_mutex_; // the two below
+    bool cinema_rt_asked_ = false, cinema_building_ = false; // (building: cinema_thread_ still looks at asked)
+    void build_cinema(bool passes); // cinema_thread_: the passes' pipelines, then the ray tracing's when asked for
     struct TextureKey {
         u32 width, height;
         u64 hash[2]; // two independent 64-bit hashes of the texels
