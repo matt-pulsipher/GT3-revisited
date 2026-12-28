@@ -211,17 +211,17 @@ struct VehicleTelemetry {
     float dirt = -1; // the car's dirt (engine condition word 3, F+0x404; 0..0.8)
 };
 
-// [physics §3.6] The surface index 0..15 of a raw SurfaceHit::surface value (material | flags << 8): with flags & 2
-// (wet), material 0 / 7 -> 12, 1 -> 13, 9 -> 14.
-inline int surface_index(u32 raw) {
-    const int m = int(raw & 0xFF), f = int((raw >> 8) & 0xFF);
+// [physics §3.6] The surface of a material m with flags f: with f & 2 (wet), material 0 / 7 -> 12, 1 -> 13, 9 -> 14; else m.
+inline int wet_material(int m, int f) {
     if (f & 2) {
         if (m == 0 || m == 7) return 12;
         if (m == 1) return 13;
         if (m == 9) return 14;
     }
-    return std::clamp(m, 0, 15);
+    return m;
 }
+// The surface index 0..15 of a raw SurfaceHit::surface value (material | flags << 8).
+inline int surface_index(u32 raw) { return std::clamp(wet_material(int(raw & 0xFF), int((raw >> 8) & 0xFF)), 0, 15); }
 
 // [physics §10.3] The engine condition a car carries through a run: the odometer in 2 m
 // units and the running-in / wear (E) and oil (O) counters in metres. All zero is a fresh

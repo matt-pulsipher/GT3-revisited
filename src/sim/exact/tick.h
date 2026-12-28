@@ -41,6 +41,8 @@ const TireRecord& tire_record(const Params& p, int wheel, u8 surface);
 inline bool tcs_reads_axle(u8 layout, int axle, bool later = false) {
     return axle == 0 ? layout != 0 && layout != 5 && layout != 6 && !(later && layout == 7) : layout != 1;
 }
+// A stepless gearbox (the later builds' gearbox kinds 1 and 2, D +0x12; 0 on GT3's discs).
+inline bool stepless(const Driveline& d) { return u8(d.kind - 1) < 2; }
 // 0x1D8C00 / 0x1D8C80: an angle into [-pi, pi), and the wrapped difference a - b. NTSC-J's 0x1D8C00 adds or takes 2 pi until
 // the angle is inside (NTSC-U and PAL take whole turns at once beyond 3 pi, 0x1D8BA8).
 F angle_wrap(F a, Program p = Program::NtscU);

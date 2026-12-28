@@ -270,8 +270,7 @@ void tyre_effects(Car& c, const EffectTables& t, u8 course_kind) {
         w.smoke_emit = m;
         if (cls != 0) dirt = dirt + m;
     }
-    const u8 kind = course_kind == 0xFF ? 0 : course_kind; // 0x1F2F68
-    if (kind == 0) dirt = dirt * kEight;
+    if (course_category(course_kind) == 0) dirt = dirt * kEight; // 0x1F2F68
     F add = dirt * folded(c.behaviour, 0x3A83126F, 0x3A83126E); // 0x3502A4: 0.001
     add = add * c.dt;
     // 0x1D9F38: condition word 3 += add, at most 0.8.

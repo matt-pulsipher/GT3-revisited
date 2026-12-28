@@ -18,13 +18,6 @@ namespace cx = collide::exact;
 
 const F kZero = F::raw(0), kHalf = F::raw(0x3F000000), kOne = F::raw(0x3F800000);
 
-// A post to the race's event queue {type, word, priority}.
-RaceEvent post(s32 type, s32 word, s32 prio) {
-    RaceEvent e;
-    e.type = type, e.car = word, e.arg = prio;
-    return e;
-}
-
 // The conductors whose virtual 12 is the all-bodies step (0x1F3918: walls and car contact); the base conductor's
 // (0x1F3950) steps each body against the walls only.
 bool all_bodies(Conductor k) {
@@ -266,19 +259,19 @@ void race_info_frame(RaceInfoStart& info, std::vector<RaceEvent>& events, int st
         info.start = 0;
         switch (info.start_type) {
         case -1: // 0x17A6BC
-            events.push_back(post(0x14, 0x14, 0));
+            events.push_back(race_event(0x14, 0x14, 0));
             info.seconds = 0;
             break;
         case 0: // 0x17A638
-            if (info.seconds != 0) events.push_back(post(2, 0, 0));
+            if (info.seconds != 0) events.push_back(race_event(2, 0, 0));
             break;
         case 1: // 0x17A65C
             info.seconds = 4;
-            events.push_back(post(2, 0, 0)), events.push_back(post(0x14, 0x1B, 0));
+            events.push_back(race_event(2, 0, 0)), events.push_back(race_event(0x14, 0x1B, 0));
             break;
         case 2: // 0x17A68C
             info.seconds = 10;
-            events.push_back(post(2, 0, 0)), events.push_back(post(0x14, 0x12, 0));
+            events.push_back(race_event(2, 0, 0)), events.push_back(race_event(0x14, 0x12, 0));
             break;
         case 3: info.seconds = 0; break; // 0x17A6D0
         default: break;
@@ -286,10 +279,10 @@ void race_info_frame(RaceInfoStart& info, std::vector<RaceEvent>& events, int st
         info.start_count = steps * info.seconds;
     }
     if (info.start_count != 0) {
-        if (--info.start_count == 0) events.push_back(post(4, 0, 0));
+        if (--info.start_count == 0) events.push_back(race_event(4, 0, 0));
     } else if (info.timer_on != 0 && --info.timer == 0) {
         info.timer_on = 0;
-        events.push_back(post(7, 0, 0));
+        events.push_back(race_event(7, 0, 0));
     }
 }
 
@@ -560,7 +553,7 @@ void ExactRace::run(std::span<const PadFrame> pads, int mode) {
         flow_after(plan, pads, mode);
     }
     // 0x1F2B18: the race's end countdown (event 1 at its end).
-    if (flow_.end_count != 0 && --flow_.end_count == 0) events_.push_back(post(1, 0, 0));
+    if (flow_.end_count != 0 && --flow_.end_count == 0) events_.push_back(race_event(1, 0, 0));
     // 0x1F59B0: the pass-by states (the later builds' special car 1 reads them in the next step).
     pass_by_step(pass_, prox_, int(cars_.size()), flow_in_.behaviour.pal_rate());
 }
