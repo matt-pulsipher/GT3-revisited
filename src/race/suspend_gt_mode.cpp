@@ -46,7 +46,8 @@ bool assign_settings(sim::CarSettings& s, const std::vector<s32>& v) {
     size_t at = 0;
     bool ok = true;
     each_setting(s, [&](int& x) {
-        if (ok && (ok = at < v.size())) x = v[at++];
+        if (at < v.size()) x = v[at++];
+        else ok = false;
     });
     return ok && at == v.size();
 }

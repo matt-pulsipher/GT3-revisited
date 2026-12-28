@@ -19,8 +19,8 @@ struct Format {
     bool (*valid_label)(const std::string&); // checked before the file count; nullptr: any label
 };
 
-// The blob: the files the definition first (`definition` true for its path), then by path, so the same package
-// always hashes the same.
+// The blob, its files sorted with the definition first (`definition` true for its path), then by path, so the same
+// package always hashes the same.
 Bytes serialize(ModPackage p, const char (&magic)[8], bool (*definition)(const std::string& path));
 // Structure only (magic, label, counts, sizes, paths, file types).
 std::optional<ModPackage> parse(ByteSpan blob, const Format& f, std::string* error);
