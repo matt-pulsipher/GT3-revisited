@@ -270,10 +270,7 @@ def similarity(fa, fb):
     r = min(fa.size, fb.size) / max(fa.size, fb.size, 4)
     xa, xb = fa.arith(), fb.arith()
     ta, tb = sum(xa), sum(xb)
-    if ta or tb:
-        fp = 1.0 - sum(abs(x - y) for x, y in zip(xa, xb)) / max(ta + tb, 1)
-    else:
-        fp = 1.0
+    fp = 1.0 - sum(abs(x - y) for x, y in zip(xa, xb)) / max(ta + tb, 1)
     ca, cb = fa.consts, fb.consts
     cs = len(ca & cb) / len(ca | cb) if ca or cb else 1.0
     na, nb = len(fa.calls) + fa.jalr, len(fb.calls) + fb.jalr
@@ -926,7 +923,6 @@ class Layout:
                             if d == 0:
                                 self._down[p].add(("arg", ev[2], k))
                                 self._up[("arg", ev[2], k)].add(p)
-        strong = {seed}
         seen = {seed}
         todo = [seed]
         while todo:
@@ -935,14 +931,11 @@ class Layout:
                 if c not in seen:
                     seen.add(c)
                     if self.accA.extent[c] >= 4 * BIG_STRUCT and c[1] not in self.A.libs:
-                        strong.add(c)
                         todo.append(c)
-            if n in strong:
-                for c in self._up[n]:
-                    if c not in seen:
-                        seen.add(c)
-                        strong.add(c)
-                        todo.append(c)
+            for c in self._up[n]:
+                if c not in seen:
+                    seen.add(c)
+                    todo.append(c)
         return seen
 
     @staticmethod

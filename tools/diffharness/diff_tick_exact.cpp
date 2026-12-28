@@ -328,18 +328,17 @@ int pad_read_car_reg() { return sim::concept_program(program()) ? 16 : 17; }
 
 // The pit box heading the spawn hold turns to (0x1F2F08 -> 0x1F9E10: the AI course's stop line at the car's pit box F +0x4DE),
 // built from our AI course (Built::ai) and read only where the hold's mode needs it; its difference from the original's AI
-// course object (ti::mem_pit_box_heading) goes to `bad`. A variant (Call::vary) gets the original's.
-ee::F box_heading(Ee& e, u32 car, const ex::Car& c, std::string& bad, bool vary = false) {
+// course object (ti::mem_pit_box_heading) goes to `bad`.
+ee::F box_heading(Ee& e, u32 car, const ex::Car& c, std::string& bad) {
     if (c.hold < (ex::pal_rate(c) ? 25 : 30) || c.hold >= (ex::pal_rate(c) ? 225 : 270)) return {}; // spawn_offset's mode 2
     const ee::F ours = ex::pit_box_heading(ti::built().ai, c.pit_box), theirs = ti::mem_pit_box_heading(e, e.r32(car + 4), c.pit_box);
-    if (vary) return theirs;
     ++g_cover["spawn hold: the pit box heading"];
     if (ours.bits != theirs.bits && bad.empty()) bad = rh::fmt("pit box %d heading 0x%08X vs 0x%08X", c.pit_box, ours.bits, theirs.bits);
     return ours;
 }
 ee::F box_heading(const Call& call, const ex::Car& c) {
     std::string bad;
-    const ee::F r = box_heading(*call.ee, call.car, c, bad, call.vary);
+    const ee::F r = box_heading(*call.ee, call.car, c, bad);
     call.differ(bad);
     return r;
 }
@@ -414,7 +413,6 @@ ex::CourseOut course_out_rule(Ee& ee, u32 car, std::string& bad) {
 ex::CourseOut course_out_rule(const Call& call) {
     std::string bad;
     const ex::CourseOut r = course_out_rule(*call.ee, call.car, bad);
-    if (call.vary) return ti::mem_course_out(*call.ee, call.ee->r32(call.car + 4), r);
     call.differ(bad);
     return r;
 }

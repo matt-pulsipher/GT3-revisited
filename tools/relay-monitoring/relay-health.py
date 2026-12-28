@@ -231,11 +231,7 @@ def player_record(message):
     if not matched:
         return None
     tag = matched.group("playerTag")
-    if not re.fullmatch(_TAG, tag):
-        return None
     country = matched.group("country") or "??"
-    if not re.fullmatch(_CC, country):
-        return None
     return {
         "message": message,
         "event": event,

@@ -543,10 +543,6 @@ jobs:
         with:
           distribution: zulu
           java-version: 21
-      # The cache's archive format must match across runners: GitHub's have zstd, the VMs may not.
-      - name: zstd (for the Gradle cache)
-        if: runner.os == 'macOS'
-        run: command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install zstd
       - name: Gradle cache (restore)
         id: gradle-cache
         uses: actions/cache/restore@v4
@@ -628,10 +624,6 @@ jobs:
         with:
           distribution: zulu
           java-version: 21
-      # The cache's archive format must match across runners: GitHub's have zstd, the VMs may not.
-      - name: zstd (for the Gradle cache)
-        if: runner.os == 'macOS'
-        run: command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install zstd
       - name: Gradle cache (restore)
         id: gradle-cache
         uses: actions/cache/restore@v4
