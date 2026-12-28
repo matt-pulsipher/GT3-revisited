@@ -7,6 +7,7 @@
 
 #include "formats/tex1.h"
 
+#include <memory>
 #include <vector>
 
 namespace gt3r {
@@ -21,7 +22,7 @@ public:
     ClutPlayer() = default;
     explicit ClutPlayer(std::vector<Tex1::ClutAnimation> animations); // starts reset()
 
-    const std::vector<Tex1::ClutAnimation>& animations() const { return anims_; }
+    const std::vector<Tex1::ClutAnimation>& animations() const { return *anims_; }
 
     // Every animation on its first frame, fading to the second, weight 1; held when the first
     // frame holds.
@@ -52,7 +53,7 @@ private:
     };
     void advance(size_t i, float seconds);
 
-    std::vector<Tex1::ClutAnimation> anims_;
+    std::shared_ptr<const std::vector<Tex1::ClutAnimation>> anims_ = std::make_shared<const std::vector<Tex1::ClutAnimation>>(); // (a player's copies share them)
     std::vector<State> state_;
 };
 
@@ -95,6 +96,13 @@ public:
     u32 min_alpha(u32 r) const;
     // Recolours the records whose animations changed colour since the last call; returns them.
     std::vector<u32> refresh();
+    // refresh() without the texels: the records whose palette() changed; their rgba() stay as they were.
+    std::vector<const Record*> refresh_palettes();
+    // Record `r`'s colours now, by palette index.
+    void palette(const Record& r, u32 (&out)[256]) const;
+    // Gives away every record's palette indices, in record order, for a caller that draws from palette(): the records
+    // keep no texels, so rgba(), min_alpha() and refresh() are over.
+    std::vector<std::vector<u8>> take_texels();
     // Stops recolouring texture record `index` (a texture pack replaced it).
     void erase(u32 index);
 

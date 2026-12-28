@@ -127,8 +127,8 @@ TEST(concept_state_prize_pass) {
     CHECK(names(g) == std::vector<std::string>{"C01N0"});
     concept_set_presents(s, g);
 
-    // The last course won: its key, then the transfer (kind 2), MOVIE0 (3) and, every course now won at Professional
-    // or Ace... not yet: course 0 is, course 1 is (Ace), course 2 at Normal only.
+    // The last course won at Normal: the transfer (kind 2) and MOVIE0 (3); course 2's key and MOVIE1 come with its
+    // Professional win below.
     CHECK(!concept_all_won(r, s));
     s.record_place(0, 2, 0);
     g = concept_prize_pass(r, s, concept_run(r, "A_x_0001", "r_oval"));

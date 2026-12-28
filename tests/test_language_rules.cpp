@@ -340,8 +340,8 @@ TEST(language_rules_disc) {
             auto icon = [](const menu::flow::MenuSet::PageRef& r) -> const menu::MenuImage* {
                 if (!r) return nullptr;
                 for (const menu::Element& e : r.layout().items)
-                    if (e.name == "vauxhall" && e.image && e.image->image < r.scene->images().size())
-                        return &r.scene->images()[e.image->image];
+                    if (e.name == "vauxhall" && e.image && e.image->image < r.scene->image_count())
+                        return &r.scene->image(e.image->image);
                 return nullptr;
             };
             const menu::MenuImage* mine = icon(patched.page("cd/cd_eng"));

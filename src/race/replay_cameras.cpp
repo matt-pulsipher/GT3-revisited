@@ -127,6 +127,7 @@ std::optional<std::pair<int, int>> GtrcScript::other_variant(int k, float s) con
 }
 
 void ReplayDirector::setup() {
+    requested_ = -1;
     k_ = 0, offset_ = 0;
     seam_known_ = false;
     aim_restart_ = true, yaw_seeded_ = false;
@@ -149,6 +150,7 @@ void ReplayDirector::setup() {
 }
 
 void ReplayDirector::reset() {
+    requested_ = -1;
     reset_flag_ = true;
     if (mode_ == 1) proc_ = {}; // (mode 1 cuts at its next frame)
 }
@@ -259,6 +261,15 @@ bool ReplayDirector::pick(int k, float s, float D, const render::Vec3& aim_at) {
     bool attract = std::exchange(attract_change_, false);
     const bool switched = std::exchange(switched_, false);
     const bool manual = manual_ > 1e-9;
+    if (const int i = std::exchange(requested_, -1); i >= 0 && size_t(i) < s_->records.size()) {
+        const auto& r = s_->records[size_t(i)];
+        const float variant = std::ceil((r.start - s) / s_->lap_length);
+        if (variant >= 0 && variant <= float(s_->variants() + 1) &&
+            r.mode() != 3 && variant * s_->lap_length + s < r.end) {
+            cut_to(i, int(variant), k);
+            return true;
+        }
+    }
     if (cur_ < 0) { // no record yet (no set-up)
         if (const int r = s_->record_at(D, 1.0f); r >= 0) return cut_to(r, -1, k), true;
         if (auto v = s_->other_variant(k, s)) return cut_to(v->first, v->second, k), true;

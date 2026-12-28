@@ -15,10 +15,13 @@
 #include "sim/exact/race_record.h"
 #include "vfs/vfs.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <random>
 #include <vector>
 
 using namespace gt3r;
@@ -94,6 +97,59 @@ TEST(replay_keyframes_byte_cap) {
     sum = 0;
     for (const auto& e : store.entries()) sum += e.bytes;
     CHECK(sum == store.bytes());
+}
+
+TEST(replay_keyframes_memory_limit) {
+    constexpr size_t kMib = size_t(1) << 20;
+    // Phones, computers with little memory and those whose memory is not known have the smaller limit.
+    CHECK(KeyframeLimit::of(true, 16384).bytes == 64 * kMib && KeyframeLimit::of(true, 0).bytes == 64 * kMib);
+    CHECK(KeyframeLimit::of(false, 4096).bytes == 64 * kMib && KeyframeLimit::of(false, 0).bytes == 64 * kMib);
+    CHECK(KeyframeLimit::of(false, KeyframeLimit::kSmallComputer).bytes == 192 * kMib);
+    // Small to huge keyframes, played for five hours: never fewer than 120 keyframes would leave, the memory within the limit
+    // unless 121 of them pass it, and frame 0 kept.
+    for (const size_t limit_mib : {size_t(64), size_t(192)})
+        for (const size_t size : {size_t(90) << 10, size_t(130) << 10, size_t(350) << 10, size_t(900) << 10, 3 * kMib}) {
+            const KeyframeLimit limit{limit_mib * kMib};
+            KeyframeStore<u32> store(300, std::numeric_limits<size_t>::max(), limit.bytes), entries(300, 120);
+            size_t finer = 0, most = 0;
+            for (u32 f = 0; f <= 1080000; f += 300) {
+                if (store.should_capture(f)) store.put(f, f, limit.counted(size));
+                if (entries.should_capture(f)) entries.put(f, f);
+                CHECK(store.stride() <= entries.stride());
+                finer += store.stride() < entries.stride(), most = std::max(most, store.size());
+            }
+            CHECK(store.at_or_before(0) && store.at_or_before(299)->frame == 0);
+            CHECK(most * size <= std::max(limit.bytes, (KeyframeLimit::kAlways + 1) * size));
+            if (size < 200 << 10) CHECK(finer > 0 && store.stride() < entries.stride());
+        }
+}
+
+// Thinning a long replay's keyframes frees them one a step, none of them early.
+TEST(replay_keyframes_dropped_one_at_a_time) {
+    using State = std::shared_ptr<int>;
+    KeyframeStore<State> store(300, std::numeric_limits<size_t>::max(), 800);
+    DroppedKeyframes<State> dropped;
+    std::vector<std::weak_ptr<int>> all;
+    auto alive = [&] { return size_t(std::count_if(all.begin(), all.end(), [](const auto& w) { return !w.expired(); })); };
+    size_t most_freed = 0, most_over = 0, before = 0;
+    for (u32 f = 0; f <= 300 * 5000; ++f) {
+        dropped.release();
+        if (store.should_capture(f)) {
+            State s = std::make_shared<int>(int(f));
+            all.push_back(s);
+            dropped.before_put(store, f, 1);
+            store.put(f, std::move(s), 1);
+        } else if (dropped.size() == 0) continue;
+        const size_t now = alive();
+        if (now < before) most_freed = std::max(most_freed, before - now);
+        most_over = std::max(most_over, now > store.max_bytes() ? now - store.max_bytes() : 0);
+        before = now;
+        for (const auto& e : store.entries()) CHECK(e.state && *e.state == int(e.frame));
+    }
+    CHECK(store.stride() > 300 && most_freed == 1);
+    CHECK(most_over <= 4); // (the few kept while the dropped ones go)
+    for (int i = 0; i < 1000; ++i) dropped.release();
+    CHECK(dropped.size() == 0 && alive() == store.size());
 }
 
 TEST(replay_keyframes_reconfigure) {
@@ -353,6 +409,177 @@ TEST(replay_keyframe_seek_host) {
     CHECK(seek.run(host, 1.0) == ReplaySeek::Result::Failed && g.at == 5000 && !seek.active());
 }
 
+namespace {
+// A game whose replay is a counter with a state of 1000 bytes; the steps it ran and the most of them one seek took.
+struct CountedReplay {
+    KeyframeStore<u32> keys;
+    u32 at = 0, last, steps = 0, most = 0, restores = 0;
+    CountedReplay(u32 last_frame, u32 stride, size_t near_bytes) : keys(stride, 64, size_t(1) << 30, near_bytes), last(last_frame) {
+        capture();
+    }
+    u32 frame() const { return at; }
+    bool step() {
+        if (at >= last) return false;
+        ++at, ++steps;
+        return true;
+    }
+    void capture() { keys.put(at, at, 1000); }
+    bool restore(const u32& s) {
+        at = s, ++restores;
+        return true;
+    }
+    void restart() { at = 0; }
+    void to(u32 target) {
+        KeyframeSeekHost<u32, CountedReplay> host{*this, keys};
+        const u32 before = steps;
+        ReplaySeek seek;
+        seek.request(target);
+        CHECK(seek.run(host, 1e9) == ReplaySeek::Result::Landed && at == target);
+        most = std::max(most, steps - before);
+        // Every state is its own frame's, and the near states' memory is within its limit.
+        const auto* s = keys.start_for(target);
+        CHECK(s && s->state == s->frame && s->frame <= target);
+        CHECK(keys.near_bytes() == keys.near_size() * 1000 && keys.near_bytes() <= keys.max_near_bytes());
+    }
+};
+} // namespace
+
+TEST(replay_near_states_step_back) {
+    CountedReplay g(5000, 300, 100 * 1000);
+    g.to(2999);
+    CHECK(g.keys.near_size() > 0 && g.keys.near_size() < 60 && g.keys.size() == 10);
+    // Back a frame at a time through a stride: never more than a few steps, about two a frame in all.
+    g.steps = g.most = 0;
+    for (u32 t = 2998; t > 2700; --t) g.to(t);
+    CHECK(g.most <= 8 && g.steps < 298 * 3);
+    // Onto the keyframe, then into the stride before it: once from its keyframe, then a few steps again.
+    g.most = 0;
+    g.to(2700);
+    CHECK(g.most == 0);
+    g.to(2699);
+    CHECK(g.most == 299);
+    g.steps = g.most = 0;
+    for (u32 t = 2698; t > 2600; --t) g.to(t);
+    CHECK(g.most <= 8);
+    // On and back by turns, one step each.
+    g.steps = g.most = 0;
+    for (int i = 0; i < 20; ++i) g.to(2602), g.to(2601);
+    CHECK(g.most == 1);
+    // Jumps back 10 s and on 5 s, then steps back from there.
+    g.to(2001), g.to(2301), g.most = 0;
+    for (u32 t = 2300; t > 2290; --t) g.to(t);
+    CHECK(g.most <= 8);
+    // The replay's first and last frames.
+    g.to(40);
+    g.most = 0;
+    for (u32 t = 40; t-- > 0;) g.to(t);
+    CHECK(g.at == 0 && g.most <= 8);
+    g.to(5000), g.most = 0;
+    for (u32 t = 5000; t-- > 4950;) g.to(t);
+    CHECK(g.most <= 8);
+    // Playing on from where the seek landed keeps keyframes only.
+    CHECK(!g.keys.should_capture(4951) && !g.keys.should_capture(4952));
+    // A new replay forgets them.
+    g.keys.reset(300, 64, size_t(1) << 30, 100 * 1000);
+    CHECK(g.keys.near_size() == 0 && g.keys.near_bytes() == 0 && !g.keys.should_capture(4950));
+}
+
+TEST(replay_near_states_long_replay) {
+    // Keyframes 4800 frames apart (a two-hour replay): the grid's spacing follows the room there is.
+    for (const size_t room : {size_t(150), size_t(40), size_t(16), size_t(4)}) {
+        CountedReplay g(9599, 4800, room * 1000);
+        g.to(9599);
+        g.most = g.steps = 0;
+        for (u32 t = 9598; t > 8000; --t) g.to(t);
+        CHECK(g.most <= 4800 / (room / 2) + 1);
+    }
+    // No room for a few of them, or none given: from the keyframe, as many steps as there are.
+    for (const size_t room : {size_t(3), size_t(0)}) {
+        CountedReplay g(1000, 300, room * 1000);
+        g.to(1000);
+        CHECK(g.keys.near_size() == 0);
+        g.steps = 0;
+        g.to(999);
+        CHECK(g.steps == 99);
+    }
+}
+
+TEST(replay_near_states_seek_in_flight) {
+    // A target moved while the seek runs (the button held): one step a frame, the target another frame back each time.
+    CountedReplay g(3000, 300, 100 * 1000);
+    g.to(3000);
+    KeyframeSeekHost<u32, CountedReplay> host{g, g.keys};
+    ReplaySeek seek;
+    u32 target = 2999;
+    for (seek.request(target); target > 2950; seek.request(--target)) seek.run(host, 0.0);
+    while (seek.run(host, 0.0) == ReplaySeek::Result::Working) {
+    }
+    CHECK(g.at == 2950);
+    g.most = 0;
+    for (u32 t = 2949; t > 2900; --t) g.to(t);
+    CHECK(g.most <= 8);
+}
+
+TEST(replay_near_states_random_use) {
+    // Random use of a replay whose state depends on every step before it, with states of changing sizes: it must always be the
+    // state of the replay played through, as without near states, and the memory must keep to its limit.
+    std::vector<u64> want(6001, 1);
+    for (u32 t = 1; t < want.size(); ++t) want[t] = (want[t - 1] ^ t) * 0x100000001B3ull;
+    struct Game {
+        const std::vector<u64>& want;
+        KeyframeStore<u64> keys;
+        u32 at = 0;
+        u64 state = 1;
+        u32 frame() const { return at; }
+        bool step() {
+            if (at + 1 >= want.size()) return false;
+            state = (state ^ ++at) * 0x100000001B3ull;
+            return true;
+        }
+        void capture() { keys.put(at, state, 500 + at % 700); }
+        bool restore(const u64& s) {
+            state = s;
+            at = u32(std::find(want.begin(), want.end(), s) - want.begin());
+            return true;
+        }
+        void restart() { at = 0, state = 1; }
+    };
+    std::mt19937 rng(1);
+    auto pick = [&](u32 n) { return u32(rng() % n); };
+    for (const size_t near_bytes : {0, 900, 3000, 9000, 60000, 1000000}) {
+        Game g{want, KeyframeStore<u64>{}};
+        ReplaySeek seek;
+        KeyframeSeekHost<u64, Game> host{g, g.keys};
+        auto forget = [&] { g.keys.reset(1 + pick(400), 2 + pick(40), 20000 + pick(100000), near_bytes), g.restart(), g.capture(); };
+        forget();
+        for (int i = 0; i < 4000; ++i) {
+            const u32 what = pick(100);
+            s64 to = g.at;
+            if (what < 50) to -= 1;
+            else if (what < 65) to += 1;
+            else if (what < 75) to += s64(pick(40)) - 20;
+            else if (what < 80) to -= 600;
+            else if (what < 85) to += 300;
+            else if (what < 88) to = pick(6001);
+            else if (what < 90) forget(), to = g.at;
+            if (what >= 90) { // (played on, keeping what the screen keeps)
+                seek.cancel();
+                for (u32 k = pick(60); k-- > 0 && g.step();)
+                    if (g.keys.should_capture(g.at)) g.capture();
+            } else {
+                seek.request(u32(std::clamp<s64>(to, 0, 6000)));
+                // Some are replaced by the next while they run.
+                const bool whole = pick(4) != 0;
+                if (whole) while (seek.run(host, 0.0) == ReplaySeek::Result::Working) {}
+                else for (u32 k = pick(6); k-- > 0;) seek.run(host, 0.0);
+                if (whole && what < 88) CHECK(g.at == u32(std::clamp<s64>(to, 0, 6000)));
+            }
+            CHECK(g.state == want[g.at]);
+            CHECK(g.keys.near_bytes() <= near_bytes);
+        }
+    }
+}
+
 TEST(replay_seek_progress_shown_after_a_moment) {
     ReplaySeek seek;
     const auto now = std::chrono::steady_clock::now();
@@ -478,32 +705,31 @@ TEST(replay_exact_seek_disc) {
         std::shared_ptr<const RaceTrack::LapState> lap;
         Laps laps;
     };
-    struct Host {
+    struct Game {
         RaceField& f;
         RaceTrack& t;
         Laps laps;
-        KeyframeStore<Key> keys{240, 64};
+        KeyframeStore<Key> keys{240, 64, size_t(64) << 20, size_t(16) << 20};
         size_t bytes = 0;
+        u32 steps = 0;
         u32 frame() const { return exact_playback_frame(f); }
         void capture() {
             Key k{exact_snapshot(f), t.lap_state(), laps};
             bytes = exact_snapshot_bytes(*k.field);
             keys.put(frame(), std::move(k), bytes);
         }
-        u32 restore_for(u32 target) {
-            const auto* e = keys.at_or_before(target);
-            if (e && (target < frame() || e->frame > frame())) {
-                exact_restore(f, *e->state.field);
-                t.set_lap_state(*e->state.lap);
-                laps = e->state.laps;
-            }
-            return frame();
+        bool restore(const Key& k) {
+            if (!exact_restore(f, *k.field)) return false;
+            t.set_lap_state(*k.lap);
+            laps = k.laps;
+            return true;
         }
+        void restart() {}
         bool step() {
             const u32 before = frame();
             f.player().step({}, 1.0 / f.tick_hz());
             laps.step(t, f);
-            if (keys.should_capture(frame())) capture();
+            ++steps;
             return frame() > before;
         }
     } h{*play, *track, {}};
@@ -513,10 +739,11 @@ TEST(replay_exact_seek_disc) {
     LOG_INFO("replay_exact_seek_disc: %u steps, a keyframe %.2f MiB", total, double(h.bytes) / 1048576.0);
 
     ReplaySeek seek;
+    KeyframeSeekHost<Key, Game> host{h, h.keys};
     auto seek_to = [&](u32 target) {
         seek.request(target);
         ReplaySeek::Result r;
-        do r = seek.run(h, 0.004);
+        do r = seek.run(host, 0.004);
         while (r == ReplaySeek::Result::Working);
         CHECK(r == ReplaySeek::Result::Landed);
         CHECK(h.frame() == target);
@@ -535,5 +762,24 @@ TEST(replay_exact_seek_disc) {
     }();
     for (u32 t : {total - 10, lap1_end - 5, 3u, lap1_end + 1, lap1_end, total / 3, 240u, 239u, total, 0u, total / 2, total})
         seek_to(std::min(t, total));
+    // A frame at a time: back from the end, back over the first lap's end and a keyframe, on and back by turns, back to the start.
+    for (u32 k = 1; k <= 40; ++k) seek_to(total - k);
+    seek_to(lap1_end + 20);
+    h.steps = 0;
+    for (u32 t = lap1_end + 20; t-- > lap1_end - 260;) seek_to(t);
+    CHECK(h.steps < 280 * 3 + 2 * 240); // (from a keyframe each: about 120 a frame)
+    for (u32 k = 0; k < 10; ++k) seek_to(lap1_end - 259), seek_to(lap1_end - 260);
+    seek_to(30);
+    for (u32 t = 30; t-- > 0;) seek_to(t);
+    // Steps, jumps and long seeks at random.
+    std::mt19937 rng(1);
+    s64 at = total / 2;
+    for (int k = 0; k < 300; ++k) {
+        const u32 what = u32(rng() % 20);
+        at += what < 11 ? -1 : what < 14 ? 1 : what < 17 ? s64(rng() % 60) - 30 : what < 18 ? -600 : what < 19 ? 300 : s64(rng() % total) - at;
+        at = std::clamp<s64>(at, 0, total);
+        seek_to(u32(at));
+    }
+    seek_to(total);
     CHECK(exact_playback_matches(*play).value_or(false));
 }

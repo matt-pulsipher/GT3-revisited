@@ -118,6 +118,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
         // the HUD's.
         const bool done = player_.done();
         if (race::replay_over(backdrop_ ? race::PlayMode::Backdrop : race::PlayMode::Replay, done)) return;
+        dropped_keyframes_.release();
         in = player_.next_inputs();
         if (done && !replay_.inputs.empty()) in.automatic = replay_.inputs.back().automatic; // (the car's gearbox)
     } else {
@@ -392,6 +393,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     // The pop-ups in the middle of the screen: lap times, splits, gaps (presentation §D6).
     lap_events(timer_updated);
 
+    sample_overlay(app);
     if ((finished_ || finished2_) && !replaying_) finish_wait_ += dt; // seconds since the finish (results timing)
     // The medal's animation runs from the frame its model starts to fade in.
     if (prize_ && finished_ && result_frame() >= LicenseResultOverlay::model_start(shown_medal_)) prize_->tick(dt);
@@ -589,6 +591,7 @@ void RaceScreen::update_drive(App& app, double dt) {
             }
     }
     toast_time_ = std::max(0.0, toast_time_ - dt);
+    photo_saves_done();
     song_shown_ = std::max(0.0, song_shown_ - dt);
     lamps_.tick(dt);
     if (app.vfs()) music_cues(app);
@@ -736,6 +739,8 @@ void RaceScreen::update_drive(App& app, double dt) {
     hitch::race_t = float(race_time_);
     // After the finish: results overlay, then the quick menu (GT3's flow).
     if ((finished_ || finished2_) && !replaying_ && !finish_menu_shown_) {
+        if (field_ && finished_ && !online_)
+            if (const auto* er = exact_race_of(*field_); er && er->behavior()) finish_position_ = field_->player_position();
         bool all_done = true;
         if (field_)
             for (const RaceField::Standing& st : field_->standings()) all_done = all_done && st.finished;

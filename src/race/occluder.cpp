@@ -302,4 +302,81 @@ float Occluder::nearest(const Vec3& o, const Vec3& d, float max_dist) const {
     return best;
 }
 
+void Occluder::bounds(Vec3& lo, Vec3& hi) const {
+    lo = hi = {};
+    if (nodes_.empty()) return;
+    const Node& n = nodes_[0];
+    lo = {n.lo[0], n.lo[1], n.lo[2]}, hi = {n.hi[0], n.hi[1], n.hi[2]};
+}
+
+namespace {
+
+// Whether the segment from `a` to `b` meets the closed cylinder of radius `r` about the x axis, |x| <= `h`.
+bool crosses_cylinder(const Vec3& a, const Vec3& b, float r, float h) {
+    const Vec3 d = b - a;
+    float t0 = 0, t1 = 1;
+    // Between the faces.
+    if (std::fabs(d.x) < 1e-9f) {
+        if (std::fabs(a.x) > h) return false;
+    } else {
+        const float u = (-h - a.x) / d.x, v = (h - a.x) / d.x;
+        t0 = std::max(t0, std::min(u, v)), t1 = std::min(t1, std::max(u, v));
+        if (t0 > t1) return false;
+    }
+    // Inside the round: from its point nearest the axis, exact for a car far down the course too.
+    const float q = d.y * d.y + d.z * d.z, t = q > 1e-12f ? -(a.y * d.y + a.z * d.z) / q : 0.0f;
+    const float y = a.y + d.y * t, z = a.z + d.z * t, in = r * r - y * y - z * z;
+    if (in < 0) return false;
+    if (q <= 1e-12f) return true;
+    const float s = std::sqrt(in / q);
+    return std::max(t0, t - s) <= std::min(t1, t + s);
+}
+
+} // namespace
+
+CarOccluder::CarOccluder(const Occluder& body, const render::Mat4& model)
+    : body_(&body), to_body_(render::affine_inverse(model)) {
+    if (body.empty()) return;
+    Vec3 lo, hi;
+    body.bounds(lo, hi);
+    const Vec3 half = (hi - lo) * 0.5f;
+    grow(model.transform_point((lo + hi) * 0.5f), std::sqrt(dot(half, half)));
+}
+
+void CarOccluder::add_wheel(const render::Mat4& hub, float radius, float width) {
+    if (wheel_count_ == wheels_.size()) return;
+    wheels_[wheel_count_++] = {render::affine_inverse(hub), radius, 0.5f * width};
+    grow(hub.transform_point({0, 0, 0}), std::sqrt(radius * radius + 0.25f * width * width));
+}
+
+// The sphere around it and another one.
+void CarOccluder::grow(const Vec3& center, float radius) {
+    if (radius_ < 0) {
+        center_ = center, radius_ = radius;
+        return;
+    }
+    const Vec3 d = center - center_;
+    const float dist = std::sqrt(dot(d, d));
+    if (dist + radius <= radius_) return;
+    if (dist + radius_ <= radius) {
+        center_ = center, radius_ = radius;
+        return;
+    }
+    const float r = 0.5f * (dist + radius + radius_);
+    center_ = center_ + d * ((r - radius_) / dist), radius_ = r;
+}
+
+bool CarOccluder::segment_blocked(const Vec3& a, const Vec3& b) const {
+    const Vec3 d = b - a, c = center_ - a;
+    const float len2 = dot(d, d), t = len2 > 0 ? std::clamp(dot(c, d) / len2, 0.0f, 1.0f) : 0.0f;
+    const Vec3 off = c - d * t;
+    if (radius_ < 0 || dot(off, off) > radius_ * radius_) return false;
+    for (size_t i = 0; i < wheel_count_; ++i) {
+        const Wheel& w = wheels_[i];
+        if (crosses_cylinder(w.to_hub.transform_point(a), w.to_hub.transform_point(b), w.radius, w.half_width))
+            return true;
+    }
+    return body_->segment_blocked(to_body_.transform_point(a), to_body_.transform_point(b));
+}
+
 } // namespace gt3r::race

@@ -233,8 +233,6 @@ std::string GtData::ArcadeCar::image() const {
     return label.substr(0, u);
 }
 
-namespace {
-
 // The program's table of built-in record names (the time-trial seeds, gt_mode §16): three
 // per time trial (30) consecutive pointers to short "X.Name" strings in the program's
 // data. Found by a pattern search over the program (the same table on 1.00 and
@@ -259,19 +257,20 @@ std::vector<std::string> find_builtin_names(const CoreImage& img) {
         return true;
     };
     constexpr u32 kNames = 3 * kTimeTrials;
+    std::string name; // (the search tries every word of the program: nothing is allocated until a word leads to a name)
     auto table_at = [&](u32 addr) {
-        std::vector<std::string> t(kNames);
-        if (addr < base || addr + 4 * kNames > end || (addr & 3)) return std::vector<std::string>{};
-        for (u32 i = 0; i < kNames; ++i)
-            if (!name_at(rd32(p, addr - base + 4 * i), t[i])) return std::vector<std::string>{};
+        std::vector<std::string> t;
+        if (addr < base || addr + 4 * kNames > end || (addr & 3)) return t;
+        for (u32 i = 0; i < kNames; ++i) {
+            if (!name_at(rd32(p, addr - base + 4 * i), name)) return std::vector<std::string>{};
+            t.push_back(name);
+        }
         return t;
     };
     for (u32 a = base; out.empty() && a + 4 * kNames <= end; a += 4) out = table_at(a);
     if (out.empty()) LOG_WARN("gt mode: the program's built-in record names were not found");
     return out;
 }
-
-} // namespace
 
 // The program registers each realtime text group with its name, an array of slot names, an
 // array of the slots' texts (initially the defaults) and the slot count, all set up just
