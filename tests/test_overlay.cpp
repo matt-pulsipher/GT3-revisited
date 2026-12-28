@@ -1025,3 +1025,82 @@ TEST(overlay_camera_example_mods) {
         CHECK(m.host.find("car_framing")->active && m.host.find("car_framing")->error.empty());
     }
 }
+
+namespace {
+constexpr const char* effects_ini = "[extension]\napi=2\ntype=hud\neffects=on\n";
+}
+
+TEST(overlay_contact_permission_and_step_budget) {
+    Mods m;
+    const char* source = R"(
+        function on_contact(c)
+            assert(c.entry == 2 and c.other == 3 and c.kind == "vehicle" and c.held)
+            assert(c.normal.x == 1 and c.sliding_speed == 12 and c.impulse == 0)
+            effects.emit("sparks", {count=20, position=c.position, velocity=c.velocity})
+            draw.rect(1,2,3,4)
+        end)";
+    m.add("fx", source, "[extension]\napi=2\ntype=hud\n");
+    m.load();
+    m.allow("fx");
+    m.add("fx", source, effects_ini);
+    m.load();
+    CHECK(!m.host.find("fx")->approved && !m.host.effects_active());
+    CHECK(std::string_view(overlay::menu_labels(*m.host.find("fx")).action) == "Allow particle effects");
+    CHECK(!overlay::manifest(IniDocument::parse("[extension]\napi=2\ntype=hud\neffects=yes")).error.empty());
+    const overlay::Contact c{2, 3, {2, 3, 1}, {1, 0, 0}, {0, 0, 8}, 0, 12, true};
+    const std::array step{c, c, c};
+    CHECK(m.host.contacts(step).empty());
+    m.allow("fx");
+    CHECK(m.host.effects_active());
+    auto emitted = m.host.contacts(step);
+    CHECK(emitted.size() == 2 && emitted[0].count == 20 && emitted[1].count == 12);
+    CHECK(!emitted.empty() && emitted[0].position.y == 3 && emitted[0].velocity.z == 8);
+    CHECK(m.host.contacts({}).empty());
+    auto& session = net::online();
+    if (session.host(0, "Host", "test", 0)) {
+        CHECK(!m.host.effects_active() && m.host.contacts(step).empty());
+        session.close();
+    }
+    CHECK(m.host.contacts(step).size() == 2);
+}
+
+TEST(overlay_contact_discards_failed_batch) {
+    Mods m;
+    m.add("broken", R"(function on_contact(c)
+        effects.emit("sparks", {})
+        effects.emit("sparks", {velocity={x=0,y=1,z=0/0}})
+    end)", effects_ini);
+    m.add("ok", "function on_contact(c) effects.emit('sparks', {count=3}) end", effects_ini);
+    m.load();
+    m.allow("broken");
+    m.allow("ok");
+    const auto emitted = m.host.contacts(std::array{overlay::Contact{}});
+    CHECK(emitted.size() == 1 && emitted[0].count == 3);
+    CHECK(!m.host.find("broken")->active && m.host.find("ok")->active);
+}
+
+TEST(overlay_collision_sparks_example) {
+    Game app("gt4r");
+    Mods m;
+    std::filesystem::copy(std::filesystem::path(GT3R_SOURCE_DIR) / "examples/mods/collision_sparks",
+                          m.root / "collision_sparks", std::filesystem::copy_options::recursive);
+    m.load();
+    m.allow("collision_sparks");
+    overlay::Contact c{1, 0, {10, 2, 1}, {1, 0, 0}, {-2, 0, 50}};
+    auto emit = [&] { return m.host.contacts({&c, 1}); };
+    CHECK(emit().empty());
+    c.impulse = 10000;
+    auto hit = emit();
+    CHECK(hit.size() == 1 && hit[0].count == 8 && hit[0].position.x == 10 && hit[0].velocity.x > 0);
+    c.impulse = 0;
+    c.held = true;
+    c.sliding_speed = 50;
+    auto scrape = emit();
+    CHECK(scrape.size() == 1 && scrape[0].count == 3);
+    c.other = 2;
+    c.sliding_speed = 0;
+    CHECK(emit().empty());
+    c.sliding_speed = 10;
+    CHECK(emit().size() == 1);
+    CHECK(m.host.find("collision_sparks")->active);
+}

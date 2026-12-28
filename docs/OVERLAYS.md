@@ -12,6 +12,7 @@ Copy a folder from [examples/mods](../examples/mods) into the game's `mods` dire
 - [Race Director](../examples/mods/race_director) follows close battles in offline TV views.
 - [Sense of Speed](../examples/mods/sense_of_speed) widens the driving views as the car speeds up. The design is Akbarlosers'.
 - [Car Framing](../examples/mods/car_framing) widens trackside replay shots just enough to keep the whole car in view. The design is Alexun78's.
+- [Collision Sparks](../examples/mods/collision_sparks) adds sparks when GT4 cars hit hard or scrape against other cars or walls.
 - [Race Report](../examples/mods/race_report) exports the last offline result.
 - [Lap Delta](../examples/mods/lap_delta) estimates a live gap from sampled lap progress. It needs a full uninterrupted lap in this run before it can compare times.
 - [Engine Curve Peaks](../examples/mods/engine_peaks) labels the highest plotted power and torque samples in each vehicle database and on GT4's enlarged Engine Curve graph. The catalog may quote a different RPM.
@@ -29,6 +30,7 @@ Set the first switch to **On**. Its name tells you what the mod can do.
 | Engine Curve Peaks | Show on Engine Curve |
 | Race Director, Sense of Speed, Car Framing | Allow camera changes |
 | Race Report | Save race results |
+| Collision Sparks (GT4) | Allow particle effects |
 | A mod that requests both permissions | Allow camera changes and save results |
 
 A mod with other content, such as cars or events, has a separate **Enable** or **Status** control. You can use that content while leaving the optional feature off. Turning off the whole pack stops both.
@@ -292,6 +294,32 @@ end
 Return nil, or leave out a field, to keep the original value. Values outside the range are clamped. A field that is not a number stops the script. With several camera mods the game multiplies their `widen` values and adds their offsets in priority order, then applies the same limits. Without an approved camera mod every picture is the game's own. Scripts can keep state between pictures, so reset it when `cut` is true. The game passes the same `view` table, with the same `accel`, `box` and `wheels` tables, every time and refills them, so a picture allocates nothing. Copy the values you need to keep rather than the tables. See [Sense of Speed](../examples/mods/sense_of_speed) and [Car Framing](../examples/mods/car_framing).
 
 For event settings that change the simulation, see [Offline event rules](EVENT_RULES.md).
+
+### Offline contact effects (GT4)
+
+Use API 2, `type = hud` and `effects = on` in `[extension]`. Define `on_contact(c)`. The HUD callback is optional.
+GT4 calls the function for each impact or continuing scrape in a single-view offline race or a replay with a running
+simulation. The callback follows race steps even with the HUD hidden. A replay with only recorded poses has no contact geometry.
+
+- `entry` is the one-based car number. For `kind = "vehicle"`, `other` identifies the second car. For `"scenery"` it is nil.
+- `position` (metres), `normal` (toward the first car) and `velocity` (first car at the contact, m/s) are world-space
+  tables with `x`, `y` (up) and `z`. The collision outline is horizontal, so the height is estimated.
+- `impulse` is the impact impulse in N s. Continuing contact has `held = true` and zero impulse.
+  `sliding_speed` measures relative speed along the surface in m/s. Two cars traveling together can have zero slip at high speed.
+
+```lua
+function on_contact(c)
+    if c.sliding_speed > 8 then
+        effects.emit("sparks", {count = 2})
+    end
+end
+```
+
+Only `on_contact` can call `effects.emit`. The supported effect is `"sparks"`. Its options are `count` (default 1, rounded down),
+`position` and `velocity` (default to the contact's). Explicit vector components must be finite, within ±1,000,000 m and
+±500 m/s respectively. Each step offers up to 64 contacts and accepts up to 32 particles per mod. A script error discards
+that mod's requests for the step. Extra sparks use a separate 128-particle pool and disappear when full. Stock sparks,
+leaves, physics and photo film data are unchanged.
 
 ## Runtime limits
 
