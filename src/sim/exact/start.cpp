@@ -400,7 +400,7 @@ bool road_across(const StartRace& race, F dist, u8 road, Across& o) {
 }
 } // namespace
 
-bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
+bool made_grid_slot(const StartRace& race, int slot, F& x, F& y, F& z, F& heading) {
     const std::vector<CourseQuery::Slot>& grid = race.course->grid();
     const int n = int(grid.size());
     if (race.ai->resolve(6) == -1 || n == 0 || (slot < n && !race.section)) return false;
@@ -543,7 +543,6 @@ bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z,
         z = road_height(*race.course, sg, m, x, y, o.z + k1);
         if (m) z = o.z;
     }
-    seg = sg;
     return true;
 }
 
@@ -569,7 +568,7 @@ void v080_road_span(const StartRace& race, F x, F y, F z, F h, s32 hint, u8 road
 }
 } // namespace
 
-bool v080_made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
+bool v080_made_grid_slot(const StartRace& race, int slot, F& x, F& y, F& z, F& heading) {
     const AiCourse& k = *race.ai;
     const int l = k.resolve(6);
     const std::vector<CourseQuery::Slot>& grid = race.course->grid();
@@ -665,7 +664,6 @@ bool v080_made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, 
         z = road_height(*race.course, sg, m, x, y, lz + k1);
         if (m) z = lz;
     }
-    seg = sg;
     return true;
 }
 
@@ -1012,7 +1010,6 @@ StartResult start_cars(const StartRace& race_in, std::span<const StartEntry> ent
     std::vector<Car> cars(entries.size());
     for (size_t i = 0; i < cars.size(); ++i) {
         if (race.data) cars[i].behaviour = race.data->behaviour();
-        cars[i].ev = electric_drive(race.db, entries[i].eq);
         load_image(cars[i], r.records[i].data());
     }
     // Virtual 2: free practice's 0x1F23E0 puts the cars in grid-slot order, the others' rank_reset in index order; virtual 3
@@ -1112,10 +1109,9 @@ Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* 
     const F pi = race.data ? folded(race.data->behaviour(), kPi.bits, 0x40490FDA) : kPi; // (2002 Tokyo-Geneva's: Europe 0x18E178)
     F x = s.x, y = -s.z, z = s.y, heading = race.course->slot(0, race.road).yaw + pi;
     if (made) {
-        s32 seg = -1;
         F mx, my, mz, mh;
         const auto place = race.made_grid == MadeGrid::V080 && !race.section ? v080_made_grid_slot : made_grid_slot;
-        if (place(race, e.grid_slot, seg, mx, my, mz, mh)) x = mx, y = my, z = mz, heading = mh;
+        if (place(race, e.grid_slot, mx, my, mz, mh)) x = mx, y = my, z = mz, heading = mh;
     }
     // Virtual 25.
     s32 mode = 0, dist = 0, speed = 0;

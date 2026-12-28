@@ -86,13 +86,12 @@ void end_countdown(const RaceFlowInputs& in, RaceFlow& flow) {
 // 0x1EFDE8: a time `t` of the car with index byte `index` (F +0x3E8) not above the session's best (race info + 0x8BC) marks a
 // new record (race info + 0x4C) and, with a result (+0x40), posts 19. Only for the first car, outside replays, with the
 // race-flow byte clear and the data logger off.
-bool new_record(u8 index, u32 t, const RaceFlowInputs& in, RaceFlow& flow, std::vector<RaceEvent>& events) {
-    if (index != 0 || in.replay || in.flow != 0 || in.logger || t == kNoTime) return false;
+void new_record(u8 index, u32 t, const RaceFlowInputs& in, RaceFlow& flow, std::vector<RaceEvent>& events) {
+    if (index != 0 || in.replay || in.flow != 0 || in.logger || t == kNoTime) return;
     // NTSC: a time equal to the session's best is a new record; PAL's 0x1F0D60 asks for a lower one.
-    if (pal_rules(in, Rule::LapRecord) ? !(t < flow.session.lap) : flow.session.lap < t) return false;
+    if (pal_rules(in, Rule::LapRecord) ? !(t < flow.session.lap) : flow.session.lap < t) return;
     flow.record = 1;
     if (flow.result != 0) events.push_back(race_event(0x13, 0, 0));
-    return true;
 }
 
 // ---- the race display's events and the records ----------------------------------------------------------------------------

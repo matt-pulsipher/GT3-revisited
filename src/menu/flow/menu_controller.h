@@ -230,7 +230,7 @@ private:
     void build(const std::string& name, const std::string& from, bool popup);
     void refresh_layers(Level& lv, int dir_code);
     void handle_input(MenuKeys pressed, MenuKeys fired);
-    bool move_focus(int delta, int dir_code);
+    void move_focus(int delta, int dir_code);
     void confirm();
     void run_item(const MblItem& it, int index);
     void start_feedback(Op op, std::string target);

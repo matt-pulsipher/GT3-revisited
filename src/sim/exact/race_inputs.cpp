@@ -242,9 +242,7 @@ EffectTables effect_tables(const ProgramData& data) {
     return t;
 }
 
-std::array<F, 4> sound_scales(const ProgramData& data) {
-    ProgramData d = data;
-    clamp_effect_block(d);
+std::array<F, 4> sound_scales(const ProgramData& d) {
     const u32 k = 0x1E0;
     return {byte_f(d.b(T::Effects, k + 0x1C)) / kHundred, byte_f(d.b(T::Effects, k + 0x1D)) / kHundred, byte_f(d.b(T::Effects, k + 0x1E)) / kHundred,
             byte_f(d.b(T::Effects, k + 0x1F)) / kTen};

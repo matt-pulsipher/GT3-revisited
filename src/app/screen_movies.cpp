@@ -119,7 +119,6 @@ private:
 
     struct MovieFile {
         std::string path, name;
-        u64 size = 0;
     };
 
     void load(App& app) {
@@ -128,9 +127,7 @@ private:
         Vfs& vfs = *app.vfs();
         for (const std::string& name : vfs.list_dir("stream")) {
             if (name.size() < 4 || name.substr(name.size() - 4) != ".pss") continue;
-            MovieFile f{"stream/" + name, name, 0};
-            if (const Volume::Entry* e = vfs.base() ? vfs.base()->find(f.path) : nullptr) f.size = e->size;
-            files_.push_back(f);
+            files_.push_back({"stream/" + name, name});
         }
         previews_.load(vfs);
         if (std::getenv("GT3R_MOVIE_STILLS")) gallery_ = true;

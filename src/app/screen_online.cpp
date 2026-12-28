@@ -60,7 +60,6 @@
 #include "menu/flow/game_hooks.h"
 #include "net/session.h"
 #include "race/exact_setup.h"
-#include "race/paint.h"
 #include "vfs/vfs.h"
 
 #include <algorithm>
@@ -391,7 +390,6 @@ private:
         if (app.vfs()) {
             db_.load(*app.vfs());
             car_picker_.set_database(db_);
-            colors_.load(*app.vfs());
             build_car_list(app);
             read_courses();
         }
@@ -2009,7 +2007,6 @@ private:
     Script script_;
     bool script_connected_ = false, script_started_ = false, script_code_written_ = false, script_page_opened_ = false;
     data::CarDatabase db_;
-    race::CarColors colors_;
     std::vector<Entry> cars_;
     std::vector<std::string> favorites_; // the player's favorite cars, in the order added (config [online] favorite_cars)
     bool favorite(const PickerCar& c) const {

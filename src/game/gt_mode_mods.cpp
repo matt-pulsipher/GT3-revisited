@@ -497,10 +497,7 @@ void patch_gt_layout(const menu::flow::FileReader& read, MenuScene& scene, const
                                                      return starts(l.name, "m_") || starts(l.name, "s_");
                                                  }),
                                   copy.layers.end());
-            } else if (Layer* hidden = find_layer(copy, "hidden")) {
-                // The showroom: the template's car logos stay as clone sources for add_logos.
-                (void)hidden;
-            }
+            } // (the showroom: the template's car logos stay as clone sources for add_logos)
             scene.mutable_file().pages.push_back(std::move(copy));
         }
     }

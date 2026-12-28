@@ -321,8 +321,7 @@ int save_page_run(SavePage::Mode m, SavePage::Op op, const SavePage::File& f, co
     case SavePage::OpCopy: {
         if (!write) return SavePage::Ok;
         if (f.current) save_live();
-        std::string np;
-        return lib.copy(f.id, &np, &err) ? SavePage::Ok : SavePage::WriteError;
+        return lib.copy(f.id, nullptr, &err) ? SavePage::Ok : SavePage::WriteError;
     }
     case SavePage::OpDelete:
         if (f.current) return SavePage::WriteError; // the page never offers it
@@ -373,8 +372,7 @@ int save_page_run(SavePage::Mode m, SavePage::Op op, const SavePage::File& f, co
             if (base.empty() || base == ps2_save_name(s->gt().data())) base = "PS2 GAME";
         }
         if (!write) return SavePage::Ok;
-        std::string np;
-        return lib.create(std::move(st), lib.unique_name(base), &np, &err) ? SavePage::Ok : SavePage::WriteError;
+        return lib.create(std::move(st), lib.unique_name(base), nullptr, &err) ? SavePage::Ok : SavePage::WriteError;
     }
     }
     return SavePage::WriteError;
