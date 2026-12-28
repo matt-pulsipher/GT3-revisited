@@ -664,9 +664,10 @@ SDL's trigger rumble does nothing there.
   video track is written as it comes, not interleaved with the sound (interleaving held about a
   second of frames back for sound not made yet). Elsewhere for now (`Mp4Writer::available`), or when
   no encoder starts, PNG frames. With PNG output it goes to a `PngStreamWriter`
-  (formats/png_stream.h): a writer thread appends it as an RGB PNG (`encode_png_rgb`: Sub filter,
-  zlib level 1) to segment files of 600 frames, `videos/gt3r-video-<date>-<time>/frames-NNN.pngs` in
-  the save folder chosen in the settings ([saves] folder), with a README.txt giving the ffmpeg command
+  (formats/png_stream.h): encoder threads (half the device's cores, four at most; one with four cores
+  or fewer or under 6 GiB of memory; 256 MiB for all of them and the frames waiting) append it, in
+  the frames' order, as an RGB PNG (`encode_png_rgb`: Sub filter, zlib level 1) to segment files of
+  600 frames, `videos/gt3r-video-<date>-<time>/frames-NNN.pngs` in the save folder chosen in the settings ([saves] folder), with a README.txt giving the ffmpeg command
   (`-f image2pipe -c:v png -i "concat:..."`). The screen shows the frame as it builds, as large as
   fits above the progress panel: frames done, the percentage, time remaining (from the time per frame
   so far), the frame's renders, and Circle / Start (or a tap on the panel) to stop, which keeps the
