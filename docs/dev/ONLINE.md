@@ -1290,7 +1290,10 @@ no table may grow without bound.
   the IPs (no port) instead; the startup lines say which. With `--geoip` each tag
   is followed by the player's country (`a1b2c3d4 (BR)`, `??` when unknown), from
   DB-IP's [IP to Country Lite](https://db-ip.com) (CC BY 4.0), which
-  `tools/gt3r-relay/update-geoip.sh` fetches monthly. Nothing else is recorded, and
+  `tools/gt3r-relay/update-geoip.sh` fetches monthly. A reload (SIGHUP) reads the
+  list again only when the file has changed, on a thread of its own: races go on
+  meanwhile, and the old list answers until the new one is ready (or stays, when
+  the new one cannot be read). Nothing else is recorded, and
   nothing goes to disk. The systemd unit gives the relay its own journal
   (`journalctl --namespace=gt3r-relay`), capped at 1 GB
   (`journald@gt3r-relay.conf`), so it never pushes the system's logs out.
