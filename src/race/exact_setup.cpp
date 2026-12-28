@@ -22,7 +22,7 @@ namespace gt3r::race {
 namespace {
 
 // 8 bytes a step, for the course cache's check that a file is the one it holds. Never stored, so free to differ from
-// record_hash (which the race records' data fingerprint keeps, and RaceCourse::file_hash is).
+// record_hash (which the race records' data fingerprint keeps; RaceCourse::file_hash is the same hash).
 u64 quick_hash(ByteSpan b) {
     u64 h = 0x9E3779B97F4A7C15ull ^ u64(b.size());
     auto mix = [&h](u64 w) {
