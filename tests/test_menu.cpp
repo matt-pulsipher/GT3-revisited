@@ -214,17 +214,26 @@ void art_after(SDL_Renderer* r) {
     fill(r, SDL_BLENDMODE_ADD, {0, 300, 640, 100}, 40, 50, 60, 128);
 }
 
+// A software renderer drawing into its own w x h surface; both destroyed with it.
+struct SoftwareCanvas {
+    SDL_Surface* surface;
+    SDL_Renderer* renderer;
+    SoftwareCanvas(int w, int h)
+        : surface(SDL_CreateSurface(w, h, SDL_PIXELFORMAT_RGBA32)), renderer(surface ? SDL_CreateSoftwareRenderer(surface) : nullptr) {}
+    ~SoftwareCanvas() {
+        if (renderer) SDL_DestroyRenderer(renderer);
+        if (surface) SDL_DestroySurface(surface);
+    }
+};
+
 } // namespace
 
 // The page around a model: art over the larger picture comes out as on one flat 640 x 448 page.
 TEST(menu_canvas_art_matches_a_flat_page) {
-    SDL_Surface* surface = SDL_CreateSurface(8, 8, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas screen(8, 8);
+    SDL_Renderer* r = screen.renderer;
     CHECK(r != nullptr);
-    if (!r) {
-        SDL_DestroySurface(surface);
-        return;
-    }
+    if (!r) return;
     const auto target = [&] {
         return SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 640, 448);
     };
@@ -275,20 +284,15 @@ TEST(menu_canvas_art_matches_a_flat_page) {
     }
     SDL_DestroyTexture(flat);
     SDL_DestroyTexture(page);
-    SDL_DestroyRenderer(r);
-    SDL_DestroySurface(surface);
 }
 
 // GT3's Blur2D (menus §5, §9.2): what the page holds so far, a model included, becomes the mean of 8
 // shifted copies of itself; the art drawn after it stays sharp.
 TEST(menu_canvas_blur) {
-    SDL_Surface* surface = SDL_CreateSurface(8, 8, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas screen(8, 8);
+    SDL_Renderer* r = screen.renderer;
     CHECK(r != nullptr);
-    if (!r) {
-        SDL_DestroySurface(surface);
-        return;
-    }
+    if (!r) return;
     SDL_Texture* page = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, 640, 448);
     CHECK(page != nullptr);
     const auto gray = [](u32 v) { return int(v & 255); };
@@ -375,8 +379,6 @@ TEST(menu_canvas_blur) {
         CHECK(flat_rows <= 2);
     }
     SDL_DestroyTexture(page);
-    SDL_DestroyRenderer(r);
-    SDL_DestroySurface(surface);
 }
 
 // menus §5.7: a menu item's left / right aligned text sits half its font's size (the font's
@@ -386,13 +388,11 @@ TEST(menu_text_item_inset_disc) {
     Disc* disc = test::test_disc();
     if (!disc) SKIP("needs GT3R_DISC");
     Vfs vfs(&disc->volume());
-    SDL_Surface* surface = SDL_CreateSurface(400, 80, SDL_PIXELFORMAT_RGBA32);
-    SDL_Renderer* r = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    const SoftwareCanvas screen(400, 80);
+    SDL_Renderer* r = screen.renderer;
+    const SDL_Surface* surface = screen.surface;
     CHECK(r != nullptr);
-    if (!r) {
-        SDL_DestroySurface(surface);
-        return;
-    }
+    if (!r) return;
     {
         text::GameFonts fonts;
         CHECK(fonts.load(vfs, r));
@@ -427,6 +427,4 @@ TEST(menu_text_item_inset_disc) {
         CHECK(a.second > a.first && a.first - b.first == 28 && a.second - b.second == 28);
         CHECK(columns("sw_12#1", 4, false) == columns("sw_12#1", 4, true));
     }
-    SDL_DestroyRenderer(r);
-    SDL_DestroySurface(surface);
 }

@@ -109,12 +109,14 @@ const data::CarDatabase& fixture_db(const DirectFixture& fx) {
     return fx.owned_db ? *fx.owned_db : *database();
 }
 
-DirectFixture machine_test_fixture(data::CarDatabase* use_db = nullptr) {
+// A one-car race of `event` under `kind` on the event's course: the event's first car (with `need_car`, an event without
+// one fails), else the R34.
+DirectFixture solo_fixture(const char* event, ex::Conductor kind, bool need_car, data::CarDatabase* use_db = nullptr) {
     DirectFixture out;
     data::CarDatabase& db = use_db ? *use_db : *database();
-    const data::Event* ev = db.event("M1000");
-    CHECK(ev != nullptr);
-    if (!ev) return out;
+    const data::Event* ev = db.event(event);
+    CHECK(ev != nullptr && (!need_car || !ev->entries.empty()));
+    if (!ev || (need_car && ev->entries.empty())) return out;
     auto file = course_file(ev->course);
     CHECK(file.has_value());
     if (!file) return out;
@@ -128,7 +130,7 @@ DirectFixture machine_test_fixture(data::CarDatabase* use_db = nullptr) {
     rs.course = out.course;
     rs.event = ev->bytes;
     rs.course_category = race::exact_course_category(db, ev->course);
-    rs.kind = ex::Conductor::MachineTest;
+    rs.kind = kind;
     rs.laps = ev->laps;
     rs.start_type = race::demo_start_type(*ev, rs.kind);
     rs.countdown = ev->bytes[0x1F2];
@@ -146,6 +148,10 @@ DirectFixture machine_test_fixture(data::CarDatabase* use_db = nullptr) {
     rs.recorders = std::make_shared<const ex::SoloRecorders>(false, ex::later_store(program()->behaviour()));
     out.setup = rs;
     return out;
+}
+
+DirectFixture machine_test_fixture(data::CarDatabase* use_db = nullptr) {
+    return solo_fixture("M1000", ex::Conductor::MachineTest, false, use_db);
 }
 
 DirectFixture electric_machine_fixture() {
@@ -191,44 +197,7 @@ rear = 275/35R21
     return out;
 }
 
-DirectFixture time_trial_fixture() {
-    DirectFixture out;
-    data::CarDatabase& db = *database();
-    const data::Event* ev = db.event("AT020001");
-    CHECK(ev != nullptr && !ev->entries.empty());
-    if (!ev || ev->entries.empty()) return out;
-    auto file = course_file(ev->course);
-    CHECK(file.has_value());
-    if (!file) return out;
-    out.course_bytes = *file;
-    out.course_label = ev->course;
-    out.car_label = ev->entries[0];
-    out.course = ex::RaceCourse::load(*file, *program());
-    ex::RaceSetup rs;
-    rs.data = program().get();
-    rs.db = &db;
-    rs.course = out.course;
-    rs.event = ev->bytes;
-    rs.course_category = race::exact_course_category(db, ev->course);
-    rs.kind = ex::Conductor::TimeTrial;
-    rs.laps = ev->laps;
-    rs.start_type = race::demo_start_type(*ev, rs.kind);
-    rs.countdown = ev->bytes[0x1F2];
-    ex::StartEntry e;
-    auto eq = race::exact_equipment(db, {out.car_label});
-    CHECK(eq.has_value());
-    if (!eq) return out;
-    e.eq = *eq;
-    ex::course_tires(db, e.eq, rs.course_category);
-    e.human = 1;
-    e.player = true;
-    e.grid_slot = 0;
-    e.best_lap = ex::kNoTime;
-    rs.entries.push_back(e);
-    rs.recorders = std::make_shared<const ex::SoloRecorders>(false, ex::later_store(program()->behaviour()));
-    out.setup = rs;
-    return out;
-}
+DirectFixture time_trial_fixture() { return solo_fixture("AT020001", ex::Conductor::TimeTrial, true); }
 
 DirectFixture single_race_fixture() {
     DirectFixture out;
@@ -283,43 +252,10 @@ DirectFixture single_race_fixture() {
 }
 
 DirectFixture license_fixture() {
-    DirectFixture out;
-    data::CarDatabase& db = *database();
-    const data::Event* ev = db.event("L0A0001");
-    CHECK(ev != nullptr && !ev->entries.empty());
-    if (!ev || ev->entries.empty()) return out;
-    auto file = course_file(ev->course);
-    CHECK(file.has_value());
-    if (!file) return out;
-    out.course_bytes = *file;
-    out.course_label = ev->course;
-    out.car_label = ev->entries[0];
-    out.course = ex::RaceCourse::load(*file, *program());
-    ex::RaceSetup rs;
-    rs.data = program().get();
-    rs.db = &db;
-    rs.course = out.course;
-    rs.event = ev->bytes;
-    rs.course_category = race::exact_course_category(db, ev->course);
-    rs.kind = ex::Conductor::License;
-    rs.laps = ev->laps;
-    rs.start_type = race::demo_start_type(*ev, rs.kind);
-    rs.countdown = ev->bytes[0x1F2];
-    const race::LicenseTimes lt = race::license_times(*ev);
-    for (size_t k = 0; k < 3; ++k) rs.licence_times[k] = u32(std::max(0, lt.ms[k]));
-    ex::StartEntry e;
-    auto eq = race::exact_equipment(db, {out.car_label});
-    CHECK(eq.has_value());
-    if (!eq) return out;
-    e.eq = *eq;
-    ex::course_tires(db, e.eq, rs.course_category);
-    e.human = 1;
-    e.player = true;
-    e.grid_slot = 0;
-    e.best_lap = ex::kNoTime;
-    rs.entries.push_back(e);
-    rs.recorders = std::make_shared<const ex::SoloRecorders>(false, ex::later_store(program()->behaviour()));
-    out.setup = rs;
+    DirectFixture out = solo_fixture("L0A0001", ex::Conductor::License, true);
+    if (!out.course) return out;
+    const race::LicenseTimes lt = race::license_times(*database()->event("L0A0001"));
+    for (size_t k = 0; k < 3; ++k) out.setup.licence_times[k] = u32(std::max(0, lt.ms[k]));
     return out;
 }
 
@@ -779,6 +715,29 @@ LiveMachineCheckpoint live_machine_checkpoint(u32 ticks, bool canonical_hit = fa
     return out;
 }
 
+// A field playing the checkpoint's prefix record back (event M1000, the R34), and split-screen on its course.
+race::FieldConfig playback_config(const LiveMachineCheckpoint& c) {
+    race::FieldConfig pc;
+    pc.event = "M1000";
+    pc.max_opponents = 0;
+    pc.exact.data = program();
+    pc.exact.course_file = std::make_shared<const Bytes>(c.fx.course_bytes);
+    pc.exact.course = c.fx.course_label;
+    pc.exact.kind = ex::Conductor::MachineTest;
+    pc.exact.player.car = {"r34_gtr_v_99"};
+    pc.exact.playback = c.prefix;
+    return pc;
+}
+
+race::FieldConfig battle_config(const race::FieldConfig& pc) {
+    race::FieldConfig bc = pc;
+    bc.exact.playback = nullptr;
+    bc.exact.kind = ex::Conductor::Battle2P;
+    bc.exact.second.car = {"r34_gtr_v_99"};
+    bc.exact.laps = 2;
+    return bc;
+}
+
 void check_failed_install_atomic(test::StraightRun& target, test::StraightRun& control, ex::ExactRace race_copy,
                                  const ex::RaceRecord& rec, u32 player_index, const char* label) {
     const ex::ExactRace* before = race::exact_race_of(*target.field);
@@ -1078,33 +1037,9 @@ TEST(suspend_exact_single_race_matrix_forward) {
     if (!restored.race) return;
     CHECK(ex::race_hash(*restored.race) == checkpoint_hash);
     CHECK(wall_contact_held(*restored.race));
-    CHECK(race::suspend::prefix_reconstruction_hash(prefix_record, env) == checkpoint_hash);
-
-    std::shared_ptr<const ex::ProgramData> resolved = race::record_program_data(env.program, prefix_record.program);
-    CHECK(resolved != nullptr);
-    if (!resolved) return;
-    ex::ExactRace prefix(prefix_record.setup(*resolved, *env.db, env.course));
-    ex::RacePlayback playback(&prefix_record);
-    while (!playback.done()) playback.step(prefix);
-    CHECK(ex::race_hash(prefix) == checkpoint_hash);
-    CHECK(wall_contact_held(prefix));
-    CHECK(same_encoded_state(prefix, *restored.race, checkpoint_tick));
-
-    bool ok = true;
-    int first = -1;
-    for (size_t k = 0; k < future.size(); ++k) {
-        prefix.step(future[k]);
-        restored.race->step(future[k]);
-        if (ex::race_hash(prefix) != future_hashes[k] || ex::race_hash(*restored.race) != future_hashes[k]) {
-            ok = false;
-            first = int(k);
-            break;
-        }
-    }
-    CHECK(ok);
-    if (!ok) std::printf("  single-race first forward difference at suffix step %d\n", first);
-    CHECK(same_encoded_state(prefix, *restored.race, checkpoint_tick + kSuffix));
-    CHECK(same_encoded_state(race, *restored.race, checkpoint_tick + kSuffix));
+    restored.race.reset();
+    CHECK(prove_checkpoint_forward(fx, prefix_record, checkpoint, checkpoint_hash, checkpoint_tick, future, future_hashes,
+                                   &race, "single-race"));
     std::printf("  suspend single race: %d cars, checkpoint tick %u, %.1f m/s, %zu consecutive held wall steps before checkpoint (%zu total), checkpoint %zu bytes, final hash %016llx\n",
                 race.size(), checkpoint_tick, checkpoint_speed, checkpoint_held_steps, contact_steps, checkpoint.size(),
                 (unsigned long long)ex::race_hash(race));
@@ -1464,41 +1399,23 @@ TEST(suspend_exact_free_run_recorders_ghost_forward) {
 
 TEST(suspend_live_machine_test_capture_restore_continue) {
     if (!database() || !program()) SKIP("needs GT3R_DISC");
-    test::StraightRun live = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
-    CHECK(live.field != nullptr);
-    if (!live.field) return;
-    DirectFixture fx = machine_test_fixture();
-    CHECK(fx.course != nullptr);
-    if (!fx.course) return;
-    sim::ControlInputs in;
-    in.controller_kind = 2;
-    in.throttle = 1.0f;
-    in.automatic = true;
     constexpr u32 kCheckpoint = 420, kSuffix = 180;
-    for (u32 k = 0; k < kCheckpoint; ++k) live.step(in);
-    CHECK(race::exact_report_hit(*live.field, 0, 2)); // canonical frame-T change: in GRCP, still unapplied
-    CHECK(race::exact_suspendable(*live.field));
-    std::shared_ptr<const ex::RaceRecord> prefix = race::exact_recording(*live.field);
-    CHECK(prefix != nullptr && prefix->frames == kCheckpoint);
-    if (!prefix) return;
-    race::suspend::WriteMetadata meta;
-    meta.identity = environment(fx, *prefix).identity;
-    meta.player_car_label = "r34_gtr_v_99";
-    meta.player_entry_index = 0;
-    meta.event_label = "M1000";
-    meta.course_content_fingerprint = fx.course->file_hash;
-    meta.creation_reason = 3;
-    const Bytes checkpoint = race::suspend::write_checkpoint(*race::exact_race_of(*live.field), *prefix, meta);
-    live.field->player().set_engine_condition({123456, 2500.0f, 900.0f}); // post-capture frame-T change in the control
+    // (with the canonical frame-T change: in GRCP, still unapplied)
+    LiveMachineCheckpoint c = live_machine_checkpoint(kCheckpoint, true);
+    CHECK(c.live.field && c.fx.course);
+    if (!c.live.field || !c.fx.course) return;
+    CHECK(race::exact_suspendable(*c.live.field));
+    CHECK(c.prefix != nullptr && c.prefix->frames == kCheckpoint);
+    if (!c.prefix) return;
+    c.live.field->player().set_engine_condition({123456, 2500.0f, 900.0f}); // post-capture frame-T change in the control
     std::vector<u64> hashes;
     for (u32 k = 0; k < kSuffix; ++k) {
-        live.step(in);
-        hashes.push_back(ex::race_hash(*race::exact_race_of(*live.field)));
+        c.live.step(c.input);
+        hashes.push_back(ex::race_hash(*race::exact_race_of(*c.live.field)));
     }
-    const Bytes live_record = race::exact_recording(*live.field)->serialize();
+    const Bytes live_record = race::exact_recording(*c.live.field)->serialize();
 
-    race::suspend::Environment env = environment(fx, *prefix);
-    race::suspend::RestoredCheckpoint restored = race::suspend::restore_checkpoint(checkpoint, env);
+    race::suspend::RestoredCheckpoint restored = race::suspend::restore_checkpoint(c.checkpoint, c.env);
     test::StraightRun resumed = test::straight_run(*test::any_region_disc(), *database(), "r34_gtr_v_99");
     CHECK(resumed.field != nullptr);
     if (!resumed.field) return;
@@ -1507,12 +1424,12 @@ TEST(suspend_live_machine_test_capture_restore_continue) {
                                              restored.context.player_entry_index, &err));
     resumed.field->player().set_engine_condition({123456, 2500.0f, 900.0f}); // paused post-capture frame-T change
     if (!err.empty()) std::printf("  install: %s\n", err.c_str());
-    const ex::ExactRace* a = race::exact_race_of(*live.field);
+    const ex::ExactRace* a = race::exact_race_of(*c.live.field);
     const ex::ExactRace* b = race::exact_race_of(*resumed.field);
-    CHECK(ex::race_hash(*b) == prefix->final_hash);
+    CHECK(ex::race_hash(*b) == c.prefix->final_hash);
     bool same = true;
     for (u32 k = 0; k < kSuffix; ++k) {
-        resumed.step(in);
+        resumed.step(c.input);
         if (ex::race_hash(*b) != hashes[k]) same = false;
     }
     CHECK(same);
@@ -1657,15 +1574,7 @@ TEST(suspend_live_capture_guards) {
     if (!c.live.field || c.checkpoint.empty()) return;
     CHECK(race::exact_suspendable(*c.live.field));
 
-    race::FieldConfig ac;
-    ac.event = "M1000";
-    ac.max_opponents = 0;
-    ac.exact.data = program();
-    ac.exact.course_file = std::make_shared<const Bytes>(c.fx.course_bytes);
-    ac.exact.course = c.fx.course_label;
-    ac.exact.kind = ex::Conductor::MachineTest;
-    ac.exact.player.car = {"r34_gtr_v_99"};
-    ac.exact.playback = c.prefix;
+    race::FieldConfig ac = playback_config(c);
     ac.exact.analysis = true;
     std::string err;
     std::unique_ptr<race::RaceField> analysis = race::RaceField::create(*c.live.track, *database(), ac, &err);
@@ -1693,24 +1602,12 @@ TEST(suspend_live_capture_guards) {
         CHECK(!race::exact_suspendable(*online));
     }
 
-    race::FieldConfig pc;
-    pc.event = "M1000";
-    pc.max_opponents = 0;
-    pc.exact.data = program();
-    pc.exact.course_file = std::make_shared<const Bytes>(c.fx.course_bytes);
-    pc.exact.course = c.fx.course_label;
-    pc.exact.kind = ex::Conductor::MachineTest;
-    pc.exact.player.car = {"r34_gtr_v_99"};
-    pc.exact.playback = c.prefix;
+    const race::FieldConfig pc = playback_config(c);
     std::unique_ptr<race::RaceField> play = race::RaceField::create(*c.live.track, *database(), pc, &err);
     CHECK(play != nullptr);
     if (play) CHECK(!race::exact_suspendable(*play));
 
-    race::FieldConfig bc = pc;
-    bc.exact.playback = nullptr;
-    bc.exact.kind = ex::Conductor::Battle2P;
-    bc.exact.second.car = {"r34_gtr_v_99"};
-    bc.exact.laps = 2;
+    const race::FieldConfig bc = battle_config(pc);
     std::unique_ptr<race::RaceField> battle = race::RaceField::create(*c.live.track, *database(), bc, &err);
     CHECK(battle != nullptr);
     if (battle) CHECK(!race::exact_suspendable(*battle));
@@ -1765,15 +1662,7 @@ TEST(suspend_live_install_validation_atomicity) {
     }
     // Playback and split-screen targets fail the structural shell predicate even when the checkpoint itself is valid.
     {
-        race::FieldConfig pc;
-        pc.event = "M1000";
-        pc.max_opponents = 0;
-        pc.exact.data = program();
-        pc.exact.course_file = std::make_shared<const Bytes>(c.fx.course_bytes);
-        pc.exact.course = c.fx.course_label;
-        pc.exact.kind = ex::Conductor::MachineTest;
-        pc.exact.player.car = {"r34_gtr_v_99"};
-        pc.exact.playback = c.prefix;
+        const race::FieldConfig pc = playback_config(c);
         std::string err;
         std::unique_ptr<race::RaceField> play = race::RaceField::create(*c.live.track, *database(), pc, &err);
         CHECK(play != nullptr);
@@ -1781,11 +1670,7 @@ TEST(suspend_live_install_validation_atomicity) {
             CHECK(!race::exact_install_suspended_race(*play, std::make_unique<ex::ExactRace>(*box.race), box.record,
                                                       box.context.player_entry_index, &err));
 
-        race::FieldConfig bc = pc;
-        bc.exact.playback = nullptr;
-        bc.exact.kind = ex::Conductor::Battle2P;
-        bc.exact.second.car = {"r34_gtr_v_99"};
-        bc.exact.laps = 2;
+        const race::FieldConfig bc = battle_config(pc);
         std::unique_ptr<race::RaceField> battle = race::RaceField::create(*c.live.track, *database(), bc, &err);
         CHECK(battle != nullptr);
         if (battle)

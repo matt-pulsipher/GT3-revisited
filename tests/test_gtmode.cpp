@@ -1405,15 +1405,17 @@ TEST(gtmode_disc_course_time_trials_and_save) {
     CHECK(export_ps2_save(s, *data) == file && export_ps2_save(load_from_text(save_to_text(s)), *data) == file);
 }
 
+// A file of the test disc's volume, by its path.
+static std::optional<Bytes> disc_file(const std::string& path) {
+    const Volume& vol = test::test_disc()->volume();
+    const Volume::Entry* e = vol.find(path);
+    if (!e) return std::nullopt;
+    return vol.read(*e);
+}
+
 TEST(gtmode_disc_ps2_save_containers) {
     NEED_DATA();
-    Disc* disc = test::test_disc();
-    const Volume& vol = disc->volume();
-    GtData::Reader read = [&](const std::string& path) -> std::optional<Bytes> {
-        const Volume::Entry* e = vol.find(path);
-        if (!e) return std::nullopt;
-        return vol.read(*e);
-    };
+    GtData::Reader read = disc_file;
     GtMode gt(data);
     gt.state().credits = 1000000;
     CHECK(gt.buy_car("r34_gtr_v_99") >= 0);
@@ -1461,13 +1463,7 @@ TEST(gtmode_disc_ps2_save_containers) {
 // zeros to the old length (as a players' .psu extract / repack script does).
 TEST(gtmode_disc_ps2_raw_save_edited) {
     NEED_DATA();
-    Disc* disc = test::test_disc();
-    const Volume& vol = disc->volume();
-    GtData::Reader read = [&](const std::string& path) -> std::optional<Bytes> {
-        const Volume::Entry* e = vol.find(path);
-        if (!e) return std::nullopt;
-        return vol.read(*e);
-    };
+    GtData::Reader read = disc_file;
     GtMode gt(data);
     gt.state().credits = 1000000;
     std::string cheapest;

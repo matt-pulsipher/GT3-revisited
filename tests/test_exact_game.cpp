@@ -61,10 +61,8 @@ PadState neutral_pad() {
     p.connected = true;
     return p;
 }
-void hold(PadState& p, PadButton b, u8 pressure) {
-    p.buttons = u16(p.buttons | (1u << unsigned(b)));
-    p.pressure[size_t(b)] = pressure;
-}
+
+using test::hold;
 
 // The test's own driver for a car on the pad path: aim at its AI line ahead (the AI course's own evaluation), full throttle
 // below a speed that falls with the aim's angle, the brake above it; a frame in whole pad units.

@@ -48,6 +48,9 @@ TEST(suspend_ux_mode_whitelist) {
     CHECK(xsusp::supported_ui_kind(xsusp::UiKind::License));
     CHECK(!xsusp::supported_ui_kind(xsusp::UiKind::Unsupported));
     CHECK(std::string(xsusp::ui_kind_launch_mode(xsusp::UiKind::FreeRun)) == "free_run");
+    CHECK(std::string(xsusp::ui_kind_launch_mode(xsusp::UiKind::GtRace)) == "go_race");
+    CHECK(std::string(xsusp::ui_kind_launch_mode(xsusp::UiKind::GtFreeRun)) == "go_free_run");
+    CHECK(std::string(xsusp::ui_kind_launch_mode(xsusp::UiKind::License)) == "go_license");
     CHECK(std::string(xsusp::ui_kind_launch_mode(xsusp::UiKind::Unsupported)).empty());
 }
 

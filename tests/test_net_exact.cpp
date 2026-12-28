@@ -63,23 +63,7 @@ std::optional<Bytes> course_file(const std::string& label) {
     return d->volume().read(*e);
 }
 
-// A test driver on the pad path: aim at the AI line ahead, full throttle below a speed that falls with the aim's angle,
-// the brake above it; `weave` adds a slow steering wave (the inputs keep changing, as a player's do).
-ex::PadFrame line_driver(const ex::Car& c, const ex::RaceCourse& course, int step, float weave = 0) {
-    ex::PadFrame f;
-    f.flags = 0x1F;
-    f.kind = 2;
-    ex::F dx, dy;
-    const int line = c.ai.line ? c.ai.line : 6;
-    ex::ai_target(c, course.ai, line, c.ai.next, ex::F(12.0f) + ex::F(0.6f) * c.speed, dx, dy);
-    // (EE floats: the same frames on every platform)
-    const ex::F angle = test::heading_angle(c, dx, dy) + ex::F(weave) * ee::sin(ex::F(float(step) * 0.05f));
-    f.steer = s16(std::lround(std::clamp(angle.host() * 2.5f, -1.0f, 1.0f) * 4096.0f));
-    // (never below 10 km/h: a car stopped across its line drives on)
-    if (c.speed * ex::F(3.6f) < ee::max(ex::F(200.0f) - ex::F(260.0f) * ee::abs(angle), ex::F(10.0f))) f.throttle = 4096;
-    else f.brake = 2048;
-    return f;
-}
+using test::line_driver;
 
 sim::ControlInputs inputs_of(const ex::PadFrame& f) {
     sim::ControlInputs in;
@@ -244,16 +228,15 @@ Duel duel(const std::string& course, const std::string& car_a, const std::string
         if (!b_ahead) to_a.push_back({k + 1 + latency + (jitter ? int((rnd >> 17) % u32(jitter + 1)) : 0), sb});
         std::stable_sort(to_a.begin(), to_a.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
         std::stable_sort(to_b.begin(), to_b.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-        for (const race::RaceField::RemoteHit& h : a.field->take_remote_hits()) {
-            hits_to_b.push_back({k + 1 + latency, {u32(k), h.point_x, h.point_z, h.jx, h.jz}}), ++out.hits_sent, ++out.contacts_a;
-            out.max_hit = std::max(out.max_hit, double(std::hypot(h.jx, h.jz)));
-            if (std::getenv("GT3R_DUEL_DEBUG")) std::printf("  t %.2f: A saw a hit, %.0f N s\n", a.field->race_time(), std::hypot(h.jx, h.jz));
-        }
-        for (const race::RaceField::RemoteHit& h : b.field->take_remote_hits()) {
-            hits_to_a.push_back({k + 1 + latency, {u32(k), h.point_x, h.point_z, h.jx, h.jz}}), ++out.hits_sent, ++out.contacts_b;
-            out.max_hit = std::max(out.max_hit, double(std::hypot(h.jx, h.jz)));
-            if (std::getenv("GT3R_DUEL_DEBUG")) std::printf("  t %.2f: B saw a hit, %.0f N s\n", b.field->race_time(), std::hypot(h.jx, h.jz));
-        }
+        // The contacts each machine saw go to the other as hits.
+        auto send_hits = [&](Machine& m, std::deque<std::pair<int, net::Event::Hit>>& q, int& contacts, char who) {
+            for (const race::RaceField::RemoteHit& h : m.field->take_remote_hits()) {
+                q.push_back({k + 1 + latency, {u32(k), h.point_x, h.point_z, h.jx, h.jz}}), ++out.hits_sent, ++contacts;
+                out.max_hit = std::max(out.max_hit, double(std::hypot(h.jx, h.jz)));
+                if (std::getenv("GT3R_DUEL_DEBUG")) std::printf("  t %.2f: %c saw a hit, %.0f N s\n", m.field->race_time(), who, std::hypot(h.jx, h.jz));
+            }
+        };
+        send_hits(a, hits_to_b, out.contacts_a, 'A'), send_hits(b, hits_to_a, out.contacts_b, 'B');
         ++out.steps;
         if (std::getenv("GT3R_DUEL_DEBUG") && k % 60 == 0) {
             const ex::Car &ca = a.race().cars()[0], &cb = b.race().cars()[0];

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gt3r;
@@ -199,6 +200,17 @@ Bytes make_grid_glb(const std::vector<std::pair<std::string, int>>& node_grids, 
     return out;
 }
 
+// A model's triangles in each level (checked to be 0 to 2): the body's, and the environment map's (meshes "body_env...").
+std::pair<std::array<size_t, 3>, std::array<size_t, 3>> lod_tris(const scene::Model& model) {
+    std::array<size_t, 3> body{}, env{};
+    for (const scene::Mesh& m : model.meshes) {
+        CHECK(m.lod >= 0 && m.lod <= 2);
+        if (m.lod < 0 || m.lod > 2) continue;
+        (m.name.rfind("body_env", 0) == 0 ? env : body)[size_t(m.lod)] += m.indices.size() / 3;
+    }
+    return {body, env};
+}
+
 } // namespace
 
 TEST(mesh_simplify_glb_authored_and_auto_lods) {
@@ -207,12 +219,7 @@ TEST(mesh_simplify_glb_authored_and_auto_lods) {
     GlbOptions opt;
     opt.generate_lods = true;
     const scene::Model authored = load_glb(authored_glb, opt, "authored");
-    size_t body_tris[3]{}, env_tris[3]{};
-    for (const scene::Mesh& m : authored.meshes) {
-        CHECK(m.lod >= 0 && m.lod <= 2);
-        if (m.name.rfind("body_env", 0) == 0) env_tris[m.lod] += m.indices.size() / 3;
-        else body_tris[m.lod] += m.indices.size() / 3;
-    }
+    const auto [body_tris, env_tris] = lod_tris(authored);
     CHECK(body_tris[0] == 288 && body_tris[1] == 72 && body_tris[2] == 18);
     CHECK(env_tris[0] == 288 && env_tris[1] == 72 && env_tris[2] == 18);
 
@@ -220,12 +227,7 @@ TEST(mesh_simplify_glb_authored_and_auto_lods) {
     // leaving LOD 0 completely untouched.
     const Bytes hipoly_glb = make_grid_glb({{"BodyMesh", 110}}); // 24,200 triangles
     const scene::Model auto_m = load_glb(hipoly_glb, opt, "hipoly");
-    size_t atris[3]{}, aenv[3]{};
-    for (const scene::Mesh& m : auto_m.meshes) {
-        CHECK(m.lod >= 0 && m.lod <= 2);
-        if (m.name.rfind("body_env", 0) == 0) aenv[m.lod] += m.indices.size() / 3;
-        else atris[m.lod] += m.indices.size() / 3;
-    }
+    const auto [atris, aenv] = lod_tris(auto_m);
     CHECK(atris[0] == 24200);
     CHECK(atris[1] > 0 && atris[1] < atris[0]);
     CHECK(atris[2] > 0 && atris[2] < atris[1]);
@@ -237,12 +239,7 @@ TEST(mesh_simplify_glb_authored_and_auto_lods) {
 }
 
 TEST(mesh_simplify_glb_levels_in_the_file) {
-    const auto tris = [](const scene::Model& m) {
-        std::array<size_t, 3> n{};
-        for (const scene::Mesh& mesh : m.meshes)
-            if (mesh.name.rfind("body_env", 0) != 0) n[size_t(mesh.lod)] += mesh.indices.size() / 3;
-        return n;
-    };
+    const auto tris = [](const scene::Model& m) { return lod_tris(m).first; };
     using Levels = std::array<size_t, 3>;
     // Coarser levels than the third are left out, not drawn over it.
     CHECK(tris(load_glb(make_grid_glb({{"LOD0", 12}, {"LOD1", 6}, {"LOD2", 3}, {"LOD3", 2}, {"LOD4", 1}}))) == (Levels{288, 72, 18}));
