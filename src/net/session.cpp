@@ -76,6 +76,7 @@ constexpr double kPingMs = 250;         // also the clock-sync sample rate
 constexpr double kRosterRefreshMs = 2000;
 constexpr double kPunchEveryMs = 100;
 constexpr double kPunchRetryMs = 30000; // a relayed pair tries again this much later
+constexpr double kAskAgainMs = 1000;    // a joining player's open relay channel silent this long: the host may not know of us
 constexpr size_t kWindow = 32;          // reliable messages in flight per datagram train
 constexpr u16 kMaxEarly = 512;          // out-of-order reliable messages kept
 constexpr size_t kMaxUnacked = 2048;    // reliable messages kept for a peer that acknowledges none: then it is dropped
@@ -149,6 +150,8 @@ struct Session::Conn {
     bool ack_owed = false;
     std::vector<Bytes> unreliable;
     double last_recv = 0, last_send = 0, last_ping = 0;
+    bool heard = false;  // a datagram came from it
+    double opened = 0;   // client, through the relay: when it began trying this channel
     double rtt = 0;      // smoothed, ms
     double close_at = 0; // > 0: drop after this time (rejected peers)
     // Clock sync: (round trip, their clock - ours) samples; the smallest round trip is the
@@ -308,6 +311,7 @@ bool Session::join_code(const std::string& server, const std::string& code, cons
     server_ = srv;
     server_text_ = server;
     lookup_code_ = c;
+    ask_again_ = true;
     host_ = false;
     my_id_ = -1;
     collect_local_endpoints();
@@ -830,6 +834,7 @@ void Session::process(Conn& conn, ByteSpan data, double arrived) {
     u16 ack = r.u16_();
     if (!r.ok()) return;
     c->last_recv = now();
+    c->heard = true;
     while (!c->out.empty() && seq_before(c->out.front().seq, ack)) c->out.pop_front();
     u8 nrel = r.u8_();
     for (u8 i = 0; i < nrel && r.ok(); ++i) {
@@ -883,13 +888,31 @@ void Session::send_join_punch(const Address& to, u64 nonce, bool from_host, bool
     send_to(to, w.data);
 }
 
+// Client: is this our join through the relay, with no word from the host so far?
+bool Session::unanswered(const Conn& c) const { return !host_ && !c.peer && c.relay_key && !c.heard; }
+
 void Session::connect_host(const Address& addr, u64 relay_key) {
-    if (host_conn() || hello_.empty()) return;
+    if (hello_.empty()) return;
+    if (Conn* c = host_conn()) {
+        if (!unanswered(*c) || c->relay_key == join_nonce_) return;
+        // A later join of ours takes over (same Hello, same time-out). Should the host know the silent one after all, it
+        // is told to forget it: we would be in its lobby twice.
+        for (int i = 0; i < 3; ++i) {
+            c->unreliable.push_back({u8(Msg::Bye)});
+            flush(*c, now());
+        }
+        c->addr = addr;
+        c->relay_key = relay_key;
+        c->out.front().sent = -1;
+        c->opened = now();
+        LOG_INFO("Online: trying the host again %s", relay_key ? "through the relay" : ("at " + addr.to_string()).c_str());
+        return;
+    }
     auto c = std::make_unique<Conn>();
     c->addr = addr;
     c->player = 0;
     c->relay_key = relay_key;
-    c->last_recv = now();
+    c->last_recv = c->opened = now();
     Writer w;
     w.data = hello_;
     send_reliable(*c, w);
@@ -1007,6 +1030,10 @@ void Session::handle_server(Rv type, Reader& r) {
                 return;
             }
         }
+        if (Conn* c = host_conn(); c && unanswered(*c)) { // the silent join goes on alone
+            ask_again_ = false;
+            if (!join_nonce_) join_nonce_ = c->relay_key;
+        }
         bool fatal = (host_ && !registered_) || (!host_ && !host_conn());
         if (!fatal) return;
         Event e;
@@ -1098,9 +1125,13 @@ void Session::server_tick(double t) {
             }
             ++it;
         }
-    } else if (!host_conn()) {
-        if (!join_nonce_) {
-            if (t - server_started_ > 10000) return fail("the relay server does not answer");
+    } else if (Conn* c = host_conn(); !c || unanswered(*c)) {
+        // The relay tells the host of a join once, and that datagram may be lost: when our channel is open and the host
+        // stays silent, we look the code up again (a new join) while the silent one goes on until the new one can take over.
+        if (c && c->relay_key == join_nonce_) {
+            if (ask_again_ && t - c->opened > kAskAgainMs) join_nonce_ = 0, server_sent_ = 0;
+        } else if (!join_nonce_) {
+            if (!c && t - server_started_ > 10000) return fail("the relay server does not answer");
             if (t - server_sent_ > 500) {
                 Writer w = rv_request(Rv::Lookup, cookie_, relay_version());
                 w.str(lookup_code_);
