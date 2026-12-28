@@ -13,10 +13,6 @@ layout(set = 3, binding = 0) uniform GtaoUniforms {
     vec4 size_info; // x: inv_w, y: inv_h, zw: the lens's offset (proj[2].xy: 0 but in a VR eye)
 } u;
 
-float linearize_depth(vec2 uv) {
-    return texture(u_depth, uv).r;
-}
-
 vec3 reconstruct_view_pos(vec2 uv_norm, float depth) {
     vec2 ndc = vec2(uv_norm.x * 2.0 - 1.0, 1.0 - uv_norm.y * 2.0) + u.size_info.zw;
     return vec3(ndc.x * u.proj_info.x * depth, ndc.y * u.proj_info.y * depth, -depth);
@@ -33,7 +29,7 @@ float hash21(vec2 p) {
 
 void main() {
     vec2 suv = clamp(v_uv, vec2(0.5 * u.size_info.x, 0.5 * u.size_info.y), vec2(1.0) - vec2(0.5 * u.size_info.x, 0.5 * u.size_info.y));
-    float depth = linearize_depth(suv);
+    float depth = texture(u_depth, suv).r;
     if (depth > 300.0 || depth <= 0.05) {
         o_ao = vec4(1.0);
         return;
@@ -70,7 +66,7 @@ void main() {
                 frac = frac * frac * (0.45 + 0.55 * frac);
                 vec2 sample_vuv = v_uv + float(side) * dir * rad_uv * frac;
                 if (sample_vuv.x < 0.001 || sample_vuv.x > 0.999 || sample_vuv.y < 0.001 || sample_vuv.y > 0.999) continue;
-                float sd = linearize_depth(sample_vuv);
+                float sd = texture(u_depth, sample_vuv).r;
                 if (sd > 380.0 || sd <= 0.05) continue;
                 vec3 S = reconstruct_view_pos(sample_vuv, sd);
                 vec3 diff = S - P;
